@@ -146,6 +146,16 @@ class Done4LateOlderRun(unittest.TestCase):
         self.assertEqual(c.current_checks(H2)["tests"]["run_id"], 8004)
         self.assertEqual([e["stale"] for e in out], [False, False])
 
+    def test_cancelled_run_is_not_checked_and_keeps_the_earlier_result(self):
+        items = stream()
+        i1 = [i for i in items if i["payload"].get("check_run", {}).get("id") == 8001][0]
+        c3 = json.loads(json.dumps(i1))
+        cr = c3["payload"]["check_run"]
+        cr.update(id=8010, conclusion="cancelled", completed_at="2026-11-26T20:50:00Z")
+        out, c = replay([i1, c3])
+        self.assertEqual(out[1]["result"], "not checked")
+        self.assertEqual((c.current_checks(H1)["tests"]["run_id"], c.current_checks(H1)["tests"]["result"]), (8001, "pass"))
+
     def test_other_head_is_independent(self):
         out, c = replay(stream())
         self.assertEqual(c.current_checks(H1)["tests"]["run_id"], 8001)

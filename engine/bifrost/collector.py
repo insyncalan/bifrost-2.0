@@ -48,7 +48,7 @@ def _row_from(*texts):
 def _result(conclusion):
     if conclusion == "success":
         return "pass"
-    if conclusion in ("failure", "timed_out", "cancelled", "action_required", "startup_failure"):
+    if conclusion in ("failure", "timed_out", "action_required", "startup_failure"):
         return "fail"
     return "not checked"
 
@@ -154,7 +154,7 @@ class Collector:
         e = self._put("check_run:%s" % run, "MERGIFY_RESULT" if mergify else "CI_RESULT", ticket=self._row(n, branch), head_sha=head,
                       actor=(p.get("sender") or {}).get("login"), time=dubai(fin), result=_result(c.get("conclusion")), evidence=c.get("html_url"),
                       run_id=run, check=name, finished_at=dubai(fin), stale=stale, pr=n)
-        if e and not stale:
+        if e and not stale and e["result"] != "not checked":   # a cancelled or skipped run (superseded, rule 21) never replaces an earlier result
             self.checks[head][name] = dict(run_id=run, result=e["result"], finished_at=e["finished_at"], finished_utc=fin)
 
     # ---- pushes: HEAD_CHANGED, tags ----
