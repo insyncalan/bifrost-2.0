@@ -198,7 +198,8 @@ class Check(unittest.TestCase):
     def test_a_drafted_release_is_found_and_checked_only_with_the_draft_flag(self):
         rels = [good("v1.3.0", draft=True, published_at=None)]
         code, said = self._main(rels, ["--draft", "v1.3.0"])
-        self.assertEqual((code, said.strip()), (0, "Every published release has its download attached."))
+        self.assertEqual(code, 0, said)
+        self.assertIn("Every published release has its download attached.", said)      # (a digest note may come first)
         code, said = self._main(rels, ["v1.3.0"])
         self.assertEqual(code, 1)
         self.assertIn("No published release named v1.3.0 was found", said)
