@@ -1,0 +1,504 @@
+"""P1 (Bifrost 2.0, design "The ledger"): the gateway of Dum-E, the ONE writer of the event ledger. Standard library only.
+The engine decides, Dum-E writes: `Gateway.append` is compare-and-append on the ticket's own sequence number, idempotent by event id (source + source id).
+In an outage, engine orders wait in the outbox and raw GitHub events in the inbox; `replay` takes them in, in order, each one whole or not at all.
+After every write the event goes to a backup file with a chained checksum; `self_check` computes the state again from the events and compares (run hourly);
+`watch` gives one alert line for Wanda when a queue waits more than 15 minutes.
+Until P2 brings the state engine (decide.mjs), `fold` below is the state: the stage an event names, and the work-state beside it."""
+import datetime
+import fcntl
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import time
+
+from . import db
+from .roles import is_ledger_role
+
+WRITER = "Dum-E"
+FUTURE_LIMIT = 600            # seconds: an event dated further ahead than this is refused (IR-8; the design says 10 minutes)
+QUEUE_ALERT_AGE = 900         # seconds: a queue item waiting longer alerts Wanda
+RESULTS = ("pass", "fail", "not checked")
+STAGES = range(0, 8)          # 0 Backlog to 6 Released, 7 Reverted after release
+DUBAI = datetime.timezone(datetime.timedelta(hours=4))
+FIELDS = ("ticket", "seq", "source", "source_id", "event", "stage", "head", "actor", "role", "ts", "result", "evidence", "outside_pipeline", "run_id", "finished_ts")
+COLUMNS = ("ticket", "seq", "event_id", "source", "source_id", "kind", "body", "stage", "head", "actor", "role", "ts", "time_dubai", "result", "evidence",
+           "outside_pipeline", "run_id", "finished_ts", "content_sha", "writer")
+_SOURCE, _SHA, MAX_INT = re.compile(r"[a-z][a-z0-9_-]{0,39}"), re.compile(r"[0-9a-f]{40}"), 2 ** 53 - 1
+
+
+class Refused(Exception):
+    """The decider's no to an engine-made move: the event is listed in `rejected`, nothing else is written."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def canon(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _text(v):
+    return isinstance(v, str) and bool(v.strip()) and "\x00" not in v
+
+
+def _whole(v, low=1):
+    return isinstance(v, int) and not isinstance(v, bool) and low <= v <= MAX_INT
+
+
+def problems(env, numbered=True):
+    """-> the readable problems of an envelope (empty = it can be written). `numbered`: it must carry the ticket's next sequence number (a queued fact need not)."""
+    if not isinstance(env, dict):
+        return ["the envelope is not an object"]
+    out = [f"unknown field {str(k)[:40]!r}" for k in env if k not in FIELDS]
+    if not _text(env.get("ticket")):
+        out.append("ticket is missing")
+    if not (isinstance(env.get("source"), str) and _SOURCE.fullmatch(env["source"])):
+        out.append("source is missing (the event id is source + source id)")
+    if not _text(env.get("source_id")):
+        out.append("source_id is missing (the event id is source + source id)")
+    ev = env.get("event")
+    if not (isinstance(ev, dict) and _text(ev.get("kind"))):
+        out.append("event must be an object with a kind")
+    if "seq" in env or numbered:
+        if not _whole(env.get("seq")):
+            out.append("seq must be the ticket's next sequence number, a whole number from 1")
+    if env.get("stage") is not None and not (_whole(env["stage"], 0) and env["stage"] in STAGES):
+        out.append("stage must be a whole number 0 to 7")
+    if env.get("head") is not None and not (isinstance(env["head"], str) and _SHA.fullmatch(env["head"])):
+        out.append("head must be a full sha (40 hex)")
+    if not _text(env.get("actor")):
+        out.append("actor is missing (the login)")
+    if not is_ledger_role(env.get("role")):
+        out.append(f"role {str(env.get('role'))[:40]!r} is not a role")
+    if not _whole(env.get("ts")):
+        out.append("ts is missing or not whole seconds above 0")
+    if env.get("result") is not None and env["result"] not in RESULTS:
+        out.append("result must be pass, fail or not checked")
+    for k in ("evidence", "run_id"):
+        if env.get(k) is not None and not _text(env[k]):
+            out.append(f"{k} must be text")
+    if env.get("finished_ts") is not None and not _whole(env["finished_ts"]):
+        out.append("finished_ts must be whole seconds above 0")
+    if env.get("outside_pipeline") is not None and not isinstance(env["outside_pipeline"], bool):
+        out.append("outside_pipeline must be true or false")
+    if not out:
+        try:
+            canon(env).encode("utf-8")
+        except (TypeError, ValueError, RecursionError) as e:
+            out.append(f"the envelope cannot be stored ({type(e).__name__})")
+    return out
+
+
+def event_id(env):
+    return f"{env['source']}:{env['source_id']}"
+
+
+def content(env):
+    """The envelope as it is compared: without its number (a fact queued twice is the same fact), nothing for a field that is not given."""
+    return {k: env[k] for k in FIELDS if k != "seq" and env.get(k) not in (None, False)}
+
+
+def content_sha(env):
+    return hashlib.sha256(canon(content(env)).encode("utf-8")).hexdigest()
+
+
+def dubai(ts):
+    return datetime.datetime.fromtimestamp(ts, DUBAI).strftime("%Y-%m-%d %H:%M:%S +04:00")
+
+
+def fold(state, env):
+    """The state after one event (P1's stand-in for the engine of P2): the stage the event names, the head it names, and the work-state beside the stage."""
+    st = dict(state) if state else {"stage": 0, "sub_state": None, "work_state": "active", "head": None, "since": env["ts"], "hold": None, "escalated_to": None}
+    if env.get("stage") is not None and (env["stage"] != st["stage"] or not state):
+        st["stage"], st["since"] = env["stage"], env["ts"]
+    if env.get("head"):
+        st["head"] = env["head"]
+    ev = env["event"]
+    if ev["kind"] == "HOLD_SET":
+        st["work_state"], st["hold"] = "hold", {"actor": ev.get("actor"), "reason": ev.get("reason"), "since": env["ts"]}
+    elif ev["kind"] == "HOLD_RELEASED":
+        st["work_state"], st["hold"], st["escalated_to"] = "active", None, None
+    elif ev["kind"] == "ESCALATED" and st["work_state"] != "hold":
+        st["work_state"], st["escalated_to"] = "escalated", ev.get("to")
+    return st
+
+
+def _row(ticket, seq, st):
+    return {"ticket": ticket, "seq": seq, "stage": st["stage"], "sub_state": st.get("sub_state"), "work_state": st["work_state"], "state": canon(st), "since": st["since"]}
+
+
+_STATE_COLS = ("ticket", "seq", "stage", "sub_state", "work_state", "state", "since")
+_PUT_STATE = (f"INSERT INTO ticket_state ({', '.join(_STATE_COLS)}) VALUES ({', '.join(':' + c for c in _STATE_COLS)}) ON CONFLICT(ticket) DO UPDATE SET "
+              + ", ".join(f"{c}=:{c}" for c in _STATE_COLS if c != "ticket"))
+_PUT_EVENT = f"INSERT INTO event_log ({', '.join(COLUMNS)}) VALUES ({', '.join(':' + c for c in COLUMNS)})"
+
+
+def _event_row(env, seq):
+    return {"ticket": env["ticket"], "seq": seq, "event_id": event_id(env), "source": env["source"], "source_id": env["source_id"], "kind": env["event"]["kind"], "body": canon(env["event"]),
+            "stage": env.get("stage"), "head": env.get("head"), "actor": env["actor"], "role": env["role"], "ts": env["ts"], "time_dubai": dubai(env["ts"]), "result": env.get("result"),
+            "evidence": env.get("evidence"), "outside_pipeline": 1 if env.get("outside_pipeline") else 0, "run_id": env.get("run_id"), "finished_ts": env.get("finished_ts"),
+            "content_sha": content_sha(env), "writer": WRITER}
+
+
+def _envelope(r):
+    """The envelope an event row was written from."""
+    env = {"ticket": r["ticket"], "seq": r["seq"], "source": r["source"], "source_id": r["source_id"], "event": json.loads(r["body"]), "actor": r["actor"], "role": r["role"], "ts": r["ts"]}
+    env.update({k: r[k] for k in ("stage", "head", "result", "evidence", "run_id", "finished_ts") if r[k] is not None})
+    if r["outside_pipeline"]:
+        env["outside_pipeline"] = True
+    return env
+
+
+def _open(path, durable=True):
+    con = db.migrate(db.connect(path))
+    if path != ":memory:":
+        con.execute("PRAGMA journal_mode = WAL")
+    con.execute(f"PRAGMA synchronous = {'FULL' if durable else 'OFF'}")
+    return con
+
+
+def _chain(prev, row):
+    return hashlib.sha256((prev + canon(row)).encode("utf-8")).hexdigest()
+
+
+def _queue(con, table, env, ts):
+    """Put one envelope in a queue, once per event id. -> 'queued' or 'duplicate'."""
+    eid, now = event_id(env), int(ts)
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        if table == "inbox":
+            there = con.execute("SELECT 1 FROM inbox WHERE event_id = ?", (eid,)).fetchone()
+            if not there:
+                con.execute("INSERT INTO inbox (event_id, payload, received_ts, updated_ts) VALUES (?,?,?,?)", (eid, canon(env), now, now))
+        else:
+            there = con.execute("SELECT 1 FROM outbox WHERE idem_key = ?", (eid,)).fetchone()
+            if not there:
+                con.execute("INSERT INTO outbox (ticket, kind, payload, idem_key, created_ts, updated_ts) VALUES (?,?,?,?,?,?)", (env["ticket"], "event", canon(env), eid, now, now))
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    return "duplicate" if there else "queued"
+
+
+def queue_out(path, env, ts):
+    """The engine's side of an outage: an order for Dum-E waits in the outbox of the ledger file. -> 'queued' or 'duplicate'. Raises ValueError for an envelope that cannot be written."""
+    why = problems(env, numbered=False)
+    if why:
+        raise ValueError("; ".join(why))
+    con = _open(path)
+    try:
+        return _queue(con, "outbox", env, ts)
+    finally:
+        con.close()
+
+
+class Gateway:
+    """Dum-E's hands on the ledger file. `writer`: who this process is (only Dum-E writes, IR-2). `now`: the clock (seconds). `decide(state, envelope)`: the state after the event,
+    or Refused. `backup`: the backup file (default: beside the ledger), False for none. `alert`: called with each alert line. `durable`: False only where speed matters more than a power cut."""
+
+    def __init__(self, path, *, writer=WRITER, now=time.time, decide=None, backup=None, alert=None, durable=True):
+        self.path, self.writer, self._now, self._decide, self._alert, self._durable = str(path), writer, now, decide or fold, alert, durable
+        self.con = _open(self.path, durable)
+        self.backup = None if backup is False or self.path == ":memory:" else str(backup or self.path + ".backup.jsonl")
+        self._backed = None                                            # (size of the backup file, last id in it, last checksum) as this process last saw it
+        self._to_backup()
+
+    def close(self):
+        if self.con is not None:
+            self.con.close()
+            self.con = None
+
+    # ---- reading
+
+    def last_seq(self, ticket):
+        return self.con.execute("SELECT COALESCE(MAX(seq), 0) FROM event_log WHERE ticket = ?", (ticket,)).fetchone()[0]
+
+    def state(self, ticket):
+        r = self.con.execute("SELECT * FROM ticket_state WHERE ticket = ?", (ticket,)).fetchone()
+        return dict(json.loads(r["state"]), ticket=r["ticket"], seq=r["seq"], stage=r["stage"], sub_state=r["sub_state"], work_state=r["work_state"], since=r["since"]) if r else None
+
+    def _stored(self, ticket):
+        r = self.con.execute("SELECT state FROM ticket_state WHERE ticket = ?", (ticket,)).fetchone()
+        return json.loads(r["state"]) if r else None
+
+    # ---- writing
+
+    def _reject(self, env, reason, ticket=None):
+        try:
+            payload = json.dumps(env, sort_keys=True, default=str, allow_nan=False)
+        except (TypeError, ValueError, RecursionError):
+            payload = json.dumps({"unreadable": repr(env)[:2000]})
+        t = ticket if ticket is not None else (env.get("ticket") if isinstance(env, dict) and isinstance(env.get("ticket"), str) else None)
+        return self.con.execute("INSERT INTO rejected (ts, ticket, reason, payload) VALUES (?,?,?,?)", (max(1, int(self._now())), t, reason, payload)).lastrowid
+
+    def _refusal(self, env, numbered):
+        """Why this envelope is not written at all, or None: the writer, the shape, the date."""
+        if self.writer != WRITER:
+            return f"only Dum-E writes the ledger (IR-2): the writer {str(self.writer)[:40]!r} is refused"
+        why = problems(env, numbered)
+        if why:
+            return "; ".join(why)
+        ahead = env["ts"] - int(self._now())
+        if ahead > FUTURE_LIMIT:
+            return f"ts is {ahead} s in the future (limit {FUTURE_LIMIT} s, IR-8)"
+        return None
+
+    def _between(self, env):
+        """A test's seam: the event row is inserted, the ticket row and the queue mark are not yet."""
+
+    def _write(self, env):
+        """Inside a transaction: one checked envelope -> ('accepted'|'duplicate'|'rejected'|'conflict', details). Writes the event and the ticket row, or a rejection, or nothing."""
+        t, eid = env["ticket"], event_id(env)
+        held = self.con.execute("SELECT ticket, seq, kind, content_sha FROM event_log WHERE event_id = ?", (eid,)).fetchone()
+        if held:
+            if held["content_sha"] == content_sha(env) and held["ticket"] == t:
+                return "duplicate", {"seq": held["seq"]}
+            reason = f"event id {eid[:120]!r} is already used by {held['kind'][:60]} (event {held['seq']} of ticket {held['ticket'][:40]}) with other content (IR-3): refused, nothing was written"
+            return "rejected", {"reason": reason, "rejected_id": self._reject(env, reason)}
+        last = self.last_seq(t)
+        seq = env.get("seq", last + 1)
+        if seq != last + 1:
+            return "conflict", {"last_seq": last, "reason": f"ticket {t[:40]}: seq {seq} is not the next one, the last event is {last}: nothing was written"}
+        try:
+            after = self._decide(self._stored(t), dict(env, seq=seq))
+        except Refused as r:
+            return "rejected", {"reason": r.reason, "rejected_id": self._reject(env, r.reason)}
+        self.con.execute(_PUT_EVENT, _event_row(env, seq))
+        self._between(env)
+        self.con.execute(_PUT_STATE, _row(t, seq, after))
+        return "accepted", {"seq": seq, "stage": after["stage"]}
+
+    def _begin(self):
+        self.con.execute("BEGIN IMMEDIATE")
+
+    def _end(self, ok=True):
+        if self.con.in_transaction:
+            self.con.execute("COMMIT" if ok else "ROLLBACK")
+
+    def append(self, env):
+        """Compare-and-append one event. -> {"status": "accepted", "seq", "stage"} | {"status": "duplicate", "seq"} (the same event id with the same content: nothing written)
+        | {"status": "rejected", "reason", "rejected_id"} (listed in `rejected`) | {"status": "conflict", "last_seq", "reason"} (the ticket moved on: nothing written at all)."""
+        no = self._refusal(env, numbered=True)
+        self._begin()
+        try:
+            if no:
+                status, more = "rejected", {"reason": no, "rejected_id": self._reject(env, no)}
+            else:
+                status, more = self._write(env)
+            self._end(status != "conflict")
+        except BaseException:
+            self._end(False)
+            raise
+        if status == "accepted":
+            self._to_backup()
+        return {"status": status, **more}
+
+    def take_in(self, env, ts=None):
+        """A raw GitHub event into the inbox (when it happened, and again at the hourly catch-up read: the second time changes nothing). -> 'queued', 'duplicate' or 'rejected'."""
+        no = self._refusal(env, numbered=False) if self.writer != WRITER or problems(env, numbered=False) else None      # its date is looked at when it is replayed
+        if no:
+            self._begin()
+            try:
+                self._reject(env, no)
+                self._end()
+            except BaseException:
+                self._end(False)
+                raise
+            return "rejected"
+        return _queue(self.con, "inbox", env, self._now() if ts is None else ts)
+
+    def replay(self):
+        """Take in what waits: the inbox first (facts), then the outbox (engine orders), each in the order it came, each item in ONE transaction with its mark.
+        -> {"applied", "duplicate", "rejected", "conflict"}. A fact with no number takes the ticket's next one; an order whose number went stale is kept as failed."""
+        res = {"applied": 0, "duplicate": 0, "rejected": 0, "conflict": 0}
+        for table, done, bad in (("inbox", "done", "rejected"), ("outbox", "sent", "failed")):
+            while True:
+                self._begin()
+                try:
+                    item = self.con.execute(f"SELECT id, payload FROM {table} WHERE status = 'pending' ORDER BY id LIMIT 1").fetchone()
+                    if item is None:
+                        self._end()
+                        break
+                    env = json.loads(item["payload"])
+                    no = self._refusal(env, numbered=False)
+                    if no:
+                        status, more = "rejected", {"reason": no, "rejected_id": self._reject(env, no)}
+                    else:
+                        status, more = self._write(env)
+                    mark = done if status in ("accepted", "duplicate") else bad
+                    now = max(1, int(self._now()))
+                    if table == "inbox":
+                        self.con.execute("UPDATE inbox SET status = ?, note = ?, updated_ts = ? WHERE id = ?", (mark, more.get("reason"), now, item["id"]))
+                    else:
+                        self.con.execute("UPDATE outbox SET status = ?, attempts = attempts + 1, updated_ts = ? WHERE id = ?", (mark, now, item["id"]))
+                    self._end()
+                except BaseException:
+                    self._end(False)
+                    raise
+                res["applied" if status == "accepted" else status] += 1
+                if status == "accepted":
+                    self._to_backup()
+        return res
+
+    # ---- the state again from the events
+
+    def _recomputed(self):
+        rows, states = {}, {}
+        for r in self.con.execute("SELECT * FROM event_log ORDER BY id"):
+            t = r["ticket"]
+            states[t] = self._decide(states.get(t), _envelope(r))
+            rows[t] = _row(t, r["seq"], states[t])
+        return [rows[t] for t in sorted(rows)]
+
+    def _live(self):
+        return [dict(r) for r in self.con.execute(f"SELECT {', '.join(_STATE_COLS)} FROM ticket_state ORDER BY ticket")]
+
+    def self_check(self):
+        """The hourly self-check: compute every ticket's state again from its events and compare with the table. -> the differences, readable (empty = the same). Writes nothing."""
+        live, again = {r["ticket"]: r for r in self._live()}, {r["ticket"]: r for r in self._recomputed()}
+        out = []
+        for t in sorted(set(live) | set(again)):
+            if t not in again:
+                out.append(f"ticket {t}: a row with no event in the ledger")
+            elif t not in live:
+                out.append(f"ticket {t}: {again[t]['seq']} event(s) in the ledger and no row")
+            else:
+                diff = [f"{c} live {live[t][c]!r} != recomputed {again[t][c]!r}" for c in _STATE_COLS if live[t][c] != again[t][c]]
+                if diff:
+                    out.append(f"ticket {t}: " + "; ".join(diff))
+        return out
+
+    def rebuild(self):
+        """Make the state table again from the events, in one transaction. -> (the rows before, the rows after), in ticket order."""
+        self._begin()
+        try:
+            live, again = self._live(), self._recomputed()
+            self.con.execute("DELETE FROM ticket_state")
+            self.con.executemany(_PUT_STATE, again)
+            self._end()
+        except BaseException:
+            self._end(False)
+            raise
+        return live, again
+
+    # ---- backup and checksum
+
+    def _rows_after(self, last_id):
+        return [dict(r) for r in self.con.execute("SELECT * FROM event_log WHERE id > ? ORDER BY id", (last_id,))]
+
+    def checksum(self):
+        """The chained checksum of the whole ledger, event by event (the last line of the backup holds the same)."""
+        sha = ""
+        for row in self._rows_after(0):
+            sha = _chain(sha, row)
+        return sha
+
+    def _to_backup(self):
+        """Append to the backup every event it does not hold yet (after a write; and at the start, for a process that died between its commit and this)."""
+        if not self.backup:
+            return
+        with open(self.backup, "a+", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            size = os.fstat(f.fileno()).st_size
+            if self._backed is None or self._backed[0] != size:
+                f.seek(0)
+                last_id, sha = 0, ""
+                for line in f:
+                    if line.strip():
+                        x = json.loads(line)
+                        last_id, sha = x["event"]["id"], x["sha256"]
+                self._backed = (size, last_id, sha)
+            _, last_id, sha = self._backed
+            new = self._rows_after(last_id)
+            for row in new:
+                sha = _chain(sha, row)
+                f.write(canon({"event": row, "sha256": sha}) + "\n")
+                last_id = row["id"]
+            if new:
+                f.flush()
+                if self._durable:
+                    os.fsync(f.fileno())
+            self._backed = (os.fstat(f.fileno()).st_size, last_id, sha)
+
+    def verify_backup(self):
+        """-> what is wrong between the backup and the ledger, readable (empty = every event is there, whole, and the checksums chain)."""
+        if not self.backup:
+            return ["there is no backup file"]
+        lines, sha = [], ""
+        with open(self.backup, encoding="utf-8") as f:
+            for n, line in enumerate((x for x in f if x.strip()), 1):
+                try:
+                    x = json.loads(line)
+                    row, said = x["event"], x["sha256"]
+                except (ValueError, KeyError, TypeError):
+                    return [f"line {n} of the backup cannot be read"]
+                sha = _chain(sha, row)
+                if sha != said:
+                    return [f"line {n} of the backup does not chain: its checksum is not the one of its event after line {n - 1}"]
+                lines.append(row)
+        ledger = self._rows_after(0)
+        out = [f"line {n} of the backup is not event {n} of the ledger" for n, (a, b) in enumerate(zip(lines, ledger), 1) if a != b][:1]
+        if len(lines) != len(ledger):
+            out.append(f"the ledger holds {len(ledger)} event(s), the backup {len(lines)}")
+        return out
+
+    # ---- the queues' age
+
+    def watch(self, now=None):
+        """-> the alert lines to send now: one per queue with an item waiting more than 15 minutes, told once while it lasts (again after the queue was clear of old items)."""
+        now, out = int(self._now() if now is None else now), []
+        self._begin()
+        try:
+            for table, col in (("inbox", "received_ts"), ("outbox", "created_ts")):
+                ages = [now - r[0] for r in self.con.execute(f"SELECT {col} FROM {table} WHERE status = 'pending'")]
+                old = [a for a in ages if a > QUEUE_ALERT_AGE]
+                told = self.con.execute("SELECT 1 FROM watch_state WHERE queue = ?", (table,)).fetchone()
+                if old and not told:
+                    out.append(f"Dum-E queue alert for Wanda: {table}: {len(old)} of {len(ages)} waiting more than {QUEUE_ALERT_AGE // 60} min, the oldest {max(old) // 60} min "
+                               f"(ledger {os.path.basename(self.path)}, {dubai(now)})")
+                    self.con.execute("INSERT INTO watch_state (queue, told_ts) VALUES (?, ?)", (table, now))
+                elif told and not old:
+                    self.con.execute("DELETE FROM watch_state WHERE queue = ?", (table,))
+            self._end()
+        except BaseException:
+            self._end(False)
+            raise
+        for line in out:
+            if self._alert:
+                self._alert(line)
+        return out
+
+
+def restore(backup, path, decide=None):
+    """Make a ledger file again from a backup alone: every line checked against its chained checksum, the events written as they were, the state computed from them. -> the number of events."""
+    if os.path.exists(path):
+        raise FileExistsError(f"{path} is there already: a restore never writes over a ledger")
+    rows, sha = [], ""
+    with open(backup, encoding="utf-8") as f:
+        for n, line in enumerate((x for x in f if x.strip()), 1):
+            x = json.loads(line)
+            sha = _chain(sha, x["event"])
+            if sha != x["sha256"]:
+                raise ValueError(f"line {n} of the backup does not chain: nothing was restored")
+            rows.append(x["event"])
+    con = _open(path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            con.executemany(f"INSERT INTO event_log (id, {', '.join(COLUMNS)}) VALUES (:id, {', '.join(':' + c for c in COLUMNS)})", rows)
+            con.execute("COMMIT")
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
+    finally:
+        con.close()
+    gw = Gateway(path, decide=decide, backup=False)
+    try:
+        gw.rebuild()
+    finally:
+        gw.close()
+    return len(rows)

@@ -57,8 +57,8 @@ class Case(unittest.TestCase):
         return {t: self.n(t) for t in ("event_log", "ticket_state", "rejected", "inbox", "outbox")}
 
 
-class D1SameEventIdTwice(Case):
-    def test_the_same_event_id_twice_is_one_row_and_the_second_answer_is_duplicate(self):
+class D1Duplicate(Case):
+    def test_duplicate_the_same_event_id_twice_is_one_row_and_the_second_answer_is_duplicate(self):
         first = self.gw.append(env())
         self.assertEqual((first["status"], first["seq"]), ("accepted", 1), first)
         before = self.counts()
@@ -67,7 +67,7 @@ class D1SameEventIdTwice(Case):
         self.assertEqual(self.counts(), before)                       # nothing written, not even a rejection
         self.assertEqual(self.n("event_log"), 1)
 
-    def test_a_duplicate_is_told_even_when_the_ticket_has_moved_on(self):
+    def test_duplicate_a_duplicate_is_told_even_when_the_ticket_has_moved_on(self):
         self.gw.append(env())
         self.gw.append(env(seq=2, kind="READY_CHECK_FAILED"))
         again = self.gw.append(env())                                 # seq 1 is stale by now: the id is known, so it is a duplicate, not a conflict
@@ -75,8 +75,8 @@ class D1SameEventIdTwice(Case):
         self.assertEqual(self.n("event_log"), 2)
 
 
-class D2SameIdOtherContent(Case):
-    def test_the_same_id_with_other_content_is_refused_and_listed_in_rejected(self):
+class D2Rejected(Case):
+    def test_rejected_the_same_id_with_other_content_is_refused_and_listed_in_rejected(self):
         self.gw.append(env())
         before = self.counts()
         got = self.gw.append(env(kind="READY_CHECK_PASSED"))          # the same source + source id, another event
@@ -92,7 +92,7 @@ class D2SameIdOtherContent(Case):
         self.assertEqual(reason, got["reason"])
         self.assertEqual(json.loads(payload)["event"], {"kind": "READY_CHECK_PASSED"})      # listed whole: what was refused can be read
 
-    def test_other_content_is_any_field_of_the_envelope_not_only_the_event(self):
+    def test_rejected_other_content_is_any_field_of_the_envelope_not_only_the_event(self):
         self.gw.append(env(result="pass", evidence="run 1"))
         for change in ({"result": "fail"}, {"evidence": "run 2"}, {"actor": "someone-else"}, {"head": "a" * 40}, {"ts": T0 - 5}):
             with self.subTest(change=change):
@@ -101,8 +101,8 @@ class D2SameIdOtherContent(Case):
         self.assertEqual(self.n("event_log"), 1)
 
 
-class D3StaleSeq(Case):
-    def test_an_append_with_a_stale_seq_is_refused_and_nothing_is_written(self):
+class D3Stale(Case):
+    def test_stale_an_append_with_a_stale_seq_is_refused_and_nothing_is_written(self):
         self.gw.append(env())
         self.gw.append(env(seq=2, kind="READY_CHECK_FAILED"))
         before = self.counts()
@@ -112,14 +112,14 @@ class D3StaleSeq(Case):
         self.assertEqual(self.counts(), before)                       # nothing written anywhere
         self.assertEqual(self.gw.state("1712")["seq"], 2)
 
-    def test_a_seq_ahead_of_the_ticket_is_a_conflict_too(self):
+    def test_stale_a_seq_ahead_of_the_ticket_is_a_conflict_too(self):
         self.gw.append(env())
         before = self.counts()
         got = self.gw.append(env(seq=3, sid="1712-x"))
         self.assertEqual((got["status"], got["last_seq"]), ("conflict", 1), got)
         self.assertEqual(self.counts(), before)
 
-    def test_two_gateways_on_one_file_only_one_of_two_racing_appends_lands(self):
+    def test_stale_two_gateways_on_one_file_only_one_of_two_racing_appends_lands(self):
         other = self.open()
         self.gw.append(env())
         a = self.gw.append(env(seq=2, sid="a"))
@@ -128,8 +128,8 @@ class D3StaleSeq(Case):
         self.assertEqual(self.n("event_log"), 2)
 
 
-class D4OnlyDumEWrites(Case):
-    def test_a_writer_that_is_not_dume_is_refused(self):
+class D4Ir2(Case):
+    def test_ir2_a_writer_that_is_not_dume_is_refused(self):
         for who in ("Scheduler", "Engine", "wanda", "dum-e", "", None):
             with self.subTest(writer=who):
                 gw = self.open(writer=who)
@@ -140,7 +140,7 @@ class D4OnlyDumEWrites(Case):
                 self.assertEqual(self.n("event_log"), before)
         self.assertEqual(self.n("ticket_state"), 0)
 
-    def test_the_database_refuses_a_row_written_around_the_gateway(self):
+    def test_ir2_the_database_refuses_a_row_written_around_the_gateway(self):
         self.gw.append(env())
         con = sqlite3.connect(self.path)
         self.addCleanup(con.close)
@@ -152,11 +152,11 @@ class D4OnlyDumEWrites(Case):
             con.execute(f"INSERT INTO event_log ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})", [row[c] for c in cols])
         self.assertEqual(self.n("event_log"), 1)
 
-    def test_one_write_path_no_other_module_inserts_into_the_ledger(self):
+    def test_ir2_one_write_path_no_other_module_inserts_into_the_ledger(self):
         holders = sorted(p.name for p in (ENGINE / "bifrost").glob("*.py") if re.search(r"INSERT\s+(OR\s+\w+\s+)?INTO\s+(event_log|ticket_state)\b", p.read_text(encoding="utf-8")))
         self.assertEqual(holders, ["dume.py"])
 
-    def test_the_ledger_is_append_only_at_the_database(self):
+    def test_ir2_the_ledger_is_append_only_at_the_database(self):
         self.gw.append(env())
         con = sqlite3.connect(self.path)
         self.addCleanup(con.close)
@@ -166,8 +166,8 @@ class D4OnlyDumEWrites(Case):
         self.assertEqual(self.n("event_log", "kind = 'TICKET_CREATED'"), 1)
 
 
-class D5FutureEvent(Case):
-    def test_an_event_11_minutes_in_the_future_is_refused_and_listed(self):
+class D5Future(Case):
+    def test_future_an_event_11_minutes_in_the_future_is_refused_and_listed(self):
         before = self.counts()
         got = self.gw.append(env(ts=T0 + 11 * MIN))
         self.assertEqual(got["status"], "rejected", got)
@@ -175,7 +175,7 @@ class D5FutureEvent(Case):
         after = self.counts()
         self.assertEqual((after["event_log"], after["rejected"]), (before["event_log"], before["rejected"] + 1))
 
-    def test_the_limit_is_10_minutes(self):
+    def test_future_the_limit_is_10_minutes(self):
         self.assertEqual(self.dume.FUTURE_LIMIT, 600)
         self.assertEqual(self.gw.append(env(ts=T0 + 600))["status"], "accepted")
         self.assertEqual(self.gw.append(env(seq=2, ts=T0 + 601))["status"], "rejected")
@@ -197,7 +197,7 @@ print(gw.replay())
 """
 
 
-class D6KillDuringReplay(Case):
+class D6Kill(Case):
     N, K = 40, 17
 
     def fill(self):
@@ -211,7 +211,7 @@ class D6KillDuringReplay(Case):
                 self.assertEqual(self.dume.queue_out(self.path, e, T0), "queued")
         self.gw.close()
 
-    def test_a_kill_in_the_middle_of_a_replay_leaves_no_half_event(self):
+    def test_kill_a_kill_in_the_middle_of_a_replay_leaves_no_half_event(self):
         self.fill()
         run = subprocess.run([sys.executable, "-c", CHILD.format(engine=str(ENGINE), k=self.K, path=self.path, now=T0)], capture_output=True, text=True, timeout=120)
         self.assertEqual(run.returncode, -signal.SIGKILL, run.stderr[-800:])
@@ -230,7 +230,7 @@ class D6KillDuringReplay(Case):
         self.assertEqual(self.n("event_log"), con.execute("SELECT count(DISTINCT event_id) FROM event_log").fetchone()[0])
         self.assertEqual(gw.replay()["applied"], 0)                    # a second replay changes nothing
 
-    def test_a_replay_is_in_the_order_the_events_came(self):
+    def test_kill_a_replay_is_in_the_order_the_events_came(self):
         self.fill()
         gw = self.open()
         gw.replay()
@@ -245,8 +245,8 @@ class D6KillDuringReplay(Case):
             self.assertEqual([r[0] for r in con.execute("SELECT seq FROM event_log WHERE ticket = ? ORDER BY id", (t,))], list(range(1, last + 1)))
 
 
-class D7RebuildEqualsLive(Case):
-    def test_a_rebuild_of_10000_events_equals_the_live_table(self):
+class D7Rebuild(Case):
+    def test_rebuild_a_rebuild_of_10000_events_equals_the_live_table(self):
         gw = self.open(durable=False, backup=False)                    # speed only: the same code path, no fsync per event
         seq = {}
         for i in range(10_000):
@@ -261,7 +261,7 @@ class D7RebuildEqualsLive(Case):
         self.assertEqual(len(live), 400)
         self.assertEqual(live, again)
 
-    def test_a_row_changed_by_hand_is_found_by_the_self_check_and_put_right_by_the_rebuild(self):
+    def test_rebuild_a_row_changed_by_hand_is_found_by_the_self_check_and_put_right_by_the_rebuild(self):
         for i in range(1, 6):
             self.gw.append(env(seq=i, kind="TICKET_CREATED" if i == 1 else "QA_CHECK_RESULT", stage=min(i, 3)))
         con = sqlite3.connect(self.path)
@@ -278,13 +278,13 @@ class D7RebuildEqualsLive(Case):
         self.assertEqual(self.gw.self_check(), [])
 
 
-class D8QueueOlderThan15Minutes(Case):
+class D8Outbox(Case):
     def queued(self, age):
         e = env(sid=f"q-{age}")
         del e["seq"]
         self.dume.queue_out(self.path, e, T0 - age)
 
-    def test_an_outbox_item_older_than_15_minutes_gives_one_alert_line(self):
+    def test_outbox_an_outbox_item_older_than_15_minutes_gives_one_alert_line(self):
         self.assertEqual(self.dume.QUEUE_ALERT_AGE, 900)
         self.queued(14 * MIN)
         self.assertEqual(self.gw.watch(), [])
@@ -300,7 +300,7 @@ class D8QueueOlderThan15Minutes(Case):
         self.assertEqual(self.gw.watch(), [])                          # told once while it lasts
         self.assertEqual(len(self.alerts), 1)
 
-    def test_the_alert_comes_again_after_the_queue_was_drained_and_grew_old_again(self):
+    def test_outbox_the_alert_comes_again_after_the_queue_was_drained_and_grew_old_again(self):
         self.queued(16 * MIN)
         self.assertEqual(len(self.gw.watch()), 1)
         self.gw.replay()
@@ -309,7 +309,7 @@ class D8QueueOlderThan15Minutes(Case):
         self.assertEqual(len(self.gw.watch()), 1)
         self.assertEqual(len(self.alerts), 2)
 
-    def test_the_inbox_is_watched_the_same_way(self):
+    def test_outbox_the_inbox_is_watched_the_same_way(self):
         e = env(sid="in-1", source="github")
         del e["seq"]
         self.gw.take_in(e, T0 - 20 * MIN)
@@ -322,13 +322,13 @@ OLD_VERSION_WORDS = ("MIGRATED", "legacy", "older code", "old log", "older versi
 OLD_SHAPE_WORDS = ("order_ref", "signed_by", "from_state", "to_state")      # the old envelope and its columns: not in the new path (db.py still serves the old door until P2)
 
 
-class D9NoOldLogVersion(Case):
+class D9Legacy(Case):
     """The ledger is rebuilt (design, "Migration"): the store P1 owns reads one log version only. The old door (ledger.py, envelope.py, replay.py) and the 8-gate machine go with P2,
     the lint's old hash with P4, the importer's MIGRATED with P11 (plan; Wanda WO-M24422 26-11 23:50); they are not in this list."""
     OWNED = ("bifrost/dume.py", "bifrost/db.py", "bifrost/roles.py", "migrations/0008_ledger_gateway.sql")
     NEW_PATH = ("bifrost/dume.py", "migrations/0008_ledger_gateway.sql")
 
-    def test_no_reference_to_an_old_log_version_is_left_in_the_store(self):
+    def test_legacy_no_reference_to_an_old_log_version_is_left_in_the_store(self):
         hits = []
         for rel in self.OWNED:
             p = ENGINE / rel
@@ -337,14 +337,14 @@ class D9NoOldLogVersion(Case):
                 hits += [f"{rel}:{n}: {w}" for w in OLD_VERSION_WORDS + (OLD_SHAPE_WORDS if rel in self.NEW_PATH else ()) if w.lower() in line.lower()]
         self.assertEqual(hits, [])
 
-    def test_an_envelope_of_the_old_shape_is_refused_not_read(self):
+    def test_legacy_an_envelope_of_the_old_shape_is_refused_not_read(self):
         old = {"ticket": "1712", "event": {"kind": "CREATED", "hash": "v1", "points": []}, "signed_by": "Head", "order_ref": "o-1", "ts": T0}
         got = self.gw.append(old)
         self.assertEqual(got["status"], "rejected", got)
         self.assertEqual(self.n("event_log"), 0)
         self.assertEqual(self.n("rejected"), 1)
 
-    def test_the_ledger_tables_hold_no_column_of_the_old_log(self):
+    def test_legacy_the_ledger_tables_hold_no_column_of_the_old_log(self):
         con = sqlite3.connect(self.path)
         self.addCleanup(con.close)
         cols = {r[1] for t in ("event_log", "ticket_state", "inbox") for r in con.execute(f"PRAGMA table_info({t})")}
@@ -374,7 +374,7 @@ class N10EnvelopeFields(Case):
         for name, change in bad.items():
             with self.subTest(name):
                 before = self.n("rejected")
-                got = self.gw.append(env(seq=2, sid=f"bad-{name}", **change) if "source_id" not in change else env(seq=2, **change))
+                got = self.gw.append(env(**{"seq": 2, "sid": f"bad-{name}", **change}))
                 self.assertEqual(got["status"], "rejected", got)
                 self.assertEqual(self.n("rejected"), before + 1)
         self.assertEqual(self.n("event_log"), 1)
