@@ -8,7 +8,7 @@ import unittest
 
 from bifrost import dume, drift_job
 
-T0 = 1_795_000_000      # 2026-11-27 about 03:46 Dubai
+T0 = 1_795_000_000      # 2026-11-18 15:06 Dubai
 HOUR = 3600
 
 
@@ -75,7 +75,7 @@ class Job(unittest.TestCase):
     def test_4_the_daily_count_and_the_unexplained_diffs_come_from_the_log(self):
         self.run_hour(Transport({"1712": {"status": "1 Ready for Build", "release": None}}, []))
         self.run_hour(Transport(None, []), hour=1)
-        got = drift_job.daily_count(self.lines(), "2026-11-27")
+        got = drift_job.daily_count(self.lines(), "2026-11-18")
         self.assertEqual((got["diffs"], got["unexplained"], got["not_checked"]), (1, 1, 1))
 
     def test_5_after_an_outage_the_audit_reads_everything_once(self):
