@@ -33,16 +33,19 @@ class Cut(unittest.TestCase):
             four = cut_plan.make_plan(snap(4), now, False, lambda a, b: True)
             self.assertFalse(four["cut"])
             self.assertIn("4 user-visible", four["reason"])
+            self.assertIn("at or before s1", four["reason"])          # counted at the chosen sha, which is picked first
             five = cut_plan.make_plan(snap(5), now, False, lambda a, b: True)
             self.assertTrue(five["cut"])
         self.assertTrue(cut_plan.make_plan(snap(1), NOON, True, lambda a, b: True)["cut"])   # cut now: fewer is enough
 
     def test_box2_newest_mergify_green_sha_never_one_without_a_mergify_run(self):
-        main = [{"sha": "new", "mergify": None}, {"sha": "red", "mergify": "failure"}, {"sha": "good", "mergify": "success"}, {"sha": "older", "mergify": "success"}]
+        main = [{"sha": "new", "mergify": None}, {"sha": "red", "mergify": "failure"}, {"sha": "nokey"}, {"sha": "wait", "mergify": "pending"},
+                {"sha": "odd", "mergify": "passed"}, {"sha": "good", "mergify": "success"}, {"sha": "older", "mergify": "success"}]
         self.assertEqual(cut_plan.make_plan(snap(5, main=main), NOON, False, lambda a, b: True)["sha"], "good")
-        none = cut_plan.make_plan(snap(5, main=[{"sha": "new", "mergify": None}]), NOON, False, lambda a, b: True)
-        self.assertFalse(none["cut"])
+        none = cut_plan.make_plan(snap(5, main=[{"sha": "new", "mergify": None}, {"sha": "nokey"}, {"sha": "wait", "mergify": "pending"}]), NOON, True, lambda a, b: True)
+        self.assertFalse(none["cut"])                                  # not even "cut now" cuts without a green sha
         self.assertIn("no Mergify-green sha", none["reason"])
+        self.assertIn("not checked is not a pass", none["reason"])
 
     def test_box3_row_merged_after_the_tagged_sha_stays_5_and_is_listed(self):
         with tempfile.TemporaryDirectory() as d:
@@ -55,11 +58,13 @@ class Cut(unittest.TestCase):
                 git("add", name)
                 git("commit", "-q", "-m", name)
                 shas.append(git("rev-parse", "HEAD"))
-            s = snap(5, main=[{"sha": shas[1], "mergify": "success"}])
+            s = snap(6, main=[{"sha": shas[1], "mergify": "success"}])
             for m in s["merges"]:
                 m["merge_sha"] = shas[0]
             s["merges"][1]["merge_sha"] = shas[2]            # merged after the tagged sha
-            plan = cut_plan.make_plan(s, NOON, False, cut_plan.git_is_ancestor(d))
+            plan = cut_plan.make_plan(s, NOON, False, cut_plan.git_is_ancestor(d), main_ref="HEAD")   # the scratch repo has no origin/main
+        self.assertTrue(plan["cut"], plan["reason"])
+        self.assertEqual((plan["sha"], plan["user_visible"]), (shas[1], 5))      # r1 merged after the sha: 6 visible, 5 count
         self.assertIn("r0", plan["released"])
         self.assertEqual(plan["stays_5"], ["r1"])
         self.assertNotIn("r1", plan["released"])
@@ -87,7 +92,7 @@ class Cut(unittest.TestCase):
             rel = ('[{"tag_name": "v1.3.0", "name": "clark 1.3.0", "draft": false, "prerelease": false, "body": "%s",'
                    ' "published_at": "2026-11-27T09:00:00Z", "assets": [{"name": "clark-1.3.0-mac.zip", "size": 5,'
                    ' "created_at": "2026-11-27T08:00:00Z"}]}]' % ("a1" * 32))
-            (d / "release.json").write_text(rel)
+            (d / "release.json").write_text(rel.replace('"draft": false', '"draft": true').replace('"published_at": "2026-11-27T09:00:00Z"', '"published_at": null'))
             gh = d / "bin" / "gh"
             gh.write_text('#!/bin/sh\ncat "%s"\n' % (d / "release.json"))
             gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
@@ -96,10 +101,28 @@ class Cut(unittest.TestCase):
             self.assertEqual(code, 0, out)
             plan = cut_plan.with_asset_check(cut_plan.make_plan(snap(5), NOON, False, lambda a, b: True), code)
             self.assertEqual(plan["steps"]["publish"], "allowed")
-            (d / "release.json").write_text(rel.replace("clark-1.3.0-mac.zip", "wrong.zip"))
+            (d / "release.json").write_text(rel.replace('"draft": false', '"draft": true').replace("clark-1.3.0-mac.zip", "wrong.zip"))
             bad, _ = cut_plan.check_assets("v1.3.0", "owner/repo", env)
             self.assertEqual(bad, 1)
             self.assertTrue(cut_plan.with_asset_check(plan, bad)["steps"]["publish"].startswith("blocked"))
+
+    def test_a_green_sha_that_is_not_on_main_is_not_picked(self):
+        main = [{"sha": "fork", "mergify": "success"}, {"sha": "good", "mergify": "success"}]
+        off_main = lambda a, b: a != "fork"                  # "fork" is on no line of main
+        plan = cut_plan.make_plan(snap(5, main=main), NOON, False, off_main)
+        self.assertEqual(plan["sha"], "good")
+        self.assertIn("fork is not on main", plan["reason"])
+        only = cut_plan.make_plan(snap(5, main=main[:1]), NOON, True, off_main)
+        self.assertFalse(only["cut"])
+        self.assertIn("fork is not on main", only["reason"])
+
+    def test_merges_after_the_chosen_sha_do_not_count_toward_the_5(self):
+        after = lambda a, b: a != "m0"                       # m0 merged after the chosen sha s1
+        plan = cut_plan.make_plan(snap(5), NOON, False, after)
+        self.assertFalse(plan["cut"])
+        self.assertEqual(plan["user_visible"], 4)
+        self.assertIn("4 user-visible", plan["reason"])
+        self.assertEqual(cut_plan.make_plan(snap(5), NOON, True, after)["stays_5"], ["r0"])
 
 
 if __name__ == "__main__":
