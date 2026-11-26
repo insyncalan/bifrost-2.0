@@ -1,7 +1,7 @@
 """P9b: the hourly drift check and the shadow verdict (Keeper off). Pure functions on plain data: no GitHub call, no ledger write, no clock (the caller gives `now`).
 Direction (design, "The ledger"): the ledger decides and GitHub follows. A board that differs is FIXED (an order for Dum-E, with a unique key so a retry never doubles);
 a GitHub fact the ledger never took in is TAKEN IN as a new event and alerted to Wanda; the ledger is never overwritten. A read that failed (None) is "NOT CHECKED",
-never "no change". Dum-E does the reading and the writing; this module only compares.
+never a pass. Dum-E does the reading and the writing; this module only compares.
 LIMITS: a card that is not on the board yet gets one BOARD_SET order per field: Dum-E must add the card (not built here). The real board read (project #3, GraphQL then REST) and the GitHub read are the caller's part (Dum-E transport, P1); nothing here ran against a real board or Keeper."""
 import json
 import os
@@ -37,7 +37,7 @@ def board_vs_ledger(board, ledger, now):
             fixes.append({"kind": "BOARD_SET", "ticket": ticket, "field": field, "value": want[field], "key": key})
             log.append({"key": key, "ticket": ticket, "field": field, "board": have, "ledger": want[field], "action": "board fixed", "explained": False, "hour": _hour(now)})
     for ticket in sorted(set(board) - set(ledger)):
-        alerts.append({"to": ["Wanda"], "ticket": ticket, "why": "a board card has no ledger row: not changed, a person must look"})
+        alerts.append({"to": ["Wanda"], "ticket": ticket, "why": "a board card has no ledger row: left as it is, a person must look"})
         log.append({"key": f"drift:{ticket}:no-ledger-row", "ticket": ticket, "field": "card", "board": board[ticket].get("status"), "ledger": None, "action": "alert", "explained": False, "hour": _hour(now)})
     return {"checked": True, "diffs": diffs, "fixes": fixes, "alerts": alerts, "log": log}
 
