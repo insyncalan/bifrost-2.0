@@ -200,12 +200,13 @@ class Gateway:
     """Dum-E's hands on the ledger file. `writer`: who this process is (only Dum-E writes, IR-2). `now`: the clock (seconds). `decide(state, envelope)`: the state after the event,
     or Refused. `backup`: the backup file (default: beside the ledger), False for none. `alert`: called with each alert line. `durable`: False only where speed matters more than a power cut."""
 
-    def __init__(self, path, *, writer=WRITER, now=time.time, decide=None, backup=None, alert=None, durable=True):
+    def __init__(self, path, *, writer=WRITER, now=time.time, decide=None, backup=None, alert=None, durable=True, catch_up=True):
         self.path, self.writer, self._now, self._decide, self._alert, self._durable = str(path), writer, now, decide or fold, alert, durable
         self.con = _open(self.path, durable)
         self.backup = None if backup is False or self.path == ":memory:" else str(backup or self.path + ".backup.jsonl")
         self._backed = None                                            # (size of the backup file, last id in it, last checksum) as this process last saw it
-        self._to_backup()
+        if catch_up:
+            self._to_backup()
 
     def close(self):
         if self.con is not None:
@@ -502,3 +503,58 @@ def restore(backup, path, decide=None):
     finally:
         gw.close()
     return len(rows)
+
+
+COMMANDS = ("selfcheck", "verify-backup", "replay", "watch", "rebuild", "checksum")
+
+
+def main(argv=None):
+    """python3 -m bifrost.dume <ledger file> <command> [--no-catch-up]. Exit 0 = clean, 1 = something to tell (each line printed), 2 = it could not run. Never makes a ledger file."""
+    import sys
+    args = list(sys.argv[1:] if argv is None else argv)
+    plain = [a for a in args if not a.startswith("--")]
+    flags = [a for a in args if a.startswith("--")]
+    if len(plain) != 2 or plain[1] not in COMMANDS or any(f != "--no-catch-up" for f in flags):
+        print(f"usage: python3 -m bifrost.dume <ledger file> <{'|'.join(COMMANDS)}> [--no-catch-up]", file=sys.stderr)
+        return 2
+    path, cmd = plain
+    if not os.path.isfile(path):
+        print(f"the ledger file {path} is not there", file=sys.stderr)
+        return 2
+    try:
+        gw = Gateway(path, catch_up=not flags)
+    except (sqlite3.Error, OSError, ValueError) as e:
+        print(f"the ledger file {path} cannot be opened: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    try:
+        if cmd == "selfcheck":
+            found = gw.self_check()
+            tickets, events = (gw.con.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("ticket_state", "event_log"))
+            print("\n".join(found) if found else f"self-check: {tickets} ticket(s), {events} event(s), no difference")
+            return 1 if found else 0
+        if cmd == "verify-backup":
+            found = gw.verify_backup()
+            events = gw.con.execute("SELECT count(*) FROM event_log").fetchone()[0]
+            print("\n".join(found) if found else f"backup: {events} event(s), checksum {gw.checksum()}, the same as the ledger")
+            return 1 if found else 0
+        if cmd == "replay":
+            res = gw.replay()
+            print("replay: " + ", ".join(f"{k} {res[k]}" for k in ("applied", "duplicate", "rejected", "conflict")))
+            return 1 if res["rejected"] or res["conflict"] else 0
+        if cmd == "watch":
+            lines = gw.watch()
+            for line in lines:
+                print(line)
+            return 1 if lines else 0
+        if cmd == "rebuild":
+            live, again = gw.rebuild()
+            print(f"rebuild: {len(again)} ticket(s), {'the same as before' if live == again else 'the table was different and is put right'}")
+            return 0 if live == again else 1
+        print(gw.checksum())
+        return 0
+    finally:
+        gw.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -486,5 +486,65 @@ class N14WorkState(Case):
         self.assertEqual(self.gw.state("1712")["stage"], 3)
 
 
+class N15Commands(Case):
+    """The entry points the tower's hourly job and the watcher call: python3 -m bifrost.dume <ledger file> <command>. Exit 0 = clean, 1 = something to tell (each line printed), 2 = it could not run."""
+
+    def run_cmd(self, *args):
+        r = subprocess.run([sys.executable, "-m", "bifrost.dume", *args], cwd=str(ENGINE), capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout.splitlines(), r.stderr
+
+    def test_selfcheck_is_exit_0_when_clean_and_exit_1_with_the_lines_when_not(self):
+        self.gw.append(env(stage=2))
+        self.gw.close()
+        self.assertEqual(self.run_cmd(self.path, "selfcheck")[:2], (0, ["self-check: 1 ticket(s), 1 event(s), no difference"]))
+        con = sqlite3.connect(self.path)
+        con.execute("UPDATE ticket_state SET stage = 5")
+        con.commit()
+        con.close()
+        code, out, _ = self.run_cmd(self.path, "selfcheck")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("ticket 1712: stage live 5 != recomputed 2", out[0])
+
+    def test_verify_backup_and_checksum(self):
+        self.gw.append(env())
+        want = self.gw.checksum()
+        self.gw.close()
+        self.assertEqual(self.run_cmd(self.path, "verify-backup")[:2], (0, [f"backup: 1 event(s), checksum {want}, the same as the ledger"]))
+        os.remove(self.path + ".backup.jsonl")
+        Path(self.path + ".backup.jsonl").write_text("", encoding="utf-8")
+        con = sqlite3.connect(self.path)                               # the backup falls behind only when somebody removes it: the command says so, it does not write it again
+        con.close()
+        code, out, _ = self.run_cmd(self.path, "verify-backup", "--no-catch-up")
+        self.assertEqual((code, out), (1, ["the ledger holds 1 event(s), the backup 0"]))
+
+    def test_watch_prints_the_alert_line_once(self):
+        e = env(sid="late")
+        del e["seq"]
+        self.dume.queue_out(self.path, e, int(__import__("time").time()) - 20 * MIN)
+        self.gw.close()
+        code, out, _ = self.run_cmd(self.path, "watch")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 1, out)
+        self.assertRegex(out[0], r"outbox: 1 of 1 waiting more than 15 min, the oldest 20 min")
+        self.assertEqual(self.run_cmd(self.path, "watch")[:2], (0, []))
+
+    def test_replay_prints_its_counts(self):
+        e = env(sid="q1", ts=int(__import__("time").time()) - 5)
+        del e["seq"]
+        self.dume.queue_out(self.path, e, e["ts"])
+        self.gw.close()
+        self.assertEqual(self.run_cmd(self.path, "replay")[:2], (0, ["replay: applied 1, duplicate 0, rejected 0, conflict 0"]))
+        self.assertEqual(self.n("event_log"), 1)
+
+    def test_a_file_that_is_not_there_or_a_command_that_is_not_one_is_exit_2_and_makes_no_file(self):
+        missing = os.path.join(self.dir.name, "nothing.db")
+        code, out, err = self.run_cmd(missing, "selfcheck")
+        self.assertEqual((code, out), (2, []))
+        self.assertIn("is not there", err)
+        self.assertFalse(os.path.exists(missing))
+        self.assertEqual(self.run_cmd(self.path, "delete-everything")[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
