@@ -281,6 +281,8 @@ Dum-E never decides a stage, judges or edits a ticket: the engine decides, Dum-E
 
 ## The state engine
 
+**Technology (Alan 26-11):** the store is Python + SQLite (standard library). Transitions are decided by **XState v5, pinned 5.33.4**, generated from the transition list. XState runs as a **script per decision**, not a long-lived worker: Python calls `node decide.mjs` with the stored state and the event, and gets back the next state or a refusal; a batch mode takes many events in one call for replays. No daemon to keep alive. **One Node version, pinned, on every box.**
+
 The engine holds one state per ticket and moves it only on an **event**. Nothing is typed into a stage: every move is an event the engine checks against the rules file. Every event carries the same fields (check results also carry their **run id and finish time**; the newest result per head wins, so a late result from an older run never overwrites a rerun; Alan 26-11): **ticket, sequence number, event id (source + source id), event name, stage, head sha (when there is a PR), actor (from the login, never typed: IR-1), time (Dubai), result (pass / fail / not checked), evidence (command, log line or link), and the OUTSIDE_PIPELINE flag when it applies**. Each event is one log line and one ledger append, written by Dum-E; the ticket panel shows them as today.
 
 **States:** 0 Backlog · 1 Ready for Build · 2 Build · 3 QA · 4 Ready to Merge (sub-state: Rework) · 5 Merged · 6 Released (sub-state: Released, done-check failed) · Reverted after release (end). Beside the state each ticket carries a **work-state**: active, hold (with actor and reason), escalated (to whom).
