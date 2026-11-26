@@ -56,7 +56,8 @@ class Cut(unittest.TestCase):
                 git("commit", "-q", "-m", name)
                 shas.append(git("rev-parse", "HEAD"))
             s = snap(5, main=[{"sha": shas[1], "mergify": "success"}])
-            s["merges"][0]["merge_sha"] = shas[0]
+            for m in s["merges"]:
+                m["merge_sha"] = shas[0]
             s["merges"][1]["merge_sha"] = shas[2]            # merged after the tagged sha
             plan = cut_plan.make_plan(s, NOON, False, cut_plan.git_is_ancestor(d))
         self.assertIn("r0", plan["released"])
@@ -83,20 +84,20 @@ class Cut(unittest.TestCase):
             (d / "stub" / "clark" / "updates.py").write_text(
                 "SIGNATURE_SUFFIX = '.sig'\nclass UpdateError(Exception):\n    key = 'x'\n"
                 "def signature_required(key=None, version=None):\n    return False\n")
-            rel = ('[{"tag_name": "v1.0.1", "name": "clark 1.0.1", "draft": false, "prerelease": false, "body": "%s",'
-                   ' "published_at": "2026-11-27T09:00:00Z", "assets": [{"name": "clark-1.0.1-mac.zip", "size": 5,'
+            rel = ('[{"tag_name": "v1.3.0", "name": "clark 1.3.0", "draft": false, "prerelease": false, "body": "%s",'
+                   ' "published_at": "2026-11-27T09:00:00Z", "assets": [{"name": "clark-1.3.0-mac.zip", "size": 5,'
                    ' "created_at": "2026-11-27T08:00:00Z"}]}]' % ("a1" * 32))
             (d / "release.json").write_text(rel)
             gh = d / "bin" / "gh"
             gh.write_text('#!/bin/sh\ncat "%s"\n' % (d / "release.json"))
             gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
             env = {"PATH": str(d / "bin") + os.pathsep + os.environ["PATH"], "PYTHONPATH": str(d / "stub")}
-            code, out = cut_plan.check_assets("v1.0.1", "owner/repo", env)
+            code, out = cut_plan.check_assets("v1.3.0", "owner/repo", env)
             self.assertEqual(code, 0, out)
             plan = cut_plan.with_asset_check(cut_plan.make_plan(snap(5), NOON, False, lambda a, b: True), code)
             self.assertEqual(plan["steps"]["publish"], "allowed")
-            (d / "release.json").write_text(rel.replace("clark-1.0.1-mac.zip", "wrong.zip"))
-            bad, _ = cut_plan.check_assets("v1.0.1", "owner/repo", env)
+            (d / "release.json").write_text(rel.replace("clark-1.3.0-mac.zip", "wrong.zip"))
+            bad, _ = cut_plan.check_assets("v1.3.0", "owner/repo", env)
             self.assertEqual(bad, 1)
             self.assertTrue(cut_plan.with_asset_check(plan, bad)["steps"]["publish"].startswith("blocked"))
 
