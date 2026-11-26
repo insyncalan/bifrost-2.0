@@ -97,7 +97,7 @@ Then all must be true:
 **The build loop** (one owning lead and its builder agent):
 1. **Gather:** read the ticket, its 10-15 test cases and the files it touches.
 2. **Act:** write the named tests first, failing on main; then write the code.
-3. **Verify = pre-CI (scripts only, never a model opinion; Alan 26-11).** One command, `dev/tools/pre_ci.py`, run under `loadgate.sh -p 70` (RULES 29), target under 5 minutes, same checks as CI so local green means CI green: (1) `ci_scan.py`; (2) the test-honesty and scope scripts; (3) the ticket's named tests; (4) the affected tests (test files for the changed files); (5) the Python 3.9 compile check (see the Python note in QA); (6) the smoke suite. PR size is logged for information only, never blocks. Dum-E records the result with the head sha. The 04:00 retro tracks the **first-time CI pass rate** per lead.
+3. **Verify = pre-CI (scripts only, never a model opinion; Alan 26-11).** One command, `dev/tools/pre_ci.py`, run under `loadgate.sh -p 70` (RULES 29), target under 5 minutes, same tools as CI, so local green should mean CI green: (1) `ci_scan.py`; (2) the test-honesty and scope scripts; (3) the ticket's named tests; (4) the affected tests (test files for the changed files); (5) the Python 3.9 compile check (see the Python note in QA); (6) the smoke suite. PR size is logged for information only, never blocks. Dum-E records the result with the head sha. The daily retro (feed by 04:00, cut 05:00) tracks the **first-time CI pass rate** per lead.
 4. **Action:** pass → open the PR (exit check below). Fail → fix and verify again, at most **3 rounds**; still failing after 3 → escalate to Jarvis & Wanda.
 
 ### Build progress: the sweep sees it every hour, measures every 2 hours
@@ -130,7 +130,7 @@ CI does not run at Build exit: pre-CI is the exit gate and CI runs once, in QA, 
 |---|---|
 | Gather | ticket, 10-15 test cases, files touched; every hour the five progress measures |
 | Act | named tests first (failing on main), then code |
-| Verify | named tests and smoke suite green, scan clean, command and result recorded by Dum-E; movement = passing named tests up (commits secondary) |
+| Verify | pre-CI green on the head (all six checks), command and result recorded by Dum-E; movement = passing named tests up (commits secondary) |
 | Action | pass → PR, exit check, QA. Fail → fix, up to 3 rounds, then Jarvis and Wanda. Two logs with no movement, or 8 hours in Build → stop, branch deleted (work bundled), back to Ready for Build; a second stop → Backlog to be split |
 
 ---
@@ -194,7 +194,7 @@ Every parallel check is logged exactly as today's ticket panel shows it: one lin
 The merge specialist fixes the merge problem and resubmits. Limits:
 - Only files already in the PR are touched.
 - No test is deleted, skipped or weakened (the test-honesty script runs again).
-- Full CI runs again on the fixed head; a fresh reader reads **only the fix diff**.
+- The named and affected tests run again on the fixed head (the full suite runs in the Mergify run); a fresh reader reads **only the fix diff**.
 - Pass → back into the Mergify queue.
 - **If the fix needs a real feature change:** stop and report to Wanda (FEATURE_CHANGE_NEEDED; the row is put on hold); Wanda or Alan decides what happens: back to the build lead, or the other route: **Wanda or Alan sends it back to Backlog as a new ticket** (Alan 26-11). Nothing moves until they decide. A decision still waiting after 24 hours → escalate to Jarvis.
 - Rework queue over 5 tickets → escalate to Jarvis (the specialist must not become a bottleneck).
@@ -212,7 +212,7 @@ Every step is logged like QA: one line per check, pass / fail / not checked, hea
 |---|---|
 | Gather | QA result lines, the Mergify queue state, main |
 | Act | queue label (engine orders, Dum-E adds); Mergify combined CI run and merge; Rework fixes when needed |
-| Verify | merge commit recorded by Dum-E's collector; in Rework: test-honesty script, full CI, read of the fix diff |
+| Verify | merge commit recorded by Dum-E's collector; in Rework: test-honesty and scope scripts, named and affected tests, read of the fix diff |
 | Action | merged → Merged. Conflict or red → Rework → back to the queue. Feature change needed → hold, Wanda or Alan decides; 24 hours waiting → Jarvis |
 
 ### The merge specialist role
@@ -246,7 +246,7 @@ Source: release-process-critical-review-26-11.md (same folder).
 ### Loop table: Merged → Released
 | Step | What |
 |---|---|
-| Gather | merged rows, main's green runs, the last tag |
+| Gather | merged rows, the Mergify run results, the last tag |
 | Act | midday and midnight: pick the green sha, tag, build, publish (one script); Dum-E records each event |
 | Verify | `git merge-base --is-ancestor <merge_sha> <tag>` per row; release assets check |
 | Action | in the tag → Released (or Released, done-check failed + P0 ticket). Not in the tag → stays Merged, listed; escalated only if its sha is an ancestor of the cut sha |
