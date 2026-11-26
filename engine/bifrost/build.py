@@ -5,9 +5,14 @@ A fact that was not gathered (None) fails its check as "not checked": never a pa
 
 Design: "Stage 1 Ready for Build -> 2 Build", "Build progress", "Stage 2 Build -> 3 QA". The engine rows are T05 to T13 of rules/transitions.json.
 LIMITS: the entry check trusts the facts it is given (who gathers the open PR diffs and the queue is the caller's part); the tests-first proof and the count of named
-tests passing are records made by the caller's runs, read here, not run here; the pre-CI record is read as <folder>/<head sha>.json holding head and result."""
+tests passing are records made by the caller's runs, read here, not run here; the pre-CI record is read as <folder>/<head sha>.json holding head and result.
+The measures read the branch in the clone they are given (the caller fetches first; a branch that is not there is logged "not checked", it is not "no movement").
+lines_changed is the diff against the base, so lines a merge of main brought in are counted; the movement rule does not use it. The sweep's envelopes of one
+hour are queued once: a second sweep of the same hour with other numbers has the same ids and the ledger refuses it. An entry check of the same ticket in the
+same second has the same id. The number of named tests (the design says 10 to 15) is the Ready lint's part, not checked here."""
 import json
 import os
+import re
 import subprocess
 
 from . import sweep as _sweep
@@ -18,12 +23,26 @@ REASON = {"queue_order": "blocked", "dependencies": "blocked", "file_clash": "cl
 FRESH_DAYS, ROUNDS, DAY = 7, 3, 86400
 ROUND_KINDS = ("BUILD_EXIT_CHECKED", "PRE_CI_RECORDED")
 NOT_CHECKED = "not checked: "
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
+
+
+def _sha(x):
+    return isinstance(x, str) and bool(SHA.match(x))
+
+
+def _ref(x):
+    """A branch name or sha that came from a ticket or a ledger row, checked before git sees it: it never starts with "-" and holds no space."""
+    if not isinstance(x, str) or not REF.match(x) or ".." in x:
+        raise RuntimeError(f"not a branch name or sha: {str(x)[:40]!r}")
+    return x
 
 
 def _rank(t):
     """Queue order: priority (P0 first), then release (1.3 before 1.10), then the ticket number."""
     release = tuple(int(p) if p.isdigit() else 10 ** 6 for p in str(t.get("release") or "").split(".")) or (10 ** 6,)
-    return (str(t.get("priority") or "P9"), release, int(t["id"]) if str(t["id"]).isdigit() else 10 ** 9)
+    prio = str(t.get("priority") or "").lstrip("Pp")
+    return (int(prio) if prio.isdigit() else 10 ** 6, release, int(t["id"]) if str(t["id"]).isdigit() else 10 ** 9)
 
 
 def entry_check(f):
@@ -49,13 +68,15 @@ def entry_check(f):
             no("dependencies", "not merged yet: " + ", ".join(map(str, waits)))
     if f.get("in_flight") is None:
         no("file_clash", NOT_CHECKED + "the files of the open PRs were not read", "blocked")
+    elif not t.get("files"):
+        no("file_clash", NOT_CHECKED + "the ticket names no files", "blocked")
     else:
         mine = set(t.get("files") or [])
         clash = sorted({f"{o['ticket']}: {p}" for o in f["in_flight"] if str(o["ticket"]) != str(t["id"]) for p in set(o.get("files") or []) & mine})
         if clash:
             no("file_clash", "same files as a ticket in Build, QA or Ready to Merge: " + "; ".join(clash))
-    if f.get("main_changed") is None or t.get("ready_since") is None:
-        no("freshness", NOT_CHECKED + "main's changes or the ticket's age were not read", "blocked")
+    if f.get("main_changed") is None or not isinstance(t.get("ready_since"), (int, float)) or t["ready_since"] > f["now"]:
+        no("freshness", NOT_CHECKED + "main's changes or the ticket's age were not read (a Ready time ahead of now is not an age)", "blocked")
     else:
         why = []
         if f["now"] - t["ready_since"] > FRESH_DAYS * DAY:
@@ -67,7 +88,7 @@ def entry_check(f):
             no("freshness", NOT_CHECKED + "the Ready lint is due again (" + "; ".join(why) + ") and did not run", "blocked")
         elif why and f["lint"] is not True:
             no("freshness", "the Ready lint failed when run again (" + "; ".join(why) + ")")
-    owners = t.get("owners") or []
+    owners = sorted({str(o).strip() for o in t.get("owners") or []} - {""})
     if len(owners) != 1:
         no("one_owner", f"the claim names {len(owners)} owners, it must name one")
     if not t.get("hash") or t.get("hash") != t.get("ready_hash"):
@@ -103,11 +124,14 @@ def _git(repo, *args, ok=(0,)):
 def measures(repo, branch, base, tests_passing, last_head=None):
     """The five measures, by script: (1) the branch exists, (2) named tests passing (the caller's run), (3) commits since the last log, (4) lines changed against
     the base, (5) the time of the last commit. `head` is kept so the next log can count from it. A git that cannot answer raises: the sweep logs "not checked"."""
+    branch, base, since = _ref(branch), _ref(base), _ref(last_head or base)
     code, head = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", ok=(0, 1))
     if code:
         _git(repo, "rev-parse", "--git-dir")                           # not a repository at all is an error, not a missing branch
-        return {"branch_exists": False, "tests_passing": tests_passing, "commits": 0, "lines_changed": 0, "last_commit_ts": None, "head": None}
-    commits = int(_git(repo, "rev-list", "--count", f"{last_head or base}..{head}")[1])
+        # the branch is not in this clone (measure 1 says so): nothing else was measured, so the count of tests is None and the sweep logs "not checked"
+        return {"branch_exists": False, "tests_passing": None, "commits": 0, "lines_changed": 0, "last_commit_ts": None, "head": None}
+    # the builder's own commits: what a merge of main brought in is not movement
+    commits = int(_git(repo, "rev-list", "--count", "--first-parent", "--no-merges", f"{since}..{head}")[1])
     stat = _git(repo, "diff", "--shortstat", f"{base}...{head}")[1]
     lines = sum(int(part.split()[0]) for part in stat.split(",") if "insertion" in part or "deletion" in part)
     return {"branch_exists": True, "tests_passing": tests_passing, "commits": commits, "lines_changed": lines,
@@ -138,7 +162,7 @@ def progress_measure(repo, ledger, tests_passing):
 def stop_build(repo, ticket, bundle_dir, branch=None):
     """The stop, the part done on this box: the work is bundled for reference. -> {"bundle", "branch", "head", "delete_branch": True}.
     The branch itself is deleted by Dum-E on GitHub after this; a bundle that cannot be made or read back raises, and then nothing is deleted."""
-    branch = branch or f"row-{ticket}"
+    branch = _ref(branch or f"row-{ticket}")
     head = _git(repo, "rev-parse", "--verify", f"refs/heads/{branch}")[1]
     os.makedirs(bundle_dir, exist_ok=True)
     path = os.path.join(os.path.abspath(bundle_dir), f"{branch}-{head[:8]}.bundle")
@@ -148,14 +172,22 @@ def stop_build(repo, ticket, bundle_dir, branch=None):
 
 
 def carry_out(env, repo, bundle_dir):
-    """What Dum-E does with a sweep envelope before writing it: a BUILD_STOPPED gets its bundle (made now) and the order to delete the branch."""
+    """What Dum-E does with a sweep envelope before writing it: a BUILD_STOPPED gets its bundle (made now) and the order to delete the branch.
+    A bundle that cannot be made stops nothing: the answer is a SWEEP_NOT_CHECKED envelope with its own id, so the stop stays owed and the next sweep
+    hands it over again; the other envelopes of the sweep are written all the same."""
     if env["event"].get("kind") != "BUILD_STOPPED":
         return env
-    return dict(env, event=dict(env["event"], **stop_build(repo, env["ticket"], bundle_dir)))
+    try:
+        return dict(env, event=dict(env["event"], **stop_build(repo, env["ticket"], bundle_dir)))
+    except Exception as e:
+        return dict(env, source_id=env["source_id"] + ":no-bundle", result="not checked",
+                    event={"kind": "SWEEP_NOT_CHECKED", "error": f"BUILD_STOPPED not carried out, no bundle: {type(e).__name__}: {str(e)[:200]}"})
 
 
 def pre_ci_record(folder, head):
     """The pre-CI record of exactly this head (<folder>/<head>.json), or None: no record, unreadable, or one that names another head."""
+    if not _sha(head):
+        return None
     try:
         with open(os.path.join(folder, f"{head}.json"), encoding="utf-8") as f:
             rec = json.load(f)
@@ -171,8 +203,10 @@ def exit_check(f):
     def no(check, why):
         bad.append({"check": check, "why": why})
 
-    sig = f.get("ready_for_qa")
-    if not sig:
+    sig, known = f.get("ready_for_qa"), _sha(head)                      # no head is never a match: None equals None proves nothing
+    if not known:
+        no("done_signal", NOT_CHECKED + "the head is not a full sha")
+    elif not sig:
         no("done_signal", "the PR is not marked Ready for QA")
     elif sig.get("head") != head:
         no("done_signal", f"Ready for QA was given on {str(sig.get('head'))[:8]}, not on this head")
@@ -188,25 +222,29 @@ def exit_check(f):
     run = f.get("base_run")
     if not run or not named:
         no("tests_first", NOT_CHECKED + "the named tests were not run on the base sha")
+    elif not _sha(f.get("base_sha")):
+        no("tests_first", NOT_CHECKED + "the base sha is not known")
     elif run.get("sha") != f.get("base_sha"):
         no("tests_first", f"the proof ran on {str(run.get('sha'))[:8]}, not on the base {str(f.get('base_sha'))[:8]}")
     else:
         results = run.get("results") or {}
         passing = [t for t in named if results.get(t) == "pass"]
-        unknown = [t for t in named if results.get(t) not in ("pass", "fail")]
+        unknown = [t for t in named if results.get(t) not in ("pass", "fail", "error")]      # an error on the base (the module is not there yet) is a test that does not pass there
         if passing:
             no("tests_first", "pass on the base already: " + ", ".join(passing))
         elif unknown:
             no("tests_first", NOT_CHECKED + "no result on the base for: " + ", ".join(unknown))
     rec = f.get("pre_ci")
-    if not rec:
+    if not known:
+        no("pre_ci_green", NOT_CHECKED + "the head is not a full sha")
+    elif not rec:
         no("pre_ci_green", "no pre-CI record for this head")
     elif rec.get("head") != head:
         no("pre_ci_green", f"the pre-CI record is of {str(rec.get('head'))[:8]}, an other head")
     elif rec.get("result") != "pass":
         no("pre_ci_green", f"pre-CI on this head: {rec.get('result')}")
     scan = f.get("scan")
-    if not scan or scan.get("head") != head:
+    if not known or not scan or scan.get("head") != head:
         no("scan_clean", NOT_CHECKED + "no scan result for this head")
     elif scan.get("result") != "clean":
         no("scan_clean", f"the scan: {scan.get('result')}")
@@ -219,10 +257,11 @@ def exit_envelope(ticket, check, head, ts):
                 head=head, result=check["result"])
 
 
-def round_limit(ticket, events, ts):
-    """`events`: the ticket's event bodies since its branch was cut, oldest first. Three failed rounds (a failed pre-CI, a failed exit check) -> the
-    BUILD_ROUND_LIMIT_HIT envelope for Jarvis and Wanda; fewer -> None."""
+def round_limit(ticket, events, build, ts):
+    """`events`: the ticket's event bodies since its branch was cut, oldest first; `build`: what names this build of the ticket (the id or time of its
+    BRANCH_CREATED). Three failed rounds (a failed pre-CI, a failed exit check) -> the BUILD_ROUND_LIMIT_HIT envelope for Jarvis and Wanda; fewer -> None.
+    One escalation per build: a fourth failure gives the same id, which the ledger takes once."""
     rounds = sum(1 for e in events if e.get("kind") in ROUND_KINDS and e.get("result") == "fail")
     if rounds < ROUNDS:
         return None
-    return _env(ticket, f"{ticket}:round-limit:{rounds}", ts, {"kind": "BUILD_ROUND_LIMIT_HIT", "rounds": rounds, "to": ["Jarvis", "Wanda"]})
+    return _env(ticket, f"{ticket}:round-limit:{build}", ts, {"kind": "BUILD_ROUND_LIMIT_HIT", "rounds": rounds, "to": ["Jarvis", "Wanda"]})
