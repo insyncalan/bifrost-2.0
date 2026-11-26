@@ -2,7 +2,7 @@
 Direction (design, "The ledger"): the ledger decides and GitHub follows. A board that differs is FIXED (an order for Dum-E, with a unique key so a retry never doubles);
 a GitHub fact the ledger never took in is TAKEN IN as a new event and alerted to Wanda; the ledger is never overwritten. A read that failed (None) is "NOT CHECKED",
 never "no change". Dum-E does the reading and the writing; this module only compares.
-LIMITS: the real board read (project #3, GraphQL then REST) and the GitHub read are the caller's part (Dum-E transport, P1); nothing here ran against a real board or Keeper."""
+LIMITS: a card that is not on the board yet gets one BOARD_SET order per field: Dum-E must add the card (not built here). The real board read (project #3, GraphQL then REST) and the GitHub read are the caller's part (Dum-E transport, P1); nothing here ran against a real board or Keeper."""
 import json
 import os
 
@@ -32,7 +32,7 @@ def board_vs_ledger(board, ledger, now):
             have = (card or {}).get(field)
             if want[field] is None or have == want[field]:
                 continue
-            key = f"drift:{ticket}:{field}:{want[field]}:{row.get('seq')}"      # same drift, same key: the hour is not in it, so a retry of the same fix is one write
+            key = f"drift:{ticket}:{field}:{want[field]}:{row.get('seq')}:{_hour(now)}"      # same drift in the same hour = one write (a retry); a card moved back later is fixed again (next hour, new key)
             diffs.append({"ticket": ticket, "field": field, "board": have, "ledger": want[field]})
             fixes.append({"kind": "BOARD_SET", "ticket": ticket, "field": field, "value": want[field], "key": key})
             log.append({"key": key, "ticket": ticket, "field": field, "board": have, "ledger": want[field], "action": "board fixed", "explained": False, "hour": _hour(now)})
@@ -47,7 +47,11 @@ def missing_events(facts, taken, now):
     -> {"checked", "take_in": [facts to take in as new events, in order], "alerts": [to Wanda]}. A fact whose id (source + source id) is held is not touched."""
     if facts is None:
         return {"checked": False, "take_in": [], "alerts": [], "line": "NOT CHECKED: GitHub could not be read, no catch-up this hour"}
-    new = [f for f in facts if event_id(f) not in taken]
+    new, seen = [], set()
+    for f in facts:      # a fact listed twice in one read is taken in once
+        if event_id(f) not in taken and event_id(f) not in seen:
+            seen.add(event_id(f))
+            new.append(f)
     return {"checked": True, "take_in": new, "alerts": [{"to": ["Wanda"], "event_id": event_id(f), "ticket": f.get("ticket"), "why": "GitHub held an event the ledger never took in"} for f in new]}
 
 
@@ -66,12 +70,9 @@ def shadow_compare(shadow, keeper, known=None):
 def shadow_verdict(days):
     """days: [(date, number of unexplained diffs, set of drills seen that day)] oldest first. Pass: the last 7 days are all clean AND every drill was seen in them.
     One unexplained diff restarts the count (clean_days counts the days since the last bad one)."""
-    clean, seen = 0, set()
+    run = []      # the days since the last unexplained diff
     for _, n, drills in days:
-        if n:
-            clean, seen = 0, set()
-        else:
-            clean += 1
-            seen |= set(drills)
+        run = [] if n else run + [set(drills)]
+    clean, seen = len(run), set().union(*run[-CLEAN_DAYS:]) if run else set()      # the drills count only from the LAST 7 days of the clean run
     missing = [d for d in DRILLS if d not in seen]
     return {"pass": clean >= CLEAN_DAYS and not missing, "clean_days": clean, "missing_drills": missing}

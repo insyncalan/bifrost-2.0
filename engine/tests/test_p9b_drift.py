@@ -45,6 +45,12 @@ class Drift(unittest.TestCase):
         bad = days[:3] + [("30-11", 2, set())] + days[4:]
         got = drift.shadow_verdict(bad)
         self.assertEqual((got["pass"], got["clean_days"]), (False, 3))      # the bad day restarts the count: three clean days since it
+        early = [("%02d" % i, 0, {"release_cut", "force_push", "revert", "hand_merge"} if i < 3 else set()) for i in range(10)]
+        self.assertEqual((drift.shadow_verdict(early)["pass"], drift.shadow_verdict(early)["clean_days"]), (False, 10))      # drills only on days 0-2 of 10 clean days: not in the last 7
+        self.assertEqual(drift.board_vs_ledger({"1712": {"status": "1 Ready for Build", "release": "1.4"}}, LEDGER, NOW + 7200)["fixes"][0]["key"] != drift.board_vs_ledger(
+            {"1712": {"status": "1 Ready for Build", "release": "1.4"}}, LEDGER, NOW)["fixes"][0]["key"], True)      # a card moved back an hour later gets a new fix key
+        twice = drift.missing_events([{"source": "github", "source_id": "x:1"}] * 2, set(), NOW)
+        self.assertEqual(len(twice["take_in"]), 1)      # one fact listed twice in a read is taken in once
         self.assertIn("revert", drift.shadow_verdict([d for d in days if "revert" not in d[2]])["missing_drills"])
 
 
