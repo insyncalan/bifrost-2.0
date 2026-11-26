@@ -502,6 +502,168 @@ class N14WorkState(Case):
         self.assertEqual(self.gw.state("1712")["stage"], 3)
 
 
+class N16ReviewFindings(Case):
+    """One test per finding of the code review of head f8067be (27-11 00:10): nothing queued is lost, nothing raises where an answer is due."""
+
+    def fact(self, sid="g1", **kw):
+        e = env(sid=sid, source="github", role="GitHub", **kw)
+        del e["seq"]
+        return e
+
+    def test_a_replay_by_a_writer_that_is_not_dume_touches_no_queue_item(self):
+        self.gw.append(env())
+        self.gw.take_in(self.fact(), T0)
+        order = env(sid="o1")
+        del order["seq"]
+        self.dume.queue_out(self.path, order, T0)
+        res = self.open(writer="Wanda").replay()
+        self.assertEqual((res["applied"], res["rejected"], res["conflict"]), (0, 0, 0), res)
+        self.assertIn("IR-2", res["refused"])
+        self.assertEqual((self.n("inbox", "status = 'pending'"), self.n("outbox", "status = 'pending'")), (1, 1))
+        self.assertEqual(self.gw.replay()["applied"], 2)
+
+    def test_a_poison_item_is_listed_and_the_queue_behind_it_moves(self):
+        def decide(state, e):
+            if e["source_id"] == "bad":
+                raise KeyError("x")
+            return self.dume.fold(state, e)
+        gw = self.open(decide=decide)
+        for sid in ("bad", "good"):
+            gw.take_in(self.fact(sid), T0)
+        res = gw.replay()
+        self.assertEqual((res["applied"], res["rejected"]), (1, 1), res)
+        self.assertEqual(self.n("inbox", "status = 'rejected'"), 1)
+        self.assertEqual(self.n("rejected", "reason LIKE '%KeyError%'"), 1)
+        self.assertEqual(gw.replay(), {"applied": 0, "duplicate": 0, "rejected": 0, "conflict": 0, "waiting": 0})
+        got = gw.append(env(sid="bad"))                                # the same for a direct append: an answer, not an exception
+        self.assertEqual(got["status"], "rejected", got)
+        self.assertFalse(gw.con.in_transaction)
+
+    def test_a_decided_state_the_table_refuses_is_an_answer_and_a_row_in_rejected(self):
+        gw = self.open(decide=lambda state, e: dict(self.dume.fold(state, e), stage=9))
+        got = gw.append(env())
+        self.assertEqual(got["status"], "rejected", got)
+        self.assertEqual((self.n("event_log"), self.n("rejected")), (0, 1))
+
+    def test_a_number_json_cannot_hold_is_refused_not_raised(self):
+        for value in (float("nan"), float("inf")):
+            got = self.gw.append(env(event={"kind": "X", "v": value}))
+            self.assertEqual(got["status"], "rejected", got)
+            self.assertEqual(self.gw.take_in(self.fact(event={"kind": "X", "v": value}), T0), "rejected")
+        self.assertEqual((self.n("event_log"), self.n("inbox"), self.n("rejected")), (0, 0, 4))
+
+    def test_an_order_that_went_stale_in_the_outbox_is_listed_in_rejected(self):
+        self.gw.append(env())
+        self.dume.queue_out(self.path, env(seq=2, sid="order", kind="READY_CHECK_PASSED", stage=1), T0)
+        self.gw.take_in(self.fact(), T0)                               # a fact for the same ticket: it takes number 2 first
+        res = self.gw.replay()
+        self.assertEqual((res["applied"], res["conflict"]), (1, 1), res)
+        self.assertEqual(self.n("outbox", "status = 'failed'"), 1)
+        self.assertEqual(self.n("rejected", "reason LIKE '%engine:order%' AND reason LIKE '%not the next one%'"), 1)
+
+    def test_a_queued_event_id_with_other_content_is_refused_and_listed(self):
+        self.assertEqual(self.gw.take_in(self.fact(evidence="n=1"), T0), "queued")
+        self.assertEqual(self.gw.take_in(self.fact(evidence="n=1"), T0 + 5), "duplicate")
+        self.assertEqual(self.gw.take_in(self.fact(evidence="n=2"), T0 + 6), "rejected")
+        order = env(sid="o1")
+        del order["seq"]
+        self.assertEqual(self.dume.queue_out(self.path, order, T0), "queued")
+        self.assertEqual(self.dume.queue_out(self.path, dict(order, evidence="other"), T0), "rejected")
+        self.assertEqual((self.n("inbox"), self.n("outbox"), self.n("rejected", "reason LIKE '%other content%'")), (1, 1, 2))
+
+    def test_a_github_fact_dated_ahead_waits_in_the_inbox_and_is_recorded_when_its_time_has_come(self):
+        clock = [T0]
+        gw = self.open(now=lambda: clock[0])
+        gw.take_in(self.fact("ahead", ts=T0 + 700), T0)                # the sender's clock runs ahead
+        gw.take_in(self.fact("now"), T0)
+        res = gw.replay()
+        self.assertEqual((res["applied"], res["rejected"], res["waiting"]), (1, 0, 1), res)
+        self.assertEqual(self.n("inbox", "status = 'pending'"), 1)
+        clock[0] = T0 + 200
+        self.assertEqual(gw.replay()["applied"], 1)                    # a fact is always recorded, never refused
+        self.assertEqual(self.n("rejected"), 0)
+
+    def test_a_torn_last_line_of_the_backup_is_cut_off_and_written_again(self):
+        self.gw.append(env())
+        self.gw.append(env(seq=2, kind="HOLD_SET"))
+        self.gw.close()
+        p = Path(self.path + ".backup.jsonl")
+        whole = p.read_text(encoding="utf-8")
+        for name, text in (("half a line", whole[:-40]), ("only the newline lost", whole[:-1]), ("rubbish after the last line", whole + '{"event": {"id"')):
+            with self.subTest(name):
+                p.write_text(text, encoding="utf-8")
+                gw = self.open()
+                self.assertEqual(gw.verify_backup(), [])
+                self.assertEqual(p.read_text(encoding="utf-8"), whole)
+                gw.close()
+        p.write_text(whole[:-40], encoding="utf-8")
+        new = os.path.join(self.dir.name, "r.db")
+        self.assertEqual(self.dume.restore(str(p), new), 1)            # the whole events of a torn backup can still be restored
+
+    def test_a_backup_that_cannot_be_written_does_not_turn_a_written_event_into_an_error(self):
+        self.gw.append(env())
+        p = Path(self.path + ".backup.jsonl")
+        p.write_text("not json at all\n" + p.read_text(encoding="utf-8"), encoding="utf-8")
+        got = self.gw.append(env(seq=2, kind="HOLD_SET"))
+        self.assertEqual(got["status"], "accepted", got)
+        self.assertIn("line 1", got["backup_error"])
+        self.assertEqual(self.n("event_log"), 2)
+        self.assertEqual(len(self.alerts), 1)
+        self.assertIn("backup", self.alerts[0])
+
+    def test_an_alert_that_could_not_be_sent_is_sent_at_the_next_watch(self):
+        sent = []
+
+        def alert(line):
+            if not sent:
+                sent.append("failed")
+                raise OSError("net")
+            sent.append(line)
+        gw = self.open(alert=alert)
+        e = env(sid="late")
+        del e["seq"]
+        self.dume.queue_out(self.path, e, T0 - 20 * MIN)
+        with self.assertRaises(OSError):
+            gw.watch()
+        self.assertFalse(gw.con.in_transaction)
+        self.assertEqual(len(gw.watch()), 1)
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(gw.watch(), [])
+
+    def test_the_self_check_reads_the_table_and_the_events_in_one_snapshot(self):
+        self.gw.append(env())
+        other = self.open()
+        real = self.gw._recomputed
+
+        def with_a_write_in_between():
+            other.append(env(seq=2, kind="HOLD_SET"))                  # Dum-E writes while the check runs
+            return real()
+        self.gw._recomputed = with_a_write_in_between
+        self.assertEqual(self.gw.self_check(), [])
+        self.assertEqual(self.n("event_log"), 2)
+
+    def test_stale_of_eight_appends_racing_for_one_number_exactly_one_lands(self):
+        import threading
+        self.gw.append(env())
+        start, got = threading.Barrier(8), []
+
+        def one(i):
+            gw = self.dume.Gateway(self.path, now=lambda: T0)
+            try:
+                start.wait()
+                got.append(gw.append(env(seq=2, sid=f"race-{i}"))["status"])
+            finally:
+                gw.close()
+        threads = [threading.Thread(target=one, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(sorted(got), ["accepted"] + ["conflict"] * 7)
+        self.assertEqual(self.n("event_log"), 2)
+        self.assertEqual(self.gw.verify_backup(), [])
+
+
 class N15Commands(Case):
     """The entry points the tower's hourly job and the watcher call: python3 -m bifrost.dume <ledger file> <command>. Exit 0 = clean, 1 = something to tell (each line printed), 2 = it could not run."""
 
