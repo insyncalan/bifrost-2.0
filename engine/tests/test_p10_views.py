@@ -114,15 +114,16 @@ class P10Views(Case):
         self.assertEqual(len(res), 20)
         self.assertEqual([r["id"] for r in res], sorted(self.rows(old))[:20])
         for r in res:
-            self.assertEqual(r["differences"], ["src"], r)                                  # the old src names its source ("PR n open"); the new one is the event_log: a value difference, shown
+            self.assertEqual(r["differences"], [], r)                                       # ruling 27-11 02:11: src names its source (old "PR n open", new the event_log): by design, not a failure
+            self.assertEqual(r["by_design"]["src"]["new"], "event_log")
             self.assertEqual(sorted(r["old"]), sorted(OLD_FIELDS))
             self.assertEqual(sorted(r["new"]), sorted(OLD_FIELDS))
-            self.assertFalse(r["same"])
+            self.assertTrue(r["same"])
             self.assertIn("stage", r["by_design"])                                          # renumbered by design: listed apart, not a difference
         self.assertEqual([r["new"]["stage"] for r in res][:2], [3, 0])                       # the new stage, as the ledger holds it (no mapping from the old)
         self.rows(old)[3000]["owner"] = "changed"
         again = self.vb.side_by_side(old, new, 20)
-        self.assertEqual(again[0]["differences"], ["owner", "src"])
+        self.assertEqual(again[0]["differences"], ["owner"])
         self.assertFalse(again[0]["same"])
 
     def test_a_panel_line_has_result_head_and_time_and_a_check_with_no_result_is_not_checked(self):
@@ -178,7 +179,7 @@ class P10Views(Case):
         old = old_view(self.truth, T0)
         res = self.vb.side_by_side(old, new, 20)
         for r in res:
-            self.assertEqual(sorted(r["by_design"]), sorted(k for k in ("stage", "gh_stage") if r["old"][k] != r["new"][k]))
+            self.assertEqual(sorted(r["by_design"]), sorted(k for k in ("stage", "gh_stage", "src") if r["old"][k] != r["new"][k]))
             self.assertTrue(set(r["by_design"]).isdisjoint(r["differences"]))                    # a stage-valued field is never counted as a difference
         self.assertEqual(res[0]["by_design"]["stage"], {"old": 4, "new": 3})                         # both values shown, no mapping
         old_f = self.rows(old)[3001]
