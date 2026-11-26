@@ -1,0 +1,184 @@
+"""P9a Dum-E collector core: GitHub facts -> engine events, handed to a sink. Standard library only, no network, no credential.
+The only output is `emit(event_dict)` (the P1 store / Dum-E gateway plugs in there later). The collector decides nothing about a stage: it names the fact.
+Input is webhook-shaped items {"event": <github event name>, "delivery": <id>, "payload": {...}}; the hourly catch-up reader and the ETag poller
+hand over the same shape (a transport adapts REST reads to it), so a fact seen live and again in the catch-up is ONE event.
+Event id = source + source id ("github:" + an id taken from the fact itself, never the delivery id), so seeing a fact twice changes nothing.
+Every event: event_id, source, source_id, name, ticket, head_sha, actor, time (Dubai, +04:00), result (pass/fail/not checked), evidence, outside_pipeline.
+Check results also carry run_id, finished_at, check and `stale` (an older run on the same head than one already seen; the newest per head wins, so a late
+older result is recorded for the audit but is flagged stale and never replaces the newer one in current_checks()).
+LIMIT: row links come from the branch `row-<id>`, the title `Row <id>` or the PRs the collector has seen; a PR it cannot link gets ticket None (recorded, never dropped).
+Release published and board facts are not collected here. State is in memory (state()/load_state() for the store to persist)."""
+import re
+from datetime import datetime, timedelta, timezone
+
+SOURCE = "github"
+PIPELINE_ACTORS = ("mergify[bot]", "github-actions[bot]")   # acts by these are the pipeline's own; any other login is a hand act (OUTSIDE_PIPELINE)
+DUBAI = timezone(timedelta(hours=4))
+_ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*(\d+)", re.I)
+_REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#(\d+)", re.I)
+_REVERT_BRANCH = re.compile(r"^revert-(\d+)")
+
+
+class NotChecked(Exception):
+    """a read that failed: the answer is 'not checked'."""
+
+
+def dubai(ts):
+    """GitHub UTC stamp 2026-11-26T20:00:00Z -> 2026-11-27T00:00:00+04:00 (RULES 15)."""
+    if not ts:
+        return None
+    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(DUBAI).isoformat()
+
+
+def dubai_epoch(sec):
+    return datetime.fromtimestamp(sec, timezone.utc).astimezone(DUBAI).isoformat() if sec else None
+
+
+def _row_from(*texts):
+    for t in texts:
+        m = _ROW.search(t or "")
+        if m:
+            return m.group(1)
+    return None
+
+
+def _result(conclusion):
+    if conclusion == "success":
+        return "pass"
+    if conclusion in ("failure", "timed_out", "cancelled", "action_required", "startup_failure"):
+        return "fail"
+    return "not checked"
+
+
+class Collector:
+    def __init__(self, emit):
+        self.emit = emit
+        self.seen = set()          # event ids already handed on
+        self.pr_row = {}           # PR number -> ticket
+        self.branch_row = {}       # branch -> ticket
+        self.checks = {}           # head sha -> check name -> newest result (dict)
+
+    # ---- state for the store to keep ----
+    def state(self):
+        return {"seen": sorted(self.seen), "pr_row": dict(self.pr_row), "branch_row": dict(self.branch_row), "checks": self.checks}
+
+    def load_state(self, s):
+        self.seen, self.pr_row, self.branch_row, self.checks = set(s["seen"]), dict(s["pr_row"]), dict(s["branch_row"]), s["checks"]
+
+    def current_checks(self, head):
+        return dict(self.checks.get(head, {}))
+
+    # ---- input ----
+    def ingest(self, item):
+        h = {"pull_request": self._pr, "check_run": self._check, "push": self._push}.get(item.get("event"))
+        if h:
+            h(item.get("payload") or {})
+
+    def catch_up(self, reader, since=None):
+        """hourly catch-up: reader(since) returns webhook-shaped items; the same ingest, so repeats are dropped by id."""
+        for item in reader(since):
+            self.ingest(item)
+
+    def _put(self, source_id, name, **f):
+        eid = SOURCE + ":" + source_id
+        if eid in self.seen:
+            return None
+        self.seen.add(eid)
+        e = dict(event_id=eid, source=SOURCE, source_id=source_id, name=name, ticket=None, head_sha=None, actor=None, time=None,
+                 result="not checked", evidence=None, outside_pipeline=False)
+        e.update(f)
+        self.emit(e)
+        return e
+
+    def _row(self, pr_number=None, branch=None, *texts):
+        t = self.pr_row.get(pr_number) or self.branch_row.get(branch) or _row_from(branch, *texts)
+        return t
+
+    # ---- pull requests: ready, merge, revert ----
+    def _pr(self, p):
+        pr, act = p.get("pull_request") or {}, p.get("action")
+        n, head = pr.get("number"), (pr.get("head") or {}).get("sha")
+        branch, title = (pr.get("head") or {}).get("ref"), pr.get("title")
+        rev = _REVERT_BRANCH.match(branch or "") or (title or "").startswith("Revert ")
+        own = _row_from(branch, title) if not rev else None
+        if own:
+            self.pr_row[n] = own
+            self.branch_row[branch] = own
+        sender = (p.get("sender") or {}).get("login")
+        if act == "ready_for_review":
+            self._put("pr:%s:ready_for_review:%s:%s" % (n, head, pr.get("updated_at")), "READY_FOR_QA", ticket=self._row(n, branch, title),
+                      head_sha=head, actor=sender, time=dubai(pr.get("updated_at")), evidence=pr.get("html_url"), pr=n)
+        elif act == "closed" and pr.get("merged"):
+            by = (pr.get("merged_by") or {}).get("login") or sender
+            if rev:
+                self._revert(pr, n, by)
+            else:
+                self._put("pr:%s:merged:%s" % (n, pr.get("merge_commit_sha")), "MERGED", ticket=self._row(n, branch, title), head_sha=head, actor=by,
+                          time=dubai(pr.get("merged_at") or pr.get("updated_at")), result="pass", evidence=pr.get("merge_commit_sha"),
+                          outside_pipeline=by not in PIPELINE_ACTORS, pr=n)
+
+    def _revert(self, pr, n, by):
+        """a merged revert PR: link it to the row of the PR it reverts (seen PR, else the revert's own branch/title/body)."""
+        branch, title, body = (pr.get("head") or {}).get("ref"), pr.get("title"), pr.get("body")
+        m = _REVERTS.search(body or "") or _REVERT_BRANCH.match(branch or "")
+        orig = int(m.group(1)) if m else None
+        ticket = self.pr_row.get(orig) or _row_from(branch, title, body)
+        self._put("pr:%s:merged:%s" % (n, pr.get("merge_commit_sha")), "PR_REVERTED", ticket=ticket, head_sha=(pr.get("head") or {}).get("sha"), actor=by,
+                  time=dubai(pr.get("merged_at") or pr.get("updated_at")), result="pass", evidence=pr.get("html_url"),
+                  outside_pipeline=by not in PIPELINE_ACTORS, revert_pr=n, reverted_pr=orig)
+
+    # ---- check runs: CI and Mergify ----
+    def _check(self, p):
+        c = p.get("check_run") or {}
+        if c.get("status") != "completed":
+            return
+        head, name, run = c.get("head_sha"), c.get("name"), c.get("id")
+        prs = c.get("pull_requests") or []
+        n = prs[0].get("number") if prs else None
+        branch = (c.get("check_suite") or {}).get("head_branch")
+        mergify = (c.get("app") or {}).get("slug") == "mergify"
+        fin = c.get("completed_at")
+        cur = self.checks.setdefault(head, {}).get(name)
+        stale = bool(cur) and (cur["finished_utc"], cur["run_id"]) > (fin, run)
+        e = self._put("check_run:%s" % run, "MERGIFY_RESULT" if mergify else "CI_RESULT", ticket=self._row(n, branch), head_sha=head,
+                      actor=(p.get("sender") or {}).get("login"), time=dubai(fin), result=_result(c.get("conclusion")), evidence=c.get("html_url"),
+                      run_id=run, check=name, finished_at=dubai(fin), stale=stale, pr=n)
+        if e and not stale:
+            self.checks[head][name] = dict(run_id=run, result=e["result"], finished_at=e["finished_at"], finished_utc=fin)
+
+    # ---- pushes: HEAD_CHANGED, tags ----
+    def _push(self, p):
+        ref, after, before = p.get("ref") or "", p.get("after"), p.get("before")
+        actor = (p.get("sender") or {}).get("login") or (p.get("pusher") or {}).get("name")
+        when = dubai_epoch((p.get("repository") or {}).get("pushed_at"))
+        if ref.startswith("refs/tags/") and not p.get("deleted"):
+            tag = ref[len("refs/tags/"):]
+            self._put("tag:%s:%s" % (tag, after), "TAG_CREATED", head_sha=after, actor=actor, time=when, evidence=tag, outside_pipeline=actor not in PIPELINE_ACTORS)
+        elif ref.startswith("refs/heads/") and ref != "refs/heads/main" and not p.get("deleted"):
+            branch, forced = ref[len("refs/heads/"):], bool(p.get("forced"))
+            self._put("push:%s:%s" % (ref, after), "HEAD_CHANGED", ticket=self.branch_row.get(branch) or _row_from(branch), head_sha=after, actor=actor, time=when,
+                      evidence=after, previous_head=before, forced=forced, outside_pipeline=forced, branch=branch)
+
+
+class EtagPoller:
+    """ETag polling (the idea of the tower dume_keeper_poll.py / keeper.api): transport(path, headers) -> (status, etag, body) is injected, so this module
+    holds no credential and makes no call. 304 -> None (nothing new); 200 -> body, etag kept; any error -> NotChecked (an unread answer is never reported as nothing new)."""
+    def __init__(self, transport, etags=None):
+        self.transport, self.etags = transport, dict(etags or {})
+
+    def get(self, path):
+        headers = {"If-None-Match": self.etags[path]} if path in self.etags else {}
+        try:
+            status, etag, body = self.transport(path, headers)
+        except Exception as e:
+            raise NotChecked("%s: %s" % (path, type(e).__name__))
+        if status == 304:
+            return None
+        if status != 200:
+            raise NotChecked("%s: status %s" % (path, status))
+        if etag:
+            self.etags[path] = etag
+        return body
+
+    def state(self):
+        return dict(self.etags)
