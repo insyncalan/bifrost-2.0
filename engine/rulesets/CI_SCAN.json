@@ -1,0 +1,116 @@
+{
+  "gate": "CI_SCAN",
+  "version": 1,
+  "kind": "gate",
+  "stage_from": 2,
+  "stage_to": 3,
+  "approves": "a green ci_scan on the branch head sha, the draft point map signed by the builder, the named tests present and red on main; the acceptance-criteria verification process (to be defined by the Human) adds its evidence here",
+  "recorded_as": [
+    "head_sha",
+    "ci_scan_run",
+    "point_map_hash",
+    "red_on_main_run",
+    "signer_role",
+    "ts"
+  ],
+  "signed_by_roles": [
+    "FDE",
+    "CI"
+  ],
+  "voided_by": [
+    {
+      "event": "PR_CLOSED_UNMERGED",
+      "text": "the PR is closed unmerged; coverage is removed from every point",
+      "to_stage": 2,
+      "notify": [
+        "FDE"
+      ],
+      "blocked_by": "PR closed unmerged",
+      "source": "page"
+    },
+    {
+      "event": "POINTS_VERSION_CHANGED",
+      "text": "a new points_version makes the work stale-spec",
+      "to_stage": 0,
+      "notify": [
+        "FDE",
+        "Head"
+      ],
+      "blocked_by": "stale-spec: points_version changed",
+      "source": "page"
+    },
+    {
+      "event": "NEW_COMMIT",
+      "text": "a new head that is not a pure merge of main or an identical patch: every point row is stale",
+      "to_stage": 2,
+      "notify": [
+        "FDE"
+      ],
+      "blocked_by": "head moved: ci_scan must re-run on the new head",
+      "source": "page"
+    },
+    {
+      "event": "POINT_MAP_CHANGED",
+      "text": "the point map changed (point_map_hash differs)",
+      "to_stage": 2,
+      "notify": [
+        "FDE"
+      ],
+      "blocked_by": "point map changed after the ci_scan",
+      "source": "page"
+    },
+    {
+      "event": "TEST_RENAMED_OR_REMOVED",
+      "text": "a named test was renamed or removed: that point's row is void",
+      "to_stage": 2,
+      "notify": [
+        "FDE"
+      ],
+      "blocked_by": "named test renamed or removed: <test>",
+      "source": "page"
+    },
+    {
+      "event": "BODY_EDITED",
+      "text": "any edit to the points, words or DoD changes the hash: the stamp, scan, checks and read were given on the old text (Wanda 24-11 12:42, OQ#1 cascade)",
+      "to_stage": 0,
+      "notify": [
+        "FDE",
+        "Head",
+        "Product Manager"
+      ],
+      "blocked_by": "body changed after stamp v<old> (now v<new>)",
+      "source": "proposal"
+    }
+  ],
+  "not_voided_by": [
+    {
+      "event": "NEW_HEAD_SCAN_GREEN_MAP_SAME",
+      "text": "a commit that keeps ci_scan green on the new head with the map unchanged (needs a ci_scan recorded per head)",
+      "source": "proposal"
+    },
+    {
+      "event": "MERGE_OF_MAIN_PURE",
+      "text": "a pure merge of main with CI green (Rule 20)",
+      "source": "page"
+    },
+    {
+      "event": "NAMED_TEST_FLAKY",
+      "text": "a flaky named test blocks its point: it is marked on the row and holds the merge until NAMED_TEST_STABLE or TEST_RENAMED_OR_REMOVED; the row does not move, the ci_scan stays, nobody is told (ruling 12, 25-11, PROVISIONAL; Wanda A19 26-11 06:22)",
+      "source": "page"
+    }
+  ],
+  "loop": {
+    "stage": 2,
+    "counts": [
+      "CHASE"
+    ],
+    "same": null,
+    "cap": 2,
+    "escalate_to": "Head",
+    "resolved_by": [
+      "Head"
+    ],
+    "action": "no build output after two chases: the Head moves the ticket back to Ready to build",
+    "source": "Human 24-11 ~15:45 caps ok (Wanda section 3 of the looped-stages doc)"
+  }
+}

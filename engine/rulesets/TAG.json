@@ -1,0 +1,107 @@
+{
+  "gate": "TAG",
+  "version": 1,
+  "kind": "gate",
+  "stage_from": 7,
+  "stage_to": 7,
+  "approves": "a tag matching the exact release version (rc, beta, alpha never count), the issue closed, and the tag check that each point's file:line and test are in the tag tree; REPORT-ONLY for the first two cuts: a miss is listed to Jarvis and recorded, it does not yet lower or block the row",
+  "recorded_as": [
+    "tag",
+    "release",
+    "tag_tree_check",
+    "signer_role",
+    "ts"
+  ],
+  "signed_by_roles": [
+    "Head",
+    "Product Manager"
+  ],
+  "voided_by": [
+    {
+      "event": "TAG_CHECK_MISS",
+      "text": "a tag-check miss: the label is not set; patch release or re-label (report-only for the first two cuts)",
+      "to_stage": 7,
+      "notify": [
+        "Head"
+      ],
+      "blocked_by": "tag check miss: <point>",
+      "source": "page"
+    },
+    {
+      "event": "WRONG_TAG",
+      "text": "a wrong tag is replaced when the release is an exact patch",
+      "to_stage": 7,
+      "notify": [
+        "Head"
+      ],
+      "blocked_by": "tag does not match the release version",
+      "source": "page"
+    },
+    {
+      "event": "ISSUE_REOPENED",
+      "text": "the issue was reopened after the tag was approved: the label is withheld",
+      "to_stage": 7,
+      "notify": [
+        "Head",
+        "Product Manager"
+      ],
+      "blocked_by": "issue reopened",
+      "source": "proposal"
+    },
+    {
+      "event": "RELEASE_PULLED_BACK_TO_PRERELEASE",
+      "text": "a published release was pulled back to a pre-release: the label is withheld",
+      "to_stage": 7,
+      "notify": [
+        "Head",
+        "Product Manager"
+      ],
+      "blocked_by": "release pulled back to pre-release",
+      "source": "proposal"
+    },
+    {
+      "event": "BODY_EDITED",
+      "text": "the tag check is void, the body changed after it (Jarvis 26-11 08:38, WO-M22793): its evidence is cleared, the stage stays (a merge and a release are facts); the row is flagged and the issue close and every tag step are refused until a new DONE_CHECK by the Product Manager (APPROVE-DONECHECK) is recorded",
+      "to_stage": "stays",
+      "notify": [
+        "Head",
+        "Product Manager"
+      ],
+      "blocked_by": "done-check void: BODY_EDITED at <time>",
+      "source": "proposal"
+    },
+    {
+      "event": "SCOPE_CHANGE",
+      "text": "the tag check is void, the scope changed after it (Jarvis 26-11 08:38, WO-M22793): its evidence is cleared, the stage stays (a merge and a release are facts); the row is flagged and the issue close and every tag step are refused until a new DONE_CHECK by the Product Manager (APPROVE-DONECHECK) is recorded",
+      "to_stage": "stays",
+      "notify": [
+        "Head",
+        "Product Manager"
+      ],
+      "blocked_by": "done-check void: SCOPE_CHANGE at <time>",
+      "source": "proposal"
+    }
+  ],
+  "not_voided_by": [
+    {
+      "event": "BY_EYE_POINT_UNCHECKED",
+      "text": "BY EYE points never block the label",
+      "source": "page"
+    },
+    {
+      "event": "RELEASE_RETARGETED",
+      "text": "a reopened or partial row with an open issue re-targeted to a release with no tag yet: stage, tag and src stay",
+      "source": "page"
+    }
+  ],
+  "loop": {
+    "stage": 7,
+    "counts": [],
+    "same": null,
+    "cap": null,
+    "escalate_to": null,
+    "resolved_by": [],
+    "action": "housekeeping: recorded, never escalated",
+    "source": "Human 24-11 ~15:45 caps ok (Wanda section 3 of the looped-stages doc)"
+  }
+}

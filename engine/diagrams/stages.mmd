@@ -1,0 +1,64 @@
+stateDiagram-v2
+    S0: "0 Backlog"
+    S1: "1 Ready to build"
+    S2: "2 Building"
+    S3: "3 PR open"
+    S4: "4 In reads"
+    S5: "5 Ready to merge"
+    S6: "6 Merged"
+    S7: "7 Released"
+    S0 --> S1: LINT (FDE/Product Manager)
+    S1 --> S2: BUILDER (Head)
+    S2 --> S3: CI_SCAN (FDE/CI)
+    S3 --> S4: PT_MAP_CI (CI/FDE)
+    S4 --> S5: READ (FDE/Product Manager)
+    S5 --> S6: MERGE_ARGOS (Head)
+    S6 --> S7: DONE (Product Manager)
+    %% voids: dashed in the picture, each line of a voided_by list
+    S1 --> S0: void by BODY_EDITED [LINT]
+    S1 --> S0: void by SCOPE_CHANGE [LINT]
+    S1 --> S0: void by POINT_MARKED_PROPOSAL [LINT]
+    S1 --> S0: void by NEWER_STAMP_OTHER_HASH [LINT]
+    S1 --> S0: void by READY_CHECK_WITHDRAWN [LINT]
+    S2 --> S0: void by POINTS_EDITED [BUILDER]
+    S2 --> S0: void by BODY_EDITED [BUILDER]
+    S2 --> S1: void by BUILDER_RELEASED [BUILDER]
+    S3 --> S2: void by PR_CLOSED_UNMERGED [CI_SCAN]
+    S3 --> S0: void by POINTS_VERSION_CHANGED [CI_SCAN]
+    S3 --> S2: void by NEW_COMMIT [CI_SCAN]
+    S3 --> S2: void by POINT_MAP_CHANGED [CI_SCAN]
+    S3 --> S2: void by TEST_RENAMED_OR_REMOVED [CI_SCAN]
+    S3 --> S0: void by BODY_EDITED [CI_SCAN]
+    S4 --> S2: void by PR_CLOSED_UNMERGED [PT_MAP_CI]
+    S4 --> S3: void by NEW_COMMIT [PT_MAP_CI]
+    S4 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI]
+    S4 --> S0: void by BODY_EDITED [PT_MAP_CI]
+    S4 --> S0: void by POINTS_VERSION_CHANGED [PT_MAP_CI]
+    S4 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI]
+    S5 --> S4: void by NEW_COMMIT [READ]
+    S5 --> S2: void by PR_CLOSED_UNMERGED [READ]
+    S5 --> S4: void by READ_CHANGES [READ]
+    S5 --> S4: void by READER_FIX_PUSHED [READ]
+    S5 --> S2: void by POINT_MAP_CHANGED [READ]
+    S5 --> S0: void by SCOPE_CHANGE [READ]
+    S5 --> S0: void by BODY_EDITED [READ]
+    S5 --> S4: void by HEAD_MOVED [READ]
+    S6 --> S4: void by NEW_COMMIT [MERGE_ARGOS]
+    S6 --> S4: void by REQUIRED_CHECK_RED [MERGE_ARGOS]
+    S6 --> S5: void by PART_PR_CLOSED_UNMERGED [MERGE_ARGOS]
+    S6 --> S5: void by PART_COUNT_CHANGED [MERGE_ARGOS]
+    S6 --> S4: void by REQUIRED_CHECK_SKIPPED [MERGE_ARGOS]
+    S6 --> S4: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS]
+    S6 --> S5: void by PART_FOLLOWUP_MISSING [MERGE_ARGOS]
+    S6 --> S2: void by PR_CLOSED_UNMERGED [MERGE_ARGOS]
+    S7 --> S4: void by PR_REVERTED [DONE]
+    S7 --> S2: void by DRIFT_DETECTED [DONE]
+    S7 --> S6: void by DONE_APPROVAL_WITHDRAWN [DONE]
+    S7 --> S7: void by BODY_EDITED [DONE]
+    S7 --> S7: void by SCOPE_CHANGE [DONE]
+    S7 --> S7: void by TAG_CHECK_MISS [TAG]
+    S7 --> S7: void by WRONG_TAG [TAG]
+    S7 --> S7: void by ISSUE_REOPENED [TAG]
+    S7 --> S7: void by RELEASE_PULLED_BACK_TO_PRERELEASE [TAG]
+    S7 --> S7: void by BODY_EDITED [TAG]
+    S7 --> S7: void by SCOPE_CHANGE [TAG]

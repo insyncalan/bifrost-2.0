@@ -1,0 +1,105 @@
+{
+  "gate": "DONE",
+  "version": 1,
+  "kind": "gate",
+  "stage_from": 6,
+  "stage_to": 7,
+  "approves": "the done-check by the Product Manager (APPROVE-DONECHECK head8 by Romanoff, naming the merged head) and per-point merged_in_pr and acceptance_verified_sha; the merged PR, head sha, merge commit sha, Tests passed on that head and the read APPROVE or Rule 20 were recorded at the entry to 6 (MERGE_ARGOS) and are re-checked here; a partial row is never raised",
+  "recorded_as": [
+    "merged_pr",
+    "head_sha",
+    "merge_commit_sha",
+    "done_check_head8",
+    "per_point_evidence",
+    "signer_role",
+    "ts"
+  ],
+  "signed_by_roles": [
+    "Product Manager"
+  ],
+  "voided_by": [
+    {
+      "event": "PR_REVERTED",
+      "text": "the merged PR was reverted on main (a merged PR cannot close unmerged)",
+      "to_stage": 4,
+      "notify": [
+        "Product Manager"
+      ],
+      "blocked_by": "merged PR reverted",
+      "source": "page"
+    },
+    {
+      "event": "DRIFT_DETECTED",
+      "text": "the drift detector reopens a wrong merge",
+      "to_stage": 2,
+      "notify": [
+        "Product Manager",
+        "Head"
+      ],
+      "blocked_by": "merge drift detected",
+      "source": "proposal"
+    },
+    {
+      "event": "DONE_APPROVAL_WITHDRAWN",
+      "text": "the done-check is withdrawn, or Tests passed on the head is no longer success",
+      "to_stage": 6,
+      "notify": [
+        "Product Manager"
+      ],
+      "blocked_by": "done-check withdrawn",
+      "source": "proposal"
+    },
+    {
+      "event": "BODY_EDITED",
+      "text": "the done-check is void, the body changed after it (Jarvis 26-11 08:38, WO-M22793): its evidence is cleared, the stage stays (a merge and a release are facts); the row is flagged and the issue close and every tag step are refused until a new DONE_CHECK by the Product Manager (APPROVE-DONECHECK) is recorded",
+      "to_stage": "stays",
+      "notify": [
+        "Head",
+        "Product Manager"
+      ],
+      "blocked_by": "done-check void: BODY_EDITED at <time>",
+      "source": "proposal"
+    },
+    {
+      "event": "SCOPE_CHANGE",
+      "text": "the done-check is void, the scope changed after it (Jarvis 26-11 08:38, WO-M22793): its evidence is cleared, the stage stays (a merge and a release are facts); the row is flagged and the issue close and every tag step are refused until a new DONE_CHECK by the Product Manager (APPROVE-DONECHECK) is recorded",
+      "to_stage": "stays",
+      "notify": [
+        "Head",
+        "Product Manager"
+      ],
+      "blocked_by": "done-check void: SCOPE_CHANGE at <time>",
+      "source": "proposal"
+    }
+  ],
+  "not_voided_by": [],
+  "entry_refusals": [
+    {
+      "event": "DONE_CHECK_NAMES_OTHER_HEAD",
+      "text": "refused at the entry, nothing was approved: a done-check marker naming another head",
+      "blocked_by": "done-check names another head",
+      "source": "page"
+    },
+    {
+      "event": "PARTIAL_ROW_RAISED",
+      "text": "refused at the entry: a PARTIAL row (part x of y) is never raised to 6 or 7, and keeper rescue is forbidden for it",
+      "blocked_by": "partial row: not every part merged",
+      "source": "page"
+    }
+  ],
+  "loop": {
+    "stage": 6,
+    "counts": [
+      "SHARD_FAILED"
+    ],
+    "same": null,
+    "cap": 1,
+    "holds": false,
+    "escalate_to": "Head",
+    "resolved_by": [
+      "Head"
+    ],
+    "action": "shard failure: a P0 row in 1.3 (the existing rule); it does not hold the row",
+    "source": "Human 24-11 ~15:45 caps ok (Wanda section 3 of the looped-stages doc)"
+  }
+}

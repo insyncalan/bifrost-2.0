@@ -1,0 +1,244 @@
+{
+  "$comment": "Checked by bifrost/rulesets.py validate(); this file documents the shape.",
+  "type": "object",
+  "required": [
+    "gate",
+    "version",
+    "kind",
+    "stage_from",
+    "stage_to",
+    "approves",
+    "recorded_as",
+    "signed_by_roles",
+    "voided_by",
+    "not_voided_by"
+  ],
+  "properties": {
+    "gate": {
+      "enum": [
+        "LINT",
+        "BUILDER",
+        "CI_SCAN",
+        "PT_MAP_CI",
+        "READ",
+        "MERGE_ARGOS",
+        "DONE",
+        "TAG"
+      ]
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "kind": {
+      "enum": [
+        "gate",
+        "derived"
+      ]
+    },
+    "stage_from": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 7
+    },
+    "stage_to": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 7
+    },
+    "approves": {
+      "type": "string"
+    },
+    "recorded_as": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "signed_by_roles": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "FDE",
+          "Product Manager",
+          "Head",
+          "Human",
+          "CI"
+        ]
+      }
+    },
+    "voided_by": {
+      "type": "array",
+      "items": {
+        "required": [
+          "event",
+          "text",
+          "to_stage",
+          "notify",
+          "blocked_by",
+          "source"
+        ]
+      }
+    },
+    "not_voided_by": {
+      "type": "array",
+      "items": {
+        "required": [
+          "event",
+          "text",
+          "source"
+        ]
+      }
+    },
+    "entry_refusals": {
+      "type": "array",
+      "$comment": "optional: events refused at the entry; they voided nothing, so they are never in voided_by",
+      "items": {
+        "required": [
+          "event",
+          "text",
+          "blocked_by",
+          "source"
+        ]
+      }
+    },
+    "required_checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      },
+      "$comment": "optional: the required check names (from engine.CONFIG; PT_MAP_CI 3 to 4)"
+    },
+    "size_band": {
+      "type": "object",
+      "required": [
+        "normal_under",
+        "split_over"
+      ],
+      "properties": {
+        "normal_under": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "split_over": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "$comment": "optional: PR size band in lines (engine.CONFIG); normal_under is not above split_over"
+    },
+    "timers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "$comment": "optional: scheduler timers in hours, whole from 1; the names are those of common.CONFIG['timers'], no other"
+    },
+    "circuit_breaker": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "n",
+        "window_h",
+        "resumed_by"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "window_h": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "resumed_by": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "Head",
+              "Human"
+            ]
+          }
+        }
+      },
+      "$comment": "optional, BUILDER.json only (updated build plan item 6): null or absent = OFF"
+    },
+    "loop": {
+      "type": "object",
+      "description": "24-11 loop block: do / verify / count / cap / escalate (Anthropic loop rules). cap is written on purpose: null = a queue, never escalated.",
+      "required": [
+        "stage",
+        "counts",
+        "same",
+        "cap",
+        "action",
+        "source"
+      ],
+      "properties": {
+        "stage": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7,
+          "description": "equals the gate's stage_from"
+        },
+        "counts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "event kinds that are a FAILED verification at this stage"
+        },
+        "same": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "count per value of this event field (for example cause)"
+        },
+        "cap": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "holds": {
+          "type": "boolean",
+          "description": "25-11 ruling 7: false = the escalation holds nothing (absent: it holds the stage)"
+        },
+        "keep_until": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "25-11: a lower stage does not reset the count until the ticket reaches this stage (absent or null: any lower stage resets it)"
+        },
+        "escalate_to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "a ROLE, never a name"
+        },
+        "resolved_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "action": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

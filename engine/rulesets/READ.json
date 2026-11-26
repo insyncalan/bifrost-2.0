@@ -1,0 +1,152 @@
+{
+  "gate": "READ",
+  "version": 1,
+  "kind": "gate",
+  "stage_from": 4,
+  "stage_to": 5,
+  "approves": "READ <PR> <sha8> APPROVE points= on the head, by a reader who is not the builder; points= equals the map; stage 5 'Ready to merge' is COMPUTED, never typed: it is entered when the read is approved on the exact head (bifrost-read-approved green) and what the merge still waits for (required checks incl. Scan, mergeable state clean) is shown as the reason, not as another stage (folded from old stages 5 and 6, Alan 24-11)",
+  "recorded_as": [
+    "head_sha",
+    "reader_role_holder",
+    "points",
+    "signer_role",
+    "ts"
+  ],
+  "signed_by_roles": [
+    "FDE",
+    "Product Manager"
+  ],
+  "voided_by": [
+    {
+      "event": "NEW_COMMIT",
+      "text": "a new head that is not a pure merge of main or an identical patch",
+      "to_stage": 4,
+      "notify": [
+        "FDE",
+        "Product Manager"
+      ],
+      "blocked_by": "head moved after the read",
+      "source": "page"
+    },
+    {
+      "event": "PR_CLOSED_UNMERGED",
+      "text": "the PR is closed unmerged",
+      "to_stage": 2,
+      "notify": [
+        "FDE"
+      ],
+      "blocked_by": "PR closed unmerged",
+      "source": "page"
+    },
+    {
+      "event": "READ_CHANGES",
+      "text": "a CHANGES read keeps the row at stage 4",
+      "to_stage": 4,
+      "notify": [
+        "FDE"
+      ],
+      "blocked_by": "read requested changes",
+      "source": "page"
+    },
+    {
+      "event": "READER_FIX_PUSHED",
+      "text": "the reader fixed the code: a new head; a different reader reads the fix delta",
+      "to_stage": 4,
+      "notify": [
+        "FDE",
+        "Product Manager"
+      ],
+      "blocked_by": "fix pushed by the reader: delta read needed",
+      "source": "proposal"
+    },
+    {
+      "event": "POINT_MAP_CHANGED",
+      "text": "the PR point map changed so points= no longer equals it",
+      "to_stage": 2,
+      "notify": [
+        "FDE",
+        "Product Manager"
+      ],
+      "blocked_by": "point map changed after the read",
+      "source": "page"
+    },
+    {
+      "event": "SCOPE_CHANGE",
+      "text": "a scope change or a new points_version",
+      "to_stage": 0,
+      "notify": [
+        "FDE",
+        "Product Manager"
+      ],
+      "blocked_by": "scope changed after the read",
+      "source": "page"
+    },
+    {
+      "event": "BODY_EDITED",
+      "text": "any edit to the points, words or DoD changes the hash: the stamp, scan, checks and read were given on the old text (Wanda 24-11 12:42, OQ#1 cascade)",
+      "to_stage": 0,
+      "notify": [
+        "FDE",
+        "Head",
+        "Product Manager"
+      ],
+      "blocked_by": "body changed after stamp v<old> (now v<new>)",
+      "source": "proposal"
+    },
+    {
+      "event": "HEAD_MOVED",
+      "text": "the head sha moves",
+      "to_stage": 4,
+      "notify": [
+        "FDE"
+      ],
+      "blocked_by": "head moved",
+      "source": "page"
+    }
+  ],
+  "not_voided_by": [
+    {
+      "event": "IDENTICAL_PATCH",
+      "text": "a new head with an identical patch (same diff)",
+      "source": "page"
+    },
+    {
+      "event": "MERGE_OF_MAIN_WITH_DELTA_READ",
+      "text": "a merge of main with a delta read recorded on the new head (Rule 20)",
+      "source": "page"
+    },
+    {
+      "event": "BY_EYE_POINT_PENDING",
+      "text": "a by-eye point never blocks the read",
+      "source": "proposal"
+    },
+    {
+      "event": "MERGE_OF_MAIN_PURE",
+      "text": "a pure merge of main (Rule 20) keeps the read",
+      "source": "proposal"
+    }
+  ],
+  "entry_refusals": [
+    {
+      "event": "READER_IS_AUTHOR",
+      "text": "refused at the entry, nothing was approved: the reader is the author or the builder of the change; a different reader must read it",
+      "blocked_by": "the reader is the author or the builder: a different reader must read",
+      "source": "proposal"
+    }
+  ],
+  "loop": {
+    "stage": 4,
+    "counts": [
+      "READ_CHANGES"
+    ],
+    "same": null,
+    "cap": 2,
+    "keep_until": 5,
+    "escalate_to": "wanda",
+    "resolved_by": [
+      "wanda"
+    ],
+    "action": "two CHANGES rounds: Wanda decides",
+    "source": "Human 24-11 ~15:45 caps ok; targets: looped-stages document 24-11 19:44 section 3, newest ruling wins (Wanda 25-11 00:35, WO-M18754); keep_until: Wanda 25-11 00:58 (WO-M18826)"
+  }
+}
