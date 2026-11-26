@@ -86,6 +86,15 @@ class Entry(unittest.TestCase):
         self.assertEqual((got["result"], got["reason"], got["failing"][0]["check"]), ("fail", "blocked", "file_clash"))
         self.assertIn("not checked", got["failing"][0]["why"])
 
+    def test_entry_an_empty_fact_is_never_a_pass(self):
+        """Review finding 6: no files named, an owner with no name, a Ready time ahead of now, and P10 read as before P2."""
+        for check, change in {"file_clash": dict(files=[]), "one_owner": dict(owners=[""]), "freshness": dict(ready_since=T0 + DAY),
+                              "queue_order": dict(priority="P10", queue=[{"id": "1712", "priority": "P10", "release": "1.4"}, {"id": "1713", "priority": "P2", "release": "1.4"}])}.items():
+            with self.subTest(check):
+                got = self.build.entry_check(entry_facts(**change))
+                self.assertEqual(got["result"], "fail")
+                self.assertIn(check, [x["check"] for x in got["failing"]])
+
 
 class Progress(unittest.TestCase):
     def setUp(self):
@@ -133,7 +142,39 @@ class Progress(unittest.TestCase):
         git(self.repo, "commit", "-q", "-am", "work")
         got = self.build.measures(self.repo, "row-1712", self.base, tests_passing=4, last_head=self.base)
         self.assertEqual((got["commits"], got["lines_changed"], got["tests_passing"]), (1, 2, 4))
-        self.assertEqual(self.build.measures(self.repo, "row-9999", self.base, tests_passing=0)["branch_exists"], False)
+        gone = self.build.measures(self.repo, "row-9999", self.base, tests_passing=0)
+        self.assertEqual((gone["branch_exists"], gone["tests_passing"]), (False, None))          # nothing was measured there: the sweep reads it as not checked
+        for bad in ("--upload-pack=x", "-row", "row 1", ""):                                      # a name from a ticket never reaches git as an option (reader's condition)
+            with self.assertRaises(RuntimeError, msg=bad):
+                self.build.measures(self.repo, bad, self.base, tests_passing=0)
+        with self.assertRaises(RuntimeError):
+            self.build.measures(self.repo, "row-1712", "--all", tests_passing=0)
+
+    def test_a_merge_of_main_is_not_movement(self):
+        """Review finding 3: commits that came in from main are not the builder's."""
+        for n in range(3):
+            Path(self.repo, "m%d.txt" % n).write_text("main\n")
+            git(self.repo, "add", "-A")
+            git(self.repo, "commit", "-q", "-m", "main %d" % n)
+        git(self.repo, "checkout", "-q", "row-1712")
+        git(self.repo, "merge", "-q", "--no-ff", "-m", "merge main", "main")
+        self.assertEqual(self.build.measures(self.repo, "row-1712", self.base, tests_passing=0, last_head=self.base)["commits"], 0)
+        Path(self.repo, "a.txt").write_text("one\nmine\n")
+        git(self.repo, "commit", "-q", "-am", "work")
+        self.assertEqual(self.build.measures(self.repo, "row-1712", self.base, tests_passing=0, last_head=self.base)["commits"], 1)
+
+    def test_a_branch_this_clone_does_not_have_stops_nothing(self):
+        """Review findings 1 and 2: a branch that is not here was not measured: no reassign, no stop; a stop whose bundle cannot be made is said, the rest is written."""
+        git(self.repo, "branch", "-D", "row-1712")
+        kinds = [e["event"]["kind"] for h in (0, 2, 4) for e in self.run_sweep(h)]
+        self.assertNotIn("BUILD_REASSIGNED", kinds)
+        self.assertNotIn("BUILD_STOPPED", kinds)
+        order = {"ticket": "1712", "source": "sweep", "source_id": "1712:2:%d:4:BUILD_STOPPED:end" % T0, "stage": 2, "actor": "sweep", "role": "Sweep", "ts": T0 + 4 * H,
+                 "event": {"kind": "BUILD_STOPPED", "stop": "first", "hour": 4}, "result": "fail"}
+        got = self.build.carry_out(order, self.repo, os.path.join(self.dir.name, "bundles"))
+        self.assertEqual((got["event"]["kind"], got["result"], got["ticket"]), ("SWEEP_NOT_CHECKED", "not checked", "1712"))
+        self.assertNotEqual(got["source_id"], order["source_id"])                                # the stop itself stays owed: the next sweep hands it over again
+        self.assertEqual(self.dume.problems(got, numbered=False), [])
 
     def test_no_movement_at_2_reassigns_and_again_at_4_stops_with_the_bundle_file_present(self):
         self.run_sweep(0)
@@ -179,6 +220,8 @@ class Exit(unittest.TestCase):
         self.assertEqual(self.failing(base_run={"sha": BASE, "results": {named[0]: "fail", named[1]: "pass"}}), ("fail", ["tests_first"]))
         self.assertEqual(self.failing(base_run={"sha": OLD, "results": {t: "fail" for t in named}}), ("fail", ["tests_first"]))      # proved on another base
         self.assertEqual(self.failing(tests_in_change=named[:1]), ("fail", ["named_tests_in_change"]))
+        self.assertEqual(self.failing(base_run={"sha": BASE, "results": {named[0]: "fail", named[1]: "error"}}), ("pass", []))       # an error on the base (the module is not there yet) is not a pass
+        self.assertEqual(self.failing(base_run={"sha": BASE, "results": {named[0]: "fail", named[1]: "skipped"}}), ("fail", ["tests_first"]))
 
     def test_exit_refuses_no_green_pre_ci_record_and_one_on_an_older_sha(self):
         self.assertEqual(self.failing(pre_ci=None), ("fail", ["pre_ci_green"]))
@@ -188,6 +231,16 @@ class Exit(unittest.TestCase):
             Path(d, OLD + ".json").write_text(json.dumps({"head": OLD, "result": "pass"}))
             self.assertIsNone(self.build.pre_ci_record(d, HEAD))
             self.assertEqual(self.build.pre_ci_record(d, OLD)["result"], "pass")
+            os.mkdir(os.path.join(d, "sub"))
+            Path(d, "sub", OLD + ".json").write_text(json.dumps({"head": "../" + d + "/sub/" + OLD, "result": "pass"}))
+            self.assertIsNone(self.build.pre_ci_record(os.path.join(d, "x"), "../sub/" + OLD))    # a head is 40 hex, never a path
+
+    def test_exit_with_no_head_is_never_a_pass(self):
+        """Review finding 5: None equals None is not a match."""
+        got = self.build.exit_check(exit_facts(head=None, ready_for_qa={"head": None, "pr": 2500, "ticket": "1712"}, pre_ci={"head": None, "result": "pass"},
+                                               scan={"head": None, "result": "clean"}))
+        self.assertEqual((got["result"], [x["check"] for x in got["failing"]]), ("fail", ["done_signal", "pre_ci_green", "scan_clean"]))
+        self.assertEqual(self.failing(base_sha=None, base_run={"sha": None, "results": {t: "fail" for t in exit_facts()["named_tests"]}}), ("fail", ["tests_first"]))
 
     def test_exit_refuses_without_the_done_signal_on_this_head_or_a_clean_scan(self):
         self.assertEqual(self.failing(ready_for_qa=None), ("fail", ["done_signal"]))
@@ -196,9 +249,13 @@ class Exit(unittest.TestCase):
 
     def test_third_failed_round_hits_the_limit(self):
         rounds = [{"kind": "BUILD_EXIT_CHECKED", "result": "fail"}, {"kind": "PRE_CI_RECORDED", "result": "fail"}]
-        self.assertIsNone(self.build.round_limit("1712", rounds, ts=T0))
-        env = self.build.round_limit("1712", rounds + [{"kind": "BUILD_EXIT_CHECKED", "result": "fail"}, {"kind": "BUILD_EXIT_CHECKED", "result": "pass"}], ts=T0)
+        self.assertIsNone(self.build.round_limit("1712", rounds, build=T0, ts=T0))
+        three = rounds + [{"kind": "BUILD_EXIT_CHECKED", "result": "fail"}, {"kind": "BUILD_EXIT_CHECKED", "result": "pass"}]
+        env = self.build.round_limit("1712", three, build=T0, ts=T0)
         self.assertEqual((env["event"]["kind"], env["event"]["rounds"], env["event"]["to"]), ("BUILD_ROUND_LIMIT_HIT", 3, ["Jarvis", "Wanda"]))
+        again = self.build.round_limit("1712", three + [{"kind": "BUILD_EXIT_CHECKED", "result": "fail"}], build=T0, ts=T0 + 60)
+        self.assertEqual(again["source_id"], env["source_id"])                                   # a fourth failure is the same escalation, not a second one (review finding 9)
+        self.assertNotEqual(self.build.round_limit("1712", three, build=T0 + DAY, ts=T0)["source_id"], env["source_id"])      # a fresh build of the ticket has its own
 
 
 if __name__ == "__main__":
