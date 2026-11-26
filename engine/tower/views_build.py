@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
-"""views_build.py (Bifrost 2.0, P10): the board/panel views built from the READ side of the new ledger database (event_log and ticket_state of the P1 store). Standard library only.
-Same pages, new source: release.json carries the row fields of facts_build.derive() (id, title, stage, owner, pr, prs, closed, gh_stage, tagged, src, status, in_project, release), grouped
-by release line under `rels`, with at, asOf, phases, tags, source and meta as facts_build.build() writes them. panel.json carries, per ticket, its stage and work-state, its PR and head,
-ONE LINE PER CHECK (check, result pass / fail / not checked, head sha, time in Dubai) and the recorded moves (who, when, which event).
-A check line is the newest result for that check on the ticket's current head (finished time, then run id, then order: a late result of an older run never replaces a newer one).
-A check event with no result, or a required check that never ran, is "not checked", never pass.
-RULE (board): board Status and Release are written ONLY by Dum-E's mirror. This module writes no board field and has no code path that does: it opens the ledger read-only, makes no network
-or GitHub call, and its only writes are release.json and panel.json (temp file + rename) into the folder given on the command line. In release.json `status` is always None and
-`in_project` False: the view does not know the board; it never sets it.
-LIMIT: the old source on the tower is not reachable from tests, so "same as today" is shown against a fixture of the old view shape taken from facts_build.py, not against live data. The
-panel sections of today's page that need the state engine (why this stage, next action, gates list) are not built here (P2). The ledger state holds no title, owner, release or PR, so they are
-read from the event bodies (the newest event that names them). Stage numbers are the new ones (0 Backlog to 7 Reverted after release): in a side-by-side the stage fields are compared by kind, not by value.
-Run: python3 views_build.py --db LEDGER.db --out DIR [--required "Tests passed,nocards"]"""
+"""views_build.py (Bifrost 2.0, P10): the board/panel views built from the READ side of the new ledger database (event_log and ticket_state of the P1 store, through the accessors of readapi.py). Standard library only.
+release.json carries the row fields of facts_build.derive() (id, title, stage, owner, pr, prs, closed, gh_stage, tagged, src, status, in_project, release), grouped by release line under `rels`, with at, asOf,
+phases, tags, source and meta as facts_build.build() writes them. The ledger is rebuilt: there is NO old-to-new stage mapping. Stage numbers are the ledger's (0 to 6, and 7 = Reverted after release); stage
+names (phases, stage_name, the from/to of a move) are read from the rules file (rules/transitions.json, or the file named by BIFROST_TRANSITIONS, or the `rules=` parameter), never from a table in this module.
+The only link from the ledger to a rules state is state_key(): stage and sub_state -> the state key of the rules file ("4R" for stage 4 in Rework, the non-numeric final key after the last number for stage 7).
+panel.json carries, per ticket, its stage, work-state and head, and exactly ten `sections`: why_this_stage (the row id(s) and event of the last recorded move into the state, in the words of the rules row's
+`design` when it has them), time_in_stage (seconds, and the Dubai time since), next_action (the events the rules file allows from the state, and who may send them where the row says), pr, ci (ONE LINE PER CHECK:
+check, result pass / fail / not checked, head sha, time in Dubai), merge_state (the newest merge event), read_on_head (the newest READ result on the current head), board_status (what the mirror last wrote, if the
+ledger records it), gates (the checks the rules require, each on the current head) and history (the recorded moves: who, when, from what to what). A section the ledger or the rules file does not hold is the string
+"not checked" and `reasons[section]` says why in one line: never a guess, never an empty pass.
+A check line is the newest result for that check on the ticket's current head (finished time, then run id, then order: a late result of an older run never replaces a newer one). A check event with no result, or a
+required check that never ran, is "not checked", never pass. The gates are the names given as `required` (the rules file names no checks), plus READ and BY_EYE when the ticket has a RISK_RAISED event (the rules
+row's effect read_required / by_eye_required); a check is found by body.check; the read is the check named READ.
+RULE (board): board Status and Release are written ONLY by Dum-E's mirror. This module writes no board field and has no code path that does: it opens the ledger read-only, makes no network or GitHub call, and its
+only writes are release.json and panel.json (temp file + rename) into the folder given on the command line. In release.json `status` is always None and `in_project` False: the view does not know the board.
+LIMIT: section names follow the design sentence "The panel keeps the same sections: why this stage, time in stage, next action, PR, CI, merge state, READ on head, board Status, the GATES list, and the stage
+history of recorded moves" (docs/Bifrost 2.0 Framework Design.md, line 162); the exact old wording/layout was not compared (archive not reachable from this box). The old release.json is not reachable from tests, so
+"same fields" is shown against a fixture of the old view shape taken from facts_build.py, not against live data. In a side-by-side every field is compared by value, except the stage-valued fields (stage, gh_stage),
+which are listed apart as "values differ by design (stages renumbered, ledger rebuilt)" and never count as a failure. The ledger state holds no title, owner, release or PR, so they are read from the event bodies
+(the newest event that names them).
+Run: python3 views_build.py --db LEDGER.db --out DIR [--required "Tests passed,nocards"] [--side-by-side OLD_release.json [--rows N]]"""
 import json
 import os
 import re
@@ -22,16 +30,19 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bifrost import dume, readapi  # noqa: E402
 
-PHASES = ["Backlog", "Ready for Build", "Build", "QA", "Ready to Merge", "Merged", "Released", "Reverted after release"]
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RESULTS = ("pass", "fail", "not checked")
+NC = "not checked"
 FILES = ("release.json", "panel.json")
-VALUE_FIELDS = ("id", "title", "owner", "pr", "prs", "release")                     # compared by value in a side-by-side
-KIND_FIELDS = {"stage": int, "gh_stage": (int, type(None)), "closed": bool, "tagged": bool, "src": str, "status": (str, type(None)), "in_project": bool}   # compared by kind
+SECTIONS = ("why_this_stage", "time_in_stage", "next_action", "pr", "ci", "merge_state", "read_on_head", "board_status", "gates", "history")
+STAGE_FIELDS = ("stage", "gh_stage")                                                  # stage-valued: listed apart in a side-by-side
+BY_DESIGN = "values differ by design (stages renumbered, ledger rebuilt)"
+MERGE_EVENTS = ("MERGE_QUEUED", "MERGE_FAILED", "MERGED", "PR_REVERTED")
 HISTORY = 20
 
 
 class NotChecked(Exception):
-    """the ledger could not be read: the answer is 'not checked'."""
+    """the ledger or the rules file could not be read: the answer is 'not checked'."""
 
 
 def line_of(rel):
@@ -39,12 +50,46 @@ def line_of(rel):
     return m.group(1) if m else "none"
 
 
+def load_rules(rules=None):
+    """The rules file as transitions.mjs finds it: the argument, else BIFROST_TRANSITIONS, else rules/transitions.json."""
+    path = rules or os.environ.get("BIFROST_TRANSITIONS") or os.path.join(ROOT, "rules", "transitions.json")
+    try:
+        with open(path, encoding="utf8") as f:
+            r = json.load(f)
+        r["states"], r["rows"]
+    except Exception as e:
+        raise NotChecked("rules file unreadable (%s)" % str(e)[:100])
+    return r
+
+
+def phases(rules):
+    """The stage names in ledger order: the numbered states, then the non-numeric final ones (Reverted after release)."""
+    st = rules["states"]
+    nums = sorted((k for k in st if k.isdigit()), key=int)
+    return [st[k] for k in nums] + [st[k] for k in rules.get("final", []) if not k.isdigit()]
+
+
+def state_key(stage, sub_state, rules):
+    """The ledger's (stage, sub_state) as a state key of the rules file; None when the rules file has no such state."""
+    st = rules["states"]
+    nums = sorted((k for k in st if k.isdigit()), key=int)
+    if stage == 4 and sub_state == "Rework" and "4R" in st:
+        return "4R"
+    if stage < len(nums):
+        return nums[stage]
+    tail = [k for k in rules.get("final", []) if not k.isdigit()]
+    return tail[stage - len(nums)] if stage - len(nums) < len(tail) else None
+
+
+def name_of(key, rules):
+    return rules["states"].get(key, "%s (not in the rules file)" % key)
+
+
 def _load(db):
     try:
         con = readapi.open_readonly(db)
         try:
-            states = con.execute("SELECT ticket, stage, work_state, state, since FROM ticket_state ORDER BY CAST(ticket AS INTEGER), ticket").fetchall()
-            events = con.execute("SELECT id, ticket, seq, kind, body, stage, head, actor, ts, time_dubai, result, evidence, run_id, finished_ts, source FROM event_log ORDER BY id").fetchall()
+            states, events = readapi.ledger_states(con), readapi.ledger_events(con)
         finally:
             con.close()
     except Exception as e:
@@ -63,15 +108,15 @@ def _facts(evs):
     """title, owner, release, pr: the newest event body that names each."""
     f = {}
     for e in evs:
-        b = json.loads(e["body"])
         for k in ("title", "owner", "release", "pr"):
-            if b.get(k) not in (None, ""):
-                f[k] = b[k]
+            if e["body"].get(k) not in (None, ""):
+                f[k] = e["body"][k]
     return f
 
 
-def build_release(db, now=None):
+def build_release(db, now=None, rules=None):
     now = int(now if now is not None else time.time())
+    rl = load_rules(rules)
     states, by = _load(db)
     rels = {}
     for s in states:
@@ -83,38 +128,140 @@ def build_release(db, now=None):
         rels.setdefault(line_of(rel), []).append(dict(
             id=int(s["ticket"]) if s["ticket"].isdigit() else s["ticket"], title=str(f.get("title") or "")[:140], stage=s["stage"], owner=f.get("owner") or "", pr=pr, prs=[pr] if pr else [],
             closed=s["stage"] >= 5, gh_stage=gh[-1] if gh else None, tagged=s["stage"] == 6, src="event_log", status=None, in_project=False, release=rel))
-    return dict(at=now, asOf=_asof(now), rels=rels, phases=PHASES, tags=[], source="ledger event_log and ticket_state (P1); read-only, no GitHub call", meta={k: {"base": ""} for k in rels})
+    return dict(at=now, asOf=_asof(now), rels=rels, phases=phases(rl), tags=[], source="ledger event_log and ticket_state (P1); read-only, no GitHub call", meta={k: {"base": ""} for k in rels})
 
 
 def _lines(evs, head, required):
-    """one line per check on `head`: the newest result wins."""
+    """one line per check on `head`: the newest result wins. -> {check: line}"""
     best = {}
     for e in evs:
-        b = json.loads(e["body"])
-        if e["head"] != head or not b.get("check"):
+        c = e["body"].get("check")
+        if e["head"] != head or not c:
             continue
         key = (e["finished_ts"] or e["ts"], str(e["run_id"] or ""), e["id"])
-        if b["check"] not in best or key > best[b["check"]][0]:
-            best[b["check"]] = (key, e)
-    out = {}
-    for name, (_, e) in best.items():
-        out[name] = dict(check=name, result=e["result"] if e["result"] in RESULTS else "not checked", head=head, time=dume.dubai(e["finished_ts"] or e["ts"]))
-    for name in required:
-        out.setdefault(name, dict(check=name, result="not checked", head=head, time=None))
-    return [out[k] for k in sorted(out)]
+        if c not in best or key > best[c][0]:
+            best[c] = (key, e)
+    out = {n: dict(check=n, result=e["result"] if e["result"] in RESULTS else NC, head=head, time=dume.dubai(e["finished_ts"] or e["ts"])) for n, (_, e) in best.items()}
+    for n in required:
+        out.setdefault(n, dict(check=n, result=NC, head=head, time=None))
+    return out
 
 
-def build_panel(db, now=None, required=()):
+def _moves(evs, rules, key_now, stage_now):
+    """The recorded moves: the events that name a stage other than the one before. [{seq, event, actor, time, from, to, from_name, to_name}]"""
+    out, prev_stage, prev_key = [], None, "none"
+    for e in evs:
+        if e["stage"] is None or e["stage"] == prev_stage:
+            continue
+        to = state_key(e["stage"], None, rules)
+        out.append(dict(seq=e["seq"], event=e["kind"], actor=e["actor"], time=e["time_dubai"], **{"from": prev_key, "to": to}))
+        prev_stage, prev_key = e["stage"], to
+    if out and out[-1]["to"] != key_now and prev_stage == stage_now:      # the state key carries what the stage number cannot (Rework)
+        out[-1]["to"] = key_now
+    for m in out:
+        m["from"], m["to"] = name_of(m["from"], rules), name_of(m["to"], rules)
+    return out
+
+
+def _sections(s, evs, rules, now, required):
+    """-> (sections, reasons, key, name). Each section is its value, or NC with a one-line reason."""
+    sec, why = {}, {}
+
+    def nc(name, reason):
+        sec[name], why[name] = NC, reason
+    key = state_key(s["stage"], s["sub_state"], rules)
+    head = s["state"].get("head")
+    name = name_of(key, rules) if key else NC
+    rows = rules["rows"]
+    # history and why this stage
+    prev = "none"
+    moves = _moves(evs, rules, key, s["stage"])
+    raw = []
+    ps = None
+    for e in evs:                                                    # the same walk, with the keys kept for the rules-row match
+        if e["stage"] is None or e["stage"] == ps:
+            continue
+        to = state_key(e["stage"], None, rules)
+        raw.append((e, prev, to))
+        ps, prev = e["stage"], to
+    if raw and key and raw[-1][0]["stage"] == s["stage"]:
+        raw[-1] = (raw[-1][0], raw[-1][1], key)
+    sec["history"] = moves[-HISTORY:] if moves else []
+    if not moves:
+        nc("history", "no event in the ledger names a stage for this ticket")
+    if raw:
+        e, fr, to = raw[-1]
+        hit = [r for r in rows if r["event"] == e["kind"] and fr in r["from"] and r["to"] == to]
+        words = next((r["design"] for r in hit if r.get("design")), None) or "%s: %s -> %s" % (e["kind"], name_of(fr, rules), name_of(to, rules))
+        sec["why_this_stage"] = dict(event=e["kind"], seq=e["seq"], rows=[r["id"] for r in hit], words=words, actor=e["actor"], time=e["time_dubai"])
+        if not hit:
+            sec["why_this_stage"]["note"] = "no row of the rules file matches this event between these states"
+    else:
+        nc("why_this_stage", "no recorded move into this stage")
+    sec["time_in_stage"] = dict(seconds=max(0, now - s["since"]), since=dume.dubai(s["since"]))
+    # next action
+    if key is None:
+        nc("next_action", "the rules file has no state for stage %s" % s["stage"])
+    else:
+        ev = {}
+        for r in rows:
+            if key in r["from"]:
+                ev.setdefault(r["event"], []).append(r)
+        sec["next_action"] = []
+        for k, rs in ev.items():
+            who = [r["when"].get("actor") for r in rs]
+            who = None if any(w is None for w in who) else sorted({a for w in who for a in (w if isinstance(w, list) else [w])})
+            sec["next_action"].append(dict(event=k, rows=[r["id"] for r in rs], who=who, to=sorted({name_of(key if r["to"] == "=" else r["to"], rules) for r in rs})))
+    # pr, ci, read, gates
+    pr = _facts(evs).get("pr")
+    if pr:
+        sec["pr"] = dict(number=pr, head=head)
+    else:
+        nc("pr", "no PR number in any event of this ticket")
+    if not head:
+        for n in ("ci", "read_on_head", "gates"):
+            nc(n, "no head recorded for this ticket")
+    else:
+        lines = _lines(evs, head, required)
+        ci = [lines[k] for k in sorted(lines) if k != "READ"]
+        if ci:
+            sec["ci"] = ci
+        else:
+            nc("ci", "no check result recorded on head %s" % head[:8])
+        if "READ" in lines and lines["READ"]["time"]:
+            sec["read_on_head"] = lines["READ"]
+        else:
+            nc("read_on_head", "no READ result recorded on head %s" % head[:8])
+        gates = list(required)
+        risk = [r for r in rows if r["event"] == "RISK_RAISED"]
+        if any(e["kind"] == "RISK_RAISED" for e in evs):
+            gates += [n for n, k in (("READ", "read_required"), ("BY_EYE", "by_eye_required")) if any(r["effect"].get(k) for r in risk) and n not in gates]
+        if gates:
+            sec["gates"] = [lines.get(n) or dict(check=n, result=NC, head=head, time=None) for n in gates]
+        else:
+            nc("gates", "the rules file names no checks and none were given as required")
+    # merge state and board status
+    mv = [e for e in evs if e["kind"] in MERGE_EVENTS]
+    if mv:
+        sec["merge_state"] = dict(event=mv[-1]["kind"], seq=mv[-1]["seq"], actor=mv[-1]["actor"], time=mv[-1]["time_dubai"])
+    else:
+        nc("merge_state", "no merge event recorded for this ticket")
+    bs = [e for e in evs if e["body"].get("board_status") not in (None, "")]
+    if bs:
+        sec["board_status"] = dict(status=bs[-1]["body"]["board_status"], seq=bs[-1]["seq"], time=bs[-1]["time_dubai"])
+    else:
+        nc("board_status", "the ledger records no mirror write of the board Status for this ticket (never written here)")
+    return {k: sec[k] for k in SECTIONS}, why, key, name
+
+
+def build_panel(db, now=None, required=(), rules=None):
     now = int(now if now is not None else time.time())
+    rl = load_rules(rules)
     states, by = _load(db)
     tickets = {}
     for s in states:
-        evs = by.get(s["ticket"], [])
-        head = json.loads(s["state"]).get("head")
-        tickets[s["ticket"]] = dict(
-            ticket=s["ticket"], stage=s["stage"], stage_name=PHASES[s["stage"]], work_state=s["work_state"], since=dume.dubai(s["since"]), pr=_facts(evs).get("pr") or "", head=head,
-            checks=_lines(evs, head, required) if head else [],
-            history=[dict(seq=e["seq"], event=e["kind"], actor=e["actor"], time=e["time_dubai"], stage=e["stage"]) for e in evs[-HISTORY:]])
+        sec, why, key, name = _sections(s, by.get(s["ticket"], []), rl, now, tuple(required))
+        tickets[s["ticket"]] = dict(ticket=s["ticket"], stage=s["stage"], state_key=key, stage_name=name, work_state=s["work_state"], head=s["state"].get("head"), sections=sec, reasons=why)
     return dict(at=now, asOf=_asof(now), required=list(required), tickets=tickets, source="ledger event_log and ticket_state (P1); read-only")
 
 
@@ -131,9 +278,9 @@ def save(path, obj):
         raise
 
 
-def build_all(db, out_dir, now=None, required=()):
+def build_all(db, out_dir, now=None, required=(), rules=None):
     """builds both views, then writes them into out_dir (nothing is written when the ledger cannot be read)."""
-    rel, pan = build_release(db, now), build_panel(db, now, required)
+    rel, pan = build_release(db, now, rules), build_panel(db, now, required, rules)
     save(os.path.join(out_dir, "release.json"), rel)
     save(os.path.join(out_dir, "panel.json"), pan)
     return rel, pan
@@ -144,18 +291,19 @@ def _by_id(view):
 
 
 def side_by_side(old, new, n=20):
-    """for the first n row ids of the old view: [{id, old, new, same, differences}]; `differences` lists field names (a field missing on one side, a value that differs,
-    or for the stage fields a kind that differs). A row missing from the new view is listed as different in 'id'."""
+    """for the first n row ids of the old view: [{id, old, new, same, differences, by_design}]. `differences`: field names whose value differs or that one side lacks (every field but the stage-valued ones is compared
+    by value). `by_design`: {field: {old, new}} for the stage-valued fields (stage, gh_stage) whose values differ: stages are renumbered and the ledger rebuilt, so this never counts as a failure.
+    A row missing from the new view is listed as different in 'id'."""
     o, nw = _by_id(old), _by_id(new)
     res = []
     for i in sorted(o)[:n]:
         a, b = o[i], nw.get(i)
         if b is None:
-            res.append(dict(id=i, old=a, new=None, same=False, differences=["id"]))
+            res.append(dict(id=i, old=a, new=None, same=False, differences=["id"], by_design={}))
             continue
-        diff = [k for k in sorted(set(a) | set(b)) if k not in a or k not in b
-                or (a[k] != b[k] if k in VALUE_FIELDS or k not in KIND_FIELDS else not (isinstance(a[k], KIND_FIELDS[k]) and isinstance(b[k], KIND_FIELDS[k])))]
-        res.append(dict(id=i, old=a, new=b, same=not diff, differences=diff))
+        diff = [k for k in sorted(set(a) | set(b)) if k not in a or k not in b or (k not in STAGE_FIELDS and a[k] != b[k])]
+        design = {k: {"old": a[k], "new": b[k]} for k in STAGE_FIELDS if k in a and k in b and a[k] != b[k]}
+        res.append(dict(id=i, old=a, new=b, same=not diff, differences=diff, by_design=design))
     return res
 
 
@@ -173,8 +321,13 @@ def main(argv):
         return 2
     print("views_build: %d rows written to %s" % (sum(len(v) for v in rel["rels"].values()), out))
     if arg("--side-by-side"):
-        for r in side_by_side(json.load(open(arg("--side-by-side"))), rel, int(arg("--rows", 20))):
+        res = side_by_side(json.load(open(arg("--side-by-side"))), rel, int(arg("--rows", 20)))
+        for r in res:
             print("%-8s %-5s %s" % (r["id"], "same" if r["same"] else "DIFF", ", ".join(r["differences"])))
+        print("%s:" % BY_DESIGN)
+        for r in res:
+            for k, v in r["by_design"].items():
+                print("%-8s %s old %s new %s" % (r["id"], k, v["old"], v["new"]))
     return 0
 
 
