@@ -23,7 +23,7 @@ Rule for every phase: tests first, failing on the base; a box is done only with 
 | P2 State engine, decide.mjs (CP) | L | **Cap** | Parker | P1 | open |
 | P3 Rules file and hourly sweep (CP) | M | **Stark** | Jarvis | P2 | open |
 | P10 Board and panel views unchanged | M | **Parker** | Stark | P2 (P9a for live) | open |
-| P5 Build: entry, progress, exit (CP) | L | **Wanda** | Cap | P3, P12 (P9a for live) | open |
+| P5 Build: entry, progress, exit (CP) | L | **Stark** (moved from Wanda 27-11 02:00) | Cap | P3, P12 (P9a for live) | open |
 | P6 QA (CP) | M | **Stark** | Jarvis | P5 | open |
 | P7 Ready to Merge, Mergify, Rework (CP) | M | **Cap** (role: Thor and Vision, backup Jarvis) | Parker | P6, P12 | open |
 | P8 Release automation and release check (CP) | M | **Parker** | Stark | P7 (P9a for live); release-check parts can start after P12 | open |
@@ -31,7 +31,7 @@ Rule for every phase: tests first, failing on the base; a box is done only with 
 | P9b Drift check, Keeper off (shadow first) | M + 7 days shadow | **Wanda** | Cap | P9a, P10 | open, ASAP after P9a |
 | P11 Cutover (CP) | S | **Stark** (coordination: Wanda; Keeper cron: Jarvis) | Jarvis | all above | open |
 
-Build load (S 0.5, M 1.5, L 4 days): Cap 7 (P0, P2, P7), Stark 7.5 (P1, P3, P6, P11), Parker 7 (P12, P10, P8), Wanda 8.5 (P4, P5, P9a, P9b) plus coordination. Alan 23:44: Dum-E hold lifted, "build and fix switch from keeper asap"; go for clark tests.yml (P12), .mergify.yml (P7), release workflow (P8); Node pin 24.22.1 LTS everywhere. Hard/easy mix: one L each; easier phases P0, P10, P4, P11 spread one per builder.
+Build load (S 0.5, M 1.5, L 4 days): Cap 7 (P0, P2, P7), Stark 7.5 (P1, P3, P6, P11), Parker 7 (P12, P10, P8), Wanda 3 (P4 done, P9a done, P9b) plus coordination; P5 moved to Stark plus coordination. Alan 23:44: Dum-E hold lifted, "build and fix switch from keeper asap"; go for clark tests.yml (P12), .mergify.yml (P7), release workflow (P8); Node pin 24.22.1 LTS everywhere. Hard/easy mix: one L each; easier phases P0, P10, P4, P11 spread one per builder.
 
 ## Critical path and ETA
 Critical path: **P0 → P1 → P2 → P3 → P5 → P6 → P7 → P8 → P11**. P12 must finish before P5.
@@ -81,7 +81,7 @@ Reused: CLARK `dev/tools/ci_scan.py`, `.github/workflows/tests.yml`, `.mergify.y
 New: **`dev/tools/pre_ci.py`** (one command under `loadgate.sh -p 70`, target under 5 minutes): (1) ci_scan; (2) the test-honesty script (no test deleted, no new skip or xfail, assert count in touched test files not lower) and the scope script (every changed file is one the ticket names); (3) the ticket's named tests; (4) the affected tests (test files for the changed files); (5) Python 3.9 compile check; (6) the smoke suite. Runs once per push; no `--repeat`/`--stress` loops except on a PR that fixes a flaky test; the load gate does not force starts outside a release; PR size logged, never blocks. **CI:** on each PR push only the named tests (fast job first) and the affected tests, on the newest Python plus the 3.9 compile check (no 3.9 shards); the full Ubuntu suite only in Mergify's combined run; **no Tests run on push to main**; the nightly in its own concurrency group (never cancelled) refreshes shard_times.txt; a named test that flakes twice is quarantined and filed as Tech Debt - Priority; Mac never blocks. Guarded workflow files: start the change early.
 Done: (1) `pre_ci.py` on a fixture PR runs the six checks and records the result with the head sha; (2) a line 3.9 cannot parse fails the compile check; (3) fixture diffs: deleted test, added skip, fewer asserts, extra file → each fails alone; (4) a PR push runs only named + affected tests (run log); (5) a push to main starts no Tests run; (6) the nightly is not cancelled by a later push and commits a refreshed shard_times.txt; (7) a test failing twice as flaky is quarantined and a Tech Debt - Priority ticket is filed.
 
-## P5 Build: entry, progress, exit (CP) · L · Builder Wanda · reader/tester Cap · needs: P3, P12 (P9a for live)
+## P5 Build: entry, progress, exit (CP) · L · Builder Stark (moved from Wanda 27-11 02:00) · reader/tester Cap · needs: P3, P12 (P9a for live)
 Goal: pickup to QA with measured progress and the stop rules.
 Reused: WIP y-s311/s312/s313 stall and stop (untested).
 New: six entry checks (queue order, dependencies merged, file clash against open PR diffs, freshness 7 days, one owner, hash match); branch order to Dum-E (`row-<id>` from latest main); build verify = pre-CI, at most 3 rounds; five measures by script every 2 h; +2 reassign, +4 or later stop (bundle, delete branch, back to 1; second stop → 0); 8 h hard stop; 3-round limit; exit check: done signal, named tests in the change, tests-first proof on the base sha, **pre-CI green on that exact head** (Ready for QA refused until it is), scan clean. **CI does not run at Build exit.** Until the hold on P9a is lifted, READY_FOR_QA and pre-CI results come from a recorded fixture stream.
