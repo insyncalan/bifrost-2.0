@@ -535,7 +535,7 @@ class N16ReviewFindings(Case):
         self.assertEqual(self.n("inbox", "status = 'rejected'"), 1)
         self.assertEqual(self.n("rejected", "reason LIKE '%KeyError%'"), 1)
         self.assertEqual(gw.replay(), {"applied": 0, "duplicate": 0, "rejected": 0, "conflict": 0, "waiting": 0})
-        got = gw.append(env(sid="bad"))                                # the same for a direct append: an answer, not an exception
+        got = gw.append(env(seq=2, sid="bad"))                         # the same for a direct append: an answer, not an exception
         self.assertEqual(got["status"], "rejected", got)
         self.assertFalse(gw.con.in_transaction)
 

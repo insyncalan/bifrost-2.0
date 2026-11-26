@@ -37,7 +37,7 @@ class Refused(Exception):
 
 
 def canon(obj):
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)      # NaN and Infinity are not JSON: the tables would refuse them
 
 
 def _text(v):
@@ -164,28 +164,42 @@ def _chain(prev, row):
     return hashlib.sha256((prev + canon(row)).encode("utf-8")).hexdigest()
 
 
+def _reject_row(con, ts, env, reason):
+    """One row in `rejected`: what was refused, whole where it can be stored, and why."""
+    try:
+        payload = json.dumps(env, sort_keys=True, default=str, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        payload = json.dumps({"unreadable": repr(env)[:2000]})
+    ticket = env.get("ticket") if isinstance(env, dict) and isinstance(env.get("ticket"), str) else None
+    return con.execute("INSERT INTO rejected (ts, ticket, reason, payload) VALUES (?,?,?,?)", (max(1, int(ts)), ticket, reason, payload)).lastrowid
+
+
 def _queue(con, table, env, ts):
-    """Put one envelope in a queue, once per event id. -> 'queued' or 'duplicate'."""
-    eid, now = event_id(env), int(ts)
+    """Put one envelope in a queue, once per event id. -> 'queued', 'duplicate' (the same content: nothing changes) or 'rejected' (the id is queued with other content, IR-3: listed)."""
+    eid, now, key = event_id(env), int(ts), "event_id" if table == "inbox" else "idem_key"
     con.execute("BEGIN IMMEDIATE")
     try:
-        if table == "inbox":
-            there = con.execute("SELECT 1 FROM inbox WHERE event_id = ?", (eid,)).fetchone()
-            if not there:
+        there = con.execute(f"SELECT payload FROM {table} WHERE {key} = ?", (eid,)).fetchone()
+        if there is None:
+            if table == "inbox":
                 con.execute("INSERT INTO inbox (event_id, payload, received_ts, updated_ts) VALUES (?,?,?,?)", (eid, canon(env), now, now))
-        else:
-            there = con.execute("SELECT 1 FROM outbox WHERE idem_key = ?", (eid,)).fetchone()
-            if not there:
+            else:
                 con.execute("INSERT INTO outbox (ticket, kind, payload, idem_key, created_ts, updated_ts) VALUES (?,?,?,?,?,?)", (env["ticket"], "event", canon(env), eid, now, now))
+            answer = "queued"
+        elif content_sha(json.loads(there[0])) == content_sha(env):
+            answer = "duplicate"
+        else:
+            _reject_row(con, now, env, f"event id {eid[:120]!r} is already in the {table} with other content (IR-3): refused, nothing was queued")
+            answer = "rejected"
         con.execute("COMMIT")
     except BaseException:
         con.execute("ROLLBACK")
         raise
-    return "duplicate" if there else "queued"
+    return answer
 
 
 def queue_out(path, env, ts):
-    """The engine's side of an outage: an order for Dum-E waits in the outbox of the ledger file. -> 'queued' or 'duplicate'. Raises ValueError for an envelope that cannot be written."""
+    """The engine's side of an outage: an order for Dum-E waits in the outbox of the ledger file. -> 'queued', 'duplicate' or 'rejected' (see _queue). Raises ValueError for an envelope that cannot be written."""
     why = problems(env, numbered=False)
     if why:
         raise ValueError("; ".join(why))
@@ -205,8 +219,7 @@ class Gateway:
         self.con = _open(self.path, durable)
         self.backup = None if backup is False or self.path == ":memory:" else str(backup or self.path + ".backup.jsonl")
         self._backed = None                                            # (size of the backup file, last id in it, last checksum) as this process last saw it
-        if catch_up:
-            self._to_backup()
+        self.backup_error = self._backup_safely() if catch_up else None
 
     def close(self):
         if self.con is not None:
@@ -228,25 +241,19 @@ class Gateway:
 
     # ---- writing
 
-    def _reject(self, env, reason, ticket=None):
-        try:
-            payload = json.dumps(env, sort_keys=True, default=str, allow_nan=False)
-        except (TypeError, ValueError, RecursionError):
-            payload = json.dumps({"unreadable": repr(env)[:2000]})
-        t = ticket if ticket is not None else (env.get("ticket") if isinstance(env, dict) and isinstance(env.get("ticket"), str) else None)
-        return self.con.execute("INSERT INTO rejected (ts, ticket, reason, payload) VALUES (?,?,?,?)", (max(1, int(self._now())), t, reason, payload)).lastrowid
+    def _reject(self, env, reason):
+        return _reject_row(self.con, self._now(), env, reason)
 
     def _refusal(self, env, numbered):
         """Why this envelope is not written at all, or None: the writer, the shape, the date."""
-        if self.writer != WRITER:
-            return f"only Dum-E writes the ledger (IR-2): the writer {str(self.writer)[:40]!r} is refused"
-        why = problems(env, numbered)
-        if why:
-            return "; ".join(why)
+        return self._not_dume() or "; ".join(problems(env, numbered)) or self._ahead(env)
+
+    def _not_dume(self):
+        return None if self.writer == WRITER else f"only Dum-E writes the ledger (IR-2): the writer {str(self.writer)[:40]!r} is refused"
+
+    def _ahead(self, env):
         ahead = env["ts"] - int(self._now())
-        if ahead > FUTURE_LIMIT:
-            return f"ts is {ahead} s in the future (limit {FUTURE_LIMIT} s, IR-8)"
-        return None
+        return f"ts is {ahead} s in the future (limit {FUTURE_LIMIT} s, IR-8)" if ahead > FUTURE_LIMIT else None
 
     def _between(self, env):
         """A test's seam: the event row is inserted, the ticket row and the queue mark are not yet."""
@@ -263,14 +270,19 @@ class Gateway:
         last = self.last_seq(t)
         seq = env.get("seq", last + 1)
         if seq != last + 1:
-            return "conflict", {"last_seq": last, "reason": f"ticket {t[:40]}: seq {seq} is not the next one, the last event is {last}: nothing was written"}
+            return "conflict", {"last_seq": last, "reason": f"event {eid[:120]!r} of ticket {t[:40]}: seq {seq} is not the next one, the last event is {last}: nothing was written"}
+        self.con.execute("SAVEPOINT one_event")                        # the event and its ticket row, or neither: whatever the decider or a table check says
         try:
             after = self._decide(self._stored(t), dict(env, seq=seq))
-        except Refused as r:
-            return "rejected", {"reason": r.reason, "rejected_id": self._reject(env, r.reason)}
-        self.con.execute(_PUT_EVENT, _event_row(env, seq))
-        self._between(env)
-        self.con.execute(_PUT_STATE, _row(t, seq, after))
+            self.con.execute(_PUT_EVENT, _event_row(env, seq))
+            self._between(env)
+            self.con.execute(_PUT_STATE, _row(t, seq, after))
+            self.con.execute("RELEASE one_event")
+        except Exception as e:                                         # not an interrupt or a kill: those leave the whole transaction undone
+            self.con.execute("ROLLBACK TO one_event")
+            self.con.execute("RELEASE one_event")
+            reason = e.reason if isinstance(e, Refused) else f"event {eid[:120]!r} could not be written ({type(e).__name__}: {str(e)[:200]}): refused, nothing was written"
+            return "rejected", {"reason": reason, "rejected_id": self._reject(env, reason)}
         return "accepted", {"seq": seq, "stage": after["stage"]}
 
     def _begin(self):
@@ -295,12 +307,14 @@ class Gateway:
             self._end(False)
             raise
         if status == "accepted":
-            self._to_backup()
+            err = self._backup_safely()
+            if err:
+                more["backup_error"] = err                             # the event IS written; only its copy is not
         return {"status": status, **more}
 
     def take_in(self, env, ts=None):
         """A raw GitHub event into the inbox (when it happened, and again at the hourly catch-up read: the second time changes nothing). -> 'queued', 'duplicate' or 'rejected'."""
-        no = self._refusal(env, numbered=False) if self.writer != WRITER or problems(env, numbered=False) else None      # its date is looked at when it is replayed
+        no = self._not_dume() or "; ".join(problems(env, numbered=False)) or None      # its date is looked at when it is replayed
         if no:
             self._begin()
             try:
@@ -314,22 +328,39 @@ class Gateway:
 
     def replay(self):
         """Take in what waits: the inbox first (facts), then the outbox (engine orders), each in the order it came, each item in ONE transaction with its mark.
-        -> {"applied", "duplicate", "rejected", "conflict"}. A fact with no number takes the ticket's next one; an order whose number went stale is kept as failed."""
-        res = {"applied": 0, "duplicate": 0, "rejected": 0, "conflict": 0}
+        -> {"applied", "duplicate", "rejected", "conflict", "waiting"}. A fact with no number takes the ticket's next one. A fact dated ahead waits (a fact is never refused for its date);
+        an order dated ahead is refused. An order whose number went stale is kept as failed and listed in `rejected`: the engine decides again. An item that cannot be taken in is listed
+        and the queue behind it moves. A writer that is not Dum-E touches nothing (the answer then also holds "refused")."""
+        res = {"applied": 0, "duplicate": 0, "rejected": 0, "conflict": 0, "waiting": 0}
+        if self._not_dume():
+            return dict(res, refused=self._not_dume())
         for table, done, bad in (("inbox", "done", "rejected"), ("outbox", "sent", "failed")):
+            after = 0
             while True:
                 self._begin()
                 try:
-                    item = self.con.execute(f"SELECT id, payload FROM {table} WHERE status = 'pending' ORDER BY id LIMIT 1").fetchone()
+                    item = self.con.execute(f"SELECT id, payload FROM {table} WHERE status = 'pending' AND id > ? ORDER BY id LIMIT 1", (after,)).fetchone()
                     if item is None:
                         self._end()
                         break
-                    env = json.loads(item["payload"])
-                    no = self._refusal(env, numbered=False)
+                    after = item["id"]
+                    try:
+                        env = json.loads(item["payload"])
+                        no = "; ".join(problems(env, numbered=False))
+                        ahead = None if no else self._ahead(env)
+                    except (ValueError, TypeError, RecursionError) as e:
+                        env, no, ahead = item["payload"], f"the queued item cannot be read ({type(e).__name__})", None
+                    if ahead and table == "inbox":
+                        self._end()
+                        res["waiting"] += 1
+                        continue
+                    no = no or ahead
                     if no:
                         status, more = "rejected", {"reason": no, "rejected_id": self._reject(env, no)}
                     else:
                         status, more = self._write(env)
+                        if status == "conflict":
+                            self._reject(env, more["reason"])
                     mark = done if status in ("accepted", "duplicate") else bad
                     now = max(1, int(self._now()))
                     if table == "inbox":
@@ -342,7 +373,7 @@ class Gateway:
                     raise
                 res["applied" if status == "accepted" else status] += 1
                 if status == "accepted":
-                    self._to_backup()
+                    self._backup_safely()
         return res
 
     # ---- the state again from the events
@@ -360,7 +391,11 @@ class Gateway:
 
     def self_check(self):
         """The hourly self-check: compute every ticket's state again from its events and compare with the table. -> the differences, readable (empty = the same). Writes nothing."""
-        live, again = {r["ticket"]: r for r in self._live()}, {r["ticket"]: r for r in self._recomputed()}
+        self.con.execute("BEGIN")                                      # one snapshot for both reads: a write by Dum-E in between is not a difference
+        try:
+            live, again = {r["ticket"]: r for r in self._live()}, {r["ticket"]: r for r in self._recomputed()}
+        finally:
+            self._end(False)
         out = []
         for t in sorted(set(live) | set(again)):
             if t not in again:
@@ -398,31 +433,52 @@ class Gateway:
             sha = _chain(sha, row)
         return sha
 
+    def _backup_safely(self):
+        """The backup after a write. The event is in the ledger already, so a backup that cannot be written is told (one alert line, the text returned), never raised."""
+        try:
+            self._to_backup()
+            return None
+        except (OSError, ValueError) as e:
+            err = f"{type(e).__name__}: {e}"
+            if self._alert:
+                self._alert(f"Dum-E backup alert for Wanda: the backup {os.path.basename(self.backup)} was not written: {err}")
+            return err
+
     def _to_backup(self):
-        """Append to the backup every event it does not hold yet (after a write; and at the start, for a process that died between its commit and this)."""
+        """Append to the backup every event it does not hold yet (after a write; and at the start, for a process that died between its commit and this).
+        A last line a kill left half written is cut off first and written again from the ledger."""
         if not self.backup:
             return
-        with open(self.backup, "a+", encoding="utf-8") as f:
+        with open(self.backup, "ab+") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             size = os.fstat(f.fileno()).st_size
             if self._backed is None or self._backed[0] != size:
                 f.seek(0)
-                last_id, sha = 0, ""
-                for line in f:
-                    if line.strip():
-                        x = json.loads(line)
-                        last_id, sha = x["event"]["id"], x["sha256"]
-                self._backed = (size, last_id, sha)
+                lines = f.read().split(b"\n")
+                torn, lines = lines[-1], lines[:-1]                    # what follows the last newline is not a line
+                last_id, sha, good = 0, "", 0
+                for n, line in enumerate(lines, 1):
+                    try:
+                        if line.strip():
+                            x = json.loads(line)
+                            last_id, sha = x["event"]["id"], x["sha256"]
+                    except (ValueError, KeyError, TypeError):
+                        if n < len(lines) or torn:
+                            raise ValueError(f"line {n} of the backup cannot be read") from None
+                        break
+                    good += len(line) + 1
+                if good != size:
+                    os.ftruncate(f.fileno(), good)
+                self._backed = (good, last_id, sha)
             _, last_id, sha = self._backed
             new = self._rows_after(last_id)
             for row in new:
                 sha = _chain(sha, row)
-                f.write(canon({"event": row, "sha256": sha}) + "\n")
+                f.write((canon({"event": row, "sha256": sha}) + "\n").encode("utf-8"))
                 last_id = row["id"]
-            if new:
-                f.flush()
-                if self._durable:
-                    os.fsync(f.fileno())
+            f.flush()
+            if new and self._durable:
+                os.fsync(f.fileno())
             self._backed = (os.fstat(f.fileno()).st_size, last_id, sha)
 
     def verify_backup(self):
@@ -464,13 +520,13 @@ class Gateway:
                     self.con.execute("INSERT INTO watch_state (queue, told_ts) VALUES (?, ?)", (table, now))
                 elif told and not old:
                     self.con.execute("DELETE FROM watch_state WHERE queue = ?", (table,))
+            for line in out:                                           # sent before "told" is kept: an alert that could not be sent comes again at the next watch
+                if self._alert:
+                    self._alert(line)
             self._end()
         except BaseException:
             self._end(False)
             raise
-        for line in out:
-            if self._alert:
-                self._alert(line)
         return out
 
 
@@ -480,12 +536,19 @@ def restore(backup, path, decide=None):
         raise FileExistsError(f"{path} is there already: a restore never writes over a ledger")
     rows, sha = [], ""
     with open(backup, encoding="utf-8") as f:
-        for n, line in enumerate((x for x in f if x.strip()), 1):
+        lines = [x for x in f if x.strip()]
+    for n, line in enumerate(lines, 1):
+        try:
             x = json.loads(line)
-            sha = _chain(sha, x["event"])
-            if sha != x["sha256"]:
-                raise ValueError(f"line {n} of the backup does not chain: nothing was restored")
-            rows.append(x["event"])
+            row, said = x["event"], x["sha256"]
+        except (ValueError, KeyError, TypeError):
+            if n == len(lines):                                        # a last line a kill left half written: every whole event before it is restored
+                break
+            raise ValueError(f"line {n} of the backup cannot be read: nothing was restored") from None
+        sha = _chain(sha, row)
+        if sha != said:
+            raise ValueError(f"line {n} of the backup does not chain: nothing was restored")
+        rows.append(row)
     con = _open(path)
     try:
         con.execute("BEGIN IMMEDIATE")
