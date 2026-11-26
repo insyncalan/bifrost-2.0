@@ -35,7 +35,7 @@ RESULTS = ("pass", "fail", "not checked")
 NC = "not checked"
 FILES = ("release.json", "panel.json")
 SECTIONS = ("why_this_stage", "time_in_stage", "next_action", "pr", "ci", "merge_state", "read_on_head", "board_status", "gates", "history")
-STAGE_FIELDS = ("stage", "gh_stage")                                                  # stage-valued: listed apart in a side-by-side
+DESIGN_FIELDS = ("stage", "gh_stage", "src")                                                  # by design: listed apart in a side-by-side (src names its source)
 BY_DESIGN = "values differ by design (stages renumbered, ledger rebuilt)"
 MERGE_EVENTS = ("MERGE_QUEUED", "MERGE_FAILED", "MERGED", "PR_REVERTED")
 HISTORY = 20
@@ -292,7 +292,7 @@ def _by_id(view):
 
 def side_by_side(old, new, n=20):
     """for the first n row ids of the old view: [{id, old, new, same, differences, by_design}]. `differences`: field names whose value differs or that one side lacks (every field but the stage-valued ones is compared
-    by value). `by_design`: {field: {old, new}} for the stage-valued fields (stage, gh_stage) whose values differ: stages are renumbered and the ledger rebuilt, so this never counts as a failure.
+    by value). `by_design`: {field: {old, new}} for the by-design fields (stage, gh_stage, src) whose values differ: stages are renumbered and the ledger rebuilt, so this never counts as a failure.
     A row missing from the new view is listed as different in 'id'."""
     o, nw = _by_id(old), _by_id(new)
     res = []
@@ -301,8 +301,8 @@ def side_by_side(old, new, n=20):
         if b is None:
             res.append(dict(id=i, old=a, new=None, same=False, differences=["id"], by_design={}))
             continue
-        diff = [k for k in sorted(set(a) | set(b)) if k not in a or k not in b or (k not in STAGE_FIELDS and a[k] != b[k])]
-        design = {k: {"old": a[k], "new": b[k]} for k in STAGE_FIELDS if k in a and k in b and a[k] != b[k]}
+        diff = [k for k in sorted(set(a) | set(b)) if k not in a or k not in b or (k not in DESIGN_FIELDS and a[k] != b[k])]
+        design = {k: {"old": a[k], "new": b[k]} for k in DESIGN_FIELDS if k in a and k in b and a[k] != b[k]}
         res.append(dict(id=i, old=a, new=b, same=not diff, differences=diff, by_design=design))
     return res
 
