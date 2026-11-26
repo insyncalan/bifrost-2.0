@@ -4,12 +4,12 @@ result is on the same head). Scripts only: nothing here asks a model and nothing
 the ledger (Dum-E does) and starts no check itself (the caller starts what the QA_CHECK_STARTED envelopes name).
 
 Design: "Stage 3: QA". Engine rows T15 (RISK_RAISED), T16 (QA_FAILED), T17 (QA_PASSED), T18 (HEAD_CHANGED). The numbers and path lists are in rules/qa.json.
-LIMITS: the size bands (400, 800 changed lines) and which path means which risk are this phase's reading of the design, kept in the rules file; a result is a
+LIMITS: the size bands (at most 399, at most 800 changed lines) and the path rules were ruled by the Head on 27-11 and are kept in the rules file; a result is a
 QA_CHECK_RESULT body (check, head, result, run_id, finished_at), so the caller maps the collector's CI_RESULT lines to the check "ci" or "mac"; the read, the
 by-eye, test-honesty and scope are run by others (P12, a fresh reader), only their result lines are read here."""
-import fnmatch
 import json
 import os
+import re
 from datetime import datetime
 
 from . import build as _build
@@ -25,8 +25,12 @@ def load(path=None):
     bands = rules["size"]
     if not (isinstance(bands.get("S"), int) and isinstance(bands.get("M"), int) and 0 < bands["S"] < bands["M"]):
         raise ValueError("qa rules: size bands must be whole numbers with S under M")
-    if set(rules["risk_paths"]) - set(rules["risks"]) or rules["risks"][0] != "none" or rules["sizes"] != ["S", "M", "L"]:
-        raise ValueError("qa rules: a risk path names a risk that is not in the list")
+    if set(rules["risk_paths"]) != set(rules["risks"]) - {"none"} or rules["risks"][0] != "none" or rules["sizes"] != ["S", "M", "L"]:
+        raise ValueError("qa rules: every risk but none needs its path rule, and no other risk has one")
+    for kind, how in rules["risk_paths"].items():
+        words = [w for key in ("extensions", "tokens") for w in how.get(key) or []]
+        if set(how) - {"extensions", "tokens"} or not words or any(not isinstance(w, str) or not re.fullmatch(r"[a-z0-9]+", w) for w in words):
+            raise ValueError(f"qa rules: the path rule of {kind} must list extensions or tokens, lower-case words")
     return rules
 
 
@@ -36,8 +40,13 @@ def computed(lines, paths, rules=None):
     if not isinstance(lines, int) or isinstance(lines, bool) or lines < 0 or paths is None:
         raise ValueError("not checked: the changed lines or the paths were not read")
     size = "S" if lines <= rules["size"]["S"] else "M" if lines <= rules["size"]["M"] else "L"
-    risk = sorted(kind for kind, pats in rules["risk_paths"].items()
-                  if any(fnmatch.fnmatch(p.lower(), pat) or fnmatch.fnmatch(os.path.basename(p).lower(), pat) for p in paths for pat in pats))
+    risk = set()
+    for p in paths:
+        tokens = [t for t in re.split(r"[/._-]", str(p).lower()) if t]      # whole parts of the path: feedback.py is not "db", author.md is not "auth"
+        for kind, how in rules["risk_paths"].items():
+            if (tokens and "." in str(p) and tokens[-1] in (how.get("extensions") or [])) or set(tokens) & set(how.get("tokens") or []):
+                risk.add(kind)
+    risk = sorted(risk)
     return {"size": size, "lines": lines, "risk": risk}
 
 
