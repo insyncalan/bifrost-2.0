@@ -1,345 +1,70 @@
 stateDiagram-v2
     S0: "0 Backlog"
-    S1: "1 Ready to build"
-    S2: "2 Building"
-    S3: "3 PR open"
-    S4: "4 In reads"
-    S5: "5 Ready to merge"
-    S6: "6 Merged"
-    S7: "7 Released"
-    S0 --> S1: LINT (FDE/Product Manager)
-    S1 --> S2: BUILDER (Head)
-    S2 --> S3: CI_SCAN (FDE/CI)
-    S3 --> S4: PT_MAP_CI (CI/FDE)
-    S4 --> S5: READ (FDE/Product Manager)
-    S5 --> S6: MERGE_ARGOS (Head)
-    S6 --> S7: DONE (Product Manager)
-    %% voids: dashed in the picture, each landing of a run of the machine (not each line of a voided_by list)
-    %% [the gates whose voided_by line it fired] from the event sent, if another; on a row: where the straight row of that stage does not land so
-    %% LIMIT not drawn: S5 --> S5 by DRIFT_DETECTED [DONE] from DRIFT_DETECTED: on a row of parts, all merged, the last part reverted; the machine reads DONE's line (to_stage 2) but the PARTIAL row stays at 5 and finish() drops the void (core.mjs:345), no void is counted; tests/test_diagram_landings_25_11.py's mirror asks a DONE void of this event; no ruling needed: this stated LIMIT satisfies X.13's Done means (Wanda 26-11 10:42)
-    S0 --> S0: void by BODY_EDITED [LINT]
-    S0 --> S0: void by DRIFT_DETECTED [DONE] on a row with its merge reverted
-    S0 --> S0: void by NEWER_STAMP_OTHER_HASH [LINT]
-    S0 --> S0: void by POINT_MARKED_PROPOSAL [LINT]
-    S0 --> S0: void by READY_CHECK_WITHDRAWN [LINT]
-    S0 --> S0: void by SCOPE_CHANGE [LINT]
-    S1 --> S0: void by BODY_EDITED [LINT/BUILDER]
-    S1 --> S0: void by NEWER_STAMP_OTHER_HASH [LINT]
-    S1 --> S0: void by POINTS_EDITED [BUILDER]
-    S1 --> S0: void by POINTS_EDITED [BUILDER] from BODY_EDITED
-    S1 --> S0: void by POINT_MARKED_PROPOSAL [LINT]
-    S1 --> S0: void by READY_CHECK_WITHDRAWN [LINT]
-    S1 --> S0: void by SCOPE_CHANGE [LINT]
-    S1 --> S1: void by DRIFT_DETECTED [DONE] on a row with its merge reverted
-    S2 --> S0: void by BODY_EDITED [LINT/BUILDER/CI_SCAN]
-    S2 --> S0: void by NEWER_STAMP_OTHER_HASH [LINT]
-    S2 --> S0: void by POINTS_EDITED [BUILDER]
-    S2 --> S0: void by POINTS_EDITED [BUILDER] from BODY_EDITED
-    S2 --> S0: void by POINTS_VERSION_CHANGED [CI_SCAN]
-    S2 --> S0: void by POINTS_VERSION_CHANGED [CI_SCAN] from BODY_EDITED
-    S2 --> S0: void by POINT_MARKED_PROPOSAL [LINT]
-    S2 --> S0: void by READY_CHECK_WITHDRAWN [LINT]
-    S2 --> S0: void by SCOPE_CHANGE [LINT]
-    S2 --> S1: void by BUILDER_RELEASED [BUILDER]
-    S2 --> S1: void by BUILDER_RELEASED [BUILDER] from STAGE_RETURN on a row with two build logs of no activity
-    S2 --> S2: void by DRIFT_DETECTED [DONE] on a row with its merge reverted
-    S2 --> S2: void by NEW_COMMIT [CI_SCAN] from NEW_COMMIT (a reader's fix) on a row with a PR open
-    S2 --> S2: void by NEW_COMMIT [CI_SCAN] from NEW_COMMIT (over the size band) on a row with a PR open
-    S2 --> S2: void by NEW_COMMIT [CI_SCAN] on a row with a PR open
-    S2 --> S2: void by POINT_MAP_CHANGED [CI_SCAN]
-    S2 --> S2: void by POINT_MAP_CHANGED [CI_SCAN] from MAP_DRAFTED (another map) on a row with a PR open
-    S2 --> S2: void by PR_CLOSED_UNMERGED [CI_SCAN] on a row with a PR open
-    S2 --> S2: void by TEST_RENAMED_OR_REMOVED [CI_SCAN]
-    S2 --> S3: void by NEW_COMMIT [no line] from NEW_COMMIT (a pure merge of main) on a row with the scan of the next head told
-    S2 --> S4: void by NEW_COMMIT [no line] from NEW_COMMIT (a pure merge of main) on a row with the scan and the checks of the next head told
-    S3 --> S0: void by BODY_EDITED [LINT/BUILDER/CI_SCAN/PT_MAP_CI]
-    S3 --> S0: void by NEWER_STAMP_OTHER_HASH [LINT]
-    S3 --> S0: void by POINTS_EDITED [BUILDER]
-    S3 --> S0: void by POINTS_EDITED [BUILDER] from BODY_EDITED
-    S3 --> S0: void by POINTS_VERSION_CHANGED [CI_SCAN/PT_MAP_CI]
-    S3 --> S0: void by POINTS_VERSION_CHANGED [CI_SCAN/PT_MAP_CI] from BODY_EDITED
-    S3 --> S0: void by POINT_MARKED_PROPOSAL [LINT]
-    S3 --> S0: void by READY_CHECK_WITHDRAWN [LINT]
-    S3 --> S0: void by SCOPE_CHANGE [LINT]
-    S3 --> S1: void by BUILDER_RELEASED [BUILDER]
-    S3 --> S2: void by DRIFT_DETECTED [DONE] on a row with its merge reverted
-    S3 --> S2: void by POINT_MAP_CHANGED [CI_SCAN]
-    S3 --> S2: void by POINT_MAP_CHANGED [CI_SCAN] from MAP_DRAFTED (another map)
-    S3 --> S2: void by PR_CLOSED_UNMERGED [CI_SCAN/PT_MAP_CI]
-    S3 --> S2: void by TEST_RENAMED_OR_REMOVED [CI_SCAN]
-    S3 --> S3: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI]
-    S3 --> S3: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI] from NEW_COMMIT (a reader's fix)
-    S3 --> S3: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI] from NEW_COMMIT (over the size band)
-    S3 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI]
-    S3 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI] from CHECK_RED (Tests passed)
-    S3 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI] from NEW_COMMIT (a pure merge of main) on a row with a red told of the next head
-    S3 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI] from NEW_COMMIT (a reader's fix) on a row with a red told of the next head
-    S3 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI] from NEW_COMMIT (over the size band) on a row with a red told of the next head
-    S3 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI] from NEW_COMMIT on a row with a red told of the next head
-    S3 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI]
-    S3 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI] from CHECK_SKIPPED (Tests passed)
-    S3 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI] from NEW_COMMIT (a pure merge of main) on a row with a skip told of the next head
-    S3 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI] from NEW_COMMIT (a reader's fix) on a row with a skip told of the next head
-    S3 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI] from NEW_COMMIT (over the size band) on a row with a skip told of the next head
-    S3 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI] from NEW_COMMIT on a row with a skip told of the next head
-    S3 --> S4: void by NEW_COMMIT [no line] from NEW_COMMIT (the same head, in the size band) on a row with a PR over the size band
-    S4 --> S0: void by BODY_EDITED [LINT/BUILDER/CI_SCAN/PT_MAP_CI/READ]
-    S4 --> S0: void by NEWER_STAMP_OTHER_HASH [LINT]
-    S4 --> S0: void by POINTS_EDITED [BUILDER]
-    S4 --> S0: void by POINTS_EDITED [BUILDER] from BODY_EDITED
-    S4 --> S0: void by POINTS_VERSION_CHANGED [CI_SCAN/PT_MAP_CI]
-    S4 --> S0: void by POINTS_VERSION_CHANGED [CI_SCAN/PT_MAP_CI] from BODY_EDITED
-    S4 --> S0: void by POINT_MARKED_PROPOSAL [LINT]
-    S4 --> S0: void by READY_CHECK_WITHDRAWN [LINT]
-    S4 --> S0: void by SCOPE_CHANGE [LINT/READ]
-    S4 --> S1: void by BUILDER_RELEASED [BUILDER]
-    S4 --> S2: void by DRIFT_DETECTED [DONE] on a row with its merge reverted
-    S4 --> S2: void by HEAD_MOVED [READ] from NEW_COMMIT (a reader's fix) on a row with a red told of the next head
-    S4 --> S2: void by HEAD_MOVED [READ] from NEW_COMMIT (over the size band)
-    S4 --> S2: void by HEAD_MOVED [READ] from NEW_COMMIT on a row with a red told of the next head
-    S4 --> S2: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ] from NEW_COMMIT (a reader's fix) on a row with a red told of the next head
-    S4 --> S2: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ] from NEW_COMMIT (over the size band)
-    S4 --> S2: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ] on a row with a red told of the next head
-    S4 --> S2: void by POINT_MAP_CHANGED [CI_SCAN/READ]
-    S4 --> S2: void by POINT_MAP_CHANGED [CI_SCAN/READ] from MAP_DRAFTED (another map)
-    S4 --> S2: void by PR_CLOSED_UNMERGED [CI_SCAN/PT_MAP_CI/READ]
-    S4 --> S2: void by READER_FIX_PUSHED [READ] from NEW_COMMIT (a reader's fix) on a row with a red told of the next head
-    S4 --> S2: void by REQUIRED_CHECK_RED [PT_MAP_CI] from CHECK_RED (Tests passed) on a row that waits for the scan and the checks of a new head
-    S4 --> S2: void by REQUIRED_CHECK_RED [PT_MAP_CI] from NEW_COMMIT (a reader's fix) on a row with a red told of the next head
-    S4 --> S2: void by REQUIRED_CHECK_RED [PT_MAP_CI] from NEW_COMMIT (over the size band) on a row with a red told of the next head
-    S4 --> S2: void by REQUIRED_CHECK_RED [PT_MAP_CI] from NEW_COMMIT on a row with a red told of the next head
-    S4 --> S2: void by REQUIRED_CHECK_RED [PT_MAP_CI] on a row that waits for the scan and the checks of a new head
-    S4 --> S2: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI] from CHECK_SKIPPED (Tests passed) on a row that waits for the scan and the checks of a new head
-    S4 --> S2: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI] from NEW_COMMIT (a reader's fix) on a row with a skip told of the next head
-    S4 --> S2: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI] from NEW_COMMIT (over the size band) on a row with a skip told of the next head
-    S4 --> S2: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI] from NEW_COMMIT on a row with a skip told of the next head
-    S4 --> S2: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI] on a row that waits for the scan and the checks of a new head
-    S4 --> S2: void by TEST_RENAMED_OR_REMOVED [CI_SCAN]
-    S4 --> S3: void by NEW_COMMIT [no line] from NEW_COMMIT (the same head, over the size band)
-    S4 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI]
-    S4 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI] from CHECK_RED (Tests passed)
-    S4 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI] from NEW_COMMIT (a pure merge of main) on a row with a red told of the next head
-    S4 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI]
-    S4 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI] from CHECK_SKIPPED (Tests passed)
-    S4 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI] from NEW_COMMIT (a pure merge of main) on a row with a skip told of the next head
-    S4 --> S4: void by HEAD_MOVED [READ]
-    S4 --> S4: void by HEAD_MOVED [READ] from NEW_COMMIT
-    S4 --> S4: void by HEAD_MOVED [READ] from NEW_COMMIT (a reader's fix)
-    S4 --> S4: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ]
-    S4 --> S4: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ] from NEW_COMMIT (a reader's fix)
-    S4 --> S4: void by READER_FIX_PUSHED [READ]
-    S4 --> S4: void by READER_FIX_PUSHED [READ] from NEW_COMMIT (a reader's fix)
-    S4 --> S4: void by READ_CHANGES [READ]
-    S5 --> S0: void by BODY_EDITED [LINT/BUILDER/CI_SCAN/PT_MAP_CI/READ]
-    S5 --> S0: void by DRIFT_DETECTED [no line] from DRIFT_DETECTED (of a part) on a row PARTIAL, edited
-    S5 --> S0: void by DRIFT_DETECTED [no line] on a row PARTIAL, edited
-    S5 --> S0: void by NEWER_STAMP_OTHER_HASH [LINT]
-    S5 --> S0: void by PART_COUNT_CHANGED [MERGE_ARGOS] from PARTS_SET (as many as are merged) on a row PARTIAL, the next part ready, edited
-    S5 --> S0: void by POINTS_EDITED [BUILDER]
-    S5 --> S0: void by POINTS_EDITED [BUILDER] from BODY_EDITED
-    S5 --> S0: void by POINTS_VERSION_CHANGED [CI_SCAN/PT_MAP_CI]
-    S5 --> S0: void by POINTS_VERSION_CHANGED [CI_SCAN/PT_MAP_CI] from BODY_EDITED
-    S5 --> S0: void by POINT_MARKED_PROPOSAL [LINT]
-    S5 --> S0: void by PR_REVERTED [no line] from PR_REVERTED (of a part) on a row PARTIAL, edited
-    S5 --> S0: void by PR_REVERTED [no line] on a row PARTIAL, edited
-    S5 --> S0: void by READY_CHECK_WITHDRAWN [LINT]
-    S5 --> S0: void by SCOPE_CHANGE [LINT/READ]
-    S5 --> S1: void by BUILDER_RELEASED [BUILDER]
-    S5 --> S1: void by DRIFT_DETECTED [no line] from DRIFT_DETECTED (of a part) on a row PARTIAL, its builder released
-    S5 --> S1: void by DRIFT_DETECTED [no line] on a row PARTIAL, its builder released
-    S5 --> S1: void by PART_COUNT_CHANGED [MERGE_ARGOS] from PARTS_SET (as many as are merged) on a row PARTIAL, the next part ready, its builder released
-    S5 --> S1: void by PR_REVERTED [no line] from PR_REVERTED (of a part) on a row PARTIAL, its builder released
-    S5 --> S1: void by PR_REVERTED [no line] on a row PARTIAL, its builder released
-    S5 --> S2: void by DRIFT_DETECTED [no line] from DRIFT_DETECTED (of a part) on a row PARTIAL, no PR open
-    S5 --> S2: void by DRIFT_DETECTED [no line] on a row PARTIAL, no PR open
-    S5 --> S2: void by HEAD_MOVED [READ] from NEW_COMMIT (a reader's fix) on a row with a red told of the next head
-    S5 --> S2: void by HEAD_MOVED [READ] from NEW_COMMIT (over the size band)
-    S5 --> S2: void by HEAD_MOVED [READ] from NEW_COMMIT on a row with a red told of the next head
-    S5 --> S2: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS] from NEW_COMMIT (over the size band) on a row with a dirty state told of the next head
-    S5 --> S2: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ/MERGE_ARGOS] from NEW_COMMIT (a reader's fix) on a row with a red told of the next head
-    S5 --> S2: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ/MERGE_ARGOS] from NEW_COMMIT (over the size band)
-    S5 --> S2: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ/MERGE_ARGOS] on a row with a red told of the next head
-    S5 --> S2: void by PART_COUNT_CHANGED [MERGE_ARGOS] from PARTS_SET (as many as are merged) on a row PARTIAL, the next part with no map
-    S5 --> S2: void by PART_PR_CLOSED_UNMERGED [MERGE_ARGOS] from PR_CLOSED_UNMERGED on a row of parts, none merged
-    S5 --> S2: void by POINT_MAP_CHANGED [CI_SCAN/READ]
-    S5 --> S2: void by POINT_MAP_CHANGED [CI_SCAN/READ] from MAP_DRAFTED (another map)
-    S5 --> S2: void by PR_CLOSED_UNMERGED [CI_SCAN/PT_MAP_CI/READ/MERGE_ARGOS]
-    S5 --> S2: void by PR_REVERTED [no line] from PR_REVERTED (of a part) on a row PARTIAL, the next part with no map
-    S5 --> S2: void by PR_REVERTED [no line] on a row PARTIAL, the next part with no map
-    S5 --> S2: void by READER_FIX_PUSHED [READ] from NEW_COMMIT (a reader's fix) on a row with a red told of the next head
-    S5 --> S2: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT (a reader's fix) on a row with a red told of the next head
-    S5 --> S2: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT (over the size band) on a row with a red told of the next head
-    S5 --> S2: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT on a row with a red told of the next head
-    S5 --> S2: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT (a reader's fix) on a row with a skip told of the next head
-    S5 --> S2: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT (over the size band) on a row with a skip told of the next head
-    S5 --> S2: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT on a row with a skip told of the next head
-    S5 --> S2: void by TEST_RENAMED_OR_REMOVED [CI_SCAN]
-    S5 --> S3: void by DRIFT_DETECTED [no line] from DRIFT_DETECTED (of a part) on a row PARTIAL, the next part scanned
-    S5 --> S3: void by DRIFT_DETECTED [no line] on a row PARTIAL, the next part scanned
-    S5 --> S3: void by NEW_COMMIT [no line] from NEW_COMMIT (the same head, over the size band)
-    S5 --> S3: void by PART_COUNT_CHANGED [MERGE_ARGOS] from PARTS_SET (as many as are merged) on a row PARTIAL, the next part scanned
-    S5 --> S3: void by PR_REVERTED [no line] from PR_REVERTED (of a part) on a row PARTIAL, the next part scanned
-    S5 --> S3: void by PR_REVERTED [no line] on a row PARTIAL, the next part scanned
-    S5 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS]
-    S5 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS] from CHECK_RED (Tests passed)
-    S5 --> S3: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT (a pure merge of main) on a row with a red told of the next head
-    S5 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS]
-    S5 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS] from CHECK_SKIPPED (Tests passed)
-    S5 --> S3: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT (a pure merge of main) on a row with a skip told of the next head
-    S5 --> S4: void by DRIFT_DETECTED [no line] from DRIFT_DETECTED (of a part) on a row PARTIAL, the next part in reads
-    S5 --> S4: void by DRIFT_DETECTED [no line] on a row PARTIAL, the next part in reads
-    S5 --> S4: void by HEAD_MOVED [READ]
-    S5 --> S4: void by HEAD_MOVED [READ] from NEW_COMMIT
-    S5 --> S4: void by HEAD_MOVED [READ] from NEW_COMMIT (a reader's fix)
-    S5 --> S4: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS]
-    S5 --> S4: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS] from MERGE_STATE (dirty)
-    S5 --> S4: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS] from NEW_COMMIT (a pure merge of main) on a row with a dirty state told of the next head
-    S5 --> S4: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS] from NEW_COMMIT (a reader's fix) on a row with a dirty state told of the next head
-    S5 --> S4: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS] from NEW_COMMIT on a row with a dirty state told of the next head
-    S5 --> S4: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ/MERGE_ARGOS]
-    S5 --> S4: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ/MERGE_ARGOS] from NEW_COMMIT (a reader's fix)
-    S5 --> S4: void by NEW_COMMIT [no line] from NEW_COMMIT (the same head, its reader's fix)
-    S5 --> S4: void by PART_COUNT_CHANGED [MERGE_ARGOS] from PARTS_SET (as many as are merged) on a row PARTIAL, the next part in reads
-    S5 --> S4: void by PR_REVERTED [no line] from PR_REVERTED (of a part) on a row PARTIAL, no PR open
-    S5 --> S4: void by PR_REVERTED [no line] on a row PARTIAL, no PR open
-    S5 --> S4: void by READER_FIX_PUSHED [READ]
-    S5 --> S4: void by READER_FIX_PUSHED [READ] from NEW_COMMIT (a reader's fix)
-    S5 --> S4: void by READ_CHANGES [READ]
-    S5 --> S4: void by REQUIRED_CHECK_RED [MERGE_ARGOS] from CHECK_RED (Scan)
-    S5 --> S4: void by REQUIRED_CHECK_RED [MERGE_ARGOS] from NEW_COMMIT (a pure merge of main) on a row with a red Scan told of the next head
-    S5 --> S4: void by REQUIRED_CHECK_RED [MERGE_ARGOS] from NEW_COMMIT (a reader's fix) on a row with a red Scan told of the next head
-    S5 --> S4: void by REQUIRED_CHECK_RED [MERGE_ARGOS] from NEW_COMMIT on a row with a red Scan told of the next head
-    S5 --> S4: void by REQUIRED_CHECK_SKIPPED [MERGE_ARGOS] from CHECK_SKIPPED (Scan)
-    S5 --> S4: void by REQUIRED_CHECK_SKIPPED [MERGE_ARGOS] from NEW_COMMIT (a pure merge of main) on a row with a skipped Scan told of the next head
-    S5 --> S4: void by REQUIRED_CHECK_SKIPPED [MERGE_ARGOS] from NEW_COMMIT (a reader's fix) on a row with a skipped Scan told of the next head
-    S5 --> S4: void by REQUIRED_CHECK_SKIPPED [MERGE_ARGOS] from NEW_COMMIT on a row with a skipped Scan told of the next head
-    S5 --> S5: void by BODY_EDITED [LINT/BUILDER/CI_SCAN/PT_MAP_CI/READ] on a row PARTIAL, no PR open
-    S5 --> S5: void by BUILDER_RELEASED [BUILDER] on a row PARTIAL, no PR open
-    S5 --> S5: void by HEAD_MOVED [READ] from NEW_COMMIT (a reader's fix) on a row PARTIAL, the next part with no map
-    S5 --> S5: void by HEAD_MOVED [READ] from NEW_COMMIT (over the size band) on a row PARTIAL, the next part with no map
-    S5 --> S5: void by HEAD_MOVED [READ] from NEW_COMMIT on a row PARTIAL, the next part with no map
-    S5 --> S5: void by HEAD_MOVED [READ] on a row PARTIAL, no PR open
-    S5 --> S5: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS] from MERGE_STATE (dirty) on a row PARTIAL, the next part with no map
-    S5 --> S5: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS] from NEW_COMMIT (a pure merge of main) on a row PARTIAL, the next part ready, a dirty state told of the next head
-    S5 --> S5: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS] from NEW_COMMIT (a reader's fix) on a row PARTIAL, the next part ready, a dirty state told of the next head
-    S5 --> S5: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS] from NEW_COMMIT (over the size band) on a row PARTIAL, the next part ready, a dirty state told of the next head
-    S5 --> S5: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS] from NEW_COMMIT on a row PARTIAL, the next part ready, a dirty state told of the next head
-    S5 --> S5: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS] from PR_OPENED on a row PARTIAL, no PR open, a dirty state told of the next head
-    S5 --> S5: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS] on a row PARTIAL, no PR open
-    S5 --> S5: void by NEWER_STAMP_OTHER_HASH [LINT] on a row PARTIAL, no PR open
-    S5 --> S5: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ/MERGE_ARGOS] from NEW_COMMIT (a reader's fix) on a row PARTIAL, the next part with no map
-    S5 --> S5: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ/MERGE_ARGOS] from NEW_COMMIT (over the size band) on a row PARTIAL, the next part with no map
-    S5 --> S5: void by NEW_COMMIT [CI_SCAN/PT_MAP_CI/READ/MERGE_ARGOS] on a row PARTIAL, the next part with no map
-    S5 --> S5: void by PART_COUNT_CHANGED [MERGE_ARGOS]
-    S5 --> S5: void by PART_COUNT_CHANGED [MERGE_ARGOS] from PARTS_SET (another count) on a row of parts, none merged
-    S5 --> S5: void by PART_COUNT_CHANGED [MERGE_ARGOS] from PARTS_SET (as many as are merged) on a row of parts, none merged
-    S5 --> S5: void by PART_FOLLOWUP_MISSING [MERGE_ARGOS]
-    S5 --> S5: void by PART_PR_CLOSED_UNMERGED [MERGE_ARGOS]
-    S5 --> S5: void by PART_PR_CLOSED_UNMERGED [MERGE_ARGOS] from PR_CLOSED_UNMERGED on a row PARTIAL, the next part with no map
-    S5 --> S5: void by POINTS_EDITED [BUILDER] from BODY_EDITED on a row PARTIAL, no PR open
-    S5 --> S5: void by POINTS_EDITED [BUILDER] on a row PARTIAL, no PR open
-    S5 --> S5: void by POINTS_VERSION_CHANGED [CI_SCAN/PT_MAP_CI] from BODY_EDITED on a row PARTIAL, no PR open
-    S5 --> S5: void by POINTS_VERSION_CHANGED [CI_SCAN/PT_MAP_CI] on a row PARTIAL, no PR open
-    S5 --> S5: void by POINT_MAP_CHANGED [CI_SCAN/READ] from MAP_DRAFTED (another map) on a row PARTIAL, no PR open
-    S5 --> S5: void by POINT_MAP_CHANGED [CI_SCAN/READ] on a row PARTIAL, no PR open
-    S5 --> S5: void by POINT_MARKED_PROPOSAL [LINT] on a row PARTIAL, no PR open
-    S5 --> S5: void by PR_CLOSED_UNMERGED [CI_SCAN/PT_MAP_CI/READ/MERGE_ARGOS] on a row PARTIAL, the next part with no map
-    S5 --> S5: void by READER_FIX_PUSHED [READ] from NEW_COMMIT (a reader's fix) on a row PARTIAL, the next part with no map
-    S5 --> S5: void by READER_FIX_PUSHED [READ] on a row PARTIAL, no PR open
-    S5 --> S5: void by READY_CHECK_WITHDRAWN [LINT] on a row PARTIAL, no PR open
-    S5 --> S5: void by READ_CHANGES [READ] on a row PARTIAL, the next part in reads
-    S5 --> S5: void by REQUIRED_CHECK_RED [MERGE_ARGOS] from CHECK_RED (Scan) on a row PARTIAL, the next part with no map
-    S5 --> S5: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS] from CHECK_RED (Tests passed) on a row PARTIAL, the next part with no map
-    S5 --> S5: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT (a pure merge of main) on a row PARTIAL, the next part ready, a red told of the next head
-    S5 --> S5: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT (a reader's fix) on a row PARTIAL, the next part ready, a red told of the next head
-    S5 --> S5: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT (over the size band) on a row PARTIAL, the next part ready, a red told of the next head
-    S5 --> S5: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT on a row PARTIAL, the next part ready, a red told of the next head
-    S5 --> S5: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS] from PR_OPENED on a row PARTIAL, no PR open, a red told of the next head
-    S5 --> S5: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS] on a row PARTIAL, no PR open
-    S5 --> S5: void by REQUIRED_CHECK_SKIPPED [MERGE_ARGOS] from CHECK_SKIPPED (Scan) on a row PARTIAL, the next part with no map
-    S5 --> S5: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS] from CHECK_SKIPPED (Tests passed) on a row PARTIAL, the next part with no map
-    S5 --> S5: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT (a pure merge of main) on a row PARTIAL, the next part ready, a skip told of the next head
-    S5 --> S5: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT (a reader's fix) on a row PARTIAL, the next part ready, a skip told of the next head
-    S5 --> S5: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT (over the size band) on a row PARTIAL, the next part ready, a skip told of the next head
-    S5 --> S5: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS] from NEW_COMMIT on a row PARTIAL, the next part ready, a skip told of the next head
-    S5 --> S5: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS] from PR_OPENED on a row PARTIAL, no PR open, a skip told of the next head
-    S5 --> S5: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS] on a row PARTIAL, no PR open
-    S5 --> S5: void by SCOPE_CHANGE [LINT/READ] on a row PARTIAL, no PR open
-    S5 --> S5: void by TEST_RENAMED_OR_REMOVED [CI_SCAN] on a row PARTIAL, no PR open
-    S6 --> S0: void by DRIFT_DETECTED [DONE] on a row edited after the merge
-    S6 --> S0: void by PR_REVERTED [DONE] on a row edited after the merge
-    S6 --> S1: void by DRIFT_DETECTED [DONE] on a row with its builder released after the merge
-    S6 --> S1: void by PR_REVERTED [DONE] on a row with its builder released after the merge
-    S6 --> S2: void by DRIFT_DETECTED [DONE]
-    S6 --> S2: void by PR_REVERTED [DONE] on a row with its map changed after the merge
-    S6 --> S3: void by PR_REVERTED [DONE] on a row with a red told after the merge
-    S6 --> S4: void by PR_REVERTED [DONE]
-    S6 --> S5: void by DRIFT_DETECTED [DONE] from DRIFT_DETECTED (of a part) on a row of parts, all merged
-    S6 --> S5: void by DRIFT_DETECTED [DONE] on a row of parts, all merged
-    S6 --> S5: void by PART_COUNT_CHANGED [MERGE_ARGOS] from PARTS_SET (another count) on a row of parts, all merged
-    S6 --> S5: void by PR_REVERTED [DONE] from PR_REVERTED (of a part) on a row of parts, all merged
-    S6 --> S5: void by PR_REVERTED [DONE] on a row of parts, all merged
-    S6 --> S6: void by BODY_EDITED [LINT/BUILDER/CI_SCAN/PT_MAP_CI/READ/DONE]
-    S6 --> S6: void by BUILDER_RELEASED [BUILDER]
-    S6 --> S6: void by DONE_APPROVAL_WITHDRAWN [DONE]
-    S6 --> S6: void by HEAD_MOVED [READ]
-    S6 --> S6: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS]
-    S6 --> S6: void by NEWER_STAMP_OTHER_HASH [LINT]
-    S6 --> S6: void by PART_COUNT_CHANGED [MERGE_ARGOS]
-    S6 --> S6: void by PART_FOLLOWUP_MISSING [MERGE_ARGOS]
-    S6 --> S6: void by PART_PR_CLOSED_UNMERGED [MERGE_ARGOS]
-    S6 --> S6: void by POINTS_EDITED [BUILDER]
-    S6 --> S6: void by POINTS_EDITED [BUILDER] from BODY_EDITED
-    S6 --> S6: void by POINTS_VERSION_CHANGED [CI_SCAN/PT_MAP_CI]
-    S6 --> S6: void by POINTS_VERSION_CHANGED [CI_SCAN/PT_MAP_CI] from BODY_EDITED
-    S6 --> S6: void by POINT_MAP_CHANGED [CI_SCAN/READ]
-    S6 --> S6: void by POINT_MAP_CHANGED [CI_SCAN/READ] from MAP_DRAFTED (another map)
-    S6 --> S6: void by POINT_MARKED_PROPOSAL [LINT]
-    S6 --> S6: void by READER_FIX_PUSHED [READ]
-    S6 --> S6: void by READY_CHECK_WITHDRAWN [LINT]
-    S6 --> S6: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS]
-    S6 --> S6: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS]
-    S6 --> S6: void by SCOPE_CHANGE [LINT/READ/DONE]
-    S6 --> S6: void by TEST_RENAMED_OR_REMOVED [CI_SCAN]
-    S7 --> S0: void by DRIFT_DETECTED [DONE] on a row edited after the merge
-    S7 --> S0: void by PR_REVERTED [DONE] on a row edited after the merge
-    S7 --> S1: void by DRIFT_DETECTED [DONE] on a row with its builder released after the merge
-    S7 --> S1: void by PR_REVERTED [DONE] on a row with its builder released after the merge
-    S7 --> S2: void by DRIFT_DETECTED [DONE]
-    S7 --> S2: void by PR_REVERTED [DONE] on a row with its map changed after the merge
-    S7 --> S3: void by PR_REVERTED [DONE] on a row with a red told after the merge
-    S7 --> S4: void by PR_REVERTED [DONE]
-    S7 --> S5: void by DRIFT_DETECTED [DONE] from DRIFT_DETECTED (of a part) on a row of parts, all merged
-    S7 --> S5: void by DRIFT_DETECTED [DONE] on a row of parts, all merged
-    S7 --> S5: void by PART_COUNT_CHANGED [MERGE_ARGOS] from PARTS_SET (another count) on a row of parts, all merged
-    S7 --> S5: void by PR_REVERTED [DONE] from PR_REVERTED (of a part) on a row of parts, all merged
-    S7 --> S5: void by PR_REVERTED [DONE] on a row of parts, all merged
-    S7 --> S6: void by DONE_APPROVAL_WITHDRAWN [DONE]
-    S7 --> S7: void by BODY_EDITED [LINT/BUILDER/CI_SCAN/PT_MAP_CI/READ/DONE/TAG]
-    S7 --> S7: void by BUILDER_RELEASED [BUILDER]
-    S7 --> S7: void by DONE_APPROVAL_WITHDRAWN [DONE] on a row edited after the merge
-    S7 --> S7: void by HEAD_MOVED [READ]
-    S7 --> S7: void by ISSUE_REOPENED [TAG]
-    S7 --> S7: void by ISSUE_REOPENED [TAG] from ISSUE_OBSERVED (open) on a row with its issue seen closed
-    S7 --> S7: void by MERGEABLE_NOT_CLEAN [MERGE_ARGOS]
-    S7 --> S7: void by NEWER_STAMP_OTHER_HASH [LINT]
-    S7 --> S7: void by PART_COUNT_CHANGED [MERGE_ARGOS]
-    S7 --> S7: void by PART_FOLLOWUP_MISSING [MERGE_ARGOS]
-    S7 --> S7: void by PART_PR_CLOSED_UNMERGED [MERGE_ARGOS]
-    S7 --> S7: void by POINTS_EDITED [BUILDER]
-    S7 --> S7: void by POINTS_EDITED [BUILDER] from BODY_EDITED
-    S7 --> S7: void by POINTS_VERSION_CHANGED [CI_SCAN/PT_MAP_CI]
-    S7 --> S7: void by POINTS_VERSION_CHANGED [CI_SCAN/PT_MAP_CI] from BODY_EDITED
-    S7 --> S7: void by POINT_MAP_CHANGED [CI_SCAN/READ]
-    S7 --> S7: void by POINT_MAP_CHANGED [CI_SCAN/READ] from MAP_DRAFTED (another map)
-    S7 --> S7: void by POINT_MARKED_PROPOSAL [LINT]
-    S7 --> S7: void by READER_FIX_PUSHED [READ]
-    S7 --> S7: void by READY_CHECK_WITHDRAWN [LINT]
-    S7 --> S7: void by RELEASE_PULLED_BACK_TO_PRERELEASE [TAG]
-    S7 --> S7: void by REQUIRED_CHECK_RED [PT_MAP_CI/MERGE_ARGOS]
-    S7 --> S7: void by REQUIRED_CHECK_SKIPPED [PT_MAP_CI/MERGE_ARGOS]
-    S7 --> S7: void by SCOPE_CHANGE [LINT/READ/DONE/TAG]
-    S7 --> S7: void by TAG_CHECK_MISS [TAG]
-    S7 --> S7: void by TAG_CHECK_MISS [TAG] from TAG_CHECK (a miss)
-    S7 --> S7: void by TEST_RENAMED_OR_REMOVED [CI_SCAN]
-    S7 --> S7: void by WRONG_TAG [TAG]
+    S1: "1 Ready for Build"
+    S2: "2 Build"
+    S3: "3 QA"
+    S4: "4 Ready to Merge"
+    S5: "5 Merged"
+    S6: "6 Released"
+    S4R: "4 Rework"
+    SREV: "Reverted after release"
+    [*] --> S0: TICKET_CREATED
+    S0 --> S0: READY_CHECK_FAILED
+    S0 --> S1: READY_CHECK_PASSED
+    S1 --> S0: BODY_CHANGED
+    S1 --> S1: BUILD_ENTRY_CHECKED [result=fail, reason=blocked|clash]
+    S1 --> S0: BUILD_ENTRY_CHECKED [result=fail, reason=stale]
+    S1 --> S2: BUILD_ENTRY_CHECKED [result=pass]
+    S2 --> S2: BUILD_REASSIGNED
+    S2 --> S2: BUILD_ROUND_LIMIT_HIT
+    S2 --> S1: BUILD_STOPPED [stop=first|hard_8h]
+    S2 --> S0: BUILD_STOPPED [stop=second]
+    S2 --> S2: BUILD_EXIT_CHECKED [result=fail]
+    S2 --> S3: BUILD_EXIT_CHECKED [result=pass]
+    S2 --> S2: BODY_CHANGED_IN_FLIGHT
+    S3 --> S3: BODY_CHANGED_IN_FLIGHT
+    S4 --> S4: BODY_CHANGED_IN_FLIGHT
+    S4R --> S4R: BODY_CHANGED_IN_FLIGHT
+    S3 --> S3: RISK_RAISED
+    S3 --> S2: QA_FAILED
+    S3 --> S4: QA_PASSED
+    S3 --> S3: HEAD_CHANGED
+    S4 --> S4: HEAD_CHANGED
+    S4R --> S4R: HEAD_CHANGED
+    S4 --> S4: MERGE_QUEUED
+    S4 --> S4R: MERGE_FAILED
+    S4R --> S4R: REWORK_SUBMITTED [result=fail]
+    S4R --> S4: REWORK_SUBMITTED [result=pass]
+    S4R --> S4R: FEATURE_CHANGE_NEEDED
+    S4R --> S2: DECISION_RECORDED [route=build_lead]
+    S4R --> S0: DECISION_RECORDED [route=other_route]
+    S4 --> S5: MERGED
+    S1 --> S5: MERGED
+    S2 --> S5: MERGED
+    S3 --> S5: MERGED
+    S5 --> S5: MERGE_DONE_CHECK_FAILED
+    S5 --> S2: PR_REVERTED
+    S5 --> S5: RELEASE_CHECK_FAILED
+    S5 --> S6: RELEASE_CHECK_PASSED
+    S5 --> S6: RELEASE_CHECK_PASSED
+    S6 --> S6: MAC_CHECK_FAILED
+    S6 --> SREV: PR_REVERTED
+    S0 --> S0: HOLD_SET
+    S1 --> S1: HOLD_SET
+    S2 --> S2: HOLD_SET
+    S3 --> S3: HOLD_SET
+    S4 --> S4: HOLD_SET
+    S4R --> S4R: HOLD_SET
+    S5 --> S5: HOLD_SET
+    S6 --> S6: HOLD_SET
+    S0 --> S0: HOLD_RELEASED
+    S1 --> S1: HOLD_RELEASED
+    S2 --> S2: HOLD_RELEASED
+    S3 --> S3: HOLD_RELEASED
+    S4 --> S4: HOLD_RELEASED
+    S4R --> S4R: HOLD_RELEASED
+    S5 --> S5: HOLD_RELEASED
+    S6 --> S6: HOLD_RELEASED
+    S5 --> S5: RELEASE_PUBLISHED [hand_tag=true]
+    S6 --> [*]
+    SREV --> [*]

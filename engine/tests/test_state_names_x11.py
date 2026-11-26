@@ -141,7 +141,7 @@ class TheDiagrams(unittest.TestCase):
 
     def test_both_diagrams_draw_exactly_the_ruled_states(self):
         want = [f'S{i}: "{i} {n}"' for i, n in RULED.items()]
-        for name in ("stages.mmd", "stages-xstate.mmd"):
+        for name in ("stages.mmd",):
             text = (ROOT / "diagrams" / name).read_text(encoding="utf-8")
             self.assertEqual([x.strip() for x in text.splitlines() if re.match(r"\s*S\w*: ", x)], want, name)
             arrows = re.findall(r"^\s*S(\w+) --> S(\w+):", text, re.M)

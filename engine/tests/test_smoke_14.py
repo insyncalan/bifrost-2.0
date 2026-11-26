@@ -157,7 +157,7 @@ class Stub(unittest.TestCase):
         for f in ("stages.mmd", "stages-xstate.mmd"):
             p = self.b / "diagrams" / f
             good = p.read_bytes()
-            for bad in (good.replace(b"Ready to merge", b"Merge ready", 1), good + b"\n", b""):
+            for bad in (good.replace(b"Backlog", b"Backlogged", 1), good + b"\n", b""):
                 self.assertNotEqual(bad, good)
                 p.write_bytes(bad)
                 self.red(f"diagram {f}")

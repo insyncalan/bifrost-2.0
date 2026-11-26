@@ -62,8 +62,10 @@ export function decide({ machine, rules }, stored, event) {
   }
   const row = rules.rows.find((r) => r.id === rowId);
   const to = String(next.value).slice(2);
+  const effects = { ...row.effect };
+  if (event.type === "HEAD_CHANGED") effects.read = event.only_merge_of_main === true ? "none" : "delta_on_new_commits";   // the collector computes only_merge_of_main, never a typed claim
   return {
-    ok: true, row: rowId, effects: row.effect, outside_pipeline: row.effect.outside_pipeline === true || event.outside_pipeline === true,
+    ok: true, row: rowId, effects, outside_pipeline: row.effect.outside_pipeline === true || event.outside_pipeline === true,
     state: { state: to, work: next.context.work, done_check_failed: next.context.done_check_failed },
   };
 }
