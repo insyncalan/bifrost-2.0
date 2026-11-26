@@ -374,7 +374,11 @@
    ],
    "event": "DECISION_RECORDED",
    "when": {
-    "route": "build_lead"
+    "route": "build_lead",
+    "actor": [
+     "Wanda",
+     "Alan"
+    ]
    },
    "ctx": {
     "work": "hold"
@@ -392,7 +396,11 @@
    ],
    "event": "DECISION_RECORDED",
    "when": {
-    "route": "other_route"
+    "route": "other_route",
+    "actor": [
+     "Wanda",
+     "Alan"
+    ]
    },
    "ctx": {
     "work": "hold"
@@ -400,11 +408,7 @@
    "to": "0",
    "effect": {
     "work": "active",
-    "new_ticket": true,
-    "by": [
-     "Wanda",
-     "Alan"
-    ]
+    "new_ticket": true
    },
    "design": ""
   },

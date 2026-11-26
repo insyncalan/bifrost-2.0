@@ -47,6 +47,9 @@ class P2(unittest.TestCase):
     def test_4_a_hand_merge_in_stage_2_is_5_with_outside_pipeline(self):
         got = decider.decide({"state": "2", "work": "active", "done_check_failed": False}, {"type": "MERGED", "github_fact": True})
         self.assertEqual((got["ok"], got["state"]["state"], got["outside_pipeline"]), (True, "5", True))
+        hold = {"state": "4R", "work": "hold", "done_check_failed": False}      # a decision on a held row: only Wanda or Alan (design: "Wanda or Alan, logged")
+        self.assertFalse(decider.decide(hold, {"type": "DECISION_RECORDED", "route": "other_route", "actor": "Cap"})["ok"])
+        self.assertEqual(decider.decide(hold, {"type": "DECISION_RECORDED", "route": "other_route", "actor": "Wanda"})["state"]["state"], "0")
         qa = {"state": "3", "work": "active", "done_check_failed": False}      # new head: results void, delta read; a computed merge of main: no new read
         self.assertEqual(decider.decide(qa, {"type": "HEAD_CHANGED"})["effects"]["read"], "delta_on_new_commits")
         self.assertEqual(decider.decide(qa, {"type": "HEAD_CHANGED", "only_merge_of_main": True})["effects"]["read"], "none")

@@ -36,8 +36,8 @@ stateDiagram-v2
     S4R --> S4R: REWORK_SUBMITTED [result=fail]
     S4R --> S4: REWORK_SUBMITTED [result=pass]
     S4R --> S4R: FEATURE_CHANGE_NEEDED
-    S4R --> S2: DECISION_RECORDED [route=build_lead]
-    S4R --> S0: DECISION_RECORDED [route=other_route]
+    S4R --> S2: DECISION_RECORDED [route=build_lead, actor=Wanda|Alan]
+    S4R --> S0: DECISION_RECORDED [route=other_route, actor=Wanda|Alan]
     S4 --> S5: MERGED
     S1 --> S5: MERGED
     S2 --> S5: MERGED
