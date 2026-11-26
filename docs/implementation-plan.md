@@ -1,6 +1,6 @@
 # Bifrost 2.0: implementation plan
 
-**Revised 26-11-2026 to match the approved design; team split 26-11 ~23:50 (Alan)** (docs/Bifrost 2.0 Framework Design.md, approved by Alan 26-11; the design wins where this plan differs).
+**Revised 26-11-2026 to match the approved design; team split 26-11 ~23:40 (Alan)** (docs/Bifrost 2.0 Framework Design.md, approved by Alan 26-11; the design wins where this plan differs).
 Change summary:
 1. Pre-CI (`dev/tools/pre_ci.py`) is the Build verify step and the Build exit gate; CI no longer runs at Build exit. New phase P12 builds pre-CI and reshapes clark CI (named + affected tests per push, full suite once in the Mergify run, newest Python + 3.9 compile check, nightly in its own group, flaky-twice quarantine).
 2. XState 5.33.4 runs as a script per decision (`node decide.mjs`, batch mode for replays), no worker; one pinned Node version on every box (new P0 task); Bifrost gets its own CI workflow; code for old engine log versions is deleted.
@@ -9,7 +9,7 @@ Change summary:
 5. Dum-E collector and drift work (P9a, P9b) is on hold (Alan 26-11): P5, P6, P8 and P10 are built against recorded GitHub fixtures; going live and the P11 cutover wait on the hold being lifted.
 
 26-11-2026 Dubai. Sonnet helper for Wanda. Reuse: docs/reuse-map.md; copied files and origins: docs/copied-files.tsv.
-Owner of every approval: Alan. **Team (Alan 26-11 ~23:50): Cap, Stark, Parker and Wanda each build and each read/test; Wanda is in charge.** Each builder has one L (hard), plus M/S phases, about 7 days of build each; each phase is read and done-tested by one other builder (ring: Parker reads Cap, Stark reads Parker, Wanda reads Stark, Cap reads Wanda), so read load is equal too. Wanda also owns her non-build items (P0 Node pin, the release procedure, cutover coordination). **Merge specialist** (DevOps / FDE): Thor and Vision, backup Jarvis; they run the merge path P7 builds and advise on clark CI (P12). Builds go to insyncalan/bifrost-2.0 as one branch and PR per phase (`p<N>-<word>`); the reader passes it, Wanda merges.
+Owner of every approval: Alan. **Team (Alan 26-11 ~23:40): Cap, Stark, Parker and Wanda each build and each read/test; Wanda is in charge.** Each builder has one L (hard), plus M/S phases, about 7 days of build each; each phase is read and done-tested by one other builder (ring: Parker reads Cap, Stark reads Parker, Wanda reads Stark, Cap reads Wanda), so read load is equal too. Wanda also owns her non-build items (P0 Node pin, the release procedure, cutover coordination). **Merge specialist** (DevOps / FDE): Thor and Vision, backup Jarvis; they run the merge path P7 builds and advise on clark CI (P12). Builds go to insyncalan/bifrost-2.0 as one branch and PR per phase (`p<N>-<word>`); the reader passes it, Wanda merges.
 Sizes: S = under a day, M = 1-2 days, L = 3-5 days (one builder). **CP** = on the critical path.
 Rule for every phase: tests first, failing on the base; a box is done only with the command, its output and the head sha, and Wanda's read and done-test run on that head.
 
@@ -27,16 +27,16 @@ Rule for every phase: tests first, failing on the base; a box is done only with 
 | P6 QA (CP) | M | **Stark** | Wanda | P5 | open |
 | P7 Ready to Merge, Mergify, Rework (CP) | M | **Cap** (role: Thor and Vision, backup Jarvis) | Parker | P6, P12 | open |
 | P8 Release automation and release check (CP) | M | **Parker** | Stark | P7 (P9a for live); release-check parts can start after P12 | open |
-| P9a Dum-E collector core | M | assigned when the hold lifts | | P1, P2 | **on hold (Alan 26-11)** |
-| P9b Drift check, Keeper off (shadow first) | M + 7 days shadow | assigned when the hold lifts | | P9a, P10 | **on hold (Alan 26-11)** |
-| P11 Cutover (CP) | S | **Wanda** (Keeper cron: Jarvis) | Cap | all above | open |
+| P9a Dum-E collector core | M | **Wanda** | Cap | P1, P2 (collector + fixtures start now, wiring after P2) | **hold lifted 26-11 23:44, started** |
+| P9b Drift check, Keeper off (shadow first) | M + 7 days shadow | **Wanda** | Cap | P9a, P10 | open, ASAP after P9a |
+| P11 Cutover (CP) | S | **Stark** (coordination: Wanda; Keeper cron: Jarvis) | Wanda | all above | open |
 
-Build load (S 0.5, M 1.5, L 4 days): Cap 7 (P0, P2, P7), Stark 7 (P1, P3, P6), Parker 7 (P12, P10, P8), Wanda 6 (P4, P5, P11) plus coordination. Hard/easy mix: one L each; easier phases P0, P10, P4, P11 spread one per builder.
+Build load (S 0.5, M 1.5, L 4 days): Cap 7 (P0, P2, P7), Stark 7.5 (P1, P3, P6, P11), Parker 7 (P12, P10, P8), Wanda 8.5 (P4, P5, P9a, P9b) plus coordination. Alan 23:44: Dum-E hold lifted, "build and fix switch from keeper asap"; go for clark tests.yml (P12), .mergify.yml (P7), release workflow (P8); Node pin 24.22.1 LTS everywhere. Hard/easy mix: one L each; easier phases P0, P10, P4, P11 spread one per builder.
 
 ## Critical path and ETA
 Critical path: **P0 → P1 → P2 → P3 → P5 → P6 → P7 → P8 → P11**. P12 must finish before P5.
 **What waits on the hold:** every stage exit in the design is a GitHub fact taken in by Dum-E's collector (READY_FOR_QA, CI results, MERGED, tags). Until P9a is lifted, P5, P6, P8 and P10 are built and tested against a recorded fixture stream only; none goes live, and P11 cannot start until P9a is done and P9b's 7-day shadow beside Keeper is clean.
-**ETA for this team (four builders, 26-11 ~23:50): about 17-18 working days** (range 13-23). The critical path is serial (P0 1.5 + P1 4 + P2 4 + P3 1.5 + P5 4 + P6 1.5 + P7 1.5 + P8 1.5 + P11 0.5 = 20 days of work); the four-way split saves about 1.5 days by starting P1 tests-first beside P0 tonight, and about 1 day because reads now run in parallel on four readers instead of queueing on Wanda. P12, P4, P10 and the P8 release-check parts run off the critical path. The hold must lift by about day 9 for P9a + P9b (3 days work + 7 calendar days shadow) to end before P11; later, P11 moves by the time left.
+**ETA for this team (four builders, 26-11 ~23:40): about 17-18 working days** (range 13-23). The critical path is serial (P0 1.5 + P1 4 + P2 4 + P3 1.5 + P5 4 + P6 1.5 + P7 1.5 + P8 1.5 + P11 0.5 = 20 days of work); the four-way split saves about 1.5 days by starting P1 tests-first beside P0 tonight, and about 1 day because reads now run in parallel on four readers instead of queueing on Wanda. P12, P4, P10 and the P8 release-check parts run off the critical path. The hold must lift by about day 9 for P9a + P9b (3 days work + 7 calendar days shadow) to end before P11; later, P11 moves by the time left.
 **Reads:** the reader of a phase reads it and runs its done-contract tests on the PR head; the builder starts the next phase meanwhile and fixes forward. Wanda checks in every 30 minutes that each builder is moving.
 ## Baseline (26-11, copied, nothing changed but paths)
 `cd engine && python3 run_tests.py` on macOS, Python 3.14.8, node 26.8.2, xstate 5.33.4 from the lock: see README "Test baseline". Failures are old-plan files not copied and macOS file-name limits; none is in store logic.
@@ -102,14 +102,14 @@ Reused: CLARK check_release_assets.py (as is; 52 tests ran OK at origin/main 311
 New: one workflow at 12:00 and 00:00 Dubai, each only if at least 5 user-visible merges since the last release ("cut now" for hotfixes); no freeze; the newest main sha green in a **Mergify combined run** (no cut branch, no second run, no candidate tags); tag, Mac zip (never blocks), draft, asset check, publish as a full release; per row `git merge-base --is-ancestor <merge_sha> <tag>`; done_check on the merge commit at MERGED; Released, done-check failed + P0 ticket; Mac by-hand checks by Cap after publish, never block. Signing: not now (deferred). One release procedure written, the other three retired (Wanda, non-build item).
 Done: (1) dry run at both times on a fixture repo: 4 user-visible merges → no cut, 5 → cut; (2) the cut picks the newest Mergify-green sha, never a sha without a Mergify run; (3) a row merged after the tagged sha stays 5 and is listed; (4) Mac runner off → release published, Tech Debt - Priority filed; (5) `check_release_assets.py` exit 0 on the drafted release.
 
-## P9a Dum-E collector core · M · builder and reader assigned when the hold lifts · needs: P1, P2 · **ON HOLD (Alan 26-11)**
+## P9a Dum-E collector core · M · Builder Wanda · reader/tester Cap · needs: P1, P2 · **hold lifted (Alan 26-11 23:44)**
 On hold until Alan lifts it. While held: P5, P6, P8 and P10 use a recorded fixture stream; no phase goes live and P11 cannot start.
 Goal: GitHub facts become engine events.
 Reused: TOWER dume_keeper_poll.py (ETag polling), WIP y-p2sl / n-checks (untested).
 New: collector for READY_FOR_QA, CI results per head (with run id and finish time), Mergify run results, pushes and force-pushes, merges, reverts linked to rows, tags; hourly catch-up read; every event keyed source + source id.
 Done: recorded GitHub fixture stream replayed twice → identical ledger; a revert PR is linked to its row; a force-push gives HEAD_CHANGED.
 
-## P9b Drift check, Keeper off · M + 7 days shadow · builder and reader assigned when the hold lifts · needs: P9a, P10 · **ON HOLD (Alan 26-11)**
+## P9b Drift check, Keeper off · M + 7 days shadow · Builder Wanda · reader/tester Cap · needs: P9a, P10 · ASAP
 Goal: Dum-E replaces Keeper. The Dum-E switch from Keeper runs in shadow first (kept by the design).
 Reused: TOWER ledger_guard.py pattern; Dropped: keeper*.py.
 New: hourly drift check (board vs ledger, fix the board; alert on GitHub events never taken in); shadow run beside Keeper.
@@ -121,7 +121,7 @@ Reused: readapi.py, TOWER facts_build.py, views_check.py (changes).
 New: views built from the read API; panel sections exactly as today (one line per check: pass / fail / not checked, head, time); board Status/Release written only by Dum-E's mirror.
 Done: `views_check.py` exit 0 on the new source; a side-by-side of 20 rows shows the same fields.
 
-## P11 Cutover (CP) · S · Builder Wanda · reader/tester Cap · needs: all above (incl. P9a and P9b, on hold)
+## P11 Cutover (CP) · S · Builder Stark (coordination Wanda; Keeper cron Jarvis) · reader/tester Wanda · needs: all above (incl. P9a and P9b, on hold)
 Goal: the new ledger is the truth.
 Reused: importer.py (changes: TICKET_CREATED only, no old-stage mapping, legacy code deleted).
 New: rebuild the ledger; every Active Sprint item starts at 0 Backlog; switch; old NATS ledger read-only. No rehearsal and no engine shadow run (cut by the design).
