@@ -111,7 +111,11 @@ class D1RuleChanged(Case):
         for name, change in {"an unknown verify": lambda r: r["rungs"][0].update(verify="looks fine"), "an unknown gather": lambda r: r["rungs"][0].update(gather="guess"),
                              "a stage with no rungs allowed": lambda r: r["rungs"][0].update(stage=1), "a missing field": lambda r: r["rungs"][0].pop("act"),
                              "two rows for one rung": lambda r: r["rungs"].append(dict(r["rungs"][0])), "a role that is not one": lambda r: r["rungs"][0].update(on_fail={"event": None, "escalate": ["Somebody"]}),
-                             "an hour below 0": lambda r: r["rungs"][0].update(hour=-1)}.items():
+                             "an hour below 0": lambda r: r["rungs"][0].update(hour=-1), "a live role that is not one": lambda r: r.update(live=["Jarvs"]),
+                             "no clocks": lambda r: r.pop("clocks"), "a clock that is no list": lambda r: r["clocks"].update({"2": "BRANCH_CREATED"}),
+                             "ends that is no true or false": lambda r: r["rungs"][0].update(action={"fail": {"event": "X", "escalate": [], "ends": "no"}}),
+                             "escalate that is no list": lambda r: r["rungs"][0].update(action={"fail": {"event": None, "escalate": None}}),
+                             "a verify that is no word": lambda r: r["rungs"][0].update(verify=["x"])}.items():
             with self.subTest(name), self.assertRaises(ValueError):
                 self.sweep.load(rules_copy(self.dir.name, change))
 
@@ -120,6 +124,7 @@ class D2NoDatabaseWrite(Case):
     def test_no_write_the_sweep_runs_on_a_database_opened_read_only_and_leaves_the_file_as_it_was(self):
         self.build()
         self.put("1801", "TICKET_CREATED", T0, 0, active_sprint=True)
+        self.run_sweep(0)                                              # the baseline of hour 0 is in the ledger
         self.gw.close()
         for f in (self.path, self.path + "-wal", self.path + "-shm"):
             if os.path.exists(f) and f != self.path:
@@ -217,10 +222,44 @@ class N6SameSweepTwice(Case):
     def test_a_rung_missed_in_an_outage_is_made_up_at_the_next_sweep_in_order(self):
         self.build()
         self.run_sweep(0)
-        out = self.run_sweep(5)                                          # hours 1 to 4 were never swept
-        hours = [(e["event"]["hour"], e["event"]["kind"]) for e in out]
-        self.assertEqual(hours, [(2, "HOURLY_TICK"), (2, "BUILD_PROGRESS_MEASURED"), (2, "BUILD_REASSIGNED"), (4, "HOURLY_TICK"), (4, "BUILD_PROGRESS_MEASURED"), (4, "BUILD_STOPPED"),
-                                 (4, "ESCALATED"), (5, "HOURLY_TICK")])
+        self.measures[("1800", "build_progress")]["tests_passing"] = 5
+        out = self.run_sweep(5)                                          # hours 1 to 4 were never swept; a measure is of now, so no late rung stops or reassigns (review finding 1)
+        self.assertEqual([(e["event"]["hour"], e["event"]["kind"], e.get("result"), e["ts"]) for e in out],
+                         [(2, "HOURLY_TICK", "not checked", T0 + 2 * H), (4, "HOURLY_TICK", "not checked", T0 + 4 * H), (5, "HOURLY_TICK", None, T0 + 5 * H)])
+        self.put("1702", "TICKET_CREATED", T0, 0, active_sprint=True)
+        self.assertEqual([(e["event"]["hour"], e["event"]["kind"]) for e in self.run_sweep(5) if e["ticket"] == "1702"],
+                         [(0, "HOURLY_TICK"), (2, "HOURLY_TICK"), (4, "HOURLY_TICK"), (4, "ESCALATED"), (5, "HOURLY_TICK")])      # a rung that needs no measure is made up
+
+    def test_one_ticket_that_cannot_be_swept_does_not_stop_the_others(self):
+        """Review finding 3: a measuring script that fails is "not checked"; a ticket whose state cannot be read gives one line; the rest is swept."""
+        self.build()
+        self.put("1702", "TICKET_CREATED", T0, 0, active_sprint=True)
+        self.put("1750", "TICKET_CREATED", T0, 0, active_sprint=True)
+        self.put("1750", "HOLD_SET", T0, 0, reason="x")
+        self.gw.con.execute("UPDATE ticket_state SET state = '[]' WHERE ticket = '1750'")
+        self.gw.con.commit()
+
+        def fails(ticket, name):
+            raise RuntimeError("gh down")
+        self.measure = fails
+        out = self.run_sweep(26, write=False)
+        self.assertEqual([(e["event"]["kind"], e["result"]) for e in out if e["ticket"] == "1750"], [("SWEEP_NOT_CHECKED", "not checked")])
+        self.assertEqual({e["ticket"] for e in out}, {"1702", "1750", "1800"})
+        self.assertEqual({e.get("result") for e in out if e["ticket"] == "1800" and e["event"].get("verify") == "movement"}, {"not checked"})
+        for e in out:
+            self.assertEqual(self.dume.problems(e, numbered=False), [], e)
+
+    def test_an_action_whose_tick_alone_was_written_is_handed_over_again(self):
+        """Review finding 4: the tick is not the mark of the whole rung."""
+        self.build()
+        self.run_sweep(0)
+        out = self.run_sweep(2, write=False)
+        self.assertEqual(self.kinds(out), ["HOURLY_TICK", "BUILD_PROGRESS_MEASURED", "BUILD_REASSIGNED"])
+        self.dume.queue_out(self.path, out[0], self.now)                 # Dum-E took the tick and then died
+        self.gw.replay()
+        self.now = T0 + 2 * H + 600
+        again = self.sweep.sweep(self.path, self.now, measure=self.measure)
+        self.assertEqual(again, out[1:])                                 # the same envelopes, to the second: an id never comes with other content
 
 
 class N7HeldRows(Case):
@@ -240,7 +279,7 @@ class N8QaAndMergeRungs(Case):
         self.put("1800", "BUILD_EXIT_CHECKED", T0, 3, checks=checks)
 
     def test_qa_hour_4_a_blocking_check_with_no_result_goes_to_jarvis_and_wanda_with_each_line(self):
-        checks = {"test-honesty": {"result": "pass", "blocking": True}, "ci": {"result": None, "blocking": True}, "mac": {"result": None, "blocking": False}}
+        checks = {"test-honesty": {"result": "pass", "blocking": True}, "ci": {"result": "not checked", "blocking": True}, "mac": {"result": None, "blocking": False}}      # "not checked" is no result (review finding 2)
         self.qa(checks)
         acts = {}
         for hour in range(0, 5):

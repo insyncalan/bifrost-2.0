@@ -3,7 +3,14 @@ verify, action) drives every HOURLY_TICK. The sweep never writes: it opens the l
 Hours count from the stage clock (the rules file names the events that start it). An hour with no row is logged "waiting". A rung of a fixed hour that was missed (an outage)
 is made up at the next sweep, in order. A held row gets no rung, only one "held N days" line a day. Stages with no row (1 Ready for Build, 6, 7) get nothing.
 Escalations: an ESCALATED envelope names who (`to`) and who is told live (`live`, Jarvis only); the rest reach Wanda through the retro feed file (cut 04:00 Dubai).
-Measures the sweep cannot read from the ledger (build progress, the merge queue, the cut) come from the `measure(ticket, name)` function of the caller; None = not checked."""
+Measures the sweep cannot read from the ledger (build progress, the merge queue, the cut) come from the `measure(ticket, name)` function of the caller; None, or an
+error, = not checked. In build_progress, `commits` is the commits since the last log (the design's measure 3). A measure is of NOW: a rung made up after an outage does not
+measure (it is logged "not checked"), so a build is never stopped or reassigned on a number that was not taken at its hour; the "every 2 hours" rungs are not made up.
+Every envelope's time is the hour it belongs to (clock + hour), so the same hour swept twice gives the same envelopes; each one is handed over until it is in the ledger.
+One ticket that cannot be swept gives one SWEEP_NOT_CHECKED envelope; the others are swept all the same.
+LIMITS: reading a ledger in WAL mode, SQLite itself may make its -shm and -wal side files; no row is written. The retro feed takes escalations by their own time: one
+written by Dum-E after the feed of its day was made is in no feed (run the feed again for that cut). The Backlog failing items, the Rework nudge and the check lines of
+Ready to Merge need facts of P4, P5 and P7 and are not in the rules file yet."""
 import datetime
 import json
 import os
@@ -19,6 +26,7 @@ RULES = Path(__file__).resolve().parent.parent / "rules" / "sweep.json"
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 STAGES = (0, 2, 3, 4, 5)
 GATHER = ("none", "build_progress", "checks", "merge_queue", "cut")
+FROM_STATE = ("none", "checks")                                        # the rest is measured now, by the caller's function
 ROW_FIELDS = ("stage", "hour", "gather", "act", "verify", "action")
 
 
@@ -43,17 +51,17 @@ def _movement(ctx):
         return None, {}
     try:
         tests, commits = cur["tests_passing"] - prev["tests_passing"], cur["commits"]
+        moved = tests > 0 or (tests == 0 and commits > 0)
     except (KeyError, TypeError):
         return None, {}
-    moved = tests > 0 or commits > 0
     return moved, {"movement": {"tests_passing": tests, "commits": commits, "moved": moved}}
 
 
 def _blocking_checks(ctx):
     checks = ctx["state"].get("checks")
-    if not isinstance(checks, dict):
-        return None, {}
-    return all(c.get("result") is not None for c in checks.values() if c.get("blocking")), {}
+    if not isinstance(checks, dict) or not checks:
+        return False, {}                                               # no check is known: none has a result
+    return all(isinstance(c, dict) and c.get("result") in ("pass", "fail") for c in checks.values() if not isinstance(c, dict) or c.get("blocking")), {}
 
 
 def _done_check(ctx):
@@ -75,9 +83,21 @@ VERIFY = {"always": _always, "never": _never, "left_stage": _never, "movement": 
 def load(path=None):
     """The rules file, checked whole: one bad row and nothing of it is used (ValueError)."""
     rules = json.loads(Path(path or RULES).read_text(encoding="utf-8"))
+    try:
+        return _checked(rules)
+    except TypeError as e:
+        raise ValueError(f"the rules file is refused: {e}") from None
+
+
+def _checked(rules):
     bad, seen = [], set()
     if not isinstance(rules, dict) or not isinstance(rules.get("rungs"), list):
         raise ValueError("the rules file has no rungs list")
+    clocks = rules.get("clocks")
+    if not isinstance(clocks, dict) or any(not isinstance(v, list) or any(not isinstance(k, str) for k in v) for v in clocks.values()):
+        bad.append("clocks must give, per stage, the list of event names that start its clock")
+    if not isinstance(rules.get("live", []), list) or any(r not in LEDGER_ROLES for r in rules.get("live", [])):
+        bad.append("live must be a list of roles")
     for n, row in enumerate(rules["rungs"], 1):
         why = []
         if not isinstance(row, dict) or sorted(row) != sorted(ROW_FIELDS):
@@ -95,13 +115,15 @@ def load(path=None):
         if not (isinstance(row["act"], str) and row["act"]):
             why.append("act must be a word")
         action = row["action"]
-        if not isinstance(action, dict) or set(action) - {"log", "pass", "fail"}:
-            why.append("action holds log, pass, fail only")
+        if not isinstance(action, dict) or set(action) - {"log", "pass", "fail"} or not isinstance(action.get("log", ""), str):
+            why.append("action holds log (an event name), pass, fail only")
         else:
             for side in ("pass", "fail"):
                 a = action.get(side, {})
-                if not isinstance(a, dict) or set(a) - {"event", "escalate", "ends", "once"} or any(r not in LEDGER_ROLES for r in a.get("escalate", [])):
-                    why.append(f"action {side}: event, escalate (roles), ends, once")
+                if (not isinstance(a, dict) or set(a) - {"event", "escalate", "ends", "once"} or not isinstance(a.get("escalate", []), list)
+                        or any(r not in LEDGER_ROLES for r in a.get("escalate", [])) or not isinstance(a.get("event"), (str, type(None)))
+                        or any(not isinstance(a.get(k, False), bool) for k in ("ends", "once")) or (a.get("ends") and not a.get("event"))):
+                    why.append(f"action {side}: event (a name), escalate (roles), ends and once (true or false; ends needs an event)")
         key = (row["stage"], json.dumps(hour, sort_keys=True))
         if key in seen:
             why.append("a second row for the same stage and hour")
@@ -120,8 +142,12 @@ def open_read_only(path):
     con = sqlite3.connect(uri, uri=True)
     try:
         con.execute("SELECT count(*) FROM ticket_state").fetchone()
-    except sqlite3.OperationalError:                                   # a folder nobody can write in: no writer can be at work there either
+    except sqlite3.OperationalError:
         con.close()
+        wal = os.path.abspath(path) + "-wal"
+        if os.access(os.path.dirname(os.path.abspath(path)), os.W_OK) or (os.path.exists(wal) and os.path.getsize(wal)):
+            raise                                                      # locked, or writes wait in the WAL: never read around them
+        # a folder nobody can write in and no WAL: SQLite cannot make its side files, and nothing waits to be read from them
         con = sqlite3.connect(uri + "&immutable=1", uri=True)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA query_only = ON")
@@ -138,84 +164,102 @@ def _rung(rows, stage, hour):
     return None
 
 
+def _one_ticket(con, row, rows, clocks, live_roles, now, measure):
+    """The envelopes of one ticket at `now`, in order, those already in the ledger left out."""
+    ticket, stage, state, out = row["ticket"], row["stage"], json.loads(row["state"]), []
+    done = {r[0] for r in con.execute("SELECT source_id FROM event_log WHERE ticket = ? AND source = 'sweep'", (ticket,))}
+
+    def make(sid, ts, event, result=None):
+        if sid in done:
+            return
+        env = {"ticket": ticket, "source": "sweep", "source_id": sid, "event": event, "stage": stage, "actor": "sweep", "role": "Sweep", "ts": ts}
+        if result:
+            env["result"] = result
+        out.append(env)
+
+    if row["work_state"] == "hold":
+        hold = state.get("hold") or {}
+        since = hold.get("since") or row["since"]
+        days = (now - since) // DAY
+        if days >= 1:
+            make(f"{ticket}:held:{since}:{days}", since + days * DAY,
+                 {"kind": "HELD_LINE", "days": days, "line": f"held {days} day{'s' if days != 1 else ''}: {hold.get('reason') or 'no reason given'}"})
+        return out
+    if stage not in STAGES or (stage == 0 and state.get("active_sprint") is not True):
+        return out
+    kinds, clock = clocks.get(str(stage), []), row["since"]
+    if kinds:
+        got = con.execute(f"SELECT MAX(ts) FROM event_log WHERE ticket = ? AND kind IN ({', '.join('?' for _ in kinds)})", [ticket, *kinds]).fetchone()[0]
+        clock = got if got is not None else clock
+    hour = (now - clock) // H
+    if hour < 0:
+        return out
+    base = f"{ticket}:{stage}:{clock}"
+    ended = any(s.startswith(base + ":") and s.endswith(":end") for s in done)
+    last = con.execute("SELECT body FROM event_log WHERE ticket = ? AND kind = 'BUILD_PROGRESS_MEASURED' AND ts >= ? ORDER BY id DESC LIMIT 1", (ticket, clock)).fetchone()
+    last_measure = json.loads(last[0]).get("measures") if last else None
+    fixed = sorted({r["hour"] for r in rows if r["stage"] == stage and not isinstance(r["hour"], dict) and r["hour"] < hour})
+    for h in [*fixed, hour]:
+        ts, late = clock + h * H, h < hour
+        rung = None if ended else _rung(rows, stage, h)
+        if rung is None:
+            if not late:
+                make(f"{base}:{h}:tick", ts, {"kind": "HOURLY_TICK", "hour": h, "act": "waiting"})
+            continue
+        name, gathered = rung["gather"], None
+        if name == "checks":
+            gathered = _checks_view(state)
+        elif name != "none" and measure and not late:                  # a measure is of now: a rung made up late has none
+            try:
+                gathered = measure(ticket, name)
+                json.dumps(gathered, allow_nan=False)
+            except Exception:                                          # the measuring script failed: not checked, never a guess
+                gathered = None
+        ok, more = VERIFY[rung["verify"]]({"state": state, "gathered": gathered, "last_measure": last_measure})
+        if late and name not in FROM_STATE:
+            ok, more = None, {}
+        result = None if rung["verify"] == "always" and not late else "not checked" if ok is None else "pass" if ok else "fail"
+        seen = dict({"hour": h}, **({"gathered": gathered} if name != "none" else {}), **({"missed": True} if late else {}), **more)
+        make(f"{base}:{h}:tick", ts, dict({"kind": "HOURLY_TICK", "act": rung["act"], "verify": rung["verify"]}, **seen), result)
+        action = rung["action"]
+        if action.get("log") and not late:
+            make(f"{base}:{h}:{action['log']}", ts, dict({"kind": action["log"], "measures": gathered}, **seen), "not checked" if gathered is None else result)
+            last_measure = gathered if gathered is not None else last_measure
+        side = action.get("pass" if ok else "fail") if ok is not None else None
+        if not side:
+            continue
+        if side.get("event"):
+            make(f"{base}:{h}:{side['event']}" + (":end" if side.get("ends") else ""), ts, dict({"kind": side["event"]}, **seen), None if ok else "fail")
+            ended = ended or bool(side.get("ends"))
+        to = side.get("escalate") or []
+        if to:
+            make(f"{base}:{'once' if side.get('once') else h}:ESCALATED", ts, dict({"kind": "ESCALATED", "to": to, "live": [r for r in to if r in live_roles],
+                 "why": f"stage {stage}, hour {h}: {rung['verify']} {'passed' if ok else 'failed'}"}, **seen))
+            done.add(f"{base}:once:ESCALATED")
+    return out
+
+
 def _checks_view(state):
     """Each check as the panel shows it: its result; "not checked" where a blocking check has none; "not run" where one that never blocks (a Mac shard) has none."""
     checks = state.get("checks")
     if not isinstance(checks, dict):
         return None
-    return {name: c.get("result") or ("not checked" if c.get("blocking") else "not run") for name, c in sorted(checks.items())}
+    return {name: (c.get("result") or ("not checked" if c.get("blocking") else "not run")) if isinstance(c, dict) else "not checked" for name, c in sorted(checks.items())}
 
 
 def sweep(path, now, rules=None, measure=None):
     """One sweep at `now` (seconds). -> the envelopes for Dum-E, in order, none of them numbered. Writes nothing."""
     rules, now = rules or load(), int(now)
-    rows, live_roles = rules["rungs"], rules.get("live", [])
     out = []
     con = open_read_only(path)
     try:
         for row in con.execute("SELECT ticket, stage, work_state, state, since FROM ticket_state ORDER BY ticket").fetchall():
-            ticket, stage, state = row["ticket"], row["stage"], json.loads(row["state"])
-            done = {r[0] for r in con.execute("SELECT source_id FROM event_log WHERE ticket = ? AND source = 'sweep'", (ticket,))}
-
-            def make(sid, event, result=None):
-                env = {"ticket": ticket, "source": "sweep", "source_id": sid, "event": event, "stage": stage, "actor": "sweep", "role": "Sweep", "ts": now}
-                if result:
-                    env["result"] = result
-                out.append(env)
-
-            if row["work_state"] == "hold":
-                hold = state.get("hold") or {}
-                since = hold.get("since") or row["since"]
-                days = (now - since) // DAY
-                sid = f"{ticket}:held:{since}:{days}"
-                if days >= 1 and sid not in done:
-                    make(sid, {"kind": "HELD_LINE", "days": days, "line": f"held {days} day{'s' if days != 1 else ''}: {hold.get('reason') or 'no reason given'}"})
-                continue
-            if stage not in STAGES or (stage == 0 and state.get("active_sprint") is not True):
-                continue
-            kinds = rules.get("clocks", {}).get(str(stage), [])
-            clock = row["since"]
-            if kinds:
-                got = con.execute(f"SELECT MAX(ts) FROM event_log WHERE ticket = ? AND kind IN ({', '.join('?' for _ in kinds)})", [ticket, *kinds]).fetchone()[0]
-                clock = got if got is not None else clock
-            hour = (now - clock) // H
-            if hour < 0:
-                continue
-            base = f"{ticket}:{stage}:{clock}"
-            ended = any(s.startswith(base + ":") and s.endswith(":end") for s in done)
-            last = con.execute("SELECT body FROM event_log WHERE ticket = ? AND kind = 'BUILD_PROGRESS_MEASURED' AND ts >= ? ORDER BY id DESC LIMIT 1", (ticket, clock)).fetchone()
-            last_measure = json.loads(last[0]).get("measures") if last else None
-            fixed = sorted({r["hour"] for r in rows if r["stage"] == stage and not isinstance(r["hour"], dict) and r["hour"] < hour})
-            for h in [*fixed, hour]:
-                if f"{base}:{h}:tick" in done:
-                    continue
-                rung = None if ended else _rung(rows, stage, h)
-                if rung is None:
-                    if h == hour:
-                        make(f"{base}:{h}:tick", {"kind": "HOURLY_TICK", "hour": h, "act": "waiting"})
-                    continue
-                name = rung["gather"]
-                gathered = None if name == "none" else _checks_view(state) if name == "checks" else measure(ticket, name) if measure else None
-                ok, more = VERIFY[rung["verify"]]({"state": state, "gathered": gathered, "last_measure": last_measure})
-                result = None if rung["verify"] == "always" else "not checked" if ok is None else "pass" if ok else "fail"
-                seen = dict({"hour": h}, **({"gathered": gathered} if name != "none" else {}), **more)
-                make(f"{base}:{h}:tick", dict({"kind": "HOURLY_TICK", "act": rung["act"], "verify": rung["verify"]}, **seen), result)
-                action = rung["action"]
-                if action.get("log"):
-                    make(f"{base}:{h}:{action['log']}", dict({"kind": action["log"], "measures": gathered}, **seen), "not checked" if gathered is None else result)
-                    last_measure = gathered if gathered is not None else last_measure
-                side = action.get("pass" if ok else "fail") if ok is not None else None
-                if not side:
-                    continue
-                if side.get("event"):
-                    make(f"{base}:{h}:{side['event']}" + (":end" if side.get("ends") else ""), dict({"kind": side["event"]}, **seen), None if ok else "fail")
-                    ended = ended or bool(side.get("ends"))
-                to = side.get("escalate") or []
-                sid = f"{base}:{'once' if side.get('once') else h}:ESCALATED"
-                if to and sid not in done:
-                    make(sid, dict({"kind": "ESCALATED", "to": to, "live": [r for r in to if r in live_roles],
-                                    "why": f"stage {stage}, hour {h}: {rung['verify']} {'passed' if ok else 'failed'}"}, **seen))
-                    done.add(sid)
+            try:
+                out += _one_ticket(con, row, rules["rungs"], rules["clocks"], rules.get("live", []), now, measure)
+            except Exception as e:                                     # this ticket only; said, never silent
+                hour = now // H
+                out.append({"ticket": row["ticket"], "source": "sweep", "source_id": f"{row['ticket']}:not-checked:{hour}", "stage": row["stage"], "actor": "sweep", "role": "Sweep",
+                            "ts": hour * H, "result": "not checked", "event": {"kind": "SWEEP_NOT_CHECKED", "error": f"{type(e).__name__}: {str(e)[:200]}"}})
     finally:
         con.close()
     return out
