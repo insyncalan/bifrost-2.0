@@ -1,0 +1,67 @@
+{
+ "phase": "P3",
+ "contract": "docs/implementation-plan.md, P3, Done list; one missed item fails the phase",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "D1",
+   "what": "a rule changed in the file changes the tick with no code change",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_rule_changed",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "d6cb6bb",
+    "at": "27-11-2026 00:19 Dubai",
+    "output": "Ran 2 tests in 0.148s | OK"
+   }
+  },
+  {
+   "id": "D2",
+   "what": "the sweep module has no database write (database opened read-only)",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_no_write",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "d6cb6bb",
+    "at": "27-11-2026 00:19 Dubai",
+    "output": "Ran 1 test in 0.088s | OK"
+   }
+  },
+  {
+   "id": "D3",
+   "what": "Backlog row not in Active Sprint: no tick",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_backlog",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "d6cb6bb",
+    "at": "27-11-2026 00:19 Dubai",
+    "output": "Ran 1 test in 0.072s | OK"
+   }
+  },
+  {
+   "id": "D4",
+   "what": "Build hour +2 with no movement: BUILD_REASSIGNED envelope",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_build_hour_2",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "d6cb6bb",
+    "at": "27-11-2026 00:19 Dubai",
+    "output": "Ran 1 test in 0.117s | OK"
+   }
+  },
+  {
+   "id": "D5",
+   "what": "retro feed file holds every escalation of a test day",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_retro_feed",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "d6cb6bb",
+    "at": "27-11-2026 00:19 Dubai",
+    "output": "Ran 1 test in 0.525s | OK"
+   }
+  }
+ ]
+}
