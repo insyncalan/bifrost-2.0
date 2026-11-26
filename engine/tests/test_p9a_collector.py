@@ -168,12 +168,74 @@ class Done5SameSourceIdOnce(unittest.TestCase):
         out, _ = replay([items[2], a])
         self.assertEqual(len(out), 1)
 
-    def test_ready_for_review_twice_on_different_times_is_two_events(self):
+    def test_ready_for_review_again_after_back_to_draft_is_a_second_event(self):
         items = stream()
+        draft = json.loads(json.dumps(items[1]))
+        draft["payload"]["action"] = "converted_to_draft"
         again = json.loads(json.dumps(items[1]))
         again["payload"]["pull_request"]["updated_at"] = "2026-11-26T20:40:00Z"
-        out, _ = replay([items[0], items[1], again])
+        out, _ = replay([items[0], items[1], draft, again])
         self.assertEqual([e["name"] for e in out], ["READY_FOR_QA", "READY_FOR_QA"])
+        self.assertNotEqual(out[0]["event_id"], out[1]["event_id"])
+
+    def test_same_ready_fact_live_and_catch_up_with_different_updated_at_is_one_event(self):
+        items = stream()
+        live = items[1]
+        late = json.loads(json.dumps(live))
+        late["payload"]["pull_request"]["updated_at"] = "2026-11-26T23:15:00Z"   # a later REST read of the same PR
+        out, c = replay([items[0], live])
+        c.catch_up(lambda since: [late])
+        self.assertEqual([e["name"] for e in out], ["READY_FOR_QA"])
+        # and when the ready time is named (timeline event), it is the key and the event time
+        a, b = json.loads(json.dumps(live)), json.loads(json.dumps(live))
+        a["payload"]["pull_request"]["ready_for_review_at"] = b["payload"]["pull_request"]["ready_for_review_at"] = "2026-11-26T20:00:00Z"
+        b["payload"]["pull_request"]["updated_at"] = "2026-11-27T01:00:00Z"
+        out2, _ = replay([a, b])
+        self.assertEqual(len(out2), 1)
+        self.assertEqual(out2[0]["time"], "2026-11-27T00:00:00+04:00")
+
+
+class DubaiStamps(unittest.TestCase):
+    def test_z_and_offset_forms_give_the_same_dubai_time(self):
+        from bifrost.collector import dubai
+        want = "2026-11-27T00:00:00+04:00"
+        for t in ("2026-11-26T20:00:00Z", "2026-11-26T20:00:00+00:00", "2026-11-27T00:00:00+04:00", "2026-11-26T20:00:00.000Z"):
+            self.assertEqual(dubai(t), want, t)
+        self.assertIsNone(dubai(None))
+
+
+class RestCatchUpAdapter(unittest.TestCase):
+    def rest_pr(self, **kw):
+        pr = json.loads((FIX / "02_pull_request.json").read_text())["payload"]["pull_request"]
+        pr.update(kw)
+        return pr
+
+    def test_open_ready_pr_read_invents_no_action_and_no_ready_event(self):
+        from bifrost.collector import Collector, rest_pr_item
+        item = rest_pr_item(self.rest_pr())
+        self.assertIsNone(item["payload"]["action"])
+        out = []
+        Collector(out.append).ingest(item)
+        self.assertEqual(out, [])
+
+    def test_merged_pr_read_is_closed_and_gives_the_same_merge_event_as_live(self):
+        from bifrost.collector import Collector, rest_pr_item
+        live = stream()[9]
+        pr = live["payload"]["pull_request"]
+        out_live, _ = replay([stream()[0], live])
+        out = []
+        c = Collector(out.append)
+        c.ingest(stream()[0])
+        c.ingest(rest_pr_item(json.loads(json.dumps(pr))))
+        self.assertEqual(out[-1]["name"], "MERGED")
+        self.assertEqual(out[-1]["event_id"], out_live[-1]["event_id"])
+
+    def test_adapter_does_not_touch_its_input(self):
+        from bifrost.collector import rest_pr_item
+        pr = self.rest_pr()
+        before = json.dumps(pr, sort_keys=True)
+        rest_pr_item(pr)
+        self.assertEqual(json.dumps(pr, sort_keys=True), before)
 
 
 class SinkAndCatchUp(unittest.TestCase):

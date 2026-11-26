@@ -24,10 +24,13 @@ class NotChecked(Exception):
 
 
 def dubai(ts):
-    """GitHub UTC stamp 2026-11-26T20:00:00Z -> 2026-11-27T00:00:00+04:00 (RULES 15)."""
+    """GitHub stamp (2026-11-26T20:00:00Z, +00:00 or any other offset, optional fraction) -> Dubai time, e.g. 2026-11-27T00:00:00+04:00 (RULES 15)."""
     if not ts:
         return None
-    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(DUBAI).isoformat()
+    t = datetime.fromisoformat(re.sub(r"\.\d+", "", ts.strip().replace("Z", "+00:00")))
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.astimezone(DUBAI).isoformat()
 
 
 def dubai_epoch(sec):
@@ -56,14 +59,16 @@ class Collector:
         self.seen = set()          # event ids already handed on
         self.pr_row = {}           # PR number -> ticket
         self.branch_row = {}       # branch -> ticket
+        self.drafts = {}           # (PR, head) -> times converted back to draft
         self.checks = {}           # head sha -> check name -> newest result (dict)
 
     # ---- state for the store to keep ----
     def state(self):
-        return {"seen": sorted(self.seen), "pr_row": dict(self.pr_row), "branch_row": dict(self.branch_row), "checks": self.checks}
+        return {"seen": sorted(self.seen), "pr_row": dict(self.pr_row), "branch_row": dict(self.branch_row), "checks": self.checks, "drafts": [[n, h, c] for (n, h), c in sorted(self.drafts.items())]}
 
     def load_state(self, s):
         self.seen, self.pr_row, self.branch_row, self.checks = set(s["seen"]), dict(s["pr_row"]), dict(s["branch_row"]), s["checks"]
+        self.drafts = {(n, h): c for n, h, c in s.get("drafts", [])}
 
     def current_checks(self, head):
         return dict(self.checks.get(head, {}))
@@ -106,8 +111,14 @@ class Collector:
             self.branch_row[branch] = own
         sender = (p.get("sender") or {}).get("login")
         if act == "ready_for_review":
-            self._put("pr:%s:ready_for_review:%s:%s" % (n, head, pr.get("updated_at")), "READY_FOR_QA", ticket=self._row(n, branch, title),
-                      head_sha=head, actor=sender, time=dubai(pr.get("updated_at")), evidence=pr.get("html_url"), pr=n)
+            # key on the fact: PR + head + the ready time when named (timeline event), else PR + head + how many times it went back to draft (never updated_at,
+            # which a later read of the same PR moves)
+            at = pr.get("ready_for_review_at")
+            k = dubai(at) if at else "draft%d" % self.drafts.get((n, head), 0)
+            self._put("pr:%s:ready_for_review:%s:%s" % (n, head, k), "READY_FOR_QA", ticket=self._row(n, branch, title),
+                      head_sha=head, actor=sender, time=dubai(at or pr.get("updated_at")), evidence=pr.get("html_url"), pr=n)
+        elif act == "converted_to_draft":
+            self.drafts[(n, head)] = self.drafts.get((n, head), 0) + 1
         elif act == "closed" and pr.get("merged"):
             by = (pr.get("merged_by") or {}).get("login") or sender
             if rev:
@@ -158,6 +169,14 @@ class Collector:
             branch, forced = ref[len("refs/heads/"):], bool(p.get("forced"))
             self._put("push:%s:%s" % (ref, after), "HEAD_CHANGED", ticket=self.branch_row.get(branch) or _row_from(branch), head_sha=after, actor=actor, time=when,
                       evidence=after, previous_head=before, forced=forced, outside_pipeline=forced, branch=branch)
+
+
+def rest_pr_item(pr):
+    """catch-up adapter: a REST PR read -> webhook-shaped item. A read says what the PR IS, not what just happened, so no action is invented:
+    a merged PR is `closed` (the merge fact is real: merged_at, merge sha); anything else gets action None and yields no event. Input is not modified."""
+    return {"event": "pull_request", "delivery": "rest:%s" % pr.get("number"),
+            "payload": {"action": "closed" if pr.get("merged") or pr.get("merged_at") else None, "number": pr.get("number"),
+                        "pull_request": dict(pr, merged=bool(pr.get("merged") or pr.get("merged_at"))), "sender": pr.get("merged_by") or pr.get("user")}}
 
 
 class EtagPoller:
