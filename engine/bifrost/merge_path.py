@@ -3,6 +3,9 @@ Mergify tests the PR on top of main (one combined run) and merges exactly the sh
 a merge is MERGED with the merge sha. A merge of a sha Mergify did not pass is flagged outside_pipeline + sha_mismatch (recorded, never dropped)."""
 
 
+COMBINED = "Tests passed"      # the one check that is the combined run; any other Mergify check (e.g. Summary) says nothing about the tested sha
+
+
 def merge_failed(head_sha, reason, ticket=None):
     """The engine event for a queue run that did not merge: reason is 'red' or 'conflict'."""
     return {"type": "MERGE_FAILED", "head_sha": head_sha, "reason": reason, "ticket": ticket}
@@ -13,7 +16,7 @@ def engine_events(events):
     passed, out = set(), []
     for e in events:
         n = e.get("name")
-        if n == "MERGIFY_RESULT" and not e.get("stale"):
+        if n == "MERGIFY_RESULT" and e.get("check") == COMBINED and not e.get("stale"):
             if e["result"] == "pass":
                 passed.add(e["head_sha"])
             elif e["result"] == "fail":

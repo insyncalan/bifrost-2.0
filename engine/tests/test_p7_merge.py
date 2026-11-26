@@ -10,9 +10,9 @@ H, H2, M = "b" * 40, "c" * 40, "d" * 40
 QA = {"state": "4", "work": "active", "done_check_failed": False}
 
 
-def mergify_check(run, head, conclusion):
+def mergify_check(run, head, conclusion, name="Tests passed"):
     return {"event": "check_run", "payload": {"sender": {"login": "mergify[bot]"}, "check_run": {
-        "status": "completed", "head_sha": head, "name": "Tests passed", "id": run, "completed_at": "2026-11-26T20:00:00Z", "conclusion": conclusion,
+        "status": "completed", "head_sha": head, "name": name, "id": run, "completed_at": "2026-11-26T20:00:00Z", "conclusion": conclusion,
         "app": {"slug": "mergify"}, "pull_requests": [{"number": 7}], "check_suite": {"head_branch": "row-9"}}}}
 
 
@@ -40,6 +40,13 @@ class P7(unittest.TestCase):
         self.assertEqual((got["ok"], got["state"]["state"], got["outside_pipeline"]), (True, "5", False))
         other = [e for e in run([mergify_check(1, H, "success"), merged_pr(H2)]) if e["type"] == "MERGED"][0]      # merged a sha Mergify did not test
         self.assertEqual((other["outside_pipeline"], other["sha_mismatch"]), (True, True))
+
+    def test_1b_only_the_combined_check_counts_and_a_later_fail_voids_a_pass(self):
+        only_summary = [e for e in run([mergify_check(1, H, "success", "Summary"), merged_pr(H)]) if e["type"] == "MERGED"][0]
+        self.assertEqual((only_summary["outside_pipeline"], only_summary["sha_mismatch"]), (True, True))
+        pass_fail = [e for e in run([mergify_check(1, H, "success"), mergify_check(2, H, "failure"), merged_pr(H)]) if e["type"] == "MERGED"][0]
+        self.assertEqual((pass_fail["outside_pipeline"], pass_fail["sha_mismatch"]), (True, True))
+        self.assertEqual([e for e in run([mergify_check(3, H, "failure", "Summary")]) if e["type"] == "MERGE_FAILED"], [])
 
     def test_2_a_red_or_conflicting_queue_run_goes_to_rework_and_a_pass_returns_to_the_queue(self):
         ev = [e for e in run([mergify_check(2, H, "failure")]) if e["type"] == "MERGE_FAILED"]
