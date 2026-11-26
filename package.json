@@ -1,0 +1,7 @@
+{
+  "name": "bifrost-2.0",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Bifrost 2.0 root: pins the Node version for every box and CI (P0).",
+  "engines": { "node": "24.22.1" }
+}

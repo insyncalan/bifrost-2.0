@@ -1,0 +1,30 @@
+name: Bifrost CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+concurrency:
+  group: bifrost-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Node version (recorded)
+        run: node --version
+      - name: Install xstate
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: engine/xstate
+      - name: Engine suite
+        run: python3 -W ignore run_tests.py
+        working-directory: engine
+      - name: Smoke
+        run: bash engine/smoke.sh
