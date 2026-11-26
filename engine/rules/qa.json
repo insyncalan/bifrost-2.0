@@ -1,0 +1,14 @@
+{
+ "about": "P6 QA: the numbers and path lists the QA scripts use. A change here is a rule change, read like code.",
+ "size": {"S": 400, "M": 800},
+ "size_note": "changed lines (additions + deletions): up to S is S, up to M is M, over M is L",
+ "risk_paths": {
+  "visible UI": ["*.html", "*.css", "*.js", "*.mjs"],
+  "data": ["*ledger*", "*db*"],
+  "security": ["*auth*", "*secret*"]
+ },
+ "risks": ["none", "visible UI", "data", "security"],
+ "sizes": ["S", "M", "L"],
+ "blocking": ["test_honesty", "scope", "ci", "read", "by_eye"],
+ "never_blocks": {"mac": {"release": "Tech Debt - Priority", "ledger_release": "none"}}
+}
