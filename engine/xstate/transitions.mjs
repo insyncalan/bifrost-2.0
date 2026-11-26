@@ -53,6 +53,7 @@ export function build(rules = loadRules()) {
 export function decide({ machine, rules }, stored, event) {
   const cur = stored || { state: "none", ...BLANK() };
   if (!event || typeof event.type !== "string") return { ok: false, refused: "event has no type", state: cur };
+  if (!(cur.state in rules.states)) return { ok: false, refused: `unknown state ${cur.state}`, state: cur };
   const snap = machine.resolveState({ value: "S_" + cur.state, context: { work: cur.work, done_check_failed: cur.done_check_failed, last_row: null } });
   const next = getNextSnapshot(machine, snap, event);
   const rowId = next.context.last_row;
@@ -65,7 +66,7 @@ export function decide({ machine, rules }, stored, event) {
   const effects = { ...row.effect };
   if (event.type === "HEAD_CHANGED") effects.read = event.only_merge_of_main === true ? "none" : "delta_on_new_commits";   // the collector computes only_merge_of_main, never a typed claim
   return {
-    ok: true, row: rowId, effects, outside_pipeline: row.effect.outside_pipeline === true || event.outside_pipeline === true,
+    ok: true, row: rowId, effects, outside_pipeline: row.effect.outside_pipeline === true,      // set by a row only; a typed claim on an event is ignored
     state: { state: to, work: next.context.work, done_check_failed: next.context.done_check_failed },
   };
 }

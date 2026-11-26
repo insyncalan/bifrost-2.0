@@ -36,7 +36,7 @@ class P2(unittest.TestCase):
                 self.assertTrue(got["ok"], got)
                 self.assertEqual((got["row"], got["state"]["state"]), (row["id"], want))
             n += 1
-        self.assertEqual(n, len(RULES["rows"]))
+        self.assertEqual(n, len({r["id"] for r in RULES["rows"]}))
 
     def test_3_a_move_not_in_the_file_is_refused_and_the_state_is_unchanged(self):
         st = {"state": "2", "work": "active", "done_check_failed": False}
@@ -58,6 +58,18 @@ class P2(unittest.TestCase):
         for bad in (("Wanda",), ("Wanda", "Jarvis", " "), ("Jarvis",)):
             with self.assertRaises(ValueError):
                 decider.pickup_event(*bad)
+
+    def test_4b_what_a_row_sets_is_applied_and_a_typed_claim_is_not(self):
+        rows = {r["id"]: r for r in RULES["rows"]}
+        for r in rows.values():      # every row's work / done_check_failed effect shows in the stored state (kills a mutation that ignores them)
+            for k in ("work", "done_check_failed"):
+                if k in r["effect"]:
+                    got = decider.decide(ctx_for(r), event_for(r))
+                    self.assertEqual(got["state"][k], r["effect"][k], (r["id"], k))
+        got = decider.decide({"state": "2", "work": "active", "done_check_failed": False}, {"type": "QA_PASSED", "result": "pass", "outside_pipeline": True})
+        self.assertFalse(got.get("outside_pipeline"), got)      # a typed outside_pipeline is not honoured
+        self.assertFalse(decider.decide(None, {"type": "MERGED"})["ok"])      # no row and no github_fact: refused, not recorded
+        self.assertFalse(decider.decide({"state": "9", "work": "active", "done_check_failed": False}, {"type": "QA_PASSED"})["ok"])      # unknown state: a refusal, not a crash
 
     def test_5_the_diagram_is_regenerated_and_equals_the_checked_in_file(self):
         p = subprocess.run(["node", "xstate/diagram.mjs"], cwd=ROOT / "engine", capture_output=True, text=True)
