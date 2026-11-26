@@ -539,6 +539,24 @@ class N16ReviewFindings(Case):
         self.assertEqual(got["status"], "rejected", got)
         self.assertFalse(gw.con.in_transaction)
 
+    def test_a_database_error_in_a_replay_leaves_the_item_pending_and_the_next_replay_applies_it(self):
+        """The reader's finding 2 (27-11 00:09): disk full or busy is not the item's fault; it is not rejected, it waits."""
+        hit = []
+
+        class Once(self.dume.Gateway):
+            def _between(self, env):
+                if not hit:
+                    hit.append(1)
+                    raise sqlite3.OperationalError("database or disk is full")
+        gw = Once(self.path, now=lambda: T0)
+        self.addCleanup(gw.close)
+        gw.take_in(self.fact(), T0)
+        with self.assertRaises(sqlite3.OperationalError):
+            gw.replay()
+        self.assertFalse(gw.con.in_transaction)
+        self.assertEqual((self.n("inbox", "status = 'pending'"), self.n("event_log"), self.n("rejected")), (1, 0, 0))
+        self.assertEqual(gw.replay()["applied"], 1)
+
     def test_a_decided_state_the_table_refuses_is_an_answer_and_a_row_in_rejected(self):
         gw = self.open(decide=lambda state, e: dict(self.dume.fold(state, e), stage=9))
         got = gw.append(env())

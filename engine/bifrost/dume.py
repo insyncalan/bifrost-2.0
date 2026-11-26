@@ -279,6 +279,8 @@ class Gateway:
             self.con.execute(_PUT_STATE, _row(t, seq, after))
             self.con.execute("RELEASE one_event")
         except Exception as e:                                         # not an interrupt or a kill: those leave the whole transaction undone
+            if isinstance(e, sqlite3.Error) and not isinstance(e, sqlite3.IntegrityError):
+                raise                                                  # the database's trouble (disk full, busy), not the event's: all undone, a queued item stays pending
             self.con.execute("ROLLBACK TO one_event")
             self.con.execute("RELEASE one_event")
             reason = e.reason if isinstance(e, Refused) else f"event {eid[:120]!r} could not be written ({type(e).__name__}: {str(e)[:200]}): refused, nothing was written"
