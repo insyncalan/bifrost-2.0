@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "description": "Bifrost 2.0 state engine: XState v5, pinned, configured only from the nine ruleset files (X.1). Offline scratch build.",
-  "engines": { "node": ">=20" },
+  "engines": { "node": "24.22.1" },
   "dependencies": { "xstate": "5.33.4" }
 }

@@ -144,8 +144,14 @@ def can_be_written(dbfile):
     """OSError when the file system already says that a write would fail: the dry run and --apply then say the same."""
     try:
         p = Path(dbfile).resolve()
-    except RuntimeError as e:                                             # (a loop of links)
+    except RuntimeError as e:                                             # (a loop of links, Python before 3.13)
         raise OSError(str(e)) from e
+    try:
+        os.stat(dbfile)                                                   # Python 3.13+ no longer raises in resolve() for a loop of links or a name that is too long
+    except FileNotFoundError:
+        pass
+    except NotADirectoryError:
+        pass
     # the journal is made beside the file itself, not beside a link to it
     if not p.parent.is_dir() or not os.access(p.parent, os.W_OK | os.X_OK):
         raise OSError("%s is no folder that can be written" % p.parent)

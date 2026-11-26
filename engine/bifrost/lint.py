@@ -12,6 +12,7 @@ from .roles import check_signer
 
 # section keys and the words that identify their heading (same list as the old lint)
 SECTION_KEYS = [
+    ("five", ("five items", "five-item")),
     ("points", ("numbered points", "acceptance points")),
     ("dod", ("definition of done",)),
     ("words", ("words",)),
@@ -158,14 +159,6 @@ def _tail(secs):
     return t
 
 
-def legacy_points_hash(secs):
-    """The pre-22-11 hash: sha1 of the RAW points + words (+ DoD) text. Old REVIEW APPROVE stamps and PR points_version lines were made with it."""
-    txt = norm(secs.get("points", "")) + "\n" + norm(secs.get("words", ""))
-    if secs.get("dod") is not None:  # change 1: DoD lines are points; any edit voids REVIEW APPROVE (old tickets without DoD hash as before)
-        txt += "\n" + norm(secs["dod"])
-    return hashlib.sha1(txt.encode("utf-8")).hexdigest()
-
-
 def _hash_secs(secs):
     """sha1 of the NORMALISED points (AP id + each cell, whitespace collapsed; line form and table form hash alike) + words + DoD.
     Re-formatting lines to a table, or whitespace edits, do not change it; any change of a cell, a point or the words does."""
@@ -180,6 +173,20 @@ def sections(body):
     return _split_sections(body)[0]
 
 
+def five_items_text(body):
+    """The five-item section as lines: heading dropped, each line's whitespace collapsed, blank lines dropped. '' when there is none."""
+    t = sections(body).get("five")
+    if t is None:
+        return ""
+    lines = t.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "\n".join(c for c in (collapse(l) for l in lines[1:]) if c)
+
+
+def ready_hash(body):
+    """`v<8 hex>` over ONLY the five-item section (P4). Text outside it (header, scope, source, review, stamps) never counts; whitespace does not."""
+    return "v" + hashlib.sha1(("FIVE-ITEMS-v1\n" + five_items_text(body)).encode("utf-8")).hexdigest()[:8]
+
+
 def _full_hash(body):
     return _hash_secs(sections(body))
 
@@ -190,10 +197,10 @@ def points_hash(body):
 
 
 def _matches(stamp, secs, migrations=()):
-    """stamp (hex prefix) matches the current hash, the legacy raw-text hash, or a recorded migration (old8, new_hash) pair."""
+    """stamp (hex prefix) matches the current hash or a recorded migration (old8, new_hash) pair."""
     stamp = stamp.lower()
-    n, lg = _hash_secs(secs), legacy_points_hash(secs)
-    if n.startswith(stamp) or lg.startswith(stamp):
+    n = _hash_secs(secs)
+    if n.startswith(stamp):
         return True
     for old, new in migrations:
         if (old.startswith(stamp) or stamp.startswith(old)) and (n.startswith(new) or new.startswith(n[:len(new)])):

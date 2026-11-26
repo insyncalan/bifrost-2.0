@@ -18,18 +18,18 @@ Rule for every phase: tests first, failing on the base; a box is done only with 
 |---|---|---|---|---|---|
 | P0 Repo, Bifrost CI, pinned Node (CP) | M | **Cap** (Node pin: Wanda) | Parker | none | **started 26-11 night** |
 | P12 Pre-CI and clark CI reshape | L | **Parker** (Thor and Vision advise) | Stark | none (before P5) | **started 26-11 night** |
-| P1 Ledger, event store, Dum-E gateway (CP) | L | **Stark** | Wanda | P0 (tests-first may start before P0 lands) | **started 26-11 night** |
+| P1 Ledger, event store, Dum-E gateway (CP) | L | **Stark** | Jarvis | P0 (tests-first may start before P0 lands) | **started 26-11 night** |
 | P4 Ready check lint | M | **Wanda** | Cap | P2 for wiring (lint + fixtures start now) | **started 26-11 night** |
 | P2 State engine, decide.mjs (CP) | L | **Cap** | Parker | P1 | open |
-| P3 Rules file and hourly sweep (CP) | M | **Stark** | Wanda | P2 | open |
+| P3 Rules file and hourly sweep (CP) | M | **Stark** | Jarvis | P2 | open |
 | P10 Board and panel views unchanged | M | **Parker** | Stark | P2 (P9a for live) | open |
 | P5 Build: entry, progress, exit (CP) | L | **Wanda** | Cap | P3, P12 (P9a for live) | open |
-| P6 QA (CP) | M | **Stark** | Wanda | P5 | open |
+| P6 QA (CP) | M | **Stark** | Jarvis | P5 | open |
 | P7 Ready to Merge, Mergify, Rework (CP) | M | **Cap** (role: Thor and Vision, backup Jarvis) | Parker | P6, P12 | open |
 | P8 Release automation and release check (CP) | M | **Parker** | Stark | P7 (P9a for live); release-check parts can start after P12 | open |
 | P9a Dum-E collector core | M | **Wanda** | Cap | P1, P2 (collector + fixtures start now, wiring after P2) | **hold lifted 26-11 23:44, started** |
 | P9b Drift check, Keeper off (shadow first) | M + 7 days shadow | **Wanda** | Cap | P9a, P10 | open, ASAP after P9a |
-| P11 Cutover (CP) | S | **Stark** (coordination: Wanda; Keeper cron: Jarvis) | Wanda | all above | open |
+| P11 Cutover (CP) | S | **Stark** (coordination: Wanda; Keeper cron: Jarvis) | Jarvis | all above | open |
 
 Build load (S 0.5, M 1.5, L 4 days): Cap 7 (P0, P2, P7), Stark 7.5 (P1, P3, P6, P11), Parker 7 (P12, P10, P8), Wanda 8.5 (P4, P5, P9a, P9b) plus coordination. Alan 23:44: Dum-E hold lifted, "build and fix switch from keeper asap"; go for clark tests.yml (P12), .mergify.yml (P7), release workflow (P8); Node pin 24.22.1 LTS everywhere. Hard/easy mix: one L each; easier phases P0, P10, P4, P11 spread one per builder.
 
@@ -38,6 +38,9 @@ Critical path: **P0 → P1 → P2 → P3 → P5 → P6 → P7 → P8 → P11**. 
 **What waits on the hold:** every stage exit in the design is a GitHub fact taken in by Dum-E's collector (READY_FOR_QA, CI results, MERGED, tags). Until P9a is lifted, P5, P6, P8 and P10 are built and tested against a recorded fixture stream only; none goes live, and P11 cannot start until P9a is done and P9b's 7-day shadow beside Keeper is clean.
 **ETA for this team (four builders, 26-11 ~23:40): about 17-18 working days** (range 13-23). The critical path is serial (P0 1.5 + P1 4 + P2 4 + P3 1.5 + P5 4 + P6 1.5 + P7 1.5 + P8 1.5 + P11 0.5 = 20 days of work); the four-way split saves about 1.5 days by starting P1 tests-first beside P0 tonight, and about 1 day because reads now run in parallel on four readers instead of queueing on Wanda. P12, P4, P10 and the P8 release-check parts run off the critical path. The hold must lift by about day 9 for P9a + P9b (3 days work + 7 calendar days shadow) to end before P11; later, P11 moves by the time left.
 **Reads:** the reader of a phase reads it and runs its done-contract tests on the PR head; the builder starts the next phase meanwhile and fixes forward. Wanda checks in every 30 minutes that each builder is moving.
+## Test volume (Alan 27-11 00:10)
+"manage over testing PLEASE... reduce by 60% at least this is html and python not NASA." Per phase: one test per done-list box, plus one per bug a read finds; no matrices, duplicates or repeat loops; target about 40% of what would otherwise be written (about 10-15 tests per phase, not 26-40). Builders run their own phase tests while building and the full engine suite once before the PR; readers run the done list only. Old-gate tests are deleted only when the phase that replaces them lands. Helper agents run on Sonnet or Haiku only.
+
 ## Baseline (26-11, copied, nothing changed but paths)
 `cd engine && python3 run_tests.py` on macOS, Python 3.14.8, node 26.8.2, xstate 5.33.4 from the lock: see README "Test baseline". Failures are old-plan files not copied and macOS file-name limits; none is in store logic.
 
@@ -135,3 +138,5 @@ Engine shadow run and cutover rehearsal; nightly mutation sweeps and oracle; hos
 2. Dum-E is live tower code, not under git, built on NATS. The collector and drift work (P9a, P9b) are on hold, and every live stage exit depends on them: the longer the hold, the later P11. Only the Dum-E switch from Keeper runs in shadow (P9b).
 3. P7, P8 and P12 need writes in the clark repo (Mergify config, tests.yml, release workflow, pre_ci.py): guarded files and Alan's go. Start that ask early or P12 and P7/P8 stall.
 4. One Node version on every box (P0) touches the lead boxes; a box left on another version makes decide.mjs refuse there.
+
+**Readers (Alan ~23:52):** Jarvis also reads: Stark's P1, P3, P6, P11 (instead of Wanda) plus second reads on P12 and P0.
