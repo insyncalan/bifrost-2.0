@@ -45,7 +45,7 @@ def _never(ctx):
 
 
 def _movement(ctx):
-    """Design, "Build progress": more named tests pass than at the last log; new commits count when that number has not changed."""
+    """Design, "Build progress": more named tests pass than at the last log; new commits count when that number is the same as at the last log."""
     cur, prev = ctx["gathered"], ctx["last_measure"]
     if not isinstance(cur, dict) or not isinstance(prev, dict):
         return None, {}
