@@ -37,7 +37,7 @@ def board_vs_ledger(board, ledger, now):
             fixes.append({"kind": "BOARD_SET", "ticket": ticket, "field": field, "value": want[field], "key": key})
             log.append({"key": key, "ticket": ticket, "field": field, "board": have, "ledger": want[field], "action": "board fixed", "explained": False, "hour": _hour(now)})
     for ticket in sorted(set(board) - set(ledger)):
-        alerts.append({"to": ["Wanda"], "ticket": ticket, "why": "a board card has no ledger row: left as it is, a person must look"})
+        alerts.append({"to": ["Wanda"], "ticket": ticket, "key": f"drift:{ticket}:no-ledger-row", "why": "a board card has no ledger row: left as it is, a person must look"})
         log.append({"key": f"drift:{ticket}:no-ledger-row", "ticket": ticket, "field": "card", "board": board[ticket].get("status"), "ledger": None, "action": "alert", "explained": False, "hour": _hour(now)})
     return {"checked": True, "diffs": diffs, "fixes": fixes, "alerts": alerts, "log": log}
 

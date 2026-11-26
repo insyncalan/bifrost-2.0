@@ -3,7 +3,9 @@ fix orders and the alerts, put missing GitHub events into the inbox, write the d
 transport.board() -> {ticket: {"status", "release"}} or None; transport.github_facts(since_ts) -> [envelopes] or None. None = the read failed: logged "NOT CHECKED", never a pass.
 The drift log is JSON lines, one per diff, each with a unique key: an hour run twice (a retry) logs and orders nothing twice.
 LIMITS: fixtures only here (no real board, no GitHub call); the Rework and Reverted-after-release stages are read from sub_state when it names a board status, else from the stage number: not checked against
-a real ledger. The 24 h and 7-day gates are bifrost.drift.shadow_verdict's."""
+a real ledger. The 7-day gate is bifrost.drift.shadow_verdict's.
+No known reasons are set here (explained is always False): every board fix counts as unexplained until the shadow compare supplies reasons. A drift still unfixed the next hour is logged and ordered again
+with a new key (the hour is in it), so daily_count counts it again each hour."""
 import datetime
 import json
 import os
@@ -65,7 +67,8 @@ def run_hour(transport, gw, log_path, now, emit, after_outage=False):
         if fix["key"] in new_keys:
             emit(fix)
     for a in got["alerts"]:
-        emit(dict(a, kind="ALERT"))
+        if a["key"] in new_keys:      # the alert goes out once, with its log line: a card with no ledger row is not announced every hour
+            emit(dict(a, kind="ALERT"))
     for env, alert in zip(miss["take_in"], miss["alerts"]):
         if gw.take_in(env) == "queued":
             taken += 1
