@@ -98,7 +98,7 @@ def event_id(env):
 
 def content(env):
     """The envelope as it is compared: without its number (a fact queued twice is the same fact), nothing for a field that is not given."""
-    return {k: env[k] for k in FIELDS if k != "seq" and env.get(k) not in (None, False)}
+    return {k: env[k] for k in FIELDS if k != "seq" and env.get(k) is not None and env[k] is not False}      # `is`: 0 (stage Backlog) is a value, only None and false are "not given"
 
 
 def content_sha(env):

@@ -101,6 +101,21 @@ class D2Rejected(Case):
         self.assertEqual(self.n("event_log"), 1)
 
 
+    def test_rejected_stage_0_and_no_stage_are_other_content(self):
+        """0 is a stage (Backlog), not "nothing given": the same id once with stage 0 and once with no stage is other content (the reader's finding 1, 27-11 00:04)."""
+        self.gw.append(env(stage=0))
+        e = env()
+        del e["stage"]
+        got = self.gw.append(e)
+        self.assertEqual(got["status"], "rejected", got)
+        self.assertIn("other content", got["reason"])
+        e = env(seq=2, sid="s2", kind="QA_CHECK_RESULT", finished_ts=1)
+        self.assertEqual(self.gw.append(e)["status"], "accepted")
+        self.assertEqual(self.gw.append(env(seq=2, sid="s2", kind="QA_CHECK_RESULT", finished_ts=True))["status"], "rejected")      # True is not 1 either
+        self.assertEqual(self.gw.append(env(seq=2, sid="s2", kind="QA_CHECK_RESULT", finished_ts=1, outside_pipeline=False))["status"], "duplicate")      # false is the same as not given
+        self.assertEqual(self.n("event_log"), 2)
+
+
 class D3Stale(Case):
     def test_stale_an_append_with_a_stale_seq_is_refused_and_nothing_is_written(self):
         self.gw.append(env())

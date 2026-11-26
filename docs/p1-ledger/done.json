@@ -1,0 +1,127 @@
+{
+ "phase": "P1",
+ "contract": "docs/implementation-plan.md, P1, Done list; one missed item fails the phase",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "D1",
+   "what": "same event id twice: one row, second answer duplicate",
+   "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_duplicate",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "f8067be",
+    "when": "27-11-2026 00:01 Dubai",
+    "result": "OK"
+   }
+  },
+  {
+   "id": "D2",
+   "what": "same id with other content: refused, row in rejected",
+   "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_rejected",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "f8067be",
+    "when": "27-11-2026 00:01 Dubai",
+    "result": "OK"
+   }
+  },
+  {
+   "id": "D3",
+   "what": "append with a stale seq: refused, nothing written",
+   "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_stale",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "f8067be",
+    "when": "27-11-2026 00:01 Dubai",
+    "result": "OK"
+   }
+  },
+  {
+   "id": "D4",
+   "what": "a writer that is not Dum-E: refused (IR-2)",
+   "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_ir2",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "f8067be",
+    "when": "27-11-2026 00:01 Dubai",
+    "result": "OK"
+   }
+  },
+  {
+   "id": "D5",
+   "what": "event 11 min in the future: refused",
+   "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_future",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "f8067be",
+    "when": "27-11-2026 00:01 Dubai",
+    "result": "OK"
+   }
+  },
+  {
+   "id": "D6",
+   "what": "kill during replay: no half event",
+   "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_kill",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "f8067be",
+    "when": "27-11-2026 00:01 Dubai",
+    "result": "OK"
+   }
+  },
+  {
+   "id": "D7",
+   "what": "rebuild of 10,000 events equals the live table",
+   "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_rebuild",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "f8067be",
+    "when": "27-11-2026 00:01 Dubai",
+    "result": "OK"
+   }
+  },
+  {
+   "id": "D8",
+   "what": "outbox item older than 15 min: one alert line",
+   "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_outbox",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "f8067be",
+    "when": "27-11-2026 00:01 Dubai",
+    "result": "OK"
+   }
+  },
+  {
+   "id": "D9",
+   "what": "no reference to an old log version left in the files P1 owns",
+   "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_legacy",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "f8067be",
+    "when": "27-11-2026 00:01 Dubai",
+    "result": "OK"
+   }
+  },
+  {
+   "id": "D10",
+   "what": "CI green",
+   "command": "the CI run of the PR head",
+   "expected": "success",
+   "passes": false,
+   "checked": {
+    "head": null,
+    "when": null,
+    "result": "NOT RUN: no CI on main yet (P0)"
+   }
+  }
+ ]
+}
