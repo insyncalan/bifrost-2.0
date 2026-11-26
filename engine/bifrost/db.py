@@ -22,6 +22,8 @@ def migrate(con, folder=None):
         con.execute("BEGIN IMMEDIATE")
         try:
             con.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)")
+            if not _applied(con):
+                con.executemany("INSERT INTO schema_migrations (name) VALUES (?)", [(n,) for n in sorted(_already_there(con))])
             con.execute("COMMIT")
         except BaseException:      # an interrupt too: never a transaction left open
             con.execute("ROLLBACK")
@@ -50,6 +52,25 @@ def _apply(con, f):
         if isinstance(e, sqlite3.Error):
             raise type(e)(f"{f.name}: {e} (nothing of it was kept{'; the file holds half of it, from a migrate that was killed, and is not repaired' if 'already exists' in str(e) or 'duplicate column' in str(e) else ''})") from e
         raise
+
+
+def _already_there(con):
+    """The names of the first five migrations a file saved before schema_migrations existed already has, by what each one leaves in it. Raises for a file in which one of them is half there."""
+    has = lambda kind, name: con.execute("SELECT 1 FROM sqlite_master WHERE type=? AND name=?", (kind, name)).fetchone() is not None
+    trig = con.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='events_signer_is_a_role'").fetchone()
+    sql = trig[0] if trig else ""
+    cols = {r[1] for r in con.execute("PRAGMA table_info(tickets)")}
+    half = None
+    if has("table", "events") and not has("table", "tickets"):              # the first and the last thing of 0001
+        half = "0001"
+    elif "partial" in cols and not (has("table", "gh_facts") and sql):      # of 0002; without the trigger: 0003 or 0005, which drop it and make it again
+        half = "0003 or 0005" if has("table", "gh_facts") else "0002"
+    elif "work_state" in cols and "waiting_on_set_by" not in cols:
+        half = "0004"
+    if half:
+        raise sqlite3.DatabaseError(f"migration {half}: the file holds half of it, from a migrate that was killed; it is not repaired")
+    found = {"0001": has("table", "events"), "0002": bool(sql), "0003": "'Scheduler'" in sql, "0004": "work_state" in cols, "0005": "'wanda'" in sql}
+    return {f.name for f in MIGRATIONS.glob("*.sql") if found.get(f.name[:4])}
 
 
 def canon(obj):
