@@ -54,8 +54,19 @@ class Entry(unittest.TestCase):
         self.assertEqual((big["size"], big["raised"], big["required"]["read"], big["required"]["by_eye"]), ("M", True, True, True))      # raised: both become required (design)
         m = self.qa.entry("1712", {"size": "M", "risk": "none"}, self.qa.computed(10, ["src/calc.py"]), head=A, ts=T0)
         self.assertEqual((m["size"], m["raised"], m["required"]["read"], m["required"]["by_eye"]), ("M", False, True, False))
+        self.assertEqual([self.qa.computed(n, [])["size"] for n in (399, 400, 800, 801)], ["S", "M", "M", "L"])      # the bands: at most 399, at most 800
         with self.assertRaises(ValueError):                                                      # a ticket with no declared size or risk was never Ready
             self.qa.entry("1712", {"size": None, "risk": "none"}, self.qa.computed(10, ["src/calc.py"]), head=A, ts=T0)
+
+
+    def test_risk_is_read_from_path_tokens_not_from_letters_inside_a_word(self):
+        """The ruling on the path list: feedback.py holds "db" and author.md holds "auth", neither is a risk; engine .mjs is not visible UI."""
+        risk = lambda *paths: self.qa.computed(1, list(paths))["risk"]
+        self.assertEqual(risk("src/feedback.py", "docs/author.md", "engine/xstate/decide.mjs"), [])
+        self.assertEqual(risk("engine/bifrost/db.py"), ["data"])
+        self.assertEqual(risk("src/ledger_rows.py", "data/app.sqlite", "migrations/0002.sql"), ["data"])
+        self.assertEqual(risk("src/auth/login.py"), ["security"])
+        self.assertEqual(risk("conf/api-token.txt", "SECRETS/x", "src/Page.HTML"), ["security", "visible UI"])
 
 
 class Results(unittest.TestCase):
