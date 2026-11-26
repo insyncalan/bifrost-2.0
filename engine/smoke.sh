@@ -22,7 +22,9 @@ if [ $# -gt 0 ]; then
   exit $?
 fi
 
-load=$(cut -d. -f1 /proc/loadavg 2>/dev/null || echo 0) max=${BIFROST_SMOKE_MAX_LOAD:-16}
+if [ -r /proc/loadavg ]; then load=$(cut -d. -f1 /proc/loadavg 2>/dev/null || echo 0)
+else load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' | cut -d. -f1); load=${load:-0}; fi      # macOS: vm.loadavg is "{ 1.20 1.30 1.40 }"
+max=${BIFROST_SMOKE_MAX_LOAD:-16}
 if [ "$load" -ge "$max" ]; then echo "NOT RUN: load $load is not under $max (rule 29b)"; exit 3; fi
 
 tmp=$(mktemp -d) || exit 2
