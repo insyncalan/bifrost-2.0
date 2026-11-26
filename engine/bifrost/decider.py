@@ -1,6 +1,6 @@
 """P2: the Python side of the state engine. One `node decide.mjs` call per decision (or one per batch); no worker, no state kept.
 The stored state is {state, work, done_check_failed} (None = no ticket yet). The pinned Node version is read from .nvmrc and checked before every run:
-any other version raises WrongNode, nothing is run. A refusal is an answer (ok False), never an exception; the stored state is not changed."""
+any other version raises WrongNode, nothing is run. A refusal is an answer (ok False), never an exception; the stored state stays as it was."""
 import json
 import subprocess
 from pathlib import Path

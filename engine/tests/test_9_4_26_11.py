@@ -98,7 +98,8 @@ class A_NoDialogInTheCode(unittest.TestCase):
     def test_the_only_process_started_is_node_worker_mjs(self):
         py, _ = sources()
         found = [c for p in py for c in proc_calls(p)]
-        self.assertEqual([(f, name, arg) for f, _, name, arg in found], [("bifrost/xengine.py", "subprocess.Popen", ["node", "worker.mjs"])], found)
+        self.assertEqual([(f, name, arg) for f, _, name, arg in found], [("bifrost/decider.py", "subprocess.run", ["node", "decide.mjs"]), ("bifrost/decider.py", "subprocess.run", ["node", "--version"]),
+                          ("bifrost/xengine.py", "subprocess.Popen", ["node", "worker.mjs"])], found)      # P2: the decider's one call per decision and its Node version check
 
     def test_no_gui_browser_or_pty_module_is_imported(self):
         py, _ = sources()
