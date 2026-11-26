@@ -28,7 +28,7 @@ Rule for every phase: tests first, failing on the base; a box is done only with 
 | P7 Ready to Merge, Mergify, Rework (CP) | M | **Cap** (role: Thor and Vision, backup Jarvis) | Parker | P6, P12 | open |
 | P8 Release automation and release check (CP) | M | **Parker** | Stark | P7 (P9a for live); release-check parts can start after P12 | open |
 | P9a Dum-E collector core | M | **Wanda** | Cap | P1, P2 (collector + fixtures start now, wiring after P2) | **hold lifted 26-11 23:44, started** |
-| P9b Drift check, Keeper off (shadow first) | M + 7 days shadow | **Wanda** | Cap | P9a, P10 | open, ASAP after P9a |
+| P9b Drift check, Keeper off (shadow first) | M + 7 days shadow | **Cap** (moved from Wanda 27-11 03:10) | Jarvis | P9a, P10 | open, ASAP after P9a |
 | P11 Cutover (CP) | S | **Stark** (coordination: Wanda; Keeper cron: Jarvis) | Jarvis | all above | open |
 
 Build load (S 0.5, M 1.5, L 4 days): Cap 7 (P0, P2, P7), Stark 7.5 (P1, P3, P6, P11), Parker 7 (P12, P10, P8), Wanda 3 (P4 done, P9a done, P9b) plus coordination; P5 moved to Stark plus coordination. Alan 23:44: Dum-E hold lifted, "build and fix switch from keeper asap"; go for clark tests.yml (P12), .mergify.yml (P7), release workflow (P8); Node pin 24.22.1 LTS everywhere. Hard/easy mix: one L each; easier phases P0, P10, P4, P11 spread one per builder.
@@ -112,7 +112,7 @@ Reused: TOWER dume_keeper_poll.py (ETag polling), WIP y-p2sl / n-checks (unteste
 New: collector for READY_FOR_QA, CI results per head (with run id and finish time), Mergify run results, pushes and force-pushes, merges, reverts linked to rows, tags; hourly catch-up read; every event keyed source + source id.
 Done: recorded GitHub fixture stream replayed twice → identical ledger; a revert PR is linked to its row; a force-push gives HEAD_CHANGED.
 
-## P9b Drift check, Keeper off · M + 7 days shadow · Builder Wanda · reader/tester Cap · needs: P9a, P10 · ASAP
+## P9b Drift check, Keeper off · M + 7 days shadow · Builder Cap (moved from Wanda 27-11 03:10) · reader/tester Jarvis · needs: P9a, P10 · ASAP
 Goal: Dum-E replaces Keeper. The Dum-E switch from Keeper runs in shadow first (kept by the design).
 Reused: TOWER ledger_guard.py pattern; Dropped: keeper*.py.
 New: hourly drift check (board vs ledger, fix the board; alert on GitHub events never taken in); shadow run beside Keeper.
