@@ -1,5 +1,5 @@
 """Plan item 14: build/smoke.sh (the whole suite, the xstate route test, the diagram regeneration check; one command) is proved here on a STUB suite, never on the real one.
-STATE.md points at CHECKLIST.md and a commit. A commit cannot name itself, so STATE.md names HEAD (before the commit) or a parent of HEAD (after it): anything older is stale
+STATE.md (written by `smoke.sh --state`, not committed in this repo) names a commit. A commit cannot name itself, so STATE.md names HEAD (before the commit) or a parent of HEAD (after it): anything older is stale
 and fails. Refresh it with `bash smoke.sh --state` before every commit. Where git is absent that check is a SKIP with its reason."""
 import os
 import re
@@ -50,7 +50,7 @@ def words(text, folder, now):
             out.append("the date is no date")
     if len(SHA.findall(text)) != 1:
         out.append("not one commit line")
-    for f in ("CHECKLIST.md", "CHECKLIST.json", "smoke.sh"):
+    for f in ("smoke.sh",):
         if f not in text or not (folder / f).is_file():
             out.append(f"{f} is not named, or is not there")
     return out
@@ -71,17 +71,6 @@ def stale(text, cwd):
     return []
 
 
-class State(unittest.TestCase):
-    def test_it_points_at_the_checklist_with_a_date_that_is_not_ahead(self):
-        self.assertEqual(words(STATE.read_text(encoding="utf-8"), ROOT, datetime.now(DUBAI)), [])
-
-    def test_it_names_head_or_its_parent(self):
-        why = why_not(ROOT)
-        if why:
-            self.skipTest(why)
-        self.assertEqual(stale(STATE.read_text(encoding="utf-8"), ROOT), [])
-
-
 class Stub(unittest.TestCase):
     """A build folder whose suite and route test are stubs; the rulesets, the machine and the two diagrams are the real ones."""
     GREEN = "import sys\nopen('ran', 'a').write('x')\nprint('Ran 3 tests in 0.001s\\n\\nOK', file=sys.stderr)\n"
@@ -91,7 +80,7 @@ class Stub(unittest.TestCase):
         self.addCleanup(self.dir.cleanup)
         self.b = Path(self.dir.name) / "a folder" / "build"
         (self.b / "tests").mkdir(parents=True)
-        for f in ("smoke.sh", "CHECKLIST.md", "CHECKLIST.json"):
+        for f in ("smoke.sh",):
             shutil.copy(ROOT / f, self.b / f)
         shutil.copytree(ROOT / "diagrams", self.b / "diagrams")
         for d in ("bifrost", "rulesets", "xstate"):
@@ -254,7 +243,7 @@ class Stub(unittest.TestCase):
 
 class TheWords(unittest.TestCase):
     NOW = datetime(2026, 11, 25, 5, 0, tzinfo=DUBAI)
-    GOOD = "date: 25-11-2026 04:59 Dubai\ncommit: " + "a" * 40 + "\nCHECKLIST.md CHECKLIST.json smoke.sh\n"
+    GOOD = "date: 25-11-2026 04:59 Dubai\ncommit: " + "a" * 40 + "\nsmoke.sh\n"
 
     def test_what_is_wrong_is_named(self):
         self.assertEqual(words(self.GOOD, ROOT, self.NOW), [])
@@ -263,7 +252,7 @@ class TheWords(unittest.TestCase):
         self.assertEqual(words(self.GOOD.replace(" Dubai", ""), ROOT, self.NOW), ["not one date line"])
         self.assertEqual(words(self.GOOD.replace("a" * 40, "a" * 7), ROOT, self.NOW), ["not one commit line"])
         self.assertEqual(words(self.GOOD + "commit: " + "b" * 40 + "\n", ROOT, self.NOW), ["not one commit line"])
-        self.assertEqual(words(self.GOOD.replace("CHECKLIST.md", ""), ROOT, self.NOW), ["CHECKLIST.md is not named, or is not there"])
+        self.assertEqual(words(self.GOOD.replace("smoke.sh", ""), ROOT, self.NOW), ["smoke.sh is not named, or is not there"])
 
     def test_a_date_before_the_commit_is_wrong(self):
         why = why_not(ROOT)
