@@ -5,7 +5,9 @@ Every other file is a derived view: release.json (facts_build.py), gate_results.
 keeper-snap-*.json (keeper_snap.py, from Keeper). This script reads only; it makes no gh call.
 Check 1 (views): each view must be younger than 600 s and agree with the ledger. Check 2 (two-way): ledger gh_state against the Keeper/Dum-E snapshots
 (_keeper_prs, keeper-snap-board prs, ISSUEBODY state). Writes state/views_check.json (temp+mv). Exit 0 all ok, 1 any FAIL/NOT CHECKED. Never prints secrets.
-Usage: venv/bin/python views_check.py [--json]"""
+Usage: venv/bin/python views_check.py [--json]
+NEW SOURCE (P10, reads only, no network, writes nothing): views_check.py --db LEDGER.db --views DIR checks DIR/release.json and DIR/panel.json (built by views_build.py) against the new ledger
+database: each younger than 600 s, and each equal to what the read side of the ledger gives now. Exit 0 all OK, 1 any FAIL or NOT CHECKED (ledger or view unreadable). The old mode above is unchanged."""
 import json, os, sys, time, asyncio
 W = os.path.expanduser("~/wo"); H = os.path.expanduser("~"); MAX = 600
 FEED_MAX = 1000   # Wanda 22-11: bifrost_feed.py runs every 15 min (cron */15 = 900 s) so a healthy feed view is up to ~900 s old: 900 s + 100 s margin. Feed view only; every other view keeps MAX.
@@ -98,7 +100,34 @@ def run(now=None):
     mism, cnt = two_way(rows, keys, (docs.get("snap_board") or {}), bodies, now) if v[0]["status"] == "OK" else ([], dict(checked=0, mismatches=None))
     res = dict(at=int(now), source="ledger KV ITEMS", views=v, two_way=dict(cnt, items=mism[:40]), ok=all(x["status"] == "OK" for x in v) and cnt["mismatches"] == 0)
     return res
+def main_new(argv, now=None, out=print):
+    """P10: the views of views_build.py against the new ledger. -> exit code 0 (all OK) or 1 (any FAIL / NOT CHECKED)."""
+    a = list(argv); db = a[a.index("--db") + 1] if "--db" in a else None; vdir = a[a.index("--views") + 1] if "--views" in a else None
+    if not db or not vdir: out("usage: views_check.py --db LEDGER.db --views DIR"); return 1
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import views_build
+    now = now if now is not None else time.time(); res = []; docs = {}
+    for n in ("release", "panel"):
+        p = os.path.join(vdir, n + ".json"); d = jl(p); docs[n] = d; age = view_age(p, d, now)
+        if age is None or d is None: res.append(dict(view=n, status="FAIL", age_s=age, detail="missing or unreadable"))
+        elif age > MAX: res.append(dict(view=n, status="FAIL", age_s=age, detail="older than %d s" % MAX))
+        else: res.append(dict(view=n, status="OK", age_s=age, detail=""))
+    try:
+        rel = views_build.build_release(db, (docs["release"] or {}).get("at") or now); pan = views_build.build_panel(db, (docs["panel"] or {}).get("at") or now, (docs["panel"] or {}).get("required") or ())
+    except views_build.NotChecked as e:
+        res.append(dict(view="vs_ledger", status="NOT_CHECKED", age_s=None, detail=str(e)))
+    else:
+        if docs["release"] is not None:
+            have, want = views_build._by_id(docs["release"]), views_build._by_id(rel)
+            bad = sorted(str(i) for i in set(have) | set(want) if have.get(i) != want.get(i))
+            res.append(dict(view="release_vs_ledger", status="OK" if not bad else "FAIL", age_s=None, detail="rows %d in the ledger, %d in the view; rows that differ: %d %s" % (len(want), len(have), len(bad), bad[:8])))
+        if docs["panel"] is not None:
+            have, want = docs["panel"].get("tickets") or {}, pan["tickets"]
+            bad = sorted(str(i) for i in set(have) | set(want) if have.get(i) != want.get(i))
+            res.append(dict(view="panel_vs_ledger", status="OK" if not bad else "FAIL", age_s=None, detail="tickets %d in the ledger, %d in the panel; tickets that differ: %d %s" % (len(want), len(have), len(bad), bad[:8])))
+    for x in res: out("%-24s %-11s age %s %s" % (x["view"], x["status"], x["age_s"], x["detail"]))
+    return 0 if all(x["status"] == "OK" for x in res) else 1
 if __name__ == "__main__":
+    if "--db" in sys.argv: sys.exit(main_new(sys.argv[1:]))
     r = run(); p = W + "/state/views_check.json"; tmp = p + ".tmp"; json.dump(r, open(tmp, "w"), indent=1); os.replace(tmp, p)
     if "--json" in sys.argv: print(json.dumps(r, indent=1))
     else:
