@@ -18,18 +18,18 @@ Rule for every phase: tests first, failing on the base; a box is done only with 
 |---|---|---|---|---|---|
 | P0 Repo, Bifrost CI, pinned Node (CP) | M | **Cap** (Node pin: Wanda) | Parker | none | **started 26-11 night** |
 | P12 Pre-CI and clark CI reshape | L | **Parker** (Thor and Vision advise) | Stark | none (before P5) | **started 26-11 night** |
-| P1 Ledger, event store, Dum-E gateway (CP) | L | **Stark** | Wanda | P0 (tests-first may start before P0 lands) | **started 26-11 night** |
+| P1 Ledger, event store, Dum-E gateway (CP) | L | **Stark** | Jarvis | P0 (tests-first may start before P0 lands) | **started 26-11 night** |
 | P4 Ready check lint | M | **Wanda** | Cap | P2 for wiring (lint + fixtures start now) | **started 26-11 night** |
 | P2 State engine, decide.mjs (CP) | L | **Cap** | Parker | P1 | open |
-| P3 Rules file and hourly sweep (CP) | M | **Stark** | Wanda | P2 | open |
+| P3 Rules file and hourly sweep (CP) | M | **Stark** | Jarvis | P2 | open |
 | P10 Board and panel views unchanged | M | **Parker** | Stark | P2 (P9a for live) | open |
 | P5 Build: entry, progress, exit (CP) | L | **Wanda** | Cap | P3, P12 (P9a for live) | open |
-| P6 QA (CP) | M | **Stark** | Wanda | P5 | open |
+| P6 QA (CP) | M | **Stark** | Jarvis | P5 | open |
 | P7 Ready to Merge, Mergify, Rework (CP) | M | **Cap** (role: Thor and Vision, backup Jarvis) | Parker | P6, P12 | open |
 | P8 Release automation and release check (CP) | M | **Parker** | Stark | P7 (P9a for live); release-check parts can start after P12 | open |
 | P9a Dum-E collector core | M | **Wanda** | Cap | P1, P2 (collector + fixtures start now, wiring after P2) | **hold lifted 26-11 23:44, started** |
 | P9b Drift check, Keeper off (shadow first) | M + 7 days shadow | **Wanda** | Cap | P9a, P10 | open, ASAP after P9a |
-| P11 Cutover (CP) | S | **Stark** (coordination: Wanda; Keeper cron: Jarvis) | Wanda | all above | open |
+| P11 Cutover (CP) | S | **Stark** (coordination: Wanda; Keeper cron: Jarvis) | Jarvis | all above | open |
 
 Build load (S 0.5, M 1.5, L 4 days): Cap 7 (P0, P2, P7), Stark 7.5 (P1, P3, P6, P11), Parker 7 (P12, P10, P8), Wanda 8.5 (P4, P5, P9a, P9b) plus coordination. Alan 23:44: Dum-E hold lifted, "build and fix switch from keeper asap"; go for clark tests.yml (P12), .mergify.yml (P7), release workflow (P8); Node pin 24.22.1 LTS everywhere. Hard/easy mix: one L each; easier phases P0, P10, P4, P11 spread one per builder.
 
@@ -135,3 +135,5 @@ Engine shadow run and cutover rehearsal; nightly mutation sweeps and oracle; hos
 2. Dum-E is live tower code, not under git, built on NATS. The collector and drift work (P9a, P9b) are on hold, and every live stage exit depends on them: the longer the hold, the later P11. Only the Dum-E switch from Keeper runs in shadow (P9b).
 3. P7, P8 and P12 need writes in the clark repo (Mergify config, tests.yml, release workflow, pre_ci.py): guarded files and Alan's go. Start that ask early or P12 and P7/P8 stall.
 4. One Node version on every box (P0) touches the lead boxes; a box left on another version makes decide.mjs refuse there.
+
+**Readers (Alan ~23:52):** Jarvis also reads: Stark's P1, P3, P6, P11 (instead of Wanda) plus second reads on P12 and P0.
