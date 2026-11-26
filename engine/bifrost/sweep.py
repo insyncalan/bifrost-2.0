@@ -120,7 +120,7 @@ def _checked(rules):
         else:
             for side in ("pass", "fail"):
                 a = action.get(side, {})
-                if (not isinstance(a, dict) or set(a) - {"event", "escalate", "ends", "once"} or not isinstance(a.get("escalate", []), list)
+                if (not isinstance(a, dict) or set(a) - {"event", "escalate", "ends", "once", "stop"} or a.get("stop", "first") not in ("first", "hard_8h") or not isinstance(a.get("escalate", []), list)
                         or any(r not in LEDGER_ROLES for r in a.get("escalate", [])) or not isinstance(a.get("event"), (str, type(None)))
                         or any(not isinstance(a.get(k, False), bool) for k in ("ends", "once")) or (a.get("ends") and not a.get("event"))):
                     why.append(f"action {side}: event (a name), escalate (roles), ends and once (true or false; ends needs an event)")
@@ -229,7 +229,11 @@ def _one_ticket(con, row, rows, clocks, live_roles, now, measure):
         if not side:
             continue
         if side.get("event"):
-            make(f"{base}:{h}:{side['event']}" + (":end" if side.get("ends") else ""), ts, dict({"kind": side["event"]}, **seen), None if ok else "fail")
+            body = dict({"kind": side["event"]}, **seen)
+            if side["event"] == "BUILD_STOPPED":                       # the engine sends a second stop of a ticket to Backlog, a first one to Ready for Build
+                again = con.execute("SELECT 1 FROM event_log WHERE ticket = ? AND kind = 'BUILD_STOPPED' LIMIT 1", (ticket,)).fetchone()
+                body["stop"] = "second" if again else side.get("stop", "first")
+            make(f"{base}:{h}:{side['event']}" + (":end" if side.get("ends") else ""), ts, body, None if ok else "fail")
             ended = ended or bool(side.get("ends"))
         to = side.get("escalate") or []
         if to:
