@@ -1,0 +1,47 @@
+{
+ "phase": "P6 wiring",
+ "contract": "ordered 27-11 11:42, reading confirmed 11:43: the QA checks from the command line and the tick runs the QA facts files; one missed item fails the change",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "W1",
+   "what": "QA entry by command: the size and risk are measured from the clone, RISK_RAISED and the check starts are queued and taken in by Dum-E",
+   "command": "cd engine && python3 -m unittest tests.test_p6_wire -k test_entry_measures_the_clone",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "W2",
+   "what": "QA verdict by command: every blocking result on the head -> QA_PASSED queued and taken in",
+   "command": "cd engine && python3 -m unittest tests.test_p6_wire -k test_verdict_passes_when",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "W3",
+   "what": "a verdict still owed is exit 3 and queues nothing (a result of another head does not count); a failed blocking check -> QA_FAILED, exit 1",
+   "command": "cd engine && python3 -m unittest tests.test_p6_wire -k test_verdict_owed",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "W4",
+   "what": "without --queue nothing is written; no QA entry of the head, a wrong-shaped facts file, a base git cannot read: exit 2, nothing queued",
+   "command": "cd engine && python3 -m unittest tests.test_p6_wire -k test_without_queue",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "W5",
+   "what": "the hourly tick runs facts/qa-entry and facts/qa-verdict: a checked file is put away, an owed verdict stays and passes at a later tick, once",
+   "command": "cd engine && python3 -m unittest tests.test_p6_wire -k test_the_tick_runs_the_qa_files",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
