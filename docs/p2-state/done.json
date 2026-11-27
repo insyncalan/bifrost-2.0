@@ -92,39 +92,24 @@
    "what": "Python calls `node decide.mjs` with the stored state and the event on stdin (decider.decide) and gets back the next state for a listed move, or a refusal with the state unchanged. Proven: both answers through the real node call. Not proven here: the stdin shape is only exercised through decider.py, no test calls decide.mjs raw.",
    "command": "cd engine && python3 -m unittest tests.test_p2_decide -k test_1_ -k test_3_",
    "expected": "OK, 0 failures, 0 errors, 2 tests run",
-   "passes": true,
-   "checked": {
-    "head": "629532d0",
-    "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 2 tests, OK; exit 0; run alone from the repo root by a checker, not the builder",
-    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
-   }
+   "passes": false,
+   "checked": null
   },
   {
    "id": "P2-06",
    "what": "an unlisted engine move is refused and logged: the decider refuses, the Gateway writes one `rejected` row (ticket, reason 'no row for state 0 and event QA_PASSED', payload) and the state and event_log are unchanged.",
    "command": "cd engine && python3 -m unittest tests.test_p2_pickup_06_08.Refused06",
    "expected": "OK, 0 failures, 0 errors, 1 test run",
-   "passes": true,
-   "checked": {
-    "head": "629532d0",
-    "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 1 test, OK; exit 0; run alone from the repo root by a checker, not the builder",
-    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
-   }
+   "passes": false,
+   "checked": null
   },
   {
    "id": "P2-08",
    "what": "HEAD_CHANGED in stages 3, 4, 4R sets void_results and rerun_checks and stays on the stage (row asserted by name); effect read is delta_on_new_commits, or none when the event says only_merge_of_main (a typed claim 'yes' is ignored); other stages refuse it; qa.results keeps the read and drops CI and the scripts on a computed merge of main. Not proven: no test performs the delta read itself, only the effect label 'delta_on_new_commits' is asserted.",
    "command": "cd engine && python3 -m unittest tests.test_p2_pickup_06_08.HeadChanged08 tests.test_p6_qa.Results.test_a_computed_merge_of_main_reruns_ci_and_needs_no_new_read",
    "expected": "OK, 0 failures, 0 errors, 4 tests run",
-   "passes": true,
-   "checked": {
-    "head": "629532d0",
-    "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 4 tests, OK; exit 0; run alone from the repo root by a checker, not the builder",
-    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
-   }
+   "passes": false,
+   "checked": null
   },
   {
    "id": "P2-10",
@@ -139,52 +124,32 @@
    "what": "a batch mode takes many events in one call for replays: the batch gives the same results and state as the single calls",
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_decide -k test_6_",
    "expected": "OK, 0 failures, 0 errors, 1 test run (decide_batch results and state equal the N single decide calls)",
-   "passes": true,
-   "checked": {
-    "head": "629532d0",
-    "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 1 test in 0.906s; OK; exit 0; run alone from the repo root by a checker, not the builder",
-    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
-   }
+   "passes": false,
+   "checked": null
   },
   {
    "id": "P2-04",
    "what": "no long-lived process: no node process is left running after a call",
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_decide -k test_6_",
    "expected": "OK, 0 failures, 0 errors, 1 test run (the same test lists child processes of the test run whose args hold decide.mjs and expects none). LIMIT: it checks child processes of the test run only, after one batch and its single calls; it is not a host-wide process check.",
-   "passes": true,
-   "checked": {
-    "head": "629532d0",
-    "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 1 test in 0.868s; OK; exit 0; run alone from the repo root by a checker, not the builder",
-    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
-   }
+   "passes": false,
+   "checked": null
   },
   {
    "id": "P2-07",
    "what": "GitHub fact recorded with OUTSIDE_PIPELINE: the line is a github fact flagged outside_pipeline, recorded with the flag, ticket state not moved, same line twice = one row, a non-outside fact with no row still refused",
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_07_outside_pipeline",
    "expected": "OK, 7 tests, 0 failures, 0 errors (test_1_ to test_7_). LIMIT: fixtures only, offline; proves the engine records and flags the fact, not that a real GitHub event outside the pipeline reaches it live.",
-   "passes": true,
-   "checked": {
-    "head": "629532d0",
-    "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 7 tests in 1.278s; OK; exit 0; run alone from the repo root by a checker, not the builder",
-    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
-   }
+   "passes": false,
+   "checked": null
   },
   {
    "id": "P2-09",
    "what": "work-state active/hold/escalated: only the three values exist in rules and the ledger table; escalated is set by exactly the listed events and keeps escalated_to; FEATURE_CHANGE_NEEDED from 4R gives hold; every row with effect.work active (T24, T25, T36) gives active",
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_09_work_state tests.test_p2_09_active_rows",
    "expected": "OK, 12 tests, 0 failures, 0 errors (10 in test_p2_09_work_state, 2 in test_p2_09_active_rows). LIMIT: pins today's rules/transitions.json and decide/gate offline; does not prove a live ticket shows the work state on the board or that the escalation target is notified.",
-   "passes": true,
-   "checked": {
-    "head": "629532d0",
-    "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 12 tests in 0.868s - OK; exit 0; run alone from the repo root by a checker, not the builder",
-    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
-   }
+   "passes": false,
+   "checked": null
   }
  ]
 }
