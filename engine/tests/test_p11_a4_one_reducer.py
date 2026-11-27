@@ -193,5 +193,117 @@ class Plain(Base):
         self.assertEqual(run(self.db, "rebuild")[0], 0)
 
 
+def fev(kind, ts, stage=None, **body):
+    """A bare envelope for `dume.fold` itself: only what the reducer reads."""
+    e = {"event": dict(body, kind=kind), "ts": ts, "source": "t"}
+    if stage is not None:
+        e["stage"] = stage
+    return e
+
+
+class FoldRows(unittest.TestCase):
+    """The reducer rows, asserted on `dume.fold` directly."""
+
+    def test_u1_a_fresh_ticket_has_null_escalation_and_since_is_the_event_ts(self):
+        st = dume.fold(None, fev("TICKET_CREATED", 1234))
+        self.assertIsNone(st["escalated_to"])
+        self.assertEqual(st["since"], 1234)
+        self.assertEqual(st["stage"], 0)
+
+    def test_u2_the_first_event_with_stage_zero_sets_since_to_its_ts(self):
+        st = dume.fold(None, fev("TICKET_CREATED", 50, stage=0))
+        self.assertEqual((st["stage"], st["since"]), (0, 50))
+
+    def test_u3_a_stage_change_moves_since_and_the_same_stage_does_not(self):
+        st = dume.fold(None, fev("TICKET_CREATED", 10, stage=1))
+        st = dume.fold(st, fev("STAGE_MOVED", 20, stage=2))
+        self.assertEqual((st["stage"], st["since"]), (2, 20))
+        st = dume.fold(st, fev("NOTE", 30, stage=2))
+        self.assertEqual(st["since"], 20)
+
+    def test_u4_a_hold_carries_the_hold_set_ts_not_the_stage_since(self):
+        st = dume.fold(None, fev("TICKET_CREATED", 10, stage=1))
+        st = dume.fold(st, fev("HOLD_SET", 99, actor="a", reason="r"))
+        self.assertEqual(st["hold"], {"actor": "a", "reason": "r", "since": 99})
+        self.assertEqual(st["since"], 10)
+        self.assertEqual(st["work_state"], "hold")
+
+    def test_u5_a_release_of_the_hold_clears_hold_and_escalation(self):
+        st = dume.fold(None, fev("TICKET_CREATED", 10, stage=1))
+        st = dume.fold(st, fev("ESCALATED", 11, to="boss"))
+        self.assertEqual(st["escalated_to"], "boss")
+        st = dume.fold(st, fev("HOLD_SET", 12, actor="a", reason="r"))
+        st = dume.fold(st, fev("HOLD_RELEASED", 13))
+        self.assertIsNone(st["hold"])
+        self.assertIsNone(st["escalated_to"])
+        self.assertEqual(st["work_state"], "active")
+        st = dume.fold(None, fev("TICKET_CREATED", 10, stage=1))
+        st["escalated_to"] = "boss"
+        st = dume.fold(st, fev("HOLD_RELEASED", 14))
+        self.assertIsNone(st["escalated_to"])
+
+    def test_u6_escalation_on_a_held_ticket_stays_hold(self):
+        st = dume.fold(None, fev("TICKET_CREATED", 10, stage=1))
+        st = dume.fold(st, fev("HOLD_SET", 11, actor="a", reason="r"))
+        st = dume.fold(st, fev("ESCALATED", 12, to="boss"))
+        self.assertEqual(st["work_state"], "hold")
+        self.assertIsNone(st["escalated_to"])
+        self.assertEqual(st["hold"]["since"], 11)
+
+    def test_u7_an_empty_string_release_stays_empty_and_the_key_is_kept(self):
+        st = dume.fold(None, fev("TICKET_CREATED", 10, stage=1, release=""))
+        self.assertIn("release", st)
+        self.assertEqual(st["release"], "")
+        self.assertIsNot(st["release"], None)
+
+    def test_u8_a_later_release_overwrites_an_earlier_one(self):
+        st = dume.fold(None, fev("TICKET_CREATED", 10, stage=1, release="1.3"))
+        st = dume.fold(st, fev("NOTE", 11, release="1.4"))
+        self.assertEqual(st["release"], "1.4")
+        st = dume.fold(st, fev("NOTE", 12, release=None))
+        self.assertIsNone(st["release"])
+        st = dume.fold(st, fev("NOTE", 13))
+        self.assertIsNone(st["release"])
+
+    def test_u9_seed_title_and_owner_default_to_empty_text(self):
+        for body in ({}, {"title": None, "owner": None}):
+            st = dume.fold(None, fev("SEEDED_FROM_OLD_LEDGER", 10, stage=2, **body))
+            self.assertEqual(st["seed"], {"title": "", "owner": ""})
+        st = dume.fold(None, fev("SEEDED_FROM_OLD_LEDGER", 10, stage=2, title="T", owner="O"))
+        self.assertEqual(st["seed"], {"title": "T", "owner": "O"})
+
+    def test_u10_a_state_with_only_an_engine_key_is_recomputed(self):
+        st = dume.fold(None, fev("TICKET_CREATED", 10, stage=1))
+        st["engine"] = {"state": "old", "work": "old", "done_check_failed": True}
+        self.assertNotIn("seed", st)
+        st = dume.fold(st, fev("NOTE", 11, stage=3))
+        self.assertEqual(st["engine"], {"state": "3", "work": "active", "done_check_failed": False})
+
+    def test_u11_a_seeded_ticket_engine_follows_the_stage_and_hold_not_escalation(self):
+        st = dume.fold(None, fev("SEEDED_FROM_OLD_LEDGER", 10, stage=4, title="t", owner="o"))
+        self.assertEqual(st["engine"], {"state": "4", "work": "active", "done_check_failed": False})
+        st = dume.fold(st, fev("NOTE", 11))
+        self.assertEqual(st["engine"]["state"], "4")
+        st = dume.fold(st, fev("ESCALATED", 12, to="boss"))
+        self.assertEqual(st["work_state"], "escalated")
+        self.assertEqual(st["engine"]["work"], "active")
+        st = dume.fold(st, fev("HOLD_SET", 13, actor="a", reason="r"))
+        self.assertEqual(st["engine"]["work"], "hold")
+
+    def test_u12_done_check_failed_resets_to_false_at_every_event(self):
+        st = dume.fold(None, fev("SEEDED_FROM_OLD_LEDGER", 10, stage=4, title="t", owner="o"))
+        st["engine"]["done_check_failed"] = True
+        st = dume.fold(st, fev("NOTE", 11))
+        self.assertIs(st["engine"]["done_check_failed"], False)
+
+    def test_u13_seed_decide_is_the_fold_and_does_not_touch_the_given_state(self):
+        # the dict(state) copy in decide is equivalent: fold copies the state itself
+        st = dume.fold(None, fev("TICKET_CREATED", 10, stage=1))
+        before = dict(st)
+        out = seed.decide(st, fev("NOTE", 11, stage=2))
+        self.assertEqual(st, before)
+        self.assertEqual(out, dume.fold(before, fev("NOTE", 11, stage=2)))
+
+
 if __name__ == "__main__":
     unittest.main()

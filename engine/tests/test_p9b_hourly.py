@@ -186,6 +186,180 @@ class Hourly(unittest.TestCase):
         self.assertTrue(any(l.get("line", "").startswith("NOT CHECKED: the board") for l in lines))
         self.assertTrue(any(l.get("line", "").startswith("NOT CHECKED: GitHub") for l in lines))
 
+    def keeper_file(self, rows, age=60):
+        path = os.path.join(self.dir.name, "keeper.json")
+        json.dump({"rows": rows}, open(path, "w"))
+        os.utime(path, (T0 - age, T0 - age))
+        return path
+
+    def drift_lines(self):
+        return [json.loads(l) for l in open(self.drift)]
+
+    def test_7_a_fresh_keeper_file_with_a_differing_stage_writes_a_shadow_diff_line_counted_by_kind(self):
+        kf = self.keeper_file([{"row": 1712, "stage": 3}])
+        self.argv += ["--keeper-rows", kf]
+        self.assertEqual(self.run_it(Http()), 0)
+        sh = [l for l in self.drift_lines() if l.get("kind") == "shadow"]
+        self.assertEqual([(l["ticket"], l["shadow"], l["keeper"], l["explained"]) for l in sh], [("1712", None, "3", False)])
+        self.assertIn("seeded", sh[0]["reason"])
+        self.assertIn("not a replay", sh[0]["reason"])
+        from bifrost import drift_job
+        self.assertIn(("shadow", False, 1), drift_job.counts_by_kind(self.drift_lines()))
+
+    def test_8_no_keeper_file_flag_or_a_missing_or_unreadable_file_is_not_checked_never_zero_diffs(self):
+        bad = os.path.join(self.dir.name, "bad.json")
+        open(bad, "w").write("{nope")
+        os.utime(bad, (T0 - 60, T0 - 60))
+        for extra in ([], ["--keeper-rows", os.path.join(self.dir.name, "none.json")], ["--keeper-rows", bad]):
+            os.path.exists(self.drift) and os.remove(self.drift)
+            self.run_it(Http(), now=T0) if not extra else hourly.main(self.argv + extra, http=Http(), env=self.env, now=lambda: T0)
+            lines = self.drift_lines()
+            self.assertTrue(any(l.get("line", "").startswith("NOT CHECKED: Keeper ledger") for l in lines), extra)
+            self.assertFalse(any(l.get("kind") == "shadow" for l in lines))
+
+    def test_9_a_keeper_file_older_than_2_hours_is_unread(self):
+        kf = self.keeper_file([{"row": 1712, "stage": 3}], age=3 * 3600)
+        self.argv += ["--keeper-rows", kf]
+        self.run_it(Http())
+        lines = self.drift_lines()
+        self.assertTrue(any(l.get("line", "").startswith("NOT CHECKED: Keeper ledger") for l in lines))
+        self.assertFalse(any(l.get("kind") == "shadow" for l in lines))
+
+    def test_10_the_same_input_twice_gives_the_same_lines(self):
+        kf = self.keeper_file([{"row": 1712, "stage": 3}])
+        self.argv += ["--keeper-rows", kf]
+        self.run_it(Http())
+        first = open(self.drift).read()
+        self.run_it(Http())
+        self.assertEqual(open(self.drift).read(), first)
+
+
+class KeeperRowsRead(Hourly):
+    """P9b keeper-rows reader: killing tests for the survivors, and the hostile cases (empty or stage-less rows, a file dated in the future)."""
+    def raw(self, text, age=60):
+        path = os.path.join(self.dir.name, "keeper.json")
+        open(path, "w").write(text)
+        os.utime(path, (T0 - age, T0 - age))
+        return path
+
+    def run_out(self, extra):
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            hourly.main(self.argv + extra, http=Http(), env=self.env, now=lambda: T0)
+        return buf.getvalue()
+
+    def not_checked(self):
+        return any(l.get("line", "").startswith("NOT CHECKED: Keeper ledger") for l in self.drift_lines())
+
+    def test_11_the_summary_line_carries_the_shadow_counts(self):
+        out = self.run_out(["--keeper-rows", self.keeper_file([{"row": 1712, "stage": 3}])])
+        self.assertIn("shadow unexplained 1", out)
+
+    def test_12_the_summary_counts_only_this_hours_shadow_lines(self):
+        hour = T0 // 3600
+        open(self.drift, "w").write(json.dumps({"key": "x", "kind": "shadow", "hour": hour - 1, "ticket": "9", "explained": False}) + "\n")
+        out = self.run_out(["--keeper-rows", self.keeper_file([{"row": 1712, "stage": 3}])])
+        self.assertIn("shadow unexplained 1", out)
+        self.assertNotIn("shadow unexplained 2", out)
+
+    def test_13_the_summary_counts_only_shadow_kind_lines_of_the_hour(self):
+        hour = T0 // 3600
+        open(self.drift, "w").write(json.dumps({"key": "y", "kind": "status", "hour": hour, "ticket": "9", "explained": False}) + "\n")
+        out = self.run_out(["--keeper-rows", self.keeper_file([{"row": 1712, "stage": 3}])])
+        self.assertNotIn("status unexplained", out)
+        self.assertIn("shadow unexplained 1", out)
+
+    def test_14_exactly_2_hours_old_is_read_and_2_hours_and_1_second_is_not(self):
+        self.assertEqual(hourly.read_keeper_rows(self.keeper_file([{"row": 5, "stage": 3}], age=7200), T0), {"5": "3"})
+        self.assertIsNone(hourly.read_keeper_rows(self.keeper_file([{"row": 5, "stage": 3}], age=7201), T0))
+
+    def test_15_rows_that_are_not_a_list_of_dicts_or_a_bare_dict_file_are_not_checked(self):
+        for text in ('{"rows": [1, "a", null]}', '[1, 2]', '{"a": 1}', '"text"', '{"rows": "x"}'):
+            os.path.exists(self.drift) and os.remove(self.drift)
+            self.assertIsNone(hourly.read_keeper_rows(self.raw(text), T0), text)
+            self.run_out(["--keeper-rows", self.raw(text)])
+            self.assertTrue(self.not_checked(), text)
+
+    def test_16_no_keeper_rows_flag_gives_the_not_checked_line(self):
+        self.assertIsNone(hourly.read_keeper_rows(None, T0))
+        self.assertIsNone(hourly.read_keeper_rows("", T0))
+        self.run_out([])
+        self.assertTrue(self.not_checked())
+
+    def test_17_padded_row_and_stage_text_is_stripped(self):
+        self.assertEqual(hourly.read_keeper_rows(self.keeper_file([{"row": " 12 ", "stage": 3}]), T0), {"12": "3"})
+        self.assertEqual(hourly.read_keeper_rows(self.keeper_file([{"row": "\t12\n", "stage": "in work"}]), T0), {"12": "in work"})
+
+    def test_18_a_row_with_stage_none_or_no_row_is_left_out_not_the_string_None(self):
+        got = hourly.read_keeper_rows(self.keeper_file([{"row": 1, "stage": None}, {"row": None, "stage": 3}, {"row": 2, "stage": 3}]), T0)
+        self.assertEqual(got, {"2": "3"})
+
+    def test_19_hostile_an_empty_rows_file_or_rows_without_any_stage_is_not_checked(self):
+        for rows in ([], [{"row": 1}], [{"row": 1, "stage": None}], [5, "x"]):
+            self.assertIsNone(hourly.read_keeper_rows(self.keeper_file(rows), T0), rows)
+        os.path.exists(self.drift) and os.remove(self.drift)
+        self.run_out(["--keeper-rows", self.keeper_file([])])
+        self.assertTrue(self.not_checked())
+        self.assertFalse(any(l.get("kind") == "shadow" for l in self.drift_lines()))
+
+    def test_20_hostile_a_file_dated_in_the_future_is_unread(self):
+        self.assertIsNone(hourly.read_keeper_rows(self.keeper_file([{"row": 5, "stage": 3}], age=-6 * 3600), T0))
+        self.run_out(["--keeper-rows", self.keeper_file([{"row": 5, "stage": 3}], age=-6 * 3600)])
+        self.assertTrue(self.not_checked())
+
+    def test_21_a_finished_run_writes_its_run_line_and_a_run_that_stops_on_an_error_writes_none(self):
+        self.assertEqual(self.run_it(Http()), 0)
+        runs = [json.loads(l) for l in open(self.shadow) if '"RUN"' in l]
+        self.assertEqual(runs, [{"kind": "RUN", "now": T0, "exit": 0}])      # the line the 24-consecutive-run rule counts
+        os.remove(self.shadow)
+        real = hourly.drift_job.run_hour
+        hourly.drift_job.run_hour = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+        try:
+            with self.assertRaises(RuntimeError):
+                self.run_it(Http())
+        finally:
+            hourly.drift_job.run_hour = real
+        self.assertFalse(any('"RUN"' in l for l in open(self.shadow)))
+
+    def test_22_an_old_int_stage_goes_through_the_new_stage_table(self):
+        rows = [{"row": 100 + s, "stage": s} for s in range(9)]
+        got = hourly.read_keeper_rows(self.keeper_file(rows), T0)
+        self.assertEqual({k: got[str(100 + k)] for k in range(9)}, {0: "0", 1: "1", 2: "2", 3: "3", 4: "4", 5: "4", 6: "4", 7: "5", 8: "6"})
+
+    def test_23_a_mixed_list_reads_the_dict_row_and_does_not_crash(self):
+        self.assertEqual(hourly.read_keeper_rows(self.keeper_file([{"row": 7, "stage": 3}, 5]), T0), {"7": "3"})
+
+    def test_24_the_summary_line_carries_the_non_shadow_kinds_too(self):
+        real = hourly.drift_job.run_hour
+        hourly.drift_job.run_hour = lambda *a, **k: dict(real(*a, **k), kinds=[("status", False, 2)])      # the hour's own drift job found 2 status diffs
+        try:
+            out = self.run_out(["--keeper-rows", self.keeper_file([{"row": 1712, "stage": 3}])])
+        finally:
+            hourly.drift_job.run_hour = real
+        self.assertIn("drift kinds: shadow unexplained 1; status unexplained 2", out)
+
+    def test_25_a_blank_line_in_the_drift_log_does_not_crash_the_run(self):
+        open(self.drift, "w").write("\n   \n")
+        self.assertEqual(self.run_it(Http()), 0)
+
+    def test_26_the_same_ticket_with_a_new_stage_pair_in_one_hour_logs_a_new_line_and_a_retry_logs_none(self):
+        from bifrost import drift_job
+        shadow_lines = lambda: [l for l in self.drift_lines() if l.get("kind") == "shadow"]
+        drift_job.compare_hour({"9": "1"}, {"9": "3"}, self.drift, T0)
+        drift_job.compare_hour({"9": "1"}, {"9": "3"}, self.drift, T0)      # a retry of the same pair
+        self.assertEqual(len(shadow_lines()), 1)
+        drift_job.compare_hour({"9": "1"}, {"9": "4"}, self.drift, T0)      # same ticket, same hour, new pair
+        self.assertEqual(len(shadow_lines()), 2)
+
+    def test_27_a_file_with_age_exactly_0_is_read(self):
+        self.assertEqual(hourly.read_keeper_rows(self.keeper_file([{"row": 5, "stage": 3}], age=0), T0), {"5": "3"})
+
+    def test_28_the_summary_line_with_nothing_says_none(self):
+        from bifrost import drift_job
+        self.assertEqual(drift_job.summary_line([]), "drift kinds: none")
+
 
 if __name__ == "__main__":
     unittest.main()

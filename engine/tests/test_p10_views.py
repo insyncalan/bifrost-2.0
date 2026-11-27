@@ -6,6 +6,7 @@ import ast
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ HEAD = "a" * 40
 OLD_HEAD = "b" * 40
 VIEWS_CHECK = ENGINE / "tower" / "views_check.py"
 SECTIONS = {"why_this_stage", "time_in_stage", "next_action", "pr", "ci", "merge_state", "read_on_head", "board_status", "gates", "history"}
+STAND_IN = os.path.expanduser("~/ag/handover/p10-snap2/release.json")
 BY_DESIGN = "values differ by design (stages renumbered, ledger rebuilt)"
 OLD_FIELDS = ["id", "title", "stage", "owner", "pr", "prs", "closed", "gh_stage", "tagged", "src", "status", "in_project", "release"]   # the row of facts_build.derive()
 
@@ -218,6 +220,277 @@ class P10Views(Case):
         self.assertEqual(imported & {"urllib", "http", "socket", "subprocess", "requests", "ssl"}, set())
         self.assertIn("board Status", self.vb.__doc__)
         self.assertIn("LIMIT", self.vb.__doc__)
+
+    # ---- K3: D2, D4, D5, D8 as runnable commands (done.json names the -k patterns below) ----
+    def old_view_from_facts_build(self):
+        """The old view made the way the tower makes it: facts_build.derive() on ledger rows, with its two helper modules stubbed (they live on the tower, not in this repo)."""
+        import types
+        import facts_build
+        led, cmds = types.ModuleType("ledger"), types.ModuleType("ledger_cmds")
+        led.open_pr_rows = lambda shaped: [(int(p["title"]), p["number"]) for p in shaped]
+        cmds.match_tag = lambda rel, tags: None
+        L, prs = {}, []
+        for r in self.truth:
+            g = {"issue_state": "open", "title_full": r["title"]}
+            if r["pr"]:
+                g["pr"] = r["pr"]
+                prs.append({"number": r["pr"], "title": str(r["id"])})
+            L[r["id"]] = {"gh_state": g, "title": r["title"], "owner": r["owner"], "release": r["release"], "stage": r["stage"] + 1}
+        with mock.patch.dict(sys.modules, {"ledger": led, "ledger_cmds": cmds}):
+            return dict(at=T0, rels=facts_build.derive(L, {}, {"open": prs}, {}, T0))
+
+    def sbs(self, *args):
+        return subprocess.run([sys.executable, str(ENGINE / "tower" / "views_sidebyside.py"), *args], capture_output=True, text=True, timeout=60)
+
+    def test_side_by_side_of_20_rows_command_prints_20_lines_and_fails_on_a_difference_outside_the_by_design_fields(self):
+        old, new = self.old_view_from_facts_build(), self.vb.build_release(self.db, now=T0)
+        po, pn = Path(self.tmp.name) / "old.json", Path(self.tmp.name) / "new.json"
+        po.write_text(json.dumps(old))
+        pn.write_text(json.dumps(new))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "20")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(len([x for x in p.stdout.splitlines() if x.endswith(" same") or " same " in x]), 20, p.stdout)
+        self.assertIn(BY_DESIGN, p.stdout)
+        self.rows(old)[3003]["owner"] = "changed"
+        po.write_text(json.dumps(old))
+        p = self.sbs("--old", str(po), "--new", str(pn))
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertRegex(p.stdout, r"3003\s+DIFF\s+owner")
+
+    def test_the_builder_writes_no_board_field_and_touches_the_ledger_not_even_with_every_outside_call_made_to_raise(self):
+        """Hash of the ledger file before and after a run on a COPY; the gateway, subprocess and the network raise if reached."""
+        import shutil
+        import socket
+        import urllib.request
+        from bifrost import dume
+        copy = os.path.join(self.tmp.name, "copy.db")
+        shutil.copy(self.db, copy)
+        before = hashlib.sha256(Path(copy).read_bytes()).hexdigest()
+
+        def boom(*a, **k):
+            raise AssertionError("outside call from the builder")
+        with mock.patch.object(dume, "Gateway", boom), mock.patch.object(subprocess, "run", boom), mock.patch.object(subprocess, "Popen", boom), \
+                mock.patch.object(socket.socket, "connect", boom), mock.patch.object(urllib.request, "urlopen", boom):
+            self.vb.build_all(copy, self.out)
+        self.assertEqual(hashlib.sha256(Path(copy).read_bytes()).hexdigest(), before)
+        # (a read-only open of a WAL ledger can leave -shm/-wal beside it: not a ledger write, the file hash above is the same as before the run)
+        for r in self.rows(json.loads((Path(self.out) / "release.json").read_text())).values():
+            self.assertIsNone(r["status"])
+            self.assertFalse(r["in_project"])
+
+    def test_side_by_side_of_20_rows_against_a_release_json_given_as_a_path_and_not_checked_when_it_is_missing(self):
+        """D5: the old file is an argument. The real tower file (~/wo/web/data/release.json) is NOT CHECKED here; the stand-in is the p10-snap2 copy."""
+        p = self.sbs("--old", os.path.join(self.tmp.name, "missing.json"), "--new", os.path.join(self.tmp.name, "missing.json"))
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("not checked", p.stdout.lower())
+        self.assertEqual(self.sbs().returncode, 2)                                                           # no arguments: usage, not a pass
+
+    def test_side_by_side_is_not_checked_when_fewer_rows_were_compared_than_asked_and_never_same_on_zero_rows(self):
+        """Read of #103: 0 rows compared printed 'same' and exited 0. Fewer rows than asked, or none, is exit 2 'not checked'."""
+        new = self.vb.build_release(self.db, now=T0)
+        po, pn = Path(self.tmp.name) / "empty.json", Path(self.tmp.name) / "full.json"
+        pn.write_text(json.dumps(new))
+        po.write_text(json.dumps({"rels": {k: [] for k in new["rels"]}}))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "20")
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("not checked", p.stdout.lower())
+        self.assertIn("0 of 20", p.stdout)
+        keep = sorted(self.rows(new))[:3]
+        po.write_text(json.dumps({"rels": {k: [r for r in v if r["id"] in keep] for k, v in new["rels"].items()}}))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "20")
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("3 of 20", p.stdout)
+        self.assertEqual(self.sbs("--old", str(po), "--new", str(pn), "--rows", "3").returncode, 0)     # asking for what exists is fine
+
+    def two_files(self, keep=None):
+        """old.json and new.json (the new view built from the fixture ledger); the old one holds only the ids in keep when given."""
+        new = self.vb.build_release(self.db, now=T0)
+        po, pn = Path(self.tmp.name) / "o.json", Path(self.tmp.name) / "n.json"
+        pn.write_text(json.dumps(new))
+        po.write_text(json.dumps({"rels": {k: [r for r in v if keep is None or r["id"] in keep] for k, v in new["rels"].items()}}))
+        return po, pn, new
+
+    def test_side_by_side_refuses_rows_below_1_the_same_file_twice_and_a_flag_without_a_value(self):
+        """Survivors of the read of #103: each is exit 2 'not checked', never 0 and never 1."""
+        po, pn, new = self.two_files()
+        for args in (("--rows", "0"), ("--rows", "-3"), ("--rows", "x"), ("--rows",)):
+            p = self.sbs("--old", str(po), "--new", str(pn), *args)
+            self.assertEqual(p.returncode, 2, (args, p.stdout))
+            self.assertIn("not checked", p.stdout.lower(), args)
+        p = self.sbs("--old", str(pn), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("same file", p.stdout)
+        for args in (("--old", str(po), "--new", str(pn.with_name("gone.json"))), ("--old", str(po.with_name("gone.json")), "--new", str(pn)), ("--old", str(po), "--new")):
+            p = self.sbs(*args)
+            self.assertEqual(p.returncode, 2, (args, p.stdout))
+            self.assertIn("not checked", p.stdout.lower(), args)
+
+    def test_side_by_side_without_rows_asks_for_20_and_prints_each_row_the_by_design_values_and_the_count(self):
+        keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
+        po, pn, new = self.two_files(keep)
+        p = self.sbs("--old", str(po), "--new", str(pn))
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("3 of 20", p.stdout)                                                      # no --rows means 20
+        old = json.loads(po.read_text())
+        row = self.rows(old)[keep[0]]
+        row["stage"] = row["stage"] + 1
+        row["gh_stage"] = 4
+        po.write_text(json.dumps(old))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 0, p.stdout)
+        lines = p.stdout.splitlines()
+        self.assertEqual(len([x for x in lines if x.rstrip().endswith(" same")]), 3, p.stdout)
+        self.assertIn("%-8s stage old %s new %s" % (keep[0], row["stage"], self.rows(new)[keep[0]]["stage"]), lines)
+        self.assertIn("%-8s gh_stage old 4 new %s" % (keep[0], self.rows(new)[keep[0]]["gh_stage"]), lines)
+        self.assertEqual(lines[-1], "3 rows compared, 0 with a difference")
+        self.rows(old)[keep[1]]["owner"] = "changed"
+        po.write_text(json.dumps(old))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (1, "3 rows compared, 1 with a difference"))
+
+    def test_side_by_side_is_not_checked_when_a_compared_row_lacks_the_core_fields_on_either_side(self):
+        keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
+        for side in ("old", "new"):
+            po, pn, new = self.two_files(keep)
+            doc = json.loads((po if side == "old" else pn).read_text())
+            row = self.rows(doc)[keep[1]]
+            for k in ("owner", "stage"):
+                del row[k]
+            (po if side == "old" else pn).write_text(json.dumps(doc))
+            p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+            self.assertEqual(p.returncode, 2, (side, p.stdout))
+            self.assertIn("not checked", p.stdout.lower())
+            self.assertIn("%s row %s lacks stage, owner" % (side, keep[1]), p.stdout)
+
+    def test_side_by_side_flag_followed_by_a_flag_whole_rows_and_the_n_minus_1_boundary_are_exit_2(self):
+        """Read of #103: a flag followed by a flag, --rows 3.0, and both files one row short of --rows are 'not checked', never 0 or 1."""
+        keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
+        po, pn, new = self.two_files(keep)
+        pn.write_text(json.dumps({"rels": {k: [r for r in v if r["id"] in keep] for k, v in new["rels"].items()}}))
+        for args in (("--old", "--new", str(pn)), ("--old", str(po), "--new", "--rows", "3"), ("--old", str(po), "--new", str(pn), "--rows", "--old")):
+            p = self.sbs(*args)
+            self.assertEqual(p.returncode, 2, (args, p.stdout))
+            self.assertIn("has no value", p.stdout, args)
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3.0")
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("whole number", p.stdout)
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "4")                        # both files hold 3 rows (n-1) and 4 are asked
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("3 of 4 rows compared", p.stdout)
+        self.assertEqual(self.sbs("--old", str(po), "--new", str(pn), "--rows", "3").returncode, 0)
+
+    def test_side_by_side_the_same_file_by_a_symlink_or_a_dotdot_path_is_refused(self):
+        po, pn, new = self.two_files()
+        link = Path(self.tmp.name) / "link.json"
+        link.symlink_to(pn)
+        sub = Path(self.tmp.name) / "sub"
+        sub.mkdir()
+        for other in (str(link), str(sub / ".." / pn.name)):
+            p = self.sbs("--old", str(pn), "--new", other, "--rows", "3")
+            self.assertEqual(p.returncode, 2, (other, p.stdout))
+            self.assertIn("same file", p.stdout)
+
+    def test_side_by_side_each_core_field_missing_on_either_side_is_not_checked_one_case_each(self):
+        keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
+        for field in ("id", "title", "pr", "release"):
+            for side in ("old", "new"):
+                po, pn, new = self.two_files(keep)
+                target = po if side == "old" else pn
+                doc = json.loads(target.read_text())
+                for v in doc["rels"].values():
+                    for r in v:
+                        if r.get("id") == keep[1]:
+                            r.pop(field, None)
+                            r["_marker"] = 1
+                target.write_text(json.dumps(doc))
+                p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+                self.assertEqual(p.returncode, 2, (field, side, p.stdout, p.stderr))
+                self.assertNotIn("Traceback", p.stdout + p.stderr, (field, side))
+                self.assertIn("not checked", p.stdout.lower(), (field, side))
+
+    def test_side_by_side_a_comparison_that_raises_is_exit_2_not_1_and_an_unreadable_file_is_named(self):
+        po, pn, new = self.two_files()
+        bad = Path(self.tmp.name) / "bad.json"
+        bad.write_text(json.dumps({"rels": 5}))                                                # parses, but the comparison cannot run on it
+        p = self.sbs("--old", str(bad), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("cannot compare", p.stdout)
+        self.assertNotIn("Traceback", p.stdout + p.stderr)
+        junk = Path(self.tmp.name) / "junk.json"
+        junk.write_text("{not json")
+        for flag, args in (("--old", ("--old", str(junk), "--new", str(pn))), ("--new", ("--old", str(po), "--new", str(junk)))):
+            p = self.sbs(*args, "--rows", "3")
+            self.assertEqual(p.returncode, 2, p.stdout)
+            self.assertIn("cannot read %s %s" % (flag, junk), p.stdout)
+
+    def test_side_by_side_only_one_of_old_and_new_given_is_exit_2_with_the_usage_and_no_traceback(self):
+        """Survivor of the read of #103 (845a7308): 'not old_p or not new_p' made an 'and' crashed in realpath(None) and no test saw it."""
+        po, pn, new = self.two_files()
+        for args in (("--old", str(po)), ("--new", str(pn)), ("--old", str(po), "--rows", "3")):
+            p = self.sbs(*args)
+            self.assertEqual(p.returncode, 2, (args, p.stdout, p.stderr))
+            self.assertIn("usage", p.stdout.lower(), args)
+            self.assertNotIn("Traceback", p.stdout + p.stderr, args)
+
+    def test_side_by_side_a_row_that_only_the_old_view_holds_is_a_difference_exit_1_never_a_crash(self):
+        """Survivor of the read of #103: 'r[side] is not None' made 'True' and no test had a row on ONE side only."""
+        keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
+        po, pn, new = self.two_files(keep)
+        doc = json.loads(pn.read_text())
+        for k, v in doc["rels"].items():
+            doc["rels"][k] = [r for r in v if r["id"] != keep[1]]
+        pn.write_text(json.dumps(doc))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 1, (p.stdout, p.stderr))
+        self.assertNotIn("Traceback", p.stdout + p.stderr)
+        self.assertRegex(p.stdout, r"%s\s+DIFF\s+id" % keep[1])
+        self.assertIn("3 rows compared, 1 with a difference", p.stdout)
+
+    def test_side_by_side_rows_1_is_accepted_and_0_is_refused(self):
+        """Read of #103 (55f20789): 'n < 1' became 'n < 2' and 'n <= 1' and nothing asked for exactly 1 row."""
+        po, pn, new = self.two_files()
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("1 rows compared", p.stdout)
+        self.assertEqual(self.sbs("--old", str(po), "--new", str(pn), "--rows", "0").returncode, 2)
+
+    def test_side_by_side_not_checked_names_at_most_the_first_five_rows_that_lack_a_core_field_in_row_order(self):
+        """Survivor of the read of #103: 'lacking[:5]' became '[:1]' and no test saw the cap or the order."""
+        ids = sorted(self.rows(self.vb.build_release(self.db, now=T0)))
+        self.assertGreaterEqual(len(ids), 7)
+        keep = ids[:7]
+        po, pn, new = self.two_files(keep)
+        doc = json.loads(po.read_text())
+        for v in doc["rels"].values():
+            for r in v:
+                r.pop("owner", None)
+        po.write_text(json.dumps(doc))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "7")
+        self.assertEqual(p.returncode, 2, (p.stdout, p.stderr))
+        said = [i for i in keep if "old row %s lacks owner" % i in p.stdout]
+        self.assertEqual(said, keep[:5], p.stdout)
+        self.assertEqual(p.stdout.count(" lacks "), 5, p.stdout)
+        self.assertIn("; ".join("old row %s lacks owner" % i for i in keep[:5]), p.stdout)               # the entries are joined with "; " (not ", ")
+
+    @unittest.skipUnless(os.path.exists(STAND_IN), "stand-in %s absent (too large for a fixture, 152 KB; the real tower file is not on this box)" % STAND_IN)
+    def test_side_by_side_of_20_rows_runs_on_the_stand_in_release_json_of_real_size(self):
+        copy = os.path.join(self.tmp.name, "stand-in-copy.json")                                 # the same file as --old and --new is refused (compares nothing): a copy proves only that it parses
+        shutil.copy(STAND_IN, copy)
+        p = self.sbs("--old", STAND_IN, "--new", copy, "--rows", "20")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(len([x for x in p.stdout.splitlines() if " same" in x]), 20, p.stdout)
+
+    def test_the_views_build_command_line_parses_and_exits_2_with_not_checked_when_the_ledger_path_is_missing(self):
+        """D8: the runbook command (docs/p10-views/d8-runbook.md). Running it on the tower is a live run and is NOT built here."""
+        out = os.path.join(self.tmp.name, "nope")
+        p = subprocess.run([sys.executable, str(ENGINE / "tower" / "views_build.py"), "--db", os.path.join(self.tmp.name, "missing.db"), "--out", out], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("not checked", p.stdout.lower())
+        self.assertFalse(os.path.exists(out))
+        self.assertEqual(subprocess.run([sys.executable, str(ENGINE / "tower" / "views_build.py")], capture_output=True, text=True, timeout=60).returncode, 2)     # usage
+        rb = (ENGINE.parent / "docs" / "p10-views" / "d8-runbook.md").read_text()
+        self.assertIn("views_build.py --db", rb)
+        self.assertIn("not checked", rb.lower())
 
 
 if __name__ == "__main__":
