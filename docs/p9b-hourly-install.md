@@ -1,7 +1,7 @@
 # P9b S7: install the hourly shadow script on the tower (Jarvis)
 Shadow only: Keeper stays on, the board is never written, this script writes its own files. Script: `engine/bifrost/hourly.py` (this repo, merged). Nothing below has been run on a real box (NOT CHECKED).
 
-1. Token (Alan's to create, Wanda/Jarvis to place): a read-only fine-grained token for insyncalan/clark and insyncalan/clark-plan (Contents, Pull requests, Issues: read) plus Projects: read. Put it in `/home/<tower user>/.config/bifrost/env` as one line `BIFROST_GH_TOKEN=...`, `chmod 600`. Never in git, never in a log.
+1. **WAITING ON ALAN (tokens are his alone; nothing below runs before this is done).** A read-only fine-grained token for insyncalan/clark and insyncalan/clark-plan (Contents, Pull requests, Issues: read) plus Projects: read, for the owner of project #3 (the query uses `user(login:)`: if the owner is an organisation the query changes, NOT CHECKED). Placed by Alan or Wanda in `/home/<tower user>/.config/bifrost/env` as one line `BIFROST_GH_TOKEN=...`, `chmod 600`. Never in git, never in a log. Jarvis installs only after this file exists (his order 08:24: fixes read, token placed, dry run, then cron).
 2. Checkout: `git clone https://github.com/insyncalan/bifrost-2.0 ~/bifrost-2.0` (or `git -C ~/bifrost-2.0 pull`), then `mkdir -p ~/bifrost-shadow`.
 3. Dry check (one run by hand, reads only):
    `cd ~/bifrost-2.0/engine && set -a && . ~/.config/bifrost/env && set +a && python3 -m bifrost.hourly --ledger ~/bifrost-shadow/ledger.db --drift-log ~/bifrost-shadow/drift.jsonl --shadow ~/bifrost-shadow/shadow.jsonl --state ~/bifrost-shadow/state.json; echo exit $?`
