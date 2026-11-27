@@ -1,10 +1,10 @@
 """P8 D8 (rehearsal-3 on the tower, 21:41): a cut re-run on the SAME rehearsal tag name passed the tag step with no tag on GitHub (the draft then failed
-"tag does not exist"). The real request wrapper (release/dume_steps.dume_request) keys each Dum-E request by op + payload, so a second run sent the same key for
-commit.get {ref: tag} and got the first run's answer back (cause NOT verified on the tower: the key is read here, the cache behaviour is Dum-E's).
+"tag does not exist"). The real request wrapper (release/dume_steps.dume_request) keys each the gateway request by op + payload, so a second run sent the same key for
+commit.get {ref: tag} and got the first run's answer back (cause NOT verified on the tower: the key is read here, the cache behaviour is the gateway's).
 Rules tested: a READ (get/list/search/checks/log/diff/timeline/fetch/download) and any request that names a rehearsal- tag carry a per-run id in the key, so another run
 asks again; inside one run the key is the same (a retry is still one request); a WRITE for a real tag keeps its old key (a retry after a partial run must not make a second draft).
 
-LIMIT: a fake dume_client that caches by key like the tower's result-per-key rule is described in its docstring; no real Dum-E, no GitHub.
+LIMIT: a fake dume_client that caches by key like the tower's result-per-key rule is described in its docstring; no real the gateway, no GitHub.
 Run: cd engine && python3 -m unittest tests.test_p8_request_key_rerun"""
 import hashlib
 import json
@@ -21,7 +21,7 @@ SHA = "a" * 40
 
 
 class Tower:
-    """A fake dume_client.send that answers like Dum-E: ONE result per idempotency key (the first answer is kept and sent again for the same key).
+    """A fake dume_client.send that answers like the gateway: ONE result per idempotency key (the first answer is kept and sent again for the same key).
     `tags` is the GitHub it acts on: the tags that exist."""
     def __init__(self):
         self.tags, self.results, self.sent = {}, {}, []

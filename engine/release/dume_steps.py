@@ -102,7 +102,7 @@ READ_WORDS = ("get", "list", "search", "checks", "log", "diff", "timeline", "fet
 
 
 def request_key(op, payload, target="", run_id=""):
-    """The idempotency key of one Dum-E request: op + a hash of the payload (+ the target). The same key gets the same stored answer from Dum-E, which is what makes a retry one request.
+    """The idempotency key of one gateway request: op + a hash of the payload (+ the target). The same key gets the same stored answer from the gateway, which is what makes a retry one request.
     A read (and any request that names a rehearsal- tag) also carries the id of this run, so another run asks again: a rehearsal that deletes its tag must not get the first run's answer
     to commit.get back (27-11, rehearsal-3). A write for a real tag keeps its old key: a retry after a partial run must not make a second draft."""
     body = [payload, str(target)] if target else payload   # no target: the key stays what it was
@@ -113,7 +113,7 @@ def request_key(op, payload, target="", run_id=""):
 
 
 def dume_request(requester, repo="code", wait=90, run_id=None):
-    """The real `request` for DumeSteps: one Dum-E request through dume_client.send (same payload = same key, so a retry is de-duplicated; reads and rehearsal-tag requests are
+    """The real `request` for DumeSteps: one gateway request through dume_client.send (same payload = same key, so a retry is de-duplicated; reads and rehearsal-tag requests are
     keyed per run, see request_key). `run_id` defaults to a new id per call, so each process is one run. NOT called in tests except with a fake dume_client."""
     import dume_client
     import uuid
