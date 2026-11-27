@@ -209,7 +209,7 @@ def _work_changes(evs):
     out, st = [], None
     for e in evs:
         before = st["work_state"] if st else "active"
-        st = dume.fold(st, {"stage": e["stage"], "head": e["head"], "event": dict(e["body"], kind=e["kind"]), "ts": e["ts"]})
+        st = dume.fold(st, {"stage": e["stage"], "head": e["head"], "source": e["source"], "event": dict(e["body"], kind=e["kind"]), "ts": e["ts"]})
         if st["work_state"] != before:
             out.append(dict(seq=e["seq"], event=e["kind"], actor=e["actor"] or NC, time=e["time_dubai"], change="work_state", **{"from": before, "to": st["work_state"]}))
             if e["body"].get("reason"):
@@ -307,9 +307,10 @@ def _sections(s, evs, rules, now, required):
         sec["merge_state"] = dict(event=mv[-1]["kind"], seq=mv[-1]["seq"], actor=mv[-1]["actor"], time=mv[-1]["time_dubai"])
     else:
         nc("merge_state", "no merge event recorded for this ticket")
-    bs = [e for e in evs if e["body"].get("board_status") not in (None, "")]
-    if bs:
-        sec["board_status"] = dict(status=bs[-1]["body"]["board_status"], seq=bs[-1]["seq"], time=bs[-1]["time_dubai"])
+    board = s["state"].get("board") or {}          # only what the mirror's BOARD_MIRRORED results left in the state (a BOARD_SET order is not a record)
+    if board:
+        sec["board_status"] = {k: v["value"] for k, v in board.items()}
+        sec["board_status"].update(time=dume.dubai(max(v["written_ts"] for v in board.values())), source=sorted({v["source"] for v in board.values()})[0])
     else:
         nc("board_status", "the ledger records no mirror write of the board Status for this ticket (never written here)")
     return {k: sec[k] for k in SECTIONS}, why, key, name

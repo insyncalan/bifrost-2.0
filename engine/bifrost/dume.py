@@ -109,8 +109,34 @@ def dubai(ts):
     return datetime.datetime.fromtimestamp(ts, DUBAI).strftime("%Y-%m-%d %H:%M:%S +04:00")
 
 
+BOARD_FIELDS = ("status", "release")      # the board fields the mirror writes (drift.py BOARD_SET orders name the same two)
+
+
+def _board_result(state, env):
+    """BOARD_MIRRORED (P10 D7): the record of a board write by Dum-E's mirror: body field, value (text), written_ts (whole seconds). Refused: an unknown field, no value or time, a ticket
+    the ledger does not have. Kept in state.board[field] = {value, written_ts, source}; a result written earlier than the one kept is recorded in the log and not in the state."""
+    ev = env["event"]
+    if not state:
+        raise Refused("BOARD_MIRRORED: the ticket does not exist in the ledger")
+    if ev.get("field") not in BOARD_FIELDS:
+        raise Refused(f"BOARD_MIRRORED: field {str(ev.get('field'))[:40]!r} is not one of {', '.join(BOARD_FIELDS)}")
+    if not _text(ev.get("value")):
+        raise Refused("BOARD_MIRRORED: value must be text")
+    if not _whole(ev.get("written_ts")):
+        raise Refused("BOARD_MIRRORED: written_ts must be whole seconds above 0")
+    st = dict(state)
+    board = dict(st.get("board") or {})
+    kept = board.get(ev["field"])
+    if not kept or ev["written_ts"] > kept["written_ts"]:
+        board[ev["field"]] = {"value": ev["value"], "written_ts": ev["written_ts"], "source": env["source"]}
+    st["board"] = board
+    return st
+
+
 def fold(state, env):
     """The state after one event (P1's stand-in for the engine of P2): the stage the event names, the head it names, and the work-state beside the stage."""
+    if env["event"].get("kind") == "BOARD_MIRRORED":
+        return _board_result(state, env)
     st = dict(state) if state else {"stage": 0, "sub_state": None, "work_state": "active", "head": None, "since": env["ts"], "hold": None, "escalated_to": None}
     if env.get("stage") is not None and (env["stage"] != st["stage"] or not state):
         st["stage"], st["since"] = env["stage"], env["ts"]
