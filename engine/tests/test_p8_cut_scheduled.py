@@ -1,0 +1,116 @@
+"""P8 scheduled cut: engine/release/cut_scheduled.py joins last release -> snapshot from the ledger -> cut_plan -> live_cut in ONE command.
+Ledger and scratch clone as in tests.test_p8_snapshot_ledger and tests.test_p8_cut_live (fixtures reused); the request is the fake of test_p8_cut_live.
+LIMIT: scratch git repo, fake request, stub asset check: no real Dum-E request, no GitHub call, no cron run.
+Run: cd engine && python3 -W ignore -m unittest tests.test_p8_cut_scheduled"""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "release"))
+from tests import test_p8_cut_live as CL  # noqa: E402
+from tests import test_p8_snapshot_ledger as SL  # noqa: E402
+import cut_scheduled as CS  # noqa: E402
+
+LAST_DATE = SL.LAST["date"]
+SEEN = ["docs/x.md"]                      # not user-visible (cut_plan.user_visible: a non-test file under src/clark/, or clark.command)
+VISIBLE = ["src/clark/app.py"]
+
+
+class Reads(CL.Fake):
+    """the fake of test_p8_cut_live plus the two reads that find the last release."""
+    def __call__(self, op, payload, target=""):
+        if op == "release.list":
+            self.sent.append((op, dict(payload), target))
+            return {"status": "done", "detail": {"releases": [{"tag_name": "v1.0.0", "draft": False, "prerelease": False}]}}
+        if op == "commit.get" and payload.get("ref") == "v1.0.0":
+            self.sent.append((op, dict(payload), target))
+            return {"status": "done", "detail": {"sha": "0" * 40, "committer_date": LAST_DATE}}
+        return super().__call__(op, payload, target)
+
+
+class Scheduled(SL.Ledger):
+    def setUp(self):
+        super().setUp()
+        self.repo = os.path.join(self.dir.name, "repo")
+        os.mkdir(self.repo)
+        self.shas = CL.scratch(self.repo, ["a", "b", "c", "d", "e"])
+        self.assets = os.path.join(self.dir.name, "assets")
+        os.mkdir(self.assets)
+        self.notes = os.path.join(self.dir.name, "notes.md")
+        Path(self.notes).write_text(CL.NOTES)
+        self.out = os.path.join(self.dir.name, "result.json")
+        self.fake = Reads()
+
+    def ledger(self, files):
+        """one merge per entry of `files`, oldest first, each on its own scratch commit (so cut_plan's ancestor checks answer)."""
+        return self.build(*[SL.real(2501 + i, str(1701 + i), self.shas[i], "2026-11-27T0%d:00:00Z" % (i + 1), SL.BOT, facts={"tree": SL.TREE, "files": f, "queue": SL.QUEUE})
+                            for i, f in enumerate(files)])
+
+    def argv(self, path, *extra, last=False):
+        a = ["--ledger", path, "--repo", SL.REPO, "--clone", self.repo, "--assets-dir", self.assets, "--notes-file", self.notes, "--requester", "jarvis",
+             "--now", CL.NOON, "--main-ref", "HEAD", "--out", self.out]
+        return a + (["--last-tag", "v1.0.0", "--last-sha", "0" * 40, "--last-date", LAST_DATE] if last else []) + list(extra)
+
+    def run_cmd(self, argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = CS.main(argv, request=self.fake, check=lambda t: (0, "ok"))
+        return code, buf.getvalue()
+
+    def test_1_four_user_visible_merges_do_not_cut_and_only_reads_are_sent(self):
+        code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 4 + [SEEN])))          # 5 merges, 4 user-visible
+        self.assertEqual(code, 0)
+        self.assertEqual(self.fake.ops(), ["release.list", "commit.get"])                  # the last release, by request: reads only
+        res = json.load(open(self.out))
+        self.assertEqual((res["decision"]["cut"], res["counts"]["merges"], res["decision"]["user_visible"], res["log"]), (False, 5, 4, []))
+        self.assertIn("need 5", res["decision"]["reason"])
+        self.assertEqual((len(line.strip().splitlines()), line.startswith("cut: no")), (1, True))
+
+    def test_2_five_cut_and_the_steps_run_in_order_to_the_draft_without_publish(self):
+        code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5)))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.fake.ops(), ["release.list", "commit.get", "commit.get", "git.ref.create", "run.list", "run.artifact.download", "release.create_draft", "release.asset_upload"])
+        res = json.load(open(self.out))
+        self.assertEqual((res["decision"]["cut"], res["decision"]["tag"], res["published"], res["sources"]), (True, "v1.0.1", False, ["ledger: bifrost.merged.rows", "release.list", "commit.get"]))
+        self.assertEqual([e["step"] for e in res["log"]][-2:], ["check_assets", "publish"])
+        self.assertEqual(res["log"][-1]["why"], "stop before publish")
+        self.assertTrue(line.startswith("cut: yes v1.0.1"))
+
+    def test_3_publish_is_never_sent_by_default_and_only_with_the_flag(self):
+        self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), last=True))
+        self.assertNotIn("release.publish", self.fake.ops())
+        self.assertEqual(self.fake.ops()[:1], ["commit.get"])                              # --last-* given: no request for the last release
+        self.fake = Reads()
+        code, _ = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--publish", last=True))
+        self.assertEqual((code, self.fake.ops()[-1], json.load(open(self.out))["published"]), (0, "release.publish", True))
+
+    def test_4_files_not_read_is_exit_2_with_nothing_written_and_nothing_sent(self):
+        path = self.build(SL.real(2501, "1701", self.shas[0], "2026-11-27T01:00:00Z", SL.BOT, facts={"tree": SL.TREE, "queue": SL.QUEUE}))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, line = self.run_cmd(self.argv(path, last=True))
+        self.assertEqual((code, line, self.fake.sent, os.path.exists(self.out)), (2, "", [], False))
+        self.assertIn("files not read", err.getvalue())
+
+    def test_5_cut_now_cuts_one_merge(self):
+        code, _ = self.run_cmd(self.argv(self.ledger([VISIBLE]), "--cut-now", last=True))
+        self.assertEqual(code, 0)
+        res = json.load(open(self.out))
+        self.assertEqual((res["decision"]["cut"], res["decision"]["mode"], res["decision"]["user_visible"]), (True, "cut_now", 1))
+        self.assertIn("release.create_draft", self.fake.ops())
+
+    def test_6_the_real_command_runs_from_engine_as_its_own_process_no_cut_path(self):
+        argv = self.argv(self.ledger([VISIBLE] * 4), last=True)
+        r = subprocess.run([sys.executable, "release/cut_scheduled.py", *argv], cwd=str(ROOT), capture_output=True, text=True, env={"PATH": os.environ["PATH"]})
+        self.assertEqual((r.returncode, r.stdout.startswith("cut: no")), (0, True), r.stderr)      # nothing is sent: the real Dum-E client is only built when a step needs it
+        self.assertEqual(json.load(open(self.out))["decision"]["user_visible"], 4)
+
+
+if __name__ == "__main__":
+    unittest.main()
