@@ -5,8 +5,8 @@ A merge the Events API names is read once more (P9a): the PR (who merged), the m
 draft (its head, tree and the "Tests passed" run on it). The merge is handed on as ledger events (bifrost.merged.envelope: MERGED, and MERGE_FACTS with what was read); a fact
 not read is null, and a merge not read whole is read again each hour for MERGE_RETRY_HOURS (state["merges"]), each fuller read a new MERGE_FACTS event.
 LIMIT: the answer shapes of pulls/N/files, git/commits, the closed PR list and check-runs are from the API docs, NOT CHECKED against a real answer. The draft is looked for
-in the 100 most recently updated closed PRs only; the newest merge-queue draft naming the PR is taken (a PR queued twice has several). The other collector lines are still
-handed on raw; the gateway takes only envelopes, so it refuses them (as before this wiring). When the PR could not be read, the merge the event named is handed on with the
+in the 100 most recently updated closed PRs only; the newest merge-queue draft naming the PR is taken (a PR queued twice has several). Every other collector line is handed
+on as its envelope too (bifrost.github_lines); a line that cannot be one (a release: no ticket) goes on raw and the gateway refuses it, on record. When the PR could not be read, the merge the event named is handed on with the
 event's actor; a later read that names another merger is then refused by the ledger as the same event with other content (the merger in MERGE_FACTS is still right).
 A draft that tests several PRs ("checking #7, #8") is found only for the first number. A PR of MAX_FILES files or more is read again each hour of the day and stays null.
 Exit: 0 an hour ran (reads that failed are NOT CHECKED lines in the drift log), 2 no token or unreadable arguments (nothing read, nothing written)."""
@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import dume, drift_job, live_reads, merged
+from . import dume, drift_job, github_lines, live_reads, merged
 from .collector import _DRAFT_TITLE, MAX_FILES, MERGIFY_BOT, Collector, EtagPoller, rest_pr_item
 from .merge_path import COMBINED
 
@@ -203,7 +203,7 @@ class Transport:
         return (repo, int(n)) if repo in self.repos and n.isdigit() and len(n) < 10 and int(n) > 0 else None
 
     def github_facts(self, since):
-        facts = live_reads.github_facts(self.poller, self.repos, since)
+        facts = live_reads.github_facts(self.poller, self.repos, since, plan_repo=self.plan_repo)      # the plan repo of THIS owner (the default names one owner)
         if facts is None:
             return None
         hour = int(since) // 3600
@@ -217,7 +217,7 @@ class Transport:
             c = Collector(facts.append)
             for item in got["items"]:
                 c.ingest(item)
-        return facts
+        return github_lines.handed_on(facts)
 
 
 def main(argv=None, http=urllib_http, env=None, now=time.time):
