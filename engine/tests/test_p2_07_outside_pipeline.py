@@ -17,6 +17,11 @@ LINE = {"name": "MERGED", "ticket": "3001", "pr": 77, "merge_sha": "b" * 40, "he
         "source_id": "pr-77-merged", "actor": "some-human", "outside_pipeline": True, "repo": "owner/repo"}
 
 
+def github_lines_envelope(line):
+    from bifrost import github_lines
+    return github_lines.envelope(line)
+
+
 class OutsidePipelineRecorded(unittest.TestCase):
     def setUp(self):
         from bifrost import dume, engine_gate, github_lines
@@ -77,6 +82,21 @@ class OutsidePipelineRecorded(unittest.TestCase):
         live, again = self.gw.rebuild()
         self.assertEqual(([r["ticket"] for r in live], [r["ticket"] for r in again]), (["3002"], ["3002"]))
         self.assertEqual(self.q("SELECT ticket FROM ticket_state"), [("3002",)])
+
+    def test_7_a_ticket_with_a_state_still_moves_on_an_outside_pipeline_fact(self):
+        for seq, kind in ((1, "TICKET_CREATED"), (2, "READY_CHECK_PASSED")):
+            self.gw.take_in({"ticket": "3002", "seq": seq, "source": "engine", "source_id": f"3002-{seq}", "event": {"kind": kind}, "actor": "dume-bot", "role": "Engine", "ts": NOW})
+            self.gw.replay()
+        self.assertEqual(self.q("SELECT stage FROM ticket_state WHERE ticket = '3002'"), [(1,)])
+        self.gw.take_in(github_lines_envelope(dict(LINE, ticket="3002", source_id="pr-78-merged", pr=78)))
+        self.gw.replay()
+        self.assertEqual(self.q("SELECT stage, seq FROM ticket_state WHERE ticket = '3002'"), [(5, 3)])           # T27: the hand merge moves it to 5
+        self.assertEqual(self.q("SELECT count(*) FROM event_log WHERE ticket = '3002' AND outside_pipeline = 1"), [(1,)])
+        self.assertEqual(self.q("SELECT count(*) FROM rejected"), [(0,)])
+        # and the ticket with no state: the append answer holds no stage, and no row is made
+        got = self.gw.append(dict(self.env, ticket="3003", seq=1))
+        self.assertEqual((got["status"], got["stage"]), ("accepted", None))
+        self.assertEqual(self.q("SELECT count(*) FROM ticket_state WHERE ticket = '3003'"), [(0,)])
 
 
 if __name__ == "__main__":
