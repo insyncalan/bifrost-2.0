@@ -182,6 +182,37 @@ class Checks(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertEqual((self.kinds().count("QA_PASSED"), os.listdir(self.at("facts", "qa-results")), os.listdir(self.at("facts", "qa-verdict"))), (1, [], []))
 
+    def test_a_failed_mac_shard_is_not_hidden_by_another_shard_that_passed(self):
+        """Own review 1: two check runs of one QA check: the later pass replaced the earlier fail and the Mac failure was never listed for filing."""
+        self.entered()
+        for check in ("test_honesty", "scope", "read", "by_eye"):
+            self.put("QA_CHECK_RESULT", check=check, head=self.head, result="pass", run_id=1, finished_at=self.now)
+        lines = self.github((8001, "Tests passed", "success", "10:00"), (8002, "macOS shard 1", "failure", "10:01"), (8003, "macOS shard 2", "success", "10:02"))
+        self.run_qa("results", self.file("r.json", lines), "--queue")
+        self.take_in()
+        code, envs = self.run_qa("verdict", self.file("v.json", {"ticket": "1712", "head": self.head}))
+        self.assertEqual((code, [(d["check"], d["result"]) for d in envs[0]["event"]["tech_debt"]]), (0, [("mac", "fail")]))
+
+    def test_a_line_the_outbox_refuses_does_not_lose_the_lines_after_it(self):
+        """Own review 2 and 3: one refused line (a run id given before with another result) was exit 2 at every tick and the lines after it were never queued."""
+        self.run_qa("results", self.file("a.json", self.github((7001, "Tests passed", "success", "10:00"))), "--queue")
+        self.take_in()
+        again = self.github((7001, "Tests passed", "failure", "10:00"), (7002, "Tests passed", "success", "10:05"))
+        code, envs = self.run_qa("results", self.file("b.json", again), "--queue")
+        self.assertEqual((code, [e["event"]["run_id"] for e in envs], self.waiting()), (1, [7002], 1))      # 1 = taken, with a line refused and said
+
+    def test_a_line_that_finished_after_now_is_said_not_dropped_in_silence(self):
+        """Own review 4: a finish time ahead of the clock was queued, exit 0, then refused at the take-in with nothing said by the command."""
+        self.now = T0 - 30 * 86400                                                               # the clock is a month behind the line
+        code, envs = self.run_qa("results", self.file("r.json", self.github((8001, "Tests passed", "success", "10:00"))), "--queue")
+        self.assertEqual((code, envs, self.waiting()), (1, [], 0))
+
+    def test_a_head_that_was_replaced_gets_no_orders(self):
+        """Own review 5: after HEAD_CHANGED the four orders were still written for the old head."""
+        self.entered()
+        self.put("HEAD_CHANGED", head="e" * 40, **{"from": self.head})
+        self.assertEqual(self.run_qa("starts", "--orders", self.at("orders")), (0, []))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -60,7 +60,7 @@ def _files(ledger, now, facts, jobs):
     """Each *.json of the named folders of `facts` through its command, once, oldest name first. `jobs`: (folder, the command, its arguments after the ledger
     file and before the facts file, the ones after it). Exit 0 and 1 are results: the file is moved to <facts>/done/. Exit 3 is "still owed": the file stays
     and is tried at the next tick, and that is no failure. Exit 2: the file stays and the step says why."""
-    done, said, waits, counts = Path(facts, "done"), [], [], {"passed": 0, "refused": 0, "could_not_run": 0, "owed": 0}
+    done, said, waits, notes, counts = Path(facts, "done"), [], [], [], {"passed": 0, "refused": 0, "could_not_run": 0, "owed": 0}
     for what, fn, first, more in jobs:
         folder = Path(facts, what)
         for f in sorted(folder.glob("*.json")) if folder.is_dir() else []:
@@ -70,6 +70,8 @@ def _files(ledger, now, facts, jobs):
                 waits.append(f"{what}/{f.name}")
             if code == 2:
                 said.append(f"{what}/{f.name}: {err}"[:300])
+            if code == 1 and err:                                      # taken, with something to tell (a result line that was not queued)
+                notes.append(f"{what}/{f.name}: {err}"[:300])
             if code in (2, 3):
                 continue
             try:                                                       # checked and queued; a file that cannot be put away is checked again at the next tick
@@ -81,7 +83,7 @@ def _files(ledger, now, facts, jobs):
                 os.replace(f, to)
             except OSError as e:
                 said.append(f"{what}/{f.name}: checked, not put away: {type(e).__name__}: {e}"[:300])
-    return {"exit": 2 if said else 0, **counts, **({"said": said} if said else {}), **({"waiting": waits[:50]} if waits else {})}
+    return {"exit": 2 if said else 0, **counts, **({"said": said} if said else {}), **({"waiting": waits[:50]} if waits else {}), **({"notes": notes[:50]} if notes else {})}
 
 
 def checks(ledger, now, facts, pre_ci):
@@ -138,7 +140,7 @@ def main(argv=None):
     if "--facts" in opts:
         plan.append(("build", lambda: checks(ledger, now, opts["--facts"], opts.get("--pre-ci"))))
         if os.path.isdir(os.path.join(opts["--facts"], "qa-results")):   # the collector's lines first, taken in, so a verdict of this tick counts them
-            plan.append(("qa results", lambda: {k: v for k, v in _files(ledger, now, opts["--facts"], [("qa-results", qa.main, ["results"], [])]).items() if k not in ("owed", "refused")}))
+            plan.append(("qa results", lambda: {k: v for k, v in _files(ledger, now, opts["--facts"], [("qa-results", qa.main, ["results"], [])]).items() if k != "owed"}))
             plan.append(("take in", lambda: take_in(ledger, now)))
         if any(os.path.isdir(os.path.join(opts["--facts"], d)) for d in ("qa-entry", "qa-verdict")):
             plan.append(("qa", lambda: qa_checks(ledger, now, opts["--facts"], opts["--repo"])))
