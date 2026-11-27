@@ -309,6 +309,57 @@ class KeeperRowsRead(Hourly):
         self.run_out(["--keeper-rows", self.keeper_file([{"row": 5, "stage": 3}], age=-6 * 3600)])
         self.assertTrue(self.not_checked())
 
+    def test_21_a_finished_run_writes_its_run_line_and_a_run_that_stops_on_an_error_writes_none(self):
+        self.assertEqual(self.run_it(Http()), 0)
+        runs = [json.loads(l) for l in open(self.shadow) if '"RUN"' in l]
+        self.assertEqual(runs, [{"kind": "RUN", "now": T0, "exit": 0}])      # the line the 24-consecutive-run rule counts
+        os.remove(self.shadow)
+        real = hourly.drift_job.run_hour
+        hourly.drift_job.run_hour = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+        try:
+            with self.assertRaises(RuntimeError):
+                self.run_it(Http())
+        finally:
+            hourly.drift_job.run_hour = real
+        self.assertFalse(any('"RUN"' in l for l in open(self.shadow)))
+
+    def test_22_an_old_int_stage_goes_through_the_new_stage_table(self):
+        rows = [{"row": 100 + s, "stage": s} for s in range(9)]
+        got = hourly.read_keeper_rows(self.keeper_file(rows), T0)
+        self.assertEqual({k: got[str(100 + k)] for k in range(9)}, {0: "0", 1: "1", 2: "2", 3: "3", 4: "4", 5: "4", 6: "4", 7: "5", 8: "6"})
+
+    def test_23_a_mixed_list_reads_the_dict_row_and_does_not_crash(self):
+        self.assertEqual(hourly.read_keeper_rows(self.keeper_file([{"row": 7, "stage": 3}, 5]), T0), {"7": "3"})
+
+    def test_24_the_summary_line_carries_the_non_shadow_kinds_too(self):
+        real = hourly.drift_job.run_hour
+        hourly.drift_job.run_hour = lambda *a, **k: dict(real(*a, **k), kinds=[("status", False, 2)])      # the hour's own drift job found 2 status diffs
+        try:
+            out = self.run_out(["--keeper-rows", self.keeper_file([{"row": 1712, "stage": 3}])])
+        finally:
+            hourly.drift_job.run_hour = real
+        self.assertIn("drift kinds: shadow unexplained 1; status unexplained 2", out)
+
+    def test_25_a_blank_line_in_the_drift_log_does_not_crash_the_run(self):
+        open(self.drift, "w").write("\n   \n")
+        self.assertEqual(self.run_it(Http()), 0)
+
+    def test_26_the_same_ticket_with_a_new_stage_pair_in_one_hour_logs_a_new_line_and_a_retry_logs_none(self):
+        from bifrost import drift_job
+        shadow_lines = lambda: [l for l in self.drift_lines() if l.get("kind") == "shadow"]
+        drift_job.compare_hour({"9": "1"}, {"9": "3"}, self.drift, T0)
+        drift_job.compare_hour({"9": "1"}, {"9": "3"}, self.drift, T0)      # a retry of the same pair
+        self.assertEqual(len(shadow_lines()), 1)
+        drift_job.compare_hour({"9": "1"}, {"9": "4"}, self.drift, T0)      # same ticket, same hour, new pair
+        self.assertEqual(len(shadow_lines()), 2)
+
+    def test_27_a_file_with_age_exactly_0_is_read(self):
+        self.assertEqual(hourly.read_keeper_rows(self.keeper_file([{"row": 5, "stage": 3}], age=0), T0), {"5": "3"})
+
+    def test_28_the_summary_line_with_nothing_says_none(self):
+        from bifrost import drift_job
+        self.assertEqual(drift_job.summary_line([]), "drift kinds: none")
+
 
 if __name__ == "__main__":
     unittest.main()
