@@ -2,6 +2,7 @@
 The only alert path the hourly run has is its shadow file (the emit of drift_job); the watch line says 'for the head'. Delivery of that file to Wanda is NOT built here.
 Fixtures: a stub http and a temp ledger. Run: cd engine && python3 -m unittest tests.test_p1_07_08_hourly"""
 import hashlib
+import io
 import json
 import os
 import sqlite3
@@ -62,11 +63,12 @@ class SelfCheck(Base):
             self.assertEqual(s.call_count, 2)
 
     def test_b_code_0_gives_no_alert_and_one_ok_line(self):
-        self.run_it()
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.run_it()
         self.assertEqual(self.alerts("ALERT"), [])
-        ok = [l for l in self.shadow_lines() if l.get("kind") == "SELFCHECK"]
-        self.assertEqual(len(ok), 1, ok)
-        self.assertTrue(ok[0]["line"].startswith("self-check OK: "), ok)
+        self.assertEqual([l for l in self.shadow_lines() if l.get("kind") == "SELFCHECK"], [])      # design: the OK line is stdout, the shadow file stays as before
+        ok = [l for l in out.getvalue().splitlines() if l.startswith("self-check OK: ")]
+        self.assertEqual(len(ok), 1, out.getvalue())
 
     def test_c_code_1_gives_one_alert_line_told_once_per_problem_set(self):
         self.break_row()
@@ -90,6 +92,16 @@ class SelfCheck(Base):
         self.assertTrue(lines[0]["line"].startswith("NOT CHECKED: "), lines)
         self.assertNotIn("OK", lines[0]["line"])
         self.assertEqual(self.alerts("ALERT"), [])
+
+    def test_d2_no_ledger_path_is_not_checked_on_stderr_only_and_emits_nothing(self):
+        from bifrost import hourly_checks
+        sent, said = [], []
+        gw = mock.Mock()
+        failed = hourly_checks.run(gw, None, {}, T0, sent.append, say=said.append)
+        self.assertEqual((sent, said), ([], []))
+        self.assertEqual(len(failed), 1, failed)
+        self.assertTrue(failed[0].startswith("NOT CHECKED: "), failed)
+        self.assertNotIn("OK", failed[0])
 
     def test_e_the_selfcheck_writes_nothing(self):
         def sha():
