@@ -1,0 +1,178 @@
+From 07720fa43e7e8b69455d05e2ec6c7abc3f837123 Mon Sep 17 00:00:00 2001
+From: clark <clark@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 22:49:50 +0400
+Subject: [PATCH] ci_scan: the listed-words check reads added lines only
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ dev/tools/ci_scan.py  | 31 +++++++++++++++
+ tests/test_ci_scan.py | 91 +++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 122 insertions(+)
+
+diff --git a/dev/tools/ci_scan.py b/dev/tools/ci_scan.py
+index 883e39b87..9a7c2c3a3 100644
+--- a/dev/tools/ci_scan.py
++++ b/dev/tools/ci_scan.py
+@@ -246,6 +246,7 @@ class Scan:
+         self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
+         self.report = pp.Report()
+         self.entries, self.blobs, self.deleted = [], [], []
++        self.old = {}                                       # path in HEAD -> sha of the same file (or its moved-from file) in BASE
+ 
+     def git(self, *args):
+         proc = pp.git(["-C", self.repo] + list(args), env=self.env)
+@@ -271,6 +272,20 @@ class Scan:
+                 changed.append((meta[1].decode(), meta[3].decode(), path))
+         if self.base != "ALL" and (i != len(raw) - 1 or raw[-1] != b""):
+             raise RuntimeError("git diff output not fully read")
++        if self.base != "ALL":                      # rename detection is used ONLY to find what a moved file's lines were before
++            moved = self.git("diff", "--raw", "-z", "-M", "--no-abbrev", self.base, self.head).split(b"\0")
++            j = 0
++            while j + 1 < len(moved) and moved[j].startswith(b":"):
++                meta = moved[j].split()
++                if len(meta) < 5:
++                    raise RuntimeError("git diff output not understood")
++                paths = 2 if meta[4][:1] in (b"R", b"C") else 1
++                if j + paths >= len(moved):
++                    raise RuntimeError("git diff output not fully read")
++                new_path = moved[j + paths].decode("utf-8", "surrogateescape")
++                if not meta[4].startswith(b"D") and set(meta[2]) != {48}:
++                    self.old[new_path] = meta[2].decode()
++                j += 1 + paths
+         changed.sort(key=lambda c: c[2])
+         shas = [c[1] for c in changed]
+         sizes = {}
+@@ -284,6 +299,21 @@ class Scan:
+         self.blobs = [data.get(e.path, b"") for e in self.entries]
+         self.tree = pp.list_tree(self.repo, self.head, self.env)
+ 
++    def added(self, e, data):
++        """What the listed-word scan reads of a changed file: only the lines HEAD adds to it (a removed or unchanged line never counts;
++        a moved file counts its added lines; a new file, a binary file, a zip and a file with NULs count in full, as before)."""
++        old = self.old.get(e.path)
++        if not old or not data or b"\0" in data or data[:2] == b"PK":
++            return data
++        diff = self.git("diff", "-U0", "--text", "--no-ext-diff", "--no-textconv", old, e.sha)
++        lines, hunk = [], False
++        for ln in diff.split(b"\n"):
++            if ln.startswith(b"@@"):
++                hunk = True
++            elif hunk and ln.startswith(b"+"):
++                lines.append(ln[1:])
++        return b"\n".join(lines)
++
+     @staticmethod
+     def clear(path):
+         return not pp.guard_kinds("", path.encode("utf-8", "surrogateescape")) and not pp.unsafe_path(path)
+@@ -338,6 +368,7 @@ class Scan:
+         self.add("no secrets", pp.secret_findings(*scanned))
+         listed = [d.replace(PDF_LANG_KEY, b"") if e.index in pinned and e.path.endswith(".pdf") else d for e, d in kept]
+         listed = [b"" if vendored(e.mode, e.path, raw) else d for (e, raw), d in zip(kept, listed)]      # its path is still read by the scan
++        listed = [self.added(e, d) for (e, _), d in zip(kept, listed)]      # only the lines the change adds
+         self.add("no listed words (people, private repos, hosting)", pp.guard_findings(scanned[0], listed))
+         self.identity()
+         self.workflows(text, by_number)
+diff --git a/tests/test_ci_scan.py b/tests/test_ci_scan.py
+index bc07222bf..34e424aea 100644
+--- a/tests/test_ci_scan.py
++++ b/tests/test_ci_scan.py
+@@ -1231,5 +1231,96 @@ class VendoredPdfLibrary(unittest.TestCase):
+                          ["vendor/pypdf/"])
+ 
+ 
++class AddedLinesOnly(unittest.TestCase):
++    """The listed-words check reads only the lines a change ADDS: an old hit on the base, a removed line or an unchanged line
++    never counts; an added line, a new file and a moved file's added lines do. (Human ruling 27-11 ~22:50.)"""
++    OLD = "old line %s here\nplain\n" % LISTED
++
++    def repo(self, files=None):
++        r = Repo(files or {"src/old.py": self.OLD})
++        self.addCleanup(r.close)
++        return r
++
++    def test_an_old_word_on_the_base_with_an_added_clean_line_passes(self):
++        r = self.repo()
++        r.write("src/old.py", self.OLD + "a new clean line\n")
++        r.commit("edit")
++        rc, out = r.scan()
++        self.assertEqual(rc, 0, out)
++        self.assertNotIn("REFUSED", out)
++
++    def test_an_added_line_with_a_word_is_refused_and_not_printed(self):
++        r = self.repo()
++        r.write("src/old.py", self.OLD + "thanks %s\n" % LISTED)
++        r.commit("edit")
++        rc, out = r.scan()
++        self.assertEqual(rc, 1, out)
++        self.assertIn("file #1: a person's name", out)
++        self.assertNotIn(LISTED, out)
++        self.assertNotIn(LISTED.lower(), out)
++
++    def test_a_new_file_with_a_word_is_refused(self):
++        r = self.repo()
++        r.write("src/new.py", "x = 1\n# %s\n" % LISTED)
++        r.commit("add")
++        rc, out = r.scan()
++        self.assertEqual(rc, 1, out)
++        self.assertIn("a person's name", out)
++        self.assertNotIn(LISTED, out)
++
++    def test_a_removed_line_with_a_word_passes(self):
++        r = self.repo()
++        r.write("src/old.py", "plain\n")
++        r.commit("remove the word")
++        rc, out = r.scan()
++        self.assertEqual(rc, 0, out)
++
++    def test_a_moved_file_counts_only_its_added_lines(self):
++        r = self.repo()
++        r.git("mv", "src/old.py", "src/moved.py")
++        r.commit("move")
++        self.assertEqual(r.scan()[0], 0)
++        r = self.repo()
++        r.git("mv", "src/old.py", "src/moved.py")
++        r.write("src/moved.py", self.OLD + "more %s\n" % LISTED)
++        r.commit("move and add")
++        self.assertEqual(r.scan()[0], 1)
++
++    def test_a_changed_line_that_keeps_the_word_counts_as_added(self):
++        r = self.repo()
++        r.write("src/old.py", self.OLD.replace("old line", "newer line"))
++        r.commit("edit the line")
++        rc, out = r.scan()
++        self.assertEqual(rc, 1, out)
++
++    def test_a_utf16_file_with_nuls_is_still_read_whole(self):
++        r = self.repo()
++        r.write("u.txt", ("%s here\n" % LISTED).encode("utf-16"), "wb")
++        r.commit("utf16 base")
++        r.base = r.git("rev-parse", "HEAD").strip()
++        r.write("u.txt", ("%s here\nmore\n" % LISTED).encode("utf-16"), "wb")
++        r.commit("edit")
++        rc, out = r.scan()
++        self.assertEqual(rc, 1, out)
++        self.assertIn("a person's name", out)
++
++    def test_a_listed_word_in_the_message_is_still_refused_when_the_file_is_untouched(self):
++        r = self.repo()
++        r.write("src/old.py", self.OLD + "clean\n")
++        r.commit("thanks to %s" % LISTED)
++        rc, out = r.scan()
++        self.assertEqual(rc, 1, out)
++        self.assertIn("listed word in a name, an address or a message", out)
++        self.assertNotIn(LISTED, out)
++
++    def test_a_listed_word_in_the_path_of_an_edited_file_is_still_refused(self):
++        r = self.repo({"docs/%s.md" % LISTED: "a\n"})
++        r.write("docs/%s.md" % LISTED, "a\nb\n")
++        r.commit("edit")
++        rc, out = r.scan()
++        self.assertEqual(rc, 1, out)
++        self.assertIn("a listed word in its path", out)
++
++
+ if __name__ == "__main__":
+     unittest.main()
+-- 
+2.43.0
+
