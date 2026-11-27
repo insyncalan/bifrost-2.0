@@ -21,7 +21,30 @@ def exit_code(x):
     return x if isinstance(x, int) and not isinstance(x, bool) else None
 
 
+def mac_ticket_for_run(plan, log, published):
+    """The Mac ticket from what the run did (not from the snapshot before it): None unless the zip step is "not run"; its text says published yes or no."""
+    step = next((e for e in log if e["step"] == "mac_zip"), None)
+    if step is None or step["result"] != "not run":
+        return None                                          # the zip passed, or the run never reached the zip step
+    held = plan.get("mac_ticket")
+    if published and held and step.get("why") == "no Mac zip was built":
+        return held                                          # the zip step simply built nothing: the snapshot's text already says "published without the zip"
+    tag, why = plan["tag"], step.get("why") or "the Mac zip step did not run"
+    zip_name = "clark-%s-mac.zip" % tag.lstrip("v")
+    first = ("Release %s was published without %s" % (tag, zip_name)) if published else \
+            ("Release %s was not published and no Mac zip was built (%s)" % (tag, zip_name))
+    return {"release": "Tech Debt - Priority", "ledger_release": "none", "title": "Mac zip not built for %s: not run" % tag,
+            "body": "%s: %s. The Mac zip was not built and the Mac checks were not run. Mac never blocks a release; build and check it by hand." % (first, why)}
+
+
 def run_cut(plan, steps):
+    out = _run_cut(plan, steps)
+    if plan.get("cut"):
+        out["mac_ticket"] = mac_ticket_for_run(plan, out["log"], out["published"])
+    return out
+
+
+def _run_cut(plan, steps):
     log = []
     out = {"published": False, "log": log, "mac_ticket": plan.get("mac_ticket")}
     if not plan.get("cut"):
