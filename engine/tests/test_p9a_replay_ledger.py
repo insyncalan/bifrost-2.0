@@ -42,7 +42,8 @@ def events(gw):
 def dump(gw):
     ev = [dict(r) for r in gw.con.execute("SELECT * FROM event_log ORDER BY id")]
     rej = [dict(r) for r in gw.con.execute("SELECT ts, ticket, reason, payload FROM rejected ORDER BY id")]
-    return json.dumps({"event_log": ev, "rejected": rej}, sort_keys=True, default=str)
+    ts = [dict(r) for r in gw.con.execute("SELECT * FROM ticket_state ORDER BY ticket")]
+    return json.dumps({"event_log": ev, "rejected": rej, "ticket_state": ts}, sort_keys=True, default=str)
 
 
 class ReplayLedger(unittest.TestCase):
@@ -93,7 +94,8 @@ class ReplayLedger(unittest.TestCase):
 
     def test_known_gap_refused_lines_are_recorded_again(self):
         """PINNED, not wanted: a collector line that is not an envelope (CI_RESULT, MERGIFY_RESULT, HEAD_CHANGED, ...) is refused on record at every pass, so `rejected` grows
-        by the same number each time. The event_log does not. If this test fails because the count stayed, the gap is closed: change it to equal."""
+        by the same number each time. The event_log does not.
+        Follow-up plan row P9a-05b, owner Cap or Wanda: the rejected table grows 7 rows per replay pass (non-envelope lines refused each pass). If this test fails because the count stayed, the gap is closed: change it to equal."""
         g = self.gw("one")
         _, first = feed(g)
         n1 = g.con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0]
