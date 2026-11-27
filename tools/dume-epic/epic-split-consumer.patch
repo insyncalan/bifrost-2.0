@@ -1,0 +1,11 @@
+diff -ruN base/dume_consumer.py new/dume_consumer.py
+--- base/dume_consumer.py	2026-11-28 00:20:01.556538888 +0400
++++ new/dume_consumer.py	2026-11-28 00:20:01.559538927 +0400
+@@ -1269,6 +1269,7 @@
+     if cmd == "release": a.append(str(p["release"]))
+     elif cmd == "own": a.append(str(p["owner"]).lower())
+     elif cmd == "correct": a.append(str(int(p["stage"])))
++    elif cmd == "epic_split": a += ["--title", p["title"], "--parts", ",".join(str(x) for x in p["parts"])]   # row 1726
+     clear = cmd == "sizereason" and p.get("clear") is True   # 22-11: --clear sets size_reason to null, no reason text
+     reason = "" if clear else why if cmd == "sizereason" else (why + tag).strip()
+     a += ["--by", by] + (["--reason", reason] if reason else []) + (["--pin"] if cmd == "correct" and p.get("pin") else []) + (["--clear"] if clear else []) + ([] if dry else ["--apply"])

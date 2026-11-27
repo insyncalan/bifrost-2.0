@@ -1,0 +1,279 @@
+diff -ruN base/dume_cli.py new/dume_cli.py
+--- base/dume_cli.py	2026-11-28 00:18:12.632117930 +0400
++++ new/dume_cli.py	2026-11-28 00:18:12.670118423 +0400
+@@ -11,7 +11,7 @@
+   dume branch push REPO BRANCH --bundle PATH-UNDER-~/wo/state --head FULL40SHA --by jarvis|wanda --reason T [--key K]   (25-11 WRITE op branch.push: plain push of a non-default clark branch from a bundle, never force; remote already at head = noop; retry needs a NEW --key)
+   dume pr merge N --sha FULLSHA [--method squash|merge|rebase] [--subject T] [--row ROW]   dume pr create --head B [--base main] --title T [--body-file F] [--draft]   dume pr close N [--comment T]   dume pr ready N --by jarvis|wanda --reason T   (25-11 WRITE op pr.ready: open draft clark PR to ready for review, jarvis and wanda only; not a draft = noop; never undoes)   dume pr retarget N --base main --by jarvis|wanda   (25-11 WRITE op pr.retarget: base of an OPEN clark PR to main only, jarvis and wanda only; already main = noop; prints old and new base)   (default repo for pr/run: code)
+   dume pr diff N   (READ op: head sha + files + patches via the shared transport; summary printed, full diff text stored: dume body prdiff.N)   dume git fetch REF [REF ...] [--sha FULLSHA (one REF only)] [--repo code]   (READ op: REF = branch or pull/N/head; fetched into the mirror dir)
+-  dume ledger release ROW 1.3.5|none | own ROW LEAD | correct ROW STAGE [--pin] --reason T | sizereason ROW (--reason T | --clear) | mirrorpr ROW   (ledger decisions through Dum-E, writer = --by; same checks as ledger.py; give --key OPID to make a retry idempotent)
++  dume ledger release ROW 1.3.5|none | own ROW LEAD | correct ROW STAGE [--pin] --reason T | sizereason ROW (--reason T | --clear) | mirrorpr ROW | epic_split ROW --title 'Epic - N Features TEXT' --parts 12,13,14   (ledger decisions through Dum-E, writer = --by; same checks as ledger.py; give --key OPID to make a retry idempotent)
+   dume project-items [--project 3]   (READ op, GET only: all items of project #N with their fields, paged; full list stored: dume body project.items.N; summary printed)   dume project-set ... [--clear]  (--clear = set the field empty)
+   dume run-log RUN_ID [--job ID|NAME_PART] [--failed-only] [--full] [--repo code]   (READ op run.log, GET only: last 80 lines of each failed log step + failing test lines FAILED|ERROR|AssertionError, secrets masked, ~20 KB cap; prints JSON)
+       --full: instead, save the WHOLE masked log of each chosen job on the tower in ~/wo/state/runlogs/RUN_ID/job-JOBID.log (repeat overwrites); prints per job: id, name, conclusion, path, bytes, lines, ok_lines, fail_lines (lines starting "OK " / "FAIL " after the timestamp); no log text
+@@ -160,6 +160,9 @@
+             elif sub == "own": pl = dict(owner=a[0])
+             elif sub == "correct": pl = dict(stage=int(a[0]), pin=flag(a, "--pin"))
+             elif sub == "sizereason" and flag(a, "--clear"): pl = dict(clear=True)   # sets size_reason to null; needs --by, no --reason
++            elif sub == "epic_split":   # EPIC_SPLIT event (row 1726): title form and parts are checked by the validator
++                try: pl = dict(title=opt(a, "--title", ""), parts=[int(x) for x in opt(a, "--parts", "").split(",") if x != ""])
++                except ValueError: print("--parts must be sub-ticket numbers separated by commas"); return 1
+             elif sub not in ("sizereason", "mirrorpr"): print(__doc__); return 1
+             req = Q.request("ledger." + sub, "plan", row, pl, by, reason, key, nonce=str(time.time()))   # a new act each time unless --key is given
+         elif cmd == "run":
+diff -ruN base/dume_queue.py new/dume_queue.py
+--- base/dume_queue.py	2026-11-28 00:18:12.631117917 +0400
++++ new/dume_queue.py	2026-11-28 00:18:12.670118423 +0400
+@@ -18,7 +18,7 @@
+        "pr.merge", "pr.create", "pr.close", "pr.retarget", "pr.ready", "branch.push", "run.rerun", "run.cancel",
+        "run.list", "run.jobs", "pr.list", "pr.reviews.get",
+        "git.fetch", "pr.diff", "ruleset.get", "ruleset.raw", "ruleset.update_required_checks",   # D1 (22-11, Alan): READ ops. git.fetch = read-only fetch of a branch/ref into a local mirror dir; pr.diff = PR files + patches through the shared transport
+-       "ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr",
++       "ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr", "ledger.epic_split",
+        "ledger.remove",   # 23-11 Wanda (Alan ~18:35): local CLI op `dume ledger.remove ROW --reason T --by NAME [--apply]` (not queued; runs ledger_cmds.remove_row)
+        "project.items.list",
+        "run.get", "pr.get", "commit.checks", "issue.comments.list", "issue.comment.edit",
+@@ -33,7 +33,7 @@
+ #   github_done_ledger_pending (an irreversible GitHub change is made, the ledger step failed: retried with the SAME id until it succeeds; GitHub is never repeated), dry_run (not final).
+ STATUSES = ("queued", "running", "done", "noop", "failed", "conflict", "dry_run", "github_done_ledger_pending")
+ PENDING = "github_done_ledger_pending"
+-LEDGER_OPS = ("ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr")
++LEDGER_OPS = ("ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr", "ledger.epic_split")
+ TEAM = ("cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker", "tower")
+ ALLOW_DEFAULT = {op: TEAM for op in ("git.fetch", "pr.diff") + LEDGER_OPS}   # per-requester allow list for the new ops; state/dume-allow.json {"op": ["requester", ...]} replaces an entry
+ ALLOW_DEFAULT["ruleset.get"] = TEAM
+@@ -190,6 +190,10 @@
+             if p.get("clear"):
+                 if str(p.get("reason") or "").strip(): raise Invalid("ledger.sizereason: clear and reason cannot be used together")
+             elif not str(p.get("reason") or r.get("reason") or "").strip(): raise Invalid("ledger.sizereason needs a reason")
++        if r["op"] == "ledger.epic_split":   # row 1726: payload exactly {title, parts}; target = the epic row
++            import ledger_epic_split as ES
++            try: ES.check_payload(r.get("target"), p)
++            except ES.Bad as e: raise Invalid("ledger.epic_split refused: %s" % e)
+     if r["op"] == "workflow.run": validate_workflow_run(r, p)
+     if r["op"] in ("release.create_draft", "release.asset_upload"): validate_release_write(r["op"], p)
+     if r["op"] in RULESET_OPS: validate_ruleset(r, p)
+diff -ruN base/ledger_cmds.py new/ledger_cmds.py
+--- base/ledger_cmds.py	2026-11-28 00:18:12.632117930 +0400
++++ new/ledger_cmds.py	2026-11-28 00:18:12.670118423 +0400
+@@ -77,6 +77,10 @@
+         if pos[1] != "none" and not re.match(r"^\d+(\.\d+)*$", pos[1]): raise Refused("release must be a version like 1.3.5, or none")
+         if d.get("release") == pos[1]: raise Refused("row %d is already release %s" % (d["row"], pos[1]))
+         old["release"] = d.get("release"); new["release"] = d["release"] = pos[1]; return finish(cmd, d, old, new, o, now)
++    if cmd == "epic_split":   # EPIC_SPLIT event (row 1726); logic and checks in ledger_epic_split.py
++        import ledger_epic_split
++        try: return ledger_epic_split.plan(a, d, now, finish)
++        except ValueError as e: raise Refused(str(e))
+     raise Refused("unknown command " + cmd)
+ def finish(cmd, d, old, new, o, now):
+     log = list(d.get("fix_log") or []); log.append(dict(cmd=cmd, by=o["by"], ts=now, reason=o.get("reason") or "", old=old, new=new)); d["fix_log"] = log[-10:]
+diff -ruN base/ledger_epic_split.py new/ledger_epic_split.py
+--- base/ledger_epic_split.py	1970-01-01 04:00:00.000000000 +0400
++++ new/ledger_epic_split.py	2026-11-28 00:20:01.550538809 +0400
+@@ -0,0 +1,62 @@
++#!/usr/bin/env python3
++"""ledger_epic_split.py: the ledger op `ledger.epic_split` (clark-plan row 1726).
++Whenever a ticket is split (also Stage 0 batches), Dum-E records ONE EPIC_SPLIT event on the epic's ledger row:
++  epic  = the row number (the request target)
++  title = 'Epic - N Features <original description>'   (N = how many sub-tickets; the op checks the form)
++  parts = the sub-ticket numbers (non-empty list of positive whole numbers, no duplicates, the epic itself is not one of them)
++Stored in the row as d['epic_split'] = {event, epic, title, parts, by, ts} plus the usual fix_log entry (cmd epic_split).
++Same envelope and refusal style as release/own/correct: pure plan, compare-and-set by ledger_cmds.run, dry run unless --apply.
++A second identical call is refused with 'already' (the consumer records that as noop). A different split on a row that has one is refused, never overwritten.
++The same check() is used by the queue validator and by the plan, so both refuse the same things. No GitHub call."""
++import re
++EVENT = "EPIC_SPLIT"
++FIELDS = ("title", "parts")   # the only payload fields the op takes
++TITLE_RE = re.compile(r"Epic - ([1-9][0-9]*) Features (\S(?:.*\S)?)")
++class Bad(ValueError): pass
++def _num(x): return isinstance(x, int) and not isinstance(x, bool) and x > 0
++def check(epic, title, parts):
++    """raises Bad (message = the refusal text); returns (epic int, title, parts list)."""
++    if not (_num(epic) or (isinstance(epic, str) and epic.isdigit() and int(epic) > 0)): raise Bad("epic number must be a positive whole number")
++    epic = int(epic)
++    if not isinstance(title, str) or not title.strip(): raise Bad("title is required: 'Epic - N Features <original description>'")
++    if len(title) > 256 or re.search(r"[\x00-\x1f]", title): raise Bad("title must be one line, max 256 characters")
++    m = TITLE_RE.fullmatch(title)
++    if not m: raise Bad("title must have the form 'Epic - N Features <original description>' (N a whole number from 1, one space between the words, a description after Features)")
++    if not isinstance(parts, list) or not parts: raise Bad("parts must be a non-empty list of sub-ticket numbers")
++    if not all(_num(x) for x in parts): raise Bad("parts must be positive whole numbers")
++    if len(set(parts)) != len(parts): raise Bad("parts must not contain a number twice")
++    if epic in parts: raise Bad("the epic number %d must not be one of its parts" % epic)
++    if int(m.group(1)) != len(parts): raise Bad("title says %s Features but parts has %d numbers" % (m.group(1), len(parts)))
++    return epic, title, list(parts)
++def check_payload(epic, p):
++    """queue validation: payload must be exactly {title, parts}; unknown fields refused."""
++    bad = sorted(k for k in p if k not in FIELDS)
++    if bad: raise Bad("unknown payload fields %s (allowed: %s)" % (bad, ", ".join(FIELDS)))
++    return check(epic, p.get("title"), p.get("parts"))
++def parse_args(a):
++    """ledger_cmds-style argv (after the command): ROW --by NAME --title T --parts 3,4,5 [--apply]. -> (by, title, parts) ; raises Bad."""
++    o, i = {}, 0
++    while i < len(a):
++        if a[i] in ("--by", "--title", "--parts"):
++            if i + 1 >= len(a): raise Bad("%s needs a value" % a[i])
++            o[a[i][2:]] = a[i + 1]; i += 2
++        else: i += 1
++    for k in ("by", "title", "parts"):
++        if not (o.get(k) or "").strip(): raise Bad("--%s is required" % k)
++    toks = o["parts"].split(",")
++    if not all(t.isdigit() for t in toks): raise Bad("--parts must be sub-ticket numbers separated by commas")
++    return o["by"], o["title"], [int(t) for t in toks]
++def plan(a, d, now, finish):
++    """pure, like ledger_cmds.plan: -> (new row, old, new, reason, by). d = the row as read now; never mutated. Raises ledger_cmds.Refused via the caller's wrapper."""
++    import json
++    d = json.loads(json.dumps(d))
++    try:
++        by, title, parts = parse_args(a); epic, title, parts = check(d["row"], title, parts)
++    except Bad as e: raise ValueError(str(e))
++    have = d.get("epic_split")
++    if have:
++        if have.get("title") == title and have.get("parts") == parts: raise ValueError("row %d already has this epic split (%s)" % (epic, title))
++        raise ValueError("row %d has an epic split recorded (%s): a different one is not written over it" % (epic, have.get("title")))
++    ev = dict(event=EVENT, epic=epic, title=title, parts=parts, by=by, ts=now)
++    d["epic_split"] = ev
++    return finish("epic_split", d, dict(epic_split=None), dict(epic_split=ev), dict(by=by, reason="split into %d parts" % len(parts)), now)
+diff -ruN base/ledger.py new/ledger.py
+--- base/ledger.py	2026-11-28 00:18:12.632117930 +0400
++++ new/ledger.py	2026-11-28 00:18:12.670118423 +0400
+@@ -144,7 +144,7 @@
+     a = sys.argv[1:]; cmd = a[0] if a else "list"
+     if cmd in ("verify", "fixes"):  # read-only ledger self-check and dry-run fix list (ledger_verify.py, Wanda 21-11)
+         import ledger_verify; sys.exit(await ledger_verify.run(cmd, a[1:]))
+-    if cmd in ("correct", "unpin", "dispose", "verdict", "own", "release", "mirrorpr"):  # CAS fix commands, dry run unless --apply (ledger_cmds.py, Wanda 21-11)
++    if cmd in ("correct", "unpin", "dispose", "verdict", "own", "release", "mirrorpr", "epic_split"):  # CAS fix commands, dry run unless --apply (ledger_cmds.py, Wanda 21-11)
+         import ledger_cmds; sys.exit(await ledger_cmds.run(cmd, a[1:]))
+     if cmd == "init":
+         nc, b = await kv(True); print("ITEMS ready"); return await nc.close()
+diff -ruN base/tools/tests/test_ledger_epic_split.py new/tools/tests/test_ledger_epic_split.py
+--- base/tools/tests/test_ledger_epic_split.py	1970-01-01 04:00:00.000000000 +0400
++++ new/tools/tests/test_ledger_epic_split.py	2026-11-28 00:19:27.360091264 +0400
+@@ -0,0 +1,129 @@
++"""ledger.epic_split (row 1726): title form, parts rules, unknown fields, repeat, replay, op registered in LEDGER_OPS / OPS / the CLI / the consumer.
++Stubs only: in-memory KV, fake queue. No GitHub, no NATS, no real ledger row. Root = EPIC_SPLIT_ROOT, else the repo root two folders above tests/."""
++import asyncio, io, json, os, sys, tempfile, unittest, contextlib
++ROOT = os.environ.get("EPIC_SPLIT_ROOT") or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
++sys.path.insert(0, ROOT)
++import dume_queue as Q, ledger_cmds
++try: import dume_consumer as C
++except Exception: C = None
++PLAN, CODE = Q.REPOS["plan"], Q.REPOS["code"]; NOW = 1_800_000_000
++GOOD = "Epic - 3 Features Draft with AI"
++def run(c): return asyncio.run(c)
++class E:
++    def __init__(s, k, v, r): s.key, s.value, s.revision = k, v, r
++class KV:
++    def __init__(s, rows): s.seq = 0; s.h = {}; s.writes = 0; [s._add(str(k), json.dumps(v).encode()) for k, v in rows.items()]
++    def _add(s, k, v): s.seq += 1; s.h.setdefault(k, []).append(E(k, v, s.seq))
++    async def get(s, k):
++        if k not in s.h: raise KeyError(k)
++        return s.h[k][-1]
++    async def update(s, k, v, last=None):
++        if s.h[k][-1].revision != last: raise RuntimeError("wrong last sequence")
++        s.writes += 1; s._add(k, v)
++    def row(s, k): return json.loads(s.h[str(k)][-1].value)
++class NC:
++    async def close(self): pass
++def opener(kv):
++    async def o(): return NC(), kv
++    return o
++def rec(row, stage=1, **kw):
++    d = dict(row=row, stage=stage, release="1.3.4", title="T", owner="", pr=None, hold="", src="open issue", by="ledger", ts=NOW - 100, gh_state=dict(issue_state="open", labels=[])); d.update(kw); return d
++def argv(row, title=GOOD, parts="11,12,13", by="wanda", apply=True):
++    return [str(row), "--by", by, "--title", title, "--parts", parts] + (["--apply"] if apply else [])
++def cmd(kv, a):
++    out = []; rc = run(ledger_cmds.run("epic_split", a, opener=opener(kv), out=out.append, log_path=tempfile.mkdtemp() + "/fixes.log", now=NOW)); return rc, " | ".join(out)
++def req(row=5, title=GOOD, parts=(11, 12, 13), by="wanda", repo=PLAN, **extra):
++    p = dict(title=title, parts=list(parts)); p.update(extra); return Q.request("ledger.epic_split", repo, str(row), p, by)
++def refused(t, r):
++    try: Q.validate(r)
++    except Q.Invalid as e: t.assertIn("epic_split refused", str(e)); return str(e)
++    t.fail("accepted: %r" % (r["payload"],))
++class Validate(unittest.TestCase):
++    def test_registered_in_ops_and_ledger_ops_and_allow_list(self):
++        self.assertIn("ledger.epic_split", Q.OPS); self.assertIn("ledger.epic_split", Q.LEDGER_OPS); self.assertIn("ledger.epic_split", Q.ALLOW_DEFAULT)
++        self.assertEqual(Q.validate(req())["op"], "ledger.epic_split")
++        with self.assertRaises(Q.Invalid): Q.validate(req(by="stranger"))
++    def test_title_form_accepted(self):
++        for t, n in ((GOOD, 3), ("Epic - 1 Features x", 1), ("Epic - 12 Features Split the board (stage 0 batch)", 12)):
++            Q.validate(req(title=t, parts=range(100, 100 + n)))
++    def test_title_form_refused(self):
++        for t in ("", "   ", None, 5, "Epic - 3 Features", "Epic - 3 Features ", "Epic - 3 features x", "epic - 3 Features x", "Epic 3 Features x", "Epic - three Features x", "Epic - 0 Features x",
++                  "Epic - 03 Features x", "Epic -  3 Features x", "Epic - 3  Features x", "Epic - 3 Features x ", " Epic - 3 Features x", "Epic - 3 Features x\ny", "Feature - 3 Features x", "x" * 300, "Epic - -3 Features x"):
++            refused(self, req(title=t))
++    def test_title_count_must_match_parts(self): refused(self, req(title="Epic - 4 Features x"))
++    def test_parts_empty_or_wrong_type_refused(self):
++        for parts in ([], None, "11,12,13", 5, {"a": 1}):
++            r = req(); r["payload"]["parts"] = parts; refused(self, r)
++        r = req(); del r["payload"]["parts"]; refused(self, r)
++        r = req(); del r["payload"]["title"]; refused(self, r)
++    def test_parts_duplicate_refused(self): refused(self, req(title="Epic - 3 Features x", parts=(11, 12, 11)))
++    def test_parts_not_whole_positive_numbers_refused(self):
++        for bad in (0, -4, "12", 1.5, True, None):
++            refused(self, req(title="Epic - 2 Features x", parts=(11, bad)))
++    def test_epic_number_not_in_parts(self):
++        refused(self, req(row=12)); Q.validate(req(row=14))
++    def test_target_must_be_a_row_number_and_plan_repo(self):
++        with self.assertRaises(Q.Invalid): Q.validate(req(row="x"))
++        with self.assertRaises(Q.Invalid): Q.validate(req(repo=CODE))
++    def test_unknown_fields_refused(self):
++        for k in ("reason", "extra", "stage", "owner", "clear"): refused(self, req(**{k: "x"}))
++    def test_not_allowed_inside_a_batch(self):
++        with self.assertRaises(Q.Invalid): Q.validate(Q.request("batch", PLAN, "5", dict(steps=[dict(op="ledger.epic_split", payload=dict(title=GOOD, parts=[1, 2, 3]))]), "wanda"))
++class Plan(unittest.TestCase):
++    def test_writes_event_and_fix_log_once(self):
++        kv = KV({5: rec(5)}); rc, out = cmd(kv, argv(5)); self.assertEqual(rc, 0, out); d = kv.row(5)
++        self.assertEqual(d["epic_split"], dict(event="EPIC_SPLIT", epic=5, title=GOOD, parts=[11, 12, 13], by="wanda", ts=NOW))
++        self.assertEqual(len(d["fix_log"]), 1); self.assertEqual((d["fix_log"][0]["cmd"], d["fix_log"][0]["by"]), ("epic_split", "wanda")); self.assertEqual(d["stage"], 1); self.assertEqual(d["release"], "1.3.4")
++    def test_dry_run_writes_nothing(self):
++        kv = KV({5: rec(5)}); rc, out = cmd(kv, argv(5, apply=False)); self.assertEqual(rc, 0); self.assertIn("DRY RUN", out); self.assertEqual(kv.writes, 0); self.assertNotIn("epic_split", kv.row(5))
++    def test_repeat_identical_call_adds_nothing_and_says_already(self):
++        kv = KV({5: rec(5)}); cmd(kv, argv(5)); before = kv.row(5); rc, out = cmd(kv, argv(5, by="jarvis"))
++        self.assertEqual(rc, 1); self.assertIn("already", out); self.assertEqual(kv.row(5), before); self.assertEqual(kv.writes, 1)
++    def test_replay_of_the_stored_event_is_refused_the_same_way(self):
++        ev = dict(event="EPIC_SPLIT", epic=5, title=GOOD, parts=[11, 12, 13], by="wanda", ts=NOW - 50)
++        kv = KV({5: rec(5, epic_split=ev)}); rc, out = cmd(kv, argv(5)); self.assertEqual((rc, kv.writes, kv.row(5)["epic_split"]), (1, 0, ev)); self.assertIn("already", out)
++    def test_different_split_is_not_written_over_the_first(self):
++        kv = KV({5: rec(5)}); cmd(kv, argv(5)); first = kv.row(5)["epic_split"]
++        for a in (argv(5, parts="11,12,14"), argv(5, parts="13,12,11"), argv(5, title="Epic - 3 Features Other")):
++            rc, out = cmd(kv, a); self.assertEqual(rc, 1); self.assertNotIn("already", out)
++        self.assertEqual(kv.row(5)["epic_split"], first); self.assertEqual(kv.writes, 1)
++    def test_plan_refuses_what_the_validator_refuses(self):
++        for a in (argv(5, title="Epic - 3 Features"), argv(5, title="Epic - 2 Features x", parts="11,11"), argv(5, title="Epic - 2 Features x", parts="5,11"), argv(5, title="Epic - 2 Features x", parts=""),
++                  argv(5, parts="11,x,13"), argv(5, title="Epic - 4 Features x"), ["5", "--title", GOOD, "--parts", "1,2,3"], ["5", "--by", "wanda", "--parts", "1,2,3"], ["5", "--by", "wanda", "--title", GOOD]):
++            kv = KV({5: rec(5)}); rc, out = cmd(kv, a); self.assertEqual(rc, 1, a); self.assertTrue(out.startswith("REFUSED"), out); self.assertEqual(kv.writes, 0)
++    def test_row_not_in_ledger_refused(self):
++        kv = KV({}); rc, out = cmd(kv, argv(5)); self.assertEqual(rc, 1); self.assertIn("not in the ledger", out)
++    def test_other_ops_still_work(self):
++        kv = KV({5: rec(5)}); out = []; rc = run(ledger_cmds.run("release", ["5", "release_x"], opener=opener(kv), out=out.append)); self.assertEqual(rc, 1)
++        rc = run(ledger_cmds.run("release", ["5", "1.3.9", "--by", "w", "--apply"], opener=opener(kv), out=out.append, log_path=tempfile.mkdtemp() + "/l", now=NOW)); self.assertEqual((rc, kv.row(5)["release"]), (0, "1.3.9"))
++@unittest.skipUnless(C, "dume_consumer not importable in this root (tower only)")
++class Consumer(unittest.TestCase):
++    def go(self, kv, payload, dry=False, key="k1", row=5):
++        r = Q.request("ledger.epic_split", PLAN, str(row), payload, "wanda", "because", key); return run(C.execute_ledger(r, dry, opener(kv), tempfile.mkdtemp() + "/l", NOW))
++    def test_done_then_same_call_is_noop_then_dry_run(self):
++        kv = KV({5: rec(5)}); pl = dict(title=GOOD, parts=[11, 12, 13])
++        r = self.go(kv, pl, dry=True); self.assertEqual((r["status"], kv.writes), ("dry_run", 0))
++        r = self.go(kv, pl); self.assertEqual(r["status"], "done"); self.assertEqual(kv.row(5)["epic_split"]["parts"], [11, 12, 13])
++        r = self.go(kv, pl, key="k2"); self.assertEqual(r["status"], "noop"); self.assertEqual((kv.writes, len(kv.row(5)["fix_log"])), (1, 1))
++    def test_different_split_fails_not_noop(self):
++        kv = KV({5: rec(5)}); self.go(kv, dict(title=GOOD, parts=[11, 12, 13])); r = self.go(kv, dict(title=GOOD, parts=[11, 12, 14]), key="k3"); self.assertEqual(r["status"], "failed")
++class Cli(unittest.TestCase):
++    def test_cli_builds_the_request_and_old_subcommands_still_build(self):
++        import dume_cli as D
++        sent = []
++        async def conn(): return NC(), object()
++        async def ens(js): pass
++        async def pub(js, r): Q.validate(r); sent.append(r); return False
++        async def wait(js, k, w=60, **kw): return dict(status="done", op="ledger.epic_split", repo=PLAN, target="5", key=k, detail={})
++        o = (Q.connect, Q.ensure_stream, Q.publish, Q.wait_result); Q.connect, Q.ensure_stream, Q.publish, Q.wait_result = conn, ens, pub, wait
++        try:
++            with contextlib.redirect_stdout(io.StringIO()) as so:
++                rc = run(D.go(["ledger", "epic_split", "5", "--title", GOOD, "--parts", "11,12,13", "--by", "wanda"])); rc2 = run(D.go(["ledger", "release", "5", "1.3.9", "--by", "wanda"]))
++                rc3 = run(D.go(["ledger", "epic_split", "5", "--title", GOOD, "--parts", "11,x", "--by", "wanda"])); rc4 = run(D.go(["ledger", "epic_split", "5", "--title", "Epic - 3 Features", "--parts", "11,12,13", "--by", "wanda"]))
++        finally: Q.connect, Q.ensure_stream, Q.publish, Q.wait_result = o
++        self.assertEqual((rc, rc2, rc3, rc4), (0, 0, 1, 1)); self.assertEqual(len(sent), 2)
++        self.assertEqual((sent[0]["op"], sent[0]["target"], sent[0]["payload"], sent[0]["requester"]), ("ledger.epic_split", "5", dict(title=GOOD, parts=[11, 12, 13]), "wanda")); self.assertEqual(sent[1]["op"], "ledger.release")
++    def test_cli_help_and_ledger_py_list_the_command(self):
++        import dume_cli as D; self.assertIn("epic_split", D.__doc__)
++        self.assertIn('"epic_split"', open(os.path.join(ROOT, "ledger.py")).read())
++if __name__ == "__main__": unittest.main()
