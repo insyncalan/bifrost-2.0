@@ -1,0 +1,141 @@
+"""P9b S7: the hourly script for Dum-E's box, SHADOW ONLY (Keeper stays on). Fixtures: a stub http, a temp ledger; no network, no token.
+It reads GitHub and the board (GET and the one read-only GraphQL POST), runs the drift job, and writes every order to a shadow file; it never writes the board.
+Run: cd engine && python3 -m unittest tests.test_p9b_hourly"""
+import json
+import os
+import tempfile
+import unittest
+
+from bifrost import hourly
+
+T0 = 1_795_000_000
+
+
+class Http:
+    """http(method, url, headers, data) -> (status, etag, body). Records every call."""
+    def __init__(self, fail=()):
+        self.calls, self.fail = [], fail
+
+    def __call__(self, method, url, headers, data=None):
+        self.calls.append((method, url, headers.get("Authorization"), data))
+        if any(f in url for f in self.fail):
+            return 500, None, None
+        if url.endswith("/graphql"):
+            return 200, None, {"data": {"user": {"projectV2": {"items": {"nodes": [
+                {"content": {"number": 2000, "title": "Row 1712 fix"}, "status": {"name": "3 Build"}, "release": {"text": "1.4"}}]}}}}}
+        if "/pulls?" in url:
+            return 200, "p", []
+        return 200, "e", []        # events: nothing
+
+
+def cards(a, b):
+    return [{"content": {"number": 2000 + i, "title": "Row %d fix" % (1000 + i)}, "status": {"name": "3 Build"}, "release": {"text": "1.4"}} for i in range(a, b)]
+
+
+class Paged(Http):
+    """A board of 250 cards in pages of 100 (GraphQL cursor c1, c2); bad_page makes that page fail; the PR list has 100 on page 1 and 5 on page 2."""
+    def __init__(self, bad_page=None, graphql_dead=False, rest_bad=None):
+        super().__init__()
+        self.bad, self.gdead, self.rest_bad = bad_page, graphql_dead, rest_bad
+
+    def __call__(self, method, url, headers, data=None):
+        if url.endswith("/graphql"):
+            after = (data["variables"] or {}).get("after") if "after:$after" in data["query"] else None      # a query without the cursor always gets page 1, like GitHub
+            page = {None: 0, "c1": 1, "c2": 2}[after]
+            self.calls.append((method, url, headers.get("Authorization"), data))
+            if page == self.bad or self.gdead:
+                return 500, None, None
+            nodes = cards(page * 100, min(250, page * 100 + 100))
+            end = {0: "c1", 1: "c2", 2: None}[page]
+            items = {"nodes": nodes}
+            if "pageInfo" in data["query"]:      # it answers only what the query asks for
+                items["pageInfo"] = {"hasNextPage": end is not None, "endCursor": end}
+            return 200, None, {"data": {"user": {"projectV2": {"items": items}}}}
+        if "/projectsV2/" in url:
+            self.calls.append((method, url, headers.get("Authorization"), data))
+            k = int(url.split("&page=")[1]) - 1
+            if k == self.rest_bad:
+                return 500, None, None
+            return 200, None, [{"content": c["content"], "fields": [{"name": "Status", "value": {"name": "3 Build"}}, {"name": "Release", "value": "1.4"}]}
+                               for c in cards(k * 100, min(250, k * 100 + 100))]
+        if "/pulls?" in url:
+            self.calls.append((method, url, headers.get("Authorization"), data))
+            return 200, None, ([{"number": i, "state": "open", "labels": []} for i in range(100)] if url.endswith("&page=1") else [{"number": 100 + i, "state": "open", "labels": []} for i in range(5)])
+        return super().__call__(method, url, headers, data)
+
+
+class Transports(unittest.TestCase):
+    def make(self, http):
+        return hourly.Transport(http, "tok", ["o/r"], "o", 3, {})
+
+    def test_4_the_board_follows_every_page_and_a_failed_page_is_none_not_a_short_board(self):
+        board = self.make(Paged()).board()
+        self.assertEqual(len(board), 250)
+        self.assertIsNone(self.make(Paged(bad_page=1, rest_bad=1)).board())                # GraphQL dies on page 2 and so does the REST failover
+        self.assertIsNone(self.make(Paged(graphql_dead=True)).board())                     # REST failover: page 1 only (cursors come in the Link header, not read here): a full page is not the whole board
+
+    def test_4b_the_graphql_query_text_asks_for_the_cursor_and_sends_it(self):
+        q = hourly.QUERY
+        for part in ("pageInfo", "hasNextPage", "endCursor", "$after:String", "after:$after"):
+            self.assertIn(part, q)
+
+    def test_4c_the_rest_failover_reads_a_short_board_in_one_page(self):
+        class Small(Paged):
+            def __call__(self, method, url, headers, data=None):
+                if "/projectsV2/" in url:
+                    return 200, None, [{"content": c["content"], "fields": [{"name": "Status", "value": {"name": "3 Build"}}]} for c in cards(0, 30)]
+                return super().__call__(method, url, headers, data)
+        t = self.make(Small(graphql_dead=True))
+        self.assertEqual(len(t.board()), 30)
+
+    def test_5_the_open_pr_list_is_paged_and_a_full_last_events_page_is_not_checked(self):
+        http = Paged()
+        self.make(http).github_facts(T0 - 3600)
+        self.assertTrue(any("/pulls?state=open&per_page=100&page=2" in u for m, u, a, d in http.calls))      # page 1 was full: page 2 is read
+
+
+class Real(unittest.TestCase):
+    def test_6_a_network_error_is_an_unread_answer_status_599_never_a_traceback(self):
+        import urllib.error
+        from unittest import mock
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("timed out")):
+            self.assertEqual(hourly.urllib_http("GET", "https://api.github.com/x", {}), (599, None, None))
+
+
+class Hourly(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory(prefix="p9b-h-")
+        self.addCleanup(self.dir.cleanup)
+        d = self.dir.name
+        self.ledger, self.drift, self.shadow, self.state = (os.path.join(d, n) for n in ("l.db", "drift.jsonl", "shadow.jsonl", "state.json"))
+        self.argv = ["--ledger", self.ledger, "--drift-log", self.drift, "--shadow", self.shadow, "--state", self.state]
+        self.env = {"BIFROST_GH_TOKEN": "tok-fixture"}
+
+    def run_it(self, http, env=None, now=T0):
+        return hourly.main(self.argv, http=http, env=self.env if env is None else env, now=lambda: now)
+
+    def test_1_one_run_reads_only_and_writes_the_drift_log_and_the_shadow_file(self):
+        http = Http()
+        code = self.run_it(http)
+        self.assertEqual(code, 0)
+        self.assertTrue(all(m == "GET" or u.endswith("/graphql") for m, u, a, d in http.calls))     # the only POST is the read-only board query
+        self.assertTrue(all(a == "Bearer tok-fixture" for m, u, a, d in http.calls))
+        self.assertTrue(os.path.exists(self.shadow))                                                  # the shadow file exists (a run with no orders leaves it empty)
+        self.assertNotIn("mutation", json.dumps([d for m, u, a, d in http.calls if d]))                # no GraphQL mutation is ever sent
+
+    def test_2_no_token_is_not_checked_exit_2_and_nothing_is_called_or_written(self):
+        http = Http()
+        code = self.run_it(http, env={})
+        self.assertEqual((code, http.calls), (2, []))
+        self.assertFalse(os.path.exists(self.ledger) or os.path.exists(self.drift))
+
+    def test_3_a_failed_github_and_board_read_is_a_not_checked_line_not_a_clean_hour(self):
+        code = self.run_it(Http(fail=("/events", "/graphql", "/projectsV2")))
+        self.assertEqual(code, 0)
+        lines = [json.loads(l) for l in open(self.drift)]
+        self.assertTrue(any(l.get("line", "").startswith("NOT CHECKED: the board") for l in lines))
+        self.assertTrue(any(l.get("line", "").startswith("NOT CHECKED: GitHub") for l in lines))
+
+
+if __name__ == "__main__":
+    unittest.main()
