@@ -193,6 +193,13 @@ class P10Views(Case):
         self.assertEqual(self.vb.BY_DESIGN, BY_DESIGN)
 
 
+    def test_an_out_folder_that_does_not_exist_yet_is_made(self):
+        """Found in the live run of 27-11: --out naming a folder not yet there crashed with FileNotFoundError."""
+        out = os.path.join(self.out, "not", "there", "yet")
+        p = subprocess.run([sys.executable, str(ENGINE / "tower" / "views_build.py"), "--db", self.db, "--out", out], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(sorted(os.listdir(out)), ["panel.json", "release.json"])
+
     def test_the_builder_writes_no_board_status_or_release_and_never_touches_the_ledger_or_the_network(self):
         before = hashlib.sha256(Path(self.db).read_bytes()).hexdigest()
         self.vb.build_all(self.db, self.out)

@@ -266,6 +266,7 @@ def build_panel(db, now=None, required=(), rules=None):
 
 
 def save(path, obj):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".")
     try:
         os.write(fd, json.dumps(obj).encode())
