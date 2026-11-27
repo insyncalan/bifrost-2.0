@@ -1,0 +1,47 @@
+{
+ "phase": "P6 checks",
+ "contract": "ordered 27-11 12:06: collector CI lines -> QA_CHECK_RESULT and the start of the checks; one missed item fails the change",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "K1",
+   "what": "a CI line of the collector becomes the QA result line of its check (ci, mac) in the ledger; a check no rule names and a Mergify line do not",
+   "command": "cd engine && python3 -m unittest tests.test_p6_checks -k test_a_ci_line_of_the_collector",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K2",
+   "what": "the same collector lines given again later queue nothing more and are no failure",
+   "command": "cd engine && python3 -m unittest tests.test_p6_checks -k test_the_same_lines_given_again",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K3",
+   "what": "a late line of an older run does not undo the pass of the newest run on the head (P6 done box 3 through the wiring)",
+   "command": "cd engine && python3 -m unittest tests.test_p6_checks -k test_a_late_line_of_an_older_run",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K4",
+   "what": "the checks a QA entry started become one work order each (not ci, not mac), once: a taken order or a check that has its result is not ordered again",
+   "command": "cd engine && python3 -m unittest tests.test_p6_checks -k test_the_checks_an_entry_started",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K5",
+   "what": "the hourly tick takes the result lines in before the verdict (passed in the same tick) and writes the orders of an entry of the same tick",
+   "command": "cd engine && python3 -m unittest tests.test_p6_checks -k test_the_tick_takes_the_lines_in",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
