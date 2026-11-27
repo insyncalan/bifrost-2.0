@@ -44,6 +44,19 @@ class FeatureChangeGaps(FeatureChange):
         self.assertEqual(body["reported_by"], "Merge specialist")
         self.assertEqual(role, "Merge specialist")
 
+    def test_6b_by_delegate_keeps_the_role_and_the_queued_envelope_holds_the_head(self):
+        self.to_rework()
+        code, out = self.run_cmd("1712", "--by", "delegate", "--reason", "needs a new setting", "--db", self.path, "--head", H, "--apply")
+        self.assertEqual(code, 0, out)
+        queued = json.loads(self.gw.con.execute("SELECT payload FROM outbox WHERE ticket = '1712'").fetchone()[0])
+        self.assertEqual(queued["head"], H)                      # the head in the queued envelope is the one given
+        self.assertEqual(queued["event"]["head_sha"], H)
+        self.assertEqual(queued["role"], "Merge specialist")     # the backup reports under the same ledger role
+        self.gw.replay()
+        body, role = self.stored()
+        self.assertEqual(body["reported_by"], "delegate")
+        self.assertEqual(role, "Merge specialist")
+
     def test_7_another_reason_on_the_same_row_is_its_own_envelope_not_a_fold(self):
         self.to_rework()
         self.assertEqual(self.apply("needs a new setting")[0], 0)
