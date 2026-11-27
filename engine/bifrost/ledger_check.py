@@ -18,8 +18,13 @@ def _open_ro(path):
     """-> (connection, None) or (None, why not). Opens read-only; makes nothing; a file that is not a ledger is refused."""
     if not os.path.isfile(path):
         return None, f"the ledger file {path} is not there"
+    # immutable=1: sqlite makes no -wal/-shm beside the file, so the directory is the same before and after. The price: it does NOT read a live -wal,
+    # so frames not yet checkpointed into the main file would be missed. A -wal with content is therefore refused as "not checked", never silently skipped.
+    wal = os.path.abspath(path) + "-wal"
+    if os.path.exists(wal) and os.path.getsize(wal) > 0:
+        return None, f"{path} has a -wal file with content (frames not yet in the main file); immutable read would miss them. Close the writer or checkpoint, then run again (wal)"
     try:
-        con = sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True, isolation_level=None)
+        con = sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro&immutable=1", uri=True, isolation_level=None)
         con.row_factory = sqlite3.Row
         have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     except sqlite3.Error as e:

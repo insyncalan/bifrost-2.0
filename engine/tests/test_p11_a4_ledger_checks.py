@@ -61,6 +61,7 @@ class Fixture(unittest.TestCase):
         shutil.copy(self.db, p)
         con = raw(p)
         con.execute("PRAGMA foreign_keys = OFF")
+        con.execute("PRAGMA journal_mode = DELETE")                    # the test keeps this connection open: no live -wal may be left beside the copy
         for (n,) in con.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='event_log'").fetchall():
             con.execute(f"DROP TRIGGER {n}")
         con.execute("CREATE TABLE el2 AS SELECT * FROM event_log")
@@ -123,6 +124,7 @@ class Selfcheck(Fixture):
         con = raw(p)
         con.execute("UPDATE ticket_state SET stage = 5 WHERE ticket='100'")
         con.commit()
+        con.close()                                                    # a closed writer leaves no live -wal
         r = ledger_check.selfcheck(p)
         self.assertEqual(r["code"], 1)
         self.assertEqual(len(r["state_differences"]), 1, r)
