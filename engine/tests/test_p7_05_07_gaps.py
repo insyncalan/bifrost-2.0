@@ -2,8 +2,10 @@
 P7-05: T20 must carry no effect (a failed merge does not hold), must carry the ticket, and fires from stage 4 only.
 P7-07: the stored FEATURE_CHANGE_NEEDED row names who reported and under which role; a second report with other content is not folded into the first.
 Run: cd engine && python3 -m unittest tests.test_p7_05_07_gaps"""
+import io
 import json
 import unittest
+from contextlib import redirect_stdout
 
 from bifrost import decider, merge_path
 from tests.test_p7_07_feature_change import FeatureChange, H
@@ -57,6 +59,17 @@ class FeatureChangeGaps(FeatureChange):
         self.assertEqual(code, 0, out)
         self.assertNotIn("already", out)
         self.assertEqual(self.outbox(), 2)
+
+    def test_9_the_same_input_at_another_ts_is_the_same_source_id(self):
+        self.to_rework()
+        argv = ["1712", "--by", "Merge specialist", "--reason", "needs a new setting", "--db", self.path, "--head", H, "--apply"]
+        out = io.StringIO()
+        with redirect_stdout(out):
+            first = self.cmd.main(list(argv), now=self.now)
+            second = self.cmd.main(list(argv), now=self.now + 500)
+        self.assertEqual((first, second), (0, 1), out.getvalue())     # same id, other ts = other content: refused, not queued twice
+        self.assertIn("already holds this report", out.getvalue())
+        self.assertEqual(self.outbox(), 1)
 
 
 if __name__ == "__main__":
