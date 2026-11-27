@@ -504,10 +504,11 @@ class P10Views(Case):
             doc["rels"][k] = [r for r in v if r["id"] != keep[1]]
         pn.write_text(json.dumps(doc))
         p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
-        self.assertEqual(p.returncode, 1, (p.stdout, p.stderr))
+        # on this branch the rows both files hold are compared; a row the new view lacks is counted, not compared, so this is exit 2 (not checked), never a crash
+        self.assertEqual(p.returncode, 2, (p.stdout, p.stderr))
         self.assertNotIn("Traceback", p.stdout + p.stderr)
-        self.assertRegex(p.stdout, r"%s\s+DIFF\s+id" % keep[1])
-        self.assertIn("3 rows compared, 1 with a difference", p.stdout)
+        self.assertIn("not checked", p.stdout.lower())
+        self.assertIn("2 of 3 rows compared", p.stdout)
 
     def test_side_by_side_not_checked_names_at_most_the_first_five_rows_that_lack_a_core_field_in_row_order(self):
         """Survivor of the read of #103: 'lacking[:5]' became '[:1]' and no test saw the cap or the order."""
