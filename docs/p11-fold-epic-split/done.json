@@ -1,0 +1,159 @@
+{
+ "phase": "P11 fold EPIC_SPLIT",
+ "contract": "order of 28-11-2026 00:46 (P11 cutover, M26581): the ledger reducer dume.fold knows the EPIC_SPLIT event; tests first, one PR",
+ "rule": "only passes and checked change, by a checker; an item is never edited or removed",
+ "items": [
+  {
+   "id": "F1",
+   "what": "a replay with an epic split gives the epic state with title and parts",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_a_replay_with_an_epic_split_gives_the_epic_state_with_title_and_parts",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F2",
+   "what": "by is kept only when the event carries it",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_by_is_kept_only_when_the_event_carries_it",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F3",
+   "what": "the parts in the state are a copy not the events own list",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_the_parts_in_the_state_are_a_copy_not_the_events_own_list",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F4",
+   "what": "an epic split as the first event of a row also gives the key",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_an_epic_split_as_the_first_event_of_a_row_also_gives_the_key",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F5",
+   "what": "a replay twice is equal and the input state is not mutated",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_a_replay_twice_is_equal_and_the_input_state_is_not_mutated",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F6",
+   "what": "the event is not mutated",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_the_event_is_not_mutated",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F7",
+   "what": "a second identical split gives the same state",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_a_second_identical_split_gives_the_same_state",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F8",
+   "what": "a different second split keeps the first",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_a_different_second_split_keeps_the_first",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F9",
+   "what": "a malformed first split then a good one gives the good one",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_a_malformed_first_split_then_a_good_one_gives_the_good_one",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F10",
+   "what": "malformed variants leave no epic split key",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_malformed_variants_leave_no_epic_split_key",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F11",
+   "what": "a non numeric ticket is not an epic row for the parts check",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_a_non_numeric_ticket_is_not_an_epic_row_for_the_parts_check",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F12",
+   "what": "two parts is the smallest whole split",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_two_parts_is_the_smallest_whole_split",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F13",
+   "what": "the helper accepts the good one and a title of exactly 256",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_the_helper_accepts_the_good_one_and_a_title_of_exactly_256",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F14",
+   "what": "the stage head and since rules still apply to the split event",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_the_stage_head_and_since_rules_still_apply_to_the_split_event",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F15",
+   "what": "other kinds fold as before",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_other_kinds_fold_as_before",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F16",
+   "what": "an epic split on a seeded row keeps the engine key right",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_an_epic_split_on_a_seeded_row_keeps_the_engine_key_right",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F17",
+   "what": "the live write equals the replay for an epic row",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.LedgerPaths.test_the_live_write_equals_the_replay_for_an_epic_row",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F18",
+   "what": "selfcheck and rebuild give no differences for a ledger with an epic split",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.LedgerPaths.test_selfcheck_and_rebuild_give_no_differences_for_a_ledger_with_an_epic_split",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F19",
+   "what": "a hand edit of epic split in the state is found",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.LedgerPaths.test_a_hand_edit_of_epic_split_in_the_state_is_found",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  }
+ ]
+}
