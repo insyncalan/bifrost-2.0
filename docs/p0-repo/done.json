@@ -1,0 +1,56 @@
+{
+ "phase": "P0",
+ "contract": "docs/implementation-plan.md, P0, Done list; one missed item fails the phase",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "D1",
+   "what": "CI job on Ubuntu: the engine suite exits 0 with 0 failed",
+   "command": "gh run view 45964700353 -R insyncalan/bifrost-2.0 --log | grep -E 'OK suite|SMOKE OK'  (the job runs `bash engine/smoke.sh`, which runs run_tests.py once)",
+   "expected": "job conclusion success; a line 'OK suite: Ran N tests ... OK' with no failures or errors",
+   "passes": true,
+   "checked": {
+    "head": "51cc82d",
+    "at": "27-11-2026 12:32 Dubai",
+    "output": "Bifrost CI run 45964700353 on main 51cc82dc (success, job engine, 27-11 08:18Z): 'OK suite: Ran 3327 tests in 320.454s OK (skipped=17, expected failures=2)'. LIMIT: the plan says `python3 run_tests.py`; the workflow runs it inside smoke.sh (same suite once), not as its own step."
+   }
+  },
+  {
+   "id": "D2",
+   "what": "bash engine/smoke.sh prints SMOKE OK",
+   "command": "gh run view 45964700353 -R insyncalan/bifrost-2.0 --log | grep 'SMOKE OK'",
+   "expected": "one line SMOKE OK, exit 0 of the Smoke step",
+   "passes": true,
+   "checked": {
+    "head": "51cc82d",
+    "at": "27-11-2026 12:32 Dubai",
+    "output": "Bifrost CI run 45964700353 on main 51cc82dc (success, job engine, 27-11 08:18Z): 'OK route: Ran 1 test in 0.057s OK' then 'SMOKE OK'; step 'Smoke (runs the engine suite once, the route test and the diagram check)' = success. LIMIT: read from CI on Ubuntu; not re-run by hand here (Rule: agents never hand-run the whole suite)."
+   }
+  },
+  {
+   "id": "D3",
+   "what": "the 9 macOS-only failures (non-UTF-8 and over-long file names, link loops) pass on Ubuntu",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_lang_x2_one_source_26_11e tests.test_cli_importer_25_11 tests.test_reader_0743_25_11 tests.test_9_4_26_11",
+   "expected": "OK, 0 failures, 0 errors (README lists these 4 files as the 9)",
+   "passes": true,
+   "checked": {
+    "head": "51cc82d",
+    "at": "27-11-2026 12:32 Dubai",
+    "output": "Linux (Ubuntu box): 'Ran 137 tests in 106.752s | OK (skipped=2)'. The 2 skips are test_a_dry_run_on_the_import_of_24_11_as_it_is_stored and test_the_import_of_24_11_is_answered_with_the_reason ('the import of 24-11 is not on this box'), not file-name tests. Also green in the full CI run above. LIMIT: the README names the 4 files, not the 9 test ids; I did not map each of the 9 to a test id."
+   }
+  },
+  {
+   "id": "D4",
+   "what": "node --version gives the pinned version (.nvmrc 24.22.1) on the Mac, the tower, each lead box and in CI",
+   "command": "node --version on each box; CI: gh run view 45964700353 -R insyncalan/bifrost-2.0 --log | grep 'v24.22.1'",
+   "expected": "v24.22.1 on every one, output of each recorded",
+   "passes": false,
+   "checked": {
+    "head": "51cc82d",
+    "at": "27-11-2026 12:32 Dubai",
+    "output": "CI: 'node: v24.22.1' and 'Node version (recorded)' v24.22.1 (run 45964700353). This build box (Cap, Linux): /usr/local/bin/node = v24.22.1. Reader's box (reported by the reader at 27-11 12:36 Dubai, not run by this builder): node --version = v24.22.1.",
+    "reason": "NOT DONE: the Mac, the tower and the other lead boxes (the other builders' boxes and the head's box) have no recorded node --version in this repo or in the comms files I searched (NOT CHECKED, not 'fine'); the README Mac install note exists but no output. Recorded so far: CI, this builder's box, the reader's box. Flips to true when each remaining box's `node --version` output is recorded here."
+   }
+  }
+ ]
+}
