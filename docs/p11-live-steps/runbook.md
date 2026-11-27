@@ -1,0 +1,45 @@
+# P11 live steps B1 to B7: runbook (draft, local; nothing here is run by this file)
+
+Source: `docs/p11-cutover/steps.md` sections B and C. Script: `engine/tools/cutover_day.py` (three subcommands, dry by default). Every command is run from the repo root.
+
+## What the script does and does not do
+- Dry by default: without `--run` a subcommand prints what it would do and writes nothing.
+- With `--run` it writes only under `--work`, a scratch folder the caller names. It refuses a `--work` that is the ledger's own folder or inside it.
+- The ledger named is only read (copied). Every dume command runs on a copy inside `--work`. There is no `--apply`: the import (B4) is not in this script.
+- Each check prints `OK`, `FAIL` or `NOT CHECKED`, then the command and its exit code. A command that errors is `NOT CHECKED`, never `OK`.
+- Exit: 0 all OK; 1 a FAIL; 2 anything NOT CHECKED, a refusal, a bad argument.
+
+## The order
+| # | step | who | scripted? | what it prints |
+|---|---|---|---|---|
+| B1 | A1 to A4 read on the day's files; the Active Sprint export row count written down | builder, reader checks | partly: A1, A3 and A4 have their own commands in `steps.md`; the export count is read by `b5-check --count-file` later | A1 one JSON line a day; A3 `Ran 1 test, OK`; A4 three exit codes |
+| B2 | Writers stopped: Keeper cron and the old ledger's writers off | Jarvis | LIVE, not scripted | nothing from here |
+| B3 | Copy kept: ledger file AND `.backup.jsonl`, dume checksum written down | Jarvis / Wanda | `b3-copy` | the copy folder, the dume checksum, `OK b3-copy ...` |
+| B4 | Import `python3 -m bifrost.cutover LEDGER.db active-sprint.json --apply` | builder, on Wanda's word | LIVE, not scripted (needs `bifrost/cutover.py`, PR 8) | the importer's own lines |
+| B5 | Row count equals the list; rebuild, selfcheck, verify-backup exit 0 | reader | `b5-check` | four lines: row count, rebuild, selfcheck, verify-backup |
+| B6 | Tower dashboards and pipeline view read the new ledger, each looked at once | Jarvis names the runner, Wanda verifies | LIVE, not scripted | by eye against dume counts: NOT CHECKED by any script |
+| B7 | Alan signs the cutover record | Alan | LIVE, not scripted | nothing |
+| C2-C3 | Rollback (before B7): put back both kept files, checksum equals B3, checks exit 0 | Jarvis | `rollback-put-back` on a scratch ledger only | four lines: checksum, selfcheck, verify-backup, rebuild |
+
+C1 (stop the clock) and C4 (old ledger writable, Keeper cron back) are LIVE and belong to the owners of those boxes.
+
+## Commands (copy and paste; replace the capitals)
+```
+# B3, dry first, then for real into a scratch folder
+python3 engine/tools/cutover_day.py b3-copy LEDGER.db --work SCRATCH
+python3 engine/tools/cutover_day.py b3-copy LEDGER.db --work SCRATCH --run
+# write down the checksum it prints (also in SCRATCH/kept/MANIFEST.json)
+
+# B5, after the import (B4, live)
+python3 engine/tools/cutover_day.py b5-check LEDGER.db --count-file active-sprint.json --work SCRATCH --run
+
+# C2-C3, drilled on a scratch copy of the ledger inside SCRATCH (never the live file)
+python3 engine/tools/cutover_day.py rollback-put-back --kept SCRATCH/kept --target SCRATCH/scratch/ledger.db --work SCRATCH --run
+```
+`--count-file` is the Active Sprint export (a JSON list, its length is the count) or a file holding just the number. `rollback-put-back` refuses a target outside `--work`: on the day, the real put back (C2) is done by hand by Jarvis with the two kept files, then `dume checksum`, `selfcheck`, `verify-backup`, `rebuild` are read as in B5.
+
+## LIMIT
+- Tested only on scratch ledgers made with the repo's Gateway in a temp folder. Not run on a real box, the real ledger or the real Active Sprint list.
+- A copy of a ledger file while a writer has it open was NOT tested; B2 exists for that. A `-wal` file next to the ledger is copied too, but that case is not drilled.
+- `b5-check` checks a copy of the ledger, taken at that moment: a write after the copy is not seen.
+- The live steps B2, B4, B6, B7 and C1, C4 are named, not written out.

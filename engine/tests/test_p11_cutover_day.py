@@ -113,7 +113,7 @@ class B5Check(Base):
         src_before = tree(self.src)
         code, out, err = self.check(self.counts(3))
         lines = [l for l in out.splitlines() if l.split(" ", 1)[0] in ("OK", "FAIL", "NOT")]
-        self.assertEqual((code, len(lines), [l.split(" ")[0] for l in lines], tree(self.src)), (0, 5, ["OK"] * 5, src_before), out + err)
+        self.assertEqual((code, len(lines), [l.split(" ")[0] for l in lines], tree(self.src)), (0, 4, ["OK"] * 4, src_before), out + err)
         self.assertTrue(any("rebuild" in l and "exit 0" in l for l in lines), lines)
         self.assertTrue(any("verify-backup" in l and "exit 0" in l for l in lines), lines)
 
@@ -133,7 +133,7 @@ class B5Check(Base):
     def test_a_command_that_errors_is_not_checked_never_ok(self):
         code, out, _ = self.check(self.counts(3), "--python", str(self.root / "no-python"))
         got = [l for l in out.splitlines() if l.startswith("NOT CHECKED")]
-        self.assertEqual((code, len(got)), (2, 4), out)                                          # the four dume commands; the row count needs no command
+        self.assertEqual((code, len(got)), (2, 3), out)                                          # the three dume commands; the row count needs no command
         self.assertFalse([l for l in out.splitlines() if l.startswith("OK") and ("rebuild" in l or "selfcheck" in l or "verify-backup" in l)], out)
 
     def test_a_file_that_is_not_a_ledger_is_not_checked(self):
@@ -143,14 +143,13 @@ class B5Check(Base):
         code, out, _ = self.run_tool("b5-check", bad, "--count-file", self.counts(3), "--work", self.work, "--run")
         self.assertEqual(code, 2, out)
         self.assertIn("NOT CHECKED", out)
-        self.assertNotIn("\nOK", "\n" + out.replace("OK 0", ""), out)
+        self.assertFalse([l for l in out.splitlines() if l.startswith("OK")], out)
 
     def test_a_backup_that_is_ahead_of_the_ledger_is_fail_on_verify_backup(self):
         import shutil
         old = self.root / "old"
         old.mkdir()
         shutil.copy2(self.ledger, old / "ledger.db")                                             # 3 events
-        self.make(self.ledger, 3)
         gw = self.dume.Gateway(str(self.ledger), now=lambda: 1795000100)
         gw.append({"ticket": "9", "seq": 1, "source": "engine", "source_id": "t-9", "event": {"kind": "TICKET_CREATED"}, "stage": 0, "actor": "dume-bot",
                    "role": "Engine", "ts": 1795000009})
@@ -166,6 +165,14 @@ class B5Check(Base):
         self.assertEqual(self.check(self.root / "no-list.json")[0], 2)
         self.assertEqual(self.run_tool("b5-check", self.ledger, "--count-file", self.counts(3), "--work", self.src, "--run")[0], 2)
         self.assertEqual({k: v for k, v in tree(self.root).items() if not k.startswith("list.json")}, {k: v for k, v in before.items() if not k.startswith("list.json")})
+
+    def test_a_missing_backup_file_is_not_checked_and_no_new_one_is_made(self):
+        (self.src / "ledger.db.backup.jsonl").unlink()
+        counts = self.counts(3)
+        before = tree(self.root)
+        code, out, _ = self.check(counts)
+        self.assertEqual((code, tree(self.root)), (2, before), out)
+        self.assertFalse([l for l in out.splitlines() if l.startswith("OK")], out)
 
     def test_dry_writes_nothing_and_names_the_commands(self):
         counts = self.counts(3)
