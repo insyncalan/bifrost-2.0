@@ -40,14 +40,17 @@ class Paged(Http):
 
     def __call__(self, method, url, headers, data=None):
         if url.endswith("/graphql"):
-            after = (data["variables"] or {}).get("after")
+            after = (data["variables"] or {}).get("after") if "after:$after" in data["query"] else None      # a query without the cursor always gets page 1, like GitHub
             page = {None: 0, "c1": 1, "c2": 2}[after]
             self.calls.append((method, url, headers.get("Authorization"), data))
             if page == self.bad or self.gdead:
                 return 500, None, None
             nodes = cards(page * 100, min(250, page * 100 + 100))
             end = {0: "c1", 1: "c2", 2: None}[page]
-            return 200, None, {"data": {"user": {"projectV2": {"items": {"nodes": nodes, "pageInfo": {"hasNextPage": end is not None, "endCursor": end}}}}}}
+            items = {"nodes": nodes}
+            if "pageInfo" in data["query"]:      # it answers only what the query asks for
+                items["pageInfo"] = {"hasNextPage": end is not None, "endCursor": end}
+            return 200, None, {"data": {"user": {"projectV2": {"items": items}}}}
         if "/projectsV2/" in url:
             self.calls.append((method, url, headers.get("Authorization"), data))
             k = int(url.split("&page=")[1]) - 1

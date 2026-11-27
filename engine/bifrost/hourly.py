@@ -15,7 +15,7 @@ from .collector import Collector, EtagPoller
 
 API = "https://api.github.com"
 MAX_PAGES = 50       # 5000 cards: beyond it the board is NOT CHECKED, not cut
-QUERY = ('query($owner:String!,$n:Int!){user(login:$owner){projectV2(number:$n){items(first:100){nodes{content{... on Issue{number title} ... on PullRequest{number title}} '
+QUERY = ('query($owner:String!,$n:Int!,$after:String){user(login:$owner){projectV2(number:$n){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number title} ... on PullRequest{number title}} '
          'status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} release:fieldValueByName(name:"Release"){... on ProjectV2ItemFieldTextValue{text}}}}}}}')
 
 
@@ -54,18 +54,19 @@ class Transport:
         raise OSError("board has more than %s pages: not read in full" % MAX_PAGES)      # an incomplete board is never 'the board'
 
     def _board_rest(self):
+        """The failover reads ONE page: GitHub's Projects REST list pages by cursors in the Link header, which this transport does not read (NOT CHECKED against the docs
+        answer). A full page (100) may be a cut board: not read in full -> OSError -> board None."""
+        st, _, body = self.http("GET", API + "/users/%s/projectsV2/%s/items?per_page=100" % (self.owner, self.project), self.h)
+        if st != 200 or body is None:
+            raise OSError("rest status %s" % st)
+        if len(body) >= 100:
+            raise OSError("rest board page is full: more cards may exist, not read in full")
         out = []
-        for page in range(1, MAX_PAGES + 1):
-            st, _, body = self.http("GET", API + "/users/%s/projectsV2/%s/items?per_page=100&page=%s" % (self.owner, self.project, page), self.h)
-            if st != 200 or body is None:
-                raise OSError("rest status %s" % st)
-            for it in body:      # LIMIT: this field shape is read from the API docs, not from a real answer (NOT CHECKED)
-                f = {x.get("name"): x.get("value") for x in it.get("fields") or []}
-                c = it.get("content") or {}
-                out.append({"number": c.get("number"), "title": c.get("title"), "status": (f.get("Status") or {}).get("name"), "release": f.get("Release")})
-            if len(body) < 100:
-                return out
-        raise OSError("board has more than %s pages: not read in full" % MAX_PAGES)
+        for it in body:      # LIMIT: this field shape is read from the API docs, not from a real answer (NOT CHECKED)
+            f = {x.get("name"): x.get("value") for x in it.get("fields") or []}
+            c = it.get("content") or {}
+            out.append({"number": c.get("number"), "title": c.get("title"), "status": (f.get("Status") or {}).get("name"), "release": f.get("Release")})
+        return out
 
     def board(self):
         return live_reads.board_read(self._board_graphql, self._board_rest)
