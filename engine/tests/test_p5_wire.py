@@ -144,5 +144,47 @@ class Wired(unittest.TestCase):
         self.assertEqual((code, [e["event"]["result"] for e in printed]), (0, ["pass"]))
 
 
+    def rejected(self):
+        return self.gw.con.execute("SELECT count(*) FROM rejected").fetchone()[0]
+
+    def test_an_answer_the_queue_refuses_is_not_a_pass(self):
+        """Review finding 1: a second entry check of the same second with other facts has the same id; the outbox refuses it, and then no branch is ordered."""
+        self.put("READY_PASSED", T0 - 5, 1)
+        self.call(self.build.main, self.path, "entry", self.file("two.json", self.entry_facts(owners=["Cap", "Banner"])), "--now", T0, "--queue")
+        code, _ = self.call(self.build.main, self.path, "entry", self.file("one.json", self.entry_facts()), "--now", T0, "--queue")
+        self.assertEqual(code, 2)                                                                # not queued: it did not run to the end
+        self.assertNotIn("BRANCH_ORDERED", [k for k, _ in self.take_in(T0)])
+
+    def test_the_round_limit_counts_what_waits_in_the_outbox_and_is_said_once(self):
+        """Review findings 2 and 3: five refused exits with no replay between them: the limit at the third, one escalation, nothing in the refused list."""
+        self.put("BRANCH_CREATED", T0, 2, branch="row-1712", base=self.base)
+        head = "a" * 40
+        facts = self.file("exit.json", {"ticket": "1712", "head": head, "base_sha": self.base, "ready_for_qa": {"head": head, "pr": 2500, "ticket": "1712"},
+                                        "named_tests": NAMED, "tests_in_change": NAMED, "base_run": {"sha": self.base, "results": {t: "fail" for t in NAMED}},
+                                        "scan": {"head": head, "result": "clean"}})
+        said = []
+        for n in range(1, 6):
+            code, printed = self.call(self.build.main, self.path, "exit", facts, "--pre-ci", self.at("pre-ci"), "--now", T0 + n * 60, "--queue")
+            self.assertEqual(code, 1, n)
+            said.append([e["event"]["kind"] for e in printed].count("BUILD_ROUND_LIMIT_HIT"))
+        self.assertEqual(said, [0, 0, 1, 0, 0])
+        self.assertEqual([k for k, _ in self.take_in(T0 + 600)].count("BUILD_ROUND_LIMIT_HIT"), 1)
+        self.assertEqual(self.rejected(), 0)
+
+    def test_what_cannot_be_read_exits_2_and_queues_nothing(self):
+        """Review findings 5 and 6: an option with no value does not take the next option as its value; facts of the wrong shape are not a refusal."""
+        self.put("BRANCH_CREATED", T0, 2, branch="row-1712", base=self.base)
+        head = "a" * 40
+        good = {"ticket": "1712", "head": head, "named_tests": NAMED}
+        runs = [(self.build.main, self.path, "exit", self.file("e.json", good), "--pre-ci", "--queue"),
+                (self.build.main, self.path, "exit", self.file("e.json", good), "--now", T0, "--now", T0 + 1, "--queue"),
+                (self.build.main, self.path, "exit", self.file("list.json", dict(good, ticket=["1712"])), "--queue"),
+                (self.build.main, self.path, "entry", self.file("q.json", dict(self.entry_facts(), queue=[1])), "--now", T0, "--queue"),
+                (self.sweep.main, self.path, "--now", T0, "--repo", self.repo, "--bundles", "--queue")]
+        for run in runs:
+            self.assertEqual(self.call(*run)[0], 2, run[2:])
+        self.assertEqual(self.waiting(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

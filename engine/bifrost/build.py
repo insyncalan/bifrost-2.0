@@ -270,34 +270,35 @@ def round_limit(ticket, events, build, ts):
 
 
 def _rounds(ledger, ticket, env):
-    """-> (the ticket's event bodies since its branch was cut, with this one last; what names this build). An event of the same id already in the ledger is not counted twice."""
-    from . import dume
+    """-> (the ticket's event bodies since its branch was cut, then what still waits in the outbox, then this one; what names this build). An event of the
+    same id already there is not counted twice. LIMIT: what waits in the outbox is counted whatever build it is of."""
+    eid = _dume().event_id(env)
     con = _sweep.open_read_only(ledger)
     try:
         cut = con.execute("SELECT id FROM event_log WHERE ticket = ? AND kind = 'BRANCH_CREATED' ORDER BY id DESC LIMIT 1", (ticket,)).fetchone()
-        rows = con.execute("SELECT body FROM event_log WHERE ticket = ? AND id > ? AND event_id != ? ORDER BY id", (ticket, cut["id"] if cut else 0, dume.event_id(env))).fetchall()
+        rows = con.execute("SELECT body FROM event_log WHERE ticket = ? AND id > ? AND event_id != ? ORDER BY id", (ticket, cut["id"] if cut else 0, eid)).fetchall()
+        waits = con.execute("SELECT payload FROM outbox WHERE ticket = ? AND status = 'pending' AND idem_key != ? ORDER BY id", (ticket, eid)).fetchall()
     finally:
         con.close()
-    return [json.loads(r["body"]) for r in rows] + [env["event"]], cut["id"] if cut else 0
+    return [json.loads(r["body"]) for r in rows] + [json.loads(r["payload"])["event"] for r in waits] + [env["event"]], cut["id"] if cut else 0
+
+
+def _dume():
+    from . import dume                                                 # here, not at the top: dume.py is the writer, this module only makes envelopes
+    return dume
 
 
 def main(argv=None):
     """python3 -m bifrost.build <ledger file> entry|exit <facts file> [--now SECONDS] [--pre-ci FOLDER] [--queue]: one check, from a JSON file of gathered facts
     (the keys entry_check and exit_check read; entry also needs main_sha, the latest main). Prints the envelopes for Dum-E, one a line. Exit 0 = passed,
     1 = refused (the envelope says why), 2 = it could not run. --pre-ci: the pre-CI record of exactly this head is read from that folder (exit only; it replaces a
-    pre_ci in the file). A refused exit that is the third failed round of this build adds BUILD_ROUND_LIMIT_HIT. --queue: each envelope is put in the outbox of
-    the ledger file, where `python3 -m bifrost.dume <ledger file> replay` takes it in; without it nothing is written."""
+    pre_ci in the file). A refused exit that is the third failed round of this build adds BUILD_ROUND_LIMIT_HIT, once per build (rounds in the ledger and
+    rounds still waiting in the outbox both count). --queue: each envelope is put in the outbox of the ledger file, where `python3 -m bifrost.dume <ledger file>
+    replay` takes it in; without it nothing is written. An envelope the outbox refuses (the same check of the same second with other facts) is exit 2 and
+    nothing after it is queued. The time is --now, or the clock: a `now` in the facts file is not used."""
     import time
-    args, opts, plain = list(sys.argv[1:] if argv is None else argv), {}, []
-    while args:
-        a = args.pop(0)
-        if a in ("--now", "--pre-ci") and args:
-            opts[a] = args.pop(0)
-        elif a == "--queue":
-            opts[a] = True
-        else:
-            plain.append(a)
     try:
+        plain, opts = _sweep.options(sys.argv[1:] if argv is None else argv, ("--now", "--pre-ci"))
         if len(plain) != 3 or plain[1] not in ("entry", "exit") or ("--pre-ci" in opts and plain[1] != "exit"):
             raise ValueError("usage: python3 -m bifrost.build <ledger file> entry|exit <facts file> [--now SECONDS] [--pre-ci FOLDER] [--queue]")
         ledger, what = plain[0], plain[1]
@@ -314,7 +315,7 @@ def main(argv=None):
             check = entry_check(dict(f, now=now))
             envs = entry_envelopes(f["ticket"]["id"], check, f["main_sha"], now)
         else:
-            if not f.get("ticket") or not _sha(f.get("head")):
+            if not (isinstance(f.get("ticket"), (str, int)) and not isinstance(f["ticket"], bool) and str(f["ticket"])) or not _sha(f.get("head")):
                 raise ValueError("exit facts need ticket and head (the full sha the done signal names)")
             if "--pre-ci" in opts:
                 f = dict(f, pre_ci=pre_ci_record(opts["--pre-ci"], f["head"]))
@@ -323,13 +324,12 @@ def main(argv=None):
             if check["result"] == "fail":
                 events, cut = _rounds(ledger, str(f["ticket"]), envs[0])
                 limit = round_limit(str(f["ticket"]), events, cut, now)
-                envs += [limit] if limit else []
+                envs += [limit] if limit and not any(e.get("kind") == "BUILD_ROUND_LIMIT_HIT" for e in events) else []
         for env in envs:
             if opts.get("--queue"):
-                from . import dume
-                dume.queue_out(ledger, env, now)
+                _sweep.queue(ledger, env, now)
             print(json.dumps(env, sort_keys=True, ensure_ascii=False))
-    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as e:
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, sqlite3.Error) as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         return 2
     return 0 if check["result"] == "pass" else 1
