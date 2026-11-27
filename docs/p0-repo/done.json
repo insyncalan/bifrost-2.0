@@ -56,32 +56,32 @@
    "what": "engine/, run_tests.py and the xstate lock are in this repo and listed as copied from the bundle",
    "command": "git ls-files --error-unmatch engine/run_tests.py engine/xstate/package.json engine/xstate/package-lock.json && grep -c 'engine/run_tests.py' docs/copied-files.tsv",
    "expected": "exit 0: three paths printed, then 1 (run_tests.py has one row in docs/copied-files.tsv). LIMIT: proves presence and the copy record, not that the tree equals OLD master 21c0664",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:21 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: 3 paths printed, grep count 1, exit 0; LIMIT: proves presence and the copy record, not that the tree equals OLD master 21c0664)"
   },
   {
    "id": "P0-02",
    "what": ".gitignore ignores node_modules and __pycache__",
    "command": "git check-ignore -q zz/node_modules/x && git check-ignore -q zz/__pycache__/a.txt",
    "expected": "exit 0, no output; exit 1 if either the node_modules or the __pycache__ ignore pattern is missing (&& stops at the first miss). For the pattern text run `git check-ignore -v` on the same two paths: '.gitignore:1:node_modules/' and '.gitignore:2:__pycache__/'",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:21 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: exit 0, check-ignore -v shows .gitignore:1 node_modules/ and .gitignore:2 __pycache__/; LIMIT: proves the two ignore patterns only)"
   },
   {
    "id": "P0-05",
    "what": "smoke.sh reads the load on Linux (/proc/loadavg) and macOS (sysctl vm.loadavg), refuses at the limit, and no longer names CHECKLIST.md",
    "command": "! grep -q CHECKLIST engine/smoke.sh && grep -c 'sysctl\\|/proc/loadavg' engine/smoke.sh && cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_smoke_14",
    "expected": "exit 0: grep count 2, then 'Ran N tests ... OK' (incl. test_over_the_load_limit_nothing_is_run: load 16 gives exit 3, 15 gives 0). LIMIT: the macOS sysctl branch is present in the script but not run on a Mac",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:21 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: grep count 2, Ran 13 tests, OK; LIMIT: the macOS sysctl branch is present in the script but not run on a Mac)"
   },
   {
    "id": "P0-06",
    "what": "the 2 archive asserts and test_smoke_14 pass in this repo (point at this repo's files)",
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_smoke_14 tests.test_fold_stage5_24_11.TheStageIds.test_derived_5_is_retired_and_archived_not_deleted tests.test_rulesets_1_9_2",
    "expected": "OK, 0 failures, 0 errors; archive/rulesets-24-11/DERIVED_5.json is found by both asserts",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:21 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: Ran 35 tests, OK; LIMIT: does not prove anything beyond these asserts finding the archive file in this repo)"
   },
   {
    "id": "P0-03",
