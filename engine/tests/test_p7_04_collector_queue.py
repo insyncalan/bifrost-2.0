@@ -126,6 +126,21 @@ class CollectorQueue(unittest.TestCase):
             e = merged_event(events(Raw(hostile), n))
             self.assertEqual((e["tested_sha"], e["outside_pipeline"], e["sha_mismatch"]), (None, True, True), n)
 
+    def test_tests_passed_on_a_non_queue_branch_stays_ci_result(self):
+        raw = Raw(self.d)
+        for branch in ("team-cap-p7-04-27-11", "feature/x", None):
+            item = tests_passed_item(raw, 2507)
+            item["payload"]["check_run"]["check_suite"]["head_branch"] = branch
+            item["payload"]["check_run"]["app"] = {"slug": "github-actions"}
+            out = []
+            Collector(out.append).ingest(item)
+            self.assertEqual([e["name"] for e in out], ["CI_RESULT"], branch)
+
+    def test_tests_passed_on_the_queue_branch_is_mergify_result(self):
+        out = []
+        Collector(out.append).ingest(tests_passed_item(Raw(self.d), 2507))
+        self.assertEqual([e["name"] for e in out], ["MERGIFY_RESULT"])
+
 
 def raw_sha(key, sha8):
     return key.startswith(sha8)
