@@ -14,6 +14,7 @@ from . import dume, drift_job, live_reads
 from .collector import Collector, EtagPoller
 
 API = "https://api.github.com"
+MAX_PAGES = 50       # 5000 cards: beyond it the board is NOT CHECKED, not cut
 QUERY = ('query($owner:String!,$n:Int!){user(login:$owner){projectV2(number:$n){items(first:100){nodes{content{... on Issue{number title} ... on PullRequest{number title}} '
          'status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} release:fieldValueByName(name:"Release"){... on ProjectV2ItemFieldTextValue{text}}}}}}}')
 
@@ -25,6 +26,8 @@ def urllib_http(method, url, headers, data=None):
             return r.status, r.headers.get("ETag"), json.loads(r.read() or "null")
     except urllib.error.HTTPError as e:
         return e.code, None, None
+    except (urllib.error.URLError, OSError, ValueError):      # a timeout, a refused connection, a body that is not JSON: an unread answer, never an exit with a traceback
+        return 599, None, None
 
 
 class Transport:
@@ -37,25 +40,46 @@ class Transport:
         return self.http("GET", API + path, dict(self.h, **headers))
 
     def _board_graphql(self):
-        st, _, body = self.http("POST", API + "/graphql", self.h, {"query": QUERY, "variables": {"owner": self.owner, "n": self.project}})
-        if st != 200 or not body or body.get("errors"):
-            raise OSError("graphql status %s" % st)
-        return [{"number": n["content"]["number"], "title": n["content"]["title"], "status": (n.get("status") or {}).get("name"), "release": (n.get("release") or {}).get("text")}
-                for n in body["data"]["user"]["projectV2"]["items"]["nodes"] if n.get("content")]
+        out, after = [], None
+        for _ in range(MAX_PAGES):
+            st, _, body = self.http("POST", API + "/graphql", self.h, {"query": QUERY, "variables": {"owner": self.owner, "n": self.project, "after": after}})
+            if st != 200 or not body or body.get("errors"):
+                raise OSError("graphql status %s" % st)
+            items = body["data"]["user"]["projectV2"]["items"]
+            out += [{"number": n["content"]["number"], "title": n["content"]["title"], "status": (n.get("status") or {}).get("name"), "release": (n.get("release") or {}).get("text")}
+                    for n in items["nodes"] if n.get("content")]
+            if not items["pageInfo"]["hasNextPage"]:
+                return out
+            after = items["pageInfo"]["endCursor"]
+        raise OSError("board has more than %s pages: not read in full" % MAX_PAGES)      # an incomplete board is never 'the board'
 
     def _board_rest(self):
-        st, _, body = self.http("GET", API + "/users/%s/projectsV2/%s/items?per_page=100" % (self.owner, self.project), self.h)
-        if st != 200 or body is None:
-            raise OSError("rest status %s" % st)
         out = []
-        for it in body:      # LIMIT: this field shape is read from the API docs, not from a real answer (NOT CHECKED)
-            f = {x.get("name"): x.get("value") for x in it.get("fields") or []}
-            c = it.get("content") or {}
-            out.append({"number": c.get("number"), "title": c.get("title"), "status": (f.get("Status") or {}).get("name"), "release": f.get("Release")})
-        return out
+        for page in range(1, MAX_PAGES + 1):
+            st, _, body = self.http("GET", API + "/users/%s/projectsV2/%s/items?per_page=100&page=%s" % (self.owner, self.project, page), self.h)
+            if st != 200 or body is None:
+                raise OSError("rest status %s" % st)
+            for it in body:      # LIMIT: this field shape is read from the API docs, not from a real answer (NOT CHECKED)
+                f = {x.get("name"): x.get("value") for x in it.get("fields") or []}
+                c = it.get("content") or {}
+                out.append({"number": c.get("number"), "title": c.get("title"), "status": (f.get("Status") or {}).get("name"), "release": f.get("Release")})
+            if len(body) < 100:
+                return out
+        raise OSError("board has more than %s pages: not read in full" % MAX_PAGES)
 
     def board(self):
         return live_reads.board_read(self._board_graphql, self._board_rest)
+
+    def _open_prs(self, repo):
+        out = []
+        for page in range(1, MAX_PAGES + 1):
+            st, _, prs = self.http("GET", API + "/repos/%s/pulls?state=open&per_page=100&page=%s" % (repo, page), self.h)
+            if st != 200 or prs is None:
+                return None
+            out += prs
+            if len(prs) < 100:
+                return out
+        return None
 
     def github_facts(self, since):
         facts = live_reads.github_facts(self.poller, self.repos, since)
@@ -64,9 +88,9 @@ class Transport:
         hour = int(since) // 3600
         un = self.state.setdefault("unknown", {})
         for repo in self.repos:
-            st, _, prs = self.http("GET", API + "/repos/%s/pulls?state=open&per_page=100" % repo, self.h)
-            if st != 200 or prs is None:
-                continue        # the conflict check for this repo did not run: no fact, and run_hour's own lines say nothing about it (LIMIT)
+            prs = self._open_prs(repo)
+            if prs is None:
+                return None      # the open-PR list could not be read in full: the whole GitHub read is NOT CHECKED this hour
             got = live_reads.mergeable_items(self.poller, repo, prs, hour, un.setdefault(repo, {}))
             c = Collector(facts.append)
             for item in got["items"]:

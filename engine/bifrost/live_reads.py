@@ -64,6 +64,8 @@ def github_facts(poller, repos, since, pages=3, plan_repo="insyncalan/clark-plan
                                   "payload": dict(ev.get("payload") or {}, repository={"full_name": repo}, sender=ev.get("actor"))}))
             if len(body) < 100 or _epoch(body[-1]["created_at"]) < since:
                 break
+            if page == pages:      # the last page we read is full and still inside the window: events we never read -> not checked, never a silent cut
+                return None
     facts = []
     c = Collector(facts.append, plan_repo=plan_repo)
     for _, item in sorted(found, key=lambda x: x[0]):

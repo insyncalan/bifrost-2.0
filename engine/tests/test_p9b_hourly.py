@@ -50,14 +50,14 @@ class Paged(Http):
             return 200, None, {"data": {"user": {"projectV2": {"items": {"nodes": nodes, "pageInfo": {"hasNextPage": end is not None, "endCursor": end}}}}}}
         if "/projectsV2/" in url:
             self.calls.append((method, url, headers.get("Authorization"), data))
-            k = int(url.split("page=")[1]) - 1
+            k = int(url.split("&page=")[1]) - 1
             if k == self.rest_bad:
                 return 500, None, None
             return 200, None, [{"content": c["content"], "fields": [{"name": "Status", "value": {"name": "3 Build"}}, {"name": "Release", "value": "1.4"}]}
                                for c in cards(k * 100, min(250, k * 100 + 100))]
         if "/pulls?" in url:
             self.calls.append((method, url, headers.get("Authorization"), data))
-            return 200, None, ([{"number": i, "state": "open", "labels": []} for i in range(100)] if "page=1" in url else [{"number": 100 + i, "state": "open", "labels": []} for i in range(5)])
+            return 200, None, ([{"number": i, "state": "open", "labels": []} for i in range(100)] if url.endswith("&page=1") else [{"number": 100 + i, "state": "open", "labels": []} for i in range(5)])
         return super().__call__(method, url, headers, data)
 
 
@@ -75,6 +75,14 @@ class Transports(unittest.TestCase):
         http = Paged()
         self.make(http).github_facts(T0 - 3600)
         self.assertTrue(any("/pulls?state=open&per_page=100&page=2" in u for m, u, a, d in http.calls))      # page 1 was full: page 2 is read
+
+
+class Real(unittest.TestCase):
+    def test_6_a_network_error_is_an_unread_answer_status_599_never_a_traceback(self):
+        import urllib.error
+        from unittest import mock
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("timed out")):
+            self.assertEqual(hourly.urllib_http("GET", "https://api.github.com/x", {}), (599, None, None))
 
 
 class Hourly(unittest.TestCase):
