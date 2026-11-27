@@ -1,5 +1,6 @@
-"""P7-14: the epic gate. A sub-ticket never enters QA or merges alone; an epic goes as a whole: only when every part is complete (ledger stage Merged or Released, epic_gate.COMPLETE_STAGES).
-Epic input = the `--epics` shape of P8-18: [{"epic": row, "parts": [{"row": row}]}]. Fed through dume.Gateway with engine_gate.decide_for(epics), a temporary ledger.
+"""P7-14: the epic gate (owner rulings 28-11 00:16). A sub-ticket never enters QA, is queued or requests merge alone; an epic goes as a whole: only when every part is complete (ledger stage 4, 5 or 6, epic_gate.COMPLETE_STAGES).
+A merge that already happened (MERGED event) is a fact: recorded, never refused, and epic_violations makes a 'violation:' line of it.
+Epic input = the EPIC_SPLIT events of the ledger (epic_gate.epics_from_ledger) in the shape [{"epic": row, "parts": [{"row": row}]}]. Fed through dume.Gateway with engine_gate.decide_for(epics), a temporary ledger.
 Run: cd engine && python3 -m unittest tests.test_p7_epic_gate"""
 import json
 import os
@@ -66,11 +67,13 @@ class Epic(unittest.TestCase):
     def test_2_sub_ticket_merge_refused(self):
         self.seed([("100", 2, "Epic - x"), ("101", 4, "part 1"), ("102", 5, "part 2")])
         gw = self.gate()
-        for kind in ("MERGE_QUEUED", "MERGED"):
-            got = self.send(gw, "101", kind)
-            self.assertEqual(got["status"], "rejected", (kind, got))
-            self.assertIn("sub-ticket of epic 100", got["reason"])
+        got = self.send(gw, "101", "MERGE_QUEUED")
+        self.assertEqual(got["status"], "rejected", got)
+        self.assertIn("sub-ticket of epic 100", got["reason"])
         self.assertEqual(gw.state("101")["stage"], 4)
+        got = self.send(gw, "101", "MERGED")                              # already happened: a fact, recorded, never refused (ruling 3)
+        self.assertEqual(got["status"], "accepted", got)
+        self.assertEqual(gw.state("101")["stage"], 5)
 
     def test_3_incomplete_epic_refused_qa_entry_and_merge_naming_open_children(self):
         self.seed([("100", 2, "Epic - x"), ("101", 5, "p1"), ("102", 2, "p2"), ("200", 4, "Epic - y")])
@@ -82,11 +85,11 @@ class Epic(unittest.TestCase):
         got = self.send(gw, "200", "MERGE_QUEUED")
         self.assertEqual(got["status"], "rejected", got)
         self.assertIn("open sub-tickets: 102", got["reason"])
-        got = self.send(gw, "200", "MERGED")
-        self.assertEqual(got["status"], "rejected", got)
+        got = self.send(gw, "200", "MERGED")                              # a fact: recorded, flagged by epic_violations
+        self.assertEqual(got["status"], "accepted", got)
 
     def test_4_epic_with_all_children_complete_is_allowed_other_gates_unchanged(self):
-        self.seed([("100", 2, "Epic - x"), ("101", 5, "p1"), ("102", 6, "p2")])
+        self.seed([("100", 2, "Epic - x"), ("101", 4, "p1"), ("102", 6, "p2")])
         gw = self.gate()
         got = self.qa(gw, "100")
         self.assertEqual(got["status"], "accepted", got)
@@ -140,6 +143,77 @@ class Epic(unittest.TestCase):
         gw = dume.Gateway(self.path, now=lambda: NOW, decide=engine_gate.decide, backup=False)
         self.addCleanup(gw.close)
         self.assertEqual(self.qa(gw, "101")["status"], "accepted")
+
+    def test_10_all_parts_at_stage_4_enter_qa_and_mixed_4_5_6_too(self):
+        self.seed([("100", 2, "Epic - x"), ("101", 4, "p1"), ("102", 4, "p2"), ("200", 2, "Epic - y"), ("201", 4, "q1"), ("202", 5, "q2"), ("300", 2, "Epic - z"), ("301", 6, "r1"), ("302", 4, "r2")])
+        gw = self.gate(EPICS + [{"epic": "200", "parts": [{"row": "201"}, {"row": "202"}]}, {"epic": "300", "parts": [{"row": "301"}, {"row": "302"}]}])
+        for e in ("100", "200", "300"):
+            self.assertEqual(self.qa(gw, e)["status"], "accepted", e)
+
+    def test_11_one_part_at_stage_3_refuses_the_epic_naming_it_only(self):
+        self.seed([("100", 2, "Epic - x"), ("101", 4, "p1"), ("102", 3, "p2")])
+        got = self.qa(self.gate(), "100")
+        self.assertEqual(got["status"], "rejected", got)
+        self.assertIn("open sub-tickets: 102:", got["reason"])
+        self.assertNotIn("101", got["reason"])
+
+    def test_12_a_part_alone_is_refused_at_qa_entry_queue_and_merge_request(self):
+        """MERGE_QUEUED (T19) is the queue and merge-request step: the transition list has no other event for it."""
+        self.seed([("100", 2, "Epic - x"), ("101", 2, "p1"), ("102", 4, "p2")])
+        gw = self.gate()
+        for t, kind in (("101", "BUILD_EXIT_CHECKED"), ("102", "MERGE_QUEUED")):
+            got = self.qa(gw, t) if kind == "BUILD_EXIT_CHECKED" else self.send(gw, t, kind)
+            self.assertEqual(got["status"], "rejected", (t, got))
+            self.assertIn("sub-ticket of epic 100", got["reason"])
+        self.assertEqual((gw.state("101")["stage"], gw.state("102")["stage"]), (2, 4))
+
+    def test_13_a_part_at_stage_4_is_not_refused_for_moves_inside_build_and_read(self):
+        self.seed([("100", 2, "Epic - x"), ("101", 3, "p1"), ("102", 4, "p2")])
+        gw = self.gate()
+        self.assertEqual(self.send(gw, "101", "QA_PASSED")["status"], "accepted")          # 3 -> 4: the read approval
+        self.assertEqual(gw.state("101")["stage"], 4)
+        self.assertEqual(self.send(gw, "102", "MERGE_FAILED")["status"], "accepted")       # 4 -> 4R
+        self.assertEqual(self.send(gw, "102", "REWORK_SUBMITTED", result="pass")["status"], "accepted")
+        self.assertEqual(self.send(gw, "102", "HEAD_CHANGED")["status"], "accepted")
+        self.assertEqual(gw.state("102")["stage"], 4)
+
+    def test_14_epic_violations_merged_part_is_recorded_and_flagged(self):
+        from bifrost import epic_gate
+        self.seed([("100", 2, "Epic - x"), ("101", 4, "p1"), ("102", 4, "p2")])
+        gw = self.gate()
+        self.assertEqual(self.send(gw, "101", "MERGED")["status"], "accepted")
+        self.assertEqual(gw.state("101")["stage"], 5)
+        self.assertEqual(epic_gate.epic_violations(self.path, EPICS), ["violation: part 101 of epic 100 merged alone"])
+
+    def test_15_epic_merged_whole_no_violation_and_with_part_below_4_violation(self):
+        from bifrost import epic_gate
+        self.seed([("100", 2, "Epic - x"), ("101", 4, "p1"), ("102", 5, "p2"), ("200", 4, "Epic - y"), ("201", 4, "q1"), ("202", 3, "q2")])
+        gw = self.gate()
+        self.assertEqual(self.send(gw, "100", "MERGED")["status"], "accepted")
+        self.assertEqual(self.send(gw, "101", "MERGED")["status"], "accepted")      # the epic's own transition carries its parts: after the epic's MERGED it is no violation
+        self.assertEqual(epic_gate.epic_violations(self.path, EPICS), [])
+        e2 = [{"epic": "200", "parts": [{"row": "201"}, {"row": "202"}]}]
+        self.assertEqual(self.send(gw, "200", "MERGED")["status"], "accepted")
+        self.assertEqual(epic_gate.epic_violations(self.path, EPICS + e2), ["violation: epic 200 merged with part 202 below stage 4"])
+
+    def test_16_epics_from_ledger_reads_the_last_epic_split_event_with_parts(self):
+        from bifrost import epic_gate
+        self.seed([("100", 2, "Epic - 2 Features x")])
+        gw = self.gate([])
+        self.send(gw, "100", "EPIC_SPLIT", epic="100", title="Epic - 1 Features x", parts=["101"])
+        self.send(gw, "100", "EPIC_SPLIT", epic="100", title="Epic - 2 Features x", parts=["101", "102"])
+        self.assertEqual(epic_gate.epics_from_ledger(self.path), [{"epic": "100", "title": "Epic - 2 Features x", "parts": [{"row": "101", "merged": False}, {"row": "102", "merged": False}]}])
+        self.assertEqual(epic_gate.epics_from_ledger(self.path, ["102"])[0]["parts"][1]["merged"], True)
+
+    def test_17_the_ledger_selfcheck_prints_the_violation_lines(self):
+        from bifrost import ledger_check
+        self.seed([("100", 2, "Epic - x"), ("101", 4, "p1"), ("102", 4, "p2")])
+        gw = self.gate()
+        self.send(gw, "101", "MERGED")
+        gw.close()
+        got = ledger_check.selfcheck(self.path, epics=EPICS)
+        self.assertIn("violation: part 101 of epic 100 merged alone", got["lines"])
+        self.assertEqual(got["code"], 1)
 
 
 if __name__ == "__main__":

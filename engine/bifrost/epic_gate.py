@@ -1,19 +1,24 @@
-"""P7-14, the epic gate: a split ticket is an EPIC (title 'Epic - <x Features> <original description>') plus sub-tickets. The epic goes to QA and to merge as a WHOLE.
-Refused here (P7 = QA-entry and merge; the cut refusal is P8-18, engine/release/cut_snapshot.py, same --epics shape):
-  - a SUB-TICKET (a row that is a part of an epic) entering QA or merging: 'sub-ticket of epic <id>: the epic goes as a whole'
-  - an EPIC entering QA or merging while a part is not complete, has no ledger row, or there are no parts.
-Input (LINK SOURCE OPEN: owner ruling needed): the same shape as `--epics FILE.json` of P8-18: [{"epic": <row id>, "parts": [{"row": <row id>}, ...]}]. A part's `merged` flag is NOT read:
-its stage comes from the ledger. An epic is a row named as `epic` in that list, or a ticket whose title starts 'Epic' + optional blanks + '-' (any case: 'epic - x' and 'Epic-x' count, fail closed;
-a title that does not say it, and is in no list, is no epic). COMPLETE_STAGES is the open ruling 'what is complete' (default: Merged 5, Released 6).
-Moves gated: BUILD_EXIT_CHECKED result pass (T13, QA-entry), MERGE_QUEUED (T19) and MERGED from stage 4 (T26). A hand merge from 1-3 (T27) is a fact, always recorded, never refused."""
+"""P7-14, the epic gate: a split ticket is an EPIC (title 'Epic - <x Features> <original description>') plus sub-tickets (parts). The epic goes to QA and to merge as ONE transition that carries all parts.
+Owner rulings 28-11 00:16:
+  - link source = the EPIC_SPLIT events of the ledger (epics_from_ledger below; the same shape as the P8-18 loader of PR 212, engine/release/cut_ready.py).
+  - COMPLETE = every part at ledger stage 4 (built, read-approved, ready) or beyond (5 merged, 6 released); none lower. COMPLETE_STAGES = (4, 5, 6).
+  - the COMMANDS are refused: BUILD_EXIT_CHECKED pass (T13, QA entry, stage 2 -> 3) and MERGE_QUEUED (T19, the queue and merge request; the transition list has no other event for it) for a part (any state) or for an epic that is not complete
+    (a part has no ledger row, is below stage 4, or there are no parts). Moves that stay inside build and read (QA_PASSED, MERGE_FAILED, REWORK_SUBMITTED, HEAD_CHANGED ...) are never gated.
+  - a merge that ALREADY HAPPENED (MERGED, T26/T27) is a FACT: recorded, never refused; epic_violations(db, epics) turns it into 'violation: ...' lines (read by ledger_check.selfcheck, the A4 report).
+Input: [{"epic": <row id>, "parts": [{"row": <row id>}, ...]}] (the --epics shape of P8-18). A part's `merged` flag is not read: its stage comes from the ledger.
+An epic is a row named as `epic` in that list, or a ticket whose title starts 'Epic' + optional blanks + '-' (any case, fail closed).
+The cut refusal is P8-18 (engine/release/cut_snapshot.py)."""
+import json
+import pathlib
 import re
+import sqlite3
 
-COMPLETE_STAGES = (5, 6)
+COMPLETE_STAGES = (4, 5, 6)
 _EPIC_TITLE = re.compile(r"^\s*epic\s*-", re.I)
 
 
 def _is_gated(kind, body, engine_state):
-    return (kind == "BUILD_EXIT_CHECKED" and body.get("result") == "pass") or kind == "MERGE_QUEUED" or (kind == "MERGED" and engine_state in ("4", "4R"))
+    return (kind == "BUILD_EXIT_CHECKED" and body.get("result") == "pass") or kind == "MERGE_QUEUED"      # MERGED is a fact, never gated (epic_violations)
 
 
 def refusal(ticket, title, kind, body, engine_state, epics, stage_of):
@@ -38,3 +43,50 @@ def refusal(ticket, title, kind, body, engine_state, epics, stage_of):
     if open_:
         return "epic not complete: open sub-tickets: %s" % ", ".join(o[:40] for o in open_)
     return None
+
+
+def epics_from_ledger(db, merged_rows=()):
+    """[{epic, title, parts: [{row, merged}]}] from the EPIC_SPLIT events of a ledger (the last event of an epic is its whole list of parts). Read only.
+    replace by the #212 loader after #212 merges (owner ruling: no second parser): the same input and output as cut_ready.epics_from_ledger."""
+    con = sqlite3.connect(pathlib.Path(db).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        rows = con.execute("SELECT body FROM event_log WHERE kind = ? ORDER BY rowid", ("EPIC_SPLIT",)).fetchall()
+    finally:
+        con.close()
+    last = {}
+    for (body,) in rows:
+        b = json.loads(body)
+        last[str(b.get("epic"))] = b
+    merged = {str(r) for r in merged_rows}
+    return [{"epic": k, "title": b.get("title"), "parts": [{"row": str(r), "merged": str(r) in merged} for r in (b.get("parts") if isinstance(b.get("parts"), list) else [])]}
+            for k, b in last.items()]
+
+
+def epic_violations(db, epics):
+    """db: a ledger path or an open sqlite connection; -> the 'violation: ...' lines (read only). A merge is never refused (a fact); these lines are its flag.
+      - a part has a MERGED event and its epic has no MERGED event before it: 'violation: part <row> of epic <id> merged alone'
+      - an epic has a MERGED event and a part was below stage 4 (or had no event) just before it: 'violation: epic <id> merged with part <row> below stage 4'
+    The stage of a row at a time = the stage of its last event_log row before that time."""
+    own = not hasattr(db, "execute")
+    con = sqlite3.connect(pathlib.Path(db).resolve().as_uri() + "?mode=ro", uri=True) if own else db
+    try:
+        events = [(r[0], str(r[1]), r[2], r[3]) for r in con.execute("SELECT id, ticket, kind, stage FROM event_log ORDER BY id")]
+    finally:
+        if own:
+            con.close()
+    entries = [e for e in (epics or []) if isinstance(e, dict)]
+    out = []
+    for e in entries:
+        eid = str(e.get("epic"))
+        parts = [str(p.get("row")) for p in (e.get("parts") or []) if isinstance(p, dict)]
+        epic_merged = [i for i, t, k, _ in events if t == eid and k == "MERGED"]
+        for p in parts:
+            if any(t == p and k == "MERGED" and not any(m < i for m in epic_merged) for i, t, k, _ in events):
+                out.append("violation: part %s of epic %s merged alone" % (p[:40], eid[:40]))
+        if epic_merged:
+            first = epic_merged[0]
+            for p in parts:
+                before = [s for i, t, _, s in events if t == p and i < first and s is not None]
+                if not before or before[-1] not in COMPLETE_STAGES:
+                    out.append("violation: epic %s merged with part %s below stage 4" % (eid[:40], p[:40]))
+    return out

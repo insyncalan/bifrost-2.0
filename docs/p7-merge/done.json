@@ -182,9 +182,9 @@
   },
   {
    "id": "P7-14",
-   "what": "epic gate: a sub-ticket never enters QA or merges alone; an epic is refused QA-entry and merge while a part is open, missing from the ledger or there are no parts; a complete epic and a normal ticket pass; a refusal is logged once",
+   "what": "epic gate (owner rulings 28-11 00:16): link source = EPIC_SPLIT events (epics_from_ledger, same shape as the #212 loader); complete = all parts at stage 4, 5 or 6; the commands QA entry and queue/merge request are refused for a part alone or an incomplete epic; an already-merged part is a fact, recorded, and epic_violations flags it (printed by ledger_check.selfcheck); a refusal is logged once; the code was written before the test in the first commit",
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_epic_gate",
-   "expected": "OK, 9 tests, 0 failures, 0 errors. LIMIT: link source (epics list) and the meaning of complete are open owner rulings; not wired into a live tick",
+   "expected": "OK, 17 tests, 0 failures, 0 errors. LIMIT: how a part reaches stage 4 when its QA entry is refused is an open owner question; not wired into a live tick",
    "passes": false
   }
  ]

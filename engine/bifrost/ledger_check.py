@@ -9,7 +9,7 @@ import os
 import sqlite3
 import tempfile
 
-from . import dume
+from . import dume, epic_gate
 
 NOT_CHECKED = 2
 
@@ -80,7 +80,7 @@ def _differences(live, again):
     return out
 
 
-def selfcheck(path):
+def selfcheck(path, epics=None):
     con, why = _open_ro(path)
     if con is None:
         return _no(why)
@@ -93,6 +93,7 @@ def selfcheck(path):
                 "SELECT 1 FROM sqlite_master WHERE name='schema_migrations'").fetchone() else []
             gaps, dups = _structure(con)
             live, again = _live(con), _recomputed(con)
+            violations = epic_gate.epic_violations(con, epics) if epics else []      # P7-14: a merge is a fact, these lines are its flag
         finally:
             con.execute("COMMIT")
     except sqlite3.Error as e:
@@ -106,6 +107,7 @@ def selfcheck(path):
     lines += [f"duplicate event id {d['event_id']} ({d['count']} rows)" for d in dups]
     lines += [f"orphan: ticket {o['ticket']}: {o['kind']}" for o in orphans]
     lines += [f"ticket {d['ticket']}: " + "; ".join(d["diff"]) for d in diffs]
+    lines += violations
     version = names[-1] if names else None
     head = f"self-check: {events} event(s), {tickets} ticket(s), {len(live)} state row(s), schema {version or 'unknown'} ({len(names)} migration(s))"
     return {"code": 1 if lines else 0, "events": events, "tickets": tickets, "ticket_rows": len(live), "schema_version": version, "gaps": gaps, "duplicate_event_ids": dups,
