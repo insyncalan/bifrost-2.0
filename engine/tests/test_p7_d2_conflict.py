@@ -71,7 +71,8 @@ class ConflictGivesNoQueueAgain(W.P7D2Wire.__mro__[1]):                      # u
         import sqlite3
         con = sqlite3.connect(self.path)
         try:
-            con.execute("UPDATE ticket_state SET sub_state = 'rework' WHERE ticket = '9'")
+            (js,) = con.execute("SELECT state FROM ticket_state WHERE ticket = '9'").fetchone()
+            con.execute("UPDATE ticket_state SET sub_state = 'rework', state = ? WHERE ticket = '9'", (json.dumps(dict(json.loads(js), sub_state="rework")),))
             con.commit()
         finally:
             con.close()
