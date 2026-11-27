@@ -230,6 +230,19 @@ class Scheduled(SL.Ledger):
             self.assertEqual((code, line, self.fake.sent), (2, "", []), extra)
             self.assertIn("--rehearsal-tag", err.getvalue(), extra)
 
+    def test_15_a_rehearsal_tag_without_the_hand_placed_zip_is_exit_1_not_run_and_no_draft(self):
+        """The rehearsal starts no Mac build, so with no zip in the assets folder the Mac step is 'not run': exit 1, the draft is not made."""
+        code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--rehearsal-tag", "rehearsal-8", last=True))
+        self.assertEqual(code, 1, line)
+        sent = [(op, p) for op, p, _ in self.fake.sent]
+        self.assertFalse(any("draft" in op for op, _ in sent), sent)
+        self.assertFalse(any("publish" in op for op, _ in sent), sent)
+        Path(self.assets, "clark-rehearsal-8-mac.zip.sha256").write_text("x\n")                  # a checksum alone is not a zip
+        self.fake = Reads()
+        code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--rehearsal-tag", "rehearsal-8", last=True))
+        self.assertEqual(code, 1, line)
+        self.assertFalse(any("draft" in op for op, _, _ in self.fake.sent), self.fake.sent)
+
 
 if __name__ == "__main__":
     unittest.main()
