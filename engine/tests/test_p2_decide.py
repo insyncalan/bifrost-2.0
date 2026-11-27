@@ -92,6 +92,52 @@ class P2(unittest.TestCase):
         left = [l for l in subprocess.run(["ps", "-o", "args=", "--ppid", str(os.getpid())], capture_output=True, text=True).stdout.splitlines() if "decide.mjs" in l]
         self.assertEqual(left, [])
 
+    def _node_spy(self, d):
+        """A node on PATH that logs its own pid (and, via exec, is the real node), so every node the decider starts is counted."""
+        real = subprocess.run(["which", "node"], capture_output=True, text=True).stdout.strip()
+        log = Path(d) / "pids"
+        spy = Path(d) / "node"
+        spy.write_text('#!/bin/sh\nif [ "$1" = decide.mjs ]; then echo $$ >> "%s"; fi\nexec "%s" "$@"\n' % (log, real))
+        spy.chmod(0o755)
+        return log
+
+    def test_6b_a_batch_is_one_node_call_for_many_events(self):
+        names = ["TICKET_CREATED", "READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "QA_PASSED"]
+        events = [{"type": t, "result": "pass"} for t in names]
+        with tempfile.TemporaryDirectory() as d:
+            log = self._node_spy(d)
+            old = os.environ["PATH"]
+            os.environ["PATH"] = d + os.pathsep + old
+            try:
+                decider.decide_batch(None, events)
+                one = log.read_text().split()
+                st = None
+                for e in events:
+                    r = decider.decide(st, e)
+                    st = r["state"] if r["ok"] else st
+                many = log.read_text().split()
+            finally:
+                os.environ["PATH"] = old
+        self.assertEqual(len(one), 1)
+        self.assertEqual(len(many) - len(one), len(events))
+
+    def test_6c_no_node_process_is_alive_after_a_batch_or_a_single_call(self):
+        events = [{"type": "TICKET_CREATED", "result": "pass"}, {"type": "READY_CHECK_PASSED", "result": "pass"}]
+        with tempfile.TemporaryDirectory() as d:
+            log = self._node_spy(d)
+            old = os.environ["PATH"]
+            os.environ["PATH"] = d + os.pathsep + old
+            try:
+                decider.decide_batch(None, events)
+                decider.decide(None, events[0])
+            finally:
+                os.environ["PATH"] = old
+            pids = [int(x) for x in log.read_text().split()]
+        self.assertEqual(len(pids), 2)
+        for pid in pids:
+            with self.assertRaises(ProcessLookupError, msg="node %d still alive" % pid):
+                os.kill(pid, 0)
+
     def test_7_a_node_that_is_not_the_pinned_version_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             fake = Path(d) / "node"
