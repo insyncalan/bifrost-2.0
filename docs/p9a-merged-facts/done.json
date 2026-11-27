@@ -8,96 +8,144 @@
    "what": "the collector's MERGED line carries pr, merge_sha, merged_by, and tree, files and the queue's draft when the read gave them; a fact not given or of another shape is null",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_the_merge_line_of_the_collector",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test in 0.041s; OK"
+   }
   },
   {
    "id": "M2",
    "what": "the merge is written to the ledger (the MERGED event and what the read said, MERGE_FACTS) and read back by PR number with row, repo, pr, merge_sha, files, stage, work, release, merged_by, tree, head_sha, queue, merged_at",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_the_merge_is_in_the_ledger",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test in 0.150s; OK"
+   }
   },
   {
    "id": "M3",
    "what": "files not read is null and files [] stays []; the same for tree and queue",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_a_fact_not_read_is_null",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test in 0.193s; OK"
+   }
   },
   {
    "id": "M4",
    "what": "the same merge seen again (a second read, a restart) adds no event and changes no row",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_the_same_merge_seen_again",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test in 0.118s; OK"
+   }
   },
   {
    "id": "M5",
    "what": "stage, work (hold) and release of a row are the ticket's of now",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_the_row_says_the_stage",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test in 0.180s; OK"
+   }
   },
   {
    "id": "M6",
    "what": "a merge whose PR names no ticket gets no envelope and no row",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_a_merge_with_no_ticket",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test in 0.074s; OK"
+   }
   },
   {
    "id": "M7",
    "what": "through the state engine the merge moves Ready to Merge to Merged; a merge of a ticket in another state is in rejected and has no row",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_through_the_state_engine",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test in 1.255s; OK"
+   }
   },
   {
    "id": "M8",
    "what": "python3 -m bifrost.merged <ledger> rows prints the rows as JSON, exit 0; exit 2 and nothing printed for a ledger that is not there or a wrong call",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_the_command_prints_the_rows",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test in 0.116s; OK"
+   }
   },
   {
    "id": "M9",
    "what": "a later read of the same merge adds the facts the first did not have; a fact once read is not replaced",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_a_later_read_adds",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test in 0.157s; OK"
+   }
   },
   {
    "id": "M10",
    "what": "the same PR number merged in two repos is two merges: read by repo, and without a repo an error, never one row over the other",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_the_same_pr_number_in_two_repos",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test in 0.180s; OK"
+   }
   },
   {
    "id": "M11",
    "what": "the release of a row is the one the ticket's state keeps",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_the_release_of_a_row",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test in 0.137s; OK"
+   }
   },
   {
    "id": "M12",
    "what": "a line that cannot be written has no envelope (a time without offset, a merge sha that is not 40 hex, a text that cannot be stored); a file list over 3000 paths is not read",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_a_line_that_cannot_be_written",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test in 0.013s; OK"
+   }
   }
  ]
 }
