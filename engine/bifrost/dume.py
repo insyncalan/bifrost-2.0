@@ -2,7 +2,7 @@
 The engine decides, Dum-E writes: `Gateway.append` is compare-and-append on the ticket's own sequence number, idempotent by event id (source + source id).
 In an outage, engine orders wait in the outbox and raw GitHub events in the inbox; `replay` takes them in, in order, each one whole or not at all.
 After every write the event goes to a backup file with a chained checksum; `self_check` computes the state again from the events and compares (run hourly);
-`watch` gives one alert line for Wanda when a queue waits more than 15 minutes.
+`watch` gives one alert line for the head of delivery when a queue waits more than 15 minutes.
 Until P2 brings the state engine (decide.mjs), `fold` below is the state: the stage an event names, and the work-state beside it."""
 import datetime
 import fcntl
@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import time
 
 from . import db
@@ -18,7 +19,7 @@ from .roles import is_ledger_role
 
 WRITER = "Dum-E"
 FUTURE_LIMIT = 600            # seconds: an event dated further ahead than this is refused (IR-8; the design says 10 minutes)
-QUEUE_ALERT_AGE = 900         # seconds: a queue item waiting longer alerts Wanda
+QUEUE_ALERT_AGE = 900         # seconds: a queue item waiting longer alerts the head of delivery
 RESULTS = ("pass", "fail", "not checked")
 STAGES = range(0, 8)          # 0 Backlog to 6 Released, 7 Reverted after release
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
@@ -109,8 +110,34 @@ def dubai(ts):
     return datetime.datetime.fromtimestamp(ts, DUBAI).strftime("%Y-%m-%d %H:%M:%S +04:00")
 
 
+BOARD_FIELDS = ("status", "release")      # the board fields the mirror writes (drift.py BOARD_SET orders name the same two)
+
+
+def _board_result(state, env):
+    """BOARD_MIRRORED (P10 D7): the record of a board write by Dum-E's mirror: body field, value (text), written_ts (whole seconds). Refused: an unknown field, no value or time, a ticket
+    the ledger does not have. Kept in state.board[field] = {value, written_ts, source}; a result written earlier than the one kept is recorded in the log and not in the state; at the same second the one recorded later is kept."""
+    ev = env["event"]
+    if not state:
+        raise Refused("BOARD_MIRRORED: the ticket does not exist in the ledger")
+    if ev.get("field") not in BOARD_FIELDS:
+        raise Refused(f"BOARD_MIRRORED: field {str(ev.get('field'))[:40]!r} is not one of {', '.join(BOARD_FIELDS)}")
+    if not _text(ev.get("value")):
+        raise Refused("BOARD_MIRRORED: value must be text")
+    if not _whole(ev.get("written_ts")):
+        raise Refused("BOARD_MIRRORED: written_ts must be whole seconds above 0")
+    st = dict(state)
+    board = dict(st.get("board") or {})
+    kept = board.get(ev["field"])
+    if not kept or ev["written_ts"] >= kept["written_ts"]:
+        board[ev["field"]] = {"value": ev["value"], "written_ts": ev["written_ts"], "source": env["source"]}
+    st["board"] = board
+    return st
+
+
 def fold(state, env):
     """The state after one event (P1's stand-in for the engine of P2): the stage the event names, the head it names, and the work-state beside the stage."""
+    if env["event"].get("kind") == "BOARD_MIRRORED":
+        return _board_result(state, env)
     st = dict(state) if state else {"stage": 0, "sub_state": None, "work_state": "active", "head": None, "since": env["ts"], "hold": None, "escalated_to": None}
     if env.get("stage") is not None and (env["stage"] != st["stage"] or not state):
         st["stage"], st["since"] = env["stage"], env["ts"]
@@ -164,13 +191,17 @@ def _chain(prev, row):
     return hashlib.sha256((prev + canon(row)).encode("utf-8")).hexdigest()
 
 
-def _reject_row(con, ts, env, reason):
-    """One row in `rejected`: what was refused, whole where it can be stored, and why."""
+def _reject_row(con, ts, env, reason, once=False):
+    """One row in `rejected`: what was refused, whole where it can be stored, and why. once: no second row when the same content was refused for the same reason (a replay pass gives the same lines again)."""
     try:
         payload = json.dumps(env, sort_keys=True, default=str, allow_nan=False)
     except (TypeError, ValueError, RecursionError):
         payload = json.dumps({"unreadable": repr(env)[:2000]})
     ticket = env.get("ticket") if isinstance(env, dict) and isinstance(env.get("ticket"), str) else None
+    if once:
+        there = con.execute("SELECT id FROM rejected WHERE reason = ? AND payload = ? AND ticket IS ? ORDER BY id LIMIT 1", (reason, payload, ticket)).fetchone()
+        if there:
+            return there[0]
     return con.execute("INSERT INTO rejected (ts, ticket, reason, payload) VALUES (?,?,?,?)", (max(1, int(ts)), ticket, reason, payload)).lastrowid
 
 
@@ -246,8 +277,8 @@ class Gateway:
 
     # ---- writing
 
-    def _reject(self, env, reason):
-        return _reject_row(self.con, self._now(), env, reason)
+    def _reject(self, env, reason, once=False):
+        return _reject_row(self.con, self._now(), env, reason, once)
 
     def _refusal(self, env, numbered):
         """Why this envelope is not written at all, or None: the writer, the shape, the date."""
@@ -281,7 +312,8 @@ class Gateway:
             after = self._decide(self._stored(t), dict(env, seq=seq))
             self.con.execute(_PUT_EVENT, _event_row(env, seq))
             self._between(env)
-            self.con.execute(_PUT_STATE, _row(t, seq, after))
+            if after is not None:                                      # None: an outside-pipeline fact for a ticket with no state: the event is the record, no ticket row (P2-07)
+                self.con.execute(_PUT_STATE, _row(t, seq, after))
             self.con.execute("RELEASE one_event")
         except Exception as e:                                         # not an interrupt or a kill: those leave the whole transaction undone
             if isinstance(e, Unavailable) or (isinstance(e, sqlite3.Error) and not isinstance(e, sqlite3.IntegrityError)):
@@ -290,7 +322,7 @@ class Gateway:
             self.con.execute("RELEASE one_event")
             reason = e.reason if isinstance(e, Refused) else f"event {eid[:120]!r} could not be written ({type(e).__name__}: {str(e)[:200]}): refused, nothing was written"
             return "rejected", {"reason": reason, "rejected_id": self._reject(env, reason)}
-        return "accepted", {"seq": seq, "stage": after["stage"]}
+        return "accepted", {"seq": seq, "stage": after["stage"] if after else None}
 
     def _begin(self):
         self.con.execute("BEGIN IMMEDIATE")
@@ -325,7 +357,7 @@ class Gateway:
         if no:
             self._begin()
             try:
-                self._reject(env, no)
+                self._reject(env, no, once=True)               # the same line refused again at the next pass: listed once
                 self._end()
             except BaseException:
                 self._end(False)
@@ -390,7 +422,8 @@ class Gateway:
         for r in self.con.execute("SELECT * FROM event_log ORDER BY id"):
             t = r["ticket"]
             states[t] = self._decide(states.get(t), _envelope(r))
-            rows[t] = _row(t, r["seq"], states[t])
+            if states[t] is not None:
+                rows[t] = _row(t, r["seq"], states[t])
         return [rows[t] for t in sorted(rows)]
 
     def _live(self):
@@ -448,7 +481,7 @@ class Gateway:
         except (OSError, ValueError) as e:
             err = f"{type(e).__name__}: {e}"
             if self._alert:
-                self._alert(f"Dum-E backup alert for Wanda: the backup {os.path.basename(self.backup)} was not written: {err}")
+                self._alert(f"Dum-E backup alert for the head: the backup {os.path.basename(self.backup)} was not written: {err}")
             return err
 
     def _to_backup(self):
@@ -522,7 +555,7 @@ class Gateway:
                 old = [a for a in ages if a > QUEUE_ALERT_AGE]
                 told = self.con.execute("SELECT 1 FROM watch_state WHERE queue = ?", (table,)).fetchone()
                 if old and not told:
-                    out.append(f"Dum-E queue alert for Wanda: {table}: {len(old)} of {len(ages)} waiting more than {QUEUE_ALERT_AGE // 60} min, the oldest {max(old) // 60} min "
+                    out.append(f"Dum-E queue alert for the head: {table}: {len(old)} of {len(ages)} waiting more than {QUEUE_ALERT_AGE // 60} min, the oldest {max(old) // 60} min "
                                f"(ledger {os.path.basename(self.path)}, {dubai(now)})")
                     self.con.execute("INSERT INTO watch_state (queue, told_ts) VALUES (?, ?)", (table, now))
                 elif told and not old:
@@ -535,6 +568,17 @@ class Gateway:
             self._end(False)
             raise
         return out
+
+
+def put_events(con, rows):
+    """Write event rows, as they were (ids kept), into the event_log of a ledger connection, in one transaction. The one place besides `Gateway` that inserts into the log (restore and the A4 rebuild use it)."""
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        con.executemany(f"INSERT INTO event_log (id, {', '.join(COLUMNS)}) VALUES (:id, {', '.join(':' + c for c in COLUMNS)})", rows)
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
 
 
 def restore(backup, path, decide=None):
@@ -558,13 +602,7 @@ def restore(backup, path, decide=None):
         rows.append(row)
     con = _open(path)
     try:
-        con.execute("BEGIN IMMEDIATE")
-        try:
-            con.executemany(f"INSERT INTO event_log (id, {', '.join(COLUMNS)}) VALUES (:id, {', '.join(':' + c for c in COLUMNS)})", rows)
-            con.execute("COMMIT")
-        except BaseException:
-            con.execute("ROLLBACK")
-            raise
+        put_events(con, rows)
     finally:
         con.close()
     gw = Gateway(path, decide=decide, backup=False)
@@ -578,13 +616,48 @@ def restore(backup, path, decide=None):
 COMMANDS = ("selfcheck", "verify-backup", "replay", "watch", "rebuild", "checksum")
 
 
+A4_COMMANDS = ("selfcheck", "verify-backup", "rebuild")
+
+
+def _a4(path, cmd, opts):
+    """P11 A4: selfcheck, verify-backup and rebuild read the ledger file without opening it as a gateway (no migration, no backup written). rebuild --out NEW makes a new file; bare rebuild is dry."""
+    from . import ledger_check
+    if cmd == "selfcheck" and opts:
+        print("selfcheck takes no option", file=sys.stderr)
+        return 2
+    if cmd == "selfcheck":
+        res = ledger_check.selfcheck(path)
+    elif cmd == "verify-backup":
+        if "--out" in opts:
+            print("verify-backup takes no --out", file=sys.stderr)
+            return 2
+        res = ledger_check.verify_backup(path, opts.get("--backup"))
+    else:
+        if "--backup" in opts:
+            print("rebuild takes no --backup", file=sys.stderr)
+            return 2
+        res = ledger_check.rebuild(path, opts.get("--out"))
+    print("\n".join(res["lines"]), file=sys.stderr if res["code"] == 2 else sys.stdout)
+    return res["code"]
+
+
 def main(argv=None):
     """python3 -m bifrost.dume <ledger file> <command> [--no-catch-up]. Exit 0 = clean, 1 = something to tell (each line printed), 2 = it could not run. Never makes a ledger file."""
     import sys
     args = list(sys.argv[1:] if argv is None else argv)
+    opts = {}
+    for name in ("--out", "--backup"):                             # A4: an option with a value (a path); read apart so the value is not taken for the ledger file
+        if name in args:
+            i = args.index(name)
+            if i + 1 >= len(args):
+                print(f"{name} needs a path", file=sys.stderr)
+                return 2
+            opts[name], args = args[i + 1], args[:i] + args[i + 2:]
     plain = [a for a in args if not a.startswith("--")]
     flags = [a for a in args if a.startswith("--")]
-    if len(plain) != 2 or plain[1] not in COMMANDS or any(f != "--no-catch-up" for f in flags):
+    if len(plain) == 2 and plain[1] in A4_COMMANDS and not flags:
+        return _a4(plain[0], plain[1], opts)
+    if opts or len(plain) != 2 or plain[1] not in COMMANDS or any(f != "--no-catch-up" for f in flags):
         print(f"usage: python3 -m bifrost.dume <ledger file> <{'|'.join(COMMANDS)}> [--no-catch-up]", file=sys.stderr)
         return 2
     path, cmd = plain

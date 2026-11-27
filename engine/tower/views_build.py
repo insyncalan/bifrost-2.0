@@ -40,6 +40,7 @@ DESIGN_FIELDS = ("stage", "gh_stage", "src")                                    
 BY_DESIGN = "values differ by design (stages renumbered, ledger rebuilt)"
 MERGE_EVENTS = ("MERGE_QUEUED", "MERGE_FAILED", "MERGED", "PR_REVERTED")
 HISTORY = 20
+HISTORY_EVENTS = ("MERGE_DEQUEUED", "MERGE_INTERRUPTED", "BUILD_ENTRY_CHECKED", "BUILD_REASSIGNED")      # events the panel history lists though they move no stage and no work state
 
 
 class NotChecked(Exception):
@@ -115,13 +116,14 @@ def _claims(e):
 
 
 def _facts(evs):
-    """title, release, pr: the newest event body that names each. owner: the newest body.owner of a claim (_claims), for the whole life of the row; "" before a claim; "not known" when the newest claim is a BUILD_REASSIGNED that names no owner. Only
+    """title, release, pr: the newest event body that names each (`_src`: the kind of that event per field, for the release doc's `sources`; a field no event names has none: "not checked"). owner: the newest body.owner of a claim (_claims), for the whole life of the row; "" before a claim; "not known" when the newest claim is a BUILD_REASSIGNED that names no owner. Only
     while the ticket has no claim event at all, the owner of a TICKET_CREATED or SEEDED_FROM_OLD_LEDGER body (the old ledger's owner, shadow seed) counts (the hand-made fixture of tests.test_p10_views writes it there); an owner key in any other kind never does."""
-    f = {}
+    f, src = {}, {}
     for e in evs:
         for k in ("title", "release", "pr"):
             if e["body"].get(k) not in (None, ""):
                 f[k] = e["body"][k]
+                src[k] = e["body"].get("kind") or e["kind"]
         if e["body"].get("owner") not in (None, "") and (_claims(e) or e["body"].get("kind") in ("TICKET_CREATED", "SEEDED_FROM_OLD_LEDGER")):
             f.setdefault("_o", []).append((_claims(e), e["body"]["owner"]))
         elif e["body"].get("kind") == "BUILD_REASSIGNED":
@@ -131,6 +133,7 @@ def _facts(evs):
         o = [x for x in o if x[0]]
     if o:
         f["owner"] = o[-1][1]
+    f["_src"] = src
     return f
 
 
@@ -138,17 +141,18 @@ def build_release(db, now=None, rules=None):
     now = int(now if now is not None else time.time())
     rl = load_rules(rules)
     states, by = _load(db)
-    rels = {}
+    rels, srcs = {}, {}
     for s in states:
         evs = by.get(s["ticket"], [])
         f = _facts(evs)
+        srcs[str(s["ticket"])] = {k: f["_src"].get(k, "not checked") for k in ("release", "pr")}          # beside the rows, not in them: a row keeps the old view's fields
         gh = [e["stage"] for e in evs if e["source"] == "github" and e["stage"] is not None]
         pr = f.get("pr") or ""
         rel = f.get("release") or ""
         rels.setdefault(line_of(rel), []).append(dict(
             id=int(s["ticket"]) if s["ticket"].isdigit() else s["ticket"], title=str(f.get("title") or "")[:140], stage=s["stage"], owner=f.get("owner") or "", pr=pr, prs=[pr] if pr else [],
             closed=s["stage"] >= 5, gh_stage=gh[-1] if gh else None, tagged=s["stage"] == 6, src="event_log", status=None, in_project=False, release=rel))
-    return dict(at=now, asOf=_asof(now), rels=rels, phases=phases(rl), tags=[], source="ledger event_log and ticket_state (P1); read-only, no GitHub call", meta={k: {"base": ""} for k in rels})
+    return dict(at=now, asOf=_asof(now), rels=rels, sources=srcs, phases=phases(rl), tags=[], source="ledger event_log and ticket_state (P1); read-only, no GitHub call", meta={k: {"base": ""} for k in rels})
 
 
 def _name(c):
@@ -208,12 +212,17 @@ def _work_changes(evs):
     out, st = [], None
     for e in evs:
         before = st["work_state"] if st else "active"
-        st = dume.fold(st, {"stage": e["stage"], "head": e["head"], "event": dict(e["body"], kind=e["kind"]), "ts": e["ts"]})
+        st = dume.fold(st, {"stage": e["stage"], "head": e["head"], "source": e["source"], "event": dict(e["body"], kind=e["kind"]), "ts": e["ts"]})
         if st["work_state"] != before:
             out.append(dict(seq=e["seq"], event=e["kind"], actor=e["actor"] or NC, time=e["time_dubai"], change="work_state", **{"from": before, "to": st["work_state"]}))
             if e["body"].get("reason"):
                 out[-1]["reason"] = e["body"]["reason"]
     return out
+
+
+def _event_lines(evs):
+    """The merge-queue and claim events (HISTORY_EVENTS) as history lines: who, when, which event, no from/to. [{seq, event, actor, time, change: "event"}]"""
+    return [dict(seq=e["seq"], event=e["kind"], actor=e["actor"] or NC, time=e["time_dubai"], change="event") for e in evs if e["kind"] in HISTORY_EVENTS]
 
 
 def _sections(s, evs, rules, now, required):
@@ -240,7 +249,7 @@ def _sections(s, evs, rules, now, required):
     if raw and key and raw[-1][0]["stage"] == s["stage"]:
         raw[-1] = (raw[-1][0], raw[-1][1], key)
     changes = _work_changes(evs)
-    both = sorted(moves + changes, key=lambda m: m["seq"])           # one ticket, one seq order: the time order of the ledger
+    both = sorted(moves + changes + _event_lines(evs), key=lambda m: m["seq"])           # one ticket, one seq order: the time order of the ledger
     sec["history"] = both[-HISTORY:]
     if not both:
         nc("history", "no event in the ledger names a stage for this ticket")
@@ -301,9 +310,10 @@ def _sections(s, evs, rules, now, required):
         sec["merge_state"] = dict(event=mv[-1]["kind"], seq=mv[-1]["seq"], actor=mv[-1]["actor"], time=mv[-1]["time_dubai"])
     else:
         nc("merge_state", "no merge event recorded for this ticket")
-    bs = [e for e in evs if e["body"].get("board_status") not in (None, "")]
-    if bs:
-        sec["board_status"] = dict(status=bs[-1]["body"]["board_status"], seq=bs[-1]["seq"], time=bs[-1]["time_dubai"])
+    board = s["state"].get("board") or {}          # only what the mirror's BOARD_MIRRORED results left in the state (a BOARD_SET order is not a record)
+    if board:
+        sec["board_status"] = {k: v["value"] for k, v in board.items()}
+        sec["board_status"].update(time=dume.dubai(max(v["written_ts"] for v in board.values())), source=sorted({v["source"] for v in board.values()})[0])
     else:
         nc("board_status", "the ledger records no mirror write of the board Status for this ticket (never written here)")
     return {k: sec[k] for k in SECTIONS}, why, key, name

@@ -16,6 +16,7 @@ The steps, in this order, each said in the one JSON line the tick prints ({"now"
                 called once per order with the caller's gh (main(argv, gh=...), repo --gh-repo) and its result is one QUEUE_AGAIN_RESULT event. No gh given: nothing runs and the
                 step says "NOT CHECKED: executor not live" (exit 0). An order with a result other than not_checked is never executed again; not_checked is tried at the next tick.
                 No order: no step. A conflict has no dequeue event: it reaches the engine only as MERGE_CONFLICT from the PR's mergeable state, and is no order here.
+  4d rework alerts  the Rework rows of ticket_state through rework.alerts; each new alert key is queued once 'to Jarvis' (bifrost.rework_alerts_step); nothing new: no step.
   5 retro feed  the feed of the day that closed at the latest 04:00 Dubai is written to <feeds>/retro-<date of that 04:00>.jsonl, when it is not there.
 Exit 0, or 2 when a step could not run (the step says why; the steps after it still run). A check that refuses a build (bifrost.build exit 1) is a result.
 
@@ -32,7 +33,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import build, dume, merge_path, qa, queue_again, sweep
+from . import build, dume, merge_path, qa, queue_again, queue_label, rework_alerts_step, sweep
 
 USAGE = "usage: python3 -m bifrost.tick <ledger file> --repo CLONE --bundles FOLDER [--tests FILE] [--facts FOLDER [--pre-ci FOLDER]] [--orders FOLDER] [--feeds FOLDER] [--gh-repo OWNER/NAME] [--now SECONDS]"
 
@@ -126,8 +127,8 @@ def queue_again_orders(ledger):
                 held.add(r.get("order_key"))
         out = []
         for t, b in con.execute("SELECT ticket, body FROM event_log WHERE kind = 'MERGE_INTERRUPTED' ORDER BY id").fetchall():
-            st = con.execute("SELECT stage, work_state FROM ticket_state WHERE ticket = ?", (t,)).fetchone()
-            order = merge_path.requeue_order(dict(json.loads(b), ticket=t), {"state": str(st[0]), "work": st[1]} if st else {}, held)
+            st = con.execute("SELECT stage, work_state, sub_state FROM ticket_state WHERE ticket = ?", (t,)).fetchone()
+            order = merge_path.requeue_order(dict(json.loads(b), ticket=t), {"state": "4R" if st[2] == "rework" else str(st[0]), "work": st[1]} if st else {}, held)
             if order:
                 held.add(order["key"])                                 # the same interruption twice in the ledger is one order
                 out.append(order)
@@ -196,6 +197,8 @@ def main(argv=None, gh=None):
             plan.append(("qa", lambda: qa_checks(ledger, now, opts["--facts"], opts["--repo"])))
     plan += [("sweep", lambda: swept(ledger, now, opts["--repo"], opts["--bundles"], opts.get("--tests"))), ("take in", lambda: take_in(ledger, now))]
     plan.append(("queue again", lambda: queue_again_step(ledger, now, gh, opts.get("--gh-repo"))))
+    plan.append(("rework alerts", lambda: rework_alerts_step.rework_alerts_step(ledger, now)))
+    plan.append(("queue label", lambda: queue_label.step(ledger, now, opts.get("--gh-repo"))))
     if "--orders" in opts:
         plan.append(("qa orders", lambda: qa_orders(ledger, now, opts["--orders"])))
     if "--feeds" in opts:

@@ -1,0 +1,43 @@
+{
+ "phase": "P9b Drift check, Keeper off (shadow first)",
+ "contract": "docs/implementation-plan.md, P9b, items P9b-02 to P9b-05 (P9b-01 is a Reused line, no Done box); one missed item fails the phase; written by the builder with passes false everywhere, a checker runs each command and flips",
+ "rule": "only passes and checked change, by a checker; an item is never edited or removed",
+ "items": [
+  {
+   "id": "P9b-02",
+   "what": "hourly drift check: board vs ledger, the board is fixed from the ledger (once, retry never doubles); a failed read is 'not checked', never 'no change'; a GitHub fact the ledger never took in is taken in and alerted once; a shadow diff gets a reason or stays unexplained; the hourly run reads only and writes the drift log",
+   "command": "cd engine && python3 -m unittest tests.test_p9b_drift -k test_1_the_board_is_fixed -k test_1b_a_card_with_no_real_release -k test_1c_the_board_release -k test_2_a_board_that_could_not -k test_3_a_github_fact -k test_4_a_shadow_difference && python3 -m unittest tests.test_p9b_drift_job tests.test_p9b_hourly",
+   "expected": "each unittest run: OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {"head": "9012e0a", "at": "27-11-2026 19:33 Dubai", "output": "Ran 6 tests OK; Ran 21 tests OK"},
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+  },
+  {
+   "id": "P9b-03",
+   "what": "shadow run beside Keeper: each run leaves one run record (now and exit) and none is rewritten; a torn last line stays on its own line and the next run parses; no token writes no record and no shadow file; the sink writes sorted JSON lines and reads no board",
+   "command": "cd engine && python3 -m unittest tests.test_p9b_shadow_sink",
+   "expected": "Ran 5 tests, OK",
+   "passes": true,
+   "checked": {"head": "9012e0a", "at": "27-11-2026 19:33 Dubai", "output": "Ran 5 tests, OK"},
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+  },
+  {
+   "id": "P9b-04",
+   "what": "Done 1: 7 days of shadow with 0 unexplained diffs (drift log). The rule in code is pinned by the file check below; the live 7-day run is NOT a file check",
+   "command": "cd engine && python3 -m unittest tests.test_p9b_drift -k test_5_seven_clean_days && python3 -m unittest tests.test_p11_clean_days",
+   "expected": "OK, 0 failures, 0 errors (this pins shadow_verdict(days) only; it does not show the live days)",
+   "passes": false,
+   "checked": null,
+   "note": "needs 7 clean days from the re-seed 16:43 27-11, earliest 04-12; passes stays false until the drift log of those days gives shadow_verdict pass True"
+  },
+  {
+   "id": "P9b-05",
+   "what": "Done 2: Keeper cron removed by the delegate (housekeeping), one line to the owner",
+   "command": "none: no file check; a person removes the Keeper cron on the box",
+   "expected": "the Keeper cron entry is gone, with the time and the one line to the plan owner",
+   "passes": false,
+   "checked": null,
+   "note": "needs the owner token and the 7 clean days; delegate does it"
+  }
+ ]
+}

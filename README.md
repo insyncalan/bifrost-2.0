@@ -28,6 +28,8 @@ Ticket-to-release pipeline for the clark team: state engine, ledger (single sour
 
 ## Test baseline (26-11-2026, macOS, Python 3.14.8, node 26.8.2, xstate 5.33.4)
 
+The full suite runs in Bifrost CI; agents run only named modules via loadgate -p 70.
+
 `python3 engine/run_tests.py`: 3045 ran, 3000 ok, 2 expected failures, 17 skipped, 26 not passing:
 - 15 `test_smoke_14`: smoke.sh and the old CHECKLIST.md/STATE.md (not copied; fixed in P0);
 - 2 asserts that `archive/rulesets-24-11/DERIVED_5.json` exists (`test_fold_stage5_24_11`, `test_rulesets_1_9_2`; archive not copied);

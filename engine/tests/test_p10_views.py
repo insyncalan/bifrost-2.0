@@ -414,6 +414,67 @@ class P10Views(Case):
             self.assertIn("not checked", p.stdout.lower())
             self.assertIn("%s row %s lacks stage, owner" % (side, keep[1]), p.stdout)
 
+    def test_side_by_side_flag_followed_by_a_flag_whole_rows_and_the_n_minus_1_boundary_are_exit_2(self):
+        """Read of #103: a flag followed by a flag, --rows 3.0, and both files one row short of --rows are 'not checked', never 0 or 1."""
+        keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
+        po, pn, new = self.two_files(keep)
+        pn.write_text(json.dumps({"rels": {k: [r for r in v if r["id"] in keep] for k, v in new["rels"].items()}}))
+        for args in (("--old", "--new", str(pn)), ("--old", str(po), "--new", "--rows", "3"), ("--old", str(po), "--new", str(pn), "--rows", "--old")):
+            p = self.sbs(*args)
+            self.assertEqual(p.returncode, 2, (args, p.stdout))
+            self.assertIn("has no value", p.stdout, args)
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3.0")
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("whole number", p.stdout)
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "4")                        # both files hold 3 rows (n-1) and 4 are asked
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("3 of 4 rows compared", p.stdout)
+        self.assertEqual(self.sbs("--old", str(po), "--new", str(pn), "--rows", "3").returncode, 0)
+
+    def test_side_by_side_the_same_file_by_a_symlink_or_a_dotdot_path_is_refused(self):
+        po, pn, new = self.two_files()
+        link = Path(self.tmp.name) / "link.json"
+        link.symlink_to(pn)
+        sub = Path(self.tmp.name) / "sub"
+        sub.mkdir()
+        for other in (str(link), str(sub / ".." / pn.name)):
+            p = self.sbs("--old", str(pn), "--new", other, "--rows", "3")
+            self.assertEqual(p.returncode, 2, (other, p.stdout))
+            self.assertIn("same file", p.stdout)
+
+    def test_side_by_side_each_core_field_missing_on_either_side_is_not_checked_one_case_each(self):
+        keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
+        for field in ("id", "title", "pr", "release"):
+            for side in ("old", "new"):
+                po, pn, new = self.two_files(keep)
+                target = po if side == "old" else pn
+                doc = json.loads(target.read_text())
+                for v in doc["rels"].values():
+                    for r in v:
+                        if r.get("id") == keep[1]:
+                            r.pop(field, None)
+                            r["_marker"] = 1
+                target.write_text(json.dumps(doc))
+                p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+                self.assertEqual(p.returncode, 2, (field, side, p.stdout, p.stderr))
+                self.assertNotIn("Traceback", p.stdout + p.stderr, (field, side))
+                self.assertIn("not checked", p.stdout.lower(), (field, side))
+
+    def test_side_by_side_a_comparison_that_raises_is_exit_2_not_1_and_an_unreadable_file_is_named(self):
+        po, pn, new = self.two_files()
+        bad = Path(self.tmp.name) / "bad.json"
+        bad.write_text(json.dumps({"rels": 5}))                                                # parses, but the comparison cannot run on it
+        p = self.sbs("--old", str(bad), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("cannot compare", p.stdout)
+        self.assertNotIn("Traceback", p.stdout + p.stderr)
+        junk = Path(self.tmp.name) / "junk.json"
+        junk.write_text("{not json")
+        for flag, args in (("--old", ("--old", str(junk), "--new", str(pn))), ("--new", ("--old", str(po), "--new", str(junk)))):
+            p = self.sbs(*args, "--rows", "3")
+            self.assertEqual(p.returncode, 2, p.stdout)
+            self.assertIn("cannot read %s %s" % (flag, junk), p.stdout)
+
     @unittest.skipUnless(os.path.exists(STAND_IN), "stand-in %s absent (too large for a fixture, 152 KB; the real tower file is not on this box)" % STAND_IN)
     def test_side_by_side_of_20_rows_runs_on_the_stand_in_release_json_of_real_size(self):
         copy = os.path.join(self.tmp.name, "stand-in-copy.json")                                 # the same file as --old and --new is refused (compares nothing): a copy proves only that it parses
