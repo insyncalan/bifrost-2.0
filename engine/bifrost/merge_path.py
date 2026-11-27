@@ -1,5 +1,5 @@
 """P7 merge path: collector events -> engine events for stage 4 (Ready to Merge). Pure functions, no I/O.
-Mergify tests the PR on top of main (one combined run) and merges exactly the sha it tested. A red or conflicting run is MERGE_FAILED (-> Rework);
+Mergify tests the PR on top of main (one combined run, on a draft PR's head) and merges exactly what it tested: with merge_method merge the merge commit is a NEW sha, but it has the tested head's tree (clark#2504, 27-11). A red or conflicting run is MERGE_FAILED (-> Rework);
 a merge is MERGED with the merge sha. A merge of a sha Mergify did not pass is flagged outside_pipeline + sha_mismatch (recorded, never dropped)."""
 
 
@@ -13,21 +13,26 @@ def merge_failed(head_sha, reason, ticket=None):
 
 def engine_events(events):
     """Collector events (P9a) in order -> engine events. Only the ones the transition list has rows for here: MERGE_FAILED (a red combined run or a conflict) and MERGED."""
-    passed, out = set(), []
+    passed, trees, out = set(), {}, []      # trees: {tree of a passed combined run: its head sha}
     for e in events:
         n = e.get("name")
         if n == "MERGIFY_RESULT" and e.get("check") == COMBINED and not e.get("stale"):
             if e["result"] == "pass":
                 passed.add(e["head_sha"])
+                if e.get("tree"):
+                    trees[e["tree"]] = e["head_sha"]
             elif e["result"] == "fail":
                 passed.discard(e["head_sha"])
+                trees = {t: h for t, h in trees.items() if h != e["head_sha"]}
                 out.append(merge_failed(e["head_sha"], "red", e.get("ticket")))
         elif n == "MERGE_CONFLICT":
             passed.discard(e["head_sha"])
+            trees = {t: h for t, h in trees.items() if h != e["head_sha"]}
             out.append(merge_failed(e["head_sha"], "conflict", e.get("ticket")))
         elif n == "MERGED":
-            tested = e["head_sha"] in passed
-            out.append({"type": "MERGED", "ticket": e.get("ticket"), "head_sha": e["head_sha"], "merge_sha": e.get("evidence"), "tested_sha": e["head_sha"] if tested else None,
+            tested_sha = e["head_sha"] if e["head_sha"] in passed else trees.get(e.get("tree")) if e.get("tree") else None      # same sha, or the same tree (a tree not read is not a pass)
+            tested = tested_sha is not None
+            out.append({"type": "MERGED", "ticket": e.get("ticket"), "head_sha": e["head_sha"], "merge_sha": e.get("evidence"), "tested_sha": tested_sha,
                         "actor": e.get("actor"), "time": e.get("time"), "outside_pipeline": bool(e.get("outside_pipeline")) or not tested, "sha_mismatch": not tested})
     return out
 

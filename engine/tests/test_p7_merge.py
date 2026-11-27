@@ -41,6 +41,24 @@ class P7(unittest.TestCase):
         other = [e for e in run([mergify_check(1, H, "success"), merged_pr(H2)]) if e["type"] == "MERGED"][0]      # merged a sha Mergify did not test
         self.assertEqual((other["outside_pipeline"], other["sha_mismatch"]), (True, True))
 
+    def test_1c_the_real_mergify_run_the_merge_commit_is_not_the_tested_sha_but_has_its_tree(self):
+        """clark#2504, 27-11 12:14 Dubai: Tests passed ran on the draft head T (87bc5cff), the PR head was b7837ff3, the merge commit M (3a411558) is a
+        new commit with the same parents and the same tree as T. A merge counts as tested when its tree is the tree of a passed combined run."""
+        T, PR, MC, TREE = "87bc5cff" + "0" * 32, "b7837ff3" + "0" * 32, "3a411558" + "0" * 32, "03dd0c2b" + "0" * 32
+        passed = {"name": "MERGIFY_RESULT", "check": "Tests passed", "result": "pass", "head_sha": T, "tree": TREE, "ticket": "2504"}
+        merged = {"name": "MERGED", "head_sha": PR, "evidence": MC, "tree": TREE, "ticket": "2504", "actor": "mergify[bot]"}
+        got = [e for e in merge_path.engine_events([passed, merged]) if e["type"] == "MERGED"][0]
+        self.assertEqual((got["merge_sha"], got["tested_sha"], got["outside_pipeline"], got["sha_mismatch"]), (MC, T, False, False))
+        for bad in (dict(merged, tree="e" * 40), {k: v for k, v in merged.items() if k != "tree"}):      # another tree, or a tree not read: not a pass
+            e = [x for x in merge_path.engine_events([passed, bad]) if x["type"] == "MERGED"][0]
+            self.assertEqual((e["outside_pipeline"], e["sha_mismatch"], e["tested_sha"]), (True, True, None))
+        red = dict(passed, result="fail")
+        e = [x for x in merge_path.engine_events([passed, red, merged]) if x["type"] == "MERGED"][0]            # a later red voids the earlier pass for that tree too
+        self.assertEqual((e["outside_pipeline"], e["sha_mismatch"]), (True, True))
+        conflict = {"name": "MERGE_CONFLICT", "head_sha": T, "ticket": "2504"}                            # a conflict after the pass voids it as well
+        e = [x for x in merge_path.engine_events([passed, conflict, merged]) if x["type"] == "MERGED"][0]
+        self.assertEqual((e["outside_pipeline"], e["sha_mismatch"]), (True, True))
+
     def test_1b_only_the_combined_check_counts_and_a_later_fail_voids_a_pass(self):
         only_summary = [e for e in run([mergify_check(1, H, "success", "Summary"), merged_pr(H)]) if e["type"] == "MERGED"][0]
         self.assertEqual((only_summary["outside_pipeline"], only_summary["sha_mismatch"]), (True, True))
