@@ -13,6 +13,6 @@ The code the box describes is in PR 8, which stays held until cutover. On main, 
 
 ## Not testable
 - P1-01, P3-01, P5-01, P6-01: reuse lists and notes on work in progress ("run their tests first").
-- P1-10: a decision (Dum-E keeps NATS or reads the SQLite outbox directly), for the head of delivery and Alan.
-- P1-12: a promise that live Dum-E is not changed until P11.
+- P1-10: a decision (the gateway keeps NATS or reads the SQLite outbox directly), for the head of delivery and the product owner.
+- P1-12: a promise that the live gateway is not changed until P11.
 - P6-06: by-eye by a fresh agent with screenshots at 1400 and 900.
