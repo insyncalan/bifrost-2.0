@@ -13,7 +13,7 @@
     "head": "c6c0628",
     "at": "27-11-2026 11:43 Dubai",
     "output": "Ran 2 tests | OK (fixture events: the engine side only)",
-    "reason": "NOT DONE as the plan words it ('on a test repo ... by Mergify'): the fixture test of the engine side passes, but Mergify Merge Queue and Workflow Automation are not activated (Parker 27-11 11:30, confirmed by Jarvis) and no real queue run exists on clark; this box is Alan's side. Flips to true only with a real Mergify combined run and its run id."
+    "reason": "NOT DONE yet: the fixture test of the engine side passes. Mergify has been on since 27-11 11:56 Dubai and its queue is running on clark PR #2504, but no finished Mergify combined run is recorded here (needs its run id and the merge sha it made). Flips to true only with that run id and merge sha."
    }
   },
   {
@@ -26,7 +26,7 @@
     "head": "c6c0628",
     "at": "27-11-2026 11:43 Dubai",
     "output": "Ran 1 test | OK (fixture events: the engine side only)",
-    "reason": "NOT DONE as the plan words it ('on a test repo ... by Mergify'): the fixture test of the engine side passes, but Mergify Merge Queue and Workflow Automation are not activated (Parker 27-11 11:30, confirmed by Jarvis) and no real queue run exists on clark; this box is Alan's side. Flips to true only with a real Mergify combined run and its run id."
+    "reason": "NOT DONE yet: the fixture test of the engine side passes. Mergify has been on since 27-11 11:56 Dubai and its queue is running on clark PR #2504, but no finished Mergify combined run is recorded here (needs its run id and the merge sha it made). Flips to true only with that run id and merge sha."
    }
   },
   {
