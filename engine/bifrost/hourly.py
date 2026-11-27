@@ -25,6 +25,7 @@ from .merge_path import COMBINED
 API = "https://api.github.com"
 KEEPER_ROWS_MAX_AGE = 2 * 3600      # a Keeper rows file older than this counts as unread (NOT CHECKED), never as the current ledger
 CLOSED_REASON = "Keeper row closed on GitHub, not in the shadow ledger"      # the rule: a Keeper-only row whose gh.issue_state is closed is a known gap; an open one is a real gap
+BACKLOG_REASON = "not seeded: backlog (no real release)"      # a Keeper row seed.plan skips for its release: the ledger does not track backlog rows (owner ruling 27-11); a real-release gap is NOT this
 SHADOW_NOTE = "shadow map = the seeded ledger rows as they are, not a replay of the events"
 MERGE_RETRY_HOURS = 24      # a merge whose facts were not read whole is read again each hour this long, then left as it is
 QUEUE_REF = "mergify/merge-queue/"
@@ -281,9 +282,25 @@ def read_keeper_closed(path, now):
         return set()
 
 
+def read_keeper_backlog(path, now):
+    """{ticket} of the Keeper rows seed.plan skips for 'release is not a real release' (the seed's own skip list), from the same fresh file; not a ticket the plan also takes under that number; the empty set when the file is unread."""
+    keeper = read_keeper_rows(path, now)
+    if keeper is None:
+        return set()
+    try:
+        todo, same, skipped = seed.plan(seed.read_rows(path), {})
+    except (OSError, ValueError, AttributeError, TypeError):
+        return set()
+    taken = {w[0] for w in todo} | set(same)
+    return {str(t).strip() for t, why in skipped if why.startswith("release ") and str(t).strip() in keeper and str(t).strip() not in taken}
+
+
 def keeper_known(shadow, path, now):
-    """{ticket: reason} for the diffs with a stated cause: a Keeper row the shadow ledger does not hold AND that is closed on GitHub. A ticket the shadow holds (stage differs) or an open Keeper-only row is not known."""
-    return {t: CLOSED_REASON for t in read_keeper_closed(path, now) if t not in shadow}
+    """{ticket: reason} for the diffs with a stated cause, for a ticket the shadow ledger does not hold: a backlog row the seed skips (BACKLOG_REASON), or a row closed on GitHub (CLOSED_REASON, wins when both).
+    A ticket the shadow holds (stage differs), an open row with a real release and an in-work row the seed takes are not known (real gaps)."""
+    known = {t: BACKLOG_REASON for t in read_keeper_backlog(path, now) if t not in shadow}
+    known.update({t: CLOSED_REASON for t in read_keeper_closed(path, now) if t not in shadow})
+    return known
 
 
 def main(argv=None, http=urllib_http, env=None, now=time.time):
