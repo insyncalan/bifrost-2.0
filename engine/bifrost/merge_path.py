@@ -12,7 +12,7 @@ def merge_failed(head_sha, reason, ticket=None):
 
 
 def engine_events(events):
-    """Collector events (P9a) in order -> engine events. Only the two the transition list has rows for here: MERGE_FAILED and MERGED."""
+    """Collector events (P9a) in order -> engine events. Only the ones the transition list has rows for here: MERGE_FAILED (a red combined run or a conflict) and MERGED."""
     passed, out = set(), []
     for e in events:
         n = e.get("name")
@@ -22,6 +22,9 @@ def engine_events(events):
             elif e["result"] == "fail":
                 passed.discard(e["head_sha"])
                 out.append(merge_failed(e["head_sha"], "red", e.get("ticket")))
+        elif n == "MERGE_CONFLICT":
+            passed.discard(e["head_sha"])
+            out.append(merge_failed(e["head_sha"], "conflict", e.get("ticket")))
         elif n == "MERGED":
             tested = e["head_sha"] in passed
             out.append({"type": "MERGED", "ticket": e.get("ticket"), "head_sha": e["head_sha"], "merge_sha": e.get("evidence"), "tested_sha": e["head_sha"] if tested else None,
