@@ -238,7 +238,7 @@ def pickup(argv, out):
         try:
             ev = decider.pickup_event(o["by"], o["by"] if o["by"] != decider.OWNER_ROLE else None, o.get("quote"))
         except ValueError as e:
-            raise Refused("%s (--by %s, or --by %s with a non-empty --quote that contains the word %s)" % (decider.OWNER_ROLE, decider.DELEGATE_ROLE, decider.OWNER_ROLE) + "" % e)
+            raise Refused("%s (--by %s, or --by %s with a non-empty --quote that contains the word %s)" % (e, decider.OWNER_ROLE, decider.DELEGATE_ROLE, decider.OWNER_ROLE))
     except Refused as e:
         out("REFUSED: row %s: %s" % (argv[0] if argv else "?", e))
         return 1
