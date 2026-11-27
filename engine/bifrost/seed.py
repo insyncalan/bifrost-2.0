@@ -5,7 +5,10 @@ every card "no-ledger-row"). OFFLINE: reads one file, writes only the shadow led
 Input: that `list --json` output ({"rows": [...]}) or a plain list of rows ({"row", "stage", "release", ...}). Each row becomes ONE event through Gateway.append (source `oldledger`, role Dum-E,
 the stage in the NEW numbering, the release kept in the ticket's state). Dry run by default (--apply writes). Run it again when the old ledger moved on: a row whose stage and release are
 already in the shadow ledger adds nothing; a changed row adds one event. Exit: 0 clean, 1 an event was refused, 2 NOT CHECKED (input unreadable or the ledger file could not be opened).
-Stage numbers (importer.stage_now, 24-11): old 5 and 6 are one stage: 5 only with a green read on the exact head (`read_green_head` true; `list --json` does not carry it, so 4), old 7 -> 6, old 8 -> 7.
+Stage numbers (fixed 27-11 16:xx, Wanda M25208: the first version copied importer.stage_now, whose 24-11 numbering is NOT the ledger's): the ledger's stages are 3 QA, 4 Ready to Merge, 5 Merged, 6 Released
+(rules/transitions.json). Old 5 and 6 -> 4 (green read or not), old 7 Merged -> 5, old 8 Released -> 6; 0 to 4 unchanged (no row has an old 4 now; whether it should be 3 is NOT decided). Each seeded
+state carries the state engine's own state ({"state", "work", "done_check_failed"}), so the engine gate takes the sweep's and the collector's events on it; the old row's title and owner are in the event
+body (the views read them there), a non-empty old `hold` is one HOLD_SET event (a hold that is gone on a later run is a HOLD_RELEASED).
 LIMITS: a row with no real release (1.3, 1.3.6 ...) is not seeded, as the importer does (Alan 24-11), and is listed here as SKIPPED; the drift check ignores such cards (Wanda 27-11 09:46). The old stage is a
 recorded fact, not proof.
 Change of 27-11-2026 ~14:40, for the shadow ledger only ("seed change yes"): a row IN WORK (old stage 2 to 6) whose release is the old ledger's word "none" IS seeded, with no release
@@ -28,18 +31,28 @@ IN_WORK = (2, 3, 4, 5, 6)          # old stage numbers
 SOURCE, ACTOR = "oldledger", "old-ledger-seed"
 
 
+STAGE_MAP = {5: 4, 6: 4, 7: 5, 8: 6}      # old -> the LEDGER's stages (rules/transitions.json: 3 QA, 4 Ready to Merge, 5 Merged, 6 Released); 0 to 4 are unchanged (an old 4, In reads, is kept as 4: no row has it now)
+MAX_TEXT = 300
+
+
 def new_stage(row):
     st = row.get("stage")
-    if st in (5, 6):
-        return 5 if row.get("read_green_head") is True else 4
-    return {7: 6, 8: 7}.get(st, st)
+    return STAGE_MAP.get(st, st) if type(st) is int else st
+
+
+def _text(v):
+    """the old row's title or owner as text the ledger can keep; "" when it names none."""
+    return v.strip()[:MAX_TEXT] if isinstance(v, str) and "\x00" not in v and v.isprintable() or (isinstance(v, str) and v.strip() and "\x00" not in v and v.replace("\n", " ").isprintable()) else ""
 
 
 def decide(state, env):
     """The gateway's fold, plus the release the event names (the state keeps it; drift reads it)."""
     st = dume.fold(state, env)
-    if "release" in env["event"]:
-        st["release"] = env["event"]["release"]                 # null too: a row in work that lost its release keeps no old one
+    ev = env["event"]
+    if ev["kind"] == "SEEDED_FROM_OLD_LEDGER":
+        st["release"] = ev["release"]                           # null too: a row in work that lost its release keeps no old one
+        st["seed"] = {"title": ev.get("title") or "", "owner": ev.get("owner") or ""}
+    st["engine"] = {"state": str(st["stage"]), "work": "hold" if st["work_state"] == "hold" else "active", "done_check_failed": False}      # the shape of the state engine's own state: engine_gate refuses a state without it
     return st
 
 
@@ -69,21 +82,25 @@ def plan(rows, have):
         else:
             seen.add(ticket)
             release = r["release"].strip() if REAL_RELEASE.match(r["release"].strip()) else None
-            if have.get(ticket) == (stage, release):
+            if have.get(ticket) == (stage, release, _text(r.get("title")), _text(r.get("owner")), _text(r.get("hold"))):
                 same.append(ticket)
             else:
-                todo.append((ticket, stage, release, r["ts"] if type(r.get("ts")) is int and r["ts"] > 0 else None))
+                todo.append((ticket, stage, release, r["ts"] if type(r.get("ts")) is int and r["ts"] > 0 else None, _text(r.get("title")), _text(r.get("owner")), _text(r.get("hold"))))
     return todo, same, skipped
 
 
 def held(path):
-    """{ticket: (stage, release)} of a shadow ledger that exists, read only; {} when there is no file."""
+    """{ticket: (stage, release, title, owner, hold reason)} of a shadow ledger that exists, read only; {} when there is no file."""
     try:
         con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
     except sqlite3.Error:
         return {}
     try:
-        return {t: (s, (json.loads(st) or {}).get("release")) for t, s, st in con.execute("SELECT ticket, stage, state FROM ticket_state")}
+        out = {}
+        for t, s, st in con.execute("SELECT ticket, stage, state FROM ticket_state"):
+            st = json.loads(st) or {}
+            out[t] = (s, st.get("release"), (st.get("seed") or {}).get("title", ""), (st.get("seed") or {}).get("owner", ""), (st.get("hold") or {}).get("reason") or "")
+        return out
     except sqlite3.Error:
         return {}
     finally:
@@ -113,9 +130,10 @@ def main(argv=None, out=print, now=time.time):
     except (OSError, ValueError) as e:
         out("NOT CHECKED: the rows could not be read (%s): nothing written" % str(e)[:140])
         return 2
-    todo, same, skipped = plan(rows, held(ledger))
+    have = held(ledger)
+    todo, same, skipped = plan(rows, have)
     refused = []
-    undated = [t for t, _, _, at in todo if at is None or at > int(now())]
+    undated = [t[0] for t in todo if t[3] is None or t[3] > int(now())]
     if apply and todo:
         try:
             gw = dume.Gateway(ledger, now=lambda: int(now()), decide=decide)
@@ -123,14 +141,24 @@ def main(argv=None, out=print, now=time.time):
             out("NOT CHECKED: the ledger file could not be opened (%s): nothing written" % str(e)[:140])
             return 2
         try:
-            for ticket, stage, release, at in todo:
-                seq = gw.last_seq(ticket) + 1
-                body = json.dumps([ticket, stage, release, seq])          # the seq too: a row that goes back to a stage it had is a new event, not the old one again
-                env = {"ticket": ticket, "seq": seq, "source": SOURCE, "source_id": "%s-%s" % (ticket, hashlib.sha1(body.encode()).hexdigest()[:12]),
-                       "event": {"kind": "SEEDED_FROM_OLD_LEDGER", "release": release}, "stage": stage, "actor": ACTOR, "role": "Dum-E", "ts": int(now()) if ticket in undated else at}
-                res = gw.append(env)
-                if res["status"] != "accepted":
-                    refused.append((ticket, res.get("reason") or res["status"]))
+            for ticket, stage, release, at, title, owner, hold in todo:
+                ts = int(now()) if ticket in undated else at
+                events = [({"kind": "SEEDED_FROM_OLD_LEDGER", "release": release, "title": title, "owner": owner}, stage)]
+                if hold:
+                    events.append(({"kind": "HOLD_SET", "actor": ACTOR, "reason": hold}, None))
+                elif have.get(ticket, (0, 0, 0, 0, ""))[4]:
+                    events.append(({"kind": "HOLD_RELEASED", "actor": ACTOR}, None))        # the old row's hold is gone: the ticket is active again
+                for event, st in events:
+                    seq = gw.last_seq(ticket) + 1
+                    body = json.dumps([ticket, stage, release, title, owner, hold, event["kind"], seq])          # the seq too: a row that goes back to a stage it had is a new event, not the old one again
+                    env = {"ticket": ticket, "seq": seq, "source": SOURCE, "source_id": "%s-%s" % (ticket, hashlib.sha1(body.encode()).hexdigest()[:12]),
+                           "event": event, "actor": ACTOR, "role": "Dum-E", "ts": ts}
+                    if st is not None:
+                        env["stage"] = st
+                    res = gw.append(env)
+                    if res["status"] != "accepted":
+                        refused.append((ticket, res.get("reason") or res["status"]))
+                        break
         finally:
             gw.close()
     undated = [t for t in undated if t not in {r for r, _ in refused}]
