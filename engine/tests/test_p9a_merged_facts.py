@@ -13,7 +13,8 @@ from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ENGINE))
-T0 = 1795000000
+MERGED_AT = 1795766400                                                  # 2026-11-27T08:00:00Z, the merge time of the fixture
+T0 = MERGED_AT - 3600
 HEAD, MERGE, TREE, QHEAD = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 QUEUE = {"pr": 2601, "head_sha": QHEAD, "head_ref": "mergify/merge-queue/abc", "tree": TREE, "conclusion": "success",
          "run_url": "https://github.com/insyncalan/clark/actions/runs/77/job/9", "run_id": 77}
@@ -62,7 +63,7 @@ class MergedFacts(unittest.TestCase):
 
     def take(self, *items):
         """collector -> envelopes -> queued -> taken in. -> the replay counts."""
-        self.now += 60
+        self.now = max(self.now, MERGED_AT) + 60                                 # the ledger refuses an event dated ahead of its clock
         for line in self.lines(*items):
             env = self.merged.envelope(line)
             if env:
@@ -122,6 +123,27 @@ class MergedFacts(unittest.TestCase):
         self.assertIsNone(self.merged.envelope(line))
         self.ticket()
         self.assertEqual(self.merged.rows(self.path), {})
+
+    def test_through_the_state_engine_the_merge_is_the_move_to_merged(self):
+        """The engine gate (P1 wiring) decides: MERGED is a row of the transition list from Ready to Merge only."""
+        from bifrost import engine_gate
+        gw = self.dume.Gateway(self.path, now=lambda: self.now, decide=engine_gate.decide)
+        try:
+            for ticket, kinds in (("1712", ("TICKET_CREATED", "READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED", "QA_PASSED")), ("1713", ("TICKET_CREATED",))):
+                for kind in kinds:
+                    self.now += 60
+                    got = gw.append({"ticket": ticket, "seq": gw.last_seq(ticket) + 1, "source": "engine", "source_id": "%s-%d" % (ticket, self.now),
+                                     "event": {"kind": kind, "result": "pass"}, "actor": "dume-bot", "role": "Engine", "ts": self.now})
+                    self.assertEqual(got["status"], "accepted", (kind, got))
+            self.now = MERGED_AT + 60
+            for line in self.lines(merged_item(2600, "1712"), merged_item(2602, "1713", merge="e" * 40)):
+                self.assertEqual(self.dume.queue_out(self.path, self.merged.envelope(line), self.now), "queued")
+            got = gw.replay()
+        finally:
+            gw.close()
+        self.assertEqual((got["applied"], got["rejected"]), (1, 1), got)                         # 1713 is in the backlog: the engine has no row for its merge
+        rows = self.merged.rows(self.path)
+        self.assertEqual((sorted(rows), rows["2600"]["stage"], rows["2600"]["work"], rows["2600"]["files"]), (["2600"], "5", "active", FILES))
 
     def test_the_command_prints_the_rows_and_says_what_it_cannot_read(self):
         self.ticket()

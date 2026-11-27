@@ -134,7 +134,7 @@ class Collector:
             else:
                 self._put("pr:%s:merged:%s" % (n, pr.get("merge_commit_sha")), "MERGED", ticket=self._row(n, branch, title), head_sha=head, actor=by,
                           time=dubai(pr.get("merged_at") or pr.get("updated_at")), result="pass", evidence=pr.get("merge_commit_sha"),
-                          outside_pipeline=by not in PIPELINE_ACTORS, pr=n)
+                          outside_pipeline=by not in PIPELINE_ACTORS, pr=n, **merge_facts(pr))
 
     def _revert(self, pr, n, by):
         """a merged revert PR: link it to the row of the PR it reverts (seen PR, else the revert's own branch/title/body)."""
@@ -199,6 +199,29 @@ class Collector:
             branch, forced = ref[len("refs/heads/"):], bool(p.get("forced"))
             self._put("push:%s:%s" % (ref, after), "HEAD_CHANGED", ticket=self.branch_row.get(branch) or _row_from(branch), head_sha=after, actor=actor, time=when,
                       evidence=after, previous_head=before, forced=forced, outside_pipeline=forced, branch=branch)
+
+
+_SHA40 = re.compile(r"[0-9a-f]{40}")
+QUEUE_FACTS = {"pr": int, "head_sha": "sha", "head_ref": str, "tree": "sha", "conclusion": str, "run_url": str, "run_id": int}
+
+
+def _fact(v, kind):
+    """A value of the shape asked for, else None: a fact of another shape was not read."""
+    if kind == "sha":
+        return v if isinstance(v, str) and _SHA40.fullmatch(v) else None
+    return v if type(v) is kind and (v > 0 if kind is int else bool(v.strip())) else None
+
+
+def merge_facts(pr):
+    """What the read said about a merge, for the MERGED line (the release cut reads it back from the ledger): merge_sha and merged_by are GitHub's own PR
+    fields; tree (of the merge commit), files (EVERY path the merge changed) and queue (the merge queue's draft PR: pr, head_sha, head_ref, tree, and the
+    conclusion, run_url and run_id of its combined run) are not in a PR payload: the transport reads them and gives them as pull_request.merge_facts.
+    A fact that is not there or has another shape is None: None is 'not read', [] is 'no file changed'."""
+    more = pr.get("merge_facts") if isinstance(pr.get("merge_facts"), dict) else {}
+    files, queue = more.get("files"), more.get("queue")
+    return {"merge_sha": _fact(pr.get("merge_commit_sha"), "sha"), "merged_by": _fact((pr.get("merged_by") or {}).get("login"), str), "tree": _fact(more.get("tree"), "sha"),
+            "files": list(files) if isinstance(files, list) and all(isinstance(x, str) and x for x in files) else None,
+            "queue": {k: _fact(queue.get(k), kind) for k, kind in QUEUE_FACTS.items()} if isinstance(queue, dict) else None}
 
 
 def rest_pr_item(pr):
