@@ -184,7 +184,7 @@
    "id": "P7-14",
    "what": "epic gate (owner rulings 28-11 00:16; epic title 'Epic - N Features ...', N = the real part count; This gate only DETECTS an epic by its title (fail closed); the N-Features form is enforced in the cut gate (P8-18, PR #212)): link source = EPIC_SPLIT events (epics_from_ledger, same shape as the #212 loader); complete = all parts at stage 4, 5 or 6; owner ruling 28-11 00:21: a part's own moves into stage 4 (T13 QA entry, QA_PASSED) are allowed, every step out of stage 4 (MERGE_QUEUED, the queue and merge request) is refused for a part alone, the epic goes as a whole; the epic's QA entry and queue are refused while a part is below 4; an already-merged part is a fact, recorded, and epic_violations flags it (printed by ledger_check.selfcheck); a refusal is logged once; the code was written before the test in the first commit",
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_epic_gate",
-   "expected": "OK, 31 tests, 0 failures, 0 errors. LIMIT: how a part reaches stage 4 when its QA entry is refused is an open owner question; not wired into a live tick",
+   "expected": "OK, 32 tests, 0 failures, 0 errors. LIMIT: how a part reaches stage 4 when its QA entry is refused is an open owner question; not wired into a live tick",
    "passes": false
   }
  ]

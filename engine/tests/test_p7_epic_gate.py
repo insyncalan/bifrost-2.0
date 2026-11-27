@@ -329,6 +329,18 @@ class Epic(unittest.TestCase):
             for kind, body in (("BUILD_EXIT_CHECKED", {"result": "pass"}), ("MERGE_QUEUED", {})):
                 self.assertIsNone(epic_gate.refusal("100", "Epic - x", kind, body, None, ep, stages.get), (stages, kind))
 
+    def test_32_epic_merged_twice_the_first_merge_with_a_part_below_4_is_flagged(self):
+        from bifrost import epic_gate
+        self.seed([("100", 4, "Epic - x"), ("101", 4, "p1"), ("102", 3, "p2")])
+        gw = self.gate()
+        self.assertEqual(self.send(gw, "100", "MERGED")["status"], "accepted")      # first merge: part 102 is at stage 3
+        self.assertEqual(self.send(gw, "100", "PR_REVERTED")["status"], "accepted")  # the epic is reverted, then its part is finished
+        got = gw.append({"ticket": "102", "seq": gw.last_seq("102") + 1, "source": "oldledger", "source_id": "seed-102-again", "actor": "old-ledger-seed", "role": "Engine", "ts": NOW,
+                         "stage": 4, "head": H, "event": {"kind": "SEEDED_FROM_OLD_LEDGER", "title": "p2", "owner": "o", "release": None}})
+        self.assertEqual(got["status"], "accepted", got)                             # part 102 is at stage 4 before the second merge
+        self.assertEqual(self.send(gw, "100", "MERGED")["status"], "accepted")      # second merge: every part complete
+        self.assertEqual(epic_gate.epic_violations(self.path, EPICS), ["violation: epic 100 merged with part 102 below stage 4"])
+
 
 if __name__ == "__main__":
     unittest.main()
