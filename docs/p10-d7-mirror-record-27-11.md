@@ -6,7 +6,7 @@ Built (pure code, no board write, no GitHub call, no executor):
 - View (`engine/tower/views_build.py`, board_status section): reads only `state.board`. A BOARD_SET order (drift.py) and any other event never fill it. No record: "not checked" with a reason.
 - Tests: `engine/tests/test_p10_board_mirror.py` (9 tests).
 
-Still missing for D7 to pass live (owner: Jarvis / Dum-E):
+Still missing for D7 to pass live (owner: the Head / Dum-E):
 1. The mirror executor: reads BOARD_SET orders from the outbox, writes the board (project #3), reads it back, and only then sends BOARD_MIRRORED with the read-back value and time. Not built.
 2. The collector or mirror must send BOARD_MIRRORED through the gateway (source e.g. `dume-mirror`); nothing sends it yet.
 3. The state engine path (decide.mjs / machine.mjs) does not list BOARD_MIRRORED; only the gateway's stand-in fold (dume.fold) handles it. If the live gateway decides with the engine, the kind must be added there (NOT CHECKED).
