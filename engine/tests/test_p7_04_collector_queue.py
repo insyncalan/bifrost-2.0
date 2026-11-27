@@ -136,6 +136,17 @@ class CollectorQueue(unittest.TestCase):
             Collector(out.append).ingest(item)
             self.assertEqual([e["name"] for e in out], ["CI_RESULT"], branch)
 
+    def test_other_check_names_on_a_queue_branch_stay_ci_result(self):
+        raw = Raw(self.d)
+        for name in ("lint", "Tests passed2", "tests passed", "Tests passed "):
+            item = tests_passed_item(raw, 2507)
+            item["payload"]["check_run"]["name"] = name
+            item["payload"]["check_run"]["app"] = {"slug": "github-actions"}
+            self.assertTrue(item["payload"]["check_run"]["check_suite"]["head_branch"].startswith("mergify/merge-queue/"))
+            out = []
+            Collector(out.append).ingest(item)
+            self.assertEqual([e["name"] for e in out], ["CI_RESULT"], name)
+
     def test_tests_passed_on_the_queue_branch_is_mergify_result(self):
         out = []
         Collector(out.append).ingest(tests_passed_item(Raw(self.d), 2507))
