@@ -1,6 +1,12 @@
 """P9b S7: the hourly script for Dum-E's box. SHADOW ONLY (Keeper stays on): it reads GitHub and project #3 (GET, and one read-only GraphQL query), runs bifrost.drift_job.run_hour
 against its own ledger file, and writes every order and alert to the shadow file. It never writes the board and holds no token of its own: the token is read from the
 environment (BIFROST_GH_TOKEN, scopes: repo read, project read). http(method, url, headers, data) -> (status, etag, body) is injected (tests); the real one is urllib.
+A merge the Events API names is read once more (P9a): the PR (who merged), the merge commit's tree, EVERY changed file, and, when the Mergify bot merged it, the merge queue's
+draft (its head, tree and the "Tests passed" run on it). The merge is handed on as ledger events (bifrost.merged.envelope: MERGED, and MERGE_FACTS with what was read); a fact
+not read is null, and a merge not read whole is read again each hour for MERGE_RETRY_HOURS (state["merges"]), each fuller read a new MERGE_FACTS event.
+LIMIT: the answer shapes of pulls/N/files, git/commits, the closed PR list and check-runs are from the API docs, NOT CHECKED against a real answer. The draft is looked for
+in the 100 most recently updated closed PRs only; the newest merge-queue draft naming the PR is taken (a PR queued twice has several). The other collector lines are handed
+on as they were (the gateway takes only envelopes: not changed here).
 Exit: 0 an hour ran (reads that failed are NOT CHECKED lines in the drift log), 2 no token or unreadable arguments (nothing read, nothing written)."""
 import argparse
 import json
@@ -10,10 +16,13 @@ import time
 import urllib.error
 import urllib.request
 
-from . import dume, drift_job, live_reads
-from .collector import Collector, EtagPoller
+from . import dume, drift_job, live_reads, merged
+from .collector import _DRAFT_TITLE, MAX_FILES, MERGIFY_BOT, Collector, EtagPoller, rest_pr_item
+from .merge_path import COMBINED
 
 API = "https://api.github.com"
+MERGE_RETRY_HOURS = 24      # a merge whose facts were not read whole is read again each hour this long, then left as it is
+QUEUE_REF = "mergify/merge-queue/"
 MAX_PAGES = 50       # 5000 cards: beyond it the board is NOT CHECKED, not cut
 QUERY = ('query($owner:String!,$n:Int!,$after:String){user(login:$owner){projectV2(number:$n){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number title repository{nameWithOwner}}} '
          'status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} release:fieldValueByName(name:"Release"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}')
@@ -88,11 +97,94 @@ class Transport:
                 return out
         return None
 
+    def _read(self, path):
+        """One GET with no ETag (a 304 would hide a fact still owed). -> the body, or None when it was not read."""
+        try:
+            st, _, body = self.http("GET", API + path, self.h)
+        except Exception:
+            return None
+        return body if st == 200 else None
+
+    def _tree(self, repo, sha):
+        c = self._read("/repos/%s/git/commits/%s" % (repo, sha)) if isinstance(sha, str) and sha else None
+        t = c.get("tree") if isinstance(c, dict) else None
+        return t.get("sha") if isinstance(t, dict) else None
+
+    def _files(self, repo, n):
+        """Every path the PR changed, or None: a page not read, or MAX_FILES and more (GitHub lists no more than that, so the list is not known to be whole)."""
+        out = []
+        for page in range(1, MAX_FILES // 100 + 2):
+            got = self._read("/repos/%s/pulls/%s/files?per_page=100&page=%s" % (repo, n, page))
+            if not isinstance(got, list) or any(not isinstance(f, dict) or not isinstance(f.get("filename"), str) for f in got):
+                return None
+            out += [f["filename"] for f in got]
+            if len(out) >= MAX_FILES:
+                return None
+            if len(got) < 100:
+                return out
+        return None
+
+    def _queue(self, repo, n):
+        """The merge queue's draft of PR n: {pr, head_sha, head_ref, tree, conclusion, run_url, run_id}, each null when not read; None when no draft was found."""
+        closed = self._read("/repos/%s/pulls?state=closed&sort=updated&direction=desc&per_page=100" % repo)
+        mine = []
+        for d in closed if isinstance(closed, list) else []:
+            head = d.get("head") if isinstance(d, dict) and isinstance(d.get("head"), dict) else {}
+            m = _DRAFT_TITLE.match(d.get("title") or "") if str(head.get("ref") or "").startswith(QUEUE_REF) else None
+            if m and int(m.group(1)) == n:
+                mine.append((str(d.get("created_at") or ""), d, head))
+        if not mine:
+            return None
+        _, d, head = max(mine, key=lambda x: x[0])
+        q = {"pr": d.get("number"), "head_sha": head.get("sha"), "head_ref": head.get("ref"), "tree": self._tree(repo, head.get("sha")), "conclusion": None, "run_url": None, "run_id": None}
+        runs = self._read("/repos/%s/commits/%s/check-runs?check_name=%s&per_page=100" % (repo, head.get("sha"), COMBINED.replace(" ", "%20"))) if isinstance(head.get("sha"), str) else None
+        done = [r for r in (runs.get("check_runs") if isinstance(runs, dict) and isinstance(runs.get("check_runs"), list) else [])
+                if isinstance(r, dict) and r.get("name") == COMBINED and r.get("status") == "completed" and isinstance(r.get("completed_at"), str)]
+        if done:
+            r = max(done, key=lambda r: (r["completed_at"], r.get("id") if isinstance(r.get("id"), int) else 0))
+            q.update(conclusion=r.get("conclusion"), run_url=r.get("html_url"), run_id=r.get("id"))
+        return q
+
+    def _merge(self, repo, n):
+        """One merged PR read again -> (its lines as ledger envelopes, read whole?). ([], False) when the PR itself could not be read."""
+        pr = self._read("/repos/%s/pulls/%s" % (repo, n))
+        if not isinstance(pr, dict) or not (pr.get("merged") or pr.get("merged_at")) or pr.get("number") != n:
+            return [], False
+        by = pr.get("merged_by").get("login") if isinstance(pr.get("merged_by"), dict) else None
+        more = {"tree": self._tree(repo, pr.get("merge_commit_sha")), "files": self._files(repo, n), "queue": self._queue(repo, n) if by == MERGIFY_BOT else None}
+        lines = []
+        item = rest_pr_item(dict(pr, merge_facts=more))
+        item["payload"]["repository"] = {"full_name": repo}
+        Collector(lines.append, plan_repo=self.plan_repo, merge_facts=True).ingest(item)
+        q = more["queue"] or {}
+        whole = bool(by) and more["tree"] is not None and more["files"] is not None and (by != MERGIFY_BOT or all(q.get(k) for k in ("head_sha", "tree", "conclusion")))
+        return [merged.envelope(l) or l for l in lines], whole
+
+    def _merges(self, facts, hour):
+        """facts with every merge read again: a MERGED line becomes ledger envelopes (the merge, and what was read about it). A merge not read whole stays owed in
+        state["merges"] ("<repo>#<PR>" -> the hour it was first seen) and is read again the next hours."""
+        owed, out, now_seen = self.state.setdefault("merges", {}), [], {}
+        for f in facts:
+            n, repo = f.get("pr"), f.get("repo")
+            if f.get("name") != "MERGED" or type(n) is not int or repo not in self.repos:
+                out.append(f)
+                continue
+            now_seen["%s#%s" % (repo, n)] = merged.envelope(f) or f
+            owed.setdefault("%s#%s" % (repo, n), hour)
+        for key in sorted(owed):
+            repo, n = key.rsplit("#", 1)
+            lines, whole = self._merge(repo, int(n)) if repo in self.repos and n.isdigit() else ([], False)
+            out += lines or ([now_seen[key]] if key in now_seen else [])      # the PR was not read: the merge the event named is still handed on
+            if whole or not isinstance(owed[key], int) or hour - owed[key] >= MERGE_RETRY_HOURS:
+                del owed[key]
+        return out
+
     def github_facts(self, since):
         facts = live_reads.github_facts(self.poller, self.repos, since)
         if facts is None:
             return None
         hour = int(since) // 3600
+        facts = self._merges(facts, hour)
         un = self.state.setdefault("unknown", {})
         for repo in self.repos:
             prs = self._open_prs(repo)
