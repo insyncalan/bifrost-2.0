@@ -154,6 +154,36 @@ class Export(unittest.TestCase):
         self.assertEqual(Path(self.out).read_bytes(), Path(second).read_bytes())
         self.assertEqual([r["row"] for r in self.rows()], [71, 72, 73])
 
+    def test_e7_unicode_digit_id_is_skipped_not_a_crash(self):
+        from bifrost import dume
+        gw = dume.Gateway(self.db, now=lambda: NOW + 100, backup=False, catch_up=False, decide=decide)
+        self.put(gw, "\u00b2", "TICKET_CREATED", stage=1, title="x")
+        self.put(gw, "5", "TICKET_CREATED", stage=1, title="y")
+        gw.close()
+        p = self.run_export()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([r["row"] for r in self.rows()], [5])
+
+    def test_e8_out_file_is_world_readable(self):
+        self.build([old_row(1, 1, "none")])
+        self.assertEqual(self.run_export().returncode, 0)
+        self.assertEqual(os.stat(self.out).st_mode & 0o044, 0o044)
+
+    def test_e9_title_cut_to_100_and_pr_is_an_int_like_the_old_ledger(self):
+        self.build([old_row(1, 1, "none", title="t" * 300, pr="2228")])
+        self.assertEqual(self.run_export().returncode, 0)
+        r = self.rows()[0]
+        self.assertEqual(len(r["title"]), 100)
+        self.assertEqual(r["pr"], 2228)
+
+    def test_e10_owner_of_a_seeded_row_is_exported(self):
+        from bifrost import dume
+        gw = dume.Gateway(self.db, now=lambda: NOW + 100, backup=False, catch_up=False, decide=decide)
+        self.put(gw, 5, "SEEDED_FROM_OLD_LEDGER", stage=2, release="1.4.0", title="t", owner="cap")
+        gw.close()
+        self.assertEqual(self.run_export().returncode, 0)
+        self.assertEqual(self.rows()[0]["owner"], "cap")
+
 
 if __name__ == "__main__":
     unittest.main()
