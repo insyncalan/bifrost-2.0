@@ -92,5 +92,44 @@ class Job(unittest.TestCase):
         self.assertEqual(t.since, [T0 - HOUR, 0, T0 + 2 * HOUR - HOUR])      # normal: since the last hour; after an outage: since the beginning, once
 
 
+class ShadowCompareHour(unittest.TestCase):
+    """The hourly shadow compare (plan P9b, shadow step 2): the engine's stage per ticket vs the stage Keeper left; one log line per diff in the drift log."""
+    def setUp(self):
+        d = tempfile.TemporaryDirectory(prefix="p9b-sc-")
+        self.addCleanup(d.cleanup)
+        self.log = os.path.join(d.name, "drift.jsonl")
+
+    def lines(self):
+        return [json.loads(l) for l in open(self.log)] if os.path.exists(self.log) else []
+
+    def test_1_a_difference_is_one_log_line_with_reason_and_no_diff_is_no_line(self):
+        n = drift_job.compare_hour({"1": "2", "2": "3", "3": "4"}, {"1": "2", "2": "4", "3": "5"}, self.log, T0, known={"3": "duty 9"})
+        self.assertEqual(n, 2)
+        got = {l["ticket"]: l for l in self.lines()}
+        self.assertEqual((got["2"]["explained"], got["2"]["reason"], got["2"]["shadow"], got["2"]["keeper"]), (False, "unexplained", "3", "4"))
+        self.assertEqual((got["3"]["explained"], got["3"]["reason"]), (True, "duty 9"))
+        self.assertEqual(got["2"]["hour"], T0 // HOUR)
+
+    def test_2_the_same_hour_run_twice_logs_nothing_twice_and_the_next_hour_logs_again(self):
+        args = ({"2": "3"}, {"2": "4"}, self.log)
+        self.assertEqual(drift_job.compare_hour(*args, T0), 1)
+        self.assertEqual(drift_job.compare_hour(*args, T0 + 5), 0)
+        self.assertEqual(drift_job.compare_hour(*args, T0 + HOUR), 1)
+        self.assertEqual(len(self.lines()), 2)
+
+    def test_3_the_lines_are_diffs_in_the_daily_count(self):
+        drift_job.compare_hour({"2": "3", "3": "4"}, {"2": "4", "3": "5"}, self.log, T0, known={"3": "duty 9"})
+        got = drift_job.daily_count(self.lines(), "2026-11-18")
+        self.assertEqual((got["diffs"], got["unexplained"], got["not_checked"]), (2, 1, 0))
+
+    def test_4_a_read_that_failed_is_a_not_checked_line_never_a_clean_hour(self):
+        self.assertEqual(drift_job.compare_hour(None, {"2": "4"}, self.log, T0), 1)
+        self.assertEqual(drift_job.compare_hour({"2": "4"}, None, self.log, T0), 0)      # same hour: not logged twice
+        got = self.lines()
+        self.assertEqual(len(got), 1)      # the same hour and the same cause: one line
+        self.assertTrue(got[0]["line"].startswith("NOT CHECKED"))
+        self.assertEqual(drift_job.daily_count(got, "2026-11-18")["not_checked"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

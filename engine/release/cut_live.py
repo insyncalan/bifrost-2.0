@@ -71,6 +71,8 @@ class LiveSteps(dume_steps.DumeSteps):
         """The Mac zip, fetched: the successful "Release build" run of the tag (run.list), then run.artifact.download {run_id, name release-<tag>, dest_dir assets_dir}.
         No run, a run not completed or not successful, a failed answer or a missing file = None ("not run"); nothing waits."""
         name = "clark-%s-mac.zip" % tag.lstrip("v")
+        if tag.startswith("rehearsal-"):                        # a rehearsal tag starts no Mac build: the zip is the one put in the assets folder by hand, or none
+            return name if self.is_file(os.path.join(self.assets_dir, name)) else None
         try:
             res = self._send("run.list", {"branch": tag, "event": "push", "status": "completed"})
             runs = (res.get("detail") or {}).get("runs") or []
@@ -115,7 +117,7 @@ class LiveSteps(dume_steps.DumeSteps):
         super().publish(tag, prerelease)
 
 
-def live_cut(request, snapshot, repo_clone, now, cut_now=False, publish=False, assets_dir="", notes_file="", by="jarvis", check=None, is_ancestor=None, main_ref=cut_plan.MAIN_REF):
+def live_cut(request, snapshot, repo_clone, now, cut_now=False, publish=False, assets_dir="", notes_file="", by="requester", check=None, is_ancestor=None, main_ref=cut_plan.MAIN_REF):
     ancestor = is_ancestor or cut_plan.git_is_ancestor(repo_clone)
     plan = cut_plan.make_plan(snapshot, now, cut_now, ancestor, main_ref)
     out = {"plan": plan, "log": [], "events": [], "published": False, "mac_ticket": plan.get("mac_ticket"), "reason": plan["reason"], "notes_file": None}
@@ -126,6 +128,7 @@ def live_cut(request, snapshot, repo_clone, now, cut_now=False, publish=False, a
     named = {("publish", "StopBeforePublish"): "stop before publish", ("draft", "WaitForZip"): "waiting for the Mac zip"}      # the two named stops are "not run", not "not checked"
     out["log"] = [{"step": e["step"], "result": "not run", "why": named[(e["step"], e["why"].split(":")[0])]} if (e["step"], e["why"].split(":")[0]) in named else e for e in run["log"]]
     out["published"], out["notes_file"] = run["published"], steps.notes_used
+    out["mac_ticket"] = run["mac_ticket"]                      # from what the run did, not the snapshot before it (#173)
     if run["published"]:
         rows = [{"ticket": m["row"], "merge_sha": m["merge_sha"]} for m in snapshot["merges"] if m["row"] in plan["released"] or m["row"] in plan["stays_5"]]
         held = set(plan["held"])

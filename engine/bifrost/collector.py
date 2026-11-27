@@ -179,7 +179,8 @@ class Collector:
         branch = (c.get("check_suite") or {}).get("head_branch")
         if n and head:
             self.pr_head.setdefault(n, head)      # only fills a gap: a pull_request event names the head, a late check on an older head must not move it back
-        mergify = (c.get("app") or {}).get("slug") == "mergify"
+        # "Tests passed" on a merge-queue draft is run by GitHub Actions (real raw read, clark#2510/#2518, 27-11), not by Mergify's app: the draft's branch says it is the queue's run
+        mergify = (c.get("app") or {}).get("slug") == "mergify" or (name == "Tests passed" and branch is not None and branch.startswith("mergify/merge-queue/"))
         fin = c.get("completed_at")
         cur = self.checks.setdefault(head, {}).get(name)
         stale = bool(cur) and (cur["finished_utc"], cur["run_id"]) > (fin, run)
@@ -286,6 +287,19 @@ def rest_pr_item(pr):
     return {"event": "pull_request", "delivery": "rest:%s" % pr.get("number"),
             "payload": {"action": "closed" if pr.get("merged") or pr.get("merged_at") else None, "number": pr.get("number"),
                         "pull_request": dict(pr, merged=bool(pr.get("merged") or pr.get("merged_at"))), "sender": pr.get("merged_by") or pr.get("user")}}
+
+
+def dume_pr_item(d):
+    """The Dum-E pr.get detail (flat: head_sha, head_ref, labels as names, mergeable bool|None, mergeable_state) -> a webhook-shaped PR item (rest_pr_item). The state is "dirty" only
+    for a read that says so itself: mergeable False (GitHub: conflicts) with mergeable_state "dirty" or not given. mergeable None (GitHub still computing), a contradicting pair or a
+    detail that is not this shape is "unknown": no conflict fact (nothing guessed). Input is not modified."""
+    d = d if isinstance(d, dict) else {}
+    sha, labels = d.get("head_sha"), d.get("labels")
+    ok = isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) and isinstance(labels, list) and all(isinstance(x, str) for x in labels)
+    dirty = ok and d.get("mergeable") is False and d.get("mergeable_state") in ("dirty", None)
+    return rest_pr_item({"number": d.get("number"), "title": d.get("title"), "state": d.get("state"), "merged": d.get("merged") is True, "merged_at": d.get("merged_at"),
+                         "mergeable_state": "dirty" if dirty else "unknown", "updated_at": d.get("updated_at"), "html_url": d.get("html_url"),
+                         "head": {"sha": sha if ok else None, "ref": d.get("head_ref")}, "labels": [{"name": x} for x in labels] if ok else []})
 
 
 def rest_issue_item(issue, repo):
