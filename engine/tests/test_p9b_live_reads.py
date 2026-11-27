@@ -85,6 +85,14 @@ class S5Events(unittest.TestCase):
         self.assertTrue(all(f["source"] == "github" for f in got))
 
 
+    def test_3_a_third_page_still_inside_the_window_is_not_checked_never_a_silent_cut(self):
+        def page(i):
+            return [merged_pr(i * 1000 + k, "17%02d" % (k % 99), "2026-11-27T05:00:00Z") for k in range(100)]
+        net = Net({"/repos/o/r/events?per_page=100&page=%d" % i: [(200, "x%d" % i, page(i))] for i in (1, 2, 3)})
+        since = calendar.timegm(time.strptime("2026-11-27T03:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))
+        self.assertIsNone(live_reads.github_facts(EtagPoller(net), ["o/r"], since))
+
+
 class S6Board(unittest.TestCase):
     NODES = [{"number": 2000, "title": "Row 1712 fix", "status": "3 Build", "release": "1.4"}, {"number": 2001, "title": "no row id here", "status": "0 Backlog", "release": None}]
 

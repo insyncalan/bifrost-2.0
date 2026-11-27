@@ -28,6 +28,47 @@ class Http:
         return 200, "e", []        # events: nothing
 
 
+def cards(a, b):
+    return [{"content": {"number": 2000 + i, "title": "Row %d fix" % (1000 + i)}, "status": {"name": "3 Build"}, "release": {"text": "1.4"}} for i in range(a, b)]
+
+
+class Paged(Http):
+    """A board of 250 cards in pages of 100 (GraphQL cursor c1, c2); bad_page makes that page fail; the PR list has 100 on page 1 and 5 on page 2."""
+    def __init__(self, bad_page=None):
+        super().__init__()
+        self.bad = bad_page
+
+    def __call__(self, method, url, headers, data=None):
+        if url.endswith("/graphql"):
+            after = (data["variables"] or {}).get("after")
+            page = {None: 0, "c1": 1, "c2": 2}[after]
+            self.calls.append((method, url, headers.get("Authorization"), data))
+            if page == self.bad:
+                return 500, None, None
+            nodes = cards(page * 100, min(250, page * 100 + 100))
+            end = {0: "c1", 1: "c2", 2: None}[page]
+            return 200, None, {"data": {"user": {"projectV2": {"items": {"nodes": nodes, "pageInfo": {"hasNextPage": end is not None, "endCursor": end}}}}}}
+        if "/pulls?" in url:
+            self.calls.append((method, url, headers.get("Authorization"), data))
+            return 200, None, ([{"number": i, "state": "open", "labels": []} for i in range(100)] if "page=1" in url else [{"number": 100 + i, "state": "open", "labels": []} for i in range(5)])
+        return super().__call__(method, url, headers, data)
+
+
+class Transports(unittest.TestCase):
+    def make(self, http):
+        return hourly.Transport(http, "tok", ["o/r"], "o", 3, {})
+
+    def test_4_the_board_follows_every_page_and_a_failed_page_is_none_not_a_short_board(self):
+        board = self.make(Paged()).board()
+        self.assertEqual(len(board), 250)
+        self.assertIsNone(self.make(Paged(bad_page=1))._board_graphql_or_none())
+
+    def test_5_the_open_pr_list_is_paged_and_a_full_last_events_page_is_not_checked(self):
+        http = Paged()
+        self.make(http).github_facts(T0 - 3600)
+        self.assertTrue(any("/pulls?state=open&per_page=100&page=2" in u for m, u, a, d in http.calls))      # page 1 was full: page 2 is read
+
+
 class Hourly(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory(prefix="p9b-h-")
