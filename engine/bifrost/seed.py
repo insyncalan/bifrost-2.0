@@ -46,6 +46,16 @@ def _text(v):
     return " ".join("".join(c if c.isprintable() else " " for c in v).split())[:MAX_TEXT] if isinstance(v, str) else ""
 
 
+def old_pr(r):
+    """the PR of an old row: its own `pr` (a whole number above 0, or digits as text), else the last such of `prs`; None when it names none (as importer.merged_pr, not imported: the importer goes at cutover)."""
+    for v in (r.get("pr"), *reversed(r["prs"] if isinstance(r.get("prs"), list) else [])):
+        if type(v) is int and v > 0:
+            return v
+        if isinstance(v, str) and v.strip().isascii() and v.strip().isdigit() and int(v) > 0:
+            return int(v)
+    return None
+
+
 def decide(state, env):
     """The gateway's fold, plus the release the event names (the state keeps it; drift reads it)."""
     st = dume.fold(state, env)
@@ -53,7 +63,7 @@ def decide(state, env):
     if "release" in ev:
         st["release"] = ev["release"]                           # null too: a row in work that lost its release keeps no old one
     if ev["kind"] == "SEEDED_FROM_OLD_LEDGER":
-        st["seed"] = {"title": ev.get("title") or "", "owner": ev.get("owner") or ""}
+        st["seed"] = {"title": ev.get("title") or "", "owner": ev.get("owner") or "", "pr": ev.get("pr")}
     st["engine"] = {"state": str(st["stage"]), "work": "hold" if st["work_state"] == "hold" else "active", "done_check_failed": False}      # the shape of the state engine's own state: engine_gate refuses a state without it
     return st
 
@@ -84,10 +94,10 @@ def plan(rows, have):
         else:
             seen.add(ticket)
             release = r["release"].strip() if REAL_RELEASE.match(r["release"].strip()) else None
-            if have.get(ticket) == (stage, release, _text(r.get("title")), _text(r.get("owner")), _text(r.get("hold"))):
+            if have.get(ticket) == (stage, release, _text(r.get("title")), _text(r.get("owner")), _text(r.get("hold")), old_pr(r)):
                 same.append(ticket)
             else:
-                todo.append((ticket, stage, release, r["ts"] if type(r.get("ts")) is int and r["ts"] > 0 else None, _text(r.get("title")), _text(r.get("owner")), _text(r.get("hold"))))
+                todo.append((ticket, stage, release, r["ts"] if type(r.get("ts")) is int and r["ts"] > 0 else None, _text(r.get("title")), _text(r.get("owner")), _text(r.get("hold")), old_pr(r)))
     return todo, same, skipped
 
 
@@ -101,7 +111,7 @@ def held(path):
         out = {}
         for t, s, st in con.execute("SELECT ticket, stage, state FROM ticket_state"):
             st = json.loads(st) or {}
-            out[t] = (s, st.get("release"), (st.get("seed") or {}).get("title", ""), (st.get("seed") or {}).get("owner", ""), (st.get("hold") or {}).get("reason") or "")
+            out[t] = (s, st.get("release"), (st.get("seed") or {}).get("title", ""), (st.get("seed") or {}).get("owner", ""), (st.get("hold") or {}).get("reason") or "", st.get("seed", {}).get("pr"))
         return out
     except sqlite3.Error:
         return {}
@@ -143,16 +153,16 @@ def main(argv=None, out=print, now=time.time):
             out("NOT CHECKED: the ledger file could not be opened (%s): nothing written" % str(e)[:140])
             return 2
         try:
-            for ticket, stage, release, at, title, owner, hold in todo:
+            for ticket, stage, release, at, title, owner, hold, pr in todo:
                 ts = int(now()) if ticket in undated else at
-                events = [({"kind": "SEEDED_FROM_OLD_LEDGER", "release": release, "title": title, "owner": owner}, stage)]
+                events = [({"kind": "SEEDED_FROM_OLD_LEDGER", "release": release, "title": title, "owner": owner, "pr": pr}, stage)]
                 if hold and hold != have.get(ticket, (0, 0, 0, 0, ""))[4]:          # a hold that is already set is not set again (its time would move)
                     events.append(({"kind": "HOLD_SET", "actor": ACTOR, "reason": hold}, None))
                 elif not hold and have.get(ticket, (0, 0, 0, 0, ""))[4]:
                     events.append(({"kind": "HOLD_RELEASED", "actor": ACTOR}, None))        # the old row's hold is gone: the ticket is active again
                 for event, st in events:
                     seq = gw.last_seq(ticket) + 1
-                    body = json.dumps([ticket, stage, release, title, owner, hold, event["kind"], seq])          # the seq too: a row that goes back to a stage it had is a new event, not the old one again
+                    body = json.dumps([ticket, stage, release, title, owner, hold, pr, event["kind"], seq])          # the seq too: a row that goes back to a stage it had is a new event, not the old one again
                     env = {"ticket": ticket, "seq": seq, "source": SOURCE, "source_id": "%s-%s" % (ticket, hashlib.sha1(body.encode()).hexdigest()[:12]),
                            "event": event, "actor": ACTOR, "role": "Dum-E", "ts": ts}
                     if st is not None:
