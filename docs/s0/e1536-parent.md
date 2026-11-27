@@ -11,7 +11,7 @@ Parts (filed by Jarvis 28-11 03:27: 1746 to 1750), in this order:
 - (e) part E of Epic 1536: the switch is turned on and the 2 pinned test files are re-pinned (row 1750; DEPENDS ON parts A, B, C and D: it merges last).
 
 Code read: the cites below were re-read with git show/grep on origin/main d63dc2430 (fetched 28-11); the card files named in the old 23-11 review (ClientFolder.jsx, ReviewDays.jsx, BrandPick.jsx, AskSettings.jsx, Data.jsx, GanttSetting.jsx, People.jsx line numbers) are not read here: not read; the card facts are in the 5 part bodies.
-Correction to the ticket text: the ticket says `SWITCH_TABS=false` in Views.jsx:217; on origin/main d63dc2430 the switch is the signal `switchTabs` exported at `src/clark/page/src/stores/report.js:225` (value false), read at `Views.jsx:237` and `ProjectsOverview.jsx:39`, and turned on only by the test hook `testhook.js:25` (`clarkPage.switchTabs`). The clicked project's data is read by `settingsProjectData()` (`report.js:234`) and `readSettingsData` (`report.js`, after :234); the 23-11 gap ("where do the clicked project's values come from") is answered on main for the cards that read `data.value.project`.
+Correction to the ticket text: the ticket says `SWITCH_TABS=false` in Views.jsx:217; on origin/main d63dc2430 the switch is the signal `switchTabs` exported at `src/clark/page/src/stores/report.js:225` (value false), read at `Views.jsx:237` and `src/clark/page/src/edit/ProjectsOverview.jsx:39`, and turned on only by the test hook `testhook.js:25` (`clarkPage.switchTabs`). The clicked project's data is read by `settingsProjectData()` (`report.js:234`) and `readSettingsData` (`report.js`, after :234); the 23-11 gap ("where do the clicked project's values come from") is answered on main for the cards that read `data.value.project`.
 
 ## Scope in and out
 
@@ -38,12 +38,12 @@ No string is written on this parent, and no part adds a visible string.
 
 - The ticket's own "Done when" (below) and the stored row 1536 (state open, 2 comments read from the ledger store 28-11): a comment of 24-11 14:11 held the row until the symbols were on main; they are on main now (origin/main d63dc2430: `settingsProjectNow` at `src/clark/page/src/stores/report.js:227`).
 - Rulings: Jarvis 28-11 03:19: split by card, Epic rule.
-- Code on origin/main d63dc2430 (read 28-11): `report.js:225` (`switchTabs`), `report.js:227` (`settingsProjectNow`), `report.js:234` (`settingsProjectData`), `report.js:148` (`settingsProject.value = ""` on a project change), `Views.jsx:237`, `ProjectsOverview.jsx:39`, `testhook.js:25`, `tests/test_settings_tabs_1299b.py:88,102`, `tests/test_projects_overview_ui_1299.py:97`, `tests/test_settings_tabs_1299.py:41`, `tests/test_settings_affects_1299.py:18`; the full list is in the part bodies.
+- Code on origin/main d63dc2430 (read 28-11): `report.js:225` (`switchTabs`), `report.js:227` (`settingsProjectNow`), `report.js:234` (`settingsProjectData`), `report.js:148` (`settingsProject.value = ""` on a project change), `Views.jsx:237`, `src/clark/page/src/edit/ProjectsOverview.jsx:39`, `testhook.js:25`, `tests/test_settings_tabs_1299b.py:88,102`, `tests/test_projects_overview_ui_1299.py:97`, `tests/test_settings_tabs_1299.py:41`, `tests/test_settings_affects_1299.py:18`; the full list is in the part bodies.
 - Not checked: any run.
 
 ## Guarded / ask
 
-Guarded: no for every part: none of the card files, `report.js`, `Views.jsx`, `ProjectsOverview.jsx`, `testhook.js` or the test files is on `.github/CODEOWNERS` (origin/main d63dc2430). Ask: no token, hook or CLAUDE.md change.
+Guarded: no for every part: none of the card files, `report.js`, `Views.jsx`, `src/clark/page/src/edit/ProjectsOverview.jsx`, `testhook.js` or the test files is on `.github/CODEOWNERS` (origin/main d63dc2430). Ask: no token, hook or CLAUDE.md change.
 
 ## Open questions
 
