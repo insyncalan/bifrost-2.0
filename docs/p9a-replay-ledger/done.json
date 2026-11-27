@@ -1,0 +1,15 @@
+{
+ "phase": "P9a collector core",
+ "contract": "plan row P9a-05, mapped to the real tests in engine/tests/test_p9a_replay_ledger.py; written by a builder, ticked by a checker; PR #145 (docs/p9a-collector/done.json) was not merged when this was written, so this item is its own file",
+ "rule": "only passes and checked change, by a checker; an item is never edited or removed",
+ "items": [
+  {
+   "id": "P9a-05",
+   "what": "the fixture stream replayed twice gives an identical ledger: two fresh gateway ledgers have identical event_log, applied and rejected counts; the same stream replayed twice into one ledger adds no event",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_replay_ledger",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
