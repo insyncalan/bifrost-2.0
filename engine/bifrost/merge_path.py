@@ -1,15 +1,30 @@
 """P7 merge path: collector events -> engine events for stage 4 (Ready to Merge). Pure functions, no I/O.
 Mergify tests the PR on top of main (one combined run, on a draft PR's head) and merges exactly what it tested: with merge_method merge the merge commit is a NEW sha, but it has the tested head's tree (clark#2504, 27-11). A red or conflicting run is MERGE_FAILED (-> Rework);
 a merge is MERGED with the merge sha. A merge of a sha Mergify did not pass is flagged outside_pipeline + sha_mismatch (recorded, never dropped)."""
+import re
+from datetime import datetime
 
-
-RED_DEQUEUE_CODES = ("CHECKS_INTERRUPTED",)      # the only code seen so far (clark#2507, 27-11): a red run on the draft. Any other code is recorded, not called red.
+INTERRUPTED_CODES = ("CHECKS_INTERRUPTED",)      # the only code seen so far (clark#2507, 27-11). It is what a red run on the draft gives AND what a reclaimed runner or a cancelled run gives. Any other code is recorded, nothing more.
 COMBINED = "Tests passed"      # the one check that is the combined run; any other Mergify check (e.g. Summary) says nothing about the tested sha
 
 
 def merge_failed(head_sha, reason, ticket=None):
     """The engine event for a queue run that did not merge: reason is 'red' or 'conflict'."""
     return {"type": "MERGE_FAILED", "head_sha": head_sha, "reason": reason, "ticket": ticket}
+
+
+def _utc(ts):
+    return datetime.fromisoformat(re.sub(r"\.\d+", "", str(ts).strip().replace("Z", "+00:00")))
+
+
+def _failed_in_window(events, pr, queued_at, left_at):
+    """True when a check on the draft of PR `pr` failed (conclusion failure; a cancelled job is not one) inside the queue entry's window [queued_at, left_at]."""
+    try:
+        lo, hi = _utc(queued_at), _utc(left_at)
+        return any(e.get("name") == "CI_RESULT" and e.get("result") == "fail" and not e.get("stale") and e.get("queue_pr") == pr and e.get("finished_utc") and lo <= _utc(e["finished_utc"]) <= hi
+                   for e in events)
+    except (ValueError, TypeError):
+        return False      # a time that cannot be read is not a failure inside the window
 
 
 def engine_events(events):
@@ -26,10 +41,14 @@ def engine_events(events):
                 passed.discard(e["head_sha"])
                 trees = {t: h for t, h in trees.items() if h != e["head_sha"]}
                 out.append(merge_failed(e["head_sha"], "red", e.get("ticket")))
-        elif n == "MERGE_DEQUEUED":      # the bot comment says the PR left the queue: a red run on the draft never reports a failed "Tests passed" there
-            if e.get("dequeue_code") in RED_DEQUEUE_CODES:
+        elif n == "MERGE_DEQUEUED":      # the bot comment says the PR left the queue (a red run on the draft never reports a failed "Tests passed" there)
+            if e.get("dequeue_code") in INTERRUPTED_CODES:
                 passed.discard(e["head_sha"])
-                out.append(merge_failed(e["head_sha"], "red", e.get("ticket")))
+                if _failed_in_window(events, e.get("pr"), e.get("queued_at"), e.get("left_at")):      # a failed check on its draft inside this entry: red -> Rework
+                    out.append(merge_failed(e["head_sha"], "red", e.get("ticket")))
+                else:      # nothing failed: an interruption says nothing about the PR (Mergify): stays in stage 4, queued again, no Rework
+                    out.append({"type": "MERGE_INTERRUPTED", "ticket": e.get("ticket"), "head_sha": e["head_sha"], "pr": e.get("pr"), "dequeue_code": e.get("dequeue_code"),
+                                "left_at": e.get("left_at"), "evidence": e.get("evidence")})
         elif n == "MERGE_CONFLICT":
             passed.discard(e["head_sha"])
             trees = {t: h for t, h in trees.items() if h != e["head_sha"]}
@@ -49,3 +68,12 @@ def queue_order(ticket, pr, head_sha, state, held):
     if state.get("state") != "4" or state.get("work") != "active" or key in held:
         return None
     return {"kind": "QUEUE_LABEL", "ticket": ticket, "pr": pr, "head_sha": head_sha, "label": "queue", "key": key}
+
+
+def requeue_order(interrupted, state, held):
+    """The engine's order after a MERGE_INTERRUPTED: queue the PR again as it is (Mergify: tick the 'queue again' box in its comment; shown to work on clark#2507, 27-11 12:37; the label
+    `queue` is still on the PR). One per interruption (head + when it left), so a later interruption of the same head is ordered again. Only a ticket in stage 4 that is not on hold gets one."""
+    key = "queue-again:%s:%s:%s" % (interrupted.get("ticket"), interrupted.get("head_sha"), interrupted.get("left_at"))
+    if state.get("state") != "4" or state.get("work") != "active" or key in held:
+        return None
+    return {"kind": "QUEUE_AGAIN", "ticket": interrupted.get("ticket"), "pr": interrupted.get("pr"), "head_sha": interrupted.get("head_sha"), "key": key}

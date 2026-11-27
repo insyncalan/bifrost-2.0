@@ -20,6 +20,7 @@ _REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#(\d+)", re.I)
 _REVERT_BRANCH = re.compile(r"^revert-(\d+)")
 _MERGIFY_PAYLOAD = re.compile(r"-\*- Mergify Payload -\*-\s*(\{.*?\})\s*-\*- Mergify Payload End -\*-", re.S)      # the JSON Mergify hides in its bot comment
 MERGIFY_BOT = "mergify[bot]"
+_DRAFT_TITLE = re.compile(r"^merge queue: \w+ #(\d+)")      # Mergify's draft PR "merge queue: checking #2507 on main (3a41155)" names the PR it tests
 
 
 class NotChecked(Exception):
@@ -67,16 +68,18 @@ class Collector:
         self.branch_row = {}       # branch -> ticket
         self.drafts = {}           # (PR, head) -> times converted back to draft
         self.checks = {}           # head sha -> check name -> newest result (dict)
+        self.draft_of = {}         # draft PR number (Mergify merge queue) -> the PR number it tests
         self.pr_head = {}          # PR number -> the newest head sha seen for it (a Mergify comment does not name the head)
 
     # ---- state for the store to keep ----
     def state(self):
-        return {"seen": sorted(self.seen), "pr_row": dict(self.pr_row), "branch_row": dict(self.branch_row), "checks": self.checks, "drafts": [[n, h, c] for (n, h), c in sorted(self.drafts.items())], "pr_head": dict(self.pr_head)}
+        return {"seen": sorted(self.seen), "pr_row": dict(self.pr_row), "branch_row": dict(self.branch_row), "checks": self.checks, "drafts": [[n, h, c] for (n, h), c in sorted(self.drafts.items())], "pr_head": dict(self.pr_head), "draft_of": dict(self.draft_of)}
 
     def load_state(self, s):
         self.seen, self.pr_row, self.branch_row, self.checks = set(s["seen"]), dict(s["pr_row"]), dict(s["branch_row"]), s["checks"]
         self.drafts = {(n, h): c for n, h, c in s.get("drafts", [])}
         self.pr_head = {int(k): v for k, v in s.get("pr_head", {}).items()}      # a saved json has text keys
+        self.draft_of = {int(k): v for k, v in s.get("draft_of", {}).items()}
 
     def current_checks(self, head):
         return dict(self.checks.get(head, {}))
@@ -117,7 +120,10 @@ class Collector:
         if own:
             self.pr_row[n] = own
             self.branch_row[branch] = own
-        if n and head:
+        draft = _DRAFT_TITLE.match(title or "") if (branch or "").startswith("mergify/merge-queue/") else None
+        if draft and n:
+            self.draft_of[n] = int(draft.group(1))      # a draft is not a ticket PR: its head says nothing about the PR it tests
+        elif n and head:
             self.pr_head[n] = head
         sender = (p.get("sender") or {}).get("login")
         if (pr.get("state") == "open" and pr.get("mergeable_state") == "dirty" and not pr.get("merged")
@@ -170,7 +176,7 @@ class Collector:
         stale = bool(cur) and (cur["finished_utc"], cur["run_id"]) > (fin, run)
         e = self._put("check_run:%s" % run, "MERGIFY_RESULT" if mergify else "CI_RESULT", ticket=self._row(n, branch), head_sha=head,
                       actor=(p.get("sender") or {}).get("login"), time=dubai(fin), result=_result(c.get("conclusion")), evidence=c.get("html_url"),
-                      run_id=run, check=name, finished_at=dubai(fin), stale=stale, pr=n)
+                      run_id=run, check=name, finished_at=dubai(fin), finished_utc=fin, stale=stale, pr=n, queue_pr=self.draft_of.get(n))
         if e and not stale and e["result"] != "not checked":   # a cancelled or skipped run (superseded, rule 21) never replaces an earlier result
             self.checks[head][name] = dict(run_id=run, result=e["result"], finished_at=e["finished_at"], finished_utc=fin)
 
