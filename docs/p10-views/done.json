@@ -8,32 +8,32 @@
    "what": "views_check.py exits 0 on the new source (views just built from the ledger database)",
    "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_views_check_on_the_new_source",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": true,
-   "checked": "27-11-2026 13:47 head 20b58b4"
+   "passes": false,
+   "checked": null
   },
   {
    "id": "D2",
    "what": "a side-by-side of 20 rows shows the same fields, against a fixture of the old view shape taken from facts_build.py, not against live data",
    "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_side_by_side_of_20_rows",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": true,
-   "checked": "27-11-2026 13:47 head 20b58b4"
+   "passes": false,
+   "checked": null
   },
   {
    "id": "D3",
    "what": "the panel has one line per check: pass / fail / not checked, head, time, built from check results written by the real engine path (qa.ci_result, qa._env, the gateway)",
    "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_a_real_ci_pass",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": true,
-   "checked": "27-11-2026 13:47 head 20b58b4"
+   "passes": false,
+   "checked": null
   },
   {
    "id": "D4",
    "what": "the views builder writes no board field (Status, Release) and does not touch the ledger",
    "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_the_builder_writes_no_board",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": true,
-   "checked": "27-11-2026 13:47 head 20b58b4"
+   "passes": false,
+   "checked": null
   },
   {
    "id": "D5",
