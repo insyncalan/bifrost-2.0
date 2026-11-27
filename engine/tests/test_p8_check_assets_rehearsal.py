@@ -84,6 +84,13 @@ class Rehearsal(unittest.TestCase):
                                     body="a1" * 32, assets=[{"name": "clark-1.3.0-mac.zip", "size": 5, "created_at": "2026-11-27T08:00:00Z"}])], tag="v1.3.0")
         self.assertEqual(code, 0, out)
 
+    def test_a_letter_named_rehearsal_tag_is_checked_not_skipped(self):
+        """Stark's read of afe37884: the name part is letters and digits, not only a number."""
+        code, out = self.run_check([release(tag="rehearsal-abc", body="no digest")], tag="rehearsal-abc")
+        self.assertEqual(code, 1, out)
+        self.assertIn("no SHA-256", out)
+        self.assertEqual(self.run_check([release(tag="rehearsal-abc")], tag="rehearsal-abc")[0], 0)
+
     def test_a_scan_of_all_releases_never_looks_at_a_rehearsal_draft(self):
         import check_release_assets as cra
         self.assertEqual(cra.problems([release(tag="rehearsal-9", body="no digest")], tags=None, draft=True), [])
