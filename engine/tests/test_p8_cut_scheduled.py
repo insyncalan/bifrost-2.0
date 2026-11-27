@@ -34,6 +34,21 @@ class Reads(CL.Fake):
         return super().__call__(op, payload, target)
 
 
+class ReadsV14(Reads):
+    """the same fake for a release named v1.4.0: its Mac run and its zip carry that tag (the base fake is built for v1.0.1)."""
+    def __call__(self, op, payload, target=""):
+        if op == "run.list" and payload.get("branch") == "v1.4.0":
+            self.sent.append((op, dict(payload), target))
+            return {"status": "done", "detail": {"runs": [{"id": 11, "name": "Release build", "head_branch": "v1.4.0", "status": "completed", "conclusion": "success"}]}}
+        if op == "run.artifact.download" and payload.get("name") == "release-v1.4.0":
+            self.sent.append((op, dict(payload), target))
+            zipname = "clark-1.4.0-mac.zip"
+            Path(payload["dest_dir"], zipname).write_bytes(CL.ZIP_BYTES)
+            Path(payload["dest_dir"], zipname + ".sha256").write_text("%s  ../zips/%s\n" % (__import__("hashlib").sha256(CL.ZIP_BYTES).hexdigest(), zipname))
+            return {"status": "done", "detail": {"files": [{"name": zipname}], "run_id": payload["run_id"]}}
+        return super().__call__(op, payload, target)
+
+
 class Scheduled(SL.Ledger):
     def setUp(self):
         super().setUp()
@@ -114,6 +129,7 @@ class Scheduled(SL.Ledger):
 
     def test_7_next_tag_names_the_release_the_draft_and_the_tag_use(self):
         """--next-tag is passed to the snapshot: the plan, the tag push and the draft all carry it (not last + 1)."""
+        self.fake = ReadsV14()
         code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--next-tag", "v1.4.0", last=True))
         self.assertEqual(code, 0)
         res = json.load(open(self.out))

@@ -188,6 +188,16 @@ def mergify_green(request, merge, prs=None, complete=True):
     return out
 
 
+def check_next_tag(next_tag, last_tag):
+    """--next-tag must be vX.Y.Z and above the last release; anything else is a SnapshotError (nothing is sent, nothing is written)."""
+    import re
+    m, l = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", next_tag or ""), re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", last_tag or "")
+    if not m:
+        raise SnapshotError("--next-tag %r is not a version tag vX.Y.Z" % next_tag)
+    if l and tuple(map(int, m.groups())) <= tuple(map(int, l.groups())):
+        raise SnapshotError("--next-tag %s is not above the last release %s" % (next_tag, last_tag))
+
+
 def next_patch(tag):
     m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", tag or "")
     return "v%s.%s.%d" % (m.group(1), m.group(2), int(m.group(3)) + 1) if m else None
