@@ -38,6 +38,15 @@
    "passes": false,
    "checked": null,
    "note": "needs the owner token and the 7 clean days; delegate does it"
+  },
+  {
+   "id": "P9b-A1",
+   "what": "event feed: the shadow ledger follows the Keeper rows through the P9a path (take_in, replay), idempotent, NOT CHECKED when the Keeper read fails, a refused change stays unexplained drift and is never forced",
+   "command": "cd engine && python3 -m unittest tests.test_p9b_feed",
+   "expected": "Ran 30 tests, OK",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   }
  ]
 }
