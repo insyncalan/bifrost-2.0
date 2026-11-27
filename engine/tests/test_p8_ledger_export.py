@@ -17,7 +17,7 @@ sys.path.insert(0, str(ENGINE / "tower"))
 EXPORT = ENGINE / "tower" / "ledger_export.py"
 NOW = 1795772000
 NEW_OF = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 4, 6: 4, 7: 5, 8: 6}      # old stage -> new stage (old 5 and 6 are one new stage, Ready to Merge; old 4 In reads is new 4 in sub-state Rework)
-KEYS = ["hold", "owner", "pr", "release", "row", "src", "stage", "title", "ts"]
+KEYS = ["gate0", "gh", "hold", "owner", "pr", "release", "row", "src", "stage", "title", "ts"]
 
 
 def old_row(n, stage, release="1.4.0", owner="", hold="", title=None, pr=None, ts=NOW - 5000):

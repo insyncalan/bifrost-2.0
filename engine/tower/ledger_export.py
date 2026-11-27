@@ -6,7 +6,7 @@ stage0_name ("Ticket review"); rows sorted by row number, sorted keys, one row p
 ledger's word "none" when the ticket names no release), owner (text; "" when none or "not known"), hold (the hold reason while work_state is hold, else ""), pr (as the events name it, else null),
 title (text), src ("bifrost-ledger"), ts (ticket_state.since). title, owner, release and pr are taken as views_build.build_release takes them (views_build._facts).
 A ticket id that is not all digits is skipped and counted on stderr. Written as a temp file in the target folder, then renamed.
-LIMIT: the live file has no per-row gate0 and no per-row gh (they sit on the stored old ledger row and `list --json` does not print them), and the new ledger holds no source for them: neither is written. The seed does not take an old row outside work with release "none",
+LIMIT: every row carries gate0 and gh {issue_state, pr_state, tag} as the live `list --json` has them (ledger.py:169: from the stored old row's gate0 and gh_state), but the new ledger holds neither, so they are written as null (not read, never a guessed open/merged); a reader that needs the GitHub state must not take null as closed or open. The seed does not take an old row outside work with release "none",
 so the export has fewer rows than the old file (535 against 719 on 27-11): those rows are not in the new ledger at all.
 LIMIT: old 5 (Reads passed) and old 6 (Merge ready) are ONE new stage (4 Ready to Merge); it comes back as 6. An old 4 (In reads) is also seeded as new 4 with no Rework sub-state, so it too comes back as 6 (a KNOWN LOSS: the seed keeps no trace of it; the 717-row old file of 27-11 has 0 rows at old 4 and 0 at old 5, 4 at old 6). The old ledger has no "Reverted after release": it is old 8 with that text as the hold
 (unless the ticket has a hold of its own). Old 0 to 3 come back as they are; new stage 4 in sub-state Rework is old 4 In reads (only a ticket the engine put into Rework, never a seeded one).
@@ -63,7 +63,8 @@ def export(db):
             hold = REVERTED
         owner = f.get("owner") or ""
         rows.append(dict(row=int(t), stage=old_stage(s["stage"], s["sub_state"]), release=str(f.get("release") or "none"), owner="" if owner == views_build.NOT_KNOWN else str(owner),
-                         hold=hold, pr=_pr(f.get("pr")), title=str(f.get("title") or "")[:100], src=SRC, ts=int(s["since"])))
+                         hold=hold, pr=_pr(f.get("pr")), title=str(f.get("title") or "")[:100], src=SRC, ts=int(s["since"]),
+                         gate0=None, gh={"issue_state": None, "pr_state": None, "tag": None}))
     rows.sort(key=lambda r: r["row"])
     return rows, skipped
 
