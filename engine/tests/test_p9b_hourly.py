@@ -234,5 +234,81 @@ class Hourly(unittest.TestCase):
         self.assertEqual(open(self.drift).read(), first)
 
 
+class KeeperRowsRead(Hourly):
+    """P9b keeper-rows reader: killing tests for the survivors, and the hostile cases (empty or stage-less rows, a file dated in the future)."""
+    def raw(self, text, age=60):
+        path = os.path.join(self.dir.name, "keeper.json")
+        open(path, "w").write(text)
+        os.utime(path, (T0 - age, T0 - age))
+        return path
+
+    def run_out(self, extra):
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            hourly.main(self.argv + extra, http=Http(), env=self.env, now=lambda: T0)
+        return buf.getvalue()
+
+    def not_checked(self):
+        return any(l.get("line", "").startswith("NOT CHECKED: Keeper ledger") for l in self.drift_lines())
+
+    def test_11_the_summary_line_carries_the_shadow_counts(self):
+        out = self.run_out(["--keeper-rows", self.keeper_file([{"row": 1712, "stage": 3}])])
+        self.assertIn("shadow unexplained 1", out)
+
+    def test_12_the_summary_counts_only_this_hours_shadow_lines(self):
+        hour = T0 // 3600
+        open(self.drift, "w").write(json.dumps({"key": "x", "kind": "shadow", "hour": hour - 1, "ticket": "9", "explained": False}) + "\n")
+        out = self.run_out(["--keeper-rows", self.keeper_file([{"row": 1712, "stage": 3}])])
+        self.assertIn("shadow unexplained 1", out)
+        self.assertNotIn("shadow unexplained 2", out)
+
+    def test_13_the_summary_counts_only_shadow_kind_lines_of_the_hour(self):
+        hour = T0 // 3600
+        open(self.drift, "w").write(json.dumps({"key": "y", "kind": "status", "hour": hour, "ticket": "9", "explained": False}) + "\n")
+        out = self.run_out(["--keeper-rows", self.keeper_file([{"row": 1712, "stage": 3}])])
+        self.assertNotIn("status unexplained", out)
+        self.assertIn("shadow unexplained 1", out)
+
+    def test_14_exactly_2_hours_old_is_read_and_2_hours_and_1_second_is_not(self):
+        self.assertEqual(hourly.read_keeper_rows(self.keeper_file([{"row": 5, "stage": 3}], age=7200), T0), {"5": "3"})
+        self.assertIsNone(hourly.read_keeper_rows(self.keeper_file([{"row": 5, "stage": 3}], age=7201), T0))
+
+    def test_15_rows_that_are_not_a_list_of_dicts_or_a_bare_dict_file_are_not_checked(self):
+        for text in ('{"rows": [1, "a", null]}', '[1, 2]', '{"a": 1}', '"text"', '{"rows": "x"}'):
+            os.path.exists(self.drift) and os.remove(self.drift)
+            self.assertIsNone(hourly.read_keeper_rows(self.raw(text), T0), text)
+            self.run_out(["--keeper-rows", self.raw(text)])
+            self.assertTrue(self.not_checked(), text)
+
+    def test_16_no_keeper_rows_flag_gives_the_not_checked_line(self):
+        self.assertIsNone(hourly.read_keeper_rows(None, T0))
+        self.assertIsNone(hourly.read_keeper_rows("", T0))
+        self.run_out([])
+        self.assertTrue(self.not_checked())
+
+    def test_17_padded_row_and_stage_text_is_stripped(self):
+        self.assertEqual(hourly.read_keeper_rows(self.keeper_file([{"row": " 12 ", "stage": 3}]), T0), {"12": "3"})
+        self.assertEqual(hourly.read_keeper_rows(self.keeper_file([{"row": "\t12\n", "stage": "in work"}]), T0), {"12": "in work"})
+
+    def test_18_a_row_with_stage_none_or_no_row_is_left_out_not_the_string_None(self):
+        got = hourly.read_keeper_rows(self.keeper_file([{"row": 1, "stage": None}, {"row": None, "stage": 3}, {"row": 2, "stage": 3}]), T0)
+        self.assertEqual(got, {"2": "3"})
+
+    def test_19_hostile_an_empty_rows_file_or_rows_without_any_stage_is_not_checked(self):
+        for rows in ([], [{"row": 1}], [{"row": 1, "stage": None}], [5, "x"]):
+            self.assertIsNone(hourly.read_keeper_rows(self.keeper_file(rows), T0), rows)
+        os.path.exists(self.drift) and os.remove(self.drift)
+        self.run_out(["--keeper-rows", self.keeper_file([])])
+        self.assertTrue(self.not_checked())
+        self.assertFalse(any(l.get("kind") == "shadow" for l in self.drift_lines()))
+
+    def test_20_hostile_a_file_dated_in_the_future_is_unread(self):
+        self.assertIsNone(hourly.read_keeper_rows(self.keeper_file([{"row": 5, "stage": 3}], age=-6 * 3600), T0))
+        self.run_out(["--keeper-rows", self.keeper_file([{"row": 5, "stage": 3}], age=-6 * 3600)])
+        self.assertTrue(self.not_checked())
+
+
 if __name__ == "__main__":
     unittest.main()
