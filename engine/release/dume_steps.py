@@ -8,6 +8,7 @@ LIMIT: dume_queue.OPS has NO release publish operation today ("publish is NOT co
 git.ref.create exists (tags, never main). The tests use a fake request only: no real Dum-E request is exercised."""
 import hashlib
 import json
+import re
 import os
 
 PUBLISH_OP = "release.publish"
@@ -15,6 +16,11 @@ PUBLISH_OP = "release.publish"
 
 class NotCovered(Exception):
     """A Dum-E operation this step needs does not exist."""
+
+
+def _why(res):
+    """The words of a failed result: the consumer puts them in detail.error."""
+    return str(((res or {}).get("detail") or {}).get("error") or (res or {}).get("error") or "")
 
 
 def _ok(res):
@@ -50,11 +56,11 @@ class DumeSteps:
             if have == sha:
                 return
             raise RuntimeError("tag %s exists on %s, not on %s: refused" % (tag, have, sha))
-        if "404" not in json.dumps(res):
+        if not re.search(r"HTTP (404|422)|not returned", _why(res)):       # GitHub: 404, or 422 "No commit found" = no such tag; anything else is unknown
             raise RuntimeError("commit.get %s gave %s: not checked" % (tag, res.get("status")))
         made = self.request("git.ref.create", {"ref": "refs/tags/" + tag, "sha": sha}) or {}
         if not _ok(made):
-            raise RuntimeError("git.ref.create %s: %s %s" % (tag, made.get("status"), made.get("error")))
+            raise RuntimeError("git.ref.create %s: %s %s" % (tag, made.get("status"), _why(made)))
 
     def mac_zip(self, tag):
         name = "clark-%s-mac.zip" % tag.lstrip("v")
@@ -70,11 +76,11 @@ class DumeSteps:
         made = self._send("release.create_draft", {"tag": tag, "title": "clark " + tag.lstrip("v"), "notes_file": self.notes_file.format(tag=tag), "prerelease": False})
         rid = (made.get("detail") or {}).get("release_id")
         if not _ok(made) or not isinstance(rid, int):
-            raise RuntimeError("release.create_draft %s: %s %s" % (tag, made.get("status"), made.get("error")))
+            raise RuntimeError("release.create_draft %s: %s %s" % (tag, made.get("status"), _why(made)))
         for a in assets:
             up = self._send("release.asset_upload", {"release_id": rid, "file": os.path.join(self.assets_dir, a), "name": a})
             if not _ok(up):
-                raise RuntimeError("release.asset_upload %s: %s %s" % (a, up.get("status"), up.get("error")))
+                raise RuntimeError("release.asset_upload %s: %s %s" % (a, up.get("status"), _why(up)))
 
     def check_assets(self, tag):
         if self.check is not None:
@@ -89,7 +95,7 @@ class DumeSteps:
             raise ValueError("a pre-release is never published")
         res = self.request(PUBLISH_OP, {"tag": tag, "prerelease": False}) or {}
         if not _ok(res):
-            raise RuntimeError("%s %s: %s %s" % (PUBLISH_OP, tag, res.get("status"), res.get("error")))
+            raise RuntimeError("%s %s: %s %s" % (PUBLISH_OP, tag, res.get("status"), _why(res)))
 
 
 def dume_request(requester, repo="code", wait=90):
