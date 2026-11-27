@@ -26,18 +26,20 @@ A1, the files: DRIFT.jsonl is the drift log of the hourly script (`docs/p9b-hour
 | B3 | Copy kept: the new ledger file AND its `.backup.jsonl`, with `dume checksum` written down; the old NATS ledger set read-only | Jarvis / Wanda |
 | B4 | Import: `python3 -m bifrost.cutover LEDGER.db active-sprint.json --apply` | builder, on the word of Wanda |
 | B5 | Checks: row count equals the list (plan Done 1); `dume rebuild` exit 0 (plan Done 2); `selfcheck`, `verify-backup` exit 0 | reader |
-| B6 | Alan signs the cutover record (plan Done 3) | Alan |
+| B6 | Alan's tower dashboards and the Bifrost pipeline view on the tower dashboard updated to read the new ledger (order of 27-11 15:2x, Wanda's relay of Alan); each looked at once and the count it shows checked against the ledger's own count (which page and which count: the one who names the runner writes them here before the day) | Jarvis names the runner, Wanda verifies |
+| B7 | Alan signs the cutover record (plan Done 3) | Alan |
 
-## C. Rollback (before B6; LIVE on the day, drilled in A3)
+## C. Rollback (before B7; LIVE on the day, drilled in A3)
 1. Stop the clock (`bifrost.tick`, `bifrost.hourly`) so nothing writes.
 2. Put back BOTH kept files: `LEDGER.db` and `LEDGER.db.backup.jsonl`. With the ledger file alone, `verify-backup` is exit 1 ("the ledger holds N event(s), the backup M"): measured in A3.
 3. `dume checksum` equals the one written down in B3; `selfcheck`, `verify-backup`, `rebuild` exit 0.
 4. The old ledger is made writable again and Keeper's cron restored: Jarvis.
-After B6 there is no rollback in this file: the new ledger is the truth and a fault is fixed forward.
+After B7 there is no rollback in this file: the new ledger is the truth and a fault is fixed forward.
 
 ## LIMIT
 - Not run on a real box, a real drift log or the real Active Sprint list. The drill copies files of a closed scratch ledger; a copy of a ledger file while a writer has it open was NOT tested (step C1 and B2 exist for that).
 - `drift_job` sets no reasons: `explained` is false on every difference today, so any difference makes its day not clean until the shadow compare supplies reasons (P9b).
 - A1 trusts the two files: a run line proves the clock was started that hour with exit 0, not that GitHub was read whole (failed reads are the NOT CHECKED lines, which also spoil the day).
 - The steps of B and C that touch Keeper, the cron and the old ledger are named, not written out: their commands belong to the owners of those boxes.
+- The tower dashboards and the pipeline view are LIVE changes on the tower: this file names the step (B6) and no command, because the views and their files belong to the tower's owners and are not in this repo; who runs it: Jarvis names the runner, Wanda verifies (Wanda 27-11 15:31, as relayed to this branch). The sheet check of B6 is by eye against `dume` counts: NOT CHECKED by any script here.
 - A2 and B4 need `bifrost/cutover.py`, which is in PR 8 (held), not on main.
