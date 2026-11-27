@@ -1,0 +1,39 @@
+{
+ "phase": "P5 wiring",
+ "contract": "the P5 PR's LIMIT 'no call site wires build.py into the scheduler yet'; one missed item fails the change",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "W1",
+   "what": "the sweep command takes the Build measures by script from a clone; without --queue it writes nothing, with it the measure reaches the ledger through the outbox",
+   "command": "cd engine && python3 -m unittest tests.test_p5_wire -k test_sweep_command_measures_by_script",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "W2",
+   "what": "the sweep command, no movement at +2 and +4: BUILD_STOPPED is carried out (bundle file present) and reaches the ledger",
+   "command": "cd engine && python3 -m unittest tests.test_p5_wire -k test_sweep_command_stops_with_the_bundle",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "W3",
+   "what": "the entry command: a refused pickup exits 1 and orders no branch; a passing one orders row-<id> from the latest main",
+   "command": "cd engine && python3 -m unittest tests.test_p5_wire -k test_entry_command_orders_the_branch",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "W4",
+   "what": "the exit command reads the pre-CI record of the exact head; the third failed round adds the round-limit escalation once; a green record on the head passes",
+   "command": "cd engine && python3 -m unittest tests.test_p5_wire -k test_exit_command_reads_the_pre_ci_record",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
