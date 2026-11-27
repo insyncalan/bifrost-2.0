@@ -1,0 +1,18 @@
+--- a/bifrost_feed.py	2026-11-27 19:15:46.243403299 +0400
++++ b/bifrost_feed.py	2026-11-27 19:16:42.539224072 +0400
+@@ -244,11 +244,13 @@
+     if cs: na = "Issue closed, stage not updated: Jarvis corrects the stage or reopens the issue"
+     if pr is None and lpr: pr = {"number": lpr}  # ledger PR shown at every stage (Alan 22-11: PR from the ledger only)
+     owner = d.get("owner") or NC  # ledger owner only; board owner and CI lead are no longer used (Alan 22-11 02:33)
+-    s7g = stage7.group_of(d.get("gh")) if (stage == 7 and "gh" in d) else None  # Wanda 22-11: stage 7 split, ledger fields only
++    s7g = stage7.group_of(d.get("gh")) if (stage == 7 and "gh" in d) else None  # Wanda 22-11: stage 7 split, ledger fields only; a null gh gives "not_read"
++    gh_nr = (ls == 0 and ((d.get("gh") or d.get("gh_state")) or {}).get("issue_state") is None) or s7g == "not_read"  # null ledger gh: kept and marked, never read as open
++    if gh_nr: basis += "; github state not read"
+     items.append({"row": n, "title": title, "release": d.get("release") or "none", "owner": owner, "stage": stage, "ledger_stage": ls, "basis": basis, "board": board_txt, "mismatch": mismatch,
+         "pr": pr["number"] if pr else None, "pr_state": ("draft" if pr and pr.get("isDraft") else "open" if (ops and stage < 7) else "merged" if (pr and stage >= 7) else None),
+         "head": head8, "ci": ci or (NC if stage in (3, 4, 5, 6) else None), "merge_state": mstate, "read": rd_state, "gates": gates, "lint_detail": lint_detail, "closed_still": cs, "since": round(since) if since else None, "since_src": since_src,
+-        "hist": (stage_hist.build((LEDROWS.get(n) or LEDROWS.get(str(n)) or {}).get("fix_log")) if LEDROWS is not None else None), "since_dt": stage_hist.dt_full(since) if since else None, "age_s": age, "blocked": ({"why": blocked["why"], "since": round(blocked["since"]) if blocked.get("since") else None} if blocked else None), "next": na, "s7": s7g})
++        "hist": (stage_hist.build((LEDROWS.get(n) or LEDROWS.get(str(n)) or {}).get("fix_log")) if LEDROWS is not None else None), "since_dt": stage_hist.dt_full(since) if since else None, "age_s": age, "blocked": ({"why": blocked["why"], "since": round(blocked["since"]) if blocked.get("since") else None} if blocked else None), "next": na, "s7": s7g, "gh_not_read": gh_nr})
+ 
+ # ---------- persist state, movements, snapshots
+ newprev = {str(i["row"]): {"stage": i["stage"], "since": i["since"], "since_src": i["since_src"]} for i in items}
