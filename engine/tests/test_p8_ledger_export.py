@@ -17,7 +17,7 @@ sys.path.insert(0, str(ENGINE / "tower"))
 EXPORT = ENGINE / "tower" / "ledger_export.py"
 NOW = 1795772000
 NEW_OF = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 4, 6: 4, 7: 5, 8: 6}      # old stage -> new stage (old 5 and 6 are one new stage, Ready to Merge; old 4 In reads is new 4 in sub-state Rework)
-KEYS = ["hold", "owner", "pr", "release", "row", "src", "stage", "title", "ts"]
+KEYS = ["gate0", "gh", "hold", "owner", "pr", "release", "row", "src", "stage", "title", "ts"]
 
 
 def old_row(n, stage, release="1.4.0", owner="", hold="", title=None, pr=None, ts=NOW - 5000):
@@ -65,8 +65,8 @@ class Export(unittest.TestCase):
         finally:
             gw.close()
 
-    def run_export(self, db=None, out=None):
-        return subprocess.run([sys.executable, str(EXPORT), "--db", db or self.db, "--out", out or self.out], capture_output=True, text=True, cwd=str(ENGINE))
+    def run_export(self, db=None, out=None, *extra):
+        return subprocess.run([sys.executable, str(EXPORT), "--db", db or self.db, "--out", out or self.out, *extra], capture_output=True, text=True, cwd=str(ENGINE))
 
     def rows(self):
         with open(self.out, encoding="utf8") as f:
@@ -149,8 +149,8 @@ class Export(unittest.TestCase):
     def test_e6_the_same_ledger_exported_twice_is_byte_identical(self):
         self.build([old_row(72, 3, "none", pr=9), old_row(71, 8, "1.3.3"), old_row(73, 2, "1.4.0", owner="cap", hold="why")])
         second = os.path.join(self.d.name, "second.json")
-        self.assertEqual(self.run_export().returncode, 0)
-        self.assertEqual(self.run_export(out=second).returncode, 0)
+        self.assertEqual(self.run_export(None, None, "--now", str(NOW)).returncode, 0)          # at is the export time: the same --now for byte identity
+        self.assertEqual(self.run_export(None, second, "--now", str(NOW)).returncode, 0)
         self.assertEqual(Path(self.out).read_bytes(), Path(second).read_bytes())
         self.assertEqual([r["row"] for r in self.rows()], [71, 72, 73])
 

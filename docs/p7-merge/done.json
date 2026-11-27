@@ -105,6 +105,64 @@
     "at": "27-11-2026 11:43 Dubai",
     "output": "Ran 1 test | OK"
    }
+  },
+  {
+   "id": "P7-05",
+   "what": "a MERGE_FAILED event (reason conflict, built by merge_path.merge_failed) moves a ticket in Ready to Merge (stage 4 active) to Rework (state 4R) in decider.decide. LIMIT: one pure decider step on a hand-built state; no ledger, no gateway, no tick. The same test also asserts the fix read is the fix diff only (whole_pr false), which is P7-06, not P7-05. The full conflict path from a PR read to Rework in the ledger is P7-12 (done.json D2), not this item.",
+   "command": "cd engine && python3 -m unittest tests.test_p7_05_06_rework -k test_4",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P7-07",
+   "what": "the feature-change command (bifrost.feature_change_cmd): a dry run writes nothing and names the notice (the lead and the owner); --apply queues exactly one FEATURE_CHANGE_NEEDED envelope in the ledger outbox, and the gateway replay applies it (1 applied, 0 rejected) and holds the row (stage 4, sub_state rework, work_state hold) with why and head_sha recorded; the same report twice is one envelope; refused with nothing written for: empty or missing reason, a person's name, a decider role (owner), a non-numeric row, a row not in the ledger, a row not in Rework, a short head; a missing ledger file is NOT CHECKED (exit 2) and is not created. LIMIT: this proves the hold and the notice to the lead and the owner; it does NOT prove the later decision (back to the build lead, or a new Backlog ticket) nor that only the lead or the owner may decide (the decision half is done.json D7, tests.test_p7_slice2 -k test_4); the real delivery of the notice is not tested (outbox row only, temp ledger, no network).",
+   "command": "cd engine && python3 -m unittest tests.test_p7_07_feature_change",
+   "expected": "Ran 5 tests, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P7-08",
+   "what": "tick step 'rework alerts' on a temp ledger: a Rework ticket on hold for exactly 24 h queues nothing, 24 h + 1 s queues one DECISION_WAITING_24H to the Head for that ticket, 24 h - 1 s queues nothing (boundary asserted both sides); the same hold ticked again is still one message; a ticket that left Rework sends nothing and a new hold is a new key (2 messages in all); a ticket not in Rework is not read; the queued message is accepted by the gateway replay (1 applied, 0 rejected). LIMIT: only held Rework tickets are tested for the 24 h rule (hold.since is the clock); a ticket in Rework without a hold is not tested for 24 h; clock is the --now argument, not real time; delivery to the Head beyond the outbox row is not tested. The over-5 count is P7-09 (separate item).",
+   "command": "cd engine && python3 -m unittest tests.test_p7_08_09_alerts_step -k test_1 -k test_2 -k test_4 -k test_5 -k test_6 -k test_7",
+   "expected": "Ran 6 tests, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P7-09",
+   "what": "tick step 'rework alerts' on a temp ledger: 5 tickets in Rework queue nothing; a sixth queues exactly one REWORK_QUEUE_OVER_LIMIT to the Head with count 6 (threshold asserted at 5 quiet, 6 loud). LIMIT: only the 5 to 6 step is tested (no 7 or more, no drop back under 5 and rise again); the once-per-state dedupe is tested only for the 24 h alert (P7-08 test_4), not for the over-limit alert; the 24 h rule is P7-08.",
+   "command": "cd engine && python3 -m unittest tests.test_p7_08_09_alerts_step -k test_3",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P7-01",
+   "what": "Reused: Mergify (approved 24-11) with the queue rule, and the Dum-E label op shape (issue.label.add) the engine uses; NO test shows the TOWER dume_consumer.py itself (it is in the tower, not in clark or bifrost)",
+   "command": "cd ~/dev.env/clark && git fetch -q origin && git checkout -q origin/main && ~/wo/loadgate.sh -p 70 python3 dev/run_tests.py test_mergify_config_1581 && cd ~/work/bifrost-2.0/engine && python3 -m unittest tests.test_p7_02_queue_label",
+   "expected": "clark: 1 file passed (4 tests, pins .mergify.yml queue_conditions = label queue, base main, -draft, Tests passed, bifrost-closes-guard, bifrost-point-map, bifrost-test-exists; merge_conditions the four checks; merge_method merge; batch_size 1; pull_request_rule queues label queue). bifrost: OK, 8 tests. Read of the TOWER dume_consumer op_label itself: no test: needs a test in the tower repo",
+   "passes": false,
+   "checked": null,
+   "real_run": "clark#2507 and #2515 were queued by Mergify's rule 'Queue PRs labelled queue' and merged by Mergify (merge commits 3c797b05, d7648cf0); records in done.json D1 and D2 (real_run, step3_run, red_run_2) and ~/ag/handover/d1-real-27-11. Config read: clark origin/main .mergify.yml lines 3-33."
+  },
+  {
+   "id": "P7-03",
+   "what": "Mergify's combined run (draft PR, branch mergify/merge-queue/*) = the full Ubuntu suite once; the scan runs on the draft too but is NOT a queue condition",
+   "command": "cd ~/dev.env/clark && git fetch -q origin && git checkout -q origin/main && ~/wo/loadgate.sh -p 70 python3 dev/run_tests.py test_workflow test_tests_yml_label_does_not_cancel test_mergify_config_1581 test_bifrost_merge_group",
+   "expected": "4 files passed, 0 failed. They pin: tests.yml plan sets FULL=1 for branch mergify/merge-queue/ (test_workflow.py:86), a label event never cancels a run (cancel-in-progress only for a non-label pull_request event), batch_size 1. NOT PROVEN by any test: 'the scan runs once' (scan.yml is gated by vars.CLARK_PUBLIC_SCAN and is not in queue_conditions: on the real draft clark#2510 Scan FAILED and the PR still merged) and 'Mac non-blocking' on the draft (plan gives no macOS for that branch, read at tests.yml:128-129, no test). no test: needs a clark test that pins scan.yml on pull_request and its absence from queue_conditions, or a decision that the scan is advisory",
+   "passes": false,
+   "checked": null,
+   "real_run": "draft clark#2510 (head cdaca924, branch mergify/merge-queue/*), run recorded in ~/ag/handover/d1-real-27-11/commit_checks_cdaca924.out: ten Ubuntu 3.x shards 1/10..10/10 all success (started 08:49:53Z, last finished 09:14:19Z), Mac shards and Mac smoke 'skipped', 'Tests passed' success 09:14:26Z, Scan failure 08:50:10Z (not required). Merged 09:14:52Z."
+  },
+  {
+   "id": "P7-02",
+   "what": "the engine orders the queue label and records the order in the ledger with the Dum-E request; Dum-E adds the label, the engine adds nothing itself (outbox row only, nothing sent offline)",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_02_queue_label",
+   "expected": "OK, 8 tests, 0 failures, 0 errors (QUEUE_LABEL_ORDERED with the label-add request, one order per ticket and head, none for Rework/hold/other stage). LIMIT: offline; the real Dum-E adding the label on a live PR is not covered.",
+   "passes": false,
+   "checked": null
   }
  ]
 }
