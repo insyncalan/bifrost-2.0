@@ -1,5 +1,5 @@
 """P1-07 and P1-08: the hourly run (bifrost.hourly.main) also runs the ledger self-check once per hour (P1-07) and the queue-age watch (P1-08).
-The only alert path the hourly run has is its shadow file (the emit of drift_job); the watch line says 'for the head'. Delivery of that file to Wanda is NOT built here.
+The only alert path the hourly run has is its shadow file (the emit of drift_job); the watch line says 'for the head'. Delivery of that file to a person is NOT built here.
 Fixtures: a stub http and a temp ledger. Run: cd engine && python3 -m unittest tests.test_p1_07_08_hourly"""
 import hashlib
 import io
