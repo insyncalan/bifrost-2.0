@@ -35,7 +35,7 @@ class Slice2(unittest.TestCase):
 
     def test_2b_a_head_that_is_not_a_full_sha_never_passes(self):
         kw = dict(failed_head=H, pr_files=["a.py"], fix_files=["a.py"], honesty_ok=True, named_tests_ok=True)
-        for fixed, read in ((None, None), ("zz", "zz"), (H2[:8], H2[:8])):
+        for fixed, read in ((None, None), ("zz", "zz"), (H2[:8], H2[:8]), (H2 + "\n", H2 + "\n")):
             got = rework.submit("1712", fixed_head=fixed, read_head=read, **kw)
             self.assertEqual(got["result"], "fail", (fixed, read))
             self.assertIn("head is not a full sha", " ".join(got["reasons"]))
