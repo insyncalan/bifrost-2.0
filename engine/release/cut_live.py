@@ -128,6 +128,7 @@ def live_cut(request, snapshot, repo_clone, now, cut_now=False, publish=False, a
     named = {("publish", "StopBeforePublish"): "stop before publish", ("draft", "WaitForZip"): "waiting for the Mac zip"}      # the two named stops are "not run", not "not checked"
     out["log"] = [{"step": e["step"], "result": "not run", "why": named[(e["step"], e["why"].split(":")[0])]} if (e["step"], e["why"].split(":")[0]) in named else e for e in run["log"]]
     out["published"], out["notes_file"] = run["published"], steps.notes_used
+    out["mac_ticket"] = run["mac_ticket"]                      # from what the run did, not the snapshot before it (#173)
     if run["published"]:
         rows = [{"ticket": m["row"], "merge_sha": m["merge_sha"]} for m in snapshot["merges"] if m["row"] in plan["released"] or m["row"] in plan["stays_5"]]
         held = set(plan["held"])

@@ -2,7 +2,7 @@
 The engine decides, Dum-E writes: `Gateway.append` is compare-and-append on the ticket's own sequence number, idempotent by event id (source + source id).
 In an outage, engine orders wait in the outbox and raw GitHub events in the inbox; `replay` takes them in, in order, each one whole or not at all.
 After every write the event goes to a backup file with a chained checksum; `self_check` computes the state again from the events and compares (run hourly);
-`watch` gives one alert line for Wanda when a queue waits more than 15 minutes.
+`watch` gives one alert line for the head of delivery when a queue waits more than 15 minutes.
 Until P2 brings the state engine (decide.mjs), `fold` below is the state: the stage an event names, and the work-state beside it."""
 import datetime
 import fcntl
@@ -19,7 +19,7 @@ from .roles import is_ledger_role
 
 WRITER = "Dum-E"
 FUTURE_LIMIT = 600            # seconds: an event dated further ahead than this is refused (IR-8; the design says 10 minutes)
-QUEUE_ALERT_AGE = 900         # seconds: a queue item waiting longer alerts Wanda
+QUEUE_ALERT_AGE = 900         # seconds: a queue item waiting longer alerts the head of delivery
 RESULTS = ("pass", "fail", "not checked")
 STAGES = range(0, 8)          # 0 Backlog to 6 Released, 7 Reverted after release
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
@@ -115,7 +115,7 @@ BOARD_FIELDS = ("status", "release")      # the board fields the mirror writes (
 
 def _board_result(state, env):
     """BOARD_MIRRORED (P10 D7): the record of a board write by Dum-E's mirror: body field, value (text), written_ts (whole seconds). Refused: an unknown field, no value or time, a ticket
-    the ledger does not have. Kept in state.board[field] = {value, written_ts, source}; a result written earlier than the one kept is recorded in the log and not in the state."""
+    the ledger does not have. Kept in state.board[field] = {value, written_ts, source}; a result written earlier than the one kept is recorded in the log and not in the state; at the same second the one recorded later is kept."""
     ev = env["event"]
     if not state:
         raise Refused("BOARD_MIRRORED: the ticket does not exist in the ledger")
@@ -128,7 +128,7 @@ def _board_result(state, env):
     st = dict(state)
     board = dict(st.get("board") or {})
     kept = board.get(ev["field"])
-    if not kept or ev["written_ts"] > kept["written_ts"]:
+    if not kept or ev["written_ts"] >= kept["written_ts"]:
         board[ev["field"]] = {"value": ev["value"], "written_ts": ev["written_ts"], "source": env["source"]}
     st["board"] = board
     return st
@@ -191,13 +191,17 @@ def _chain(prev, row):
     return hashlib.sha256((prev + canon(row)).encode("utf-8")).hexdigest()
 
 
-def _reject_row(con, ts, env, reason):
-    """One row in `rejected`: what was refused, whole where it can be stored, and why."""
+def _reject_row(con, ts, env, reason, once=False):
+    """One row in `rejected`: what was refused, whole where it can be stored, and why. once: no second row when the same content was refused for the same reason (a replay pass gives the same lines again)."""
     try:
         payload = json.dumps(env, sort_keys=True, default=str, allow_nan=False)
     except (TypeError, ValueError, RecursionError):
         payload = json.dumps({"unreadable": repr(env)[:2000]})
     ticket = env.get("ticket") if isinstance(env, dict) and isinstance(env.get("ticket"), str) else None
+    if once:
+        there = con.execute("SELECT id FROM rejected WHERE reason = ? AND payload = ? AND ticket IS ? ORDER BY id LIMIT 1", (reason, payload, ticket)).fetchone()
+        if there:
+            return there[0]
     return con.execute("INSERT INTO rejected (ts, ticket, reason, payload) VALUES (?,?,?,?)", (max(1, int(ts)), ticket, reason, payload)).lastrowid
 
 
@@ -273,8 +277,8 @@ class Gateway:
 
     # ---- writing
 
-    def _reject(self, env, reason):
-        return _reject_row(self.con, self._now(), env, reason)
+    def _reject(self, env, reason, once=False):
+        return _reject_row(self.con, self._now(), env, reason, once)
 
     def _refusal(self, env, numbered):
         """Why this envelope is not written at all, or None: the writer, the shape, the date."""
@@ -353,7 +357,7 @@ class Gateway:
         if no:
             self._begin()
             try:
-                self._reject(env, no)
+                self._reject(env, no, once=True)               # the same line refused again at the next pass: listed once
                 self._end()
             except BaseException:
                 self._end(False)
@@ -477,7 +481,7 @@ class Gateway:
         except (OSError, ValueError) as e:
             err = f"{type(e).__name__}: {e}"
             if self._alert:
-                self._alert(f"Dum-E backup alert for Wanda: the backup {os.path.basename(self.backup)} was not written: {err}")
+                self._alert(f"Dum-E backup alert for the head: the backup {os.path.basename(self.backup)} was not written: {err}")
             return err
 
     def _to_backup(self):
@@ -551,7 +555,7 @@ class Gateway:
                 old = [a for a in ages if a > QUEUE_ALERT_AGE]
                 told = self.con.execute("SELECT 1 FROM watch_state WHERE queue = ?", (table,)).fetchone()
                 if old and not told:
-                    out.append(f"Dum-E queue alert for Wanda: {table}: {len(old)} of {len(ages)} waiting more than {QUEUE_ALERT_AGE // 60} min, the oldest {max(old) // 60} min "
+                    out.append(f"Dum-E queue alert for the head: {table}: {len(old)} of {len(ages)} waiting more than {QUEUE_ALERT_AGE // 60} min, the oldest {max(old) // 60} min "
                                f"(ledger {os.path.basename(self.path)}, {dubai(now)})")
                     self.con.execute("INSERT INTO watch_state (queue, told_ts) VALUES (?, ?)", (table, now))
                 elif told and not old:

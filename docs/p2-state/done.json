@@ -134,6 +134,22 @@
    "expected": "OK, 0 failures, 0 errors, 1 test run (the same test lists child processes of the test run whose args hold decide.mjs and expects none). LIMIT: it checks child processes of the test run only, after one batch and its single calls; it is not a host-wide process check.",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "P2-07",
+   "what": "GitHub fact recorded with OUTSIDE_PIPELINE: the line is a github fact flagged outside_pipeline, recorded with the flag, ticket state not moved, same line twice = one row, a non-outside fact with no row still refused",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_07_outside_pipeline",
+   "expected": "OK, 7 tests, 0 failures, 0 errors (test_1_ to test_7_). LIMIT: fixtures only, offline; proves the engine records and flags the fact, not that a real GitHub event outside the pipeline reaches it live.",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P2-09",
+   "what": "work-state active/hold/escalated: only the three values exist in rules and the ledger table; escalated is set by exactly the listed events and keeps escalated_to; FEATURE_CHANGE_NEEDED from 4R gives hold; every row with effect.work active (T24, T25, T36) gives active",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_09_work_state tests.test_p2_09_active_rows",
+   "expected": "OK, 12 tests, 0 failures, 0 errors (10 in test_p2_09_work_state, 2 in test_p2_09_active_rows). LIMIT: pins today's rules/transitions.json and decide/gate offline; does not prove a live ticket shows the work state on the board or that the escalation target is notified.",
+   "passes": false,
+   "checked": null
   }
  ]
 }

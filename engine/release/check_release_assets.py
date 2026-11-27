@@ -61,6 +61,10 @@ def _ver(tag):
         return None
 
 
+REHEARSAL = re.compile(r"rehearsal-[A-Za-z0-9]+(-[A-Za-z0-9]+)*")      # the tag of a release-cut rehearsal (cut_snapshot.check_rehearsal_tag)
+REHEARSAL_VER = (99, 0, 0)       # a rehearsal is held to the digest and publish-order rules, not the 0.x Beta rules
+
+
 def _fix(tag):
     """The way to put a missing download right, in full: the build command and where the steps are."""
     version = tag.lstrip("v")
@@ -126,7 +130,7 @@ def _rules(r, tag, want, notes=None, fetch=None, key=None, check_sig=True):
     """The lines for a release that has its zip but breaks a release rule (Beta, pre-release, digest, publish order).
     A line added to `notes` (when given) is not a failure: it says a check was done in its looser form."""
     out = []
-    if _ver(tag) < FIRST_FULL:
+    if (_ver(tag) or REHEARSAL_VER) < FIRST_FULL:
         if not r.get("prerelease"):
             out.append(f"{tag}: the release is not marked Pre-release. Every clark release is a pre-release until version 1.0: "
                        f"edit the release on GitHub and tick Pre-release.")
@@ -136,9 +140,9 @@ def _rules(r, tag, want, notes=None, fetch=None, key=None, check_sig=True):
         if "Beta" not in (r.get("body") or ""):
             out.append(f"{tag}: the release text does not say clark is Beta. Edit the release text on GitHub and add the Beta line "
                        f"from the notes file.")
-    if _ver(tag) < FIRST_ORDERED:
+    if (_ver(tag) or REHEARSAL_VER) < FIRST_ORDERED:
         return out
-    if check_sig:
+    if check_sig and _ver(tag) is not None:
         out.extend(_signature_lines(r, tag, want, notes, fetch, key))
     body = r.get("body") or ""
     own = _zip_digest(r, want)
@@ -173,9 +177,12 @@ def problems(releases, tags=None, notes=None, fetch=None, key=None, draft=False)
         if tag not in published:
             out.append(f"No published release named {tag} was found. Check the tag and that the release is published, "
                        f"not a draft.")
+    for tag in sorted(t for t in (tags or ()) if _ver(t) is None and not REHEARSAL.fullmatch(t)):
+        out.append(f"{tag}: not checked. It is neither a version tag nor rehearsal-<name>, so no release rule applies to it.")
     for r in releases:
         tag = r.get("tag_name", "")
-        if (r.get("draft") and not draft) or _ver(tag) is None or _ver(tag) < FIRST_CHECKED or (tags and tag not in tags):
+        named_rehearsal = bool(tags) and tag in tags and bool(REHEARSAL.fullmatch(tag))     # a rehearsal is checked only when named
+        if (r.get("draft") and not draft) or (_ver(tag) is None and not named_rehearsal) or (_ver(tag) is not None and _ver(tag) < FIRST_CHECKED) or (tags and tag not in tags):
             continue
         want = f"clark-{tag.lstrip('v')}-mac.zip"
         have = {a.get("name"): a.get("size", 0) for a in r.get("assets", [])}
@@ -184,7 +191,7 @@ def problems(releases, tags=None, notes=None, fetch=None, key=None, draft=False)
                 sig_noted = True
                 notes.append("The .sig of each release from 1.4.0 up was not checked: the .sig is asked only of a tag named on the "
                              "command line (dev/RELEASING.md step 20).")
-            out.extend(_rules(r, tag, want, notes, fetch, key, check_sig=bool(tags)))     # the .sig is asked only of a tag named on the command line, and only from 1.4.0 up (_signature_lines); 1.3.13 and older are never asked
+            out.extend(_rules(r, tag, want, notes, fetch, key, check_sig=bool(tags) and _ver(tag) is not None))     # the .sig is asked only of a tag named on the command line, and only from 1.4.0 up (_signature_lines); 1.3.13 and older are never asked
             continue
         if want in have:
             why = f"{want} is on the release but it is empty."

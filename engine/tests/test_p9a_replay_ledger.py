@@ -92,16 +92,36 @@ class ReplayLedger(unittest.TestCase):
         self.assertEqual(second.count("duplicate"), first.count("queued"))      # every fact taken in the first time is a duplicate the second time
         self.assertEqual(second.count("queued"), 0)
 
-    def test_known_gap_refused_lines_are_recorded_again(self):
-        """PINNED, not wanted: a collector line that is not an envelope (CI_RESULT, MERGIFY_RESULT, HEAD_CHANGED, ...) is refused on record at every pass, so `rejected` grows
-        by the same number each time. The event_log does not.
-        Follow-up plan row P9a-05b, owner Cap or Wanda: the rejected table grows 7 rows per replay pass (non-envelope lines refused each pass). If this test fails because the count stayed, the gap is closed: change it to equal."""
+    def test_refused_lines_are_recorded_once_across_passes(self):
+        """Spec change (P9a-05b): replaces the old gap pin test_known_gap_refused_lines_are_recorded_again. A collector line that is not an envelope is refused on record
+        at the first pass only; a second pass adds no row to `rejected` (nor to the event_log)."""
         g = self.gw("one")
         _, first = feed(g)
         n1 = g.con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0]
         self.assertEqual(n1, first.count("rejected"))
+        self.assertEqual(n1, 7)
         feed(g)
-        self.assertEqual(g.con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], 2 * n1)
+        self.assertEqual(g.con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], n1)
+
+    def test_other_content_refused_again_is_a_new_row(self):
+        g = self.gw("one")
+        feed(g)
+        n1 = g.con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0]
+        for body in ("one", "two"):
+            self.assertEqual(g.take_in({"source": "github", "source_id": "p9a-x", "body": body}), "rejected")
+        self.assertEqual(g.con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], n1 + 2)
+        self.assertEqual(g.take_in({"source": "github", "source_id": "p9a-x", "body": "one"}), "rejected")
+        self.assertEqual(g.con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], n1 + 2)
+    def test_same_content_refused_for_another_reason_is_a_new_row(self):
+        from bifrost import dume
+        env = {"source": "github", "source_id": "p9a-y", "body": "x"}
+        g = self.gw("one")
+        self.assertEqual(g.take_in(env), "rejected")
+        other = dume.Gateway(g.path, writer="someone-else", now=lambda: T0, backup=False, catch_up=False)
+        self.addCleanup(other.close)
+        self.assertEqual(other.take_in(env), "rejected")
+        self.assertEqual(g.con.execute("SELECT COUNT(DISTINCT reason) FROM rejected").fetchone()[0], 2)
+        self.assertEqual(g.con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0], 2)
 
 
 if __name__ == "__main__":

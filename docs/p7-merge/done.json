@@ -163,6 +163,22 @@
    "expected": "OK, 8 tests, 0 failures, 0 errors (QUEUE_LABEL_ORDERED with the label-add request, one order per ticket and head, none for Rework/hold/other stage). LIMIT: offline; the real Dum-E adding the label on a live PR is not covered.",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "P7-12",
+   "what": "conflict to Rework: a queued open PR read with mergeable false and dirty is one MERGE_CONFLICT line, which reaches the engine as MERGE_FAILED and moves a ticket in Ready to Merge to Rework (4R); mergeable none, clean, closed, merged or malformed reads give no conflict; a ticket in Rework gets no new queue order",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_12_conflict tests.test_p7_d2_conflict",
+   "expected": "OK, 12 tests, 0 failures, 0 errors (3 in test_p7_12_conflict, 9 in test_p7_d2_conflict). LIMIT: fixtures only, no network; does not prove a real GitHub conflict on a live queued PR (see D2 conflict_run for the real read), and the CHECKS_FAILED red path is a different D2 gap.",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P7-04",
+   "what": "Mergify merges exactly the sha it tested: the engine flags a MERGED with no tested draft, a merged tree that differs from the tested tree, a head changed after the test, a merge judged against another queue run, or a pass of another ticket",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_04_tested_sha",
+   "expected": "OK, 6 tests, 0 failures, 0 errors. LIMIT: the engine judges the merge after the fact (flags outside_pipeline and sha_mismatch); it does not prove Mergify itself merges only the tested sha, and no live merge is replayed here (D1 real run covers one).",
+   "passes": false,
+   "checked": null
   }
  ]
 }
