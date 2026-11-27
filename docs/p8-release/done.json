@@ -1,0 +1,71 @@
+{
+ "phase": "P8",
+ "contract": "docs/implementation-plan.md, P8, Done; one missed item fails the phase",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "D1",
+   "what": "dry run at both times (12:00 and 00:00 Dubai) on a fixture repo: 4 user-visible merges -> no cut, 5 -> cut",
+   "command": "cd engine && python3 -m unittest tests.test_p8_cut_plan_27_11 -k test_box1",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": "27-11-2026 10:43 head 7a9fb02"
+  },
+  {
+   "id": "D2",
+   "what": "the cut picks the newest Mergify-green sha, never a sha without a Mergify run",
+   "command": "cd engine && python3 -m unittest tests.test_p8_cut_plan_27_11 -k test_box2",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": "27-11-2026 10:43 head 7a9fb02"
+  },
+  {
+   "id": "D3",
+   "what": "a row merged after the tagged sha stays 5 and is listed (real git ancestor checks on a scratch repo)",
+   "command": "cd engine && python3 -m unittest tests.test_p8_cut_plan_27_11 -k test_box3",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": "27-11-2026 10:43 head 7a9fb02"
+  },
+  {
+   "id": "D4",
+   "what": "Mac runner off: release still published, Tech Debt - Priority ticket filed (as data in the plan)",
+   "command": "cd engine && python3 -m unittest tests.test_p8_cut_plan_27_11 -k test_box4",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": "27-11-2026 10:43 head 7a9fb02"
+  },
+  {
+   "id": "D5",
+   "what": "check_release_assets.py exit 0 on the drafted release (stub gh and stub clark package), publish allowed only then",
+   "command": "cd engine && python3 -m unittest tests.test_p8_cut_plan_27_11 -k test_box5",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": "27-11-2026 10:43 head 7a9fb02"
+  },
+  {
+   "id": "D6",
+   "what": "a real Mergify-green fact exists for a main sha (the snapshot's mergify value has a source)",
+   "command": "none: the snapshot's mergify values are trusted data, nothing reads a real Mergify run yet",
+   "expected": "a named source and time for each mergify value",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D7",
+   "what": "the snapshot is built from the ledger",
+   "command": "none: no code builds the snapshot from the ledger; tests and the dry run take a hand-made snapshot",
+   "expected": "a snapshot produced from the ledger rows, with the command",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D8",
+   "what": "a real cut through Dum-E on the live tower (publish and artifact ops live)",
+   "command": "none: release.publish is not in dume_queue.OPS and no real Dum-E request has been sent; the dry run sends nothing",
+   "expected": "a real release published as a full release through Dum-E and the asset check exit 0 on the real draft",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
