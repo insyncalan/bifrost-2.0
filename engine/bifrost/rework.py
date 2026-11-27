@@ -63,3 +63,15 @@ def alerts(rows, now):
         if since is not None and now - since > WAIT:
             out.append({"to": ["Jarvis"], "event": "DECISION_WAITING_24H", "ticket": r["ticket"]})
     return out
+
+
+PROOFS = ("honesty", "named_tests", "affected_tests")
+
+
+def submit_on_head(ticket, failed_head, fixed_head, pr_files, fix_files, proofs, read_head):
+    """REWORK_SUBMITTED with each proof tied to the head it ran on. proofs: {'honesty', 'named_tests', 'affected_tests'} -> the full sha of the head that run PASSED on (a failed or missing run is None/absent).
+    A proof that is missing or ran on any head but the fixed one (e.g. the failed head) fails the fix and is named. The other rules are submit()'s."""
+    ev = submit(ticket, failed_head, fixed_head, pr_files, fix_files, True, True, read_head)
+    proofs = proofs if isinstance(proofs, dict) else {}
+    why = list(ev["reasons"]) + ["%s not on the fixed head" % k for k in PROOFS if not full_sha(fixed_head) or proofs.get(k) != fixed_head]
+    return dict(ev, result="fail" if why else "pass", reasons=why)
