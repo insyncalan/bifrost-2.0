@@ -19,10 +19,10 @@ import time
 from pathlib import Path
 
 from . import db, envelope, ledger, readapi
-from .common import Rejected, kept_text
+from .common import Rejected, kept_text, view
 from .envelope import digits
 from .roles import is_role
-from .xengine import XEngine, view
+from .xengine import XEngine
 
 FLAGS_VALUE = ("--by", "--quote", "--stage", "--reason", "--ref", "--why", "--body-verified-by", "--evidence", "--role", "--keeper", "--db", "--expires")
 FLAGS_BOOL = ("--apply", "--pin", "--clear")
