@@ -43,6 +43,17 @@ class TheTwoTokens(unittest.TestCase):
         t._read("/repos/%s/issues?per_page=1" % REPO)
         self.assertEqual([c[2] for c in http.calls], ["Bearer LEAD"])
 
+    def test_the_poller_read_carries_the_lead_token_and_never_the_project_token(self):
+        http = Spy()
+        tr(http)._get("/repos/%s/issues?per_page=1" % REPO, {})
+        self.assertEqual([c[2] for c in http.calls], ["Bearer LEAD"])
+
+    def test_the_open_pull_request_list_carries_the_lead_token_and_never_the_project_token(self):
+        http = Spy()
+        tr(http)._open_prs(REPO)
+        self.assertTrue(http.calls)
+        self.assertEqual({c[2] for c in http.calls}, {"Bearer LEAD"})
+
     def test_with_no_project_token_the_board_is_not_read_and_the_lead_token_is_not_sent_to_it(self):
         http = Spy()
         t = tr(http, project_token=None)
