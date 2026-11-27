@@ -25,7 +25,7 @@ def says(lead, ready=True, evidence="ran the suite on the sha: Ran 4000 OK", sha
 
 def epic(name, *merged, title="DEFAULT"):
     """An epic with one part per flag of `merged`."""
-    return {"epic": name, "title": "Epic - Backlog Features %s description" % name if title == "DEFAULT" else title,
+    return {"epic": name, "title": "Epic - %d Features %s description" % (len(merged), name) if title == "DEFAULT" else title,
             "parts": [{"row": "%s-%d" % (name, i), "merged": m} for i, m in enumerate(merged)]}
 
 
@@ -141,14 +141,19 @@ class Epics(unittest.TestCase):
 
 class EpicNaming(unittest.TestCase):
     def test_an_epic_not_named_epic_x_features_description_or_with_under_2_sub_tickets_stops_the_cut_and_is_named(self):
-        for title in ("Backlog Features description", "epic - Backlog Features description", "Epic - description only", "Epic - Features", "Epic - Backlog Features", "Epic - ", None, 5):
+        for title in ("2 Features description", "epic - 2 Features description", "Epic - description only", "Epic - Features", "Epic - 2 Features", "Epic - 2 Features ", "Epic - ", "Epic - 2 Feature description", "Epic - 02 Features description",
+                      "Epic - Backlog Features description", "Epic - 3 Features description", "Epic - 1 Features description", "Epic - 20 Features description", "Epic - 0 Features description", None, 5):
             g = gate(epics=[epic("e1", True, True, title=title)])
             self.assertFalse(g["ok"], title)
             self.assertIn("e1", g["reason"], title)
             self.assertIn("named", g["reason"], title)
         for one in ([True], []):
             self.assertFalse(gate(epics=[epic("e1", *one)])["ok"], one)
-        self.assertTrue(gate(epics=[epic("e1", True, True, title="Epic - Windows porting Features Keep the last line of an ask")])["ok"])
+        self.assertTrue(gate(epics=[epic("e1", True, True, title="Epic - 2 Features Keep the last line of an ask")])["ok"])
+        three = gate(epics=[epic("e1", True, True, True)])
+        self.assertTrue(three["ok"], three)                                   # 3 sub-tickets, named '3 Features'
+        self.assertFalse(gate(epics=[dict(epic("e1", True, True, True), title="Epic - 2 Features x")])["ok"])
+        self.assertTrue(gate(epics=[dict(epic("e1", *[True] * 12), title="Epic - 12 Features x")])["ok"])
 
     def test_a_badly_named_epic_stops_the_cut_even_when_all_its_parts_are_merged_and_the_plan_says_so(self):
         p = cut_plan.make_plan(snap(epics=[epic("e1", True, True, title="Split of 1458")]), NOON, True, lambda a, b: True)
@@ -213,14 +218,14 @@ class FromTheLedger(unittest.TestCase):
     def test_the_epics_come_from_the_epic_split_events_the_last_one_is_the_whole_list_and_a_part_is_merged_when_its_row_is_a_merged_row(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "ledger.db")
-            self.write(p, [("EPIC_SPLIT", {"epic": "E1", "title": "Epic - Backlog Features big thing", "parts": ["1", "2"]}),
-                           ("EPIC_SPLIT", {"epic": "E1", "title": "Epic - Backlog Features big thing", "parts": ["1", "2", "3"]}),
-                           ("EPIC_SPLIT", {"epic": "E2", "title": "Epic - Low Features other", "parts": ["4", "5"]}), ("NOTE", {"text": "x"})])
+            self.write(p, [("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features big thing", "parts": ["1", "2"]}),
+                           ("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 3 Features big thing", "parts": ["1", "2", "3"]}),
+                           ("EPIC_SPLIT", {"epic": "E2", "title": "Epic - 2 Features other", "parts": ["4", "5"]}), ("NOTE", {"text": "x"})])
             got = cut_ready.epics_from_ledger(p, ["1", 2, "4", "5", "9"])
             self.assertEqual([e["epic"] for e in got], ["E1", "E2"])
             self.assertEqual([(x["row"], x["merged"]) for x in got[0]["parts"]], [("1", True), ("2", True), ("3", False)])
             self.assertEqual([x["merged"] for x in got[1]["parts"]], [True, True])
-            self.assertEqual(got[0]["title"], "Epic - Backlog Features big thing")
+            self.assertEqual(got[0]["title"], "Epic - 3 Features big thing")
             self.assertFalse(cut_ready.gate(snap(epics=got), SHA)["ok"])                # E1 part 3 is not merged
             self.assertEqual(cut_ready.epics_from_ledger(p, ["1", "2", "3", "4", "5"])[0]["parts"][2]["merged"], True)
             self.assertTrue(cut_ready.gate(snap(epics=cut_ready.epics_from_ledger(p, ["1", "2", "3", "4", "5"])), SHA)["ok"])

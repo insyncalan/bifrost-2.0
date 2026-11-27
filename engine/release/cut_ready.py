@@ -9,7 +9,7 @@ exit code decides: 0 goes on, anything else stops). An epic with a sub-ticket th
 
 Snapshot keys read: "ready" [{lead, sha, evidence, ready: true|false}], "resolutions" [{sha, command, exit}], "epics" [{epic, title, parts: [{row, merged: true|false}]}].
 The statements are events in the ledger (CUT_READY, CUT_READY_RESOLVED, EPIC_SPLIT, written through the ledger gateway at the split); ready_from_ledger and epics_from_ledger read them, read only.
-An epic (a split ticket) is named 'Epic - <x Features> <original ticket description>', has at least 2 parts (the sub-tickets), and goes to a cut only whole: any part not merged stops the cut.
+An epic (a split ticket) is named 'Epic - <x> Features <original ticket description>' (x = its number of sub-tickets), has at least 2 parts (the sub-tickets), and goes to a cut only whole: any part not merged stops the cut.
 
 LIMIT: the gate trusts the lead names in the statements (it does not prove who is a lead); the ledger writer is what keeps them honest."""
 import json
@@ -18,7 +18,7 @@ import re
 import sqlite3
 
 KIND_READY, KIND_RESOLVED, KIND_EPIC = "CUT_READY", "CUT_READY_RESOLVED", "EPIC_SPLIT"
-EPIC_TITLE = re.compile(r"Epic - \S.*\bFeatures?\b \S.*", re.DOTALL)      # 'Epic - <x Features> <original ticket description>' (ASSUMED reading of the rule: the words Features and a description follow 'Epic - ')
+EPIC_TITLE = re.compile(r"Epic - ([1-9][0-9]*) Features \S.*", re.DOTALL)      # 'Epic - <x> Features <original ticket description>', x = the number of sub-tickets (ruled 28-11 00:12, 'Features' always)
 
 
 def _text(v):
@@ -31,6 +31,12 @@ def _whole(v):
 
 def _refuse(reason, **more):
     return dict({"ok": False, "reason": reason, "ready_leads": [], "not_ready": [], "resolution": None, "epics_open": []}, **more)
+
+
+def _named(e):
+    """'Epic - <x> Features <description>' with x equal to the real number of sub-tickets, and at least 2 of them."""
+    m = EPIC_TITLE.fullmatch(e["title"]) if isinstance(e.get("title"), str) else None
+    return bool(m) and len(e["parts"]) >= 2 and int(m.group(1)) == len(e["parts"])
 
 
 def gate(snapshot, sha):
@@ -51,7 +57,7 @@ def gate(snapshot, sha):
     ready_leads = sorted(k for k, r in last.items() if r["ready"] and _text(r.get("evidence")))
     not_ready = sorted(k for k, r in last.items() if not r["ready"])
     open_epics = [str(e.get("epic")) for e in epics if any(p.get("merged") is not True for p in e["parts"])]
-    badly = [str(e.get("epic")) for e in epics if not (isinstance(e.get("title"), str) and EPIC_TITLE.fullmatch(e["title"]) and len(e["parts"]) >= 2)]
+    badly = [str(e.get("epic")) for e in epics if not _named(e)]
     out = {"ok": False, "reason": "", "ready_leads": ready_leads, "not_ready": not_ready, "resolution": None, "epics_open": open_epics}
     if len(ready_leads) < 2:
         out["reason"] = "READY with evidence from %d distinct lead(s) on %s, need 2: no cut" % (len(ready_leads), sha)
@@ -66,7 +72,7 @@ def gate(snapshot, sha):
             out["reason"] = "disagreement on %s resolved by a command that exited %d: no cut" % (sha, res[-1]["exit"])
             return out
     if badly:
-        out["reason"] = "epic(s) %s are not named 'Epic - <x Features> <description>' or have fewer than 2 sub-tickets: no cut" % ", ".join(badly)
+        out["reason"] = "epic(s) %s are not named 'Epic - <x> Features <description>' with x = their number of sub-tickets, or have fewer than 2 sub-tickets: no cut" % ", ".join(badly)
         return out
     if open_epics:
         out["reason"] = "epic(s) %s have a sub-ticket that is not merged: no cut" % ", ".join(open_epics)
