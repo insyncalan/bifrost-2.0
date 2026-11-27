@@ -160,7 +160,7 @@ class Wiring(unittest.TestCase):
         self.assertIsNone(wiring.body_edit_event("1", old, old))
 
     def test_todo_failing_items_go_to_a_ticket_comment_via_dume(self):
-        bad = read(next(n for n, *_ in [(r[0],) for r in EXPECTED] if n.startswith("0") and ready.ready_lint(read(n))["failures"]))
+        bad = read("11_fail_case_no_test.md")
         ev, order = wiring.check_events(bad, ticket="1712")
         res = ready.ready_lint(bad)
         self.assertEqual(ev["type"], "READY_CHECK_FAILED")
@@ -175,7 +175,7 @@ class Wiring(unittest.TestCase):
 
     def test_a_failing_body_without_a_ticket_number_is_refused(self):
         with self.assertRaises(ValueError):
-            wiring.check_events(read(EXPECTED[1][0]), ticket=None)
+            wiring.check_events(read("03_fail_no_section.md"), ticket=None)
 
 
 if __name__ == "__main__":
