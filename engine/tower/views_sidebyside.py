@@ -11,22 +11,59 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import views_build  # noqa: E402
 
 
+CORE = ("id", "title", "stage", "owner", "pr", "release")          # a compared row without these on either side says nothing: not checked
+FLAGS = ("--old", "--new", "--rows")
+
+
 def main(argv):
     a = list(argv)
-    arg = lambda k, d=None: a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else d      # noqa: E731
-    old_p, new_p = arg("--old"), arg("--new")
+    vals = {}
+    for k in FLAGS:
+        if k in a:
+            at = a.index(k)
+            if at + 1 >= len(a) or a[at + 1] in FLAGS:
+                print("not checked: %s has no value" % k)
+                return 2
+            vals[k] = a[at + 1]
+    old_p, new_p = vals.get("--old"), vals.get("--new")
     if not old_p or not new_p:
         print("usage: views_sidebyside.py --old OLD_release.json --new NEW_release.json [--rows 20]  (not checked: no files given)")
         return 2
     try:
-        old, new, n = json.load(open(old_p)), json.load(open(new_p)), int(arg("--rows", 20))
-        res = views_build.side_by_side(old, new, n, both_only=True)
-        absent = views_build.absent_ids(old, new)
+        n = int(vals.get("--rows", 20))
+    except ValueError:
+        n = 0
+    if n < 1:
+        print("not checked: --rows must be a whole number of 1 or more (got %r)" % vals.get("--rows"))
+        return 2
+    if os.path.realpath(old_p) == os.path.realpath(new_p):
+        print("not checked: --old and --new are the same file; this compares nothing about the views")
+        return 2
+    docs = []
+    for label, path in (("--old", old_p), ("--new", new_p)):
+        try:
+            docs.append(json.load(open(path)))
+        except Exception as e:
+            print("not checked: cannot read %s %s (%s)" % (label, path, type(e).__name__))
+            return 2
+    try:
+        res = views_build.side_by_side(docs[0], docs[1], n, both_only=True)
+        absent = views_build.absent_ids(docs[0], docs[1])
     except Exception as e:
         print("not checked: cannot compare %s and %s (%s)" % (old_p, new_p, type(e).__name__))
         return 2
     if len(res) < n or not res:
         print("not checked: %d of %d rows compared (the old file holds too few rows): this says nothing about the views" % (len(res), n))
+        return 2
+    lacking = []
+    for r in res:
+        for side in ("old", "new"):
+            if r[side] is not None:
+                gone = [k for k in CORE if k not in r[side]]
+                if gone:
+                    lacking.append("%s row %s lacks %s" % (side, r["id"], ", ".join(gone)))
+    if lacking:
+        print("not checked: %s: this says nothing about the views" % "; ".join(lacking[:5]))
         return 2
     for r in res:
         print("%-8s %-5s %s" % (r["id"], "same" if r["same"] else "DIFF", ", ".join(r["differences"])))
