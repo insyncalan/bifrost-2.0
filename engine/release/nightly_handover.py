@@ -7,9 +7,9 @@ A) shard_times_pr: the newest finished scheduled Tests run on main -> its artifa
 Result words: done | noop | not run (never a pass) | failed (with detail.error).
 LIMIT (red nightly): the artifact of a RED nightly is still the measured times, so the run's conclusion does not stop the pull request; it is recorded in the result ("conclusion").
 LIMIT (library only): no CLI and no tower wiring; that is a later step.
-LIMIT (Dum-E today): (1) git.commit.files takes only a NEW branch release-vX.Y.Z and five allow-listed paths, so the validator REFUSES branch shard-times-<run id> and dev/tools/shard_times.txt:
-  step A reaches that op and reports failed with the validator's words until the op is widened (dume_queue.py is not changed here). (2) project.item.add and project.field.set need the issue number
-  as the request TARGET, but request(op, payload) has no target argument and dume_request sends ""; this code puts it in payload["target"] and the wrapper must lift it out. (3) ledger release
+LIMIT (Dum-E, 27-11): (1) git.commit.files takes branch shard-times-<run id> with exactly one file, dev/tools/shard_times.txt; the consumer cannot check that base_sha is the head of main (that would be a new read), so base_sha = commit.get main is the caller's word, not a check.
+  (2) project.item.add and project.field.set carry the issue number as the request TARGET: this code calls request(op, payload, target), the optional third argument of dume_steps.dume_request (dume_client.send takes target). A `request` without a third argument cannot be used here.
+  (3) ledger release
   "none" of a ticket is not sent (the ledger row may not exist yet). (4) run.list/pr.search/issue.list answers are read from detail.runs / detail.prs / detail.issues; a list that is not complete is "not checked", never "none"."""
 import os
 import re
@@ -121,12 +121,12 @@ def file_flaky_tickets(request, tickets, repo="plan", by="", project=3):
             got["failed"].append({"title": title, "why": _why(made) or "issue.create %s" % made.get("status")})
             continue
         open_by_title[title] = n
-        added = request("project.item.add", {"project": project, "target": n}) or {}
+        added = request("project.item.add", {"project": project}, n) or {}
         item = (added.get("detail") or {}).get("item_id")
         if not _ok(added) or not item:
             got["failed"].append({"title": title, "number": n, "why": _why(added) or "project.item.add gave no item id"})
             continue
-        setf = request("project.field.set", {"project": project, "target": n, "item_id": item, "field": "Release", "value": t.get("release") or RELEASE}) or {}
+        setf = request("project.field.set", {"project": project, "item_id": item, "field": "Release", "value": t.get("release") or RELEASE}, n) or {}
         if not _ok(setf):
             got["failed"].append({"title": title, "number": n, "why": _why(setf) or "project.field.set %s" % setf.get("status")})
             continue

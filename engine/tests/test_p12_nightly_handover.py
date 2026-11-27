@@ -31,8 +31,8 @@ class Fake:
     def __init__(self, runs=None, artifact=True, prs=(), issues=(), fail=None, complete=True):
         self.calls, self.runs, self.artifact, self.prs, self.issues, self.fail, self.complete = [], [OLD, NEW, RUNNING] if runs is None else runs, artifact, list(prs), list(issues), fail or {}, complete
 
-    def __call__(self, op, payload):
-        self.calls.append((op, dict(payload)))
+    def __call__(self, op, payload, target=""):
+        self.calls.append((op, dict(payload), target))
         if op in self.fail:
             status, words = self.fail[op]
             return {"status": status, "detail": {"error": words}}
@@ -61,6 +61,9 @@ class Fake:
     def ops(self):
         return [c[0] for c in self.calls]
 
+    def plain(self):
+        return [(c[0], c[1]) for c in self.calls]
+
 
 def files_read(log):
     def read_file(path):
@@ -70,13 +73,12 @@ def files_read(log):
 
 
 def validated(calls, repo):
-    """Each recorded (op, payload) through the real dume_queue.validate. Returns {op: Invalid text or None}. A `target` key in the payload is the request target."""
+    """Each recorded (op, payload, target) through the real dume_queue.validate, the target as the real queue gets it. Returns {op: Invalid text or None}."""
     out = {}
     with mock.patch.object(dume_queue, "allow_reason", return_value=None):
-        for op, payload in calls:
-            pl = {k: v for k, v in payload.items() if k != "target"}
+        for op, payload, target in calls:
             try:
-                dume_queue.validate(dume_queue.request(op, repo, payload.get("target", ""), pl, "jarvis"))
+                dume_queue.validate(dume_queue.request(op, repo, target, payload, "jarvis"))
                 out[op] = None
             except dume_queue.Invalid as e:
                 out[op] = str(e)
@@ -94,7 +96,7 @@ class ShardTimesPr(unittest.TestCase):
         f = Fake()
         got, read = run_a(f)
         self.assertEqual(f.ops(), ["run.list", "run.artifact.download", "pr.search", "commit.get", "git.commit.files", "pr.create"])
-        calls = dict(f.calls)
+        calls = dict(f.plain())
         self.assertEqual(calls["run.list"], {"workflow": "tests.yml", "branch": "main", "event": "schedule", "status": "completed", "per_page": 10})
         self.assertEqual(calls["run.artifact.download"], {"run_id": RUN, "name": "shard-times", "dest_dir": DEST})
         self.assertEqual(read, [DEST + "/shard_times.txt"])
@@ -109,13 +111,14 @@ class ShardTimesPr(unittest.TestCase):
         self.assertEqual((got["result"], got["run_id"], got["branch"], got["conclusion"], got["pr"]), ("done", RUN, BRANCH, "failure", 42))
         self.assertEqual(got["sent"], f.ops())
 
-    def test_2_every_payload_passes_the_real_validator_except_the_commit_it_cannot_make(self):
+    def test_2_every_payload_passes_the_real_validator(self):
         f = Fake()
         run_a(f)
         got = validated(f.calls, "code")
-        self.assertEqual({op: why for op, why in got.items() if why is None}.keys() | {"git.commit.files"}, set(f.ops()))
-        # LIMIT shown, not hidden: git.commit.files takes only a release-vX.Y.Z branch and five allow-listed paths, so the validator refuses this commit
-        self.assertIn("git.commit.files payload.branch must match", got["git.commit.files"])
+        self.assertEqual(got, {op: None for op in f.ops()}, got)
+        commit = dict(f.plain())["git.commit.files"]
+        self.assertEqual(commit["base_sha"], BASE)                              # the head of main from commit.get
+        self.assertTrue(commit["message_file"].startswith(DEST + "/") and commit["files"] == {"dev/tools/shard_times.txt": DEST + "/shard_times.txt"})
 
     def test_3_no_shard_times_artifact_or_no_finished_run_is_not_run_and_writes_nothing(self):
         f = Fake(artifact=False)
@@ -150,17 +153,32 @@ class FlakyTickets(unittest.TestCase):
         f = Fake()
         got = nh.file_flaky_tickets(f, [TICKET], by="x")
         self.assertEqual(f.ops(), ["issue.list", "issue.create", "project.item.add", "project.field.set"])
-        calls = dict(f.calls)
+        calls = dict(f.plain())
         self.assertEqual(calls["issue.list"], {"state": "open"})
         self.assertEqual(calls["issue.create"], {"title": TICKET["title"], "body": TICKET["body"]})
-        self.assertEqual(calls["project.item.add"], {"project": 3, "target": 901})
-        self.assertEqual(calls["project.field.set"], {"project": 3, "target": 901, "item_id": "PVTI_item901", "field": "Release", "value": "Tech Debt - Priority"})
+        self.assertEqual(calls["project.item.add"], {"project": 3})
+        self.assertEqual(calls["project.field.set"], {"project": 3, "item_id": "PVTI_item901", "field": "Release", "value": "Tech Debt - Priority"})
+        self.assertEqual([(c[0], c[2]) for c in f.calls if c[0].startswith("project.")], [("project.item.add", 901), ("project.field.set", 901)])
         self.assertEqual(got, {"filed": [{"title": TICKET["title"], "number": 901, "item_id": "PVTI_item901"}], "already": [], "failed": []})
         self.assertTrue(all(why is None for why in validated(f.calls, "plan").values()), validated(f.calls, "plan"))
         g = Fake(issues=[{"number": 7, "title": TICKET["title"], "state": "open"}])
         got = nh.file_flaky_tickets(g, [TICKET], by="x")
         self.assertEqual(g.ops(), ["issue.list"])                              # nothing created
         self.assertEqual((got["filed"], got["failed"], [a["number"] for a in got["already"]]), ([], [], [7]))
+
+
+class RealWrapper(unittest.TestCase):
+    def test_7_the_real_request_wrapper_sends_the_third_argument_as_the_target(self):
+        import dume_steps
+        sent = []
+        fake = mock.Mock(send=lambda op, repo, target, payload, requester, key, reason="", wait=90: sent.append((op, repo, target, payload, key)) or {"status": "done"})
+        with mock.patch.dict(sys.modules, {"dume_client": fake}):
+            req = dume_steps.dume_request("jarvis", repo="plan")
+            req("project.item.add", {"project": 3}, 901)
+            req("project.item.add", {"project": 3}, 902)
+            req("commit.get", {"ref": "main"})
+        self.assertEqual([(s[0], s[1], s[2], s[3]) for s in sent], [("project.item.add", "plan", 901, {"project": 3}), ("project.item.add", "plan", 902, {"project": 3}), ("commit.get", "plan", "", {"ref": "main"})])
+        self.assertNotEqual(sent[0][4], sent[1][4])                              # another issue is another request key
 
 
 if __name__ == "__main__":
