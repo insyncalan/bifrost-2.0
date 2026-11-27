@@ -2,7 +2,7 @@
 (1) The (ticket, fixed_head) dedup in Collector._rework_fix (self.fixes) is EQUIVALENT to the dedup in Collector._put: the event id is
 "rework-fix:<ticket stripped>:<head>", built from the very same pair the self.fixes key holds, and _put drops a repeated id (self.seen). Removing the self.fixes check therefore
 changes no output; no test can tell the two apart, so this file pins the behaviour at the _rework_fix layer (one row however often, and however spelled, the same fix arrives).
-(2) read_head is required: a record that arrives without a whole read_head is emitted by the collector as a line with read_head None, and github_lines.envelope refuses it (None).
+(2) read_head is required: a record without a whole read_head is not emitted and takes no dedupe key (ruling 27-11), so a later whole record of the same fix is kept; github_lines.envelope also refuses it.
 Offline. Run: cd engine && python3 -m unittest tests.test_p7_06b_followups"""
 import sys
 import unittest
@@ -51,29 +51,32 @@ class DedupAtReworkFixLayer(unittest.TestCase):
 
 
 class ReadHeadRequired(unittest.TestCase):
-    def test_4_record_without_read_head_is_refused_by_the_envelope(self):
+    def test_4_record_without_read_head_emits_nothing_and_the_envelope_refuses_it_anyway(self):
         c, out = collector_with_out()
         p = payload()
         del p["read_head"]
         c._rework_fix(p)
-        self.assertEqual(len(out), 1)                 # the collector does not refuse: it passes the line on with read_head None
-        self.assertIsNone(out[0]["read_head"])
-        self.assertIsNone(github_lines.envelope(out[0]))      # the refusal is the envelope's
+        self.assertEqual(out, [])                     # ruling 27-11: a record that is not whole is not emitted and takes no key
+        line = dict(self._whole(), read_head=None)
+        self.assertIsNone(github_lines.envelope(line))      # the envelope still refuses it (second wall)
         self.assertIsNotNone(github_lines.envelope(self._whole()))      # same record with read_head: accepted
 
     def test_5_read_head_that_is_not_a_sha_is_refused_too(self):
         for bad in (None, "", "abc", 123, "z" * 40):
             c, out = collector_with_out()
             c._rework_fix(payload(read_head=bad))
-            self.assertEqual([github_lines.envelope(l) for l in out], [None] * len(out), bad)
+            self.assertEqual(out, [], bad)
 
-    def test_6_a_refused_record_still_takes_the_key_so_a_later_whole_one_is_dropped(self):
-        """what the code does (finding, product code not changed): the collector's key is taken by the record without read_head, so the same fix sent again WITH read_head emits nothing."""
+    def test_6_a_record_that_is_not_whole_does_not_take_the_key_so_a_later_whole_one_is_kept(self):
+        """ruling 27-11 20:50: the key is taken only when the record is whole; the same fix re-sent later WITH read_head reaches the ledger as ONE row."""
         c, out = collector_with_out()
         c._rework_fix(payload(read_head=None))
+        self.assertEqual(out, [])
+        c._rework_fix(payload())
         c._rework_fix(payload())
         self.assertEqual(len(out), 1)
-        self.assertIsNone(github_lines.envelope(out[0]))
+        self.assertEqual(out[0]["name"], "REWORK_FIX_RECORDED")
+        self.assertIsNotNone(github_lines.envelope(out[0]))
 
     @staticmethod
     def _whole():

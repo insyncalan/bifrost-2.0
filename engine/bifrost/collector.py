@@ -225,14 +225,14 @@ class Collector:
 
     # ---- a recorded fix in Rework (P7-06): the facts the ledger's REWORK_FIX_RECORDED event is made of ----
     def _rework_fix(self, p):
-        """payload: ticket, pr, fixed_head, fix_files, proofs, read_head, recorded_at. One fact per (ticket, fixed head): a repeat is dropped. github_lines.envelope refuses one that is not whole.
+        """payload: ticket, pr, fixed_head, fix_files, proofs, read_head, recorded_at. One fact per (ticket, fixed head): a repeat is dropped. A record without a whole read_head is not emitted and takes no key (P7-06b ruling 27-11), so a later whole record of the same fix is kept; github_lines.envelope refuses a line that is not whole too.
         Whether the ticket is in Rework is not known here: the rework submit step needs the ticket's MERGE_FAILED and records NOT CHECKED without one."""
-        t, head = p.get("ticket"), _fact(p.get("fixed_head"), "sha")
-        if type(t) not in (str, int) or not str(t).strip() or not head or (str(t).strip(), head) in self.fixes:
+        t, head, read = p.get("ticket"), _fact(p.get("fixed_head"), "sha"), _fact(p.get("read_head"), "sha")
+        if type(t) not in (str, int) or not str(t).strip() or not head or not read or (str(t).strip(), head) in self.fixes:
             return
         self.fixes.add((str(t).strip(), head))
         self._put("rework-fix:%s:%s" % (str(t).strip(), head), "REWORK_FIX_RECORDED", ticket=str(t).strip(), head_sha=head, actor=p.get("actor") or "dume-bot", time=dubai(p.get("recorded_at")) if p.get("recorded_at") else None,
-                  result="pass", pr=p.get("pr"), fixed_head=head, fix_files=p.get("fix_files"), proofs=p.get("proofs"), read_head=p.get("read_head"))
+                  result="pass", pr=p.get("pr"), fixed_head=head, fix_files=p.get("fix_files"), proofs=p.get("proofs"), read_head=read)
 
     # ---- plan issues (Keeper duty 5) and releases (duty 9) ----
     def _issue(self, p):
