@@ -77,3 +77,13 @@ class DumeGh:
             raise DumeGhError("not a Mergify comment with the requeue box ticked: not edited")
         self._call("issue.comment.edit", repo, comment_id, {"body": body})
         return {"id": comment_id}
+
+    def label_add_request(self, repo, number, key, requester="engine", reason=""):
+        """P7-02: the Dum-E request that adds the label `queue` to a PR (op issue.label.add, target the PR number, payload {"labels": ["queue"]}: the shape of op_label in tower/dume_consumer.py).
+        Built and returned, never sent: this method makes no call. The sender (dume_queue.request) adds the time."""
+        if not isinstance(repo, str) or repo not in self.repos:
+            raise DumeGhError("repo %r is not one this adapter serves" % (repo,))
+        if not isinstance(key, str) or not key.strip():
+            raise DumeGhError("no request key")
+        return {"v": 1, "key": key, "op": "issue.label.add", "repo": self.repos[repo], "target": str(_int(number, "PR number")), "payload": {"labels": ["queue"]},
+                "requester": requester, "reason": reason}
