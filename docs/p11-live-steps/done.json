@@ -130,6 +130,150 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "S17",
+   "what": "a ledger that lives in work/b5 is refused and the tree is whole",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_ledger_that_lives_in_work_b5",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S18",
+   "what": "an existing work/b5 folder is never removed",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_an_existing_b5_folder_is_never_removed",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S19",
+   "what": "b5-check: a backup behind the ledger is FAIL on verify-backup (--no-catch-up on every read-only dume call)",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_backup_that_is_behind_the_ledger_is_fail_on_verify_backup",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S20",
+   "what": "a python that cannot import bifrost, or a traceback with exit 1, is NOT CHECKED (b5-check)",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_python_that_cannot_import_bifrost_is_not_checked_not_fail",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S21",
+   "what": "a traceback with exit 1 is NOT CHECKED, not FAIL",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_traceback_with_exit_1",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S22",
+   "what": "b3-copy with a -wal file next to the ledger gives a manifest or no kept folder, never a crash",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_wal_file_next_to_the_ledger",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S23",
+   "what": "b3-copy: a failing check on the copy removes kept/ and a FAIL is exit 1",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_failing_check_on_the_copy_removes_kept",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S24",
+   "what": "b3-copy: a check that cannot run removes kept/ and is exit 2",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_check_that_cannot_run_removes_kept",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S25",
+   "what": "b3-copy: a backup behind the ledger is refused by the check on the copy",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_backup_that_is_behind_the_ledger_is_refused_by_the_check_on_the_copy",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S26",
+   "what": "b3-copy: a python that cannot import bifrost is NOT CHECKED, exit 2",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_python_that_cannot_import_bifrost_is_not_checked_exit_2",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S27",
+   "what": "rollback-put-back refuses a symlinked backup pointing outside --work; the outside file is whole",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_symlinked_backup_pointing_outside_work",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S28",
+   "what": "rollback-put-back refuses a symlinked -wal pointing outside --work",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_symlinked_wal_pointing_outside_work",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S29",
+   "what": "a manifest name with a folder part is refused",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_manifest_name_with_a_folder_part",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S30",
+   "what": "a target that is the named live ledger is refused",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_target_that_is_the_named_live_ledger",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S31",
+   "what": "a target in the folder of the named live ledger is refused",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_target_in_the_folder_of_the_named_live_ledger",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S32",
+   "what": "a target inside the kept folder is refused",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_target_inside_the_kept_folder",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S33",
+   "what": "a checksum that differs from the manifest is FAIL",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_checksum_that_differs_from_the_manifest",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S34",
+   "what": "a manifest naming only one of the two files is refused",
+   "command": "cd engine && python3 -m unittest tests.test_p11_cutover_day_fixes -k test_a_manifest_that_names_only_one_of_the_two_files",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
   }
  ]
 }

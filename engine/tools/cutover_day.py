@@ -2,12 +2,14 @@
 
   python3 engine/tools/cutover_day.py b3-copy LEDGER.db --work DIR [--run]
   python3 engine/tools/cutover_day.py b5-check LEDGER.db --count-file FILE --work DIR [--run]
-  python3 engine/tools/cutover_day.py rollback-put-back --kept DIR --target SCRATCH.db --work DIR [--run]
+  python3 engine/tools/cutover_day.py rollback-put-back --kept DIR --target SCRATCH.db --work DIR [--ledger LIVE.db] [--run]
 
 DRY by default: without --run each prints what it would do and writes nothing. With --run it writes only under --work. There is no --apply: the import (B4) is
 not here. The ledger named is only read (copied); every dume command runs on a copy inside --work, and rollback-put-back overwrites only a --target inside --work.
-Each check prints one line: OK, FAIL or NOT CHECKED, the command and its exit code. A command that errors (exit other than 0 or 1, cannot start, times out) is
-NOT CHECKED, never OK. Exit 0 all OK, 1 a FAIL, 2 anything NOT CHECKED, a refusal or a bad argument."""
+Each check prints one line: OK, FAIL or NOT CHECKED, the command and its exit code. Every dume call runs with --no-catch-up (read-only: a copy is never repaired
+from its backup before it is judged). dume exit 1 is a FAIL only when dume printed its own report on stdout; a command that errors (exit other than 0 or 1, cannot
+start, times out, a Traceback or 'No module named' on stderr, exit 1 with nothing on stdout) is NOT CHECKED, never OK and never FAIL.
+Exit codes, the same for b3-copy, b5-check and rollback-put-back: 0 all OK, 1 a FAIL, 2 anything NOT CHECKED, a refusal or a bad argument."""
 import argparse
 import hashlib
 import json
@@ -59,13 +61,20 @@ def _ledger(path):
 
 def _dume(python, path, cmd):
     """-> (state, exit code or None, first line of output); state is OK, FAIL or NOT CHECKED. Exit 0 = OK, 1 = FAIL, anything else or no exit = NOT CHECKED."""
-    argv = [python, "-m", "bifrost.dume", path, cmd] + (["--no-catch-up"] if cmd == "checksum" else [])
+    argv = [python, "-m", "bifrost.dume", path, cmd, "--no-catch-up"]
     try:
         r = subprocess.run(argv, cwd=ENGINE, capture_output=True, text=True, timeout=TIMEOUT)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         return "NOT CHECKED", None, f"{type(e).__name__}: {e}"
-    text = (r.stdout.strip() or r.stderr.strip()).splitlines()
-    state = {0: "OK", 1: "FAIL"}.get(r.returncode, "NOT CHECKED")
+    out, err = r.stdout.strip().splitlines(), r.stderr.strip().splitlines()
+    broken = "Traceback" in r.stderr or "No module named" in r.stderr
+    if r.returncode == 0:
+        state = "OK"
+    elif r.returncode == 1 and out and not broken:
+        state = "FAIL"
+    else:
+        state = "NOT CHECKED"
+    text = out if state != "NOT CHECKED" or not err else err[-1:]
     return state, r.returncode, text[0] if text else ""
 
 
@@ -77,7 +86,7 @@ def _line(state, name, cmd, code, detail):
 def _copy_pair(ledger, dest):
     os.makedirs(dest)
     names = []
-    for src in (ledger, ledger + BACKUP, ledger + "-wal"):
+    for src in (ledger, ledger + BACKUP):                                                      # never the -wal or -shm: dume would delete the copied one
         if os.path.isfile(src):
             name = os.path.basename(src)
             shutil.copy2(src, os.path.join(dest, name))
@@ -96,23 +105,40 @@ def b3_copy(a):
         print("DRY: nothing written (add --run to write into the work folder)")
         return 0
     os.makedirs(work, exist_ok=True)
+    try:
+        return _b3_run(a, ledger, backup, kept)
+    except BaseException:
+        shutil.rmtree(kept, ignore_errors=True)                                                # kept/ is the one this run made
+        raise
+
+
+def _b3_run(a, ledger, backup, kept):
     names = _copy_pair(ledger, kept)
-    state, code, detail = _dume(a.python, os.path.join(kept, os.path.basename(ledger)), "checksum")
-    _line(state, "dume checksum of the copy", f"{a.python} -m bifrost.dume COPY checksum --no-catch-up", code, detail)
-    if state != "OK":
+    copy = os.path.join(kept, os.path.basename(ledger))
+    results, checksum = [], ""
+    for s in ("selfcheck", "verify-backup", "checksum"):
+        state, code, detail = _dume(a.python, copy, s)
+        results.append(state)
+        _line(state, f"dume {s} of the copy", f"{a.python} -m bifrost.dume COPY {s} --no-catch-up", code, detail)
+        if s == "checksum":
+            checksum = detail
+        if state != "OK":
+            break
+    if results[-1] != "OK" or len(results) < 3:
         shutil.rmtree(kept)
-        return 2
+        print(f"b3-copy: the copy failed a check, {kept} is removed and no MANIFEST.json is written")
+        return 1 if "FAIL" in results else 2
     last = None
     with open(os.path.join(kept, os.path.basename(backup)), encoding="utf-8") as f:
         for row in f:
             if row.strip():
                 last = json.loads(row).get("sha256")
-    man = {"step": "B3", "source": os.path.realpath(ledger), "taken_at": time.strftime("%Y-%m-%d %H:%M:%S"), "checksum": detail, "backup_last_sha256": last,
-           "files": [{"name": n, "sha256": _sha(os.path.join(kept, n)), "bytes": os.path.getsize(os.path.join(kept, n))} for n in names]}
+    man = {"step": "B3", "source": os.path.realpath(ledger), "taken_at": time.strftime("%Y-%m-%d %H:%M:%S"), "checksum": checksum, "backup_last_sha256": last,
+           "files": [{"name": n, "sha256": _sha(os.path.join(kept, n)), "bytes": os.path.getsize(os.path.join(kept, n))} for n in names if os.path.isfile(os.path.join(kept, n))]}
     with open(os.path.join(kept, "MANIFEST.json"), "w", encoding="utf-8") as f:
         json.dump(man, f, indent=1, sort_keys=True)
         f.write("\n")
-    print(f"OK b3-copy: {len(names)} file(s) in {kept}, dume checksum {detail}: write this checksum down (B3)")
+    print(f"OK b3-copy: {len(man['files'])} file(s) in {kept}, dume checksum {checksum}: write this checksum down (B3)")
     return 0
 
 
@@ -144,6 +170,11 @@ def b5_check(a):
     except (OSError, ValueError) as e:
         print(f"NOT CHECKED count file {a.count_file}: {type(e).__name__}: {e}")
         return 2
+    dest = os.path.join(work, "b5")
+    if _inside(ledger, dest):
+        raise Refused(f"the ledger {ledger} is inside {dest}, the folder b5-check makes its copy in")
+    if os.path.lexists(dest):
+        raise Refused(f"{dest} is there already: it was not made by this run and is not removed (move it away or use another --work)")
     steps = ("rebuild", "selfcheck", "verify-backup")
     print(f"b5-check: would copy {ledger} and its backup to {os.path.join(work, 'b5')}, count its rows against {a.count_file} ({want}), run {', '.join(steps)} on the copy")
     if not a.run:
@@ -151,9 +182,6 @@ def b5_check(a):
             print(f"  {a.python} -m bifrost.dume COPY {s}")
         print("DRY: nothing written (add --run to write into the work folder)")
         return 0
-    dest = os.path.join(work, "b5")
-    if os.path.isdir(dest):
-        shutil.rmtree(dest)
     _copy_pair(ledger, dest)
     copy = os.path.join(dest, os.path.basename(ledger))
     results = []
@@ -183,6 +211,8 @@ def rollback_put_back(a):
             raise ValueError("the manifest is not the shape b3-copy writes")
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise Refused(f"the manifest of {kept} cannot be read: {type(e).__name__}: {e}") from None
+    if not all(isinstance(n, str) and n and n == os.path.basename(n) for n in names):
+        raise Refused("the manifest names a file with a folder part: each name must be a bare file name")
     base = [n for n in names if not n.endswith((BACKUP, "-wal"))]
     if len(base) != 1 or base[0] + BACKUP not in names:
         raise Refused("the manifest does not name one ledger file and its backup file: both are put back or neither")
@@ -194,6 +224,13 @@ def rollback_put_back(a):
     target = os.path.realpath(a.target)
     if not _inside(target, work) or _inside(target, kept) or target == work:
         raise Refused(f"the target {target} is not inside the work folder {work} (or is the kept copy): only a scratch ledger is overwritten")
+    if a.ledger:
+        live = os.path.realpath(a.ledger)
+        if target == live or os.path.dirname(target) == os.path.dirname(live):
+            raise Refused(f"the target {target} is the live ledger {live} or is in its folder")
+    for w in (target, target + BACKUP, target + "-wal", target + "-shm"):
+        if os.path.lexists(w) and (not _inside(w, work) or _inside(w, kept)):
+            raise Refused(f"{w} resolves outside the work folder (or into the kept copy): nothing is written")
     print(f"rollback-put-back: would put {', '.join(names)} from {kept} over {target} and {target + BACKUP}, then check the dume checksum equals {want}, "
           "selfcheck, verify-backup, rebuild")
     if not a.run:
@@ -231,6 +268,7 @@ def main(argv=None):
         if name == "rollback-put-back":
             p.add_argument("--kept", required=True, help="the folder b3-copy wrote (kept/)")
             p.add_argument("--target", required=True, help="the scratch ledger to overwrite; must be inside --work")
+            p.add_argument("--ledger", help="the live ledger: refused as a target, or any file in its folder")
         p.add_argument("--work", required=True, help="scratch folder: the only place written")
         p.add_argument("--run", action="store_true", help="do it (into --work); without it, print the plan only")
         p.add_argument("--python", default=sys.executable, help="interpreter for the dume commands")

@@ -7,7 +7,9 @@ Source: `docs/p11-cutover/steps.md` sections B and C. Script: `engine/tools/cuto
 - With `--run` it writes only under `--work`, a scratch folder the caller names. It refuses a `--work` that is the ledger's own folder or inside it.
 - The ledger named is only read (copied). Every dume command runs on a copy inside `--work`. There is no `--apply`: the import (B4) is not in this script.
 - Each check prints `OK`, `FAIL` or `NOT CHECKED`, then the command and its exit code. A command that errors is `NOT CHECKED`, never `OK`.
-- Exit: 0 all OK; 1 a FAIL; 2 anything NOT CHECKED, a refusal, a bad argument.
+- Exit, the same for `b3-copy`, `b5-check` and `rollback-put-back`: 0 all OK; 1 a FAIL; 2 anything NOT CHECKED, a refusal, a bad argument.
+- Every dume call runs with `--no-catch-up` (read-only: a copy is not repaired from its backup before it is judged; dume accepts the flag on `rebuild` too). A dume exit 1 is a FAIL only when dume printed its report on stdout; a `Traceback` or `No module named` on stderr, or exit 1 with nothing on stdout, is NOT CHECKED.
+- `b3-copy` copies the ledger and its backup only (never `-wal` or `-shm`), runs selfcheck, verify-backup and checksum on the copy, and removes the `kept/` it made if any of them is not OK (FAIL exit 1, cannot run exit 2). `b5-check` refuses when `work/b5` is there already (it never removes a folder) or holds the ledger.
 
 ## The order
 | # | step | who | scripted? | what it prints |
@@ -40,7 +42,9 @@ python3 engine/tools/cutover_day.py rollback-put-back --kept SCRATCH/kept --targ
 
 ## LIMIT
 - Tested only on scratch ledgers made with the repo's Gateway in a temp folder. Not run on a real box, the real ledger or the real Active Sprint list.
-- A copy of a ledger file while a writer has it open was NOT tested; B2 exists for that. A `-wal` file next to the ledger is copied too, but that case is not drilled.
+- A copy of a ledger file while a writer has it open was NOT tested; B2 exists for that. The `-wal` is not copied: a ledger whose last writes are only in its `-wal` is copied behind its backup and `b3-copy` refuses it (verify-backup FAIL); stop the writer cleanly first (B2).
+- `b5-check`: the count is the WHOLE ledger's ticket count, so it fits only an empty-then-imported ledger; on a ledger with tickets from before the import it reports FAIL on the row count.
+- `rollback-put-back` without `--ledger` cannot know which file is live: it only checks the target is inside `--work`. Pass `--ledger LIVE.db` and it also refuses that file or any file in its folder as the target.
 - `b5-check` checks a copy of the ledger, taken at that moment: a write after the copy is not seen.
 - The live steps B2, B4, B6, B7 and C1, C4 are named, not written out.
 
