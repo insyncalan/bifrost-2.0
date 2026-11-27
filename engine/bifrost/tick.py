@@ -6,6 +6,8 @@ The steps, in this order, each said in the one JSON line the tick prints ({"now"
   1 take in     what waits in the inbox and the outbox is taken in by Dum-E (dume.Gateway.replay).
   2 build       each <facts>/entry/*.json and <facts>/exit/*.json is checked once (bifrost.build, queued for Dum-E) and moved to <facts>/done/. A file
                 that could not be checked stays where it is and is tried at the next tick.
+  2b qa         when <facts>/qa-entry or <facts>/qa-verdict is there: each file through bifrost.qa, queued, moved to <facts>/done/. A verdict that is
+                still owed a result stays in its folder and is asked again at the next tick (that is no failure; the step names the files that wait).
   3 sweep       the hourly sweep with the Build measures from the clone (bifrost.sweep --queue): a stop makes its bundle in --bundles first.
   4 take in     what steps 2 and 3 queued.
   5 retro feed  the feed of the day that closed at the latest 04:00 Dubai is written to <feeds>/retro-<date of that 04:00>.jsonl, when it is not there.
@@ -24,7 +26,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import build, dume, sweep
+from . import build, dume, qa, sweep
 
 USAGE = "usage: python3 -m bifrost.tick <ledger file> --repo CLONE --bundles FOLDER [--tests FILE] [--facts FOLDER [--pre-ci FOLDER]] [--feeds FOLDER] [--now SECONDS]"
 
@@ -38,7 +40,7 @@ def _quiet(fn, args):
         except Exception as e:                                         # a command that raised could not run: said, never raised past the tick
             code = 2
             print(f"{type(e).__name__}: {e}"[:300], file=sys.stderr)
-    return code if code in (0, 1, 2) else 2, err.getvalue().strip()[:500], len([x for x in out.getvalue().splitlines() if x.strip()])
+    return code if code in (0, 1, 2, 3) else 2, err.getvalue().strip()[:500], len([x for x in out.getvalue().splitlines() if x.strip()])
 
 
 def take_in(ledger, now):
@@ -52,17 +54,21 @@ def take_in(ledger, now):
     return {"exit": 0, **{k: res[k] for k in ("applied", "duplicate", "rejected", "conflict", "waiting")}}
 
 
-def checks(ledger, now, facts, pre_ci):
-    """The facts files of the Build entry and exit checks, each once, oldest name first."""
-    done, said, counts = Path(facts, "done"), [], {"passed": 0, "refused": 0, "could_not_run": 0}
-    for what in ("entry", "exit"):
+def _files(ledger, now, facts, jobs):
+    """Each *.json of the named folders of `facts` through its command, once, oldest name first. `jobs`: (folder, the command, its arguments after the ledger
+    file and before the facts file, the ones after it). Exit 0 and 1 are results: the file is moved to <facts>/done/. Exit 3 is "still owed": the file stays
+    and is tried at the next tick, and that is no failure. Exit 2: the file stays and the step says why."""
+    done, said, waits, counts = Path(facts, "done"), [], [], {"passed": 0, "refused": 0, "could_not_run": 0, "owed": 0}
+    for what, fn, first, more in jobs:
         folder = Path(facts, what)
         for f in sorted(folder.glob("*.json")) if folder.is_dir() else []:
-            args = [ledger, what, str(f), "--now", str(now), "--queue"] + (["--pre-ci", pre_ci] if what == "exit" and pre_ci else [])
-            code, err, _ = _quiet(build.main, args)
-            counts[("passed", "refused", "could_not_run")[code]] += 1
+            code, err, _ = _quiet(fn, [ledger, *first, str(f), "--now", str(now), "--queue", *more])
+            counts[("passed", "refused", "could_not_run", "owed")[code]] += 1
+            if code == 3:
+                waits.append(f"{what}/{f.name}")
             if code == 2:
                 said.append(f"{what}/{f.name}: {err}"[:300])
+            if code in (2, 3):
                 continue
             try:                                                       # checked and queued; a file that cannot be put away is checked again at the next tick
                 done.mkdir(parents=True, exist_ok=True)                # (the outbox then answers "duplicate": the ledger holds the check once)
@@ -73,7 +79,19 @@ def checks(ledger, now, facts, pre_ci):
                 os.replace(f, to)
             except OSError as e:
                 said.append(f"{what}/{f.name}: checked, not put away: {type(e).__name__}: {e}"[:300])
-    return {"exit": 2 if said else 0, **counts, **({"said": said} if said else {})}
+    return {"exit": 2 if said else 0, **counts, **({"said": said} if said else {}), **({"waiting": waits[:50]} if waits else {})}
+
+
+def checks(ledger, now, facts, pre_ci):
+    """The facts files of the Build entry and exit checks."""
+    got = _files(ledger, now, facts, [("entry", build.main, ["entry"], []), ("exit", build.main, ["exit"], ["--pre-ci", pre_ci] if pre_ci else [])])
+    got.pop("owed")                                                    # a Build check is never owed
+    return got
+
+
+def qa_checks(ledger, now, facts, repo):
+    """The facts files of the QA entry (<facts>/qa-entry) and the QA verdict (<facts>/qa-verdict): a verdict still owed waits in its folder."""
+    return _files(ledger, now, facts, [("qa-entry", qa.main, ["entry"], ["--repo", repo]), ("qa-verdict", qa.main, ["verdict"], [])])
 
 
 def swept(ledger, now, repo, bundles, tests):
@@ -111,6 +129,8 @@ def main(argv=None):
     plan = [("take in", lambda: take_in(ledger, now))]
     if "--facts" in opts:
         plan.append(("build", lambda: checks(ledger, now, opts["--facts"], opts.get("--pre-ci"))))
+        if any(os.path.isdir(os.path.join(opts["--facts"], d)) for d in ("qa-entry", "qa-verdict")):
+            plan.append(("qa", lambda: qa_checks(ledger, now, opts["--facts"], opts["--repo"])))
     plan += [("sweep", lambda: swept(ledger, now, opts["--repo"], opts["--bundles"], opts.get("--tests"))), ("take in", lambda: take_in(ledger, now))]
     if "--feeds" in opts:
         plan.append(("retro feed", lambda: feed(ledger, now, opts["--feeds"])))
