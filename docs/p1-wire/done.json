@@ -21,7 +21,7 @@
   },
   {
    "id": "W3",
-   "what": "P2 done box 7 through the gateway: a Node that is not the pinned version: refused, nothing written",
+   "what": "P2 done box 7 through the gateway: a Node that is not the pinned version: nothing written, nothing listed in rejected, a queued item stays pending and is taken in when the engine is back",
    "command": "cd engine && python3 -m unittest tests.test_p1_wire -k test_a_node_that_is_not_the_pinned_version",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
