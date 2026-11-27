@@ -22,8 +22,9 @@ class DashboardsStep(unittest.TestCase):
         self.assertEqual(len(hit), 1, rows)
         row = hit[0]
         self.assertTrue(ids.index(re.match(r"\| (B\d+) \|", row).group(1)) > ids.index("B5"))     # after the checks of the import
-        self.assertIn("B6", ids)
-        self.assertLess(rows.index(row), [i for i, r in enumerate(rows) if r.startswith("| B6 |")][0])       # before Alan signs
+        sign = [i for i, r in enumerate(rows) if "Alan signs" in r]
+        self.assertEqual(len(sign), 1, rows)
+        self.assertLess(rows.index(row), sign[0])                                                   # before Alan signs
         self.assertIn("Alan's tower dashboards", row)
         self.assertIn("Bifrost pipeline view", row)
         self.assertRegex(row, r"\| (reader|Wanda|Jarvis)[^|]*\|\s*$")                               # a row names who runs it
@@ -31,6 +32,7 @@ class DashboardsStep(unittest.TestCase):
     def test_the_step_is_live_and_run_by_none_of_this_repos_scripts(self):
         text = (DOCS / "steps.md").read_text(encoding="utf-8")
         self.assertIn("The tower dashboards and the pipeline view are LIVE changes", text.split("## LIMIT", 1)[1])
+        self.assertIn("## C. Rollback (before B7;", text)                                          # the rollback ends where the signature now is
 
     def test_the_done_list_has_the_new_item_unticked_and_the_old_items_alone(self):
         items = json.loads((DOCS / "steps-done.json").read_text(encoding="utf-8"))["items"]

@@ -50,6 +50,14 @@
    "expected": "exit 0, seven lines, each clean true",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "S7",
+   "what": "the cutover day names the update of Alan's tower dashboards and the Bifrost pipeline view, before Alan signs; a live step, who runs it named by Wanda",
+   "command": "cd engine && python3 -m unittest tests.test_p11_dashboards_step",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
   }
  ]
 }
