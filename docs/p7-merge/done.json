@@ -137,6 +137,24 @@
    "expected": "Ran 1 test, OK",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "P7-01",
+   "what": "Reused: Mergify (approved 24-11) with the queue rule, and the Dum-E label op shape (issue.label.add) the engine uses; NO test shows the TOWER dume_consumer.py itself (it is in the tower, not in clark or bifrost)",
+   "command": "cd ~/dev.env/clark && git fetch -q origin && git checkout -q origin/main && ~/wo/loadgate.sh -p 70 python3 dev/run_tests.py test_mergify_config_1581 && cd ~/work/bifrost-2.0/engine && python3 -m unittest tests.test_p7_02_queue_label",
+   "expected": "clark: 1 file passed (4 tests, pins .mergify.yml queue_conditions = label queue, base main, -draft, Tests passed, bifrost-closes-guard, bifrost-point-map, bifrost-test-exists; merge_conditions the four checks; merge_method merge; batch_size 1; pull_request_rule queues label queue). bifrost: OK, 8 tests. Read of the TOWER dume_consumer op_label itself: no test: needs a test in the tower repo",
+   "passes": false,
+   "checked": null,
+   "real_run": "clark#2507 and #2515 were queued by Mergify's rule 'Queue PRs labelled queue' and merged by Mergify (merge commits 3c797b05, d7648cf0); records in done.json D1 and D2 (real_run, step3_run, red_run_2) and ~/ag/handover/d1-real-27-11. Config read: clark origin/main .mergify.yml lines 3-33."
+  },
+  {
+   "id": "P7-03",
+   "what": "Mergify's combined run (draft PR, branch mergify/merge-queue/*) = the full Ubuntu suite once; the scan runs on the draft too but is NOT a queue condition",
+   "command": "cd ~/dev.env/clark && git fetch -q origin && git checkout -q origin/main && ~/wo/loadgate.sh -p 70 python3 dev/run_tests.py test_workflow test_tests_yml_label_does_not_cancel test_mergify_config_1581 test_bifrost_merge_group",
+   "expected": "4 files passed, 0 failed. They pin: tests.yml plan sets FULL=1 for branch mergify/merge-queue/ (test_workflow.py:86), a label event never cancels a run (cancel-in-progress only for a non-label pull_request event), batch_size 1. NOT PROVEN by any test: 'the scan runs once' (scan.yml is gated by vars.CLARK_PUBLIC_SCAN and is not in queue_conditions: on the real draft clark#2510 Scan FAILED and the PR still merged) and 'Mac non-blocking' on the draft (plan gives no macOS for that branch, read at tests.yml:128-129, no test). no test: needs a clark test that pins scan.yml on pull_request and its absence from queue_conditions, or a decision that the scan is advisory",
+   "passes": false,
+   "checked": null,
+   "real_run": "draft clark#2510 (head cdaca924, branch mergify/merge-queue/*), run recorded in ~/ag/handover/d1-real-27-11/commit_checks_cdaca924.out: ten Ubuntu 3.x shards 1/10..10/10 all success (started 08:49:53Z, last finished 09:14:19Z), Mac shards and Mac smoke 'skipped', 'Tests passed' success 09:14:26Z, Scan failure 08:50:10Z (not required). Merged 09:14:52Z."
   }
  ]
 }
