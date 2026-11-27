@@ -9,15 +9,10 @@ import threading
 import weakref
 from pathlib import Path
 
-from .common import Rejected
+from .common import Rejected, view  # noqa: F401  (view lives in common.py; re-exported here)
 
 XDIR = Path(__file__).resolve().parent.parent / "xstate"
 WORKER_ENV = ("PATH", "LANG", "LC_ALL", "TZ")                            # what the node worker is given of this process's environment (PATH finds node)
-
-
-def view(state):
-    """The ticket context inside a stored state (an XState persisted snapshot has it under `context`; the older engine's state IS the context)."""
-    return state["context"] if state and "context" in state and "status" in state else state
 
 
 _ENGINES = weakref.WeakSet()
