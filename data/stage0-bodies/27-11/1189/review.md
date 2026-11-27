@@ -1,0 +1,10 @@
+# Stage-0 review 1189 (epic), 27-11, read only, origin/main d7648cf07
+
+1. DoD box: FIXED. Existing DoD-1..6 kept (named tests, all NEW); added DoD-7, a grep command that must return 0 lines on Section.jsx once DoD-1..6 hold.
+2. Scope in/out: OK, matches the Human's quoted words (comments 6879454487, 6881846510, 6881867081). Facts refreshed: main moved, default_sections now 11 entries (adds reportheadline, doclinks for Documents); Section.jsx:68/:70 branches still present.
+3. Release number: FIXED. Removed the "ledger shows a release" sentence's release framing, and in the original-text block the "Release: ... #1188 is v1.0.9" line (and the comment-based 1.0.10/1.5 words are not in the body). "version" mentions: none left.
+4. Five items: FIXED. There was none; added one `## Five items` section: Size L, Split note (children), Risk visible UI, 10 test cases each with `| test: name`. Cases 7-10 are new proposals (all test names NEW, not on main). Epic caveat: lint L-size needs a split note, present.
+5. Names: FIXED. "Alan"/"Jarvis" in the quoted block and "Wanda (AI lead)" signature replaced by roles. Child stages/ledger values: NOT CHECKED (ledger not read); body no longer states them. Test names in test_sections_store.py: NOT CHECKED (none matched "default").
+6. Epic/child structure: FIXED. Children 1188,1190-1195 all listed; GitHub state read: all 7 CLOSED (old body said 1194 open, stage numbers stale; removed).
+
+Ready for stage 1: NO. Reasons: (a) all 10 tests are unwritten (NEW) so the Sonnet assessment of testability may pass but nothing proves anything yet; (b) the epic's children are all closed, so the remaining work (AP2/AP3 templates for Use Cases and Milestones, branch removal at Section.jsx:68-70) is not evidently covered by any open child: a Human/Head ruling on open question 2 (is the epic done?) is needed first; (c) the lint (dume ticket_lint) was not run in this review, so the lint result is NOT CHECKED. Changing the five-item section later resets the gate.
