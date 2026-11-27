@@ -7,7 +7,7 @@ Change summary:
 1. Pre-CI (`dev/tools/pre_ci.py`) is the Build verify step and the Build exit gate; CI no longer runs at Build exit. New phase P12 builds pre-CI and reshapes clark CI (named + affected tests per push, full suite once in the Mergify run, newest Python + 3.9 compile check, nightly in its own group, flaky-twice quarantine).
 2. XState 5.33.4 runs as a script per decision (`node decide.mjs`, batch mode for replays), no worker; one pinned Node version on every box (new P0 task); Bifrost gets its own CI workflow; code for old engine log versions is deleted.
 3. QA: the reader never reruns green tests, paperwork findings are notes, delta read on new commits, no read for a computed merge of main; results carry run id and finish time, newest per head wins; by-eye = fresh agent screenshots at 1400 and 900, no Argos.
-4. Release: cuts at 12:00 and 00:00 Dubai only if at least 5 user-visible merges ("cut now" for hotfixes), on the newest sha green in a Mergify run; no Tests on push to main, no second release suite, no rehearsal of the live cutover, no engine shadow run (one exception: the release-cut rehearsal of P8 D8 with a non-v tag `rehearsal-<n>`, never published, ruled 27-11 and relayed by the head 19:41 and 19:55); signing deferred. P7 owner: the two P7 builders (backup the head of delivery).
+4. Release: cuts at 12:00 and 00:00 Dubai only if at least 5 user-visible merges ("cut now" for hotfixes), on the newest sha green in a Mergify run; no Tests on push to main, no second release suite, no rehearsal of the live cutover, no engine shadow run (one exception: the release-cut rehearsal of P8 D8 with a non-v tag `rehearsal-<n>`, never published, ruled 27-11 and relayed by the head 19:41 and 19:55; it writes a real `rehearsal-<n>` ref and a real draft release, only publish is blocked, and the builder ticks no done.json item); signing deferred. P7 owner: Thor and Vision (backup Jarvis).
 5. Dum-E collector and drift work (P9a, P9b): hold LIFTED by Alan 26-11 23:44 ("build and fix switch from keeper asap"). Until P9a is wired, P5, P6, P8 and P10 are tested against recorded GitHub fixtures.
 
 26-11-2026 Dubai. Sonnet helper for Wanda. Reuse: docs/reuse-map.md; copied files and origins: docs/copied-files.tsv.
@@ -300,7 +300,7 @@ New:
 - [ ] P11-02 rebuild the ledger.
 - [ ] P11-03 every Active Sprint item starts at 0 Backlog.
 - [ ] P11-04 switch.
-- [ ] P11-05 old NATS ledger read-only. No cutover rehearsal and no engine shadow run (cut by the design); the one release-cut rehearsal of P8 D8 (non-v tag) is allowed by the 27-11 ruling.
+- [ ] P11-05 old NATS ledger read-only. No cutover rehearsal and no engine shadow run (cut by the design); the one release-cut rehearsal of P8 D8 (non-v tag) is allowed by the 27-11 ruling; it writes a real `rehearsal-<n>` ref and a real draft release, only publish is blocked, no done.json tick by the builder.
 Done boxes:
 - [ ] P11-06 Done 1: the live import gives the same row count as the Active Sprint list
 - [ ] P11-07 Done 2: `rebuild` equals live
@@ -323,7 +323,7 @@ Open question P11-Q2 | OPEN | owner of the ruling: the plan owner | open questio
 - Owner: the plan owner. Ruling: none yet.
 
 ## Cut from the plan (design, "Not in Bifrost 2.0")
-Engine shadow run and cutover rehearsal (the P8 D8 release-cut rehearsal with a non-v tag is the one exception, ruling 27-11); nightly mutation sweeps and oracle; hostile tests on every read; the Mac 10-times repeat job; done-checks by hand for split rows; a second release suite on the cut commit; Argos screenshots; Python 3.9 test shards; Tests on every push to main.
+Engine shadow run and cutover rehearsal (the P8 D8 release-cut rehearsal with a non-v tag is the one exception, ruling 27-11: it writes a real `rehearsal-<n>` ref and a real draft release, only publish is blocked, no done.json tick by the builder); nightly mutation sweeps and oracle; hostile tests on every read; the Mac 10-times repeat job; done-checks by hand for split rows; a second release suite on the cut commit; Argos screenshots; Python 3.9 test shards; Tests on every push to main.
 
 ## Risks
 1. The 3,000 copied tests mostly cover the old 8-gate machine; once P2 replaces core.mjs the reusable share is the store layer. Keep a count of tests dropped per phase.
