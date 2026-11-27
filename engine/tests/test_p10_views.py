@@ -284,6 +284,23 @@ class P10Views(Case):
         self.assertIn("not checked", p.stdout.lower())
         self.assertEqual(self.sbs().returncode, 2)                                                           # no arguments: usage, not a pass
 
+    def test_side_by_side_is_not_checked_when_fewer_rows_were_compared_than_asked_and_never_same_on_zero_rows(self):
+        """Read of #103: 0 rows compared printed 'same' and exited 0. Fewer rows than asked, or none, is exit 2 'not checked'."""
+        new = self.vb.build_release(self.db, now=T0)
+        po, pn = Path(self.tmp.name) / "empty.json", Path(self.tmp.name) / "full.json"
+        pn.write_text(json.dumps(new))
+        po.write_text(json.dumps({"rels": {k: [] for k in new["rels"]}}))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "20")
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("not checked", p.stdout.lower())
+        self.assertIn("0 of 20", p.stdout)
+        keep = sorted(self.rows(new))[:3]
+        po.write_text(json.dumps({"rels": {k: [r for r in v if r["id"] in keep] for k, v in new["rels"].items()}}))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "20")
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("3 of 20", p.stdout)
+        self.assertEqual(self.sbs("--old", str(po), "--new", str(pn), "--rows", "3").returncode, 0)     # asking for what exists is fine
+
     @unittest.skipUnless(os.path.exists(STAND_IN), "stand-in %s absent (too large for a fixture, 152 KB; the real tower file is not on this box)" % STAND_IN)
     def test_side_by_side_of_20_rows_runs_on_the_stand_in_release_json_of_real_size(self):
         p = self.sbs("--old", STAND_IN, "--new", STAND_IN, "--rows", "20")
