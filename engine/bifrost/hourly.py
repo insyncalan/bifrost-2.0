@@ -15,7 +15,7 @@ from .collector import Collector, EtagPoller
 
 API = "https://api.github.com"
 MAX_PAGES = 50       # 5000 cards: beyond it the board is NOT CHECKED, not cut
-QUERY = ('query($owner:String!,$n:Int!,$after:String){user(login:$owner){projectV2(number:$n){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number title} ... on PullRequest{number title}} '
+QUERY = ('query($owner:String!,$n:Int!,$after:String){user(login:$owner){projectV2(number:$n){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number title}} '
          'status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} release:fieldValueByName(name:"Release"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}')
 
 

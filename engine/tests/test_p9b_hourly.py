@@ -102,15 +102,17 @@ class Transports(unittest.TestCase):
         self.assertEqual(hourly._select_name({"name": "v1.3.6"}), "v1.3.6")
         self.assertIsNone(hourly._select_name(None))
 
-    def test_4e_a_card_that_is_not_an_issue_is_left_out_of_the_board(self):
+    def test_4e_a_card_that_is_not_an_issue_is_left_out_of_the_board_and_the_query_does_not_ask_for_pull_requests(self):
         class Mixed(Paged):
             def __call__(self, method, url, headers, data=None):
                 if url.endswith("/graphql"):
                     return 200, None, {"data": {"user": {"projectV2": {"items": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
                         {"content": {"number": 1712, "title": "t"}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}},
-                        {"content": {}, "status": {"name": "0 Backlog"}, "release": None},              # a draft or a pull request: the query matches no fragment
+                        {"content": {}, "status": {"name": "0 Backlog"}, "release": None},              # a draft: the query matches no fragment
+                        {"content": {"number": 88, "title": "a pr"} if "on PullRequest" in data["query"] else {}, "status": {"name": "3 Build"}, "release": None},      # a pull request: only a query that asks for PRs gets a number back
                         {"content": None, "status": None, "release": None}]}}}}}
                 return super().__call__(method, url, headers, data)
+        self.assertNotIn("PullRequest", hourly.QUERY)                                                    # a PR number could collide with an issue number (Jarvis 09:58)
         self.assertEqual(self.make(Mixed()).board(), {"1712": {"status": "3 Build", "release": "v1.4"}})
 
     def test_5_the_open_pr_list_is_paged_and_a_full_last_events_page_is_not_checked(self):
