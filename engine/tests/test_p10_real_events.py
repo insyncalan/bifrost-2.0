@@ -120,5 +120,31 @@ class RealEvents(Real):
         self.assertTrue(any("no ticket" in x and "NOT_CHECKED" in x for x in lines), lines)
 
 
+class HoldHistory(Real):
+    def hold(self, kind, who, at, **body):
+        self.put({"ticket": "1", "source": "engine", "source_id": "1-%s-%s" % (kind, at), "event": dict(body, kind=kind), "actor": who, "role": who, "ts": at})
+
+    def test_a_real_hold_shows_in_history_with_who_when_and_the_work_states(self):
+        self.hold("HOLD_SET", "Wanda", NOW + 60, reason="waiting")
+        hist = self.panel()["history"]
+        got = [h for h in hist if h.get("change") == "work_state"]
+        self.assertEqual(len(got), 1, hist)
+        self.assertEqual((got[0]["event"], got[0]["actor"], got[0]["time"], got[0]["from"], got[0]["to"]), ("HOLD_SET", "Wanda", "2026-11-27 01:59:20 +04:00", "active", "hold"))
+        self.assertTrue(all("change" not in h for h in hist if h["event"] != "HOLD_SET"))
+
+    def test_the_hold_being_lifted_is_a_second_entry_in_time_order(self):
+        self.hold("HOLD_SET", "Wanda", NOW + 60, reason="waiting")
+        self.hold("HOLD_RELEASED", "Jarvis", NOW + 120)
+        hist = self.panel()["history"]
+        self.assertEqual([(h["event"], h["from"], h["to"]) for h in hist[-2:]], [("HOLD_SET", "active", "hold"), ("HOLD_RELEASED", "hold", "active")])
+        self.assertEqual(hist[-1]["actor"], "Jarvis")
+
+    def test_views_check_exits_0_on_views_built_from_a_ledger_with_a_hold(self):
+        self.hold("HOLD_SET", "Wanda", NOW + 60, reason="waiting")
+        self.vb.build_all(self.db, self.out)
+        p = subprocess.run([sys.executable, str(VIEWS_CHECK), "--db", self.db, "--views", self.out], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
