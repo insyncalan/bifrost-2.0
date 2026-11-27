@@ -17,6 +17,20 @@ VIEWS = dict(release=W + "/web/data/release.json", gate_results=W + "/state/gate
 def jl(p):
     try: return json.load(open(p))
     except Exception: return None
+def gh_of(r):
+    """the row's GitHub fact: gh_state (old rows) or gh (new exporter). None when the key holds null."""
+    return r.get("gh_state") if "gh_state" in r else r.get("gh")
+def gh_null(r):
+    """True when the row says its GitHub state was NOT READ: the key is present and null, or a dict whose every value is null (new exporter: gh = {issue_state: null, pr_state: null, tag: null}).
+    A missing key or an empty dict is the old 'no fact' and is not counted here."""
+    if "gh_state" not in r and "gh" not in r: return False
+    g = gh_of(r)
+    return g is None or (isinstance(g, dict) and bool(g) and all(v is None for v in g.values()))
+def summarise_two_way(cnt):
+    """-> dict(status, detail) for the two-way check: rows whose gh is null were not read, so the check is NOT_CHECKED, never OK."""
+    if cnt.get("not_read"): return dict(status="NOT_CHECKED", detail="%d ledger rows hold a null GitHub state (not read): checked %s, mismatches %s" % (cnt["not_read"], cnt.get("checked"), cnt.get("mismatches")))
+    if cnt.get("mismatches"): return dict(status="FAIL", detail="%s mismatches of %s checked" % (cnt["mismatches"], cnt.get("checked")))
+    return dict(status="OK", detail="")
 def view_age(p, d, now):
     """age s from the file's own 'at' (epoch) when it has one, else the mtime; None = file missing."""
     try: m = os.path.getmtime(p)
@@ -36,7 +50,9 @@ def check_views(rows, keys, docs, ages, now):
     for line, lst in (rel.get("rels") or {}).items():
         for r in lst: byid[r.get("id")] = r
     bad = [i for i, r in byid.items() if r.get("gh_stage") is not None and int(i) in rows and rows[int(i)].get("stage", 0) < int(r["gh_stage"]) and not rows[int(i)].get("pinned")]
-    missing = [i for i in rows if isinstance(i, int) and i not in byid and (rows[i].get("gh_state") or {}).get("issue_state")]
+    missing = [i for i in rows if isinstance(i, int) and i not in byid and (rows[i].get("gh_state") or {}).get("issue_state")]   # a null gh is not a fact: it is reported by gh_not_read below
+    unread = sorted(i for i, r in rows.items() if isinstance(i, int) and gh_null(r))
+    if unread: out.append(dict(view="gh_not_read", status="NOT_CHECKED", age_s=None, detail="ledger rows with a null GitHub state (not read, never a match): %d %s" % (len(unread), unread[:8])))
     out.append(dict(view="release_vs_ledger", status="OK" if not missing else "FAIL", age_s=None,
                     detail="ledger rows with a GitHub fact missing from release.json: %d %s; rows below the facts stage (ledger sync raises them): %d" % (len(missing), missing[:8], len(bad))))
     lj = (docs.get("ledger_json") or {}).get("rows")
@@ -57,9 +73,10 @@ def two_way(rows, keys, snap_board, bodies, now):
     """Ledger gh_state against Keeper/Dum-E snapshots. -> (mismatch list, counts)"""
     mism = []; kp = (keys.get("_keeper_prs") or {}); kopen = {p["number"]: p for p in (kp.get("open") or []) if "number" in p}
     sprs = {p["number"]: p for p in ((snap_board or {}).get("prs") or []) if "number" in p}
-    checked = 0
+    checked = 0; not_read = 0
     for i, r in sorted(rows.items()):
         if not isinstance(i, int): continue
+        if gh_null(r): not_read += 1; continue   # null gh: not read, neither a match nor a mismatch
         g = r.get("gh_state") or {}
         if not g: continue
         pr = g.get("pr"); ps = g.get("pr_state")
@@ -74,7 +91,7 @@ def two_way(rows, keys, snap_board, bodies, now):
         if b and g.get("issue_state") and b.get("state") and b["state"] != g["issue_state"]:
             checked += 1; mism.append(dict(row=i, field="issue_state", ledger=g["issue_state"], other="ISSUEBODY says %s" % b["state"]))
         elif b and g.get("issue_state"): checked += 1
-    return mism, dict(checked=checked, mismatches=len(mism))
+    return mism, dict(checked=checked, mismatches=len(mism), not_read=not_read)
 async def load():
     sys.path.insert(0, W); import ledger, dume_store, ledger_guard
     nc, b = await ledger.kv(); rows = await ledger.allrows(b); keys = {}
@@ -98,7 +115,8 @@ def run(now=None):
     g = keys.get("_guard") or dict(status="NOT_CHECKED", detail="ledger write audit did not run")
     v.append(dict(view="ledger_writes_logged", status=g["status"], age_s=None, detail=g["detail"]))
     mism, cnt = two_way(rows, keys, (docs.get("snap_board") or {}), bodies, now) if v[0]["status"] == "OK" else ([], dict(checked=0, mismatches=None))
-    res = dict(at=int(now), source="ledger KV ITEMS", views=v, two_way=dict(cnt, items=mism[:40]), ok=all(x["status"] == "OK" for x in v) and cnt["mismatches"] == 0)
+    if cnt.get("not_read"): v.append(dict(view="two_way", age_s=None, **summarise_two_way(cnt)))
+    res = dict(at=int(now), source="ledger KV ITEMS", views=v, two_way=dict(cnt, items=mism[:40]), ok=all(x["status"] == "OK" for x in v) and cnt["mismatches"] == 0 and not cnt.get("not_read"))
     return res
 def main_new(argv, now=None, out=print):
     """P10: the views of views_build.py against the new ledger. -> exit code 0 (all OK) or 1 (any FAIL / NOT CHECKED)."""
