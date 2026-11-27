@@ -33,8 +33,8 @@ class Hourly(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory(prefix="p9b-h-")
         self.addCleanup(self.dir.cleanup)
         d = self.dir.name
-        self.argv = ["--ledger", os.path.join(d, "l.db"), "--drift-log", os.path.join(d, "drift.jsonl"), "--shadow", os.path.join(d, "shadow.jsonl"),
-                     "--state", os.path.join(d, "state.json")]
+        self.ledger, self.drift, self.shadow, self.state = (os.path.join(d, n) for n in ("l.db", "drift.jsonl", "shadow.jsonl", "state.json"))
+        self.argv = ["--ledger", self.ledger, "--drift-log", self.drift, "--shadow", self.shadow, "--state", self.state]
         self.env = {"BIFROST_GH_TOKEN": "tok-fixture"}
 
     def run_it(self, http, env=None, now=T0):
@@ -46,19 +46,19 @@ class Hourly(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(all(m == "GET" or u.endswith("/graphql") for m, u, a, d in http.calls))     # the only POST is the read-only board query
         self.assertTrue(all(a == "Bearer tok-fixture" for m, u, a, d in http.calls))
-        self.assertTrue(os.path.exists(self.argv[3]))                                                 # the shadow file exists (a run with no orders leaves it empty)
+        self.assertTrue(os.path.exists(self.shadow))                                                  # the shadow file exists (a run with no orders leaves it empty)
         self.assertNotIn("mutation", json.dumps([d for m, u, a, d in http.calls if d]))                # no GraphQL mutation is ever sent
 
     def test_2_no_token_is_not_checked_exit_2_and_nothing_is_called_or_written(self):
         http = Http()
         code = self.run_it(http, env={})
         self.assertEqual((code, http.calls), (2, []))
-        self.assertFalse(os.path.exists(self.argv[1]))
+        self.assertFalse(os.path.exists(self.ledger) or os.path.exists(self.drift))
 
     def test_3_a_failed_github_and_board_read_is_a_not_checked_line_not_a_clean_hour(self):
         code = self.run_it(Http(fail=("/events", "/graphql", "/projectsV2")))
         self.assertEqual(code, 0)
-        lines = [json.loads(l) for l in open(self.argv[3 - 2])]
+        lines = [json.loads(l) for l in open(self.drift)]
         self.assertTrue(any(l.get("line", "").startswith("NOT CHECKED: the board") for l in lines))
         self.assertTrue(any(l.get("line", "").startswith("NOT CHECKED: GitHub") for l in lines))
 
