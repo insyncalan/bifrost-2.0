@@ -27,12 +27,12 @@ def mac_ticket_for_run(plan, log, published):
     if step is None or step["result"] != "not run":
         return None                                          # the zip passed, or the run never reached the zip step
     held = plan.get("mac_ticket")
-    if published and held:
-        return held                                          # the snapshot's text already says "published without the zip"
+    if published and held and step.get("why") == "no Mac zip was built":
+        return held                                          # the zip step simply built nothing: the snapshot's text already says "published without the zip"
     tag, why = plan["tag"], step.get("why") or "the Mac zip step did not run"
     zip_name = "clark-%s-mac.zip" % tag.lstrip("v")
     first = ("Release %s was published without %s" % (tag, zip_name)) if published else \
-            ("Release %s was not published and no %s was built" % (tag, zip_name))
+            ("Release %s was not published and no Mac zip was built (%s)" % (tag, zip_name))
     return {"release": "Tech Debt - Priority", "ledger_release": "none", "title": "Mac zip not built for %s: not run" % tag,
             "body": "%s: %s. The Mac zip was not built and the Mac checks were not run. Mac never blocks a release; build and check it by hand." % (first, why)}
 

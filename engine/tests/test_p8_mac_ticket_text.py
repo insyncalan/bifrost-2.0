@@ -38,6 +38,7 @@ class Run(unittest.TestCase):
         self.assertFalse(got["published"])
         self.assertEqual((t["release"], t["ledger_release"], t["title"]), ("Tech Debt - Priority", "none", "Mac zip not built for v1.4.0: not run"))
         self.assertIn("was not published", t["body"])
+        self.assertIn("no Mac zip was built", t["body"])
         self.assertNotIn("was published without", t["body"])
         self.assertIn("clark-1.4.0-mac.zip", t["body"])
 
@@ -46,6 +47,21 @@ class Run(unittest.TestCase):
         self.assertTrue(got["published"])
         self.assertIn("was published without clark-1.4.0-mac.zip", got["mac_ticket"]["body"])
         self.assertEqual(got["mac_ticket"]["title"], "Mac zip not built for v1.4.0: not run")
+
+    def test_a_mac_zip_step_that_raises_is_not_run_and_the_ticket_carries_the_error_text(self):
+        for pub_ok in (True, False):
+            st = base.Steps(check_exit=0 if pub_ok else 1)
+            def boom(tag): raise TimeoutError("mac runner gave no zip in 600 s")
+            st.mac_zip = boom
+            got = cut_run.run_cut(PLAN, st)
+            step = [e for e in got["log"] if e["step"] == "mac_zip"][0]
+            self.assertEqual(step["result"], "not run")
+            self.assertIn("mac runner gave no zip in 600 s", step["why"])
+            t = got["mac_ticket"]
+            self.assertIsNotNone(t)
+            self.assertIn("mac runner gave no zip in 600 s", t["body"])
+            self.assertEqual(got["published"], pub_ok)
+            self.assertIn("was published without" if pub_ok else "no Mac zip was built", t["body"])
 
     def test_a_run_that_stopped_at_the_tag_never_reached_the_zip_step_and_gives_no_ticket(self):
         got = cut_run.run_cut(PLAN, base.Steps(boom="tag"))
