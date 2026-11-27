@@ -123,8 +123,8 @@ class ShadowCompareHour(unittest.TestCase):
         self.assertEqual((got["diffs"], got["unexplained"], got["not_checked"]), (2, 1, 0))
 
     def test_4_a_read_that_failed_is_a_not_checked_line_never_a_clean_hour(self):
-        self.assertEqual(drift_job.compare_hour(None, {"2": "4"}, self.log, T0), 0)
-        self.assertEqual(drift_job.compare_hour({"2": "4"}, None, self.log, T0), 0)
+        self.assertEqual(drift_job.compare_hour(None, {"2": "4"}, self.log, T0), 1)
+        self.assertEqual(drift_job.compare_hour({"2": "4"}, None, self.log, T0), 0)      # same hour: not logged twice
         got = self.lines()
         self.assertEqual(len(got), 1)      # the same hour and the same cause: one line
         self.assertTrue(got[0]["line"].startswith("NOT CHECKED"))
