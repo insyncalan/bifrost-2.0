@@ -1,0 +1,240 @@
+"""P8-17 / P8-18 / P8-19 (done.json D10): the two-lead READY gate and the no-partial-epic gate in engine/release/cut_ready.py, and its call from cut_plan.make_plan.
+LIMIT: plain-data snapshots, a scratch ledger written through the real ledger gateway; no real lead, no real Mergify run, no real release is exercised."""
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "release"))
+sys.path.insert(0, str(ROOT))
+import cut_plan  # noqa: E402
+import cut_ready  # noqa: E402
+from bifrost import dume  # noqa: E402
+
+SHA, OTHER = "a" * 40, "b" * 40
+NOON = "2026-11-27T12:00:00+04:00"
+
+
+def says(lead, ready=True, evidence="ran the suite on the sha: Ran 4000 OK", sha=SHA):
+    return {"lead": lead, "sha": sha, "evidence": evidence, "ready": ready}
+
+
+def snap(ready=None, resolutions=None, epics=None, n=5):
+    merges = [{"row": "r%d" % i, "pr": i, "merge_sha": "m%d" % i, "files": ["src/clark/app.py"]} for i in range(n)]
+    s = {"last_release": {"tag": "v1.0.0", "sha": "old"}, "next_tag": "v1.0.1", "merges": merges, "main": [{"sha": SHA, "mergify": "success"}],
+         "mac": {"runner": "on", "build": "ok"}, "ready": [says("lead-a"), says("lead-b")] if ready is None else ready,
+         "epics": [] if epics is None else epics}
+    if resolutions is not None:
+        s["resolutions"] = resolutions
+    return s
+
+
+def gate(**kw):
+    return cut_ready.gate(snap(**kw), SHA)
+
+
+class TwoLeads(unittest.TestCase):
+    def test_two_distinct_leads_ready_with_evidence_on_the_same_sha_goes_on(self):
+        g = gate()
+        self.assertTrue(g["ok"], g)
+        self.assertEqual(g["ready_leads"], ["lead-a", "lead-b"])
+
+    def test_one_lead_the_same_lead_twice_or_a_lead_spelled_two_ways_is_not_two(self):
+        for ready in ([says("lead-a")], [says("lead-a"), says("lead-a")], [says("lead-a"), says(" LEAD-A ")], []):
+            g = gate(ready=ready)
+            self.assertFalse(g["ok"], ready)
+            self.assertIn("need 2", g["reason"])
+
+    def test_no_evidence_blank_evidence_or_a_non_text_evidence_does_not_count(self):
+        for bad in ("", "   ", None, 7):
+            g = gate(ready=[says("lead-a"), says("lead-b", evidence=bad)])
+            self.assertFalse(g["ok"], bad)
+            self.assertEqual(g["ready_leads"], ["lead-a"], bad)
+
+    def test_a_ready_on_another_sha_does_not_count_and_two_leads_on_two_shas_are_not_two(self):
+        g = gate(ready=[says("lead-a"), says("lead-b", sha=OTHER)])
+        self.assertFalse(g["ok"])
+        self.assertEqual(g["ready_leads"], ["lead-a"])
+        self.assertFalse(gate(ready=[says("lead-a", sha=OTHER), says("lead-b", sha=OTHER)])["ok"])
+        self.assertFalse(gate(ready=[says("lead-a", sha=SHA[:7]), says("lead-b", sha=SHA[:7])])["ok"])      # an abbreviation is not the sha
+
+    def test_the_last_statement_of_a_lead_on_the_sha_is_the_one_that_counts(self):
+        self.assertFalse(gate(ready=[says("lead-a"), says("lead-b"), says("lead-b", ready=False)], resolutions=[])["ok"])
+        g = gate(ready=[says("lead-a"), says("lead-b", ready=False), says("lead-b")])
+        self.assertTrue(g["ok"], g)
+        self.assertEqual(g["not_ready"], [])
+
+    def test_a_statement_with_no_true_or_false_ready_or_no_lead_is_ignored(self):
+        junk = [{"lead": "lead-c", "sha": SHA, "evidence": "x", "ready": "yes"}, {"lead": "", "sha": SHA, "evidence": "x", "ready": True},
+                {"sha": SHA, "evidence": "x", "ready": True}, {"lead": "lead-d", "sha": SHA, "evidence": "x", "ready": 1}]
+        g = gate(ready=[says("lead-a")] + junk)
+        self.assertFalse(g["ok"])
+        self.assertEqual(g["ready_leads"], ["lead-a"])
+
+
+class Disagreement(unittest.TestCase):
+    def test_a_not_ready_on_the_sha_without_a_recorded_resolution_stops_the_cut(self):
+        for res in (None, [], [{"sha": OTHER, "command": "make test", "exit": 0}], [{"sha": SHA, "command": "", "exit": 0}], [{"sha": SHA, "command": "make test"}],
+                    [{"sha": SHA, "command": "make test", "exit": True}], [{"sha": SHA, "command": "make test", "exit": "0"}]):
+            g = gate(ready=[says("lead-a"), says("lead-b"), says("lead-c", ready=False)], resolutions=res)
+            self.assertFalse(g["ok"], res)
+            self.assertIn("no recorded resolution", g["reason"], res)
+
+    def test_a_disagreement_resolved_by_a_command_that_exited_0_on_the_sha_goes_on_and_is_recorded(self):
+        res = [{"sha": SHA, "command": "python3 -m unittest tests.test_x", "exit": 0}]
+        g = gate(ready=[says("lead-a"), says("lead-b"), says("lead-c", ready=False)], resolutions=res)
+        self.assertTrue(g["ok"], g)
+        self.assertEqual(g["resolution"], res[0])
+        self.assertIn("python3 -m unittest tests.test_x", g["reason"])
+
+    def test_a_disagreement_resolved_by_a_failing_command_stops_the_cut(self):
+        for code in (1, 2, -1, 127):
+            g = gate(ready=[says("lead-a"), says("lead-b"), says("lead-c", ready=False)], resolutions=[{"sha": SHA, "command": "make test", "exit": code}])
+            self.assertFalse(g["ok"], code)
+            self.assertIn("exited %d" % code, g["reason"])
+
+    def test_the_last_resolution_on_the_sha_decides(self):
+        base = dict(ready=[says("lead-a"), says("lead-b"), says("lead-c", ready=False)])
+        self.assertFalse(gate(resolutions=[{"sha": SHA, "command": "c", "exit": 0}, {"sha": SHA, "command": "c", "exit": 1}], **base)["ok"])
+        g = gate(resolutions=[{"sha": SHA, "command": "c", "exit": 1}, {"sha": SHA, "command": "d", "exit": 0}], **base)
+        self.assertTrue(g["ok"])
+        self.assertEqual(g["resolution"], {"sha": SHA, "command": "d", "exit": 0})            # the recorded one is the last, not the first
+
+    def test_a_not_ready_on_another_sha_is_no_disagreement_here(self):
+        self.assertTrue(gate(ready=[says("lead-a"), says("lead-b"), says("lead-c", ready=False, sha=OTHER)])["ok"])
+
+
+class Epics(unittest.TestCase):
+    def test_an_epic_with_a_sub_ticket_that_is_not_merged_stops_the_cut_and_is_named(self):
+        epics = [{"epic": "e1", "parts": [{"row": "1", "merged": True}, {"row": "2", "merged": False}]}, {"epic": "e2", "parts": [{"row": "3", "merged": True}]}]
+        g = gate(epics=epics)
+        self.assertFalse(g["ok"])
+        self.assertEqual(g["epics_open"], ["e1"])
+        self.assertIn("e1", g["reason"])
+        self.assertNotIn("e2", g["reason"])
+
+    def test_a_part_that_does_not_say_merged_true_is_not_merged(self):
+        for merged in (None, "true", 1, "yes"):
+            self.assertFalse(gate(epics=[{"epic": "e1", "parts": [{"row": "1", "merged": merged}]}])["ok"], merged)
+        self.assertFalse(gate(epics=[{"epic": "e1", "parts": [{"row": "1"}]}])["ok"])
+
+    def test_all_parts_merged_or_no_epic_goes_on(self):
+        self.assertTrue(gate(epics=[{"epic": "e1", "parts": [{"row": "1", "merged": True}, {"row": "2", "merged": True}]}])["ok"])
+        self.assertTrue(gate(epics=[])["ok"])
+
+    def test_the_epic_stop_holds_even_with_two_ready_leads_and_a_resolved_disagreement(self):
+        g = gate(ready=[says("lead-a"), says("lead-b"), says("lead-c", ready=False)], resolutions=[{"sha": SHA, "command": "c", "exit": 0}],
+                 epics=[{"epic": "e1", "parts": [{"row": "1", "merged": False}]}])
+        self.assertFalse(g["ok"])
+        self.assertEqual(g["resolution"]["exit"], 0)
+
+
+class NotChecked(unittest.TestCase):
+    def test_missing_or_malformed_data_is_not_checked_never_a_pass(self):
+        s = snap()
+        for key, val in (("ready", None), ("ready", "x"), ("ready", [1]), ("epics", None), ("epics", "x"), ("epics", [{"epic": "e"}]), ("epics", [{"epic": "e", "parts": [1]}]),
+                         ("resolutions", "x"), ("resolutions", [3])):
+            bad = dict(s, **{key: val})
+            g = cut_ready.gate(bad, SHA)
+            self.assertFalse(g["ok"], (key, val))
+            self.assertIn("NOT CHECKED", g["reason"], (key, val))
+        gone = {k: v for k, v in s.items() if k not in ("ready", "epics")}
+        self.assertIn("NOT CHECKED", cut_ready.gate(gone, SHA)["reason"])
+        self.assertFalse(cut_ready.gate(s, "")["ok"])
+        self.assertFalse(cut_ready.gate(s, None)["ok"])
+
+
+class FromTheLedger(unittest.TestCase):
+    def write(self, path, events):
+        gw = dume.Gateway(path, now=lambda: 1000)
+        for i, (kind, body) in enumerate(events):
+            res = gw.append({"ticket": "cut-" + SHA, "seq": i + 1, "source": "cut-ready", "source_id": "e%d" % i, "actor": "lead-a", "role": "Engine", "ts": 1000 + i,
+                             "outside_pipeline": True, "event": dict(body, kind=kind)})
+            self.assertEqual(res["status"], "accepted", res)
+        gw.close()
+
+    def test_the_statements_are_read_from_the_ledger_events_oldest_first_and_other_kinds_are_left_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "ledger.db")
+            self.write(p, [("CUT_READY", says("lead-a")), ("NOTE", {"text": "x"}), ("CUT_READY", says("lead-b", ready=False)),
+                           ("CUT_READY_RESOLVED", {"sha": SHA, "command": "make test", "exit": 0})])
+            ready, res = cut_ready.ready_from_ledger(p)
+            self.assertEqual([r["lead"] for r in ready], ["lead-a", "lead-b"])
+            self.assertEqual([r["ready"] for r in ready], [True, False])
+            self.assertEqual(res, [{"kind": "CUT_READY_RESOLVED", "sha": SHA, "command": "make test", "exit": 0}])
+
+    def test_a_ledger_path_with_a_hash_a_question_mark_or_a_percent_is_read_as_that_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("a#b.db", "a?b.db", "a%20b.db", "a b.db"):
+                p = os.path.join(d, name)
+                self.write(p, [("CUT_READY", says("lead-" + name[:1] + str(len(name))))])
+            for name in ("a#b.db", "a?b.db", "a%20b.db", "a b.db"):
+                ready, _ = cut_ready.ready_from_ledger(os.path.join(d, name))
+                self.assertEqual([r["lead"] for r in ready], ["lead-" + name[:1] + str(len(name))], name)
+
+    def test_a_ledger_that_is_missing_or_is_not_a_ledger_raises_and_creates_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            gone = os.path.join(d, "none.db")
+            with self.assertRaises(sqlite3.Error):
+                cut_ready.ready_from_ledger(gone)
+            self.assertFalse(os.path.exists(gone))
+            empty = os.path.join(d, "empty.db")
+            sqlite3.connect(empty).close()
+            with self.assertRaises(sqlite3.Error):
+                cut_ready.ready_from_ledger(empty)
+
+    def test_what_the_ledger_holds_feeds_the_gate_end_to_end(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "ledger.db")
+            self.write(p, [("CUT_READY", says("lead-a")), ("CUT_READY", says("lead-b"))])
+            ready, res = cut_ready.ready_from_ledger(p)
+            self.assertTrue(cut_ready.gate(snap(ready=ready, resolutions=res), SHA)["ok"])
+            self.write(os.path.join(d, "one.db"), [("CUT_READY", says("lead-a"))])
+            ready, res = cut_ready.ready_from_ledger(os.path.join(d, "one.db"))
+            self.assertFalse(cut_ready.gate(snap(ready=ready, resolutions=res), SHA)["ok"])
+
+
+class InThePlan(unittest.TestCase):
+    """make_plan asks the gate at the sha it picked, scheduled or cut now."""
+    def plan(self, cut_now=False, **kw):
+        return cut_plan.make_plan(snap(**kw), NOON, cut_now, lambda a, b: True)
+
+    def test_a_plan_that_would_cut_does_not_cut_without_two_ready_leads_cut_now_included(self):
+        for cut_now in (False, True):
+            p = self.plan(cut_now=cut_now, ready=[says("lead-a")])
+            self.assertFalse(p["cut"], cut_now)
+            self.assertIn("need 2", p["reason"])
+            self.assertEqual(p["steps"]["publish"], "no cut")
+            self.assertEqual(p["released"], [])
+
+    def test_two_ready_leads_cut_and_the_plan_carries_the_gate_result(self):
+        p = self.plan()
+        self.assertTrue(p["cut"], p["reason"])
+        self.assertEqual(p["sha"], SHA)
+        self.assertEqual(p["ready_gate"]["ready_leads"], ["lead-a", "lead-b"])
+
+    def test_an_open_epic_or_an_unresolved_disagreement_stops_the_plan(self):
+        self.assertFalse(self.plan(epics=[{"epic": "e1", "parts": [{"row": "1", "merged": False}]}])["cut"])
+        self.assertFalse(self.plan(ready=[says("lead-a"), says("lead-b"), says("lead-c", ready=False)])["cut"])
+        self.assertTrue(self.plan(ready=[says("lead-a"), says("lead-b"), says("lead-c", ready=False)], resolutions=[{"sha": SHA, "command": "c", "exit": 0}])["cut"])
+
+    def test_the_gate_is_asked_at_the_picked_sha_not_at_a_newer_one(self):
+        s = snap(ready=[says("lead-a", sha=OTHER), says("lead-b", sha=OTHER)])
+        s["main"] = [{"sha": OTHER, "mergify": None}, {"sha": SHA, "mergify": "success"}]
+        p = cut_plan.make_plan(s, NOON, False, lambda a, b: True)
+        self.assertFalse(p["cut"])
+        self.assertIn(SHA, p["reason"])
+
+    def test_the_gate_does_not_make_a_cut_that_the_other_rules_refuse(self):
+        self.assertFalse(self.plan(n=4)["cut"])                       # 4 user-visible merges, the gate is satisfied
+        s = snap()
+        s["main"] = [{"sha": SHA, "mergify": None}]
+        self.assertFalse(cut_plan.make_plan(s, NOON, True, lambda a, b: True)["cut"])
+
+
+if __name__ == "__main__":
+    unittest.main()

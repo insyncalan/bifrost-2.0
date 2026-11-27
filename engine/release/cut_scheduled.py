@@ -36,6 +36,7 @@ def main(argv=None, request=None, check=None):
     ap.add_argument("--publish", action="store_true")
     ap.add_argument("--now")
     ap.add_argument("--out")
+    ap.add_argument("--epics", help="EPICS.json: [{epic, parts: [{row, merged: true|false}]}] (no file: the epics are not checked and nothing is cut)")
     ap.add_argument("--last-tag")
     ap.add_argument("--last-sha")
     ap.add_argument("--last-date")
@@ -68,7 +69,8 @@ def main(argv=None, request=None, check=None):
             cut_snapshot.check_rehearsal_tag(a.rehearsal_tag)
         elif a.next_tag is not None:
             cut_snapshot.check_next_tag(a.next_tag, last["tag"])
-        snap = cut_snapshot.snapshot_from_ledger(a.ledger, last, a.repo, next_tag=a.rehearsal_tag or a.next_tag, now=now)
+        snap = cut_snapshot.snapshot_from_ledger(a.ledger, last, a.repo, next_tag=a.rehearsal_tag or a.next_tag, now=now,
+                                                epics=json.load(open(a.epics)) if a.epics else None)
         snap["sources"] += reads
     except (OSError, ValueError, cut_snapshot.SnapshotError) as e:
         print("cut not run, snapshot not built: %s: %s" % (type(e).__name__, e), file=sys.stderr)

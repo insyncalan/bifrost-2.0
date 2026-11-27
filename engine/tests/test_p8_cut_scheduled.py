@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "release"))
+from bifrost import dume  # noqa: E402
 from tests import test_p8_cut_live as CL  # noqa: E402
 from tests import test_p8_snapshot_ledger as SL  # noqa: E402
 import cut_scheduled as CS  # noqa: E402
@@ -60,16 +61,28 @@ class Scheduled(SL.Ledger):
         self.notes = os.path.join(self.dir.name, "notes.md")
         Path(self.notes).write_text(CL.NOTES)
         self.out = os.path.join(self.dir.name, "result.json")
+        self.epics = os.path.join(self.dir.name, "epics.json")
+        Path(self.epics).write_text("[]")
         self.fake = Reads()
 
     def ledger(self, files):
         """one merge per entry of `files`, oldest first, each on its own scratch commit (so cut_plan's ancestor checks answer)."""
-        return self.build(*[SL.real(2501 + i, str(1701 + i), self.shas[i], "2026-11-27T0%d:00:00Z" % (i + 1), SL.BOT, facts={"tree": SL.TREE, "files": f, "queue": SL.QUEUE})
+        path = self.build(*[SL.real(2501 + i, str(1701 + i), self.shas[i], "2026-11-27T0%d:00:00Z" % (i + 1), SL.BOT, facts={"tree": SL.TREE, "files": f, "queue": SL.QUEUE})
                             for i, f in enumerate(files)])
+        gw = dume.Gateway(path, now=lambda: SL.CLOCK)                  # two leads READY with evidence on every sha (the gate itself: tests.test_p8_two_lead_ready)
+        try:
+            for sha in self.shas:
+                for n, lead in enumerate(("lead-a", "lead-b")):
+                    res = gw.append({"ticket": "cut-" + sha, "seq": n + 1, "source": "cut-ready", "source_id": lead + "-" + sha, "actor": lead, "role": "Engine", "ts": SL.CLOCK + n,
+                                     "outside_pipeline": True, "event": {"kind": "CUT_READY", "lead": lead, "sha": sha, "evidence": "ran the suite on the sha", "ready": True}})
+                    self.assertEqual(res["status"], "accepted", res)
+        finally:
+            gw.close()
+        return path
 
     def argv(self, path, *extra, last=False):
         a = ["--ledger", path, "--repo", SL.REPO, "--clone", self.repo, "--assets-dir", self.assets, "--notes-file", self.notes, "--requester", "jarvis",
-             "--now", CL.NOON, "--main-ref", "HEAD", "--out", self.out]
+             "--now", CL.NOON, "--main-ref", "HEAD", "--out", self.out, "--epics", self.epics]
         return a + (["--last-tag", "v1.0.0", "--last-sha", "0" * 40, "--last-date", LAST_DATE] if last else []) + list(extra)
 
     def run_cmd(self, argv):
@@ -92,7 +105,7 @@ class Scheduled(SL.Ledger):
         self.assertEqual(code, 0)
         self.assertEqual(self.fake.ops(), ["release.list", "commit.get", "commit.get", "git.ref.create", "run.list", "run.artifact.download", "release.create_draft", "release.asset_upload"])
         res = json.load(open(self.out))
-        self.assertEqual((res["decision"]["cut"], res["decision"]["tag"], res["published"], res["sources"]), (True, "v1.0.1", False, ["ledger: bifrost.merged.rows", "release.list", "commit.get"]))
+        self.assertEqual((res["decision"]["cut"], res["decision"]["tag"], res["published"], res["sources"]), (True, "v1.0.1", False, ["ledger: bifrost.merged.rows", "ledger: CUT_READY events", "release.list", "commit.get"]))
         self.assertEqual([e["step"] for e in res["log"]][-2:], ["check_assets", "publish"])
         self.assertEqual(res["log"][-1]["why"], "stop before publish")
         self.assertTrue(line.startswith("cut: yes v1.0.1"))
