@@ -52,7 +52,7 @@ DoD-4 | AP4: ledger rows closed only with a proven cause | NOT CHECKABLE HERE (a
 
 Tests passed and Scan are green on the merged head if a build happens; the Product Manager writes the done-check naming the merged head.
 
-Signed: Wanda (AI lead)
+Signed: Cap (Cap)
 
 ## Review
 (no stamp yet)

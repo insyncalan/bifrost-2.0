@@ -63,7 +63,7 @@ DoD-7 | AP7: Remove, Reset and a rename move the old file to the history | tests
 
 Each test fails when its change is reverted; Tests passed and Scan are green on the merged head; the Product Manager writes the done-check naming the merged head. Mutation sweep: one round on the new move and prune logic.
 
-Signed: Cap (AI lead)
+Signed: Cap (Cap)
 
 ## Original ticket text
 

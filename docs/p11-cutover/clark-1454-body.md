@@ -49,7 +49,7 @@ DoD-2 | AP2: the Used line for Mail alone has no count | tests/test_ask_connecto
 DoD-3 | AP3: no connector content in the answer data | tests/test_ask_connector_used.py::test_no_connector_content_is_in_the_answer_data
 DoD-4 | AP4: the ruling "names only, no count" (Product Manager 28-11 02:33) is on the row | NOT CHECKABLE HERE (a ruling, no test)
 
-Signed: Cap (the builder lead, AI)
+Signed: Cap (Cap)
 
 ## Original ticket text
 
