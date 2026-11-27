@@ -85,7 +85,7 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_a_letter_named_rehearsal_tag_is_checked_not_skipped(self):
-        """Stark's read of afe37884: the name part is letters and digits, not only a number."""
+        """A letter-named tag is checked, not skipped: the name part is letters and digits, not only a number."""
         code, out = self.run_check([release(tag="rehearsal-abc", body="no digest")], tag="rehearsal-abc")
         self.assertEqual(code, 1, out)
         self.assertIn("no SHA-256", out)
