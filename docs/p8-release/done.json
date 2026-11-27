@@ -66,6 +66,14 @@
    "expected": "a real release published as a full release through Dum-E and the asset check exit 0 on the real draft",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "D9",
+   "what": "Mac job off: the tag is made, the draft waits for the zip, nothing is drafted or published (ruling 27-11; replaces the 'still published' of D4, which holds only with a stub asset check)",
+   "command": "cd engine && python3 -m unittest tests.test_p8_cut_live -k test_6",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": "27-11-2026 12:42 (fake request; no real Dum-E request)"
   }
  ]
 }

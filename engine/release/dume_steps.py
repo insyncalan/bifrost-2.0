@@ -3,8 +3,8 @@ Every GitHub fact goes through the injected `request(op, payload) -> result dict
 dume_request() is the thin real wrapper over dume_client.send. Tag: commit.get then git.ref.create (an existing tag on the same sha is accepted, on another sha refused).
 Mac zip: run.list for the "Release build" run of the tag, success and the zip present in assets_dir, else None. Draft: release.create_draft then release.asset_upload per asset.
 Asset check: cut_plan.check_assets exit code. Publish: only if a publish op is in dume_queue.OPS, as a full release.
-LIMIT: dume_queue.OPS has NO release publish operation today ("publish is NOT covered"), so publish raises NotCovered and the cut cannot publish through Dum-E until one is added
-(its name here: release.publish, payload tag + prerelease; not defined anywhere yet). Dum-E also has no op that reads or downloads a run artifact, so the Mac zip must already be on the tower in assets_dir.
+LIMIT: dume_queue.OPS on main has release.publish (payload tag + prerelease=false; publishes an existing DRAFT as a full release) and run.artifact.download (one run artifact unpacked on the tower),
+but this file uses neither the artifact op nor any download: the Mac zip must already be on the tower in assets_dir (run.list only says the build succeeded). Publish raises NotCovered only when a caller passes an ops list without release.publish.
 git.ref.create exists (tags, never main). The tests use a fake request only: no real Dum-E request is exercised."""
 import hashlib
 import json
