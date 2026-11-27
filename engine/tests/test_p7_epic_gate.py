@@ -291,6 +291,37 @@ class Epic(unittest.TestCase):
         self.assertIn("violation: part 101 of epic 100 merged alone", got["lines"])
         self.assertEqual(got["code"], 1)
 
+    def test_27_only_a_pass_result_is_gated_a_fail_result_is_not_an_epic_move(self):
+        from bifrost import epic_gate
+        ep = [{"epic": "100", "parts": [{"row": "101"}]}]
+        low = lambda r: 2                                                  # the part is below stage 4: the epic is incomplete
+        for who in ("100", "101"):
+            self.assertIsNone(epic_gate.refusal(who, "Epic - x", "BUILD_EXIT_CHECKED", {"result": "fail"}, None, ep, low), who)
+        self.assertIn("open sub-tickets: 101", epic_gate.refusal("100", "Epic - x", "BUILD_EXIT_CHECKED", {"result": "pass"}, None, ep, low))
+        self.assertIsNone(epic_gate.refusal("101", "p1", "BUILD_EXIT_CHECKED", {"result": "pass"}, None, ep, low))
+        self.assertIsNone(epic_gate.refusal("100", "Epic - x", "BUILD_EXIT_CHECKED", {}, None, ep, low))
+
+    def test_28_stage_7_reverted_after_release_is_not_complete(self):
+        from bifrost import epic_gate
+        self.assertEqual(epic_gate.COMPLETE_STAGES, (4, 5, 6))
+        ep = [{"epic": "100", "parts": [{"row": "101"}, {"row": "102"}]}]
+        got = epic_gate.refusal("100", "Epic - x", "MERGE_QUEUED", {}, None, ep, {"101": 4, "102": 7}.get)
+        self.assertEqual(got, "epic not complete: open sub-tickets: 102")
+
+    def test_29_a_title_with_leading_blanks_is_an_epic(self):
+        self.seed([("401", 2, " Epic - x"), ("402", 2, "\t epic - y")])
+        gw = self.gate([])
+        for t in ("401", "402"):
+            self.assertIn("epic has no sub-tickets", self.qa(gw, t)["reason"])
+
+    def test_30_epic_violations_a_part_with_no_event_before_the_epic_merge_does_not_crash(self):
+        from bifrost import epic_gate
+        self.seed([("100", 4, "Epic - x"), ("101", 4, "p1")])
+        gw = self.gate()
+        self.assertEqual(self.send(gw, "100", "MERGED")["status"], "accepted")
+        got = epic_gate.epic_violations(self.path, [{"epic": "100", "parts": [{"row": "101"}, {"row": "999"}]}])
+        self.assertEqual(got, ["violation: epic 100 merged with part 999 below stage 4"])
+
 
 if __name__ == "__main__":
     unittest.main()
