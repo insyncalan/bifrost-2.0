@@ -29,7 +29,9 @@
   dume pr list [--state open|closed|all] [--n N] [--max-pages 10]   dume pr get N   dume commit checks SHA   dume comments list N [--since ISO] [--max-pages 10] [--repo plan|code]   (READ ops; full text stored: dume body pr.<repo>.N | prs.<repo>.<state> | comments.<repo>.N)
   dume timeline N [--n N] [--max-pages 10]   dume repo get   dume commit get TAG|BRANCH|SHA   dume pr get N [--reviews]   (reads4 READ ops; default repo plan, give --repo code for clark; timeline full rows: dume body timeline.<repo>.N)
   dume issue list [--labels a,b] [--match any|all] [--state open|closed|all] [--n N] [--max-pages 10]   dume release list [--n N]   dume release assets [--n N] [--max-pages N] (D7c: releases with body and asset metadata, no bytes)   dume commit list [--ref BRANCH] [--since ISO] [--until ISO] [--path P] [--n N]   dume pr search TEXT [--state open|closed|all] [--merged true|false] [--n N] [--max-pages 10]   (reads3 READ ops, default repo plan except pr; full rows stored: dume body issues.<repo>.<hash> | releases.<repo> | commits.<repo>.<hash> | prsearch.<repo>.<hash>)
-  dume release create-draft --tag T --title X --notes-file F [--repo code]   dume release asset-upload --release-id N --file PATH [--name X] [--repo code]   (24-11 WRITE ops, jarvis and wanda only, DRAFT releases only; tag must exist, never creates or moves tags; upload prints asset id, size, sha256 and a download-back check; publish stays NOT covered)
+  dume release create-draft --tag T --title X --notes-file F [--repo code]   dume release asset-upload --release-id N --file PATH [--name X] [--repo code]   (24-11 WRITE ops, jarvis and wanda only, DRAFT releases only; tag must exist, never creates or moves tags; upload prints asset id, size, sha256 and a download-back check; publishing: see release publish below)
+  dume release publish --tag T [--repo code]   (27-11 WRITE op release.publish, jarvis and wanda only: publishes the existing DRAFT of tag T as a FULL release (draft=false, prerelease=false); already published = noop; no release, a pre-release or two drafts = failed; a pre-release is never published; never creates a release, never touches tag, assets or notes)
+  dume run artifact --run-id N --name X --dest DIR [--repo code]   (27-11 READ op run.artifact.download, jarvis and wanda only: the artifact X of run N, not expired, unpacked into the absolute tower folder DIR; a member that would leave DIR or is not a regular file refuses the whole artifact; max 500 MB; prints file names and sizes)
   dume comment-edit COMMENT_ID --body TEXT|--body-file F [--repo plan|code]   (WRITE op, jarvis and wanda only: replaces the whole comment text; the previous text is stored)
   dume ledger.remove ROW --reason T --by NAME [--apply]   (remove a CLOSED row: archive, CAS delete, offboard, log; dry run by default)
   dume get <row>   dume list [stage]   (ledger reads)     dume result KEY   dume queue   dume ops
@@ -55,7 +57,7 @@ def text(a):
 async def go(a):
     by = opt(a, "--by", os.environ.get("DUME_BY") or os.uname().nodename); key = opt(a, "--key"); reason = opt(a, "--reason", "") ; wait = float(opt(a, "--wait", "60")); js_out = flag(a, "--json")
     repo = opt(a, "--repo", "code" if a[:1] in (["pr"], ["run"], ["run-log"], ["ruleset"], ["workflow"], ["git"]) else "plan"); cmd = a.pop(0) if a else "ops"; req = None
-    if cmd == "ops": print("allowed ops:", ", ".join(Q.OPS), "\nNOT covered: ref update/delete, branch delete, release publish, repo settings"); return 0
+    if cmd == "ops": print("allowed ops:", ", ".join(Q.OPS), "\nNOT covered: ref update/delete, branch delete, release edit/delete, publishing a pre-release (publishing an existing draft as a full release IS covered: release.publish), repo settings"); return 0
     if cmd in ("get", "list"):
         r = subprocess.run([sys.executable, os.path.dirname(os.path.abspath(__file__)) + "/ledger.py", cmd] + a, capture_output=True, text=True); print(r.stdout.strip() or r.stderr.strip()); return r.returncode
     if cmd == "body":
@@ -166,6 +168,8 @@ async def go(a):
             sub = a.pop(0); fo = flag(a, "--failed-only")
             if sub == "list": req = Q.request("run.list", repo, "", {k: v for k, v in (("workflow", opt(a, "--workflow")), ("branch", opt(a, "--branch")), ("event", opt(a, "--event")), ("created", opt(a, "--created")), ("status", opt(a, "--status")), ("page", int(opt(a, "--page", "0")) or None), ("per_page", int(opt(a, "--per-page", "10")))) if v}, by, reason, key, nonce=str(time.time()))
             elif sub == "get": js_out = True; req = Q.request("run.get", repo, a[0], {}, by, reason, key, nonce=str(time.time()))
+            elif sub == "artifact":   # dume run artifact --run-id N --name X --dest DIR (READ op run.artifact.download)
+                js_out = True; rn = opt(a, "--run-id"); req = Q.request("run.artifact.download", repo, "", dict(run_id=int(rn) if rn and rn.isdigit() else rn, name=opt(a, "--name"), dest_dir=opt(a, "--dest")), by, reason, key, nonce=str(time.time()))
             elif sub == "jobs": req = Q.request("run.jobs", repo, a[0], {}, by, reason, key, nonce=str(time.time()))
             else:
               if sub not in ("rerun", "cancel"): print(__doc__); return 1
@@ -194,6 +198,8 @@ async def go(a):
             a.pop(0); js_out = True; req = Q.request("commit.get", repo, "", {"ref": a.pop(0)}, by, reason, key, nonce=str(time.time()))
         elif cmd == "release" and a[:1] == ["create-draft"]:   # dume release create-draft --tag T --title X --notes-file F [--prerelease] (WRITE, draft only, jarvis and wanda)
             a.pop(0); req = Q.request("release.create_draft", repo, "", dict(tag=opt(a, "--tag"), title=opt(a, "--title"), notes_file=opt(a, "--notes-file")), by, reason, key)
+        elif cmd == "release" and a[:1] == ["publish"]:   # dume release publish --tag T [--repo code] (WRITE, publishes an existing draft as a full release, jarvis and wanda)
+            a.pop(0); req = Q.request("release.publish", repo, "", dict(tag=opt(a, "--tag"), prerelease=False), by, reason, key)
         elif cmd == "release" and a[:1] == ["asset-upload"]:   # dume release asset-upload --release-id N --file PATH [--name X] (WRITE, draft only, jarvis and wanda)
             a.pop(0); rid = opt(a, "--release-id"); req = Q.request("release.asset_upload", repo, "", {k: v for k, v in (("release_id", int(rid) if rid and rid.isdigit() else rid), ("file", opt(a, "--file")), ("name", opt(a, "--name"))) if v is not None}, by, reason, key)
         elif cmd == "release" and a[:1] == ["assets"]:

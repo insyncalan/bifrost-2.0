@@ -1,11 +1,11 @@
 """P4 Ready check lint, part 1 (no engine wiring): the five-item section is linted, hashed, and the assessment record has a fixed shape.
-15 fixture bodies under tests/fixtures/ready/ (EXPECTED.tsv: pass, or the one failing code). Engine wiring waits for P2 (skipped tests below)."""
+15 fixture bodies under tests/fixtures/ready/ (EXPECTED.tsv: pass, or the one failing code). Part 2 (the Wiring tests below) runs the real decider."""
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from bifrost import lint, ready  # noqa: E402
+from bifrost import decider, lint, ready, ready_wiring as wiring  # noqa: E402
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "ready"
 EXPECTED = [ln.split("\t") for ln in (FIX / "EXPECTED.tsv").read_text().splitlines()]
@@ -119,20 +119,63 @@ class Assessment(unittest.TestCase):
         self.assertEqual(got["event"], "READY_ASSESSMENT_RESULT")
 
 
-class NeedsP2(unittest.TestCase):
-    """TODO: engine wiring. These need the P2 engine (transitions); skipped with that reason and nothing else."""
+class Wiring(unittest.TestCase):
+    """P4 part 2 (engine wiring): bifrost/ready_wiring.py turns a body into the events the engine (decide.mjs, run for real here) decides on. Needs node (the pinned one) like the other decider tests."""
 
-    @unittest.skip("needs P2")
+    def at(self, stage, work="active"):
+        return {"state": stage, "work": work, "done_check_failed": False}
+
+    def test_a_passing_body_is_READY_CHECK_PASSED_with_its_hash_and_the_engine_locks_it(self):
+        body = read("01_pass_m.md")
+        ev, order = wiring.check_events(body)
+        self.assertEqual((ev, order), ({"type": "READY_CHECK_PASSED", "hash": lint.ready_hash(body)}, None))
+        got = decider.decide(self.at("0"), ev)
+        self.assertEqual((got["ok"], got["state"]["state"], got["effects"]), (True, "1", {"lock": "five_item_hash"}))
+
     def test_todo_body_edit_in_stage_1_moves_the_ticket_to_state_0(self):
-        raise AssertionError("TODO: BODY_CHANGED in stage 1 -> 0 Backlog, both checks run again")
+        old = read("01_pass_m.md")
+        new = old.replace("Size: M", "Size: S")
+        self.assertNotEqual(lint.ready_hash(old), lint.ready_hash(new))
+        ev = wiring.body_edit_event("1", old, new)
+        self.assertEqual(ev, {"type": "BODY_CHANGED"})
+        got = decider.decide(self.at("1"), ev)
+        self.assertEqual((got["ok"], got["state"]["state"]), (True, "0"))                       # back to Backlog: both checks run again on the next body
+        self.assertEqual(wiring.check_events(new)[0]["hash"], lint.ready_hash(new))              # and the new body is checked on its own hash
 
-    @unittest.skip("needs P2")
     def test_todo_body_edit_in_stage_2_to_4_is_body_changed_in_flight_escalated(self):
-        raise AssertionError("TODO: BODY_CHANGED_IN_FLIGHT -> ESCALATED (Jarvis, Wanda), same state, no reset")
+        old = read("01_pass_m.md")
+        new = old.replace("Size: M", "Size: S")
+        for stage in ("2", "3", "4", "4R"):
+            ev = wiring.body_edit_event(stage, old, new)
+            self.assertEqual(ev, {"type": "BODY_CHANGED_IN_FLIGHT"}, stage)
+            got = decider.decide(self.at(stage), ev)
+            self.assertEqual((got["ok"], got["state"]["state"], got["state"]["work"], got["effects"]["to"], got["effects"]["no_reset"]), (True, stage, "escalated", ["Jarvis", "Wanda"], True), stage)
 
-    @unittest.skip("needs P2")
+    def test_an_edit_outside_the_five_items_is_no_event_in_any_stage(self):
+        old = read("01_pass_m.md")
+        new = old + "\n\nA later note outside the section.\n"
+        self.assertEqual(lint.ready_hash(old), lint.ready_hash(new))
+        for stage in ("0", "1", "2", "3", "4", "4R", "5"):
+            self.assertIsNone(wiring.body_edit_event(stage, old, new), stage)
+        self.assertIsNone(wiring.body_edit_event("1", old, old))
+
     def test_todo_failing_items_go_to_a_ticket_comment_via_dume(self):
-        raise AssertionError("TODO: READY_CHECK_FAILED -> failing items as a Dum-E comment, body untouched")
+        bad = read("11_fail_case_no_test.md")
+        ev, order = wiring.check_events(bad, ticket="1712")
+        res = ready.ready_lint(bad)
+        self.assertEqual(ev["type"], "READY_CHECK_FAILED")
+        self.assertEqual(ev["failing_items"], [{"code": f["code"], "item": f["item"], "text": f["text"]} for f in res["failures"]])
+        self.assertEqual((order["op"], order["target"], sorted(order["payload"])), ("issue.comment", "1712", ["body"]))
+        for f in res["failures"]:
+            self.assertIn(f["text"], order["payload"]["body"])                                    # every failing item is in the comment, in the words of the lint
+        self.assertIn(res["hash"], order["payload"]["body"])
+        got = decider.decide(self.at("0"), ev)
+        self.assertEqual((got["ok"], got["state"]["state"], got["effects"]), (True, "0", {"comment": "failing_items"}))      # stays in 0; the body itself is never edited
+        self.assertEqual(wiring.check_events(bad, ticket="1712")[1]["key"], order["key"])        # same body, same order key: a retry never posts twice
+
+    def test_a_failing_body_without_a_ticket_number_is_refused(self):
+        with self.assertRaises(ValueError):
+            wiring.check_events(read("03_fail_no_section.md"), ticket=None)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,14 @@ from . import build as _build
 RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules", "qa.json")
 RESULT_KINDS = ("QA_CHECK_RESULT",)
 DECIDED = ("pass", "fail")
+ALWAYS = ("test_honesty", "scope", "ci")                               # these block every ticket; no list a caller hands in can leave one out
+SAID = ("read", "by_eye")                                              # these depend on the ticket: the caller says true or false, never leaves one out
+
+
+def _checked(rules):
+    if not isinstance(rules.get("blocking"), list) or set(ALWAYS + SAID) - set(rules["blocking"]) or not isinstance(rules.get("never_blocks"), dict):
+        raise ValueError("qa rules: blocking must list " + ", ".join(ALWAYS + SAID) + ", and never_blocks must be there")
+    return rules
 
 
 def load(path=None):
@@ -31,7 +39,7 @@ def load(path=None):
         words = [w for key in ("extensions", "tokens") for w in how.get(key) or []]
         if set(how) - {"extensions", "tokens"} or not words or any(not isinstance(w, str) or not re.fullmatch(r"[a-z0-9]+", w) for w in words):
             raise ValueError(f"qa rules: the path rule of {kind} must list extensions or tokens, lower-case words")
-    return rules
+    return _checked(rules)
 
 
 def computed(lines, paths, rules=None):
@@ -93,21 +101,30 @@ def _when(rec):
         at = datetime.fromisoformat(at).timestamp() if isinstance(at, str) else float(at)
     except (TypeError, ValueError):
         at = float("-inf")                                             # a line with no finish time never beats one that has it
+    if at != at:
+        at = float("-inf")                                             # a time that is not a number compares false with everything: it would lock the line in
     run = rec.get("run_id")
-    return (at, run if isinstance(run, (int, float)) and not isinstance(run, bool) else -1)
+    try:
+        run = -1 if isinstance(run, bool) else int(run)                # "10" is run 10, newer than "9"
+    except (TypeError, ValueError):
+        run = -1
+    return (at, run, 1 if rec.get("result") == "fail" else 0)          # same time, same run: the fail counts, whichever line came first
 
 
 def results(events):
     """`events`: the ticket's event bodies in ledger order. -> {head: {check: the result line that counts}}.
     Per head and check the newest run wins (finish time, then run id), whatever order the lines arrived in; "not checked" (a cancelled or errored run) never
-    replaces a pass or a fail. HEAD_CHANGED with merge_of_main true carries the read of the old head to the new one; nothing else is carried."""
+    replaces a pass or a fail. HEAD_CHANGED with merge_of_main true carries an APPROVE of the old head to the new one; a failed read and every other check are
+    not carried. The caller sets merge_of_main only after is_merge_of_main() said so."""
     out = {}
     for e in events:
+        if not isinstance(e, dict):
+            continue
         kind = e.get("kind")
         if kind == "HEAD_CHANGED":
             new, old = e.get("head"), e.get("from")
             read = out.get(old, {}).get("read")
-            if e.get("merge_of_main") is True and _build._sha(new) and read and read.get("result") in DECIDED \
+            if e.get("merge_of_main") is True and _build._sha(new) and read and read.get("result") == "pass" \
                     and out.get(new, {}).get("read", {}).get("result") not in DECIDED:
                 out.setdefault(new, {})["read"] = dict(read, head=new, carried_from=read.get("carried_from") or old)
             continue
@@ -137,11 +154,13 @@ def verdict(ticket, required, res, head, ts, rules=None):
     """-> the QA_FAILED envelope when a blocking check failed on this head; the QA_PASSED envelope when every blocking check that is required has a pass on this
     exact head; None while one is still owed. An extra file named by the scope script makes the read required. A Mac result never blocks: a fail or no result is
     listed for filing (Tech Debt - Priority, ledger release none)."""
-    rules = rules or load()
+    rules = _checked(rules or load())
+    if any(not isinstance(required.get(c), bool) for c in SAID):
+        raise ValueError("the required list must say read and by_eye, true or false")
     if not _build._sha(head):
         return None
     mine = res.get(head) or {}
-    need = dict(required)
+    need = dict(required, **{c: True for c in ALWAYS})
     if (mine.get("scope") or {}).get("extra_files"):
         need["read"] = True
     blocking = [c for c in rules["blocking"] if need.get(c)]

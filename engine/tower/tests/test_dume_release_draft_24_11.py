@@ -25,7 +25,7 @@ class T(unittest.TestCase):
     def test_registered_allow_and_publish_not_covered(s):
         for op in ("release.create_draft", "release.asset_upload"):
             s.assertIn(op, Q.OPS); s.assertTrue(Q.allowed(op, "jarvis", "/nonexistent")); s.assertTrue(Q.allowed(op, "wanda", "/nonexistent")); s.assertFalse(Q.allowed(op, "cap", "/nonexistent"))
-        s.assertFalse([o for o in Q.OPS if "publish" in o])
+        s.assertEqual([o for o in Q.OPS if "publish" in o], ["release.publish"])   # 27-11: the one publish op (an existing draft to a full release), ordered by the build lead; its own tests: test_dume_publish_artifact_27_11.py
     def test_validation_refuses_publish_switches_and_junk(s):
         rq("release.create_draft", s.cd()); rq("release.create_draft", s.cd(prerelease=False))
         for pl in (s.cd(draft=False), s.cd(published=True), s.cd(target_commitish="main"), s.cd(tag="../x"), s.cd(tag=""), s.cd(notes_file="rel/n.md"), s.cd(notes_file="/a/../b"), s.cd(prerelease="no"), s.cd(title="")):
