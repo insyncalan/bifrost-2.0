@@ -78,7 +78,7 @@
   {
    "id": "P4-05",
    "what": "hash lock: a passing body is READY_CHECK_PASSED with its section hash and the engine decider locks it (effect lock five_item_hash, state 0 to 1); the hash is the v<8 hex> section hash",
-   "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_a_passing_body_is_READY_CHECK_PASSED -k test_hash_in_lint_result_is_the_section_hash",
+   "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_a_passing_body_is_READY_CHECK_PASSED -k test_hash_in_lint_result_is_the_section_hash -k test_result_shape",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null
