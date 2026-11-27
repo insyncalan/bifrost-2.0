@@ -111,7 +111,7 @@ def held(path):
         out = {}
         for t, s, st in con.execute("SELECT ticket, stage, state FROM ticket_state"):
             st = json.loads(st) or {}
-            out[t] = (s, st.get("release"), (st.get("seed") or {}).get("title", ""), (st.get("seed") or {}).get("owner", ""), (st.get("hold") or {}).get("reason") or "", st.get("seed", {}).get("pr"))
+            out[t] = (s, st.get("release"), (st.get("seed") or {}).get("title", ""), (st.get("seed") or {}).get("owner", ""), (st.get("hold") or {}).get("reason") or "", (st.get("seed") or {}).get("pr"))
         return out
     except sqlite3.Error:
         return {}
