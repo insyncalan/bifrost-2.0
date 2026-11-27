@@ -27,7 +27,7 @@ Mutation sweep: AP2 is the guarded import path: full mutation sweep first, liste
 ## Words
 
 APPROVED in NEW-WORDS (tower copy the tower NEW-WORDS.md, grepped 28-11): "Projects included", "Nothing was imported" and "is not ticked" (3 lines each, exact full sentences not re-matched).
-Approved by the Head 28-11 00:56 Dubai, as written, tower NEW-WORDS.md line 2473: "The project in the tab. Always included." NEEDS JARVIS (recorded approval); "Export workbook (<n>)" NEEDS JARVIS (recorded approval); the button on a changed page is the old word, on main at `dataCard.js:10`; "One workbook, a Project column on every sheet" NEEDS JARVIS (recorded approval); aria "Include <code>" NEEDS JARVIS (recorded approval); "Data for <code>" NEEDS JARVIS (recorded approval); "Data for <n> projects" NEEDS JARVIS (recorded approval).
+Approved by the Head 28-11 00:56 Dubai, as written, tower NEW-WORDS.md line 2473: "The project in the tab. Always included." NEEDS THE HEAD (recorded approval); "Export workbook (<n>)" NEEDS THE HEAD (recorded approval); the button on a changed page is the old word, on main at `dataCard.js:10`; "One workbook, a Project column on every sheet" NEEDS THE HEAD (recorded approval); aria "Include <code>" NEEDS THE HEAD (recorded approval); "Data for <code>" NEEDS THE HEAD (recorded approval); "Data for <n> projects" NEEDS THE HEAD (recorded approval).
 Approved: "Include other projects" and "default to" (the Head 28-11 01:01 Dubai, NEW-WORDS tower line 1603).
 
 ## Source of truth
