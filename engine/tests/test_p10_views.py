@@ -510,7 +510,6 @@ class P10Views(Case):
             self.assertEqual(p.returncode, 2, p.stdout)
             self.assertIn("cannot read %s %s" % (flag, junk), p.stdout)
 
-    @unittest.skipUnless(os.path.exists(STAND_IN), "stand-in %s absent (too large for a fixture, 152 KB; the real tower file is not on this box)" % STAND_IN)
     def test_side_by_side_only_one_of_old_and_new_given_is_exit_2_with_the_usage_and_no_traceback(self):
         """Survivor of the read of #103 (845a7308): 'not old_p or not new_p' made an 'and' crashed in realpath(None) and no test saw it."""
         po, pn, new = self.two_files()
@@ -535,6 +534,14 @@ class P10Views(Case):
         self.assertIn("not checked", p.stdout.lower())
         self.assertIn("2 of 3 rows compared", p.stdout)
 
+    def test_side_by_side_rows_1_is_accepted_and_0_is_refused(self):
+        """Read of #103 (55f20789): 'n < 1' became 'n < 2' and 'n <= 1' and nothing asked for exactly 1 row."""
+        po, pn, new = self.two_files()
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("1 rows compared", p.stdout)
+        self.assertEqual(self.sbs("--old", str(po), "--new", str(pn), "--rows", "0").returncode, 2)
+
     def test_side_by_side_not_checked_names_at_most_the_first_five_rows_that_lack_a_core_field_in_row_order(self):
         """Survivor of the read of #103: 'lacking[:5]' became '[:1]' and no test saw the cap or the order."""
         ids = sorted(self.rows(self.vb.build_release(self.db, now=T0)))
@@ -551,7 +558,9 @@ class P10Views(Case):
         said = [i for i in keep if "old row %s lacks owner" % i in p.stdout]
         self.assertEqual(said, keep[:5], p.stdout)
         self.assertEqual(p.stdout.count(" lacks "), 5, p.stdout)
+        self.assertIn("; ".join("old row %s lacks owner" % i for i in keep[:5]), p.stdout)               # the entries are joined with "; " (not ", ")
 
+    @unittest.skipUnless(os.path.exists(STAND_IN), "stand-in %s absent (too large for a fixture, 152 KB; the real tower file is not on this box)" % STAND_IN)
     def test_side_by_side_of_20_rows_runs_on_the_stand_in_release_json_of_real_size(self):
         copy = os.path.join(self.tmp.name, "stand-in-copy.json")                                 # the same file as --old and --new is refused (compares nothing): a copy proves only that it parses
         shutil.copy(STAND_IN, copy)
