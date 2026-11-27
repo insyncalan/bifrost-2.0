@@ -71,6 +71,16 @@ class GhNull(unittest.TestCase):
         self.assertNotIn("gh_not_read", v)
         self.assertEqual(v["release_vs_ledger"]["status"], "OK")
 
+    def test_g9_a_row_with_the_new_gh_key_and_a_real_fact_is_read_in_the_release_check(self):
+        v = check({7: {"stage": 3, "gh": {"issue_state": "open", "pr_state": None, "tag": None}}})
+        self.assertNotIn("gh_not_read", v)
+        self.assertEqual(v["release_vs_ledger"]["status"], "FAIL")   # a real open issue the release view does not list: read through gh, like gh_state
+
+    def test_g10_a_row_with_the_new_gh_key_and_a_real_fact_is_compared_in_the_two_way_check(self):
+        mism, cnt = two_way({7: {"stage": 3, "gh": {"issue_state": "open", "pr_state": None, "tag": None}}}, {7: {"state": "closed"}})
+        self.assertEqual(cnt["checked"], 1)
+        self.assertEqual([(m["row"], m["field"]) for m in mism], [(7, "issue_state")])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -50,7 +50,7 @@ def check_views(rows, keys, docs, ages, now):
     for line, lst in (rel.get("rels") or {}).items():
         for r in lst: byid[r.get("id")] = r
     bad = [i for i, r in byid.items() if r.get("gh_stage") is not None and int(i) in rows and rows[int(i)].get("stage", 0) < int(r["gh_stage"]) and not rows[int(i)].get("pinned")]
-    missing = [i for i in rows if isinstance(i, int) and i not in byid and (rows[i].get("gh_state") or {}).get("issue_state")]   # a null gh is not a fact: it is reported by gh_not_read below
+    missing = [i for i in rows if isinstance(i, int) and i not in byid and (gh_of(rows[i]) or {}).get("issue_state")]   # a null gh is not a fact: it is reported by gh_not_read below
     unread = sorted(i for i, r in rows.items() if isinstance(i, int) and gh_null(r))
     if unread: out.append(dict(view="gh_not_read", status="NOT_CHECKED", age_s=None, detail="ledger rows with a null GitHub state (not read, never a match): %d %s" % (len(unread), unread[:8])))
     out.append(dict(view="release_vs_ledger", status="OK" if not missing else "FAIL", age_s=None,
@@ -77,7 +77,7 @@ def two_way(rows, keys, snap_board, bodies, now):
     for i, r in sorted(rows.items()):
         if not isinstance(i, int): continue
         if gh_null(r): not_read += 1; continue   # null gh: not read, neither a match nor a mismatch
-        g = r.get("gh_state") or {}
+        g = gh_of(r) or {}
         if not g: continue
         pr = g.get("pr"); ps = g.get("pr_state")
         if pr and ps:
