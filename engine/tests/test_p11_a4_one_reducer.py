@@ -130,10 +130,35 @@ class Seeded(Base):
             self.assertEqual(code, 1, name)
             self.assertIn("1001", out, name)
 
-    def test_t7_a_seed_without_pr_has_pr_none_and_replay_equals_live(self):
+    def test_t7_a_seed_event_with_a_null_pr_keeps_pr_null_and_replay_equals_live(self):
         self.seeded()
         self.assertEqual(state_of(self.db, "1003")["seed"], {"title": "no pr", "owner": "cap", "pr": None})
         self.assertEqual(run(self.db, "selfcheck")[0], 0)
+
+    def test_t7b_a_seed_event_without_a_pr_key_gives_seed_without_pr_and_with_it_pr_even_null(self):
+        gw = dume.Gateway(self.db, now=lambda: T0)
+        try:
+            for t, extra in (("700", {}), ("701", {"pr": 5}), ("702", {"pr": None})):
+                e = env(ticket=t, seq=1, kind="SEEDED_FROM_OLD_LEDGER", stage=2)
+                e["event"].update({"release": "1.3", "title": "t", "owner": "o", **extra})
+                self.assertEqual(gw.append(e)["status"], "accepted")
+        finally:
+            gw.close()
+        self.assertEqual(state_of(self.db, "700")["seed"], {"title": "t", "owner": "o"})
+        self.assertEqual(state_of(self.db, "701")["seed"], {"title": "t", "owner": "o", "pr": 5})
+        self.assertEqual(state_of(self.db, "702")["seed"], {"title": "t", "owner": "o", "pr": None})
+        self.assertEqual(run(self.db, "selfcheck")[0], 0)
+        self.assertEqual(run(self.db, "rebuild")[0], 0)
+
+    def test_t8_seed_main_then_plain_gateway_hold_stage_and_board_mirror_pass_selfcheck_and_dry_rebuild(self):
+        self.seeded()
+        self.append("1003", "HOLD_SET", actor="cap", reason="wait")
+        self.append("1003", "NOTE", stage=4)
+        self.append("1003", "BOARD_MIRRORED", field="status", value="4 Ready", written_ts=T0 + 300)
+        self.assertEqual(run(self.db, "selfcheck")[0], 0)
+        self.assertEqual(run(self.db, "rebuild")[0], 0)
+        st = state_of(self.db, "1003")
+        self.assertEqual(st["engine"], {"state": "4", "work": "hold", "done_check_failed": False})
 
 
 class Plain(Base):
