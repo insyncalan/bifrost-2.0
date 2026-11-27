@@ -663,15 +663,21 @@ def main(argv=None):
     flags = [a for a in args if a.startswith("--")]
     if len(plain) == 2 and plain[1] in A4_COMMANDS and not flags:
         return _a4(plain[0], plain[1], opts)
-    if opts or len(plain) != 2 or plain[1] not in COMMANDS or any(f != "--no-catch-up" for f in flags):
-        print(f"usage: python3 -m bifrost.dume <ledger file> <{'|'.join(COMMANDS)}> [--no-catch-up]", file=sys.stderr)
+    if len(plain) == 2 and plain[1] == "rebuild" and flags and "--write-table" not in flags:
+        print("REFUSED: rebuild with flags rewrites ticket_state from the plain fold and loses keys the log carries; "
+              "use `dume LEDGER rebuild` (dry) or `dume LEDGER rebuild --out NEW`; a real table rewrite needs --write-table. Nothing was written. not checked", file=sys.stderr)
+        return 2
+    if opts or len(plain) != 2 or plain[1] not in COMMANDS or any(f not in ("--no-catch-up", "--write-table") for f in flags) or ("--write-table" in flags and plain[1] != "rebuild"):
+        print(f"usage: python3 -m bifrost.dume <ledger file> <{'|'.join(COMMANDS)}> [--no-catch-up]\n"
+              "       rebuild takes no flag except --out NEW (A4, writes a new file); `rebuild` with any other flag is REFUSED (it rewrites ticket_state from the plain fold and loses keys);\n"
+              "       rebuild --write-table is the explicit opt-in for that rewrite", file=sys.stderr)
         return 2
     path, cmd = plain
     if not os.path.isfile(path):
         print(f"the ledger file {path} is not there", file=sys.stderr)
         return 2
     try:
-        gw = Gateway(path, catch_up=not flags)
+        gw = Gateway(path, catch_up=not flags)   # --write-table counts as a flag here: no catch-up, as before
     except (sqlite3.Error, OSError, ValueError) as e:
         print(f"the ledger file {path} cannot be opened: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
@@ -697,7 +703,7 @@ def main(argv=None):
             return 1 if lines else 0
         if cmd == "rebuild":
             live, again = gw.rebuild()
-            print(f"rebuild: {len(again)} ticket(s), {'the same as before' if live == again else 'the table was different and is put right'}")
+            print(f"rebuild: {len(again)} ticket(s), {'the same as before' if live == again else 'the table was different and is put right'}; ticket_state rewritten from the plain fold (--write-table)")
             return 0 if live == again else 1
         print(gw.checksum())
         return 0
