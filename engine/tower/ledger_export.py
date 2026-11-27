@@ -38,13 +38,17 @@ def old_stage(stage, sub_state):
     return STAGE_OLD[stage]
 
 
+def _pr(v):
+    return int(v) if isinstance(v, (int, str)) and not isinstance(v, bool) and str(v).isascii() and str(v).isdigit() and int(v) else None
+
+
 def export(db):
     """-> (rows sorted by row number, skipped count). Raises views_build.NotChecked when the ledger cannot be read."""
     states, by = views_build._load(db)
     rows, skipped = [], 0
     for s in states:
         t = str(s["ticket"])
-        if not t.isdigit() or s["stage"] not in STAGE_OLD:
+        if not (t.isascii() and t.isdigit()) or s["stage"] not in STAGE_OLD:
             skipped += 1
             continue
         f = views_build._facts(by.get(s["ticket"], []))
@@ -55,7 +59,7 @@ def export(db):
             hold = REVERTED
         owner = f.get("owner") or ""
         rows.append(dict(row=int(t), stage=old_stage(s["stage"], s["sub_state"]), release=str(f.get("release") or "none"), owner="" if owner == views_build.NOT_KNOWN else str(owner),
-                         hold=hold, pr=f.get("pr") or None, title=str(f.get("title") or ""), src=SRC, ts=int(s["since"])))
+                         hold=hold, pr=_pr(f.get("pr")), title=str(f.get("title") or "")[:100], src=SRC, ts=int(s["since"])))
     rows.sort(key=lambda r: r["row"])
     return rows, skipped
 
@@ -67,6 +71,7 @@ def write(path, rows):
         with os.fdopen(fd, "w", encoding="utf8") as f:
             json.dump({"rows": rows}, f, sort_keys=True, ensure_ascii=False, indent=1)
             f.write("\n")
+        os.chmod(tmp, 0o644)
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
