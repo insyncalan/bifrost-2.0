@@ -15,9 +15,11 @@ Release text digest: check_release_assets.py wants a 64-hex SHA-256 in the relea
 digest it must equal it) and the zip exists only after the tag. Dum-E's release.create_draft reads payload.notes_file from the tower (absolute path, file must
 exist, at most 200000 bytes; dume_queue.path_ok / dume_consumer.NOTES_MAX). So before the draft a file next to the assets, release-notes-<tag>.md, is written =
 the notes file's text + the line "To check the download is whole, run `shasum -a 256 <zip>` and compare the result with: <digest>", and that file is the draft's
-notes_file. The original notes file is never changed. With no zip no line is added and the real asset check then fails: correct, not hidden.
+notes_file. The original notes file is never changed.
+No zip (Mac job off, red, still running, or the download failed): the draft WAITS (ruling 27-11): the tag is made (its push starts the Mac build), nothing is drafted,
+the log says draft "not run" / "waiting for the Mac zip", exit 1. A later run finds the tag on the same sha, fetches the zip and goes on. No release without a download.
 
-Exit: 0 published, stopped before publish with the asset check at 0, or no cut; 1 a step failed or the asset check is non-zero; 2 not checked (a step raised,
+Exit: 0 published, stopped before publish with the asset check at 0, or no cut; 1 a step failed, the asset check is non-zero, or the draft waits for the zip; 2 not checked (a step raised,
 git error, unreadable snapshot).
 
 Mac zip fetch (live path only; DumeSteps.mac_zip is unchanged and still only looks in assets_dir): LiveSteps.mac_zip finds the completed, successful "Release build" run of
@@ -42,6 +44,10 @@ import cut_run  # noqa: E402
 import dume_steps  # noqa: E402
 
 DIGEST_LINE = "To check the download is whole, run `shasum -a 256 %s` and compare the result with: %s"
+
+
+class WaitForZip(Exception):
+    """Raised by the draft step when there is no Mac zip: logged "not run", nothing drafted. The asset check asks every release for the zip, so a draft without it could never be published."""
 
 
 class StopBeforePublish(Exception):
@@ -82,6 +88,8 @@ class LiveSteps(dume_steps.DumeSteps):
         with open(src, encoding="utf-8") as f:
             text = f.read()
         zips = [a for a in assets if a.endswith("-mac.zip")]
+        if not zips:
+            raise WaitForZip("waiting for the Mac zip")
         if zips:
             digest = _sha256(os.path.join(self.assets_dir, zips[0]))
             side = os.path.join(self.assets_dir, zips[0] + ".sha256")
@@ -115,7 +123,8 @@ def live_cut(request, snapshot, repo_clone, now, cut_now=False, publish=False, a
         return out
     steps = LiveSteps(request, by=by, assets_dir=assets_dir, notes_file=notes_file, check=check, publish=publish)
     run = cut_run.run_cut(plan, steps)
-    out["log"] = [{"step": "publish", "result": "not run", "why": "stop before publish"} if e["step"] == "publish" and e["why"].startswith("StopBeforePublish") else e for e in run["log"]]
+    named = {("publish", "StopBeforePublish"): "stop before publish", ("draft", "WaitForZip"): "waiting for the Mac zip"}      # the two named stops are "not run", not "not checked"
+    out["log"] = [{"step": e["step"], "result": "not run", "why": named[(e["step"], e["why"].split(":")[0])]} if (e["step"], e["why"].split(":")[0]) in named else e for e in run["log"]]
     out["published"], out["notes_file"] = run["published"], steps.notes_used
     if run["published"]:
         rows = [{"ticket": m["row"], "merge_sha": m["merge_sha"]} for m in snapshot["merges"] if m["row"] in plan["released"] or m["row"] in plan["stays_5"]]
@@ -127,11 +136,12 @@ def live_cut(request, snapshot, repo_clone, now, cut_now=False, publish=False, a
 
 
 def exit_for(res):
-    """2 when anything was not checked, 1 when a step failed, else 0."""
+    """2 when anything was not checked, 1 when a step failed or the draft waits for the Mac zip, else 0."""
     results = [e["result"] for e in res["log"]]
     if "not checked" in results or res["reason"].startswith("NOT CHECKED"):
         return 2
-    return 1 if "fail" in results else 0
+    waits = any(e["step"] == "draft" and e["result"] == "not run" for e in res["log"])
+    return 1 if "fail" in results or waits else 0
 
 
 def main(argv=None, request=None, check=None):
