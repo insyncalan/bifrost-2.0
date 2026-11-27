@@ -42,7 +42,8 @@ _OLD_STATUS = re.compile(r"^\s*(\d+)\s+(.+?)\s*$")
 OLD_0_4_ALIAS = {0: "0", 1: "1", 2: "2"}
 OLD3_REASON = "old stage 3 PR open: the design keeps a draft PR in Build and starts QA at Ready for QA (design line 115), so no alias to 3 QA"
 OLD4_REASON = "old stage 4, ruling open (P11-Q1 c)"
-NOT_ON_BOARD_REASON = "not on board, cause not proven"
+NOT_ON_BOARD_REASON = "not on board, issue state not checked"
+CLOSED_REASONS = {"closed completed": "not on board: issue closed (completed)", "closed not_planned": "not on board: issue closed (not planned)"}
 
 
 def old_status_alias(have, want):
@@ -63,9 +64,10 @@ def old_status_alias(have, want):
     return "ambiguous"
 
 
-def board_vs_ledger(board, ledger, now, causes=None):
+def board_vs_ledger(board, ledger, now, causes=None, issue_states=None):
     """board: {ticket: {"status", "release"}} or None (the read failed); ledger: {ticket: {"stage", "release", "seq"}}.
     causes: {ticket: text} a PROVEN reason a card is not on the board; only a ticket named there gets an explained not_on_board line.
+    issue_states: {ticket: "closed completed" | "closed not_planned" | "open"} the GitHub issue state; a closed issue leaves the project board, so only a CLOSED one explains not_on_board; open or no state stays unexplained.
     -> {"checked", "diffs", "fixes": [board write orders], "alerts": [...], "log": [one line per diff]}. The ledger decides: only the board is changed."""
     if board is None:
         return {"checked": False, "diffs": None, "fixes": [], "alerts": [], "log": [{"line": "NOT CHECKED: the board could not be read, no drift check this hour"}]}
@@ -75,14 +77,16 @@ def board_vs_ledger(board, ledger, now, causes=None):
         want = {"status": STATUS.get(row["stage"]), "release": row.get("release")}
         if card is None and any(want[f] is not None for f in want):      # the card is not in the board read at all (a blank field on a present card is a status/release diff)
             cause = (causes or {}).get(ticket)
+            state = (issue_states or {}).get(ticket)
+            reason, explained = ("not on board: " + cause, True) if cause else (CLOSED_REASONS[state], True) if state in CLOSED_REASONS else ("not on board, issue open", False) if state == "open" else (NOT_ON_BOARD_REASON, False)
             key = f"drift:{ticket}:card:not_on_board:{row.get('seq')}:{_hour(now)}"
             for field in ("status", "release"):
                 if want[field] is not None:
                     key_f = f"drift:{ticket}:{field}:{want[field]}:{row.get('seq')}:{_hour(now)}"
                     diffs.append({"ticket": ticket, "field": field, "board": None, "ledger": want[field]})
                     fixes.append({"kind": "BOARD_SET", "ticket": ticket, "field": field, "value": ("v" + want[field]) if field == "release" else want[field], "key": key_f})
-            log.append({"key": key, "ticket": ticket, "field": "card", "board": None, "ledger": want["status"], "action": "board fixed", "kind": "not_on_board", "reason": ("not on board: " + cause) if cause else NOT_ON_BOARD_REASON,
-                        "explained": bool(cause), "hour": _hour(now)})
+            log.append({"key": key, "ticket": ticket, "field": "card", "board": None, "ledger": want["status"], "action": "board fixed", "kind": "not_on_board", "reason": reason,
+                        "explained": explained, "hour": _hour(now)})
             continue
         for field in ("status", "release"):
             have = card.get(field)

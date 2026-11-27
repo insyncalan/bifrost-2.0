@@ -144,6 +144,31 @@ class NotOnBoard(unittest.TestCase):
         got = drift.board_vs_ledger({"2": {"status": "4 In reads", "release": "v1.4"}}, {"1": led("6"), "2": led("4")}, NOW)
         self.assertEqual(drift_job.counts_by_kind(got["log"]), [("not_on_board", False, 1), ("status_old_stage", False, 1)])
 
+    def test_16_closed_issue_explains_not_on_board(self):
+        st = {"1": "closed completed", "2": "closed not_planned", "3": "open"}
+        got = drift.board_vs_ledger({}, {t: led("6") for t in ("1", "2", "3", "4")}, NOW, issue_states=st)
+        by = {l["ticket"]: (l["explained"], l["reason"]) for l in got["log"]}
+        self.assertEqual(by["1"], (True, "not on board: issue closed (completed)"))
+        self.assertEqual(by["2"], (True, "not on board: issue closed (not planned)"))
+        self.assertEqual(by["3"], (False, "not on board, issue open"))
+        self.assertEqual(by["4"], (False, "not on board, issue state not checked"))
+        self.assertEqual(len(got["fixes"]), 8)      # the orders are kept for every ticket
+
+    def test_17_unknown_state_text_is_not_explained_and_same_input_same_lines(self):
+        a = drift.board_vs_ledger({}, {"1": led("6")}, NOW, issue_states={"1": "weird"})
+        self.assertEqual((a["log"][0]["explained"], a["log"][0]["reason"]), (False, "not on board, issue state not checked"))
+        st = {"1": "closed completed", "2": "open"}
+        l = {"1": led("6"), "2": led("6")}
+        self.assertEqual(drift.board_vs_ledger({}, l, NOW, issue_states=st)["log"], drift.board_vs_ledger({}, l, NOW, issue_states=st)["log"])
+
+    def test_18_an_explicit_cause_still_wins_over_the_state(self):
+        got = drift.board_vs_ledger({}, {"1": led("6")}, NOW, causes={"1": "card archived"}, issue_states={"1": "open"})
+        self.assertEqual((got["log"][0]["explained"], got["log"][0]["reason"]), (True, "not on board: card archived"))
+
+    def test_19_a_card_with_no_ledger_row_stays_unexplained(self):
+        got = drift.board_vs_ledger({"9": {"status": "2 Build", "release": "v1.4"}}, {}, NOW, issue_states={"9": "closed completed"})
+        self.assertEqual([(l["kind"], l["explained"]) for l in got["log"]], [("no_ledger_row", False)])
+
 
 if __name__ == "__main__":
     unittest.main()
