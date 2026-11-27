@@ -322,6 +322,13 @@ class Epic(unittest.TestCase):
         got = epic_gate.epic_violations(self.path, [{"epic": "100", "parts": [{"row": "101"}, {"row": "999"}]}])
         self.assertEqual(got, ["violation: epic 100 merged with part 999 below stage 4"])
 
+    def test_31_parts_at_stage_6_count_as_complete_for_qa_entry_and_queue(self):
+        from bifrost import epic_gate
+        ep = [{"epic": "100", "parts": [{"row": "101"}, {"row": "102"}]}]
+        for stages in ({"101": 6, "102": 6}, {"101": 6, "102": 4}, {"101": 5, "102": 6}):
+            for kind, body in (("BUILD_EXIT_CHECKED", {"result": "pass"}), ("MERGE_QUEUED", {})):
+                self.assertIsNone(epic_gate.refusal("100", "Epic - x", kind, body, None, ep, stages.get), (stages, kind))
+
 
 if __name__ == "__main__":
     unittest.main()
