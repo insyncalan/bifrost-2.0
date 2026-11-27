@@ -13,7 +13,7 @@
   },
   {
    "id": "M2",
-   "what": "the merge is written to the ledger as the MERGED event and read back by PR number with row, pr, merge_sha, files, stage, work, release, merged_by, tree, head_sha, queue, merged_at",
+   "what": "the merge is written to the ledger (the MERGED event and what the read said, MERGE_FACTS) and read back by PR number with row, repo, pr, merge_sha, files, stage, work, release, merged_by, tree, head_sha, queue, merged_at",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_the_merge_is_in_the_ledger",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
@@ -63,6 +63,38 @@
    "id": "M8",
    "what": "python3 -m bifrost.merged <ledger> rows prints the rows as JSON, exit 0; exit 2 and nothing printed for a ledger that is not there or a wrong call",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_the_command_prints_the_rows",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "M9",
+   "what": "a later read of the same merge adds the facts the first did not have; a fact once read is not replaced",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_a_later_read_adds",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "M10",
+   "what": "the same PR number merged in two repos is two merges: read by repo, and without a repo an error, never one row over the other",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_the_same_pr_number_in_two_repos",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "M11",
+   "what": "the release of a row is the one the ticket's state keeps",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_the_release_of_a_row",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "M12",
+   "what": "a line that cannot be written has no envelope (a time without offset, a merge sha that is not 40 hex, a text that cannot be stored); a file list over 3000 paths is not read",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_merged_facts -k test_a_line_that_cannot_be_written",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null

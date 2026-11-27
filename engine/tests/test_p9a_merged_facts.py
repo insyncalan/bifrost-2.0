@@ -21,14 +21,14 @@ QUEUE = {"pr": 2601, "head_sha": QHEAD, "head_ref": "mergify/merge-queue/abc", "
 FILES = ["src/clark/web/app.js", "tests/test_app.py"]
 
 
-def merged_item(n=2600, row="1712", facts="given", by="mergify[bot]", merge=MERGE):
+def merged_item(n=2600, row="1712", facts="given", by="mergify[bot]", merge=MERGE, repo="insyncalan/clark"):
     pr = {"number": n, "title": "Row %s: a change" % row, "state": "closed", "merged": True, "merged_at": "2026-11-27T08:00:00Z", "merge_commit_sha": merge,
           "head": {"sha": HEAD, "ref": "row-%s" % row}, "merged_by": {"login": by} if by else None, "html_url": "https://github.com/insyncalan/clark/pull/%d" % n}
     if facts == "given":
         pr["merge_facts"] = {"tree": TREE, "files": list(FILES), "queue": dict(QUEUE)}
     elif isinstance(facts, dict):
         pr["merge_facts"] = facts
-    return {"event": "pull_request", "delivery": "d-%d" % n, "payload": {"action": "closed", "number": n, "pull_request": pr, "sender": {"login": by or "someone"}}}
+    return {"event": "pull_request", "delivery": "d-%d" % n, "payload": {"action": "closed", "number": n, "pull_request": pr, "sender": {"login": by or "someone"}, "repository": {"full_name": repo}}}
 
 
 class MergedFacts(unittest.TestCase):
@@ -56,10 +56,10 @@ class MergedFacts(unittest.TestCase):
 
     def lines(self, *items):
         out = []
-        c = self.collector.Collector(out.append)
+        c = self.collector.Collector(out.append, merge_facts=True)
         for item in items:
             c.ingest(item)
-        return [x for x in out if x["name"] == "MERGED"]
+        return [x for x in out if x["name"] in ("MERGED", "MERGE_FACTS")]
 
     def take(self, *items):
         """collector -> envelopes -> queued -> taken in. -> the replay counts."""
@@ -75,20 +75,21 @@ class MergedFacts(unittest.TestCase):
             gw.close()
 
     def test_the_merge_line_of_the_collector_carries_the_merge_facts(self):
-        line, = self.lines(merged_item())
+        line, said = self.lines(merged_item())
+        self.assertEqual((said["name"], said["files"], line["repo"]), ("MERGE_FACTS", FILES, "insyncalan/clark"))
         self.assertEqual((line["pr"], line["merge_sha"], line["tree"], line["files"], line["merged_by"], line["queue"]), (2600, MERGE, TREE, FILES, "mergify[bot]", QUEUE))
         bare, = self.lines(merged_item(facts=None, by=None))                                     # the read gave no tree, no files, no queue facts, no merger
         self.assertEqual((bare["pr"], bare["merge_sha"], bare["tree"], bare["files"], bare["merged_by"], bare["queue"]), (2600, MERGE, None, None, None, None))
-        odd, = self.lines(merged_item(facts={"tree": "not a sha", "files": "src/clark/x.py", "queue": {"pr": "2601", "head_sha": QHEAD}}))
+        odd = self.lines(merged_item(facts={"tree": "not a sha", "files": "src/clark/x.py", "queue": {"pr": "2601", "head_sha": QHEAD}}))[0]
         self.assertEqual((odd["tree"], odd["files"]), (None, None))                              # a value of the wrong shape is not read, never passed on
         self.assertEqual(odd["queue"], {"pr": None, "head_sha": QHEAD, "head_ref": None, "tree": None, "conclusion": None, "run_url": None, "run_id": None})
 
     def test_the_merge_is_in_the_ledger_and_read_back_by_pr_number(self):
         self.ticket()
         got = self.take(merged_item())
-        self.assertEqual((got["applied"], got["rejected"]), (1, 0), got)
+        self.assertEqual((got["applied"], got["rejected"]), (2, 0), got)                         # the move and what the read said about it
         rows = self.merged.rows(self.path)
-        self.assertEqual(rows, {"2600": {"row": "1712", "pr": 2600, "merge_sha": MERGE, "files": FILES, "stage": "5", "work": "active", "release": None,
+        self.assertEqual(rows, {"2600": {"row": "1712", "repo": "insyncalan/clark", "pr": 2600, "merge_sha": MERGE, "files": FILES, "stage": "5", "work": "active", "release": None,
                                          "merged_by": "mergify[bot]", "tree": TREE, "head_sha": HEAD, "queue": QUEUE, "merged_at": "2026-11-27T12:00:00+04:00"}})
 
     def test_a_fact_not_read_is_null_and_an_empty_list_stays_empty(self):
@@ -118,9 +119,9 @@ class MergedFacts(unittest.TestCase):
     def test_a_merge_with_no_ticket_is_not_written_and_is_said(self):
         item = merged_item(2603, "1714")
         item["payload"]["pull_request"].update(title="a change", head={"sha": HEAD, "ref": "fix-things"})      # nothing names a row
-        line, = self.lines(item)
-        self.assertIsNone(line["ticket"])
-        self.assertIsNone(self.merged.envelope(line))
+        for line in self.lines(item):
+            self.assertIsNone(line["ticket"])
+            self.assertIsNone(self.merged.envelope(line))
         self.ticket()
         self.assertEqual(self.merged.rows(self.path), {})
 
@@ -141,9 +142,68 @@ class MergedFacts(unittest.TestCase):
             got = gw.replay()
         finally:
             gw.close()
-        self.assertEqual((got["applied"], got["rejected"]), (1, 1), got)                         # 1713 is in the backlog: the engine has no row for its merge
+        self.assertEqual((got["applied"], got["rejected"]), (3, 1), got)                         # 1713 is in the backlog: the engine has no row for its merge
         rows = self.merged.rows(self.path)
         self.assertEqual((sorted(rows), rows["2600"]["stage"], rows["2600"]["work"], rows["2600"]["files"]), (["2600"], "5", "active", FILES))
+
+    def test_a_later_read_adds_what_the_first_did_not_have_and_replaces_nothing(self):
+        """Own review: the second read of a merge, with the files, was refused as the same event with other content, and the files were lost for good."""
+        self.ticket()
+        first = self.take(merged_item(facts=None, by=None))                                      # read at the merge: no files, no tree, no merger
+        self.assertEqual((first["applied"], self.merged.rows(self.path)["2600"]["files"]), (1, None))
+        second = self.take(merged_item(facts={"tree": TREE, "queue": {"pr": 2601, "head_sha": QHEAD}}))
+        third = self.take(merged_item(facts={"tree": "f" * 40, "files": FILES, "queue": dict(QUEUE, head_sha="9" * 40)}, by="someone"))
+        self.assertEqual((second["applied"], second["rejected"], third["applied"], third["rejected"]), (1, 0, 1, 0), (second, third))
+        row = self.merged.rows(self.path)["2600"]
+        self.assertEqual((row["tree"], row["files"], row["merged_by"], row["queue"]), (TREE, FILES, "mergify[bot]", dict(QUEUE, head_sha=QHEAD)))
+        con = self.dume.Gateway(self.path, now=lambda: self.now)
+        try:
+            # the first read named no merger, so its move is by the sender; the second read's move names the bot: the same event with another actor is
+            # refused and listed, the first stays. What the second read said (MERGE_FACTS) is its own event and is in the row above.
+            self.assertEqual([r[0][:60] for r in con.con.execute("SELECT reason FROM rejected")], ["event id 'github:pr:2600:merged:" + MERGE[:28]])
+        finally:
+            con.close()
+
+    def test_the_same_pr_number_in_two_repos_is_two_merges(self):
+        self.ticket("1712")
+        self.ticket("1713")
+        self.take(merged_item(2600, "1712"), merged_item(2600, "1713", merge="e" * 40, repo="insyncalan/clark-plan", facts={"files": ["docs/x.md"]}))
+        with self.assertRaises(ValueError):
+            self.merged.rows(self.path)                                                          # never one row over the other
+        clark, plan = self.merged.rows(self.path, "insyncalan/clark"), self.merged.rows(self.path, "insyncalan/clark-plan")
+        self.assertEqual([(r["row"], r["merge_sha"], r["files"]) for r in (clark["2600"], plan["2600"])], [("1712", MERGE, FILES), ("1713", "e" * 40, ["docs/x.md"])])
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            codes = (self.merged.main([self.path, "rows"]), self.merged.main([self.path, "rows", "--repo", "insyncalan/clark-plan"]))
+        self.assertEqual((codes, json.loads(out.getvalue())), ((2, 0), plan))
+
+    def test_the_release_of_a_row_is_the_one_the_ticket_state_keeps(self):
+        from bifrost import seed
+        gw = self.dume.Gateway(self.path, now=lambda: self.now, decide=seed.decide)
+        try:
+            self.now += 60
+            got = gw.append({"ticket": "1712", "seq": 1, "source": "engine", "source_id": "seed-1712", "event": {"kind": "TICKET_CREATED", "release": "1.3.14"}, "stage": 4,
+                             "actor": "dume-bot", "role": "Engine", "ts": self.now})
+        finally:
+            gw.close()
+        self.assertEqual(got["status"], "accepted", got)
+        self.take(merged_item())
+        self.assertEqual(self.merged.rows(self.path)["2600"]["release"], "1.3.14")
+
+    def test_a_line_that_cannot_be_written_has_no_envelope(self):
+        line, said = self.lines(merged_item())
+        self.assertTrue(self.merged.envelope(line) and self.merged.envelope(said))
+        for bad in (dict(line, time="2026-11-27T12:00:00"), dict(line, time="2026-11-27"), dict(line, time=None), dict(line, merge_sha=5), dict(line, merge_sha="B" * 40),
+                    dict(line, pr=True), dict(line, ticket=" "), dict(line, actor="bob\ud800"), dict(line, name="READY_FOR_QA"), dict(said, tree=None, files=None, queue=None, merged_by=None)):
+            self.assertIsNone(self.merged.envelope(bad), bad)
+        many = self.merged.envelope(dict(said, files=["src/clark/f%d.py" % i for i in range(3001)]))      # a list too long to be known whole is not read
+        self.assertEqual((many["event"]["files"], many["event"]["tree"]), (None, TREE))
+        item = merged_item()
+        item["payload"]["pull_request"]["merged_by"] = "mergify"                                 # a merger that is not an object: no crash, not read
+        self.assertEqual(self.lines(item)[0]["merged_by"], None)
+        plain = []
+        self.collector.Collector(plain.append).ingest(merged_item())                             # not asked for: the collector's lines are the ones of before
+        self.assertEqual([x["name"] for x in plain], ["MERGED"])
 
     def test_the_command_prints_the_rows_and_says_what_it_cannot_read(self):
         self.ticket()
