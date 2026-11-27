@@ -99,6 +99,17 @@ class Shape(unittest.TestCase):
             self.assertIn("NOT CHECKED:", p.stdout)
             self.assertFalse(os.path.exists(self.out))
 
+    def test_s7b_a_far_future_or_huge_now_is_refused_and_an_existing_out_file_is_kept(self):
+        self.seed([old_row(1, 2)])
+        with open(self.out, "w") as f:
+            f.write("KEEP")
+        for bad in ("99999999999999999999999", "9" * 5000, "4102444800"):
+            p = self.export("--now", bad)
+            self.assertEqual(p.returncode, 2, (bad[:20], p.stdout[:80], p.stderr[-200:]))
+            self.assertIn("NOT CHECKED:", p.stdout)
+            with open(self.out) as f:
+                self.assertEqual(f.read(), "KEEP")
+
     def test_s8_a_row_the_seed_skips_is_not_exported_a_known_gap_of_the_row_count(self):
         """the seed does not take an old row outside work (stage 0, 1, 7, 8) whose release is the word none: such a row is not in the new ledger, so the export has fewer rows than the old file."""
         self.seed([old_row(1, 0, "none"), old_row(2, 1, "none"), old_row(3, 2, "none"), old_row(4, 2, "1.4.0")])
