@@ -124,7 +124,7 @@
   },
   {
    "id": "P7-08",
-   "what": "tick step 'rework alerts' on a temp ledger: a Rework ticket on hold for exactly 24 h queues nothing, 24 h + 1 s queues one DECISION_WAITING_24H to Jarvis for that ticket, 24 h - 1 s queues nothing (boundary asserted both sides); the same hold ticked again is still one message; a ticket that left Rework sends nothing and a new hold is a new key (2 messages in all); a ticket not in Rework is not read; the queued message is accepted by the gateway replay (1 applied, 0 rejected). LIMIT: only held Rework tickets are tested for the 24 h rule (hold.since is the clock); a ticket in Rework without a hold is not tested for 24 h; clock is the --now argument, not real time; delivery to Jarvis beyond the outbox row is not tested. The over-5 count is P7-09 (separate item).",
+   "what": "tick step 'rework alerts' on a temp ledger: a Rework ticket on hold for exactly 24 h queues nothing, 24 h + 1 s queues one DECISION_WAITING_24H to the Head for that ticket, 24 h - 1 s queues nothing (boundary asserted both sides); the same hold ticked again is still one message; a ticket that left Rework sends nothing and a new hold is a new key (2 messages in all); a ticket not in Rework is not read; the queued message is accepted by the gateway replay (1 applied, 0 rejected). LIMIT: only held Rework tickets are tested for the 24 h rule (hold.since is the clock); a ticket in Rework without a hold is not tested for 24 h; clock is the --now argument, not real time; delivery to Jarvis beyond the outbox row is not tested. The over-5 count is P7-09 (separate item).",
    "command": "cd engine && python3 -m unittest tests.test_p7_08_09_alerts_step -k test_1 -k test_2 -k test_4 -k test_5 -k test_6 -k test_7",
    "expected": "Ran 6 tests, OK",
    "passes": false,
@@ -132,7 +132,7 @@
   },
   {
    "id": "P7-09",
-   "what": "tick step 'rework alerts' on a temp ledger: 5 tickets in Rework queue nothing; a sixth queues exactly one REWORK_QUEUE_OVER_LIMIT to Jarvis with count 6 (threshold asserted at 5 quiet, 6 loud). LIMIT: only the 5 to 6 step is tested (no 7 or more, no drop back under 5 and rise again); the once-per-state dedupe is tested only for the 24 h alert (P7-08 test_4), not for the over-limit alert; the 24 h rule is P7-08.",
+   "what": "tick step 'rework alerts' on a temp ledger: 5 tickets in Rework queue nothing; a sixth queues exactly one REWORK_QUEUE_OVER_LIMIT to the Head with count 6 (threshold asserted at 5 quiet, 6 loud). LIMIT: only the 5 to 6 step is tested (no 7 or more, no drop back under 5 and rise again); the once-per-state dedupe is tested only for the 24 h alert (P7-08 test_4), not for the over-limit alert; the 24 h rule is P7-08.",
    "command": "cd engine && python3 -m unittest tests.test_p7_08_09_alerts_step -k test_3",
    "expected": "Ran 1 test, OK",
    "passes": false,
