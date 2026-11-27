@@ -68,6 +68,7 @@ class RealEvents(Real):
 
     def test_a_real_read_on_the_current_head_fills_read_on_head_and_one_on_an_older_head_does_not(self):
         self.qa_result("read", head=OLD)
+        self.ci()                                                   # the ticket's head follows its newest event: this one puts it back on HEAD
         self.assertEqual(self.panel(("ci", "read"))["read_on_head"], "not checked")
         self.qa_result("read", run=2)
         got = self.panel(("ci", "read"))["read_on_head"]

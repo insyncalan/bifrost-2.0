@@ -116,6 +116,7 @@ def main_new(argv, now=None, out=print):
     except views_build.NotChecked as e:
         res.append(dict(view="vs_ledger", status="NOT_CHECKED", age_s=None, detail=str(e)))
     else:
+        if not pan["tickets"]: res.append(dict(view="ledger_tickets", status="NOT_CHECKED", age_s=None, detail="the ledger holds no ticket: nothing to compare is not a pass"))
         if docs["release"] is not None:
             have, want = views_build._by_id(docs["release"]), views_build._by_id(rel)
             bad = sorted(str(i) for i in set(have) | set(want) if have.get(i) != want.get(i))

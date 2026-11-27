@@ -20,6 +20,7 @@ history of recorded moves" (docs/Bifrost 2.0 Framework Design.md, line 162); the
 which are listed apart as "values differ by design (stages renumbered, ledger rebuilt)" and never count as a failure. The ledger state holds no title, owner, release or PR, so they are read from the event bodies
 (the newest event that names them).
 Run: python3 views_build.py --db LEDGER.db --out DIR [--required "Tests passed,nocards"] [--side-by-side OLD_release.json [--rows N]]"""
+from datetime import datetime
 import json
 import os
 import re
@@ -131,18 +132,37 @@ def build_release(db, now=None, rules=None):
     return dict(at=now, asOf=_asof(now), rels=rels, phases=phases(rl), tags=[], source="ledger event_log and ticket_state (P1); read-only, no GitHub call", meta={k: {"base": ""} for k in rels})
 
 
+def _name(c):
+    """the panel's one spelling of a check: READ and BY_EYE in upper case (the rules say read, by_eye), every other name as it is."""
+    return c.upper() if isinstance(c, str) and c.lower() in ("read", "by_eye") else c
+
+
+def _res(e):
+    """-> (result, finished time, run id) of a check event: the columns when set, else the body of the real QA_CHECK_RESULT (result, finished_at as a time or an ISO string, run_id), else the event's own time."""
+    b = e["body"]
+    at = b.get("finished_at")
+    try:
+        at = datetime.fromisoformat(at).timestamp() if isinstance(at, str) else float(at)
+    except (TypeError, ValueError):
+        at = None
+    if e["finished_ts"] is not None:
+        at = e["finished_ts"]
+    return e["result"] or b.get("result"), at or e["ts"], e["run_id"] if e["run_id"] is not None else b.get("run_id")
+
+
 def _lines(evs, head, required):
     """one line per check on `head`: the newest result wins. -> {check: line}"""
     best = {}
     for e in evs:
-        c = e["body"].get("check")
+        c = _name(e["body"].get("check"))
         if e["head"] != head or not c:
             continue
-        key = (e["finished_ts"] or e["ts"], str(e["run_id"] or ""), e["id"])
+        r, at, run = _res(e)
+        key = (at, str(run or ""), e["id"])
         if c not in best or key > best[c][0]:
-            best[c] = (key, e)
-    out = {n: dict(check=n, result=e["result"] if e["result"] in RESULTS else NC, head=head, time=dume.dubai(e["finished_ts"] or e["ts"])) for n, (_, e) in best.items()}
-    for n in required:
+            best[c] = (key, r, at)
+    out = {n: dict(check=n, result=r if r in RESULTS else NC, head=head, time=dume.dubai(at)) for n, (_, r, at) in best.items()}
+    for n in map(_name, required):
         out.setdefault(n, dict(check=n, result=NC, head=head, time=None))
     return out
 
@@ -232,7 +252,7 @@ def _sections(s, evs, rules, now, required):
             sec["read_on_head"] = lines["READ"]
         else:
             nc("read_on_head", "no READ result recorded on head %s" % head[:8])
-        gates = list(required)
+        gates = list(map(_name, required))
         risk = [r for r in rows if r["event"] == "RISK_RAISED"]
         if any(e["kind"] == "RISK_RAISED" for e in evs):
             gates += [n for n, k in (("READ", "read_required"), ("BY_EYE", "by_eye_required")) if any(r["effect"].get(k) for r in risk) and n not in gates]
