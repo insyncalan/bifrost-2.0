@@ -92,6 +92,15 @@ class BoardMirrored(Mirror):
         self.mirrored(value="4 Read", at=T0 + 300)                                     # a newer one does
         self.assertEqual(self.board()["status"]["value"], "4 Read")
 
+    def test_two_results_written_in_the_same_second_the_later_recorded_one_is_kept(self):
+        """Found in the read of the mirror executor: with `>` the state kept the first value, so the next run saw state != order and sent it again."""
+        self.mirrored(value="2 Build", at=T0 + 100)
+        self.mirrored(value="3 QA", at=T0 + 100)
+        self.assertEqual(self.board()["status"], {"value": "3 QA", "written_ts": T0 + 100, "source": "engine"})
+        live = self.gw.state("1")
+        self.gw.rebuild()
+        self.assertEqual(self.gw.state("1"), live)                                    # replay in event order gives the same kept value
+
     def test_replay_twice_gives_the_same_state(self):
         self.mirrored(value="3 QA", at=T0 + 200)
         self.mirrored(value="2 Build", at=T0 + 100)
