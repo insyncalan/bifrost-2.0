@@ -77,7 +77,7 @@ class Clock(unittest.TestCase):
         self.assertEqual(code, 0, said)
         measured = [b["measures"] for k, b in self.events() if k == "BUILD_PROGRESS_MEASURED"]
         self.assertEqual([(m["branch_exists"], m["tests_passing"], m["head"]) for m in measured], [(True, 0, self.base)])
-        self.assertEqual([s["step"] for s in said["steps"]][:1] + [s["step"] for s in said["steps"]][-2:], ["take in", "sweep", "take in"])
+        self.assertEqual([s["step"] for s in said["steps"]], ["take in", "build", "sweep", "take in", "retro feed"])
 
     def test_ticks_with_no_movement_stop_the_build_with_its_bundle(self):
         for hours in (0, 2, 4):
@@ -107,9 +107,9 @@ class Clock(unittest.TestCase):
         gw.close()
         self.assertEqual(got["status"], "accepted", got)
         self.run_tick(cut - 60)
-        self.assertFalse(os.path.isdir(self.at("feeds")) and os.listdir(self.at("feeds")))       # before the cut: no feed of that day yet
+        before = set(os.listdir(self.at("feeds")))                                               # before the cut: the feed of the day before, not of this day
         _, said = self.run_tick(cut + 60)
-        names = os.listdir(self.at("feeds"))
+        names = sorted(set(os.listdir(self.at("feeds"))) - before)
         self.assertEqual(len(names), 1, names)
         lines = Path(self.at("feeds", names[0])).read_text().splitlines()
         self.assertIn("1712:x:ESCALATED", "".join(lines))
