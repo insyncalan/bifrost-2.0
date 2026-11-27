@@ -50,6 +50,42 @@
     "at": "27-11-2026 16:07 Dubai",
     "output": "Ran 1 test, OK"
    }
+  },
+  {
+   "id": "D5",
+   "what": "the five measures are taken by script from the branch (branch exists, tests passing, commits, lines changed, last commit time; a branch this clone lacks is not measured), and a merge of main is not movement",
+   "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_measures_are_the_five_taken_from_the_branch",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "9012e0a",
+    "at": "27-11-2026 19:39 Dubai",
+    "output": "checked by Parker (not the builder, not the item's author) on main 9012e0a via loadgate: 'Ran 1 test, OK'. Hostile: lines_changed forced to 0 in build.py:162 -> the test fails. Also test_a_merge_of_main_is_not_movement: Ran 1 OK. The two-hourly cadence after +4 is in P3 (tests.test_p3_sweep, plan P3). LIMIT: a fixture repo, not a live branch."
+   }
+  },
+  {
+   "id": "D6",
+   "what": "a build still moving at hour 8 is stopped (hard stop 8 h) and measures are taken every 2 hours after +4",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_build_after_hour_4_measured_every_2_hours_and_a_hard_stop_at_8",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "9012e0a",
+    "at": "27-11-2026 19:39 Dubai",
+    "output": "checked by Parker (not the builder) on main 9012e0a via loadgate: 'Ran 1 test, OK'. Hostile: the hour-8 rung of rules/sweep.json moved to hour 9 -> the test fails. LIMIT: sweep on a test ledger with a stubbed measure, not a live build."
+   }
+  },
+  {
+   "id": "D7",
+   "what": "a ticket whose earlier build was stopped is stopped a second time as `second`, and the 8 h rung names `hard_8h`",
+   "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_second_stop_of_a_ticket_and_the_8_hour_stop_are_named",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "9012e0a",
+    "at": "27-11-2026 19:39 Dubai",
+    "output": "checked by Parker (not the builder) on main 9012e0a via loadgate: 'Ran 1 test, OK'. LIMIT: the second-stop move to 0 Backlog is the engine's decide step, not read here."
+   }
   }
  ]
 }

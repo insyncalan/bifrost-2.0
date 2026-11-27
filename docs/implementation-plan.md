@@ -179,9 +179,9 @@ New:
 - [ ] P5-02 six entry checks (queue order, dependencies merged, file clash against open PR diffs, freshness 7 days, one owner, hash match).
 - [ ] P5-03 branch order to Dum-E (`row-<id>` from latest main).
 - [ ] P5-04 build verify = pre-CI, at most 3 rounds.
-- [ ] P5-05 five measures by script every 2 h.
+- [x] P5-05 five measures by script every 2 h. (done.json D5, D6)
 - [ ] P5-06 +2 reassign, +4 or later stop (bundle, delete branch, back to 1; second stop → 0).
-- [ ] P5-07 8 h hard stop.
+- [x] P5-07 8 h hard stop. (done.json D6)
 - [ ] P5-08 3-round limit.
 - [ ] P5-09 exit check: done signal, named tests in the change, tests-first proof on the base sha, **pre-CI green on that exact head** (Ready for QA refused until it is), scan clean.
 - [ ] P5-10 **CI does not run at Build exit.**
