@@ -8,8 +8,8 @@
    "what": "hourly drift check: board vs ledger, the board is fixed from the ledger (once, retry never doubles); a failed read is 'not checked', never 'no change'; a GitHub fact the ledger never took in is taken in and alerted once; a shadow diff gets a reason or stays unexplained; the hourly run reads only and writes the drift log",
    "command": "cd engine && python3 -m unittest tests.test_p9b_drift -k test_1_the_board_is_fixed -k test_1b_a_card_with_no_real_release -k test_1c_the_board_release -k test_2_a_board_that_could_not -k test_3_a_github_fact -k test_4_a_shadow_difference && python3 -m unittest tests.test_p9b_drift_job tests.test_p9b_hourly",
    "expected": "each unittest run: OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {"head": "9012e0a", "at": "27-11-2026 19:33 Dubai", "output": "Ran 6 tests OK; Ran 21 tests OK"},
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -17,8 +17,8 @@
    "what": "shadow run beside Keeper: each run leaves one run record (now and exit) and none is rewritten; a torn last line stays on its own line and the next run parses; no token writes no record and no shadow file; the sink writes sorted JSON lines and reads no board",
    "command": "cd engine && python3 -m unittest tests.test_p9b_shadow_sink",
    "expected": "Ran 5 tests, OK",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {"head": "9012e0a", "at": "27-11-2026 19:33 Dubai", "output": "Ran 5 tests, OK"},
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
