@@ -2,6 +2,7 @@
 The stored state is {state, work, done_check_failed} (None = no ticket yet). The pinned Node version is read from .nvmrc and checked before every run:
 any other version raises WrongNode, nothing is run. A refusal is an answer (ok False), never an exception; the stored state stays as it was."""
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -54,9 +55,9 @@ def decide_batch(state, events):
 
 
 def pickup_event(actor, relay_by=None, quote=None):
-    """PICKUP_REQUESTED only from Alan, or from a logged Jarvis relay that quotes Alan's words. Anything else -> ValueError (nothing is sent)."""
+    """PICKUP_REQUESTED only from Alan, or from a Jarvis relay (by Jarvis) whose non-empty quote names Alan. Anything else -> ValueError (nothing is sent)."""
     if actor == "Alan":
         return {"type": "PICKUP_REQUESTED", "actor": "Alan"}
-    if relay_by == "Jarvis" and quote and quote.strip():
+    if relay_by == "Jarvis" and quote and re.search(r"(?i)\bAlan\b", quote):
         return {"type": "PICKUP_REQUESTED", "actor": "Alan", "relay_by": "Jarvis", "quote": quote.strip()}
     raise ValueError("pickup needs Alan, or a Jarvis relay that quotes Alan")
