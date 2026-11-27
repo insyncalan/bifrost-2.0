@@ -8,8 +8,8 @@
    "what": "the fixture stream replayed twice gives an identical ledger: two fresh gateway ledgers have identical event_log, applied and rejected counts; the same stream replayed twice into one ledger adds no event",
    "command": "cd engine && python3 -m unittest tests.test_p9a_replay_ledger",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "28-11-2026 03:05 Dubai on main 77ceb79, the base of this PR (the PR head changes only docs; Romanoff, a checker and not the builder, ran this command alone in a clean worktree: Ran 6 tests, OK; LIMIT: proves the fixture replay is identical twice, not other streams)"
   }
  ]
 }

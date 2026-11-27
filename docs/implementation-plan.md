@@ -259,10 +259,10 @@ New:
 - [ ] P9a-03 hourly catch-up read.
 - [ ] P9a-04 every event keyed source + source id.
 Done boxes:
-- [ ] P9a-05 Done 1: recorded GitHub fixture stream replayed twice → identical ledger
+- [x] P9a-05 Done 1: recorded GitHub fixture stream replayed twice → identical ledger
 - [ ] P9a-06 Done 2: a revert PR is linked to its row
 - [ ] P9a-07 Done 3: a force-push gives HEAD_CHANGED.
-- [ ] P9a-05b Follow-up to P9a-05 (owner Cap or Wanda): the rejected table grows 7 rows per replay pass (non-envelope lines refused each pass); stop recording them again. Pinned by tests.test_p9a_replay_ledger test_known_gap_refused_lines_are_recorded_again.
+- [x] P9a-05b Follow-up to P9a-05 (owner Cap or Wanda): the rejected table grows 7 rows per replay pass (non-envelope lines refused each pass); stop recording them again. Pinned by tests.test_p9a_replay_ledger test_known_gap_refused_lines_are_recorded_again.
 
 Open question P9a-Q1 | OPEN | owner of the ruling: the plan owner | open question, not a build
 - Question: owner and release on a LIVE new ticket. The live collector's TICKET_CREATED carries no owner and no release (collector.py:221 gives ticket, actor, evidence, title, body, labels, time only); the seed path does carry them (seed.py: release kept in the state, owner in the event body). So a ticket created live has neither in the ledger until something writes them.

@@ -8,8 +8,8 @@
    "what": "a second replay pass of the same lines adds no row to the rejected table",
    "command": "cd engine && python3 -m unittest tests.test_p9a_no_test_boxes -k test_second_pass_adds_no_rejected_row",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "28-11-2026 03:05 Dubai on main 77ceb79, the base of this PR (the PR head changes only docs; Romanoff, a checker and not the builder, ran this command alone in a clean worktree: Ran 1 test, OK; LIMIT: proves one second pass adds no rejected row for that fixture)"
   }
  ]
 }
