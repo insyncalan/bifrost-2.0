@@ -4,6 +4,14 @@
  "rule": "only passes and checked change, by a checker; an item is never edited or removed",
  "items": [
   {
+   "id": "P9a-01",
+   "what": "the ETag poller: a 304 gives nothing new and sends If-None-Match; a transport error is NOT CHECKED, never 'no change'; no token appears in the requests the poller makes",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_collector -k test_304_returns_none_and_sends_if_none_match -k test_transport_error_is_not_checked_not_no_change -k test_no_token_in_requests_made_by_the_poller",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
    "id": "P9a-02",
    "what": "the collector gives READY_FOR_QA, CI_RESULT (with run id and finish time), MERGIFY_RESULT, HEAD_CHANGED for pushes and force-pushes, MERGED (hand merges flagged), PR_REVERTED linked to its row and TAG_CREATED, in order, from the recorded stream",
    "command": "cd engine && python3 -m unittest tests.test_p9a_collector -k test_expected_event_names_in_order -k test_event_fields -k test_ci_result_carries_run_id_and_finish_time -k test_mergify_result_is_its_own_event -k test_hand_merge_and_tag_flags -k test_revert_linked_to_row_of_reverted_pr -k test_force_push_gives_head_changed",
@@ -15,6 +23,14 @@
    "id": "P9a-03",
    "what": "the catch-up read: a catch-up after live adds nothing, takes in what live missed, and a ready fact seen live and in the catch-up is one event",
    "command": "cd engine && python3 -m unittest tests.test_p9a_collector -k test_catch_up_after_live_adds_nothing -k test_catch_up_takes_in_what_live_missed -k test_same_ready_fact_live_and_catch_up",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P9a-03b",
+   "what": "the hourly script hands every kind of line its read can give on as a ledger envelope, and one hourly run puts the ticket's events in the ledger and says what it could not read",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null
