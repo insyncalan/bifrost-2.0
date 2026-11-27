@@ -23,6 +23,7 @@ HEAD = "a" * 40
 OLD_HEAD = "b" * 40
 VIEWS_CHECK = ENGINE / "tower" / "views_check.py"
 SECTIONS = {"why_this_stage", "time_in_stage", "next_action", "pr", "ci", "merge_state", "read_on_head", "board_status", "gates", "history"}
+STAND_IN = os.path.expanduser("~/ag/handover/p10-snap2/release.json")
 BY_DESIGN = "values differ by design (stages renumbered, ledger rebuilt)"
 OLD_FIELDS = ["id", "title", "stage", "owner", "pr", "prs", "closed", "gh_stage", "tagged", "src", "status", "in_project", "release"]   # the row of facts_build.derive()
 
@@ -218,6 +219,88 @@ class P10Views(Case):
         self.assertEqual(imported & {"urllib", "http", "socket", "subprocess", "requests", "ssl"}, set())
         self.assertIn("board Status", self.vb.__doc__)
         self.assertIn("LIMIT", self.vb.__doc__)
+
+    # ---- K3: D2, D4, D5, D8 as runnable commands (done.json names the -k patterns below) ----
+    def old_view_from_facts_build(self):
+        """The old view made the way the tower makes it: facts_build.derive() on ledger rows, with its two helper modules stubbed (they live on the tower, not in this repo)."""
+        import types
+        import facts_build
+        led, cmds = types.ModuleType("ledger"), types.ModuleType("ledger_cmds")
+        led.open_pr_rows = lambda shaped: [(int(p["title"]), p["number"]) for p in shaped]
+        cmds.match_tag = lambda rel, tags: None
+        L, prs = {}, []
+        for r in self.truth:
+            g = {"issue_state": "open", "title_full": r["title"]}
+            if r["pr"]:
+                g["pr"] = r["pr"]
+                prs.append({"number": r["pr"], "title": str(r["id"])})
+            L[r["id"]] = {"gh_state": g, "title": r["title"], "owner": r["owner"], "release": r["release"], "stage": r["stage"] + 1}
+        with mock.patch.dict(sys.modules, {"ledger": led, "ledger_cmds": cmds}):
+            return dict(at=T0, rels=facts_build.derive(L, {}, {"open": prs}, {}, T0))
+
+    def sbs(self, *args):
+        return subprocess.run([sys.executable, str(ENGINE / "tower" / "views_sidebyside.py"), *args], capture_output=True, text=True, timeout=60)
+
+    def test_side_by_side_of_20_rows_command_prints_20_lines_and_fails_on_a_difference_outside_the_by_design_fields(self):
+        old, new = self.old_view_from_facts_build(), self.vb.build_release(self.db, now=T0)
+        po, pn = Path(self.tmp.name) / "old.json", Path(self.tmp.name) / "new.json"
+        po.write_text(json.dumps(old))
+        pn.write_text(json.dumps(new))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "20")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(len([x for x in p.stdout.splitlines() if x.endswith(" same") or " same " in x]), 20, p.stdout)
+        self.assertIn(BY_DESIGN, p.stdout)
+        self.rows(old)[3003]["owner"] = "changed"
+        po.write_text(json.dumps(old))
+        p = self.sbs("--old", str(po), "--new", str(pn))
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertRegex(p.stdout, r"3003\s+DIFF\s+owner")
+
+    def test_the_builder_writes_no_board_field_and_touches_the_ledger_not_even_with_every_outside_call_made_to_raise(self):
+        """Hash of the ledger file before and after a run on a COPY; the gateway, subprocess and the network raise if reached."""
+        import shutil
+        import socket
+        import urllib.request
+        from bifrost import dume
+        copy = os.path.join(self.tmp.name, "copy.db")
+        shutil.copy(self.db, copy)
+        before = hashlib.sha256(Path(copy).read_bytes()).hexdigest()
+
+        def boom(*a, **k):
+            raise AssertionError("outside call from the builder")
+        with mock.patch.object(dume, "Gateway", boom), mock.patch.object(subprocess, "run", boom), mock.patch.object(subprocess, "Popen", boom), \
+                mock.patch.object(socket.socket, "connect", boom), mock.patch.object(urllib.request, "urlopen", boom):
+            self.vb.build_all(copy, self.out)
+        self.assertEqual(hashlib.sha256(Path(copy).read_bytes()).hexdigest(), before)
+        # (a read-only open of a WAL ledger can leave -shm/-wal beside it: not a ledger write, the file hash above is unchanged)
+        for r in self.rows(json.loads((Path(self.out) / "release.json").read_text())).values():
+            self.assertIsNone(r["status"])
+            self.assertFalse(r["in_project"])
+
+    def test_side_by_side_of_20_rows_against_a_release_json_given_as_a_path_and_not_checked_when_it_is_missing(self):
+        """D5: the old file is an argument. The real tower file (~/wo/web/data/release.json) is NOT CHECKED here; the stand-in is the p10-snap2 copy."""
+        p = self.sbs("--old", os.path.join(self.tmp.name, "missing.json"), "--new", os.path.join(self.tmp.name, "missing.json"))
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("not checked", p.stdout.lower())
+        self.assertEqual(self.sbs().returncode, 2)                                                           # no arguments: usage, not a pass
+
+    @unittest.skipUnless(os.path.exists(STAND_IN), "stand-in %s absent (too large for a fixture, 152 KB; the real tower file is not on this box)" % STAND_IN)
+    def test_side_by_side_of_20_rows_runs_on_the_stand_in_release_json_of_real_size(self):
+        p = self.sbs("--old", STAND_IN, "--new", STAND_IN, "--rows", "20")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(len([x for x in p.stdout.splitlines() if " same" in x]), 20, p.stdout)
+
+    def test_the_views_build_command_line_parses_and_exits_2_with_not_checked_when_the_ledger_path_is_missing(self):
+        """D8: the runbook command (docs/p10-views/d8-runbook.md). Running it on the tower is a live run and is NOT built here."""
+        out = os.path.join(self.tmp.name, "nope")
+        p = subprocess.run([sys.executable, str(ENGINE / "tower" / "views_build.py"), "--db", os.path.join(self.tmp.name, "missing.db"), "--out", out], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("not checked", p.stdout.lower())
+        self.assertFalse(os.path.exists(out))
+        self.assertEqual(subprocess.run([sys.executable, str(ENGINE / "tower" / "views_build.py")], capture_output=True, text=True, timeout=60).returncode, 2)     # usage
+        rb = (ENGINE.parent / "docs" / "p10-views" / "d8-runbook.md").read_text()
+        self.assertIn("views_build.py --db", rb)
+        self.assertIn("not checked", rb.lower())
 
 
 if __name__ == "__main__":
