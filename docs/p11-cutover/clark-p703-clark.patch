@@ -1,0 +1,78 @@
+From e9eae3484c1d0bbaaba30da6f4fb19b14fd71278 Mon Sep 17 00:00:00 2001
+From: clark <clark@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 00:47:55 +0400
+Subject: [PATCH] P7-03: pin scan once and advisory on Mergify's combined run
+
+Test pins scan.yml (pull_request, push main only, one Scan job, per-PR group), Scan not a Mergify condition, tests.yml not running the scan again.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ tests/test_scan_once_p7_03.py | 56 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 56 insertions(+)
+ create mode 100644 tests/test_scan_once_p7_03.py
+
+diff --git a/tests/test_scan_once_p7_03.py b/tests/test_scan_once_p7_03.py
+new file mode 100644
+index 000000000..4aa54ed8e
+--- /dev/null
++++ b/tests/test_scan_once_p7_03.py
+@@ -0,0 +1,56 @@
++"""Bifrost 2.0 P7-03: on Mergify's combined run (draft PR, branch mergify/merge-queue/*) the scan runs ONCE and is advisory.
++
++Run: python3 dev/run_tests.py test_scan_once_p7_03
++Files are read as text (PyYAML is not installed on the CI runners).
++"""
++import re
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++
++
++def text(rel):
++    return (ROOT / rel).read_text(encoding="utf-8")
++
++
++def code(rel):
++    return [ln.rstrip() for ln in text(rel).splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
++
++
++class ScanOnceAndAdvisory(unittest.TestCase):
++    def test_scan_runs_on_the_draft_pull_request_event_with_no_branch_filter(self):
++        lines = code(".github/workflows/scan.yml")
++        i = lines.index("on:")
++        block = []
++        for ln in lines[i + 1:]:
++            if not ln.startswith(" "):
++                break
++            block.append(ln)
++        self.assertIn("  pull_request:", block)
++        pr = block.index("  pull_request:")
++        self.assertFalse(len(block) > pr + 1 and block[pr + 1].startswith("    "),
++                         "pull_request has no branches/types filter: the draft on mergify/merge-queue/* is scanned")
++
++    def test_a_push_scans_main_only_so_the_queue_branch_is_scanned_once_not_twice(self):
++        lines = code(".github/workflows/scan.yml")
++        i = lines.index("  push:")
++        self.assertEqual(lines[i + 1].strip(), "branches: [main]")
++
++    def test_one_scan_job_named_scan_and_one_run_per_pull_request(self):
++        t = text(".github/workflows/scan.yml")
++        self.assertEqual(len(re.findall(r"^    name: Scan$", t, re.M)), 1)
++        self.assertIn("group: scan-${{ github.event.pull_request.number || github.sha }}", t)
++
++    def test_scan_is_advisory_in_the_queue_not_a_queue_or_merge_condition(self):
++        for ln in text(".mergify.yml").splitlines():
++            if ln.lstrip().startswith("#"):
++                continue
++            self.assertNotRegex(ln, r"check-(success|neutral|skipped)\s*=\s*Scan\b", "Scan is not a queue condition")
++
++    def test_tests_workflow_does_not_run_the_scan_a_second_time(self):
++        self.assertNotRegex("\n".join(code(".github/workflows/tests.yml")), r"ci_scan|workflows/scan\.yml")
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.43.0
+
