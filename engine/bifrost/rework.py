@@ -1,9 +1,16 @@
 """P7 Rework lane rules (Ready to Merge - Rework). Pure functions.
 A fix touches only files already in the PR and passes test-honesty; the Rework queue over 5 tickets and a decision waiting over 24 hours go to Jarvis."""
+import re
 from datetime import datetime, timedelta
 
+SHA = re.compile(r"^[0-9a-f]{40}$")
 QUEUE_LIMIT = 5
 WAIT = timedelta(hours=24)
+
+
+def full_sha(x):
+    """True for a full 40-hex sha (the same rule as build._sha): None, a short sha or any other string is not one."""
+    return isinstance(x, str) and bool(SHA.match(x))
 
 
 def check_fix(pr_files, fix_files, honesty_ok):
@@ -19,6 +26,8 @@ def submit(ticket, failed_head, fixed_head, pr_files, fix_files, honesty_ok, nam
     FIXED head, and a fresh reader approved that same head (read_head == fixed_head). A fix with no new commit never passes. -> engine event with result pass/fail and the reasons."""
     ok, why = check_fix(pr_files, fix_files, honesty_ok)
     why = list(why)
+    if not full_sha(fixed_head) or not full_sha(read_head):
+        why.append("head is not a full sha")
     if fixed_head == failed_head:
         why.append("no new commit on the PR")
     if not named_tests_ok:
@@ -30,7 +39,7 @@ def submit(ticket, failed_head, fixed_head, pr_files, fix_files, honesty_ok, nam
 
 def fix_read_order(ticket, pr, failed_head, fixed_head, fix_files):
     """The order for a fresh reader: read ONLY the fix diff (failed head..fixed head), not the whole PR. No new commit, nothing to read -> None."""
-    if fixed_head == failed_head:
+    if fixed_head == failed_head or not full_sha(fixed_head) or not full_sha(failed_head):
         return None
     return {"kind": "READ_FIX_DIFF", "ticket": ticket, "pr": pr, "diff": "%s..%s" % (failed_head, fixed_head), "files": list(fix_files), "whole_pr": False}
 
@@ -48,8 +57,9 @@ def alerts(rows, now):
         out.append({"to": ["Jarvis"], "event": "REWORK_QUEUE_OVER_LIMIT", "count": len(rows)})
     for r in rows:
         since = datetime.fromisoformat(r["hold_since"]) if r.get("work") == "hold" else None
-        if since is not None and since.tzinfo is None:
-            raise ValueError("hold_since of %s has no time zone offset: the ledger must write it with its offset" % r["ticket"])
+        if since is not None and since.tzinfo is None:       # not checked, said so: the other alerts of this call still go out
+            out.append({"to": ["Jarvis"], "event": "HOLD_TIME_NOT_CHECKED", "ticket": r["ticket"], "why": "hold_since has no time zone offset: the ledger must write it with its offset"})
+            continue
         if since is not None and now - since > WAIT:
             out.append({"to": ["Jarvis"], "event": "DECISION_WAITING_24H", "ticket": r["ticket"]})
     return out
