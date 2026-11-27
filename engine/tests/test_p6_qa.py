@@ -145,5 +145,40 @@ class Results(unittest.TestCase):
         self.assertEqual(got[B]["read"]["result"], "fail")
 
 
+class ReviewFindings(unittest.TestCase):
+    """One test per finding the builder's review proved on the merged P6 (27-11)."""
+    def setUp(self):
+        from bifrost import qa
+        self.qa = qa
+
+    def test_a_required_list_that_is_empty_or_short_never_gives_qa_passed(self):
+        for need in ({}, {"test_honesty": False, "scope": False, "ci": False, "read": False, "by_eye": False}):
+            self.assertIsNone(self.qa.verdict("1712", need, {}, A, ts=T0), need)                  # no result at all: nothing passed
+        got = self.qa.results([res(c) for c in ("test_honesty", "scope", "ci")])
+        for need in ({"test_honesty": True, "scope": True, "ci": True}, {"test_honesty": True, "scope": True, "ci": True, "read": True, "by_eye": None},
+                     {"test_honesty": True, "scope": True, "ci": True, "read": "no", "by_eye": False}):
+            with self.assertRaises(ValueError, msg=need):                                         # read and by_eye are said, true or false, never left out
+                self.qa.verdict("1712", need, got, A, ts=T0)
+        rules = dict(self.qa.load(), blocking=[])
+        with self.assertRaises(ValueError):
+            self.qa.verdict("1712", {"read": False, "by_eye": False}, {}, A, ts=T0, rules=rules)
+
+    def test_newest_run_order_with_a_tie_string_run_ids_and_a_time_that_is_not_a_number(self):
+        at = "2026-11-27T02:00:00+04:00"
+        for order in (("pass", "fail"), ("fail", "pass")):                                        # same time, same run: the fail counts, whichever came first
+            got = self.qa.results([res("ci", r, run=5, at=at) for r in order])
+            self.assertEqual(got[A]["ci"]["result"], "fail", order)
+        for order in ((("9", "fail"), ("10", "pass")), (("10", "pass"), ("9", "fail"))):          # run ids as text are numbers: 10 is newer than 9
+            got = self.qa.results([res("ci", r, run=run, at=at) for run, r in order])
+            self.assertEqual((got[A]["ci"]["result"], got[A]["ci"]["run_id"]), ("pass", "10"), order)
+        got = self.qa.results([res("ci", "pass", run=1, at=float("nan")), res("ci", "fail", run=2, at=at)])
+        self.assertEqual(got[A]["ci"]["result"], "fail")                                          # a time that is not a number never locks a result in
+        self.assertEqual(self.qa.results([None, "x", res("ci")])[A]["ci"]["result"], "pass")      # a line that is not an event body is skipped
+
+    def test_a_failed_read_is_not_carried_over_a_merge_of_main(self):
+        got = self.qa.results([res("read", "fail"), {"kind": "HEAD_CHANGED", "head": B, "merge_of_main": True, "from": A}])
+        self.assertEqual(got.get(B, {}), {})                                                      # only an APPROVE stands on the merge head
+
+
 if __name__ == "__main__":
     unittest.main()
