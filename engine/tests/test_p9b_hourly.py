@@ -22,14 +22,14 @@ class Http:
             return 500, None, None
         if url.endswith("/graphql"):
             return 200, None, {"data": {"user": {"projectV2": {"items": {"nodes": [
-                {"content": {"number": 1712, "title": "Row 1712 fix"}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}}]}}}}}
+                {"content": {"number": 1712, "title": "Row 1712 fix", "repository": {"nameWithOwner": "o/clark-plan"}}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}}]}}}}}
         if "/pulls?" in url:
             return 200, "p", []
         return 200, "e", []        # events: nothing
 
 
 def cards(a, b):
-    return [{"content": {"number": 1000 + i, "title": "no row id in this title %d" % i}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}} for i in range(a, b)]
+    return [{"content": {"number": 1000 + i, "title": "no row id in this title %d" % i, "repository": {"nameWithOwner": "o/clark-plan"}, "repository_url": "https://api.github.com/repos/o/clark-plan"}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}} for i in range(a, b)]
 
 
 class Paged(Http):
@@ -107,13 +107,36 @@ class Transports(unittest.TestCase):
             def __call__(self, method, url, headers, data=None):
                 if url.endswith("/graphql"):
                     return 200, None, {"data": {"user": {"projectV2": {"items": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
-                        {"content": {"number": 1712, "title": "t"}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}},
+                        {"content": {"number": 1712, "title": "t", "repository": {"nameWithOwner": "o/clark-plan"}}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}},
                         {"content": {}, "status": {"name": "0 Backlog"}, "release": None},              # a draft: the query matches no fragment
                         {"content": {"number": 88, "title": "a pr"} if "on PullRequest" in data["query"] else {}, "status": {"name": "3 Build"}, "release": None},      # a pull request: only a query that asks for PRs gets a number back
                         {"content": None, "status": None, "release": None}]}}}}}
                 return super().__call__(method, url, headers, data)
         self.assertNotIn("PullRequest", hourly.QUERY)                                                    # a PR number could collide with an issue number (Jarvis 09:58)
         self.assertEqual(self.make(Mixed()).board(), {"1712": {"status": "3 Build", "release": "v1.4"}})
+
+    def test_4f_only_clark_plan_issues_are_tickets_and_number_0_is_not(self):
+        """Parker 27-11 (READ 35): an issue of another repo #N must not be keyed as clark-plan #N; a card numbered 0 is no ticket."""
+        good = {"number": 1712, "title": "t", "repository": {"nameWithOwner": "o/clark-plan"}, "repository_url": "https://api.github.com/repos/o/clark-plan"}
+        other = dict(good, number=1713, repository={"nameWithOwner": "o/clark"}, repository_url="https://api.github.com/repos/o/clark")
+        norepo = {"number": 1714, "title": "t"}                                      # no repository answered: not a ticket (fail closed)
+        zero = dict(good, number=0)
+
+        class Foreign(Paged):
+            def __call__(self, method, url, headers, data=None):
+                cs = [good, other, norepo, zero]
+                if url.endswith("/graphql") and self.gdead:
+                    return 500, None, None                                                  # GraphQL down: the board comes from REST
+                if url.endswith("/graphql"):
+                    return 200, None, {"data": {"user": {"projectV2": {"items": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
+                        {"content": c, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}} for c in cs]}}}}}
+                if "/projectsV2/" in url:
+                    return 200, None, [{"content": c, "fields": [{"name": "Status", "value": {"name": "3 Build"}}, {"name": "Release", "value": {"name": "v1.4"}}]} for c in cs]
+                return super().__call__(method, url, headers, data)
+        want = {"1712": {"status": "3 Build", "release": "v1.4"}}
+        self.assertEqual(self.make(Foreign()).board(), want)                                          # GraphQL
+        self.assertEqual(self.make(Foreign(graphql_dead=True)).board(), want)                          # the REST failover (repository_url, docs shape: NOT CHECKED against a real answer)
+        self.assertIn("repository{nameWithOwner}", hourly.QUERY)
 
     def test_5_the_open_pr_list_is_paged_and_a_full_last_events_page_is_not_checked(self):
         http = Paged()
