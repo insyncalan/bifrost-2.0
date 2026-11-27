@@ -60,6 +60,27 @@ class Key(unittest.TestCase):
             with self.subTest(op=op):
                 self.assertNotEqual(dume_steps.request_key(op, payload, "", "run-A"), dume_steps.request_key(op, payload, "", "run-B"))
 
+    def test_every_read_word_has_its_own_op_with_another_key_in_another_run(self):
+        """One op per word of READ_WORDS: dropping a word from the list must fail here."""
+        ops = {"get": "commit.get", "list": "run.list", "search": "pr.search", "checks": "commit.checks", "log": "run.log", "diff": "pr.diff",
+               "timeline": "issue.timeline", "fetch": "git.fetch", "download": "run.artifact.download"}
+        self.assertEqual(set(ops), set(dume_steps.READ_WORDS))
+        for word, op in ops.items():
+            with self.subTest(word=word):
+                self.assertNotEqual(dume_steps.request_key(op, {"n": 1}, "", "run-A"), dume_steps.request_key(op, {"n": 1}, "", "run-B"))
+
+    def test_two_wrappers_made_with_no_run_id_are_two_runs(self):
+        sent = []
+        fake = mock.Mock(send=lambda op, repo, target, payload, requester, key, reason="", wait=90: sent.append(key) or {"status": "done"})
+        with mock.patch.dict(sys.modules, {"dume_client": fake}):
+            dume_steps.dume_request("tester")("commit.get", {"ref": "rehearsal-3"})
+            dume_steps.dume_request("tester")("commit.get", {"ref": "rehearsal-3"})
+            again = dume_steps.dume_request("tester")
+            again("commit.get", {"ref": "rehearsal-3"})
+            again("commit.get", {"ref": "rehearsal-3"})
+        self.assertNotEqual(sent[0], sent[1])                       # no run_id: each wrapper is its own run
+        self.assertEqual(sent[2], sent[3])                          # one wrapper: the same key
+
     def test_the_target_still_tells_two_requests_apart(self):
         a = dume_steps.request_key("project.item.add", {"project": 3}, 901, "run-A")
         self.assertNotEqual(a, dume_steps.request_key("project.item.add", {"project": 3}, 902, "run-A"))
