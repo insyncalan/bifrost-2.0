@@ -17,9 +17,9 @@ sys.path.insert(0, str(ENGINE / "tests"))
 from bifrost import dume, ledger_check, seed  # noqa: E402
 from test_p1_ledger_gateway import env, T0  # noqa: E402
 
-ROWS = [{"row": 1001, "stage": 2, "release": "1.3", "owner": "cap", "hold": "", "pr": 7, "title": "one", "src": "x", "ts": 1},
-        {"row": 1002, "stage": 4, "release": "none", "owner": "stark", "hold": "waiting", "pr": 11, "title": "two", "src": "x", "ts": 1},
-        {"row": 1003, "stage": 3, "release": "1.4", "owner": "cap", "hold": "", "title": "no pr", "src": "x", "ts": 1}]
+ROWS = [{"row": 1001, "stage": 2, "release": "1.3", "owner": "owner-a", "hold": "", "pr": 7, "title": "one", "src": "x", "ts": 1},
+        {"row": 1002, "stage": 4, "release": "none", "owner": "owner-b", "hold": "waiting", "pr": 11, "title": "two", "src": "x", "ts": 1},
+        {"row": 1003, "stage": 3, "release": "1.4", "owner": "owner-a", "hold": "", "title": "no pr", "src": "x", "ts": 1}]
 
 
 def run(*argv):
@@ -89,19 +89,19 @@ class Seeded(Base):
         self.assertEqual(run(self.db, "rebuild")[0], 0, run(self.db, "rebuild"))
         self.assertEqual(run(self.db, "verify-backup")[0], 0, run(self.db, "verify-backup"))
         st = state_of(self.db, "1001")
-        self.assertEqual((st["release"], st["seed"]), ("1.3", {"title": "one", "owner": "cap", "pr": 7}))
+        self.assertEqual((st["release"], st["seed"]), ("1.3", {"title": "one", "owner": "owner-a", "pr": 7}))
         self.assertIsNone(state_of(self.db, "1002")["release"])
 
     def test_t2_hold_stage_change_and_board_mirror_keep_replay_and_engine_right(self):
         self.seeded()
-        self.append("1001", "HOLD_SET", actor="cap", reason="wait")
+        self.append("1001", "HOLD_SET", actor="owner-a", reason="wait")
         self.append("1001", "NOTE", stage=3)
         self.append("1001", "BOARD_MIRRORED", field="status", value="3 QA", written_ts=T0 + 400)
         self.assertEqual(run(self.db, "selfcheck")[0], 0, run(self.db, "selfcheck"))
         st = state_of(self.db, "1001")
         self.assertEqual(st["engine"], {"state": str(st["stage"]), "work": "hold", "done_check_failed": False})
         self.assertEqual(st["stage"], 3)
-        self.append("1001", "HOLD_RELEASED", actor="cap")
+        self.append("1001", "HOLD_RELEASED", actor="owner-a")
         self.assertEqual(run(self.db, "selfcheck")[0], 0)
         self.assertEqual(state_of(self.db, "1001")["engine"]["work"], "active")
 
@@ -132,7 +132,7 @@ class Seeded(Base):
 
     def test_t7_a_seed_event_with_a_null_pr_keeps_pr_null_and_replay_equals_live(self):
         self.seeded()
-        self.assertEqual(state_of(self.db, "1003")["seed"], {"title": "no pr", "owner": "cap", "pr": None})
+        self.assertEqual(state_of(self.db, "1003")["seed"], {"title": "no pr", "owner": "owner-a", "pr": None})
         self.assertEqual(run(self.db, "selfcheck")[0], 0)
 
     def test_t7b_a_seed_event_without_a_pr_key_gives_seed_without_pr_and_with_it_pr_even_null(self):
@@ -152,7 +152,7 @@ class Seeded(Base):
 
     def test_t8_seed_main_then_plain_gateway_hold_stage_and_board_mirror_pass_selfcheck_and_dry_rebuild(self):
         self.seeded()
-        self.append("1003", "HOLD_SET", actor="cap", reason="wait")
+        self.append("1003", "HOLD_SET", actor="owner-a", reason="wait")
         self.append("1003", "NOTE", stage=4)
         self.append("1003", "BOARD_MIRRORED", field="status", value="4 Ready", written_ts=T0 + 300)
         self.assertEqual(run(self.db, "selfcheck")[0], 0)
