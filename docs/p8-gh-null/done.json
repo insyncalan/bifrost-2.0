@@ -8,64 +8,64 @@
    "what": "a null gh_state row is reported NOT_CHECKED",
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g1",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 2 tests, OK (the -k test_g1 pattern also matches test_g10, both ran); LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G2",
    "what": "the key gh is read like gh_state",
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g2",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G3",
    "what": "a real issue_state still fails when missing from the release view",
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g3",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G4",
    "what": "a null row is neither a missing fact nor a match",
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g4",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G5",
    "what": "two_way counts null rows as not read",
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g5",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G6",
    "what": "two_way still checks real facts",
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g6",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G7",
    "what": "the summary of the two-way check is NOT_CHECKED when rows were not read",
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g7",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G8",
    "what": "missing key and empty dict keep the old result",
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g8",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   }
  ]
 }
