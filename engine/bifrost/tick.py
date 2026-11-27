@@ -35,7 +35,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import build, dume, merge_path, qa, queue_again, rework_alerts_step, rework_submit_step, sweep
+from . import build, dume, merge_path, qa, queue_again, queue_label, rework_alerts_step, rework_submit_step, sweep
 
 USAGE = "usage: python3 -m bifrost.tick <ledger file> --repo CLONE --bundles FOLDER [--tests FILE] [--facts FOLDER [--pre-ci FOLDER]] [--orders FOLDER] [--feeds FOLDER] [--gh-repo OWNER/NAME] [--now SECONDS]"
 
@@ -201,6 +201,7 @@ def main(argv=None, gh=None):
     plan.append(("queue again", lambda: queue_again_step(ledger, now, gh, opts.get("--gh-repo"))))
     plan.append(("rework alerts", lambda: rework_alerts_step.rework_alerts_step(ledger, now)))
     plan.append(("rework submit", lambda: rework_submit_step.rework_submit_step(ledger, now)))
+    plan.append(("queue label", lambda: queue_label.step(ledger, now, opts.get("--gh-repo"))))
     if "--orders" in opts:
         plan.append(("qa orders", lambda: qa_orders(ledger, now, opts["--orders"])))
     if "--feeds" in opts:

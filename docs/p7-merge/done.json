@@ -21,12 +21,12 @@
    "what": "a red combined run moves the ticket to Rework (MERGE_FAILED) and a pass moves it back to the queue",
    "command": "cd engine && python3 -m unittest tests.test_p7_merge -k test_2",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
+   "passes": true,
    "checked": {
-    "head": "3cc7c48 (main, #55 in) + this file",
-    "at": "27-11-2026 13:42 Dubai",
-    "output": "tests.test_p7_merge + tests.test_p7_dequeue: Ran 20 tests OK",
-    "reason": "NOT DONE: red (clark#2507 CHECKS_INTERRUPTED; clark#2515 CHECKS_FAILED, see red_run_2), conflict (conflict_run) and pass-back by real runs (step3_run, #2515's merge) are now recorded. Still missing for D2: (1) the engine treats only CHECKS_INTERRUPTED as a dequeue (merge_path.INTERRUPTED_CODES): the real red of #2515 carries CHECKS_FAILED and gives NO engine event, so a ticket whose draft failed would not go to Rework: fix with tests first is the next PR; (2) a conflict gives no dequeue event: the conflict reaches the engine only as MERGE_CONFLICT from the PR's mergeable state (collector), live read NOT CHECKED; (3) QUEUE_AGAIN executor built (bifrost#64) but not called by anything and no live tick by it. Flips to true only when (1) is fixed and recorded.",
+    "head": "f6192e7 (bifrost-2.0 main, #76 CHECKS_FAILED read as red and #179 in)",
+    "at": "27-11-2026 22:30 Dubai (checker read of the T19 probe files, branch t19-probe-result: t19-probe-2477.json f4eb73e9, t19-probe-note.md cca7adab)",
+    "output": "tests.test_p7_merge -k test_2: Ran 1 test OK; tests.test_p7_merge + test_p7_dequeue + test_p7_d2_conflict + test_p7_12_conflict: Ran 32 tests OK. READ T19: the gateway raw pr.get on clark #2477 (open, merged false): mergeable false, mergeable_state dirty, head 51ee10bb, labels [] . CHECKER RUN: that real detail through collector.dume_pr_item: with labels [] no fact (not a queued PR); with the label queue added by the checker, one MERGE_CONFLICT on 51ee10bb. LIMITS: the three gaps of earlier_reason: (1) CHECKS_FAILED is fixed and recorded (#76, real red clark#2515); (2) the live conflict read is one PR, one read, not a Mergify queue run (#2477 was not queued; the queue label in the checker run is an input, not a real queued conflict); (3) the QUEUE_AGAIN executor (bifrost#64) is still called by nothing and has no live tick: the pass-back is recorded only by the real runs step3_run and #2515's merge. D2 flips on the rule written in earlier_reason ('flips to true only when (1) is fixed and recorded'); the Head decides if (2) and (3) need more before the real cut.",
+    "earlier_reason": "NOT DONE: red (clark#2507 CHECKS_INTERRUPTED; clark#2515 CHECKS_FAILED, see red_run_2), conflict (conflict_run) and pass-back by real runs (step3_run, #2515's merge) are now recorded. Still missing for D2: (1) the engine treats only CHECKS_INTERRUPTED as a dequeue (merge_path.INTERRUPTED_CODES): the real red of #2515 carries CHECKS_FAILED and gives NO engine event, so a ticket whose draft failed would not go to Rework: fix with tests first is the next PR; (2) a conflict gives no dequeue event: the conflict reaches the engine only as MERGE_CONFLICT from the PR's mergeable state (collector), live read NOT CHECKED; (3) QUEUE_AGAIN executor built (bifrost#64) but not called by anything and no live tick by it. Flips to true only when (1) is fixed and recorded.",
     "real_run": "RED probe, clark#2507 (throw-away test tests/test_zz_mergify_probe_red.py: green on the PR, red only when the head ref starts with mergify/merge-queue/), queued twice 27-11: queued 08:33:14Z -> draft clark#2508 (mergify/merge-queue/83d096690d, 6fd212e2), job 'named tests' failed 08:33:58Z, Mergify left the queue 08:34:02Z, draft closed 08:34:04Z; requeued 08:37:11Z -> draft clark#2509 (mergify/merge-queue/414d43df78, 6817d3ff), job 'named tests' failed 08:38:04Z (log read: AssertionError ... head ref 'mergify/merge-queue/414d43df78', run 45967114976), left 08:38:10Z, closed 08:38:11Z. #2507 never merged (labels queue + dequeued). The bot comment payload: state dequeued, dequeue_reason code CHECKS_INTERRUPTED (checks: Tests passed, then Scan); 'Tests passed' never reported a fail on the draft (run cancelled when the draft closed). Read by the PR author and the reader (gh api).",
     "step3_run": "GREEN probe, clark#2507 (green version of the probe test): Mergify re-queued it itself 08:49:31Z (rule 'Queue PRs labelled queue') -> draft clark#2510 (cdaca924) Tests passed PASS -> #2507 MERGED 09:14:52Z by Mergify, merge commit 3c797b05, tree 95fa41b5 = the draft's tree; draft closed 09:14:59Z; label queued removed 09:14:58Z. About 25 min in the queue. Scan failed on the draft (not required). Read by the PR author (gh api, 13:15 Dubai).",
     "gate_note": "READ (not seen live) 27-11 14:44 Dubai: in clark .github/workflows/tests.yml the gate job 'Tests passed' has `if: !cancelled()` and `test \"$TESTS\" = \"success\"`: a needed job that ends 'cancelled' while the run itself is not cancelled still runs the gate, which then FAILS, so Mergify sees a failed 'Tests passed' (not CHECKS_INTERRUPTED) and the engine reads MERGE_FAILED red (-> Rework), not interrupted. A cancelled whole run posts no gate (= interrupted, as on clark#2507). Checked against the last 100 completed Tests runs of clark (35 cancelled, 5 failure): no run had a cancelled job in a run that was not cancelled, and no failed job shows a runner-loss signature, so NOT SHOWN that a real run can do it. Possible causes NOT CHECKED: a job hitting its timeout-minutes (the 3.x tests job has 90) and a reclaimed runner. The required checks bifrost-closes-guard, bifrost-point-map, bifrost-test-exists (and bifrost-release-label) are made by .github/workflows/bifrost-checks.yml (workflow 'Bifrost checks', pull_request and merge_group, report-only header).",
@@ -105,6 +105,80 @@
     "at": "27-11-2026 11:43 Dubai",
     "output": "Ran 1 test | OK"
    }
+  },
+  {
+   "id": "P7-05",
+   "what": "a MERGE_FAILED event (reason conflict, built by merge_path.merge_failed) moves a ticket in Ready to Merge (stage 4 active) to Rework (state 4R) in decider.decide. LIMIT: one pure decider step on a hand-built state; no ledger, no gateway, no tick. The same test also asserts the fix read is the fix diff only (whole_pr false), which is P7-06, not P7-05. The full conflict path from a PR read to Rework in the ledger is P7-12 (done.json D2), not this item.",
+   "command": "cd engine && python3 -m unittest tests.test_p7_05_06_rework -k test_4",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P7-07",
+   "what": "the feature-change command (bifrost.feature_change_cmd): a dry run writes nothing and names the notice (the lead and the owner); --apply queues exactly one FEATURE_CHANGE_NEEDED envelope in the ledger outbox, and the gateway replay applies it (1 applied, 0 rejected) and holds the row (stage 4, sub_state rework, work_state hold) with why and head_sha recorded; the same report twice is one envelope; refused with nothing written for: empty or missing reason, a person's name, a decider role (owner), a non-numeric row, a row not in the ledger, a row not in Rework, a short head; a missing ledger file is NOT CHECKED (exit 2) and is not created. LIMIT: this proves the hold and the notice to the lead and the owner; it does NOT prove the later decision (back to the build lead, or a new Backlog ticket) nor that only the lead or the owner may decide (the decision half is done.json D7, tests.test_p7_slice2 -k test_4); the real delivery of the notice is not tested (outbox row only, temp ledger, no network).",
+   "command": "cd engine && python3 -m unittest tests.test_p7_07_feature_change",
+   "expected": "Ran 5 tests, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P7-08",
+   "what": "tick step 'rework alerts' on a temp ledger: a Rework ticket on hold for exactly 24 h queues nothing, 24 h + 1 s queues one DECISION_WAITING_24H to the Head for that ticket, 24 h - 1 s queues nothing (boundary asserted both sides); the same hold ticked again is still one message; a ticket that left Rework sends nothing and a new hold is a new key (2 messages in all); a ticket not in Rework is not read; the queued message is accepted by the gateway replay (1 applied, 0 rejected). LIMIT: only held Rework tickets are tested for the 24 h rule (hold.since is the clock); a ticket in Rework without a hold is not tested for 24 h; clock is the --now argument, not real time; delivery to the Head beyond the outbox row is not tested. The over-5 count is P7-09 (separate item).",
+   "command": "cd engine && python3 -m unittest tests.test_p7_08_09_alerts_step -k test_1 -k test_2 -k test_4 -k test_5 -k test_6 -k test_7",
+   "expected": "Ran 6 tests, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P7-09",
+   "what": "tick step 'rework alerts' on a temp ledger: 5 tickets in Rework queue nothing; a sixth queues exactly one REWORK_QUEUE_OVER_LIMIT to the Head with count 6 (threshold asserted at 5 quiet, 6 loud). LIMIT: only the 5 to 6 step is tested (no 7 or more, no drop back under 5 and rise again); the once-per-state dedupe is tested only for the 24 h alert (P7-08 test_4), not for the over-limit alert; the 24 h rule is P7-08.",
+   "command": "cd engine && python3 -m unittest tests.test_p7_08_09_alerts_step -k test_3",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P7-01",
+   "what": "Reused: Mergify (approved 24-11) with the queue rule, and the Dum-E label op shape (issue.label.add) the engine uses; NO test shows the TOWER dume_consumer.py itself (it is in the tower, not in clark or bifrost)",
+   "command": "cd ~/dev.env/clark && git fetch -q origin && git checkout -q origin/main && ~/wo/loadgate.sh -p 70 python3 dev/run_tests.py test_mergify_config_1581 && cd ~/work/bifrost-2.0/engine && python3 -m unittest tests.test_p7_02_queue_label",
+   "expected": "clark: 1 file passed (4 tests, pins .mergify.yml queue_conditions = label queue, base main, -draft, Tests passed, bifrost-closes-guard, bifrost-point-map, bifrost-test-exists; merge_conditions the four checks; merge_method merge; batch_size 1; pull_request_rule queues label queue). bifrost: OK, 8 tests. Read of the TOWER dume_consumer op_label itself: no test: needs a test in the tower repo",
+   "passes": false,
+   "checked": null,
+   "real_run": "clark#2507 and #2515 were queued by Mergify's rule 'Queue PRs labelled queue' and merged by Mergify (merge commits 3c797b05, d7648cf0); records in done.json D1 and D2 (real_run, step3_run, red_run_2) and ~/ag/handover/d1-real-27-11. Config read: clark origin/main .mergify.yml lines 3-33."
+  },
+  {
+   "id": "P7-03",
+   "what": "Mergify's combined run (draft PR, branch mergify/merge-queue/*) = the full Ubuntu suite once; the scan runs on the draft too but is NOT a queue condition",
+   "command": "cd ~/dev.env/clark && git fetch -q origin && git checkout -q origin/main && ~/wo/loadgate.sh -p 70 python3 dev/run_tests.py test_workflow test_tests_yml_label_does_not_cancel test_mergify_config_1581 test_bifrost_merge_group",
+   "expected": "4 files passed, 0 failed. They pin: tests.yml plan sets FULL=1 for branch mergify/merge-queue/ (test_workflow.py:86), a label event never cancels a run (cancel-in-progress only for a non-label pull_request event), batch_size 1. NOT PROVEN by any test: 'the scan runs once' (scan.yml is gated by vars.CLARK_PUBLIC_SCAN and is not in queue_conditions: on the real draft clark#2510 Scan FAILED and the PR still merged) and 'Mac non-blocking' on the draft (plan gives no macOS for that branch, read at tests.yml:128-129, no test). no test: needs a clark test that pins scan.yml on pull_request and its absence from queue_conditions, or a decision that the scan is advisory",
+   "passes": false,
+   "checked": null,
+   "real_run": "draft clark#2510 (head cdaca924, branch mergify/merge-queue/*), run recorded in ~/ag/handover/d1-real-27-11/commit_checks_cdaca924.out: ten Ubuntu 3.x shards 1/10..10/10 all success (started 08:49:53Z, last finished 09:14:19Z), Mac shards and Mac smoke 'skipped', 'Tests passed' success 09:14:26Z, Scan failure 08:50:10Z (not required). Merged 09:14:52Z."
+  },
+  {
+   "id": "P7-02",
+   "what": "the engine orders the queue label and records the order in the ledger with the Dum-E request; Dum-E adds the label, the engine adds nothing itself (outbox row only, nothing sent offline)",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_02_queue_label",
+   "expected": "OK, 8 tests, 0 failures, 0 errors (QUEUE_LABEL_ORDERED with the label-add request, one order per ticket and head, none for Rework/hold/other stage). LIMIT: offline; the real Dum-E adding the label on a live PR is not covered.",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P7-12",
+   "what": "conflict to Rework: a queued open PR read with mergeable false and dirty is one MERGE_CONFLICT line, which reaches the engine as MERGE_FAILED and moves a ticket in Ready to Merge to Rework (4R); mergeable none, clean, closed, merged or malformed reads give no conflict; a ticket in Rework gets no new queue order",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_12_conflict tests.test_p7_d2_conflict",
+   "expected": "OK, 12 tests, 0 failures, 0 errors (3 in test_p7_12_conflict, 9 in test_p7_d2_conflict). LIMIT: fixtures only, no network; does not prove a real GitHub conflict on a live queued PR (see D2 conflict_run for the real read), and the CHECKS_FAILED red path is a different D2 gap.",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P7-04",
+   "what": "Mergify merges exactly the sha it tested: the engine flags a MERGED with no tested draft, a merged tree that differs from the tested tree, a head changed after the test, a merge judged against another queue run, or a pass of another ticket",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_04_tested_sha",
+   "expected": "OK, 6 tests, 0 failures, 0 errors. LIMIT: the engine judges the merge after the fact (flags outside_pipeline and sha_mismatch); it does not prove Mergify itself merges only the tested sha, and no live merge is replayed here (D1 real run covers one).",
+   "passes": false,
+   "checked": null
   }
  ]
 }

@@ -7,7 +7,7 @@ Change summary:
 1. Pre-CI (`dev/tools/pre_ci.py`) is the Build verify step and the Build exit gate; CI no longer runs at Build exit. New phase P12 builds pre-CI and reshapes clark CI (named + affected tests per push, full suite once in the Mergify run, newest Python + 3.9 compile check, nightly in its own group, flaky-twice quarantine).
 2. XState 5.33.4 runs as a script per decision (`node decide.mjs`, batch mode for replays), no worker; one pinned Node version on every box (new P0 task); Bifrost gets its own CI workflow; code for old engine log versions is deleted.
 3. QA: the reader never reruns green tests, paperwork findings are notes, delta read on new commits, no read for a computed merge of main; results carry run id and finish time, newest per head wins; by-eye = fresh agent screenshots at 1400 and 900, no Argos.
-4. Release: cuts at 12:00 and 00:00 Dubai only if at least 5 user-visible merges ("cut now" for hotfixes), on the newest sha green in a Mergify run; no Tests on push to main, no second release suite, no rehearsal, no engine shadow run; signing deferred. P7 owner: Thor and Vision (backup Jarvis).
+4. Release: cuts at 12:00 and 00:00 Dubai only if at least 5 user-visible merges ("cut now" for hotfixes), on the newest sha green in a Mergify run; no Tests on push to main, no second release suite, no rehearsal of the live cutover, no engine shadow run (one exception: the release-cut rehearsal of P8 D8 with a non-v tag `rehearsal-<n>`, never published, ruled 27-11 and relayed by the head 19:41 and 19:55; it writes a real `rehearsal-<n>` ref and a real draft release, only publish is blocked, and the builder ticks no done.json item); signing deferred. P7 owner: Thor and Vision (backup Jarvis).
 5. Dum-E collector and drift work (P9a, P9b): hold LIFTED by Alan 26-11 23:44 ("build and fix switch from keeper asap"). Until P9a is wired, P5, P6, P8 and P10 are tested against recorded GitHub fixtures.
 
 26-11-2026 Dubai. Sonnet helper for Wanda. Reuse: docs/reuse-map.md; copied files and origins: docs/copied-files.tsv.
@@ -51,7 +51,7 @@ Goal: the repo builds and tests the same way on every machine, with one Node ver
 - [ ] P0-01 Reused: engine/ as copied (OLD master 21c0664), run_tests.py, xstate lock.
 New:
 - [ ] P0-02 .gitignore (node_modules, __pycache__).
-- [ ] P0-03 **Bifrost's own CI workflow** on Ubuntu (newest released Python, the pinned Node, `npm ci --ignore-scripts`, run_tests.py).
+- [ ] P0-03 **Bifrost's own CI workflow** on Ubuntu (Python 3.x as pinned in the workflow, the pinned Node from .nvmrc, `npm ci --ignore-scripts`, run_tests.py; pinning an exact newest Python version is not done).
 - [ ] P0-04 agents never hand-run the engine suite.
 - [ ] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
 - [ ] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
@@ -60,7 +60,7 @@ Done boxes:
 - [x] P0-07 Done 1 (done.json D1): CI job on Ubuntu: `python3 run_tests.py` exit 0, 0 failed.
 - [x] P0-08 Done 2 (done.json D2): `bash engine/smoke.sh` prints `SMOKE OK`.
 - [x] P0-09 Done 3 (done.json D3): the 9 macOS-only failures (non-UTF-8 and over-long file names) pass on Ubuntu or are marked skip-on-darwin with the reason.
-- [ ] P0-10 Done 4 (done.json D4): `node --version` gives the pinned version on the Mac, the tower, each lead box and in CI (output of each recorded).
+- [x] P0-10 Done 4 (done.json D4): `node --version` gives the pinned version on the Mac, the tower, each lead box and in CI (output of each recorded).
 
 ## P1 Ledger, event store and the Dum-E gateway (CP) · L · Builder Stark · reader/tester Wanda · needs: P0
 Goal: one append-only event ledger, one writer (Dum-E), nothing lost in an outage.
@@ -91,7 +91,7 @@ Done boxes:
 
 ## P2 State engine: the transition list, decide.mjs (CP) · L · Builder Cap · reader/tester Parker · needs: P1
 Goal: every arrow of the design, and nothing else, decided by XState 5.33.4 run as a script per decision.
-- [ ] P2-01 Reused: machine.mjs, generate.mjs, xengine.py, routes.mjs, diagram.mjs, common.py, cli.py (changes). Dropped here: worker.mjs (replaced by decide.mjs), core.mjs, rulesets/*.json (8 gate files), the gate and parts tests.
+- [ ] P2-01 Reused (all exist): machine.mjs, generate.mjs, xengine.py, routes.mjs, diagram.mjs, common.py, cli.py (changes). Added: decide.mjs (replaces worker.mjs). The old files worker.mjs, core.mjs, rulesets/*.json (8 gate files) and the gate and parts tests are kept while they have users; dropping them is a later row (P2-18).
 New:
 - [ ] P2-02 **`decide.mjs`**: Python calls `node decide.mjs` with the stored state and the event on stdin, gets back the next state or a refusal.
 - [ ] P2-03 a batch mode takes many events in one call for replays.
@@ -101,7 +101,7 @@ New:
 - [ ] P2-07 GitHub fact recorded with OUTSIDE_PIPELINE.
 - [ ] P2-08 HEAD_CHANGED voids that head's results, with CI rerun on every new head, a delta read only on the new commits, and no new read when the engine computes the head is only a merge of main.
 - [ ] P2-09 work-state active/hold/escalated.
-- [ ] P2-10 cli `pickup` (Alan, or a logged Jarvis relay quoting Alan).
+- [ ] P2-10 cli `pickup`: argument gate only (owner event with no relay, or a logged relay quoting the owner; a row id and a stage 0 to 6). The move itself is BUILD_ENTRY_CHECKED (T05 to T07), not a PICKUP_REQUESTED row (ruling 27-11 19:54).
 Done boxes:
 - [x] P2-11 Done 1 (done.json D1): one test per transition row, generated from the file: count = rows
 - [x] P2-12 Done 2 (done.json D2): `node engine/xstate/routes.mjs` → every state reachable, the only end states are 6 Released and Reverted after release
@@ -110,6 +110,7 @@ Done boxes:
 - [x] P2-15 Done 5 (done.json D5): diagram regenerated and equal to the checked-in file
 - [x] P2-16 Done 6 (done.json D6): a batch of N events gives the same states as N single calls, and no node process is left running after a call
 - [x] P2-17 Done 7 (done.json D7): xengine refuses to run on a Node version other than the pinned one.
+- [ ] P2-18 drop worker.mjs, core.mjs, the 8 gate rulesets and the gate and parts tests together with rulesets.py and engine_gate.py users, one PR, readers
 
 ## P3 Rules file and the hourly sweep (CP) · M · Builder Stark · reader/tester Wanda · needs: P2
 Goal: one rules file drives every HOURLY_TICK; sweeps never write.
@@ -179,9 +180,9 @@ New:
 - [ ] P5-02 six entry checks (queue order, dependencies merged, file clash against open PR diffs, freshness 7 days, one owner, hash match).
 - [ ] P5-03 branch order to Dum-E (`row-<id>` from latest main).
 - [ ] P5-04 build verify = pre-CI, at most 3 rounds.
-- [ ] P5-05 five measures by script every 2 h.
+- [x] P5-05 five measures by script every 2 h. (done.json D5, D6)
 - [ ] P5-06 +2 reassign, +4 or later stop (bundle, delete branch, back to 1; second stop → 0).
-- [ ] P5-07 8 h hard stop.
+- [x] P5-07 8 h hard stop. (done.json D6)
 - [ ] P5-08 3-round limit.
 - [ ] P5-09 exit check: done signal, named tests in the change, tests-first proof on the base sha, **pre-CI green on that exact head** (Ready for QA refused until it is), scan clean.
 - [ ] P5-10 **CI does not run at Build exit.**
@@ -224,7 +225,7 @@ New:
 - [ ] P7-09 over 5 in Rework → Jarvis.
 - [ ] P7-10 Mergify config in clark is a guarded file: Alan's go needed.
 Done boxes:
-- [ ] P7-11 Done 1 (done.json D1): on a test repo: green PR merged by Mergify at the tested sha, MERGED recorded with the merge sha
+- [x] P7-11 Done 1 (done.json D1): on a test repo: green PR merged by Mergify at the tested sha, MERGED recorded with the merge sha
 - [ ] P7-12 Done 2 (done.json D2): conflict → Rework
 - [x] P7-13 Done 3 (done.json D3): a fix touching a new file → refused.
 
@@ -261,6 +262,7 @@ Done boxes:
 - [ ] P9a-05 Done 1: recorded GitHub fixture stream replayed twice → identical ledger
 - [ ] P9a-06 Done 2: a revert PR is linked to its row
 - [ ] P9a-07 Done 3: a force-push gives HEAD_CHANGED.
+- [ ] P9a-05b Follow-up to P9a-05 (owner Cap or Wanda): the rejected table grows 7 rows per replay pass (non-envelope lines refused each pass); stop recording them again. Pinned by tests.test_p9a_replay_ledger test_known_gap_refused_lines_are_recorded_again.
 
 Open question P9a-Q1 | OPEN | owner of the ruling: the plan owner | open question, not a build
 - Question: owner and release on a LIVE new ticket. The live collector's TICKET_CREATED carries no owner and no release (collector.py:221 gives ticket, actor, evidence, title, body, labels, time only); the seed path does carry them (seed.py: release kept in the state, owner in the event body). So a ticket created live has neither in the ledger until something writes them.
@@ -287,10 +289,10 @@ New:
 - [ ] P10-04 board Status/Release written only by Dum-E's mirror.
 Done boxes:
 - [ ] P10-05 Done 1 (done.json D1): `views_check.py` exit 0 on the new source
-- [ ] P10-06 Done 2 (done.json D2): a side-by-side of 20 rows shows the same fields.
-- [ ] P10-07 Done 3 (done.json D3): the panel has one line per check (pass / fail / not checked, head, Dubai time) built from QA_CHECK_RESULT events the REAL writer path wrote (qa.ci_result, qa._env, the gateway). Proved on a small ledger by tests.test_p10_real_events -k test_a_real_ci_pass; the REAL-VIEW part (the same lines on the views built from the tower's ledger) waits for the first real QA_CHECK_RESULT in that ledger: until then a ticket with no check event shows "not checked" (views_build.NC; tests.test_p10_k4_fresh_27_11 test_d3), never a pass.
+- [x] P10-06 Done 2 (done.json D2): a side-by-side of 20 rows shows the same fields.
+- [x] P10-07 Done 3 (done.json D3): the panel has one line per check (pass / fail / not checked, head, Dubai time) built from QA_CHECK_RESULT events the REAL writer path wrote (qa.ci_result, qa._env, the gateway). Proved on a small ledger by tests.test_p10_real_events -k test_a_real_ci_pass; the REAL-VIEW part (the same lines on the views built from the tower's ledger) waits for the first real QA_CHECK_RESULT in that ledger: until then a ticket with no check event shows "not checked" (views_build.NC; tests.test_p10_k4_fresh_27_11 test_d3), never a pass.
 - [ ] P10-08 Done 9 (done.json D9): the panel history lists MERGE_DEQUEUED and MERGE_INTERRUPTED (views_build.HISTORY_EVENTS), with actor and Dubai time, and a hold in history, for a ticket whose events came from the engine's merge path. Proved on a small ledger by tests.test_p10_k4_fresh_27_11 -k test_d9 (exists on main; run by me 27-11: 1 test OK). REAL-VIEW part: waits for the first such event in the tower ledger (collector P9a): until then the history shows none, never a made-up line.
-- [ ] P10-09 Done 11 (done.json D11): release rows carry the owner of a passed entry check (BUILD_ENTRY_CHECKED pass) or of a later BUILD_REASSIGNED, kept after QA and merge. Proved on a small ledger by tests.test_p10_real_events -k test_the_owner_of_a_passed_entry_check; REAL-VIEW part: the owner column of the 535-row release view is empty for 398 rows today (read 27-11 ~16:54, owner empty 398, hold 7) because the tower ledger holds no claim events for them: filling it needs real claim events, not a view change.
+- [x] P10-09 Done 11 (done.json D11): release rows carry the owner of a passed entry check (BUILD_ENTRY_CHECKED pass) or of a later BUILD_REASSIGNED, kept after QA and merge. Proved on a small ledger by tests.test_p10_real_events -k test_the_owner_of_a_passed_entry_check; REAL-VIEW part: the owner column of the 535-row release view is empty for 398 rows today (read 27-11 ~16:54, owner empty 398, hold 7) because the tower ledger holds no claim events for them: filling it needs real claim events, not a view change.
 
 ## P11 Cutover (CP) · S · Builder Stark (coordination Wanda; Keeper cron Jarvis) · reader/tester Wanda · needs: all above (incl. P9a and P9b, on hold)
 Goal: the new ledger is the truth.
@@ -299,7 +301,7 @@ New:
 - [ ] P11-02 rebuild the ledger.
 - [ ] P11-03 every Active Sprint item starts at 0 Backlog.
 - [ ] P11-04 switch.
-- [ ] P11-05 old NATS ledger read-only. No rehearsal and no engine shadow run (cut by the design).
+- [ ] P11-05 old NATS ledger read-only. No cutover rehearsal and no engine shadow run (cut by the design); the one release-cut rehearsal of P8 D8 (non-v tag) is allowed by the 27-11 ruling; it writes a real `rehearsal-<n>` ref and a real draft release, only publish is blocked, no done.json tick by the builder.
 Done boxes:
 - [ ] P11-06 Done 1: the live import gives the same row count as the Active Sprint list
 - [ ] P11-07 Done 2: `rebuild` equals live
@@ -322,7 +324,7 @@ Open question P11-Q2 | OPEN | owner of the ruling: the plan owner | open questio
 - Owner: the plan owner. Ruling: none yet.
 
 ## Cut from the plan (design, "Not in Bifrost 2.0")
-Engine shadow run and cutover rehearsal; nightly mutation sweeps and oracle; hostile tests on every read; the Mac 10-times repeat job; done-checks by hand for split rows; a second release suite on the cut commit; Argos screenshots; Python 3.9 test shards; Tests on every push to main.
+Engine shadow run and cutover rehearsal (the P8 D8 release-cut rehearsal with a non-v tag is the one exception, ruling 27-11: it writes a real `rehearsal-<n>` ref and a real draft release, only publish is blocked, no done.json tick by the builder); nightly mutation sweeps and oracle; hostile tests on every read; the Mac 10-times repeat job; done-checks by hand for split rows; a second release suite on the cut commit; Argos screenshots; Python 3.9 test shards; Tests on every push to main.
 
 ## Risks
 1. The 3,000 copied tests mostly cover the old 8-gate machine; once P2 replaces core.mjs the reusable share is the store layer. Keep a count of tests dropped per phase.

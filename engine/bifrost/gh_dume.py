@@ -77,3 +77,36 @@ class DumeGh:
             raise DumeGhError("not a Mergify comment with the requeue box ticked: not edited")
         self._call("issue.comment.edit", repo, comment_id, {"body": body})
         return {"id": comment_id}
+
+    def label_add_request(self, repo, number, key, requester="engine", reason=""):
+        """P7-02: the Dum-E request that adds the label `queue` to a PR (op issue.label.add, target the PR number, payload {"labels": ["queue"]}: the shape of op_label in tower/dume_consumer.py).
+        Built and returned, never sent: this method makes no call. The sender (dume_queue.request) adds the time."""
+        if not isinstance(repo, str) or repo not in self.repos:
+            raise DumeGhError("repo %r is not one this adapter serves" % (repo,))
+        if not isinstance(key, str) or not key.strip():
+            raise DumeGhError("no request key")
+        return {"v": 1, "key": key, "op": "issue.label.add", "repo": self.repos[repo], "target": str(_int(number, "PR number")), "payload": {"labels": ["queue"]},
+                "requester": requester, "reason": reason}
+
+    def field_request(self, repo, item, field, value, requester="ledger_sync", project=3):
+        """P10 D7: the Dum-E request of op project.field.set (target "0", payload {project, item_id, field, value}: the shape of op_field_set in tower/dume_consumer.py, names not ids).
+        Built, never sent. Dum-E allows requester ledger_sync for this op."""
+        if not isinstance(repo, str) or repo not in self.repos:
+            raise DumeGhError("repo %r is not one this adapter serves" % (repo,))
+        if not all(isinstance(x, str) and x.strip() for x in (item, field, value)):
+            raise DumeGhError("project.field.set needs item, field and value as text")
+        return {"v": 1, "op": "project.field.set", "repo": self.repos[repo], "target": "0", "payload": {"project": project, "item_id": item, "field": field, "value": value}, "requester": requester}
+
+    def field_set(self, repo, item, field, value):
+        """Sends project.field.set once (requester ledger_sync) and returns the reply time (whole seconds, the reply's `ts`). A reply without a time is an error: nothing is recorded on a guess."""
+        req = self.field_request(repo, item, field, value)
+        try:
+            r = self.transport(req["op"], {"repo": req["repo"], "target": req["target"], "payload": req["payload"], "requester": req["requester"]})
+        except Exception as e:
+            raise DumeGhError("project.field.set: transport %s: %s" % (type(e).__name__, e)) from e
+        if not isinstance(r, dict) or r.get("status") not in OK:
+            raise DumeGhError("project.field.set: Dum-E did not answer done: %s" % (str(r.get("detail") or r.get("status") if isinstance(r, dict) else r)[:80]))
+        ts = r.get("ts")
+        if type(ts) is not int or ts < 1:
+            raise DumeGhError("project.field.set: reply has no whole-second time")
+        return ts

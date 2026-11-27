@@ -310,7 +310,7 @@ class D8Outbox(Case):
         self.assertEqual(len(lines), 1, lines)                         # one line for the queue, not one per item
         self.assertEqual(self.alerts, lines)
         self.assertRegex(lines[0], r"outbox: 2 of 3 waiting more than 15 min, the oldest 40 min")
-        self.assertIn("Wanda", lines[0])
+        self.assertTrue(lines[0].startswith("Dum-E queue alert for the head: outbox: "), lines[0])
         self.assertNotIn("\n", lines[0])
         self.assertEqual(self.gw.watch(), [])                          # told once while it lasts
         self.assertEqual(len(self.alerts), 1)
@@ -628,6 +628,7 @@ class N16ReviewFindings(Case):
         self.assertEqual(self.n("event_log"), 2)
         self.assertEqual(len(self.alerts), 1)
         self.assertIn("backup", self.alerts[0])
+        self.assertTrue(self.alerts[0].startswith("Dum-E backup alert for the head: the backup "), self.alerts[0])
 
     def test_an_alert_that_could_not_be_sent_is_sent_at_the_next_watch(self):
         sent = []

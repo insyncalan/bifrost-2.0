@@ -1,6 +1,6 @@
 """P9b S7: the hourly script for Dum-E's box. SHADOW ONLY (Keeper stays on): it reads GitHub and project #3 (GET, and one read-only GraphQL query), runs bifrost.drift_job.run_hour
 against its own ledger file, and writes every order and alert to the shadow file. It never writes the board and holds no token of its own: the token is read from the
-environment (BIFROST_GH_TOKEN, scopes: repo read, project read). http(method, url, headers, data) -> (status, etag, body) is injected (tests); the real one is urllib.
+environment: BIFROST_GH_TOKEN (lead-read: repo reads) and BIFROST_PROJECT_TOKEN (project-board: ONLY the project #3 query, GraphQL and its REST failover). http(method, url, headers, data) -> (status, etag, body) is injected (tests); the real one is urllib.
 A merge the Events API names is read once more (P9a): the PR (who merged), the merge commit's tree, EVERY changed file, and, when the Mergify bot merged it, the merge queue's
 draft (its head, tree and the "Tests passed" run on it). The merge is handed on as ledger events (bifrost.merged.envelope: MERGED, and MERGE_FACTS with what was read); a fact
 not read is null, and a merge not read whole is read again each hour for MERGE_RETRY_HOURS (state["merges"]), each fuller read a new MERGE_FACTS event.
@@ -47,19 +47,22 @@ def _select_name(v):
 
 
 class Transport:
-    def __init__(self, http, token, repos, owner, project, state, plan_repo=None, now=time.time):
+    def __init__(self, http, token, repos, owner, project, state, plan_repo=None, now=time.time, project_token=None):
         self.http, self.repos, self.owner, self.project, self.state, self.now = http, repos, owner, project, state, now      # now: the clock of the retry of an owed merge
         self.plan_repo = plan_repo or owner + "/clark-plan"      # a ledger row N is clark-plan #N: an issue of another repo has no row (Parker 27-11)
-        self.h = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}
+        self.h = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}      # the lead-read token: every repo read
+        self.hp = {"Authorization": "Bearer " + project_token, "Accept": "application/vnd.github+json"} if project_token else None      # the project-board token: ONLY the project #3 query
         self.poller = EtagPoller(self._get, state.get("etags"))
 
     def _get(self, path, headers):
         return self.http("GET", API + path, dict(self.h, **headers))
 
     def _board_graphql(self):
+        if self.hp is None:
+            raise OSError("no BIFROST_PROJECT_TOKEN: the board is not read")
         out, after = [], None
         for _ in range(MAX_PAGES):
-            st, _, body = self.http("POST", API + "/graphql", self.h, {"query": QUERY, "variables": {"owner": self.owner, "n": self.project, "after": after}})
+            st, _, body = self.http("POST", API + "/graphql", self.hp, {"query": QUERY, "variables": {"owner": self.owner, "n": self.project, "after": after}})
             if st != 200 or not body or body.get("errors"):
                 raise OSError("graphql status %s" % st)
             items = body["data"]["user"]["projectV2"]["items"]
@@ -73,7 +76,9 @@ class Transport:
     def _board_rest(self):
         """The failover reads ONE page: GitHub's Projects REST list pages by cursors in the Link header, which this transport does not read (NOT CHECKED against the docs
         answer). A full page (100) may be a cut board: not read in full -> OSError -> board None."""
-        st, _, body = self.http("GET", API + "/users/%s/projectsV2/%s/items?per_page=100" % (self.owner, self.project), self.h)
+        if self.hp is None:
+            raise OSError("no BIFROST_PROJECT_TOKEN: the board is not read")
+        st, _, body = self.http("GET", API + "/users/%s/projectsV2/%s/items?per_page=100" % (self.owner, self.project), self.hp)
         if st != 200 or body is None:
             raise OSError("rest status %s" % st)
         if len(body) >= 100:
@@ -245,7 +250,10 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
         state = {}
     if a.after_outage:
         state["etags"] = {}
-    tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now)
+    project_token = env.get("BIFROST_PROJECT_TOKEN")
+    if not project_token:
+        print("NOT CHECKED: BIFROST_PROJECT_TOKEN is not set: the board is not read", file=sys.stderr)
+    tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now, project_token=project_token)
     with shadow_sink.Sink(a.shadow) as sh:
         emit = sh.emit
         gw = dume.Gateway(a.ledger, now=lambda: int(now()), alert=emit)

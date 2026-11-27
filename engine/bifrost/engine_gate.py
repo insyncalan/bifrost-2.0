@@ -3,7 +3,8 @@ Give it to the gateway: Gateway(path, decide=engine_gate.decide). The P1 stand-i
 
 An event whose kind is a row of rules/transitions.json is a MOVE: the engine decides it. Its no (no row for this state and event) is dume.Refused, so the
 gateway lists the event in `rejected` and writes nothing else. An event of any other kind is a RECORD (a measure, an order, an escalation line): it is
-written and the ticket's state stays as it was; for a ticket the ledger does not have it is refused. The stage an envelope names is never a move.
+written and the ticket's state stays as it was; for a ticket the ledger does not have it is refused. An outside-pipeline fact (envelope outside_pipeline true) for a ticket with no state is the one exception: decide returns None, the gateway writes the event row
+with the flag and makes no ticket_state (P2-07). The stage an envelope names is never a move.
 Who sent an event is the role of its envelope: the engine is given that as the event's actor, never a name typed in the body.
 An engine that cannot answer (a Node that is not the pinned version, no answer in time, a transition list that cannot be read) raises dume.Unavailable:
 nothing is written, nothing is listed in `rejected`, a queued item stays pending.
@@ -49,6 +50,8 @@ def decide(state, env):
     body, eid, ts = env["event"], dume.event_id(env)[:120], env["ts"]
     if state is not None and not isinstance(state.get("engine"), dict):
         raise dume.Refused(f"event {eid!r}: the stored state of ticket {str(env['ticket'])[:40]} was not written by the state engine: rebuild the ledger with it: refused, nothing was written")
+    if state is None and env.get("outside_pipeline") is True:
+        return None       # P2-07 (design: outside activity is always recorded, never refused): the gateway writes the event row with its flag and makes no ticket state
     after = dict(state) if state else {"stage": 0, "sub_state": None, "work_state": "active", "head": None, "since": ts, "hold": None, "escalated_to": None}
     if env.get("head"):
         after["head"] = env["head"]

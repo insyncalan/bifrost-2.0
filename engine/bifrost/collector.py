@@ -192,7 +192,8 @@ class Collector:
         branch = (c.get("check_suite") or {}).get("head_branch")
         if n and head:
             self.pr_head.setdefault(n, head)      # only fills a gap: a pull_request event names the head, a late check on an older head must not move it back
-        mergify = (c.get("app") or {}).get("slug") == "mergify"
+        # "Tests passed" on a merge-queue draft is run by GitHub Actions (real raw read, clark#2510/#2518, 27-11), not by Mergify's app: the draft's branch says it is the queue's run
+        mergify = (c.get("app") or {}).get("slug") == "mergify" or (name == "Tests passed" and branch is not None and branch.startswith("mergify/merge-queue/"))
         fin = c.get("completed_at")
         cur = self.checks.setdefault(head, {}).get(name)
         stale = bool(cur) and (cur["finished_utc"], cur["run_id"]) > (fin, run)

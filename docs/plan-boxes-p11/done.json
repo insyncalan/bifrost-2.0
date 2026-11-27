@@ -1,0 +1,64 @@
+{
+ "phase": "P11 plan boxes with a test on main",
+ "contract": "docs/implementation-plan.md P11-01, P11-02, P11-03; only the boxes whose code is on origin/main have an item",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "P11-02",
+   "what": "P11-02 rebuild the ledger: the rebuild command makes a NEW ledger file from the event log of a fixture, equal to the original state table, and leaves the input alone",
+   "command": "cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_rebuild_makes_a_new_file_equal_to_the_original_state_and_leaves_the_input_alone",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null,
+   "note": "pins only the rebuild tool (bifrost/ledger_check.py rebuild) on a fixture ledger; it does not pin a rebuild of the live new ledger after the import (that needs the import code, PR 8, held)"
+  },
+  {
+   "id": "P11-07",
+   "what": "rebuild equals live: the ledger file made again from its events (rebuild --out) holds the same state row for every ticket, the same event count and the same checksum as the original, and the original is not written",
+   "command": "cd engine && python3 -W ignore -m unittest tests.test_p11_a4_ledger_checks -k test_rebuild_makes_a_new_file",
+   "expected": "Ran 1 test, OK",
+   "note": "pins rebuild == live on a scratch ledger of 3 tickets and 9 events, filled through the Gateway; the same run on the real new ledger after the import (step B5) needs the live system and is the head of delivery's",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P11-A4a",
+   "what": "P11 step A4 selfcheck: on a good copy of a fixture ledger the selfcheck reports the event count, the ticket count, the state row count and the last applied schema file, finds no gap, duplicate event id, orphan or state difference, exits 0 and writes no byte of the ledger or its backup",
+   "command": "cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_a_good_copy_reports_counts_schema_and_exits_0_without_writing",
+   "expected": "Ran 1 test, OK",
+   "passes": true,
+   "checked": {
+    "head": "629532d (bifrost-2.0 main)",
+    "at": "27-11-2026 22:44 Dubai",
+    "output": "non-builder checker run 27-11 22:44 Dubai on main 629532d: Ran 1 OK. Command: cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_a_good_copy_reports_counts_schema_and_exits_0_without_writing",
+    "limit": "A4 tests use fixture ledgers of 3 tickets, not the shadow ledger; no live run.",
+    "by": "checker (not the builder)"
+   },
+   "note": "pins the selfcheck result and the exit code 0 of the command entry dume.main run in the same process on a fixture of 3 tickets and 9 events; it does not pin the exit code of the real command line started as its own process (only verify-backup has such a test, tests.test_p11_a4_text test_verify_backup_process_exit_codes), and not a selfcheck of the real new ledger after the import (live system, step A4 on the day)"
+  },
+  {
+   "id": "P11-A4b",
+   "what": "P11 step A4 verify-backup: the backup file holds the same number of events and the same content hash as the ledger, the command exits 0 and nothing is written",
+   "command": "cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_the_backup_equals_the_db_by_counts_and_content_hash",
+   "expected": "Ran 1 test, OK",
+   "passes": true,
+   "checked": {
+    "head": "629532d (bifrost-2.0 main)",
+    "at": "27-11-2026 22:44 Dubai",
+    "output": "non-builder checker run 27-11 22:44 Dubai on main 629532d: Ran 1 OK. Command: cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_the_backup_equals_the_db_by_counts_and_content_hash",
+    "limit": "A4 tests use fixture ledgers of 3 tickets, not the shadow ledger; no live run.",
+    "by": "checker (not the builder)"
+   },
+   "note": "pins counts, equal hashes (also equal to the Gateway checksum) and exit code 0 through dume.main in the same process on a fixture of 9 events; the exit codes 0 and 1 of the real command line as its own process are pinned by tests.test_p11_a4_text test_verify_backup_process_exit_codes (run, Ran 1 test, OK), not by this test; it does not cover the real new ledger after the import"
+  },
+  {
+   "id": "P11-A4c",
+   "what": "P11 step A4 rebuild: the rebuild makes a new ledger file from the events of a fixture, with the same state row for every ticket, the same event count and the same checksum as the original, and leaves the input alone",
+   "command": "cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_rebuild_makes_a_new_file_equal_to_the_original_state_and_leaves_the_input_alone",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null,
+   "note": "pins the rebuild tool called as a function with an output file on a fixture of 3 tickets and 9 events (code 0, state rows, event count, checksum, input bytes); it does not pin the exit code of the command line form without --out (the dry rebuild of steps.md A4, tests.test_p11_a4_ledger_checks test_the_command_with_out_and_without checks code 0 in the same process) nor the exit code of the command as its own process, and not a rebuild of the real new ledger after the import"
+  }
+ ]
+}

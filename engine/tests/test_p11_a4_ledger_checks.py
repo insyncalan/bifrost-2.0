@@ -181,6 +181,7 @@ class VerifyBackup(Fixture):
         Path(self.backup).write_bytes(b"\n".join(lines[:5]) + b"\n")                  # three events lost, whole lines
         r = ledger_check.verify_backup(self.db, self.backup)
         self.assertEqual((r["code"], r["db_events"], r["backup_events"]), (1, 9, 5), r)
+        self.assertIn("the ledger holds 9 event(s), the backup 5", "\n".join(r["lines"]), r)           # the sentence steps.md (C2) quotes
         Path(self.backup).write_bytes(data[: len(data) - 40])                         # the last line cut in the middle
         self.assertEqual(ledger_check.verify_backup(self.db, self.backup)["code"], 1)
         self.assertEqual(run(self.db, "verify-backup")[0], 1)
