@@ -1,0 +1,140 @@
+"""P1-07 and P1-08: the hourly run (bifrost.hourly.main) also runs the ledger self-check once per hour (P1-07) and the queue-age watch (P1-08).
+The only alert path the hourly run has is its shadow file (the emit of drift_job); the watch line says 'for the head'. Delivery of that file to Wanda is NOT built here.
+Fixtures: a stub http and a temp ledger. Run: cd engine && python3 -m unittest tests.test_p1_07_08_hourly"""
+import hashlib
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from unittest import mock
+
+from bifrost import dume, hourly, ledger_check
+from tests.test_p1_ledger_gateway import env
+
+T0 = 1_795_000_000 - 1_795_000_000 % 3600 + 60       # a minute into an hour
+HOUR, MIN = 3600, 60
+
+
+def http(method, url, headers, data=None):
+    if url.endswith("/graphql"):
+        return 200, None, {"data": {"user": {"projectV2": {"items": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}}}}}
+    return 200, "e", []
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory(prefix="p107-")
+        self.addCleanup(self.dir.cleanup)
+        d = self.dir.name
+        self.ledger, self.drift, self.shadow, self.state = (os.path.join(d, n) for n in ("l.db", "drift.jsonl", "shadow.jsonl", "state.json"))
+        self.argv = ["--ledger", self.ledger, "--drift-log", self.drift, "--shadow", self.shadow, "--state", self.state]
+        gw = dume.Gateway(self.ledger, now=lambda: T0)
+        gw.append(env())
+        gw.close()
+
+    def run_it(self, now=T0):
+        return hourly.main(self.argv, http=http, env={"BIFROST_GH_TOKEN": "t"}, now=lambda: now)
+
+    def shadow_lines(self):
+        return [json.loads(x) for x in open(self.shadow) if x.strip()]
+
+    def alerts(self, word):
+        return [l for l in self.shadow_lines() if word in json.dumps(l)]
+
+    def break_row(self):
+        con = sqlite3.connect(self.ledger)
+        con.execute("UPDATE ticket_state SET stage = 5")
+        con.commit()
+        con.close()
+
+    def spy(self):
+        return mock.patch.object(ledger_check, "selfcheck", wraps=ledger_check.selfcheck)
+
+
+class SelfCheck(Base):
+    def test_a_selfcheck_runs_once_per_hour(self):
+        with self.spy() as s:
+            self.assertEqual(self.run_it(T0), 0)
+            self.run_it(T0 + 30 * MIN)
+            self.assertEqual(s.call_count, 1)
+            self.run_it(T0 + HOUR)
+            self.assertEqual(s.call_count, 2)
+
+    def test_b_code_0_gives_no_alert_and_one_ok_line(self):
+        self.run_it()
+        self.assertEqual(self.alerts("ALERT"), [])
+        ok = [l for l in self.shadow_lines() if l.get("kind") == "SELFCHECK"]
+        self.assertEqual(len(ok), 1, ok)
+        self.assertTrue(ok[0]["line"].startswith("self-check OK: "), ok)
+
+    def test_c_code_1_gives_one_alert_line_told_once_per_problem_set(self):
+        self.break_row()
+        self.run_it(T0)
+        self.run_it(T0 + HOUR)
+        got = self.alerts("self-check")
+        self.assertEqual([l["kind"] for l in got if l["kind"] == "ALERT"], ["ALERT"], got)
+        self.assertIn("ticket 1712", json.dumps(got))
+        con = sqlite3.connect(self.ledger)
+        con.execute("UPDATE ticket_state SET stage = 6")      # another problem set: told again
+        con.commit()
+        con.close()
+        self.run_it(T0 + 2 * HOUR)
+        self.assertEqual(len([l for l in self.alerts("self-check") if l["kind"] == "ALERT"]), 2)
+
+    def test_d_code_2_is_not_checked_and_never_ok(self):
+        with mock.patch.object(ledger_check, "selfcheck", return_value={"code": 2, "lines": ["not checked: the ledger file x is gone"]}):
+            self.run_it()
+        lines = [l for l in self.shadow_lines() if l.get("kind") == "SELFCHECK"]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0]["line"].startswith("NOT CHECKED: "), lines)
+        self.assertNotIn("OK", lines[0]["line"])
+        self.assertEqual(self.alerts("ALERT"), [])
+
+    def test_e_the_selfcheck_writes_nothing(self):
+        def sha():
+            return {n: hashlib.sha256(open(os.path.join(self.dir.name, n), "rb").read()).hexdigest() for n in sorted(os.listdir(self.dir.name)) if n.startswith("l.db")}
+        gw = dume.Gateway(self.ledger, now=lambda: T0)
+        try:
+            before = sha()
+            from bifrost import hourly_checks
+            hourly_checks.run(gw, self.ledger, {}, T0, lambda o: None)
+            self.assertEqual(before, sha())
+        finally:
+            gw.close()
+
+
+class Watch(Base):
+    def old_item(self):
+        e = env(sid="q-old")
+        del e["seq"]
+        dume.queue_out(self.ledger, e, T0 - 20 * MIN)
+
+    def test_f_an_item_older_than_15_min_gives_one_alert_line_not_repeated_next_hour(self):
+        self.old_item()
+        with mock.patch.object(dume.Gateway, "replay", lambda self: None):      # keep the item waiting: the queue is not drained in this test
+            self.run_it(T0)
+            self.run_it(T0 + HOUR)
+        got = self.alerts("queue alert")
+        self.assertEqual(len(got), 1, got)
+
+    def test_g_a_failed_alert_send_is_retried_next_hour(self):
+        self.old_item()
+        real, calls = hourly.shadow_sink.Sink.emit, []
+
+        def flaky(sink, o):
+            if isinstance(o, str) and "queue alert" in o:
+                calls.append(o)
+                if len(calls) == 1:
+                    raise OSError("send failed")
+            return real(sink, o)
+        with mock.patch.object(dume.Gateway, "replay", lambda self: None), mock.patch.object(hourly.shadow_sink.Sink, "emit", flaky):
+            self.assertEqual(self.run_it(T0), 0)
+            self.assertEqual(len(calls), 1)
+            self.run_it(T0 + HOUR)
+        self.assertEqual(len(calls), 2, calls)
+        self.assertEqual(len(self.alerts("queue alert")), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

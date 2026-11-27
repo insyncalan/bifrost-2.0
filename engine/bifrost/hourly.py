@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import dume, drift_job, feed, github_lines, live_reads, merged, seed, shadow_sink
+from . import dume, drift_job, feed, github_lines, hourly_checks, live_reads, merged, seed, shadow_sink
 from .collector import _DRAFT_TITLE, MAX_FILES, MERGIFY_BOT, Collector, EtagPoller, rest_pr_item
 from .merge_path import COMBINED
 
@@ -348,6 +348,8 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
             hour = int(now()) // drift_job.HOUR
             mine = [l for l in (json.loads(x) for x in open(a.drift_log, encoding="utf-8") if x.strip()) if l.get("kind") == "shadow" and l.get("hour") == hour]
             print(drift_job.summary_line(drift_job.counts_by_kind(mine) + res["kinds"]))
+            for why in hourly_checks.run(gw, a.ledger, state, now(), emit):
+                print(why, file=sys.stderr)
         finally:
             gw.close()
         sh.run_record(int(now()), 0)      # one line per run that finished (exit 0); a run that stopped on an error leaves none
