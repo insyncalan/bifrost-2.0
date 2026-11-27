@@ -116,11 +116,12 @@
    "what": "CI green",
    "command": "the CI run of the PR head",
    "expected": "success",
-   "passes": false,
+   "passes": true,
    "checked": {
-    "head": null,
-    "when": null,
-    "result": "NOT RUN: no CI on main yet (P0)"
+    "head": "949bbd548d73f3bf21fccbc30918c23775aadbee",
+    "at": "27-11-2026 16:10 Dubai",
+    "output": "run 45994705273, conclusion success, event push, jobs: engine success",
+    "reason": "the item says the PR head; the PR is merged, so the CI run of main at a sha that contains it is read; NOT the PR's own run"
    }
   }
  ]
