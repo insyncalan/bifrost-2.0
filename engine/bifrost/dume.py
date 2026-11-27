@@ -308,7 +308,8 @@ class Gateway:
             after = self._decide(self._stored(t), dict(env, seq=seq))
             self.con.execute(_PUT_EVENT, _event_row(env, seq))
             self._between(env)
-            self.con.execute(_PUT_STATE, _row(t, seq, after))
+            if after is not None:                                      # None: an outside-pipeline fact for a ticket with no state: the event is the record, no ticket row (P2-07)
+                self.con.execute(_PUT_STATE, _row(t, seq, after))
             self.con.execute("RELEASE one_event")
         except Exception as e:                                         # not an interrupt or a kill: those leave the whole transaction undone
             if isinstance(e, Unavailable) or (isinstance(e, sqlite3.Error) and not isinstance(e, sqlite3.IntegrityError)):
@@ -317,7 +318,7 @@ class Gateway:
             self.con.execute("RELEASE one_event")
             reason = e.reason if isinstance(e, Refused) else f"event {eid[:120]!r} could not be written ({type(e).__name__}: {str(e)[:200]}): refused, nothing was written"
             return "rejected", {"reason": reason, "rejected_id": self._reject(env, reason)}
-        return "accepted", {"seq": seq, "stage": after["stage"]}
+        return "accepted", {"seq": seq, "stage": after["stage"] if after else None}
 
     def _begin(self):
         self.con.execute("BEGIN IMMEDIATE")
@@ -417,7 +418,8 @@ class Gateway:
         for r in self.con.execute("SELECT * FROM event_log ORDER BY id"):
             t = r["ticket"]
             states[t] = self._decide(states.get(t), _envelope(r))
-            rows[t] = _row(t, r["seq"], states[t])
+            if states[t] is not None:
+                rows[t] = _row(t, r["seq"], states[t])
         return [rows[t] for t in sorted(rows)]
 
     def _live(self):

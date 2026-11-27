@@ -57,6 +57,14 @@ class OutsidePipelineRecorded(unittest.TestCase):
         self.assertEqual(self.q("SELECT count(*) FROM event_log WHERE ticket = '3001'"), [(1,)])
         self.assertEqual(self.q("SELECT count(*) FROM rejected"), [(0,)])
 
+    def test_5_a_non_outside_fact_with_no_row_is_still_refused(self):
+        from bifrost import github_lines
+        env = github_lines.envelope(dict(LINE, outside_pipeline=False, source_id="pr-77-inside"))
+        out = self.gw.take_in(env)
+        self.gw.replay()
+        self.assertEqual(self.q("SELECT count(*) FROM event_log"), [(0,)], out)
+        self.assertEqual(self.q("SELECT count(*) FROM rejected"), [(1,)])
+
 
 if __name__ == "__main__":
     unittest.main()
