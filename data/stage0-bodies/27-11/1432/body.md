@@ -35,8 +35,8 @@ Guarded by CODEOWNERS: no. `.github/CODEOWNERS` on origin/main 1e167e32 (read in
 
 ## Open questions
 
-1. Is a mutation sweep owed on a text change? owner: Head; ruling: open (the ticket says "a mutation sweep"; the rule of 23-11 21:15 limits sweeps to CODEOWNERS files and new non-UI logic, and this edit changes a text and a pin, not logic). Recommended: two reads as the ticket says, and one hostile check (the pin test fails when the clause is removed) instead of a full sweep.
-2. Is the approved NEW-WORDS form ("current_title is required" as its own clause) the one to build, and not the ticket's "add required to the sentence"? owner: Product Manager; ruling: open (both are in the repo; only one can be built). Recommended: the NEW-WORDS line 1950 form, because it is the approved text.
+1. Is a mutation sweep owed on a text change? owner: Head; ruling: NO sweep owed, text change: PR line mutation sweep: not run (wording, Alan 19-11) (source: Head Jarvis 27-11 16:34, from Alan 19-11 ~15:20 mutation rule). Recommended: two reads as the ticket says, and one hostile check (the pin test fails when the clause is removed) instead of a full sweep.
+2. Is the approved NEW-WORDS form ("current_title is required" as its own clause) the one to build, and not the ticket's "add required to the sentence"? owner: Product Manager; ruling: build the approved NEW-WORDS form, "Copy current_title and current_owner exactly as the passages show them now; current_title is required; if they do not match the saved item, the change is refused.", not the ticket's "add required to the sentence" (source: Romanoff PM comment 7128568728, 24-11; NEW-WORDS.md:1950). Recommended: the NEW-WORDS line 1950 form, because it is the approved text.
 
 ## Definition of done
 

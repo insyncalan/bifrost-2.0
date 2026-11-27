@@ -38,9 +38,9 @@ Guarded: no. `.github/CODEOWNERS` on origin/main 1e167e32 (read in full) lists `
 
 ## Open questions
 
-1. How is the folder excluded on a Mac? owner: Product Manager; ruling: open (the ticket says it needs a Mac check; the repo has no Mac call to read). Recommended: the FDE or the Human checks on a Mac, and the result is written on this row before any build. Candidates seen only from general knowledge, not checked: the extended attribute `com.apple.metadata:com_apple_backup_excludeItem` on the folder, or the command `tmutil addexclusion`.
-2. Is a folder that is excluded still excluded when clark deletes and re-makes it (`ask_index.py:80-88` removes files, not the folder)? owner: FDE; ruling: open (needs the Mac check). Recommended: the build marks the folder every time it makes it.
-3. Is a mutation sweep owed? owner: Head; ruling: open (the rule of 23-11 21:15 covers CODEOWNERS files and new non-UI logic in storage or data integrity; this is a one-call storage change in an unlisted file). Recommended: one hostile test (the call is skipped when the folder is made) and no full sweep.
+1. How is the folder excluded on a Mac? owner: Product Manager; ruling: no method is chosen by PM now; the FDE or the Human checks on a Mac how to exclude the folder and writes the result on this row before any build; the candidates (xattr com.apple.metadata:com_apple_backup_excludeItem, tmutil addexclusion) are unchecked general knowledge (source: Romanoff PM comment 7128567614, 24-11). Recommended: the FDE or the Human checks on a Mac, and the result is written on this row before any build. Candidates seen only from general knowledge, not checked: the extended attribute `com.apple.metadata:com_apple_backup_excludeItem` on the folder, or the command `tmutil addexclusion`.
+2. Is a folder that is excluded still excluded when clark deletes and re-makes it (`ask_index.py:80-88` removes files, not the folder)? owner: FDE; ruling: open (Romanoff PM comment 7128567614: not PM's, owner FDE; needs the Mac check). Recommended: the build marks the folder every time it makes it.
+3. Is a mutation sweep owed? owner: Head; ruling: sweeps only on critical/guarded files and new logic: if the PR touches neither, none, same PR line (mutation sweep: not run (wording, Alan 19-11)); if it does, owed (source: Head Jarvis 27-11 16:34, from Alan 19-11 ~15:20 mutation rule). Recommended: one hostile test (the call is skipped when the folder is made) and no full sweep.
 
 ## Definition of done
 

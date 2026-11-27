@@ -34,9 +34,9 @@ Guarded: no. `.github/CODEOWNERS` on origin/main 8e5b753d2 (read in full, 17 rul
 
 ## Open questions
 
-1. Which extra server is connected, and who provides it and the Mac? owner: Human; ruling: open. The row says only "a server that is not in KNOWN_SERVERS" and the repo cannot know what the Human can connect. Recommended: a harmless server with a write tool on a test account, for example one on a throwaway workspace; no real data.
-2. Which write tool is asked for? owner: Product Manager; ruling: open. Recommended: one write tool that changes nothing real (a test item the probe creates and the Human deletes).
-3. Is the probe still wanted, given Row 1306 shipped with a unit-test pin? owner: Human; ruling: open. Recommended: yes, it is the one live proof the row asks for, run once.
+1. Which extra server is connected, and who provides it and the Mac? owner: Human; ruling: open (NEEDS ALAN via Wanda, per Romanoff PM comment 7128540371). The row says only "a server that is not in KNOWN_SERVERS" and the repo cannot know what the Human can connect. Recommended: a harmless server with a write tool on a test account, for example one on a throwaway workspace; no real data.
+2. Which write tool is asked for? owner: Product Manager; ruling: the probe asks for one write tool that changes nothing real (a test item the probe creates and the Human deletes), on a throwaway workspace, no real data (source: Romanoff PM comment 7128540371, 24-11).
+3. Is the probe still wanted, given Row 1306 shipped with a unit-test pin? owner: Human; ruling: open (NEEDS ALAN via Wanda, per Romanoff PM comment 7128540371; PM view only: keep it open). Recommended: yes, it is the one live proof the row asks for, run once.
 
 ## Definition of done
 

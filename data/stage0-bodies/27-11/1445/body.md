@@ -37,9 +37,9 @@ Guarded: no. `.github/CODEOWNERS` on origin/main 1e167e32a (read in full) lists 
 
 ## Open questions
 
-1. Is the row already complete, so it can close once AP1 to AP7 are confirmed by a run and AP8 is done by eye? owner: Product Manager; ruling: open (the repo shows the seven code lines and their tests on main; only the by-eye check is missing; recommended: yes, close after one test run and the by-eye check).
-2. Are the row's own "Not checked" items (dark mode by eye, Mac and Docker, a published page without Edit, the AI parity fixture) part of this row? owner: Product Manager; ruling: open (the row lists them only as not checked; recommended: no, each its own row if wanted; the Gantt toolbar test already runs light and dark).
-3. Where is the approved mock-up `approved/gantt-approved.html` that AP8 compares against, and where does the by-eye evidence go? owner: Product Manager; ruling: open (not in the repo or on this box).
+1. Is the row already complete, so it can close once AP1 to AP7 are confirmed by a run and AP8 is done by eye? owner: Product Manager; ruling: yes; AP1 to AP7 code lines and tests are on main, so the row closes after one test run on the merged head plus the by-eye check (AP8) at 1400 and 900, light and dark; nothing is rebuilt (source: Romanoff PM comment 7128572718, 24-11).
+2. Are the row's own "Not checked" items (dark mode by eye, Mac and Docker, a published page without Edit, the AI parity fixture) part of this row? owner: Product Manager; ruling: no; the "Not checked" items are not part of this row, each becomes its own row if wanted (source: Romanoff PM comment 7128572718, 24-11).
+3. Where is the approved mock-up `approved/gantt-approved.html` that AP8 compares against, and where does the by-eye evidence go? owner: Product Manager; ruling: the approved mock-up is ~/dev.env/clark-plan/mockups/1197-gantt-header/approved/gantt-approved.html (screenshots in the same folder); AP8 compares against it, and the by-eye evidence goes as a comment on this row (source: Romanoff PM comment 7128572718, 24-11).
 
 ## Definition of done
 
