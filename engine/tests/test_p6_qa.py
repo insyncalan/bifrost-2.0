@@ -152,10 +152,10 @@ class ReviewFindings(unittest.TestCase):
         self.qa = qa
 
     def test_a_required_list_that_is_empty_or_short_never_gives_qa_passed(self):
-        for need in ({}, {"test_honesty": False, "scope": False, "ci": False, "read": False, "by_eye": False}):
-            self.assertIsNone(self.qa.verdict("1712", need, {}, A, ts=T0), need)                  # no result at all: nothing passed
+        need = {"test_honesty": False, "scope": False, "ci": False, "read": False, "by_eye": False}
+        self.assertIsNone(self.qa.verdict("1712", need, {}, A, ts=T0))                            # no result at all: nothing passed, whatever the list says
         got = self.qa.results([res(c) for c in ("test_honesty", "scope", "ci")])
-        for need in ({"test_honesty": True, "scope": True, "ci": True}, {"test_honesty": True, "scope": True, "ci": True, "read": True, "by_eye": None},
+        for need in ({}, {"test_honesty": True, "scope": True, "ci": True}, {"test_honesty": True, "scope": True, "ci": True, "read": True, "by_eye": None},
                      {"test_honesty": True, "scope": True, "ci": True, "read": "no", "by_eye": False}):
             with self.assertRaises(ValueError, msg=need):                                         # read and by_eye are said, true or false, never left out
                 self.qa.verdict("1712", need, got, A, ts=T0)
