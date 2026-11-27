@@ -54,10 +54,14 @@ def decide_batch(state, events):
     return _call({"state": state, "events": events})
 
 
+OWNER_ROLE = "owner"          # the one word the pickup rule is written in: the role that may pick up, and the word a relay quote must contain
+DELEGATE_ROLE = "delegate"    # the role that may relay the owner's pickup
+
+
 def pickup_event(actor, relay_by=None, quote=None):
-    """PICKUP_REQUESTED only from Alan, or from a Jarvis relay (by Jarvis) whose non-empty quote names Alan. Anything else -> ValueError (nothing is sent)."""
-    if actor == "Alan":
-        return {"type": "PICKUP_REQUESTED", "actor": "Alan"}
-    if relay_by == "Jarvis" and quote and re.search(r"(?i)\bAlan\b", quote):
-        return {"type": "PICKUP_REQUESTED", "actor": "Alan", "relay_by": "Jarvis", "quote": quote.strip()}
-    raise ValueError("pickup needs Alan, or a Jarvis relay that quotes Alan")
+    """PICKUP_REQUESTED only from the owner, or from a delegate relay (relay_by) whose non-empty quote contains the owner word. Anything else -> ValueError (nothing is sent)."""
+    if actor == OWNER_ROLE:
+        return {"type": "PICKUP_REQUESTED", "actor": OWNER_ROLE}
+    if relay_by == DELEGATE_ROLE and quote and re.search(r"(?i)\b%s\b" % re.escape(OWNER_ROLE), quote):
+        return {"type": "PICKUP_REQUESTED", "actor": OWNER_ROLE, "relay_by": DELEGATE_ROLE, "quote": quote.strip()}
+    raise ValueError("pickup needs the %s, or a %s relay whose quote names the %s" % (OWNER_ROLE, DELEGATE_ROLE, OWNER_ROLE))

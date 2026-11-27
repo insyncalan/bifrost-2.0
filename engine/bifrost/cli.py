@@ -225,7 +225,7 @@ def report(argv, out):
 
 
 def pickup(argv, out):
-    """P2-10: `pickup ROW --by NAME [--quote TEXT] --stage N`. NAME is Alan, or Jarvis with a --quote that names Alan (a logged relay). Anything else is refused before the decider is asked.
+    """P2-10: `pickup ROW --by NAME [--quote TEXT] --stage N`. NAME is owner, or delegate with a --quote that contains the word owner (a logged relay). Anything else is refused before the decider is asked.
     The decider (decide.mjs) is then asked about PICKUP_REQUESTED at stage N and its answer is printed. Writes nothing. Exit 0 the decider took it, 1 refused, 2 the machine did not answer (NOT CHECKED)."""
     from . import decider
     try:
@@ -236,9 +236,9 @@ def pickup(argv, out):
         if digits(o["stage"]) is None or digits(o["stage"]) > 6:
             raise Refused("--stage must be a number 0..6")
         try:
-            ev = decider.pickup_event(o["by"], o["by"] if o["by"] != "Alan" else None, o.get("quote"))
+            ev = decider.pickup_event(o["by"], o["by"] if o["by"] != decider.OWNER_ROLE else None, o.get("quote"))
         except ValueError as e:
-            raise Refused("%s (--by Alan, or --by Jarvis with a non-empty --quote that names Alan)" % e)
+            raise Refused("%s (--by %s, or --by %s with a non-empty --quote that contains the word %s)" % (decider.OWNER_ROLE, decider.DELEGATE_ROLE, decider.OWNER_ROLE) + "" % e)
     except Refused as e:
         out("REFUSED: row %s: %s" % (argv[0] if argv else "?", e))
         return 1
@@ -250,7 +250,7 @@ def pickup(argv, out):
     if not got["ok"]:
         out("REFUSED: row %s: decider: %s" % (pos[1], got["refused"]))
         return 1
-    out("OK row %s pickup (by %s%s): row %s, stage %s. Nothing written." % (pos[1], o["by"], ", relay quoting Alan" if "relay_by" in ev else "", got["row"], got["state"]["state"]))
+    out("OK row %s pickup (by %s%s): row %s, stage %s. Nothing written." % (pos[1], o["by"], ", relay quoting the owner" if "relay_by" in ev else "", got["row"], got["state"]["state"]))
     return 0
 
 

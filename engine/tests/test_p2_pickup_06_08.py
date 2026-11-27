@@ -14,8 +14,8 @@ sys.path.insert(0, str(ROOT))
 from bifrost import cli, decider, dume  # noqa: E402
 
 RULES = json.loads((decider.ROOT / "rules" / "transitions.json").read_text())
-QUOTE = "Alan 23:40: go with the pickup"
-OWNER_ONLY = "the owner said go"          # a relay quote that does not name Alan
+QUOTE = "the owner 23:40: go with the pickup"
+NO_WORD = "go with the pickup"          # a relay quote without the owner word
 
 
 def at(stage, work="active"):
@@ -30,33 +30,33 @@ def run_cli(*argv):
 
 class Pickup10(unittest.TestCase):
     def test_a_pickup_by_the_owner_is_an_event_with_no_relay(self):
-        self.assertEqual(decider.pickup_event("Alan"), {"type": "PICKUP_REQUESTED", "actor": "Alan"})
+        self.assertEqual(decider.pickup_event("owner"), {"type": "PICKUP_REQUESTED", "actor": "owner"})
 
-    def test_a_relay_needs_a_by_and_a_non_empty_quote_that_names_alan(self):
-        ev = decider.pickup_event("Jarvis", "Jarvis", QUOTE)
-        self.assertEqual((ev["relay_by"], ev["quote"]), ("Jarvis", QUOTE))
-        for bad in (("Jarvis", "Jarvis", ""), ("Jarvis", "Jarvis", "  "), ("Jarvis", "Jarvis", None), ("Jarvis", "Jarvis", OWNER_ONLY), ("Wanda", "Wanda", QUOTE), ("Wanda",)):
+    def test_a_relay_needs_a_by_and_a_non_empty_quote_that_has_the_owner_word(self):
+        ev = decider.pickup_event("delegate", "delegate", QUOTE)
+        self.assertEqual((ev["relay_by"], ev["quote"]), ("delegate", QUOTE))
+        for bad in (("delegate", "delegate", ""), ("delegate", "delegate", "  "), ("delegate", "delegate", None), ("delegate", "delegate", NO_WORD), ("other", "other", QUOTE), ("other",)):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 decider.pickup_event(*bad)
 
     def test_cli_pickup_by_the_owner_asks_the_decider_and_writes_nothing(self):
-        code, out = run_cli("pickup", "1700", "--by", "Alan", "--stage", "1")
+        code, out = run_cli("pickup", "1700", "--by", "owner", "--stage", "1")
         self.assertIn("no row for state 1 and event PICKUP_REQUESTED", out)      # stops at the decider's refusal (OPEN QUESTION above)
         self.assertEqual(code, 1)
         self.assertTrue(out.startswith("REFUSED: row 1700"), out)
 
-    def test_cli_pickup_relay_needs_a_quote_that_names_alan(self):
-        for argv in (("--by", "Jarvis"), ("--by", "Jarvis", "--quote", " "), ("--by", "Jarvis", "--quote", OWNER_ONLY), ("--by", "Wanda", "--quote", QUOTE), ("--quote", QUOTE)):
+    def test_cli_pickup_relay_needs_a_quote_that_has_the_owner_word(self):
+        for argv in (("--by", "delegate"), ("--by", "delegate", "--quote", " "), ("--by", "delegate", "--quote", NO_WORD), ("--by", "other", "--quote", QUOTE), ("--quote", QUOTE)):
             with self.subTest(argv=argv):
                 code, out = run_cli("pickup", "1700", "--stage", "1", *argv)
                 self.assertEqual(code, 1)
                 self.assertTrue(out.startswith("REFUSED: row 1700"), out)
                 self.assertNotIn("decider", out)      # refused before the decider is asked
-        code, out = run_cli("pickup", "1700", "--stage", "1", "--by", "Jarvis", "--quote", QUOTE)
+        code, out = run_cli("pickup", "1700", "--stage", "1", "--by", "delegate", "--quote", QUOTE)
         self.assertIn("decider", out)      # a valid relay reaches the decider
 
     def test_cli_pickup_needs_a_row_and_a_stage_0_to_6(self):
-        for argv in (("pickup", "x", "--by", "Alan", "--stage", "1"), ("pickup", "1700", "--by", "Alan"), ("pickup", "1700", "--by", "Alan", "--stage", "9")):
+        for argv in (("pickup", "x", "--by", "owner", "--stage", "1"), ("pickup", "1700", "--by", "owner"), ("pickup", "1700", "--by", "owner", "--stage", "9")):
             with self.subTest(argv=argv):
                 code, out = run_cli(*argv)
                 self.assertEqual((code, out.startswith("REFUSED:")), (1, True), out)
