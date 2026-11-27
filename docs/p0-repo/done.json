@@ -88,8 +88,14 @@
    "what": "Bifrost's own CI workflow on Ubuntu: Python, the pinned Node (.nvmrc), npm ci --ignore-scripts, and the engine suite run by smoke.sh (which calls run_tests.py once)",
    "command": "grep -cE 'node-version-file: .nvmrc|npm ci --ignore-scripts|bash engine/smoke.sh|python-version: \"3.x\"' .github/workflows/bifrost-ci.yml; grep -c 'run_tests.py' engine/smoke.sh; gh run view 45964700353 -R insyncalan/bifrost-2.0 --json conclusion -q .conclusion",
    "expected": "4 (the four steps are in the workflow file), then 1 (smoke.sh runs run_tests.py), then success (CI run 45964700353, same as D1). LIMIT: the plan says 'newest released Python'; the workflow pins python-version \"3.x\" (latest 3.x at run time), which is not proven to be the newest released Python; the check only shows the setting is 3.x.",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "d3486b0 (bifrost-2.0 main)",
+    "at": "27-11-2026 23:2x Dubai",
+    "output": "mapped command run on main d3486b0 gave 4, 1, success. CI run 45964700353 (Bifrost CI, push, success, head 51cc82dc9eb24fbd2ac02909656e9be20fa5fbe4, one job engine success incl. the Smoke step). .github/workflows/bifrost-ci.yml (sha256 d6c30c3b9f62fa5b0bb9bd7fd16601d84de614a2ebe66d383a9eb5204eb91894) and engine/smoke.sh (sha256 f4ae2a40b9638d274f956c91e9c9e3779c7dbfa7b2c5d594d56dd530b8cdbfd4) are byte-identical at 51cc82dc and at main d3486b0.",
+    "limit": "the workflow pins python-version \"3.x\", so 'newest released Python' is not proven; the run was on an earlier commit (51cc82dc), files proven identical to main; the mapped command is grep and gh only, it does not itself run the tests.",
+    "by": "So wanda none qa p0-03 diff, Sonnet checker agent (not the builder)"
+   }
   }
  ]
 }
