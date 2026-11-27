@@ -1,0 +1,47 @@
+{
+ "phase": "P3 clock",
+ "contract": "ordered 27-11 10:41: the clock that starts the sweep and build commands; one missed item fails the change",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "C1",
+   "what": "one tick: the sweep runs with its measures and the measure is in the ledger (taken in by the same tick); one summary line",
+   "command": "cd engine && python3 -m unittest tests.test_p3_clock -k test_one_tick_sweeps",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "C2",
+   "what": "ticks at +0, +2, +4 with no movement: BUILD_STOPPED is in the ledger with its bundle file present",
+   "command": "cd engine && python3 -m unittest tests.test_p3_clock -k test_ticks_with_no_movement",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "C3",
+   "what": "a facts file in the facts folder is checked by the tick once, its result is in the ledger, the file is put away",
+   "command": "cd engine && python3 -m unittest tests.test_p3_clock -k test_a_facts_file_is_checked_once",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "C4",
+   "what": "the first tick after 04:00 Dubai writes the retro feed of the day that closed; a later tick leaves the file alone",
+   "command": "cd engine && python3 -m unittest tests.test_p3_clock -k test_after_0400_dubai",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "C5",
+   "what": "a step that cannot run gives exit 2 and is named in the summary; the other steps still run",
+   "command": "cd engine && python3 -m unittest tests.test_p3_clock -k test_a_step_that_cannot_run",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}

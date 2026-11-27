@@ -210,6 +210,11 @@ def queue_out(path, env, ts):
         con.close()
 
 
+class Unavailable(Exception):
+    """The decider could not answer (its engine is not there, or not the pinned one): not the event's fault. Nothing is written, nothing is listed in
+    `rejected`, and a queued item stays pending for the next replay."""
+
+
 class Gateway:
     """Dum-E's hands on the ledger file. `writer`: who this process is (only Dum-E writes, IR-2). `now`: the clock (seconds). `decide(state, envelope)`: the state after the event,
     or Refused. `backup`: the backup file (default: beside the ledger), False for none. `alert`: called with each alert line. `durable`: False only where speed matters more than a power cut."""
@@ -279,7 +284,7 @@ class Gateway:
             self.con.execute(_PUT_STATE, _row(t, seq, after))
             self.con.execute("RELEASE one_event")
         except Exception as e:                                         # not an interrupt or a kill: those leave the whole transaction undone
-            if isinstance(e, sqlite3.Error) and not isinstance(e, sqlite3.IntegrityError):
+            if isinstance(e, Unavailable) or (isinstance(e, sqlite3.Error) and not isinstance(e, sqlite3.IntegrityError)):
                 raise                                                  # the database's trouble (disk full, busy), not the event's: all undone, a queued item stays pending
             self.con.execute("ROLLBACK TO one_event")
             self.con.execute("RELEASE one_event")

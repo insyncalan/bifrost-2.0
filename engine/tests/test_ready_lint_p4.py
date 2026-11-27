@@ -173,6 +173,17 @@ class Wiring(unittest.TestCase):
         self.assertEqual((got["ok"], got["state"]["state"], got["effects"]), (True, "0", {"comment": "failing_items"}))      # stays in 0; the body itself is never edited
         self.assertEqual(wiring.check_events(bad, ticket="1712")[1]["key"], order["key"])        # same body, same order key: a retry never posts twice
 
+    def test_a_null_body_is_an_empty_body_not_a_crash(self):
+        """GitHub sends null for an empty issue body (Jarvis read of PR 31, 27-11)."""
+        ev, order = wiring.check_events(None, ticket="1712")
+        self.assertEqual(ev["type"], "READY_CHECK_FAILED")
+        self.assertEqual([f["code"] for f in ev["failing_items"]], ["NO_SECTION"])
+        self.assertEqual(order["op"], "issue.comment")
+        self.assertEqual(wiring.check_events(None, ticket="1712"), wiring.check_events("", ticket="1712"))
+        self.assertIsNone(wiring.body_edit_event("1", None, ""))                               # null and empty are the same body: no event
+        self.assertEqual(wiring.body_edit_event("1", None, read("01_pass_m.md")), {"type": "BODY_CHANGED"})
+        self.assertEqual(wiring.body_edit_event("2", read("01_pass_m.md"), None), {"type": "BODY_CHANGED_IN_FLIGHT"})
+
     def test_a_failing_body_without_a_ticket_number_is_refused(self):
         with self.assertRaises(ValueError):
             wiring.check_events(read("03_fail_no_section.md"), ticket=None)
