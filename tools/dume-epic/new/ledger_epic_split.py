@@ -3,7 +3,7 @@
 Whenever a ticket is split (also Stage 0 batches), Dum-E records ONE EPIC_SPLIT event on the epic's ledger row:
   epic  = the row number (the request target)
   title = 'Epic - N Features <original description>'   (N = how many sub-tickets; the op checks the form)
-  parts = the sub-ticket numbers (non-empty list of positive whole numbers, no duplicates, the epic itself is not one of them)
+  parts = the sub-ticket numbers (list of at least 2 positive whole numbers, no duplicates, the epic itself is not one of them)
 Stored in the row as d['epic_split'] = {event, epic, title, parts, by, ts} plus the usual fix_log entry (cmd epic_split).
 Same envelope and refusal style as release/own/correct: pure plan, compare-and-set by ledger_cmds.run, dry run unless --apply.
 A second identical call is refused with 'already' (the consumer records that as noop). A different split on a row that has one is refused, never overwritten.
@@ -21,11 +21,12 @@ def check(epic, title, parts):
     if not isinstance(title, str) or not title.strip(): raise Bad("title is required: 'Epic - N Features <original description>'")
     if len(title) > 256 or re.search(r"[\x00-\x1f]", title): raise Bad("title must be one line, max 256 characters")
     m = TITLE_RE.fullmatch(title)
-    if not m: raise Bad("title must have the form 'Epic - N Features <original description>' (N a whole number from 1, one space between the words, a description after Features)")
+    if not m: raise Bad("title must have the form 'Epic - N Features <original description>' (N a whole number from 2, one space between the words, a description after Features)")
     if not isinstance(parts, list) or not parts: raise Bad("parts must be a non-empty list of sub-ticket numbers")
     if not all(_num(x) for x in parts): raise Bad("parts must be positive whole numbers")
     if len(set(parts)) != len(parts): raise Bad("parts must not contain a number twice")
     if epic in parts: raise Bad("the epic number %d must not be one of its parts" % epic)
+    if len(parts) < 2: raise Bad("an epic needs at least 2 sub-tickets, parts has %d" % len(parts))
     if int(m.group(1)) != len(parts): raise Bad("title says %s Features but parts has %d numbers" % (m.group(1), len(parts)))
     return epic, title, list(parts)
 def check_payload(epic, p):

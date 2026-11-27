@@ -6,7 +6,7 @@ Apply (from the tower ~/wo root; dry run first):
   patch -p1 --dry-run < /path/to/epic-split-consumer.patch && patch -p1 < /path/to/epic-split-consumer.patch   # only if the tower consumer is ~/wo/dume_consumer.py with execute_ledger()
 Files: dume_queue.py (OPS, LEDGER_OPS, validate block), dume_cli.py (help + `dume ledger epic_split`), ledger_cmds.py (one branch in plan), ledger.py (command list), NEW ledger_epic_split.py, NEW tools/tests/test_ledger_epic_split.py; consumer patch: dume_consumer.py (one elif in execute_ledger).
 
-Run the new tests (23 tests; the Consumer class (2) skips if dume_consumer is not importable):
+Run the new tests (24 tests; the Consumer class (2) skips if dume_consumer is not importable):
   cd ~/wo && ~/wo-venv/bin/python -W ignore -m unittest -v tools.tests.test_ledger_epic_split
 Neighbour tests (must stay as they were before the patch; run before and after and compare):
   cd ~/wo && ~/wo-venv/bin/python -m unittest tests.test_dume_one_door_22_11   # path of that file on the tower: not checked

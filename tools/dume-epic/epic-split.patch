@@ -68,14 +68,14 @@ diff -ruN base/ledger_cmds.py new/ledger_cmds.py
      log = list(d.get("fix_log") or []); log.append(dict(cmd=cmd, by=o["by"], ts=now, reason=o.get("reason") or "", old=old, new=new)); d["fix_log"] = log[-10:]
 diff -ruN base/ledger_epic_split.py new/ledger_epic_split.py
 --- base/ledger_epic_split.py	1970-01-01 04:00:00.000000000 +0400
-+++ new/ledger_epic_split.py	2026-11-28 00:20:01.550538809 +0400
-@@ -0,0 +1,62 @@
++++ new/ledger_epic_split.py	2026-11-28 00:28:23.438218726 +0400
+@@ -0,0 +1,63 @@
 +#!/usr/bin/env python3
 +"""ledger_epic_split.py: the ledger op `ledger.epic_split` (clark-plan row 1726).
 +Whenever a ticket is split (also Stage 0 batches), Dum-E records ONE EPIC_SPLIT event on the epic's ledger row:
 +  epic  = the row number (the request target)
 +  title = 'Epic - N Features <original description>'   (N = how many sub-tickets; the op checks the form)
-+  parts = the sub-ticket numbers (non-empty list of positive whole numbers, no duplicates, the epic itself is not one of them)
++  parts = the sub-ticket numbers (list of at least 2 positive whole numbers, no duplicates, the epic itself is not one of them)
 +Stored in the row as d['epic_split'] = {event, epic, title, parts, by, ts} plus the usual fix_log entry (cmd epic_split).
 +Same envelope and refusal style as release/own/correct: pure plan, compare-and-set by ledger_cmds.run, dry run unless --apply.
 +A second identical call is refused with 'already' (the consumer records that as noop). A different split on a row that has one is refused, never overwritten.
@@ -93,11 +93,12 @@ diff -ruN base/ledger_epic_split.py new/ledger_epic_split.py
 +    if not isinstance(title, str) or not title.strip(): raise Bad("title is required: 'Epic - N Features <original description>'")
 +    if len(title) > 256 or re.search(r"[\x00-\x1f]", title): raise Bad("title must be one line, max 256 characters")
 +    m = TITLE_RE.fullmatch(title)
-+    if not m: raise Bad("title must have the form 'Epic - N Features <original description>' (N a whole number from 1, one space between the words, a description after Features)")
++    if not m: raise Bad("title must have the form 'Epic - N Features <original description>' (N a whole number from 2, one space between the words, a description after Features)")
 +    if not isinstance(parts, list) or not parts: raise Bad("parts must be a non-empty list of sub-ticket numbers")
 +    if not all(_num(x) for x in parts): raise Bad("parts must be positive whole numbers")
 +    if len(set(parts)) != len(parts): raise Bad("parts must not contain a number twice")
 +    if epic in parts: raise Bad("the epic number %d must not be one of its parts" % epic)
++    if len(parts) < 2: raise Bad("an epic needs at least 2 sub-tickets, parts has %d" % len(parts))
 +    if int(m.group(1)) != len(parts): raise Bad("title says %s Features but parts has %d numbers" % (m.group(1), len(parts)))
 +    return epic, title, list(parts)
 +def check_payload(epic, p):
@@ -146,8 +147,8 @@ diff -ruN base/ledger.py new/ledger.py
          nc, b = await kv(True); print("ITEMS ready"); return await nc.close()
 diff -ruN base/tools/tests/test_ledger_epic_split.py new/tools/tests/test_ledger_epic_split.py
 --- base/tools/tests/test_ledger_epic_split.py	1970-01-01 04:00:00.000000000 +0400
-+++ new/tools/tests/test_ledger_epic_split.py	2026-11-28 00:19:27.360091264 +0400
-@@ -0,0 +1,129 @@
++++ new/tools/tests/test_ledger_epic_split.py	2026-11-28 00:28:23.447218847 +0400
+@@ -0,0 +1,134 @@
 +"""ledger.epic_split (row 1726): title form, parts rules, unknown fields, repeat, replay, op registered in LEDGER_OPS / OPS / the CLI / the consumer.
 +Stubs only: in-memory KV, fake queue. No GitHub, no NATS, no real ledger row. Root = EPIC_SPLIT_ROOT, else the repo root two folders above tests/."""
 +import asyncio, io, json, os, sys, tempfile, unittest, contextlib
@@ -194,13 +195,18 @@ diff -ruN base/tools/tests/test_ledger_epic_split.py new/tools/tests/test_ledger
 +        self.assertEqual(Q.validate(req())["op"], "ledger.epic_split")
 +        with self.assertRaises(Q.Invalid): Q.validate(req(by="stranger"))
 +    def test_title_form_accepted(self):
-+        for t, n in ((GOOD, 3), ("Epic - 1 Features x", 1), ("Epic - 12 Features Split the board (stage 0 batch)", 12)):
++        for t, n in ((GOOD, 3), ("Epic - 2 Features x", 2), ("Epic - 12 Features Split the board (stage 0 batch)", 12)):
 +            Q.validate(req(title=t, parts=range(100, 100 + n)))
 +    def test_title_form_refused(self):
 +        for t in ("", "   ", None, 5, "Epic - 3 Features", "Epic - 3 Features ", "Epic - 3 features x", "epic - 3 Features x", "Epic 3 Features x", "Epic - three Features x", "Epic - 0 Features x",
-+                  "Epic - 03 Features x", "Epic -  3 Features x", "Epic - 3  Features x", "Epic - 3 Features x ", " Epic - 3 Features x", "Epic - 3 Features x\ny", "Feature - 3 Features x", "x" * 300, "Epic - -3 Features x"):
++                  "Epic - 03 Features x", "Epic -  3 Features x", "Epic - 3  Features x", "Epic - 3 Features x ", " Epic - 3 Features x", "Epic - 3 Features x\ny", "Feature - 3 Features x", "x" * 300, "Epic - -3 Features x", "Epic - 3 Feature x", "Epic - 3 Featuress x"):
 +            refused(self, req(title=t))
-+    def test_title_count_must_match_parts(self): refused(self, req(title="Epic - 4 Features x"))
++    def test_title_count_must_match_parts(self):
++        refused(self, req(title="Epic - 4 Features x"))
++        refused(self, req(title="Epic - 2 Features x"))   # 3 parts, title says 2
++    def test_one_part_is_not_an_epic(self):
++        refused(self, req(title="Epic - 1 Features x", parts=(11,)))
++        refused(self, req(title="Epic - 2 Features x", parts=(11,)))
 +    def test_parts_empty_or_wrong_type_refused(self):
 +        for parts in ([], None, "11,12,13", 5, {"a": 1}):
 +            r = req(); r["payload"]["parts"] = parts; refused(self, r)

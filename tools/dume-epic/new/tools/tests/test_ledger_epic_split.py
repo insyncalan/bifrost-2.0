@@ -44,13 +44,18 @@ class Validate(unittest.TestCase):
         self.assertEqual(Q.validate(req())["op"], "ledger.epic_split")
         with self.assertRaises(Q.Invalid): Q.validate(req(by="stranger"))
     def test_title_form_accepted(self):
-        for t, n in ((GOOD, 3), ("Epic - 1 Features x", 1), ("Epic - 12 Features Split the board (stage 0 batch)", 12)):
+        for t, n in ((GOOD, 3), ("Epic - 2 Features x", 2), ("Epic - 12 Features Split the board (stage 0 batch)", 12)):
             Q.validate(req(title=t, parts=range(100, 100 + n)))
     def test_title_form_refused(self):
         for t in ("", "   ", None, 5, "Epic - 3 Features", "Epic - 3 Features ", "Epic - 3 features x", "epic - 3 Features x", "Epic 3 Features x", "Epic - three Features x", "Epic - 0 Features x",
-                  "Epic - 03 Features x", "Epic -  3 Features x", "Epic - 3  Features x", "Epic - 3 Features x ", " Epic - 3 Features x", "Epic - 3 Features x\ny", "Feature - 3 Features x", "x" * 300, "Epic - -3 Features x"):
+                  "Epic - 03 Features x", "Epic -  3 Features x", "Epic - 3  Features x", "Epic - 3 Features x ", " Epic - 3 Features x", "Epic - 3 Features x\ny", "Feature - 3 Features x", "x" * 300, "Epic - -3 Features x", "Epic - 3 Feature x", "Epic - 3 Featuress x"):
             refused(self, req(title=t))
-    def test_title_count_must_match_parts(self): refused(self, req(title="Epic - 4 Features x"))
+    def test_title_count_must_match_parts(self):
+        refused(self, req(title="Epic - 4 Features x"))
+        refused(self, req(title="Epic - 2 Features x"))   # 3 parts, title says 2
+    def test_one_part_is_not_an_epic(self):
+        refused(self, req(title="Epic - 1 Features x", parts=(11,)))
+        refused(self, req(title="Epic - 2 Features x", parts=(11,)))
     def test_parts_empty_or_wrong_type_refused(self):
         for parts in ([], None, "11,12,13", 5, {"a": 1}):
             r = req(); r["payload"]["parts"] = parts; refused(self, r)
