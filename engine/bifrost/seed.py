@@ -57,15 +57,8 @@ def old_pr(r):
 
 
 def decide(state, env):
-    """The gateway's fold, plus the release the event names (the state keeps it; drift reads it)."""
-    st = dume.fold(state, env)
-    ev = env["event"]
-    if "release" in ev:
-        st["release"] = ev["release"]                           # null too: a row in work that lost its release keeps no old one
-    if ev["kind"] == "SEEDED_FROM_OLD_LEDGER":
-        st["seed"] = {"title": ev.get("title") or "", "owner": ev.get("owner") or "", "pr": ev.get("pr")}
-    st["engine"] = {"state": str(st["stage"]), "work": "hold" if st["work_state"] == "hold" else "active", "done_check_failed": False}      # the shape of the state engine's own state: engine_gate refuses a state without it
-    return st
+    """The gateway's fold: the release, seed and engine keys are in `dume.fold` itself, so the live write and the replay are one reducer."""
+    return dume.fold(state, env)
 
 
 def read_rows(path):
