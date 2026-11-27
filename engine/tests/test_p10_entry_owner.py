@@ -31,6 +31,19 @@ class TheOwnerOfAPass(unittest.TestCase):
             self.assertEqual(len(envs), 1)
             self.assertNotIn("owner", envs[0]["event"], change)
 
+    def test_owners_that_are_not_a_list_of_names_fail_the_one_owner_check_and_never_stop_the_run(self):
+        for odd in (["a\ud800b"], ["a\x00b"], [None], [["a-lead"]], [{"a": 1}], [1], [True], [b"x"], {"a-lead": 1}, "a-lead", "C", 123, True, ["x" * (build.MAX_OWNER + 1)], ["a-lead", None]):
+            check = build.entry_check(entry_facts(owners=odd))
+            self.assertEqual((check["result"], [x["check"] for x in check["failing"]], "owner" in check), ("fail", ["one_owner"], False), repr(odd))
+            self.assertEqual(dume.problems(build.entry_envelopes("1712", check, main_sha=BASE, ts=T0)[0], numbered=False), [], repr(odd))
+        self.assertEqual(build.entry_check(entry_facts(owners=["x" * build.MAX_OWNER]))["owner"], "x" * build.MAX_OWNER)
+        for two in (["a-lead", "A-lead"], ["a-lead", "a -lead"]):                        # case and inner spaces are kept: two names
+            self.assertEqual(build.entry_check(entry_facts(owners=two))["result"], "fail", two)
+
+    def test_a_fail_that_carries_an_owner_by_hand_still_gives_no_owner_key(self):
+        envs = build.entry_envelopes("1712", {"result": "fail", "reason": "blocked", "failing": [{"check": "one_owner", "why": "x"}], "owner": "a-lead"}, main_sha=BASE, ts=T0)
+        self.assertEqual((len(envs), "owner" in envs[0]["event"]), (1, False))
+
     def test_a_check_made_before_this_change_still_gives_its_envelopes(self):
         envs = build.entry_envelopes("1712", {"result": "pass", "reason": None, "failing": []}, main_sha=BASE, ts=T0)
         self.assertEqual([("owner" in e["event"]) for e in envs], [False, False])

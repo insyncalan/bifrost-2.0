@@ -47,6 +47,20 @@ def _rank(t):
     return (int(prio) if prio.isdigit() else 10 ** 6, release, int(t["id"]) if str(t["id"]).isdigit() else 10 ** 9)
 
 
+MAX_OWNER = 200
+
+
+def _name(o):
+    """An owner as the event can keep it: text, no NUL, storable as UTF-8, not over MAX_OWNER characters (an empty one is allowed here and not counted)."""
+    if not isinstance(o, str) or "\x00" in o or len(o) > MAX_OWNER:
+        return False
+    try:
+        o.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def entry_check(f):
     """The six checks. -> {"result": "pass" | "fail", "reason": None | "stale" | "clash" | "blocked", "failing": [{"check", "why"}]}, and on a pass "owner".
     reason is what the engine acts on: stale -> Backlog, clash or blocked -> the ticket stays and the reason is logged."""
@@ -90,9 +104,14 @@ def entry_check(f):
             no("freshness", NOT_CHECKED + "the Ready lint is due again (" + "; ".join(why) + ") and did not run", "blocked")
         elif why and f["lint"] is not True:
             no("freshness", "the Ready lint failed when run again (" + "; ".join(why) + ")")
-    owners = sorted({str(o).strip() for o in t.get("owners") or []} - {""})
-    if len(owners) != 1:
-        no("one_owner", f"the claim names {len(owners)} owners, it must name one")
+    claim = t.get("owners") or []
+    if not isinstance(claim, list) or not all(_name(o) for o in claim):
+        owners = []
+        no("one_owner", "the claim's owners are not a list of names (text that can be stored, at most %d characters)" % MAX_OWNER)
+    else:
+        owners = sorted({o.strip() for o in claim} - {""})
+        if len(owners) != 1:
+            no("one_owner", f"the claim names {len(owners)} owners, it must name one")
     if not t.get("hash") or t.get("hash") != t.get("ready_hash"):
         no("hash_match", "the five-item section is not the one the Ready check recorded")
     bad.sort(key=lambda x: ENTRY.index(x["check"]))

@@ -34,6 +34,22 @@
    "expected": "Ran 1 test, OK",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "O5",
+   "what": "Owners that are not a list of storable names (a lone surrogate, NUL, a number, null, a nested list, a string, too long) fail the one_owner check; nothing stops the run (own review 1, 2, 3)",
+   "command": "cd engine && python3 -m unittest tests.test_p10_entry_owner -k test_owners_that_are_not_a_list_of_names",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "O6",
+   "what": "A fail result that carries an owner by hand still gives no owner key (own review 5)",
+   "command": "cd engine && python3 -m unittest tests.test_p10_entry_owner -k test_a_fail_that_carries_an_owner_by_hand",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
   }
  ]
 }
