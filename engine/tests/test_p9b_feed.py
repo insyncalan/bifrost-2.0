@@ -236,6 +236,49 @@ class Refused(Base):
         self.feed([row(1001, 4, hold="x")], at=T0 + 3600)
         self.assertEqual(self.gw.state("1001")["work_state"], "active")
 
+    def test_31_a_row_with_no_ts_refused_at_hour_1_and_2_stays_one_event_id(self):
+        r1 = row(1001, 2)
+        r4 = {k: v for k, v in row(1001, 4).items() if k != "ts"}
+        self.feed([r1])
+        self.feed([r4], at=T0 + 3600)
+        ids, n = [x[0] for x in self.gw.con.execute("SELECT event_id FROM inbox ORDER BY id")], self.count("inbox")
+        self.feed([r4], at=T0 + 7200)
+        self.assertEqual(self.count("inbox"), n)
+        self.assertEqual([x[0] for x in self.gw.con.execute("SELECT event_id FROM inbox ORDER BY id")], ids)
+
+    def test_32_a_change_to_a_different_stage_after_a_refusal_is_queued_not_a_duplicate(self):
+        self.feed([row(1001, 2)])
+        self.feed([row(1001, 4)], at=T0 + 3600)
+        seq, n = self.gw.last_seq("1001"), self.count("inbox")
+        res = self.feed([row(1001, 3)], at=T0 + 7200)
+        self.assertEqual(self.gw.last_seq("1001") - seq, 1)
+        self.assertEqual((self.stages(), self.count("inbox"), res["queued"]), ({"1001": "3"}, n + 1, 1))
+
+    def test_33_the_queued_count_is_zero_on_a_second_run_after_a_refusal(self):
+        self.feed([row(1001, 2)])
+        first = self.feed([row(1001, 4)], at=T0 + 3600)
+        second = self.feed([row(1001, 4)], at=T0 + 7200)
+        self.assertEqual((first["queued"], second["queued"]), (1, 0))
+        self.assertEqual(len(second["refused"]), 1)
+
+    def test_34_the_shadow_and_the_last_seq_are_read_once_a_run_not_once_a_ticket(self):
+        calls = {"held": 0, "last": 0}
+        real_held, real_last = feed.held, self.gw.last_seq
+
+        def held(gw):
+            calls["held"] += 1
+            return real_held(gw)
+
+        def last(t):
+            calls["last"] += sys._getframe(1).f_globals["__name__"].endswith("feed")      # only the calls feed.py makes
+            return real_last(t)
+        feed.held, self.gw.last_seq = held, last
+        self.addCleanup(setattr, feed, "held", real_held)
+        self.feed([row(2000 + i, 2) for i in range(8)])
+        self.assertLessEqual(calls["held"], 2)
+        self.assertEqual(calls["last"], 0)
+        self.assertEqual(len(self.stages()), 8)
+
 
 class Wired(Base):
     def test_29_hourly_main_feeds_only_with_the_flag(self):

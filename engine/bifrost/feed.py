@@ -4,7 +4,9 @@ puts it in the inbox (dume take_in) and replays it (dume replay): the P9a path. 
 matches adds nothing. The event id is the ticket, the content and the ticket's last shadow seq, so a retry or a second hour queues nothing twice and a row that goes back to an earlier value is a new event.
 Rules are not bypassed: the stage travels in the event as the seed does, the gateway's own decide takes or refuses it. A refused change is NOT forced and NOT retried (the same id is a duplicate): it is one
 drift line a run (kind feed, explained false, ticket, from, to, the reason) and the shadow compare keeps showing the gap. rows None (the Keeper read failed or is stale) is one NOT CHECKED line and no event.
-Never writes the Keeper ledger: the rows are read by the caller. Backlog and release-none rows are skipped by seed.plan as for the seed."""
+Never writes the Keeper ledger: the rows are read by the caller. Skipped as for the seed: seed.plan takes a row with a real release, and a row in work (old stage 2 to 6) whose release is none; it skips backlog rows (no real release, not in work), rows with no usable row number or stage and a repeated row number.
+The shadow compare therefore STAYS unclean for the rows the feed skips (backlog and release-none rows the seed never holds, Option A #215) and for board-vs-ledger status or release diffs: dry run on a copy of the tower shadow, unexplained 222 -> 150, the 150 are
+stage diffs 'shadow None vs keeper 1' (rows the shadow never held); a second run is idempotent with no refusals."""
 import hashlib
 import json
 
@@ -54,11 +56,13 @@ def run(gw, rows, log_path, now):
     if rows is None:
         drift_job._append(log_path, [_line("not-checked:feed:%s" % hour, hour, line="NOT CHECKED: Keeper rows could not be read, no feed this hour")])
         return {"checked": False, "queued": 0, "applied": 0, "skipped": 0, "refused": []}
-    todo, _, skipped = seed.plan(rows, held(gw))
+    have_all = held(gw)                                     # read once a run: neither the shadow stage nor a seq moves until the replay below
+    lasts = dict(gw.con.execute("SELECT ticket, MAX(seq) FROM event_log GROUP BY ticket"))
+    todo, _, skipped = seed.plan(rows, have_all)
     queued, applied, targets, holds = 0, 0, {}, []
     for ticket, stage, release, at, title, owner, hold, pr in todo:
         ts = at if at is not None and at <= int(now) else int(now)
-        last, have = gw.last_seq(ticket), held(gw).get(ticket)
+        last, have = lasts.get(ticket, 0), have_all.get(ticket)
         content = [stage, release, title, owner, hold, pr]
         env = envelope(ticket, {"kind": "SEEDED_FROM_OLD_LEDGER", "release": release, "title": title, "owner": owner, "pr": pr}, stage, last, content, ts)
         queued += gw.take_in(env) == "queued"

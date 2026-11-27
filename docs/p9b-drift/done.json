@@ -41,9 +41,9 @@
   },
   {
    "id": "P9b-A1",
-   "what": "event feed: the shadow ledger follows the Keeper rows through the P9a path (take_in, replay), idempotent, NOT CHECKED when the Keeper read fails, a refused change stays unexplained drift and is never forced",
+   "what": "event feed: the shadow ledger follows the Keeper rows through the P9a path (take_in, replay), idempotent, NOT CHECKED when the Keeper read fails, a refused change stays unexplained drift and is never forced; the shadow compare STAYS unclean for rows the feed skips (backlog and release-none rows the seed never holds = Option A #215, and board-vs-ledger status or release diffs): dry run on a copy of the tower shadow, unexplained 222 -> 150, the 150 are stage diffs 'shadow None vs keeper 1' (rows the shadow never held), second run idempotent, no refusals",
    "command": "cd engine && python3 -m unittest tests.test_p9b_feed",
-   "expected": "Ran 30 tests, OK",
+   "expected": "Ran 34 tests, OK",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
