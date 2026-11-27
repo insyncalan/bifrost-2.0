@@ -174,8 +174,8 @@ class FromLedger(Ledger):
     def _events(self, path, events):
         gw = dume.Gateway(path, now=lambda: CLOCK)
         try:
-            for i, (kind, body) in enumerate(events):
-                got = gw.append({"ticket": "cut-x", "seq": i + 1, "source": "cut-ready", "source_id": "e%d" % i, "actor": "lead-a", "role": "Engine", "ts": CLOCK + i,
+            for i, (kind, body) in enumerate(events):                      # an EPIC_SPLIT is written on its epic's ticket, which is the epic's key
+                got = gw.append({"ticket": body["epic"] if kind == "EPIC_SPLIT" else "cut-x", "seq": i + 1 if kind != "EPIC_SPLIT" else 1, "source": "cut-ready", "source_id": "e%d" % i, "actor": "lead-a", "role": "Engine", "ts": CLOCK + i,
                                  "outside_pipeline": True, "event": dict(body, kind=kind)})
                 self.assertEqual(got["status"], "accepted", got)
         finally:

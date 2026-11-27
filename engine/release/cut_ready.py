@@ -83,16 +83,21 @@ def gate(snapshot, sha):
 
 def epics_from_ledger(db_path, merged_rows):
     """[{epic, title, parts: [{row, merged}]}] from the EPIC_SPLIT events of a ledger (the last event of an epic is its whole list of sub-tickets). `merged_rows`: the row ids that are
-    merged (text). Read only; a missing ledger or table raises."""
+    merged (text). Read only; a missing ledger or table raises, and so does an EPIC_SPLIT event that names no epic (the caller says NOT CHECKED)."""
     con = sqlite3.connect(pathlib.Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
     try:
-        rows = con.execute("SELECT body FROM event_log WHERE kind = ? ORDER BY rowid", (KIND_EPIC,)).fetchall()
+        rows = con.execute("SELECT rowid, ticket, body FROM event_log WHERE kind = ? ORDER BY rowid", (KIND_EPIC,)).fetchall()
     finally:
         con.close()
     last = {}
-    for (body,) in rows:
+    for rowid, ticket, body in rows:
         b = json.loads(body)
-        last[str(b.get("epic"))] = b
+        key = str(ticket).strip() if ticket is not None else ""             # an epic is the ticket its EPIC_SPLIT events are written on; the body's epic only when the column is blank
+        if not key:
+            key = str(b.get("epic")).strip() if b.get("epic") is not None else ""
+        if not key:
+            raise ValueError("EPIC_SPLIT event (rowid %s) has no ticket and no epic in its body: its epic is unknown, not merged into another" % rowid)
+        last[key] = b
     merged = {str(r) for r in merged_rows}
     return [{"epic": k, "title": b.get("title"), "parts": [{"row": str(r), "merged": str(r) in merged} for r in (b.get("parts") if isinstance(b.get("parts"), list) else [])]}
             for k, b in last.items()]

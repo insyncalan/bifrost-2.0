@@ -209,8 +209,12 @@ class NotChecked(unittest.TestCase):
 class FromTheLedger(unittest.TestCase):
     def write(self, path, events):
         gw = dume.Gateway(path, now=lambda: 1000)
-        for i, (kind, body) in enumerate(events):
-            res = gw.append({"ticket": "cut-" + SHA, "seq": i + 1, "source": "cut-ready", "source_id": "e%d" % i, "actor": "lead-a", "role": "Engine", "ts": 1000 + i,
+        seqs = {}
+        for i, ev in enumerate(events):
+            kind, body = ev[0], ev[1]
+            ticket = ev[2] if len(ev) > 2 else "cut-" + SHA                  # the ticket column of the event; an EPIC_SPLIT is written on its epic's ticket
+            seqs[ticket] = seqs.get(ticket, 0) + 1
+            res = gw.append({"ticket": ticket, "seq": seqs[ticket], "source": "cut-ready", "source_id": "e%d" % i, "actor": "lead-a", "role": "Engine", "ts": 1000 + i,
                              "outside_pipeline": True, "event": dict(body, kind=kind)})
             self.assertEqual(res["status"], "accepted", res)
         gw.close()
@@ -256,14 +260,72 @@ class FromTheLedger(unittest.TestCase):
             with self.assertRaises(sqlite3.Error):
                 cut_ready.epics_from_ledger(empty, [])
             odd = os.path.join(d, "a#b?c%20d.db")
-            self.write(odd, [("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features x", "parts": ["1", "2"]})])
+            self.write(odd, [("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features x", "parts": ["1", "2"]}, "E1")])
             self.assertEqual([e["epic"] for e in cut_ready.epics_from_ledger(odd, [])], ["E1"])
+
+    def bare(self, d, rows, name="bare.db"):
+        """A ledger with only the three columns the read uses, so a blank ticket (which the real table refuses) can be tested: rows = [(ticket, kind, body)]."""
+        p = os.path.join(d, name)
+        con = sqlite3.connect(p)
+        con.execute("CREATE TABLE event_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ticket, kind TEXT, body TEXT)")     # no type on ticket: a number stays a number
+        con.executemany("INSERT INTO event_log (ticket, kind, body) VALUES (?, ?, ?)", [(t, k, json.dumps(b)) for t, k, b in rows])
+        con.commit()
+        con.close()
+        return p
+
+    def test_epics_are_keyed_on_the_ticket_column_two_events_with_no_epic_in_the_body_are_two_epics_not_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "ledger.db")
+            self.write(p, [("EPIC_SPLIT", {"title": "Epic - 2 Features a", "parts": ["1", "2"]}, "T-A"), ("EPIC_SPLIT", {"title": "Epic - 2 Features b", "parts": ["3", "4"]}, "T-B")])
+            got = cut_ready.epics_from_ledger(p, ["1", "2"])
+            self.assertEqual([e["epic"] for e in got], ["T-A", "T-B"])
+            self.assertEqual([[x["row"] for x in e["parts"]] for e in got], [["1", "2"], ["3", "4"]])
+            self.assertFalse(cut_ready.gate(snap(epics=got), SHA)["ok"])               # T-B is not merged: the gate sees it (it did not before: one epic, the last one)
+            self.assertIn("T-B", cut_ready.gate(snap(epics=got), SHA)["reason"] + " ".join(cut_ready.gate(snap(epics=got), SHA)["epics_open"]))
+
+    def test_the_ticket_column_wins_over_a_body_epic_and_the_body_epic_is_the_key_only_when_the_column_is_blank(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "ledger.db")
+            self.write(p, [("EPIC_SPLIT", {"epic": "same", "title": "Epic - 2 Features a", "parts": ["1", "2"]}, "T-A"), ("EPIC_SPLIT", {"epic": "same", "title": "Epic - 2 Features b", "parts": ["3", "4"]}, "T-B")])
+            self.assertEqual([e["epic"] for e in cut_ready.epics_from_ledger(p, [])], ["T-A", "T-B"])
+            q = self.bare(d, [("", "EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features a", "parts": ["1", "2"]}), (None, "EPIC_SPLIT", {"epic": "E2", "title": "Epic - 2 Features b", "parts": ["3", "4"]}),
+                              ("  ", "EPIC_SPLIT", {"epic": "E1", "title": "Epic - 3 Features a", "parts": ["1", "2", "5"]})])
+            got = cut_ready.epics_from_ledger(q, [])
+            self.assertEqual([e["epic"] for e in got], ["E1", "E2"])
+            self.assertEqual(got[0]["title"], "Epic - 3 Features a")                    # the last event of an epic wins
+            r = self.bare(d, [("E7", "EPIC_SPLIT", {"epic": "E7", "title": "Epic - 2 Features a", "parts": ["1", "2"]})], "r.db")
+            self.assertEqual([e["epic"] for e in cut_ready.epics_from_ledger(r, [])], ["E7"])
+
+    def test_the_last_event_of_a_ticket_is_its_whole_list_and_the_first_seen_order_of_the_epics_is_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "ledger.db")
+            self.write(p, [("EPIC_SPLIT", {"title": "Epic - 1 Features a", "parts": ["1"]}, "T-A"), ("EPIC_SPLIT", {"title": "Epic - 2 Features b", "parts": ["2", "3"]}, "T-B"),
+                           ("EPIC_SPLIT", {"title": "Epic - 2 Features a", "parts": ["1", "9"]}, "T-A")])
+            got = cut_ready.epics_from_ledger(p, [])
+            self.assertEqual([(e["epic"], e["title"], [x["row"] for x in e["parts"]]) for e in got], [("T-A", "Epic - 2 Features a", ["1", "9"]), ("T-B", "Epic - 2 Features b", ["2", "3"])])
+
+    def test_an_epic_split_event_with_no_ticket_and_no_epic_in_the_body_raises_naming_its_rowid_so_the_caller_says_not_checked(self):
+        with tempfile.TemporaryDirectory() as d:
+            for blank in ("", None, "  "):
+                for body in ({"title": "Epic - 2 Features a", "parts": ["1", "2"]}, {"epic": "", "title": "t"}, {"epic": None}, {"epic": "  "}):
+                    q = self.bare(d, [("E1", "EPIC_SPLIT", {"epic": "E1", "parts": ["1"]}), (blank, "EPIC_SPLIT", body)])
+                    with self.assertRaises(ValueError) as cm:
+                        cut_ready.epics_from_ledger(q, [])
+                    self.assertIn("rowid 2", str(cm.exception))
+                    os.remove(q)
+
+    def test_a_numeric_ticket_is_a_key_as_text_and_parts_given_as_numbers_are_matched_to_merged_rows_as_text(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = self.bare(d, [(7, "EPIC_SPLIT", {"title": "Epic - 2 Features a", "parts": [1, 2]}), (8, "EPIC_SPLIT", {"title": "Epic - 2 Features b", "parts": [3, 4]})])
+            got = cut_ready.epics_from_ledger(q, ["1", 2])
+            self.assertEqual([e["epic"] for e in got], ["7", "8"])
+            self.assertEqual([[(x["row"], x["merged"]) for x in e["parts"]] for e in got], [[("1", True), ("2", True)], [("3", False), ("4", False)]])
 
     def test_a_split_event_whose_parts_are_not_a_list_has_no_parts_and_so_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             for i, bad in enumerate(("ab", {"a": 1}, None, 7, "")):
                 p = os.path.join(d, "l%d.db" % i)
-                self.write(p, [("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features x", "parts": bad})])
+                self.write(p, [("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features x", "parts": bad}, "E1")])
                 got = cut_ready.epics_from_ledger(p, ["a", "b", "a", "1"])
                 self.assertEqual(got[0]["parts"], [], bad)
                 self.assertFalse(cut_ready.gate(snap(epics=got), SHA)["ok"], bad)
@@ -271,9 +333,9 @@ class FromTheLedger(unittest.TestCase):
     def test_the_epics_come_from_the_epic_split_events_the_last_one_is_the_whole_list_and_a_part_is_merged_when_its_row_is_a_merged_row(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "ledger.db")
-            self.write(p, [("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features big thing", "parts": ["1", "2"]}),
-                           ("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 3 Features big thing", "parts": ["1", "2", "3"]}),
-                           ("EPIC_SPLIT", {"epic": "E2", "title": "Epic - 2 Features other", "parts": ["4", "5"]}), ("NOTE", {"text": "x"})])
+            self.write(p, [("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features big thing", "parts": ["1", "2"]}, "E1"),
+                           ("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 3 Features big thing", "parts": ["1", "2", "3"]}, "E1"),
+                           ("EPIC_SPLIT", {"epic": "E2", "title": "Epic - 2 Features other", "parts": ["4", "5"]}, "E2"), ("NOTE", {"text": "x"})])
             got = cut_ready.epics_from_ledger(p, ["1", 2, "4", "5", "9"])
             self.assertEqual([e["epic"] for e in got], ["E1", "E2"])
             self.assertEqual([(x["row"], x["merged"]) for x in got[0]["parts"]], [("1", True), ("2", True), ("3", False)])
