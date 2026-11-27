@@ -128,7 +128,7 @@ class CollectorQueue(unittest.TestCase):
 
     def test_tests_passed_on_a_non_queue_branch_stays_ci_result(self):
         raw = Raw(self.d)
-        for branch in ("team-cap-p7-04-27-11", "feature/x", None):
+        for branch in ("team-cap-p7-04-27-11", "feature/x", "mergify/other/x", None):
             item = tests_passed_item(raw, 2507)
             item["payload"]["check_run"]["check_suite"]["head_branch"] = branch
             item["payload"]["check_run"]["app"] = {"slug": "github-actions"}
