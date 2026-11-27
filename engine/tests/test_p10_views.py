@@ -446,6 +446,30 @@ class P10Views(Case):
         self.assertRegex(p.stdout, r"%s\s+DIFF\s+id" % keep[1])
         self.assertIn("3 rows compared, 1 with a difference", p.stdout)
 
+    def test_side_by_side_several_differing_fields_are_listed_on_one_line_joined_by_comma_space(self):
+        """Kills: ', '.join(r["differences"]) -> ' '.join (views_sidebyside.py:64)."""
+        keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
+        po, pn, new = self.two_files(keep)
+        old = json.loads(po.read_text())
+        row = self.rows(old)[keep[0]]
+        row["owner"], row["title"] = "x-owner", "x-title"
+        po.write_text(json.dumps(old))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertRegex(p.stdout, r"%s\s+DIFF\s+owner, title\n" % keep[0])                      # sorted by field name, ", " between
+
+    def test_side_by_side_a_row_without_src_is_still_compared_src_is_not_a_core_field(self):
+        """Kills: CORE = (..., "release", "src") (views_sidebyside.py:13). Contract: CORE is title stage owner pr release only; src is a by-design field and may be absent on a side."""
+        keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
+        po, pn, new = self.two_files(keep)
+        old = json.loads(po.read_text())
+        self.rows(old)[keep[1]].pop("src")
+        po.write_text(json.dumps(old))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 1, p.stdout)                                              # 1 (src lacks on one side = a difference), NOT 2 "not checked"
+        self.assertRegex(p.stdout, r"%s\s+DIFF\s+src" % keep[1])
+        self.assertNotIn("lacks", p.stdout)
+
     def test_side_by_side_rows_1_is_accepted_and_0_is_refused(self):
         """Read of #103 (55f20789): 'n < 1' became 'n < 2' and 'n <= 1' and nothing asked for exactly 1 row."""
         po, pn, new = self.two_files()
