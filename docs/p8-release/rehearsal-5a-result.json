@@ -1,0 +1,63 @@
+{
+  "sources": [
+    "ledger: bifrost.merged.rows",
+    "release.list",
+    "commit.get"
+  ],
+  "limits": [],
+  "last_release": {
+    "tag": "v1.3.14",
+    "sha": "2e706487d0337d5b5f16a31c796f24efa2399055",
+    "date": "2026-11-26T12:43:26Z"
+  },
+  "counts": {
+    "merges": 1,
+    "user_visible": 0,
+    "green": 1
+  },
+  "decision": {
+    "cut": true,
+    "reason": "0 user-visible merges at or before 605da58778057bab79dcc1e2012ce4e651566747, cut at 605da58778057bab79dcc1e2012ce4e651566747",
+    "mode": "cut_now",
+    "tag": "rehearsal-5",
+    "sha": "605da58778057bab79dcc1e2012ce4e651566747",
+    "user_visible": 0
+  },
+  "log": [
+    {
+      "step": "tag",
+      "result": "pass",
+      "why": ""
+    },
+    {
+      "step": "mac_zip",
+      "result": "pass",
+      "why": ""
+    },
+    {
+      "step": "draft",
+      "result": "pass",
+      "why": ""
+    },
+    {
+      "step": "check_assets",
+      "result": "pass",
+      "why": ""
+    },
+    {
+      "step": "publish",
+      "result": "not run",
+      "why": "stop before publish"
+    }
+  ],
+  "events": [],
+  "published": false,
+  "mac_ticket": {
+    "release": "Tech Debt - Priority",
+    "ledger_release": "none",
+    "title": "Mac zip not built for rehearsal-5: not run",
+    "body": "Release rehearsal-5 was published without clark-rehearsal-5-mac.zip: the Mac runner was off. The Mac zip was not built and the Mac checks were not run. Mac never blocks a release; build and check it by hand."
+  },
+  "notes_file": "/home/creaite/wo/state/releases/rehearsal-5/release-notes-rehearsal-5.md",
+  "exit": 0
+}
