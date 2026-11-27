@@ -292,5 +292,48 @@ class Rebuild(Fixture):
         self.assertFalse(os.path.exists(out))
 
 
+class NoSideFiles(Fixture):
+    """The directory of the ledger is the same before and after each command (no -wal / -shm / journal left beside it)."""
+
+    def listing(self):
+        return sorted(os.listdir(self.dir.name))
+
+    def test_the_fixture_is_a_wal_database(self):
+        self.assertEqual(raw(self.db).execute("PRAGMA journal_mode").fetchone()[0], "wal")
+
+    def test_selfcheck_leaves_the_directory_as_it_was(self):
+        before = self.listing()
+        self.assertEqual(ledger_check.selfcheck(self.db)["code"], 0)
+        self.assertEqual(self.listing(), before)
+
+    def test_verify_backup_leaves_the_directory_as_it_was(self):
+        Path(self.backup).write_text("")
+        before = self.listing()
+        ledger_check.verify_backup(self.db, self.backup)
+        self.assertEqual(self.listing(), before)
+
+    def test_rebuild_leaves_the_directory_as_it_was(self):
+        other = tempfile.TemporaryDirectory(prefix="p11a4-out-")
+        self.addCleanup(other.cleanup)
+        before = self.listing()
+        self.assertEqual(ledger_check.rebuild(self.db, os.path.join(other.name, "new.db"))["code"], 0)
+        self.assertEqual(ledger_check.rebuild(self.db)["code"], 0)
+        self.assertEqual(self.listing(), before)
+
+    def test_an_unreplayed_wal_is_not_checked_not_hidden(self):
+        """immutable=1 does not read a live -wal; so a ledger with frames in its -wal is reported as not checked."""
+        live = sqlite3.connect(self.db)
+        live.execute("PRAGMA wal_autocheckpoint = 0")
+        live.execute("DELETE FROM ticket_state WHERE ticket = '100'")
+        live.commit()
+        self.addCleanup(live.close)
+        self.assertGreater(os.path.getsize(self.db + "-wal"), 0)
+        before = self.listing()
+        for r in (ledger_check.selfcheck(self.db), ledger_check.verify_backup(self.db, self.backup), ledger_check.rebuild(self.db)):
+            self.assertEqual(r["code"], 2, r)
+            self.assertIn("wal", " ".join(r["lines"]).lower())
+        self.assertEqual(self.listing(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
