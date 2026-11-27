@@ -19,7 +19,7 @@ aed53fe591dbb423ba506d77049db3a6  commit_get_0e3ea802.out
 58d8e9cc9d7fc073677f91d0a09b5788  trees.json
 
 ## Tree-sha source (trees.json "source", copied)
-git rev-parse <sha>^{tree} in the clark clone ~/dev.env/clark (remote origin = insyncalan/clark), after git fetch origin refs/pull/2510/head and refs/pull/2518/head (read-only fetch); run by Cap 27-11 17:04 Dubai
+git rev-parse <sha>^{tree} in the clark clone ~/dev.env/clark (remote origin = insyncalan/clark), after git fetch origin refs/pull/2510/head and refs/pull/2518/head (read-only fetch); run by the P7 lead 27-11 17:04 Dubai
 
 ## What the raw files carry, and what the script took from where
 - Draft head, title ("merged #N"), draft flag: pr_get_2510 / pr_get_2518. Draft commit message "Merge of PR N" and its two parents: commit_get_cdaca924 / commit_get_0e3ea802.
