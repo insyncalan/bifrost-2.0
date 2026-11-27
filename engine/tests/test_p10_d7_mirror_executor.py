@@ -1,0 +1,160 @@
+"""P10 D7: the board mirror executor. It reads BOARD_SET orders from the ledger that have no matching BOARD_MIRRORED, sends one project.field.set (requester ledger_sync) through the
+Dum-E transport, and on ok records BOARD_MIRRORED(field, value, written_ts = the transport reply time). Fake transport only: no network, no board."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ENGINE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ENGINE))
+
+T0 = 1_795_000_000
+NOW = T0 + 10_000
+
+
+class Fake:
+    def __init__(self, ts=T0 + 500, fail=0):
+        self.calls, self.ts, self.fail = [], ts, fail
+
+    def __call__(self, op, args):
+        self.calls.append((op, args))
+        if self.fail:
+            self.fail -= 1
+            return {"status": "failed", "detail": "boom"}
+        return {"status": "done", "detail": {"fields": 1}, "ts": self.ts}
+
+
+class D7(unittest.TestCase):
+    def setUp(self):
+        from bifrost import dume, board_mirror_step
+        self.dume, self.step = dume, board_mirror_step
+        self.tmp = tempfile.TemporaryDirectory(prefix="d7-")
+        self.addCleanup(self.tmp.cleanup)
+        self.db = os.path.join(self.tmp.name, "ledger.db")
+        self.n = {}
+        self.put("1", "TICKET_CREATED", stage=0, title="t")
+
+    def put(self, ticket, kind, stage=None, **body):
+        gw = self.dume.Gateway(self.db, now=lambda: NOW, backup=False, catch_up=False)
+        try:
+            self.n[ticket] = self.n.get(ticket, 0) + 1
+            env = {"ticket": ticket, "seq": self.n[ticket], "source": "engine", "source_id": f"{ticket}-{self.n[ticket]}-{kind}", "event": dict(body, kind=kind), "actor": "dume-bot", "role": "Engine", "ts": T0}
+            if stage is not None:
+                env["stage"] = stage
+            got = gw.append(env)
+            self.assertEqual(got["status"], "accepted", got)
+        finally:
+            gw.close()
+
+    def order(self, field="status", value="2 Build", ticket="1"):
+        self.put(ticket, "BOARD_SET", field=field, value=value, key=f"k{self.n.get(ticket, 0)}")
+
+    def run_step(self, tr, now=NOW):
+        return self.step.run(self.db, tr, now)
+
+    def board(self, ticket="1"):
+        gw = self.dume.Gateway(self.db, now=lambda: NOW, backup=False, catch_up=False)
+        try:
+            return (gw.state(ticket) or {}).get("board")
+        finally:
+            gw.close()
+
+    def test_a_board_set_order_is_executed_and_recorded(self):
+        self.order()
+        tr = Fake()
+        self.run_step(tr)
+        self.assertEqual(len(tr.calls), 1)
+        op, args = tr.calls[0]
+        self.assertEqual(op, "project.field.set")
+        self.assertEqual(args["payload"]["field"], "status")
+        self.assertEqual(args["payload"]["value"], "2 Build")
+        self.assertEqual(self.board()["status"]["value"], "2 Build")
+        self.assertEqual(self.board()["status"]["written_ts"], T0 + 500)
+
+    def test_requester_is_ledger_sync(self):
+        from bifrost import gh_dume
+        got = gh_dume.DumeGh(Fake()).field_set("insyncalan/clark", "1", "status", "2 Build")
+        self.assertEqual(got, T0 + 500)
+        self.assertEqual(gh_dume.DumeGh(None).field_request("insyncalan/clark", "1", "status", "2 Build")["requester"], "ledger_sync")
+
+    def test_second_run_sends_nothing(self):
+        self.order()
+        self.run_step(Fake())
+        tr = Fake()
+        self.run_step(tr)
+        self.assertEqual(tr.calls, [])
+
+    def test_a_failed_send_records_nothing_and_the_next_run_retries(self):
+        self.order()
+        tr = Fake(fail=1)
+        got = self.run_step(tr)
+        self.assertIsNone(self.board())
+        self.assertEqual(got["exit"], 2)
+        self.assertIn("boom", got["said"])
+        self.run_step(tr)
+        self.assertEqual(len(tr.calls), 2)
+        self.assertEqual(self.board()["status"]["value"], "2 Build")
+
+    def test_a_reply_without_a_time_records_nothing(self):
+        self.order()
+        got = self.run_step(lambda op, a: {"status": "done", "detail": {}})
+        self.assertIsNone(self.board())
+        self.assertEqual(got["exit"], 2)
+
+    def test_an_already_mirrored_same_value_sends_nothing(self):
+        self.put("1", "BOARD_MIRRORED", field="status", value="2 Build", written_ts=T0 + 5)
+        self.order()
+        tr = Fake()
+        self.run_step(tr)
+        self.assertEqual(tr.calls, [])
+
+    def test_a_newer_order_for_the_same_field_sends_again(self):
+        self.order()
+        self.run_step(Fake())
+        self.order(value="3 Review")
+        tr = Fake(ts=T0 + 900)
+        self.run_step(tr)
+        self.assertEqual(len(tr.calls), 1)
+        self.assertEqual(self.board()["status"], {"value": "3 Review", "written_ts": T0 + 900, "source": "engine"})
+
+    def test_only_the_newest_order_per_field_is_sent(self):
+        self.order()
+        self.order(value="3 Review")
+        tr = Fake()
+        self.run_step(tr)
+        self.assertEqual([c[1]["payload"]["value"] for c in tr.calls], ["3 Review"])
+
+    def test_an_unknown_field_is_refused_and_not_sent(self):
+        self.order(field="owner", value="x")
+        tr = Fake()
+        got = self.run_step(tr)
+        self.assertEqual(tr.calls, [])
+        self.assertEqual(got["exit"], 2)
+        self.assertIn("owner", got["said"])
+
+    def test_each_field_is_sent_once(self):
+        self.order()
+        self.order(field="release", value="v1.2")
+        tr = Fake()
+        self.run_step(tr)
+        self.assertEqual(sorted(c[1]["payload"]["field"] for c in tr.calls), ["release", "status"])
+        self.assertEqual({k: v["value"] for k, v in self.board().items()}, {"status": "2 Build", "release": "v1.2"})
+
+    def test_replay_is_stable(self):
+        self.order()
+        self.run_step(Fake())
+        before = self.board()
+        gw = self.dume.Gateway(self.db, now=lambda: NOW, backup=False, catch_up=False)
+        try:
+            rows = [r[0] for r in gw.con.execute("SELECT body FROM event_log ORDER BY id")]
+        finally:
+            gw.close()
+        self.assertEqual(len(rows), 3)
+        tr = Fake()
+        self.run_step(tr)
+        self.assertEqual((tr.calls, self.board()), ([], before))
+
+
+if __name__ == "__main__":
+    unittest.main()
