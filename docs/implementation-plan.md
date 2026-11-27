@@ -288,6 +288,9 @@ New:
 Done boxes:
 - [ ] P10-05 Done 1 (done.json D1): `views_check.py` exit 0 on the new source
 - [ ] P10-06 Done 2 (done.json D2): a side-by-side of 20 rows shows the same fields.
+- [ ] P10-07 Done 3 (done.json D3): the panel has one line per check (pass / fail / not checked, head, Dubai time) built from QA_CHECK_RESULT events the REAL writer path wrote (qa.ci_result, qa._env, the gateway). Proved on a small ledger by tests.test_p10_real_events -k test_a_real_ci_pass; the REAL-VIEW part (the same lines on the views built from the tower's ledger) waits for the first real QA_CHECK_RESULT in that ledger: until then a ticket with no check event shows "not checked" (views_build.NC; tests.test_p10_k4_fresh_27_11 test_d3), never a pass.
+- [ ] P10-08 Done 9 (done.json D9): the panel history lists MERGE_DEQUEUED and MERGE_INTERRUPTED (views_build.HISTORY_EVENTS), with actor and Dubai time, and a hold in history, for a ticket whose events came from the engine's merge path. Proved on a small ledger by tests.test_p10_k4_fresh_27_11 -k test_d9 (exists on main; run by me 27-11: 1 test OK). REAL-VIEW part: waits for the first such event in the tower ledger (collector P9a): until then the history shows none, never a made-up line.
+- [ ] P10-09 Done 11 (done.json D11): release rows carry the owner of a passed entry check (BUILD_ENTRY_CHECKED pass) or of a later BUILD_REASSIGNED, kept after QA and merge. Proved on a small ledger by tests.test_p10_real_events -k test_the_owner_of_a_passed_entry_check; REAL-VIEW part: the owner column of the 535-row release view is empty for 398 rows today (read 27-11 ~16:54, owner empty 398, hold 7) because the tower ledger holds no claim events for them: filling it needs real claim events, not a view change.
 
 ## P11 Cutover (CP) · S · Builder Stark (coordination Wanda; Keeper cron Jarvis) · reader/tester Wanda · needs: all above (incl. P9a and P9b, on hold)
 Goal: the new ledger is the truth.
