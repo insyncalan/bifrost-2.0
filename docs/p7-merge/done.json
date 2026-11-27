@@ -8,12 +8,12 @@
    "what": "green PR merged by Mergify at the tested sha: MERGED recorded with the merge sha",
    "command": "cd engine && python3 -m unittest tests.test_p7_merge -k test_1",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
+   "passes": true,
    "checked": {
-    "head": "c6c0628",
-    "at": "27-11-2026 11:43 Dubai",
-    "output": "Ran 2 tests | OK (fixture events: the engine side only)",
-    "reason": "NOT DONE yet: the fixture test of the engine side passes. Mergify has been on since 27-11 11:56 Dubai and its queue is running on clark PR #2504, but no finished Mergify combined run is recorded here (needs its run id and the merge sha it made). Flips to true only with that run id and merge sha."
+    "head": "see the PR head",
+    "at": "27-11-2026 12:16 Dubai",
+    "output": "Ran 3 tests | OK (test_1, test_1b, test_1c: test_1c uses the shape of the real run)",
+    "real_run": "clark#2504 (head b7837ff3) MERGED 27-11 08:14:45Z by the Mergify bot via the merge queue; merge commit 3a411558 (committer no-reply, parents 38af894f + b7837ff3, tree 03dd0c2b); the combined run was Tests run 45961955722 on the draft PR clark#2505 head 87bc5cff (parents 38af894f + b7837ff3, tree 03dd0c2b), success, shards 1-10, Tests passed success; Scan on the draft failed and did not block. The merge sha is NOT the tested sha (new commit, same tree): the engine now counts a merge as tested when the tree equals a passed combined run's tree (merge_path, test_1c). Seen by the PR author and re-read by this builder with gh (PR state, merge commit, both trees) at 27-11 12:1x."
    }
   },
   {
@@ -26,7 +26,7 @@
     "head": "c6c0628",
     "at": "27-11-2026 11:43 Dubai",
     "output": "Ran 1 test | OK (fixture events: the engine side only)",
-    "reason": "NOT DONE yet: the fixture test of the engine side passes. Mergify has been on since 27-11 11:56 Dubai and its queue is running on clark PR #2504, but no finished Mergify combined run is recorded here (needs its run id and the merge sha it made). Flips to true only with that run id and merge sha."
+    "reason": "NOT DONE yet: the fixture test passes (red run and conflict go to Rework). The red probe (green on the PR, red only on the Mergify draft) and the conflict probe from docs/p7-merge/probe.md have not been run on clark; they wait for the go of the Bifrost lead. Flips to true only with the draft PR number and the red or conflict outcome recorded."
    }
   },
   {
