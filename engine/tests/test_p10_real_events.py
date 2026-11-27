@@ -175,6 +175,13 @@ class OwnerView(Real):
         self.put({"ticket": "1", "source": "engine", "source_id": "1-r", "event": {"kind": "BUILD_REASSIGNED", "owner": "owner-b"}, "actor": "Wanda", "role": "Wanda", "ts": NOW + 20})
         self.assertEqual(self.owner(), "owner-b")
 
+    def test_a_reassignment_with_no_owner_shows_not_known_never_the_old_owner(self):
+        self.claim("owner-a")
+        self.put({"ticket": "1", "source": "engine", "source_id": "1-r1", "event": {"kind": "BUILD_REASSIGNED"}, "actor": "Wanda", "role": "Wanda", "ts": NOW + 20})
+        self.assertEqual(self.owner(), "not known")
+        self.put({"ticket": "1", "source": "engine", "source_id": "1-r2", "event": {"kind": "BUILD_REASSIGNED", "owner": "owner-b"}, "actor": "Wanda", "role": "Wanda", "ts": NOW + 30})
+        self.assertEqual(self.owner(), "owner-b")                 # a later reassignment that names the new lead replaces "not known"
+
     def test_a_seeded_ticket_shows_its_release_and_a_real_merge_shows_its_pr(self):
         from bifrost import merged, seed
         rows = os.path.join(self.tmp.name, "rows.json")

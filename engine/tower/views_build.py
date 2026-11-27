@@ -105,6 +105,9 @@ def _asof(now):
     return time.strftime("%H:%M", time.gmtime(now + 14400)) + " Dubai"
 
 
+NOT_KNOWN = "not known"
+
+
 def _claims(e):
     """True when the event is a claim: a BUILD_ENTRY_CHECKED whose result is pass (the result column, else body.result: the engine writes both) or a BUILD_REASSIGNED."""
     k = e["body"].get("kind")
@@ -112,7 +115,7 @@ def _claims(e):
 
 
 def _facts(evs):
-    """title, release, pr: the newest event body that names each. owner: the newest body.owner of a claim (_claims), for the whole life of the row; "" before a claim. Only
+    """title, release, pr: the newest event body that names each. owner: the newest body.owner of a claim (_claims), for the whole life of the row; "" before a claim; "not known" when the newest claim is a BUILD_REASSIGNED that names no owner. Only
     while the ticket has no claim event at all, the owner of a TICKET_CREATED body counts (the hand-made fixture of tests.test_p10_views writes it there); an owner key in any other kind never does."""
     f = {}
     for e in evs:
@@ -121,6 +124,8 @@ def _facts(evs):
                 f[k] = e["body"][k]
         if e["body"].get("owner") not in (None, "") and (_claims(e) or e["body"].get("kind") == "TICKET_CREATED"):
             f.setdefault("_o", []).append((_claims(e), e["body"]["owner"]))
+        elif e["body"].get("kind") == "BUILD_REASSIGNED":
+            f.setdefault("_o", []).append((True, NOT_KNOWN))          # the lead changed and the event does not say to whom: the old owner is no longer the owner
     o = f.pop("_o", [])
     if any(c for c, _ in o):
         o = [x for x in o if x[0]]
