@@ -82,6 +82,14 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "E11",
+   "what": "rows seeded by the real seed come back with their old numbers (0 1 2 3 7 8; old 5 and 6 as 6); an old 4 also as 6 is a known loss, pinned",
+   "command": "cd engine && python3 -m unittest tests.test_p8_ledger_export -k test_e11",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
   }
  ]
 }
