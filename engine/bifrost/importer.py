@@ -17,8 +17,8 @@ from pathlib import Path
 
 from .envelope import digits, unstorable
 from . import db, envelope, ledger, readapi
-from .common import frozen_at
-from .xengine import XEngine, view
+from .common import frozen_at, view
+from .xengine import XEngine
 
 COPIED = ("owner", "release", "pr", "size_reason", "disposition", "verdict", "pin", "hold", "src", "title")
 # the events of our own that set a field the import also sets: the field (its name in the state) is then ours: a later copy WITHOUT a value takes nothing of it; one that has a value is written, as before (IMP on native rows: ALAN; C2, 25-11)

@@ -26,8 +26,14 @@
    "what": "P11 step A4 selfcheck: on a good copy of a fixture ledger the selfcheck reports the event count, the ticket count, the state row count and the last applied schema file, finds no gap, duplicate event id, orphan or state difference, exits 0 and writes no byte of the ledger or its backup",
    "command": "cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_a_good_copy_reports_counts_schema_and_exits_0_without_writing",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d (bifrost-2.0 main)",
+    "at": "27-11-2026 22:44 Dubai",
+    "output": "non-builder checker run 27-11 22:44 Dubai on main 629532d: Ran 1 OK. Command: cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_a_good_copy_reports_counts_schema_and_exits_0_without_writing",
+    "limit": "A4 tests use fixture ledgers of 3 tickets, not the shadow ledger; no live run.",
+    "by": "checker (not the builder)"
+   },
    "note": "pins the selfcheck result and the exit code 0 of the command entry dume.main run in the same process on a fixture of 3 tickets and 9 events; it does not pin the exit code of the real command line started as its own process (only verify-backup has such a test, tests.test_p11_a4_text test_verify_backup_process_exit_codes), and not a selfcheck of the real new ledger after the import (live system, step A4 on the day)"
   },
   {
@@ -35,8 +41,14 @@
    "what": "P11 step A4 verify-backup: the backup file holds the same number of events and the same content hash as the ledger, the command exits 0 and nothing is written",
    "command": "cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_the_backup_equals_the_db_by_counts_and_content_hash",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d (bifrost-2.0 main)",
+    "at": "27-11-2026 22:44 Dubai",
+    "output": "non-builder checker run 27-11 22:44 Dubai on main 629532d: Ran 1 OK. Command: cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_the_backup_equals_the_db_by_counts_and_content_hash",
+    "limit": "A4 tests use fixture ledgers of 3 tickets, not the shadow ledger; no live run.",
+    "by": "checker (not the builder)"
+   },
    "note": "pins counts, equal hashes (also equal to the Gateway checksum) and exit code 0 through dume.main in the same process on a fixture of 9 events; the exit codes 0 and 1 of the real command line as its own process are pinned by tests.test_p11_a4_text test_verify_backup_process_exit_codes (run, Ran 1 test, OK), not by this test; it does not cover the real new ledger after the import"
   },
   {

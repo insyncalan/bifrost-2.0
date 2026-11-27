@@ -340,3 +340,82 @@ class NoSideFiles(Fixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SeededState(unittest.TestCase):
+    """C5: a ledger the seed filled (state written by seed.decide: engine, release and seed keys) must pass selfcheck and a rebuild from the log must equal the live table.
+    The seed keys are a pure function of the logged events (release and title in the SEEDED event), so replay stays honest."""
+
+    def setUp(self):
+        from bifrost import seed
+        self.dir = tempfile.TemporaryDirectory(prefix="p11a4-seed-")
+        self.addCleanup(self.dir.cleanup)
+        self.db = os.path.join(self.dir.name, "shadow-copy.db")
+        gw = dume.Gateway(self.db, now=lambda: T0 + 100, decide=seed.decide)
+        for t, stage, rel in (("500", 4, "1.3"), ("600", 2, None)):
+            ev = {"kind": "SEEDED_FROM_OLD_LEDGER", "release": rel, "title": "x", "owner": "owner", "pr": 7}
+            r = gw.append(env(ticket=t, seq=1, kind="SEEDED_FROM_OLD_LEDGER", sid=f"{t}-s", stage=stage, event=ev, source="oldledger", actor="old-ledger-seed", role="Dum-E", ts=T0 + 1))
+            assert r["status"] == "accepted", r
+        gw.close()
+
+    def test_the_live_state_has_the_seed_keys_the_plain_fold_lacks(self):
+        con = raw(self.db)
+        st = json.loads(con.execute("SELECT state FROM ticket_state WHERE ticket='500'").fetchone()[0])
+        con.close()
+        self.assertTrue({"engine", "release", "seed"} <= set(st), st)
+
+    def test_selfcheck_of_a_seeded_ledger_is_ok(self):
+        r = ledger_check.selfcheck(self.db)
+        self.assertEqual((r["code"], r["state_differences"]), (0, []), r)
+
+    def test_a_dry_rebuild_of_a_seeded_ledger_equals_the_live_table(self):
+        r = ledger_check.rebuild(self.db)
+        self.assertEqual(r["code"], 0, r)
+
+    def test_a_rebuilt_file_keeps_the_seed_keys(self):
+        out = os.path.join(self.dir.name, "new.db")
+        self.assertEqual(ledger_check.rebuild(self.db, out)["code"], 0)
+        con = raw(out)
+        st = json.loads(con.execute("SELECT state FROM ticket_state WHERE ticket='600'").fetchone()[0])
+        con.close()
+        self.assertEqual((st["release"], st["seed"]["owner"], st["engine"]["state"]), (None, "owner", "2"), st)
+
+    def test_a_real_state_difference_in_a_seeded_ledger_is_still_found(self):
+        p = os.path.join(self.dir.name, "bad.db")
+        shutil.copy(self.db, p)
+        con = raw(p)
+        con.execute("PRAGMA journal_mode = DELETE")
+        con.execute("UPDATE ticket_state SET stage = 1 WHERE ticket='500'")
+        con.commit()
+        con.close()
+        self.assertEqual(ledger_check.selfcheck(p)["code"], 1)
+
+
+class PreD6SeededState(unittest.TestCase):
+    """C5 on the real shadow copy (27-11): its 535 SEEDED_FROM_OLD_LEDGER events were logged before the seed copied the old row's pr, so they carry no pr key and the live seed has no pr key.
+    The replay must not invent seed.pr = null for them."""
+
+    def setUp(self):
+        from bifrost import seed
+        self.dir = tempfile.TemporaryDirectory(prefix="p11a4-pred6-")
+        self.addCleanup(self.dir.cleanup)
+        self.db = os.path.join(self.dir.name, "shadow-copy.db")
+        gw = dume.Gateway(self.db, now=lambda: T0 + 100, decide=seed.decide)
+        ev = {"kind": "SEEDED_FROM_OLD_LEDGER", "release": "1.3", "title": "x", "owner": ""}
+        r = gw.append(env(ticket="500", seq=1, kind="SEEDED_FROM_OLD_LEDGER", sid="500-s", stage=4, event=ev, source="oldledger", actor="old-ledger-seed", role="Dum-E", ts=T0 + 1))
+        assert r["status"] == "accepted", r
+        gw.close()
+        con = raw(self.db)                                             # the live row as the seed wrote it before it copied pr: no pr key
+        con.execute("PRAGMA journal_mode = DELETE")
+        st = json.loads(con.execute("SELECT state FROM ticket_state WHERE ticket='500'").fetchone()[0])
+        st["seed"].pop("pr", None)
+        con.execute("UPDATE ticket_state SET state = ? WHERE ticket='500'", (json.dumps(st, sort_keys=True, separators=(",", ":")),))
+        con.commit()
+        con.close()
+
+    def test_selfcheck_of_a_pre_d6_seeded_ledger_is_ok(self):
+        r = ledger_check.selfcheck(self.db)
+        self.assertEqual((r["code"], r["state_differences"]), (0, []), r)
+
+    def test_a_dry_rebuild_of_a_pre_d6_seeded_ledger_equals_the_live_table(self):
+        self.assertEqual(ledger_check.rebuild(self.db)["code"], 0)
