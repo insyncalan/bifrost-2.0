@@ -3,12 +3,12 @@ TITLE: Epic - 5 Features Tech Debt - row 1299: rewire the Settings cards to the 
 **Epic - 5 Features Tech Debt - row 1299: rewire the Settings cards to the clicked project (settingsProjectNow()). Ledger: row 1536, release 1.4 (label v1.4 on the stored row, state open, parent row 1299 stays open until this is done, Rule 32 per the ticket). Seven Settings cards still edit the open project, not the project the person clicked in Settings; then the switch `switchTabs` is turned on. Jarvis 28-11 03:19 ruled: row 1536 is split by card under the Epic rule and is split into 5 parts under the Epic rule. Classic only (Cards frozen), widths 1400 and 900.**
 
 Epic parent of this row (ruling: Jarvis 28-11 03:19, split by card, Epic rule). The Epic builds nothing; it closes when all 5 parts are closed, each with its own done-check; epics merge whole, only complete epics go to QA. The points below are the parts: one point per part, and each part carries its own points in its own ticket.
-Parts (to be filed; ticket numbers not known yet), in this order:
-- (a) part A of Epic 1536: ReviewDays, GanttSetting and BrandPick edit the clicked project (row to be filed; 3 cards that read one field of `data.value.project` and save through `change()`).
-- (b) part B of Epic 1536: ClientFolder and Data edit the clicked project (row to be filed; 2 cards that send the code to a route through `publishApi.js`).
-- (c) part C of Epic 1536: People lists the clicked project's owners (row to be filed; the card reads the open project's work rows, a decision is open).
-- (d) part D of Epic 1536: AskSettings edits the clicked project (row to be filed; the largest card file).
-- (e) part E of Epic 1536: the switch is turned on and the 2 pinned test files are re-pinned (row to be filed; DEPENDS ON parts A, B, C and D: it merges last).
+Parts (filed by Jarvis 28-11 03:27: 1746 to 1750), in this order:
+- (a) part A of Epic 1536: ReviewDays, GanttSetting and BrandPick edit the clicked project (row 1746; 3 cards that read one field of `data.value.project` and save through `change()`).
+- (b) part B of Epic 1536: ClientFolder and Data edit the clicked project (row 1747; 2 cards that send the code to a route through `publishApi.js`).
+- (c) part C of Epic 1536: People lists the clicked project's owners (row 1748; the card reads the open project's work rows, a decision is open).
+- (d) part D of Epic 1536: AskSettings edits the clicked project (row 1749; the largest card file).
+- (e) part E of Epic 1536: the switch is turned on and the 2 pinned test files are re-pinned (row 1750; DEPENDS ON parts A, B, C and D: it merges last).
 
 Code read: the cites below were re-read with git show/grep on origin/main d63dc2430 (fetched 28-11); the card files named in the old 23-11 review (ClientFolder.jsx, ReviewDays.jsx, BrandPick.jsx, AskSettings.jsx, Data.jsx, GanttSetting.jsx, People.jsx line numbers) are not read here: not read; the card facts are in the 5 part bodies.
 Correction to the ticket text: the ticket says `SWITCH_TABS=false` in Views.jsx:217; on origin/main d63dc2430 the switch is the signal `switchTabs` exported at `src/clark/page/src/stores/report.js:225` (value false), read at `Views.jsx:237` and `ProjectsOverview.jsx:39`, and turned on only by the test hook `testhook.js:25` (`clarkPage.switchTabs`). The clicked project's data is read by `settingsProjectData()` (`report.js:234`) and `readSettingsData` (`report.js`, after :234); the 23-11 gap ("where do the clicked project's values come from") is answered on main for the cards that read `data.value.project`.
@@ -48,8 +48,8 @@ Guarded: no for every part: none of the card files, `report.js`, `Views.jsx`, `P
 ## Open questions
 
 1. Is row 1536 one build or split? owner: Jarvis; ruling: Jarvis 28-11 03:19: split by card, Epic rule (the 7 cards are grouped into the parts below by the code they share).
-2. Which part do the shared helpers go in (`settingsProjectRows()` for People, an argument for `savedFolder()`)? owner: Stark (lead) with Jarvis; ruling: PENDING (recommended: each in the part that needs it, parts B and C; the questions are in those parts).
-3. Who owns the questions the parts ask (A: 2, B: 2, C: 2, D: 1, E: 2)? owner: Stark (lead); ruling: PENDING (recommended: each is owned by the part that asks it, with the owner named there; none blocks filing).
+2. Which part do the shared helpers go in (`settingsProjectRows()` for People, an argument for `savedFolder()`)? owner: Stark (lead) with Jarvis; ruling: Stark 28-11 03:27: each in the part that needs it, the argument of `savedFolder()` in part B (1747); the rows reader is not built here (Q6).
+3. Who owns the questions the parts ask (A: 2, B: 2, C: 2, D: 1, E: 2)? owner: Stark (lead); ruling: Stark 28-11 03:27: each is owned by the part that asks it, with the owner named there; none blocks filing.
 4. Is replacing the off-state pins (the tests that assert the switch is off) a loosening? owner: Romanoff; ruling: Romanoff 28-11 03:21: No, not a loosening.
 5. Where does the test hook go? owner: Romanoff; ruling: Romanoff 28-11 03:21: the test hook (clarkPage.switchTabs signal and testhook line) is removed in the flip PR (part E), and the calls at tests/test_settings_tabs_1299.py:41 and tests/test_settings_affects_1299.py (line 18, `switch = True`) are MUST-CHANGE tests.
 6. Which project's data does People show, and does it need a rows store? owner: Romanoff; ruling: Romanoff 28-11 03:21: People shows the clicked project's data only; a rows store for it is its own row (part C: no new rows reader in this part).
