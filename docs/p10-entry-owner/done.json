@@ -1,0 +1,55 @@
+{
+ "phase": "P10 gap 2: owner source",
+ "contract": "ruling of 27-11-2026 14:35: BUILD_ENTRY_CHECKED body gets owner:<name> on a pass; key agreed with the builder of the view; one missed item fails the job",
+ "rule": "only passes and checked change, by a checker; an item is never edited or removed",
+ "items": [
+  {
+   "id": "O1",
+   "what": "A pass names the claim's one owner in the BUILD_ENTRY_CHECKED body (key owner: as typed, outer spaces stripped, case kept)",
+   "command": "cd engine && python3 -m unittest tests.test_p10_entry_owner -k test_a_pass_names_the_claims_one_owner",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "O2",
+   "what": "A fail has no owner key, whatever failed",
+   "command": "cd engine && python3 -m unittest tests.test_p10_entry_owner -k test_a_fail_has_no_owner_key",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "O3",
+   "what": "A check result without an owner still gives its envelopes, with no owner key",
+   "command": "cd engine && python3 -m unittest tests.test_p10_entry_owner -k test_a_check_made_before_this_change",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "O4",
+   "what": "The command (bifrost.build entry --queue) writes the owner into the ledger's event body",
+   "command": "cd engine && python3 -m unittest tests.test_p10_entry_owner -k test_the_command_writes_the_owner",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "O5",
+   "what": "Owners that are not a list of storable names (a lone surrogate, NUL, a number, null, a nested list, a string, too long) fail the one_owner check; nothing stops the run (own review 1, 2, 3)",
+   "command": "cd engine && python3 -m unittest tests.test_p10_entry_owner -k test_owners_that_are_not_a_list_of_names",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "O6",
+   "what": "A fail result that carries an owner by hand still gives no owner key (own review 5)",
+   "command": "cd engine && python3 -m unittest tests.test_p10_entry_owner -k test_a_fail_that_carries_an_owner_by_hand",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
