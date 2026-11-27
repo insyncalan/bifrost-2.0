@@ -21,7 +21,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 4 tests in 0.436s (OK); exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 4 tests in 0.436s (OK); exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -35,7 +35,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 4 tests in 0.503s — OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 4 tests in 0.503s — OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -49,7 +49,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 4 tests in 0.793s — OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 4 tests in 0.793s — OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -63,7 +63,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 3 tests in 0.354s — OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 3 tests in 0.354s — OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -86,7 +86,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 3 tests in 0.248s (OK); exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 3 tests in 0.248s (OK); exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -100,7 +100,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 3 tests in 0.222s (OK); exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 3 tests in 0.222s (OK); exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; covers the files P1 owns (dume.py, roles.py, migration 0008); the test's own docstring lists the old door, 8-gate machine, lint hash and importer MIGRATED as going with P2, P4 and P11"
@@ -114,7 +114,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 54 tests in 9.312s (OK); exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 54 tests in 9.312s (OK); exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; the box is the whole P1 gateway test module"
@@ -137,7 +137,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 2 tests: OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 2 tests: OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -151,7 +151,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 1 test: OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 1 test: OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -174,7 +174,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 4 tests: OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 4 tests: OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -188,7 +188,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 1 test (test_p5_build) + Ran 1 test (test_p5_wire) = 2 tests, both OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 1 test (test_p5_build) + Ran 1 test (test_p5_wire) = 2 tests, both OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -202,7 +202,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 2 tests (test_p5_build) + Ran 1 test (test_p5_wire) = 3 tests, both OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 2 tests (test_p5_build) + Ran 1 test (test_p5_wire) = 3 tests, both OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -216,7 +216,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 2 tests (test_p5_build) + Ran 1 test (test_p5_wire) + Ran 1 test (test_p3_sweep) = 4 tests, all OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 2 tests (test_p5_build) + Ran 1 test (test_p5_wire) + Ran 1 test (test_p3_sweep) = 4 tests, all OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -239,7 +239,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 1 test (test_p5_build) + Ran 1 test (test_p3_sweep), both OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 1 test (test_p5_build) + Ran 1 test (test_p3_sweep), both OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -253,7 +253,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 1 test (test_p5_build) + Ran 1 test (test_p5_wire), both OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 1 test (test_p5_build) + Ran 1 test (test_p5_wire), both OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -267,7 +267,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 5 tests, OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 5 tests, OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -281,7 +281,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 3 tests (test_p6_qa) + Ran 1 test (test_p6_wire), both OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 3 tests (test_p6_qa) + Ran 1 test (test_p6_wire), both OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH)"
@@ -295,7 +295,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 1 test (test_p6_wire) OK; Ran 1 test (test_p6_checks) OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 1 test (test_p6_wire) OK; Ran 1 test (test_p6_checks) OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -318,7 +318,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 2 tests (test_p6_checks) OK; Ran 2 tests (test_p6_qa) OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 2 tests (test_p6_checks) OK; Ran 2 tests (test_p6_qa) OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -332,7 +332,7 @@
    "checked": {
     "head": "629532d0",
     "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 1 test (test_p6_qa) OK; Ran 1 test (test_p6_checks) OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "output": "Ran 1 test (test_p6_qa) OK; Ran 1 test (test_p6_checks) OK; exit 0; run alone from the repo root by a checker, not the builder; checker: the Product Manager",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH)"
