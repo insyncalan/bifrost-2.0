@@ -8,8 +8,14 @@
    "what": "the Build exit check has five checks, none is CI; a CI fact does not change its answer and it starts no process",
    "command": "cd engine && python3 -W ignore -m unittest tests.test_p5_no_test_boxes -k test_p5_10",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d (bifrost-2.0 main)",
+    "at": "27-11-2026 22:44 Dubai",
+    "output": "non-builder checker run 27-11 22:44 Dubai on main 629532d: Ran 3 OK. Command: cd engine && python3 -W ignore -m unittest tests.test_p5_no_test_boxes -k test_p5_10",
+    "limit": "Unit tests on fixtures; no live run.",
+    "by": "checker (not the builder)"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -17,8 +23,14 @@
    "what": "the build checks take their facts from what they are given (fixture): they run with network, sqlite and processes shut, and build.py imports no network client",
    "command": "cd engine && python3 -W ignore -m unittest tests.test_p5_no_test_boxes -k test_p5_11",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d (bifrost-2.0 main)",
+    "at": "27-11-2026 22:44 Dubai",
+    "output": "non-builder checker run 27-11 22:44 Dubai on main 629532d: Ran 3 OK. Command: cd engine && python3 -W ignore -m unittest tests.test_p5_no_test_boxes -k test_p5_11",
+    "limit": "Unit tests on fixtures; no live run.",
+    "by": "checker (not the builder)"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -26,8 +38,14 @@
    "what": "a merge of main is not a new commit (read stands); a builder commit is, its delta is that commit and the read is not carried",
    "command": "cd engine && python3 -W ignore -m unittest tests.test_p6_no_test_boxes -k test_p6_05",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d (bifrost-2.0 main)",
+    "at": "27-11-2026 22:44 Dubai",
+    "output": "non-builder checker run 27-11 22:44 Dubai on main 629532d: Ran 3 OK. Command: cd engine && python3 -W ignore -m unittest tests.test_p6_no_test_boxes -k test_p6_05",
+    "limit": "Unit tests on fixtures; no live run.",
+    "by": "checker (not the builder)"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   }
  ]
