@@ -13,10 +13,10 @@ import nightly_handover as nh  # noqa: E402
 from tests.test_p12_nightly_handover import BRANCH, RUN, TIMES, Fake  # noqa: E402
 
 
-def cli(argv, request=None, read_file=lambda p: TIMES):
+def cli(argv, request=None, read_file=lambda p: TIMES, write_file=lambda p, t: None):
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = nh.main(argv, request=request, read_file=read_file)
+        code = nh.main(argv, request=request, read_file=read_file, write_file=write_file)
     return code, out.getvalue(), err.getvalue()
 
 

@@ -158,7 +158,7 @@ def _flaky(a, request):
     return 1 if got["failed"] else 0
 
 
-def _shard_times(a, request, read_file):
+def _shard_times(a, request, read_file, write_file):
     if not a.send:
         if not a.run_id:
             print("not checked: no --run-id given and a dry run asks nobody", file=sys.stderr)
@@ -173,7 +173,7 @@ def _shard_times(a, request, read_file):
                 res = dict(res, detail=dict(res["detail"], runs=[r for r in res["detail"].get("runs") or [] if r.get("id") == a.run_id]))
             return res
     try:
-        got = shard_times_pr(ask, read_file=read_file, repo=a.repo, by=a.requester)
+        got = shard_times_pr(ask, read_file=read_file, write_file=write_file, repo=a.repo, by=a.requester)
     except OSError as e:
         print("not checked: %s: %s" % (type(e).__name__, e), file=sys.stderr)
         return 2
@@ -183,7 +183,7 @@ def _shard_times(a, request, read_file):
     return {"done": 0, "noop": 0, "not run": 2}.get(got["result"], 1)
 
 
-def main(argv=None, request=None, read_file=_read):
+def main(argv=None, request=None, read_file=_read, write_file=_write):
     """`flaky-tickets --tickets FILE [--repo plan|code] [--send]` (tickets.json of clark's flaky_quarantine.py; --repo default plan) or
     `shard-times [--run-id N] [--repo code] [--send]` (--repo default code). DRY by default (prints what it would do, sends nothing).
     --send goes through dume_steps.dume_request. Exit 2 "not checked" (input unreadable, no run / no list; shard-times dry needs --run-id), 1 a step failed, else 0. No token here."""
@@ -202,7 +202,7 @@ def main(argv=None, request=None, read_file=_read):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import dume_steps
         request = dume_steps.dume_request(a.requester, a.repo)
-    return _flaky(a, request) if a.cmd == "flaky-tickets" else _shard_times(a, request, read_file)
+    return _flaky(a, request) if a.cmd == "flaky-tickets" else _shard_times(a, request, read_file, write_file)
 
 
 if __name__ == "__main__":
