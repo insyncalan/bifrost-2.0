@@ -692,7 +692,7 @@ class N15Commands(Case):
     def test_selfcheck_is_exit_0_when_clean_and_exit_1_with_the_lines_when_not(self):
         self.gw.append(env(stage=2))
         self.gw.close()
-        self.assertEqual(self.run_cmd(self.path, "selfcheck")[:2], (0, ["self-check: 1 ticket(s), 1 event(s), no difference"]))
+        self.assertEqual(self.run_cmd(self.path, "selfcheck")[:2], (0, ["self-check: 1 event(s), 1 ticket(s), 1 state row(s), schema 0008_ledger_gateway.sql (8 migration(s))"]))
         con = sqlite3.connect(self.path)
         con.execute("UPDATE ticket_state SET stage = 5")
         con.commit()
