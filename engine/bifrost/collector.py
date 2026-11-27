@@ -8,6 +8,7 @@ Check results also carry run_id, finished_at, check and `stale` (an older run on
 older result is recorded for the audit but is flagged stale and never replaces the newer one in current_checks()).
 LIMIT: row links come from the branch `row-<id>`, the title `Row <id>` or the PRs the collector has seen; a PR it cannot link gets ticket None (recorded, never dropped).
 Board facts are not collected here. Issues (a new plan issue = TICKET_CREATED, an edit = ISSUE_EDITED) and a published release (RELEASE_PUBLISHED) are (P9b, Keeper duties 5 and 9); only issues of `plan_repo` count. State is in memory (state()/load_state() for the store to persist)."""
+import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -61,7 +62,8 @@ def _result(conclusion):
 
 
 class Collector:
-    def __init__(self, emit, plan_repo="insyncalan/clark-plan"):
+    def __init__(self, emit, plan_repo="insyncalan/clark-plan", merge_facts=False):
+        self.merge_facts = merge_facts      # True: a merge also gives a MERGE_FACTS line (what the read said: tree, files, queue, merger); off until its reader is wired
         self.emit, self.plan_repo = emit, plan_repo
         self.seen = set()          # event ids already handed on
         self.pr_row = {}           # PR number -> ticket
@@ -141,13 +143,20 @@ class Collector:
         elif act == "converted_to_draft":
             self.drafts[(n, head)] = self.drafts.get((n, head), 0) + 1
         elif act == "closed" and pr.get("merged"):
-            by = (pr.get("merged_by") or {}).get("login") or sender
+            by = (pr.get("merged_by") if isinstance(pr.get("merged_by"), dict) else {}).get("login") or sender
             if rev:
                 self._revert(pr, n, by)
             else:
-                self._put("pr:%s:merged:%s" % (n, pr.get("merge_commit_sha")), "MERGED", ticket=self._row(n, branch, title), head_sha=head, actor=by,
-                          time=dubai(pr.get("merged_at") or pr.get("updated_at")), result="pass", evidence=pr.get("merge_commit_sha"),
-                          outside_pipeline=by not in PIPELINE_ACTORS, pr=n)
+                facts = dict(merge_facts(pr), repo=_fact((p.get("repository") or {}).get("full_name") if isinstance(p.get("repository"), dict) else None, str)
+                             or _fact((((pr.get("base") or {}).get("repo") or {}) if isinstance(pr.get("base"), dict) else {}).get("full_name"), str))
+                who = dict(ticket=self._row(n, branch, title), head_sha=head, actor=by, time=dubai(pr.get("merged_at") or pr.get("updated_at")), pr=n)
+                self._put("pr:%s:merged:%s" % (n, pr.get("merge_commit_sha")), "MERGED", result="pass", evidence=pr.get("merge_commit_sha"),
+                          outside_pipeline=by not in PIPELINE_ACTORS, **who, **facts)
+                if self.merge_facts and any(facts[k] is not None for k in READ_LATER):
+                    # what a read said about the merge is its own fact: a later read that knows more (the files, the tree, the queue's run) is a new
+                    # line, never the same merge with other content; the id names what was read
+                    said = hashlib.sha256(json.dumps({k: facts[k] for k in READ_LATER}, sort_keys=True).encode("utf-8", "replace")).hexdigest()[:16]
+                    self._put("pr:%s:merge-facts:%s:%s" % (n, pr.get("merge_commit_sha"), said), "MERGE_FACTS", result="pass", evidence=pr.get("merge_commit_sha"), **who, **facts)
 
     def _revert(self, pr, n, by):
         """a merged revert PR: link it to the row of the PR it reverts (seen PR, else the revert's own branch/title/body)."""
@@ -235,6 +244,40 @@ class Collector:
             branch, forced = ref[len("refs/heads/"):], bool(p.get("forced"))
             self._put("push:%s:%s" % (ref, after), "HEAD_CHANGED", ticket=self.branch_row.get(branch) or _row_from(branch), head_sha=after, actor=actor, time=when,
                       evidence=after, previous_head=before, forced=forced, outside_pipeline=forced, branch=branch)
+
+
+_SHA40 = re.compile(r"[0-9a-f]{40}")
+READ_LATER = ("tree", "files", "queue", "merged_by")      # the facts of a merge a later read can add; the rest (PR, merge sha, repo) every read gives
+MAX_FILES = 3000              # a longer list is not taken as whole: files is None (not read)
+QUEUE_FACTS = {"pr": int, "head_sha": "sha", "head_ref": str, "tree": "sha", "conclusion": str, "run_url": str, "run_id": int}
+
+
+def _fact(v, kind):
+    """A value of the shape asked for, else None: a fact of another shape was not read."""
+    if kind == "sha":
+        return v if isinstance(v, str) and _SHA40.fullmatch(v) else None
+    return v if type(v) is kind and (v > 0 if kind is int else bool(v.strip())) else None
+
+
+def merge_facts(pr):
+    """What the read said about a merge, for the MERGED line (the release cut reads it back from the ledger): merge_sha and merged_by are GitHub's own PR
+    fields; tree (of the merge commit), files (EVERY path the merge changed) and queue (the merge queue's draft PR: pr, head_sha, head_ref, tree, and the
+    conclusion, run_url and run_id of its combined run) are not in a PR payload: the transport reads them and gives them as pull_request.merge_facts.
+    A fact that is not there or has another shape is None: None is 'not read', [] is 'no file changed'. The line also names `repo` (the payload's
+    repository, or the PR's base repo). With Collector(merge_facts=True), when a read gave one of tree, files, queue or merged_by, a second line MERGE_FACTS says so: its id names what was
+    read, so a later read that knows more is a new line."""
+    more = pr.get("merge_facts") if isinstance(pr.get("merge_facts"), dict) else {}
+    by = pr.get("merged_by") if isinstance(pr.get("merged_by"), dict) else {}
+    return dict(shaped(more.get("tree"), more.get("files"), more.get("queue"), by.get("login")), merge_sha=_fact(pr.get("merge_commit_sha"), "sha"))
+
+
+def shaped(tree, files, queue, merged_by):
+    """The four facts a later read can add, each in its shape or None. files: a list of paths as written (no blank, none over 1000 characters, at most
+    MAX_FILES of them: a longer list is not known to be whole)."""
+    whole = isinstance(files, list) and len(files) <= MAX_FILES and all(isinstance(x, str) and x.strip() and len(x) <= 1000 for x in files)
+    queue = {k: _fact(queue.get(k), kind) for k, kind in QUEUE_FACTS.items()} if isinstance(queue, dict) else None
+    return {"tree": _fact(tree, "sha"), "files": list(files) if whole else None, "queue": queue if queue and any(v is not None for v in queue.values()) else None,
+            "merged_by": _fact(merged_by, str)}
 
 
 def rest_pr_item(pr):
