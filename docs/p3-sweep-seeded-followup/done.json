@@ -8,32 +8,56 @@
    "what": "a seeded ticket whose state holds a checks key ({}, None, []) is judged again (PIN of today's behaviour); a mutation that drops the checks half fails",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep_seeded_followup -k test_a",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "629532d (bifrost-2.0 main)",
+    "at": "27-11-2026 22:44 Dubai",
+    "output": "non-builder checker run 27-11 22:44 Dubai on main 629532d: Ran 2 OK. Command: cd engine && python3 -m unittest tests.test_p3_sweep_seeded_followup -k test_a",
+    "limit": "Sweep tests only (fixture tickets through the sweep); no live run, not the shadow ledger.",
+    "by": "checker (not the builder)"
+   }
   },
   {
    "id": "F2",
    "what": "a seeded ticket with only the SEEDED event stays not checked at +1h, +2h, +4h",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep_seeded_followup -k test_b",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "629532d (bifrost-2.0 main)",
+    "at": "27-11-2026 22:44 Dubai",
+    "output": "non-builder checker run 27-11 22:44 Dubai on main 629532d: Ran 1 OK. Command: cd engine && python3 -m unittest tests.test_p3_sweep_seeded_followup -k test_b",
+    "limit": "Sweep tests only (fixture tickets through the sweep); no live run, not the shadow ledger.",
+    "by": "checker (not the builder)"
+   }
   },
   {
    "id": "F3",
    "what": "known limit: after a BRANCH_CREATED / QA_FAILED / BUILD_EXIT_CHECKED cycle the seeded ticket is still exempt (nothing clears the seed key); a change that clears it fails this test on purpose",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep_seeded_followup -k test_c_known_limit",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "629532d (bifrost-2.0 main)",
+    "at": "27-11-2026 22:44 Dubai",
+    "output": "non-builder checker run 27-11 22:44 Dubai on main 629532d: Ran 1 OK. Command: cd engine && python3 -m unittest tests.test_p3_sweep_seeded_followup -k test_c_known_limit",
+    "limit": "Sweep tests only (fixture tickets through the sweep); no live run, not the shadow ledger.",
+    "by": "checker (not the builder)"
+   }
   },
   {
    "id": "F4",
    "what": "a seed key of {} or None counts as seeded (PIN)",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep_seeded_followup -k test_d",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "629532d (bifrost-2.0 main)",
+    "at": "27-11-2026 22:44 Dubai",
+    "output": "non-builder checker run 27-11 22:44 Dubai on main 629532d: Ran 1 OK. Command: cd engine && python3 -m unittest tests.test_p3_sweep_seeded_followup -k test_d",
+    "limit": "Sweep tests only (fixture tickets through the sweep); no live run, not the shadow ledger.",
+    "by": "checker (not the builder)"
+   }
   }
  ]
 }
