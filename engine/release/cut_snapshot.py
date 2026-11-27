@@ -263,7 +263,7 @@ def _when(text):
     return d
 
 
-def snapshot_from_ledger(ledger, last_release, repo="insyncalan/clark", next_tag=None, now=None):
+def snapshot_from_ledger(ledger, last_release, repo="insyncalan/clark", next_tag=None, now=None, live_epics=None):
     """The same snapshot as build_snapshot, from ONE source: bifrost.merged.rows(ledger, repo). `last_release` = {"tag", "sha", "date"} given by the caller.
     Merges = the rows merged after last_release["date"] (by date, no ancestor check: cut_plan does those), newest first, at most PR_N. Raises SnapshotError when `files`
     was not read on a merge of the window, or the ledger or last_release cannot be used. A ticket with no state keeps its merge with stage "unknown" (named in `limits`)."""
@@ -311,9 +311,13 @@ def snapshot_from_ledger(ledger, last_release, repo="insyncalan/clark", next_tag
         main.append({"sha": r["merge_sha"], **g})
     try:
         ready, resolutions = cut_ready.ready_from_ledger(ledger)
-        epics = cut_ready.epics_from_ledger(ledger, [r.get("row") for r in rows.values()])
+        epics = cut_ready.epics_from_ledger(ledger, [r.get("row") for r in rows.values()], live_epics)
+    except cut_ready.EpicsNotChecked as exc:                        # the live ledger has epics the shadow lacks
+        raise SnapshotError(str(exc))
     except Exception as exc:                                        # sqlite, json: the leads' statements could not be read
         raise SnapshotError("the leads' CUT_READY events could not be read from the ledger (%s: %s)" % (type(exc).__name__, str(exc)[:120]))
+    if live_epics is None:
+        limits.append("epics: the live ledger's epics were NOT compared with the shadow's (live_epics not given)")
     return {"last_release": {"tag": tag, "sha": last_release["sha"], "date": last_release["date"]}, "next_tag": next_tag or next_patch(tag), "merges": merges, "main": main,
             "mac": dict(MAC), "built_at": now or datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "ready": ready, "resolutions": resolutions, "epics": epics,     # ready/resolutions: the leads' CUT_READY events in the ledger; epics: the EPIC_SPLIT events, a part is merged when its row is a merged row of the ledger
@@ -346,6 +350,7 @@ def main(argv=None):
     ap.add_argument("--last-tag")
     ap.add_argument("--last-sha")
     ap.add_argument("--last-date")
+    ap.add_argument("--live-epics", type=int, help="with --ledger: how many epics (EPIC_SPLIT) the LIVE ledger holds, as the caller read it; more than the shadow's = NOT CHECKED; not given = not compared")
     a = ap.parse_args(argv)
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path[:0] = [here, os.path.dirname(here)]                  # release/ for dume_steps, engine/ for the bifrost package (the ledger read)
@@ -360,7 +365,7 @@ def main(argv=None):
             else:
                 import dume_steps              # lazy: only when the last release must be read
                 last, reads = last_release_from_request(dume_steps.dume_request(a.requester))
-            snap = snapshot_from_ledger(a.ledger, last, a.repo)
+            snap = snapshot_from_ledger(a.ledger, last, a.repo, live_epics=a.live_epics)
             snap["sources"] += reads
         except (OSError, ValueError, SnapshotError) as e:
             print("snapshot not built: %s: %s" % (type(e).__name__, e), file=sys.stderr)

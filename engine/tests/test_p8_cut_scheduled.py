@@ -124,6 +124,14 @@ class Scheduled(SL.Ledger):
         self.assertEqual((code, line, self.fake.sent, os.path.exists(self.out)), (2, "", [], False))
         self.assertIn("files not read", err.getvalue())
 
+    def test_4b_live_epics_the_shadow_lacks_are_exit_2_not_checked_with_nothing_written_and_nothing_sent(self):
+        path = self.ledger([VISIBLE] * 5)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code, line = self.run_cmd(self.argv(path, "--live-epics", "2", last=True))
+        self.assertEqual((code, line, self.fake.sent, os.path.exists(self.out)), (2, "", [], False))
+        self.assertIn("epics NOT CHECKED: live ledger has 2 epics, the shadow has 0", err.getvalue())
+
     def test_5_cut_now_cuts_one_merge(self):
         code, _ = self.run_cmd(self.argv(self.ledger([VISIBLE]), "--cut-now", last=True))
         self.assertEqual(code, 0)

@@ -283,11 +283,8 @@ class FromTheLedger(unittest.TestCase):
             self.assertFalse(cut_ready.gate(snap(epics=got), SHA)["ok"])               # T-B is not merged: the gate sees it (it did not before: one epic, the last one)
             self.assertIn("T-B", cut_ready.gate(snap(epics=got), SHA)["reason"] + " ".join(cut_ready.gate(snap(epics=got), SHA)["epics_open"]))
 
-    def test_the_ticket_column_wins_over_a_body_epic_and_the_body_epic_is_the_key_only_when_the_column_is_blank(self):
+    def test_the_body_epic_is_the_key_only_when_the_ticket_column_is_blank(self):
         with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "ledger.db")
-            self.write(p, [("EPIC_SPLIT", {"epic": "same", "title": "Epic - 2 Features a", "parts": ["1", "2"]}, "T-A"), ("EPIC_SPLIT", {"epic": "same", "title": "Epic - 2 Features b", "parts": ["3", "4"]}, "T-B")])
-            self.assertEqual([e["epic"] for e in cut_ready.epics_from_ledger(p, [])], ["T-A", "T-B"])
             q = self.bare(d, [("", "EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features a", "parts": ["1", "2"]}), (None, "EPIC_SPLIT", {"epic": "E2", "title": "Epic - 2 Features b", "parts": ["3", "4"]}),
                               ("  ", "EPIC_SPLIT", {"epic": "E1", "title": "Epic - 3 Features a", "parts": ["1", "2", "5"]})])
             got = cut_ready.epics_from_ledger(q, [])
@@ -313,6 +310,51 @@ class FromTheLedger(unittest.TestCase):
                         cut_ready.epics_from_ledger(q, [])
                     self.assertIn("rowid 2", str(cm.exception))
                     os.remove(q)
+
+    def test_the_live_shape_of_an_epic_split_reads_as_the_epic_row_number(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "ledger.db")
+            self.write(p, [("EPIC_SPLIT", {"event": "EPIC_SPLIT", "epic": "1503", "title": "Epic - 2 Features big", "parts": ["1", "2"], "by": "lead-a", "ts": "2026-11-28T10:00:00+04:00"}, "1503")])
+            got = cut_ready.epics_from_ledger(p, ["1"])
+            self.assertEqual([(e["epic"], e["title"], [(x["row"], x["merged"]) for x in e["parts"]]) for e in got], [("1503", "Epic - 2 Features big", [("1", True), ("2", False)])])
+
+    def test_a_ticket_and_a_body_epic_that_differ_as_text_raise_naming_the_rowid_and_equal_as_text_does_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = self.bare(d, [("1503", "EPIC_SPLIT", {"epic": "1503", "parts": ["1"]}), ("1504", "EPIC_SPLIT", {"epic": "1505", "parts": ["1"]})])
+            with self.assertRaises(ValueError) as cm:
+                cut_ready.epics_from_ledger(q, [])
+            self.assertIn("rowid 2", str(cm.exception))
+            self.assertNotIsInstance(cm.exception, cut_ready.EpicsNotChecked)
+            r = self.bare(d, [(1503, "EPIC_SPLIT", {"epic": "1503", "parts": ["1"]}), (" 7 ", "EPIC_SPLIT", {"epic": 7, "parts": ["1"]})], "r.db")
+            self.assertEqual([e["epic"] for e in cut_ready.epics_from_ledger(r, [])], ["1503", "7"])
+
+    def test_live_epics_against_the_shadow_count_and_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            made = []
+            def ledger(n):
+                made.append(n)
+                p = os.path.join(d, "l%d_%d.db" % (n, len(made)))
+                self.write(p, [("EPIC_SPLIT", {"epic": str(i), "title": "Epic - 2 Features x", "parts": ["1", "2"]}, str(i)) for i in range(1, n + 1)])
+                return p
+            def refused(p, live, live_n, shadow_n):
+                with self.assertRaises(cut_ready.EpicsNotChecked) as cm:
+                    cut_ready.epics_from_ledger(p, [], live_epics=live)
+                self.assertEqual(str(cm.exception), "epics NOT CHECKED: live ledger has %d epics, the shadow has %d" % (live_n, shadow_n))
+            refused(ledger(0), 3, 3, 0)
+            refused(ledger(2), 3, 3, 2)
+            self.assertEqual(len(cut_ready.epics_from_ledger(ledger(2), [], live_epics=2)), 2)
+            self.assertEqual(len(cut_ready.epics_from_ledger(ledger(3), [], live_epics=2)), 3)
+            self.assertEqual(cut_ready.epics_from_ledger(ledger(0), [], live_epics=0), [])
+            self.assertEqual(len(cut_ready.epics_from_ledger(ledger(2), [], live_epics=None)), 2)
+            self.assertEqual(cut_ready.epics_from_ledger(ledger(0), []), [])
+            self.assertEqual(len(cut_ready.epics_from_ledger(ledger(2), [], live_epics=["1", 2])), 2)
+            refused(ledger(2), ["1", "9", "10"], 3, 2)
+            refused(ledger(2), ["1", "9"], 2, 2)                        # same count, a live epic the shadow lacks
+            self.assertEqual(len(cut_ready.epics_from_ledger(ledger(2), [], live_epics=[" 1 ", 2])), 2)       # row numbers are compared as trimmed text
+            for bad in (-1, True, "3", 2.0, [None], [True], [""], {"a": 1}):
+                with self.assertRaises(ValueError, msg=repr(bad)) as cm:
+                    cut_ready.epics_from_ledger(ledger(2), [], live_epics=bad)
+                self.assertNotIsInstance(cm.exception, cut_ready.EpicsNotChecked, repr(bad))       # a malformed input, not a count that is too low
 
     def test_a_numeric_ticket_is_a_key_as_text_and_parts_given_as_numbers_are_matched_to_merged_rows_as_text(self):
         with tempfile.TemporaryDirectory() as d:

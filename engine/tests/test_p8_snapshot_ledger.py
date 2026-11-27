@@ -171,6 +171,37 @@ class FromLedger(Ledger):
         s = self.snap(real(11, "1711", "a" * 40, "2026-11-27T08:00:00Z", BOT))
         self.assertEqual((s["ready"], s["resolutions"], s["epics"]), ([], [], []))       # no statements: no cut; no epic events: no epic
 
+    def _epics_path(self, n):
+        path = self.build(real(11, "1711", "a" * 40, "2026-11-27T08:00:00Z", BOT))
+        self._events(path, [("EPIC_SPLIT", {"epic": str(i), "title": "Epic - 2 Features big", "parts": ["1711", "1999"]}) for i in range(1, n + 1)])
+        return path
+
+    def test_live_epics_the_shadow_lacks_are_not_checked_never_ok(self):
+        for live, shadow in ((3, 0), (3, 2)):
+            with self.assertRaises(S.SnapshotError) as e:
+                S.snapshot_from_ledger(self._epics_path(shadow), LAST, REPO, now=NOW, live_epics=live)
+            self.assertEqual(str(e.exception), "epics NOT CHECKED: live ledger has %d epics, the shadow has %d" % (live, shadow))
+        for live, shadow in ((2, 2), (0, 0)):
+            s = S.snapshot_from_ledger(self._epics_path(shadow), LAST, REPO, now=NOW, live_epics=live)
+            self.assertEqual(len(s["epics"]), shadow)
+            self.assertFalse(any("NOT compared" in x for x in s["limits"]), s["limits"])
+
+    def test_live_epics_not_given_the_snapshot_is_as_before_and_limits_says_not_compared(self):
+        s = S.snapshot_from_ledger(self._epics_path(2), LAST, REPO, now=NOW)
+        self.assertEqual(len(s["epics"]), 2)
+        self.assertEqual([x for x in s["limits"] if "epics" in x], ["epics: the live ledger's epics were NOT compared with the shadow's (live_epics not given)"])
+
+    def test_the_cli_flag_live_epics_reaches_the_snapshot(self):
+        path = self._epics_path(1)
+        out = os.path.join(self.dir.name, "o.json")
+        argv = ["--ledger", path, "--repo", REPO, "--last-tag", LAST["tag"], "--last-sha", LAST["sha"], "--last-date", LAST["date"], "--out", out]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(S.main(argv + ["--live-epics", "4"]), 2)
+        self.assertIn("epics NOT CHECKED: live ledger has 4 epics, the shadow has 1", err.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(S.main(argv + ["--live-epics", "1"]), 0)
+
     def _events(self, path, events):
         gw = dume.Gateway(path, now=lambda: CLOCK)
         try:
