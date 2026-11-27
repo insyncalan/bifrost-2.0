@@ -9,9 +9,17 @@ import os
 import sqlite3
 import tempfile
 
-from . import dume
+from . import dume, seed
 
 NOT_CHECKED = 2
+
+
+def replay_decide(state, env):
+    """The fold a ledger file is replayed with: seed.decide (the fold plus the release, seed and engine keys) for a ticket the seed wrote (its SEEDED_FROM_OLD_LEDGER event, or a state that carries the seed key),
+    the plain fold for every other. Those keys are a pure function of the logged events, so a rebuild from the log equals the live table (C5)."""
+    if env["event"].get("kind") == "SEEDED_FROM_OLD_LEDGER" or (state and "seed" in state):
+        return seed.decide(state, env)
+    return dume.fold(state, env)
 
 
 def _open_ro(path):
@@ -58,7 +66,7 @@ def _recomputed(con):
     rows, states = {}, {}
     for r in con.execute("SELECT * FROM event_log ORDER BY id"):
         t = r["ticket"]
-        states[t] = dume.fold(states.get(t), dume._envelope(r))
+        states[t] = replay_decide(states.get(t), dume._envelope(r))
         rows[t] = dume._row(t, r["seq"], states[t])
     return rows
 
@@ -187,7 +195,7 @@ def rebuild(path, out=None):
             dume.put_events(new, rows)
         finally:
             new.close()
-        gw = dume.Gateway(tmp, backup=False, catch_up=False)
+        gw = dume.Gateway(tmp, backup=False, catch_up=False, decide=replay_decide)
         try:
             _, again = gw.rebuild()
             again = gw._live()
