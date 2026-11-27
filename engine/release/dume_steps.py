@@ -98,13 +98,28 @@ class DumeSteps:
             raise RuntimeError("%s %s: %s %s" % (PUBLISH_OP, tag, res.get("status"), _why(res)))
 
 
-def dume_request(requester, repo="code", wait=90):
-    """The real `request` for DumeSteps: one Dum-E request through dume_client.send (same payload = same key, so a retry is de-duplicated). NOT called in tests."""
+READ_WORDS = ("get", "list", "search", "checks", "log", "diff", "timeline", "fetch", "download")      # the last word of an op that only reads or fetches
+
+
+def request_key(op, payload, target="", run_id=""):
+    """The idempotency key of one Dum-E request: op + a hash of the payload (+ the target). The same key gets the same stored answer from Dum-E, which is what makes a retry one request.
+    A read (and any request that names a rehearsal- tag) also carries the id of this run, so another run asks again: a rehearsal that deletes its tag must not get the first run's answer
+    to commit.get back (27-11, rehearsal-3). A write for a real tag keeps its old key: a retry after a partial run must not make a second draft."""
+    body = [payload, str(target)] if target else payload   # no target: the key stays what it was
+    fresh = bool(run_id) and (op.rsplit(".", 1)[-1] in READ_WORDS or "rehearsal-" in json.dumps(body, sort_keys=True))
+    if fresh:
+        body = [body, "run:" + str(run_id)]
+    return "cut:%s:%s" % (op.replace(".", "-"), hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16])
+
+
+def dume_request(requester, repo="code", wait=90, run_id=None):
+    """The real `request` for DumeSteps: one Dum-E request through dume_client.send (same payload = same key, so a retry is de-duplicated; reads and rehearsal-tag requests are
+    keyed per run, see request_key). `run_id` defaults to a new id per call, so each process is one run. NOT called in tests except with a fake dume_client."""
     import dume_client
+    import uuid
+    run_id = run_id or uuid.uuid4().hex[:12]
 
     def request(op, payload, target=""):
         # 27-11: the optional third argument is the request TARGET (the issue number of project.item.add / project.field.set); it is part of the key, so the same payload on another issue is another request
-        body = [payload, str(target)] if target else payload   # no target: the key stays what it was
-        key = "cut:%s:%s" % (op.replace(".", "-"), hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16])
-        return dume_client.send(op, repo, target, payload, requester, key, reason="release cut", wait=wait)
+        return dume_client.send(op, repo, target, payload, requester, request_key(op, payload, target, run_id), reason="release cut", wait=wait)
     return request

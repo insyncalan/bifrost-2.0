@@ -71,7 +71,7 @@ class TagReuse(unittest.TestCase):
         for run in ("run-1", "run-2"):
             with mock.patch.dict(sys.modules, {"dume_client": tower}):
                 req = dume_steps.dume_request("jarvis", run_id=run)
-                steps = dume_steps.DumeSteps(req)
+                steps = dume_steps.DumeSteps(req, ops=("commit.get", "git.ref.create"))
                 steps.tag(SHA, "rehearsal-3")
             self.assertIn("rehearsal-3", tower.tags, run)
             del tower.tags["rehearsal-3"]                               # the cleanup of the rehearsal: the tag is deleted on GitHub
