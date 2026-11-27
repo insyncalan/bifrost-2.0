@@ -58,8 +58,8 @@
   {
    "id": "D5",
    "what": "a side-by-side against the REAL old release.json of the tower (~/wo/web/data/release.json)",
-   "command": "none: not reachable from a build box",
-   "expected": "not built or not reachable: no command yet",
+   "command": "on the tower only, from the repo root: cd engine && python3 tower/views_sidebyside.py --old ~/wo/web/data/release.json --new <VIEWS_DIR>/release.json --rows 20",
+   "expected": "exit 0 or 1 and a last line 'N rows compared, M with a difference' with N = 20; exit 2 = not checked (never a pass); the run on the real tower file is NOT CHECKED from a build box (the stand-in copy is ~/ag/handover/p10-snap2/release.json, tests.test_p10_views stand-in test; it says nothing about the tower file)",
    "passes": false,
    "checked": null
   },
@@ -82,8 +82,8 @@
   {
    "id": "D8",
    "what": "something runs views_build.py on the tower and a page reads the new files",
-   "command": "none: nothing calls views_build.py or views_check.py --db outside its tests (grep of the repo)",
-   "expected": "not built or not reachable: no command yet",
+   "command": "on the tower only, from the repo root: cd engine && python3 tower/views_build.py --db <LEDGER.db> --out <VIEWS_DIR> && python3 tower/views_check.py --db <LEDGER.db> --views <VIEWS_DIR>  (docs/p10-views/d8-runbook.md); parse test here: cd engine && python3 -m unittest tests.test_p10_views -k test_the_views_build_command_line_parses",
+   "expected": "views_build prints 'views_build: N rows written to <VIEWS_DIR>' and exits 0, views_check prints no FAIL and exits 0, and a page reads the two files; the live run and the page are NOT CHECKED from a build box (parse test: Ran 1 test, OK)",
    "passes": false,
    "checked": null
   },
