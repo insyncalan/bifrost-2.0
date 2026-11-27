@@ -79,7 +79,20 @@ class Cut(unittest.TestCase):
             self.assertEqual((got["published"], got["log"][-1]["step"], got["log"][-1]["result"]), (False, step, "not checked"), step)
 
 
+    def test_5b_an_asset_check_answer_that_is_not_an_int_exit_code_never_publishes(self):
+        for bad in (False, None, True, "0"):
+            st = Steps(check_exit=bad)
+            got = cut_run.run_cut(PLAN, st)
+            self.assertNotIn("publish", self.names(st), repr(bad))
+            self.assertEqual((got["published"], got["log"][-1]["step"], got["log"][-1]["result"]), (False, "check_assets", "not checked"), repr(bad))
+
+
 class Rows(unittest.TestCase):
+    def test_6b_a_done_check_answer_that_is_not_an_int_exit_code_is_not_checked_with_no_event(self):
+        for bad in (False, None, True, "1"):
+            got = cut_run.merge_done_check("1712", S, lambda sha, b=bad: b)
+            self.assertEqual((got["result"], got["event"]), ("not checked", None), repr(bad))
+
     def test_6_done_check_at_merge_fails_the_row_by_the_decider_and_not_checked_is_never_a_pass(self):
         ev = cut_run.merge_done_check("1712", S, lambda sha: 1)
         self.assertEqual(ev["event"]["type"], "MERGE_DONE_CHECK_FAILED")
