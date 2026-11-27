@@ -68,3 +68,25 @@ class EscalatedRows(unittest.TestCase):
         self.assertEqual((first["work_state"], first["escalated_to"]), ("escalated", row["effect"]["to"]))
         later = engine_gate.decide(first, dict(env, ts=11, source_id="2", event={"kind": "BUILD_REASSIGNED"}))      # T08: stays in 2, names no one
         self.assertEqual((later["work_state"], later["escalated_to"]), ("escalated", row["effect"]["to"]))
+
+
+class FeatureChangeNeeded(unittest.TestCase):
+    """T23 is the only FEATURE_CHANGE_NEEDED row: from 4R, no when, no ctx, effect work=hold."""
+    EVENT = {"type": "FEATURE_CHANGE_NEEDED"}
+
+    def test_from_4R_decide_sets_work_hold(self):
+        got = decider.decide({"state": "4R", "work": "active", "done_check_failed": False}, self.EVENT)
+        self.assertTrue(got["ok"], got)
+        self.assertEqual((got["row"], got["effects"]["work"], got["state"]["work"], got["state"]["state"]), ("T23", "hold", "hold", "4R"))
+
+    def test_where_no_row_matches_the_work_stays_active(self):
+        before = {"state": "2", "work": "active", "done_check_failed": False}
+        got = decider.decide(before, self.EVENT)
+        self.assertFalse(got["ok"], got)
+        self.assertEqual(got["state"]["work"], "active")
+        self.assertEqual(got["state"], before)
+
+    def test_with_no_condition_in_the_state_the_row_still_gives_hold(self):
+        got = decider.decide({"state": "4R"}, self.EVENT)       # no work, no flags: the row has no when/ctx to need them
+        self.assertTrue(got["ok"], got)
+        self.assertEqual((got["row"], got["state"]["work"]), ("T23", "hold"))
