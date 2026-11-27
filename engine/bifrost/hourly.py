@@ -18,11 +18,14 @@ import time
 import urllib.error
 import urllib.request
 
-from . import dume, drift_job, github_lines, live_reads, merged, shadow_sink
+from . import dume, drift_job, github_lines, live_reads, merged, seed, shadow_sink
 from .collector import _DRAFT_TITLE, MAX_FILES, MERGIFY_BOT, Collector, EtagPoller, rest_pr_item
 from .merge_path import COMBINED
 
 API = "https://api.github.com"
+KEEPER_ROWS_MAX_AGE = 2 * 3600      # a Keeper rows file older than this counts as unread (NOT CHECKED), never as the current ledger
+CLOSED_REASON = "Keeper row closed on GitHub, not in the shadow ledger"      # the rule: a Keeper-only row whose gh.issue_state is closed is a known gap; an open one is a real gap
+SHADOW_NOTE = "shadow map = the seeded ledger rows as they are, not a replay of the events"
 MERGE_RETRY_HOURS = 24      # a merge whose facts were not read whole is read again each hour this long, then left as it is
 QUEUE_REF = "mergify/merge-queue/"
 MAX_PAGES = 50       # 5000 cards: beyond it the board is NOT CHECKED, not cut
@@ -251,6 +254,38 @@ class Transport:
         return github_lines.handed_on(facts)
 
 
+def read_keeper_rows(path, now):
+    """{ticket: stage as text} from a `ledger.py list --json` file of the old ledger (seed.read_rows, seed.new_stage); None when there is no path, the file is missing, unreadable, older than KEEPER_ROWS_MAX_AGE, dated more than that ahead (clock skew up to 2h is read), or holds no row with a stage."""
+    if not path:
+        return None
+    try:
+        age = now - os.path.getmtime(path)
+        if age < -KEEPER_ROWS_MAX_AGE or age > KEEPER_ROWS_MAX_AGE:      # up to 2h ahead is clock skew between the boxes (read); further ahead is not fresh: unread
+            return None
+        rows = seed.read_rows(path)
+        got = {str(r["row"]).strip(): str(seed.new_stage(r)) for r in rows if isinstance(r, dict) and r.get("row") is not None and r.get("stage") is not None}
+        return got or None      # no row with a stage = no Keeper read at all (else every ticket would be a shadow diff)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
+def read_keeper_closed(path, now):
+    """{ticket} of the Keeper rows whose own gh.issue_state is 'closed' (any case), from the same fresh file read_keeper_rows reads; the empty set when that file is unread. The src of a row is NOT used: the real values
+    ('release.json', 'PR N merged', 'corrected ...') do not say old or new."""
+    if read_keeper_rows(path, now) is None:
+        return set()
+    try:
+        return {str(r["row"]).strip() for r in seed.read_rows(path) if isinstance(r, dict) and r.get("row") is not None and r.get("stage") is not None
+                and isinstance(r.get("gh"), dict) and str(r["gh"].get("issue_state")).lower() == "closed"}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return set()
+
+
+def keeper_known(shadow, path, now):
+    """{ticket: reason} for the diffs with a stated cause: a Keeper row the shadow ledger does not hold AND that is closed on GitHub. A ticket the shadow holds (stage differs) or an open Keeper-only row is not known."""
+    return {t: CLOSED_REASON for t in read_keeper_closed(path, now) if t not in shadow}
+
+
 def main(argv=None, http=urllib_http, env=None, now=time.time):
     env = os.environ if env is None else env
     ap = argparse.ArgumentParser(prog="bifrost-hourly", description=__doc__.split("\n")[0])
@@ -261,6 +296,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
     ap.add_argument("--repos", default="insyncalan/clark,insyncalan/clark-plan")
     ap.add_argument("--owner", default="insyncalan")
     ap.add_argument("--project", type=int, default=3)
+    ap.add_argument("--keeper-rows", default=None, help="`ledger.py list --json` output of the old ledger, refreshed hourly by the owner (older than 2 hours = NOT CHECKED); without it the shadow compare is NOT CHECKED")
     ap.add_argument("--after-outage", action="store_true", help="read GitHub from the beginning, once, with no saved ETags")
     try:
         a = ap.parse_args(argv)
@@ -285,7 +321,13 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
         gw = dume.Gateway(a.ledger, now=lambda: int(now()), alert=emit)
         try:
             res = drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
-            print(drift_job.summary_line(res["kinds"]))
+            keeper = read_keeper_rows(a.keeper_rows, now())
+            shadow = {t: r["stage"] for t, r in drift_job.ledger_rows(gw).items()}
+            known = keeper_known(shadow, a.keeper_rows, now())
+            drift_job.compare_hour(shadow, keeper, a.drift_log, now(), known=known, note=SHADOW_NOTE)
+            hour = int(now()) // drift_job.HOUR
+            mine = [l for l in (json.loads(x) for x in open(a.drift_log, encoding="utf-8") if x.strip()) if l.get("kind") == "shadow" and l.get("hour") == hour]
+            print(drift_job.summary_line(drift_job.counts_by_kind(mine) + res["kinds"]))
         finally:
             gw.close()
         sh.run_record(int(now()), 0)      # one line per run that finished (exit 0); a run that stopped on an error leaves none
