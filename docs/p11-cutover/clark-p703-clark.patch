@@ -1,7 +1,8 @@
 From e9eae3484c1d0bbaaba30da6f4fb19b14fd71278 Mon Sep 17 00:00:00 2001
 From: clark <clark@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 00:47:55 +0400
-Subject: [PATCH] P7-03: pin scan once and advisory on Mergify's combined run
+Subject: [PATCH 1/2] P7-03: pin scan once and advisory on Mergify's combined
+ run
 
 Test pins scan.yml (pull_request, push main only, one Scan job, per-PR group), Scan not a Mergify condition, tests.yml not running the scan again.
 
@@ -73,6 +74,40 @@ index 000000000..4aa54ed8e
 +
 +if __name__ == "__main__":
 +    unittest.main()
+-- 
+2.43.0
+
+
+From 3cbbb25bc6dbf102babf201cb1e5364931bd0fac Mon Sep 17 00:00:00 2001
+From: clark <clark@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 01:05:54 +0400
+Subject: [PATCH 2/2] P7-03: test name and docstring say what is pinned (not
+ literally one run per PR)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ tests/test_scan_once_p7_03.py | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/tests/test_scan_once_p7_03.py b/tests/test_scan_once_p7_03.py
+index 4aa54ed8e..43bbe8aa9 100644
+--- a/tests/test_scan_once_p7_03.py
++++ b/tests/test_scan_once_p7_03.py
+@@ -1,4 +1,4 @@
+-"""Bifrost 2.0 P7-03: on Mergify's combined run (draft PR, branch mergify/merge-queue/*) the scan runs ONCE and is advisory.
++"""Bifrost 2.0 P7-03: scan.yml triggers on pull_request (no filter) and push to main only, one job Scan with one concurrency group per PR; Scan is advisory (not a Mergify condition). Not literally one run per PR: one per push.
+ 
+ Run: python3 dev/run_tests.py test_scan_once_p7_03
+ Files are read as text (PyYAML is not installed on the CI runners).
+@@ -37,7 +37,7 @@ class ScanOnceAndAdvisory(unittest.TestCase):
+         i = lines.index("  push:")
+         self.assertEqual(lines[i + 1].strip(), "branches: [main]")
+ 
+-    def test_one_scan_job_named_scan_and_one_run_per_pull_request(self):
++    def test_one_scan_job_named_scan_with_one_concurrency_group_per_pull_request(self):
+         t = text(".github/workflows/scan.yml")
+         self.assertEqual(len(re.findall(r"^    name: Scan$", t, re.M)), 1)
+         self.assertIn("group: scan-${{ github.event.pull_request.number || github.sha }}", t)
 -- 
 2.43.0
 
