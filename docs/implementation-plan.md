@@ -262,6 +262,11 @@ Done boxes:
 - [ ] P9a-06 Done 2: a revert PR is linked to its row
 - [ ] P9a-07 Done 3: a force-push gives HEAD_CHANGED.
 
+Open question P9a-Q1 | OPEN | owner of the ruling: the plan owner | open question, not a build
+- Question: owner and release on a LIVE new ticket. The live collector's TICKET_CREATED carries no owner and no release (collector.py:223 gives ticket, actor, evidence, title, body, labels, time only); the seed path does carry them (seed.py: release kept in the state, owner in the event body). So a ticket created live has neither in the ledger until something writes them.
+- The plan owner's recommendation (27-11, relayed): the board is the truth for both; the hourly collector reads them from the board into the ledger as an event (P9a).
+- Owner: the plan owner. Ruling: none yet. NOT CHECKED: the event name and shape, and how the board fields are read (no board transport on main).
+
 ## P9b Drift check, Keeper off · M + 7 days shadow · Builder Cap (moved from Wanda 27-11 03:10) · reader/tester Jarvis · needs: P9a, P10 · ASAP
 Goal: Dum-E replaces Keeper. The Dum-E switch from Keeper runs in shadow first (kept by the design).
 - [ ] P9b-01 Reused: TOWER ledger_guard.py pattern; Dropped: keeper*.py.
@@ -303,6 +308,15 @@ Open question P11-Q1 | OPEN | owner of the ruling: the coordination lead, then t
 - (c) Old stage 4 (In reads): stays 4 (as seed.py has it) or becomes 3 (QA)?
 - (d) "Old 5 and 6 both -> 4" has no written source (head-role read of #90, 16:36: bifrost-lite-proposal says 5 Ready to merge, 6 Merged). A source must be written before cutover.
 - NOT CHECKED: ~40 test files that pin importer values; cutover.py; live rows already imported with the 24-11 numbers.
+
+Open question P11-Q2 | OPEN | owner of the ruling: the plan owner | open question, not a build
+- Question: Active Sprint import starts every ticket at stage 0 although 7 of the 33 Active Sprint rows are old Merge ready / Merged / Released. Facts from the plan owner 27-11 17:15, NOT re-measured here: 7 of the 33 rows are old Merge ready, Merged or Released; the import (`bifrost.cutover`, docs/p11-cutover/steps.md B4) writes all of them at stage 0.
+- What the code does (read 27-11 on origin/main): `bifrost/cutover.py` is NOT on main (it is in PR 8, held; steps.md line 45), so what it does with the stage of an imported row is NOT CHECKED. The plan text says stage 0 (P11-01 "no old-stage mapping", P11-03 "every Active Sprint item starts at 0 Backlog"). For comparison, the code on main that does read the old stage: importer.py:50 `stage_now` (24-11 numbering, deleted by PR 8) and seed.py:34 `STAGE_MAP` (old 5,6 -> 4, 7 -> 5, 8 -> 6; shadow ledger only). By that map the 7 rows would land at 4, 5 or 6 by their old column.
+- (a) Keep all at stage 0 and let the stage-0 lint / ruling cycle run again for the 7.
+- (b) Import the old stage with the 24-11 numbering (new 4 Ready to Merge, 5 Merged, 6 Released), with a test first.
+- (c) Close or merge-check those 7 by hand before the import.
+- Recommendation (a recommendation, not a ruling): (c), then (a) for what remains, so no row restarts the cycle after it is already merged or released. NOT CHECKED: the 7 rows themselves; whether the 24-11 numbering equals the ledger's (see P11-Q1).
+- Owner: the plan owner. Ruling: none yet.
 
 ## Cut from the plan (design, "Not in Bifrost 2.0")
 Engine shadow run and cutover rehearsal; nightly mutation sweeps and oracle; hostile tests on every read; the Mac 10-times repeat job; done-checks by hand for split rows; a second release suite on the cut commit; Argos screenshots; Python 3.9 test shards; Tests on every push to main.
