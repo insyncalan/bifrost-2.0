@@ -5,7 +5,7 @@ every card "no-ledger-row"). OFFLINE: reads one file, writes only the shadow led
 Input: that `list --json` output ({"rows": [...]}) or a plain list of rows ({"row", "stage", "release", ...}). Each row becomes ONE event through Gateway.append (source `oldledger`, role Dum-E,
 the stage in the NEW numbering, the release kept in the ticket's state). Dry run by default (--apply writes). Run it again when the old ledger moved on: a row whose stage and release are
 already in the shadow ledger adds nothing; a changed row adds one event. Exit: 0 clean, 1 an event was refused, 2 NOT CHECKED (input unreadable or the ledger file could not be opened).
-Stage numbers (fixed 27-11 16:xx, Wanda M25208: the first version copied importer.stage_now, whose 24-11 numbering is NOT the ledger's): the ledger's stages are 3 QA, 4 Ready to Merge, 5 Merged, 6 Released
+Stage numbers (fixed 27-11, order M25208: the first version copied importer.stage_now, whose 24-11 numbering is NOT the ledger's): the ledger's stages are 3 QA, 4 Ready to Merge, 5 Merged, 6 Released
 (rules/transitions.json). Old 5 and 6 -> 4 (green read or not), old 7 Merged -> 5, old 8 Released -> 6; 0 to 4 unchanged (no row has an old 4 now; whether it should be 3 is NOT decided). Each seeded
 state carries the state engine's own state ({"state", "work", "done_check_failed"}), so the engine gate takes the sweep's and the collector's events on it; the old row's title and owner are in the event
 body (the views read them there), a non-empty old `hold` is one HOLD_SET event (a hold that is gone on a later run is a HOLD_RELEASED).
@@ -41,8 +41,9 @@ def new_stage(row):
 
 
 def _text(v):
-    """the old row's title or owner as text the ledger can keep; "" when it names none."""
-    return v.strip()[:MAX_TEXT] if isinstance(v, str) and "\x00" not in v and v.isprintable() or (isinstance(v, str) and v.strip() and "\x00" not in v and v.replace("\n", " ").isprintable()) else ""
+    """the old row's title, owner or hold as one line of text the ledger can keep: any control or other non-printable character (tab, newline, NUL, a lone surrogate) becomes a space, runs of spaces
+    are one, the first MAX_TEXT characters are kept; "" for a value that is not text or has no text in it."""
+    return " ".join("".join(c if c.isprintable() else " " for c in v).split())[:MAX_TEXT] if isinstance(v, str) else ""
 
 
 def decide(state, env):
@@ -144,9 +145,9 @@ def main(argv=None, out=print, now=time.time):
             for ticket, stage, release, at, title, owner, hold in todo:
                 ts = int(now()) if ticket in undated else at
                 events = [({"kind": "SEEDED_FROM_OLD_LEDGER", "release": release, "title": title, "owner": owner}, stage)]
-                if hold:
+                if hold and hold != have.get(ticket, (0, 0, 0, 0, ""))[4]:          # a hold that is already set is not set again (its time would move)
                     events.append(({"kind": "HOLD_SET", "actor": ACTOR, "reason": hold}, None))
-                elif have.get(ticket, (0, 0, 0, 0, ""))[4]:
+                elif not hold and have.get(ticket, (0, 0, 0, 0, ""))[4]:
                     events.append(({"kind": "HOLD_RELEASED", "actor": ACTOR}, None))        # the old row's hold is gone: the ticket is active again
                 for event, st in events:
                     seq = gw.last_seq(ticket) + 1
