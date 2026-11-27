@@ -88,7 +88,7 @@ class Epic(unittest.TestCase):
         got = self.send(gw, "200", "MERGED")                              # a fact: recorded, flagged by epic_violations
         self.assertEqual(got["status"], "accepted", got)
 
-    def test_4_epic_with_all_children_complete_is_allowed_other_gates_unchanged(self):
+    def test_4_epic_with_all_children_complete_is_allowed_other_gates_still_apply(self):
         self.seed([("100", 2, "Epic - x"), ("101", 4, "p1"), ("102", 6, "p2")])
         gw = self.gate()
         got = self.qa(gw, "100")
