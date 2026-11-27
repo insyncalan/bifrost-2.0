@@ -101,7 +101,7 @@
    "id": "D10",
    "what": "the two-lead READY gate: a cut needs two distinct leads READY with evidence on the same main sha; a disagreement is resolved by a command run on the sha and recorded; an epic with an unmerged sub-ticket blocks the cut (plan rows P8-17, P8-18, P8-19)",
    "command": "cd engine && python3 -m unittest tests.test_p8_two_lead_ready",
-   "expected": "Ran 29 tests ... OK, 0 failures, 0 errors, 0 skipped (exact count: fewer or more than 29 means the file changed and this line is re-stated). Every case of plan row P8-19 is one named test, mapped there. LIMIT: the leads' READY statements are CUT_READY and CUT_READY_RESOLVED events and the epics are EPIC_SPLIT events of the ledger, read read-only (engine/release/cut_ready.py); the gate trusts the lead names in them, it does not prove who the leads are; the tests write the events through the real ledger gateway, no real lead has posted through the live gateway, and who writes EPIC_SPLIT at the split is not built here",
+   "expected": "Ran 34 tests ... OK, 0 failures, 0 errors, 0 skipped (exact count: fewer or more than 34 means the file changed and this line is re-stated). Every case of plan row P8-19 is one named test, mapped there. LIMIT: the leads' READY statements are CUT_READY and CUT_READY_RESOLVED events and the epics are EPIC_SPLIT events of the ledger, read read-only (engine/release/cut_ready.py); the gate trusts the lead names in them, it does not prove who the leads are; the tests write the events through the real ledger gateway, no real lead has posted through the live gateway, and who writes EPIC_SPLIT at the split is not built here",
    "passes": false,
    "checked": null
   }
