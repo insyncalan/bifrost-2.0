@@ -171,6 +171,37 @@ class FromLedger(Ledger):
         s = self.snap(real(11, "1711", "a" * 40, "2026-11-27T08:00:00Z", BOT))
         self.assertEqual((s["ready"], s["resolutions"], s["epics"]), ([], [], []))       # no statements: no cut; no epic events: no epic
 
+    def _events(self, path, events):
+        gw = dume.Gateway(path, now=lambda: CLOCK)
+        try:
+            for i, (kind, body) in enumerate(events):
+                got = gw.append({"ticket": "cut-x", "seq": i + 1, "source": "cut-ready", "source_id": "e%d" % i, "actor": "lead-a", "role": "Engine", "ts": CLOCK + i,
+                                 "outside_pipeline": True, "event": dict(body, kind=kind)})
+                self.assertEqual(got["status"], "accepted", got)
+        finally:
+            gw.close()
+
+    def test_the_snapshot_takes_the_resolutions_and_the_epics_from_the_ledger_and_a_part_is_merged_when_its_row_is_a_merged_row(self):
+        path = self.build(real(11, "1711", "a" * 40, "2026-11-27T08:00:00Z", BOT))
+        self._events(path, [("CUT_READY", {"lead": "lead-a", "sha": "a" * 40, "evidence": "ran", "ready": True}),
+                            ("CUT_READY_RESOLVED", {"sha": "a" * 40, "command": "make test", "exit": 0}),
+                            ("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features big", "parts": ["1711", "1999"]})])
+        s = S.snapshot_from_ledger(path, LAST, REPO, now=NOW)
+        self.assertEqual([r["lead"] for r in s["ready"]], ["lead-a"])
+        self.assertEqual([(r["sha"], r["command"], r["exit"]) for r in s["resolutions"]], [("a" * 40, "make test", 0)])
+        self.assertEqual([(e["epic"], [(p["row"], p["merged"]) for p in e["parts"]]) for e in s["epics"]], [("E1", [("1711", True), ("1999", False)])])
+
+    def test_events_the_snapshot_cannot_read_are_a_snapshot_error_not_a_crash(self):
+        path = self.build(real(11, "1711", "a" * 40, "2026-11-27T08:00:00Z", BOT))
+        for exc in (sqlite3.OperationalError("no such table"), ValueError("bad json"), KeyError("x")):           # the table is gone / a body is not json
+            with mock.patch.object(S.cut_ready, "ready_from_ledger", side_effect=exc):
+                with self.assertRaises(S.SnapshotError) as e:
+                    S.snapshot_from_ledger(path, LAST, REPO, now=NOW)
+                self.assertIn("CUT_READY", str(e.exception))
+        with mock.patch.object(S.cut_ready, "epics_from_ledger", side_effect=ValueError("bad")):
+            with self.assertRaises(S.SnapshotError):
+                S.snapshot_from_ledger(path, LAST, REPO, now=NOW)
+
     def test_8_the_snapshot_feeds_make_plan_and_the_green_sha_is_picked(self):
         with tempfile.TemporaryDirectory() as d:
             def git(*a):

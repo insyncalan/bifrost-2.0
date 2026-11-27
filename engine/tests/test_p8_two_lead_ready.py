@@ -96,6 +96,7 @@ class Disagreement(unittest.TestCase):
         self.assertTrue(g["ok"], g)
         self.assertEqual(g["resolution"], res[0])
         self.assertIn("python3 -m unittest tests.test_x", g["reason"])
+        self.assertIn("disagreement resolved by `python3 -m unittest tests.test_x` (exit 0)", g["reason"])
 
     def test_a_disagreement_resolved_by_a_failing_command_stops_the_cut(self):
         for code in (1, 2, -1, 127):
@@ -174,6 +175,14 @@ class NotChecked(unittest.TestCase):
         self.assertIn("NOT CHECKED", cut_ready.gate(gone, SHA)["reason"])
         self.assertFalse(cut_ready.gate(s, "")["ok"])
         self.assertFalse(cut_ready.gate(s, None)["ok"])
+        for bad in ({}, {"a": {}}, 0, ()):                                       # not a list, and no item to trip over: still not checked, with or without a disagreement
+            for ready in (None, [says("lead-a"), says("lead-b"), says("lead-c", ready=False)]):
+                g = cut_ready.gate(dict(snap(ready=ready), resolutions=bad), SHA)
+                self.assertFalse(g["ok"], (bad, ready))
+                self.assertIn("NOT CHECKED: the resolutions are not a list", g["reason"], (bad, ready))
+        blank = snap(ready=[says("lead-a", sha=""), says("lead-b", sha="")])             # two leads READY on a blank sha are no sha
+        for sha in ("", "   "):
+            self.assertIn("NOT CHECKED: no sha", cut_ready.gate(blank, sha)["reason"])
 
 
 class FromTheLedger(unittest.TestCase):
@@ -214,6 +223,20 @@ class FromTheLedger(unittest.TestCase):
             sqlite3.connect(empty).close()
             with self.assertRaises(sqlite3.Error):
                 cut_ready.ready_from_ledger(empty)
+
+    def test_the_epics_read_is_read_only_too_a_missing_ledger_or_a_file_that_is_not_one_raises_and_creates_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            gone = os.path.join(d, "none.db")
+            with self.assertRaises(sqlite3.Error):
+                cut_ready.epics_from_ledger(gone, [])
+            self.assertFalse(os.path.exists(gone))
+            empty = os.path.join(d, "empty.db")
+            sqlite3.connect(empty).close()
+            with self.assertRaises(sqlite3.Error):
+                cut_ready.epics_from_ledger(empty, [])
+            odd = os.path.join(d, "a#b?c%20d.db")
+            self.write(odd, [("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features x", "parts": ["1", "2"]})])
+            self.assertEqual([e["epic"] for e in cut_ready.epics_from_ledger(odd, [])], ["E1"])
 
     def test_the_epics_come_from_the_epic_split_events_the_last_one_is_the_whole_list_and_a_part_is_merged_when_its_row_is_a_merged_row(self):
         with tempfile.TemporaryDirectory() as d:
