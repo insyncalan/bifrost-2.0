@@ -295,7 +295,7 @@ class Epic(Base):
         self.assertEqual(ev[0][2]["parts"], PARTS)
         self.assertEqual([x for x in self.lines() if "epic" in x.get("key", "")], [])
 
-    def test_a_repeated_row_number_whose_first_row_has_no_split_gives_no_event(self):
+    def test_a_repeated_row_number_whose_first_taken_row_has_no_split_gives_no_event(self):
         self.feed([row(1726, 2), epic()])
         self.assertEqual(self.events(), [])
 
@@ -320,6 +320,51 @@ class Epic(Base):
         bad = {"title": "x", "parts": []}
         self.feed([row(7, 2, epic_split=bad), row(31, 2, epic_split=bad)])
         self.assertIn("row(s) 31, 7 is", [x for x in self.lines() if "epic" in x.get("key", "")][0]["line"])
+
+    def test_row_one_is_a_usable_epic_row_and_gets_its_event(self):
+        self.feed([epic(1, title="Epic - 2 Features first rows", parts=[2, 3])])
+        ev = self.events("1")
+        self.assertEqual(len(ev), 1)
+        self.assertEqual((ev[0][0], ev[0][1], ev[0][2]["epic"]), ("1", "EPIC_SPLIT", "1"))
+        self.assertEqual([x for x in self.lines() if "epic" in x.get("key", "")], [])
+
+    def test_two_different_unusable_rows_are_both_named(self):
+        sp = {"title": TITLE, "parts": list(PARTS)}
+        self.feed([{"row": "0", "stage": 2, "release": "1.3", "epic_split": sp}, {"row": "x", "stage": 2, "release": "1.3", "epic_split": sp}])
+        line = [x for x in self.lines() if "epic" in x.get("key", "")][0]["line"]
+        self.assertIn("row(s) 0, x is", line)
+
+    def test_the_last_split_is_the_one_with_the_later_rowid_when_two_share_a_seq(self):
+        # the real ledger refuses two events with one (ticket, seq); this pins the SQL tiebreak on a plain table that allows it
+        import sqlite3
+
+        class Stub:
+            con = sqlite3.connect(":memory:")
+
+            def last_seq(self, t):
+                return 2
+        gw = Stub()
+        gw.con.execute("CREATE TABLE event_log (ticket TEXT, seq INTEGER, kind TEXT, body TEXT)")
+        other = {"title": "Epic - 3 Features other", "parts": [5, 6, 7]}
+        same = {"title": TITLE, "parts": list(PARTS)}
+        for body in (other, same):
+            gw.con.execute("INSERT INTO event_log VALUES ('1726', 2, 'EPIC_SPLIT', ?)", (json.dumps(body),))
+        out, lines = feed.epic_events(gw, [epic()], HOUR, T0)
+        self.assertEqual(out, [])
+        self.assertEqual(lines, [])
+
+    def test_eight_bad_rows_are_named_in_text_sorted_order_whatever_the_hash_seed(self):
+        # eight names: a set of strings iterates in sorted order in 1 of 40320 runs, so an unsorted set cannot pass by luck
+        bad = {"title": "x", "parts": []}
+        self.feed([row(n, 2, epic_split=bad) for n in (9, 10, 100, 2, 33, 4, 81, 15)])
+        self.assertIn("row(s) 10, 100, 15, 2, 33, 4, 81, 9 is", [x for x in self.lines() if "epic" in x.get("key", "")][0]["line"])
+
+    def test_a_first_row_the_stage_plan_does_not_take_does_not_use_up_the_row_number(self):
+        # the feed follows seed.plan: a backlog row (release none, stage 0) is not taken, so the second row of that number is the first taken one
+        self.feed([row(1726, 0, release="none"), epic()])
+        ev = self.events("1726")
+        self.assertEqual(len(ev), 1)
+        self.assertEqual(ev[0][2]["parts"], PARTS)
 
     def test_the_fold_keeps_a_by_key_the_event_names_even_when_empty(self):
         from bifrost import dume

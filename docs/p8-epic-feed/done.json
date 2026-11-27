@@ -413,8 +413,8 @@
   },
   {
    "id": "A52",
-   "what": "a repeated row number whose first row has no split gives no event",
-   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_repeated_row_number_whose_first_row_has_no_split_gives_no_event",
+   "what": "a repeated row number whose first taken row has no split gives no event",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_repeated_row_number_whose_first_taken_row_has_no_split_gives_no_event",
    "expected": "Ran 1 test ... OK",
    "passes": false,
    "checked": null
@@ -456,6 +456,14 @@
    "what": "the fold keeps a by key the event names even when empty",
    "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_fold_keeps_a_by_key_the_event_names_even_when_empty",
    "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A58",
+   "what": "the feed follows seed.plan (a row number is seen only once a row of it is taken, via the shared seed.takeable) and the four mutant survivors are pinned: row 1, two different unusable rows, the rowid tiebreak, the sorted bad rows",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_row_one_is_a_usable_epic_row_and_gets_its_event tests.test_p8_epic_feed.Epic.test_two_different_unusable_rows_are_both_named tests.test_p8_epic_feed.Epic.test_the_last_split_is_the_one_with_the_later_rowid_when_two_share_a_seq tests.test_p8_epic_feed.Epic.test_eight_bad_rows_are_named_in_text_sorted_order_whatever_the_hash_seed tests.test_p8_epic_feed.Epic.test_a_first_row_the_stage_plan_does_not_take_does_not_use_up_the_row_number tests.test_p9b_seed_fix tests.test_p11_a4_one_reducer",
+   "expected": "Ran 36 tests ... OK",
    "passes": false,
    "checked": null
   }
