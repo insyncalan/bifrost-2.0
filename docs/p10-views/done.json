@@ -80,8 +80,8 @@
    "what": "a hold recorded by the engine shows in the panel's history (who, when, from/to work state)",
    "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_a_real_hold_shows_in_history",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": true,
-   "checked": "27-11-2026 13:57 head 46483ad"
+   "passes": false,
+   "checked": null
   }
  ]
 }
