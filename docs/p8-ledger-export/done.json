@@ -50,6 +50,38 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "E7",
+   "what": "a ticket id that is not plain ASCII digits is skipped and the export still exits 0",
+   "command": "cd engine && python3 -m unittest tests.test_p8_ledger_export -k test_e7",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "E8",
+   "what": "the out file is world readable (mode 0644) like the file it replaces",
+   "command": "cd engine && python3 -m unittest tests.test_p8_ledger_export -k test_e8",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "E9",
+   "what": "the title is cut to 100 characters and pr is an int, like ledger.py list --json",
+   "command": "cd engine && python3 -m unittest tests.test_p8_ledger_export -k test_e9",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "E10",
+   "what": "the owner of a seeded row (SEEDED_FROM_OLD_LEDGER) is exported",
+   "command": "cd engine && python3 -m unittest tests.test_p8_ledger_export -k test_e10",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
   }
  ]
 }
