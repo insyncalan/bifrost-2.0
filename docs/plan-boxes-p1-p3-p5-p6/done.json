@@ -8,8 +8,13 @@
    "what": "migration 0008 (states 0-6 + Reverted after release, Rework and hold sub-states, event id = source + source id UNIQUE, per-ticket seq, inbox table, new roles)",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_ir2_the_database_refuses_a_row_written_around_the_gateway -k test_ir2_the_ledger_is_append_only_at_the_database -k test_stale_two_gateways_on_one_file -k test_a_github_fact_from_the_inbox_is_always_recorded -k test_the_work_state_beside_the_stage_follows",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 5 tests in 0.403s (OK); exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: tests pin the UNIQUE event id and per-ticket seq at the database, append-only, the inbox table and the work-state sub-states; no test names the Reverted-after-release state or the new roles list; also not pinned: states 0-6 as a list; Reverted after release; new roles list (the only role list test p (PARTIAL, from the builder's note: not proven by this command)"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: tests pin the UNIQUE event id and per-ticket seq at the database, append-only, the inbox table and the work-state sub-states; no test names the Reverted-after-release state or the new roles list; also not pinned: states 0-6 as a list; Reverted after release; new roles list (the only role list test pins the old seven roles)"
   },
   {
@@ -17,8 +22,13 @@
    "what": "event fields of the design (actor from login, Dubai time, result, evidence, OUTSIDE_PIPELINE; check results also carry run id and finish time)",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_every_event_carries_the_fields_of_the_design -k test_a_bad_envelope_is_refused_and_listed -k test_result_takes_the_three_words -k test_a_github_fact_from_the_inbox_is_always_recorded_and_flagged",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 4 tests in 0.436s (OK); exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -26,8 +36,13 @@
    "what": "compare-and-append",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_stale_",
    "expected": "Ran 4 tests, OK, 0 failures, 0 errors",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 4 tests in 0.503s — OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -35,8 +50,13 @@
    "what": "outbox (engine orders) and inbox (raw GitHub events) replayed in order",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_kill_a_replay_is_in_the_order_the_events_came -k test_a_github_fact_from_the_inbox_is_always_recorded -k test_an_engine_order_in_the_outbox_that_went_stale -k test_a_github_fact_dated_ahead_waits_in_the_inbox",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 4 tests in 0.793s — OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -44,8 +64,13 @@
    "what": "backup + checksum after each write",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_every_write_is_in_the_backup_with_a_checksum_that_chains -k test_a_backup_that_differs_from_the_ledger_is_reported -k test_the_ledger_can_be_made_again_from_the_backup_alone",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 3 tests in 0.354s — OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -53,8 +78,13 @@
    "what": "hourly self-check (recompute and compare)",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_the_self_check_is_clean_on_a_ledger_nobody_touched -k test_a_ticket_row_with_no_events_and_events_with_no_row_are_both_found -k test_selfcheck_is_exit_0_when_clean",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 3 tests in 0.407s — OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: no test pins that the self-check runs every hour (only the recompute and the exit code) (PARTIAL, from the builder's note: not proven by this command)"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: no test pins that the self-check runs every hour (only the recompute and the exit code)"
   },
   {
@@ -62,8 +92,13 @@
    "what": "queue older than 15 min alerts the head of delivery",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_outbox_",
    "expected": "Ran 3 tests, OK, 0 failures, 0 errors",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 3 tests in 0.248s (OK); exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -71,8 +106,13 @@
    "what": "Delete the code for old engine log versions (legacy hashes, MIGRATED, old envelope shapes): the ledger is rebuilt",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_legacy_",
    "expected": "Ran 3 tests, OK, 0 failures, 0 errors",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 3 tests in 0.222s (OK); exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; covers the files P1 owns (dume.py, roles.py, migration 0008); the test's own docstring lists the old door, 8-gate machine, lint hash and importer MIGRATED as going with P2, P4 and P11"
   },
   {
@@ -80,8 +120,13 @@
    "what": "Built and tested in this repo",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway",
    "expected": "Ran 54 tests, OK, 0 failures, 0 errors",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 54 tests in 9.312s (OK); exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; the box is the whole P1 gateway test module"
   },
   {
@@ -89,8 +134,13 @@
    "what": "rules/sweep.json (stage, hour, gather, act, verify, action) for stages 0 (Active Sprint only), 2, 3, 4, 5",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_rule_changed_ -k test_backlog_row_not_in_active_sprint -k test_build_hour_2 -k test_qa_hour_4 -k test_ready_to_merge_hour_4 -k test_merged_",
    "expected": "Ran 8 tests, OK, 0 failures, 0 errors",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 8 tests in 0.911s (OK); exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: no test checks every field of every rung of the file or names stage 0 to 5 as a list (PARTIAL, from the builder's note: not proven by this command)"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: no test checks every field of every rung of the file or names stage 0 to 5 as a list"
   },
   {
@@ -98,8 +148,13 @@
    "what": "sweep output = envelopes handed to Dum-E",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_the_command_prints_the_envelopes -k test_an_action_whose_tick_alone_was_written_is_handed_over_again",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 2 tests: OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -107,8 +162,13 @@
    "what": "held rows get one daily 'held N days' line",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_a_held_row_gets_no_rung_and_one_held_n_days_line_a_day",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 1 test: OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -116,8 +176,13 @@
    "what": "escalations to the head of delivery go to the retro feed by 04:00 (retro cut 05:00), the head live only where the design says",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_retro_feed_ -k test_merged_with_the_done_check_failing_goes_to_wanda_in_the_feed_only -k test_qa_hour_4 -k test_ready_to_merge_hour_4 && python3 -m unittest tests.test_p3_clock -k test_after_0400_dubai",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 4 tests (test_p3_sweep): OK; then Ran 1 test (test_p3_clock): OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: the 05:00 retro cut is not pinned (PARTIAL, from the builder's note: not proven by this command)"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: the 05:00 retro cut is not pinned"
   },
   {
@@ -125,8 +190,13 @@
    "what": "six entry checks (queue order, dependencies merged, file clash against open PR diffs, freshness 7 days, one owner, hash match)",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_entry_",
    "expected": "Ran 4 tests, OK, 0 failures, 0 errors",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 4 tests: OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -134,8 +204,13 @@
    "what": "branch order to Dum-E (row-<id> from latest main)",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_entry_all_six_pass_and_the_branch_is_ordered_from_main && python3 -m unittest tests.test_p5_wire -k test_entry_command_orders_the_branch",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 1 test (test_p5_build) + Ran 1 test (test_p5_wire) = 2 tests, both OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -143,8 +218,13 @@
    "what": "build verify = pre-CI, at most 3 rounds",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_exit_refuses_no_green_pre_ci_record -k test_third_failed_round_hits_the_limit && python3 -m unittest tests.test_p5_wire -k test_exit_command_reads_the_pre_ci_record",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 2 tests (test_p5_build) + Ran 1 test (test_p5_wire) = 3 tests, both OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -152,8 +232,13 @@
    "what": "five measures by script every 2 h",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_measures_are_the_five_taken_from_the_branch -k test_a_merge_of_main_is_not_movement && python3 -m unittest tests.test_p5_wire -k test_sweep_command_measures_by_script && python3 -m unittest tests.test_p3_sweep -k test_build_after_hour_4_measured_every_2_hours",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 2 tests (test_p5_build) + Ran 1 test (test_p5_wire) + Ran 1 test (test_p3_sweep) = 4 tests, all OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -161,8 +246,13 @@
    "what": "+2 reassign, +4 or later stop (bundle, delete branch, back to 1; second stop → 0)",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_no_movement_at_2_reassigns -k test_second_stop_of_a_ticket && python3 -m unittest tests.test_p5_wire -k test_sweep_command_stops_with_the_bundle",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 2 tests (test_p5_build) + Ran 1 test (test_p5_wire) = 3 tests, both OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: second stop -> 0 is not asserted (only the label second; the engine routing to 0 is in bifrost/sweep.py, untested); only hour 4 is tested for +4, hour 8 stops in the P3 test (PARTIAL, from the builder's note: not proven by this command)"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH); PARTIAL: second stop -> 0 is not asserted (only the label second; the engine routing to 0 is in bifrost/sweep.py, untested); only hour 4 is tested for +4, hour 8 stops in the P3 test"
   },
   {
@@ -170,8 +260,13 @@
    "what": "8 h hard stop",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_second_stop_of_a_ticket_and_the_8_hour_stop_are_named && python3 -m unittest tests.test_p3_sweep -k test_build_after_hour_4_measured_every_2_hours_and_a_hard_stop_at_8",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 1 test (test_p5_build) + Ran 1 test (test_p3_sweep), both OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -179,8 +274,13 @@
    "what": "3-round limit",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_third_failed_round_hits_the_limit && python3 -m unittest tests.test_p5_wire -k test_the_round_limit_counts_what_waits_in_the_outbox",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 1 test (test_p5_build) + Ran 1 test (test_p5_wire), both OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -188,8 +288,13 @@
    "what": "exit check: done signal, named tests in the change, tests-first proof on the base sha, pre-CI green on that exact head (Ready for QA refused until it is), scan clean",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_exit_",
    "expected": "Ran 5 tests, OK, 0 failures, 0 errors",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 5 tests, OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -197,8 +302,13 @@
    "what": "computed size (git diff --shortstat) and risk (paths) with RISK_RAISED",
    "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_html_change_on_a_ticket_declared_none -k test_computed_size_over_the_declared_one -k test_risk_is_read_from_path_tokens && python3 -m unittest tests.test_p6_wire -k test_entry_measures_the_clone",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 3 tests (test_p6_qa) + Ran 1 test (test_p6_wire), both OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH)"
   },
   {
@@ -206,8 +316,13 @@
    "what": "parallel starts on the done signal",
    "command": "cd engine && python3 -m unittest tests.test_p6_wire -k test_entry_measures_the_clone_and_queues_the_raise_and_the_starts && python3 -m unittest tests.test_p6_checks -k test_the_checks_an_entry_started_become_orders_once",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 1 test (test_p6_wire) OK; Ran 1 test (test_p6_checks) OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -215,8 +330,13 @@
    "what": "read only for M or L or risk not \"none\" (declared or computed), a fresh Sonnet reader that never reruns tests green CI already shows (only to reproduce a suspected defect), paperwork findings recorded as notes that never cost a round",
    "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_s_ticket_with_risk_none_gets_no_read -k test_computed_size_over_the_declared_one -k test_html_change_on_a_ticket_declared_none",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 3 tests (test_p6_qa) OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: pins when the read is required; no test pins the fresh Sonnet reader, the never-rerun rule or paperwork notes (those are the reader's brief, not script); a declared risk other than none on an S ticket has no test (PARTIAL, from the builder's note: not proven by this command)"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: pins when the read is required; no test pins the fresh Sonnet reader, the never-rerun rule or paperwork notes (those are the reader's brief, not script); a declared risk other than none on an S ticket has no test"
   },
   {
@@ -224,8 +344,13 @@
    "what": "CI result lines from the collector with run id and finish time, newest per head wins",
    "command": "cd engine && python3 -m unittest tests.test_p6_checks -k test_a_ci_line_of_the_collector -k test_a_late_line_of_an_older_run && python3 -m unittest tests.test_p6_qa -k test_a_late_result_from_an_older_run -k test_newest_run_order_with_a_tie",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 2 tests (test_p6_checks) OK; Ran 2 tests (test_p6_qa) OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -233,8 +358,13 @@
    "what": "Mac result never blocks (Tech Debt - Priority, ledger release none)",
    "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_a_fail_sends_it_back_and_a_mac_result_never_blocks && python3 -m unittest tests.test_p6_checks -k test_a_failed_mac_shard_is_not_hidden",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "629532d0",
+    "at": "27-11-2026 22:51 Dubai",
+    "output": "Ran 1 test (test_p6_qa) OK; Ran 1 test (test_p6_checks) OK; exit 0; run alone from the repo root by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH)"
   }
  ]
