@@ -163,7 +163,7 @@ class Collector:
         n = prs[0].get("number") if prs else None
         branch = (c.get("check_suite") or {}).get("head_branch")
         if n and head:
-            self.pr_head[n] = head      # a check on a PR's head (Mergify's draft is its own PR, number and head)
+            self.pr_head.setdefault(n, head)      # only fills a gap: a pull_request event names the head, a late check on an older head must not move it back
         mergify = (c.get("app") or {}).get("slug") == "mergify"
         fin = c.get("completed_at")
         cur = self.checks.setdefault(head, {}).get(name)

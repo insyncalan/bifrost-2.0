@@ -107,5 +107,13 @@ class P7Dequeue(unittest.TestCase):
         self.assertEqual([e["head_sha"] for e in out if e["name"] == "MERGE_DEQUEUED"], [H])
 
 
+    def test_8_a_late_check_on_an_older_head_does_not_move_the_pr_head_back(self):
+        old = "9" * 40
+        late = {"event": "check_run", "payload": {"sender": {"login": "x"}, "check_run": {"status": "completed", "head_sha": old, "name": "Scan", "id": 6, "completed_at": "2026-11-27T08:29:00Z",
+                "conclusion": "success", "app": {"slug": "github-actions"}, "pull_requests": [{"number": 7}], "check_suite": {"head_branch": "row-9"}}}}
+        out = collect([pr_seen(H), late, comment(body(FIRST))])
+        self.assertEqual([e["head_sha"] for e in out if e["name"] == "MERGE_DEQUEUED"], [H])
+
+
 if __name__ == "__main__":
     unittest.main()
