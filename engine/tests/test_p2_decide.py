@@ -151,6 +151,79 @@ class P2(unittest.TestCase):
             finally:
                 os.environ["PATH"] = old
 
+class P202DecideCall(unittest.TestCase):
+    """P2-02: Python calls `node decide.mjs` with the stored state and the event on stdin, gets back the next state or a refusal."""
+    QA = {"state": "2", "work": "active", "done_check_failed": False}
+
+    def run_script(self, text):
+        return subprocess.run(["node", "decide.mjs"], cwd=ROOT / "engine" / "xstate", input=text, capture_output=True, text=True)
+
+    def test_p202_a_the_script_reads_state_and_event_from_stdin_and_answers_one_json_line(self):
+        p = self.run_script(json.dumps({"state": None, "event": {"type": "TICKET_CREATED"}}))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(p.stdout.endswith("\n"))
+        lines = p.stdout.splitlines()
+        self.assertEqual(len(lines), 1)
+        ans = json.loads(lines[0])
+        self.assertEqual((ans["ok"], ans["state"]["state"]), (True, "0"))
+
+    def test_p202_b_the_stored_state_on_stdin_decides_the_answer(self):
+        ev = {"type": "TICKET_CREATED"}
+        self.assertTrue(json.loads(self.run_script(json.dumps({"state": None, "event": ev})).stdout)["ok"])
+        got = json.loads(self.run_script(json.dumps({"state": self.QA, "event": ev})).stdout)
+        self.assertEqual((got["ok"], got["state"]), (False, self.QA))
+
+    def test_p202_c_a_refusal_is_an_answer_with_exit_0_and_the_state_unchanged(self):
+        p = self.run_script(json.dumps({"state": self.QA, "event": {"type": "NOPE"}}))
+        got = json.loads(p.stdout)
+        self.assertEqual((p.returncode, got["ok"], got["state"]), (0, False, self.QA))
+        self.assertIn("no row", got["refused"])
+        got = json.loads(self.run_script(json.dumps({"state": self.QA, "event": {}})).stdout)
+        self.assertEqual((got["ok"], got["refused"], got["state"]), (False, "event has no type", self.QA))
+
+    def test_p202_d_unreadable_stdin_gives_an_error_object_and_exit_2_never_a_state(self):
+        p = self.run_script("not json")
+        self.assertEqual(p.returncode, 2)
+        got = json.loads(p.stdout)
+        self.assertIn("error", got)
+        self.assertNotIn("state", got)
+
+    def test_p202_e_python_runs_node_decide_mjs_once_and_sends_state_and_event_on_stdin_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "log"
+            fake = Path(d) / "node"
+            want = (ROOT / ".nvmrc").read_text().strip()
+            fake.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then echo v%s; exit 0; fi\n'
+                            'echo "ARGV $*" >> "%s"; cat >> "%s"; echo >> "%s"\n'
+                            'echo \'{"ok": true, "state": {"state": "0", "work": "active", "done_check_failed": false}}\'\n' % (want, log, log, log))
+            fake.chmod(0o755)
+            old = os.environ["PATH"]
+            os.environ["PATH"] = d + os.pathsep + old
+            try:
+                got = decider.decide(self.QA, {"type": "QA_PASSED"})
+            finally:
+                os.environ["PATH"] = old
+            self.assertEqual(got["state"]["state"], "0")      # the answer is the script's, passed through
+            lines = log.read_text().splitlines()
+            self.assertEqual(lines[0], "ARGV decide.mjs")      # one call, the script name the only argument
+            self.assertEqual(len(lines), 2)
+            self.assertEqual(json.loads(lines[1]), {"state": self.QA, "event": {"type": "QA_PASSED"}})
+
+    def test_p202_f_a_script_error_is_raised_not_returned_as_a_state(self):
+        with tempfile.TemporaryDirectory() as d:
+            want = (ROOT / ".nvmrc").read_text().strip()
+            fake = Path(d) / "node"
+            fake.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then echo v%s; exit 0; fi\ncat >/dev/null; echo \'{"error": "boom"}\'; exit 2\n' % want)
+            fake.chmod(0o755)
+            old = os.environ["PATH"]
+            os.environ["PATH"] = d + os.pathsep + old
+            try:
+                with self.assertRaises(RuntimeError) as cm:
+                    decider.decide(None, {"type": "TICKET_CREATED"})
+            finally:
+                os.environ["PATH"] = old
+            self.assertIn("boom", str(cm.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
