@@ -61,7 +61,7 @@ def _ledger(path):
 
 def _dume(python, path, cmd):
     """-> (state, exit code or None, first line of output); state is OK, FAIL or NOT CHECKED. Exit 0 = OK, 1 = FAIL, anything else or no exit = NOT CHECKED."""
-    argv = [python, "-m", "bifrost.dume", path, cmd, "--no-catch-up"]
+    argv = [python, "-m", "bifrost.dume", path, cmd] + ([] if cmd == "rebuild" else ["--no-catch-up"])    # rebuild is the A4 form: flag-free, dry; a flag would send it to the writing path, which dume refuses
     try:
         r = subprocess.run(argv, cwd=ENGINE, capture_output=True, text=True, timeout=TIMEOUT)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
