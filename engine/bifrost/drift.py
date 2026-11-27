@@ -24,7 +24,7 @@ def _hour(now):
 
 
 def board_release(v):
-    """The board's Release names are 'v1.3.6'; the ledger's are '1.3.6' (Jarvis, real read 27-11; Wanda to confirm they mean the same): one leading v is dropped before any compare."""
+    """The board's Release names are 'v1.3.6'; the ledger's are '1.3.6' (lead, real read 27-11; owner to confirm they mean the same): one leading v is dropped before any compare."""
     t = str(v or "").strip()
     return t[1:] if t[:1] in ("v", "V") else t
 
@@ -36,7 +36,7 @@ _OLD_STATUS = re.compile(r"^\s*(\d+)\s+(.+?)\s*$")
 
 # Old board names 0 to 4 -> the ledger stage, ONLY where the design supports it (docs/Bifrost 2.0 Framework Design.md, line numbers of the file at this commit):
 #   0 Ticket review -> 0 Backlog: stage 0 holds the Ready check of the ticket body (lint + assessment), lines 22 to 44; the lite stage line has 0 Backlog (bifrost-lite-proposal-26-11.md line 6).
-#   1 Not started -> 1 Ready for Build: stage 1 is the ticket waiting, nothing happens until Alan's pickup, lines 64 to 68.
+#   1 Not started -> 1 Ready for Build: stage 1 is the ticket waiting, nothing happens until the owner's pickup, lines 64 to 68.
 #   2 Building -> 2 Build: stage 2 is the build loop, lines 93 to 97 (rules/transitions.json states "2": "2 Build").
 # NOT aliased: 3 PR open (design line 115: the PR stays a draft while building, QA starts only at Ready for QA, so a PR open is not QA) and 4 In reads (P11-Q1 c is open).
 OLD_0_4_ALIAS = {0: "0", 1: "1", 2: "2"}
@@ -111,7 +111,7 @@ def board_vs_ledger(board, ledger, now, causes=None, issue_states=None):
             log.append({"key": key, "ticket": ticket, "field": field, "board": have, "ledger": want[field], "action": "board fixed", "kind": kind, "reason": reason, "explained": False, "hour": _hour(now)})
     for ticket in sorted(set(board) - set(ledger)):
         if not REAL_RELEASE.match(board_release((board[ticket] or {}).get("release"))):
-            continue                                      # Wanda 27-11 09:46: a card with no real release (blank, backlog) is not tracked by the ledger: no alert
+            continue                                      # owner 27-11 09:46: a card with no real release (blank, backlog) is not tracked by the ledger: no alert
         alerts.append({"to": ["Wanda"], "ticket": ticket, "key": f"drift:{ticket}:no-ledger-row", "why": "a board card has no ledger row: left as it is, a person must look"})
         log.append({"key": f"drift:{ticket}:no-ledger-row", "ticket": ticket, "field": "card", "board": board[ticket].get("status"), "ledger": None, "action": "alert", "kind": "no_ledger_row", "reason": "a board card has no ledger row", "explained": False, "hour": _hour(now)})
     return {"checked": True, "diffs": diffs, "fixes": fixes, "alerts": alerts, "log": log}

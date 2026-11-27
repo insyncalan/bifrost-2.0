@@ -178,6 +178,14 @@ class NotOnBoard(unittest.TestCase):
         got = drift.board_vs_ledger({"9": {"status": "2 Build", "release": "v1.4"}}, {}, NOW, issue_states={"9": "closed completed"})
         self.assertEqual([(l["kind"], l["explained"]) for l in got["log"]], [("no_ledger_row", False)])
 
+    def test_20_the_old_name_compare_ignores_case_and_surrounding_space(self):
+        for board in ("8 released", "8 RELEASED", "  8   Released  ", "8 Released "):
+            got = run({"1": board}, {"1": led("6")})
+            self.assertEqual([(l["kind"], l["explained"]) for l in got["log"]], [("status_alias", True)], board)
+            self.assertEqual(got["fixes"], [], board)
+        got = run({"1": "  2   BUILDING "}, {"1": led("2")})      # old 2 name is Building (0 to 4 branch)
+        self.assertEqual(got["fixes"], [], got)
+
 
 if __name__ == "__main__":
     unittest.main()
