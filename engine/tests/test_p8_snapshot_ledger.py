@@ -60,8 +60,10 @@ class Ledger(unittest.TestCase):
         self.addCleanup(self.dir.cleanup)
         self.path = os.path.join(self.dir.name, "ledger.db")
 
-    def build(self, *items, tickets=None):
-        """tickets at stage 4, then every merge line through the real queue and the gateway."""
+    def build(self, *items):
+        """a fresh ledger: tickets at stage 4, then every merge line through the real queue and the gateway."""
+        self.count = getattr(self, "count", 0) + 1
+        self.path = os.path.join(self.dir.name, "ledger%d.db" % self.count)
         gw = dume.Gateway(self.path, now=lambda: CLOCK)
         try:
             for i, it in enumerate(items):
@@ -132,20 +134,19 @@ class FromLedger(Ledger):
         self.assertTrue(g["mergify"] is None and g["why"].startswith("not checked: ") and "merged_by" in g["why"], g["why"])
 
     def test_5_files_not_read_raises_and_names_the_pr_but_an_empty_list_is_fine(self):
-        path = self.build(real(), real(2506, "1713", "e" * 40, "2026-11-27T09:00:00Z", BOT, facts={"tree": TREE, "queue": QUEUE}))
+        path = self.build(real(), real(2506, "1720", "e" * 40, "2026-11-27T09:00:00Z", BOT, facts={"tree": TREE, "queue": QUEUE}))
         with self.assertRaises(S.SnapshotError) as e:
             S.snapshot_from_ledger(path, LAST, REPO, now=NOW)
         self.assertIn("2506", str(e.exception))
         self.assertNotIn("2504", str(e.exception))
         self.assertIn("not checked is not a pass", str(e.exception))
-        self.path = os.path.join(self.dir.name, "empty.db")
         self.assertEqual(self.snap(real(facts={"tree": TREE, "files": [], "queue": QUEUE}))["merges"][0]["files"], [])
 
     def test_6_the_window_is_by_date_a_merge_before_the_release_is_left_out(self):
         s = self.snap(real(), real(2490, "1700", "c" * 40, "2026-11-26T18:00:00Z", BOT), real(2491, "1701", "d" * 40, "2026-11-26T20:00:00Z", BOT))
         self.assertEqual([m["pr"] for m in s["merges"]], [2504])         # not before, and not at the release time itself
         self.assertEqual([c["sha"] for c in s["main"]], [M])
-        newer = self.snap(real(), real(2506, "1713", "e" * 40, "2026-11-27T09:00:00Z", BOT))
+        newer = self.snap(real(), real(2506, "1720", "e" * 40, "2026-11-27T09:00:00Z", BOT))
         self.assertEqual([m["pr"] for m in newer["merges"]], [2506, 2504])      # newest first
         self.assertEqual([c["sha"] for c in newer["main"]], ["e" * 40, M])
 
@@ -172,13 +173,13 @@ class FromLedger(Ledger):
                 git("commit", "-q", "-m", name)
                 shas.append(git("rev-parse", "HEAD"))
             c1, c2, c3 = shas
-            snap = self.snap(real(11, "r11", c1, "2026-11-27T08:00:00Z", BOT), real(12, "r12", c2, "2026-11-27T08:10:00Z", BOT),
-                             real(13, "r13", c3, "2026-11-27T08:20:00Z", "owner-account"))
+            snap = self.snap(real(11, "1711", c1, "2026-11-27T08:00:00Z", BOT), real(12, "1712", c2, "2026-11-27T08:10:00Z", BOT),
+                             real(13, "1713", c3, "2026-11-27T08:20:00Z", "owner-account"))
             self.assertEqual([c["mergify"] for c in snap["main"]], [None, "success", "success"])
             plan = cut_plan.make_plan(snap, NOW, True, cut_plan.git_is_ancestor(d), main_ref="HEAD")
             self.assertTrue(plan["cut"], plan["reason"])
             self.assertEqual(plan["sha"], c2)                                 # c3 is newer but a person merged it
-            self.assertEqual((plan["user_visible"], plan["released"], plan["stays_5"]), (2, ["r12", "r11"], ["r13"]))
+            self.assertEqual((plan["user_visible"], plan["released"], plan["stays_5"]), (2, ["1712", "1711"], ["1713"]))
 
 
 class Command(Ledger):
@@ -210,8 +211,6 @@ class Command(Ledger):
                 self.assertEqual(self.run_main("--out", out, "--ledger", path, *extra)[0], 2, extra)
             self.assertEqual(self.run_main("--out", out, "--ledger", os.path.join(self.dir.name, "none.db"), *flags)[0], 2)
             self.assertFalse(os.path.exists(out))                              # nothing written on exit 2
-        other = os.path.join(self.dir.name, "files-null.db")
-        self.path = other
         path = self.build(real(facts={"tree": TREE, "queue": QUEUE}))
         with mock.patch.dict(sys.modules, {"dume_steps": NoClient()}):
             code, err = self.run_main("--out", out, "--ledger", path, "--repo", REPO, *flags)
