@@ -94,15 +94,26 @@ class S5Events(unittest.TestCase):
 
 
 class S6Board(unittest.TestCase):
-    NODES = [{"number": 2000, "title": "Row 1712 fix", "status": "3 Build", "release": "1.4"}, {"number": 2001, "title": "no row id here", "status": "0 Backlog", "release": None}]
+    """The ticket of a card is its content issue number: clark-plan #N = ledger row N (Wanda 27-11 09:55). The 'Row N' in a title is not read."""
+    NODES = [{"number": 1712, "title": "Row 5 fix", "status": "3 Build", "release": "1.4"}, {"number": 2001, "title": "no row id here", "status": "0 Backlog", "release": None}]
 
     def test_1_graphql_failing_falls_back_to_rest_and_both_failing_is_none(self):
         def bad():
             raise OSError("graphql down")
         got = live_reads.board_read(bad, lambda: self.NODES)
-        self.assertEqual(got, {"1712": {"status": "3 Build", "release": "1.4"}})          # a card with no row id in its title is not a ticket here
+        self.assertEqual(got, {"1712": {"status": "3 Build", "release": "1.4"}, "2001": {"status": "0 Backlog", "release": None}})
         self.assertIsNone(live_reads.board_read(bad, bad))
         self.assertEqual(live_reads.board_read(lambda: self.NODES, bad), got)             # GraphQL ok: REST is not called
+
+    def test_2_the_issue_number_is_the_ticket_and_a_row_n_in_the_title_is_ignored(self):
+        got = live_reads.board_read(lambda: [{"number": 1712, "title": "Row 5 fix", "status": "3 Build", "release": None}], lambda: [])
+        self.assertEqual(list(got), ["1712"])                                              # not "5"
+
+    def test_3_a_card_without_an_issue_number_is_ignored_and_the_first_card_of_a_number_wins(self):
+        nodes = [{"number": None, "title": "Draft email", "status": "0 Backlog", "release": None}, {"title": "no number key", "status": None, "release": None},
+                 {"number": True, "title": "x", "status": None, "release": None}, {"number": "1712", "title": "text number", "status": None, "release": None},
+                 {"number": 7, "title": "a", "status": "1 Ready", "release": None}, {"number": 7, "title": "b", "status": "2 Build", "release": None}]
+        self.assertEqual(live_reads.board_read(lambda: nodes, lambda: []), {"7": {"status": "1 Ready", "release": None}})
 
 
 if __name__ == "__main__":
