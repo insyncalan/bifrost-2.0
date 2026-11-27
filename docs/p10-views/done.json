@@ -75,10 +75,10 @@
   {
    "id": "D9",
    "what": "merge and hold events of today's engine in the panel (MERGE_DEQUEUED, MERGE_INTERRUPTED, hold in history)",
-   "command": "none: not built",
-   "expected": "not built or not reachable: no command yet",
-   "passes": false,
-   "checked": null
+   "command": "cd engine && python3 -m unittest tests.test_p10_k4_fresh_27_11 -k test_d9",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {"head": "beae77e", "at": "27-11-2026 19:15 Dubai", "output": "Ran 1 test, OK"}
   },
   {
    "id": "D10",

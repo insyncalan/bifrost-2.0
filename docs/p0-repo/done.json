@@ -50,6 +50,38 @@
     "at": "27-11-2026 16:51 Dubai",
     "output": "CI: 'node: v24.22.1' and 'Node version (recorded)' v24.22.1 (run 45964700353). Cap-lead box (Linux, creaite-cap): v24.22.1, run by the builder. Reader's box (reported 27-11 12:36): v24.22.1. Bifrost-lead box (Linux): 'node --version ; hostname ; date' = v24.22.1 | host name left out here (it carries a person's name) | Fri Nov 27 02:11:54 PM +04 2026, reported 14:11. Tower (Linux, creaite-guard; the head's and the PM's sessions run on it, both reported the same host and second): v24.22.1, Fri Nov 27 02:11:53 PM +04 2026. Banner box (Linux; host name left out, read by an ssh session of the lead in charge, 27-11 16:44): 'v24.22.1' | 'Fri Nov 27 04:44:51 PM +04 2026'. Mac (the lead-in-charge's session, host mac.lan, 14:26 +04): v26.8.2 = NOT v24.22.1; EXEMPT by the owner's ruling 27-11 (the engine runs on the tower and the lead boxes, not on the Mac). Every non-exempt box now shows v24.22.1."
    }
+  },
+  {
+   "id": "P0-01",
+   "what": "engine/, run_tests.py and the xstate lock are in this repo and listed as copied from the bundle",
+   "command": "git ls-files --error-unmatch engine/run_tests.py engine/xstate/package.json engine/xstate/package-lock.json && grep -c 'engine/run_tests.py' docs/copied-files.tsv",
+   "expected": "exit 0: three paths printed, then 1 (run_tests.py has one row in docs/copied-files.tsv). LIMIT: proves presence and the copy record, not that the tree equals OLD master 21c0664",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P0-02",
+   "what": ".gitignore ignores node_modules and __pycache__",
+   "command": "git check-ignore -v zz/node_modules/x zz/__pycache__/a.pyc",
+   "expected": "exit 0; two lines, '.gitignore:1:node_modules/' and '.gitignore:2:__pycache__/'",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P0-05",
+   "what": "smoke.sh reads the load on Linux (/proc/loadavg) and macOS (sysctl vm.loadavg), refuses at the limit, and no longer names CHECKLIST.md",
+   "command": "! grep -q CHECKLIST engine/smoke.sh && grep -c 'sysctl\\|/proc/loadavg' engine/smoke.sh && cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_smoke_14",
+   "expected": "exit 0: grep count 2, then 'Ran N tests ... OK' (incl. test_over_the_load_limit_nothing_is_run: load 16 gives exit 3, 15 gives 0). LIMIT: the macOS sysctl branch is present in the script but not run on a Mac",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P0-06",
+   "what": "the 2 archive asserts and test_smoke_14 pass in this repo (point at this repo's files)",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_smoke_14 tests.test_fold_stage5_24_11.TheStageIds.test_derived_5_is_retired_and_archived_not_deleted tests.test_rulesets_1_9_2",
+   "expected": "OK, 0 failures, 0 errors; archive/rulesets-24-11/DERIVED_5.json is found by both asserts",
+   "passes": false,
+   "checked": null
   }
  ]
 }

@@ -86,6 +86,38 @@
     "at": "27-11-2026 11:43 Dubai",
     "output": "Ran 1 test in 0.004s | OK"
    }
+  },
+  {
+   "id": "P2-02",
+   "what": "Python calls `node decide.mjs` with the stored state and the event on stdin (decider.decide) and gets back the next state for a listed move, or a refusal with the state unchanged. Proven: both answers through the real node call. Not proven here: the stdin shape is only exercised through decider.py, no test calls decide.mjs raw.",
+   "command": "cd engine && python3 -m unittest tests.test_p2_decide -k test_1_ -k test_3_",
+   "expected": "OK, 0 failures, 0 errors, 2 tests run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P2-06",
+   "what": "an unlisted engine move is refused and logged: the decider refuses, the Gateway writes one `rejected` row (ticket, reason 'no row for state 0 and event QA_PASSED', payload) and the state and event_log are unchanged.",
+   "command": "cd engine && python3 -m unittest tests.test_p2_pickup_06_08.Refused06",
+   "expected": "OK, 0 failures, 0 errors, 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P2-08",
+   "what": "HEAD_CHANGED in stages 3, 4, 4R sets void_results and rerun_checks and stays on the stage (row asserted by name); effect read is delta_on_new_commits, or none when the event says only_merge_of_main (a typed claim 'yes' is ignored); other stages refuse it; qa.results keeps the read and drops CI and the scripts on a computed merge of main. Not proven: no test performs the delta read itself, only the effect label 'delta_on_new_commits' is asserted.",
+   "command": "cd engine && python3 -m unittest tests.test_p2_pickup_06_08.HeadChanged08 tests.test_p6_qa.Results.test_a_computed_merge_of_main_reruns_ci_and_needs_no_new_read",
+   "expected": "OK, 0 failures, 0 errors, 4 tests run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P2-10",
+   "what": "PARTIAL, argument gate of cli `pickup` only: by the owner it is an event with no relay; a relay needs --by and a non-empty quote containing the owner word, else REFUSED before the decider is asked; a row id and a stage 0-6 are required. NOT proven: the move itself (PICKUP_REQUESTED has no row in rules/transitions.json, the decider refuses 'no row' today; open question in the test header) and no relay is logged by the cli.",
+   "command": "cd engine && python3 -m unittest tests.test_p2_pickup_06_08.Pickup10",
+   "expected": "OK, 0 failures, 0 errors, 5 tests run",
+   "passes": false,
+   "checked": null
   }
  ]
 }

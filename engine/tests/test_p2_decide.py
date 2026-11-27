@@ -53,9 +53,9 @@ class P2(unittest.TestCase):
         qa = {"state": "3", "work": "active", "done_check_failed": False}      # new head: results void, delta read; a computed merge of main: no new read
         self.assertEqual(decider.decide(qa, {"type": "HEAD_CHANGED"})["effects"]["read"], "delta_on_new_commits")
         self.assertEqual(decider.decide(qa, {"type": "HEAD_CHANGED", "only_merge_of_main": True})["effects"]["read"], "none")
-        self.assertEqual(decider.pickup_event("Alan")["actor"], "Alan")
-        self.assertEqual(decider.pickup_event("Wanda", "Jarvis", "Alan 23:40: go")["quote"], "Alan 23:40: go")
-        for bad in (("Wanda",), ("Wanda", "Jarvis", " "), ("Jarvis",)):
+        self.assertEqual(decider.pickup_event("owner")["actor"], "owner")
+        self.assertEqual(decider.pickup_event("other", "delegate", "the owner 23:40: go")["quote"], "the owner 23:40: go")
+        for bad in (("other",), ("other", "delegate", " "), ("delegate",)):
             with self.assertRaises(ValueError):
                 decider.pickup_event(*bad)
 

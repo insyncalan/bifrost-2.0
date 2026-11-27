@@ -24,7 +24,7 @@ from .envelope import digits
 from .roles import is_role
 from .xengine import XEngine, view
 
-FLAGS_VALUE = ("--by", "--reason", "--ref", "--why", "--body-verified-by", "--evidence", "--role", "--keeper", "--db", "--expires")
+FLAGS_VALUE = ("--by", "--quote", "--stage", "--reason", "--ref", "--why", "--body-verified-by", "--evidence", "--role", "--keeper", "--db", "--expires")
 FLAGS_BOOL = ("--apply", "--pin", "--clear")
 COMMANDS = {"correct": 2, "unpin": 1, "own": 2, "release": 2, "setpr": 2, "dispose": 2, "verdict": 2, "sizereason": 1}
 
@@ -224,13 +224,46 @@ def report(argv, out):
     return 0
 
 
-READS = {"report": report}                                                  # commands that read only, with their own arguments
+def pickup(argv, out):
+    """P2-10: `pickup ROW --by NAME [--quote TEXT] --stage N`. NAME is owner, or delegate with a --quote that contains the word owner (a logged relay). Anything else is refused before the decider is asked.
+    The decider (decide.mjs) is then asked about PICKUP_REQUESTED at stage N and its answer is printed. Writes nothing. Exit 0 the decider took it, 1 refused, 2 the machine did not answer (NOT CHECKED)."""
+    from . import decider
+    try:
+        pos, o = parse(["pickup"] + argv, 1)
+        if digits(pos[1]) is None:
+            raise Refused("first argument must be the row number")
+        need(o, "by", "stage")
+        if digits(o["stage"]) is None or digits(o["stage"]) > 6:
+            raise Refused("--stage must be a number 0..6")
+        try:
+            ev = decider.pickup_event(o["by"], o["by"] if o["by"] != decider.OWNER_ROLE else None, o.get("quote"))
+        except ValueError as e:
+            raise Refused("%s (--by %s, or --by %s with a non-empty --quote that contains the word %s)" % (e, decider.OWNER_ROLE, decider.DELEGATE_ROLE, decider.OWNER_ROLE))
+    except Refused as e:
+        out("REFUSED: row %s: %s" % (argv[0] if argv else "?", e))
+        return 1
+    try:
+        got = decider.decide({"state": str(digits(o["stage"])), "work": "active", "done_check_failed": False}, ev)
+    except (RuntimeError, OSError) as e:
+        out("the machine did not answer, NOT CHECKED (%s): row %s, nothing written" % (str(e)[:120], pos[1]))
+        return 2
+    if not got["ok"]:
+        out("REFUSED: row %s: decider: %s" % (pos[1], got["refused"]))
+        return 1
+    out("OK row %s pickup (by %s%s): row %s, stage %s. Nothing written." % (pos[1], o["by"], ", relay quoting the owner" if "relay_by" in ev else "", got["row"], got["state"]["state"]))
+    return 0
+
+
+READS = {"report": report, "pickup": pickup}                                                  # commands that read only, with their own arguments
 
 
 def main(argv=None, con=None, engine=None, out=print, now=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] in READS:
         return READS[argv[0]](argv[1:], out)
+    if argv and argv[0] == "feature-change":                                   # P7-07: its own module
+        from . import feature_change_cmd
+        return feature_change_cmd.main(argv[1:], now)
     now = int(now or time.time())
     try:
         if not argv or argv[0] not in COMMANDS:

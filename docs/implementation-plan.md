@@ -60,7 +60,7 @@ Done boxes:
 - [x] P0-07 Done 1 (done.json D1): CI job on Ubuntu: `python3 run_tests.py` exit 0, 0 failed.
 - [x] P0-08 Done 2 (done.json D2): `bash engine/smoke.sh` prints `SMOKE OK`.
 - [x] P0-09 Done 3 (done.json D3): the 9 macOS-only failures (non-UTF-8 and over-long file names) pass on Ubuntu or are marked skip-on-darwin with the reason.
-- [ ] P0-10 Done 4 (done.json D4): `node --version` gives the pinned version on the Mac, the tower, each lead box and in CI (output of each recorded).
+- [x] P0-10 Done 4 (done.json D4): `node --version` gives the pinned version on the Mac, the tower, each lead box and in CI (output of each recorded).
 
 ## P1 Ledger, event store and the Dum-E gateway (CP) · L · Builder Stark · reader/tester Wanda · needs: P0
 Goal: one append-only event ledger, one writer (Dum-E), nothing lost in an outage.
@@ -101,7 +101,7 @@ New:
 - [ ] P2-07 GitHub fact recorded with OUTSIDE_PIPELINE.
 - [ ] P2-08 HEAD_CHANGED voids that head's results, with CI rerun on every new head, a delta read only on the new commits, and no new read when the engine computes the head is only a merge of main.
 - [ ] P2-09 work-state active/hold/escalated.
-- [ ] P2-10 cli `pickup` (Alan, or a logged Jarvis relay quoting Alan).
+- [ ] P2-10 cli `pickup`: argument gate only (owner event with no relay, or a logged relay quoting the owner; a row id and a stage 0 to 6). The move itself is BUILD_ENTRY_CHECKED (T05 to T07), not a PICKUP_REQUESTED row (ruling 27-11 19:54).
 Done boxes:
 - [x] P2-11 Done 1 (done.json D1): one test per transition row, generated from the file: count = rows
 - [x] P2-12 Done 2 (done.json D2): `node engine/xstate/routes.mjs` → every state reachable, the only end states are 6 Released and Reverted after release
@@ -179,9 +179,9 @@ New:
 - [ ] P5-02 six entry checks (queue order, dependencies merged, file clash against open PR diffs, freshness 7 days, one owner, hash match).
 - [ ] P5-03 branch order to Dum-E (`row-<id>` from latest main).
 - [ ] P5-04 build verify = pre-CI, at most 3 rounds.
-- [ ] P5-05 five measures by script every 2 h.
+- [x] P5-05 five measures by script every 2 h. (done.json D5, D6)
 - [ ] P5-06 +2 reassign, +4 or later stop (bundle, delete branch, back to 1; second stop → 0).
-- [ ] P5-07 8 h hard stop.
+- [x] P5-07 8 h hard stop. (done.json D6)
 - [ ] P5-08 3-round limit.
 - [ ] P5-09 exit check: done signal, named tests in the change, tests-first proof on the base sha, **pre-CI green on that exact head** (Ready for QA refused until it is), scan clean.
 - [ ] P5-10 **CI does not run at Build exit.**
@@ -224,7 +224,7 @@ New:
 - [ ] P7-09 over 5 in Rework → Jarvis.
 - [ ] P7-10 Mergify config in clark is a guarded file: Alan's go needed.
 Done boxes:
-- [ ] P7-11 Done 1 (done.json D1): on a test repo: green PR merged by Mergify at the tested sha, MERGED recorded with the merge sha
+- [x] P7-11 Done 1 (done.json D1): on a test repo: green PR merged by Mergify at the tested sha, MERGED recorded with the merge sha
 - [ ] P7-12 Done 2 (done.json D2): conflict → Rework
 - [x] P7-13 Done 3 (done.json D3): a fix touching a new file → refused.
 
@@ -261,6 +261,7 @@ Done boxes:
 - [ ] P9a-05 Done 1: recorded GitHub fixture stream replayed twice → identical ledger
 - [ ] P9a-06 Done 2: a revert PR is linked to its row
 - [ ] P9a-07 Done 3: a force-push gives HEAD_CHANGED.
+- [ ] P9a-05b Follow-up to P9a-05 (owner Cap or Wanda): the rejected table grows 7 rows per replay pass (non-envelope lines refused each pass); stop recording them again. Pinned by tests.test_p9a_replay_ledger test_known_gap_refused_lines_are_recorded_again.
 
 Open question P9a-Q1 | OPEN | owner of the ruling: the plan owner | open question, not a build
 - Question: owner and release on a LIVE new ticket. The live collector's TICKET_CREATED carries no owner and no release (collector.py:221 gives ticket, actor, evidence, title, body, labels, time only); the seed path does carry them (seed.py: release kept in the state, owner in the event body). So a ticket created live has neither in the ledger until something writes them.
@@ -288,6 +289,9 @@ New:
 Done boxes:
 - [ ] P10-05 Done 1 (done.json D1): `views_check.py` exit 0 on the new source
 - [ ] P10-06 Done 2 (done.json D2): a side-by-side of 20 rows shows the same fields.
+- [ ] P10-07 Done 3 (done.json D3): the panel has one line per check (pass / fail / not checked, head, Dubai time) built from QA_CHECK_RESULT events the REAL writer path wrote (qa.ci_result, qa._env, the gateway). Proved on a small ledger by tests.test_p10_real_events -k test_a_real_ci_pass; the REAL-VIEW part (the same lines on the views built from the tower's ledger) waits for the first real QA_CHECK_RESULT in that ledger: until then a ticket with no check event shows "not checked" (views_build.NC; tests.test_p10_k4_fresh_27_11 test_d3), never a pass.
+- [ ] P10-08 Done 9 (done.json D9): the panel history lists MERGE_DEQUEUED and MERGE_INTERRUPTED (views_build.HISTORY_EVENTS), with actor and Dubai time, and a hold in history, for a ticket whose events came from the engine's merge path. Proved on a small ledger by tests.test_p10_k4_fresh_27_11 -k test_d9 (exists on main; run by me 27-11: 1 test OK). REAL-VIEW part: waits for the first such event in the tower ledger (collector P9a): until then the history shows none, never a made-up line.
+- [ ] P10-09 Done 11 (done.json D11): release rows carry the owner of a passed entry check (BUILD_ENTRY_CHECKED pass) or of a later BUILD_REASSIGNED, kept after QA and merge. Proved on a small ledger by tests.test_p10_real_events -k test_the_owner_of_a_passed_entry_check; REAL-VIEW part: the owner column of the 535-row release view is empty for 398 rows today (read 27-11 ~16:54, owner empty 398, hold 7) because the tower ledger holds no claim events for them: filling it needs real claim events, not a view change.
 
 ## P11 Cutover (CP) · S · Builder Stark (coordination Wanda; Keeper cron Jarvis) · reader/tester Wanda · needs: all above (incl. P9a and P9b, on hold)
 Goal: the new ledger is the truth.
