@@ -59,22 +59,22 @@
    "id": "D5",
    "what": "a side-by-side against the REAL old release.json of the tower (~/wo/web/data/release.json)",
    "command": "none: not reachable from a build box",
-   "expected": "OK, 0 failures, 0 errors, Ran 12 tests (6 + 6). LIMIT: the writers' real shapes (cli plan, collector envelope, seed) are used, not a copy of the tower's real ledger; a row with no such event says not checked",
+   "expected": "not built or not reachable: no command yet",
    "passes": false,
    "checked": null
   },
   {
    "id": "D6",
    "what": "release rows carry owner / pr / release from the real ledger",
-   "command": "cd engine && python3 -m unittest tests.test_p10_d6_release_pr tests.test_p10_d6_seed_fields",
-   "expected": "OK, 0 failures, 0 errors, Ran 63 tests (10 + 53). LIMIT: a fake transport, no network and no real board write; the live mirror run is not covered",
+   "command": "none: the real TICKET_CREATED (collector.py) carries title, body and labels only; owner, release and pr come from the legacy kinds OWNER_SET, RELEASE_SET, PR_SET that the importer and the xstate machine still list, whose body shape in a real ledger was not checked",
+   "expected": "not built or not reachable: no command yet",
    "passes": false,
    "checked": null
   },
   {
    "id": "D7",
    "what": "the board_status section is filled from the mirror's record",
-   "command": "cd engine && python3 -m unittest tests.test_p10_board_mirror tests.test_p10_d7_mirror_executor",
+   "command": "none: no mirror executor and no event on main that records a board write (only drift.py makes BOARD_SET orders)",
    "expected": "not built or not reachable: no command yet",
    "passes": false,
    "checked": null
@@ -120,6 +120,22 @@
       "output": "Ran 1 test; OK; checked by a non-builder",
       "reason": ""
     }
+  },
+  {
+   "id": "D6b",
+   "what": "corrects D6 (its text said no command yet): release rows carry owner / pr / release from the events the real writers make, and a seeded row's pr reaches its view row; D6 stays as written, to be marked superseded",
+   "command": "cd engine && python3 -m unittest tests.test_p10_d6_release_pr tests.test_p10_d6_seed_fields",
+   "expected": "OK, 0 failures, 0 errors, Ran 12 tests (6 + 6). LIMIT: the writers' real shapes (cli plan, collector envelope, seed) are used, not a copy of the tower's real ledger; a row with no such event says not checked",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D7b",
+   "what": "corrects D7 (its text said no mirror executor): the board_status section is filled from the mirror's record (BOARD_MIRRORED), written by the mirror executor; D7 stays as written, to be marked superseded",
+   "command": "cd engine && python3 -m unittest tests.test_p10_board_mirror tests.test_p10_d7_mirror_executor",
+   "expected": "OK, 0 failures, 0 errors, Ran 63 tests (10 + 53). LIMIT: a fake transport, no network and no real board write; the live mirror run is not covered",
+   "passes": false,
+   "checked": null
   }
  ]
 }
