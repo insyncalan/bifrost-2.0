@@ -92,7 +92,7 @@ class T(unittest.TestCase):
         """Found in the read of 9e42e37: an existing file was overwritten silently. A different file refuses the whole download; an identical one is fine."""
         os.makedirs(s.dest); open(s.dest + "/b.txt", "wb").write(b"mine")
         r = C.execute(rq("run.artifact.download", s.dl()), False, s.art([("a.txt", b"new"), ("b.txt", b"theirs")]))
-        s.assertEqual(r["status"], "failed"); s.assertIn("b.txt", r["error"])
+        s.assertEqual(r["status"], "failed"); s.assertIn("b.txt", r["detail"]["error"])
         s.assertEqual((os.listdir(s.dest), open(s.dest + "/b.txt", "rb").read()), (["b.txt"], b"mine"))
         r = C.execute(rq("run.artifact.download", s.dl()), False, s.art([("a.txt", b"new"), ("b.txt", b"mine")]))
         s.assertEqual((r["status"], sorted(os.listdir(s.dest))), ("done", ["a.txt", "b.txt"]))

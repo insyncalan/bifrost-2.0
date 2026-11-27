@@ -248,12 +248,18 @@ def validate_release_write(op, p):
         if not (isinstance(p.get("release_id"), int) and not isinstance(p.get("release_id"), bool) and p["release_id"] > 0): raise Invalid("release.asset_upload needs payload.release_id (integer)")
         if not path_ok(p.get("file")): raise Invalid("release.asset_upload needs payload.file: an absolute path on the tower")
         if p.get("name") is not None and not (isinstance(p["name"], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", p["name"])): raise Invalid("release.asset_upload payload.name: letters, digits, . _ - (max 128)")
+ARTIFACT_ROOT = os.path.expanduser("~/wo/state/releases")   # 27-11: the ONE folder a run.artifact.download may write into (it or a folder inside it)
+def under_artifact_root(dest):
+    """True when dest, with every link resolved, is ARTIFACT_ROOT or inside it."""
+    root, real = os.path.realpath(ARTIFACT_ROOT), os.path.realpath(dest)
+    return real == root or real.startswith(root + os.sep)
 def validate_artifact_download(p):
-    """27-11: run.artifact.download (READ). payload run_id (int), name (exact artifact name, no path separators), dest_dir (absolute tower path). Nothing else."""
+    """27-11: run.artifact.download (READ). payload run_id (int), name (exact artifact name, no path separators), dest_dir (absolute tower path, ARTIFACT_ROOT or inside it after links are resolved). Nothing else."""
     if set(p) - {"run_id", "name", "dest_dir"}: raise Invalid("run.artifact.download takes only payload.run_id, payload.name and payload.dest_dir")
     if not (isinstance(p.get("run_id"), int) and not isinstance(p.get("run_id"), bool) and p["run_id"] > 0): raise Invalid("run.artifact.download needs payload.run_id (integer)")
     if not (isinstance(p.get("name"), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", p["name"]) and ".." not in p["name"]): raise Invalid("run.artifact.download payload.name: letters, digits, . _ - (max 128), no path separators")
     if not path_ok(p.get("dest_dir")): raise Invalid("run.artifact.download needs payload.dest_dir: an absolute path on the tower")
+    if not under_artifact_root(p["dest_dir"]): raise Invalid("run.artifact.download payload.dest_dir must be %s or a folder inside it" % ARTIFACT_ROOT)
 READS3 = ("issue.list", "release.list", "commit.list", "pr.search", "release.assets")
 ISO_RE = r"[0-9T:Z.\-+]{10,40}"
 def _int_in(p, k, lo, hi, op):

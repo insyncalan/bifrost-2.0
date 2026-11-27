@@ -770,6 +770,7 @@ def op_run_artifact_download(c, repo, n, p):
     if not hit: raise Fatal(404, "artifact %s not found (or expired) on run %s" % (name, rid))
     art = hit[0]
     if int(art.get("size_in_bytes") or 0) > ARTIFACT_MAX: raise Fatal(400, "artifact %s is over %d bytes" % (name, ARTIFACT_MAX))
+    if not Q.under_artifact_root(dest): raise Fatal(400, "dest_dir must be %s or a folder inside it" % Q.ARTIFACT_ROOT)   # asked again here: a link may have changed since the request was checked
     if os.path.exists(dest) and not os.path.isdir(dest): raise Fatal(400, "dest_dir exists and is not a folder")
     tmp = tempfile.mkdtemp(prefix="dume-art-"); root = os.path.realpath(dest)
     try:
@@ -787,6 +788,8 @@ def op_run_artifact_download(c, repo, n, p):
                 if stat.S_IFMT(mode) and not stat.S_ISREG(mode): raise Fatal(400, "refused: member %r is not a regular file" % nm)
                 if os.path.islink(os.path.join(root, nm)): raise Fatal(400, "refused: member %r would be written through a link" % nm)
                 if nm in seen: raise Fatal(400, "refused: member %r appears twice" % nm)
+                if os.path.lexists(tgt):                                        # never replace a different file: an identical one is left as it is
+                    if not os.path.isfile(tgt) or os.path.getsize(tgt) != zi.file_size or open(tgt, "rb").read() != zf.read(zi): raise Fatal(409, "refused: %r is already in dest_dir with other content; nothing was written" % nm)
                 seen.add(nm); total += zi.file_size; plan.append((zi, tgt))
             if total > ARTIFACT_MAX: raise Fatal(400, "unpacked size %d is over %d bytes" % (total, ARTIFACT_MAX))
             os.makedirs(root, exist_ok=True); files = []
