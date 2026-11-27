@@ -129,7 +129,8 @@ class Cut(unittest.TestCase):
             with self.assertRaises(cut_plan.GitError):                       # not a repository: git exits 128, that is not "not an ancestor"
                 cut_plan.git_is_ancestor(d)("a" * 40, "origin/main")
             subprocess.run(["git", "-C", d, "init", "-q"], check=True)
-            self.assertFalse(cut_plan.git_is_ancestor(d)("a" * 40, "b" * 40) is True)    # a real answer or an error, never True
+            with self.assertRaises(cut_plan.GitError):                        # an unknown sha: git exits 128 too
+                cut_plan.git_is_ancestor(d)("a" * 40, "b" * 40)
         def broken(a, b):
             raise cut_plan.GitError("git exit 128")
         plan = cut_plan.make_plan(snap(5), NOON, True, broken)
@@ -138,13 +139,13 @@ class Cut(unittest.TestCase):
         self.assertNotIn("not on main", plan["reason"])
 
     def test_a_row_on_hold_or_already_released_is_not_set_released(self):
-        s = snap(5)
+        s = snap(8)                                           # r0 on hold and r1, r2 already released do not count toward the 5: r3..r7 are 5
         s["merges"][0]["work"] = "hold"
         s["merges"][1]["stage"] = "7"                         # already Released (old numbering) or 6
         s["merges"][2]["stage"] = "6"
         plan = cut_plan.make_plan(s, NOON, False, lambda a, b: True)
         self.assertTrue(plan["cut"], plan["reason"])
-        self.assertEqual(sorted(plan["released"]), ["r3", "r4", "r90", "r91"])
+        self.assertEqual(sorted(plan["released"]), ["r3", "r4", "r5", "r6", "r7", "r90", "r91"])
         self.assertEqual(plan["stays_5"], ["r0"])             # on hold: stays Merged, listed
         self.assertEqual(plan["already_released"], ["r1", "r2"])
         self.assertIn("r0", plan["held"])

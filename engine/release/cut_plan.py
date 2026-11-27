@@ -16,7 +16,7 @@ any other string is never picked) AND that is on main (`git merge-base --is-ance
 skipped and named in the reason; with no such sha the plan says "not checked is not a pass" and there is no cut, "cut now" included.
 (2) Then count the user-visible merges at or before that sha (merge sha is an ancestor of it); a scheduled run (12:00 and 00:00
 Asia/Dubai, UTC+4) cuts only with at least 5 ("cut now" cuts with fewer). User-visible = a file under src/clark/ that is not a test,
-or clark.command. A row is Released only when its merge sha is an ancestor of the tagged sha, else it stays at stage 5.
+or clark.command. A row is Released only when its merge sha is an ancestor of the tagged sha, it is at stage 5 (a snapshot row with no stage counts as 5) and not on hold; else it stays at stage 5 (listed in `held` when on hold). A row already at stage 6 or 7 is listed in `already_released`, not counted and not set again. A git error is NOT CHECKED: no cut.
 The Mac never blocks: a Mac that is off or failed gives a ticket as data. Publish is allowed only after check_release_assets.py --draft
 exits 0 on the drafted release.
 
@@ -30,6 +30,10 @@ import json
 import os
 import subprocess
 import sys
+
+
+class GitError(RuntimeError):
+    """git could not answer (exit other than 0 or 1: a bad repository, an unknown sha). That is NOT CHECKED, never "not an ancestor"."""
 
 MIN_VISIBLE = 5
 MAIN_REF = "origin/main"
@@ -45,6 +49,11 @@ def user_visible(files):
         if f == "clark.command" or (f.startswith("src/clark/") and "tests" not in parts and not parts[-1].startswith("test_")):
             return True
     return False
+
+
+def releasable(m):
+    """A merge can be set Released only when its row is Merged (stage 5, or no stage given) and not on hold; a row already Released (stage 6, old 7) is not set again."""
+    return m.get("work", "active") != "hold" and m.get("stage", "5") == "5"
 
 
 def newest_green(main, on_main):
@@ -78,21 +87,33 @@ def make_plan(snapshot, now, cut_now, is_ancestor, main_ref=MAIN_REF):
         moment = moment.replace(tzinfo=datetime.timezone.utc)
     local = moment.astimezone(DUBAI)
     merges = snapshot["merges"]
-    plan = {"cut": False, "reason": "", "mode": "cut_now" if cut_now else "scheduled", "dubai_time": local.strftime("%Y-%m-%d %H:%M"),
+    plan = {"already_released": [], "held": [], "cut": False, "reason": "", "mode": "cut_now" if cut_now else "scheduled", "dubai_time": local.strftime("%Y-%m-%d %H:%M"),
             "user_visible": 0, "tag": snapshot["next_tag"], "sha": None, "released": [], "stays_5": [], "mac_ticket": None,
             "steps": {"publish": "no cut"}}
-    sha, skipped = newest_green(snapshot["main"], lambda c: is_ancestor(c, main_ref))
+    try:
+        sha, skipped = newest_green(snapshot["main"], lambda c: is_ancestor(c, main_ref))
+    except GitError as e:
+        plan["reason"] = "NOT CHECKED: git could not say which shas are on main (%s): no cut" % e
+        return plan
     off = "".join("; green %s is not on main, not picked" % c for c in skipped)
     if sha is None:
         plan["reason"] = "no Mergify-green sha on main (a sha with no Mergify run is not green; not checked is not a pass)%s: no cut" % off
         return plan
-    before = [m for m in merges if is_ancestor(m["merge_sha"], sha)]
+    try:
+        before = [m for m in merges if is_ancestor(m["merge_sha"], sha) and releasable(m)]
+        already = [m["row"] for m in merges if m.get("stage") in ("6", "7")]
+    except GitError as e:
+        plan["reason"] = "NOT CHECKED: git could not answer an ancestor question (%s): no cut" % e
+        return plan
+    plan["already_released"], plan["held"] = already, [m["row"] for m in merges if m.get("work") == "hold"]
     n = plan["user_visible"] = sum(1 for m in before if user_visible(m.get("files", [])))
     if n < MIN_VISIBLE and not cut_now:
         plan["reason"] = "%d user-visible merges at or before %s since %s, need %d%s: no cut" % (n, sha, snapshot["last_release"]["tag"], MIN_VISIBLE, off)
         return plan
     plan.update(cut=True, sha=sha, reason="%d user-visible merges at or before %s, cut at %s%s" % (n, sha, sha, off))
     for m in merges:
+        if m["row"] in already:
+            continue
         (plan["released"] if m in before else plan["stays_5"]).append(m["row"])
     plan["mac_ticket"] = mac_ticket(snapshot.get("mac", {}), snapshot["next_tag"])
     plan["steps"]["publish"] = "after the asset check exits 0"
@@ -102,7 +123,10 @@ def make_plan(snapshot, now, cut_now, is_ancestor, main_ref=MAIN_REF):
 def git_is_ancestor(repo):
     """A real is_ancestor(merge_sha, tag_sha): `git merge-base --is-ancestor` in the clone at `repo`."""
     def check(merge_sha, tag_sha):
-        return subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", merge_sha, tag_sha], capture_output=True).returncode == 0
+        run = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", merge_sha, tag_sha], capture_output=True, text=True)
+        if run.returncode not in (0, 1):
+            raise GitError("git exit %d: %s" % (run.returncode, (run.stderr or "").strip()[:200]))
+        return run.returncode == 0
     return check
 
 
