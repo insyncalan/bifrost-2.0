@@ -8,112 +8,168 @@
    "what": "A merge the Events API names is handed on by the hourly transport as two ledger events (MERGED, MERGE_FACTS) with the tree, every file, the merger and the queue draft's facts; GET reads only",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_a_merge_in_the_events_is_handed_on",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W2",
    "what": "After one hourly run and Dum-E's replay, merged.rows(ledger) gives the merge by PR number with files, tree, merger and queue; the same hour again adds nothing",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_after_one_hourly_run_the_merge_is_read_back",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W3",
    "what": "A merge by a person reads no queue and is whole without one",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_a_merge_by_a_person",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W4",
    "what": "A files read that failed is null (never []), the merge stays owed and the next hour's fuller read is a new MERGE_FACTS event",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_a_files_read_that_failed",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W5",
    "what": "3000 files or more is null; a merge never read whole is dropped after MERGE_RETRY_HOURS by the clock",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_a_list_of_3000_files",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W6",
    "what": "The draft is the newest merge-queue PR naming this PR; other PRs' drafts and look-alikes are not it",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_the_draft_is_the_newest",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W7",
    "what": "Only finished runs named Tests passed give the conclusion, the newest one; no run or no draft is null and owed",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_only_a_finished_run",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W8",
    "what": "A PR that cannot be read still hands on the merge the event named, and is owed",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_a_pr_that_cannot_be_read",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W9",
    "what": "After an outage (since 0) an owed merge keeps its day of retries",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_after_an_outage_since_0",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W10",
    "what": "A damaged list of owed merges in the state file is dropped and the hour runs",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_a_damaged_list_of_owed_merges",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W11",
    "what": "An answer of an unforeseen shape leaves the merge unread and never stops the hour; a run not read is never success",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_an_answer_of_an_unforeseen_shape",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W12",
    "what": "A run still going after a finished one is no conclusion yet",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_a_run_still_going",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W13",
    "what": "A tree that was not read is null and owed",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_a_tree_that_was_not_read",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "W14",
    "what": "The merge's lines stand where the merge stood; an owed merge's lines come after",
    "command": "cd engine && python3 -m unittest tests.test_p9a_merge_facts_wire -k test_the_merge_lines_stand_where",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   }
  ]
 }
