@@ -96,6 +96,14 @@
     "at": "27-11-2026 22:04 Dubai (run a 22:04:24, run b 22:04:41; read by the checker 22:10)",
     "output": "READ rehearsal-5a-result.json (commit 6b1fcb13) and rehearsal-5b-result.json (commit 013556ea) on branch d8-rehearsal-5-results: both give decision.cut true, tag rehearsal-5, sha 605da587, counts merges 1 / user_visible 0, published false, exit 0; log tag, mac_zip, draft, check_assets = pass, publish 'not run: stop before publish'. Same tag name twice. LIMIT: synthetic row, stop before publish, no publish op; the deleting of tag and draft after each run, and the tag being on GitHub at 605da587 before run b's draft, are NOT in the two files: they are the Head's message 22:05 (read back 404, releases top v1.3.14, v1.3.13) and were not re-read by the checker. NOTE: in both files mac_ticket still says 'published without clark-rehearsal-5-mac.zip: the Mac runner was off' while the log says mac_zip pass and published false: that is issue 173, fix in PR 176 (not on main at 690c3bc); it does not change D8a. D8 stays false until a real cut."
    }
+  },
+  {
+   "id": "D10",
+   "what": "the two-lead READY gate: a cut needs two distinct leads READY with evidence on the same main sha; a disagreement is resolved by a command run on the sha and recorded; an epic with an unmerged sub-ticket blocks the cut (plan rows P8-17, P8-18, P8-19)",
+   "command": "cd engine && python3 -m unittest tests.test_p8_two_lead_ready",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run per case named in plan row P8-19. LIMIT: the gate reads the leads' READY statements from the snapshot (data), it does not prove who the leads are; the live source of those statements is not built here",
+   "passes": false,
+   "checked": null
   }
  ]
 }

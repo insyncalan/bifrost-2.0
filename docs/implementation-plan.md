@@ -243,12 +243,15 @@ New:
 - [ ] P8-09 Mac by-hand checks by Cap after publish, never block.
 - [ ] P8-10 Signing: not now (deferred).
 - [ ] P8-11 One release procedure written, the other three retired (Wanda, non-build item).
+- [ ] P8-17 Two-lead READY gate (Alan 27-11 ~23:45): every cut needs TWO distinct leads who each state READY with evidence on the SAME main sha (the sha the cut would tag). One lead, the same lead twice, evidence missing, or a READY on another sha is not enough: no cut, "cut now" included. A lead who says NOT READY on that sha is a disagreement: it is assessed against the code, a command run on the sha decides (its exit code and the sha recorded), the resolution is recorded in the plan, and with no recorded resolution there is no cut. Built in the release plan (`engine/release/cut_plan.py`, the gate in its own module), tested first.
+- [ ] P8-18 No partial epics (Alan 27-11 ~23:48): an epic merges only when all its parts are built and QA'd; the same gate refuses a cut while any epic has a sub-ticket that is not merged. A snapshot that does not say is "not checked", never a pass.
 Done boxes:
 - [x] P8-12 Done 1 (done.json D1): dry run at both times on a fixture repo: 4 user-visible merges → no cut, 5 → cut
 - [x] P8-13 Done 2 (done.json D2): the cut picks the newest Mergify-green sha, never a sha without a Mergify run
 - [x] P8-14 Done 3 (done.json D3): a row merged after the tagged sha stays 5 and is listed
 - [x] P8-15 Done 4 (done.json D9): Mac job off, red or not finished → the tag is made, the draft WAITS for the zip (nothing drafted, nothing published), Tech Debt - Priority filed; a later run with the zip goes on. Ruling 27-11: the asset check asks every release for the zip, so there is no release without a download (this replaces "release published")
 - [x] P8-16 Done 5 (done.json D5): `check_release_assets.py` exit 0 on the drafted release.
+- [ ] P8-19 Done 10 (done.json D10): a cut with READY from two distinct leads on the same sha goes on; one lead, the same lead twice, no evidence, another sha, an unresolved NOT READY, or an epic with an unmerged sub-ticket gives no cut; a disagreement resolved by a command run on the sha (exit 0, sha recorded) goes on, one resolved by exit 1 does not.
 
 ## P9a Dum-E collector core · M · Builder Wanda · reader/tester Cap · needs: P1, P2 · **hold lifted (Alan 26-11 23:44)**
 On hold until Alan lifts it. While held: P5, P6, P8 and P10 use a recorded fixture stream; no phase goes live and P11 cannot start.
