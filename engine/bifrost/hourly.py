@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import dume, drift_job, github_lines, live_reads, merged
+from . import dume, drift_job, github_lines, live_reads, merged, shadow_sink
 from .collector import _DRAFT_TITLE, MAX_FILES, MERGIFY_BOT, Collector, EtagPoller, rest_pr_item
 from .merge_path import COMBINED
 
@@ -246,14 +246,14 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
     if a.after_outage:
         state["etags"] = {}
     tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now)
-    with open(a.shadow, "a", encoding="utf-8") as sh:
-        def emit(o):
-            sh.write(json.dumps(o, sort_keys=True, default=str) + "\n")
+    with shadow_sink.Sink(a.shadow) as sh:
+        emit = sh.emit
         gw = dume.Gateway(a.ledger, now=lambda: int(now()), alert=emit)
         try:
             drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
         finally:
             gw.close()
+        sh.run_record(int(now()), 0)      # one line per run that finished (exit 0); a run that stopped on an error leaves none
     state["etags"] = tr.poller.state()
     tmp = a.state + ".tmp"
     with open(tmp, "w") as f:
