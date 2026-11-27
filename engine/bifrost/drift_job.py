@@ -1,6 +1,6 @@
 """P9b slice 2: the hourly drift job (Dum-E's duty 4). One call per hour: read the board and GitHub through a transport, compare with the ledger (bifrost.drift), hand on the board
 fix orders and the alerts, put missing GitHub events into the inbox, write the drift log. The ledger is only READ here; Dum-E writes it (events reach it from the inbox by replay).
-transport.board() -> {ticket: {"status", "release"}} or None; transport.github_facts(since_ts) -> [envelopes] or None. None = the read failed: logged "NOT CHECKED", never a pass.
+transport.board() -> {ticket: {"status", "release"}} or None; transport.github_facts(since_ts) -> [envelopes] or None; transport.issue_states(tickets) -> {ticket: "closed completed"|"closed not_planned"|"open"} or None (asked only for the tickets not on the board; optional). None = the read failed: logged "NOT CHECKED", never a pass.
 The drift log is JSON lines, one per diff, each with a unique key: an hour run twice (a retry) logs and orders nothing twice.
 LIMITS: fixtures only here (no real board, no GitHub call); the Rework and Reverted-after-release stages are read from sub_state when it names a board status, else from the stage number: not checked against
 a real ledger. The 7-day gate is bifrost.drift.shadow_verdict's.
@@ -69,8 +69,16 @@ def run_hour(transport, gw, log_path, now, emit, after_outage=False):
     after_outage: read GitHub from the beginning (the audit after any outage, once); else only the last hour."""
     hour = int(now) // HOUR
     board = transport.board()
-    got = drift.board_vs_ledger(board, ledger_rows(gw), now)
+    rows = ledger_rows(gw)
+    states, asked = None, []
+    if board is not None and hasattr(transport, "issue_states"):
+        asked = sorted(t for t in rows if t not in board)      # only the tickets with no card: a closed issue leaves the board
+        states = transport.issue_states(asked) if asked else {}
+    got = drift.board_vs_ledger(board, rows, now, issue_states=states or None)
     lines = [dict(l, key=l.get("key") or f"not-checked:board:{hour}", hour=hour) for l in got["log"]]
+    unread = len(asked) if states is None else len([t for t in asked if t not in states])
+    if unread:
+        lines.append({"key": f"not-checked:issues:{hour}", "line": f"NOT CHECKED: the state of {unread} issues that are not on the board was not read, they stay unexplained", "hour": hour})
     since = 0 if after_outage else int(now) - HOUR
     facts = transport.github_facts(since)
     miss = drift.missing_events(facts, held_ids(gw), now)

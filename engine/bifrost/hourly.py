@@ -88,6 +88,32 @@ class Transport:
     def board(self):
         return live_reads.board_read(self._board_graphql, self._board_rest)
 
+    def issue_states(self, tickets):
+        """ONE read-only GraphQL call (POST /graphql, needs repo read on the plan repo) for the issues of the tickets given:
+        {ticket: "closed completed" | "closed not_planned" | "open"}. A ticket not read (no such issue, a closed reason other than those two, a non-number) has NO entry; the whole read failed -> None."""
+        nums = [t for t in tickets if str(t).isdigit()]
+        if not nums:
+            return {}
+        q = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){" + " ".join("i%s:issue(number:%s){state stateReason}" % (n, n) for n in nums) + "}}"
+        owner, name = self.plan_repo.split("/", 1)
+        try:
+            st, _, body = self.http("POST", API + "/graphql", self.h, {"query": q, "variables": {"owner": owner, "name": name}})
+            repo = body["data"]["repository"]
+        except Exception:      # a transport error or an answer of another shape: not read, never a guess
+            return None
+        if st != 200 or not isinstance(repo, dict):
+            return None
+        out = {}
+        for n in nums:
+            i = repo.get("i%s" % n)
+            if not isinstance(i, dict):
+                continue
+            if i.get("state") == "OPEN":
+                out[n] = "open"
+            elif i.get("state") == "CLOSED" and i.get("stateReason") in ("COMPLETED", "NOT_PLANNED"):
+                out[n] = "closed " + i["stateReason"].lower()
+        return out
+
     def _open_prs(self, repo):
         out = []
         for page in range(1, MAX_PAGES + 1):
