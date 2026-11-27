@@ -90,7 +90,7 @@ class Transport:
 
     def issue_states(self, tickets):
         """ONE read-only GraphQL call (POST /graphql, needs repo read on the plan repo) for the issues of the tickets given:
-        {ticket: "closed completed" | "closed not_planned" | "open"}. A ticket not read (no such issue, a closed reason other than those two, a non-number) has NO entry; the whole read failed -> None."""
+        {ticket: "closed <stateReason lower-case, or no reason>" | "open"} (e.g. "closed completed", "closed not_planned", "closed duplicate", "closed no reason"). A ticket not read (no such issue, a non-number) has NO entry; the whole read failed -> None."""
         nums = [t for t in tickets if str(t).isdigit()]
         if not nums:
             return {}
@@ -110,8 +110,8 @@ class Transport:
                 continue
             if i.get("state") == "OPEN":
                 out[n] = "open"
-            elif i.get("state") == "CLOSED" and i.get("stateReason") in ("COMPLETED", "NOT_PLANNED"):
-                out[n] = "closed " + i["stateReason"].lower()
+            elif i.get("state") == "CLOSED":
+                out[n] = "closed " + str(i.get("stateReason") or "no reason").lower()
         return out
 
     def _open_prs(self, repo):

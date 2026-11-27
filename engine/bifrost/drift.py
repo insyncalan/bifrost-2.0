@@ -67,7 +67,7 @@ def old_status_alias(have, want):
 def board_vs_ledger(board, ledger, now, causes=None, issue_states=None):
     """board: {ticket: {"status", "release"}} or None (the read failed); ledger: {ticket: {"stage", "release", "seq"}}.
     causes: {ticket: text} a PROVEN reason a card is not on the board; only a ticket named there gets an explained not_on_board line.
-    issue_states: {ticket: "closed completed" | "closed not_planned" | "open"} the GitHub issue state; a closed issue leaves the project board, so only a CLOSED one explains not_on_board; open or no state stays unexplained.
+    issue_states: {ticket: "closed <stateReason or no reason>" | "open"} the GitHub issue state; a closed issue leaves the project board, so any CLOSED one explains not_on_board (the reason text gives the stateReason); open or no state stays unexplained.
     -> {"checked", "diffs", "fixes": [board write orders], "alerts": [...], "log": [one line per diff]}. The ledger decides: only the board is changed."""
     if board is None:
         return {"checked": False, "diffs": None, "fixes": [], "alerts": [], "log": [{"line": "NOT CHECKED: the board could not be read, no drift check this hour"}]}
@@ -78,7 +78,7 @@ def board_vs_ledger(board, ledger, now, causes=None, issue_states=None):
         if card is None and any(want[f] is not None for f in want):      # the card is not in the board read at all (a blank field on a present card is a status/release diff)
             cause = (causes or {}).get(ticket)
             state = (issue_states or {}).get(ticket)
-            reason, explained = ("not on board: " + cause, True) if cause else (CLOSED_REASONS[state], True) if state in CLOSED_REASONS else ("not on board, issue open", False) if state == "open" else (NOT_ON_BOARD_REASON, False)
+            reason, explained = ("not on board: " + cause, True) if cause else (CLOSED_REASONS.get(state) or "not on board: issue closed (%s)" % state[7:].replace("_", " "), True) if str(state).startswith("closed") else ("not on board, issue open", False) if state == "open" else (NOT_ON_BOARD_REASON, False)
             key = f"drift:{ticket}:card:not_on_board:{row.get('seq')}:{_hour(now)}"
             for field in ("status", "release"):
                 if want[field] is not None:

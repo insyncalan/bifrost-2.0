@@ -154,6 +154,15 @@ class NotOnBoard(unittest.TestCase):
         self.assertEqual(by["4"], (False, "not on board, issue state not checked"))
         self.assertEqual(len(got["fixes"]), 8)      # the orders are kept for every ticket
 
+    def test_16b_any_closed_state_is_explained_with_its_reason(self):
+        st = {"1": "closed duplicate", "2": "closed no reason", "3": "open"}
+        got = drift.board_vs_ledger({}, {t: led("6") for t in ("1", "2", "3", "4")}, NOW, issue_states=st)
+        by = {l["ticket"]: (l["explained"], l["reason"]) for l in got["log"]}
+        self.assertEqual(by["1"], (True, "not on board: issue closed (duplicate)"))
+        self.assertEqual(by["2"], (True, "not on board: issue closed (no reason)"))
+        self.assertEqual(by["3"], (False, "not on board, issue open"))
+        self.assertEqual(by["4"], (False, "not on board, issue state not checked"))
+
     def test_17_unknown_state_text_is_not_explained_and_same_input_same_lines(self):
         a = drift.board_vs_ledger({}, {"1": led("6")}, NOW, issue_states={"1": "weird"})
         self.assertEqual((a["log"][0]["explained"], a["log"][0]["reason"]), (False, "not on board, issue state not checked"))

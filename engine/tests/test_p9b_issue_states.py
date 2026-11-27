@@ -51,9 +51,9 @@ class Reads(unittest.TestCase):
         self.assertEqual(data["variables"], {"owner": "o", "name": "clark-plan"})
         self.assertNotIn("mutation", data["query"])
 
-    def test_3_a_missing_issue_or_an_odd_closed_reason_has_no_entry_never_open(self):
-        h = IssueHttp({1: ("CLOSED", "DUPLICATE"), 2: ("OPEN", None)}, errors=True)
-        self.assertEqual(self.make(h).issue_states(["1", "2", "3", "x"]), {"2": "open"})
+    def test_3_closed_with_another_or_no_reason_has_an_entry_missing_issue_has_none(self):
+        h = IssueHttp({1: ("CLOSED", "DUPLICATE"), 2: ("OPEN", None), 4: ("CLOSED", None)}, errors=True)
+        self.assertEqual(self.make(h).issue_states(["1", "2", "3", "4", "x"]), {"1": "closed duplicate", "2": "open", "4": "closed no reason"})
 
     def test_4_a_read_error_is_none_and_no_tickets_is_no_call(self):
         self.assertIsNone(self.make(IssueHttp(fail=True)).issue_states(["1"]))
