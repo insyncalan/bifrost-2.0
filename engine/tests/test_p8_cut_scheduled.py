@@ -168,5 +168,32 @@ class Scheduled(SL.Ledger):
             self.assertIn("--next-tag", err.getvalue(), ascii(bad))
 
 
+    def test_11_leading_zeros_are_refused_in_every_part_of_the_tag(self):
+        for bad in ("v01.0.2", "v1.0.01", "v1.00.2", "v1.4.00", "v00.4.0"):
+            self.fake = Reads()
+            if os.path.exists(self.out):
+                os.remove(self.out)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--next-tag", bad, last=True))
+            self.assertEqual((code, line, self.fake.sent, os.path.exists(self.out)), (2, "", [], False), bad)
+            self.assertIn("--next-tag", err.getvalue(), bad)
+        code, _ = self.run_cmd(self.argv(self.ledger([VISIBLE] * 4), "--next-tag", "v1.10.0", "--last-tag", "v1.9.9", last=True))
+        self.assertEqual(code, 0)                       # a part that is 0 or has no leading zero (10, 0) is fine
+
+    def test_12_the_order_is_numeric_not_text(self):
+        """v1.3.10 is above v1.3.9 and v1.10.0 above v1.9.9 (a text compare says the opposite); the reverse is refused. Four merges: the tag is checked, nothing is cut."""
+        for nxt, last, want in (("v1.3.10", "v1.3.9", 0), ("v1.10.0", "v1.9.9", 0), ("v1.3.9", "v1.3.10", 2), ("v1.9.9", "v1.10.0", 2), ("v1.3.9", "v1.3.9", 2)):
+            self.fake = Reads()
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 4), "--next-tag", nxt, "--last-tag", last, last=True))
+            self.assertEqual(code, want, (nxt, last, err.getvalue()))
+            if want == 0:
+                self.assertTrue(line.startswith("cut: no"), line)
+            else:
+                self.assertEqual((line, self.fake.sent), ("", []))
+
+
 if __name__ == "__main__":
     unittest.main()
