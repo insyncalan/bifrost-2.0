@@ -33,6 +33,21 @@ class Slice2(unittest.TestCase):
             self.assertEqual((got["result"], bool(got["reasons"])), ("fail", True), change)
             self.assertEqual(decider.decide(S4R, got)["state"]["state"], "4R", change)                  # T21: stays in Rework
 
+    def test_2b_a_head_that_is_not_a_full_sha_never_passes(self):
+        kw = dict(failed_head=H, pr_files=["a.py"], fix_files=["a.py"], honesty_ok=True, named_tests_ok=True)
+        for fixed, read in ((None, None), ("zz", "zz"), (H2[:8], H2[:8])):
+            got = rework.submit("1712", fixed_head=fixed, read_head=read, **kw)
+            self.assertEqual(got["result"], "fail", (fixed, read))
+            self.assertIn("head is not a full sha", " ".join(got["reasons"]))
+            self.assertEqual(decider.decide(S4R, got)["state"]["state"], "4R")
+        self.assertIsNone(rework.fix_read_order("1712", 7, failed_head=H, fixed_head=None, fix_files=["a.py"]))
+        self.assertIsNone(rework.fix_read_order("1712", 7, failed_head=H, fixed_head="zz", fix_files=["a.py"]))
+
+    def test_2c_a_bad_hold_row_does_not_hide_the_over_limit_alert(self):
+        rows = [{"ticket": str(i), "work": "active"} for i in range(5)] + [{"ticket": "9", "work": "hold", "hold_since": "2026-11-27T04:00:00"}]
+        got = rework.alerts(rows, datetime(2026, 11, 28, tzinfo=DUBAI))
+        self.assertEqual([a["event"] for a in got], ["REWORK_QUEUE_OVER_LIMIT", "HOLD_TIME_NOT_CHECKED"])
+
     def test_3_the_reader_gets_only_the_fix_diff_not_the_whole_pr(self):
         o = rework.fix_read_order("1712", 7, failed_head=H, fixed_head=H2, fix_files=["a.py"])
         self.assertEqual((o["kind"], o["diff"], o["files"], o["whole_pr"]), ("READ_FIX_DIFF", "%s..%s" % (H, H2), ["a.py"], False))
@@ -52,10 +67,10 @@ class Slice2(unittest.TestCase):
             self.assertEqual(decider.decide(held, dec)["state"]["state"], want)
         self.assertFalse(decider.decide(held, {"type": "DECISION_RECORDED", "route": "build_lead", "actor": "Thor"})["ok"])
 
-    def test_5_a_hold_since_without_an_offset_is_refused_with_a_clear_message(self):
-        with self.assertRaises(ValueError) as e:
-            rework.alerts([{"ticket": "1712", "work": "hold", "hold_since": "2026-11-27T04:00:00"}], datetime(2026, 11, 28, tzinfo=DUBAI))
-        self.assertIn("offset", str(e.exception))
+    def test_5_a_hold_since_without_an_offset_is_not_checked_and_says_so(self):
+        got = rework.alerts([{"ticket": "1712", "work": "hold", "hold_since": "2026-11-27T04:00:00"}], datetime(2026, 11, 28, tzinfo=DUBAI))
+        self.assertEqual((got[0]["event"], got[0]["ticket"], got[0]["to"]), ("HOLD_TIME_NOT_CHECKED", "1712", ["Jarvis"]))
+        self.assertIn("offset", got[0]["why"])
 
 
 if __name__ == "__main__":
