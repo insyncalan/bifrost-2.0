@@ -117,7 +117,7 @@ class LiveSteps(dume_steps.DumeSteps):
         super().publish(tag, prerelease)
 
 
-def live_cut(request, snapshot, repo_clone, now, cut_now=False, publish=False, assets_dir="", notes_file="", by="jarvis", check=None, is_ancestor=None, main_ref=cut_plan.MAIN_REF):
+def live_cut(request, snapshot, repo_clone, now, cut_now=False, publish=False, assets_dir="", notes_file="", by="requester", check=None, is_ancestor=None, main_ref=cut_plan.MAIN_REF):
     ancestor = is_ancestor or cut_plan.git_is_ancestor(repo_clone)
     plan = cut_plan.make_plan(snapshot, now, cut_now, ancestor, main_ref)
     out = {"plan": plan, "log": [], "events": [], "published": False, "mac_ticket": plan.get("mac_ticket"), "reason": plan["reason"], "notes_file": None}
