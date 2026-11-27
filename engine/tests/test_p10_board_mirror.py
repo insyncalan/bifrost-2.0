@@ -18,7 +18,7 @@ T0 = 1_795_000_000
 class Mirror(unittest.TestCase):
     def setUp(self):
         from bifrost import dume
-        import readapi
+        from bifrost import readapi
         import views_build
         self.dume, self.ra, self.vb = dume, readapi, views_build
         self.tmp = tempfile.TemporaryDirectory(prefix="p10m-")
@@ -44,11 +44,11 @@ class Mirror(unittest.TestCase):
         return self.put(ticket, "BOARD_MIRRORED", ts=at + 1, field=field, value=value, written_ts=at, **kw)
 
     def board(self, ticket="1"):
-        return self.dume.Gateway.state(self.gw, ticket).get("board")
+        return (self.gw.state(ticket) or {}).get("board")
 
     def section(self, ticket="1"):
         panel = self.vb.build_panel(self.db, now=T0 + 500)
-        return {t["ticket"]: t for t in panel["tickets"]}[ticket]["sections"]["board_status"]
+        return panel["tickets"][ticket]["sections"]["board_status"]
 
 
 class BoardMirrored(Mirror):
@@ -78,7 +78,7 @@ class BoardMirrored(Mirror):
 
     def test_a_result_for_a_ticket_that_does_not_exist_is_refused(self):
         self.put("999", "BOARD_MIRRORED", ts=T0 + 5, expect="rejected", field="status", value="2 Build", written_ts=T0 + 4)
-        self.assertIsNone(self.dume.Gateway.state(self.gw, "999"))
+        self.assertIsNone(self.gw.state("999"))
 
     def test_a_result_without_a_value_or_a_whole_time_is_refused(self):
         for bad in (dict(field="status", value="", written_ts=T0), dict(field="status", value="2 Build"), dict(field="status", value="2 Build", written_ts=1.5), dict(value="2 Build", written_ts=T0)):
