@@ -1,7 +1,9 @@
 """P8 snapshot builder: makes the snapshot file engine/release/cut_plan.py reads, with a "Mergify green" value per main sha, from GitHub facts read ONLY
 through an injected Dum-E read function `request(op, payload, target="") -> {"status", "detail"}` (the one dume_steps.dume_request gives). It sends no write and imports no client.
 
-    python3 engine/release/cut_snapshot.py --out FILE.json [--rows ROWS.json] [--requester NAME]
+    python3 engine/release/cut_snapshot.py --out FILE.json [--rows ROWS.json] [--requester NAME]                       (GitHub reads through Dum-E)
+    python3 engine/release/cut_snapshot.py --out FILE.json --ledger LEDGER.db [--repo OWNER/NAME] [--last-tag T --last-sha S --last-date ISO] [--requester NAME]
+                                                                                                                       (the ledger is the ONE source; see snapshot_from_ledger)
 
 ROWS.json (the ledger facts GitHub cannot give): {"<PR number>": {"row", "files": [paths], "stage", "work", "release"}}. A merge with no entry has files [], stage "unknown",
 ledger_known false: cut_plan counts it as not user-visible and never sets it Released (releasable needs stage "5"). No flag is ever guessed from a title.
@@ -99,6 +101,43 @@ def merged_by_of(request, n):
     return pr["merged_by"]
 
 
+def _sha40(v):
+    return isinstance(v, str) and SHA40.fullmatch(v) is not None
+
+
+def green_from_facts(merged_by, tree_m, queue):
+    """THE rule of "Mergify green", one place, pure (no read): green when the Mergify bot merged the PR AND the merge queue's draft is on mergify/merge-queue/* AND its
+    combined run concluded success AND tree(draft head) == tree(merge commit M), both 40 hex. `queue` = {pr, head_sha, head_ref, tree, conclusion, run_url}; `tree_m` = tree of M.
+    -> {"mergify": "success" | None, "why", "tested_sha", "draft_pr", "run"}. A fact that is missing (None) is "not checked: ..." naming it; never a guess."""
+    out = {"mergify": None, "why": "", "tested_sha": None, "draft_pr": None, "run": None}
+    q = queue if isinstance(queue, dict) else None
+    if q:
+        out.update(tested_sha=q.get("head_sha"), draft_pr=q.get("pr"), run=q.get("run_url"))
+    if not merged_by:
+        out["why"] = "not checked: merged_by was not read"
+    elif merged_by != BOT:
+        out["why"] = "merged by a person (%s), not the Mergify bot" % merged_by
+    elif q is None:
+        out["why"] = "not checked: queue (the merge queue's draft) was not read"
+    elif not q.get("head_ref"):
+        out["why"] = "not checked: queue.head_ref was not read"
+    elif not str(q["head_ref"]).startswith(QUEUE_PREFIX):
+        out["why"] = "the draft is on %s, not on %s*" % (q["head_ref"], QUEUE_PREFIX)
+    elif not q.get("conclusion"):
+        out["why"] = "not checked: queue.conclusion (the draft's \"Tests passed\") was not read"
+    elif q["conclusion"] != "success":
+        out["why"] = "\"Tests passed\" is %s on the draft" % q["conclusion"]
+    elif not _sha40(q.get("tree")):
+        out["why"] = "not checked: queue.tree (tree of the draft head) was not read"
+    elif not _sha40(tree_m):
+        out["why"] = "not checked: tree (of the merge commit) was not read"
+    elif q["tree"] != tree_m:
+        out["why"] = "trees differ: tested %s has %s, merge commit has %s" % ((q.get("head_sha") or "?")[:8], q["tree"][:8], tree_m[:8])
+    else:
+        out["mergify"] = "success"
+    return out
+
+
 def mergify_green(request, merge, prs=None, complete=True):
     """{"sha", "mergify": "success" | None, "why", "tested_sha", "draft_pr", "run"} for one merge {"pr", "merge_sha", "merged_by" (from pr.get), ["merged_by_why"]}.
     `prs` (a pr.list answer) is read when not given. Never raises for a read problem: that is "not checked"."""
@@ -106,10 +145,10 @@ def mergify_green(request, merge, prs=None, complete=True):
     out = {"sha": m, "mergify": None, "why": "", "tested_sha": None, "draft_pr": None, "run": None}
     by = merge.get("merged_by")
     if by is None:
-        out["why"] = merge.get("merged_by_why") or "not checked: merged_by was not read"
+        out["why"] = merge.get("merged_by_why") or green_from_facts(None, None, None)["why"]
         return out
     if by != BOT:
-        out["why"] = "merged by a person (%s), not the Mergify bot" % by
+        out["why"] = green_from_facts(by, None, None)["why"]
         return out
     try:
         if prs is None:
@@ -137,8 +176,9 @@ def mergify_green(request, merge, prs=None, complete=True):
                     whys.append(why)
                 else:
                     tt, tm = _tree(request, t), _tree(request, m)
-                    if tt != tm:
-                        whys.append("trees differ: tested %s has %s, merge commit %s has %s" % (t[:8], tt[:8], m[:8], tm[:8]))
+                    g = green_from_facts(by, tm, {"pr": x.get("number"), "head_sha": t, "head_ref": x.get("head_ref"), "tree": tt, "conclusion": "success", "run_url": run})
+                    if g["mergify"] != "success":
+                        whys.append(g["why"].replace("merge commit has", "merge commit %s has" % m[:8]))
                     else:
                         out.update(mergify="success", why="", run=run)
                         return out
@@ -193,13 +233,117 @@ def build_snapshot(request, since_tag=None, now=None, rows=None, next_tag=None):
             "sources": ["release.list", "commit.get", "pr.list", "pr.get", "commit.checks"], "limits": limits}
 
 
+def _when(text):
+    """An ISO time as an aware datetime (the ledger gives +04:00, GitHub gives Z); ValueError when it is not one."""
+    d = datetime.datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    if d.tzinfo is None:
+        raise ValueError("time without its offset: %r" % (text,))
+    return d
+
+
+def snapshot_from_ledger(ledger, last_release, repo="insyncalan/clark", next_tag=None, now=None):
+    """The same snapshot as build_snapshot, from ONE source: bifrost.merged.rows(ledger, repo). `last_release` = {"tag", "sha", "date"} given by the caller.
+    Merges = the rows merged after last_release["date"] (by date, no ancestor check: cut_plan does those), newest first, at most PR_N. Raises SnapshotError when `files`
+    was not read on a merge of the window, or the ledger or last_release cannot be used. A ticket with no state keeps its merge with stage "unknown" (named in `limits`)."""
+    try:
+        since = _when(last_release["date"])
+        tag = last_release["tag"]
+        if not (tag and _sha40(last_release.get("sha"))):
+            raise ValueError("last_release needs tag and a 40-hex sha")
+    except (KeyError, TypeError, ValueError) as e:
+        raise SnapshotError("NOT CHECKED: last release unusable: %s: %s" % (type(e).__name__, e))
+    try:
+        from bifrost import merged                         # lazy: only this path needs the ledger code
+        rows = merged.rows(ledger, repo)
+    except Exception as e:
+        raise SnapshotError("NOT CHECKED: ledger cannot be read: %s: %s" % (type(e).__name__, str(e)[:200]))
+    picked, undated = [], []
+    for r in rows.values():
+        try:
+            at = _when(r["merged_at"])
+        except (KeyError, TypeError, ValueError):
+            undated.append(r["pr"])
+            continue
+        if at > since:
+            picked.append((at, r))
+    picked.sort(key=lambda p: (p[0], p[1]["pr"]), reverse=True)
+    picked = [r for _, r in picked]
+    unread = sorted(r["pr"] for r in picked if r.get("files") is None)
+    if unread:
+        raise SnapshotError("files not read: the count of user-visible merges cannot be known; not checked is not a pass (PR %s)" % ", ".join(map(str, unread)))
+    limits, cut = [], picked[PR_N:]
+    picked = picked[:PR_N]
+    if cut:
+        limits.append("%d older merges beyond the first %d of the window are left out" % (len(cut), PR_N))
+    if undated:
+        limits.append("PR %s has no merge time in the ledger: not in the window" % ", ".join(map(str, sorted(undated))))
+    merges, main = [], []
+    for r in picked:
+        stage = r.get("stage")
+        if stage in (None, "", "None"):
+            stage = "unknown"
+            limits.append("PR %d (row %s): the ticket has no state in the ledger, stage unknown, never releasable" % (r["pr"], r["row"]))
+        merges.append({"row": r["row"], "pr": r["pr"], "merge_sha": r["merge_sha"], "files": list(r["files"]), "stage": stage, "work": r.get("work") or "active",
+                       "release": r.get("release"), "merged_at": r["merged_at"], "merged_by": r.get("merged_by"), "ledger_known": True})
+        g = green_from_facts(r.get("merged_by"), r.get("tree"), r.get("queue"))
+        main.append({"sha": r["merge_sha"], **g})
+    return {"last_release": {"tag": tag, "sha": last_release["sha"], "date": last_release["date"]}, "next_tag": next_tag or next_patch(tag), "merges": merges, "main": main,
+            "mac": dict(MAC), "built_at": now or datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "sources": ["ledger: bifrost.merged.rows"], "limits": limits}
+
+
+def last_release_from_request(request):
+    """({"tag", "sha", "date"}, reads) of the newest published release, through release.list + commit.get. SnapshotError when not read."""
+    try:
+        rel = read(request, "release.list", {"n": 30, "max_pages": 1}).get("releases") or []
+        tag = next((r.get("tag_name") for r in rel if not r.get("draft") and not r.get("prerelease") and r.get("tag_name")), None)
+        if tag is None:
+            raise ReadFailed("release.list gives no published release")
+        c = read(request, "commit.get", {"ref": tag})
+    except ReadFailed as e:
+        raise SnapshotError("NOT CHECKED: %s" % e)
+    date = c.get("committer_date") or c.get("date")
+    if not c.get("sha") or not date:
+        raise SnapshotError("NOT CHECKED: commit.get %s gives no sha or date" % tag)
+    return {"tag": tag, "sha": c["sha"], "date": date}, ["release.list", "commit.get"]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Build the cut snapshot from Dum-E reads (writes nothing to GitHub).")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--rows", help="ROWS.json: ledger facts by PR number")
+    ap.add_argument("--rows", help="ROWS.json: ledger facts by PR number (GitHub-read mode only)")
     ap.add_argument("--requester", default="jarvis")
+    ap.add_argument("--ledger", help="the ledger file: the ONE source of the merges (no GitHub read for them)")
+    ap.add_argument("--repo", default="insyncalan/clark", help="with --ledger: the repo whose merges are read")
+    ap.add_argument("--last-tag")
+    ap.add_argument("--last-sha")
+    ap.add_argument("--last-date")
     a = ap.parse_args(argv)
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path[:0] = [here, os.path.dirname(here)]                  # release/ for dume_steps, engine/ for the bifrost package (the ledger read)
+    flags = [a.last_tag, a.last_sha, a.last_date]
+    if a.ledger:
+        if a.rows or (any(flags) and not all(flags)):
+            print("snapshot not built: --ledger is the one source (no --rows); --last-tag, --last-sha and --last-date go together", file=sys.stderr)
+            return 2
+        try:
+            if all(flags):
+                last, reads = {"tag": a.last_tag, "sha": a.last_sha, "date": a.last_date}, []
+            else:
+                import dume_steps              # lazy: only when the last release must be read
+                last, reads = last_release_from_request(dume_steps.dume_request(a.requester))
+            snap = snapshot_from_ledger(a.ledger, last, a.repo)
+            snap["sources"] += reads
+        except (OSError, ValueError, SnapshotError) as e:
+            print("snapshot not built: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+            return 2
+        with open(a.out, "w", encoding="utf-8") as f:
+            json.dump(snap, f, indent=2)
+        print("snapshot written: %s (%d merges, %d green)" % (a.out, len(snap["merges"]), sum(1 for c in snap["main"] if c["mergify"] == "success")))
+        return 0
+    if any(flags):
+        print("snapshot not built: --last-* need --ledger", file=sys.stderr)
+        return 2
     import dume_steps                      # lazy: tests and the dry run stay offline
     rows = None
     try:
