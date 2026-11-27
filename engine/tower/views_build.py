@@ -346,13 +346,19 @@ def _by_id(view):
     return {r["id"]: r for v in (view.get("rels") or {}).values() for r in v}
 
 
-def side_by_side(old, new, n=20):
+def absent_ids(old, new):
+    """The ids of the old view that the new view does not hold (rows the new ledger never imported): not a difference of a row, not a pass either."""
+    o, nw = _by_id(old), _by_id(new)
+    return sorted(i for i in o if i not in nw)
+
+
+def side_by_side(old, new, n=20, both_only=False):
     """for the first n row ids of the old view: [{id, old, new, same, differences, by_design}]. `differences`: field names whose value differs or that one side lacks (every field but the stage-valued ones is compared
     by value). `by_design`: {field: {old, new}} for the by-design fields (stage, gh_stage, src) whose values differ: stages are renumbered and the ledger rebuilt, so this never counts as a failure.
-    A row missing from the new view is listed as different in 'id'."""
+    A row missing from the new view is listed as different in 'id' (both_only=True takes the first n ids that both views hold instead; see absent_ids)."""
     o, nw = _by_id(old), _by_id(new)
     res = []
-    for i in sorted(o)[:n]:
+    for i in [i for i in sorted(o) if i in nw or not both_only][:n]:
         a, b = o[i], nw.get(i)
         if b is None:
             res.append(dict(id=i, old=a, new=None, same=False, differences=["id"], by_design={}))
