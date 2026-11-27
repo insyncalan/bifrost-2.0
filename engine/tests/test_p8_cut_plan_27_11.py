@@ -124,6 +124,31 @@ class Cut(unittest.TestCase):
         self.assertIn("4 user-visible", plan["reason"])
         self.assertEqual(cut_plan.make_plan(snap(5), NOON, True, after)["stays_5"], ["r0"])
 
+    def test_a_git_error_is_not_checked_never_read_as_not_on_main(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(cut_plan.GitError):                       # not a repository: git exits 128, that is not "not an ancestor"
+                cut_plan.git_is_ancestor(d)("a" * 40, "origin/main")
+            subprocess.run(["git", "-C", d, "init", "-q"], check=True)
+            self.assertFalse(cut_plan.git_is_ancestor(d)("a" * 40, "b" * 40) is True)    # a real answer or an error, never True
+        def broken(a, b):
+            raise cut_plan.GitError("git exit 128")
+        plan = cut_plan.make_plan(snap(5), NOON, True, broken)
+        self.assertFalse(plan["cut"])
+        self.assertIn("NOT CHECKED", plan["reason"])
+        self.assertNotIn("not on main", plan["reason"])
+
+    def test_a_row_on_hold_or_already_released_is_not_set_released(self):
+        s = snap(5)
+        s["merges"][0]["work"] = "hold"
+        s["merges"][1]["stage"] = "7"                         # already Released (old numbering) or 6
+        s["merges"][2]["stage"] = "6"
+        plan = cut_plan.make_plan(s, NOON, False, lambda a, b: True)
+        self.assertTrue(plan["cut"], plan["reason"])
+        self.assertEqual(sorted(plan["released"]), ["r3", "r4", "r90", "r91"])
+        self.assertEqual(plan["stays_5"], ["r0"])             # on hold: stays Merged, listed
+        self.assertEqual(plan["already_released"], ["r1", "r2"])
+        self.assertIn("r0", plan["held"])
+
 
 if __name__ == "__main__":
     unittest.main()
