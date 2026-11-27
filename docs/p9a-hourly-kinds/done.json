@@ -82,6 +82,46 @@
    "expected": "Ran 1 test, OK",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "K11",
+   "what": "A TICKET_CREATED read late leaves a ticket in work at its stage and since, with the hourly script's own gateway (own review, finding 1)",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_a_ticket_created_read_late",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K12",
+   "what": "A new ticket starts in the Backlog with the hourly script's own gateway",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_a_new_ticket_starts_in_the_backlog",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K13",
+   "what": "A time without its offset, or a date alone, is no event",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_a_time_without_its_offset",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K14",
+   "what": "A body of exactly MAX_BODY is kept; labels that are not text are dropped, no actor is 'github', the ticket is stripped",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_a_body_of_exactly_the_most_kept",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K15",
+   "what": "A revert that names no reverted PR is handed on with pr null",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_a_revert_that_names_no_reverted_pr",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
   }
  ]
 }

@@ -10,7 +10,12 @@ None: a line that cannot be an event (no ticket, a time without its offset, no i
 name not listed here. LIMITS: RELEASE_PUBLISHED and TAG_CREATED name no ticket, so they are no ledger event here. ISSUE_EDITED is NOT turned into the engine's BODY_CHANGED or
 BODY_CHANGED_IN_FLIGHT: which of the two depends on the ticket's stage and on whether the body (not the title or a label) changed, and nothing decides that yet. CI_RESULT has
 its own maker (bifrost.qa.ci_result); MERGIFY_RESULT, MERGE_DEQUEUED and HEAD_CHANGED are not read by the hourly script (the Events read takes pull request, issue and release
-events only) and are not made here. An issue body over MAX_BODY characters is not kept: body null, with its length and sha256."""
+events only) and are not made here. An issue body over MAX_BODY characters is not kept: body null, with its length and sha256.
+No envelope made here names a stage: the stand-in decider (dume.fold) sets any stage an envelope names, so a TICKET_CREATED read late would send a ticket in work back to the
+Backlog. With the stand-in a new ticket starts in the Backlog by itself, and MERGE_FAILED and PR_REVERTED are kept as events and move nothing; they move under the state engine.
+A revert that does not name the PR it reverts is still handed on (pr null): the ticket is the one the collector read from the revert's branch or title.
+The time of READY_FOR_QA and MERGE_CONFLICT can be the PR's updated_at while their id names no time: a second producer of the same id at another time is refused by the ledger as
+the same event with other content; the hourly run skips ids the ledger already holds. Title and labels have no size cap."""
 import datetime
 import hashlib
 
@@ -69,8 +74,6 @@ def envelope(line):
         if name in ("READY_FOR_QA", "MERGE_CONFLICT") and not (head and body["pr"]):
             return None
         env = {"ticket": str(ticket).strip(), "source": SOURCE, "source_id": line["source_id"], "event": body, "actor": str(line.get("actor") or "github"), "role": ROLE, "ts": ts}
-        if name == "TICKET_CREATED":
-            env["stage"] = 0                                    # for the P1 stand-in; the engine gate reads the kind
         if name in ("READY_FOR_QA", "MERGE_CONFLICT"):
             env["head"] = head
         if name == "PR_REVERTED":

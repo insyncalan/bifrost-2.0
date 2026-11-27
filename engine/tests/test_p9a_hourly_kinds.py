@@ -63,8 +63,8 @@ class TheEnvelopeOfALine(unittest.TestCase):
 
     def test_what_each_envelope_says(self):
         e = github_lines.envelope(CREATED())
-        self.assertEqual((e["event"]["issue"], e["event"]["title"], e["event"]["labels"], e["event"]["body"], e["actor"], e["stage"], e["ts"]),
-                         (12, "Row 12: the thing", ["v1.4"], "what to build", "pm", 0, NOW - 900))
+        self.assertEqual((e["event"]["issue"], e["event"]["title"], e["event"]["labels"], e["event"]["body"], e["actor"], "stage" in e, e["ts"]),
+                         (12, "Row 12: the thing", ["v1.4"], "what to build", "pm", False, NOW - 900))
         e = github_lines.envelope(EDITED())
         self.assertEqual((e["event"]["body"], e["ts"], "stage" in e), ("more to build", NOW - 800, False))
         e = github_lines.envelope(READY())
@@ -103,6 +103,45 @@ class TheEnvelopeOfALine(unittest.TestCase):
         self.assertEqual((e["body"], e["body_chars"], len(e["body_sha256"])), (None, github_lines.MAX_BODY + 1, 64))
         e = github_lines.envelope(named(lines(issue("opened", body=None)), "TICKET_CREATED"))["event"]
         self.assertEqual((e["body"], e["body_chars"], e["body_sha256"]), (None, None, None))
+
+
+class FromTheOwnReview(unittest.TestCase):
+    def test_a_ticket_created_read_late_leaves_a_ticket_in_work_where_it_is_with_the_hourly_scripts_own_gateway(self):
+        with tempfile.TemporaryDirectory() as d:
+            gw = dume.Gateway(os.path.join(d, "ledger.db"), now=lambda: NOW)
+            try:
+                gw.append({"ticket": "12", "seq": 1, "source": "seed", "source_id": "12-seed", "event": {"kind": "SEEDED"}, "actor": "dume-bot", "role": "Engine", "ts": NOW - 3000, "stage": 3})
+                before = tuple(gw.con.execute("SELECT stage, since FROM ticket_state WHERE ticket = '12'").fetchone())
+                self.assertEqual(gw.take_in(github_lines.envelope(CREATED())), "queued")
+                got = gw.replay()
+                after = tuple(gw.con.execute("SELECT stage, since FROM ticket_state WHERE ticket = '12'").fetchone())
+            finally:
+                gw.close()
+            self.assertEqual((got["applied"], before, after), (1, (3, NOW - 3000), (3, NOW - 3000)))
+
+    def test_a_new_ticket_starts_in_the_backlog_with_the_hourly_scripts_own_gateway(self):
+        with tempfile.TemporaryDirectory() as d:
+            gw = dume.Gateway(os.path.join(d, "ledger.db"), now=lambda: NOW)
+            try:
+                gw.take_in(github_lines.envelope(CREATED()))
+                gw.replay()
+                self.assertEqual(tuple(gw.con.execute("SELECT stage, since FROM ticket_state WHERE ticket = '12'").fetchone()), (0, NOW - 900))
+            finally:
+                gw.close()
+
+    def test_a_time_without_its_offset_or_a_date_alone_is_no_event(self):
+        self.assertIsNone(github_lines.envelope(dict(READY(), time="2026-11-27T10:00:00")))
+        self.assertIsNone(github_lines.envelope(dict(READY(), time="2026-11-27")))
+        self.assertIsNotNone(github_lines.envelope(dict(READY(), time="2026-11-27T10:00:00+00:00")))
+
+    def test_a_body_of_exactly_the_most_kept_is_kept_and_odd_labels_actor_and_ticket_are_tidied(self):
+        e = github_lines.envelope(dict(CREATED(), body="x" * github_lines.MAX_BODY, labels=["v1.4", None, {"name": "x"}], actor=None, ticket=" 12 "))
+        self.assertEqual((len(e["event"]["body"]), e["event"]["body_chars"], e["event"]["labels"], e["actor"], e["ticket"], e["event"]["url"]),
+                         (github_lines.MAX_BODY, None, ["v1.4"], "github", "12", "https://github.com/o/clark-plan/issues/12"))
+
+    def test_a_revert_that_names_no_reverted_pr_is_handed_on_with_pr_null(self):
+        e = github_lines.envelope(dict(REVERT(), reverted_pr=None))
+        self.assertEqual((e["event"]["pr"], e["event"]["reverted_pr"], e["event"]["revert_pr"], e["ticket"]), (None, None, 9, "12"))
 
 
 class ThroughTheStateEngine(unittest.TestCase):
