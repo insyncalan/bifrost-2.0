@@ -10,10 +10,11 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
    "checked": {
-    "head": "see the PR head",
+    "head": "6323b47 (merge_path.py and tests/test_p7_merge.py are the same on every later commit of this PR; only this file changed after)",
     "at": "27-11-2026 12:16 Dubai",
     "output": "Ran 3 tests | OK (test_1, test_1b, test_1c: test_1c uses the shape of the real run)",
-    "real_run": "clark#2504 (head b7837ff3) MERGED 27-11 08:14:45Z by the Mergify bot via the merge queue; merge commit 3a411558 (committer no-reply, parents 38af894f + b7837ff3, tree 03dd0c2b); the combined run was Tests run 45961955722 on the draft PR clark#2505 head 87bc5cff (parents 38af894f + b7837ff3, tree 03dd0c2b), success, shards 1-10, Tests passed success; Scan on the draft failed and did not block. The merge sha is NOT the tested sha (new commit, same tree): the engine now counts a merge as tested when the tree equals a passed combined run's tree (merge_path, test_1c). Seen by the PR author and re-read by this builder with gh (PR state, merge commit, both trees) at 27-11 12:1x."
+    "real_run": "clark#2504 (head b7837ff3) MERGED 27-11 08:14:45Z by the Mergify bot via the merge queue; merge commit 3a411558 (committer no-reply, parents 38af894f + b7837ff3, tree 03dd0c2b); the combined run was Tests run 45961955722 on the draft PR clark#2505 head 87bc5cff (parents 38af894f + b7837ff3, tree 03dd0c2b), success, shards 1-10, Tests passed success; Scan on the draft failed and did not block. The merge sha is NOT the tested sha (new commit, same tree): the engine now counts a merge as tested when the tree equals a passed combined run's tree (merge_path, test_1c). Seen by the PR author and re-read by this builder with gh (PR state, merge commit, both trees) at 27-11 12:1x.",
+    "limit": "engine side only: engine/bifrost/collector.py emits no 'tree' on MERGIFY_RESULT or MERGED events (grep, 0 lines), so with the real collector a Mergify merge still gets tested_sha None = outside_pipeline + sha_mismatch. Follow-up named: the collector (or the P12/P8 snapshot builder) must store, while the queue is checking, the draft PR number, its head, its Tests run id and its tree, and put the tree on both events; until then D1 shows the Mergify side proved and the engine rule proved on the real run's facts, not the end-to-end path."
    }
   },
   {
