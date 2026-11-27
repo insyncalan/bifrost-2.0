@@ -15,7 +15,7 @@ from .collector import Collector, EtagPoller
 
 API = "https://api.github.com"
 MAX_PAGES = 50       # 5000 cards: beyond it the board is NOT CHECKED, not cut
-QUERY = ('query($owner:String!,$n:Int!,$after:String){user(login:$owner){projectV2(number:$n){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number title}} '
+QUERY = ('query($owner:String!,$n:Int!,$after:String){user(login:$owner){projectV2(number:$n){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number title repository{nameWithOwner}}} '
          'status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} release:fieldValueByName(name:"Release"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}')
 
 
@@ -36,8 +36,9 @@ def _select_name(v):
 
 
 class Transport:
-    def __init__(self, http, token, repos, owner, project, state):
+    def __init__(self, http, token, repos, owner, project, state, plan_repo=None):
         self.http, self.repos, self.owner, self.project, self.state = http, repos, owner, project, state
+        self.plan_repo = plan_repo or owner + "/clark-plan"      # a ledger row N is clark-plan #N: an issue of another repo has no row (Parker 27-11)
         self.h = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}
         self.poller = EtagPoller(self._get, state.get("etags"))
 
@@ -51,7 +52,7 @@ class Transport:
             if st != 200 or not body or body.get("errors"):
                 raise OSError("graphql status %s" % st)
             items = body["data"]["user"]["projectV2"]["items"]
-            out += [{"number": n["content"]["number"], "title": n["content"]["title"], "status": (n.get("status") or {}).get("name"), "release": (n.get("release") or {}).get("name")}
+            out += [{"number": n["content"]["number"] if (n["content"].get("repository") or {}).get("nameWithOwner") == self.plan_repo else None, "title": n["content"]["title"], "status": (n.get("status") or {}).get("name"), "release": (n.get("release") or {}).get("name")}
                     for n in items["nodes"] if n.get("content")]
             if not items["pageInfo"]["hasNextPage"]:
                 return out
@@ -70,7 +71,7 @@ class Transport:
         for it in body:      # LIMIT: this field shape is read from the API docs, not from a real answer (NOT CHECKED)
             f = {x.get("name"): x.get("value") for x in it.get("fields") or []}
             c = it.get("content") or {}
-            out.append({"number": c.get("number"), "title": c.get("title"), "status": (f.get("Status") or {}).get("name"), "release": _select_name(f.get("Release"))})
+            out.append({"number": c.get("number") if str(c.get("repository_url") or "").endswith("/repos/" + self.plan_repo) else None, "title": c.get("title"), "status": (f.get("Status") or {}).get("name"), "release": _select_name(f.get("Release"))})
         return out
 
     def board(self):
