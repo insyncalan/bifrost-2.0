@@ -224,7 +224,11 @@ class Recording(D7):
             kinds = [r[0] for r in con.execute("SELECT kind FROM event_log WHERE ticket = '1' AND kind = 'BOARD_MIRRORED'")]
         finally:
             con.close()
-        self.assertEqual(len(kinds), 2)                        # both are in the log (the state keeps the first: see the body, equal times)
+        self.assertEqual(len(kinds), 2)                        # both are in the log
+        self.assertEqual(self.board()["status"]["value"], "3 Review")      # equal times: the later recorded one is kept
+        tr = Fake(ts=T0 + 500)
+        self.assertEqual(self.run_step(tr)["sent"], 0)         # so the next run has nothing to send
+        self.assertEqual(tr.calls, [])
 
 
 class ItemIdFormat(D7):
