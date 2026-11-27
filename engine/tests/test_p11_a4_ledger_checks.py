@@ -83,7 +83,6 @@ class Selfcheck(Fixture):
         self.assertIn("9 event(s)", out)
         self.assertIn("0008_ledger_gateway.sql", out)
         self.assertEqual(self.snapshot(), before)                                     # no byte of the db or the backup changed
-        self.assertFalse(os.path.exists(self.db + "-wal") and os.path.getsize(self.db + "-wal") > 0 and False)
 
     def test_a_gap_in_one_tickets_seq_is_found_with_the_ticket_and_the_number(self):
         p, con = self.crafted()
