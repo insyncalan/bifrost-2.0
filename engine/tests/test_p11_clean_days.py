@@ -76,5 +76,47 @@ class CleanDays(unittest.TestCase):
         self.assertEqual((missing, bad_day, broken, out.getvalue()), (2, 2, 2, ""))
 
 
+class RollbackDrill(unittest.TestCase):
+    """The rollback step of docs/p11-cutover/steps.md on a scratch ledger: the copy taken before the import is put back and the ledger's own checks agree."""
+
+    def setUp(self):
+        from bifrost import dume
+        self.dume = dume
+        self.dir = tempfile.TemporaryDirectory(prefix="p11r-")
+        self.addCleanup(self.dir.cleanup)
+        self.path = str(Path(self.dir.name, "ledger.db"))
+
+    def put(self, n):
+        gw = self.dume.Gateway(self.path, now=lambda: 1795000000 + n)
+        try:
+            got = gw.append({"ticket": str(n), "seq": 1, "source": "engine", "source_id": "t-%d" % n, "event": {"kind": "TICKET_CREATED"}, "stage": 0,
+                             "actor": "dume-bot", "role": "Engine", "ts": 1795000000 + n})
+        finally:
+            gw.close()
+        self.assertEqual(got["status"], "accepted", got)
+
+    def cmd(self, what):
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
+            code = self.dume.main([self.path, what])
+        return code, out.getvalue().strip()
+
+    def test_the_copy_put_back_is_the_ledger_of_before_only_with_its_backup_file(self):
+        import shutil
+        self.put(1)
+        self.put(2)
+        before = self.cmd("checksum")
+        kept = Path(self.dir.name, "kept")
+        kept.mkdir()
+        for name in ("ledger.db", "ledger.db.backup.jsonl"):
+            shutil.copy2(Path(self.dir.name, name), kept / name)
+        self.put(3)                                                                              # the import that is rolled back
+        self.assertNotEqual(self.cmd("checksum"), before)
+        shutil.copy2(kept / "ledger.db", self.path)                                              # the ledger file alone: the backup file is ahead of it
+        self.assertEqual((self.cmd("checksum"), self.cmd("verify-backup")[0]), (before, 1))
+        shutil.copy2(kept / "ledger.db.backup.jsonl", self.path + ".backup.jsonl")               # both files: every check agrees
+        self.assertEqual((self.cmd("checksum"), self.cmd("verify-backup")[0], self.cmd("selfcheck")[0], self.cmd("rebuild")[0]), (before, 0, 0, 0))
+
+
 if __name__ == "__main__":
     unittest.main()
