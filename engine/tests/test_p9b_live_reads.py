@@ -1,7 +1,8 @@
 """P9b S4-S6: the live reads as adapters behind an injected transport (fixtures here; no network, no credential).
 S4 the real mergeable_state read (one pulls/N per queued PR), S5 the GitHub Events read -> facts, S6 the board read (GraphQL, REST failover).
 One test per box. Run: cd engine && python3 -m unittest tests.test_p9b_live_reads"""
-import json
+import calendar
+import time
 import unittest
 
 from bifrost import live_reads
@@ -78,8 +79,6 @@ class S5Events(unittest.TestCase):
         a = [merged_pr(1, "1701", "2026-11-27T05:00:00Z"), merged_pr(2, "1702", "2026-11-27T01:00:00Z")]          # newest first, as GitHub lists them
         b = [merged_pr(3, "1703", "2026-11-27T04:00:00Z")]
         net = Net({"/repos/o/r/events?per_page=100&page=1": [(200, "x", a)], "/repos/o/p/events?per_page=100&page=1": [(200, "y", b)]})
-        since = 1795_000_000       # after 01:00, before 04:00 on 27-11 UTC? see the fixture clock below
-        import calendar, time
         since = calendar.timegm(time.strptime("2026-11-27T03:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))
         got = live_reads.github_facts(EtagPoller(net), ["o/r", "o/p"], since)
         self.assertEqual([(f["name"], f["ticket"]) for f in got], [("MERGED", "1703"), ("MERGED", "1701")])
