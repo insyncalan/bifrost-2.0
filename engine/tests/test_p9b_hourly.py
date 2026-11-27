@@ -22,14 +22,14 @@ class Http:
             return 500, None, None
         if url.endswith("/graphql"):
             return 200, None, {"data": {"user": {"projectV2": {"items": {"nodes": [
-                {"content": {"number": 2000, "title": "Row 1712 fix"}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}}]}}}}}
+                {"content": {"number": 1712, "title": "Row 1712 fix"}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}}]}}}}}
         if "/pulls?" in url:
             return 200, "p", []
         return 200, "e", []        # events: nothing
 
 
 def cards(a, b):
-    return [{"content": {"number": 2000 + i, "title": "Row %d fix" % (1000 + i)}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}} for i in range(a, b)]
+    return [{"content": {"number": 1000 + i, "title": "no row id in this title %d" % i}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}} for i in range(a, b)]
 
 
 class Paged(Http):
@@ -101,6 +101,17 @@ class Transports(unittest.TestCase):
         self.assertEqual({c["release"] for c in self.make(Small(graphql_dead=True)).board().values()}, {"v1.3.6"})      # the REST shape: value {"name": ...}
         self.assertEqual(hourly._select_name({"name": "v1.3.6"}), "v1.3.6")
         self.assertIsNone(hourly._select_name(None))
+
+    def test_4e_a_card_that_is_not_an_issue_is_left_out_of_the_board(self):
+        class Mixed(Paged):
+            def __call__(self, method, url, headers, data=None):
+                if url.endswith("/graphql"):
+                    return 200, None, {"data": {"user": {"projectV2": {"items": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
+                        {"content": {"number": 1712, "title": "t"}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}},
+                        {"content": {}, "status": {"name": "0 Backlog"}, "release": None},              # a draft or a pull request: the query matches no fragment
+                        {"content": None, "status": None, "release": None}]}}}}}
+                return super().__call__(method, url, headers, data)
+        self.assertEqual(self.make(Mixed()).board(), {"1712": {"status": "3 Build", "release": "v1.4"}})
 
     def test_5_the_open_pr_list_is_paged_and_a_full_last_events_page_is_not_checked(self):
         http = Paged()

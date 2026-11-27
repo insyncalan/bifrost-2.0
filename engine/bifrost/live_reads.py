@@ -2,7 +2,7 @@
 EtagPoller / the two board readers. An unread answer is never 'nothing new': it is None or a NOT CHECKED line."""
 from datetime import datetime, timezone
 
-from .collector import QUEUE_LABEL, Collector, NotChecked, _row_from, rest_pr_item
+from .collector import QUEUE_LABEL, Collector, NotChecked, rest_pr_item
 
 UNKNOWN_HOURS = 3        # mergeable_state still "unknown" after this many hours: a NOT CHECKED line, never "clean"
 _KINDS = {"PullRequestEvent": "pull_request", "IssuesEvent": "issues", "ReleaseEvent": "release"}
@@ -75,7 +75,8 @@ def github_facts(poller, repos, since, pages=3, plan_repo="insyncalan/clark-plan
 
 def board_read(graphql, rest):
     """S6. graphql() and rest() each return project #3 cards [{"number", "title", "status", "release"}] or raise. GraphQL first, REST only when it failed; both failed -> None
-    (the drift check says NOT CHECKED). The ticket is the row id in the card's title; a card with none is not a ledger ticket."""
+    (the drift check says NOT CHECKED). The ticket is the card's content issue number (clark-plan #N = ledger row N, Wanda 27-11 09:55); a card with no whole issue number
+    (a draft, a pull request, anything the query did not match) is not a ticket. The 'Row N' in a title is not read."""
     try:
         nodes = graphql()
     except Exception:
@@ -85,7 +86,8 @@ def board_read(graphql, rest):
             return None
     out = {}
     for n in nodes:
-        t = _row_from(n.get("title"))
+        num = n.get("number")
+        t = str(num) if isinstance(num, int) and not isinstance(num, bool) and num > 0 else None
         if t and t not in out:
             out[t] = {"status": n.get("status"), "release": n.get("release")}
     return out
