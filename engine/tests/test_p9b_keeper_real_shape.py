@@ -97,6 +97,30 @@ class RealShape(unittest.TestCase):
         _, out = self.lines([row(20, 8, "closed"), row(21, 2, "open"), row(22, 8, "closed")])
         self.assertIn("shadow unexplained 1", out)
 
+    def test_8_main_closed_row_the_shadow_also_holds_at_another_stage_is_unexplained(self):
+        from bifrost import seed
+        d = self.dir.name
+        src = os.path.join(d, "seed.json")
+        json.dump({"rows": [row(40, 3)]}, open(src, "w"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            seed.main([src, "--ledger", d + "/l.db", "--apply"], now=lambda: T0)
+        got, out = self.lines([row(40, 8, "closed"), row(30, 8, "closed")])      # shadow holds 40 at stage 3, Keeper says released and closed
+        self.assertFalse(got["40"]["explained"])
+        self.assertTrue(got["30"]["explained"])
+        self.assertIn("shadow unexplained 1", out)
+
+    def test_9_closed_padded_id_matches_the_stripped_map(self):
+        p = self.real([row(" 12 ", 8, "closed")])
+        self.assertEqual(hourly.read_keeper_rows(p, T0), {"12": "6"})
+        self.assertEqual(hourly.read_keeper_closed(p, T0), {"12"})
+        self.assertEqual(hourly.keeper_known({"12": "3"}, p, T0), {})
+
+    def test_10_null_id_row_is_skipped_everywhere(self):
+        p = self.real([row(None, 8, "closed"), row(5, 8, "closed")])
+        self.assertEqual(hourly.read_keeper_closed(p, T0), {"5"})
+        self.assertEqual(hourly.read_keeper_rows(p, T0), {"5": "6"})
+        self.assertNotIn("None", hourly.keeper_known({}, p, T0))
+
 
 if __name__ == "__main__":
     unittest.main()
