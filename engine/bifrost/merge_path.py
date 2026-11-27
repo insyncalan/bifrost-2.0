@@ -3,6 +3,7 @@ Mergify tests the PR on top of main (one combined run, on a draft PR's head) and
 a merge is MERGED with the merge sha. A merge of a sha Mergify did not pass is flagged outside_pipeline + sha_mismatch (recorded, never dropped)."""
 
 
+RED_DEQUEUE_CODES = ("CHECKS_INTERRUPTED",)      # the only code seen so far (clark#2507, 27-11): a red run on the draft. Any other code is recorded, not called red.
 COMBINED = "Tests passed"      # the one check that is the combined run; any other Mergify check (e.g. Summary) says nothing about the tested sha
 
 
@@ -24,6 +25,10 @@ def engine_events(events):
             elif e["result"] == "fail":
                 passed.discard(e["head_sha"])
                 trees = {t: h for t, h in trees.items() if h != e["head_sha"]}
+                out.append(merge_failed(e["head_sha"], "red", e.get("ticket")))
+        elif n == "MERGE_DEQUEUED":      # the bot comment says the PR left the queue: a red run on the draft never reports a failed "Tests passed" there
+            if e.get("dequeue_code") in RED_DEQUEUE_CODES:
+                passed.discard(e["head_sha"])
                 out.append(merge_failed(e["head_sha"], "red", e.get("ticket")))
         elif n == "MERGE_CONFLICT":
             passed.discard(e["head_sha"])
