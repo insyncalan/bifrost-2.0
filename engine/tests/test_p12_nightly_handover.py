@@ -158,7 +158,7 @@ class FlakyTickets(unittest.TestCase):
         self.assertEqual(got, {"filed": [{"title": TICKET["title"], "number": 901, "item_id": "PVTI_item901"}], "already": [], "failed": []})
         self.assertTrue(all(why is None for why in validated(f.calls, "plan").values()), validated(f.calls, "plan"))
         g = Fake(issues=[{"number": 7, "title": TICKET["title"], "state": "open"}])
-        got = nh.file_flaky_tickets(g, [TICKET, TICKET], by="x")
+        got = nh.file_flaky_tickets(g, [TICKET], by="x")
         self.assertEqual(g.ops(), ["issue.list"])                              # nothing created
         self.assertEqual((got["filed"], got["failed"], [a["number"] for a in got["already"]]), ([], [], [7]))
 

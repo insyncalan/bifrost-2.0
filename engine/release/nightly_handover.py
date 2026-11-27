@@ -1,0 +1,134 @@
+"""P12: the nightly hand-over, the two steps nobody does after clark's nightly test run. Every GitHub fact goes through the injected
+`request(op, payload) -> result dict` (status done|noop|failed|conflict, detail{...}; the words of a failure are in detail.error, as in dume_steps.py),
+so this file sends nothing itself. The request is bound to ONE repo by its maker (dume_steps.dume_request): A runs on code, B on plan; `repo` here only names it.
+A) shard_times_pr: the newest finished scheduled Tests run on main -> its artifact `shard-times` (run.artifact.download into <root>/<run id>) -> one pull request that brings
+   dev/tools/shard_times.txt to main (branch shard-times-<run id>). B) file_flaky_tickets: one issue per ticket of flaky_quarantine.py --tickets, put on the board with
+   Release "Tech Debt - Priority" (project.item.add, then project.field.set by field and option NAME, the form dume_consumer.resolve_field_names resolves).
+Result words: done | noop | not run (never a pass) | failed (with detail.error).
+LIMIT (red nightly): the artifact of a RED nightly is still the measured times, so the run's conclusion does not stop the pull request; it is recorded in the result ("conclusion").
+LIMIT (library only): no CLI and no tower wiring; that is a later step.
+LIMIT (Dum-E today): (1) git.commit.files takes only a NEW branch release-vX.Y.Z and five allow-listed paths, so the validator REFUSES branch shard-times-<run id> and dev/tools/shard_times.txt:
+  step A reaches that op and reports failed with the validator's words until the op is widened (dume_queue.py is not changed here). (2) project.item.add and project.field.set need the issue number
+  as the request TARGET, but request(op, payload) has no target argument and dume_request sends ""; this code puts it in payload["target"] and the wrapper must lift it out. (3) ledger release
+  "none" of a ticket is not sent (the ledger row may not exist yet). (4) run.list/pr.search/issue.list answers are read from detail.runs / detail.prs / detail.issues; a list that is not complete is "not checked", never "none"."""
+import os
+import re
+
+ARTIFACT_ROOT = os.path.expanduser("~/wo/state/releases")      # the one folder run.artifact.download may write into (dume_queue.ARTIFACT_ROOT)
+RELEASE = "Tech Debt - Priority"
+TIMES_PATH = "dev/tools/shard_times.txt"
+
+
+def _why(res):
+    """The words of a failed result: the consumer puts them in detail.error."""
+    return str(((res or {}).get("detail") or {}).get("error") or (res or {}).get("error") or "")
+
+
+def _ok(res):
+    return (res or {}).get("status") in ("done", "noop")
+
+
+def _write(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def shard_times_pr(request, read_file=_read, write_file=_write, repo="code", by="", root=ARTIFACT_ROOT, workflow="tests.yml", artifact="shard-times"):
+    sent = []
+    out = {"result": "", "run_id": None, "branch": None, "pr": None, "conclusion": None, "sent": sent}
+
+    def ask(op, payload):
+        sent.append(op)
+        return request(op, payload) or {}
+
+    def stop(result, why, res=None):
+        out.update(result=result, why=why)
+        return out
+
+    res = ask("run.list", {"workflow": workflow, "branch": "main", "event": "schedule", "status": "completed", "per_page": 10})
+    if not _ok(res):
+        return stop("failed", _why(res) or "run.list %s" % res.get("status"))
+    done = [r for r in (res.get("detail") or {}).get("runs") or [] if r.get("status") == "completed" and r.get("conclusion")]
+    if not done:
+        return stop("not run", "no finished scheduled run of %s on main in the list" % workflow)
+    run = max(done, key=lambda r: r.get("created_at") or "")
+    rid = run["id"]
+    branch = "shard-times-%d" % rid
+    out.update(run_id=rid, branch=branch, conclusion=run.get("conclusion"))
+    dest = "%s/%d" % (root.rstrip("/"), rid)
+    res = ask("run.artifact.download", {"run_id": rid, "name": artifact, "dest_dir": dest})
+    if not _ok(res):
+        why = _why(res)
+        return stop("not run" if re.search(r"artifact .*not found", why) else "failed", why or "run.artifact.download %s" % res.get("status"))
+    if "shard_times.txt" not in [f.get("name") for f in (res.get("detail") or {}).get("files") or []]:
+        return stop("not run", "artifact %s of run %d holds no shard_times.txt" % (artifact, rid))
+    src = dest + "/shard_times.txt"
+    if not read_file(src).strip():
+        return stop("not run", "shard_times.txt of run %d is empty" % rid)
+    res = ask("pr.search", {"query": branch, "state": "all"})
+    if not _ok(res):
+        return stop("failed", _why(res) or "pr.search %s" % res.get("status"))
+    d = res.get("detail") or {}
+    if d.get("complete") is False:
+        return stop("failed", "pr.search is not complete: not checked")
+    for p in d.get("prs") or []:
+        if branch in (p.get("title") or ""):
+            out["pr"] = p.get("number")
+            return stop("noop", "a pull request for %s exists (#%s)" % (branch, p.get("number")))
+    res = ask("commit.get", {"ref": "main"})
+    base = (res.get("detail") or {}).get("sha")
+    if not _ok(res) or not base:
+        return stop("failed", _why(res) or "commit.get main gave no sha")
+    msg = dest + "/commit-message.txt"
+    title = "%s: refresh dev/tools/shard_times.txt from nightly run %d" % (branch, rid)
+    write_file(msg, title + "\n")
+    res = ask("git.commit.files", {"base_sha": base, "branch": branch, "message_file": msg, "files": {TIMES_PATH: src}})
+    if not _ok(res):
+        return stop("failed", _why(res) or "git.commit.files %s" % res.get("status"))
+    body = ("The measured times of the Ubuntu shards of scheduled run %d (conclusion: %s), from its artifact %s. One file: %s." % (rid, run.get("conclusion"), artifact, TIMES_PATH))
+    res = ask("pr.create", {"head": branch, "base": "main", "title": title, "body": body})
+    if not _ok(res):
+        return stop("failed", _why(res) or "pr.create %s" % res.get("status"))
+    out["pr"] = (res.get("detail") or {}).get("number")
+    return stop("done" if res.get("status") == "done" else "noop", "")
+
+
+def file_flaky_tickets(request, tickets, repo="plan", by="", project=3):
+    got = {"filed": [], "already": [], "failed": []}
+    todo = [t for t in tickets if t.get("title")]
+    if not todo:
+        return got
+    res = request("issue.list", {"state": "open"}) or {}
+    d = res.get("detail") or {}
+    if not _ok(res) or d.get("complete") is False or (d.get("count") or 0) > (d.get("rows_shown") or 0):
+        why = _why(res) or "the open issue list is not complete: not checked"
+        got["failed"] = [{"title": t["title"], "why": why} for t in todo]
+        return got
+    open_by_title = {i.get("title"): i.get("number") for i in d.get("issues") or []}
+    for t in todo:
+        title = t["title"]
+        if title in open_by_title:
+            got["already"].append({"title": title, "number": open_by_title[title]})
+            continue
+        made = request("issue.create", {"title": title, "body": t.get("body") or ""}) or {}
+        n = (made.get("detail") or {}).get("number")
+        if not _ok(made) or not isinstance(n, int):
+            got["failed"].append({"title": title, "why": _why(made) or "issue.create %s" % made.get("status")})
+            continue
+        open_by_title[title] = n
+        added = request("project.item.add", {"project": project, "target": n}) or {}
+        item = (added.get("detail") or {}).get("item_id")
+        if not _ok(added) or not item:
+            got["failed"].append({"title": title, "number": n, "why": _why(added) or "project.item.add gave no item id"})
+            continue
+        setf = request("project.field.set", {"project": project, "target": n, "item_id": item, "field": "Release", "value": t.get("release") or RELEASE}) or {}
+        if not _ok(setf):
+            got["failed"].append({"title": title, "number": n, "why": _why(setf) or "project.field.set %s" % setf.get("status")})
+            continue
+        got["filed"].append({"title": title, "number": n, "item_id": item})
+    return got
