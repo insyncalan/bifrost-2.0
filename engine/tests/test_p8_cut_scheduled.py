@@ -155,5 +155,18 @@ class Scheduled(SL.Ledger):
         self.assertEqual(json.load(open(self.out))["decision"]["tag"], "v1.0.1")
 
 
+    def test_10_a_tag_written_with_non_ascii_digits_is_refused_with_nothing_sent(self):
+        """int() reads Arabic-Indic, fullwidth and other Unicode digits, so a regex of \\d would let 'v1.\u0664.\u0660' through as 1.4.0: only 0-9 count."""
+        for bad in ("v1.\u0664.\u0660", "v\u0661.\u0664.\u0660", "v1.4.\uff10", "v1.4.\u0660"):
+            self.fake = Reads()
+            if os.path.exists(self.out):
+                os.remove(self.out)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--next-tag", bad, last=True))
+            self.assertEqual((code, line, self.fake.sent, os.path.exists(self.out)), (2, "", [], False), ascii(bad))
+            self.assertIn("--next-tag", err.getvalue(), ascii(bad))
+
+
 if __name__ == "__main__":
     unittest.main()
