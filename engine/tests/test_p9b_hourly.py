@@ -66,7 +66,7 @@ class Paged(Http):
 
 class Transports(unittest.TestCase):
     def make(self, http):
-        return hourly.Transport(http, "tok", ["o/r"], "o", 3, {})
+        return hourly.Transport(http, "tok", ["o/r"], "o", 3, {}, project_token="ptok")
 
     def test_4_the_board_follows_every_page_and_a_failed_page_is_none_not_a_short_board(self):
         board = self.make(Paged()).board()
