@@ -8,40 +8,65 @@
    "what": "an html change on a ticket declared \"none\": RISK_RAISED, read and by-eye required",
    "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_html_change_on_a_ticket_declared_none",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "ecec2355",
+    "at": "27-11-2026 16:10 Dubai",
+    "checker": "parker",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "D2",
    "what": "an S ticket with risk \"none\": no read",
    "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_s_ticket_with_risk_none",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "ecec2355",
+    "at": "27-11-2026 16:10 Dubai",
+    "checker": "parker",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "D3",
    "what": "a late result from an older run does not overwrite a newer one on the same head",
    "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_a_late_result_from_an_older_run",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "ecec2355",
+    "at": "27-11-2026 16:10 Dubai",
+    "checker": "parker",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "D4",
    "what": "a computed merge-of-main head: CI reruns, no new read",
    "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_a_computed_merge_of_main",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "ecec2355",
+    "at": "27-11-2026 16:10 Dubai",
+    "checker": "parker",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "D5",
    "what": "QA_PASSED only when every blocking result is on the same head",
    "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_qa_passed_only_when",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "ecec2355",
+    "at": "27-11-2026 16:10 Dubai",
+    "checker": "parker",
+    "output": "Ran 1 test, OK"
+   }
   }
  ]
 }
