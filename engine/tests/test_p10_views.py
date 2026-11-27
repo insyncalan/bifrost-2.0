@@ -6,6 +6,7 @@ import ast
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -272,7 +273,7 @@ class P10Views(Case):
                 mock.patch.object(socket.socket, "connect", boom), mock.patch.object(urllib.request, "urlopen", boom):
             self.vb.build_all(copy, self.out)
         self.assertEqual(hashlib.sha256(Path(copy).read_bytes()).hexdigest(), before)
-        # (a read-only open of a WAL ledger can leave -shm/-wal beside it: not a ledger write, the file hash above is unchanged)
+        # (a read-only open of a WAL ledger can leave -shm/-wal beside it: not a ledger write, the file hash above is the same as before the run)
         for r in self.rows(json.loads((Path(self.out) / "release.json").read_text())).values():
             self.assertIsNone(r["status"])
             self.assertFalse(r["in_project"])
@@ -301,9 +302,71 @@ class P10Views(Case):
         self.assertIn("3 of 20", p.stdout)
         self.assertEqual(self.sbs("--old", str(po), "--new", str(pn), "--rows", "3").returncode, 0)     # asking for what exists is fine
 
+    def two_files(self, keep=None):
+        """old.json and new.json (the new view built from the fixture ledger); the old one holds only the ids in keep when given."""
+        new = self.vb.build_release(self.db, now=T0)
+        po, pn = Path(self.tmp.name) / "o.json", Path(self.tmp.name) / "n.json"
+        pn.write_text(json.dumps(new))
+        po.write_text(json.dumps({"rels": {k: [r for r in v if keep is None or r["id"] in keep] for k, v in new["rels"].items()}}))
+        return po, pn, new
+
+    def test_side_by_side_refuses_rows_below_1_the_same_file_twice_and_a_flag_without_a_value(self):
+        """Survivors of the read of #103: each is exit 2 'not checked', never 0 and never 1."""
+        po, pn, new = self.two_files()
+        for args in (("--rows", "0"), ("--rows", "-3"), ("--rows", "x"), ("--rows",)):
+            p = self.sbs("--old", str(po), "--new", str(pn), *args)
+            self.assertEqual(p.returncode, 2, (args, p.stdout))
+            self.assertIn("not checked", p.stdout.lower(), args)
+        p = self.sbs("--old", str(pn), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("same file", p.stdout)
+        for args in (("--old", str(po), "--new", str(pn.with_name("gone.json"))), ("--old", str(po.with_name("gone.json")), "--new", str(pn)), ("--old", str(po), "--new")):
+            p = self.sbs(*args)
+            self.assertEqual(p.returncode, 2, (args, p.stdout))
+            self.assertIn("not checked", p.stdout.lower(), args)
+
+    def test_side_by_side_without_rows_asks_for_20_and_prints_each_row_the_by_design_values_and_the_count(self):
+        keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
+        po, pn, new = self.two_files(keep)
+        p = self.sbs("--old", str(po), "--new", str(pn))
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("3 of 20", p.stdout)                                                      # no --rows means 20
+        old = json.loads(po.read_text())
+        row = self.rows(old)[keep[0]]
+        row["stage"] = row["stage"] + 1
+        row["gh_stage"] = 4
+        po.write_text(json.dumps(old))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 0, p.stdout)
+        lines = p.stdout.splitlines()
+        self.assertEqual(len([x for x in lines if x.rstrip().endswith(" same")]), 3, p.stdout)
+        self.assertIn("%-8s stage old %s new %s" % (keep[0], row["stage"], self.rows(new)[keep[0]]["stage"]), lines)
+        self.assertIn("%-8s gh_stage old 4 new %s" % (keep[0], self.rows(new)[keep[0]]["gh_stage"]), lines)
+        self.assertEqual(lines[-1], "3 rows compared, 0 with a difference")
+        self.rows(old)[keep[1]]["owner"] = "changed"
+        po.write_text(json.dumps(old))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (1, "3 rows compared, 1 with a difference"))
+
+    def test_side_by_side_is_not_checked_when_a_compared_row_lacks_the_core_fields_on_either_side(self):
+        keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
+        for side in ("old", "new"):
+            po, pn, new = self.two_files(keep)
+            doc = json.loads((po if side == "old" else pn).read_text())
+            row = self.rows(doc)[keep[1]]
+            for k in ("owner", "stage"):
+                del row[k]
+            (po if side == "old" else pn).write_text(json.dumps(doc))
+            p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+            self.assertEqual(p.returncode, 2, (side, p.stdout))
+            self.assertIn("not checked", p.stdout.lower())
+            self.assertIn("%s row %s lacks stage, owner" % (side, keep[1]), p.stdout)
+
     @unittest.skipUnless(os.path.exists(STAND_IN), "stand-in %s absent (too large for a fixture, 152 KB; the real tower file is not on this box)" % STAND_IN)
     def test_side_by_side_of_20_rows_runs_on_the_stand_in_release_json_of_real_size(self):
-        p = self.sbs("--old", STAND_IN, "--new", STAND_IN, "--rows", "20")
+        copy = os.path.join(self.tmp.name, "stand-in-copy.json")                                 # the same file as --old and --new is refused (compares nothing): a copy proves only that it parses
+        shutil.copy(STAND_IN, copy)
+        p = self.sbs("--old", STAND_IN, "--new", copy, "--rows", "20")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(len([x for x in p.stdout.splitlines() if " same" in x]), 20, p.stdout)
 
