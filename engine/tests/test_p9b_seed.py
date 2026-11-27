@@ -46,7 +46,7 @@ class Seed(unittest.TestCase):
     def events(self):
         con = sqlite3.connect(self.db)
         try:
-            return con.execute("SELECT count(*) FROM events").fetchone()[0]
+            return con.execute("SELECT count(*) FROM event_log").fetchone()[0]
         finally:
             con.close()
 
@@ -60,12 +60,13 @@ class Seed(unittest.TestCase):
 
     def test_2_the_drift_check_finds_a_ledger_row_for_a_seeded_card_and_still_alerts_for_an_unseeded_one(self):
         run([self.src, "--ledger", self.db, "--apply"])
-        board = {"1001": {"status": "2 Build", "release": "1.3"}, "1002": {"status": "4 Reads", "release": "1.3"}, "1003": {"status": "2 Build", "release": None}}
+        board = {"1001": {"status": drift.STATUS["2"], "release": "1.3"}, "1002": {"status": drift.STATUS["4"], "release": "1.3"}, "1003": {"status": drift.STATUS["2"], "release": None}}
         gw = dume.Gateway(self.db, now=lambda: 1, backup=False)
         try:
             res = drift.board_vs_ledger(board, drift_job.ledger_rows(gw), 3600)
         finally:
             gw.close()
+        self.assertEqual((res["checked"], res["diffs"], res["fixes"]), (True, [], []))      # the seeded cards agree with the ledger: nothing to fix
         self.assertEqual([a["ticket"] for a in res["alerts"]], ["1003"])      # only the row the seed skipped is still "no ledger row"
         self.assertEqual([a["key"] for a in res["alerts"]], ["drift:1003:no-ledger-row"])
 
@@ -80,12 +81,32 @@ class Seed(unittest.TestCase):
         n = self.events()
         code, out = run([self.src, "--ledger", self.db, "--apply"])
         self.assertEqual((code, self.events()), (0, n), out)
-        ROWS[0] = dict(ROWS[0], title="one, renamed")
-        self.addCleanup(lambda: ROWS.__setitem__(0, dict(ROWS[0], title="one")))
-        self.write(dict(LIST_JSON, rows=ROWS))
+        self.write(dict(LIST_JSON, rows=[dict(ROWS[0], stage=3)] + ROWS[1:]))                  # row 1001 moved on: ONE new event, the other rows nothing
         code, out = run([self.src, "--ledger", self.db, "--apply"])
-        self.assertEqual(code, 0, out)
-        self.assertGreater(self.events(), n)
+        self.assertEqual((code, self.events()), (0, n + 1), out)
+        self.assertEqual(self.tickets()["1001"]["stage"], "3")
+
+    def test_4b_a_dry_run_on_an_existing_ledger_says_what_it_would_write_and_changes_nothing(self):
+        run([self.src, "--ledger", self.db, "--apply"])
+        n = self.events()
+        self.write(dict(LIST_JSON, rows=[dict(ROWS[0], stage=3)] + ROWS[1:]))
+        code, out = run([self.src, "--ledger", self.db])
+        self.assertEqual((code, self.events()), (0, n), out)
+        self.assertIn("1 would be written, 1 already there, 1 skipped", out)
+
+    def test_4c_old_stage_numbers_become_the_new_ones(self):
+        rel = {"release": "1.3", "owner": "", "hold": "", "pr": None, "title": "t", "src": "x", "ts": 1}
+        rows = [dict(rel, row=2001, stage=1), dict(rel, row=2002, stage=5), dict(rel, row=2003, stage=6, read_green_head=True), dict(rel, row=2004, stage=7), dict(rel, row=2005, stage=8)]
+        self.write(rows)
+        self.assertEqual(run([self.src, "--ledger", self.db, "--apply"])[0], 0)
+        self.assertEqual({t: r["stage"] for t, r in self.tickets().items()}, {"2001": "1", "2002": "4", "2003": "5", "2004": "6", "2005": "7"})
+
+    def test_4d_an_event_the_gateway_refuses_is_listed_and_the_exit_is_1(self):
+        out = io.StringIO()
+        code = seed.main([self.src, "--ledger", self.db, "--apply"], out=lambda x: out.write(x + "\n"), now=lambda: 0)      # ts 0 is not a valid event time: every event is refused
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("REFUSED row 1001", out.getvalue())
+        self.assertEqual(self.tickets(), {})
 
     def test_5_unreadable_input_exits_2_and_writes_nothing(self):
         for body in ("not json", json.dumps({"at": 1}), json.dumps({"rows": "x"})):
