@@ -5,8 +5,8 @@ A merge the Events API names is read once more (P9a): the PR (who merged), the m
 draft (its head, tree and the "Tests passed" run on it). The merge is handed on as ledger events (bifrost.merged.envelope: MERGED, and MERGE_FACTS with what was read); a fact
 not read is null, and a merge not read whole is read again each hour for MERGE_RETRY_HOURS (state["merges"]), each fuller read a new MERGE_FACTS event.
 LIMIT: the answer shapes of pulls/N/files, git/commits, the closed PR list and check-runs are from the API docs, NOT CHECKED against a real answer. The draft is looked for
-in the 100 most recently updated closed PRs only; the newest merge-queue draft naming the PR is taken (a PR queued twice has several). The other collector lines are handed
-on as they were (the gateway takes only envelopes: not changed here).
+in the 100 most recently updated closed PRs only; the newest merge-queue draft naming the PR is taken (a PR queued twice has several). The other collector lines are still
+handed on raw; the gateway takes only envelopes, so it refuses them (as before this wiring).
 Exit: 0 an hour ran (reads that failed are NOT CHECKED lines in the drift log), 2 no token or unreadable arguments (nothing read, nothing written)."""
 import argparse
 import json
