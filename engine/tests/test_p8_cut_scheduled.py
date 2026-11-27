@@ -112,5 +112,32 @@ class Scheduled(SL.Ledger):
         self.assertEqual(json.load(open(self.out))["decision"]["user_visible"], 4)
 
 
+    def test_7_next_tag_names_the_release_the_draft_and_the_tag_use(self):
+        """--next-tag is passed to the snapshot: the plan, the tag push and the draft all carry it (not last + 1)."""
+        code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--next-tag", "v1.4.0", last=True))
+        self.assertEqual(code, 0)
+        res = json.load(open(self.out))
+        self.assertEqual((res["decision"]["cut"], res["decision"]["tag"]), (True, "v1.4.0"))
+        self.assertTrue(line.startswith("cut: yes v1.4.0"), line)
+        sent = [(op, p) for op, p, _ in self.fake.sent]
+        self.assertTrue(any(op == "git.ref.create" and "v1.4.0" in json.dumps(p) for op, p in sent), sent)
+        self.assertFalse(any("v1.0.1" in json.dumps(p) for _, p in sent), sent)
+
+    def test_8_a_next_tag_that_is_not_a_version_above_the_last_release_is_refused_with_nothing_sent(self):
+        for bad in ("1.4.0", "v1.4", "v1.0.0", "v0.9.9", "v1.4.0-x", ""):
+            self.fake = Reads()
+            if os.path.exists(self.out):
+                os.remove(self.out)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--next-tag", bad, last=True))
+            self.assertEqual((code, line, self.fake.sent, os.path.exists(self.out)), (2, "", [], False), bad)
+            self.assertIn("--next-tag", err.getvalue(), bad)
+
+    def test_9_without_next_tag_the_tag_is_still_the_last_plus_one(self):
+        self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), last=True))
+        self.assertEqual(json.load(open(self.out))["decision"]["tag"], "v1.0.1")
+
+
 if __name__ == "__main__":
     unittest.main()
