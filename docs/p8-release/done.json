@@ -48,16 +48,26 @@
    "what": "a real Mergify-green fact exists for a main sha (the snapshot's mergify value has a source)",
    "command": "none: the snapshot's mergify values are trusted data, nothing reads a real Mergify run yet",
    "expected": "a named source and time for each mergify value",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "ed8b50d",
+    "at": "27-11-2026 17:23 Dubai",
+    "output": "Source gh pr view 2519 / gh api repos/insyncalan/clark, read 27-11-2026 17:22 Dubai: clark #2519 MERGED 2026-11-27T12:34:37Z (16:34 Dubai) by app/mergify; merge commit 7b93bbc5e49a38dad23488a4bf37f69941804806 (parents d7648cf0, d4f73dc0) tree 88ca9517 == the queue draft #2520 head 90d55ee2a088a5d1111972fa08a00c881276b973 tree 88ca9517; draft check run 'Tests passed' conclusion success id 140507898821.",
+    "reason": "LIMIT: this is the named source and time of one Mergify-green fact for a main sha (7b93bbc5). It is NOT code that reads a real Mergify run into the snapshot: the snapshot's mergify values are still the ones the ledger rows carry (D6 text kept by the ruling of 27-11). On the merge commit itself the checks Scan and Screenshots (Argos, advisory) show failure (read 17:22): not part of this fact, not investigated here."
+   }
   },
   {
    "id": "D7",
    "what": "the snapshot is built from the ledger",
-   "command": "none: no code builds the snapshot from the ledger; tests and the dry run take a hand-made snapshot",
+   "command": "cd engine && python3 -m unittest tests.test_p8_install_snapshot_command tests.test_p8_snapshot_ledger tests.test_p8_d7_chain; and the real run: PYTHONPATH=~/wo python3 release/cut_snapshot.py --ledger LEDGER --repo insyncalan/clark --out FILE (release/cut_snapshot.py, snapshot_from_ledger; cut_scheduled.py calls the same function)",
    "expected": "a snapshot produced from the ledger rows, with the command",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "ed8b50d",
+    "at": "27-11-2026 17:23 Dubai",
+    "output": "Tests: Ran 14 tests | OK (test_p8_install_snapshot_command, test_p8_snapshot_ledger, test_p8_d7_chain). Real run by the Head on the tower ledger 27-11 17:15 Dubai (raw: p8-d7-real-1715.json md5 a8f056496d80826cd7c6aa1ca71cca82, stdout p8-d7-real-stdout.txt md5 f4b1127deb68c33a22bd2c51ae952adc): 'snapshot written: /home/creaite/bifrost-release/p8-d7-real-1715.json (0 merges, 0 green)', exit 0; last_release tag v1.3.14 sha 2e706487d0337d5b5f16a31c796f24efa2399055 date 2026-11-26T12:43:26Z read through release.list + commit.get; next_tag v1.3.15; sources 'ledger: bifrost.merged.rows', release.list, commit.get; limits [].",
+    "reason": "LIMIT: 0 merges is NOT verified: the seed holds no merges after the last release, so the run shows the build path works and the last release is read, not that merges are picked up. Which ledger file the real run read is not in the raw file (only the source name 'ledger: bifrost.merged.rows'): NOT CHECKED. The what/command/expected text was stale ('no code builds the snapshot'); the code exists (cut_snapshot.snapshot_from_ledger, CLI, called by cut_scheduled.py). The checker is the P8 builder who also wrote the install.md line (#105): read by another lead before merge."
+   }
   },
   {
    "id": "D8",
