@@ -1,5 +1,5 @@
 """P8 slice 2c: engine/release/dume_steps.py (the real cut steps over Dum-E operations).
-`request` is a fake that records (op, payload); NO real Dum-E request is ever sent. Test 4 pins today's truth: the real dume_queue.OPS has no publish operation.
+`request` is a fake that records (op, payload); NO real Dum-E request is ever sent. Test 4: with the real dume_queue.OPS the cut publishes a full release.
 Run: cd engine && python3 -m unittest tests.test_p8_dume_steps"""
 import sys
 import unittest
@@ -76,19 +76,21 @@ class DumeSteps(unittest.TestCase):
             st.draft(TAG, [])
             self.assertEqual(f.ops(), ["run.list", "release.create_draft"])
 
-    def test_4_with_the_real_ops_publish_is_not_covered(self):
-        """Pins today's truth: dume_queue.OPS has no release publish operation ("publish is NOT covered"). When one is added, this test must change on purpose."""
-        self.assertNotIn("release.publish", dume_queue.OPS)
+    def test_4_with_the_real_ops_the_cut_publishes_a_full_release_and_refuses_a_pre_release(self):
+        """Changed on purpose 27-11: dume_queue.OPS now has release.publish (it had none), so the real op list publishes."""
+        self.assertIn("release.publish", dume_queue.OPS)
         f = Fake(tag_at=S)
         st = dume_steps.DumeSteps(f, by="x", assets_dir="/t", notes_file="/n/{tag}.md", check=lambda t: (0, ""), is_file=lambda p: True)
         got = cut_run.run_cut(PLAN, st)
-        self.assertFalse(got["published"])
-        self.assertEqual(got["log"][-1]["step"], "publish")
-        self.assertEqual(got["log"][-1]["result"], "not checked")
-        self.assertIn("NotCovered", got["log"][-1]["why"])
-        self.assertNotIn("release.publish", f.ops())
-        with self.assertRaises(dume_steps.NotCovered):
+        self.assertTrue(got["published"])
+        self.assertEqual((got["log"][-1]["step"], got["log"][-1]["result"]), ("publish", "pass"))
+        self.assertEqual(f.calls[-1], ("release.publish", {"tag": TAG, "prerelease": False}))
+        before = len(f.calls)
+        with self.assertRaises(Exception):
             st.publish(TAG, prerelease=True)
+        self.assertEqual(len(f.calls), before)
+        with self.assertRaises(dume_steps.NotCovered):                       # an op list without the publish op still cannot publish
+            dume_steps.DumeSteps(f, ops=[o for o in dume_queue.OPS if o != "release.publish"], by="x").publish(TAG)
 
     def test_5_a_failed_asset_check_never_requests_publish(self):
         f = Fake(tag_at=S)
