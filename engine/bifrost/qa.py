@@ -196,10 +196,73 @@ def _decided(con, ticket, head):
     return None
 
 
+def ci_result(fact, rules=None):
+    """One line of the collector (bifrost/collector.py, a finished check run) -> the QA_CHECK_RESULT envelope of its check, or None: not a CI line, a check
+    run no rule names (rules ci_checks), no ticket, no full head, or no run id or finish time. The envelope's time is the run's finish time and its id is
+    the run's, so the same line given again is the same envelope."""
+    rules = rules or load()
+    if not isinstance(fact, dict) or fact.get("name") != "CI_RESULT" or not _build._sha(fact.get("head_sha")) or fact.get("ticket") in (None, ""):
+        return None
+    name, run = fact.get("check"), fact.get("run_id")
+    check = next((c for c, how in sorted((rules.get("ci_checks") or {}).items())
+                  if isinstance(name, str) and (name in (how.get("names") or []) or any(name.startswith(x) for x in how.get("prefixes") or []))), None)
+    try:
+        ts = int(datetime.fromisoformat(fact.get("finished_at")).timestamp())
+    except (TypeError, ValueError):
+        return None
+    if check is None or not isinstance(run, int) or isinstance(run, bool) or ts <= 0:
+        return None
+    ticket, head = str(fact["ticket"]), fact["head_sha"]
+    body = {"kind": "QA_CHECK_RESULT", "check": check, "head": head, "result": fact.get("result") if fact.get("result") in DECIDED else "not checked", "run_id": run,
+            "finished_at": fact["finished_at"], "name": name, "evidence": fact.get("evidence")}
+    return _env(ticket, f"{ticket}:result:{check}:{run}", ts, body, head, role="CI")
+
+
+def orders(ledger, folder, now, rules=None):
+    """The checks a QA entry started and a work order starts (rules "ordered": not ci, not mac) -> one order file each, <folder>/<check>/<ticket>-<head>.json,
+    written once. Not ordered: a check that has its pass or fail on the head, a head that has its verdict, an order already there, and an order its runner
+    took (moved to <folder>/<check>/taken/). Reads the ledger, writes only the folder. -> the orders written now."""
+    rules = rules or load()
+    con = _sweep_module().open_read_only(ledger)
+    try:
+        rows = con.execute("SELECT ticket, head, body FROM event_log WHERE kind = 'QA_CHECK_STARTED' ORDER BY id").fetchall()
+        made, res = [], {}
+        for r in rows:
+            body, ticket, head = json.loads(r["body"]), r["ticket"], r["head"]
+            check = body.get("check")
+            if check not in (rules.get("ordered") or []) or not _build._sha(head) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", ticket):
+                continue
+            to = os.path.join(folder, check, f"{ticket}-{head}.json")
+            if os.path.exists(to) or os.path.exists(os.path.join(folder, check, "taken", os.path.basename(to))):
+                continue
+            if ticket not in res:
+                res[ticket] = results([json.loads(x["body"]) for x in con.execute("SELECT body FROM event_log WHERE ticket = ? ORDER BY id", (ticket,))])
+            if ((res[ticket].get(head) or {}).get(check) or {}).get("result") in DECIDED or _decided(con, ticket, head):
+                continue
+            order = {"ticket": ticket, "head": head, "check": check, "blocking": body.get("blocking") is True, "ordered_at": int(now)}
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            with open(to + ".part", "w", encoding="utf-8") as fh:
+                json.dump(order, fh, sort_keys=True)
+            os.replace(to + ".part", to)
+            made.append(order)
+    finally:
+        con.close()
+    return made
+
+
+def _sweep_module():
+    from . import sweep
+    return sweep
+
+
 def main(argv=None):
     """python3 -m bifrost.qa <ledger file> entry <facts file> --repo CLONE [--now SECONDS] [--queue]
        python3 -m bifrost.qa <ledger file> verdict <facts file> [--now SECONDS] [--queue]
-    One QA step from a JSON file of facts. Prints the envelopes for Dum-E, one a line. --queue: each is put in the outbox of the ledger file, where
+       python3 -m bifrost.qa <ledger file> results <lines file> [--now SECONDS] [--queue]
+       python3 -m bifrost.qa <ledger file> starts --orders FOLDER [--now SECONDS]
+    results: the file is a JSON list of the collector's lines; each CI line of a check the rules name becomes its QA_CHECK_RESULT (ci_result). Exit 0, or 2.
+    starts: writes the work orders of the started checks to the folder (orders), prints each order written, never writes the ledger. Exit 0, or 2.
+    entry and verdict: one QA step from a JSON file of facts. Prints the envelopes for Dum-E, one a line. --queue: each is put in the outbox of the ledger file, where
     `python3 -m bifrost.dume <ledger file> replay` takes it in; without it nothing is written.
     entry: facts ticket, head, base_sha, declared {"size", "risk"}; the size and risk are measured from the clone (base_sha...head; the caller fetches first).
       Exit 0, or 2 when it could not run.
@@ -211,19 +274,34 @@ def main(argv=None):
     import sys
     import time
     from . import sweep as _sweep
-    usage = "usage: python3 -m bifrost.qa <ledger file> entry <facts file> --repo CLONE [--now SECONDS] [--queue] | <ledger file> verdict <facts file> [--now SECONDS] [--queue]"
+    usage = ("usage: python3 -m bifrost.qa <ledger file> entry <facts file> --repo CLONE | verdict <facts file> | results <lines file> | starts --orders FOLDER"
+             "  [--now SECONDS] [--queue]")
     try:
-        plain, opts = _sweep.options(sys.argv[1:] if argv is None else argv, ("--now", "--repo"))
-        if len(plain) != 3 or plain[1] not in ("entry", "verdict") or ("--repo" in opts) != (plain[1] == "entry"):
+        plain, opts = _sweep.options(sys.argv[1:] if argv is None else argv, ("--now", "--repo", "--orders"))
+        what = plain[1] if len(plain) > 1 else None
+        if what not in ("entry", "verdict", "results", "starts") or len(plain) != (2 if what == "starts" else 3) or ("--repo" in opts) != (what == "entry") \
+                or ("--orders" in opts) != (what == "starts") or (what == "starts" and opts.get("--queue")):
             raise ValueError(usage)
-        ledger, what = plain[0], plain[1]
+        ledger = plain[0]
         if not os.path.isfile(ledger):
             raise ValueError(f"the ledger file {ledger} is not there")
+        now = int(opts["--now"]) if "--now" in opts else int(time.time())
+        if what == "starts":
+            for order in orders(ledger, opts["--orders"], now):
+                print(json.dumps(order, sort_keys=True, ensure_ascii=False))
+            return 0
         with open(plain[2], encoding="utf-8") as fh:
             f = json.load(fh)
+        if what == "results":
+            if not isinstance(f, list):
+                raise ValueError("the lines file must hold a JSON list of the collector's lines")
+            for env in [e for e in (ci_result(line) for line in f) if e]:
+                if opts.get("--queue"):
+                    _sweep.queue(ledger, env, now)
+                print(json.dumps(env, sort_keys=True, ensure_ascii=False))
+            return 0
         if not isinstance(f, dict):
             raise ValueError("the facts file must hold a JSON object")
-        now = int(opts["--now"]) if "--now" in opts else int(time.time())
         ticket = f.get("ticket")
         if not (isinstance(ticket, (str, int)) and not isinstance(ticket, bool) and str(ticket)) or not _build._sha(f.get("head")):
             raise ValueError("the facts need ticket and head (a full sha)")

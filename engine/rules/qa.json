@@ -55,5 +55,25 @@
    "ledger_release": "none"
   }
  },
- "risk_note": "extensions: the file name ends in it; tokens: a whole part of the path after splitting on / . _ - (so feedback.py is not db and author.md is not auth); case is ignored"
+ "risk_note": "extensions: the file name ends in it; tokens: a whole part of the path after splitting on / . _ - (so feedback.py is not db and author.md is not auth); case is ignored",
+ "ci_checks": {
+  "ci": {
+   "names": [
+    "Tests passed"
+   ]
+  },
+  "mac": {
+   "prefixes": [
+    "macOS"
+   ]
+  }
+ },
+ "ci_checks_note": "which GitHub check run is which QA check: names = the whole name, prefixes = the name starts with it; a check run no line names is not a QA result. The names CI really uses were not read from a live run (NOT CHECKED): Tests passed is the name the team's lists use, macOS is the design's word for the Mac run",
+ "ordered": [
+  "test_honesty",
+  "scope",
+  "read",
+  "by_eye"
+ ],
+ "ordered_note": "the checks a work order starts; ci and mac are started by the push itself"
 }
