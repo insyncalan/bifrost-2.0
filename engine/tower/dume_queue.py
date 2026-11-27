@@ -366,6 +366,7 @@ async def queue_depth(js):
 # required status checks inside the required_status_checks rule of ONE ruleset (never enforcement, bypass, targets or other rules). Requesters jarvis and wanda only (state/dume-allow.json can replace the list).
 CF_BRANCH = re.compile(r"^release-v[0-9]+\.[0-9]+\.[0-9]+$")
 CF_MAX_FILES = 8; CF_MAX_BYTES = 200000
+CF_SHARD_BRANCH = re.compile(r"^shard-times-[0-9]+$"); CF_SHARD_PATH = "dev/tools/shard_times.txt"   # 27-11 P12: the nightly hand-over branch carries exactly this one file
 def cf_allowed_paths(ver): return ["src/clark/__init__.py", "README.md", "docs/zip/README.md", "dev/release-notes/%s-plain.md" % ver, "dev/handchecks/%s-sheet.md" % ver]
 def cf_abs_ok(v): return isinstance(v, str) and v.startswith("/") and ".." not in v.split("/") and not re.search(r"[\x00-\x1f]", v) and len(v) <= 400
 def validate_commit_files(r, p):
@@ -376,11 +377,14 @@ def validate_commit_files(r, p):
     if r["repo"] != REPOS["code"]: raise Invalid("git.commit.files takes repo clark (code) only")
     if not (isinstance(p.get("base_sha"), str) and re.fullmatch(r"[0-9a-f]{40}", p["base_sha"])): raise Invalid("git.commit.files payload.base_sha must be a full 40-hex sha")
     br = p.get("branch")
-    if not (isinstance(br, str) and CF_BRANCH.fullmatch(br)) or br == "main": raise Invalid("git.commit.files payload.branch must match ^release-v[0-9]+\\.[0-9]+\\.[0-9]+$")
+    shard = isinstance(br, str) and CF_SHARD_BRANCH.fullmatch(br) is not None
+    if not (isinstance(br, str) and (CF_BRANCH.fullmatch(br) or shard)) or br == "main": raise Invalid("git.commit.files payload.branch must match ^release-v[0-9]+\\.[0-9]+\\.[0-9]+$ or ^shard-times-[0-9]+$")
+    if shard and "update" in p: raise Invalid("git.commit.files: a shard-times branch is created once, payload.update is for release branches only")
     if not cf_abs_ok(p.get("message_file")): raise Invalid("git.commit.files payload.message_file must be an absolute path on the tower")
     fl = p.get("files")
     if not isinstance(fl, dict) or not 1 <= len(fl) <= CF_MAX_FILES: raise Invalid("git.commit.files payload.files: 1-%d entries {repo path: absolute tower path}" % CF_MAX_FILES)
-    ok = cf_allowed_paths(br[len("release-v"):])
+    ok = [CF_SHARD_PATH] if shard else cf_allowed_paths(br[len("release-v"):])   # 27-11: a shard-times branch takes exactly the one file; the version in the name exists only for release branches
+    if shard and len(fl) != 1: raise Invalid("git.commit.files: a shard-times branch takes exactly one file (%s)" % CF_SHARD_PATH)
     for k, v in fl.items():
         if not isinstance(k, str) or k not in ok or ".." in k.split("/") or k.startswith((".github", "/")): raise Invalid("git.commit.files: repo path %r is not on the allow list (%s)" % (k, ", ".join(ok)))
         if not cf_abs_ok(v): raise Invalid("git.commit.files: source for %s must be an absolute path on the tower" % k)
