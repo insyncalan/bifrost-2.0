@@ -24,6 +24,7 @@ from .merge_path import COMBINED
 
 API = "https://api.github.com"
 KEEPER_ROWS_MAX_AGE = 2 * 3600      # a Keeper rows file older than this counts as unread (NOT CHECKED), never as the current ledger
+CLOSED_REASON = "Keeper row closed on GitHub, not in the shadow ledger"      # the rule: a Keeper-only row whose gh.issue_state is closed is a known gap; an open one is a real gap
 SHADOW_NOTE = "shadow map = the seeded ledger rows as they are, not a replay of the events"
 MERGE_RETRY_HOURS = 24      # a merge whose facts were not read whole is read again each hour this long, then left as it is
 QUEUE_REF = "mergify/merge-queue/"
@@ -263,6 +264,23 @@ def read_keeper_rows(path, now):
         return None
 
 
+def read_keeper_closed(path, now):
+    """{ticket} of the Keeper rows whose own gh.issue_state is 'closed' (any case), from the same fresh file read_keeper_rows reads; the empty set when that file is unread. The src of a row is NOT used: the real values
+    ('release.json', 'PR N merged', 'corrected ...') do not say old or new."""
+    if read_keeper_rows(path, now) is None:
+        return set()
+    try:
+        return {str(r["row"]).strip() for r in seed.read_rows(path) if isinstance(r, dict) and r.get("row") is not None and r.get("stage") is not None
+                and isinstance(r.get("gh"), dict) and str(r["gh"].get("issue_state")).lower() == "closed"}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return set()
+
+
+def keeper_known(shadow, path, now):
+    """{ticket: reason} for the diffs with a stated cause: a Keeper row the shadow ledger does not hold AND that is closed on GitHub. A ticket the shadow holds (stage differs) or an open Keeper-only row is not known."""
+    return {t: CLOSED_REASON for t in read_keeper_closed(path, now) if t not in shadow}
+
+
 def main(argv=None, http=urllib_http, env=None, now=time.time):
     env = os.environ if env is None else env
     ap = argparse.ArgumentParser(prog="bifrost-hourly", description=__doc__.split("\n")[0])
@@ -296,7 +314,9 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
         try:
             res = drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
             keeper = read_keeper_rows(a.keeper_rows, now())
-            drift_job.compare_hour({t: r["stage"] for t, r in drift_job.ledger_rows(gw).items()}, keeper, a.drift_log, now(), note=SHADOW_NOTE)
+            shadow = {t: r["stage"] for t, r in drift_job.ledger_rows(gw).items()}
+            known = keeper_known(shadow, a.keeper_rows, now())
+            drift_job.compare_hour(shadow, keeper, a.drift_log, now(), known=known, note=SHADOW_NOTE)
             hour = int(now()) // drift_job.HOUR
             mine = [l for l in (json.loads(x) for x in open(a.drift_log, encoding="utf-8") if x.strip()) if l.get("kind") == "shadow" and l.get("hour") == hour]
             print(drift_job.summary_line(drift_job.counts_by_kind(mine) + res["kinds"]))
