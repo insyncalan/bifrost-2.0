@@ -131,13 +131,8 @@
    "what": "PARTIAL, argument gate of cli `pickup` only: by the owner it is an event with no relay; a relay needs --by and a non-empty quote containing the owner word, else REFUSED before the decider is asked; a row id and a stage 0-6 are required. NOT proven: the move itself (PICKUP_REQUESTED has no row in rules/transitions.json, the decider refuses 'no row' today; open question in the test header) and no relay is logged by the cli.",
    "command": "cd engine && python3 -m unittest tests.test_p2_pickup_06_08.Pickup10",
    "expected": "OK, 0 failures, 0 errors, 5 tests run",
-   "passes": true,
-   "checked": {
-    "head": "629532d0",
-    "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 5 tests in 0.141s; OK; exit 0; run alone from the repo root by a checker, not the builder",
-    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
-   }
+   "passes": false,
+   "checked": null
   },
   {
    "id": "P2-03",
