@@ -218,6 +218,14 @@ class Command(Ledger):
         self.assertIn("2504", err)
         self.assertFalse(os.path.exists(out))
 
+    def test_10_the_real_command_runs_from_engine_as_its_own_process(self):
+        """Found in the read of abb7e57: `python3 release/cut_snapshot.py --ledger ...` could not import bifrost (engine/ was not on the path); the in-process test hid it."""
+        out = os.path.join(self.dir.name, "snap.json")
+        r = subprocess.run([sys.executable, "release/cut_snapshot.py", "--out", out, "--ledger", self.build(real()), "--repo", REPO, "--last-tag", "v1.0.0",
+                            "--last-sha", "0" * 40, "--last-date", "2026-11-26T20:00:00Z"], cwd=str(ROOT), capture_output=True, text=True, env={"PATH": os.environ["PATH"]})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.load(open(out))["main"][0]["mergify"], "success")
+
 
 if __name__ == "__main__":
     unittest.main()
