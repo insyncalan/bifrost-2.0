@@ -1,4 +1,4 @@
-"""A1 pass rule (Human 27-11 ~22:50 via Wanda): the last 24 hourly runs with zero unexplained diffs. clean_days_check.a1_last_24_runs(drift, runs).
+"""A1 pass rule (owner ruling 27-11 ~22:50 via the lead): the last 24 hourly runs with zero unexplained diffs. clean_days_check.a1_last_24_runs(drift, runs).
 Drift lines carry "hour" (epoch hour), no run id; a clean hour writes no line, so the runs come from the clock's run lines (now, exit), as in the 7-day check."""
 import io
 import json
@@ -94,6 +94,42 @@ class A1Last24(unittest.TestCase):
     def test_bad_line_is_valueerror(self):
         with self.assertRaises(ValueError):
             self.t.a1_last_24_runs([{"hour": "x"}], runs(24))
+
+    def test_unexplained_diff_wins_over_a_not_checked_line(self):
+        d = [{"key": "n", "hour": BASE + 9, "line": "NOT CHECKED board"}, {"key": "a", "hour": BASE + 4, "explained": False}]
+        r = self.t.a1_last_24_runs(d, runs(24))
+        self.assertEqual((r["verdict"], r["unexplained"], r["not_checked"]), ("FAIL", 1, 1), r)
+
+    def test_failed_run_wins_over_a_not_checked_line(self):
+        rs = runs(24)
+        rs[7]["exit"] = 2
+        r = self.t.a1_last_24_runs([{"key": "n", "hour": BASE + 9, "line": "NOT CHECKED board"}], rs)
+        self.assertEqual((r["verdict"], r["failed_runs"]), ("FAIL", 1), r)
+
+    def test_a_diff_in_the_first_window_hour_counts(self):
+        r = self.t.a1_last_24_runs([{"key": "a", "hour": BASE + 1, "explained": False}], runs(25, BASE))      # window BASE+1..BASE+24
+        self.assertEqual((r["verdict"], r["unexplained"]), ("FAIL", 1), r)
+
+    def test_a_diff_in_the_last_window_hour_counts_and_one_after_is_outside(self):
+        self.assertEqual(self.t.a1_last_24_runs([{"key": "a", "hour": BASE + 23, "explained": False}], runs(24))["verdict"], "FAIL")
+        self.assertEqual(self.t.a1_last_24_runs([{"key": "a", "hour": BASE + 24, "explained": False}], runs(24))["verdict"], "PASS")
+
+    def test_a_run_at_the_end_of_its_hour_belongs_to_that_hour(self):
+        rs = [{"now": (BASE + i) * H + 3599, "exit": 0} for i in range(24)]
+        self.assertEqual(self.t.a1_last_24_runs([], rs)["verdict"], "PASS")
+        rs = [{"now": (BASE + i) * H, "exit": 0} for i in range(24)]
+        self.assertEqual(self.t.a1_last_24_runs([], rs)["verdict"], "PASS")
+        rs[5]["now"] = (BASE + 4) * H + 3599      # still hour BASE+4: hour BASE+5 has no run
+        self.assertEqual(self.t.a1_last_24_runs([], rs)["verdict"], "NOT ENOUGH RUNS")
+
+    def test_a_failed_run_at_the_end_of_the_hour_before_the_window_is_outside(self):
+        rs = runs(25) + [{"now": BASE * H + 3599, "exit": 2}]      # failed run in hour BASE, window is BASE+1..BASE+24
+        r = self.t.a1_last_24_runs([], rs)
+        self.assertEqual((r["verdict"], r["failed_runs"]), ("PASS", 0), r)
+
+    def test_runs_counts_only_the_window(self):
+        r = self.t.a1_last_24_runs([], runs(30))
+        self.assertEqual((r["verdict"], r["runs"]), ("PASS", 24), r)
 
 
 class A1Cli(unittest.TestCase):
