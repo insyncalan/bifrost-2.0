@@ -35,7 +35,7 @@ class Mirror(unittest.TestCase):
         if stage is not None:
             env["stage"] = stage
         got = self.gw.append(env)
-        if got["status"] != expect:
+        if got["status"] != "accepted":
             self.n[ticket] -= 1
         self.assertEqual(got["status"], expect, got)
         return got
