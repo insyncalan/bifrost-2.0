@@ -1,0 +1,108 @@
+"""P8 slice 2c: the real steps object for cut_run.run_cut (tag, mac_zip, draft, check_assets, publish) over Dum-E operations.
+Every GitHub fact goes through the injected `request(op, payload) -> result dict` (keys: status done|noop|failed|conflict, detail, error), so this file sends nothing itself;
+dume_request() is the thin real wrapper over dume_client.send. Tag: commit.get then git.ref.create (an existing tag on the same sha is accepted, on another sha refused).
+Mac zip: run.list for the "Release build" run of the tag, success and the zip present in assets_dir, else None. Draft: release.create_draft then release.asset_upload per asset.
+Asset check: cut_plan.check_assets exit code. Publish: only if a publish op is in dume_queue.OPS, as a full release.
+LIMIT: dume_queue.OPS has NO release publish operation today ("publish is NOT covered"), so publish raises NotCovered and the cut cannot publish through Dum-E until one is added
+(its name here: release.publish, payload tag + prerelease; not defined anywhere yet). Dum-E also has no op that reads or downloads a run artifact, so the Mac zip must already be on the tower in assets_dir.
+git.ref.create exists (tags, never main). The tests use a fake request only: no real Dum-E request is exercised."""
+import hashlib
+import json
+import re
+import os
+
+PUBLISH_OP = "release.publish"
+
+
+class NotCovered(Exception):
+    """A Dum-E operation this step needs does not exist."""
+
+
+def _why(res):
+    """The words of a failed result: the consumer puts them in detail.error."""
+    return str(((res or {}).get("detail") or {}).get("error") or (res or {}).get("error") or "")
+
+
+def _ok(res):
+    return (res or {}).get("status") in ("done", "noop")
+
+
+def _ops(ops):
+    if ops is not None:
+        return ops
+    import dume_queue
+    return dume_queue.OPS
+
+
+class DumeSteps:
+    def __init__(self, request, repo="code", by="jarvis", ops=None, assets_dir="", notes_file="", check=None, is_file=os.path.isfile, workflow_name="Release build"):
+        self.request, self.repo, self.by, self.ops = request, repo, by, ops
+        self.assets_dir, self.notes_file, self.is_file, self.workflow_name = assets_dir, notes_file, is_file, workflow_name
+        self.check = check
+
+    def _need(self, op):
+        if op not in _ops(self.ops):
+            raise NotCovered("Dum-E has no %s operation (dume_queue.OPS)" % op)
+
+    def _send(self, op, payload):
+        self._need(op)
+        return self.request(op, payload) or {}
+
+    def tag(self, sha, tag):
+        self._need("git.ref.create")
+        res = self.request("commit.get", {"ref": tag}) or {}
+        if _ok(res):
+            have = (res.get("detail") or {}).get("sha")
+            if have == sha:
+                return
+            raise RuntimeError("tag %s exists on %s, not on %s: refused" % (tag, have, sha))
+        if not re.search(r"HTTP (404|422)|not returned", _why(res)):       # GitHub: 404, or 422 "No commit found" = no such tag; anything else is unknown
+            raise RuntimeError("commit.get %s gave %s: not checked" % (tag, res.get("status")))
+        made = self.request("git.ref.create", {"ref": "refs/tags/" + tag, "sha": sha}) or {}
+        if not _ok(made):
+            raise RuntimeError("git.ref.create %s: %s %s" % (tag, made.get("status"), _why(made)))
+
+    def mac_zip(self, tag):
+        name = "clark-%s-mac.zip" % tag.lstrip("v")
+        try:
+            res = self._send("run.list", {"branch": tag, "event": "push", "status": "completed"})
+            runs = (res.get("detail") or {}).get("runs") or []
+            ok = _ok(res) and any(r.get("name") == self.workflow_name and r.get("head_branch") == tag and r.get("conclusion") == "success" for r in runs)
+            return name if ok and self.is_file(os.path.join(self.assets_dir, name)) else None
+        except Exception:
+            return None                                         # the Mac never blocks
+
+    def draft(self, tag, assets):
+        made = self._send("release.create_draft", {"tag": tag, "title": "clark " + tag.lstrip("v"), "notes_file": self.notes_file.format(tag=tag), "prerelease": False})
+        rid = (made.get("detail") or {}).get("release_id")
+        if not _ok(made) or not isinstance(rid, int):
+            raise RuntimeError("release.create_draft %s: %s %s" % (tag, made.get("status"), _why(made)))
+        for a in assets:
+            up = self._send("release.asset_upload", {"release_id": rid, "file": os.path.join(self.assets_dir, a), "name": a})
+            if not _ok(up):
+                raise RuntimeError("release.asset_upload %s: %s %s" % (a, up.get("status"), _why(up)))
+
+    def check_assets(self, tag):
+        if self.check is not None:
+            return self.check(tag)[0]
+        import cut_plan
+        return cut_plan.check_assets(tag, {"code": "insyncalan/clark"}.get(self.repo, self.repo))[0]
+
+    def publish(self, tag, prerelease=False):
+        if PUBLISH_OP not in _ops(self.ops):
+            raise NotCovered("Dum-E has no release publish operation (%s is not in dume_queue.OPS): nothing is published" % PUBLISH_OP)
+        if prerelease:
+            raise ValueError("a pre-release is never published")
+        res = self.request(PUBLISH_OP, {"tag": tag, "prerelease": False}) or {}
+        if not _ok(res):
+            raise RuntimeError("%s %s: %s %s" % (PUBLISH_OP, tag, res.get("status"), _why(res)))
+
+
+def dume_request(requester, repo="code", wait=90):
+    """The real `request` for DumeSteps: one Dum-E request through dume_client.send (same payload = same key, so a retry is de-duplicated). NOT called in tests."""
+    import dume_client
+
+    def request(op, payload):
+        key = "cut:%s:%s" % (op.replace(".", "-"), hashlib.sha1(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16])
+        return dume_client.send(op, repo, "", payload, requester, key, reason="release cut", wait=wait)
+    return request
