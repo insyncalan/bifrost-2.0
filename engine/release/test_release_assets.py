@@ -195,6 +195,17 @@ class Check(unittest.TestCase):
         code, said = self._main(rels, ["v0.4.0"])
         self.assertEqual((code, said.strip()), (0, "Every published release has its download attached."))
 
+    def test_a_drafted_release_is_found_and_checked_only_with_the_draft_flag(self):
+        rels = [good("v1.3.0", draft=True, published_at=None)]
+        code, said = self._main(rels, ["--draft", "v1.3.0"])
+        self.assertEqual(code, 0, said)
+        self.assertIn("Every published release has its download attached.", said)      # (a digest note may come first)
+        code, said = self._main(rels, ["v1.3.0"])
+        self.assertEqual(code, 1)
+        self.assertIn("No published release named v1.3.0 was found", said)
+        rels[0]["assets"][0]["name"] = "wrong.zip"
+        self.assertEqual(self._main(rels, ["--draft", "v1.3.0"])[0], 1)        # the same asset rules apply to the draft
+
     def test_the_checklist_builds_attaches_downloads_launches_and_only_then_publishes(self):
         text = (ROOT / "dev" / "RELEASING.md").read_text(encoding="utf-8")
         marks = ["dev/tools/package.py mac --release", "**Attach the zip.**", "**Download it back.**",
@@ -320,6 +331,11 @@ class Signature(unittest.TestCase):
     """From the day the app holds a real release key, a release without a verifying clark-X.Y.Z-mac.zip.sig fails the check."""
     ZIP = b"PK pretend download bytes"
 
+    def setUp(self):         # the signing rule is switched off by default (deferred); these tests prove it still works when it is on
+        patch = mock.patch.object(mod, "SIGNATURE_REQUIRED", True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def release(self, sig=True, tag="v0.5.0"):
         rel = good(tag)
         v = tag.lstrip("v")
@@ -391,6 +407,11 @@ class FirstSigned(unittest.TestCase):
     """Row 1328: from 1.4.0 up (updates.FIRST_SIGNED) a release must carry a verifying .sig, with the real key or the placeholder;
     1.3.13 and older are not asked. A key passed in by a test asks of every release from 0.5.0."""
     ZIP = b"PK pretend download bytes"
+
+    def setUp(self):         # the signing rule is switched off by default (deferred); these tests prove it still works when it is on
+        patch = mock.patch.object(mod, "SIGNATURE_REQUIRED", True)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def release(self, tag, sig=False):
         rel = good(tag, prerelease=False, name=f"clark {tag.lstrip('v')}")
@@ -465,6 +486,12 @@ class FirstSigned(unittest.TestCase):
                     self.assertEqual(mod.main(argv), code, (tag, argv))
             self.assertEqual(self.check([self.release(tag)]), [], tag)
             self.assertEqual(len(self.check([self.release(tag)], {tag})), 1, tag)
+
+    def test_with_signing_deferred_a_1_4_0_release_without_its_sig_passes(self):
+        rel = self.release("v1.4.0")
+        with mock.patch.object(mod, "SIGNATURE_REQUIRED", False):
+            self.assertEqual(self.check([rel], {"v1.4.0"}, self.fetch(), _signing.TEST_PUBLIC), [])
+        self.assertEqual(len(self.check([rel], {"v1.4.0"}, self.fetch(), _signing.TEST_PUBLIC)), 1)       # rule on: still fails
 
     def test_a_placeholder_key_no_longer_means_no_sig_is_asked_of_anyone(self):
         err = io.StringIO()

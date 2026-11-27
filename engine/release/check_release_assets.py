@@ -4,6 +4,7 @@ Run by whoever verifies the release (step 20 of dev/RELEASING.md), after publish
     python3 dev/tools/check_release_assets.py            # every published release (the .sig is asked only of a tag named below)
     python3 dev/tools/check_release_assets.py v0.4.0     # one tag
     python3 dev/tools/check_release_assets.py --repo owner/name v0.4.0     # releases kept in another repository
+    python3 dev/tools/check_release_assets.py --draft v1.4.0     # the release for that tag is still a draft: found and checked with the same rules
 
 It reads only `gh api repos/<owner>/<repo>/releases` (REST, no GraphQL), page by page, from insyncalan/clark unless
 `--repo owner/name` (or `--repo=owner/name`) names another repository. A release passes when it has an asset
@@ -18,7 +19,9 @@ file must verify over the zip's bytes with RELEASE_PUBLIC_KEY (updates.check_sig
 1.3.13 and older are not asked for a .sig: the app accepts them unsigned (updates.signature_required); a .sig that is attached
 to one is not checked here, but the app checks it and refuses a wrong one. From 1.4.0 on the app
 itself refuses a download with no .sig or with one that does not verify (updates.read_release).
-A tag named on the command line that matches no published release (a typo, or a release that is still a draft) fails too.
+A tag named on the command line that matches no published release (a typo, or a release that is still a draft) fails too, unless
+--draft is given: then a draft for that tag is found and checked like a published one (the cut checks assets at the draft, before publishing).
+Signing is deferred (SIGNATURE_REQUIRED below): while it is False no release is asked for a .sig; the rule above stays in the code.
 Exit 0 when all pass, 1 when any fails, 2 when the releases can't be read (gh missing, not signed in, no answer within
 60 seconds, or an unreadable answer).
 The pure check is `problems(releases, tags, notes)`, tested with made-up data.
@@ -37,6 +40,9 @@ from clark import updates  # noqa: E402  (the release key and the verifier the a
 REPO = "insyncalan/clark"
 REPO_FORM = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 GH_TIMEOUT = 60              # seconds one `gh api` call may take before the check gives up (exit 2)
+# Signing deferred by the approved plan, P8 "Signing: not now (deferred)": no release is asked for a .sig while this is False.
+# Set True to bring the rule back (the 1.4.0-and-up .sig check, its sweep note and the placeholder-key warning).
+SIGNATURE_REQUIRED = False
 FIRST_CHECKED = (0, 1, 0)
 FIRST_FULL = (1, 2, 0)       # from this release on a release is a full release: not asked to be a pre-release, to say (Beta) or to say Beta in its text
 FIRST_ORDERED = (0, 5, 0)    # the first release cut with the build-attach-launch-then-publish steps
@@ -90,7 +96,7 @@ def _utc(value):
 
 def _signature_lines(r, tag, want, notes, fetch, key):
     """The lines for a release whose .sig is missing or does not verify against the release key (none for 1.3.13 and older)."""
-    if not updates.signature_required(key, tag.lstrip("v")):
+    if not SIGNATURE_REQUIRED or not updates.signature_required(key, tag.lstrip("v")):
         return []
     sig_name = want + updates.SIGNATURE_SUFFIX
     sig, zipped = _asset(r, sig_name), _asset(r, want)
@@ -151,24 +157,25 @@ def _rules(r, tag, want, notes=None, fetch=None, key=None, check_sig=True):
     return out
 
 
-def problems(releases, tags=None, notes=None, fetch=None, key=None):
+def problems(releases, tags=None, notes=None, fetch=None, key=None, draft=False):
     """One plain line for each published release (or the named tags) that lacks its clark-X.Y.Z-mac.zip asset, and one for each
     named tag that matches no published release. `fetch(asset)` returns an asset's bytes (None when it can't be read); `key` is a
-    public key for tests (None: the one built into the app). Without `fetch` a signature is only checked to be attached."""
+    public key for tests (None: the one built into the app). Without `fetch` a signature is only checked to be attached.
+    With `draft` a draft release is found and checked like a published one."""
     out, sig_noted = [], False
-    published = {r.get("tag_name", "") for r in releases if not r.get("draft")}
+    published = {r.get("tag_name", "") for r in releases if draft or not r.get("draft")}
     for tag in sorted(tags or ()):
         if tag not in published:
             out.append(f"No published release named {tag} was found. Check the tag and that the release is published, "
                        f"not a draft.")
     for r in releases:
         tag = r.get("tag_name", "")
-        if r.get("draft") or _ver(tag) is None or _ver(tag) < FIRST_CHECKED or (tags and tag not in tags):
+        if (r.get("draft") and not draft) or _ver(tag) is None or _ver(tag) < FIRST_CHECKED or (tags and tag not in tags):
             continue
         want = f"clark-{tag.lstrip('v')}-mac.zip"
         have = {a.get("name"): a.get("size", 0) for a in r.get("assets", [])}
         if have.get(want):
-            if not tags and notes is not None and not sig_noted and updates.signature_required(key, tag.lstrip("v")):
+            if SIGNATURE_REQUIRED and not tags and notes is not None and not sig_noted and updates.signature_required(key, tag.lstrip("v")):
                 sig_noted = True
                 notes.append("The .sig of each release from 1.4.0 up was not checked: the .sig is asked only of a tag named on the "
                              "command line (dev/RELEASING.md step 20).")
@@ -197,8 +204,8 @@ def _download(repo):
 
 
 def _args(argv):
-    """(repository, tags) from the command line, or None after printing a plain line when --repo is not owner/name."""
-    repo, tags, i = REPO, set(), 0
+    """(repository, tags, draft) from the command line, or None after printing a plain line when --repo is not owner/name."""
+    repo, tags, i, draft = REPO, set(), 0, False
     while i < len(argv):
         a = argv[i]
         if a == "--repo" or a.startswith("--repo="):
@@ -208,17 +215,19 @@ def _args(argv):
             if not REPO_FORM.fullmatch(repo) or repo.split("/")[0] in (".", "..") or repo.split("/")[1] in (".", ".."):
                 print("--repo needs the repository as owner/name, for example --repo insyncalan/clark.", file=sys.stderr)
                 return None
+        elif a == "--draft":
+            draft = True
         else:
             tags.add(a)
         i += 1
-    return repo, tags
+    return repo, tags, draft
 
 
 def main(argv=None):
     parsed = _args(argv if argv is not None else sys.argv[1:])
     if parsed is None:
         return 2
-    repo, tags = parsed
+    repo, tags, draft = parsed
     releases = []
     for page in range(1, 50):
         try:
@@ -245,9 +254,9 @@ def main(argv=None):
         if len(got) < 100:
             break
     notes = []
-    if not updates.signature_required():
+    if SIGNATURE_REQUIRED and not updates.signature_required():
         print("RELEASE_PUBLIC_KEY is still the placeholder, so a release from 1.4.0 up cannot pass until the real key is in.", file=sys.stderr)
-    found = problems(releases, tags, notes, _download(repo))
+    found = problems(releases, tags, notes, _download(repo), draft=draft)
     for line in found:
         print(line)
     for line in notes:
