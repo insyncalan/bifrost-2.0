@@ -3,6 +3,7 @@ Temp files only; no network. Run: cd engine && python3 -m unittest tests.test_p1
 import io
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -66,6 +67,19 @@ class SeedFieldsReachViews(unittest.TestCase):
         self.assertIn("1 written", out)
         self.assertEqual(self.view()["9"]["pr"], 2104)
         self.assertIn("0 written", self.seed([row(9, pr=2104)]))
+
+    def test_a_state_whose_seed_is_null_does_not_raise_and_writes_the_pr_once(self):
+        self.seed([row(10)])
+        con = sqlite3.connect(self.db)
+        st = json.loads(con.execute("SELECT state FROM ticket_state WHERE ticket='10'").fetchone()[0])
+        st["seed"] = None
+        con.execute("UPDATE ticket_state SET state=? WHERE ticket='10'", (json.dumps(st),))
+        con.commit()
+        con.close()
+        out = self.seed([row(10, pr=2105)])
+        self.assertIn("1 written", out)
+        self.assertEqual(self.view()["10"]["pr"], 2105)
+        self.assertIn("0 written", self.seed([row(10, pr=2105)]))
 
 
 if __name__ == "__main__":
