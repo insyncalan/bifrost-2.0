@@ -9,7 +9,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g1",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 2 tests, OK (the -k test_g1 pattern also matches test_g10, both ran); LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
+   "checked": "27-11-2026 22:20 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: Ran 2 tests, OK (the -k test_g1 pattern also matches test_g10, both ran); LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G2",
@@ -17,7 +17,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g2",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
+   "checked": "27-11-2026 22:20 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G3",
@@ -25,7 +25,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g3",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
+   "checked": "27-11-2026 22:20 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G4",
@@ -33,7 +33,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g4",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
+   "checked": "27-11-2026 22:20 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G5",
@@ -41,7 +41,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g5",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
+   "checked": "27-11-2026 22:20 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G6",
@@ -49,7 +49,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g6",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
+   "checked": "27-11-2026 22:20 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G7",
@@ -57,7 +57,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g7",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
+   "checked": "27-11-2026 22:20 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   },
   {
    "id": "G8",
@@ -65,7 +65,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p8_gh_null -k test_g8",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "27-11-2026 22:20 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
+   "checked": "27-11-2026 22:20 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: pure-function fixture rows only, not the live exporter or live ledger)"
   }
  ]
 }
