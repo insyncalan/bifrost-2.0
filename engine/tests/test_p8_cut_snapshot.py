@@ -2,8 +2,8 @@
 from GitHub facts read ONLY through an injected request(op, payload) (Dum-E read ops).
 The fixture is the real queue run read on 27-11 (repo insyncalan/clark, read only): PR 2504 merged by the Mergify bot as 3a411558, draft PR 2505 on
 mergify/merge-queue/2980589793 with head 87bc5cff, "Tests passed" success on 87bc5cff, tree 03dd0c2b on both; PR 2502 merged by a person.
-The fake request answers in the consumer's real shapes (dume_consumer: op_pr_list_state, op_commit_get, op_commit_checks, op_release_list). The fields the real ops
-do NOT carry today (merged_by and the draft's user on pr.list, the commit tree on commit.get) are added by the fake and named in test_real_op_shapes_are_not_green.
+The fake request answers in the consumer's real shapes only (dume_consumer: op_pr_list_state rows have user and merged_by None, op_pr_get has merged_by, op_commit_get has tree,
+op_commit_checks, op_release_list); nothing is invented.
 LIMIT: no network, no real Dum-E request, no real Mergify run: recorded JSON and a scratch git repo only."""
 import copy
 import os
@@ -33,7 +33,7 @@ RUN = "https://github.com/insyncalan/clark/actions/runs/45961955722/job/14038863
 
 
 def pr_row(n, title, head, ref, draft, merged_at, msha, merged_by, user, state="closed"):
-    """a pr.list state-form row (dume_consumer.pr_row without body, plus body_len) and the two fields the op does not carry today."""
+    """a pr row as dume_consumer.pr_row gives it (without body, plus body_len); merged_by is the truth: pr.list shows None, pr.get shows it."""
     return {"number": n, "title": title, "state": state, "draft": draft, "head_sha": head, "head_ref": ref, "base_ref": "main", "mergeable": None,
             "mergeable_state": None, "created_at": "2026-11-27T05:00:00Z", "labels": [], "updated_at": merged_at or "2026-11-27T08:15:00Z", "closed_at": merged_at,
             "merged_at": merged_at, "merge_commit_sha": msha, "html_url": "https://github.com/insyncalan/clark/pull/%d" % n, "body_len": 10,
@@ -54,13 +54,13 @@ TAG_COMMIT = {"sha": OLD, "date": "2026-11-26T20:00:00Z", "committer_date": "202
 
 class World:
     """a fake request(op, payload): answers {"status", "detail"} like the consumer; `down` = ops answered failed; `boom` = ops that raise."""
-    def __init__(self, prs=None, checks=None, commits=None, down=(), boom=(), plain=False):
+    def __init__(self, prs=None, checks=None, commits=None, down=(), boom=(), no_tree=False):
         self.prs, self.checks, self.commits = copy.deepcopy(prs if prs is not None else REAL_PRS), copy.deepcopy(checks if checks is not None else REAL_CHECKS), copy.deepcopy(commits if commits is not None else REAL_COMMITS)
-        self.down, self.boom, self.plain, self.sent = set(down), set(boom), plain, []
+        self.down, self.boom, self.no_tree, self.sent = set(down), set(boom), no_tree, []
 
     def __call__(self, op, payload, target=""):
-        self.sent.append((op, copy.deepcopy(payload)))
-        key = (op, payload.get("sha") or payload.get("ref") or "")
+        self.sent.append((op, copy.deepcopy(payload), target))
+        key = (op, payload.get("sha") or payload.get("ref") or target)
         if key in self.boom or op in self.boom:
             raise TimeoutError("no answer in 90 s")
         if key in self.down or op in self.down:
@@ -68,9 +68,13 @@ class World:
         if op == "pr.list":
             rows = copy.deepcopy(self.prs)
             for r in rows:
-                if self.plain:
-                    r.pop("merged_by", None), r.pop("user", None)
+                r["merged_by"] = None                       # GitHub's list endpoint does not return merged_by
             return {"status": "done", "detail": {"state": payload["state"], "count": len(rows), "pages": 1, "complete": True, "prs": rows}}
+        if op == "pr.get":
+            row = next((r for r in self.prs if str(r["number"]) == target), None)
+            if row is None:
+                return {"status": "failed", "detail": {"error": "HTTP 404 Not Found"}}
+            return {"status": "done", "detail": {"pr": dict(row, merged=bool(row["merged_at"]), body_head="b", store="pr.code.%s" % target), "store": "pr.code.%s" % target}}
         if op == "release.list":
             return {"status": "done", "detail": {"count": 1, "pages": 1, "complete": True, "releases": RELEASES}}
         if op == "commit.get":
@@ -81,8 +85,7 @@ class World:
             if c is None:
                 return {"status": "failed", "detail": {"error": "HTTP 404 Not Found"}}
             d = {"ref": ref, "sha": ref, "date": "2026-11-27T08:00:00Z", "committer_date": "2026-11-27T08:00:00Z", "author": "x", "message": "m", "parents": c["parents"]}
-            if not self.plain:
-                d["tree"] = c["tree"]
+            d["tree"] = None if self.no_tree else c["tree"]
             return {"status": "done", "detail": d}
         if op == "commit.checks":
             runs = self.checks.get(payload["sha"], [])
@@ -129,7 +132,7 @@ class Snapshot(unittest.TestCase):
         # "Tests passed" on M or on P's head never counts: only T is asked about
         w = World(checks={M: REAL_CHECKS[T], P_HEAD: REAL_CHECKS[T]})
         self.assertIsNone(S.mergify_green(w, merge_of(2504, M))["mergify"])
-        self.assertEqual({p["sha"] for o, p in w.sent if o == "commit.checks"}, {T})
+        self.assertEqual({p["sha"] for o, p, _ in w.sent if o == "commit.checks"}, {T})
 
     def test_5_trees_that_differ_are_not_green(self):
         commits = copy.deepcopy(REAL_COMMITS)
@@ -192,24 +195,47 @@ class Snapshot(unittest.TestCase):
     def test_8_every_payload_sent_passes_the_real_validator(self):
         w = World()
         S.build_snapshot(w)
-        self.assertEqual({o for o, _ in w.sent}, {"pr.list", "release.list", "commit.get", "commit.checks"})
+        self.assertEqual({o for o, _, _ in w.sent}, {"pr.list", "pr.get", "release.list", "commit.get", "commit.checks"})
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(d + "/st")
             Path(d, "st", "dume-allow.json").write_text("{}")
             with mock.patch.object(Q, "ST", d + "/st"):
-                for op, payload in w.sent:
-                    Q.validate(Q.request(op, "code", "", payload, "jarvis", "p8 snapshot"))
+                for op, payload, target in w.sent:            # payload AND target, as sent
+                    Q.validate(Q.request(op, "code", target, payload, "jarvis", "p8 snapshot"))
+                with self.assertRaises(Q.Invalid):                  # pr.get without the number as target is refused
+                    Q.validate(Q.request("pr.get", "code", "", {}, "jarvis", "x"))
                 with self.assertRaises(Q.Invalid):                  # the validator is real: a payload key it does not know is refused
                     Q.validate(Q.request("commit.get", "code", "", {"sha": M}, "jarvis", "x"))
 
-    def test_9_real_op_shapes_are_not_green_the_gap_fields_are_named(self):
-        g = S.mergify_green(World(plain=True), merge_of(2504, M, by=None))
-        self.assertIsNone(g["mergify"])
-        self.assertIn("merged_by", g["why"])
+    def test_9_a_fact_the_answer_lacks_is_not_green_with_a_why(self):
+        g = S.mergify_green(World(), merge_of(2504, M, by=None))
+        self.assertEqual((g["mergify"], "not checked" in g["why"], "merged_by" in g["why"]), (None, True, True), g)
+        g = S.mergify_green(World(no_tree=True), merge_of(2504, M))
+        self.assertEqual((g["mergify"], "tree" in g["why"], "not checked" in g["why"]), (None, True, True), g)
+        short = copy.deepcopy(REAL_COMMITS)
+        short[M]["tree"] = "03dd0c2b"                                      # a short tree sha is not a full 40-hex one
+        self.assertIn("tree", S.mergify_green(World(commits=short), merge_of(2504, M))["why"])
+        nouser = copy.deepcopy(REAL_PRS)
+        nouser[0]["user"] = None
+        self.assertIn("user", S.mergify_green(World(prs=nouser), merge_of(2504, M))["why"])
+        bad = copy.deepcopy(REAL_PRS)
+        bad[0]["user"] = "someone"
+        self.assertIn("not by the Mergify bot", S.mergify_green(World(prs=bad), merge_of(2504, M))["why"])
+
+    def test_10_merged_by_is_read_with_pr_get_and_the_pr_number_as_target(self):
+        w = World()
+        snap = S.build_snapshot(w)
+        gets = [(p, t) for o, p, t in w.sent if o == "pr.get"]
+        self.assertEqual(sorted(t for _, t in gets), ["2502", "2504"])
+        self.assertTrue(all(p == {} for p, _ in gets))
+        by = {m["pr"]: (m["merged_by"], m["merged_by_bot"]) for m in snap["merges"]}
+        self.assertEqual(by, {2504: (BOT, True), 2502: ("owner-account", False)})
+        down = S.build_snapshot(World(down=[("pr.get", "2504")]))
+        c = {m["pr"]: m for m in down["merges"]}[2504]
+        self.assertEqual((c["merged_by"], c["merged_by_bot"]), (None, None))
+        g = {x["sha"]: x for x in down["main"]}[M]
+        self.assertEqual(g["mergify"], None)
         self.assertIn("not checked", g["why"])
-        g2 = S.mergify_green(World(plain=True), merge_of(2504, M))       # merger given, but the draft's user and the trees are not in the answers
-        self.assertIsNone(g2["mergify"])
-        self.assertTrue("tree" in g2["why"] or "user" in g2["why"], g2["why"])
 
 
 if __name__ == "__main__":
