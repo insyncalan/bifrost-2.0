@@ -105,13 +105,27 @@ def _asof(now):
     return time.strftime("%H:%M", time.gmtime(now + 14400)) + " Dubai"
 
 
+def _claims(e):
+    """True when the event is a claim: a BUILD_ENTRY_CHECKED whose result is pass (the result column, else body.result: the engine writes both) or a BUILD_REASSIGNED."""
+    k = e["body"].get("kind")
+    return k == "BUILD_REASSIGNED" or (k == "BUILD_ENTRY_CHECKED" and (e["result"] or e["body"].get("result")) == "pass")
+
+
 def _facts(evs):
-    """title, owner, release, pr: the newest event body that names each."""
+    """title, release, pr: the newest event body that names each. owner: the newest body.owner of a claim (_claims), for the whole life of the row; "" before a claim. Only
+    while the ticket has no claim event at all, the owner of a TICKET_CREATED body counts (the hand-made fixture of tests.test_p10_views writes it there); an owner key in any other kind never does."""
     f = {}
     for e in evs:
-        for k in ("title", "owner", "release", "pr"):
+        for k in ("title", "release", "pr"):
             if e["body"].get(k) not in (None, ""):
                 f[k] = e["body"][k]
+        if e["body"].get("owner") not in (None, "") and (_claims(e) or e["body"].get("kind") == "TICKET_CREATED"):
+            f.setdefault("_o", []).append((_claims(e), e["body"]["owner"]))
+    o = f.pop("_o", [])
+    if any(c for c, _ in o):
+        o = [x for x in o if x[0]]
+    if o:
+        f["owner"] = o[-1][1]
     return f
 
 

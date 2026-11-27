@@ -82,6 +82,14 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "D11",
+   "what": "release rows carry the owner from the engine's claim events (BUILD_ENTRY_CHECKED pass, BUILD_REASSIGNED), kept after QA",
+   "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_the_owner_of_a_passed_entry_check",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
   }
  ]
 }

@@ -146,5 +146,60 @@ class HoldHistory(Real):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
 
+class OwnerView(Real):
+    """The owner of a release row is the claim's: body.owner of a BUILD_ENTRY_CHECKED that passed, or of a BUILD_REASSIGNED. Events are written through the gateway; the engine's own entry_envelopes makes the check envelope."""
+    def claim(self, owner, result="pass", at=NOW + 5):
+        from bifrost import build
+        env = build.entry_envelopes("1", {"result": result, "failing": [], "reason": None}, "c" * 40, at)[0]
+        env["event"]["owner"] = owner
+        self.put(env)
+
+    def owner(self):
+        return [r["owner"] for rows in self.vb.build_release(self.db, now=NOW + 200)["rels"].values() for r in rows if r["id"] == 1][0]
+
+    def test_the_owner_of_a_passed_entry_check_shows_and_stays_after_qa_and_merge(self):
+        self.claim("owner-a")
+        self.assertEqual(self.owner(), "owner-a")
+        self.ci()
+        self.qa_result("read")
+        self.put({"ticket": "1", "source": "github", "source_id": "1-m", "event": {"kind": "MERGED", "pr": 5, "merge_sha": "d" * 40, "head_sha": HEAD, "merged_at": LATER}, "head": HEAD, "actor": "github", "role": "Engine", "ts": NOW + 300, "stage": 5})
+        self.assertEqual(self.owner(), "owner-a")
+
+    def test_a_failed_entry_check_naming_an_owner_and_an_owner_in_another_event_do_not_count(self):
+        self.claim("owner-f", result="fail")
+        self.put({"ticket": "1", "source": "engine", "source_id": "1-x", "event": {"kind": "HOLD_SET", "reason": "w", "owner": "owner-x"}, "actor": "Wanda", "role": "Wanda", "ts": NOW + 9})
+        self.assertEqual(self.owner(), "")
+
+    def test_a_later_reassignment_replaces_the_owner(self):
+        self.claim("owner-a")
+        self.put({"ticket": "1", "source": "engine", "source_id": "1-r", "event": {"kind": "BUILD_REASSIGNED", "owner": "owner-b"}, "actor": "Wanda", "role": "Wanda", "ts": NOW + 20})
+        self.assertEqual(self.owner(), "owner-b")
+
+    def test_a_seeded_ticket_shows_its_release_and_a_real_merge_shows_its_pr(self):
+        from bifrost import merged, seed
+        rows = os.path.join(self.tmp.name, "rows.json")
+        Path(rows).write_text(json.dumps({"rows": [{"row": 2, "stage": 2, "release": "1.3"}]}))
+        self.gw.close()
+        self.assertEqual(self._seed(seed, rows), 0)
+        self.gw = self.dume.Gateway(self.db, now=lambda: NOW + 3600, backup=False, catch_up=False)
+        self.seq = 2
+        line = {"name": "MERGED", "ticket": "1", "pr": 5, "merge_sha": "d" * 40, "head_sha": HEAD, "time": LATER, "source_id": "1-m", "repo": "o/r"}
+        self.put(merged.envelope(line))
+        got = {r["id"]: r for rows in self.vb.build_release(self.db, now=NOW + 200)["rels"].values() for r in rows}
+        self.assertEqual((got[2]["release"], got[1]["pr"]), ("1.3", 5))
+
+    def _seed(self, seed, rows):
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            return seed.main([rows, "--ledger", self.db, "--apply"])
+
+    def test_views_check_exits_0_on_views_built_from_a_ledger_with_a_claim(self):
+        self.claim("owner-a")
+        self.vb.build_all(self.db, self.out)
+        p = subprocess.run([sys.executable, str(VIEWS_CHECK), "--db", self.db, "--views", self.out], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
