@@ -25,7 +25,7 @@
    "id": "P1-04",
    "what": "compare-and-append",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_stale_",
-   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "expected": "Ran 4 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -59,9 +59,9 @@
   },
   {
    "id": "P1-08",
-   "what": "queue older than 15 min alerts Wanda",
+   "what": "queue older than 15 min alerts the head of delivery",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_outbox_",
-   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "expected": "Ran 3 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -70,7 +70,7 @@
    "id": "P1-09",
    "what": "Delete the code for old engine log versions (legacy hashes, MIGRATED, old envelope shapes): the ledger is rebuilt",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_legacy_",
-   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "expected": "Ran 3 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; covers the files P1 owns (dume.py, roles.py, migration 0008); the test's own docstring lists the old door, 8-gate machine, lint hash and importer MIGRATED as going with P2, P4 and P11"
@@ -79,7 +79,7 @@
    "id": "P1-11",
    "what": "Built and tested in this repo",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway",
-   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "expected": "Ran 54 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; the box is the whole P1 gateway test module"
@@ -88,7 +88,7 @@
    "id": "P3-02",
    "what": "rules/sweep.json (stage, hour, gather, act, verify, action) for stages 0 (Active Sprint only), 2, 3, 4, 5",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_rule_changed_ -k test_backlog_row_not_in_active_sprint -k test_build_hour_2 -k test_qa_hour_4 -k test_ready_to_merge_hour_4 -k test_merged_",
-   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "expected": "Ran 8 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: no test checks every field of every rung of the file or names stage 0 to 5 as a list"
@@ -113,7 +113,7 @@
   },
   {
    "id": "P3-05",
-   "what": "escalations to Wanda go to the retro feed by 04:00 (retro cut 05:00), Jarvis live only where the design says",
+   "what": "escalations to the head of delivery go to the retro feed by 04:00 (retro cut 05:00), the head live only where the design says",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_retro_feed_ -k test_merged_with_the_done_check_failing_goes_to_wanda_in_the_feed_only -k test_qa_hour_4 -k test_ready_to_merge_hour_4 && python3 -m unittest tests.test_p3_clock -k test_after_0400_dubai",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
@@ -124,7 +124,7 @@
    "id": "P5-02",
    "what": "six entry checks (queue order, dependencies merged, file clash against open PR diffs, freshness 7 days, one owner, hash match)",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_entry_",
-   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "expected": "Ran 4 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -187,7 +187,7 @@
    "id": "P5-09",
    "what": "exit check: done signal, named tests in the change, tests-first proof on the base sha, pre-CI green on that exact head (Ready for QA refused until it is), scan clean",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_exit_",
-   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "expected": "Ran 5 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
