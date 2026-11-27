@@ -62,8 +62,8 @@
   {
    "id": "P0-02",
    "what": ".gitignore ignores node_modules and __pycache__",
-   "command": "git check-ignore -v zz/node_modules/x zz/__pycache__/a.pyc",
-   "expected": "exit 0; two lines, '.gitignore:1:node_modules/' and '.gitignore:2:__pycache__/'",
+   "command": "git check-ignore -q zz/node_modules/x && git check-ignore -q zz/__pycache__/a.txt",
+   "expected": "exit 0, no output; exit 1 if either the node_modules or the __pycache__ ignore pattern is missing (&& stops at the first miss). For the pattern text run `git check-ignore -v` on the same two paths: '.gitignore:1:node_modules/' and '.gitignore:2:__pycache__/'",
    "passes": false,
    "checked": null
   },
@@ -80,6 +80,14 @@
    "what": "the 2 archive asserts and test_smoke_14 pass in this repo (point at this repo's files)",
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_smoke_14 tests.test_fold_stage5_24_11.TheStageIds.test_derived_5_is_retired_and_archived_not_deleted tests.test_rulesets_1_9_2",
    "expected": "OK, 0 failures, 0 errors; archive/rulesets-24-11/DERIVED_5.json is found by both asserts",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P0-03",
+   "what": "Bifrost's own CI workflow on Ubuntu: Python, the pinned Node (.nvmrc), npm ci --ignore-scripts, and the engine suite run by smoke.sh (which calls run_tests.py once)",
+   "command": "grep -cE 'node-version-file: .nvmrc|npm ci --ignore-scripts|bash engine/smoke.sh|python-version: \"3.x\"' .github/workflows/bifrost-ci.yml; grep -c 'run_tests.py' engine/smoke.sh; gh run view 45964700353 -R insyncalan/bifrost-2.0 --json conclusion -q .conclusion",
+   "expected": "4 (the four steps are in the workflow file), then 1 (smoke.sh runs run_tests.py), then success (CI run 45964700353, same as D1). LIMIT: the plan says 'newest released Python'; the workflow pins python-version \"3.x\" (latest 3.x at run time), which is not proven to be the newest released Python; the check only shows the setting is 3.x.",
    "passes": false,
    "checked": null
   }

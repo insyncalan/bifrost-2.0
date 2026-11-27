@@ -118,6 +118,22 @@
    "expected": "OK, 0 failures, 0 errors, 5 tests run",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "P2-03",
+   "what": "a batch mode takes many events in one call for replays: the batch gives the same results and state as the single calls",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_decide -k test_6_",
+   "expected": "OK, 0 failures, 0 errors, 1 test run (decide_batch results and state equal the N single decide calls)",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P2-04",
+   "what": "no long-lived process: no node process is left running after a call",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_decide -k test_6_",
+   "expected": "OK, 0 failures, 0 errors, 1 test run (the same test lists child processes of the test run whose args hold decide.mjs and expects none). LIMIT: it checks child processes of the test run only, after one batch and its single calls; it is not a host-wide process check.",
+   "passes": false,
+   "checked": null
   }
  ]
 }
