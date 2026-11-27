@@ -40,6 +40,7 @@ DESIGN_FIELDS = ("stage", "gh_stage", "src")                                    
 BY_DESIGN = "values differ by design (stages renumbered, ledger rebuilt)"
 MERGE_EVENTS = ("MERGE_QUEUED", "MERGE_FAILED", "MERGED", "PR_REVERTED")
 HISTORY = 20
+HISTORY_EVENTS = ("MERGE_DEQUEUED", "MERGE_INTERRUPTED", "BUILD_ENTRY_CHECKED", "BUILD_REASSIGNED")      # events the panel history lists though they move no stage and no work state
 
 
 class NotChecked(Exception):
@@ -216,6 +217,11 @@ def _work_changes(evs):
     return out
 
 
+def _event_lines(evs):
+    """The merge-queue and claim events (HISTORY_EVENTS) as history lines: who, when, which event, no from/to. [{seq, event, actor, time, change: "event"}]"""
+    return [dict(seq=e["seq"], event=e["kind"], actor=e["actor"] or NC, time=e["time_dubai"], change="event") for e in evs if e["kind"] in HISTORY_EVENTS]
+
+
 def _sections(s, evs, rules, now, required):
     """-> (sections, reasons, key, name). Each section is its value, or NC with a one-line reason."""
     sec, why = {}, {}
@@ -240,7 +246,7 @@ def _sections(s, evs, rules, now, required):
     if raw and key and raw[-1][0]["stage"] == s["stage"]:
         raw[-1] = (raw[-1][0], raw[-1][1], key)
     changes = _work_changes(evs)
-    both = sorted(moves + changes, key=lambda m: m["seq"])           # one ticket, one seq order: the time order of the ledger
+    both = sorted(moves + changes + _event_lines(evs), key=lambda m: m["seq"])           # one ticket, one seq order: the time order of the ledger
     sec["history"] = both[-HISTORY:]
     if not both:
         nc("history", "no event in the ledger names a stage for this ticket")
