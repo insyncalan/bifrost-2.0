@@ -128,6 +128,37 @@ class Done3ForcePush(unittest.TestCase):
         self.assertEqual(out, [])
 
 
+class PushTagAndDeleteGaps(unittest.TestCase):
+    """P9a-02 gaps. Each test PINS PRESENT behaviour of Collector._push (not a new ruling)."""
+    def _push(self, ref, after, **extra):
+        from bifrost.collector import Collector
+        item = json.loads((FIX / "06_push.json").read_text())
+        item["payload"].update(ref=ref, after=after, **extra)
+        out = []
+        Collector(out.append).ingest(item)
+        return out
+
+    def test_tag_delete_is_ignored(self):
+        """Pins present behaviour: a tag push with deleted=true gives no event."""
+        self.assertEqual(self._push("refs/tags/v1.3.2", "0" * 40, deleted=True), [])
+
+    def test_branch_delete_is_ignored(self):
+        """Pins present behaviour: a branch push with deleted=true gives no event."""
+        self.assertEqual(self._push("refs/heads/row-1712-x", "0" * 40, deleted=True), [])
+
+    def test_forced_or_moved_tag_is_a_second_tag_created(self):
+        """Pins present behaviour: an existing tag moved (forced) to a new sha gives a new TAG_CREATED keyed by tag and sha; the forced flag is not read."""
+        from bifrost.collector import Collector
+        item = json.loads((FIX / "06_push.json").read_text())
+        out = []
+        c = Collector(out.append)
+        for after, forced in ((H1, False), (H2, True), (H2, True)):
+            item["payload"].update(ref="refs/tags/v1.3.2", after=after, forced=forced)
+            c.ingest(json.loads(json.dumps(item)))
+        self.assertEqual([(e["name"], e["head_sha"], e["evidence"]) for e in out], [("TAG_CREATED", H1, "v1.3.2"), ("TAG_CREATED", H2, "v1.3.2")])
+        self.assertNotIn("forced", out[1])
+
+
 class Done4LateOlderRun(unittest.TestCase):
     def test_older_run_arriving_late_does_not_replace_newer(self):
         out, c = replay(stream())
