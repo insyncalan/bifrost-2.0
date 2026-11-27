@@ -5,7 +5,7 @@ Ordered 27-11 12:3x: "draft the P11 done list + cutover rehearsal steps that nee
 Nothing in this file changes a live box, a cron, the board, a token or the old ledger. Every command below runs on files the caller names. Steps marked LIVE are listed so the order is whole; they are not run from this file and each names who runs it.
 
 ## Read this first: two points that are not mine to settle
-1. The plan (P11) and the design ("Not in Bifrost 2.0") cut the cutover rehearsal and the engine shadow run. What is kept is the Dum-E switch from Keeper in shadow (P9b). The steps here are therefore checks on files and one drill on a scratch ledger, not a rehearsal of the live cutover. If a full rehearsal is wanted, that reverses the design line and is not decided here.
+1. The plan (P11) and the design ("Not in Bifrost 2.0") cut the cutover rehearsal and the engine shadow run. What is kept is the Dum-E switch from Keeper in shadow (P9b). The steps here are therefore checks on files and one drill on a scratch ledger, not a rehearsal of the live cutover. If a full rehearsal is wanted, that reverses the design line and is not decided here. One exception is ruled (27-11, relayed by the head 19:41 and 19:55): the release-cut rehearsal of P8 D8 with a non-v tag, which never publishes; it is not a rehearsal of this cutover.
 2. The 7 days are P9b's done line ("7 days of shadow with 0 unexplained diffs"). P11 needs P9b, so the cutover waits for it; this file gives the check, not the days.
 
 ## A. Before the day (no live change)
