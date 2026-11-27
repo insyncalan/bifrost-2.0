@@ -1,0 +1,38 @@
+{
+ "key": "5e30953fee483ffe9ddc066c",
+ "op": "pr.get",
+ "repo": "insyncalan/clark",
+ "target": "2477",
+ "requester": "jarvis",
+ "reason": "",
+ "mode": "live",
+ "attempts": 1,
+ "status": "done",
+ "detail": {
+  "pr": {
+   "number": 2477,
+   "title": "Row 1543: AP4 published file shows nothing late (slices 1-6 + AP4d)",
+   "state": "open",
+   "draft": false,
+   "head_sha": "51ee10bbe171911ed0fe2f2b97fc5b2ad8db0d2d",
+   "head_ref": "team-stark-1543-ap4",
+   "base_ref": "main",
+   "mergeable": false,
+   "mergeable_state": "dirty",
+   "created_at": "2026-11-26T09:00:11Z",
+   "labels": [],
+   "updated_at": "2026-11-27T08:15:29Z",
+   "closed_at": null,
+   "merged_at": null,
+   "merge_commit_sha": null,
+   "html_url": "https://github.com/insyncalan/clark/pull/2477",
+   "merged": false,
+   "body_len": 9296,
+   "store": "pr.clark.2477"
+  },
+  "store": "pr.clark.2477"
+ },
+ "ts": 1795803123,
+ "ms": 578,
+ "gh_calls": 1
+}
