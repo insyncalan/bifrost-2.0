@@ -1,0 +1,55 @@
+{
+ "phase": "P9b seed: rows in work",
+ "contract": "answer of 27-11-2026 ~14:40, as relayed 14:44: \"seed change yes\" (rows in work with release none seeded into the shadow ledger, events dated by the old row's time; for the shadow only); one missed item fails the job",
+ "rule": "only passes and checked change, by a checker; an item is never edited or removed",
+ "items": [
+  {
+   "id": "S1",
+   "what": "A row in work (old stage 2 to 6) with release none is seeded at its new stage, no release in its state",
+   "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_a_row_in_work_with_release_none",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S2",
+   "what": "A row not in work with release none, and a release that is neither real nor none, is still skipped and listed",
+   "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_a_row_not_in_work",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S3",
+   "what": "Each seeded event is dated by the old row's time; the ticket's since is that time",
+   "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_each_seeded_event_is_dated",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S4",
+   "what": "A row time that is no usable time, or ahead of now, is dated now and named in a 'dated now' line",
+   "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_a_row_time_that_is_no_time",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S5",
+   "what": "Seeding again adds nothing; a row that moved adds one event at its new time",
+   "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_seeding_again_adds_nothing",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S6",
+   "what": "A dry run counts the rows in work and writes nothing",
+   "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_a_dry_run_counts",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
