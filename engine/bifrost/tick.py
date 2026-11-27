@@ -13,13 +13,13 @@ Exit 0, or 2 when a step could not run (the step says why; the steps after it st
 
 LIMITS: the caller fetches the clone and gathers the facts files and the tests file first; nothing here reads GitHub. One tick at a time is the caller's
 part (flock in the clock's line: docs/p3-clock/install.md). The ledger decides with the gateway's default. An escalation dated before a 04:00 but taken in
-after that day's feed was written is not in the feed. A feed is written for the latest 04:00 only: a day the clock missed whole has no feed."""
+after that day's feed was written is not in the feed. A feed is written for the latest 04:00 only: a day the clock missed whole has no feed. A facts
+file that can never be checked stays in its folder and the tick is exit 2 every hour until someone takes the file away."""
 import contextlib
 import datetime
 import io
 import json
 import os
-import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -33,8 +33,12 @@ def _quiet(fn, args):
     """Run one of the package's commands with its output kept. -> (exit, what it said on stderr, shortened)."""
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = fn(args)
-    return code, err.getvalue().strip()[:500], len([x for x in out.getvalue().splitlines() if x.strip()])
+        try:
+            code = fn(args)
+        except Exception as e:                                         # a command that raised could not run: said, never raised past the tick
+            code = 2
+            print(f"{type(e).__name__}: {e}"[:300], file=sys.stderr)
+    return code if code in (0, 1, 2) else 2, err.getvalue().strip()[:500], len([x for x in out.getvalue().splitlines() if x.strip()])
 
 
 def take_in(ledger, now):
@@ -60,9 +64,16 @@ def checks(ledger, now, facts, pre_ci):
             if code == 2:
                 said.append(f"{what}/{f.name}: {err}"[:300])
                 continue
-            done.mkdir(parents=True, exist_ok=True)
-            os.replace(f, done / f"{what}-{now}-{f.name}")
-    return {"exit": 2 if counts["could_not_run"] else 0, **counts, **({"said": said} if said else {})}
+            try:                                                       # checked and queued; a file that cannot be put away is checked again at the next tick
+                done.mkdir(parents=True, exist_ok=True)                # (the outbox then answers "duplicate": the ledger holds the check once)
+                to, n = done / f"{what}-{now}-{f.name}", 0
+                while to.exists():
+                    n += 1
+                    to = done / f"{what}-{now}-{n}-{f.name}"
+                os.replace(f, to)
+            except OSError as e:
+                said.append(f"{what}/{f.name}: checked, not put away: {type(e).__name__}: {e}"[:300])
+    return {"exit": 2 if said else 0, **counts, **({"said": said} if said else {})}
 
 
 def swept(ledger, now, repo, bundles, tests):
@@ -78,7 +89,10 @@ def feed(ledger, now, feeds):
     if out.exists():
         return {"exit": 0, "file": str(out), "written": False}
     out.parent.mkdir(parents=True, exist_ok=True)
-    return {"exit": 0, "file": str(out), "written": True, "lines": sweep.retro_feed(ledger, cut, out)}
+    part = out.with_name(out.name + ".part")                           # whole or not there: a tick that died while writing leaves no feed behind
+    lines = sweep.retro_feed(ledger, cut, part)
+    os.replace(part, out)
+    return {"exit": 0, "file": str(out), "written": True, "lines": lines}
 
 
 def main(argv=None):
@@ -89,6 +103,8 @@ def main(argv=None):
         ledger, now = plain[0], int(opts["--now"]) if "--now" in opts else int(time.time())
         if not os.path.isfile(ledger):
             raise ValueError(f"the ledger file {ledger} is not there")
+        if not 0 < now < 10 ** 11:                                  # the year 5138: far past any clock, well inside what a date can hold
+            raise ValueError(f"--now {now} is not a time a clock can show")
     except ValueError as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         return 2
@@ -100,9 +116,12 @@ def main(argv=None):
         plan.append(("retro feed", lambda: feed(ledger, now, opts["--feeds"])))
     steps = []
     for name, step in plan:
+        if name == "retro feed" and any(s["exit"] for s in steps if s["step"] == "take in"):
+            steps.append({"step": name, "exit": 2, "said": "not written: a take-in of this tick could not run, the feed would miss what waits"})
+            continue
         try:
             steps.append({"step": name, **step()})
-        except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, dume.Refused) as e:
+        except Exception as e:                                         # whatever a step raises is said in the line; the steps after it still run
             steps.append({"step": name, "exit": 2, "said": f"{type(e).__name__}: {e}"[:500]})
     code = 2 if any(s["exit"] for s in steps) else 0
     print(json.dumps({"now": now, "time_dubai": datetime.datetime.fromtimestamp(now, sweep.DUBAI).strftime("%d-%m-%Y %H:%M"), "exit": code, "steps": steps}, sort_keys=True, ensure_ascii=False))

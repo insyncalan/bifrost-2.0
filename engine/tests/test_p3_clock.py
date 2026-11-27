@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -124,6 +125,51 @@ class Clock(unittest.TestCase):
         self.assertEqual(code, 2, said)
         self.assertEqual({s["step"]: s["exit"] for s in said["steps"] if s["step"] == "sweep"}, {"sweep": 2})
         self.assertIn("HOLD_SET", [k for k, _ in self.events()])                                 # what waited was taken in all the same
+
+    def exit_facts(self, name, head):
+        self.file("facts/exit/%s.json" % name, {"ticket": "1712", "head": head, "base_sha": self.base, "ready_for_qa": {"head": head, "pr": 2500, "ticket": "1712"},
+                                                "named_tests": NAMED, "tests_in_change": NAMED, "base_run": {"sha": self.base, "results": {t: "fail" for t in NAMED}},
+                                                "scan": {"head": head, "result": "clean"}})
+        self.file("pre-ci/%s.json" % head, {"head": head, "result": "pass"})
+
+    def test_a_file_no_step_can_read_does_not_stop_the_clock(self):
+        """Own review 1: a facts file of 100000 "[" raised past every step: no summary line, and the same again at every later tick."""
+        Path(self.at("facts", "exit")).mkdir(parents=True)
+        Path(self.at("facts", "exit", "bad.json")).write_text("[" * 100000)
+        code, said = self.run_tick(T0)
+        self.assertEqual((code, {s["step"]: s["exit"] for s in said["steps"]}["build"]), (2, 2), said)
+        self.assertIn("BUILD_PROGRESS_MEASURED", [k for k, _ in self.events()])                  # the sweep and the take-in after it ran all the same
+
+    def test_no_feed_is_written_by_a_tick_that_could_not_take_in(self):
+        """Own review 2: the feed was written empty by a tick whose take-in failed, and never written again."""
+        from unittest import mock
+        cut = self.sweep.feed_cut(T0)
+        self.run_tick(cut - 60)
+        before = set(os.listdir(self.at("feeds")))
+        with mock.patch.object(self.tick, "take_in", side_effect=sqlite3.OperationalError("database is locked")):
+            code, said = self.run_tick(cut + 60)
+        self.assertEqual((code, [s for s in said["steps"] if s["step"] == "retro feed"][0]["exit"]), (2, 2), said)
+        self.assertEqual(set(os.listdir(self.at("feeds"))), before)
+        self.run_tick(cut + H)
+        self.assertEqual(len(set(os.listdir(self.at("feeds"))) - before), 1)                     # the next tick that takes in writes it
+
+    def test_a_checked_file_that_cannot_be_put_away_keeps_the_counts_and_the_other_files(self):
+        """Own review 4: one failed move dropped the step's counts and left the files after it unchecked."""
+        self.exit_facts("a", "a" * 40)
+        self.exit_facts("b", "b" * 40)
+        Path(self.at("facts", "done")).write_text("in the way")
+        code, said = self.run_tick(T0)
+        step = [s for s in said["steps"] if s["step"] == "build"][0]
+        self.assertEqual((code, step["exit"], step["passed"]), (2, 2, 2), said)
+        self.assertEqual([b["result"] for k, b in self.events() if k == "BUILD_EXIT_CHECKED"], ["pass", "pass"])       # both checked, both in the ledger
+
+    def test_a_time_no_clock_can_show_is_refused_before_anything_is_written(self):
+        """Own review 5: --now 10**18 ran every step, wrote the ledger with that time, then raised with no summary line."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = self.tick.main([self.path, "--now", str(10 ** 18), "--repo", self.repo, "--bundles", self.at("bundles")])
+        self.assertEqual((code, out.getvalue()), (2, ""))
+        self.assertEqual([k for k, _ in self.events()], ["TICKET_CREATED", "BRANCH_CREATED"])
 
 
 if __name__ == "__main__":
