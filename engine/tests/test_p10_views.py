@@ -424,6 +424,46 @@ class P10Views(Case):
             self.assertIn("cannot read %s %s" % (flag, junk), p.stdout)
 
     @unittest.skipUnless(os.path.exists(STAND_IN), "stand-in %s absent (too large for a fixture, 152 KB; the real tower file is not on this box)" % STAND_IN)
+    def test_side_by_side_only_one_of_old_and_new_given_is_exit_2_with_the_usage_and_no_traceback(self):
+        """Survivor of the read of #103 (845a7308): 'not old_p or not new_p' made an 'and' crashed in realpath(None) and no test saw it."""
+        po, pn, new = self.two_files()
+        for args in (("--old", str(po)), ("--new", str(pn)), ("--old", str(po), "--rows", "3")):
+            p = self.sbs(*args)
+            self.assertEqual(p.returncode, 2, (args, p.stdout, p.stderr))
+            self.assertIn("usage", p.stdout.lower(), args)
+            self.assertNotIn("Traceback", p.stdout + p.stderr, args)
+
+    def test_side_by_side_a_row_that_only_the_old_view_holds_is_a_difference_exit_1_never_a_crash(self):
+        """Survivor of the read of #103: 'r[side] is not None' made 'True' and no test had a row on ONE side only."""
+        keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
+        po, pn, new = self.two_files(keep)
+        doc = json.loads(pn.read_text())
+        for k, v in doc["rels"].items():
+            doc["rels"][k] = [r for r in v if r["id"] != keep[1]]
+        pn.write_text(json.dumps(doc))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 1, (p.stdout, p.stderr))
+        self.assertNotIn("Traceback", p.stdout + p.stderr)
+        self.assertRegex(p.stdout, r"%s\s+DIFF\s+id" % keep[1])
+        self.assertIn("3 rows compared, 1 with a difference", p.stdout)
+
+    def test_side_by_side_not_checked_names_at_most_the_first_five_rows_that_lack_a_core_field_in_row_order(self):
+        """Survivor of the read of #103: 'lacking[:5]' became '[:1]' and no test saw the cap or the order."""
+        ids = sorted(self.rows(self.vb.build_release(self.db, now=T0)))
+        self.assertGreaterEqual(len(ids), 7)
+        keep = ids[:7]
+        po, pn, new = self.two_files(keep)
+        doc = json.loads(po.read_text())
+        for v in doc["rels"].values():
+            for r in v:
+                r.pop("owner", None)
+        po.write_text(json.dumps(doc))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "7")
+        self.assertEqual(p.returncode, 2, (p.stdout, p.stderr))
+        said = [i for i in keep if "old row %s lacks owner" % i in p.stdout]
+        self.assertEqual(said, keep[:5], p.stdout)
+        self.assertEqual(p.stdout.count(" lacks "), 5, p.stdout)
+
     def test_side_by_side_of_20_rows_runs_on_the_stand_in_release_json_of_real_size(self):
         copy = os.path.join(self.tmp.name, "stand-in-copy.json")                                 # the same file as --old and --new is refused (compares nothing): a copy proves only that it parses
         shutil.copy(STAND_IN, copy)

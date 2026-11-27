@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import views_build  # noqa: E402
 
 
-CORE = ("id", "title", "stage", "owner", "pr", "release")          # a compared row without these on either side says nothing: not checked
+CORE = ("title", "stage", "owner", "pr", "release")          # a compared row without these on either side says nothing: not checked. No "id": a row without one never reaches here (views_build._by_id keys on it, so it is exit 2 "cannot compare")
 FLAGS = ("--old", "--new", "--rows")
 
 
