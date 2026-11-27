@@ -126,8 +126,8 @@ def queue_again_orders(ledger):
                 held.add(r.get("order_key"))
         out = []
         for t, b in con.execute("SELECT ticket, body FROM event_log WHERE kind = 'MERGE_INTERRUPTED' ORDER BY id").fetchall():
-            st = con.execute("SELECT stage, work_state FROM ticket_state WHERE ticket = ?", (t,)).fetchone()
-            order = merge_path.requeue_order(dict(json.loads(b), ticket=t), {"state": str(st[0]), "work": st[1]} if st else {}, held)
+            st = con.execute("SELECT stage, work_state, sub_state FROM ticket_state WHERE ticket = ?", (t,)).fetchone()
+            order = merge_path.requeue_order(dict(json.loads(b), ticket=t), {"state": "4R" if st[2] == "rework" else str(st[0]), "work": st[1]} if st else {}, held)
             if order:
                 held.add(order["key"])                                 # the same interruption twice in the ledger is one order
                 out.append(order)

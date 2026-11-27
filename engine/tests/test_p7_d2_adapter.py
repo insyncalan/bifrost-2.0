@@ -1,6 +1,6 @@
 """P7 D2 adapter: bifrost/gh_dume.py DumeGh(transport) is the `gh` of the QUEUE_AGAIN executor (pr, comments_of, edit_comment) on Dum-E requests, and bifrost/tick_cli.py
 starts the tick with it ONLY when the flag --executor-live is given. The transport here is a FAKE (op, args) -> Dum-E result: no Dum-E call, no GitHub call, the real transport is never called.
-Dum-E ops used: pr.get (READ, exists), issue.comments.list (READ, exists), issue.comment.edit (WRITE, exists in dume_queue.py, allowed for jarvis and wanda only).
+Dum-E ops used: pr.get (READ, exists), issue.comments.list (READ, exists), issue.comment.edit (WRITE, exists in dume_queue.py, allowed for two named roles only).
 The reply shapes are the REAL Dum-E ones as reported (not read here, not run live): pr.get detail {pr:{state, head_sha, merged, mergeable, ...}}, issue.comments.list detail {count, ids, last:[{id, user, body, ...}]}."""
 import contextlib
 import io
