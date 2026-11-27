@@ -8,80 +8,120 @@
    "what": "A row in work (old stage 2 to 6) with release none is seeded at its new stage, no release in its state",
    "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_a_row_in_work_with_release_none",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5 (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:06 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "S2",
    "what": "A row not in work with release none, and a release that is neither real nor none, is still skipped and listed",
    "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_a_row_not_in_work",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5 (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:06 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "S3",
    "what": "Each seeded event is dated by the old row's time; the ticket's since is that time",
    "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_each_seeded_event_is_dated",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5 (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:06 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "S4",
    "what": "A row time that is no usable time, or ahead of now, is dated now and named in a 'dated now' line",
    "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_a_row_time_that_is_no_time",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5 (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:06 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "S5",
    "what": "Seeding again adds nothing; a row that moved adds one event at its new time",
    "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_seeding_again_adds_nothing",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5 (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:06 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "S6",
    "what": "A dry run counts the rows in work and writes nothing",
    "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_a_dry_run_counts",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5 (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:06 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "S7",
    "what": "A row back at a stage it had, with the same time, is written again (own review 1)",
    "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_a_row_back_at_a_stage_it_had",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5 (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:06 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "S8",
    "what": "A row in work that lost its release keeps no old release in its state, and is then already there (own review 2)",
    "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_a_row_in_work_that_lost_its_release",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5 (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:06 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "S9",
    "what": "A row number twice in one file: the first is taken, the second listed (own review 7)",
    "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_a_row_number_twice",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5 (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:06 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "S10",
    "what": "A refused row is not counted as written nor named as dated now (own review 3, 6)",
    "command": "cd engine && python3 -m unittest tests.test_p9b_seed_in_work -k test_a_refused_row_is_not_counted",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5 (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:06 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   }
  ]
 }
