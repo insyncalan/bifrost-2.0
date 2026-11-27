@@ -318,6 +318,19 @@ class FromTheLedger(unittest.TestCase):
             got = cut_ready.epics_from_ledger(p, ["1"])
             self.assertEqual([(e["epic"], e["title"], [(x["row"], x["merged"]) for x in e["parts"]]) for e in got], [("1503", "Epic - 2 Features big", [("1", True), ("2", False)])])
 
+    def test_the_epic_split_event_of_the_epic_feed_pr_219_reads_as_the_epic_its_whole_parts_and_the_last_event_wins(self):
+        """The shadow event bifrost.feed.epic_events writes (PR 219): ticket column = the epic row as digit text, body {kind, epic: text, title, parts: [whole numbers], by}; built literally, not imported."""
+        t = "Epic - 3 Features split a big ticket"
+        first = {"kind": "EPIC_SPLIT", "epic": "1726", "title": t, "parts": [1727, 1728, 1729], "by": "lead-a"}
+        later = {"kind": "EPIC_SPLIT", "epic": "1726", "title": "Epic - 2 Features split smaller", "parts": [1727, 1728]}
+        shape = lambda got: [(e["epic"], e["title"], [(x["row"], x["merged"]) for x in e["parts"]]) for e in got]
+        with tempfile.TemporaryDirectory() as d:
+            p, q = os.path.join(d, "one.db"), os.path.join(d, "two.db")
+            self.write(p, [("EPIC_SPLIT", first, "1726")])
+            self.assertEqual(shape(cut_ready.epics_from_ledger(p, ["1727"])), [("1726", t, [("1727", True), ("1728", False), ("1729", False)])])
+            self.write(q, [("EPIC_SPLIT", first, "1726"), ("EPIC_SPLIT", later, "1726")])
+            self.assertEqual(shape(cut_ready.epics_from_ledger(q, ["1727"])), [("1726", "Epic - 2 Features split smaller", [("1727", True), ("1728", False)])])
+
     def test_a_ticket_and_a_body_epic_that_differ_as_text_raise_naming_the_rowid_and_equal_as_text_does_not(self):
         with tempfile.TemporaryDirectory() as d:
             q = self.bare(d, [("1503", "EPIC_SPLIT", {"epic": "1503", "parts": ["1"]}), ("1504", "EPIC_SPLIT", {"epic": "1505", "parts": ["1"]})])
