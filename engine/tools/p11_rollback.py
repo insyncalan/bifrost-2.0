@@ -92,7 +92,7 @@ def main(argv=None):
     print("C1 stop the clock (bifrost.tick, bifrost.hourly): LIVE, run by its owner, not run here")
     print(f"C2 put back {kept_db} -> {a.ledger} and {kept_bk} -> {a.ledger}.backup.jsonl")
     print("C3 checksum equals the one written down; selfcheck, verify-backup, rebuild exit 0")
-    print("C4 old ledger writable again, Keeper's cron restored: LIVE, run by Jarvis, not run here")
+    print("C4 old ledger writable again, Keeper's cron restored: LIVE, run by the Head, not run here")
     if bad:
         for b in bad:
             print(f"kept copy: {b}", file=sys.stderr)

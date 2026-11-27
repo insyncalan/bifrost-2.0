@@ -13,4 +13,4 @@ A cron line, one tick at a time, the summary line kept:
 Reading it: each line of `tick.jsonl` is one tick; `"exit": 2` names the step that could not run in `steps`. The retro feed of a day is
 `<feeds>/retro-<date>.jsonl`, written by the first tick after 04:00 Dubai.
 
-QUEUE_AGAIN executor (P7 D2): OFF. `python3 -m bifrost.tick_cli <the arguments above>` is the tick as it is. Only the extra flag `--executor-live` together with `--gh-repo OWNER/NAME` gives it Dum-E's gh (DumeGh, the `dume` CLI; the login must be jarvis or wanda for the edit). That flag is not part of the cron line above and is set nowhere; adding it is a live change.
+QUEUE_AGAIN executor (P7 D2): OFF. `python3 -m bifrost.tick_cli <the arguments above>` is the tick as it is. Only the extra flag `--executor-live` together with `--gh-repo OWNER/NAME` gives it Dum-E's gh (DumeGh, the `dume` CLI; the login must be one of the two logins Dum-E allows for the edit (see its allow list)). That flag is not part of the cron line above and is set nowhere; adding it is a live change.

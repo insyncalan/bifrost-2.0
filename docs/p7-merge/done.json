@@ -6,14 +6,14 @@
   {
    "id": "D1",
    "what": "green PR merged by Mergify at the tested sha: MERGED recorded with the merge sha",
-   "command": "cd engine && python3 -m unittest tests.test_p7_merge -k test_1",
+   "command": "cd engine && python3 -m unittest tests.test_p7_d1_tree tests.test_p7_d1_raw tests.test_p7_d1_replay",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
+   "passes": true,
    "checked": {
-    "head": "949bbd5",
-    "at": "27-11-2026 16:06 Dubai",
-    "output": "clark#2507 MERGED 2026-11-27T09:14:52Z by mergify[bot]; merge commit 3c797b05f32c7c3c7d83bc17eddf58d6f0bc548a tree 95fa41b53b95fad9cb1148f71d3a6f43bfbf08a4 == draft PR #2510 head cdaca924bdfee0f704b9bc0fe0680f66c2eb390c tree 95fa41b5...; draft Tests passed check-run 140414510208 (run 45968696742) success. clark#2515 MERGED 2026-11-27T11:52:35Z by mergify[bot]; merge commit d7648cf079a957ca855059f7174f4d2deffa1a8c tree 334c4f9bb453575174833b12482e80d38cde7c86 == last draft PR #2518 head 0e3ea8027ca1ab60f708b33f5ab2685792160354 tree 334c4f9b...; draft Tests passed check-run 140488431679 (run 45990880095) success. Earlier record: clark#2504 merge 3a411558, tree 03dd0c2b, run 45961955722.",
-    "reason": "NOT DONE end to end. Proved by real runs, read at 16:06 Dubai: Mergify merged clark#2507 (09:14:52Z) and clark#2515 (11:52:35Z) and in both the merge commit's TREE equals the tree of the merge-queue draft head that 'Tests passed' passed on (#2507/#2510, #2515/#2518); the merge sha is a new commit, not the tested sha. Not proved, checked in the code at origin/main 949bbd5: with the real collector the engine cannot yet see that: MERGED carries the merge commit's tree, but MERGIFY_RESULT/CI_RESULT on the draft carry no tree (collector.py: no 'tree' on check events; the draft's head, tree and conclusion arrive only inside MERGE_FACTS.queue, which merge_path does not read), so engine_events gives tested_sha None = outside_pipeline + sha_mismatch for a real Mergify merge. Flips to true when merge_path (or the collector) takes the tree of the draft's passed run from the draft facts and a replay of these real events gives MERGED with outside_pipeline false. The unit tests (test_1c) use the real values but hand-built events."
+    "head": "ed8b50d",
+    "at": "27-11-2026 17:21 Dubai",
+    "output": "cd engine && python3 -m unittest tests.test_p7_merge -k test_1: Ran 3 tests | OK. cd engine && python3 -m unittest tests.test_p7_d1_tree tests.test_p7_d1_raw tests.test_p7_d1_replay: Ran 16 tests | OK. Replay on the raw gateway reads (python3 -I tools/replay_p7_d1_raw.py ~/ag/handover/d1-real-27-11, 9 files, trees.json md5 58d8e9cc): MERGED clark#2507 merge 3c797b05f32c7c3c7d83bc17eddf58d6f0bc548a tree 95fa41b53b95fad9cb1148f71d3a6f43bfbf08a4 tested_sha cdaca924bdfee0f704b9bc0fe0680f66c2eb390c outside_pipeline false sha_mismatch false; MERGED clark#2515 merge d7648cf079a957ca855059f7174f4d2deffa1a8c tree 334c4f9bb453575174833b12482e80d38cde7c86 tested_sha 0e3ea8027ca1ab60f708b33f5ab2685792160354 outside_pipeline false sha_mismatch false. Hostile copy (tree of cdaca924 changed 95fa41b5 -> 05fa41b5): clark#2507 tested_sha null, outside_pipeline true, sha_mismatch true.",
+    "reason": "LIMIT: the raw replies carry no queue record; replay_p7_d1_raw.py BUILDS MERGE_FACTS.queue from the draft head (pr.get), the tree (trees.json, git rev-parse by the P7 lead 27-11 17:04) and the Tests passed check run's conclusion. So this proves the engine path on real raw reads of both merges, NOT that the collector's own MERGE_FACTS.queue path produces these facts: that stays NOT CHECKED until the collector's events for these merges are read. Earlier record (16:06 Dubai, head 949bbd5) of the same merges is replaced by this check. Checked by the reader of P7, not the builder; tick accepted by the lead in charge (WO-M25446, 27-11 17:11 Dubai). Spec change (command: tests.test_p7_merge -k test_1 -> the three D1 modules the checked text ran) approved by the lead in charge 27-11 17:27 Dubai (R2/R4)."
    }
   },
   {

@@ -1,0 +1,39 @@
+{
+ "phase": "P3 sweep, seeded tickets, follow-up",
+ "contract": "pins for the seed exemption of the stage-3 checks rule: the checks key half, no event after the seed, no end to the exemption (known limit), an empty seed key",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "F1",
+   "what": "a seeded ticket whose state holds a checks key ({}, None, []) is judged again (PIN of today's behaviour); a mutation that drops the checks half fails",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep_seeded_followup -k test_a",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "F2",
+   "what": "a seeded ticket with only the SEEDED event stays not checked at +1h, +2h, +4h",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep_seeded_followup -k test_b",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "F3",
+   "what": "known limit: after a BRANCH_CREATED / QA_FAILED / BUILD_EXIT_CHECKED cycle the seeded ticket is still exempt (nothing clears the seed key); a change that clears it fails this test on purpose",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep_seeded_followup -k test_c_known_limit",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "F4",
+   "what": "a seed key of {} or None counts as seeded (PIN)",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep_seeded_followup -k test_d",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
