@@ -32,7 +32,7 @@
   },
   {
    "id": "P9b-05",
-   "what": "Done 2: Keeper cron removed by Jarvis (housekeeping), one line to Alan",
+   "what": "Done 2: Keeper cron removed by the delegate (housekeeping), one line to the owner",
    "command": "none: no file check; a person removes the Keeper cron on the box",
    "expected": "the Keeper cron entry is gone, with the time and the one line to the plan owner",
    "passes": false,
