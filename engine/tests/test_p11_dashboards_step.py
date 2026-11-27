@@ -27,12 +27,17 @@ class DashboardsStep(unittest.TestCase):
         self.assertLess(rows.index(row), sign[0])                                                   # before Alan signs
         self.assertIn("Alan's tower dashboards", row)
         self.assertIn("Bifrost pipeline view", row)
-        self.assertRegex(row, r"\| (reader|Wanda|Jarvis)[^|]*\|\s*$")                               # a row names who runs it
+        self.assertTrue(row.endswith("| Jarvis names the runner, Wanda verifies |"), row)             # who runs it and who verifies (Wanda 27-11 15:31)
+        self.assertIn("checked against the ledger's own count", row)
+        self.assertIn("which page and which count", row)
 
     def test_the_step_is_live_and_run_by_none_of_this_repos_scripts(self):
         text = (DOCS / "steps.md").read_text(encoding="utf-8")
         self.assertIn("The tower dashboards and the pipeline view are LIVE changes", text.split("## LIMIT", 1)[1])
-        self.assertIn("## C. Rollback (before B7;", text)                                          # the rollback ends where the signature now is
+        self.assertIn("## C. Rollback (before B7;", text)
+        self.assertIn("After B7 there is no rollback", text)
+        self.assertIn("by eye against `dume` counts: NOT CHECKED by any script here", text.split("## LIMIT", 1)[1])
+        self.assertIn("Jarvis names the runner, Wanda verifies", text.split("## LIMIT", 1)[1])                                          # the rollback ends where the signature now is
 
     def test_the_done_list_has_the_new_item_unticked_and_the_old_items_alone(self):
         items = json.loads((DOCS / "steps-done.json").read_text(encoding="utf-8"))["items"]
