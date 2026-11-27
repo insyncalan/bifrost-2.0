@@ -292,20 +292,64 @@ def retro_feed(path, cut, out):
     return len(lines)
 
 
+def options(args, valued, flags=("--queue",)):
+    """The command line of a Bifrost script. -> (the plain arguments, {option: value}). ValueError: an option given twice, or one with no value (the next
+    option is not a value)."""
+    args, opts, plain = list(args), {}, []
+    while args:
+        a = args.pop(0)
+        if a not in valued and a not in flags:
+            plain.append(a)
+            continue
+        if a in opts:
+            raise ValueError(f"{a} is given twice")
+        if a in valued and (not args or args[0].startswith("--")):
+            raise ValueError(f"{a} needs a value")
+        opts[a] = True if a in flags else args.pop(0)
+    return plain, opts
+
+
+def queue(path, env, ts):
+    """Put one envelope in the outbox for Dum-E. ValueError when the outbox refuses it (the same id is there with other content): it is NOT queued."""
+    from . import dume                                                 # here, not at the top: this module only reads the ledger; the outbox is Dum-E's door
+    answer = dume.queue_out(path, env, ts)
+    if answer == "rejected":
+        raise ValueError(f"not queued: the outbox already holds {env.get('source')}:{env.get('source_id')} with other content (it is in the refused list)")
+    return answer
+
+
 def main(argv=None):
-    """python3 -m bifrost.sweep <ledger file> [--now SECONDS] [--rules FILE]: prints the envelopes, one a line, for Dum-E. Exit 0, or 2 when it could not run. No measuring
-    script is wired here yet (P5): a measure is "not checked"."""
+    """python3 -m bifrost.sweep <ledger file> [--now SECONDS] [--rules FILE] [--repo CLONE --bundles FOLDER [--tests FILE]] [--queue]: prints the envelopes, one a line,
+    for Dum-E. Exit 0, or 2 when it could not run. --repo: the Build measures are taken by script from that clone (bifrost/build.py; the caller fetches first);
+    --tests: a JSON object, ticket -> named tests passing (a ticket not in it, or no file: that measure is "not checked"). Without --repo a measure is "not checked".
+    --queue: each envelope is put in the outbox of the ledger file, where `python3 -m bifrost.dume <ledger file> replay` takes it in; a BUILD_STOPPED is carried
+    out first (its bundle is made in --bundles). Without --queue nothing is written anywhere and no bundle is made. An envelope the outbox refuses (the same hour
+    swept before with other numbers) is said on stderr, the rest are queued, and the exit is 2."""
     import time
-    args = list(sys.argv[1:] if argv is None else argv)
-    opts = {}
-    while len(args) >= 3 and args[-2] in ("--now", "--rules"):
-        opts[args[-2]] = args[-1]
-        args = args[:-2]
+    refused = []
     try:
-        if len(args) != 1:
-            raise ValueError("usage: python3 -m bifrost.sweep <ledger file> [--now SECONDS] [--rules FILE]")
-        for env in sweep(args[0], int(opts.get("--now", time.time())), rules=load(opts.get("--rules"))):
+        plain, opts = options(sys.argv[1:] if argv is None else argv, ("--now", "--rules", "--repo", "--bundles", "--tests"))
+        if len(plain) != 1 or ("--repo" in opts) != ("--bundles" in opts) or ("--tests" in opts and "--repo" not in opts):
+            raise ValueError("usage: python3 -m bifrost.sweep <ledger file> [--now SECONDS] [--rules FILE] [--repo CLONE --bundles FOLDER [--tests FILE]] [--queue]")
+        now, measure, carry = int(opts.get("--now", time.time())), None, None
+        if "--repo" in opts:
+            from . import build                                          # here, not at the top: build.py imports this module
+            counts = json.loads(Path(opts["--tests"]).read_text(encoding="utf-8")) if "--tests" in opts else {}
+            if not isinstance(counts, dict):
+                raise ValueError("--tests must hold a JSON object, ticket -> named tests passing")
+            measure = build.progress_measure(opts["--repo"], plain[0], lambda ticket: counts.get(str(ticket)))
+            carry = lambda env: build.carry_out(env, opts["--repo"], opts["--bundles"])
+        for env in sweep(plain[0], now, rules=load(opts.get("--rules")), measure=measure):
+            if opts.get("--queue"):
+                env = carry(env) if carry else env
+                try:
+                    queue(plain[0], env, now)
+                except ValueError as e:
+                    refused.append(str(e))
+                    continue
             print(json.dumps(env, sort_keys=True, ensure_ascii=False))
+        if refused:
+            raise ValueError("; ".join(refused))
     except (ValueError, OSError, sqlite3.Error) as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         return 2
