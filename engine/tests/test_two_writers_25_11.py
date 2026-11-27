@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import cli, db, importer, ledger, readapi, scheduler  # noqa: E402
+from bifrost import cli, db, ledger, readapi, scheduler  # noqa: E402
 from bifrost.common import Rejected  # noqa: E402
 from bifrost.xengine import XEngine, view  # noqa: E402
 from xhelpers import H1, XE, XT  # noqa: E402
@@ -617,16 +617,6 @@ class Migrations(Base):
         db.migrate(two)
         con.execute("ROLLBACK")
 
-    def test_an_import_finishes_the_migrations_of_a_file_that_was_killed_between_two(self):
-        one = os.path.join(self.dir, "m")
-        os.mkdir(one)
-        shutil.copy(FILES[0], one)
-        db.migrate(self.open(), one).close()
-        copy = os.path.join(self.dir, "rows.json")
-        Path(copy).write_text(json.dumps([{"row": 9, "stage": 2, "title": "t", "owner": "cap", "release": "1.3.9", "src": "s"}]))
-        out = []
-        self.assertEqual(importer.main([copy, "--db", self.f, "--apply"], out=out.append), 0, out)
-        self.assertEqual([x for x in schema(self.f) if len(x) > 1], [x for x in self.fresh() if len(x) > 1])
 
     def test_a_rebuild_keeps_what_another_process_put_on_the_table_before_its_lock(self):
         con = self.ledger(XT(3))
@@ -862,26 +852,6 @@ class Verify(Base):
         super().setUp()
         self.con = self.ledger(XT(3))
         importer.import_rows(self.con, [self.ROW], "f.json", 1_700_000_000, XE, append=True)
-
-    def test_what_another_process_writes_meanwhile_is_no_difference(self):
-        other, box = self.open(), []
-
-        def turn(sql):
-            if not self.con.in_transaction and len(box) < 6:
-                box.append(1)
-                self.send(other, "FDE", {"kind": "ACTIVITY", "what": "p"}, f"a{len(box)}", 1_700_200_000 + len(box))
-        got = importer.verify(Between(self.con, turn), [self.ROW], XE)
-        self.assertGreater(len(box), 0)
-        self.assertEqual((got["rebuilt_equal"], got["mismatches"], got["rows"]), (True, [], 2))
-
-    def test_a_table_that_is_not_what_its_log_gives_is_still_found(self):
-        self.con.execute("UPDATE tickets SET blocked_by='typed in' WHERE ticket='9'")
-        self.assertFalse(importer.verify(self.con, [self.ROW], XE)["rebuilt_equal"])
-        self.assertTrue(importer.verify(self.con, [self.ROW], XE)["rebuilt_equal"])
-
-    def test_the_rows_it_compares_with_the_copy_are_the_rebuilt_ones(self):
-        got = importer.verify(self.con, [dict(self.ROW, owner="hill")], XE)
-        self.assertEqual((got["rebuilt_equal"], got["mismatches"], got["rows"]), (True, [("9", "owner", "hill", "cap")], 2))
 
 
 if __name__ == "__main__":

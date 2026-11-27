@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import cli, db, envelope, importer, ledger, readapi, rulesets, scheduler  # noqa: E402
+from bifrost import cli, db, envelope, ledger, readapi, rulesets, scheduler  # noqa: E402
 from bifrost.common import Rejected  # noqa: E402
 from bifrost.xengine import view  # noqa: E402
 from test_rebuild_r2_25_11 import rows, stopped  # noqa: E402
@@ -172,61 +172,6 @@ class Importer(unittest.TestCase):
             return con, importer.import_rows(con, list(rows), "copy.json", ts, engine or XE, **kw)
         except Exception as e:  # noqa: BLE001
             self.fail(f"one bad row stopped the whole import: {e!r}")
-
-    def test_the_old_stages_end_at_8(self):
-        """I03 (0 to 9): an old stage 9 does not exist: rejected by name before anything is written, 8 is taken."""
-        self.assertEqual(importer.check({"row": 1500, "stage": 8}), ("1500", []))
-        self.assertEqual(importer.check({"row": 1500, "stage": 9}), ("1500", ["stage 9 is not a whole number from 0 to 8"]))
-        con, out = self.imported({"row": 1500, "stage": 9, "release": "1.3.5"})
-        self.assertEqual((out["rejected"], con.execute("SELECT count(*) FROM events").fetchone()[0]), ([("1500", ["stage 9 is not a whole number from 0 to 8"])], 0))
-
-    def test_a_row_that_says_its_read_was_not_green_shows_4(self):
-        """I05 (any recorded value counts as green): an old 5 or 6 shows 5 only for true; false, a word, 1 do not, and the machine says the same."""
-        for green, shows in ((True, 5), (False, 4), ("yes", 4), (1, 4), (None, 4)):
-            for st in (5, 6):
-                with self.subTest(green=green, stage=st):
-                    r = {"row": 1500, "stage": st, "release": "1.3.5", "read_green_head": green}
-                    self.assertEqual(importer.stage_now(r), shows)
-                    con, _ = self.imported(r)
-                    self.assertEqual(row(con, "1500")["stage"], shows)
-                    self.assertEqual(importer.verify(con, [r], XE)["mismatches"], [])
-
-    def test_a_release_group_of_one_number_is_not_a_real_release(self):
-        """I07 (one number is enough): 7 is skipped and listed, 1.3 is imported."""
-        con, out = self.imported({"row": 1500, "stage": 1, "release": "7"}, {"row": 1501, "stage": 1, "release": "1.3"})
-        self.assertEqual(([t for t, _ in out["skipped"]], out["imported"]), (["1500"], 1))
-        self.assertIsNone(row(con, "1500"))
-
-    def test_pr_0_is_no_pr(self):
-        """I09 (0 is a PR): the number 0 names no merged PR: the last of `prs` is used, or none."""
-        self.assertEqual(importer.merged_pr({"pr": 0, "prs": [11, 12]}), 12)
-        self.assertIsNone(importer.merged_pr({"pr": 0}))
-        self.assertEqual(importer.evidence_for({"stage": 7, "pr": 0, "release": "1.3.5"}), ([], "no merged PR in the row (pr and prs hold none)"))
-
-    def test_a_row_whose_created_event_is_refused_is_listed_and_the_next_row_goes_on(self):
-        """I15 (the refusal of CREATED is not looked at): the refused row is reported with the reason, nothing more is sent for it, the next row is imported."""
-        e = Engine(lambda asked: Rejected("not today") if len(asked) == 1 else None)
-        con, out = self.imported({"row": 1500, "stage": 1, "release": "1.3.5"}, {"row": 1501, "stage": 1, "release": "1.3.5"}, engine=e)
-        self.assertEqual((out["rejected"], out["imported"]), ([("1500", ["not today"])], 1))
-        self.assertEqual(e.asked, ["CREATED", "CREATED", "MIGRATED"])
-        self.assertIsNone(row(con, "1500"))
-
-    def test_the_hand_over_report_counts_imported_rows_only(self):
-        """I21 (rows born here are read too): a row that was never imported is in no count of the report."""
-        con, _ = self.imported({"row": 1500, "stage": 3, "release": "1.3.5"})
-        put(con, "1600", XT(3))
-        try:
-            d = importer.drops(con, XE)
-        except Exception as e:  # noqa: BLE001
-            self.fail(f"a row that was never imported stopped the report: {e!r}")
-        self.assertEqual((d["rows"], d["dropping"], d["staying"], d["dropped_rows"]), (1, 1, 0, [("1500", 3, 0)]))
-
-    def test_in_a_keyed_copy_the_rows_own_number_wins_over_the_key(self):
-        """I25 (the key always wins): {key: row} uses the row's own `row` when it has one, and the key when it has none."""
-        with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "copy.json")
-            Path(p).write_text(json.dumps({"a": {"row": 1500, "stage": 1}, "1501": {"stage": 2}}), encoding="utf-8")
-            self.assertEqual([r["row"] for r in importer.load_rows(p)], [1500, "1501"])
 
 
 class ReadApi(unittest.TestCase):

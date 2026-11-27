@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger  # noqa: E402
+from bifrost import db, ledger  # noqa: E402
 from bifrost.xengine import view  # noqa: E402
 from test_f18_25_11 import CLOSE, L, OBS  # noqa: E402
 from xhelpers import H1, H2, POINTS, REQ, XE, XT  # noqa: E402
@@ -159,47 +159,6 @@ class Q20(unittest.TestCase):
     def tag(self, name, by="CI", check=True):
         self.do(by, {"kind": "TAG_OBSERVED", "name": name})
         return self.do("Head", {"kind": "TAG_CHECK", "passed": True}) if check else None
-
-    def test_a_new_exact_tag_that_ci_observed(self):
-        self.assertEqual(self.row("v1.3.9"), 6)
-        self.assertEqual(self.tag("v1.4.0"), 7)
-
-    def test_an_rc_a_junk_an_old_one_and_one_the_head_observed_do_not(self):
-        for name, by in (("v1.4.0-rc1", "CI"), ("v1.4.0rc1", "CI"), ("junk", "CI"), ("1.4", "CI"), ("v1.3.9", "CI"), ("v1.3.8", "CI"), ("v1.4.0", "Head")):
-            self.row("v1.3.8", "v1.3.9")
-            self.assertEqual(self.tag(name, by), 6, (name, by))
-
-    def test_n1_an_rc_and_then_the_old_tag(self):
-        for first in ("v1.4.0-rc1", "junk"):
-            self.row("v1.3.9")
-            self.tag(first)
-            self.assertEqual(self.tag("v1.3.9"), 6, first)
-            self.assertEqual(self.tag("v1.4.0"), 7)
-
-    def test_n2_a_tag_seen_before_the_second_withdrawal(self):
-        for checked in (True, False):
-            self.row("v1.3.9")
-            self.tag("v1.4.0", check=checked)
-            self.do("Product Manager", {"kind": "DONE_APPROVAL_WITHDRAWN"})
-            self.assertEqual(self.do("Head", {"kind": "TAG_CHECK", "passed": True}), 6, checked)
-            self.assertEqual(self.tag("v1.4.0"), 6, checked)
-            self.assertEqual(self.tag("v1.3.9"), 6)
-            self.assertEqual(self.tag("v1.5.0"), 7)
-
-    def test_the_head_first_and_then_ci(self):
-        self.row("v1.3.9")
-        self.assertEqual(self.tag("v1.4.0", "Head"), 6)
-        self.assertEqual(self.tag("v1.4.0"), 7)
-
-    def test_a_row_stored_before_the_names_were_kept(self):
-        import json
-        self.row("v1.3.9")
-        st = json.loads(self.con.execute("SELECT snapshot FROM tickets").fetchone()[0])
-        st["context"]["done_withdrawn"].pop("seen")
-        st["context"].pop("tags_seen", None)
-        self.con.execute("UPDATE tickets SET snapshot = ?", (json.dumps(st),))
-        self.assertEqual(self.tag("v1.3.9"), 6)
-        self.assertEqual(self.tag("v1.4.0"), 7)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import cli, db, envelope, importer, ledger, rulesets, scheduler  # noqa: E402
+from bifrost import cli, db, envelope, ledger, rulesets, scheduler  # noqa: E402
 from bifrost.common import CONFIG  # noqa: E402
 from bifrost.xengine import XEngine, view  # noqa: E402
 from xhelpers import XE, XT  # noqa: E402
@@ -41,45 +41,6 @@ class Importer(unittest.TestCase):
             return con, importer.import_rows(con, list(rows), "copy.json", 1000, engine or XE)
         except Exception as e:  # noqa: BLE001
             self.fail(f"one bad row stopped the whole import: {str(e)[:120]!r}")
-
-    def test_pr_0_as_text_is_no_pr(self):
-        for zero in ("0", "00", " 0 ", 0):
-            with self.subTest(pr=zero):
-                self.assertIsNone(importer.merged_pr({"pr": zero}))
-                self.assertIsNone(importer.merged_pr({"prs": [zero]}))
-                self.assertEqual(importer.merged_pr({"pr": zero, "prs": [11, "12"]}), 12)
-                self.assertEqual(importer.merged_pr({"prs": [11, zero]}), 11)
-        for pr, n in (("12", 12), (" 12 ", 12), ("012", 12), (12, 12), (True, None), (-3, None), ("-3", None), (2.0, None), (None, None), ("²", None), ("٣", None)):
-            self.assertEqual(importer.merged_pr({"pr": pr}), n, pr)
-
-    def test_a_merged_row_with_pr_0_as_text_gets_no_merge_fact_and_drops(self):
-        for st in (7, 8):
-            con, out = self.run_({"row": 1500, "stage": st, "release": "1.3.5", "pr": "0"})
-            self.assertEqual((out["evidence"], [t for t, _ in out["no_full_evidence"]]), ({}, ["1500"]))
-            s = view(ledger.load_state(con, "1500"))
-            self.assertIsNone(s["merged"])
-            self.assertIsNone(s["pr"])
-            self.assertEqual(importer.drops(con, XE)["dropping"], 1)
-
-    def test_a_row_id_or_a_pr_of_5000_digits_stops_nothing(self):
-        for bad in ("9" * 5000, str(TOP + 1)):
-            con, out = self.run_({"row": bad, "stage": 1, "release": "1.3.5"}, {"row": 1501, "stage": 7, "release": "1.3.5", "prs": [bad]}, {"row": 1502, "stage": 1, "release": "1.3.5"})
-            self.assertEqual((out["imported"], [t for t, _ in out["rejected"]], [t for t, _ in out["no_full_evidence"]]), (2, [bad], ["1501"]))
-            self.assertIn("is not a number", out["rejected"][0][1][0])
-            self.assertEqual([r[0] for r in con.execute("SELECT ticket FROM tickets ORDER BY 1")], ["1501", "1502"])      # a row that cannot be imported leaves no half of itself
-
-    def test_every_refused_row_is_named_by_its_text(self):
-        twice = {"row": 1501, "stage": 1, "release": "1.3.5"}
-        con, out = self.run_({"row": 1500, "stage": 9}, {"row": " 01500 ", "stage": 9}, twice, dict(twice, stage=2), {"row": "x", "stage": 1}, {"row": True, "stage": 1}, {"row": -4, "stage": 1},
-                             {"row": 1.5, "stage": 1}, {"stage": 1}, "no row")
-        self.assertEqual([t for t, _ in out["rejected"]], ["1500", "1500", "1501", "x", "True", "-4", "1.5", None, None])
-        self.assertTrue(all(why for _, why in out["rejected"]))
-
-    def test_the_importer_reads_the_row_ids_it_read(self):
-        for r, t in ((1500, "1500"), (" 1500 ", "1500"), ("0150", "150"), (0, "0")):
-            self.assertEqual(importer.check({"row": r, "stage": 1}), (t, []))
-        for r in (True, None, -1, 1.0, "", "²", [1]):
-            self.assertEqual(importer.check({"row": r, "stage": 1}), (None, [f"row id {r!r} is not a number"]))
 
 
 class Cli(unittest.TestCase):

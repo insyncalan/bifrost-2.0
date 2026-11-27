@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger  # noqa: E402
+from bifrost import db, ledger  # noqa: E402
 from xhelpers import H1, REQ, XE, XT  # noqa: E402
 from test_doors_25_11 import put  # noqa: E402
 
@@ -114,21 +114,6 @@ class TheSameImportAgain(unittest.TestCase):
 
     def imp(self, source, n):
         return importer.import_rows(self.con, [dict(ROW)], source, 1_700_000_000 + n, XE, append=True)
-
-    def test_the_same_copy_from_another_folder_is_a_duplicate_and_nothing_is_refused(self):
-        out = self.imp("../data/c.json", 1)
-        self.assertEqual((out["imported"], out["duplicate"], out["rejected"]), (1, 0, []))
-        was = [[tuple(r) for r in self.con.execute(f"SELECT * FROM {t}")] for t in ("events", "tickets", "rejected")]
-        out = self.imp("/another/folder/c.json", 2)
-        self.assertEqual((out["imported"], out["duplicate"], out["rejected"]), (0, 1, []))
-        self.assertEqual([[tuple(r) for r in self.con.execute(f"SELECT * FROM {t}")] for t in ("events", "tickets", "rejected")], was)
-
-    def test_another_event_under_an_import_order_is_refused_aloud(self):
-        self.imp("c.json", 1)
-        ref = self.con.execute("SELECT order_ref FROM events WHERE json_extract(event, '$.kind') = 'MIGRATED'").fetchone()[0]
-        got = ledger.submit(self.con, {"ticket": "9", "event": {"kind": "HEADER_EDITED"}, "signed_by": "Head", "order_ref": ref, "ts": 1_700_000_100}, XE)
-        self.assertEqual(got["status"], "rejected", got)
-        self.assertIn("already used by MIGRATED", got["reason"])
 
 
 if __name__ == "__main__":

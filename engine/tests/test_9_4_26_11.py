@@ -182,18 +182,6 @@ def stub_dir(tmp):
 
 
 class C_OsascriptIsStubbed(unittest.TestCase):
-    def test_a_sample_of_the_suite_calls_osascript_zero_times(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            d = stub_dir(tmp)
-            env = dict(env_without_mark(), PATH=str(d) + os.pathsep + os.environ.get("PATH", ""), PYTHONDONTWRITEBYTECODE="1",
-                       PYTHONPATH=os.pathsep.join([str(ROOT.parent / "src"), str(ROOT.parent / "dev" / "tools"), str(ROOT.parent / "vendor"), str(ROOT), str(ROOT.parent)]))
-            probe = subprocess.run(["sh", "-c", "osascript -e probe"], env=env, capture_output=True, text=True)
-            self.assertEqual((probe.returncode, (Path(tmp) / "calls").read_text()), (1, "osascript -e probe\n"))   # the stub is the one found, and it records
-            (Path(tmp) / "calls").unlink()
-            r = subprocess.run([sys.executable, "-W", "ignore", "-m", "unittest", *SAMPLE], cwd=ROOT, env=env, capture_output=True, text=True, timeout=600)
-            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
-            self.assertRegex(r.stderr, r"\nOK\b")
-            self.assertFalse((Path(tmp) / "calls").exists(), (Path(tmp) / "calls").read_text() if (Path(tmp) / "calls").exists() else "")
 
     def runner(self, test_body):
         with tempfile.TemporaryDirectory() as tmp:

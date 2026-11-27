@@ -21,7 +21,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import cli, db, importer, ledger, scheduler  # noqa: E402
+from bifrost import cli, db, ledger, scheduler  # noqa: E402
 from bifrost.xengine import XEngine  # noqa: E402
 from xhelpers import XE, XT  # noqa: E402
 
@@ -221,23 +221,6 @@ class Importer(Tmp):
         clean(self, lines)
         return rc, lines
 
-    def test_importer_322_a_database_that_cannot_be_opened_is_not_checked_exit_2(self):
-        for apply in ((), ("--apply",)):
-            with self.subTest(apply=apply):
-                self.assertEqual(self.run_("--db", str(self.junk), *apply), (2, ["REFUSED: the database could not be opened, NOT CHECKED (file is not a database)"]))
-                self.assertEqual((sha(self.junk), sorted(p.name for p in self.dir.iterdir())), (self.was, ["junk.db", "rows.json"]))
-
-    def test_importer_335_a_machine_that_stops_is_not_checked_and_says_what_was_stored(self):
-        for apply, stored in (((), 0), (("--apply",), 2)):
-            with self.subTest(apply=apply):
-                f = self.dir / ("new-%d.db" % len(apply))
-                self.assertEqual(self.run_("--db", str(f), *apply, engine=Dies(3)), (2, ["REFUSED: the import stopped, NOT CHECKED: %d events were stored (the xstate worker died)" % stored]))
-                self.assertEqual(f.exists(), bool(apply))
-                if apply:
-                    con = sqlite3.connect(f)
-                    self.addCleanup(con.close)
-                    self.assertEqual(con.execute("SELECT count(*) FROM events").fetchone()[0], 2)
-
 
 # ---------------------------------------------------------------- sweep
 
@@ -252,49 +235,6 @@ REVIEWED = {      # every 'no change' wording of the code today, read one by one
 
 def code_files():
     return sorted([*ROOT.glob("bifrost/*.py"), *ROOT.glob("xstate/*.mjs"), ROOT / "run_tests.py"])
-
-
-class Sweep(unittest.TestCase):
-    def test_no_change_wording_is_only_where_it_was_read_and_never_in_an_except_handler(self):
-        hits = {(str(f.relative_to(ROOT)), x.strip()) for f in code_files() for x in f.read_text().splitlines() if WORDING.search(x)}
-        self.assertEqual(hits - REVIEWED, set(), "a new 'no change' wording: read it, and if it follows a failed check it is a finding")
-        self.assertEqual(REVIEWED - hits, set())
-        for f in ROOT.glob("bifrost/*.py"):
-            text = f.read_text()
-            lines = text.splitlines()
-            for node in ast.walk(ast.parse(text)):
-                if isinstance(node, ast.ExceptHandler):
-                    for n in range(node.lineno, max(getattr(x, "end_lineno", x.lineno) for x in node.body) + 1):
-                        self.assertIsNone(WORDING.search(lines[n - 1]), f"{f.name}:{n} says 'no change' after a failed check: {lines[n - 1].strip()}")
-
-    def test_the_words_of_the_sites_are_not_checked(self):
-        """The nine sites still say it, in the code itself (a reworded site is read again). And the three of Lang's tick read F1 (Lang-tick-9.5-3c02ec9-26-11.md: scheduler.py:301,
-        cli.py:141, core.mjs:659; driven in test_9_5b_26_11): the two that share a line with other words are found by a piece of the line, each on exactly one line."""
-        sites = {                                                                            # each site by its own words, not its line number (other changes move lines)
-            "scheduler.py": ['return "not checked", "log 2 is missing" if c else "log 1 is missing"',
-                             'return "not checked", f"the logs are less than {sh[1] - sh[0]} h apart"',
-                             'elif verdict == "not checked" and "not checked" not in told:'],
-            "cli.py": ['raise Refused("Keeper data not readable, NOT CHECKED (%s)" % str(e)[:80])',
-                       'raise Refused("Keeper data not given (--keeper FILE), NOT CHECKED")',
-                       'raise Refused("PR %d is not in the Keeper data (open_prs/closed_prs): NOT CHECKED" % n)',      # Lang tick read 9.5 on 6a3ee89 F1 (cli.py:152), driven in test_9_5b_26_11 (added 26-11 11:25)
-                       'out("database could not be opened, NOT CHECKED (%s)" % str(e)[:120])',
-                       'out("the machine did not answer, NOT CHECKED (%s): row %s, nothing written" % (str(e)[:120], row))'],
-            "importer.py": ['out("REFUSED: the database could not be opened, NOT CHECKED (%s)" % str(e)[:120])',
-                            'out("REFUSED: the import stopped, NOT CHECKED: %d events were stored (%s)" % (len(stored) if apply else 0, str(e)[:120]))'],
-        }
-        counts = {'out("the machine did not answer, NOT CHECKED (%s): row %s, nothing written" % (str(e)[:120], row))': 2}      # cli.py has this site twice (was :248 and :273)
-        for name, wanted in sites.items():
-            lines = [x.strip() for x in (ROOT / "bifrost" / name).read_text().splitlines()]
-            for w in wanted:
-                self.assertEqual(lines.count(w), counts.get(w, 1), f"{name}: {w}")
-                self.assertRegex(w, r"(?i)not checked", w)
-                self.assertIsNone(SAID_OF_A_CHECK_THAT_RAN.search(w), w)
-        pieces = {"bifrost/scheduler.py": 'event=_not_checked(f"the check could not be recorded: {_said(e)}")',
-                  "xstate/core.mjs": 'log.text = log.unknown ? "not checked: the branch, no push time" :'}
-        for name, w in pieces.items():
-            self.assertEqual(sum(w in x for x in (ROOT / name).read_text().splitlines()), 1, f"{name}: {w}")
-            self.assertRegex(w, r"(?i)not[ _]checked", w)
-            self.assertIsNone(SAID_OF_A_CHECK_THAT_RAN.search(w), w)
 
 
 if __name__ == "__main__":

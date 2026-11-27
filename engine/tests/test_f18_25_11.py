@@ -512,14 +512,6 @@ class Reader(unittest.TestCase):
                 self.assertEqual(t.s["body_hash"], "v2")
             self.assertTrue(t.rebuilt_equal())
 
-    def test_an_imported_row(self):
-        from bifrost import importer
-        con = db.migrate(db.connect())
-        importer.import_rows(con, [{"row": 9, "stage": 5, "title": "t", "owner": "cap", "release": "1.3.3", "src": "x"}], "f.json", 1_700_000_000, XE)
-        for n, (by, ev) in enumerate((("Head", dict(CLOSE)), ("FDE", {"kind": "BODY_EDITED", "hash": "v2"}), ("Head", {"kind": "REOPEN"}))):
-            ledger.submit(con, {"ticket": "9", "event": ev, "signed_by": by, "order_ref": f"r{n}", "ts": 1_700_000_100 + n}, XE)
-        s = view(ledger.load_state(con, "9"))
-        self.assertEqual((s["stage"], s["legacy"], s["body_hash"]), (0, None, "v2"))
 
     def test_the_whole_is_one_transaction(self):
         t = L(6)

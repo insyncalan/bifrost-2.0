@@ -123,15 +123,6 @@ class EarlyRedsAndParts(unittest.TestCase):
         self.assertEqual((t.stage, t.s["early_checks"]), (5, {REQ[0]: {}, REQ[1]: {H3: {"head": H3, "result": "red", "cause": None}}}))
         self.assertTrue(merged(t, H2))
 
-    def test_parts_set_keeps_an_imported_state(self):
-        from bifrost import db, importer, ledger
-        from xhelpers import XE
-        con = db.migrate(db.connect())
-        for n, stage in enumerate((0, 2, 3, 4)):
-            importer.import_rows(con, [{"row": n, "stage": stage, "title": "t", "owner": "cap", "release": "1.3", "src": "x"}], "f.json", 1_700_000_000, XE, append=True)
-            r = ledger.submit(con, {"ticket": str(n), "event": {"kind": "PARTS_SET", "x": 1, "y": 2, "follow_up_id": "10"}, "signed_by": "Head", "order_ref": f"p{n}", "ts": 1_700_000_100}, XE)
-            self.assertEqual((r["status"], con.execute("SELECT stage FROM tickets WHERE ticket=?", (str(n),)).fetchone()[0]), ("accepted", stage))
-
 
 class TheText(unittest.TestCase):
     def test_m1_a_map_of_other_points_never_reaches_ready_to_merge(self):

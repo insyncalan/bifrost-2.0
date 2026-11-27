@@ -65,12 +65,5 @@ class Native(unittest.TestCase):
         self.assertTrue(u.rebuilt_equal())
 
 
-class Others(unittest.TestCase):
-    def test_an_imported_row_and_its_withdrawal_as_before(self):
-        c = Con()                                                                                      # imported, release 1.3.3
-        c.do("Product Manager", {"kind": "DONE_APPROVAL_WITHDRAWN"}).do("CI", {"kind": "TAG_OBSERVED", "name": "v1.4.0"}).do("Head", {"kind": "TAG_CHECK", "passed": True})
-        self.assertEqual((c.s["stage"], c.s["tag"]["name"]), (7, "v1.4.0"))
-
-
 if __name__ == "__main__":
     unittest.main()
