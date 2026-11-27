@@ -18,11 +18,13 @@ import time
 import urllib.error
 import urllib.request
 
-from . import dume, drift_job, github_lines, live_reads, merged, shadow_sink
+from . import dume, drift_job, github_lines, live_reads, merged, seed, shadow_sink
 from .collector import _DRAFT_TITLE, MAX_FILES, MERGIFY_BOT, Collector, EtagPoller, rest_pr_item
 from .merge_path import COMBINED
 
 API = "https://api.github.com"
+KEEPER_ROWS_MAX_AGE = 2 * 3600      # a Keeper rows file older than this counts as unread (NOT CHECKED), never as the current ledger
+SHADOW_NOTE = "shadow map = the seeded ledger rows as they are, not a replay of the events"
 MERGE_RETRY_HOURS = 24      # a merge whose facts were not read whole is read again each hour this long, then left as it is
 QUEUE_REF = "mergify/merge-queue/"
 MAX_PAGES = 50       # 5000 cards: beyond it the board is NOT CHECKED, not cut
@@ -246,6 +248,19 @@ class Transport:
         return github_lines.handed_on(facts)
 
 
+def read_keeper_rows(path, now):
+    """{ticket: stage as text} from a `ledger.py list --json` file of the old ledger (seed.read_rows, seed.new_stage); None when there is no path, the file is missing, unreadable, or older than KEEPER_ROWS_MAX_AGE."""
+    if not path:
+        return None
+    try:
+        if now - os.path.getmtime(path) > KEEPER_ROWS_MAX_AGE:
+            return None
+        rows = seed.read_rows(path)
+        return {str(r["row"]).strip(): str(seed.new_stage(r)) for r in rows if isinstance(r, dict) and r.get("row") is not None and r.get("stage") is not None}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
 def main(argv=None, http=urllib_http, env=None, now=time.time):
     env = os.environ if env is None else env
     ap = argparse.ArgumentParser(prog="bifrost-hourly", description=__doc__.split("\n")[0])
@@ -256,6 +271,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
     ap.add_argument("--repos", default="insyncalan/clark,insyncalan/clark-plan")
     ap.add_argument("--owner", default="insyncalan")
     ap.add_argument("--project", type=int, default=3)
+    ap.add_argument("--keeper-rows", default=None, help="`ledger.py list --json` output of the old ledger, refreshed hourly by the owner (older than 2 hours = NOT CHECKED); without it the shadow compare is NOT CHECKED")
     ap.add_argument("--after-outage", action="store_true", help="read GitHub from the beginning, once, with no saved ETags")
     try:
         a = ap.parse_args(argv)
@@ -277,7 +293,11 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
         gw = dume.Gateway(a.ledger, now=lambda: int(now()), alert=emit)
         try:
             res = drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
-            print(drift_job.summary_line(res["kinds"]))
+            keeper = read_keeper_rows(a.keeper_rows, now())
+            drift_job.compare_hour({t: r["stage"] for t, r in drift_job.ledger_rows(gw).items()}, keeper, a.drift_log, now(), note=SHADOW_NOTE)
+            hour = int(now()) // drift_job.HOUR
+            mine = [l for l in (json.loads(x) for x in open(a.drift_log, encoding="utf-8") if x.strip()) if l.get("kind") == "shadow" and l.get("hour") == hour]
+            print(drift_job.summary_line(drift_job.counts_by_kind(mine) + res["kinds"]))
         finally:
             gw.close()
         sh.run_record(int(now()), 0)      # one line per run that finished (exit 0); a run that stopped on an error leaves none

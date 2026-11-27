@@ -186,6 +186,53 @@ class Hourly(unittest.TestCase):
         self.assertTrue(any(l.get("line", "").startswith("NOT CHECKED: the board") for l in lines))
         self.assertTrue(any(l.get("line", "").startswith("NOT CHECKED: GitHub") for l in lines))
 
+    def keeper_file(self, rows, age=60):
+        path = os.path.join(self.dir.name, "keeper.json")
+        json.dump({"rows": rows}, open(path, "w"))
+        os.utime(path, (T0 - age, T0 - age))
+        return path
+
+    def drift_lines(self):
+        return [json.loads(l) for l in open(self.drift)]
+
+    def test_7_a_fresh_keeper_file_with_a_differing_stage_writes_a_shadow_diff_line_counted_by_kind(self):
+        kf = self.keeper_file([{"row": 1712, "stage": 3}])
+        self.argv += ["--keeper-rows", kf]
+        self.assertEqual(self.run_it(Http()), 0)
+        sh = [l for l in self.drift_lines() if l.get("kind") == "shadow"]
+        self.assertEqual([(l["ticket"], l["shadow"], l["keeper"], l["explained"]) for l in sh], [("1712", None, "3", False)])
+        self.assertIn("seeded", sh[0]["reason"])
+        self.assertIn("not a replay", sh[0]["reason"])
+        from bifrost import drift_job
+        self.assertIn(("shadow", False, 1), drift_job.counts_by_kind(self.drift_lines()))
+
+    def test_8_no_keeper_file_flag_or_a_missing_or_unreadable_file_is_not_checked_never_zero_diffs(self):
+        bad = os.path.join(self.dir.name, "bad.json")
+        open(bad, "w").write("{nope")
+        os.utime(bad, (T0 - 60, T0 - 60))
+        for extra in ([], ["--keeper-rows", os.path.join(self.dir.name, "none.json")], ["--keeper-rows", bad]):
+            os.path.exists(self.drift) and os.remove(self.drift)
+            self.run_it(Http(), now=T0) if not extra else hourly.main(self.argv + extra, http=Http(), env=self.env, now=lambda: T0)
+            lines = self.drift_lines()
+            self.assertTrue(any(l.get("line", "").startswith("NOT CHECKED: Keeper ledger") for l in lines), extra)
+            self.assertFalse(any(l.get("kind") == "shadow" for l in lines))
+
+    def test_9_a_keeper_file_older_than_2_hours_is_unread(self):
+        kf = self.keeper_file([{"row": 1712, "stage": 3}], age=3 * 3600)
+        self.argv += ["--keeper-rows", kf]
+        self.run_it(Http())
+        lines = self.drift_lines()
+        self.assertTrue(any(l.get("line", "").startswith("NOT CHECKED: Keeper ledger") for l in lines))
+        self.assertFalse(any(l.get("kind") == "shadow" for l in lines))
+
+    def test_10_the_same_input_twice_gives_the_same_lines(self):
+        kf = self.keeper_file([{"row": 1712, "stage": 3}])
+        self.argv += ["--keeper-rows", kf]
+        self.run_it(Http())
+        first = open(self.drift).read()
+        self.run_it(Http())
+        self.assertEqual(open(self.drift).read(), first)
+
 
 if __name__ == "__main__":
     unittest.main()
