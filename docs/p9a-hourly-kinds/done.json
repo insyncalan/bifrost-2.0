@@ -1,0 +1,87 @@
+{
+ "phase": "P9a hourly kinds",
+ "contract": "order of 27-11-2026 14:28: take the other hourly kinds (take_in rejects raw lines), test first; one missed item fails the job",
+ "rule": "only passes and checked change, by a checker; an item is never edited or removed",
+ "items": [
+  {
+   "id": "K1",
+   "what": "Each kind the hourly read gives (TICKET_CREATED, ISSUE_EDITED, READY_FOR_QA, MERGE_CONFLICT, PR_REVERTED) is an envelope the ledger takes, with the line's own id; the same line again is the same envelope",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_each_kind_the_hourly_read_gives",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K2",
+   "what": "What each envelope says: the issue copy, the PR and head, reason conflict, the reverted PR and the revert",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_what_each_envelope_says",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K3",
+   "what": "A merge line is the envelope the merge module makes",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_a_merge_line_is_the_envelope",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K4",
+   "what": "A line that cannot be an event (a release: no ticket; no time offset; no id; an unknown name; a head that is not a sha) is None; an envelope is left as it is",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_a_line_that_cannot_be_an_event",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K5",
+   "what": "An issue body too long to keep is null with its length and sha256",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_an_issue_body_too_long",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K6",
+   "what": "Through the state engine: a new plan issue is a ticket in the Backlog; an edit and a ready PR are records",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_a_new_plan_issue_is_a_ticket",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K7",
+   "what": "Through the state engine: a conflict in the queue is MERGE_FAILED, Ready to Merge to rework",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_a_conflict_in_the_queue",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K8",
+   "what": "Through the state engine: a conflict on a Backlog ticket is refused, on record",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_a_conflict_on_a_ticket_in_the_backlog",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K9",
+   "what": "Through the state engine: a revert of a merged PR is the move back to Build",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_a_revert_of_a_merged_pr",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "K10",
+   "what": "One hourly run puts the ticket's events in the ledger (4 applied, 0 rejected at replay); the release line, which names no ticket, is refused on record",
+   "command": "cd engine && python3 -m unittest tests.test_p9a_hourly_kinds -k test_one_hourly_run_puts",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
