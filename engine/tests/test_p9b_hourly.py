@@ -188,7 +188,7 @@ class Hourly(unittest.TestCase):
 
     def keeper_file(self, rows, age=60):
         path = os.path.join(self.dir.name, "keeper.json")
-        json.dump({"rows": rows}, open(path, "w"))
+        json.dump({"rows": [dict({"release": "1.4"}, **r) if isinstance(r, dict) else r for r in rows]}, open(path, "w"))      # a real release: a row without one is a backlog row the seed skips (known, not a diff)
         os.utime(path, (T0 - age, T0 - age))
         return path
 
