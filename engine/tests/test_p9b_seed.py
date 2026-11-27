@@ -95,11 +95,12 @@ class Seed(unittest.TestCase):
         self.assertIn("1 would be written, 1 already there, 1 skipped", out)
 
     def test_4c_old_stage_numbers_become_the_new_ones(self):
+        # 27-11 (Wanda M25208): the ledger's stages are 4 Ready to Merge, 5 Merged, 6 Released: old 5 and 6 -> 4 (green read or not), old 7 -> 5, old 8 -> 6
         rel = {"release": "1.3", "owner": "", "hold": "", "pr": None, "title": "t", "src": "x", "ts": 1}
         rows = [dict(rel, row=2001, stage=1), dict(rel, row=2002, stage=5), dict(rel, row=2003, stage=6, read_green_head=True), dict(rel, row=2004, stage=7), dict(rel, row=2005, stage=8)]
         self.write(rows)
         self.assertEqual(run([self.src, "--ledger", self.db, "--apply"])[0], 0)
-        self.assertEqual({t: r["stage"] for t, r in self.tickets().items()}, {"2001": "1", "2002": "4", "2003": "5", "2004": "6", "2005": "7"})
+        self.assertEqual({t: r["stage"] for t, r in self.tickets().items()}, {"2001": "1", "2002": "4", "2003": "4", "2004": "5", "2005": "6"})
 
     def test_4d_an_event_the_gateway_refuses_is_listed_and_the_exit_is_1(self):
         out = io.StringIO()
