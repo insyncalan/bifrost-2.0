@@ -3,7 +3,7 @@
  "op": "pr.get",
  "repo": "insyncalan/clark",
  "target": "2450",
- "requester": "jarvis",
+ "requester": "requester",
  "reason": "",
  "mode": "live",
  "attempts": 1,
