@@ -284,6 +284,24 @@ class P10Views(Case):
         self.assertIn("not checked", p.stdout.lower())
         self.assertEqual(self.sbs().returncode, 2)                                                           # no arguments: usage, not a pass
 
+    def test_side_by_side_compares_rows_both_files_hold_and_counts_the_old_rows_the_new_view_lacks(self):
+        """Found on the real tower run (19:50): the lowest 20 ids of the real release.json (1-19, 46) are not in the new view at all, so all 20 printed 'DIFF id' and said
+        nothing about the views. The command now takes the first N ids that BOTH files hold, and prints how many old rows the new view lacks (not a difference, not a pass)."""
+        new = self.vb.build_release(self.db, now=T0)
+        ids = sorted(self.rows(new))
+        first = next(r for v in new["rels"].values() for r in v if r["id"] == ids[0])
+        old = {"rels": {"1.0": [dict(first, id=i) for i in (1, 2, 3)] + [r for v in new["rels"].values() for r in v]}}
+        po, pn = Path(self.tmp.name) / "old_low.json", Path(self.tmp.name) / "new_all.json"
+        po.write_text(json.dumps(old))
+        pn.write_text(json.dumps(new))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "5")
+        self.assertEqual(p.returncode, 0, p.stdout)
+        shown = [x.split()[0] for x in p.stdout.splitlines() if " same" in x and x.split()[0].isdigit()]
+        self.assertEqual(shown, [str(i) for i in ids[:5]], p.stdout)                         # the three absent ids 1 2 3 are not in the 5 rows compared
+        self.assertRegex(p.stdout, r"3 old rows? not in the new view")
+        self.assertNotIn("DIFF", p.stdout)
+        self.assertEqual(self.vb.side_by_side(old, new, 5)[0]["id"], 1)                       # the library default is unchanged: an absent row is listed as a difference in 'id'
+
     def test_side_by_side_is_not_checked_when_fewer_rows_were_compared_than_asked_and_never_same_on_zero_rows(self):
         """Read of #103: 0 rows compared printed 'same' and exited 0. Fewer rows than asked, or none, is exit 2 'not checked'."""
         new = self.vb.build_release(self.db, now=T0)
