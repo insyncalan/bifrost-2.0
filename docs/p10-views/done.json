@@ -10,9 +10,9 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
    "checked": {
-      "head": "a14da49",
-      "at": "27-11-2026 17:05 Dubai",
-      "output": "checked by the P7 lead (not the builder): `python3 -m unittest tests.test_p10_views -k test_views_check_on_the_new_source` on a14da49 via loadgate: 'Ran 1 test in 0.498s OK'; whole tests.test_p10_views: 'Ran 8 tests in 2.540s OK'. The test writes a ledger database through dume.Gateway (22 synthetic tickets), runs views_build.build_all, then runs views_check.py as a subprocess: exit 0, no FAIL. LIMIT: the ledger content is a test fixture, not the live ledger.",
+      "head": "77ceb79",
+      "at": "28-11-2026 03:45 Dubai",
+      "output": "checked by the P7 lead (not the builder): `python3 -m unittest tests.test_p10_views -k test_views_check_on_the_new_source` on a14da49 via loadgate: 'Ran 1 test in 0.498s OK'; whole tests.test_p10_views: 'Ran 8 tests in 2.540s OK'. The test writes a ledger database through dume.Gateway (22 synthetic tickets), runs views_build.build_all, then runs views_check.py as a subprocess: exit 0, no FAIL. LIMIT: the ledger content is a test fixture, not the live ledger. Re-run alone by the checker on 77ceb79: Ran 1 test in 0.430s OK.",
       "reason": ""
     }
   },
@@ -93,7 +93,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p10_k4_fresh_27_11 -k test_d9",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": {"head": "beae77e", "at": "27-11-2026 19:15 Dubai", "output": "Ran 1 test, OK"}
+   "checked": {"head": "77ceb79", "at": "28-11-2026 03:45 Dubai", "output": "Ran 1 test, OK. Re-run alone by the checker on 77ceb79: Ran 1 test in 0.176s OK."}
   },
   {
    "id": "D10",
