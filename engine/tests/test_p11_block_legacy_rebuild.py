@@ -79,6 +79,20 @@ class BlockLegacyRebuild(unittest.TestCase):
         self.assertIn("--write-table", err)
         self.assertIn("refused", err.lower())
 
+    def test_6_cutover_day_runs_rebuild_flag_free(self):
+        from unittest import mock
+        from tools import cutover_day
+        seen = {}
+
+        def fake(argv, **kw):
+            seen[argv[4]] = list(argv)
+            return mock.Mock(returncode=0, stdout="x\n", stderr="")
+        with mock.patch.object(cutover_day.subprocess, "run", fake):
+            cutover_day._dume("python3", self.db, "rebuild")
+            cutover_day._dume("python3", self.db, "checksum")
+        self.assertEqual(seen["rebuild"][-2:], [self.db, "rebuild"])              # the A4 form: no flag at all
+        self.assertEqual(seen["checksum"][-1], "--no-catch-up")                   # the read-only flag stays on the other calls
+
 
 if __name__ == "__main__":
     unittest.main()
