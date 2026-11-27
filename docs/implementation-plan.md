@@ -60,7 +60,7 @@ Done boxes:
 - [x] P0-07 Done 1 (done.json D1): CI job on Ubuntu: `python3 run_tests.py` exit 0, 0 failed.
 - [x] P0-08 Done 2 (done.json D2): `bash engine/smoke.sh` prints `SMOKE OK`.
 - [x] P0-09 Done 3 (done.json D3): the 9 macOS-only failures (non-UTF-8 and over-long file names) pass on Ubuntu or are marked skip-on-darwin with the reason.
-- [ ] P0-10 Done 4 (done.json D4): `node --version` gives the pinned version on the Mac, the tower, each lead box and in CI (output of each recorded).
+- [x] P0-10 Done 4 (done.json D4): `node --version` gives the pinned version on the Mac, the tower, each lead box and in CI (output of each recorded).
 
 ## P1 Ledger, event store and the Dum-E gateway (CP) · L · Builder Stark · reader/tester Wanda · needs: P0
 Goal: one append-only event ledger, one writer (Dum-E), nothing lost in an outage.
@@ -224,7 +224,7 @@ New:
 - [ ] P7-09 over 5 in Rework → Jarvis.
 - [ ] P7-10 Mergify config in clark is a guarded file: Alan's go needed.
 Done boxes:
-- [ ] P7-11 Done 1 (done.json D1): on a test repo: green PR merged by Mergify at the tested sha, MERGED recorded with the merge sha
+- [x] P7-11 Done 1 (done.json D1): on a test repo: green PR merged by Mergify at the tested sha, MERGED recorded with the merge sha
 - [ ] P7-12 Done 2 (done.json D2): conflict → Rework
 - [x] P7-13 Done 3 (done.json D3): a fix touching a new file → refused.
 
