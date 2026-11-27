@@ -50,9 +50,15 @@ class RealShape(unittest.TestCase):
     def test_3_old_rules_hold_for_the_dict_file(self):
         self.assertIsNone(hourly.read_keeper_rows(self.real([]), T0))
         self.assertIsNone(hourly.read_keeper_rows(self.real([{"row": 1}]), T0))
-        self.assertIsNone(hourly.read_keeper_rows(self.real([row(1, 1)], age=-100), T0))
+        self.assertIsNone(hourly.read_keeper_rows(self.real([row(1, 1)], age=-7201), T0))
         self.assertIsNone(hourly.read_keeper_rows(self.real([row(1, 1)], age=7201), T0))
         self.assertIsNotNone(hourly.read_keeper_rows(self.real([row(1, 1)], age=7200), T0))
+
+    def test_3b_future_mtime_up_to_2h_is_read_beyond_is_unread(self):
+        self.assertEqual(hourly.read_keeper_rows(self.real([row(1, 3)], age=-7200), T0), {"1": "3"})
+        self.assertIsNone(hourly.read_keeper_rows(self.real([row(1, 3)], age=-7201), T0))
+        self.assertEqual(hourly.read_keeper_closed(self.real([row(1, 3, "closed")], age=-7200), T0), {"1"})
+        self.assertEqual(hourly.read_keeper_closed(self.real([row(1, 3, "closed")], age=-7201), T0), set())
 
     def test_4_closed_rows_are_named(self):
         rows = [row(1, 8, "closed"), row(2, 3, "open"), row(3, 3, None), row(4, 3, "CLOSED"), {"row": 5, "stage": 3}, row(6, None, "closed")]

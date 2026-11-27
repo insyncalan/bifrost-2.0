@@ -250,12 +250,12 @@ class Transport:
 
 
 def read_keeper_rows(path, now):
-    """{ticket: stage as text} from a `ledger.py list --json` file of the old ledger (seed.read_rows, seed.new_stage); None when there is no path, the file is missing, unreadable, older than KEEPER_ROWS_MAX_AGE, dated in the future, or holds no row with a stage."""
+    """{ticket: stage as text} from a `ledger.py list --json` file of the old ledger (seed.read_rows, seed.new_stage); None when there is no path, the file is missing, unreadable, older than KEEPER_ROWS_MAX_AGE, dated more than that ahead (clock skew up to 2h is read), or holds no row with a stage."""
     if not path:
         return None
     try:
         age = now - os.path.getmtime(path)
-        if age < 0 or age > KEEPER_ROWS_MAX_AGE:      # a file dated in the future is not fresh: unread
+        if age < -KEEPER_ROWS_MAX_AGE or age > KEEPER_ROWS_MAX_AGE:      # up to 2h ahead is clock skew between the boxes (read); further ahead is not fresh: unread
             return None
         rows = seed.read_rows(path)
         got = {str(r["row"]).strip(): str(seed.new_stage(r)) for r in rows if isinstance(r, dict) and r.get("row") is not None and r.get("stage") is not None}
