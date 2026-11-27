@@ -17,7 +17,7 @@ ENGINE = Path(__file__).resolve().parent.parent
 EXPORT = ENGINE / "tower" / "ledger_export.py"
 NOW = 1795772000
 LIVE_TOP = ["at", "names", "rows", "stage0_name"]
-LIVE_ROW = ["hold", "owner", "pr", "release", "row", "src", "stage", "title", "ts"]
+LIVE_ROW = ["gate0", "gh", "hold", "owner", "pr", "release", "row", "src", "stage", "title", "ts"]   # 11 keys, Jarvis 27-11 18:15, ledger.py:169
 LIVE_NAMES = ["Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"]
 
 
@@ -81,15 +81,16 @@ class Shape(unittest.TestCase):
         doc = self.doc()
         self.assertEqual([doc["names"][r["stage"] - 1] for r in doc["rows"]], ["PR open", "Merged"])
 
-    def test_s6_gate0_and_gh_are_not_written_because_the_live_shape_and_the_new_ledger_have_no_source(self):
-        self.seed([old_row(1, 2)])
+    def test_s6_gate0_and_gh_are_in_every_row_as_not_read_nulls_the_new_ledger_holds_no_github_state(self):
+        """live: gate0 = the row's gate0 field, gh = {issue_state, pr_state, tag} from the row's gh_state (ledger.py:169). The new ledger holds neither: the keys are written with null values (never a guessed 'open'/'merged')."""
+        self.seed([old_row(1, 2), old_row(2, 8)])
         self.assertEqual(self.export().returncode, 0)
-        doc = self.doc()
-        self.assertNotIn("gate0", doc)
-        self.assertNotIn("gh", doc)
-        for r in doc["rows"]:
-            self.assertNotIn("gate0", r)
-            self.assertNotIn("gh", r)
+        rows = self.doc()["rows"]
+        self.assertEqual(len(rows), 2)
+        for r in rows:
+            self.assertIsNone(r["gate0"])
+            self.assertEqual(r["gh"], {"issue_state": None, "pr_state": None, "tag": None})
+            self.assertEqual(list(r["gh"]), ["issue_state", "pr_state", "tag"])
 
     def test_s7_a_bad_now_is_exit_2_and_writes_nothing(self):
         self.seed([old_row(1, 2)])
