@@ -97,6 +97,21 @@ class SeedFix(unittest.TestCase):
         self.assertEqual(con.execute("SELECT count(*) FROM event_log").fetchone()[0], n)
         con.close()
 
+    def test_8_a_hold_with_a_tab_or_control_character_is_still_a_hold(self):
+        self.seed([row(1, 3, hold="WAIT\tAlan\x1b[0m"), row(2, 3, title="a\r\nb", owner="par\u200bker")])
+        s = self.states()
+        self.assertEqual((s["1"][1], s["1"][2]["hold"]["reason"]), ("hold", "WAIT Alan [0m"))      # control characters become a space, the hold is kept
+        self.assertEqual(self.rel()["2"]["title"], "a b")
+
+    def test_9_a_row_that_stays_held_but_moves_gets_one_hold_event_not_two(self):
+        self.seed([row(1, 3, hold="HOLD: x")])
+        self.seed([row(1, 4, hold="HOLD: x")], now=NOW + 10)
+        con = sqlite3.connect(self.db)
+        kinds = [json.loads(b)["kind"] for (b,) in con.execute("SELECT body FROM event_log WHERE ticket = '1' ORDER BY seq")]
+        con.close()
+        self.assertEqual(kinds, ["SEEDED_FROM_OLD_LEDGER", "HOLD_SET", "SEEDED_FROM_OLD_LEDGER"])
+        self.assertEqual(self.states()["1"][1], "hold")
+
 
 if __name__ == "__main__":
     unittest.main()
