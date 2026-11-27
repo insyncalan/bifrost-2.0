@@ -363,7 +363,7 @@ class P10Views(Case):
             self.assertIn("%s row %s lacks stage, owner" % (side, keep[1]), p.stdout)
 
     def test_side_by_side_flag_followed_by_a_flag_whole_rows_and_the_n_minus_1_boundary_are_exit_2(self):
-        """Read of #103 (Stark): a flag followed by a flag, --rows 3.0, and both files one row short of --rows are 'not checked', never 0 or 1."""
+        """Read of #103: a flag followed by a flag, --rows 3.0, and both files one row short of --rows are 'not checked', never 0 or 1."""
         keep = sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:3]
         po, pn, new = self.two_files(keep)
         pn.write_text(json.dumps({"rels": {k: [r for r in v if r["id"] in keep] for k, v in new["rels"].items()}}))
