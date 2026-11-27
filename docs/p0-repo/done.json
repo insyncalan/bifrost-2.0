@@ -47,9 +47,9 @@
    "passes": false,
    "checked": {
     "head": "51cc82d",
-    "at": "27-11-2026 14:37 Dubai",
-    "output": "CI: 'node: v24.22.1' and 'Node version (recorded)' v24.22.1 (run 45964700353). Cap-lead box (Linux, creaite-cap): v24.22.1, run by the builder. Reader's box (reported 27-11 12:36): v24.22.1. Bifrost-lead box (Linux): 'node --version ; hostname ; date' = v24.22.1 | host name left out here (it carries a person's name) | Fri Nov 27 02:11:54 PM +04 2026, reported 14:11. Tower (Linux, creaite-guard; the head's and the PM's sessions run on it, both reported the same host and second): v24.22.1, Fri Nov 27 02:11:53 PM +04 2026. Mac (the lead-in-charge's session, host mac.lan, 14:26 +04): v26.8.2 = NOT v24.22.1, reported 14:28.",
-    "reason": "NOT DONE: the Mac has node v26.8.2, not the pinned v24.22.1 (mismatch, a fact, not fixed); Banner's box has no output yet (asked twice, NOT CHECKED). Flips to true only when the Mac is on v24.22.1 or the owner rules the Mac's version, and Banner's output is recorded."
+    "at": "27-11-2026 14:39 Dubai",
+    "output": "CI: 'node: v24.22.1' and 'Node version (recorded)' v24.22.1 (run 45964700353). Cap-lead box (Linux, creaite-cap): v24.22.1, run by the builder. Reader's box (reported 27-11 12:36): v24.22.1. Bifrost-lead box (Linux): 'node --version ; hostname ; date' = v24.22.1 | host name left out here (it carries a person's name) | Fri Nov 27 02:11:54 PM +04 2026, reported 14:11. Tower (Linux, creaite-guard; the head's and the PM's sessions run on it, both reported the same host and second): v24.22.1, Fri Nov 27 02:11:53 PM +04 2026. Mac (the lead-in-charge's session, host mac.lan, 14:26 +04): v26.8.2 = NOT v24.22.1, reported 14:28; EXEMPT: the owner's ruling 27-11 (relayed 14:41): the engine runs on the tower and the lead boxes, not on the Mac.",
+    "reason": "NOT DONE: Banner's box has no output (the session is paused; asked twice, NOT CHECKED). The Mac (node v26.8.2) is exempt by the owner's ruling 27-11, so it no longer blocks. Flips to true when the Banner box's `node --version` output is recorded (v24.22.1) or the owner exempts that box too."
    }
   }
  ]
