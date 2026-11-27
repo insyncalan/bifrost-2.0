@@ -25,7 +25,7 @@ class Slice2(unittest.TestCase):
         ok = rework.submit("1712", failed_head=H, fixed_head=H2, pr_files=["a.py"], fix_files=["a.py"], honesty_ok=True, named_tests_ok=True, read_head=H2)
         self.assertEqual((ok["type"], ok["result"], ok["reasons"]), ("REWORK_SUBMITTED", "pass", []))
         self.assertEqual(decider.decide(S4R, ok)["state"]["state"], "4")                                # T22: back to the queue
-        bad = {"honesty_ok": False}, {"named_tests_ok": False}, {"read_head": H}, {"read_head": None}, {"fix_files": ["new.py"]}, {"fixed_head": H}
+        bad = {"honesty_ok": False}, {"named_tests_ok": False}, {"read_head": H}, {"read_head": None}, {"fix_files": ["new.py"]}, {"fixed_head": H, "read_head": H}
         for change in bad:
             kw = dict(failed_head=H, fixed_head=H2, pr_files=["a.py"], fix_files=["a.py"], honesty_ok=True, named_tests_ok=True, read_head=H2)
             kw.update(change)
