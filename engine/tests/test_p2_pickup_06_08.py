@@ -62,6 +62,58 @@ class Pickup10(unittest.TestCase):
                 self.assertEqual((code, out.startswith("REFUSED:")), (1, True), out)
 
 
+class Pickup10Gaps(unittest.TestCase):
+    """P2-10 clauses the first tests let through (each fails under a scratch mutation of the clause)."""
+
+    def test_the_owner_word_in_a_relay_quote_is_a_whole_word_in_any_case(self):
+        self.assertEqual(decider.pickup_event("delegate", "delegate", "the Owner said go")["actor"], "owner")
+        for q in ("ownership said go", "co-owners said go", "the disowner"):
+            with self.subTest(q=q), self.assertRaises(ValueError):
+                decider.pickup_event("delegate", "delegate", q)
+
+    def test_a_relay_keeps_the_trimmed_quote_and_names_the_delegate(self):
+        ev = decider.pickup_event("delegate", "delegate", "  " + QUOTE + "  ")
+        self.assertEqual(ev, {"type": "PICKUP_REQUESTED", "actor": "owner", "relay_by": "delegate", "quote": QUOTE})
+
+    def test_an_owner_pickup_has_no_relay_even_when_a_quote_is_passed(self):
+        self.assertEqual(decider.pickup_event("owner", "delegate", QUOTE), {"type": "PICKUP_REQUESTED", "actor": "owner"})
+
+    def test_the_stage_is_accepted_at_0_and_6_and_refused_at_7_and_below_0(self):
+        for st in ("0", "6"):
+            with self.subTest(st=st):
+                code, out = run_cli("pickup", "1700", "--by", "owner", "--stage", st)
+                self.assertIn("decider", out)      # reached the decider
+        for st in ("7", "-1", "1.5", "x"):
+            with self.subTest(st=st):
+                code, out = run_cli("pickup", "1700", "--by", "owner", "--stage", st)
+                self.assertEqual((code, out.startswith("REFUSED: row 1700"), "decider" in out), (1, True, False), out)
+
+    def test_the_decider_gets_the_stage_given_and_the_event_built(self):
+        seen = []
+        real = decider.decide
+        decider.decide = lambda st, ev: seen.append((st, ev)) or {"ok": True, "row": "T", "state": {"state": "2"}}
+        try:
+            code, out = run_cli("pickup", "1700", "--by", "delegate", "--quote", QUOTE, "--stage", "4")
+        finally:
+            decider.decide = real
+        self.assertEqual(code, 0)
+        self.assertEqual(seen, [({"state": "4", "work": "active", "done_check_failed": False}, {"type": "PICKUP_REQUESTED", "actor": "owner", "relay_by": "delegate", "quote": QUOTE})])
+        self.assertIn("relay quoting the owner", out)
+
+    def test_a_decider_that_does_not_answer_is_exit_2_not_checked(self):
+        real = decider.decide
+
+        def boom(*a):
+            raise RuntimeError("node missing")
+        decider.decide = boom
+        try:
+            code, out = run_cli("pickup", "1700", "--by", "owner", "--stage", "1")
+        finally:
+            decider.decide = real
+        self.assertEqual(code, 2)
+        self.assertIn("NOT CHECKED", out)
+
+
 class Refused06(unittest.TestCase):
     @staticmethod
     def engine_decide(state, env):
