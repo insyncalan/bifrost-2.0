@@ -1,0 +1,91 @@
+{
+ "phase": "P2",
+ "contract": "docs/implementation-plan.md, P2, Done list (7 boxes); one missed item fails the phase",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "D1",
+   "what": "one test case per transition row, generated from the file: count = rows",
+   "command": "cd engine && python3 -m unittest tests.test_p2_decide -k test_1_",
+   "expected": "OK, 0 failures, 0 errors, 1 test run (the test builds one case per row of rules/transitions.json and compares the count)",
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 1 test in 4.588s | OK"
+   }
+  },
+  {
+   "id": "D2",
+   "what": "every state reachable; the only end states are 6 Released and Reverted after release",
+   "command": "cd engine && node xstate/routes.mjs",
+   "expected": "JSON with unreachable [] , dead_ends [] and final exactly [\"6\",\"REV\"]",
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "{\"reachable\":[\"0\",\"1\",\"2\",\"3\",\"4\",\"4R\",\"5\",\"6\",\"REV\",\"none\"],\"unreachable\":[],\"final\":[\"6\",\"REV\"],\"dead_ends\":[],\"rows\":37} | exit 0"
+   }
+  },
+  {
+   "id": "D3",
+   "what": "a move not in the file is refused (a rejected row) and the state is unchanged",
+   "command": "cd engine && python3 -m unittest tests.test_p2_decide -k test_3_",
+   "expected": "OK, 0 failures, 0 errors, 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 1 test in 0.108s | OK"
+   }
+  },
+  {
+   "id": "D4",
+   "what": "a hand merge in stage 2 gives 5 Merged with OUTSIDE_PIPELINE",
+   "command": "cd engine && python3 -m unittest tests.test_p2_decide -k test_4_a",
+   "expected": "OK, 0 failures, 0 errors, 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 1 test in 0.605s | OK"
+   }
+  },
+  {
+   "id": "D5",
+   "what": "the diagram is regenerated and equals the checked-in file",
+   "command": "cd engine && python3 -m unittest tests.test_p2_decide -k test_5_",
+   "expected": "OK, 0 failures, 0 errors, 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 1 test in 0.093s | OK"
+   }
+  },
+  {
+   "id": "D6",
+   "what": "a batch of N events gives the same states as N single calls, and no node process is left running after a call",
+   "command": "cd engine && python3 -m unittest tests.test_p2_decide -k test_6_",
+   "expected": "OK, 0 failures, 0 errors, 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 1 test in 1.057s | OK"
+   }
+  },
+  {
+   "id": "D7",
+   "what": "xengine refuses to run on a Node version other than the pinned one",
+   "command": "cd engine && python3 -m unittest tests.test_p2_decide -k test_7_",
+   "expected": "OK, 0 failures, 0 errors, 1 test run (node v24.22.1 on this box)",
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 1 test in 0.004s | OK"
+   }
+  }
+ ]
+}
