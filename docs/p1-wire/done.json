@@ -1,0 +1,47 @@
+{
+ "phase": "P1 wiring",
+ "contract": "ordered 27-11 10:41 and confirmed 10:46: the gateway decides with the P2 engine; P2 done boxes 3 and 7 through the gateway; the P1 stand-in stays the default; one missed item fails the change",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "W1",
+   "what": "the gateway given engine_gate.decide moves a ticket by the transition list, not by the stage an envelope names; rebuild gives the same table",
+   "command": "cd engine && python3 -m unittest tests.test_p1_wire -k test_a_listed_move_is_decided_by_the_engine",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "W2",
+   "what": "P2 done box 3 through the gateway: a move not in the file is a row in rejected, the ticket's state and the event log stay as they were",
+   "command": "cd engine && python3 -m unittest tests.test_p1_wire -k test_a_move_not_in_the_file",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "W3",
+   "what": "P2 done box 7 through the gateway: a Node that is not the pinned version: nothing written, nothing listed in rejected, a queued item stays pending and is taken in when the engine is back",
+   "command": "cd engine && python3 -m unittest tests.test_p1_wire -k test_a_node_that_is_not_the_pinned_version",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "W4",
+   "what": "an event that is no row of the transition list is a record: written, the state as it was; for a ticket the ledger does not have it is refused",
+   "command": "cd engine && python3 -m unittest tests.test_p1_wire -k test_a_record_is_written_and_moves_nothing",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "W5",
+   "what": "a ticket state the engine did not write is refused with the way out (rebuild), never guessed",
+   "command": "cd engine && python3 -m unittest tests.test_p1_wire -k test_a_state_the_engine_did_not_write",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
