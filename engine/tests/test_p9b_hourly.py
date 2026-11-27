@@ -34,20 +34,27 @@ def cards(a, b):
 
 class Paged(Http):
     """A board of 250 cards in pages of 100 (GraphQL cursor c1, c2); bad_page makes that page fail; the PR list has 100 on page 1 and 5 on page 2."""
-    def __init__(self, bad_page=None):
+    def __init__(self, bad_page=None, graphql_dead=False, rest_bad=None):
         super().__init__()
-        self.bad = bad_page
+        self.bad, self.gdead, self.rest_bad = bad_page, graphql_dead, rest_bad
 
     def __call__(self, method, url, headers, data=None):
         if url.endswith("/graphql"):
             after = (data["variables"] or {}).get("after")
             page = {None: 0, "c1": 1, "c2": 2}[after]
             self.calls.append((method, url, headers.get("Authorization"), data))
-            if page == self.bad:
+            if page == self.bad or self.gdead:
                 return 500, None, None
             nodes = cards(page * 100, min(250, page * 100 + 100))
             end = {0: "c1", 1: "c2", 2: None}[page]
             return 200, None, {"data": {"user": {"projectV2": {"items": {"nodes": nodes, "pageInfo": {"hasNextPage": end is not None, "endCursor": end}}}}}}
+        if "/projectsV2/" in url:
+            self.calls.append((method, url, headers.get("Authorization"), data))
+            k = int(url.split("page=")[1]) - 1
+            if k == self.rest_bad:
+                return 500, None, None
+            return 200, None, [{"content": c["content"], "fields": [{"name": "Status", "value": {"name": "3 Build"}}, {"name": "Release", "value": "1.4"}]}
+                               for c in cards(k * 100, min(250, k * 100 + 100))]
         if "/pulls?" in url:
             self.calls.append((method, url, headers.get("Authorization"), data))
             return 200, None, ([{"number": i, "state": "open", "labels": []} for i in range(100)] if "page=1" in url else [{"number": 100 + i, "state": "open", "labels": []} for i in range(5)])
@@ -61,7 +68,8 @@ class Transports(unittest.TestCase):
     def test_4_the_board_follows_every_page_and_a_failed_page_is_none_not_a_short_board(self):
         board = self.make(Paged()).board()
         self.assertEqual(len(board), 250)
-        self.assertIsNone(self.make(Paged(bad_page=1))._board_graphql_or_none())
+        self.assertIsNone(self.make(Paged(bad_page=1, rest_bad=1)).board())                # GraphQL dies on page 2 and so does the REST failover
+        self.assertEqual(len(self.make(Paged(graphql_dead=True)).board()), 250)            # the REST failover follows its pages too
 
     def test_5_the_open_pr_list_is_paged_and_a_full_last_events_page_is_not_checked(self):
         http = Paged()
