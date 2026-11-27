@@ -1,0 +1,356 @@
+{
+ "at": 1795808099,
+ "names": [
+  "Not started",
+  "Building",
+  "PR open",
+  "In reads",
+  "Reads passed",
+  "Merge ready",
+  "Merged",
+  "Released"
+ ],
+ "stage0_name": "Ticket review",
+ "rows": [
+  {
+   "row": 1,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Head log pointer and the baton",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 2,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Team-wide announcements",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 3,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Alan's reading list",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 4,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Standing prompts and schedules",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 5,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Work list: all teams, in priority order",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 6,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Channel: Romanoff (Product Manager), project lead",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 7,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Channel: Team Cap",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 8,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Channel: Team Stark (not active yet)",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 9,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Channel: Wanda (Infrastructure and Technical Architect)",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 10,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Channel: Team Banner (remote)",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 11,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Channel: Team Lang",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 12,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Channel: Parker (FDE and Designer)",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 13,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Channel: Team Thor (remote FDE, not active yet)",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 14,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Channel: Team Falcon (remote FDE, not active yet)",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 15,
+   "stage": 7,
+   "release": "none",
+   "owner": "cap",
+   "hold": "",
+   "pr": 2228,
+   "title": "Channel: Hawkeye (Designer)",
+   "src": "PR 2228 merged",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": null,
+    "pr_state": "merged",
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 16,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Channel: Maria Hill (QA Lead), CI runner on avengers-tower",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 17,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Handover notes: leave a note when Alan moves you between laptops or locations",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 18,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Channel: Friday (admin clerk, Haiku): send her admin",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 19,
+   "stage": 1,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Held for team use (19 of 20)",
+   "src": "release.json",
+   "ts": 1795766103,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  },
+  {
+   "row": 46,
+   "stage": 0,
+   "release": "none",
+   "owner": "",
+   "hold": "",
+   "pr": null,
+   "title": "Backlog (low): Health spine and Cover-led layouts",
+   "src": "corrected by Jarvis: board Status is 0 Ticket review (Wanda 21:23)",
+   "ts": 1795368435,
+   "gh": {
+    "issue_state": "open",
+    "pr_state": null,
+    "tag": null
+   },
+   "gate0": null
+  }
+ ]
+}
