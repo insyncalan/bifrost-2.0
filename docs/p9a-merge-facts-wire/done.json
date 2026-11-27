@@ -1,6 +1,6 @@
 {
  "phase": "P9a merge facts wire",
- "contract": "Wanda WO-M25075 27-11-2026: wire MERGE_FACTS into hourly.py + the transport read (pull_request.merge_facts), test first; one missed item fails the job",
+ "contract": "order of 27-11-2026 14:00: wire MERGE_FACTS into hourly.py + the transport read (pull_request.merge_facts), test first; one missed item fails the job",
  "rule": "only passes and checked change, by a checker; an item is never edited or removed",
  "items": [
   {
