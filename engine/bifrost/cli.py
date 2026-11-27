@@ -261,6 +261,9 @@ def main(argv=None, con=None, engine=None, out=print, now=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] in READS:
         return READS[argv[0]](argv[1:], out)
+    if argv and argv[0] == "feature-change":                                   # P7-07: its own module
+        from . import feature_change_cmd
+        return feature_change_cmd.main(argv[1:], now)
     now = int(now or time.time())
     try:
         if not argv or argv[0] not in COMMANDS:
