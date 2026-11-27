@@ -3,14 +3,14 @@ A fix touches only files already in the PR and passes test-honesty; the Rework q
 import re
 from datetime import datetime, timedelta
 
-SHA = re.compile(r"^[0-9a-f]{40}$")
+SHA = re.compile(r"[0-9a-f]{40}")
 QUEUE_LIMIT = 5
 WAIT = timedelta(hours=24)
 
 
 def full_sha(x):
     """True for a full 40-hex sha (the same rule as build._sha): None, a short sha or any other string is not one."""
-    return isinstance(x, str) and bool(SHA.match(x))
+    return isinstance(x, str) and bool(SHA.fullmatch(x))
 
 
 def check_fix(pr_files, fix_files, honesty_ok):
