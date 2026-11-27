@@ -35,7 +35,12 @@ import sys
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path[:0] = [os.path.join(_REPO_ROOT, "src"), os.path.join(_REPO_ROOT, "vendor")]
-from clark import updates  # noqa: E402  (the release key and the verifier the app itself uses)
+try:
+    from clark import updates  # noqa: E402  (the release key and the verifier the app itself uses)
+except ModuleNotFoundError as _e:       # the cut runs on a tower with no clark package; signing is deferred, so nothing below needs it unless SIGNATURE_REQUIRED
+    if _e.name not in ("clark", "clark.updates"):
+        raise
+    updates = None
 
 REPO = "insyncalan/clark"
 REPO_FORM = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -228,6 +233,10 @@ def main(argv=None):
     if parsed is None:
         return 2
     repo, tags, draft = parsed
+    if SIGNATURE_REQUIRED and updates is None:
+        print("Not checked: signing is required but the clark package (the release key and the verifier) is not on the path; "
+              "put a clark checkout's src on PYTHONPATH.", file=sys.stderr)
+        return 2
     releases = []
     for page in range(1, 50):
         try:

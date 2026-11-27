@@ -41,8 +41,8 @@ class NoClark(unittest.TestCase):
         self.assertNotIn("ModuleNotFoundError", out)
 
     def test_a_bad_draft_still_fails_without_the_clark_package(self):
-        (self.d / "release.json").write_text(DRAFT.replace("clark-rehearsal-2-mac.zip", "wrong.zip"))
-        code, out = cut_plan.check_assets("rehearsal-2", "owner/repo", self.env)
+        (self.d / "release.json").write_text(DRAFT.replace("rehearsal-2", "v1.3.20").replace("clark-v1.3.20-mac.zip", "wrong.zip"))
+        code, out = cut_plan.check_assets("v1.3.20", "owner/repo", self.env)
         self.assertEqual(code, 1, out)
         self.assertNotIn("ModuleNotFoundError", out)                         # a real finding, not an import crash
 
