@@ -7,7 +7,7 @@ Every event: event_id, source, source_id, name, ticket, head_sha, actor, time (D
 Check results also carry run_id, finished_at, check and `stale` (an older run on the same head than one already seen; the newest per head wins, so a late
 older result is recorded for the audit but is flagged stale and never replaces the newer one in current_checks()).
 LIMIT: row links come from the branch `row-<id>`, the title `Row <id>` or the PRs the collector has seen; a PR it cannot link gets ticket None (recorded, never dropped).
-Release published and board facts are not collected here. State is in memory (state()/load_state() for the store to persist)."""
+Board facts are not collected here. Issues (a new plan issue = TICKET_CREATED, an edit = ISSUE_EDITED) and a published release (RELEASE_PUBLISHED) are (P9b, Keeper duties 5 and 9); only issues of `plan_repo` count. State is in memory (state()/load_state() for the store to persist)."""
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -54,8 +54,8 @@ def _result(conclusion):
 
 
 class Collector:
-    def __init__(self, emit):
-        self.emit = emit
+    def __init__(self, emit, plan_repo="insyncalan/clark-plan"):
+        self.emit, self.plan_repo = emit, plan_repo
         self.seen = set()          # event ids already handed on
         self.pr_row = {}           # PR number -> ticket
         self.branch_row = {}       # branch -> ticket
@@ -75,7 +75,7 @@ class Collector:
 
     # ---- input ----
     def ingest(self, item):
-        h = {"pull_request": self._pr, "check_run": self._check, "push": self._push}.get(item.get("event"))
+        h = {"pull_request": self._pr, "check_run": self._check, "push": self._push, "issues": self._issue, "release": self._release}.get(item.get("event"))
         if h:
             h(item.get("payload") or {})
 
@@ -157,6 +157,28 @@ class Collector:
         if e and not stale and e["result"] != "not checked":   # a cancelled or skipped run (superseded, rule 21) never replaces an earlier result
             self.checks[head][name] = dict(run_id=run, result=e["result"], finished_at=e["finished_at"], finished_utc=fin)
 
+    # ---- plan issues (Keeper duty 5) and releases (duty 9) ----
+    def _issue(self, p):
+        """a new issue of the plan repo is a ticket (stage 0 row); an edit refreshes the body copy. Keyed on the fact (issue number; for an edit its updated_at), so a live
+        event and the catch-up read are one event. Pull requests that GitHub also lists as issues, and other repositories, are not tickets."""
+        i, act = p.get("issue") or {}, p.get("action")
+        if (p.get("repository") or {}).get("full_name") != self.plan_repo or i.get("pull_request") or not i.get("number"):
+            return
+        n, who = i["number"], (p.get("sender") or {}).get("login")
+        copy = dict(ticket=str(n), actor=who, evidence=i.get("html_url"), title=i.get("title"), body=i.get("body"), labels=[l.get("name") for l in i.get("labels") or []])
+        if act == "opened":
+            self._put("issue:%s:opened" % n, "TICKET_CREATED", time=dubai(i.get("created_at")), result="pass", **copy)
+        elif act == "edited":
+            self._put("issue:%s:edited:%s" % (n, i.get("updated_at")), "ISSUE_EDITED", time=dubai(i.get("updated_at")), result="pass", **copy)
+
+    def _release(self, p):
+        r = p.get("release") or {}
+        if p.get("action") != "published" or r.get("draft") or not r.get("tag_name"):
+            return
+        who = (p.get("sender") or {}).get("login")
+        self._put("release:%s:%s" % (r["tag_name"], r.get("id")), "RELEASE_PUBLISHED", head_sha=r.get("target_commitish"), actor=who, time=dubai(r.get("published_at")), result="pass",
+                  evidence=r["tag_name"], assets=[a.get("name") for a in r.get("assets") or []], prerelease=bool(r.get("prerelease")), outside_pipeline=who not in PIPELINE_ACTORS)
+
     # ---- pushes: HEAD_CHANGED, tags ----
     def _push(self, p):
         ref, after, before = p.get("ref") or "", p.get("after"), p.get("before")
@@ -177,6 +199,12 @@ def rest_pr_item(pr):
     return {"event": "pull_request", "delivery": "rest:%s" % pr.get("number"),
             "payload": {"action": "closed" if pr.get("merged") or pr.get("merged_at") else None, "number": pr.get("number"),
                         "pull_request": dict(pr, merged=bool(pr.get("merged") or pr.get("merged_at"))), "sender": pr.get("merged_by") or pr.get("user")}}
+
+
+def rest_issue_item(issue, repo):
+    """catch-up adapter: a REST issue read -> a webhook-shaped `opened` item of `repo` (an issue that exists was opened; the id is the number, so a live event and this read are one event)."""
+    return {"event": "issues", "delivery": "rest:issue:%s" % issue.get("number"),
+            "payload": {"action": "opened", "issue": issue, "repository": {"full_name": repo}, "sender": issue.get("user")}}
 
 
 class EtagPoller:
