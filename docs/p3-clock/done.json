@@ -12,7 +12,7 @@
    "checked": {
     "head": "ecec235 (origin/main, the code the test ran on; the PR that records this changes only this file)",
     "at": "27-11-2026 16:10 Dubai",
-    "output": "Ran 1 test in 0.2s, OK"
+    "output": "Ran 1 test, OK"
    }
   },
   {
@@ -24,7 +24,7 @@
    "checked": {
     "head": "ecec235 (origin/main, the code the test ran on; the PR that records this changes only this file)",
     "at": "27-11-2026 16:10 Dubai",
-    "output": "Ran 1 test in 0.2s, OK"
+    "output": "Ran 1 test, OK"
    }
   },
   {
@@ -36,7 +36,7 @@
    "checked": {
     "head": "ecec235 (origin/main, the code the test ran on; the PR that records this changes only this file)",
     "at": "27-11-2026 16:10 Dubai",
-    "output": "Ran 1 test in 0.2s, OK"
+    "output": "Ran 1 test, OK"
    }
   },
   {
@@ -48,7 +48,7 @@
    "checked": {
     "head": "ecec235 (origin/main, the code the test ran on; the PR that records this changes only this file)",
     "at": "27-11-2026 16:10 Dubai",
-    "output": "Ran 1 test in 0.2s, OK"
+    "output": "Ran 1 test, OK"
    }
   },
   {
@@ -60,7 +60,7 @@
    "checked": {
     "head": "ecec235 (origin/main, the code the test ran on; the PR that records this changes only this file)",
     "at": "27-11-2026 16:10 Dubai",
-    "output": "Ran 1 test in 0.2s, OK"
+    "output": "Ran 1 test, OK"
    }
   }
  ]
