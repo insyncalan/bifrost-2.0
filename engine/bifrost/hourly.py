@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import dume, drift_job, github_lines, live_reads, merged, seed, shadow_sink
+from . import dume, drift_job, feed, github_lines, live_reads, merged, seed, shadow_sink
 from .collector import _DRAFT_TITLE, MAX_FILES, MERGIFY_BOT, Collector, EtagPoller, rest_pr_item
 from .merge_path import COMBINED
 
@@ -314,6 +314,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
     ap.add_argument("--owner", default="insyncalan")
     ap.add_argument("--project", type=int, default=3)
     ap.add_argument("--keeper-rows", default=None, help="`ledger.py list --json` output of the old ledger, refreshed hourly by the owner (older than 2 hours = NOT CHECKED); without it the shadow compare is NOT CHECKED")
+    ap.add_argument("--feed", action="store_true", help="make the shadow ledger follow the --keeper-rows file (bifrost.feed): off by default")
     ap.add_argument("--after-outage", action="store_true", help="read GitHub from the beginning, once, with no saved ETags")
     try:
         a = ap.parse_args(argv)
@@ -339,6 +340,8 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
         try:
             res = drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
             keeper = read_keeper_rows(a.keeper_rows, now())
+            if a.feed:      # the Keeper rows file is read once more as rows; unread (None) is a NOT CHECKED line and no event
+                feed.run(gw, seed.read_rows(a.keeper_rows) if keeper is not None else None, a.drift_log, now())
             shadow = {t: r["stage"] for t, r in drift_job.ledger_rows(gw).items()}
             known = keeper_known(shadow, a.keeper_rows, now())
             drift_job.compare_hour(shadow, keeper, a.drift_log, now(), known=known, note=SHADOW_NOTE)
