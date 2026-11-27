@@ -43,3 +43,8 @@ python3 engine/tools/cutover_day.py rollback-put-back --kept SCRATCH/kept --targ
 - A copy of a ledger file while a writer has it open was NOT tested; B2 exists for that. A `-wal` file next to the ledger is copied too, but that case is not drilled.
 - `b5-check` checks a copy of the ledger, taken at that moment: a write after the copy is not seen.
 - The live steps B2, B4, B6, B7 and C1, C4 are named, not written out.
+
+## LIMIT added 27-11 (S3 dry import on PR 8 merged with main, scratch ledgers)
+- The import (`bifrost.cutover`) works only on an EMPTY rebuilt ledger: run with `--apply` on a copy of the seeded shadow db, it refuses every ticket that is already there ("seq 1 is not the next one"). The real import is therefore not a step on the seeded shadow db.
+- The dry run (no `--apply`) never opens the ledger: it only shows the list file is well formed ("dry run: N rows, 0 refused, nothing written"). The count check is `--apply` on an empty scratch ledger: with the Active Sprint export of 27-11 (33 rows) it gave "33 created, rebuild equals live: yes", and a second run created 0.
+- The import writes TICKET_CREATED only, from `row` and `title`; the Active Sprint list is a board export (B1).
