@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """ledger_export.py (Bifrost 2.0, P8 B6): a READ-ONLY exporter of the NEW ledger into the shape of the OLD `ledger.py list --json` output, with the OLD stage numbers, so the tower's /live/ page
 and the feed, which read that file, stay unchanged. Standard library only; no network. The ledger is opened read-only (views_build._load -> readapi.open_readonly) and is never written.
-Output: {"rows": [...]} sorted by row number, sorted keys, one row per ticket whose id is all digits, each row with exactly the old keys: row (int), stage (int, old number), release (text; the old
+Output: {"at", "names", "stage0_name", "rows": [...]}, the top-level keys of the live `ledger.py list --json` (ledger.py:175): at (int, epoch seconds of the export; --now N sets it), names (the 8 old stage names, names[stage-1]),
+stage0_name ("Ticket review"); rows sorted by row number, sorted keys, one row per ticket whose id is all digits, each row with exactly the old keys: row (int), stage (int, old number), release (text; the old
 ledger's word "none" when the ticket names no release), owner (text; "" when none or "not known"), hold (the hold reason while work_state is hold, else ""), pr (as the events name it, else null),
 title (text), src ("bifrost-ledger"), ts (ticket_state.since). title, owner, release and pr are taken as views_build.build_release takes them (views_build._facts).
 A ticket id that is not all digits is skipped and counted on stderr. Written as a temp file in the target folder, then renamed.
+LIMIT: the live file has no per-row gate0 and no per-row gh (they sit on the stored old ledger row and `list --json` does not print them), and the new ledger holds no source for them: neither is written. The seed does not take an old row outside work with release "none",
+so the export has fewer rows than the old file (535 against 719 on 27-11): those rows are not in the new ledger at all.
 LIMIT: old 5 (Reads passed) and old 6 (Merge ready) are ONE new stage (4 Ready to Merge); it comes back as 6. An old 4 (In reads) is also seeded as new 4 with no Rework sub-state, so it too comes back as 6 (a KNOWN LOSS: the seed keeps no trace of it; the 717-row old file of 27-11 has 0 rows at old 4 and 0 at old 5, 4 at old 6). The old ledger has no "Reverted after release": it is old 8 with that text as the hold
 (unless the ticket has a hold of its own). Old 0 to 3 come back as they are; new stage 4 in sub-state Rework is old 4 In reads (only a ticket the engine put into Rework, never a seeded one).
-Run: python3 tower/ledger_export.py --db LEDGER.db --out FILE.json    Exit 0 written, 2 NOT CHECKED (ledger unreadable or bad arguments; nothing written)."""
+Run: python3 tower/ledger_export.py --db LEDGER.db --out FILE.json [--now EPOCH]    Exit 0 written, 2 NOT CHECKED (ledger unreadable or bad arguments; nothing written)."""
 import json
 import os
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import views_build  # noqa: E402
@@ -64,12 +68,16 @@ def export(db):
     return rows, skipped
 
 
-def write(path, rows):
+STAGE0_NAME = "Ticket review"
+NAMES = ["Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"]   # the live list's names: names[stage - 1] for old stages 1 to 8
+
+
+def write(path, rows, at):
     d = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(prefix=".ledger_export-", suffix=".tmp", dir=d)
     try:
         with os.fdopen(fd, "w", encoding="utf8") as f:
-            json.dump({"rows": rows}, f, sort_keys=True, ensure_ascii=False, indent=1)
+            json.dump({"at": at, "names": NAMES, "stage0_name": STAGE0_NAME, "rows": rows}, f, sort_keys=True, ensure_ascii=False, indent=1)
             f.write("\n")
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
@@ -84,11 +92,18 @@ def main(argv=None):
     db = a[a.index("--db") + 1] if "--db" in a and a.index("--db") + 1 < len(a) else None
     out = a[a.index("--out") + 1] if "--out" in a and a.index("--out") + 1 < len(a) else None
     if not db or not out:
-        print("NOT CHECKED: usage: ledger_export.py --db LEDGER.db --out FILE.json")
+        print("NOT CHECKED: usage: ledger_export.py --db LEDGER.db --out FILE.json [--now EPOCH]")
         return 2
+    at = int(time.time())
+    if "--now" in a:
+        v = a[a.index("--now") + 1] if a.index("--now") + 1 < len(a) else ""
+        if not (v.isascii() and v.isdigit() and int(v) > 1e9):
+            print("NOT CHECKED: --now needs an epoch in seconds: nothing written")
+            return 2
+        at = int(v)
     try:
         rows, skipped = export(db)
-        write(out, rows)
+        write(out, rows, at)
     except (views_build.NotChecked, OSError) as e:
         print("NOT CHECKED: %s: nothing written" % str(e)[:160])
         return 2
