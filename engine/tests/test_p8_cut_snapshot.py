@@ -171,7 +171,7 @@ class Snapshot(unittest.TestCase):
             prs, commits, checks = [], {}, {}
             for i, (n, sha, by) in enumerate(((11, c1, BOT), (12, c2, BOT), (13, c3, "owner-account")), 1):
                 t = "%d" % i * 40
-                prs.append(pr_row(n, "p%d" % n, "a" * 40, "b%d" % n, False, "2026-11-27T0%d:00:00Z" % (8 + i - 1), sha, by, "u"))
+                prs.append(pr_row(n, "p%d" % n, "a" * 40, "b%d" % n, False, "2026-11-27T%02d:00:00Z" % (8 + i - 1), sha, by, "u"))
                 prs.append(pr_row(n + 100, "merge queue: merged #%d: p" % n, t, "mergify/merge-queue/%d" % n, True, None, "e" * 40, None, BOT))
                 commits[sha], commits[t] = {"parents": [], "tree": "7" * 40}, {"parents": [], "tree": "7" * 40}
                 checks[t] = REAL_CHECKS[T]
