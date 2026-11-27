@@ -21,24 +21,39 @@
    "what": "a side-by-side of 20 rows shows the same fields, against a fixture of the old view shape taken from facts_build.py, not against live data",
    "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_side_by_side_of_20_rows",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+      "head": "580add2d",
+      "at": "27-11-2026 20:12 Dubai",
+      "output": "Ran 1 test; OK; checked by a non-builder",
+      "reason": ""
+    }
   },
   {
    "id": "D3",
    "what": "the panel has one line per check: pass / fail / not checked, head, time, built from check results written by the real engine path (qa.ci_result, qa._env, the gateway)",
    "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_a_real_ci_pass",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+      "head": "580add2d",
+      "at": "27-11-2026 20:12 Dubai",
+      "output": "Ran 1 test; OK; checked by a non-builder",
+      "reason": ""
+    }
   },
   {
    "id": "D4",
    "what": "the views builder writes no board field (Status, Release) and does not touch the ledger",
    "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_the_builder_writes_no_board",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+      "head": "580add2d",
+      "at": "27-11-2026 20:12 Dubai",
+      "output": "Ran 1 test; OK; checked by a non-builder",
+      "reason": ""
+    }
   },
   {
    "id": "D5",
@@ -85,16 +100,26 @@
    "what": "a hold recorded by the engine shows in the panel's history (who, when, from/to work state)",
    "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_a_real_hold_shows_in_history",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+      "head": "580add2d",
+      "at": "27-11-2026 20:12 Dubai",
+      "output": "Ran 1 test; OK; checked by a non-builder",
+      "reason": ""
+    }
   },
   {
    "id": "D11",
    "what": "release rows carry the owner from the engine's claim events (BUILD_ENTRY_CHECKED pass, BUILD_REASSIGNED), kept after QA",
    "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_the_owner_of_a_passed_entry_check",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+      "head": "580add2d",
+      "at": "27-11-2026 20:12 Dubai",
+      "output": "Ran 1 test; OK; checked by a non-builder",
+      "reason": ""
+    }
   }
  ]
 }
