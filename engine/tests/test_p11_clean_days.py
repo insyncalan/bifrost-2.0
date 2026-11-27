@@ -1,0 +1,80 @@
+"""P11 cutover steps: the "7 clean days" check (engine/tools/clean_days_check.py) over a drift log and the clock's own run lines. One test per done box of
+docs/p11-cutover/steps-done.json that a script can check. Files are made here; nothing is read from a box."""
+import datetime
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+ENGINE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ENGINE))
+sys.path.insert(0, str(ENGINE / "tools"))
+DUBAI = datetime.timezone(datetime.timedelta(hours=4))
+H = 3600
+
+
+def day_start(date):
+    return int(datetime.datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=DUBAI).timestamp())
+
+
+class CleanDays(unittest.TestCase):
+    def setUp(self):
+        import clean_days_check
+        self.tool = clean_days_check
+        self.dir = tempfile.TemporaryDirectory(prefix="p11c-")
+        self.addCleanup(self.dir.cleanup)
+        self.first = day_start("2026-12-01")                                                    # seven days: 01-12 to 07-12
+        self.runs = [{"now": self.first + h * H + 420, "exit": 0} for h in range(7 * 24)]       # the clock at :07 of every hour
+        self.drift = []
+
+    def write(self, name, lines):
+        p = Path(self.dir.name, name)
+        p.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+        return str(p)
+
+    def check(self, *more, runs=True):
+        out = io.StringIO()
+        args = ["--drift-log", self.write("drift.jsonl", self.drift), "--until", "2026-12-07", *more]
+        if runs:
+            args += ["--runs", self.write("tick.jsonl", self.runs)]
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = self.tool.main(args)
+        return code, [json.loads(x) for x in out.getvalue().splitlines() if x.strip()]
+
+    def test_seven_days_every_hour_run_and_nothing_unexplained_is_clean(self):
+        self.drift = [{"key": "1712:status", "hour": (self.first + 30 * H) // H, "explained": True}]      # a diff with its reason does not spoil a day
+        code, days = self.check()
+        self.assertEqual((code, len(days), [d["clean"] for d in days]), (0, 7, [True] * 7), days)
+        self.assertEqual((days[0]["date"], days[-1]["date"], days[1]["diffs"], days[1]["runs"]), ("2026-12-01", "2026-12-07", 1, 24))
+
+    def test_one_unexplained_diff_or_one_unread_hour_is_not_clean(self):
+        self.drift = [{"key": "1712:status", "hour": (self.first + 2 * 24 * H + 5 * H) // H},                                  # day 3: unexplained
+                      {"key": "not-checked:github:x", "line": "NOT CHECKED: github", "hour": (self.first + 4 * 24 * H) // H}]  # day 5: a read that failed
+        code, days = self.check()
+        self.assertEqual((code, [d["date"][-2:] for d in days if not d["clean"]]), (1, ["03", "05"]), days)
+        self.assertEqual((days[2]["unexplained"], days[4]["not_checked"]), (1, 1))
+
+    def test_an_hour_the_clock_did_not_run_is_not_clean(self):
+        """An empty drift log proves nothing by itself: a clean hour writes no drift line, and so does a clock that is off."""
+        del self.runs[3 * 24 + 10]                                                               # day 4, 10:07 missing
+        self.runs[5 * 24 + 2]["exit"] = 2                                                        # day 6, 02:07 could not run
+        code, days = self.check()
+        self.assertEqual((code, [(d["date"][-2:], d["runs"]) for d in days if not d["clean"]]), (1, [("04", 23), ("06", 23)]), days)
+        code, days = self.check(runs=False)                                                      # no run lines given: nothing is proved
+        self.assertEqual((code, [d["clean"] for d in days], days[0]["runs"]), (1, [False] * 7, "not checked"), days)
+
+    def test_what_cannot_be_read_is_exit_2(self):
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            missing = self.tool.main(["--drift-log", str(Path(self.dir.name, "none.jsonl")), "--until", "2026-12-07"])
+            bad_day = self.tool.main(["--drift-log", self.write("drift.jsonl", []), "--until", "07-12-2026"])
+            Path(self.dir.name, "broken.jsonl").write_text("{not json\n")
+            broken = self.tool.main(["--drift-log", str(Path(self.dir.name, "broken.jsonl")), "--until", "2026-12-07"])
+        self.assertEqual((missing, bad_day, broken, out.getvalue()), (2, 2, 2, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
