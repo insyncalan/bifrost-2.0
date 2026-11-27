@@ -23,7 +23,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from . import decider, dume
+from . import decider, dume, epic_gate
 
 RULES = Path(__file__).resolve().parents[2] / "rules" / "transitions.json"
 _STAGE = {"4R": (4, "rework"), "REV": (7, None)}
@@ -45,7 +45,15 @@ def columns(engine):
     return stage, sub or ("done_check_failed" if engine.get("done_check_failed") else None), engine.get("work") or "active"
 
 
-def decide(state, env):
+def decide_for(epics):
+    """P7-14: decide with the epic gate on. epics: [{epic, parts:[{row}]}] (the --epics shape of P8-18). The gateway hands it its ledger lookup (needs_ledger); with none, the gate is off."""
+    def d(state, env, stage_of=None):
+        return decide(state, env, epics, stage_of)
+    d.needs_ledger = True
+    return d
+
+
+def decide(state, env, epics=None, stage_of=None):
     """The gateway's decide(state, envelope): -> the state after the event, or dume.Refused (the event's fault) or dume.Unavailable (the engine's)."""
     body, eid, ts = env["event"], dume.event_id(env)[:120], env["ts"]
     if state is not None and not isinstance(state.get("engine"), dict):
@@ -59,6 +67,10 @@ def decide(state, env):
         if state is None:
             raise dume.Refused(f"event {eid!r}: {body['kind'][:60]} is a record and the ledger has no ticket {str(env['ticket'])[:40]}: refused, nothing was written")
         return after
+    if stage_of is not None:
+        no = epic_gate.refusal(env["ticket"], ((state or {}).get("seed") or {}).get("title"), body["kind"], body, state["engine"]["state"] if state else None, epics, stage_of)
+        if no:
+            raise dume.Refused(f"event {eid!r}: {no}: refused, nothing was written")
     try:
         answer = decider.decide(state["engine"] if state else None, dict({k: v for k, v in body.items() if k != "kind"}, type=body["kind"], actor=env["role"]))
     except (RuntimeError, OSError, subprocess.SubprocessError) as e:      # decider.WrongNode is a RuntimeError

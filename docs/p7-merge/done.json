@@ -179,6 +179,13 @@
    "expected": "OK, 6 tests, 0 failures, 0 errors. LIMIT: the engine judges the merge after the fact (flags outside_pipeline and sha_mismatch); it does not prove Mergify itself merges only the tested sha, and no live merge is replayed here (D1 real run covers one).",
    "passes": true,
    "checked": "27-11-2026 22:21 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 6 tests, OK; LIMIT: judges the merge after the fact, does not prove Mergify merges only the tested sha)"
+  },
+  {
+   "id": "P7-14",
+   "what": "epic gate: a sub-ticket never enters QA or merges alone; an epic is refused QA-entry and merge while a part is open, missing from the ledger or there are no parts; a complete epic and a normal ticket pass; a refusal is logged once",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_epic_gate",
+   "expected": "OK, 9 tests, 0 failures, 0 errors. LIMIT: link source (epics list) and the meaning of complete are open owner rulings; not wired into a live tick",
+   "passes": false
   }
  ]
 }

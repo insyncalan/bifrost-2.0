@@ -277,6 +277,11 @@ class Gateway:
         r = self.con.execute("SELECT * FROM ticket_state WHERE ticket = ?", (ticket,)).fetchone()
         return dict(json.loads(r["state"]), ticket=r["ticket"], seq=r["seq"], stage=r["stage"], sub_state=r["sub_state"], work_state=r["work_state"], since=r["since"]) if r else None
 
+    def _stage_of(self, ticket):
+        """The ledger stage of a ticket, or None when the ledger has no such ticket (read for the epic gate, P7-14)."""
+        r = self.con.execute("SELECT stage FROM ticket_state WHERE ticket = ?", (ticket,)).fetchone()
+        return r[0] if r else None
+
     def _stored(self, ticket):
         r = self.con.execute("SELECT state FROM ticket_state WHERE ticket = ?", (ticket,)).fetchone()
         return json.loads(r["state"]) if r else None
@@ -315,7 +320,8 @@ class Gateway:
             return "conflict", {"last_seq": last, "reason": f"event {eid[:120]!r} of ticket {t[:40]}: seq {seq} is not the next one, the last event is {last}: nothing was written"}
         self.con.execute("SAVEPOINT one_event")                        # the event and its ticket row, or neither: whatever the decider or a table check says
         try:
-            after = self._decide(self._stored(t), dict(env, seq=seq))
+            after = (self._decide(self._stored(t), dict(env, seq=seq), self._stage_of) if getattr(self._decide, "needs_ledger", False)
+                     else self._decide(self._stored(t), dict(env, seq=seq)))
             self.con.execute(_PUT_EVENT, _event_row(env, seq))
             self._between(env)
             if after is not None:                                      # None: an outside-pipeline fact for a ticket with no state: the event is the record, no ticket row (P2-07)

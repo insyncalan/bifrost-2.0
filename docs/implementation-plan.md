@@ -228,6 +228,7 @@ Done boxes:
 - [x] P7-11 Done 1 (done.json D1): on a test repo: green PR merged by Mergify at the tested sha, MERGED recorded with the merge sha
 - [ ] P7-12 Done 2 (done.json D2): conflict → Rework
 - [x] P7-13 Done 3 (done.json D3): a fix touching a new file → refused.
+- [ ] P7-14 Epic gate (Alan via Wanda 28-11 00:07: a split ticket = an EPIC ticket titled 'Epic - <x Features> <original ticket description>' plus sub-tickets; an epic goes to QA only when COMPLETE; merge and QA treat an epic as a WHOLE). P7 = QA-entry and merge refusal (BUILD_EXIT_CHECKED pass, MERGE_QUEUED, MERGED from stage 4): a sub-ticket is refused ('sub-ticket of epic <id>: the epic goes as a whole'); an epic with an open or missing part, or no parts, is refused. P8-18 = the cut refusal (same `--epics` shape, PR 212). Code engine/bifrost/epic_gate.py, wired in engine_gate.decide_for(epics); test tests.test_p7_epic_gate. Link source open: owner ruling needed (input today: the P8-18 `--epics FILE.json` shape [{epic, parts:[{row}]}]; a title 'Epic' + '-' marks an epic, any case, fail closed). Open: what 'complete' means (default: ledger stage 5 or 6). Not wired into a live tick yet.
 
 ## P8 Release automation and release check (CP) · M · Builder Parker · reader/tester Stark · needs: P7 (P9a for live)
 Goal: two automated cuts a day and a provable Released.
