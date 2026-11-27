@@ -150,6 +150,12 @@ def fold(state, env):
         st["work_state"], st["hold"], st["escalated_to"] = "active", None, None
     elif ev["kind"] == "ESCALATED" and st["work_state"] != "hold":
         st["work_state"], st["escalated_to"] = "escalated", ev.get("to")
+    if "release" in ev:
+        st["release"] = ev["release"]                           # null too: a row in work that lost its release keeps no old one
+    if ev["kind"] == "SEEDED_FROM_OLD_LEDGER":
+        st["seed"] = {"title": ev.get("title") or "", "owner": ev.get("owner") or "", "pr": ev.get("pr")}
+    if "seed" in st or "engine" in st:                          # a seeded ticket: the shape of the state engine's own state (engine_gate refuses a state without it), computed again at every event
+        st["engine"] = {"state": str(st["stage"]), "work": "hold" if st["work_state"] == "hold" else "active", "done_check_failed": False}
     return st
 
 
