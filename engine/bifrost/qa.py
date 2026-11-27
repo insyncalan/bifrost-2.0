@@ -107,7 +107,8 @@ def results(events):
         if kind == "HEAD_CHANGED":
             new, old = e.get("head"), e.get("from")
             read = out.get(old, {}).get("read")
-            if e.get("merge_of_main") is True and _build._sha(new) and read and read.get("result") in DECIDED:
+            if e.get("merge_of_main") is True and _build._sha(new) and read and read.get("result") in DECIDED \
+                    and out.get(new, {}).get("read", {}).get("result") not in DECIDED:
                 out.setdefault(new, {})["read"] = dict(read, head=new, carried_from=read.get("carried_from") or old)
             continue
         if kind not in RESULT_KINDS or not _build._sha(e.get("head")) or not e.get("check"):

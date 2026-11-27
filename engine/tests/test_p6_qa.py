@@ -139,6 +139,11 @@ class Results(unittest.TestCase):
         self.assertIsNone(self.qa.verdict("1712", need, got, A, ts=T0))
         self.assertEqual(self.qa.verdict("1712", need, self.qa.results([res("test_honesty"), res("ci"), res("scope")]), A, ts=T0)["event"]["kind"], "QA_PASSED")
 
+    def test_a_merge_of_main_never_overwrites_a_decided_read_on_the_new_head(self):
+        got = self.qa.results([res("read", "pass", head=A), res("read", "fail", head=B, at="2026-11-27T03:00:00+04:00"),
+                               {"kind": "HEAD_CHANGED", "head": B, "merge_of_main": True, "from": A}])
+        self.assertEqual(got[B]["read"]["result"], "fail")
+
 
 if __name__ == "__main__":
     unittest.main()
