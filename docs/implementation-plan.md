@@ -131,6 +131,13 @@ Reused: importer.py (changes: TICKET_CREATED only, no old-stage mapping, legacy 
 New: rebuild the ledger; every Active Sprint item starts at 0 Backlog; switch; old NATS ledger read-only. No rehearsal and no engine shadow run (cut by the design).
 Done: the live import gives the same row count as the Active Sprint list; `rebuild` equals live; Alan signs the cutover.
 
+Open question P11-Q1 | OPEN | owner of the ruling: the coordination lead, then the owner if it is sent up
+- Question: the engine numbers stages 0..7 (xstate/core.mjs:1195 MIGRATED `mapped`, common.py STAGE_NAMES); the ledger and rules/transitions.json number 0..6; bifrost#90 (seed.py STAGE_MAP) maps old 5,6 -> 4, 7 -> 5, 8 -> 6. importer.py (24-11 numbering: 5/6 -> 5 or 4, 7 -> 6, 8 -> 7) is deleted by bifrost#8 (held), so it is no longer the question (coordination-lead ruling 27-11 16:47: do nothing, #8 deletes it).
+- (b) Does the engine keep its 8-stage numbering, or match the ledger's 7 stages? If it matches, core.mjs:1195 and STAGE_NAMES change in their own ticket, with tests first.
+- (c) Old stage 4 (In reads): stays 4 (as seed.py has it) or becomes 3 (QA)?
+- (d) "Old 5 and 6 both -> 4" has no written source (head-role read of #90, 16:36: bifrost-lite-proposal says 5 Ready to merge, 6 Merged). A source must be written before cutover.
+- NOT CHECKED: ~40 test files that pin importer values; cutover.py; live rows already imported with the 24-11 numbers.
+
 ## Cut from the plan (design, "Not in Bifrost 2.0")
 Engine shadow run and cutover rehearsal; nightly mutation sweeps and oracle; hostile tests on every read; the Mac 10-times repeat job; done-checks by hand for split rows; a second release suite on the cut commit; Argos screenshots; Python 3.9 test shards; Tests on every push to main.
 
