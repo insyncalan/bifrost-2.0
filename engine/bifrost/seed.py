@@ -70,9 +70,9 @@ def read_rows(path):
     return data
 
 
-def plan(rows, have):
+def plan(rows, have, follow=()):
     """-> (to_write [(ticket, stage, release, the row's time or None)], already_there [ticket], skipped [(row, why)]). have: {ticket: (stage, release)} already in the shadow ledger.
-    release is None for a row in work whose release is "none"."""
+    release is None for a row in work whose release is "none". follow: tickets (text) the shadow already holds; a held ticket with release "none" is taken whatever its stage (the event feed, P9b A1)."""
     todo, same, skipped, seen = [], [], [], set()
     for r in rows:
         row = r.get("row") if isinstance(r, dict) else None
@@ -82,7 +82,7 @@ def plan(rows, have):
             skipped.append((row, "no usable row number or stage"))
         elif ticket in seen:
             skipped.append((ticket, "the row number is in the file a second time: only the first is taken"))
-        elif not (isinstance(r.get("release"), str) and (REAL_RELEASE.match(r["release"].strip()) or (r["release"].strip().lower() == "none" and r.get("stage") in IN_WORK))):
+        elif not (isinstance(r.get("release"), str) and (REAL_RELEASE.match(r["release"].strip()) or (r["release"].strip().lower() == "none" and (r.get("stage") in IN_WORK or ticket in follow)))):
             skipped.append((ticket, "release %r is not a real release: the ledger does not track backlog rows (a row in work with release none is taken)" % (r.get("release"),)))
         else:
             seen.add(ticket)
