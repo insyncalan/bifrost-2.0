@@ -2,7 +2,7 @@
 The engine decides, Dum-E writes: `Gateway.append` is compare-and-append on the ticket's own sequence number, idempotent by event id (source + source id).
 In an outage, engine orders wait in the outbox and raw GitHub events in the inbox; `replay` takes them in, in order, each one whole or not at all.
 After every write the event goes to a backup file with a chained checksum; `self_check` computes the state again from the events and compares (run hourly);
-`watch` gives one alert line for Wanda when a queue waits more than 15 minutes.
+`watch` gives one alert line for the head of delivery when a queue waits more than 15 minutes.
 Until P2 brings the state engine (decide.mjs), `fold` below is the state: the stage an event names, and the work-state beside it."""
 import datetime
 import fcntl
@@ -19,7 +19,7 @@ from .roles import is_ledger_role
 
 WRITER = "Dum-E"
 FUTURE_LIMIT = 600            # seconds: an event dated further ahead than this is refused (IR-8; the design says 10 minutes)
-QUEUE_ALERT_AGE = 900         # seconds: a queue item waiting longer alerts Wanda
+QUEUE_ALERT_AGE = 900         # seconds: a queue item waiting longer alerts the head of delivery
 RESULTS = ("pass", "fail", "not checked")
 STAGES = range(0, 8)          # 0 Backlog to 6 Released, 7 Reverted after release
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
@@ -481,7 +481,7 @@ class Gateway:
         except (OSError, ValueError) as e:
             err = f"{type(e).__name__}: {e}"
             if self._alert:
-                self._alert(f"Dum-E backup alert for Wanda: the backup {os.path.basename(self.backup)} was not written: {err}")
+                self._alert(f"Dum-E backup alert for the head: the backup {os.path.basename(self.backup)} was not written: {err}")
             return err
 
     def _to_backup(self):
@@ -555,7 +555,7 @@ class Gateway:
                 old = [a for a in ages if a > QUEUE_ALERT_AGE]
                 told = self.con.execute("SELECT 1 FROM watch_state WHERE queue = ?", (table,)).fetchone()
                 if old and not told:
-                    out.append(f"Dum-E queue alert for Wanda: {table}: {len(old)} of {len(ages)} waiting more than {QUEUE_ALERT_AGE // 60} min, the oldest {max(old) // 60} min "
+                    out.append(f"Dum-E queue alert for the head: {table}: {len(old)} of {len(ages)} waiting more than {QUEUE_ALERT_AGE // 60} min, the oldest {max(old) // 60} min "
                                f"(ledger {os.path.basename(self.path)}, {dubai(now)})")
                     self.con.execute("INSERT INTO watch_state (queue, told_ts) VALUES (?, ?)", (table, now))
                 elif told and not old:
