@@ -44,12 +44,11 @@
    "what": "node --version gives the pinned version (.nvmrc 24.22.1) on the Mac, the tower, each lead box and in CI",
    "command": "node --version on each box; CI: gh run view 45964700353 -R insyncalan/bifrost-2.0 --log | grep 'v24.22.1'",
    "expected": "v24.22.1 on every one, output of each recorded",
-   "passes": false,
+   "passes": true,
    "checked": {
-    "head": "51cc82d",
-    "at": "27-11-2026 14:39 Dubai",
-    "output": "CI: 'node: v24.22.1' and 'Node version (recorded)' v24.22.1 (run 45964700353). Cap-lead box (Linux, creaite-cap): v24.22.1, run by the builder. Reader's box (reported 27-11 12:36): v24.22.1. Bifrost-lead box (Linux): 'node --version ; hostname ; date' = v24.22.1 | host name left out here (it carries a person's name) | Fri Nov 27 02:11:54 PM +04 2026, reported 14:11. Tower (Linux, creaite-guard; the head's and the PM's sessions run on it, both reported the same host and second): v24.22.1, Fri Nov 27 02:11:53 PM +04 2026. Mac (the lead-in-charge's session, host mac.lan, 14:26 +04): v26.8.2 = NOT v24.22.1, reported 14:28; EXEMPT: the owner's ruling 27-11: the engine runs on the tower and the lead boxes, not on the Mac.",
-    "reason": "NOT DONE: Banner's box has no output (the session is paused; asked twice, NOT CHECKED). The Mac (node v26.8.2) is exempt by the owner's ruling 27-11, so it no longer blocks. Flips to true when the Banner box's `node --version` output is recorded (v24.22.1) or the owner exempts that box too."
+    "head": "bf41527",
+    "at": "27-11-2026 16:51 Dubai",
+    "output": "CI: 'node: v24.22.1' and 'Node version (recorded)' v24.22.1 (run 45964700353). Cap-lead box (Linux, creaite-cap): v24.22.1, run by the builder. Reader's box (reported 27-11 12:36): v24.22.1. Bifrost-lead box (Linux): 'node --version ; hostname ; date' = v24.22.1 | host name left out here (it carries a person's name) | Fri Nov 27 02:11:54 PM +04 2026, reported 14:11. Tower (Linux, creaite-guard; the head's and the PM's sessions run on it, both reported the same host and second): v24.22.1, Fri Nov 27 02:11:53 PM +04 2026. Banner box (Linux; host name left out, read by an ssh session of the lead in charge, 27-11 16:44): 'v24.22.1' | 'Fri Nov 27 04:44:51 PM +04 2026'. Mac (the lead-in-charge's session, host mac.lan, 14:26 +04): v26.8.2 = NOT v24.22.1; EXEMPT by the owner's ruling 27-11 (the engine runs on the tower and the lead boxes, not on the Mac). Every non-exempt box now shows v24.22.1."
    }
   }
  ]
