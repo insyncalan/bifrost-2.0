@@ -111,32 +111,32 @@
    "what": "a MERGE_FAILED event (reason conflict, built by merge_path.merge_failed) moves a ticket in Ready to Merge (stage 4 active) to Rework (state 4R) in decider.decide. LIMIT: one pure decider step on a hand-built state; no ledger, no gateway, no tick. The same test also asserts the fix read is the fix diff only (whole_pr false), which is P7-06, not P7-05. The full conflict path from a PR read to Rework in the ledger is P7-12 (done.json D2), not this item.",
    "command": "cd engine && python3 -m unittest tests.test_p7_05_06_rework -k test_4",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:21 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: one pure decider step on a hand-built state, no ledger, gateway or tick)"
   },
   {
    "id": "P7-07",
    "what": "the feature-change command (bifrost.feature_change_cmd): a dry run writes nothing and names the notice (the lead and the owner); --apply queues exactly one FEATURE_CHANGE_NEEDED envelope in the ledger outbox, and the gateway replay applies it (1 applied, 0 rejected) and holds the row (stage 4, sub_state rework, work_state hold) with why and head_sha recorded; the same report twice is one envelope; refused with nothing written for: empty or missing reason, a person's name, a decider role (owner), a non-numeric row, a row not in the ledger, a row not in Rework, a short head; a missing ledger file is NOT CHECKED (exit 2) and is not created. LIMIT: this proves the hold and the notice to the lead and the owner; it does NOT prove the later decision (back to the build lead, or a new Backlog ticket) nor that only the lead or the owner may decide (the decision half is done.json D7, tests.test_p7_slice2 -k test_4); the real delivery of the notice is not tested (outbox row only, temp ledger, no network).",
    "command": "cd engine && python3 -m unittest tests.test_p7_07_feature_change",
    "expected": "Ran 5 tests, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:21 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 5 tests, OK; LIMIT: temp ledger, outbox row only, no real notice delivery, later decision not proven)"
   },
   {
    "id": "P7-08",
    "what": "tick step 'rework alerts' on a temp ledger: a Rework ticket on hold for exactly 24 h queues nothing, 24 h + 1 s queues one DECISION_WAITING_24H to the Head for that ticket, 24 h - 1 s queues nothing (boundary asserted both sides); the same hold ticked again is still one message; a ticket that left Rework sends nothing and a new hold is a new key (2 messages in all); a ticket not in Rework is not read; the queued message is accepted by the gateway replay (1 applied, 0 rejected). LIMIT: only held Rework tickets are tested for the 24 h rule (hold.since is the clock); a ticket in Rework without a hold is not tested for 24 h; clock is the --now argument, not real time; delivery to the Head beyond the outbox row is not tested. The over-5 count is P7-09 (separate item).",
    "command": "cd engine && python3 -m unittest tests.test_p7_08_09_alerts_step -k test_1 -k test_2 -k test_4 -k test_5 -k test_6 -k test_7",
    "expected": "Ran 6 tests, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:21 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 6 tests, OK; LIMIT: held Rework tickets only, --now clock, no delivery beyond the outbox row)"
   },
   {
    "id": "P7-09",
    "what": "tick step 'rework alerts' on a temp ledger: 5 tickets in Rework queue nothing; a sixth queues exactly one REWORK_QUEUE_OVER_LIMIT to the Head with count 6 (threshold asserted at 5 quiet, 6 loud). LIMIT: only the 5 to 6 step is tested (no 7 or more, no drop back under 5 and rise again); the once-per-state dedupe is tested only for the 24 h alert (P7-08 test_4), not for the over-limit alert; the 24 h rule is P7-08.",
    "command": "cd engine && python3 -m unittest tests.test_p7_08_09_alerts_step -k test_3",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:21 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: only the 5 to 6 step, no dedupe test for the over-limit alert)"
   },
   {
    "id": "P7-01",
@@ -161,24 +161,24 @@
    "what": "the engine orders the queue label and records the order in the ledger with the Dum-E request; Dum-E adds the label, the engine adds nothing itself (outbox row only, nothing sent offline)",
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_02_queue_label",
    "expected": "OK, 8 tests, 0 failures, 0 errors (QUEUE_LABEL_ORDERED with the label-add request, one order per ticket and head, none for Rework/hold/other stage). LIMIT: offline; the real Dum-E adding the label on a live PR is not covered.",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:21 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 8 tests, OK; LIMIT: offline, outbox row only, real Dum-E label add on a live PR not covered)"
   },
   {
    "id": "P7-12",
    "what": "conflict to Rework: a queued open PR read with mergeable false and dirty is one MERGE_CONFLICT line, which reaches the engine as MERGE_FAILED and moves a ticket in Ready to Merge to Rework (4R); mergeable none, clean, closed, merged or malformed reads give no conflict; a ticket in Rework gets no new queue order",
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_12_conflict tests.test_p7_d2_conflict",
    "expected": "OK, 12 tests, 0 failures, 0 errors (3 in test_p7_12_conflict, 9 in test_p7_d2_conflict). LIMIT: fixtures only, no network; does not prove a real GitHub conflict on a live queued PR (see D2 conflict_run for the real read), and the CHECKS_FAILED red path is a different D2 gap.",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:21 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 12 tests, OK; LIMIT: fixtures only, no network, no real conflict on a live queued PR)"
   },
   {
    "id": "P7-04",
    "what": "Mergify merges exactly the sha it tested: the engine flags a MERGED with no tested draft, a merged tree that differs from the tested tree, a head changed after the test, a merge judged against another queue run, or a pass of another ticket",
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_04_tested_sha",
    "expected": "OK, 6 tests, 0 failures, 0 errors. LIMIT: the engine judges the merge after the fact (flags outside_pipeline and sha_mismatch); it does not prove Mergify itself merges only the tested sha, and no live merge is replayed here (D1 real run covers one).",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 22:21 Dubai head 0b7ee82 (a checker, not the builder, ran this command alone: Ran 6 tests, OK; LIMIT: judges the merge after the fact, does not prove Mergify merges only the tested sha)"
   }
  ]
 }
