@@ -115,7 +115,7 @@ BOARD_FIELDS = ("status", "release")      # the board fields the mirror writes (
 
 def _board_result(state, env):
     """BOARD_MIRRORED (P10 D7): the record of a board write by Dum-E's mirror: body field, value (text), written_ts (whole seconds). Refused: an unknown field, no value or time, a ticket
-    the ledger does not have. Kept in state.board[field] = {value, written_ts, source}; a result written earlier than the one kept is recorded in the log and not in the state."""
+    the ledger does not have. Kept in state.board[field] = {value, written_ts, source}; a result written earlier than the one kept is recorded in the log and not in the state; at the same second the one recorded later is kept."""
     ev = env["event"]
     if not state:
         raise Refused("BOARD_MIRRORED: the ticket does not exist in the ledger")
@@ -128,7 +128,7 @@ def _board_result(state, env):
     st = dict(state)
     board = dict(st.get("board") or {})
     kept = board.get(ev["field"])
-    if not kept or ev["written_ts"] > kept["written_ts"]:
+    if not kept or ev["written_ts"] >= kept["written_ts"]:
         board[ev["field"]] = {"value": ev["value"], "written_ts": ev["written_ts"], "source": env["source"]}
     st["board"] = board
     return st
