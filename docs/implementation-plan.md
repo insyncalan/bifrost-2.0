@@ -117,6 +117,7 @@ Goal: Dum-E replaces Keeper. The Dum-E switch from Keeper runs in shadow first (
 Reused: TOWER ledger_guard.py pattern; Dropped: keeper*.py.
 New: hourly drift check (board vs ledger, fix the board; alert on GitHub events never taken in); shadow run beside Keeper.
 Done: 7 days of shadow with 0 unexplained diffs (drift log); Keeper cron removed by Jarvis (housekeeping), one line to Alan.
+Status 27-11 04:1x: slices 1 (PR 14), 2 (PR 15, hourly job) and 3 (PR 16, collector issues and release) merged, fixtures only. LIMIT of slice 3 (Jarvis read 03:46): a prerelease also gives RELEASE_PUBLISHED with prerelease True, so the engine rows for duty 9 must read that flag; an opened issue with no created_at gives TICKET_CREATED with time None; closed, reopened, transferred and label-only issue changes are not collected. Still open: the real board and GitHub transport, the shadow sink, the 7 days.
 
 ## P10 Board and panel views unchanged · M · Builder Parker · reader/tester Stark · needs: P2 (P9a for live)
 Goal: same pages, new source.
