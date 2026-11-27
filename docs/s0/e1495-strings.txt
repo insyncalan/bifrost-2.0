@@ -1,0 +1,24 @@
+Format: PART | string as written in the part file | replaces (code cite, today's text) | written at file:line (S = scratchpad dir)
+S=/tmp/claude-1000/-home-creaite-dev-env-clark/f8c7ab37-a9c6-4704-979d-52040a604e60/scratchpad
+
+PART A (e1495-a.md)
+A | "cannot be read yet. Nothing was sent. Add a text, Markdown, CSV, PDF or Word file." | server refusal for Excel and pictures; replaces `ask_files.py:58` "cannot be read yet. Nothing was sent." | e1495-a.md:34
+A | per-reason sentences for a PDF (reasons `pdf_reader.py:29-39`) and a Word file (WordRefused text, `docx_read.py:643`): each names the file and ends "Nothing was sent" (no fixed wording written; NEEDS JARVIS) | new; replaces nothing (today these kinds get the line at `ask_files.py:58`) | e1495-a.md:35
+A | "cannot be used. Add text, Markdown, CSV, PDF or Word files." | page refusal; replaces `askFiles.js:15-17` (today's text not quoted in the part: NOT CHECKED) | e1495-a.md:36
+A | "Files: text, Markdown, CSV, PDF and Word (5 files of 10 MB, for that question only). A project can turn these off for itself." | Settings line; replaces `FilesSettings.jsx:7` "Files: text, Markdown and CSV (5 files of 10 MB, for that question only)" | e1495-a.md:37
+A | accept=".txt,.md,.csv,.pdf,.docx" (picker accept; not a visible string, not marked NEEDS JARVIS) | replaces accept=".txt,.md,.csv" in AskPanel.jsx (ask-file-input), pinned by tests/test_ask_files_words_1294.py:19 | e1495-a.md:38
+
+PART B (e1495-b.md)
+B | "cannot be read yet. Nothing was sent. Add a text, Markdown, CSV, PDF, Word or Excel file." | server refusal for pictures; replaces the part A line at `ask_files.py:58` | e1495-b.md:33
+B | per-reason sentences for an Excel file (damaged, protected, too long): each names the file and ends "Nothing was sent" (no fixed wording written; NEEDS JARVIS) | new | e1495-b.md:34
+B | "cannot be used. Add text, Markdown, CSV, PDF, Word or Excel files." | page refusal; replaces the part A line at `askFiles.js:15-17` | e1495-b.md:35
+B | "Files: text, Markdown, CSV, PDF, Word and Excel (5 files of 10 MB, for that question only). A project can turn these off for itself." | Settings line; replaces the part A line at `FilesSettings.jsx:7` | e1495-b.md:36
+B | accept=".txt,.md,.csv,.pdf,.docx,.xlsx" (picker accept; not a visible string, not marked NEEDS JARVIS) | replaces the part A accept | e1495-b.md:37
+
+PART C (e1495-c.md)
+C | "This Mac has no text reader for a PNG or JPEG file. Nothing was sent." | new: Mac without a reader (`ask_picture.py:3-4`) | e1495-c.md:35
+C | per-reason sentence for a picture the reader cannot read (`PictureUnreadable`): names the file and ends "Nothing was sent" (no fixed wording written; NEEDS JARVIS) | new | e1495-c.md:36
+C | "Drop a file or picture to add it to your next question" | DROP_LINE; replaces `askFiles.js:12` `export const DROP_LINE` (shown by `AskPanel.jsx:526`; asserted at tests/test_ask_files_logic.py:150 and tests/test_ask_files_panel.py:142); the part asks whether the hint keeps "or picture" | e1495-c.md:37
+C | "cannot be used. Add text, Markdown, CSV, PDF, Word, Excel, PNG or JPEG files." | page refusal; replaces the part B line at `askFiles.js:15-17` | e1495-c.md:38
+C | "Files: text, Markdown, CSV, PDF, Word, Excel and pictures (5 files of 10 MB, for that question only). A project can turn these off for itself." | Settings line; replaces the part B line at `FilesSettings.jsx:7` | e1495-c.md:39
+C | accept=".txt,.md,.csv,.pdf,.docx,.xlsx,.png,.jpg,.jpeg" (picker accept; not a visible string, not marked NEEDS JARVIS) | replaces the part B accept | e1495-c.md:40
