@@ -15,9 +15,8 @@ from urllib.parse import parse_qs, urlparse, unquote
 
 from . import db
 from . import rulesets as _rulesets
-from .common import GATE_ORDER, STAGE_NAMES, done_void, frozen_at, work_state_of, work_text
+from .common import GATE_ORDER, STAGE_NAMES, done_void, frozen_at, work_state_of, work_text, view
 from .envelope import digits
-from .xengine import view
 
 MAX_LIMIT = 500
 FILTERS = {"tickets": ("stage", "owner", "release", "blocked", "limit", "offset"), "history": ("since",), "rejected": ("ticket", "limit"), "report": ("since", "now"), "human_report": ("since", "now")}      # the other routes take none

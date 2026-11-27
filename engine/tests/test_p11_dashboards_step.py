@@ -39,10 +39,17 @@ class DashboardsStep(unittest.TestCase):
         self.assertIn("by eye against `dume` counts: NOT CHECKED by any script here", text.split("## LIMIT", 1)[1])
         self.assertIn("Jarvis names the runner, Wanda verifies", text.split("## LIMIT", 1)[1])                                          # the rollback ends where the signature now is
 
-    def test_the_done_list_has_the_new_item_unticked_and_the_old_items_alone(self):
+    def test_the_done_list_has_the_dashboards_item_once_and_ticked_only_with_a_checker_note(self):
         items = json.loads((DOCS / "steps-done.json").read_text(encoding="utf-8"))["items"]
         new = [i for i in items if "dashboard" in i["what"].lower()]
-        self.assertEqual([(i["id"], i["passes"], i["checked"]) for i in new], [("S7", False, None)])
+        self.assertEqual([i["id"] for i in new], ["S7"])
+        s7 = new[0]
+        if s7["passes"]:                                    # a tick needs a note saying a checker ran it and what it does not prove
+            self.assertIsInstance(s7["checked"], str)
+            self.assertIn("a checker, not the builder, ran this command", s7["checked"])
+            self.assertIn("not run and not ticked here", s7["checked"])
+        else:
+            self.assertIsNone(s7["checked"])
         self.assertEqual([i["id"] for i in items][:6], ["S1", "S2", "S3", "S4", "S5", "S6"])
 
 

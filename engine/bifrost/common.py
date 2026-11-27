@@ -19,6 +19,11 @@ CONFIG = {
 }
 
 
+def view(state):
+    """The ticket context inside a stored state (an XState persisted snapshot has it under `context`; the older engine's state IS the context)."""
+    return state["context"] if state and "context" in state and "status" in state else state
+
+
 def work_state_of(state):
     """A stored state's work_state; a state stored before the field existed reads as hold when it is held, else queued."""
     return state.get("work_state") or ("hold" if state.get("held") else "queued")

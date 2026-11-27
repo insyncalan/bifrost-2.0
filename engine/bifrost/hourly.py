@@ -1,6 +1,6 @@
 """P9b S7: the hourly script for Dum-E's box. SHADOW ONLY (Keeper stays on): it reads GitHub and project #3 (GET, and one read-only GraphQL query), runs bifrost.drift_job.run_hour
 against its own ledger file, and writes every order and alert to the shadow file. It never writes the board and holds no token of its own: the token is read from the
-environment (BIFROST_GH_TOKEN, scopes: repo read, project read). http(method, url, headers, data) -> (status, etag, body) is injected (tests); the real one is urllib.
+environment: BIFROST_GH_TOKEN (lead-read: repo reads) and BIFROST_PROJECT_TOKEN (project-board: ONLY the project #3 query, GraphQL and its REST failover). http(method, url, headers, data) -> (status, etag, body) is injected (tests); the real one is urllib.
 A merge the Events API names is read once more (P9a): the PR (who merged), the merge commit's tree, EVERY changed file, and, when the Mergify bot merged it, the merge queue's
 draft (its head, tree and the "Tests passed" run on it). The merge is handed on as ledger events (bifrost.merged.envelope: MERGED, and MERGE_FACTS with what was read); a fact
 not read is null, and a merge not read whole is read again each hour for MERGE_RETRY_HOURS (state["merges"]), each fuller read a new MERGE_FACTS event.
@@ -18,11 +18,14 @@ import time
 import urllib.error
 import urllib.request
 
-from . import dume, drift_job, github_lines, live_reads, merged, shadow_sink
+from . import dume, drift_job, github_lines, live_reads, merged, seed, shadow_sink
 from .collector import _DRAFT_TITLE, MAX_FILES, MERGIFY_BOT, Collector, EtagPoller, rest_pr_item
 from .merge_path import COMBINED
 
 API = "https://api.github.com"
+KEEPER_ROWS_MAX_AGE = 2 * 3600      # a Keeper rows file older than this counts as unread (NOT CHECKED), never as the current ledger
+CLOSED_REASON = "Keeper row closed on GitHub, not in the shadow ledger"      # the rule: a Keeper-only row whose gh.issue_state is closed is a known gap; an open one is a real gap
+SHADOW_NOTE = "shadow map = the seeded ledger rows as they are, not a replay of the events"
 MERGE_RETRY_HOURS = 24      # a merge whose facts were not read whole is read again each hour this long, then left as it is
 QUEUE_REF = "mergify/merge-queue/"
 MAX_PAGES = 50       # 5000 cards: beyond it the board is NOT CHECKED, not cut
@@ -47,19 +50,22 @@ def _select_name(v):
 
 
 class Transport:
-    def __init__(self, http, token, repos, owner, project, state, plan_repo=None, now=time.time):
+    def __init__(self, http, token, repos, owner, project, state, plan_repo=None, now=time.time, project_token=None):
         self.http, self.repos, self.owner, self.project, self.state, self.now = http, repos, owner, project, state, now      # now: the clock of the retry of an owed merge
         self.plan_repo = plan_repo or owner + "/clark-plan"      # a ledger row N is clark-plan #N: an issue of another repo has no row (Parker 27-11)
-        self.h = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}
+        self.h = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}      # the lead-read token: every repo read
+        self.hp = {"Authorization": "Bearer " + project_token, "Accept": "application/vnd.github+json"} if project_token else None      # the project-board token: ONLY the project #3 query
         self.poller = EtagPoller(self._get, state.get("etags"))
 
     def _get(self, path, headers):
         return self.http("GET", API + path, dict(self.h, **headers))
 
     def _board_graphql(self):
+        if self.hp is None:
+            raise OSError("no BIFROST_PROJECT_TOKEN: the board is not read")
         out, after = [], None
         for _ in range(MAX_PAGES):
-            st, _, body = self.http("POST", API + "/graphql", self.h, {"query": QUERY, "variables": {"owner": self.owner, "n": self.project, "after": after}})
+            st, _, body = self.http("POST", API + "/graphql", self.hp, {"query": QUERY, "variables": {"owner": self.owner, "n": self.project, "after": after}})
             if st != 200 or not body or body.get("errors"):
                 raise OSError("graphql status %s" % st)
             items = body["data"]["user"]["projectV2"]["items"]
@@ -73,7 +79,9 @@ class Transport:
     def _board_rest(self):
         """The failover reads ONE page: GitHub's Projects REST list pages by cursors in the Link header, which this transport does not read (NOT CHECKED against the docs
         answer). A full page (100) may be a cut board: not read in full -> OSError -> board None."""
-        st, _, body = self.http("GET", API + "/users/%s/projectsV2/%s/items?per_page=100" % (self.owner, self.project), self.h)
+        if self.hp is None:
+            raise OSError("no BIFROST_PROJECT_TOKEN: the board is not read")
+        st, _, body = self.http("GET", API + "/users/%s/projectsV2/%s/items?per_page=100" % (self.owner, self.project), self.hp)
         if st != 200 or body is None:
             raise OSError("rest status %s" % st)
         if len(body) >= 100:
@@ -87,6 +95,32 @@ class Transport:
 
     def board(self):
         return live_reads.board_read(self._board_graphql, self._board_rest)
+
+    def issue_states(self, tickets):
+        """ONE read-only GraphQL call (POST /graphql, needs repo read on the plan repo) for the issues of the tickets given:
+        {ticket: "closed <stateReason lower-case, or no reason>" | "open"} (e.g. "closed completed", "closed not_planned", "closed duplicate", "closed no reason"). A ticket not read (no such issue, a non-number) has NO entry; the whole read failed -> None."""
+        nums = [t for t in tickets if str(t).isdigit()]
+        if not nums:
+            return {}
+        q = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){" + " ".join("i%s:issue(number:%s){state stateReason}" % (n, n) for n in nums) + "}}"
+        owner, name = self.plan_repo.split("/", 1)
+        try:
+            st, _, body = self.http("POST", API + "/graphql", self.h, {"query": q, "variables": {"owner": owner, "name": name}})
+            repo = body["data"]["repository"]
+        except Exception:      # a transport error or an answer of another shape: not read, never a guess
+            return None
+        if st != 200 or not isinstance(repo, dict):
+            return None
+        out = {}
+        for n in nums:
+            i = repo.get("i%s" % n)
+            if not isinstance(i, dict):
+                continue
+            if i.get("state") == "OPEN":
+                out[n] = "open"
+            elif i.get("state") == "CLOSED":
+                out[n] = "closed " + str(i.get("stateReason") or "no reason").lower()
+        return out
 
     def _open_prs(self, repo):
         out = []
@@ -220,6 +254,38 @@ class Transport:
         return github_lines.handed_on(facts)
 
 
+def read_keeper_rows(path, now):
+    """{ticket: stage as text} from a `ledger.py list --json` file of the old ledger (seed.read_rows, seed.new_stage); None when there is no path, the file is missing, unreadable, older than KEEPER_ROWS_MAX_AGE, dated more than that ahead (clock skew up to 2h is read), or holds no row with a stage."""
+    if not path:
+        return None
+    try:
+        age = now - os.path.getmtime(path)
+        if age < -KEEPER_ROWS_MAX_AGE or age > KEEPER_ROWS_MAX_AGE:      # up to 2h ahead is clock skew between the boxes (read); further ahead is not fresh: unread
+            return None
+        rows = seed.read_rows(path)
+        got = {str(r["row"]).strip(): str(seed.new_stage(r)) for r in rows if isinstance(r, dict) and r.get("row") is not None and r.get("stage") is not None}
+        return got or None      # no row with a stage = no Keeper read at all (else every ticket would be a shadow diff)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
+def read_keeper_closed(path, now):
+    """{ticket} of the Keeper rows whose own gh.issue_state is 'closed' (any case), from the same fresh file read_keeper_rows reads; the empty set when that file is unread. The src of a row is NOT used: the real values
+    ('release.json', 'PR N merged', 'corrected ...') do not say old or new."""
+    if read_keeper_rows(path, now) is None:
+        return set()
+    try:
+        return {str(r["row"]).strip() for r in seed.read_rows(path) if isinstance(r, dict) and r.get("row") is not None and r.get("stage") is not None
+                and isinstance(r.get("gh"), dict) and str(r["gh"].get("issue_state")).lower() == "closed"}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return set()
+
+
+def keeper_known(shadow, path, now):
+    """{ticket: reason} for the diffs with a stated cause: a Keeper row the shadow ledger does not hold AND that is closed on GitHub. A ticket the shadow holds (stage differs) or an open Keeper-only row is not known."""
+    return {t: CLOSED_REASON for t in read_keeper_closed(path, now) if t not in shadow}
+
+
 def main(argv=None, http=urllib_http, env=None, now=time.time):
     env = os.environ if env is None else env
     ap = argparse.ArgumentParser(prog="bifrost-hourly", description=__doc__.split("\n")[0])
@@ -230,6 +296,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
     ap.add_argument("--repos", default="insyncalan/clark,insyncalan/clark-plan")
     ap.add_argument("--owner", default="insyncalan")
     ap.add_argument("--project", type=int, default=3)
+    ap.add_argument("--keeper-rows", default=None, help="`ledger.py list --json` output of the old ledger, refreshed hourly by the owner (older than 2 hours = NOT CHECKED); without it the shadow compare is NOT CHECKED")
     ap.add_argument("--after-outage", action="store_true", help="read GitHub from the beginning, once, with no saved ETags")
     try:
         a = ap.parse_args(argv)
@@ -245,12 +312,22 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
         state = {}
     if a.after_outage:
         state["etags"] = {}
-    tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now)
+    project_token = env.get("BIFROST_PROJECT_TOKEN")
+    if not project_token:
+        print("NOT CHECKED: BIFROST_PROJECT_TOKEN is not set: the board is not read", file=sys.stderr)
+    tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now, project_token=project_token)
     with shadow_sink.Sink(a.shadow) as sh:
         emit = sh.emit
         gw = dume.Gateway(a.ledger, now=lambda: int(now()), alert=emit)
         try:
-            drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
+            res = drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
+            keeper = read_keeper_rows(a.keeper_rows, now())
+            shadow = {t: r["stage"] for t, r in drift_job.ledger_rows(gw).items()}
+            known = keeper_known(shadow, a.keeper_rows, now())
+            drift_job.compare_hour(shadow, keeper, a.drift_log, now(), known=known, note=SHADOW_NOTE)
+            hour = int(now()) // drift_job.HOUR
+            mine = [l for l in (json.loads(x) for x in open(a.drift_log, encoding="utf-8") if x.strip()) if l.get("kind") == "shadow" and l.get("hour") == hour]
+            print(drift_job.summary_line(drift_job.counts_by_kind(mine) + res["kinds"]))
         finally:
             gw.close()
         sh.run_record(int(now()), 0)      # one line per run that finished (exit 0); a run that stopped on an error leaves none

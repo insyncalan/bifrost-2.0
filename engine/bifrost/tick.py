@@ -17,6 +17,8 @@ The steps, in this order, each said in the one JSON line the tick prints ({"now"
                 step says "NOT CHECKED: executor not live" (exit 0). An order with a result other than not_checked is never executed again; not_checked is tried at the next tick.
                 No order: no step. A conflict has no dequeue event: it reaches the engine only as MERGE_CONFLICT from the PR's mergeable state, and is no order here.
   4d rework alerts  the Rework rows of ticket_state through rework.alerts; each new alert key is queued once 'to Jarvis' (bifrost.rework_alerts_step); nothing new: no step.
+  4e rework submit  each REWORK_FIX_RECORDED of the ledger (failed head and PR files from the ticket's MERGE_FAILED) through rework.submit_on_head, recorded once per (ticket, fixed head)
+                as REWORK_SUBMITTED (bifrost.rework_submit_step); nothing to do: no step.
   5 retro feed  the feed of the day that closed at the latest 04:00 Dubai is written to <feeds>/retro-<date of that 04:00>.jsonl, when it is not there.
 Exit 0, or 2 when a step could not run (the step says why; the steps after it still run). A check that refuses a build (bifrost.build exit 1) is a result.
 
@@ -33,7 +35,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import build, dume, merge_path, qa, queue_again, queue_label, rework_alerts_step, sweep
+from . import build, dume, merge_path, qa, queue_again, queue_label, rework_alerts_step, rework_submit_step, sweep
 
 USAGE = "usage: python3 -m bifrost.tick <ledger file> --repo CLONE --bundles FOLDER [--tests FILE] [--facts FOLDER [--pre-ci FOLDER]] [--orders FOLDER] [--feeds FOLDER] [--gh-repo OWNER/NAME] [--now SECONDS]"
 
@@ -198,6 +200,7 @@ def main(argv=None, gh=None):
     plan += [("sweep", lambda: swept(ledger, now, opts["--repo"], opts["--bundles"], opts.get("--tests"))), ("take in", lambda: take_in(ledger, now))]
     plan.append(("queue again", lambda: queue_again_step(ledger, now, gh, opts.get("--gh-repo"))))
     plan.append(("rework alerts", lambda: rework_alerts_step.rework_alerts_step(ledger, now)))
+    plan.append(("rework submit", lambda: rework_submit_step.rework_submit_step(ledger, now)))
     plan.append(("queue label", lambda: queue_label.step(ledger, now, opts.get("--gh-repo"))))
     if "--orders" in opts:
         plan.append(("qa orders", lambda: qa_orders(ledger, now, opts["--orders"])))
