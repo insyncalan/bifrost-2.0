@@ -365,6 +365,13 @@ class P10Views(Case):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("1 rows compared, 0 with a difference", p.stdout)
 
+    def test_side_by_side_lists_the_absent_ids_in_sorted_order_whatever_order_the_old_file_holds_them(self):
+        """Round 3 of the read of #151: absent_ids sorted() became unsorted and nothing saw it (the old file held them in order)."""
+        po, pn, ids = self.absent_files([9, 3, 12, 1, 7, 5, 11, 2, 10, 4, 8, 6])
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertIn("12 old rows not in the new view (not compared, not a pass): first ids 1, 2, 3, 4, 5, 6, 7, 8, 9, 10", p.stdout.splitlines()[-1])
+
     def test_side_by_side_is_not_checked_when_fewer_rows_were_compared_than_asked_and_never_same_on_zero_rows(self):
         """Read of #103: 0 rows compared printed 'same' and exited 0. Fewer rows than asked, or none, is exit 2 'not checked'."""
         new = self.vb.build_release(self.db, now=T0)
