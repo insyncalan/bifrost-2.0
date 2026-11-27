@@ -105,7 +105,7 @@ class Export(unittest.TestCase):
         before = (hashlib.md5(Path(self.db).read_bytes()).hexdigest(), os.stat(self.db).st_mtime_ns)
         self.assertEqual(self.run_export().returncode, 0)
         self.assertEqual((hashlib.md5(Path(self.db).read_bytes()).hexdigest(), os.stat(self.db).st_mtime_ns), before)
-        self.assertEqual([n for n in os.listdir(self.d.name) if n.endswith("-wal") or n.endswith("-shm") or n.endswith(".tmp")], [])
+        self.assertEqual([n for n in os.listdir(self.d.name) if n.endswith(".tmp") or n.startswith(".ledger_export")], [])         # no temp file left (a read of a WAL database may make its -shm/-wal: SQLite, not a write of the ledger)
         gone, bad = os.path.join(self.d.name, "none.db"), os.path.join(self.d.name, "bad.db")
         Path(bad).write_bytes(b"this is no database file at all" * 20)
         for db in (gone, bad):
