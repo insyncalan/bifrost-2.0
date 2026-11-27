@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import time
 
 from . import db
@@ -109,8 +110,34 @@ def dubai(ts):
     return datetime.datetime.fromtimestamp(ts, DUBAI).strftime("%Y-%m-%d %H:%M:%S +04:00")
 
 
+BOARD_FIELDS = ("status", "release")      # the board fields the mirror writes (drift.py BOARD_SET orders name the same two)
+
+
+def _board_result(state, env):
+    """BOARD_MIRRORED (P10 D7): the record of a board write by Dum-E's mirror: body field, value (text), written_ts (whole seconds). Refused: an unknown field, no value or time, a ticket
+    the ledger does not have. Kept in state.board[field] = {value, written_ts, source}; a result written earlier than the one kept is recorded in the log and not in the state."""
+    ev = env["event"]
+    if not state:
+        raise Refused("BOARD_MIRRORED: the ticket does not exist in the ledger")
+    if ev.get("field") not in BOARD_FIELDS:
+        raise Refused(f"BOARD_MIRRORED: field {str(ev.get('field'))[:40]!r} is not one of {', '.join(BOARD_FIELDS)}")
+    if not _text(ev.get("value")):
+        raise Refused("BOARD_MIRRORED: value must be text")
+    if not _whole(ev.get("written_ts")):
+        raise Refused("BOARD_MIRRORED: written_ts must be whole seconds above 0")
+    st = dict(state)
+    board = dict(st.get("board") or {})
+    kept = board.get(ev["field"])
+    if not kept or ev["written_ts"] > kept["written_ts"]:
+        board[ev["field"]] = {"value": ev["value"], "written_ts": ev["written_ts"], "source": env["source"]}
+    st["board"] = board
+    return st
+
+
 def fold(state, env):
     """The state after one event (P1's stand-in for the engine of P2): the stage the event names, the head it names, and the work-state beside the stage."""
+    if env["event"].get("kind") == "BOARD_MIRRORED":
+        return _board_result(state, env)
     st = dict(state) if state else {"stage": 0, "sub_state": None, "work_state": "active", "head": None, "since": env["ts"], "hold": None, "escalated_to": None}
     if env.get("stage") is not None and (env["stage"] != st["stage"] or not state):
         st["stage"], st["since"] = env["stage"], env["ts"]
@@ -537,6 +564,17 @@ class Gateway:
         return out
 
 
+def put_events(con, rows):
+    """Write event rows, as they were (ids kept), into the event_log of a ledger connection, in one transaction. The one place besides `Gateway` that inserts into the log (restore and the A4 rebuild use it)."""
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        con.executemany(f"INSERT INTO event_log (id, {', '.join(COLUMNS)}) VALUES (:id, {', '.join(':' + c for c in COLUMNS)})", rows)
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+
+
 def restore(backup, path, decide=None):
     """Make a ledger file again from a backup alone: every line checked against its chained checksum, the events written as they were, the state computed from them. -> the number of events."""
     if os.path.exists(path):
@@ -558,13 +596,7 @@ def restore(backup, path, decide=None):
         rows.append(row)
     con = _open(path)
     try:
-        con.execute("BEGIN IMMEDIATE")
-        try:
-            con.executemany(f"INSERT INTO event_log (id, {', '.join(COLUMNS)}) VALUES (:id, {', '.join(':' + c for c in COLUMNS)})", rows)
-            con.execute("COMMIT")
-        except BaseException:
-            con.execute("ROLLBACK")
-            raise
+        put_events(con, rows)
     finally:
         con.close()
     gw = Gateway(path, decide=decide, backup=False)
@@ -578,13 +610,48 @@ def restore(backup, path, decide=None):
 COMMANDS = ("selfcheck", "verify-backup", "replay", "watch", "rebuild", "checksum")
 
 
+A4_COMMANDS = ("selfcheck", "verify-backup", "rebuild")
+
+
+def _a4(path, cmd, opts):
+    """P11 A4: selfcheck, verify-backup and rebuild read the ledger file without opening it as a gateway (no migration, no backup written). rebuild --out NEW makes a new file; bare rebuild is dry."""
+    from . import ledger_check
+    if cmd == "selfcheck" and opts:
+        print("selfcheck takes no option", file=sys.stderr)
+        return 2
+    if cmd == "selfcheck":
+        res = ledger_check.selfcheck(path)
+    elif cmd == "verify-backup":
+        if "--out" in opts:
+            print("verify-backup takes no --out", file=sys.stderr)
+            return 2
+        res = ledger_check.verify_backup(path, opts.get("--backup"))
+    else:
+        if "--backup" in opts:
+            print("rebuild takes no --backup", file=sys.stderr)
+            return 2
+        res = ledger_check.rebuild(path, opts.get("--out"))
+    print("\n".join(res["lines"]), file=sys.stderr if res["code"] == 2 else sys.stdout)
+    return res["code"]
+
+
 def main(argv=None):
     """python3 -m bifrost.dume <ledger file> <command> [--no-catch-up]. Exit 0 = clean, 1 = something to tell (each line printed), 2 = it could not run. Never makes a ledger file."""
     import sys
     args = list(sys.argv[1:] if argv is None else argv)
+    opts = {}
+    for name in ("--out", "--backup"):                             # A4: an option with a value (a path); read apart so the value is not taken for the ledger file
+        if name in args:
+            i = args.index(name)
+            if i + 1 >= len(args):
+                print(f"{name} needs a path", file=sys.stderr)
+                return 2
+            opts[name], args = args[i + 1], args[:i] + args[i + 2:]
     plain = [a for a in args if not a.startswith("--")]
     flags = [a for a in args if a.startswith("--")]
-    if len(plain) != 2 or plain[1] not in COMMANDS or any(f != "--no-catch-up" for f in flags):
+    if len(plain) == 2 and plain[1] in A4_COMMANDS and not flags:
+        return _a4(plain[0], plain[1], opts)
+    if opts or len(plain) != 2 or plain[1] not in COMMANDS or any(f != "--no-catch-up" for f in flags):
         print(f"usage: python3 -m bifrost.dume <ledger file> <{'|'.join(COMMANDS)}> [--no-catch-up]", file=sys.stderr)
         return 2
     path, cmd = plain

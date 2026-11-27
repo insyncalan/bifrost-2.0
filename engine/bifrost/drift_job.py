@@ -76,6 +76,19 @@ def run_hour(transport, gw, log_path, now, emit, after_outage=False):
     return {"checked": got["checked"], "github_checked": miss["checked"], "fixed": len([f for f in got["fixes"] if f["key"] in new_keys]), "taken_in": taken}
 
 
+def compare_hour(shadow, keeper, log_path, now, known=None):
+    """The hourly shadow compare (plan P9b, shadow step 2). shadow: {ticket: stage the engine computed from the shadow events}; keeper: {ticket: stage Keeper left}; None = that read
+    failed: one "NOT CHECKED" line, never a clean hour. One drift-log line per difference (key per ticket, pair and hour: a retry logs nothing twice). -> the number of lines newly logged.
+    Only logs: the caller supplies both maps (reading them is not done here)."""
+    hour = int(now) // HOUR
+    if shadow is None or keeper is None:
+        what = "shadow events" if shadow is None else "Keeper ledger"
+        return len(_append(log_path, [{"key": f"not-checked:shadow-compare:{hour}", "line": f"NOT CHECKED: {what} could not be read, no shadow compare this hour", "hour": hour}]))
+    lines = [{"key": f"shadow:{d['ticket']}:{d['shadow']}:{d['keeper']}:{hour}", "ticket": d["ticket"], "field": "stage", "shadow": d["shadow"], "keeper": d["keeper"],
+              "reason": d["reason"], "action": "shadow diff", "explained": d["explained"], "hour": hour} for d in drift.shadow_compare(shadow, keeper, known)]
+    return len(_append(log_path, lines))
+
+
 def daily_count(lines, date):
     """The count of one Dubai day from the drift log lines: diffs, those still unexplained, and the reads that were not checked."""
     day = [l for l in lines if datetime.datetime.fromtimestamp(l["hour"] * HOUR, DUBAI).strftime("%Y-%m-%d") == date]

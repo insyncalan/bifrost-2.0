@@ -1,0 +1,43 @@
+{
+ "phase": "P4 Ready check lint",
+ "contract": "from the plan's three Done boxes for P4; written by a reader (not the builder), mapped to the real tests in engine/tests/test_ready_lint_p4.py",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "D1",
+   "what": "fixtures: 15 bodies (pass, each single failure) give the same result twice (deterministic)",
+   "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_there_are_fifteen_bodies -k test_each_body_gives_its_one_expected_result_twice",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "4dba0bb (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:57 Dubai",
+    "output": "Ran 2 tests in 0.012s, OK"
+   }
+  },
+  {
+   "id": "D2",
+   "what": "the hash changes only when the five-item section changes (unhashed text and whitespace do not change it; any change inside the section does; edit outside the five items is no event)",
+   "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_unhashed_text_does_not_change_it -k test_whitespace_does_not_change_it -k test_any_change_inside_the_section_changes_it -k test_an_edit_outside_the_five_items_is_no_event_in_any_stage -k test_five_item_change_helper",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "4dba0bb (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:57 Dubai",
+    "output": "Ran 5 tests in 0.006s, OK"
+   }
+  },
+  {
+   "id": "D3",
+   "what": "a body edit in stage 1 returns the ticket to state 0 (engine decider run for real)",
+   "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_todo_body_edit_in_stage_1_moves_the_ticket_to_state_0",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "4dba0bb (origin/main, the code the test ran on; the PR that records this changes only this file)",
+    "at": "27-11-2026 16:57 Dubai",
+    "output": "Ran 1 test in 0.126s, OK"
+   }
+  }
+ ]
+}
