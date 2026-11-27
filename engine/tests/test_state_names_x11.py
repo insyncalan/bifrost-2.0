@@ -26,7 +26,7 @@ RETIRED = re.compile(r"(?i:reads[\s_-]*passed)|(?i:(?<![a-z])merge[\s_-]*ready)|
                      r"|[tT]icketReview|[nN]otStarted|DERIVED_5|(?<!\w)S8(?!\w)")
 OLD_TABLE = re.compile(r"(?<!\w)OLD_STAGE_NAMES(?!\w)")
 DEFINES_OLD_TABLE = re.compile(r"^(?:export const )?OLD_STAGE_NAMES = \{[^{}]*\};?$")
-IMPORT_SIDE = {"importer.py"}
+IMPORT_SIDE = {"importer.py", "drift.py"}   # drift.py reads the board's OLD numbering (0 to 8) until the cutover: its alias map must name the old statuses (A1)
 
 
 def machine_side():

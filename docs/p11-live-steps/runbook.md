@@ -8,7 +8,7 @@ Source: `docs/p11-cutover/steps.md` sections B and C. Script: `engine/tools/cuto
 - The ledger named is only read (copied). Every dume command runs on a copy inside `--work`. There is no `--apply`: the import (B4) is not in this script.
 - Each check prints `OK`, `FAIL` or `NOT CHECKED`, then the command and its exit code. A command that errors is `NOT CHECKED`, never `OK`.
 - Exit, the same for `b3-copy`, `b5-check` and `rollback-put-back`: 0 all OK; 1 a FAIL; 2 anything NOT CHECKED, a refusal, a bad argument.
-- Every dume call runs with `--no-catch-up` (read-only: a copy is not repaired from its backup before it is judged; dume accepts the flag on `rebuild` too). A dume exit 1 is a FAIL only when dume printed its report on stdout; a `Traceback` or `No module named` on stderr, or exit 1 with nothing on stdout, is NOT CHECKED.
+- Every dume call runs with `--no-catch-up` (read-only: a copy is not repaired from its backup before it is judged; except `rebuild`, which takes no flag: cutover_day runs `dume LEDGER rebuild` flag-free (dry), and `rebuild --no-catch-up` is REFUSED, exit 2, because it would rewrite ticket_state from the plain fold). A dume exit 1 is a FAIL only when dume printed its report on stdout; a `Traceback` or `No module named` on stderr, or exit 1 with nothing on stdout, is NOT CHECKED.
 - `b3-copy` copies the ledger and its backup only (never `-wal` or `-shm`), runs selfcheck, verify-backup and checksum on the copy, and removes the `kept/` it made if any of them is not OK (FAIL exit 1, cannot run exit 2). `b5-check` refuses when `work/b5` is there already (it never removes a folder) or holds the ledger.
 
 ## The order

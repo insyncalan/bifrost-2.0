@@ -93,6 +93,32 @@ class Transport:
     def board(self):
         return live_reads.board_read(self._board_graphql, self._board_rest)
 
+    def issue_states(self, tickets):
+        """ONE read-only GraphQL call (POST /graphql, needs repo read on the plan repo) for the issues of the tickets given:
+        {ticket: "closed <stateReason lower-case, or no reason>" | "open"} (e.g. "closed completed", "closed not_planned", "closed duplicate", "closed no reason"). A ticket not read (no such issue, a non-number) has NO entry; the whole read failed -> None."""
+        nums = [t for t in tickets if str(t).isdigit()]
+        if not nums:
+            return {}
+        q = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){" + " ".join("i%s:issue(number:%s){state stateReason}" % (n, n) for n in nums) + "}}"
+        owner, name = self.plan_repo.split("/", 1)
+        try:
+            st, _, body = self.http("POST", API + "/graphql", self.h, {"query": q, "variables": {"owner": owner, "name": name}})
+            repo = body["data"]["repository"]
+        except Exception:      # a transport error or an answer of another shape: not read, never a guess
+            return None
+        if st != 200 or not isinstance(repo, dict):
+            return None
+        out = {}
+        for n in nums:
+            i = repo.get("i%s" % n)
+            if not isinstance(i, dict):
+                continue
+            if i.get("state") == "OPEN":
+                out[n] = "open"
+            elif i.get("state") == "CLOSED":
+                out[n] = "closed " + str(i.get("stateReason") or "no reason").lower()
+        return out
+
     def _open_prs(self, repo):
         out = []
         for page in range(1, MAX_PAGES + 1):
@@ -258,7 +284,8 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
         emit = sh.emit
         gw = dume.Gateway(a.ledger, now=lambda: int(now()), alert=emit)
         try:
-            drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
+            res = drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
+            print(drift_job.summary_line(res["kinds"]))
         finally:
             gw.close()
         sh.run_record(int(now()), 0)      # one line per run that finished (exit 0); a run that stopped on an error leaves none

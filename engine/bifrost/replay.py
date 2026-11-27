@@ -7,9 +7,8 @@ No clock is read anywhere in this file: every time comes from the event (`ts`), 
 """
 import json
 
-from .common import frozen_at
+from .common import frozen_at, view
 from .db import canon
-from .xengine import view
 
 # Stage number of a state name (stages 0 to 7 of the design since the renumber of 24-11); a state not listed here keeps the stage it had.
 STAGE_OF = {"S0": 0, "S1": 1, "S2": 2, "S3": 3, "S4": 4, "S5": 5, "S6": 6, "S7": 7}
