@@ -1,5 +1,6 @@
 """P10 D7, the board mirror executor. run(ledger, transport, now): for each ticket and board field the newest BOARD_SET order (drift.py) whose value is not already the one in state.board
 is sent once as project.field.set (requester ledger_sync, gh_dume.DumeGh.field_set); on ok it is recorded as BOARD_MIRRORED(field, value, written_ts = the transport reply time).
+An order without item_id (drift.py makes none: the board read must add it) is never sent: 'not mirrored: no item_id for <ticket>'; the item id is never the ticket number.
 A failed send records nothing (the next run sends again); an unknown field is never sent. The only board write is that op. The network is the transport's part (a fake in tests)."""
 import json
 
@@ -7,14 +8,14 @@ from . import dume, gh_dume, sweep
 
 
 def _orders(ledger):
-    """-> [(ticket, field, value, item)] of the newest BOARD_SET per (ticket, field), in event order. Read-only."""
+    """-> [(ticket, field, value, item_id or None)] of the newest BOARD_SET per (ticket, field), in event order. Read-only."""
     con = sweep.open_read_only(ledger)
     try:
         newest = {}
         for t, b in con.execute("SELECT ticket, body FROM event_log WHERE kind = 'BOARD_SET' ORDER BY id"):
             e = json.loads(b)
             newest[(t, e.get("field"))] = e
-        return [(t, f, e.get("value"), e.get("item_id") or t) for (t, f), e in newest.items()]
+        return [(t, f, e.get("value"), e.get("item_id")) for (t, f), e in newest.items()]
     finally:
         con.close()
 
@@ -26,6 +27,9 @@ def run(ledger, transport, now, repo=next(iter(gh_dume.REPOS))):
         for t, field, value, item in _orders(ledger):
             if field not in dume.BOARD_FIELDS:
                 said.append("ticket %s: field %r is not one the mirror writes: not sent" % (t, str(field)[:40]))
+                continue
+            if not isinstance(item, str) or not item.strip():
+                said.append("not mirrored: no item_id for %s" % (t,))
                 continue
             if ((gw.state(t) or {}).get("board") or {}).get(field, {}).get("value") == value:
                 continue
