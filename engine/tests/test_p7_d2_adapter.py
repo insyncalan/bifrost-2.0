@@ -1,7 +1,7 @@
 """P7 D2 adapter: bifrost/gh_dume.py DumeGh(transport) is the `gh` of the QUEUE_AGAIN executor (pr, comments_of, edit_comment) on Dum-E requests, and bifrost/tick_cli.py
 starts the tick with it ONLY when the flag --executor-live is given. The transport here is a FAKE (op, args) -> Dum-E result: no Dum-E call, no GitHub call, the real transport is never called.
 Dum-E ops used: pr.get (READ, exists), issue.comments.list (READ, exists), issue.comment.edit (WRITE, exists in dume_queue.py, allowed for jarvis and wanda only).
-The reply shapes of pr.get and issue.comments.list (detail) are NOT CHECKED against the live Dum-E: they are the ones named in DumeGh's docstring."""
+The reply shapes are the REAL Dum-E ones as reported (not read here, not run live): pr.get detail {pr:{state, head_sha, merged, mergeable, ...}}, issue.comments.list detail {count, ids, last:[{id, user, body, ...}]}."""
 import contextlib
 import io
 import os
@@ -21,13 +21,22 @@ def done(detail):
     return {"status": "done", "op": "x", "repo": "code", "target": "7", "key": "k", "detail": detail}
 
 
-def pr_reply(state="open", sha=H):
-    return done({"number": 7, "state": state, "head": {"sha": sha}, "title": "extra field"})
+PRD = {"number": 7, "title": "t", "state": "open", "draft": False, "head_sha": H, "head_ref": "b", "base_ref": "main", "mergeable": True, "mergeable_state": "clean",
+       "created_at": "c", "labels": ["x"], "updated_at": "u", "closed_at": None, "merged_at": None, "merge_commit_sha": None, "html_url": "h", "merged": False, "body_len": 3, "body_head": "abc", "store": "s"}
 
 
-def comments_reply(rows=None, complete=True):
-    rows = [{"id": 7213662373, "user": {"login": "mergify[bot]", "type": "Bot"}, "body": REAL, "url": "x"}] if rows is None else rows
-    return done({"comments": rows, "complete": complete, "count": len(rows)})
+def pr_reply(**kw):
+    return done({"pr": dict(PRD, **kw), "store": "s"})
+
+
+def crow(cid=7213662373, user="mergify[bot]", body=REAL):
+    return {"id": cid, "user": user, "created_at": "c", "updated_at": "u", "body": body, "url": "x"}
+
+
+def comments_reply(rows=None, count=None, ids=None):
+    rows = [crow()] if rows is None else rows
+    count = len(rows) if count is None else count
+    return done({"issue": 7, "count": count, "pages": 1, "complete": count == len(rows), "store": "s", "ids": [r["id"] for r in rows] if ids is None else ids, "last": rows})
 
 
 class Fake:
@@ -53,7 +62,7 @@ class P7D2Adapter(unittest.TestCase):
 
     def test_1_pr_happy_path_gives_only_the_checked_fields(self):
         gh, t = self.gh(replies={"pr.get": pr_reply()})
-        self.assertEqual(gh.pr(REPO, 7), {"state": "open", "head": {"sha": H}})
+        self.assertEqual(gh.pr(REPO, 7), {"state": "open", "head": {"sha": H}, "merged": False, "mergeable": True})
         self.assertEqual(t.calls, [("pr.get", {"repo": "code", "target": "7", "payload": {}})])
 
     def test_2_comments_happy_path_with_the_real_comment(self):
@@ -68,27 +77,57 @@ class P7D2Adapter(unittest.TestCase):
         self.assertEqual(t.calls, [("issue.comment.edit", {"repo": "code", "target": "7213662373", "payload": {"body": TICKED}})])
 
     def test_4_malformed_pr_replies_raise_never_a_guess(self):
-        for bad in (None, [], "x", {}, {"status": "failed", "detail": {"error": "e"}}, {"status": "done"}, done(None), done([]), done({}),
-                    done({"state": "open"}), done({"state": 1, "head": {"sha": H}}), done({"state": "open", "head": None}),
-                    done({"state": "open", "head": {"sha": "abc"}}), done({"state": "open", "head": {"sha": 5}}), done({"state": "open", "head": {}}), done({"state": "", "head": {"sha": H}})):
+        bads = [None, [], "x", {}, {"status": "failed", "detail": {"error": "e"}}, {"status": "done"}, done(None), done([]), done({}), done({"pr": None}), done({"pr": {}})]
+        bads += [pr_reply(state="merged"), pr_reply(state=1), pr_reply(head_sha="abc"), pr_reply(head_sha=5), pr_reply(head_sha=None), pr_reply(merged="no"), pr_reply(merged=None)]
+        bads += [done({"pr": {k: v for k, v in PRD.items() if k != k2}}) for k2 in ("state", "head_sha", "merged")]
+        bads += [done({"pr": dict(PRD, mergeable="yes")})]
+        for bad in bads:
             gh, _ = self.gh(replies={"pr.get": bad})
             with self.assertRaises(self.m.DumeGhError, msg=repr(bad)):
                 gh.pr(REPO, 7)
 
+    def test_4b_mergeable_none_is_passed_as_none_not_an_error(self):
+        gh, _ = self.gh(replies={"pr.get": pr_reply(mergeable=None)})
+        self.assertIsNone(gh.pr(REPO, 7)["mergeable"])
+
     def test_5_malformed_comment_replies_raise_never_a_guess(self):
-        row = {"id": 1, "user": {"login": "mergify[bot]"}, "body": "b"}
-        for bad in (None, {"status": "done"}, done({}), done({"comments": "x", "complete": True}), done({"comments": [], "complete": False}), done({"comments": []}),
-                    done({"comments": [None], "complete": True}), done({"comments": [dict(row, id="1")], "complete": True}), done({"comments": [dict(row, id=True)], "complete": True}),
-                    done({"comments": [dict(row, id=0)], "complete": True}), done({"comments": [{"id": 1, "body": "b"}], "complete": True}),
-                    done({"comments": [dict(row, user=None)], "complete": True}), done({"comments": [dict(row, user={})], "complete": True}), done({"comments": [dict(row, body=None)], "complete": True}),
-                    done({"comments": [{k: v for k, v in row.items() if k != "body"}], "complete": True}), done({"comments": [row, row], "complete": True})):
+        row = crow(1, body="b")
+
+        def d(**kw):
+            base = {"count": 1, "ids": [1], "last": [row]}
+            base.update(kw)
+            return done(base)
+        bads = [None, {"status": "done"}, done({}), d(last="x"), d(last=None), d(count="1"), d(count=True), d(count=-1), d(count=0), d(ids="x"), d(ids=[None]),
+                d(last=[None]), d(last=[dict(row, id="1")]), d(last=[dict(row, id=True)]), d(last=[dict(row, id=0)]), d(last=[dict(row, user=None)]), d(last=[dict(row, user={"login": "a"})]),
+                d(last=[dict(row, body=None)]), d(last=[{k: v for k, v in row.items() if k != "body"}]), d(last=[{k: v for k, v in row.items() if k != "user"}]), d(count=2, ids=[1, 1], last=[row, row])]
+        for bad in bads:
             gh, _ = self.gh(replies={"issue.comments.list": bad})
             with self.assertRaises(self.m.DumeGhError, msg=repr(bad)):
                 gh.comments_of(REPO, 7)
 
     def test_6_extra_fields_are_not_passed_on(self):
-        gh, _ = self.gh(replies={"issue.comments.list": comments_reply([{"id": 2, "user": {"login": "a", "x": 1}, "body": "b", "reactions": {}}])})
+        gh, _ = self.gh(replies={"issue.comments.list": comments_reply([dict(crow(2, "a", "b"), reactions={})])})
         self.assertEqual(gh.comments_of(REPO, 7), [{"id": 2, "user": {"login": "a"}, "body": "b"}])
+        gh, _ = self.gh(replies={"pr.get": pr_reply()})
+        self.assertEqual(set(gh.pr(REPO, 7)), {"state", "head", "merged", "mergeable"})
+
+    def test_6b_a_short_list_with_the_mergify_comment_returns_what_last_holds(self):
+        reply = comments_reply([crow(5, "someone", "hi"), crow()], count=9, ids=list(range(1, 8)) + [5, 7213662373])
+        gh, _ = self.gh(replies={"issue.comments.list": reply})
+        self.assertEqual([c["id"] for c in gh.comments_of(REPO, 7)], [5, 7213662373])
+
+    def test_6c_a_short_list_without_the_mergify_comment_raises_never_no_box(self):
+        from bifrost import queue_again
+        reply = comments_reply([crow(5, "someone", "hi")], count=9)
+        gh, _ = self.gh(replies={"pr.get": pr_reply(), "issue.comments.list": reply})
+        with self.assertRaises(self.m.DumeGhError) as c:
+            gh.comments_of(REPO, 7)
+        self.assertIn("incomplete", str(c.exception))
+        res = queue_again.execute(ORDER, gh, REPO)
+        self.assertEqual((res["ok"], res["status"]), (False, "not_checked"))
+        # a complete list without the comment is a real, final no_box
+        gh, _ = self.gh(replies={"pr.get": pr_reply(), "issue.comments.list": comments_reply([crow(5, "someone", "hi")])})
+        self.assertEqual(queue_again.execute(ORDER, gh, REPO)["status"], "no_box")
 
     def test_7_a_transport_that_raises_gives_the_error_in_every_method(self):
         gh, t = self.gh(boom=OSError("nats down"))
@@ -126,7 +165,7 @@ class P7D2Adapter(unittest.TestCase):
         state = {"body": REAL, "edits": 0}
 
         def comments(op, args):
-            return comments_reply([{"id": 7213662373, "user": {"login": "mergify[bot]"}, "body": state["body"]}])
+            return comments_reply([crow(body=state["body"])])
 
         def edit(op, args):
             state["edits"] += 1
