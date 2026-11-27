@@ -136,9 +136,9 @@ New:
 - [ ] P4-05 hash lock.
 - [ ] P4-06 body change in 1 → Backlog, in 2+ → BODY_CHANGED_IN_FLIGHT escalation.
 Done boxes:
-- [ ] P4-07 Done 1: fixtures: 15 bodies (pass, each single failure) give the same result twice (deterministic)
-- [ ] P4-08 Done 2: hash changes only when the five-item section changes
-- [ ] P4-09 Done 3: body edit in stage 1 → state 0 (test).
+- [x] P4-07 Done 1: fixtures: 15 bodies (pass, each single failure) give the same result twice (deterministic)
+- [x] P4-08 Done 2: hash changes only when the five-item section changes
+- [x] P4-09 Done 3: body edit in stage 1 → state 0 (test).
 
 ## P12 Pre-CI and clark CI reshape · L · Builder Parker · reader/tester Stark · needs: none (must finish before P5)
 Goal: local green means CI green; CI runs only what a push needs; the full suite runs once, in the Mergify run.
