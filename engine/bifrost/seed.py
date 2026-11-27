@@ -7,7 +7,13 @@ the stage in the NEW numbering, the release kept in the ticket's state). Dry run
 already in the shadow ledger adds nothing; a changed row adds one event. Exit: 0 clean, 1 an event was refused, 2 NOT CHECKED (input unreadable or the ledger file could not be opened).
 Stage numbers (importer.stage_now, 24-11): old 5 and 6 are one stage: 5 only with a green read on the exact head (`read_green_head` true; `list --json` does not carry it, so 4), old 7 -> 6, old 8 -> 7.
 LIMITS: a row with no real release (1.3, 1.3.6 ...) is not seeded, as the importer does (Alan 24-11), and is listed here as SKIPPED; the drift check ignores such cards (Wanda 27-11 09:46). The old stage is a
-recorded fact, not proof. Own file, not importer.py, so D4 (delete the importer at cutover) does not touch it; this step ends with the shadow run."""
+recorded fact, not proof.
+Change of 27-11-2026 ~14:40, for the shadow ledger only ("seed change yes"): a row IN WORK (old stage 2 to 6) whose release is the old ledger's word "none" IS seeded, with no release
+in its state; and each seeded event is dated by the old row's own time (`ts`: a whole number of seconds, above 0 and not ahead of now), so a ticket's clock starts where the row's
+did. A row whose time is not such a number is dated now and counted in the "dated now" line. A row outside work with release "none", and any other release that is not a real one
+("", null, a word), is skipped as before. A row already in the shadow ledger with the same stage and release adds nothing: its date is not corrected by a later run. Only an accepted event counts as written.
+The row's time is taken as it is: no lower bound (a row dated 1970 gives a ticket that old), and a moved row's time may be older than the ticket's last event (since goes back).
+The sweep reads these dates: the first sweep after a seed flags every seeded ticket that is overdue by its old time, all at once. Own file, not importer.py, so D4 (delete the importer at cutover) does not touch it; this step ends with the shadow run."""
 import hashlib
 import json
 import re
@@ -18,6 +24,7 @@ import time
 from . import dume
 
 REAL_RELEASE = re.compile(r"^\d+(\.\d+)+$")
+IN_WORK = (2, 3, 4, 5, 6)          # old stage numbers
 SOURCE, ACTOR = "oldledger", "old-ledger-seed"
 
 
@@ -31,8 +38,8 @@ def new_stage(row):
 def decide(state, env):
     """The gateway's fold, plus the release the event names (the state keeps it; drift reads it)."""
     st = dume.fold(state, env)
-    if env["event"].get("release") is not None:
-        st["release"] = env["event"]["release"]
+    if "release" in env["event"]:
+        st["release"] = env["event"]["release"]                 # null too: a row in work that lost its release keeps no old one
     return st
 
 
@@ -46,20 +53,26 @@ def read_rows(path):
 
 
 def plan(rows, have):
-    """-> (to_write [(ticket, stage, release)], already_there [ticket], skipped [(row, why)]). have: {ticket: (stage, release)} already in the shadow ledger."""
-    todo, same, skipped = [], [], []
+    """-> (to_write [(ticket, stage, release, the row's time or None)], already_there [ticket], skipped [(row, why)]). have: {ticket: (stage, release)} already in the shadow ledger.
+    release is None for a row in work whose release is "none"."""
+    todo, same, skipped, seen = [], [], [], set()
     for r in rows:
         row = r.get("row") if isinstance(r, dict) else None
         ticket = str(row).strip() if isinstance(row, (int, str)) and not isinstance(row, bool) and str(row).strip().isdigit() else None
         stage = new_stage(r) if ticket else None
         if ticket is None or isinstance(stage, bool) or stage not in dume.STAGES:
             skipped.append((row, "no usable row number or stage"))
-        elif not (isinstance(r.get("release"), str) and REAL_RELEASE.match(r["release"].strip())):
-            skipped.append((ticket, "release %r is not a real release: the ledger does not track backlog rows" % (r.get("release"),)))
-        elif have.get(ticket) == (stage, r["release"].strip()):
-            same.append(ticket)
+        elif ticket in seen:
+            skipped.append((ticket, "the row number is in the file a second time: only the first is taken"))
+        elif not (isinstance(r.get("release"), str) and (REAL_RELEASE.match(r["release"].strip()) or (r["release"].strip().lower() == "none" and r.get("stage") in IN_WORK))):
+            skipped.append((ticket, "release %r is not a real release: the ledger does not track backlog rows (a row in work with release none is taken)" % (r.get("release"),)))
         else:
-            todo.append((ticket, stage, r["release"].strip()))
+            seen.add(ticket)
+            release = r["release"].strip() if REAL_RELEASE.match(r["release"].strip()) else None
+            if have.get(ticket) == (stage, release):
+                same.append(ticket)
+            else:
+                todo.append((ticket, stage, release, r["ts"] if type(r.get("ts")) is int and r["ts"] > 0 else None))
     return todo, same, skipped
 
 
@@ -102,6 +115,7 @@ def main(argv=None, out=print, now=time.time):
         return 2
     todo, same, skipped = plan(rows, held(ledger))
     refused = []
+    undated = [t for t, _, _, at in todo if at is None or at > int(now())]
     if apply and todo:
         try:
             gw = dume.Gateway(ledger, now=lambda: int(now()), decide=decide)
@@ -109,16 +123,20 @@ def main(argv=None, out=print, now=time.time):
             out("NOT CHECKED: the ledger file could not be opened (%s): nothing written" % str(e)[:140])
             return 2
         try:
-            for ticket, stage, release in todo:
-                body = json.dumps([ticket, stage, release])
-                env = {"ticket": ticket, "seq": gw.last_seq(ticket) + 1, "source": SOURCE, "source_id": "%s-%s" % (ticket, hashlib.sha1(body.encode()).hexdigest()[:12]),
-                       "event": {"kind": "SEEDED_FROM_OLD_LEDGER", "release": release}, "stage": stage, "actor": ACTOR, "role": "Dum-E", "ts": int(now())}
+            for ticket, stage, release, at in todo:
+                seq = gw.last_seq(ticket) + 1
+                body = json.dumps([ticket, stage, release, seq])          # the seq too: a row that goes back to a stage it had is a new event, not the old one again
+                env = {"ticket": ticket, "seq": seq, "source": SOURCE, "source_id": "%s-%s" % (ticket, hashlib.sha1(body.encode()).hexdigest()[:12]),
+                       "event": {"kind": "SEEDED_FROM_OLD_LEDGER", "release": release}, "stage": stage, "actor": ACTOR, "role": "Dum-E", "ts": int(now()) if ticket in undated else at}
                 res = gw.append(env)
-                if res["status"] not in ("accepted", "duplicate"):
+                if res["status"] != "accepted":
                     refused.append((ticket, res.get("reason") or res["status"]))
         finally:
             gw.close()
+    undated = [t for t in undated if t not in {r for r, _ in refused}]
     out("%s %d rows read: %d %s, %d already there, %d skipped" % ("SEEDED" if apply else "DRY RUN", len(rows), len(todo) - len(refused), "written" if apply else "would be written", len(same), len(skipped)))
+    if undated:
+        out("  %d dated now (the row's time is no usable time): %s" % (len(undated), ", ".join(undated[:40]) + (" ..." if len(undated) > 40 else "")))
     for t, why in skipped[:40]:
         out("  SKIPPED row %s: %s" % (t, why))
     if len(skipped) > 40:
