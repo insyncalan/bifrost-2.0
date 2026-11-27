@@ -195,5 +195,54 @@ class Scheduled(SL.Ledger):
                 self.assertEqual((line, self.fake.sent), ("", []))
 
 
+    def test_13_a_rehearsal_tag_cuts_to_the_draft_with_that_tag_and_never_a_version_tag(self):
+        """--rehearsal-tag rehearsal-<n> skips the version check (a vX.Y.Z tag would match v* and could start the release workflows) and never publishes."""
+        zipname = "clark-rehearsal-7-mac.zip"          # a rehearsal tag starts no Mac build (that is the point): the zip is put in the assets folder by hand
+        Path(self.assets, zipname).write_bytes(CL.ZIP_BYTES)
+        Path(self.assets, zipname + ".sha256").write_text("%s  ../zips/%s\n" % (__import__("hashlib").sha256(CL.ZIP_BYTES).hexdigest(), zipname))
+        code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--rehearsal-tag", "rehearsal-7", last=True))
+        self.assertEqual(code, 0, line)
+        res = json.load(open(self.out))
+        self.assertEqual((res["decision"]["cut"], res["decision"]["tag"], res["published"]), (True, "rehearsal-7", False))
+        self.assertTrue(line.startswith("cut: yes rehearsal-7"), line)
+        sent = [(op, p) for op, p, _ in self.fake.sent]
+        self.assertTrue(any(op == "git.ref.create" and "rehearsal-7" in json.dumps(p) for op, p in sent), sent)
+        self.assertFalse(any(op == "git.ref.create" and '"refs/tags/v' in json.dumps(p) for op, p in sent), sent)
+        self.assertFalse(any("publish" in op for op, _ in sent), sent)
+
+    def test_14_only_a_rehearsal_name_is_taken_and_never_with_publish_or_next_tag(self):
+        bad = ("v1.4.0", "v1.0.1", "v9.9.9", "1.4.0", "rehearsal-", "rehearsal", "Rehearsal-1", "xrehearsal-1", "rehearsal-1/x", "rehearsal-1..2", "rehearsal- 1", "rehearsal-1\n",
+               "refs/tags/rehearsal-1", "release-1", "rehearsal-\u0661", "rehearsal--1", "rehearsal-1-")
+        for name in bad:
+            self.fake = Reads()
+            if os.path.exists(self.out):
+                os.remove(self.out)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--rehearsal-tag", name, last=True))
+            self.assertEqual((code, line, self.fake.sent, os.path.exists(self.out)), (2, "", [], False), ascii(name))
+            self.assertIn("--rehearsal-tag", err.getvalue(), ascii(name))
+        for extra in (("--publish",), ("--next-tag", "v1.4.0")):
+            self.fake = Reads()
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--rehearsal-tag", "rehearsal-1", *extra, last=True))
+            self.assertEqual((code, line, self.fake.sent), (2, "", []), extra)
+            self.assertIn("--rehearsal-tag", err.getvalue(), extra)
+
+    def test_15_a_rehearsal_tag_without_the_hand_placed_zip_is_exit_1_not_run_and_no_draft(self):
+        """The rehearsal starts no Mac build, so with no zip in the assets folder the Mac step is 'not run': exit 1, the draft is not made."""
+        code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--rehearsal-tag", "rehearsal-8", last=True))
+        self.assertEqual(code, 1, line)
+        sent = [(op, p) for op, p, _ in self.fake.sent]
+        self.assertFalse(any("draft" in op for op, _ in sent), sent)
+        self.assertFalse(any("publish" in op for op, _ in sent), sent)
+        Path(self.assets, "clark-rehearsal-8-mac.zip.sha256").write_text("x\n")                  # a checksum alone is not a zip
+        self.fake = Reads()
+        code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--rehearsal-tag", "rehearsal-8", last=True))
+        self.assertEqual(code, 1, line)
+        self.assertFalse(any("draft" in op for op, _, _ in self.fake.sent), self.fake.sent)
+
+
 if __name__ == "__main__":
     unittest.main()

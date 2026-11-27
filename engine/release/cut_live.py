@@ -71,6 +71,8 @@ class LiveSteps(dume_steps.DumeSteps):
         """The Mac zip, fetched: the successful "Release build" run of the tag (run.list), then run.artifact.download {run_id, name release-<tag>, dest_dir assets_dir}.
         No run, a run not completed or not successful, a failed answer or a missing file = None ("not run"); nothing waits."""
         name = "clark-%s-mac.zip" % tag.lstrip("v")
+        if tag.startswith("rehearsal-"):                        # a rehearsal tag starts no Mac build: the zip is the one put in the assets folder by hand, or none
+            return name if self.is_file(os.path.join(self.assets_dir, name)) else None
         try:
             res = self._send("run.list", {"branch": tag, "event": "push", "status": "completed"})
             runs = (res.get("detail") or {}).get("runs") or []
