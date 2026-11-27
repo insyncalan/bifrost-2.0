@@ -50,6 +50,21 @@ class Text(Fixture):
         self.assertEqual(first, "the ledger holds 9 event(s), the backup 5 whole one(s)")
         self.assertRegex(second, r"^ledger 9 event\(s\) hash [0-9a-f]{64}; backup 5 event\(s\) hash [0-9a-f]{64}$")
 
+    def _process_exit(self, *argv):
+        import subprocess
+        r = subprocess.run([sys.executable, "-m", "bifrost.dume", *argv], cwd=str(ENGINE), capture_output=True, text=True)
+        return r.returncode, r.stdout, r.stderr
+
+    def test_verify_backup_process_exit_codes(self):
+        code, out, err = self._process_exit(self.db, "verify-backup")
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.startswith("backup: 9 event(s)"), out)
+        lines = Path(self.backup).read_bytes().split(b"\n")
+        Path(self.backup).write_bytes(b"\n".join(lines[:5]) + b"\n")
+        code, out, err = self._process_exit(self.db, "verify-backup")
+        self.assertEqual((code, err), (1, ""))
+        self.assertTrue(out.startswith("the ledger holds 9 event(s)"), out)
+
     def test_verify_backup_missing_backup_is_not_checked(self):
         os.remove(self.backup)
         code, out, err = run(self.db, "verify-backup")
