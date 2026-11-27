@@ -126,6 +126,13 @@ class Rollback(unittest.TestCase):
                 self.assertEqual(self.dume.main([self.path, what]), 0, what)
         self.assertIn("LIVE", out)                                     # C1 and C4 are named, not run
 
+    def test_a_kept_ledger_with_the_wrong_backup_beside_it_is_exit_1_with_the_counts_and_touches_nothing(self):
+        shutil.copy2(self.live / "ledger.db.backup.jsonl", self.kept / "ledger.db.backup.jsonl")   # the backup of the 3-event ledger, not the kept 2
+        was = listing(self.tmp.name)
+        code, _, err = self.run_tool("--apply")
+        self.assertEqual((code, listing(self.tmp.name)), (1, was))
+        self.assertIn("the ledger holds 2 event(s), the backup 3", err)
+
 
 if __name__ == "__main__":
     unittest.main()
