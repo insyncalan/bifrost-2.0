@@ -24,10 +24,11 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": {
-    "head": "c6c0628",
-    "at": "27-11-2026 11:43 Dubai",
-    "output": "Ran 1 test | OK (fixture events: the engine side only)",
-    "reason": "NOT DONE yet: the fixture test passes (red run and conflict go to Rework). The red probe (green on the PR, red only on the Mergify draft) and the conflict probe from docs/p7-merge/probe.md have not been run on clark; they wait for the go of the Bifrost lead. Flips to true only with the draft PR number and the red or conflict outcome recorded."
+    "head": "ccdae55",
+    "at": "27-11-2026 12:44 Dubai",
+    "output": "Ran 1 test in 0.126s  OK",
+    "reason": "NOT DONE: the red half has a real run (real_run) but the engine cannot see it: a red combined run is a CHECKS_INTERRUPTED dequeue in the bot comment, not a failed 'Tests passed', and merge_path/collector only turn a failed 'Tests passed' (MERGIFY_RESULT fail) or MERGE_CONFLICT into MERGE_FAILED. Follow-up that flips the red half: the collector turns 'left the queue without merging' (bot comment state dequeued, or label dequeued) into MERGE_FAILED red, test-first, replay of the real #2507 events gives MERGE_FAILED -> Rework. Not run yet: the conflict probe (two PRs on dev/probe/mergify_conflict.txt) and the pass-back to the queue (probe step 3); both wait for the Bifrost lead's go. Flips to true only with all three recorded.",
+    "real_run": "RED probe, clark#2507 (throw-away test tests/test_zz_mergify_probe_red.py: green on the PR, red only when the head ref starts with mergify/merge-queue/), queued twice 27-11: queued 08:33:14Z -> draft clark#2508 (mergify/merge-queue/83d096690d, 6fd212e2), job 'named tests' failed 08:33:58Z, Mergify left the queue 08:34:02Z, draft closed 08:34:04Z; requeued 08:37:11Z -> draft clark#2509 (mergify/merge-queue/414d43df78, 6817d3ff), job 'named tests' failed 08:38:04Z (log read: AssertionError ... head ref 'mergify/merge-queue/414d43df78', run 45967114976), left 08:38:10Z, closed 08:38:11Z. #2507 never merged (labels queue + dequeued). The bot comment payload: state dequeued, dequeue_reason code CHECKS_INTERRUPTED (checks: Tests passed, then Scan); 'Tests passed' never reported a fail on the draft (run cancelled when the draft closed). Read by the PR author and the reader (gh api)."
    }
   },
   {
