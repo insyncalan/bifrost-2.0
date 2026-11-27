@@ -1,0 +1,327 @@
+{
+ "phase": "P8 epic feed",
+ "contract": "ordered 28-11-2026: the hourly feed folds the live row's epic_split into a shadow EPIC_SPLIT event on the epic ticket so the P8 reader sees every real split",
+ "rule": "only passes and checked change, by a checker; an item is never edited or removed",
+ "items": [
+  {
+   "id": "A1",
+   "what": "a split row gives one epic split event on the epic ticket",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_split_row_gives_one_epic_split_event_on_the_epic_ticket",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A2",
+   "what": "the event changes no stage",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_event_changes_no_stage",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A3",
+   "what": "by is kept when the row has it",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_by_is_kept_when_the_row_has_it",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A4",
+   "what": "no by key when the row has none",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_no_by_key_when_the_row_has_none",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A5",
+   "what": "the shadow state holds the split",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_shadow_state_holds_the_split",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A6",
+   "what": "two epics are two keys",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_two_epics_are_two_keys",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A7",
+   "what": "a second hour with the same split queues nothing",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_second_hour_with_the_same_split_queues_nothing",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A8",
+   "what": "a third hour also queues nothing",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_third_hour_also_queues_nothing",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A9",
+   "what": "a changed split is a new event",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_changed_split_is_a_new_event",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A10",
+   "what": "a changed split keeps the first in the state the fold takes the first only",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_changed_split_keeps_the_first_in_the_state_the_fold_takes_the_first_only",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A11",
+   "what": "a split that goes back to an earlier value is a new event",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_split_that_goes_back_to_an_earlier_value_is_a_new_event",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A12",
+   "what": "a row the stage plan skips still gets its split",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_row_the_stage_plan_skips_still_gets_its_split",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A13",
+   "what": "a refused row does not block the split of another",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_refused_row_does_not_block_the_split_of_another",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A14",
+   "what": "a skipped row does not block the split of another",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_skipped_row_does_not_block_the_split_of_another",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A15",
+   "what": "replay then the p8 reader sees the split",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_replay_then_the_p8_reader_sees_the_split",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A16",
+   "what": "the reader sees the last event of a changed split",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_reader_sees_the_last_event_of_a_changed_split",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A17",
+   "what": "malformed parts not a list gives no event and a line",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_malformed_parts_not_a_list_gives_no_event_and_a_line",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A18",
+   "what": "malformed title wrong shape gives no event and a line",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_malformed_title_wrong_shape_gives_no_event_and_a_line",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A19",
+   "what": "malformed title not text gives no event and a line",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_malformed_title_not_text_gives_no_event_and_a_line",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A20",
+   "what": "malformed one part gives no event and a line",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_malformed_one_part_gives_no_event_and_a_line",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A21",
+   "what": "malformed count not the title number gives no event",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_malformed_count_not_the_title_number_gives_no_event",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A22",
+   "what": "malformed part is the epic itself gives no event",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_malformed_part_is_the_epic_itself_gives_no_event",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A23",
+   "what": "malformed duplicate parts gives no event",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_malformed_duplicate_parts_gives_no_event",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A24",
+   "what": "malformed split not a dict gives no event and a line",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_malformed_split_not_a_dict_gives_no_event_and_a_line",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A25",
+   "what": "malformed by not text gives no event",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_malformed_by_not_text_gives_no_event",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A26",
+   "what": "one line a run for several bad rows and the good one is still fed",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_one_line_a_run_for_several_bad_rows_and_the_good_one_is_still_fed",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A27",
+   "what": "a malformed row is no crash when the ticket is not a number",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_malformed_row_is_no_crash_when_the_ticket_is_not_a_number",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A28",
+   "what": "a title only change is a new event",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_title_only_change_is_a_new_event",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A29",
+   "what": "a parts only change is a new event",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_parts_only_change_is_a_new_event",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A30",
+   "what": "empty but not none splits are malformed with a line",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_empty_but_not_none_splits_are_malformed_with_a_line",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A31",
+   "what": "the line names the bad rows exactly",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_line_names_the_bad_rows_exactly",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A32",
+   "what": "a row with no usable number gives the line",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_row_with_no_usable_number_gives_the_line",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A33",
+   "what": "two changes queued before a replay are two events",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_two_changes_queued_before_a_replay_are_two_events",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A34",
+   "what": "two splits with one title and other parts before a replay are two events",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_two_splits_with_one_title_and_other_parts_before_a_replay_are_two_events",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A35",
+   "what": "the event is dated at the hour it was fed",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_event_is_dated_at_the_hour_it_was_fed",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A36",
+   "what": "a row without epic split adds nothing",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_row_without_epic_split_adds_nothing",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A37",
+   "what": "epic split none is no split and no line",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_epic_split_none_is_no_split_and_no_line",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A38",
+   "what": "rows none keeps its one not checked line and no event",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_rows_none_keeps_its_one_not_checked_line_and_no_event",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A39",
+   "what": "the split counts in queued and applied",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_split_counts_in_queued_and_applied",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A40",
+   "what": "the event comes from the feed source and actor",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_event_comes_from_the_feed_source_and_actor",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
