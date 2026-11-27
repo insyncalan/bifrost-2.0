@@ -1,0 +1,16 @@
+{
+ "phase": "P11 plan boxes with a test on main",
+ "contract": "docs/implementation-plan.md P11-01, P11-02, P11-03; only the boxes whose code is on origin/main have an item",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "B2",
+   "what": "P11-02 rebuild the ledger: the rebuild command makes a NEW ledger file from the event log of a fixture, equal to the original state table, and leaves the input alone",
+   "command": "cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_rebuild_makes_a_new_file_equal_to_the_original_state_and_leaves_the_input_alone",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null,
+   "note": "pins only the rebuild tool (bifrost/ledger_check.py rebuild) on a fixture ledger; it does not pin a rebuild of the live new ledger after the import (that needs the import code, PR 8, held)"
+  }
+ ]
+}
