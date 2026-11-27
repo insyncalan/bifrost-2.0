@@ -185,7 +185,7 @@ class P7Dequeue(unittest.TestCase):
         newer_green = draft_check(conclusion="success", at="2026-11-27T08:33:59Z", run=102)      # a newer run of the same check on the same head passed: the older failure is stale
         self.assertEqual(types(newer_green, draft_check()), ["MERGE_INTERRUPTED"])
         bad = {"name": "MERGE_DEQUEUED", "dequeue_code": "CHECKS_INTERRUPTED", "pr": 7, "queued_at": None, "left_at": "not a time", "head_sha": H, "ticket": "9"}
-        fail = {"name": "CI_RESULT", "result": "fail", "queue_pr": 7, "finished_utc": "2026-11-27T08:33:58Z", "stale": False}
+        fail = {"name": "CI_RESULT", "result": "fail", "check": "ubuntu-24.04 · Python 3.x · named tests", "queue_pr": 7, "finished_utc": "2026-11-27T08:33:58Z", "stale": False}
         self.assertEqual([x["type"] for x in merge_path.engine_events([fail, bad])], ["MERGE_INTERRUPTED"])
 
     def test_13_only_a_merge_queue_branch_is_a_draft_a_pr_with_such_a_title_is_a_pr(self):
@@ -197,6 +197,20 @@ class P7Dequeue(unittest.TestCase):
         self.assertEqual((c.draft_of, c.pr_head), ({}, {8: "e" * 40}))
         c.ingest(draft_pr(9))
         self.assertEqual((c.draft_of, c.pr_head), ({9: 7}, {8: "e" * 40}))      # a draft's own head is not kept as a PR head
+
+
+    def test_14_only_a_failed_check_behind_tests_passed_makes_it_red_not_scan_or_the_advisory_screenshots(self):
+        """Parker 27-11 13:04: Scan fails on EVERY Mergify draft (its committer is not a no-reply address) and Screenshots (Argos, advisory) fails too; neither is behind 'Tests passed'."""
+        def types(*items):
+            return [x["type"] for x in merge_path.engine_events(collect([pr_seen(), draft_pr()] + list(items) + [comment(body(FIRST))]))]
+        scan = draft_check(name="Scan", at="2026-11-27T08:33:40Z", run=201)
+        argos = draft_check(name="Screenshots (Argos, advisory)", at="2026-11-27T08:33:41Z", run=202)
+        guard = draft_check(name="bifrost-point-map", at="2026-11-27T08:33:42Z", run=203)
+        self.assertEqual(types(scan, argos, guard), ["MERGE_INTERRUPTED"])
+        self.assertEqual(types(scan, argos, draft_check()), ["MERGE_FAILED"])      # the real 'named tests' failure still counts, next to the noise
+        for name in ("ubuntu-24.04 · Python 3.x · shard 4/10", "ubuntu-24.04 · Python 3.9 · compile check", "Plan"):
+            self.assertEqual(types(draft_check(name=name, run=300)), ["MERGE_FAILED"], name)
+        self.assertEqual(types(draft_check(name="macos-latest · Mac smoke set", run=301)), ["MERGE_INTERRUPTED"])      # macOS never blocks (Alan 23-11)
 
 
 if __name__ == "__main__":

@@ -13,15 +13,22 @@ def merge_failed(head_sha, reason, ticket=None):
     return {"type": "MERGE_FAILED", "head_sha": head_sha, "reason": reason, "ticket": ticket}
 
 
+def _behind_tests_passed(check):
+    """A check whose failure can stop 'Tests passed' on a Mergify draft: the Ubuntu matrix jobs (compile check, named tests, shards) and Plan. NOT Scan (it fails on every draft: Mergify's committer
+    is not a no-reply address), NOT 'Screenshots (Argos, advisory)', NOT the bifrost-* guards, NOT macOS (never blocks, Alan 23-11). An unknown check name is not counted (nothing guessed)."""
+    c = str(check or "")
+    return c == "Plan" or c.startswith("ubuntu-")
+
+
 def _utc(ts):
     return datetime.fromisoformat(re.sub(r"\.\d+", "", str(ts).strip().replace("Z", "+00:00")))
 
 
 def _failed_in_window(events, pr, queued_at, left_at):
-    """True when a check on the draft of PR `pr` failed (conclusion failure; a cancelled job is not one) inside the queue entry's window [queued_at, left_at]."""
+    """True when a check behind "Tests passed" on the draft of PR `pr` failed (conclusion failure; a cancelled job is not one; Scan and the advisory checks are not) inside the queue entry's window [queued_at, left_at]."""
     try:
         lo, hi = _utc(queued_at), _utc(left_at)
-        return any(e.get("name") == "CI_RESULT" and e.get("result") == "fail" and not e.get("stale") and e.get("queue_pr") == pr and e.get("finished_utc") and lo <= _utc(e["finished_utc"]) <= hi
+        return any(e.get("name") == "CI_RESULT" and e.get("result") == "fail" and _behind_tests_passed(e.get("check")) and not e.get("stale") and e.get("queue_pr") == pr and e.get("finished_utc") and lo <= _utc(e["finished_utc"]) <= hi
                    for e in events)
     except (ValueError, TypeError):
         return False      # a time that cannot be read is not a failure inside the window
