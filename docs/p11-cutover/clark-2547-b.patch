@@ -1,0 +1,119 @@
+From 45c5b619a8b5fce29fe78398bebe9fd0c50ef69b Mon Sep 17 00:00:00 2001
+From: clark <clark@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 23:46:26 +0400
+Subject: [PATCH] Row 1709: tests.yml shard-times job commits the refreshed
+ shard times to a new branch, pins in test_workflow
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ .github/workflows/tests.yml | 17 ++++++++++++-----
+ tests/test_workflow.py      | 23 ++++++++++++++++++-----
+ 2 files changed, 30 insertions(+), 10 deletions(-)
+
+diff --git a/.github/workflows/tests.yml b/.github/workflows/tests.yml
+index 997e93922..682510bf8 100644
+--- a/.github/workflows/tests.yml
++++ b/.github/workflows/tests.yml
+@@ -38,7 +38,7 @@
+ # run while `if: always()` kept the gate running; `if: ${{ !cancelled() }}` posts nothing for a cancelled run.
+ #
+ # Safety: `pull_request`, never `pull_request_target` (a fork's code never runs with this repository's token or secrets);
+-# read-only permissions; no secrets in any job; one run per branch or pull request at a time (a newer run cancels the older);
++# read-only permissions (the nightly's shard-times job alone has contents: write, to push one new branch); no secrets in any job; one run per branch or pull request at a time (a newer run cancels the older);
+ # every action pinned to a full commit SHA (the tag is in the comment after it); NO paths-ignore: a documents-only change
+ # still runs the suite, because tests/test_no_real_names.py reads every tracked file, documents included, and the reuse-record
+ # test reads the reuse record. Skipping the run for a document would let a real name merge unchecked. The suite
+@@ -376,18 +376,21 @@ jobs:
+ 
+   shard-times:
+     # The nightly only: one refreshed dev/tools/shard_times.txt from the real times of this run's Ubuntu shards, uploaded as the
+-    # artifact `shard-times`. This workflow stays read-only and opens nothing itself. The one-file pull request that brings the
+-    # artifact to main is opened by the pipeline's hands on GitHub (the collector, Bifrost 2.0 P9), not by this workflow. Until
+-    # that is live the file on main is as old as its last refresh by hand-started tooling.
++    # artifact `shard-times`, and committed by the nightly itself (dev/tools/shard_commit.py) as ONE commit on a NEW branch
++    # shard-times-<run id>: never main, never forced, never an existing branch. This is the ONLY job with write access
++    # (`contents: write`, this job's token), and it opens no pull request: a pull request opened with a workflow's own token starts
++    # no checks, so the pipeline's hands on GitHub (the collector, Bifrost 2.0 P9) open the one-file pull request from that branch.
+     if: ${{ !cancelled() && github.event_name == 'schedule' }}
+     name: Nightly · refreshed shard times
+     needs: tests
+     runs-on: ubuntu-24.04
+     timeout-minutes: 10
++    permissions:
++      contents: write
+     steps:
+       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+         with:
+-          persist-credentials: false
++          persist-credentials: true      # the one checkout that keeps the job token: the commit step below pushes the new branch with it
+ 
+       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+         with:
+@@ -408,6 +411,10 @@ jobs:
+           name: shard-times
+           path: dev/tools/shard_times.txt
+ 
++      - name: Commit the refreshed shard times to a new branch
++        # A refused push (the branch of this run exists) or a changed file other than the times file fails the job: shard_commit.py says why.
++        run: python3 dev/tools/shard_commit.py --run-id "$GITHUB_RUN_ID" --push
++
+   tests-py39:
+     # Python 3.9 (the oldest clark supports) on the quick tier (`--quick`: the files that never start Chrome). Only where the plan wants it (py39=1: by hand, release line, label full-ci, Mac-specific files).
+     if: ${{ needs.plan.outputs.full == '1' && needs.plan.outputs.py39 == '1' }}
+diff --git a/tests/test_workflow.py b/tests/test_workflow.py
+index 2741a32d8..876c3d9f6 100644
+--- a/tests/test_workflow.py
++++ b/tests/test_workflow.py
+@@ -165,14 +165,20 @@ class Workflow(unittest.TestCase):
+         self.assertNotIn("secrets.", self.text)
+         self.assertNotIn("secrets:", self.text)
+         self.assertEqual(block(self.text, "permissions").split(), ["contents:", "read"])
+-        self.assertNotRegex(self.text, r"\bwrite\b")
++        # the one write: the nightly's shard-times job pushes ONE new branch (dev/tools/shard_commit.py); no other word "write" anywhere in the code
++        self.assertNotRegex(code(self.text).replace("      contents: write\n", "", 1), r"\bwrite\b")
++        self.assertEqual(code(self.text).count("contents: write"), 1)
++        self.assertEqual(code(block(self.jobs["shard-times"], "permissions", 4)).split(), ["contents:", "write"])
+         for job, body in self.jobs.items():
+-            if job != "plan":
++            if job not in ("plan", "shard-times"):
+                 self.assertNotIn("permissions:", body, f"{job} widens the permissions")
+         # only the plan job widens, by one read scope (the changed-files API call); every other scope stays absent
+         self.assertEqual(code(block(self.jobs["plan"], "permissions", 4)).split(), ["contents:", "read", "pull-requests:", "read"])
+         self.assertEqual(self.text.count("pull-requests: read"), 1)
+-        self.assertEqual(self.text.count("persist-credentials: false"), self.text.count("actions/checkout@"))
++        # every checkout drops the token, except the one of the shard-times job (it pushes with it)
++        self.assertEqual(self.text.count("persist-credentials: false"), self.text.count("actions/checkout@") - 1)
++        self.assertEqual(self.jobs["shard-times"].count("persist-credentials: true"), 1)
++        self.assertNotIn("persist-credentials: false", self.jobs["shard-times"])
+ 
+     def test_a_newer_pull_request_run_cancels_the_older_and_a_main_or_release_run_never_is(self):
+         concurrency = block(self.text, "concurrency")
+@@ -511,7 +517,7 @@ class Workflow(unittest.TestCase):
+     def test_the_nightly_is_never_cancelled_and_hands_over_refreshed_shard_times_and_flaky_classes(self):
+         """Bifrost 2.0, P12, boxes 6 and 7: the nightly has a concurrency group of its own, runs the quarantined files too, and its last job builds
+         dev/tools/shard_times.txt from the real times of the shards and uploads it. Every Ubuntu job uploads its DEFECT and FLAKE classes, which
+-        dev/tools/flaky_quarantine.py counts. The workflow still writes nothing: no write permission, no token."""
++        dev/tools/flaky_quarantine.py counts. One job writes: the last, with `contents: write`, pushes one new branch through dev/tools/shard_commit.py; no other job has a write scope; no secret."""
+         self.assertIn("github.event_name == 'schedule' && format('nightly-{0}', github.run_id)", block(self.text, "concurrency"))
+         tests, times = self.jobs["tests"], self.jobs["shard-times"]
+         self.assertIn('if [ "$EVENT" = "schedule" ]; then SCOPE="--with-quarantined"; fi', tests)
+@@ -526,8 +532,15 @@ class Workflow(unittest.TestCase):
+         self.assertIn("pattern: durations-*", times)
+         self.assertIn('run: python3 dev/tools/shard_refresh.py --durations "$DURATIONS"', times)
+         self.assertIn("name: shard-times\n          path: dev/tools/shard_times.txt", times)      # the artifact name Bifrost 2.0 (nightly_handover.shard_times_pr) downloads; the file it commits
++        # the nightly commits the refreshed file itself, as ONE new branch (never main): the tool does the push, never a command line of the workflow
++        self.assertIn('run: python3 dev/tools/shard_commit.py --run-id "$GITHUB_RUN_ID" --push', times)
++        self.assertLess(times.index("name: shard-times\n          path: dev/tools/shard_times.txt"), times.index("shard_commit.py"))
++        self.assertEqual(code(self.text).count("shard_commit.py"), 1)
+         self.assertNotIn("git push", self.text)
+-        self.assertNotIn(": write", self.text)
++        self.assertNotIn("gh pr", self.text)            # no pull request from the workflow: one opened with its token starts no checks
++        self.assertNotIn("force", times)
++        self.assertEqual(code(self.text).count("contents: write"), 1)
++        self.assertEqual(code(block(times, "permissions", 4)).split(), ["contents:", "write"])
+ 
+     MAC_FILES = ("platform.py", "updates.py", "clark.command", "launch.py", "doctor.py", "release_files.py", "package.py", "__main__.py")
+ 
+-- 
+2.43.0
+
