@@ -91,6 +91,56 @@ class Refused06(unittest.TestCase):
             gw.close()
 
 
+    def test_every_pair_with_no_row_is_refused_by_the_decider_and_the_state_stays(self):
+        """P2-06 clause 'unlisted': not one example but every (state, event) with no row in the file."""
+        events = sorted({r["event"] for r in RULES["rows"]})
+        refused = 0
+        for state in ("0", "1", "2", "3", "4", "4R", "5", "6", "REV", "none"):
+            listed = {r["event"] for r in RULES["rows"] if state in r["from"]}
+            cur = None if state == "none" else at(state)
+            unlisted = [ev for ev in events if ev not in listed]
+            got = decider.decide_batch(cur, [{"type": ev} for ev in unlisted])      # a refusal keeps the state, so one batch holds them all
+            self.assertEqual(len(got["results"]), len(unlisted))
+            for ev, res in zip(unlisted, got["results"]):
+                with self.subTest(state=state, event=ev):
+                    self.assertFalse(res["ok"], res)
+                    self.assertEqual(res["state"]["state"], state)      # (for no ticket the answer names state 'none')
+                    self.assertIn("no row", res["refused"])
+                    refused += 1
+        self.assertGreater(refused, 100)
+
+    def test_each_refusal_through_the_gateway_is_one_logged_row_naming_state_and_event(self):
+        """P2-06 clause 'logged': stage 1, three refusals, each its own row; nothing else moves."""
+        with tempfile.TemporaryDirectory() as d:
+            gw = dume.Gateway(str(Path(d) / "l.db"), now=lambda: 1_000_100, backup=False, catch_up=False, decide=self.engine_decide)
+            seq = 0
+            for kind in ("TICKET_CREATED", "READY_CHECK_PASSED"):
+                seq += 1
+                self.assertEqual(gw.append(self.env(seq, kind))["status"], "accepted", kind)
+            stage = gw.state("1700")["stage"]
+            before = (gw.state("1700"), gw.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0])
+            for n, kind in enumerate(("QA_PASSED", "TICKET_CREATED", "READY_CHECK_PASSED"), 1):
+                with self.subTest(kind=kind):
+                    e = dict(self.env(3, kind), source_id="1700-r%d" % n)      # the next seq each time: nothing was written
+                    r = gw.append(e)
+                    self.assertEqual(r["status"], "rejected", r)
+                    rows = gw.con.execute("SELECT reason FROM rejected ORDER BY id").fetchall()
+                    self.assertEqual(len(rows), n)
+                    self.assertIn("no row for state %d and event %s" % (stage, kind), rows[-1]["reason"])
+            self.assertEqual((gw.state("1700"), gw.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0]), before)
+            gw.close()
+
+    def test_an_unlisted_first_event_is_logged_and_makes_no_ticket(self):
+        with tempfile.TemporaryDirectory() as d:
+            gw = dume.Gateway(str(Path(d) / "l.db"), now=lambda: 1_000_100, backup=False, catch_up=False, decide=self.engine_decide)
+            self.assertEqual(gw.append(self.env(1, "QA_PASSED"))["status"], "rejected")
+            rows = gw.con.execute("SELECT ticket, reason FROM rejected").fetchall()
+            self.assertEqual([(r["ticket"], "no row for state none" in r["reason"] or "no row" in r["reason"]) for r in rows], [("1700", True)])
+            self.assertIsNone(gw.state("1700"))
+            self.assertEqual(gw.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0], 0)
+            gw.close()
+
+
 class HeadChanged08(unittest.TestCase):
     def test_the_row_sets_void_results_and_rerun_checks_by_name(self):
         rows = [r for r in RULES["rows"] if r["event"] == "HEAD_CHANGED"]
