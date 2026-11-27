@@ -6,7 +6,9 @@ draft (its head, tree and the "Tests passed" run on it). The merge is handed on 
 not read is null, and a merge not read whole is read again each hour for MERGE_RETRY_HOURS (state["merges"]), each fuller read a new MERGE_FACTS event.
 LIMIT: the answer shapes of pulls/N/files, git/commits, the closed PR list and check-runs are from the API docs, NOT CHECKED against a real answer. The draft is looked for
 in the 100 most recently updated closed PRs only; the newest merge-queue draft naming the PR is taken (a PR queued twice has several). The other collector lines are still
-handed on raw; the gateway takes only envelopes, so it refuses them (as before this wiring).
+handed on raw; the gateway takes only envelopes, so it refuses them (as before this wiring). When the PR could not be read, the merge the event named is handed on with the
+event's actor; a later read that names another merger is then refused by the ledger as the same event with other content (the merger in MERGE_FACTS is still right).
+A draft that tests several PRs ("checking #7, #8") is found only for the first number. A PR of MAX_FILES files or more is read again each hour of the day and stays null.
 Exit: 0 an hour ran (reads that failed are NOT CHECKED lines in the drift log), 2 no token or unreadable arguments (nothing read, nothing written)."""
 import argparse
 import json
@@ -45,8 +47,8 @@ def _select_name(v):
 
 
 class Transport:
-    def __init__(self, http, token, repos, owner, project, state, plan_repo=None):
-        self.http, self.repos, self.owner, self.project, self.state = http, repos, owner, project, state
+    def __init__(self, http, token, repos, owner, project, state, plan_repo=None, now=time.time):
+        self.http, self.repos, self.owner, self.project, self.state, self.now = http, repos, owner, project, state, now      # now: the clock of the retry of an owed merge
         self.plan_repo = plan_repo or owner + "/clark-plan"      # a ledger row N is clark-plan #N: an issue of another repo has no row (Parker 27-11)
         self.h = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}
         self.poller = EtagPoller(self._get, state.get("etags"))
@@ -130,7 +132,7 @@ class Transport:
         mine = []
         for d in closed if isinstance(closed, list) else []:
             head = d.get("head") if isinstance(d, dict) and isinstance(d.get("head"), dict) else {}
-            m = _DRAFT_TITLE.match(d.get("title") or "") if str(head.get("ref") or "").startswith(QUEUE_REF) else None
+            m = _DRAFT_TITLE.match(str(d.get("title") or "")) if str(head.get("ref") or "").startswith(QUEUE_REF) else None
             if m and int(m.group(1)) == n:
                 mine.append((str(d.get("created_at") or ""), d, head))
         if not mine:
@@ -138,15 +140,21 @@ class Transport:
         _, d, head = max(mine, key=lambda x: x[0])
         q = {"pr": d.get("number"), "head_sha": head.get("sha"), "head_ref": head.get("ref"), "tree": self._tree(repo, head.get("sha")), "conclusion": None, "run_url": None, "run_id": None}
         runs = self._read("/repos/%s/commits/%s/check-runs?check_name=%s&per_page=100" % (repo, head.get("sha"), COMBINED.replace(" ", "%20"))) if isinstance(head.get("sha"), str) else None
-        done = [r for r in (runs.get("check_runs") if isinstance(runs, dict) and isinstance(runs.get("check_runs"), list) else [])
-                if isinstance(r, dict) and r.get("name") == COMBINED and r.get("status") == "completed" and isinstance(r.get("completed_at"), str)]
-        if done:
+        named = [r for r in (runs.get("check_runs") if isinstance(runs, dict) and isinstance(runs.get("check_runs"), list) else []) if isinstance(r, dict) and r.get("name") == COMBINED]
+        done = [r for r in named if r.get("status") == "completed" and isinstance(r.get("completed_at"), str)]
+        if done and len(done) == len(named):      # a run of that name still going: the conclusion is not known yet (an older finished one is not it)
             r = max(done, key=lambda r: (r["completed_at"], r.get("id") if isinstance(r.get("id"), int) else 0))
             q.update(conclusion=r.get("conclusion"), run_url=r.get("html_url"), run_id=r.get("id"))
         return q
 
     def _merge(self, repo, n):
         """One merged PR read again -> (its lines as ledger envelopes, read whole?). ([], False) when the PR itself could not be read."""
+        try:
+            return self._merge_read(repo, n)
+        except Exception:      # an answer of a shape nobody foresaw (a title that is a number, a date that is not one): this merge is not read, the hour goes on
+            return [], False
+
+    def _merge_read(self, repo, n):
         pr = self._read("/repos/%s/pulls/%s" % (repo, n))
         if not isinstance(pr, dict) or not (pr.get("merged") or pr.get("merged_at")) or pr.get("number") != n:
             return [], False
@@ -160,31 +168,46 @@ class Transport:
         whole = bool(by) and more["tree"] is not None and more["files"] is not None and (by != MERGIFY_BOT or all(q.get(k) for k in ("head_sha", "tree", "conclusion")))
         return [merged.envelope(l) or l for l in lines], whole
 
-    def _merges(self, facts, hour):
-        """facts with every merge read again: a MERGED line becomes ledger envelopes (the merge, and what was read about it). A merge not read whole stays owed in
-        state["merges"] ("<repo>#<PR>" -> the hour it was first seen) and is read again the next hours."""
-        owed, out, now_seen = self.state.setdefault("merges", {}), [], {}
+    def _merges(self, facts):
+        """facts with every merge read again: a MERGED line becomes, in its place, ledger envelopes (the merge, and what was read about it). A merge not read whole
+        stays owed in state["merges"] ("<repo>#<PR>" -> the hour, by the clock, it was first seen) and is read again the next hours, its lines after this hour's.
+        A state that is not of that shape (a damaged file) is dropped, never a stop."""
+        hour, owed = int(self.now()) // 3600, self.state.get("merges")
+        owed = self.state["merges"] = {k: v for k, v in owed.items() if isinstance(k, str) and type(v) is int and self._key(k)} if isinstance(owed, dict) else {}
+        out, read = [], set()
+
+        def again(key, named=None):
+            repo, n = self._key(key)
+            lines, whole = self._merge(repo, n)
+            if whole or hour - owed.get(key, hour) >= MERGE_RETRY_HOURS:
+                owed.pop(key, None)
+            else:
+                owed.setdefault(key, hour)
+            read.add(key)
+            return lines or ([merged.envelope(named) or named] if named else [])      # the PR was not read: the merge the event named is still handed on
+
         for f in facts:
             n, repo = f.get("pr"), f.get("repo")
-            if f.get("name") != "MERGED" or type(n) is not int or repo not in self.repos:
+            key = "%s#%s" % (repo, n)
+            if f.get("name") != "MERGED" or type(n) is not int or not self._key(key):
                 out.append(f)
-                continue
-            now_seen["%s#%s" % (repo, n)] = merged.envelope(f) or f
-            owed.setdefault("%s#%s" % (repo, n), hour)
-        for key in sorted(owed):
-            repo, n = key.rsplit("#", 1)
-            lines, whole = self._merge(repo, int(n)) if repo in self.repos and n.isdigit() else ([], False)
-            out += lines or ([now_seen[key]] if key in now_seen else [])      # the PR was not read: the merge the event named is still handed on
-            if whole or not isinstance(owed[key], int) or hour - owed[key] >= MERGE_RETRY_HOURS:
-                del owed[key]
+            elif key not in read:
+                out += again(key, f)
+        for key in sorted(k for k in owed if k not in read):
+            out += again(key)
         return out
+
+    def _key(self, key):
+        """ "<repo>#<PR>" -> (repo, PR) for a repo this script reads and a whole PR number, else None."""
+        repo, _, n = key.rpartition("#")
+        return (repo, int(n)) if repo in self.repos and n.isdigit() and len(n) < 10 and int(n) > 0 else None
 
     def github_facts(self, since):
         facts = live_reads.github_facts(self.poller, self.repos, since)
         if facts is None:
             return None
         hour = int(since) // 3600
-        facts = self._merges(facts, hour)
+        facts = self._merges(facts)
         un = self.state.setdefault("unknown", {})
         for repo in self.repos:
             prs = self._open_prs(repo)
@@ -222,7 +245,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
         state = {}
     if a.after_outage:
         state["etags"] = {}
-    tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state)
+    tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now)
     with open(a.shadow, "a", encoding="utf-8") as sh:
         def emit(o):
             sh.write(json.dumps(o, sort_keys=True, default=str) + "\n")

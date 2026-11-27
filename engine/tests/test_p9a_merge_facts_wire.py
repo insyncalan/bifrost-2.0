@@ -70,8 +70,8 @@ class Http:
         return 404, None, None
 
 
-def transport(http, state=None):
-    return hourly.Transport(http, "tok", [REPO], "o", 3, {} if state is None else state)
+def transport(http, state=None, now=NOW):
+    return hourly.Transport(http, "tok", [REPO], "o", 3, {} if state is None else state, now=lambda: now)
 
 
 def by_kind(facts, kind):
@@ -107,23 +107,77 @@ class TheTransportRead(unittest.TestCase):
         e1 = by_kind(first, "MERGE_FACTS")[0]["event"]
         self.assertEqual((e1["files"], e1["tree"]), (None, TREE))                          # not read is null, never []
         self.assertEqual(list(state["merges"]), [REPO + "#7"])
-        later = transport(Http(merge_event=False), state).github_facts(NOW)                   # the next hour: the event is out of the window, the merge is still owed
+        later = transport(Http(merge_event=False), state, NOW + 3600).github_facts(NOW)                   # the next hour: the event is out of the window, the merge is still owed
         e2 = by_kind(later, "MERGE_FACTS")[0]["event"]
         self.assertEqual(e2["files"], ["engine/a.py", "docs/b.md"])
         self.assertNotEqual(by_kind(first, "MERGE_FACTS")[0]["source_id"], by_kind(later, "MERGE_FACTS")[0]["source_id"])      # a fuller read is a new event
         self.assertEqual(by_kind(first, "MERGED")[0], by_kind(later, "MERGED")[0])           # the merge itself is the same event, same content
         self.assertEqual(state["merges"], {})
-        self.assertEqual(by_kind(transport(Http(merge_event=False), state).github_facts(NOW + 3600), "MERGE_FACTS"), [])
+        self.assertEqual(by_kind(transport(Http(merge_event=False), state, NOW + 7200).github_facts(NOW + 3600), "MERGE_FACTS"), [])
 
     def test_a_list_of_3000_files_is_not_known_to_be_whole_and_a_merge_never_read_whole_is_dropped_after_a_day(self):
         state, http = {}, Http(files=["f%04d" % i for i in range(3000)])
         e = by_kind(transport(http, state).github_facts(NOW - 3600), "MERGE_FACTS")[0]["event"]
         self.assertEqual((e["files"], e["tree"]), (None, TREE))
         self.assertIn(REPO + "#7", state["merges"])
-        transport(Http(files=["f%04d" % i for i in range(3000)], merge_event=False), state).github_facts(NOW + (hourly.MERGE_RETRY_HOURS - 2) * 3600)
+        big = lambda: Http(files=["f%04d" % i for i in range(3000)], merge_event=False)
+        transport(big(), state, NOW + (hourly.MERGE_RETRY_HOURS - 1) * 3600).github_facts(0)      # the clock counts, not `since` (0 = the read after an outage)
         self.assertIn(REPO + "#7", state["merges"])
-        transport(Http(files=["f%04d" % i for i in range(3000)], merge_event=False), state).github_facts(NOW + hourly.MERGE_RETRY_HOURS * 3600)
+        transport(big(), state, NOW + hourly.MERGE_RETRY_HOURS * 3600).github_facts(0)
         self.assertEqual(state["merges"], {})
+
+    def test_after_an_outage_since_0_an_owed_merge_keeps_its_day_of_retries(self):
+        state = {}
+        transport(Http(fail=["/pulls/7/files"]), state).github_facts(0)
+        self.assertEqual(state["merges"], {REPO + "#7": NOW // 3600})
+        transport(Http(fail=["/pulls/7/files"], merge_event=False), state, NOW + 3600).github_facts(NOW)
+        self.assertEqual(state["merges"], {REPO + "#7": NOW // 3600})                        # read again and still owed: one retry is not the end
+
+    def test_a_damaged_list_of_owed_merges_is_dropped_and_the_hour_runs(self):
+        for bad in ({"garbage": 1}, ["x"], None, {REPO + "#" + "9" * 5000: 1}, {"other/repo#7": 1}, {REPO + "#7": "soon"}, {REPO + "#0": 1}, {5: 1}):
+            state = {"merges": bad}
+            facts = transport(Http(merge_event=False), state).github_facts(NOW - 3600)
+            self.assertEqual((facts, state["merges"]), ([], {}), bad)
+
+    def test_an_answer_of_an_unforeseen_shape_leaves_the_merge_unread_and_never_stops_the_hour(self):
+        class Odd(Http):
+            def __init__(self, change, **k):
+                super().__init__(**k)
+                self.change = change
+
+            def __call__(self, method, url, headers, data=None):
+                st, etag, body = super().__call__(method, url, headers, data)
+                return st, etag, self.change(url, body)
+        odd_pr = lambda key, v: (lambda url, body: dict(body, **{key: v}) if url.endswith("/pulls/7") else body)
+        for change in (odd_pr("title", 5), odd_pr("merged_at", "garbage"), odd_pr("head", None), odd_pr("merged_by", "x")):
+            facts = transport(Odd(change), {}).github_facts(NOW - 3600)
+            self.assertEqual(len(by_kind(facts, "MERGED")), 1, facts)                         # the merge the event named is still handed on
+        for change in (lambda url, body: [None, "x", 5, {"title": 7, "head": {"ref": "mergify/merge-queue/a"}}] if "state=closed" in url else body,
+                       lambda url, body: {"check_runs": [None, 5, {"name": "Tests passed", "status": "completed", "completed_at": 5}]} if "check-runs" in url else body):
+            state = {}
+            facts = transport(Odd(change), state).github_facts(NOW - 3600)
+            self.assertEqual(len(by_kind(facts, "MERGED")), 1, facts)
+            self.assertIsNone((by_kind(facts, "MERGE_FACTS")[0]["event"]["queue"] or {}).get("conclusion"))      # a run not read is never "success"
+            self.assertIn(REPO + "#7", state["merges"])
+
+    def test_a_run_still_going_after_a_finished_one_is_no_conclusion_yet(self):
+        state, runs = {}, [run("success", 1, NOW - 900), dict(run("success", 2), status="in_progress", completed_at=None, conclusion=None)]
+        q = by_kind(transport(Http(runs=runs), state).github_facts(NOW - 3600), "MERGE_FACTS")[0]["event"]["queue"]
+        self.assertEqual((q["conclusion"], q["run_id"]), (None, None))
+        self.assertIn(REPO + "#7", state["merges"])
+
+    def test_a_tree_that_was_not_read_is_null_and_owed(self):
+        state = {}
+        e = by_kind(transport(Http(fail=["/git/commits/" + M]), state).github_facts(NOW - 3600), "MERGE_FACTS")[0]["event"]
+        self.assertEqual((e["tree"], e["files"]), (None, ["engine/a.py", "docs/b.md"]))
+        self.assertIn(REPO + "#7", state["merges"])
+
+    def test_the_merge_lines_stand_where_the_merge_stood_and_an_owed_one_comes_after(self):
+        tr = transport(Http(merge_event=False), {"merges": {REPO + "#7": NOW // 3600}})
+        raw = lambda name, **f: dict({"name": name, "source": "github", "source_id": name.lower()}, **f)
+        out = tr._merges([raw("READY_FOR_QA"), raw("MERGED", pr=8, repo=REPO, ticket="13", time="27-11-2026 13:00", merge_sha=M, head_sha=H, actor="x"), raw("PR_REVERTED")])
+        self.assertEqual([f.get("name") or f["event"]["kind"] for f in out], ["READY_FOR_QA", "MERGED", "PR_REVERTED", "MERGED", "MERGE_FACTS"])
+        self.assertEqual([f["pr"] if "pr" in f else f["event"]["pr"] for f in out if f.get("name") == "MERGED" or "event" in f], [8, 7, 7])      # PR 8 could not be read: the event's line stands
 
     def test_the_draft_is_the_newest_merge_queue_pr_that_names_this_pr(self):
         drafts = [draft(9001, 7, head="1" * 40, created=NOW - 5000), draft(9003, 7, created=NOW - 1200), draft(9002, 8, head="2" * 40, created=NOW - 100),
@@ -132,7 +186,7 @@ class TheTransportRead(unittest.TestCase):
         self.assertEqual((q["pr"], q["head_sha"], q["tree"]), (9003, T, TREE_T))
 
     def test_only_a_finished_run_named_tests_passed_gives_the_conclusion_the_newest_one(self):
-        runs = [run("success", 1, NOW - 900), run("failure", 2, NOW - 700), run("success", 3, NOW - 600, name="Summary"), dict(run("success", 4), status="in_progress", completed_at=None)]
+        runs = [run("success", 1, NOW - 900), run("failure", 2, NOW - 700), run("success", 3, NOW - 600, name="Summary")]
         q = by_kind(transport(Http(runs=runs)).github_facts(NOW - 3600), "MERGE_FACTS")[0]["event"]["queue"]
         self.assertEqual((q["conclusion"], q["run_id"]), ("failure", 2))
         state = {}
