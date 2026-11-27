@@ -41,16 +41,29 @@ def _failed_in_window(events, pr, queued_at, left_at):
         return False      # a time that cannot be read is not a failure inside the window
 
 
+def _draft_trees(events):
+    """{draft head sha: draft tree} from the queue facts (MERGE_FACTS.queue, or a MERGED that carries it) whose combined run did not fail (conclusion success or not read). A queue fact without a
+    head or a tree says nothing. The CI pass itself still has to be seen on that head."""
+    out = {}
+    for e in events:
+        q = e.get("queue") if e.get("name") in ("MERGE_FACTS", "MERGED") else None
+        if isinstance(q, dict) and q.get("head_sha") and q.get("tree") and q.get("conclusion") in (None, "success"):
+            out[q["head_sha"]] = q["tree"]
+    return out
+
+
 def engine_events(events):
     """Collector events (P9a) in order -> engine events. Only the ones the transition list has rows for here: MERGE_FAILED (a red combined run or a conflict) and MERGED."""
     passed, trees, out = set(), {}, []      # trees: {tree of a passed combined run: its head sha}
+    drafts = _draft_trees(events)
     for e in events:
         n = e.get("name")
         if n == "MERGIFY_RESULT" and e.get("check") == COMBINED and not e.get("stale"):
             if e["result"] == "pass":
                 passed.add(e["head_sha"])
-                if e.get("tree"):
-                    trees[e["tree"]] = e["head_sha"]
+                tree = e.get("tree") or drafts.get(e["head_sha"])      # the check carries no tree: the draft's own tree comes from the queue facts
+                if tree:
+                    trees[tree] = e["head_sha"]
             elif e["result"] == "fail":
                 passed.discard(e["head_sha"])
                 trees = {t: h for t, h in trees.items() if h != e["head_sha"]}
