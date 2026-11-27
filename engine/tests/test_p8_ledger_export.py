@@ -74,7 +74,7 @@ class Export(unittest.TestCase):
 
     def test_e1_round_trip_of_old_rows_with_old_stage_numbers(self):
         rows = [old_row(11, 0, "none"), old_row(12, 1, "none"), old_row(13, 2, "1.4.0", owner="cap", title="Build it"), old_row(14, 3, "none", pr=2228),
-                old_row(15, 5, "1.4.1"), old_row(16, 6, "1.4.1"), old_row(17, 7, "1.4.0"), old_row(18, 8, "1.3.3", pr=1975), old_row(19, 2, "none", hold="waiting for Alan"),
+                old_row(15, 5, "1.4.1"), old_row(16, 6, "1.4.1"), old_row(17, 7, "1.4.0"), old_row(18, 8, "1.3.3", pr=1975), old_row(19, 2, "none", hold="waiting for the owner"),
                 old_row(20, 4, "1.4.2")]
         self.build(rows, sub={20: "Rework"})
         p = self.run_export()
