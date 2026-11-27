@@ -17,7 +17,7 @@ TAG = "v1.4.0"
 PLAN = {"cut": True, "sha": S, "tag": TAG, "mac_ticket": None}
 ZIP = "clark-1.4.0-mac.zip"
 ALL_OPS = list(dume_queue.OPS) + ["release.publish"]
-NOT_FOUND = {"status": "failed", "error": "HTTP 404 commit v1.4.0 not returned"}
+NOT_FOUND = {"status": "failed", "detail": {"error": "HTTP 404 Not Found", "kind": "not_found"}}   # the consumer's real shape: the words are in detail.error
 
 
 class Fake:
@@ -67,6 +67,25 @@ class DumeSteps(unittest.TestCase):
         f = Fake(tag_at=S)
         steps(f).tag(S, TAG)
         self.assertEqual(f.ops(), ["commit.get"])                         # accepted, no ref created
+
+    def test_6_a_missing_tag_answered_422_is_created_and_any_other_failure_is_not_checked(self):
+        """Found in the read of c3e4660: GitHub answers 422 (no commit found) for a ref that does not exist, not only 404.
+        The consumer puts the words of a failure in detail.error (dume_consumer.execute); that is where they are read."""
+        class Answer(Fake):
+            def __init__(self, error):
+                super().__init__()
+                self.error = error
+
+            def __call__(self, op, payload):
+                r = super().__call__(op, payload)
+                return {"status": "failed", "detail": {"error": self.error}} if op == "commit.get" else r
+        missing = Answer("HTTP 422 No commit found for SHA: v1.4.0")
+        steps(missing).tag(S, TAG)
+        self.assertEqual(missing.ops(), ["commit.get", "git.ref.create"])
+        broken = Answer("HTTP 500 server error")
+        with self.assertRaises(RuntimeError):
+            steps(broken).tag(S, TAG)
+        self.assertEqual(broken.ops(), ["commit.get"])
 
     def test_3_no_mac_run_or_a_failed_one_gives_no_zip_and_the_draft_still_happens(self):
         for runs in ([], [{"id": 7, "name": "Release build", "head_branch": TAG, "head_sha": S, "status": "completed", "conclusion": "failure"}]):
