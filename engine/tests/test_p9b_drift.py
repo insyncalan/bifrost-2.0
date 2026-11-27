@@ -17,8 +17,15 @@ class Drift(unittest.TestCase):
         self.assertEqual([(l["ticket"], l["board"], l["ledger"], l["action"], l["explained"]) for l in got["log"]], [("1712", "1 Ready for Build", "2 Build", "board fixed", False)])
         self.assertEqual(drift.board_vs_ledger(board, LEDGER, NOW)["fixes"][0]["key"], got["fixes"][0]["key"])      # same drift, same key: a retry never doubles
         self.assertEqual(drift.board_vs_ledger({t: {"status": LEDGER[t]["stage"] and drift.STATUS[LEDGER[t]["stage"]], "release": "1.4"} for t in LEDGER}, LEDGER, NOW)["fixes"], [])
-        extra = drift.board_vs_ledger(dict(board, **{"9999": {"status": "2 Build", "release": None}}), LEDGER, NOW)      # a board card with no ledger row: alert, never a fix
+        extra = drift.board_vs_ledger(dict(board, **{"9999": {"status": "2 Build", "release": "1.4"}}), LEDGER, NOW)      # a board card with a real release and no ledger row: alert, never a fix (fixture release None -> 1.4 on Wanda's ruling 27-11 09:46)
         self.assertEqual(([f["ticket"] for f in extra["fixes"]], [a["ticket"] for a in extra["alerts"]]), (["1712"], ["9999"]))
+
+    def test_1b_a_card_with_no_real_release_has_no_alert_but_a_real_release_has(self):
+        for rel in (None, "", "  ", "backlog", "1", "v1.4"):
+            got = drift.board_vs_ledger(dict({}, **{"8888": {"status": "2 Build", "release": rel}}), {}, NOW)
+            self.assertEqual((got["alerts"], got["log"], got["fixes"]), ([], [], []), rel)
+        for rel in ("1.4", " 1.3.6 "):
+            self.assertEqual([a["ticket"] for a in drift.board_vs_ledger({"8888": {"status": "2 Build", "release": rel}}, {}, NOW)["alerts"]], ["8888"], rel)
 
     def test_2_a_board_that_could_not_be_read_is_not_checked_never_no_change(self):
         got = drift.board_vs_ledger(None, LEDGER, NOW)

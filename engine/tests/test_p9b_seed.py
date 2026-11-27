@@ -60,15 +60,15 @@ class Seed(unittest.TestCase):
 
     def test_2_the_drift_check_finds_a_ledger_row_for_a_seeded_card_and_still_alerts_for_an_unseeded_one(self):
         run([self.src, "--ledger", self.db, "--apply"])
-        board = {"1001": {"status": drift.STATUS["2"], "release": "1.3"}, "1002": {"status": drift.STATUS["4"], "release": "1.3"}, "1003": {"status": drift.STATUS["2"], "release": None}}
+        board = {"1001": {"status": drift.STATUS["2"], "release": "1.3"}, "1002": {"status": drift.STATUS["4"], "release": "1.3"}, "1003": {"status": drift.STATUS["2"], "release": None}, "1004": {"status": drift.STATUS["2"], "release": "1.3"}}
         gw = dume.Gateway(self.db, now=lambda: 1, backup=False)
         try:
             res = drift.board_vs_ledger(board, drift_job.ledger_rows(gw), 3600)
         finally:
             gw.close()
         self.assertEqual((res["checked"], res["diffs"], res["fixes"]), (True, [], []))      # the seeded cards agree with the ledger: nothing to fix
-        self.assertEqual([a["ticket"] for a in res["alerts"]], ["1003"])      # only the row the seed skipped is still "no ledger row"
-        self.assertEqual([a["key"] for a in res["alerts"]], ["drift:1003:no-ledger-row"])
+        self.assertEqual([a["ticket"] for a in res["alerts"]], ["1004"])      # a card with a real release and no row still alerts; 1003 (no release, skipped by the seed) is silent
+        self.assertEqual([a["key"] for a in res["alerts"]], ["drift:1004:no-ledger-row"])
 
     def test_3_a_dry_run_writes_nothing(self):
         code, out = run([self.src, "--ledger", self.db])

@@ -6,7 +6,7 @@ Input: that `list --json` output ({"rows": [...]}) or a plain list of rows ({"ro
 the stage in the NEW numbering, the release kept in the ticket's state). Dry run by default (--apply writes). Run it again when the old ledger moved on: a row whose stage and release are
 already in the shadow ledger adds nothing; a changed row adds one event. Exit: 0 clean, 1 an event was refused, 2 NOT CHECKED (input unreadable or the ledger file could not be opened).
 Stage numbers (importer.stage_now, 24-11): old 5 and 6 are one stage: 5 only with a green read on the exact head (`read_green_head` true; `list --json` does not carry it, so 4), old 7 -> 6, old 8 -> 7.
-LIMITS: a row with no real release (1.3, 1.3.6 ...) is not seeded, as the importer does (Alan 24-11): its board card stays "no-ledger-row" and is listed here as SKIPPED. The old stage is a
+LIMITS: a row with no real release (1.3, 1.3.6 ...) is not seeded, as the importer does (Alan 24-11), and is listed here as SKIPPED; the drift check ignores such cards (Wanda 27-11 09:46). The old stage is a
 recorded fact, not proof. Own file, not importer.py, so D4 (delete the importer at cutover) does not touch it; this step ends with the shadow run."""
 import hashlib
 import json
