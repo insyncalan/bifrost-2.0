@@ -57,7 +57,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p11_dashboards_step",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "27-11-2026 22:20 Dubai head 0c94a98 (a checker, not the builder, ran this command alone: Ran 3 tests, OK; it pins the text of the cutover step only: the live update of the dashboards and the pipeline view is not run and not ticked here)"
+   "checked": "27-11-2026 22:3x Dubai on head 4ecba45 (run again after Parker's read; the first run was on the older base 0c94a98) (a checker, not the builder, ran this command alone: Ran 3 tests, OK; it pins the text of the cutover step only: the live update of the dashboards and the pipeline view is not run and not ticked here)"
   }
  ]
 }
