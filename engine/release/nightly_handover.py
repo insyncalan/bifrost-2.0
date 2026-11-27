@@ -137,16 +137,7 @@ def file_flaky_tickets(request, tickets, repo="plan", by="", project=3):
     return got
 
 
-def main(argv=None, request=None):
-    """`flaky-tickets --tickets FILE [--repo plan|code] [--send]`: the tickets.json of clark's flaky_quarantine.py (bare list or {"tickets": [...]}).
-    DRY by default (prints the titles, sends nothing); --send files them with file_flaky_tickets through dume_steps.dume_request. Exit 2 "not checked" (file unreadable, no list), 1 a ticket failed, else 0. No token here."""
-    ap = argparse.ArgumentParser(description="Quarantined-test tickets onto the board; dry unless --send.")
-    ap.add_argument("cmd", choices=["flaky-tickets"])
-    ap.add_argument("--tickets", required=True)
-    ap.add_argument("--repo", default="plan", choices=["plan", "code"])
-    ap.add_argument("--requester", default="jarvis")
-    ap.add_argument("--send", action="store_true")
-    a = ap.parse_args(argv)
+def _flaky(a, request):
     try:
         with open(a.tickets, encoding="utf-8") as f:
             doc = json.load(f)
@@ -160,15 +151,58 @@ def main(argv=None, request=None):
         for t in doc:
             print("would file: %s (Release %s)" % (t["title"], t.get("release") or RELEASE))
         return 0
-    if request is None:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        import dume_steps
-        request = dume_steps.dume_request(a.requester, a.repo)
     got = file_flaky_tickets(request, doc, repo=a.repo, by=a.requester)
     for x in got["failed"]:
         print("failed: %s: %s" % (x["title"], x["why"]), file=sys.stderr)
     print("flaky tickets: filed %d, already %d, failed %d" % (len(got["filed"]), len(got["already"]), len(got["failed"])))
     return 1 if got["failed"] else 0
+
+
+def _shard_times(a, request, read_file, write_file):
+    if not a.send:
+        if not a.run_id:
+            print("not checked: no --run-id given and a dry run asks nobody", file=sys.stderr)
+            return 2
+        print("would send: shard-times for run %d, branch shard-times-%d, one pull request (nothing sent)" % (a.run_id, a.run_id))
+        return 0
+    ask = request
+    if a.run_id:
+        def ask(op, payload, *t):
+            res = request(op, payload, *t) or {}
+            if op == "run.list" and isinstance(res.get("detail"), dict):
+                res = dict(res, detail=dict(res["detail"], runs=[r for r in res["detail"].get("runs") or [] if r.get("id") == a.run_id]))
+            return res
+    try:
+        got = shard_times_pr(ask, read_file=read_file, write_file=write_file, repo=a.repo, by=a.requester)
+    except OSError as e:
+        print("not checked: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        return 2
+    print("shard-times: %s run %s branch %s pr %s%s" % (got["result"], got["run_id"], got["branch"], ("#%s" % got["pr"]) if got["pr"] else "-", (" (%s)" % got["why"]) if got.get("why") else ""))
+    if got["result"] == "not run":
+        print("not checked: %s" % got["why"], file=sys.stderr)
+    return {"done": 0, "noop": 0, "not run": 2}.get(got["result"], 1)
+
+
+def main(argv=None, request=None, read_file=_read, write_file=_write):
+    """`flaky-tickets --tickets FILE [--repo plan|code] [--send]` (tickets.json of clark's flaky_quarantine.py; --repo default plan) or
+    `shard-times [--run-id N] [--repo code] [--send]` (--repo default code). DRY by default (prints what it would do, sends nothing).
+    --send goes through dume_steps.dume_request. Exit 2 "not checked" (input unreadable, no run / no list; shard-times dry needs --run-id), 1 a step failed, else 0. No token here."""
+    ap = argparse.ArgumentParser(description="Nightly hand-over steps; dry unless --send.")
+    ap.add_argument("cmd", choices=["flaky-tickets", "shard-times"])
+    ap.add_argument("--tickets")
+    ap.add_argument("--run-id", type=int)
+    ap.add_argument("--repo", choices=["plan", "code"])
+    ap.add_argument("--requester", default="jarvis")
+    ap.add_argument("--send", action="store_true")
+    a = ap.parse_args(argv)
+    a.repo = a.repo or ("plan" if a.cmd == "flaky-tickets" else "code")
+    if a.cmd == "flaky-tickets" and not a.tickets:
+        ap.error("flaky-tickets needs --tickets")
+    if a.send and request is None:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import dume_steps
+        request = dume_steps.dume_request(a.requester, a.repo)
+    return _flaky(a, request) if a.cmd == "flaky-tickets" else _shard_times(a, request, read_file, write_file)
 
 
 if __name__ == "__main__":
