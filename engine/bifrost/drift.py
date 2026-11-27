@@ -7,7 +7,9 @@ import json
 import os
 import re
 
+from .common import OLD_STAGE_NAMES
 from .dume import event_id
+from .seed import STAGE_MAP
 
 _RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rules", "transitions.json")
 with open(_RULES, encoding="utf-8") as _f:
@@ -27,6 +29,24 @@ def board_release(v):
     return t[1:] if t[:1] in ("v", "V") else t
 
 
+ALIAS_REASON = "board old numbering (alias map)"
+AMBIGUOUS_REASON = "ambiguous old stage"
+_OLD_STATUS = re.compile(r"^\s*(\d+)\s+(.+?)\s*$")
+
+
+def old_status_alias(have, want):
+    """The board keeps the OLD numbering (0 to 8) until the cutover. -> "alias" when `have` is an old-numbering status (number AND old name, common.OLD_STAGE_NAMES) of an old stage that the
+    seed STAGE_MAP moves, and the new stage it maps to is the ledger's `want` text; "ambiguous" when the number is one the map moves but the name is neither the old name nor `want`
+    (the code cannot say which numbering it is); else None (a real divergence). Old 5 and 6 both map to 4: both names are equal to the ledger's "4 Ready to Merge"."""
+    m = _OLD_STATUS.match(str(have or ""))
+    if not m or int(m.group(1)) not in STAGE_MAP:
+        return None
+    old = int(m.group(1))
+    if m.group(2).lower() == OLD_STAGE_NAMES[old].lower():
+        return "alias" if STATUS.get(str(STAGE_MAP[old])) == want else None
+    return "ambiguous"
+
+
 def board_vs_ledger(board, ledger, now):
     """board: {ticket: {"status", "release"}} or None (the read failed); ledger: {ticket: {"stage", "release", "seq"}}.
     -> {"checked", "diffs", "fixes": [board write orders], "alerts": [...], "log": [one line per diff]}. The ledger decides: only the board is changed."""
@@ -42,15 +62,24 @@ def board_vs_ledger(board, ledger, now):
                 have = board_release(have) or None
             if want[field] is None or have == want[field]:
                 continue
+            kind, reason = field, "board differs from ledger"
+            if field == "status":
+                al = old_status_alias(have, want[field])
+                if al == "alias":
+                    log.append({"key": f"drift:{ticket}:status:alias:{want[field]}:{row.get('seq')}:{_hour(now)}", "ticket": ticket, "field": field, "board": have, "ledger": want[field], "action": "no order (board untouched until cutover)",
+                                "kind": "status_alias", "reason": ALIAS_REASON, "explained": True, "hour": _hour(now)})
+                    continue
+                if al == "ambiguous":
+                    kind, reason = "status_ambiguous", AMBIGUOUS_REASON
             key = f"drift:{ticket}:{field}:{want[field]}:{row.get('seq')}:{_hour(now)}"      # same drift in the same hour = one write (a retry); a card moved back later is fixed again (next hour, new key)
             diffs.append({"ticket": ticket, "field": field, "board": have, "ledger": want[field]})
             fixes.append({"kind": "BOARD_SET", "ticket": ticket, "field": field, "value": ("v" + want[field]) if field == "release" else want[field], "key": key})
-            log.append({"key": key, "ticket": ticket, "field": field, "board": have, "ledger": want[field], "action": "board fixed", "explained": False, "hour": _hour(now)})
+            log.append({"key": key, "ticket": ticket, "field": field, "board": have, "ledger": want[field], "action": "board fixed", "kind": kind, "reason": reason, "explained": False, "hour": _hour(now)})
     for ticket in sorted(set(board) - set(ledger)):
         if not REAL_RELEASE.match(board_release((board[ticket] or {}).get("release"))):
             continue                                      # Wanda 27-11 09:46: a card with no real release (blank, backlog) is not tracked by the ledger: no alert
         alerts.append({"to": ["Wanda"], "ticket": ticket, "key": f"drift:{ticket}:no-ledger-row", "why": "a board card has no ledger row: left as it is, a person must look"})
-        log.append({"key": f"drift:{ticket}:no-ledger-row", "ticket": ticket, "field": "card", "board": board[ticket].get("status"), "ledger": None, "action": "alert", "explained": False, "hour": _hour(now)})
+        log.append({"key": f"drift:{ticket}:no-ledger-row", "ticket": ticket, "field": "card", "board": board[ticket].get("status"), "ledger": None, "action": "alert", "kind": "no_ledger_row", "reason": "a board card has no ledger row", "explained": False, "hour": _hour(now)})
     return {"checked": True, "diffs": diffs, "fixes": fixes, "alerts": alerts, "log": log}
 
 

@@ -250,7 +250,8 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
         emit = sh.emit
         gw = dume.Gateway(a.ledger, now=lambda: int(now()), alert=emit)
         try:
-            drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
+            res = drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
+            print(drift_job.summary_line(res["kinds"]))
         finally:
             gw.close()
         sh.run_record(int(now()), 0)      # one line per run that finished (exit 0); a run that stopped on an error leaves none

@@ -4,7 +4,7 @@ transport.board() -> {ticket: {"status", "release"}} or None; transport.github_f
 The drift log is JSON lines, one per diff, each with a unique key: an hour run twice (a retry) logs and orders nothing twice.
 LIMITS: fixtures only here (no real board, no GitHub call); the Rework and Reverted-after-release stages are read from sub_state when it names a board status, else from the stage number: not checked against
 a real ledger. The 7-day gate is bifrost.drift.shadow_verdict's.
-No known reasons are set here (explained is always False): every board fix counts as unexplained until the shadow compare supplies reasons. A drift still unfixed the next hour is logged and ordered again
+Every diff line has a kind, a reason and explained: true ONLY where the alias map (old board numbering, drift.old_status_alias) explains it, else false; an alias-only diff is logged and ordered nowhere. A drift still unfixed the next hour is logged and ordered again
 with a new key (the hour is in it), so daily_count counts it again each hour."""
 import datetime
 import json
@@ -49,6 +49,21 @@ def _append(path, lines):
     return {l["key"] for l in new}
 
 
+def counts_by_kind(lines):
+    """[(kind, explained, count)] sorted, from the drift log lines that are diffs (a "NOT CHECKED" line has no kind and is not counted)."""
+    n = {}
+    for l in lines:
+        if "kind" in l:
+            k = (l["kind"], bool(l.get("explained")))
+            n[k] = n.get(k, 0) + 1
+    return [(k, e, c) for (k, e), c in sorted(n.items())]
+
+
+def summary_line(kinds):
+    """One line: 'drift kinds: status unexplained 1; status_alias explained 2' ('drift kinds: none' when there is no diff)."""
+    return "drift kinds: " + ("; ".join(f"{k} {'explained' if e else 'unexplained'} {c}" for k, e, c in kinds) or "none")
+
+
 def run_hour(transport, gw, log_path, now, emit, after_outage=False):
     """One hourly check. emit(order_or_alert) takes what Dum-E must do. -> {"checked": board read ok, "github_checked", "fixed": n, "taken_in": n}.
     after_outage: read GitHub from the beginning (the audit after any outage, once); else only the last hour."""
@@ -73,7 +88,7 @@ def run_hour(transport, gw, log_path, now, emit, after_outage=False):
         if gw.take_in(env) == "queued":
             taken += 1
             emit(dict(alert, kind="ALERT"))
-    return {"checked": got["checked"], "github_checked": miss["checked"], "fixed": len([f for f in got["fixes"] if f["key"] in new_keys]), "taken_in": taken}
+    return {"checked": got["checked"], "github_checked": miss["checked"], "fixed": len([f for f in got["fixes"] if f["key"] in new_keys]), "taken_in": taken, "kinds": counts_by_kind(lines)}
 
 
 def compare_hour(shadow, keeper, log_path, now, known=None):
@@ -85,7 +100,7 @@ def compare_hour(shadow, keeper, log_path, now, known=None):
         what = "shadow events" if shadow is None else "Keeper ledger"
         return len(_append(log_path, [{"key": f"not-checked:shadow-compare:{hour}", "line": f"NOT CHECKED: {what} could not be read, no shadow compare this hour", "hour": hour}]))
     lines = [{"key": f"shadow:{d['ticket']}:{d['shadow']}:{d['keeper']}:{hour}", "ticket": d["ticket"], "field": "stage", "shadow": d["shadow"], "keeper": d["keeper"],
-              "reason": d["reason"], "action": "shadow diff", "explained": d["explained"], "hour": hour} for d in drift.shadow_compare(shadow, keeper, known)]
+              "reason": d["reason"], "action": "shadow diff", "kind": "shadow", "explained": d["explained"], "hour": hour} for d in drift.shadow_compare(shadow, keeper, known)]
     return len(_append(log_path, lines))
 
 
