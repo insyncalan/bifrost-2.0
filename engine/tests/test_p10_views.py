@@ -301,7 +301,41 @@ class P10Views(Case):
         self.assertEqual(shown, [str(i) for i in ids[:5]], p.stdout)                         # the three absent ids 1 2 3 are not in the 5 rows compared
         self.assertRegex(p.stdout, r"3 old rows? not in the new view")
         self.assertNotIn("DIFF", p.stdout)
-        self.assertEqual(self.vb.side_by_side(old, new, 5)[0]["id"], 1)                       # the library default is unchanged: an absent row is listed as a difference in 'id'
+        self.assertEqual(self.vb.side_by_side(old, new, 5)[0]["id"], 1)                       # the library default stays as it was: an absent row is listed as a difference in 'id'
+
+    def absent_files(self, absent_ids, keep_new=None):
+        """old.json = the new view's rows plus one copy per absent id (ids below every real id); new.json = the new view (or keep_new of its ids)."""
+        new = self.vb.build_release(self.db, now=T0)
+        allrows = [r for v in new["rels"].values() for r in v]
+        old = {"rels": {"1.0": [dict(allrows[0], id=i) for i in absent_ids] + allrows}}
+        if keep_new is not None:
+            new = {"rels": {k: [r for r in v if r["id"] in keep_new] for k, v in new["rels"].items()}}
+        po, pn = Path(self.tmp.name) / "old_abs.json", Path(self.tmp.name) / "new_abs.json"
+        po.write_text(json.dumps(old))
+        pn.write_text(json.dumps(new))
+        return po, pn, sorted(r["id"] for r in allrows)
+
+    def test_side_by_side_lists_the_first_10_absent_ids_and_not_the_11th_and_says_1_row_in_the_singular(self):
+        po, pn, ids = self.absent_files(list(range(1, 13)))
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertIn("12 old rows not in the new view (not compared, not a pass): first ids 1, 2, 3, 4, 5, 6, 7, 8, 9, 10", p.stdout.splitlines()[-1])
+        self.assertNotIn("11", p.stdout.splitlines()[-1])
+        po, pn, ids = self.absent_files([7])
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.stdout.splitlines()[-1], "1 old row not in the new view (not compared, not a pass): first ids 7")
+
+    def test_side_by_side_not_checked_names_the_file_that_lacks_rows_and_still_prints_the_absent_line(self):
+        po, pn, ids = self.absent_files([1, 2], keep_new=None)
+        n = len(ids)
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", str(n + 5))             # the OLD file holds n + 2 rows: fewer than asked
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("the OLD file holds %d rows" % (n + 2), p.stdout)
+        po, pn, ids = self.absent_files([1, 2], keep_new=ids[:3])                           # the NEW view holds 3 rows: the OLD file holds enough
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "5")
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("the NEW view lacks rows the old file holds (old %d rows, both hold 3)" % (len(ids) + 2), p.stdout)
+        self.assertRegex(p.stdout.splitlines()[-1], r"^%d old rows not in the new view" % (len(ids) + 2 - 3))
 
     def test_side_by_side_is_not_checked_when_fewer_rows_were_compared_than_asked_and_never_same_on_zero_rows(self):
         """Read of #103: 0 rows compared printed 'same' and exited 0. Fewer rows than asked, or none, is exit 2 'not checked'."""

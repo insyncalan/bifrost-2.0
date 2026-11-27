@@ -15,6 +15,10 @@ CORE = ("id", "title", "stage", "owner", "pr", "release")          # a compared 
 FLAGS = ("--old", "--new", "--rows")
 
 
+def absent_line(absent):
+    return "%d old row%s not in the new view (not compared, not a pass): first ids %s" % (len(absent), "" if len(absent) == 1 else "s", ", ".join(str(i) for i in absent[:10]))
+
+
 def main(argv):
     a = list(argv)
     vals = {}
@@ -53,7 +57,11 @@ def main(argv):
         print("not checked: cannot compare %s and %s (%s)" % (old_p, new_p, type(e).__name__))
         return 2
     if len(res) < n or not res:
-        print("not checked: %d of %d rows compared (the old file holds too few rows): this says nothing about the views" % (len(res), n))
+        old_rows = len(views_build._by_id(docs[0]))
+        why = ("the OLD file holds %d rows" % old_rows) if old_rows < n else ("the NEW view lacks rows the old file holds (old %d rows, both hold %d)" % (old_rows, len(res)))
+        print("not checked: %d of %d rows compared (%s): this says nothing about the views" % (len(res), n, why))
+        if absent:
+            print(absent_line(absent))
         return 2
     lacking = []
     for r in res:
@@ -74,7 +82,7 @@ def main(argv):
     bad = [r for r in res if not r["same"]]
     print("%d rows compared, %d with a difference" % (len(res), len(bad)))
     if absent:
-        print("%d old row%s not in the new view (not compared, not a pass): first ids %s" % (len(absent), "" if len(absent) == 1 else "s", ", ".join(str(i) for i in absent[:10])))
+        print(absent_line(absent))
     return 1 if bad else 0
 
 
