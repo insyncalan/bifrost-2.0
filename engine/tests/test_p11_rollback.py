@@ -15,7 +15,7 @@ sys.path.insert(0, str(ENGINE / "tools"))
 
 
 def listing(root):
-    return sorted((str(p.relative_to(root)), p.stat().st_size, p.stat().st_mtime_ns) for p in Path(root).rglob("*"))
+    return sorted((str(p.relative_to(root)), p.stat().st_size, 0 if p.is_dir() else p.stat().st_mtime_ns) for p in Path(root).rglob("*"))
 
 
 class Rollback(unittest.TestCase):
