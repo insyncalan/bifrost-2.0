@@ -12,6 +12,10 @@ The steps, in this order, each said in the one JSON line the tick prints ({"now"
   3 sweep       the hourly sweep with the Build measures from the clone (bifrost.sweep --queue): a stop makes its bundle in --bundles first.
   4 take in     what steps 2 and 3 queued.
   4b qa orders  with --orders FOLDER: the work orders of the checks the QA entries started (bifrost.qa starts).
+  4c queue again  each MERGE_INTERRUPTED of the ledger whose ticket is in stage 4 and not on hold gives the order merge_path.requeue_order; the executor (bifrost.queue_again) is
+                called once per order with the caller's gh (main(argv, gh=...), repo --gh-repo) and its result is one QUEUE_AGAIN_RESULT event. No gh given: nothing runs and the
+                step says "NOT CHECKED: executor not live" (exit 0). An order with a result other than not_checked is never executed again; not_checked is tried at the next tick.
+                No order: no step. A conflict has no dequeue event: it reaches the engine only as MERGE_CONFLICT from the PR's mergeable state, and is no order here.
   5 retro feed  the feed of the day that closed at the latest 04:00 Dubai is written to <feeds>/retro-<date of that 04:00>.jsonl, when it is not there.
 Exit 0, or 2 when a step could not run (the step says why; the steps after it still run). A check that refuses a build (bifrost.build exit 1) is a result.
 
@@ -28,9 +32,9 @@ import sys
 import time
 from pathlib import Path
 
-from . import build, dume, qa, sweep
+from . import build, dume, merge_path, qa, queue_again, sweep
 
-USAGE = "usage: python3 -m bifrost.tick <ledger file> --repo CLONE --bundles FOLDER [--tests FILE] [--facts FOLDER [--pre-ci FOLDER]] [--orders FOLDER] [--feeds FOLDER] [--now SECONDS]"
+USAGE = "usage: python3 -m bifrost.tick <ledger file> --repo CLONE --bundles FOLDER [--tests FILE] [--facts FOLDER [--pre-ci FOLDER]] [--orders FOLDER] [--feeds FOLDER] [--gh-repo OWNER/NAME] [--now SECONDS]"
 
 
 def _quiet(fn, args):
@@ -111,6 +115,52 @@ def swept(ledger, now, repo, bundles, tests):
     return {"exit": code, "envelopes": lines, **({"said": err} if err else {})}
 
 
+def queue_again_orders(ledger):
+    """-> (the QUEUE_AGAIN orders still to execute, in ledger order). Read-only; the keys of the results already recorded (any status but not_checked) are held."""
+    con = sweep.open_read_only(ledger)
+    try:
+        held = set()
+        for (b,) in con.execute("SELECT body FROM event_log WHERE kind = 'QUEUE_AGAIN_RESULT' ORDER BY id"):
+            r = json.loads(b)
+            if r.get("status") != "not_checked":
+                held.add(r.get("order_key"))
+        out = []
+        for t, b in con.execute("SELECT ticket, body FROM event_log WHERE kind = 'MERGE_INTERRUPTED' ORDER BY id").fetchall():
+            st = con.execute("SELECT stage, work_state FROM ticket_state WHERE ticket = ?", (t,)).fetchone()
+            order = merge_path.requeue_order(dict(json.loads(b), ticket=t), {"state": str(st[0]), "work": st[1]} if st else {}, held)
+            if order:
+                held.add(order["key"])                                 # the same interruption twice in the ledger is one order
+                out.append(order)
+        return out
+    finally:
+        con.close()
+
+
+def queue_again_step(ledger, now, gh, gh_repo):
+    orders = queue_again_orders(ledger)
+    if not orders:
+        return None
+    if gh is None:
+        return {"exit": 0, "orders": len(orders), "said": "NOT CHECKED: executor not live (no gh given): %d QUEUE_AGAIN order(s) not executed" % len(orders)}
+    if not gh_repo:
+        return {"exit": 2, "orders": len(orders), "said": "NOT CHECKED: no --gh-repo given: %d QUEUE_AGAIN order(s) not executed" % len(orders)}
+    said, gw = [], dume.Gateway(ledger, now=lambda: now)
+    try:
+        for o in orders:
+            res = queue_again.execute(o, gh, gh_repo)
+            got = gw.append({"ticket": o["ticket"], "seq": gw.last_seq(o["ticket"]) + 1, "source": "engine", "source_id": "%s:%s:%d" % (o["key"], res["status"], now),
+                             "event": {"kind": "QUEUE_AGAIN_RESULT", "ticket": o["ticket"], "order_key": o["key"], "pr": o["pr"], "head_sha": o["head_sha"], "status": res["status"],
+                                       "ok": res["ok"], "reason": res["reason"], "comment_id": res["comment_id"]},
+                             "stage": 4, "actor": "dume-bot", "role": "Engine", "ts": now})
+            if got["status"] not in ("accepted", "duplicate"):
+                said.append("PR %s: %s, result not recorded: %s" % (o["pr"], res["status"], str(got.get("reason"))[:150]))
+            elif not res["ok"]:
+                said.append("PR %s: %s: %s" % (o["pr"], res["status"], res["reason"][:150]))
+    finally:
+        gw.close()
+    return {"exit": 2 if said else 0, "orders": len(orders), **({"said": "; ".join(said)[:500]} if said else {})}
+
+
 def feed(ledger, now, feeds):
     cut = sweep.feed_cut(now) - sweep.DAY                             # the latest 04:00 Dubai at or before now
     out = Path(feeds, "retro-%s.jsonl" % datetime.datetime.fromtimestamp(cut, sweep.DUBAI).strftime("%Y-%m-%d"))
@@ -123,9 +173,9 @@ def feed(ledger, now, feeds):
     return {"exit": 0, "file": str(out), "written": True, "lines": lines}
 
 
-def main(argv=None):
+def main(argv=None, gh=None):
     try:
-        plain, opts = sweep.options(sys.argv[1:] if argv is None else argv, ("--now", "--repo", "--bundles", "--tests", "--facts", "--pre-ci", "--feeds", "--orders"), flags=())
+        plain, opts = sweep.options(sys.argv[1:] if argv is None else argv, ("--now", "--repo", "--bundles", "--tests", "--facts", "--pre-ci", "--feeds", "--orders", "--gh-repo"), flags=())
         if len(plain) != 1 or "--repo" not in opts or "--bundles" not in opts or ("--pre-ci" in opts and "--facts" not in opts):
             raise ValueError(USAGE)
         ledger, now = plain[0], int(opts["--now"]) if "--now" in opts else int(time.time())
@@ -145,6 +195,7 @@ def main(argv=None):
         if any(os.path.isdir(os.path.join(opts["--facts"], d)) for d in ("qa-entry", "qa-verdict")):
             plan.append(("qa", lambda: qa_checks(ledger, now, opts["--facts"], opts["--repo"])))
     plan += [("sweep", lambda: swept(ledger, now, opts["--repo"], opts["--bundles"], opts.get("--tests"))), ("take in", lambda: take_in(ledger, now))]
+    plan.append(("queue again", lambda: queue_again_step(ledger, now, gh, opts.get("--gh-repo"))))
     if "--orders" in opts:
         plan.append(("qa orders", lambda: qa_orders(ledger, now, opts["--orders"])))
     if "--feeds" in opts:
@@ -155,7 +206,9 @@ def main(argv=None):
             steps.append({"step": name, "exit": 2, "said": "not written: a take-in of this tick could not run, the feed would miss what waits"})
             continue
         try:
-            steps.append({"step": name, **step()})
+            got = step()
+            if got is not None:                                        # a step with nothing to do (no order) leaves no line
+                steps.append({"step": name, **got})
         except Exception as e:                                         # whatever a step raises is said in the line; the steps after it still run
             steps.append({"step": name, "exit": 2, "said": f"{type(e).__name__}: {e}"[:500]})
     code = 2 if any(s["exit"] for s in steps) else 0
