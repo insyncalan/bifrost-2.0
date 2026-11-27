@@ -1,0 +1,13 @@
+{
+ "phase": "P8 B6 ledger export shape",
+ "contract": "ordered 27-11 17:58: the export carries the key set of the live ledger.json (top level at, names, stage0_name, rows; each row the 9 old keys); gate0 and gh are not in the live list shape and have no source in the new ledger, so they are not written",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {"id": "S1", "what": "an export of a ledger built by the real seed has the live top-level key set and the live row key set", "command": "cd engine && python3 -m unittest tests.test_p8_ledger_export_shape -k test_s1", "expected": "OK, 0 failures, 0 errors, at least 1 test run", "passes": false, "checked": null},
+  {"id": "S2", "what": "at is the export time as an int epoch, or the value of --now", "command": "cd engine && python3 -m unittest tests.test_p8_ledger_export_shape -k test_s2", "expected": "OK, 0 failures, 0 errors, at least 1 test run", "passes": false, "checked": null},
+  {"id": "S3", "what": "names is the 8 old stage names in order", "command": "cd engine && python3 -m unittest tests.test_p8_ledger_export_shape -k test_s3", "expected": "OK, 0 failures, 0 errors, at least 1 test run", "passes": false, "checked": null},
+  {"id": "S4", "what": "stage0_name is Ticket review", "command": "cd engine && python3 -m unittest tests.test_p8_ledger_export_shape -k test_s4", "expected": "OK, 0 failures, 0 errors, at least 1 test run", "passes": false, "checked": null},
+  {"id": "S5", "what": "gate0 and gh are not written (no live list key, no source in the new ledger)", "command": "cd engine && python3 -m unittest tests.test_p8_ledger_export_shape -k test_s6", "expected": "OK, 0 failures, 0 errors, at least 1 test run", "passes": false, "checked": null},
+  {"id": "S6", "what": "the old export tests stay green", "command": "cd engine && python3 -m unittest tests.test_p8_ledger_export", "expected": "OK, 0 failures, 0 errors, at least 1 test run", "passes": false, "checked": null}
+ ]
+}
