@@ -5,10 +5,13 @@
 DRIFT.jsonl: the drift log of the hourly script (bifrost/hourly.py, bifrost/drift_job.py): one line a difference ({"hour", "explained"}) or a read that
 failed ({"hour", "line": "NOT CHECKED ..."}). RUNS.jsonl: one JSON line a run of the clock, with "now" (seconds) and "exit" (the line bifrost/tick.py
 prints; any clock line with those two keys). Days are Dubai days, the last one is --until.
-A day is clean when: every one of its 24 hours has a run with exit 0, no difference is unexplained, and no read failed. A clean hour writes no drift line
-and neither does a clock that is off, so without --runs no day is clean: its runs are "not checked".
+A day is clean when: every one of its 24 hours has a run and every run of the hour has exit 0 (a failed run is not made good by a second run of the same
+hour: it is read by a person), no difference is unexplained, and no read failed. A clean hour writes no drift line and neither does a clock that is off, so
+without --runs no day is clean: its runs are "not checked".
+A line that cannot be counted is never skipped: a drift line whose "hour" is not a whole number or whose "explained" is not true or false, and a run line
+whose "now" is not a whole number, are exit 2.
 Prints one JSON line a day ({"date", "diffs", "unexplained", "not_checked", "runs", "clean"}), oldest first. Exit 0 every day clean, 1 not, 2 a file or an
-argument cannot be read (nothing printed)."""
+argument cannot be read (no day is printed)."""
 import argparse
 import datetime
 import json
@@ -29,18 +32,26 @@ def _lines(path):
     return got
 
 
+def _whole(x):
+    return type(x) is int
+
+
 def days(drift, runs, until, n=7):
-    """-> the N days ending at `until` (a date), oldest first. `runs` None = not given."""
+    """-> the N days ending at `until` (a date), oldest first. `runs` None = not given. ValueError: a line that cannot be counted."""
+    if any(not _whole(l.get("hour")) or type(l.get("explained", False)) is not bool for l in drift):
+        raise ValueError("the drift log has a line whose hour is not a whole number or whose explained is not true or false")
+    if any(not _whole(r.get("now")) for r in runs or []):
+        raise ValueError("the run lines have a line whose now is not a whole number")
     out = []
     for back in range(n - 1, -1, -1):
         date = (until - datetime.timedelta(days=back)).strftime("%Y-%m-%d")
-        count = drift_job.daily_count([l for l in drift if isinstance(l.get("hour"), int) and not isinstance(l["hour"], bool)], date)
+        count = drift_job.daily_count(drift, date)
         if runs is None:
             ran = "not checked"
         else:
             start = int(datetime.datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=DUBAI).timestamp())
-            ran = len({(r["now"] - start) // 3600 for r in runs if isinstance(r.get("now"), int) and not isinstance(r["now"], bool)
-                       and start <= r["now"] < start + 86400 and r.get("exit") == 0})
+            today = [((r["now"] - start) // 3600, _whole(r.get("exit")) and r["exit"] == 0) for r in runs if start <= r["now"] < start + 86400]
+            ran = len({h for h, ok in today if ok} - {h for h, ok in today if not ok})
         out.append(dict(count, runs=ran, clean=ran == 24 and count["unexplained"] == 0 and count["not_checked"] == 0))
     return out
 
@@ -57,9 +68,9 @@ def main(argv=None):
         if not 1 <= a.days <= 366:
             raise ValueError("--days must be 1 to 366")
         got = days(_lines(a.drift_log), _lines(a.runs) if a.runs else None, until, a.days)
-    except SystemExit:
-        return 2
-    except (OSError, ValueError, TypeError, KeyError, OverflowError) as e:
+    except SystemExit as e:
+        return 0 if e.code == 0 else 2
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError) as e:
         print(f"{type(e).__name__}: {e}"[:300], file=sys.stderr)
         return 2
     for d in got:

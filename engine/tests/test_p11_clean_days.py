@@ -66,6 +66,31 @@ class CleanDays(unittest.TestCase):
         code, days = self.check(runs=False)                                                      # no run lines given: nothing is proved
         self.assertEqual((code, [d["clean"] for d in days], days[0]["runs"]), (1, [False] * 7, "not checked"), days)
 
+    def test_a_line_that_cannot_be_counted_is_never_skipped(self):
+        """Own review: a difference whose hour is not a whole number was dropped and its day read clean; exit false or 0.0 counted as a good run."""
+        hour = (self.first + 5 * H) // H
+        for bad in ({"key": "a", "hour": float(hour)}, {"key": "a", "hour": str(hour)}, {"key": "a"}, {"key": "a", "hour": True},
+                    {"key": "a", "hour": hour, "explained": "false"}):
+            self.drift = [bad]
+            self.assertEqual(self.check(), (2, []), bad)
+        self.drift = []
+        for bad in (False, 0.0, "0", None):
+            self.runs[30]["exit"] = bad
+            code, days = self.check()
+            self.assertEqual((code, days[1]["runs"], days[1]["clean"]), (1, 23, False), bad)
+        self.runs[30]["exit"] = 0
+        self.runs.append({"now": self.runs[30]["now"] + 60, "exit": 2})                          # a failed run is not made good by another run of its hour
+        self.assertEqual(self.check()[1][1]["runs"], 23)
+        self.runs[-1] = {"now": float(self.first), "exit": 0}
+        self.assertEqual(self.check(), (2, []))
+
+    def test_the_hours_at_the_edges_belong_to_their_own_day(self):
+        self.drift = [{"key": "a", "hour": (self.first + 24 * H) // H}, {"key": "b", "hour": (self.first + 3 * 24 * H - 1) // H}]   # 02-12 00:xx and 03-12 23:xx
+        code, days = self.check()
+        self.assertEqual((code, [d["date"][-2:] for d in days if not d["clean"]]), (1, ["02", "03"]), days)
+        code, days = self.check("--days", "1")                                                   # the last day alone
+        self.assertEqual((code, [d["date"] for d in days]), (0, ["2026-12-07"]))
+
     def test_what_cannot_be_read_is_exit_2(self):
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(io.StringIO()):
@@ -73,7 +98,12 @@ class CleanDays(unittest.TestCase):
             bad_day = self.tool.main(["--drift-log", self.write("drift.jsonl", []), "--until", "07-12-2026"])
             Path(self.dir.name, "broken.jsonl").write_text("{not json\n")
             broken = self.tool.main(["--drift-log", str(Path(self.dir.name, "broken.jsonl")), "--until", "2026-12-07"])
-        self.assertEqual((missing, bad_day, broken, out.getvalue()), (2, 2, 2, ""))
+            Path(self.dir.name, "deep.jsonl").write_text("[" * 100000 + "\n")
+            deep = self.tool.main(["--drift-log", str(Path(self.dir.name, "deep.jsonl")), "--until", "2026-12-07"])
+            no_runs = self.tool.main(["--drift-log", self.write("drift.jsonl", []), "--until", "2026-12-07", "--runs", str(Path(self.dir.name, "none.jsonl"))])
+            Path(self.dir.name, "list.jsonl").write_text("[1]\n")
+            not_object = self.tool.main(["--drift-log", str(Path(self.dir.name, "list.jsonl")), "--until", "2026-12-07"])
+        self.assertEqual((missing, bad_day, broken, deep, no_runs, not_object, out.getvalue()), (2, 2, 2, 2, 2, 2, ""))
 
 
 class RollbackDrill(unittest.TestCase):
