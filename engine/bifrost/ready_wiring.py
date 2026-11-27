@@ -20,7 +20,7 @@ def _comment(ticket, res):
 
 
 def check_events(body, ticket=None):
-    res = ready.ready_lint(body)
+    res = ready.ready_lint(body or "")      # GitHub sends null for an empty body
     if res["ok"]:
         return {"type": "READY_CHECK_PASSED", "hash": res["hash"]}, None
     if ticket is None or not str(ticket).strip():
@@ -30,6 +30,7 @@ def check_events(body, ticket=None):
 
 
 def body_edit_event(stage, old_body, new_body):
+    old_body, new_body = old_body or "", new_body or ""
     if not ready.five_items_changed(old_body, new_body):
         return None
     stage = str(stage)
