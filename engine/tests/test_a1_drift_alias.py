@@ -88,5 +88,62 @@ class Alias(unittest.TestCase):
             self.assertEqual(len([o for o in out2 if o["kind"] == "BOARD_SET"]), 1)
 
 
+class Alias04(unittest.TestCase):
+    """Old 0 to 2 are aliased where the design supports them (0 Ticket review = the Ready check of stage 0, 1 Not started = stage 1 waits for pickup, 2 Building = the Build loop);
+    old 3 (PR open) and old 4 (In reads) stay diffs with a reason."""
+
+    def test_7_old_0_to_2_equal_the_ledger_names(self):
+        for board, stage in (("0 Ticket review", "0"), ("1 Not started", "1"), ("2 Building", "2")):
+            got = run({"1": board}, {"1": led(stage)})
+            self.assertEqual(got["fixes"], [], board)
+            self.assertEqual([(l["reason"], l["explained"], l["kind"]) for l in got["log"]], [(ALIAS, True, "status_alias")], board)
+
+    def test_8_old_0_to_2_against_another_ledger_stage_is_a_real_diff(self):
+        for board, stage in (("0 Ticket review", "1"), ("1 Not started", "0"), ("2 Building", "3")):
+            got = run({"1": board}, {"1": led(stage)})
+            self.assertEqual([(l["kind"], l["explained"]) for l in got["log"]], [("status", False)], board)
+            self.assertEqual(len(got["fixes"]), 1, board)
+
+    def test_9_old_3_pr_open_is_not_aliased_to_qa(self):
+        got = run({"1": "3 PR open"}, {"1": led("3")})
+        self.assertEqual([(l["kind"], l["explained"], l["reason"]) for l in got["log"]], [("status_old_stage", False, drift.OLD3_REASON)])
+        self.assertIn("design", drift.OLD3_REASON)
+        self.assertEqual([f["value"] for f in got["fixes"]], ["3 QA"])
+
+    def test_10_old_4_in_reads_stays_a_diff_ruling_open(self):
+        for stage in ("3", "4"):
+            got = run({"1": "4 In reads"}, {"1": led(stage)})
+            self.assertEqual([(l["kind"], l["explained"], l["reason"]) for l in got["log"]], [("status_old_stage", False, "old stage 4, ruling open (P11-Q1 c)")], stage)
+            self.assertEqual(len(got["fixes"]), 1, stage)
+
+    def test_11_a_new_name_with_an_old_number_is_not_touched(self):
+        for board in ("3 QA", "4 Ready to Merge", "2 Build"):
+            got = run({"1": board}, {"1": led("0")})
+            self.assertEqual([l["kind"] for l in got["log"]], ["status"], board)
+
+
+class NotOnBoard(unittest.TestCase):
+    def test_12_a_missing_card_is_one_not_on_board_line_with_the_orders_kept(self):
+        got = drift.board_vs_ledger({}, {"1": led("6")}, NOW)
+        self.assertEqual([(l["kind"], l["field"], l["explained"]) for l in got["log"]], [("not_on_board", "card", False)])
+        self.assertEqual(got["log"][0]["reason"], drift.NOT_ON_BOARD_REASON)
+        self.assertEqual(sorted(f["field"] for f in got["fixes"]), ["release", "status"])
+        self.assertEqual(len(got["diffs"]), 2)
+
+    def test_13_explained_only_with_a_named_cause_and_the_text_states_it(self):
+        got = drift.board_vs_ledger({}, {"1": led("6"), "2": led("6")}, NOW, causes={"1": "card archived on the board"})
+        by = {l["ticket"]: l for l in got["log"]}
+        self.assertEqual((by["1"]["explained"], by["1"]["reason"]), (True, "not on board: card archived on the board"))
+        self.assertEqual((by["2"]["explained"], by["2"]["reason"]), (False, drift.NOT_ON_BOARD_REASON))
+
+    def test_14_a_card_with_a_blank_status_is_not_missing(self):
+        got = drift.board_vs_ledger({"1": {"status": None, "release": "v1.4"}}, {"1": led("6")}, NOW)
+        self.assertEqual([(l["kind"], l["explained"]) for l in got["log"]], [("status", False)])
+
+    def test_15_counts_by_kind_has_the_new_kinds(self):
+        got = drift.board_vs_ledger({"2": {"status": "4 In reads", "release": "v1.4"}}, {"1": led("6"), "2": led("4")}, NOW)
+        self.assertEqual(drift_job.counts_by_kind(got["log"]), [("not_on_board", False, 1), ("status_old_stage", False, 1)])
+
+
 if __name__ == "__main__":
     unittest.main()
