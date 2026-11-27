@@ -101,7 +101,7 @@ New:
 - [ ] P2-07 GitHub fact recorded with OUTSIDE_PIPELINE.
 - [ ] P2-08 HEAD_CHANGED voids that head's results, with CI rerun on every new head, a delta read only on the new commits, and no new read when the engine computes the head is only a merge of main.
 - [ ] P2-09 work-state active/hold/escalated.
-- [ ] P2-10 cli `pickup` (Alan, or a logged Jarvis relay quoting Alan).
+- [ ] P2-10 cli `pickup`: argument gate only (owner event with no relay, or a logged relay quoting the owner; a row id and a stage 0 to 6). The move itself is BUILD_ENTRY_CHECKED (T05 to T07), not a PICKUP_REQUESTED row (ruling 27-11 19:54).
 Done boxes:
 - [x] P2-11 Done 1 (done.json D1): one test per transition row, generated from the file: count = rows
 - [x] P2-12 Done 2 (done.json D2): `node engine/xstate/routes.mjs` → every state reachable, the only end states are 6 Released and Reverted after release
