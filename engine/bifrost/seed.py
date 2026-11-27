@@ -6,7 +6,7 @@ Input: that `list --json` output ({"rows": [...]}) or a plain list of rows ({"ro
 the stage in the NEW numbering, the release kept in the ticket's state). Dry run by default (--apply writes). Run it again when the old ledger moved on: a row whose stage and release are
 already in the shadow ledger adds nothing; a changed row adds one event. Exit: 0 clean, 1 an event was refused, 2 NOT CHECKED (input unreadable or the ledger file could not be opened).
 Stage numbers (fixed 27-11, order M25208: the first version copied importer.stage_now, whose 24-11 numbering is NOT the ledger's): the ledger's stages are 3 QA, 4 Ready to Merge, 5 Merged, 6 Released
-(rules/transitions.json). Old 5 and 6 -> 4 (green read or not), old 7 Merged -> 5, old 8 Released -> 6; 0 to 4 unchanged (no row has an old 4 now; whether it should be 3 is NOT decided). Each seeded
+(rules/transitions.json). Old 5 and 6 -> 4 (green read or not), old 7 Merged -> 5, old 8 Released -> 6; 0 to 4 stay as they are (no row has an old 4 now; whether it should be 3 is NOT decided). Each seeded
 state carries the state engine's own state ({"state", "work", "done_check_failed"}), so the engine gate takes the sweep's and the collector's events on it; the old row's title and owner are in the event
 body (the views read them there), a non-empty old `hold` is one HOLD_SET event (a hold that is gone on a later run is a HOLD_RELEASED).
 LIMITS: a row with no real release (1.3, 1.3.6 ...) is not seeded, as the importer does (Alan 24-11), and is listed here as SKIPPED; the drift check ignores such cards (Wanda 27-11 09:46). The old stage is a
@@ -31,7 +31,7 @@ IN_WORK = (2, 3, 4, 5, 6)          # old stage numbers
 SOURCE, ACTOR = "oldledger", "old-ledger-seed"
 
 
-STAGE_MAP = {5: 4, 6: 4, 7: 5, 8: 6}      # old -> the LEDGER's stages (rules/transitions.json: 3 QA, 4 Ready to Merge, 5 Merged, 6 Released); 0 to 4 are unchanged (an old 4, In reads, is kept as 4: no row has it now)
+STAGE_MAP = {5: 4, 6: 4, 7: 5, 8: 6}      # old -> the LEDGER's stages (rules/transitions.json: 3 QA, 4 Ready to Merge, 5 Merged, 6 Released); 0 to 4 stay as they are (an old 4, In reads, is kept as 4: no row has it now)
 MAX_TEXT = 300
 
 
@@ -50,8 +50,9 @@ def decide(state, env):
     """The gateway's fold, plus the release the event names (the state keeps it; drift reads it)."""
     st = dume.fold(state, env)
     ev = env["event"]
-    if ev["kind"] == "SEEDED_FROM_OLD_LEDGER":
+    if "release" in ev:
         st["release"] = ev["release"]                           # null too: a row in work that lost its release keeps no old one
+    if ev["kind"] == "SEEDED_FROM_OLD_LEDGER":
         st["seed"] = {"title": ev.get("title") or "", "owner": ev.get("owner") or ""}
     st["engine"] = {"state": str(st["stage"]), "work": "hold" if st["work_state"] == "hold" else "active", "done_check_failed": False}      # the shape of the state engine's own state: engine_gate refuses a state without it
     return st
