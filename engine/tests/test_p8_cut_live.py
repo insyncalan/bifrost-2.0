@@ -147,12 +147,17 @@ class Live(unittest.TestCase):
         digest = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")      # the pattern of check_release_assets.DIGEST (that module needs the clark package)
         self.assertEqual([m.group(0) for m in digest.finditer(e.fake.notes_seen)], [want])
 
-    def test_6_no_zip_means_no_digest_line_mac_not_run_and_the_check_decides(self):
+    def test_6_no_zip_means_the_draft_waits_nothing_is_drafted_and_a_later_run_with_the_zip_goes_on(self):
+        """Ruling 27-11: with the Mac job off the draft WAITS for the zip (the asset check asks every release for it); no release without a download."""
         e = Env(self, mac=False)
-        res = e.run(check=lambda tag: (1, "no zip"))
-        self.assertEqual(e.fake.notes_seen, NOTES)
+        res = e.run(check=lambda tag: (0, "never asked"))
+        self.assertNotIn("release.create_draft", e.fake.ops())
         self.assertNotIn("release.asset_upload", e.fake.ops())
-        self.assertEqual((steps_of(res)["mac_zip"]["result"], steps_of(res)["check_assets"]["result"], L.exit_for(res)), ("not run", "fail", 1))
+        self.assertNotIn("release.publish", e.fake.ops())
+        self.assertIn("git.ref.create", e.fake.ops())                       # the tag is made: its push is what starts the Mac build
+        self.assertEqual((steps_of(res)["mac_zip"]["result"], steps_of(res)["draft"]["result"], steps_of(res)["draft"]["why"], res["published"], L.exit_for(res)),
+                         ("not run", "not run", "waiting for the Mac zip", False, 1))
+        self.assertNotIn("check_assets", steps_of(res))
 
     def test_7_every_request_sent_passes_the_real_validator(self):
         e = Env(self)
