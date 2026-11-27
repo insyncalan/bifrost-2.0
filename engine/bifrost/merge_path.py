@@ -52,9 +52,19 @@ def _draft_trees(events):
     return out
 
 
+def _other_run(merged, sha, owner, head_tree):
+    """True when the passed run on `sha` cannot be the run that this MERGED merged: a different ticket (both known), or a known draft tree that is not the merged tree (both known). Unknown says nothing here."""
+    t, o = merged.get("ticket"), owner.get(sha)
+    if t and o and t != o:
+        return True
+    tree, dt = merged.get("tree"), head_tree.get(sha)
+    return bool(tree and dt and tree != dt)
+
+
 def engine_events(events):
     """Collector events (P9a) in order -> engine events. Only the ones the transition list has rows for here: MERGE_FAILED (a red combined run or a conflict) and MERGED."""
     passed, trees, out = set(), {}, []      # trees: {tree of a passed combined run: its head sha}
+    owner, head_tree = {}, {}      # owner: {passed head: ticket of the run}; head_tree: {passed head: its tree, when known} (P7-04: a merge is judged against its own run)
     drafts = _draft_trees(events)
     for e in events:
         n = e.get("name")
@@ -62,8 +72,10 @@ def engine_events(events):
             if e["result"] == "pass":
                 passed.add(e["head_sha"])
                 tree = e.get("tree") or drafts.get(e["head_sha"])      # the check carries no tree: the draft's own tree comes from the queue facts
+                owner[e["head_sha"]] = e.get("ticket")
                 if tree:
                     trees[tree] = e["head_sha"]
+                    head_tree[e["head_sha"]] = tree
             elif e["result"] == "fail":
                 passed.discard(e["head_sha"])
                 trees = {t: h for t, h in trees.items() if h != e["head_sha"]}
@@ -86,6 +98,8 @@ def engine_events(events):
             out.append(merge_failed(e["head_sha"], "conflict", e.get("ticket")))
         elif n == "MERGED":
             tested_sha = e["head_sha"] if e["head_sha"] in passed else trees.get(e.get("tree")) if e.get("tree") else None      # same sha, or the same tree (a tree not read is not a pass)
+            if tested_sha is not None and _other_run(e, tested_sha, owner, head_tree):      # P7-04: the passed run is another ticket's, or its tree is not the merged tree
+                tested_sha = None
             tested = tested_sha is not None
             out.append({"type": "MERGED", "ticket": e.get("ticket"), "head_sha": e["head_sha"], "merge_sha": e.get("evidence"), "tested_sha": tested_sha,
                         "actor": e.get("actor"), "time": e.get("time"), "outside_pipeline": bool(e.get("outside_pipeline")) or not tested, "sha_mismatch": not tested})

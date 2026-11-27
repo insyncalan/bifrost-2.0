@@ -179,9 +179,9 @@ New:
 - [ ] P5-02 six entry checks (queue order, dependencies merged, file clash against open PR diffs, freshness 7 days, one owner, hash match).
 - [ ] P5-03 branch order to Dum-E (`row-<id>` from latest main).
 - [ ] P5-04 build verify = pre-CI, at most 3 rounds.
-- [ ] P5-05 five measures by script every 2 h.
+- [x] P5-05 five measures by script every 2 h. (done.json D5, D6)
 - [ ] P5-06 +2 reassign, +4 or later stop (bundle, delete branch, back to 1; second stop → 0).
-- [ ] P5-07 8 h hard stop.
+- [x] P5-07 8 h hard stop. (done.json D6)
 - [ ] P5-08 3-round limit.
 - [ ] P5-09 exit check: done signal, named tests in the change, tests-first proof on the base sha, **pre-CI green on that exact head** (Ready for QA refused until it is), scan clean.
 - [ ] P5-10 **CI does not run at Build exit.**
@@ -261,6 +261,7 @@ Done boxes:
 - [ ] P9a-05 Done 1: recorded GitHub fixture stream replayed twice → identical ledger
 - [ ] P9a-06 Done 2: a revert PR is linked to its row
 - [ ] P9a-07 Done 3: a force-push gives HEAD_CHANGED.
+- [ ] P9a-05b Follow-up to P9a-05 (owner Cap or Wanda): the rejected table grows 7 rows per replay pass (non-envelope lines refused each pass); stop recording them again. Pinned by tests.test_p9a_replay_ledger test_known_gap_refused_lines_are_recorded_again.
 
 Open question P9a-Q1 | OPEN | owner of the ruling: the plan owner | open question, not a build
 - Question: owner and release on a LIVE new ticket. The live collector's TICKET_CREATED carries no owner and no release (collector.py:221 gives ticket, actor, evidence, title, body, labels, time only); the seed path does carry them (seed.py: release kept in the state, owner in the event body). So a ticket created live has neither in the ledger until something writes them.
