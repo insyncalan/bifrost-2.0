@@ -12,7 +12,7 @@ The code the box describes is in PR 8, which stays held until cutover. On main, 
 - P11-04 switch; P11-05 old NATS ledger read-only; P11-08 Done 3, the cutover is signed. These are the live steps B1 to B7 of docs/p11-cutover/steps.md.
 
 ## Not testable
-- P1-01, P3-01, P6-01: reuse lists and notes on work in progress ("run their tests first").
+- P1-01, P3-01, P5-01, P6-01: reuse lists and notes on work in progress ("run their tests first").
 - P1-10: a decision (Dum-E keeps NATS or reads the SQLite outbox directly), for the head of delivery and Alan.
 - P1-12: a promise that live Dum-E is not changed until P11.
 - P6-06: by-eye by a fresh agent with screenshots at 1400 and 900.
