@@ -183,6 +183,20 @@ def _moves(evs, rules, key_now, stage_now):
     return out
 
 
+def _work_changes(evs):
+    """Changes of the work state (active / hold / escalated) the ledger records, found by replaying the events through dume.fold. [{seq, event, actor, time, change, from, to, reason?}]
+    The ledger holds no "previous work state" field: `from` is the replayed state, the actor is the envelope's actor column."""
+    out, st = [], None
+    for e in evs:
+        before = st["work_state"] if st else "active"
+        st = dume.fold(st, {"stage": e["stage"], "head": e["head"], "event": dict(e["body"], kind=e["kind"]), "ts": e["ts"]})
+        if st["work_state"] != before:
+            out.append(dict(seq=e["seq"], event=e["kind"], actor=e["actor"] or NC, time=e["time_dubai"], change="work_state", **{"from": before, "to": st["work_state"]}))
+            if e["body"].get("reason"):
+                out[-1]["reason"] = e["body"]["reason"]
+    return out
+
+
 def _sections(s, evs, rules, now, required):
     """-> (sections, reasons, key, name). Each section is its value, or NC with a one-line reason."""
     sec, why = {}, {}
@@ -206,8 +220,10 @@ def _sections(s, evs, rules, now, required):
         ps, prev = e["stage"], to
     if raw and key and raw[-1][0]["stage"] == s["stage"]:
         raw[-1] = (raw[-1][0], raw[-1][1], key)
-    sec["history"] = moves[-HISTORY:] if moves else []
-    if not moves:
+    changes = _work_changes(evs)
+    both = sorted(moves + changes, key=lambda m: m["seq"])           # one ticket, one seq order: the time order of the ledger
+    sec["history"] = both[-HISTORY:]
+    if not both:
         nc("history", "no event in the ledger names a stage for this ticket")
     if raw:
         e, fr, to = raw[-1]
