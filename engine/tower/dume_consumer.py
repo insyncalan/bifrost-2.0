@@ -10,7 +10,7 @@ Mode: state/dume-mode 'live' or anything else/missing = DRY RUN: zero GitHub cal
 queued/running/done/failed (+noop/conflict) and github_done_ledger_pending. Order for a live request that has a ledger step: ledger preflight (row readable) -> GitHub -> ledger step. If a step fails: a change with an inverse (label add/remove, issue close, body edit)
 is reverted and the request goes back to queued with the reason (nothing applied); a change GitHub cannot undo (merge, comment, ...) stays done and the request shows github_done_ledger_pending, the ledger step is retried with the SAME key until it succeeds (GitHub is never repeated).
 Usage: dume_consumer.py init | once | loop [--max-seconds N] | status.  Cron (proposed, not installed): * * * * * cd ~/wo && flock -n state/dume.lock venv/bin/python dume_consumer.py loop --max-seconds 58"""
-import asyncio, hashlib, json, os, re, subprocess, sys, time, urllib.parse
+import asyncio, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, time, urllib.parse, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dume_queue as Q
 import gh_shared
@@ -731,6 +731,75 @@ def op_release_asset_upload(c, repo, n, p):
     if sha != local or got != size: raise Fatal(500, "download-back digest differs (local %s, back %s): asset %s kept, look at it" % (local[:12], sha[:12], out.get("id")))
     api = str(out.get("digest") or "")
     return "done", dict(asset_id=out["id"], name=name, size=size, sha256=local, api_digest=api or None, api_digest_matches=(api == "sha256:" + local) if api else None, verified_download=True, state=out.get("state"))
+def op_release_publish(c, repo, n, p):
+    """27-11 WRITE op: publish an existing DRAFT release as a FULL release. Finds the release of payload.tag (GET releases). Already published as a full release = noop (idempotent retry); no release for the tag, a pre-release, or more than one draft = failed, nothing sent.
+    The only write is ONE PATCH of draft=false and prerelease=false on that release: it never creates a release and never touches the tag, the assets or the notes."""
+    tag = p["tag"]
+    got, _, _, _ = read_pages(c, "repos/%s/releases" % repo, max_pages=10, limit=None)
+    if c.dry: c.would.append("PATCH release of tag %s: draft=false, prerelease=false (only if it is a draft, not a pre-release)" % tag); return "done", {}
+    hits = [x for x in (got or []) if x.get("tag_name") == tag]
+    if not hits: raise Fatal(404, "no release for tag %s: Dum-E publishes an existing draft only, it never creates a release" % tag)
+    if any(x.get("prerelease") for x in hits): raise Fatal(400, "the release of tag %s is a pre-release: a pre-release is never published" % tag)
+    live = [x for x in hits if not x.get("draft")]
+    if live: return "noop", dict(release_id=live[0].get("id"), tag=tag, draft=False, prerelease=False, url=live[0].get("html_url"), note="already published as a full release; nothing changed")
+    if len(hits) > 1: raise Fatal(409, "more than one draft for tag %s: stop and look" % tag)
+    out = c.write("PATCH", "repos/%s/releases/%s" % (repo, hits[0].get("id")), {"draft": False, "prerelease": False})
+    if out.get("draft") is not False: raise Fatal(500, "GitHub did not return a published release: stop and look (release id %s)" % hits[0].get("id"))
+    return "done", dict(release_id=hits[0].get("id"), tag=tag, draft=False, prerelease=bool(out.get("prerelease")), url=out.get("html_url"))
+ARTIFACT_MAX = UPLOAD_MAX   # one artifact zip and its unpacked size: the same 500 MB cap as an upload
+def gh_artifact_download(repo, artifact_id, path):
+    """real transport for run.artifact.download: GET the artifact zip through `gh api` (token stays inside gh, which follows the redirect) into the file `path`. Returns the byte count. Raises Transient on a gh failure."""
+    n = 0
+    with open(path, "wb") as f:
+        p = subprocess.Popen(["gh", "api", "-H", "Accept: application/vnd.github+json", "repos/%s/actions/artifacts/%s/zip" % (repo, artifact_id)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for b in iter(lambda: p.stdout.read(1 << 20), b""):
+            n += len(b)
+            if n > ARTIFACT_MAX: p.kill(); raise Fatal(400, "artifact zip over %d bytes" % ARTIFACT_MAX)
+            f.write(b)
+        err = p.stderr.read().decode("utf-8", "replace")[:160]; rc = p.wait()
+    if rc != 0: raise Transient("artifact download failed: " + err)
+    return n
+ARTIFACT_DOWNLOAD = gh_artifact_download   # tests replace this
+def op_run_artifact_download(c, repo, n, p):
+    """27-11 READ op: list the artifacts of run payload.run_id, take the one named payload.name (exact, not expired), download its zip and unpack it into payload.dest_dir on the tower.
+    Every member is checked BEFORE anything is written: a name that would leave dest_dir (absolute, .., backslash, link through a symlink), a duplicate, or a member that is not a regular file (symlink, device) refuses the whole artifact. Size cap ARTIFACT_MAX (zip and unpacked). Returns the file names and sizes."""
+    rid, name, dest = p["run_id"], p["name"], p["dest_dir"]
+    got, _, _, _ = read_pages(c, "repos/%s/actions/runs/%s/artifacts" % (repo, rid), key="artifacts", max_pages=10, limit=None)
+    if c.dry: c.would.append("download artifact %s of run %s and unpack it into %s" % (name, rid, dest)); return "done", {}
+    hit = [a for a in (got or []) if a.get("name") == name and not a.get("expired")]
+    if not hit: raise Fatal(404, "artifact %s not found (or expired) on run %s" % (name, rid))
+    art = hit[0]
+    if int(art.get("size_in_bytes") or 0) > ARTIFACT_MAX: raise Fatal(400, "artifact %s is over %d bytes" % (name, ARTIFACT_MAX))
+    if os.path.exists(dest) and not os.path.isdir(dest): raise Fatal(400, "dest_dir exists and is not a folder")
+    tmp = tempfile.mkdtemp(prefix="dume-art-"); root = os.path.realpath(dest)
+    try:
+        zp = os.path.join(tmp, "a.zip"); c.calls += 1; ARTIFACT_DOWNLOAD(repo, art["id"], zp)
+        try: zf = zipfile.ZipFile(zp)
+        except zipfile.BadZipFile: raise Fatal(400, "artifact %s is not a valid zip" % name)
+        with zf:
+            plan, seen, total = [], set(), 0
+            for zi in zf.infolist():
+                mode = zi.external_attr >> 16; nm = zi.filename
+                if not nm or nm.startswith("/") or "\\" in nm or re.search(r"[\x00-\x1f]", nm) or ".." in nm.split("/"): raise Fatal(400, "refused: member %r leaves dest_dir" % nm)
+                tgt = os.path.realpath(os.path.join(root, nm))
+                if tgt != root and not tgt.startswith(root + os.sep): raise Fatal(400, "refused: member %r leaves dest_dir" % nm)
+                if zi.is_dir() and (not mode or stat.S_ISDIR(mode)): continue   # a plain folder entry is harmless, folders are created from file names
+                if stat.S_IFMT(mode) and not stat.S_ISREG(mode): raise Fatal(400, "refused: member %r is not a regular file" % nm)
+                if os.path.islink(os.path.join(root, nm)): raise Fatal(400, "refused: member %r would be written through a link" % nm)
+                if nm in seen: raise Fatal(400, "refused: member %r appears twice" % nm)
+                seen.add(nm); total += zi.file_size; plan.append((zi, tgt))
+            if total > ARTIFACT_MAX: raise Fatal(400, "unpacked size %d is over %d bytes" % (total, ARTIFACT_MAX))
+            os.makedirs(root, exist_ok=True); files = []
+            for zi, tgt in plan:
+                os.makedirs(os.path.dirname(tgt), exist_ok=True); size = 0
+                with zf.open(zi) as src, open(tgt, "wb") as out:
+                    for b in iter(lambda: src.read(1 << 20), b""):
+                        size += len(b)
+                        if size > zi.file_size: raise Fatal(400, "member %r is larger than its header says" % zi.filename)
+                        out.write(b)
+                files.append(dict(name=zi.filename, size=size))
+        return "done", dict(run_id=rid, artifact_id=art["id"], name=name, dest_dir=dest, files=files, total_bytes=sum(f["size"] for f in files))
+    finally: shutil.rmtree(tmp, ignore_errors=True)
 def op_commit_list(c, repo, n, p):
     """reads3 READ op: commits of payload.ref (default: the default branch) with optional since / until (ISO) and path. Rows: sha, date, author (login only, never an email), message (first line). Paged by the Link header, max_pages default 10, optional n. Store key commits.<repo>.<hash>."""
     q = [(k, p[k]) for k in ("ref", "since", "until", "path") if p.get(k)]; qs = "&".join(("sha" if k == "ref" else k) + "=" + urllib.parse.quote(str(v), safe="") for k, v in q)
@@ -1088,6 +1157,8 @@ def run_op(c, req):
     if op == "release.assets": return op_release_assets(c, repo, n, p)
     if op == "release.create_draft": return op_release_create_draft(c, repo, n, p)
     if op == "release.asset_upload": return op_release_asset_upload(c, repo, n, p)
+    if op == "release.publish": return op_release_publish(c, repo, n, p)
+    if op == "run.artifact.download": return op_run_artifact_download(c, repo, n, p)
     if op == "commit.list": return op_commit_list(c, repo, n, p)
     if op == "pr.search": return op_pr_search(c, repo, n, p)
     if op == "git.fetch": return op_git_fetch(c, repo, n, p)

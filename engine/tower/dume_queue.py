@@ -23,7 +23,7 @@ OPS = ["issue.create", "issue.comment", "issue.label.add", "issue.label.remove",
        "project.items.list",
        "run.get", "pr.get", "commit.checks", "issue.comments.list", "issue.comment.edit",
        "issue.list", "release.list", "commit.list", "pr.search",
-       "issue.timeline", "repo.get", "commit.get", "release.assets", "run.log", "release.create_draft", "release.asset_upload", "workflow.run", "app.get", "git.commit.files"]   # 24-11 git.commit.files: WRITE, one commit of <=8 allow-listed files on a NEW release-vX.Y.Z branch via the Git Data API (jarvis, wanda)   # 24-11 app.get: READ, GET /apps/{slug} public, id/slug/name/owner only (jarvis, wanda)   # 24-11 workflow.run: WRITE, dispatch a workflow (jarvis, wanda)   # 24-11 (Wanda): WRITE ops, DRAFT releases only; publish is NOT covered   # 23-11 run.log (READ: failed step log tails + failing test names); D7c release.assets (22-11, Wanda: check_release_assets); reads4 (22-11, Wanda): READ ops issue.timeline, repo.get, commit.get; pr.get payload.reviews
+       "issue.timeline", "repo.get", "commit.get", "release.assets", "run.log", "release.create_draft", "release.asset_upload", "workflow.run", "app.get", "git.commit.files", "release.publish", "run.artifact.download"]   # 24-11 git.commit.files: WRITE, one commit of <=8 allow-listed files on a NEW release-vX.Y.Z branch via the Git Data API (jarvis, wanda)   # 24-11 app.get: READ, GET /apps/{slug} public, id/slug/name/owner only (jarvis, wanda)   # 24-11 workflow.run: WRITE, dispatch a workflow (jarvis, wanda)   # 24-11 (Wanda): WRITE ops, DRAFT releases only; publish is NOT covered   # 23-11 run.log (READ: failed step log tails + failing test names); D7c release.assets (22-11, Wanda: check_release_assets); reads4 (22-11, Wanda): READ ops issue.timeline, repo.get, commit.get; pr.get payload.reviews
 #   reads3 (22-11, Wanda): READ ops issue.list, release.list, commit.list, pr.search (Mac callers)
 #   reads2 (22-11, Wanda): READ ops run.get, pr.get, commit.checks, issue.comments.list (+ run.list status filter, pr.list state form); WRITE op issue.comment.edit (jarvis, wanda)   # D7 (22-11, Alan): READ op, items of project #N (default 3) with all fields, paged; full list stored under ISSUEBODY key project.items.<N>, result is a summary
 #   D2 (22-11, Alan): ledger decision ops; they run ledger_cmds/ledger_guard (writer = the requester id), no GitHub call   # run.list / run.jobs: READ-ONLY GET ops (22-11, Alan: confirm macOS smoke)   # PR/CI ops (22-11, Alan): merge needs the expected head sha; the op never judges readiness   # read ops (22-11): fetch body + labels + state + ALL comments into the ledger/ISSUEBODY store
@@ -44,6 +44,8 @@ ALLOW_DEFAULT["project.items.list"] = TEAM   # D7: team-wide read, like the othe
 ALLOW_DEFAULT["ruleset.update_required_checks"] = ("jarvis", "wanda")
 for _op in ("run.get", "pr.get", "commit.checks", "issue.comments.list", "issue.list", "release.list", "commit.list", "pr.search", "issue.timeline", "repo.get", "commit.get", "release.assets"): ALLOW_DEFAULT[_op] = TEAM   # reads2: team-wide reads; scripts are added in state/dume-allow.json
 ALLOW_DEFAULT["release.create_draft"] = ALLOW_DEFAULT["release.asset_upload"] = ("jarvis", "wanda")   # 24-11: draft release writers (Jarvis and Wanda only)
+ALLOW_DEFAULT["release.publish"] = ALLOW_DEFAULT["release.create_draft"]   # 27-11: WRITE, publish an existing DRAFT as a full release; same writers as the draft op, never wider
+ALLOW_DEFAULT["run.artifact.download"] = ALLOW_DEFAULT["release.asset_upload"]   # 27-11: READ, one run artifact unpacked on the tower; same requesters as the asset upload
 ALLOW_DEFAULT["pr.ready"] = ("jarvis", "wanda")   # 25-11: WRITE, mark an open draft PR of clark ready for review (Jarvis and Wanda only; never undo)
 ALLOW_DEFAULT["branch.push"] = ("jarvis", "wanda")   # 25-11: WRITE, plain push of a non-default branch of clark from a bundle on the tower (Jarvis and Wanda only; never force)
 ALLOW_DEFAULT["pr.retarget"] = ("jarvis", "wanda")   # 25-11: WRITE, retarget an open PR of clark to base main (Jarvis and Wanda only)
@@ -103,7 +105,7 @@ def validate(r):
     _why = allow_reason(r["op"], r["requester"])
     if _why: raise Invalid(_why)
     if not isinstance(r.get("payload", {}), dict): raise Invalid("payload must be an object")
-    if r["op"] not in ("batch", "app.get", "git.commit.files", "git.ref.create", "issue.get.many", "issue.create", "pr.create", "run.list", "pr.list", "git.fetch", "ruleset.get", "ruleset.raw", "ruleset.update_required_checks", "project.items.list", "commit.checks", "issue.list", "release.list", "commit.list", "pr.search", "repo.get", "commit.get", "release.assets", "release.create_draft", "release.asset_upload", "workflow.run", "branch.push") and not str(r.get("target") or "").isdigit(): raise Invalid("target must be an issue number")
+    if r["op"] not in ("batch", "app.get", "git.commit.files", "git.ref.create", "issue.get.many", "issue.create", "pr.create", "run.list", "pr.list", "git.fetch", "ruleset.get", "ruleset.raw", "ruleset.update_required_checks", "project.items.list", "commit.checks", "issue.list", "release.list", "commit.list", "pr.search", "repo.get", "commit.get", "release.assets", "release.create_draft", "release.asset_upload", "release.publish", "run.artifact.download", "workflow.run", "branch.push") and not str(r.get("target") or "").isdigit(): raise Invalid("target must be an issue number")
     if r["op"] == "issue.get.many":
         rows = (r.get("payload") or {}).get("rows")
         if not isinstance(rows, list) or not rows or len(rows) > 60 or not all(isinstance(x, int) and x > 0 for x in rows): raise Invalid("issue.get.many needs payload.rows: 1-60 issue numbers")
@@ -201,7 +203,8 @@ def validate(r):
                 if str(p.get("reason") or "").strip(): raise Invalid("ledger.sizereason: clear and reason cannot be used together")
             elif not str(p.get("reason") or r.get("reason") or "").strip(): raise Invalid("ledger.sizereason needs a reason")
     if r["op"] == "workflow.run": validate_workflow_run(r, p)
-    if r["op"] in ("release.create_draft", "release.asset_upload"): validate_release_write(r["op"], p)
+    if r["op"] in ("release.create_draft", "release.asset_upload", "release.publish"): validate_release_write(r["op"], p)
+    if r["op"] == "run.artifact.download": validate_artifact_download(p)
     if r["op"] in RULESET_OPS: validate_ruleset(r, p)
     if r["op"] == "app.get": validate_app_get(r, p)
     if r["op"] == "git.commit.files": validate_commit_files(r, p)
@@ -228,14 +231,16 @@ def validate_workflow_run(r, p):
         for k, v in ins.items():
             if not (isinstance(k, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,99}", k)): raise Invalid("workflow.run input name %r: letters, digits, _ -" % (k if isinstance(k, str) else type(k).__name__))
             if not isinstance(v, str) or len(v) > 2000 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", v): raise Invalid("workflow.run input %s must be a string (max 2000, no control characters)" % k)
+def path_ok(v): return isinstance(v, str) and v.startswith("/") and ".." not in v.split("/") and not re.search(r"[\x00-\x1f]", v) and len(v) <= 400
 def validate_release_write(op, p):
     """24-11 (Wanda): release.create_draft (payload tag, title, notes_file, prerelease=false) and release.asset_upload (payload release_id, file, optional name). Drafts only: there is no draft/publish switch in the payload; unknown keys are refused."""
-    ok = {"release.create_draft": ("tag", "title", "notes_file", "prerelease"), "release.asset_upload": ("release_id", "file", "name")}[op]
+    ok = {"release.create_draft": ("tag", "title", "notes_file", "prerelease"), "release.asset_upload": ("release_id", "file", "name"), "release.publish": ("tag", "prerelease")}[op]
     bad = [k for k in p if k not in ok]
     if bad: raise Invalid("%s: unknown payload keys %s (allowed: %s)" % (op, bad, ", ".join(ok)))
-    def path_ok(v): return isinstance(v, str) and v.startswith("/") and ".." not in v.split("/") and not re.search(r"[\x00-\x1f]", v) and len(v) <= 400
-    if op == "release.create_draft":
-        if not (isinstance(p.get("tag"), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", p["tag"]) and ".." not in p["tag"] and not p["tag"].endswith(".lock")): raise Invalid("release.create_draft needs payload.tag: an existing tag name")
+    if op in ("release.create_draft", "release.publish") and not (isinstance(p.get("tag"), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", p["tag"]) and ".." not in p["tag"] and not p["tag"].endswith(".lock")): raise Invalid("%s needs payload.tag: an existing tag name" % op)
+    if op == "release.publish":   # 27-11: publish an existing DRAFT as a FULL release; a pre-release is never published (prerelease must be false when given)
+        if "prerelease" in p and p["prerelease"] is not False: raise Invalid("release.publish payload.prerelease must be false: a pre-release is never published")
+    elif op == "release.create_draft":
         if not (isinstance(p.get("title"), str) and p["title"].strip() and len(p["title"]) <= 256 and not re.search(r"[\x00-\x1f]", p["title"])): raise Invalid("release.create_draft needs payload.title (one line, max 256)")
         if not path_ok(p.get("notes_file")): raise Invalid("release.create_draft needs payload.notes_file: an absolute path on the tower")
         if p.get("prerelease") is not None and not isinstance(p["prerelease"], bool): raise Invalid("release.create_draft payload.prerelease must be true or false")
@@ -243,6 +248,12 @@ def validate_release_write(op, p):
         if not (isinstance(p.get("release_id"), int) and not isinstance(p.get("release_id"), bool) and p["release_id"] > 0): raise Invalid("release.asset_upload needs payload.release_id (integer)")
         if not path_ok(p.get("file")): raise Invalid("release.asset_upload needs payload.file: an absolute path on the tower")
         if p.get("name") is not None and not (isinstance(p["name"], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", p["name"])): raise Invalid("release.asset_upload payload.name: letters, digits, . _ - (max 128)")
+def validate_artifact_download(p):
+    """27-11: run.artifact.download (READ). payload run_id (int), name (exact artifact name, no path separators), dest_dir (absolute tower path). Nothing else."""
+    if set(p) - {"run_id", "name", "dest_dir"}: raise Invalid("run.artifact.download takes only payload.run_id, payload.name and payload.dest_dir")
+    if not (isinstance(p.get("run_id"), int) and not isinstance(p.get("run_id"), bool) and p["run_id"] > 0): raise Invalid("run.artifact.download needs payload.run_id (integer)")
+    if not (isinstance(p.get("name"), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", p["name"]) and ".." not in p["name"]): raise Invalid("run.artifact.download payload.name: letters, digits, . _ - (max 128), no path separators")
+    if not path_ok(p.get("dest_dir")): raise Invalid("run.artifact.download needs payload.dest_dir: an absolute path on the tower")
 READS3 = ("issue.list", "release.list", "commit.list", "pr.search", "release.assets")
 ISO_RE = r"[0-9T:Z.\-+]{10,40}"
 def _int_in(p, k, lo, hi, op):
