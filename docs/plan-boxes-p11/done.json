@@ -4,13 +4,22 @@
  "rule": "only passes and checked change; an item is never edited or removed",
  "items": [
   {
-   "id": "B2",
+   "id": "P11-02",
    "what": "P11-02 rebuild the ledger: the rebuild command makes a NEW ledger file from the event log of a fixture, equal to the original state table, and leaves the input alone",
    "command": "cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_rebuild_makes_a_new_file_equal_to_the_original_state_and_leaves_the_input_alone",
    "expected": "Ran 1 test, OK",
    "passes": false,
    "checked": null,
    "note": "pins only the rebuild tool (bifrost/ledger_check.py rebuild) on a fixture ledger; it does not pin a rebuild of the live new ledger after the import (that needs the import code, PR 8, held)"
+  },
+  {
+   "id": "P11-07",
+   "what": "rebuild equals live: the ledger file made again from its events (rebuild --out) holds the same state row for every ticket, the same event count and the same checksum as the original, and the original is not written",
+   "command": "cd engine && python3 -W ignore -m unittest tests.test_p11_a4_ledger_checks -k test_rebuild_makes_a_new_file",
+   "expected": "Ran 1 test, OK",
+   "note": "pins rebuild == live on a scratch ledger of 3 tickets and 9 events, filled through the Gateway; the same run on the real new ledger after the import (step B5) needs the live system and is the head of delivery's",
+   "passes": false,
+   "checked": null
   }
  ]
 }
