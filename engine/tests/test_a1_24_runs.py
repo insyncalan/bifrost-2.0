@@ -50,6 +50,24 @@ class A1Last24(unittest.TestCase):
         r = self.t.a1_last_24_runs([{"key": "a", "hour": BASE, "explained": False}], runs(25, BASE))
         self.assertEqual(r["verdict"], "PASS", r)       # 25 runs: window is hours BASE+1..BASE+24
 
+    def test_a_gap_inside_the_window_fails_naming_the_hour(self):
+        rs = [r for r in runs(25) if r["now"] // H != BASE + 10]       # 24 runs, hours BASE..BASE+24 minus BASE+10
+        r = self.t.a1_last_24_runs([], rs)
+        self.assertEqual(r["verdict"], "FAIL", r)
+        self.assertEqual(r.get("reason"), f"gap: no run in hour {BASE + 10}", r)
+
+    def test_a_gap_older_than_the_window_is_ignored(self):
+        rs = runs(5, BASE - 20) + runs(24, BASE)                       # hole at BASE-15..BASE-1, before the last 24 hours
+        self.assertEqual(self.t.a1_last_24_runs([], rs)["verdict"], "PASS")
+
+    def test_gap_with_fewer_than_24_runs_total_is_not_enough(self):
+        rs = [r for r in runs(24) if r["now"] // H != BASE + 10]
+        self.assertEqual(self.t.a1_last_24_runs([], rs)["verdict"], "NOT ENOUGH RUNS")
+
+    def test_two_runs_in_one_hour_do_not_fill_a_gap(self):
+        rs = [r for r in runs(25) if r["now"] // H != BASE + 10] + [{"now": (BASE + 9) * H + 1, "exit": 0}]
+        self.assertEqual(self.t.a1_last_24_runs([], rs)["reason"], f"gap: no run in hour {BASE + 10}")
+
     def test_a_not_checked_line_is_not_checked(self):
         r = self.t.a1_last_24_runs([{"key": "n", "hour": BASE + 9, "line": "NOT CHECKED board"}], runs(24))
         self.assertEqual((r["verdict"], r["not_checked"]), ("NOT CHECKED", 1), r)

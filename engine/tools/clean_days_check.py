@@ -57,9 +57,9 @@ def days(drift, runs, until, n=7):
 
 
 def a1_last_24_runs(drift, runs):
-    """A1 pass rule (Human 27-11 ~22:50): the last 24 hourly runs with zero unexplained diffs. The drift lines carry "hour" (epoch hour), no run id, so a run is
+    """A1 pass rule (Human 27-11 ~22:50): the last 24 CONSECUTIVE hourly runs with zero unexplained diffs. The drift lines carry "hour" (epoch hour), no run id, so a run is
     an hour of the clock's run lines (`runs`: now, exit; two runs of one hour are one run). A clean hour writes no drift line: runs None = NOT CHECKED.
-    Window = the 24 latest run hours; drift lines of those hours are counted (a line with no "explained" is unexplained).
+    Window = 24 CONSECUTIVE epoch hours ending at the latest run hour; an hour with no run = FAIL, reason 'gap: no run in hour N' (fewer than 24 run hours in total = NOT ENOUGH RUNS); drift lines of those hours are counted (a line with no "explained" is unexplained).
     -> {"verdict": PASS | FAIL | NOT ENOUGH RUNS | NOT CHECKED, "runs", "diffs", "unexplained", "not_checked", "failed_runs"}. ValueError: a line that cannot be counted."""
     if any(not _whole(l.get("hour")) or type(l.get("explained", False)) is not bool for l in drift):
         raise ValueError("the drift log has a line whose hour is not a whole number or whose explained is not true or false")
@@ -69,10 +69,15 @@ def a1_last_24_runs(drift, runs):
     if runs is None:
         return dict(out, verdict="NOT CHECKED")
     ok, bad = {r["now"] // 3600 for r in runs if _whole(r.get("exit")) and r["exit"] == 0}, {r["now"] // 3600 for r in runs if not (_whole(r.get("exit")) and r["exit"] == 0)}
-    window = sorted(ok | bad)[-24:]
-    out["runs"] = len(window)
-    if len(window) < 24:
+    have = ok | bad
+    if len(have) < 24:
+        out["runs"] = len(have)
         return dict(out, verdict="NOT ENOUGH RUNS")
+    window = list(range(max(have) - 23, max(have) + 1))
+    out["runs"] = len(have & set(window))
+    gaps = [h for h in window if h not in have]
+    if gaps:
+        return dict(out, verdict="FAIL", reason=f"gap: no run in hour {gaps[0]}")
     inside = [l for l in drift if window[0] <= l["hour"] <= window[-1]]
     diffs = [l for l in inside if "line" not in l]
     out.update(diffs=len(diffs), unexplained=len([l for l in diffs if not l.get("explained")]), not_checked=len(inside) - len(diffs), failed_runs=len(bad & set(window)))
