@@ -1,4 +1,4 @@
-"""P7-14: the epic gate (owner rulings 28-11 00:16). A sub-ticket never enters QA, is queued or requests merge alone; an epic goes as a whole: only when every part is complete (ledger stage 4, 5 or 6, epic_gate.COMPLETE_STAGES).
+"""P7-14: the epic gate (owner rulings 28-11 00:16). A sub-ticket may move into stage 4 alone (T13, QA_PASSED) but is never queued or sent to merge alone (owner 28-11 00:21); an epic goes as a whole: only when every part is complete (ledger stage 4, 5 or 6, epic_gate.COMPLETE_STAGES).
 A merge that already happened (MERGED event) is a fact: recorded, never refused, and epic_violations makes a 'violation:' line of it.
 Epic input = the EPIC_SPLIT events of the ledger (epic_gate.epics_from_ledger) in the shape [{"epic": row, "parts": [{"row": row}]}]. Fed through dume.Gateway with engine_gate.decide_for(epics), a temporary ledger.
 Run: cd engine && python3 -m unittest tests.test_p7_epic_gate"""
@@ -56,13 +56,13 @@ class Epic(unittest.TestCase):
         finally:
             con.close()
 
-    def test_1_sub_ticket_qa_entry_refused(self):
-        self.seed([("100", 2, "Epic - x Features thing"), ("101", 2, "part 1"), ("102", 2, "part 2")])
+    def test_1_sub_ticket_queue_refused_with_the_epic_reason(self):
+        self.seed([("100", 2, "Epic - x Features thing"), ("101", 4, "part 1"), ("102", 2, "part 2")])
         gw = self.gate()
-        got = self.qa(gw, "101")
+        got = self.send(gw, "101", "MERGE_QUEUED")
         self.assertEqual(got["status"], "rejected", got)
         self.assertIn("sub-ticket of epic 100: the epic goes as a whole", got["reason"])
-        self.assertEqual(gw.state("101")["stage"], 2)
+        self.assertEqual(gw.state("101")["stage"], 4)
 
     def test_2_sub_ticket_merge_refused(self):
         self.seed([("100", 2, "Epic - x"), ("101", 4, "part 1"), ("102", 5, "part 2")])
@@ -123,9 +123,9 @@ class Epic(unittest.TestCase):
 
     def test_8_refusal_logged_once_per_event_through_the_inbox_and_replay(self):
         """The same rule as every other refusal: a queued event is refused once (the inbox item is marked rejected, a second replay logs nothing); a direct append of a refused event is one row per attempt."""
-        self.seed([("100", 2, "Epic - x"), ("101", 2, "p1"), ("102", 2, "p2")])
+        self.seed([("100", 2, "Epic - x"), ("101", 4, "p1"), ("102", 2, "p2")])
         gw = self.gate()
-        env = {"ticket": "101", "source": "t", "source_id": "same", "actor": "x", "role": "Engine", "ts": NOW, "event": {"kind": "BUILD_EXIT_CHECKED", "result": "pass"}}
+        env = {"ticket": "101", "source": "t", "source_id": "same", "actor": "x", "role": "Engine", "ts": NOW, "event": {"kind": "MERGE_QUEUED"}}
         self.assertEqual(gw.take_in(env), "queued")
         self.assertEqual(gw.replay()["rejected"], 1)
         self.assertEqual(len(self.rejected()), 1)
@@ -157,15 +157,91 @@ class Epic(unittest.TestCase):
         self.assertIn("open sub-tickets: 102:", got["reason"])
         self.assertNotIn("101", got["reason"])
 
-    def test_12_a_part_alone_is_refused_at_qa_entry_queue_and_merge_request(self):
-        """MERGE_QUEUED (T19) is the queue and merge-request step: the transition list has no other event for it."""
-        self.seed([("100", 2, "Epic - x"), ("101", 2, "p1"), ("102", 4, "p2")])
+    def test_12_a_part_alone_is_refused_at_the_queue_and_merge_request_only(self):
+        """MERGE_QUEUED (T19) is the queue and merge-request step: the transition list has no other event for it. Out of 4 = OUT_OF_4_REFUSED."""
+        self.seed([("100", 2, "Epic - x"), ("101", 4, "p1"), ("102", 4, "p2")])
         gw = self.gate()
-        for t, kind in (("101", "BUILD_EXIT_CHECKED"), ("102", "MERGE_QUEUED")):
-            got = self.qa(gw, t) if kind == "BUILD_EXIT_CHECKED" else self.send(gw, t, kind)
-            self.assertEqual(got["status"], "rejected", (t, got))
-            self.assertIn("sub-ticket of epic 100", got["reason"])
-        self.assertEqual((gw.state("101")["stage"], gw.state("102")["stage"]), (2, 4))
+        got = self.send(gw, "101", "MERGE_QUEUED")
+        self.assertEqual(got["status"], "rejected", got)
+        self.assertIn("sub-ticket of epic 100: the epic goes as a whole", got["reason"])
+        self.assertEqual(gw.state("101")["stage"], 4)
+
+    def test_18_part_t13_qa_entry_is_allowed_from_stage_2(self):
+        """Owner 28-11 00:21: a part's own moves INTO stage 4 (T13 BUILD_EXIT_CHECKED pass, QA_PASSED) are allowed: it is just built and read."""
+        self.seed([("100", 2, "Epic - x"), ("101", 2, "p1"), ("102", 2, "p2")])
+        gw = self.gate()
+        got = self.qa(gw, "101")
+        self.assertEqual(got["status"], "accepted", got)
+        self.assertEqual(gw.state("101")["stage"], 3)
+        self.assertEqual(gw.state("102")["stage"], 2)
+
+    def test_19_part_qa_passed_reaches_stage_4(self):
+        self.seed([("100", 2, "Epic - x"), ("101", 3, "p1"), ("102", 2, "p2")])
+        gw = self.gate()
+        self.assertEqual(self.send(gw, "101", "QA_PASSED")["status"], "accepted")
+        self.assertEqual(gw.state("101")["stage"], 4)
+
+    def test_20_a_part_walks_2_to_4_alone_then_is_stopped_at_the_queue(self):
+        self.seed([("100", 2, "Epic - x"), ("101", 2, "p1"), ("102", 2, "p2")])
+        gw = self.gate()
+        self.assertEqual(self.qa(gw, "101")["status"], "accepted")
+        self.assertEqual(self.send(gw, "101", "QA_PASSED")["status"], "accepted")
+        self.assertEqual(gw.state("101")["stage"], 4)
+        self.assertEqual(self.send(gw, "101", "MERGE_QUEUED")["status"], "rejected")
+        self.assertEqual(gw.state("101")["stage"], 4)
+
+    def test_21_every_event_that_leaves_stage_4_forward_or_queues_is_named_and_judged(self):
+        """Read from rules/transitions.json: the events of the rows from stage 4 / 4R. MERGE_QUEUED = a command, refused for a part alone; MERGED = a fact, recorded, flagged by epic_violations; the rest stay at or below stage 4 and are allowed."""
+        from bifrost import epic_gate
+        rows = json.loads((ENGINE.parent / "rules" / "transitions.json").read_text())["rows"]
+        from4 = {r["event"] for r in rows if set(r["from"]) & {"4", "4R"} and r["event"] not in ("HOLD_SET", "HOLD_RELEASED")}
+        self.assertEqual(set(epic_gate.OUT_OF_4_REFUSED), {"MERGE_QUEUED"})
+        self.assertLessEqual(set(epic_gate.OUT_OF_4_REFUSED), from4)
+        for n, kind in enumerate(sorted(from4)):
+            t = str(500 + n)
+            self.seed([(t, 4, "part")])
+            gw = self.gate([{"epic": "100", "parts": [{"row": t}]}])
+            body = {"result": "pass"} if kind == "REWORK_SUBMITTED" else {}
+            got = self.send(gw, t, kind, **body)
+            if kind in epic_gate.OUT_OF_4_REFUSED:
+                self.assertEqual(got["status"], "rejected", (kind, got))
+                self.assertIn("sub-ticket of epic 100: the epic goes as a whole", got["reason"], kind)
+            elif kind in ("MERGED",):
+                self.assertEqual(got["status"], "accepted", (kind, got))
+            else:
+                self.assertNotIn("sub-ticket of epic", str(got.get("reason")), (kind, got))
+
+    def test_22_a_part_at_stage_2_t13_is_not_an_epic_move(self):
+        self.seed([("100", 2, "Epic - x"), ("101", 2, "p1"), ("102", 5, "p2")])
+        gw = self.gate()
+        self.assertEqual(self.qa(gw, "101")["status"], "accepted")
+        self.assertEqual(self.qa(gw, "100")["status"], "rejected")        # the epic: part 101 is at 3 now, below 4
+
+    def test_23_epic_qa_entry_refused_while_a_part_is_below_4_and_allowed_when_all_at_4(self):
+        self.seed([("100", 2, "Epic - x"), ("101", 4, "p1"), ("102", 3, "p2")])
+        gw = self.gate()
+        self.assertIn("open sub-tickets: 102", self.qa(gw, "100")["reason"])
+        self.assertEqual(self.send(gw, "102", "QA_PASSED")["status"], "accepted")
+        self.assertEqual(self.qa(gw, "100")["status"], "accepted")
+
+    def test_24_epic_queue_refused_with_a_part_below_4_allowed_with_all_at_4(self):
+        self.seed([("100", 4, "Epic - x"), ("101", 4, "p1"), ("102", 3, "p2")])
+        gw = self.gate()
+        self.assertIn("open sub-tickets: 102", self.send(gw, "100", "MERGE_QUEUED")["reason"])
+        self.send(gw, "102", "QA_PASSED")
+        self.assertEqual(self.send(gw, "100", "MERGE_QUEUED")["status"], "accepted")
+
+    def test_25_stage_boundary_part_at_3_blocks_the_epic_part_at_4_does_not(self):
+        self.seed([("100", 2, "Epic - x"), ("101", 3, "p1")])
+        self.assertEqual(self.qa(self.gate([{"epic": "100", "parts": [{"row": "101"}]}]), "100")["status"], "rejected")
+        self.seed([("200", 2, "Epic - y"), ("201", 4, "q1")])
+        self.assertEqual(self.qa(self.gate([{"epic": "200", "parts": [{"row": "201"}]}]), "200")["status"], "accepted")
+
+    def test_26_two_parts_one_at_4_one_below_epic_refused_any_vs_all(self):
+        self.seed([("100", 2, "Epic - x"), ("101", 4, "p1"), ("102", 1, "p2"), ("103", 6, "p3")])
+        got = self.qa(self.gate([{"epic": "100", "parts": [{"row": "101"}, {"row": "102"}, {"row": "103"}]}]), "100")
+        self.assertEqual(got["status"], "rejected", got)
+        self.assertIn("open sub-tickets: 102", got["reason"])
 
     def test_13_a_part_at_stage_4_is_not_refused_for_moves_inside_build_and_read(self):
         self.seed([("100", 2, "Epic - x"), ("101", 3, "p1"), ("102", 4, "p2")])

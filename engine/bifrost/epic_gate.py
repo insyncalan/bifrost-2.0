@@ -2,8 +2,8 @@
 Owner rulings 28-11 00:16:
   - link source = the EPIC_SPLIT events of the ledger (epics_from_ledger below; the same shape as the P8-18 loader of PR 212, engine/release/cut_ready.py).
   - COMPLETE = every part at ledger stage 4 (built, read-approved, ready) or beyond (5 merged, 6 released); none lower. COMPLETE_STAGES = (4, 5, 6).
-  - the COMMANDS are refused: BUILD_EXIT_CHECKED pass (T13, QA entry, stage 2 -> 3) and MERGE_QUEUED (T19, the queue and merge request; the transition list has no other event for it) for a part (any state) or for an epic that is not complete
-    (a part has no ledger row, is below stage 4, or there are no parts). Moves that stay inside build and read (QA_PASSED, MERGE_FAILED, REWORK_SUBMITTED, HEAD_CHANGED ...) are never gated.
+  - owner ruling 28-11 00:21: a part's OWN moves INTO stage 4 (T13 BUILD_EXIT_CHECKED pass, QA_PASSED T17: 'it is just built and read') are allowed; every step OUT of stage 4 is refused for a part alone (MERGE_QUEUED T19, the queue and merge request; OUT_OF_4_REFUSED) and the epic moves its parts onward as one transition.
+  - for the EPIC the commands BUILD_EXIT_CHECKED pass (T13, QA entry) and MERGE_QUEUED are refused unless it is complete (a part has no ledger row, is below stage 4, or there are no parts). Moves that stay at or below stage 4 (QA_PASSED, MERGE_FAILED, REWORK_SUBMITTED, HEAD_CHANGED ...) are never gated.
   - a merge that ALREADY HAPPENED (MERGED, T26/T27) is a FACT: recorded, never refused; epic_violations(db, epics) turns it into 'violation: ...' lines (read by ledger_check.selfcheck, the A4 report).
 Input: [{"epic": <row id>, "parts": [{"row": <row id>}, ...]}] (the --epics shape of P8-18). A part's `merged` flag is not read: its stage comes from the ledger.
 An epic is a row named as `epic` in that list, or a ticket whose title starts 'Epic' + optional blanks + '-' (any case, fail closed).
@@ -14,22 +14,25 @@ import re
 import sqlite3
 
 COMPLETE_STAGES = (4, 5, 6)
+OUT_OF_4_REFUSED = ("MERGE_QUEUED",)      # T19, the only command row from stage 4 that goes onward; MERGED (T26/T27) is a fact, never refused
 _EPIC_TITLE = re.compile(r"^\s*epic\s*-", re.I)
 
 
-def _is_gated(kind, body, engine_state):
-    return (kind == "BUILD_EXIT_CHECKED" and body.get("result") == "pass") or kind == "MERGE_QUEUED"      # MERGED is a fact, never gated (epic_violations)
+def _is_qa_entry(kind, body):
+    return kind == "BUILD_EXIT_CHECKED" and body.get("result") == "pass"      # T13, stage 2 -> 3: INTO stage 4 for a part
 
 
 def refusal(ticket, title, kind, body, engine_state, epics, stage_of):
     """-> the refusal sentence, or None. epics: the list above (None/[] = none known)."""
-    if not _is_gated(kind, body, engine_state):
-        return None
     ticket = str(ticket)
     entries = [e for e in (epics or []) if isinstance(e, dict)]
     for e in entries:
         if any(isinstance(p, dict) and str(p.get("row")) == ticket for p in (e.get("parts") or [])):
-            return "sub-ticket of epic %s: the epic goes as a whole" % str(e.get("epic"))[:40]
+            if kind in OUT_OF_4_REFUSED:
+                return "sub-ticket of epic %s: the epic goes as a whole" % str(e.get("epic"))[:40]
+            return None      # a part's own moves into stage 4 (T13, QA_PASSED) and inside it are allowed (owner 28-11 00:21)
+    if not (_is_qa_entry(kind, body) or kind in OUT_OF_4_REFUSED):
+        return None
     mine = [e for e in entries if str(e.get("epic")) == ticket]
     if not mine and not (isinstance(title, str) and _EPIC_TITLE.match(title)):
         return None
