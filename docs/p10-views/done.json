@@ -1,129 +1,125 @@
 {
-  "phase": "P10",
-  "contract": "docs/implementation-plan.md, P10, Done; one missed item fails the phase",
-  "rule": "only passes and checked change; an item is never edited or removed",
-  "items": [
-    {
-      "id": "D1",
-      "what": "views_check.py exits 0 on the new source (views just built from the ledger database)",
-      "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_views_check_on_the_new_source",
-      "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-      "passes": true,
-      "checked": {
-        "head": "a14da49",
-        "at": "27-11-2026 17:05 Dubai",
-        "output": "checked by the P7 lead (not the builder): `python3 -m unittest tests.test_p10_views -k test_views_check_on_the_new_source` on a14da49 via loadgate: 'Ran 1 test in 0.498s OK'; whole tests.test_p10_views: 'Ran 8 tests in 2.540s OK'. The test writes a ledger database through dume.Gateway (22 synthetic tickets), runs views_build.build_all, then runs views_check.py as a subprocess: exit 0, no FAIL. LIMIT: the ledger content is a test fixture, not the live ledger.",
-        "reason": ""
-      }
-    },
-    {
-      "id": "D2",
-      "what": "a side-by-side of 20 rows shows the same fields, against a fixture of the old view shape taken from facts_build.py, not against live data",
-      "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_side_by_side_of_20_rows",
-      "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-      "passes": true,
-      "checked": {
-        "head": "580add2d",
-        "at": "27-11-2026 20:12 Dubai",
-        "output": "Ran 1 test; OK; checked by a non-builder",
-        "reason": ""
-      }
-    },
-    {
-      "id": "D3",
-      "what": "the panel has one line per check: pass / fail / not checked, head, time, built from check results written by the real engine path (qa.ci_result, qa._env, the gateway)",
-      "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_a_real_ci_pass",
-      "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-      "passes": true,
-      "checked": {
-        "head": "580add2d",
-        "at": "27-11-2026 20:12 Dubai",
-        "output": "Ran 1 test; OK; checked by a non-builder",
-        "reason": ""
-      }
-    },
-    {
-      "id": "D4",
-      "what": "the views builder writes no board field (Status, Release) and does not touch the ledger",
-      "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_the_builder_writes_no_board",
-      "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-      "passes": true,
-      "checked": {
-        "head": "580add2d",
-        "at": "27-11-2026 20:12 Dubai",
-        "output": "Ran 1 test; OK; checked by a non-builder",
-        "reason": ""
-      }
-    },
-    {
-      "id": "D5",
-      "what": "a side-by-side against the REAL old release.json of the tower (~/wo/web/data/release.json)",
-      "command": "none: not reachable from a build box",
-      "expected": "not built or not reachable: no command yet",
-      "passes": false,
-      "checked": null
-    },
-    {
-      "id": "D6",
-      "what": "release rows carry owner / pr / release from the real ledger",
-      "command": "cd engine && python3 -m unittest tests.test_p10_d6_release_pr tests.test_p10_d6_seed_fields",
-      "expected": "OK, 0 failures, 0 errors, Ran 12 tests (6 + 6). LIMIT: the writers' real shapes (cli plan, collector envelope, seed) are used, not a copy of the tower's real ledger; a row with no such event says not checked",
-      "passes": false,
-      "checked": null
-    },
-    {
-      "id": "D7",
-      "what": "the board_status section is filled from the mirror's record",
-      "command": "cd engine && python3 -m unittest tests.test_p10_board_mirror tests.test_p10_d7_mirror_executor",
-      "expected": "OK, 0 failures, 0 errors, Ran 63 tests (10 + 53). LIMIT: a fake Dum-E transport, no network and no real board write; the live mirror run is not covered",
-      "passes": false,
-      "checked": null
-    },
-    {
-      "id": "D8",
-      "what": "something runs views_build.py on the tower and a page reads the new files",
-      "command": "none: nothing calls views_build.py or views_check.py --db outside its tests (grep of the repo)",
-      "expected": "not built or not reachable: no command yet",
-      "passes": false,
-      "checked": null
-    },
-    {
-      "id": "D9",
-      "what": "merge and hold events of today's engine in the panel (MERGE_DEQUEUED, MERGE_INTERRUPTED, hold in history)",
-      "command": "cd engine && python3 -m unittest tests.test_p10_k4_fresh_27_11 -k test_d9",
-      "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-      "passes": true,
-      "checked": {
-        "head": "beae77e",
-        "at": "27-11-2026 19:15 Dubai",
-        "output": "Ran 1 test, OK"
-      }
-    },
-    {
-      "id": "D10",
-      "what": "a hold recorded by the engine shows in the panel's history (who, when, from/to work state)",
-      "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_a_real_hold_shows_in_history",
-      "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-      "passes": true,
-      "checked": {
-        "head": "580add2d",
-        "at": "27-11-2026 20:12 Dubai",
-        "output": "Ran 1 test; OK; checked by a non-builder",
-        "reason": ""
-      }
-    },
-    {
-      "id": "D11",
-      "what": "release rows carry the owner from the engine's claim events (BUILD_ENTRY_CHECKED pass, BUILD_REASSIGNED), kept after QA",
-      "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_the_owner_of_a_passed_entry_check",
-      "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-      "passes": true,
-      "checked": {
-        "head": "580add2d",
-        "at": "27-11-2026 20:12 Dubai",
-        "output": "Ran 1 test; OK; checked by a non-builder",
-        "reason": ""
-      }
+ "phase": "P10",
+ "contract": "docs/implementation-plan.md, P10, Done; one missed item fails the phase",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "D1",
+   "what": "views_check.py exits 0 on the new source (views just built from the ledger database)",
+   "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_views_check_on_the_new_source",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+      "head": "a14da49",
+      "at": "27-11-2026 17:05 Dubai",
+      "output": "checked by the P7 lead (not the builder): `python3 -m unittest tests.test_p10_views -k test_views_check_on_the_new_source` on a14da49 via loadgate: 'Ran 1 test in 0.498s OK'; whole tests.test_p10_views: 'Ran 8 tests in 2.540s OK'. The test writes a ledger database through dume.Gateway (22 synthetic tickets), runs views_build.build_all, then runs views_check.py as a subprocess: exit 0, no FAIL. LIMIT: the ledger content is a test fixture, not the live ledger.",
+      "reason": ""
     }
-  ]
+  },
+  {
+   "id": "D2",
+   "what": "a side-by-side of 20 rows shows the same fields, against a fixture of the old view shape taken from facts_build.py, not against live data",
+   "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_side_by_side_of_20_rows",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+      "head": "580add2d",
+      "at": "27-11-2026 20:12 Dubai",
+      "output": "Ran 1 test; OK; checked by a non-builder",
+      "reason": ""
+    }
+  },
+  {
+   "id": "D3",
+   "what": "the panel has one line per check: pass / fail / not checked, head, time, built from check results written by the real engine path (qa.ci_result, qa._env, the gateway)",
+   "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_a_real_ci_pass",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+      "head": "580add2d",
+      "at": "27-11-2026 20:12 Dubai",
+      "output": "Ran 1 test; OK; checked by a non-builder",
+      "reason": ""
+    }
+  },
+  {
+   "id": "D4",
+   "what": "the views builder writes no board field (Status, Release) and does not touch the ledger",
+   "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_the_builder_writes_no_board",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+      "head": "580add2d",
+      "at": "27-11-2026 20:12 Dubai",
+      "output": "Ran 1 test; OK; checked by a non-builder",
+      "reason": ""
+    }
+  },
+  {
+   "id": "D5",
+   "what": "a side-by-side against the REAL old release.json of the tower (~/wo/web/data/release.json)",
+   "command": "none: not reachable from a build box",
+   "expected": "OK, 0 failures, 0 errors, Ran 12 tests (6 + 6). LIMIT: the writers' real shapes (cli plan, collector envelope, seed) are used, not a copy of the tower's real ledger; a row with no such event says not checked",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D6",
+   "what": "release rows carry owner / pr / release from the real ledger",
+   "command": "cd engine && python3 -m unittest tests.test_p10_d6_release_pr tests.test_p10_d6_seed_fields",
+   "expected": "OK, 0 failures, 0 errors, Ran 63 tests (10 + 53). LIMIT: a fake transport, no network and no real board write; the live mirror run is not covered",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D7",
+   "what": "the board_status section is filled from the mirror's record",
+   "command": "cd engine && python3 -m unittest tests.test_p10_board_mirror tests.test_p10_d7_mirror_executor",
+   "expected": "not built or not reachable: no command yet",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D8",
+   "what": "something runs views_build.py on the tower and a page reads the new files",
+   "command": "none: nothing calls views_build.py or views_check.py --db outside its tests (grep of the repo)",
+   "expected": "not built or not reachable: no command yet",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D9",
+   "what": "merge and hold events of today's engine in the panel (MERGE_DEQUEUED, MERGE_INTERRUPTED, hold in history)",
+   "command": "cd engine && python3 -m unittest tests.test_p10_k4_fresh_27_11 -k test_d9",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {"head": "beae77e", "at": "27-11-2026 19:15 Dubai", "output": "Ran 1 test, OK"}
+  },
+  {
+   "id": "D10",
+   "what": "a hold recorded by the engine shows in the panel's history (who, when, from/to work state)",
+   "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_a_real_hold_shows_in_history",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+      "head": "580add2d",
+      "at": "27-11-2026 20:12 Dubai",
+      "output": "Ran 1 test; OK; checked by a non-builder",
+      "reason": ""
+    }
+  },
+  {
+   "id": "D11",
+   "what": "release rows carry the owner from the engine's claim events (BUILD_ENTRY_CHECKED pass, BUILD_REASSIGNED), kept after QA",
+   "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_the_owner_of_a_passed_entry_check",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+      "head": "580add2d",
+      "at": "27-11-2026 20:12 Dubai",
+      "output": "Ran 1 test; OK; checked by a non-builder",
+      "reason": ""
+    }
+  }
+ ]
 }
