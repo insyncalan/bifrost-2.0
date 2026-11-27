@@ -8,40 +8,40 @@
    "what": "seven Dubai days, every hour run with exit 0 and nothing unexplained or unread, are clean (exit 0)",
    "command": "cd engine && python3 -m unittest tests.test_p11_clean_days -k test_seven_days_every_hour_run",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 12:54 head 4ca7f94 (the reader of PR 56 ran this command alone: OK; read again 12:56 by the second reader: Ran 1 test, OK)"
   },
   {
    "id": "S2",
    "what": "one unexplained difference or one failed read makes its day not clean (exit 1)",
    "command": "cd engine && python3 -m unittest tests.test_p11_clean_days -k test_one_unexplained_diff_or_one_unread_hour",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 12:54 head 4ca7f94 (the reader of PR 56 ran this command alone: OK; read again 12:56 by the second reader: Ran 1 test, OK)"
   },
   {
    "id": "S3",
    "what": "an hour the clock did not run, or ran with another exit, makes its day not clean; with no run lines no day is clean",
    "command": "cd engine && python3 -m unittest tests.test_p11_clean_days -k test_an_hour_the_clock_did_not_run",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 12:54 head 4ca7f94 (the reader of PR 56 ran this command alone: OK; read again 12:56 by the second reader: Ran 1 test, OK)"
   },
   {
    "id": "S4",
    "what": "a file or a date that cannot be read is exit 2 and nothing is printed",
    "command": "cd engine && python3 -m unittest tests.test_p11_clean_days -k test_what_cannot_be_read",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 12:54 head 4ca7f94 (the reader of PR 56 ran this command alone: OK; read again 12:56 by the second reader: Ran 1 test, OK)"
   },
   {
    "id": "S5",
    "what": "rollback drill on a scratch ledger: the kept ledger file and its backup file put back give the checksum of before and selfcheck, verify-backup, rebuild exit 0; the ledger file alone fails verify-backup",
    "command": "cd engine && python3 -m unittest tests.test_p11_clean_days -k test_the_copy_put_back",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "27-11-2026 12:54 head 4ca7f94 (the reader of PR 56 ran this command alone: OK; read again 12:56 by the second reader: Ran 1 test, OK)"
   },
   {
    "id": "S6",
