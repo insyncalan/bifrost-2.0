@@ -38,7 +38,7 @@ class D7(unittest.TestCase):
     def put(self, ticket, kind, stage=None, **body):
         gw = self.dume.Gateway(self.db, now=lambda: NOW, backup=False, catch_up=False)
         try:
-            self.n[ticket] = self.n.get(ticket, 0) + 1
+            self.n[ticket] = gw.last_seq(ticket) + 1
             env = {"ticket": ticket, "seq": self.n[ticket], "source": "engine", "source_id": f"{ticket}-{self.n[ticket]}-{kind}", "event": dict(body, kind=kind), "actor": "dume-bot", "role": "Engine", "ts": T0}
             if stage is not None:
                 env["stage"] = stage
