@@ -54,8 +54,7 @@ class FeatureChange(unittest.TestCase):
         code, out = self.run_cmd("1712", "--by", "Merge specialist", "--reason", "needs a new setting", "--db", self.path, "--head", H)
         self.assertEqual(code, 0, out)
         self.assertIn("DRY RUN", out)
-        self.assertIn("Wanda", out)
-        self.assertIn("Alan", out)
+        self.assertIn("the lead and the owner", out)
         self.assertEqual(self.outbox(), 0)
 
     def test_2_apply_queues_one_envelope_and_the_replay_holds_the_row(self):
@@ -86,8 +85,8 @@ class FeatureChange(unittest.TestCase):
         cases = {
             "empty reason": ["1712", "--by", "Merge specialist", "--reason", "  "] + base,
             "no reason": ["1712", "--by", "Merge specialist"] + base,
-            "a person's name": ["1712", "--by", "Thor", "--reason", "x"] + base,
-            "a decider role": ["1712", "--by", "Alan", "--reason", "x"] + base,
+            "a person's name": ["1712", "--by", "someone", "--reason", "x"] + base,
+            "a decider role": ["1712", "--by", "owner", "--reason", "x"] + base,
             "no row number": ["abc", "--by", "Merge specialist", "--reason", "x"] + base,
             "row not in the ledger": ["9999", "--by", "Merge specialist", "--reason", "x"] + base,
             "row not in Rework": ["1800", "--by", "Merge specialist", "--reason", "x"] + base,

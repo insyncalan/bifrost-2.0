@@ -1,16 +1,16 @@
 """P7-07: the entry point for FEATURE_CHANGE_NEEDED (design, "Ready to Merge - Rework lane"): the specialist reports that the fix needs a real feature change.
   python3 -m bifrost.feature_change_cmd ROW --by ROLE --reason TEXT --db LEDGER [--head SHA] [--apply]
 Calls rework.feature_change_needed. Dry run is the default and writes nothing; with --apply the FEATURE_CHANGE_NEEDED envelope is put in the outbox of the ledger file
-(dume.queue_out, as the sweep does); the replay takes it in and the engine holds the row (T23). The alert line (to Wanda and Alan) is printed.
+(dume.queue_out, as the sweep does); the replay takes it in and the engine holds the row (T23). The alert line (to the lead and the owner) is printed.
 Exit: 0 done, dry run or already queued; 1 refused (nothing written); 2 ledger not readable (NOT CHECKED, nothing written)."""
 import hashlib
 import sys
 import time
 
 from . import dume, rework, sweep
-from .roles import is_ledger_role
 
-REPORTERS = ("Merge specialist", "Jarvis")        # design: the merge specialist reports; Jarvis is its backup. Deciders (Wanda, Alan) do not report to themselves.
+REPORTERS = ("Merge specialist", "delegate")      # design: the merge specialist reports; "delegate" (its backup) is a string chosen here, not a ledger role: OPEN QUESTION which role signs
+DECIDER_ROLES = ("lead", "owner")                 # who is told, and who decides; they do not report to themselves
 VALUED = ("--by", "--reason", "--db", "--head")
 
 
@@ -23,7 +23,7 @@ def run(argv, now=None):
     if len(plain) != 1 or not plain[0].isdigit():
         return 1, ["REFUSED: feature-change takes the row number (digits) first"]
     row, by, why, head = plain[0], o.get("--by", ""), (o.get("--reason") or "").strip(), o.get("--head")
-    if by not in REPORTERS or not is_ledger_role(by):
+    if by not in REPORTERS:
         return 1, ["REFUSED: --by must be a role word, one of: %s" % ", ".join(REPORTERS)]
     if not why:
         return 1, ["REFUSED: --reason must say why the fix needs a feature change"]
@@ -44,15 +44,15 @@ def run(argv, now=None):
     if (st[0], st[1]) != (4, "rework"):
         return 1, ["REFUSED: row %s is not in Ready to Merge - Rework (stage %s, %s)" % (row, st[0], st[1])]
     ev, alert = rework.feature_change_needed(row, head, why)
-    line = "row %s FEATURE_CHANGE_NEEDED by %s: hold; alert to %s: %s" % (row, by, " and ".join(alert["to"]), why)
+    line = "row %s FEATURE_CHANGE_NEEDED by %s: hold; alert to the %s: %s" % (row, by, " and the ".join(DECIDER_ROLES), why)
     if "--apply" not in o:
         return 0, ["DRY RUN " + line + ". Nothing written; add --apply to queue."]
     ts = int(now or time.time())
-    body = {"kind": ev["type"], "why": ev["why"]}
+    body = {"kind": ev["type"], "why": ev["why"], "reported_by": by}
     if head:
         body["head_sha"] = head
     env = {"ticket": row, "source": "feature-change", "source_id": "%s-%s-%s" % (row, (head or "nohead")[:8], hashlib.sha256(why.encode()).hexdigest()[:10]),
-           "event": body, "actor": "dume-bot", "role": by, "ts": ts}
+           "event": body, "actor": "dume-bot", "role": "Merge specialist", "ts": ts}
     if head:
         env["head"] = head
     try:
