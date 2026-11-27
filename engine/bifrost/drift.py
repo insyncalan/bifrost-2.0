@@ -5,6 +5,7 @@ never a pass. Dum-E does the reading and the writing; this module only compares.
 LIMITS: a card that is not on the board yet gets one BOARD_SET order per field: Dum-E must add the card (not built here). The real board read (project #3, GraphQL then REST) and the GitHub read are the caller's part (Dum-E transport, P1); nothing here ran against a real board or Keeper."""
 import json
 import os
+import re
 
 from .dume import event_id
 
@@ -13,6 +14,7 @@ with open(_RULES, encoding="utf-8") as _f:
     STATUS = {k: v for k, v in json.load(_f)["states"].items() if k != "none"}      # ledger stage -> the board's Status text ("2" -> "2 Build")
 DRILLS = ("release_cut", "force_push", "revert", "hand_merge")      # the plan: the 7 days include one of each (a drill if none occurs)
 CLEAN_DAYS = 7
+REAL_RELEASE = re.compile(r"^\d+(\.\d+)+$")      # 1.3, 1.3.6 ...: the same rule as the importer and the seed
 
 
 def _hour(now):
@@ -37,6 +39,8 @@ def board_vs_ledger(board, ledger, now):
             fixes.append({"kind": "BOARD_SET", "ticket": ticket, "field": field, "value": want[field], "key": key})
             log.append({"key": key, "ticket": ticket, "field": field, "board": have, "ledger": want[field], "action": "board fixed", "explained": False, "hour": _hour(now)})
     for ticket in sorted(set(board) - set(ledger)):
+        if not REAL_RELEASE.match(str((board[ticket] or {}).get("release") or "").strip()):
+            continue                                      # Wanda 27-11 09:46: a card with no real release (blank, backlog) is not tracked by the ledger: no alert
         alerts.append({"to": ["Wanda"], "ticket": ticket, "key": f"drift:{ticket}:no-ledger-row", "why": "a board card has no ledger row: left as it is, a person must look"})
         log.append({"key": f"drift:{ticket}:no-ledger-row", "ticket": ticket, "field": "card", "board": board[ticket].get("status"), "ledger": None, "action": "alert", "explained": False, "hour": _hour(now)})
     return {"checked": True, "diffs": diffs, "fixes": fixes, "alerts": alerts, "log": log}

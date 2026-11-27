@@ -58,7 +58,7 @@ class Job(unittest.TestCase):
         self.assertEqual((len(self.out), len(self.lines())), (n_out, n_log))
 
     def test_1b_a_board_card_with_no_ledger_row_is_alerted_once_not_every_hour(self):
-        t = Transport({"1712": {"status": "2 Build", "release": None}, "9999": {"status": "2 Build", "release": None}}, [])
+        t = Transport({"1712": {"status": "2 Build", "release": None}, "9999": {"status": "2 Build", "release": "1.4"}}, [])
         for hour in (0, 1, 2):
             self.run_hour(t, hour=hour)
         self.assertEqual([a["ticket"] for a in self.out if a.get("kind") == "ALERT"], ["9999"])
