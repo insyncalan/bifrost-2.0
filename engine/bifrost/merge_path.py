@@ -27,3 +27,12 @@ def engine_events(events):
             out.append({"type": "MERGED", "ticket": e.get("ticket"), "head_sha": e["head_sha"], "merge_sha": e.get("evidence"), "tested_sha": e["head_sha"] if tested else None,
                         "actor": e.get("actor"), "time": e.get("time"), "outside_pipeline": bool(e.get("outside_pipeline")) or not tested, "sha_mismatch": not tested})
     return out
+
+
+def queue_order(ticket, pr, head_sha, state, held):
+    """The engine's order to Dum-E: put the `queue` label on the PR. One per (ticket, head): `held` holds the keys already ordered, so the same head is never ordered twice
+    and a fixed head (after Rework) is. Only a ticket in stage 4 that is not on hold gets one. -> order dict or None."""
+    key = "queue:%s:%s" % (ticket, head_sha)
+    if state.get("state") != "4" or state.get("work") != "active" or key in held:
+        return None
+    return {"kind": "QUEUE_LABEL", "ticket": ticket, "pr": pr, "head_sha": head_sha, "label": "queue", "key": key}
