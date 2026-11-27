@@ -108,6 +108,15 @@ class Seed(unittest.TestCase):
         self.assertIn("REFUSED row 1001", out.getvalue())
         self.assertEqual(self.tickets(), {})
 
+    def test_4e_the_documented_command_python_m_bifrost_seed_runs_and_says_so(self):
+        import subprocess
+        p = subprocess.run([sys.executable, "-m", "bifrost.seed", self.src, "--ledger", self.db], capture_output=True, text=True, cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("DRY RUN 3 rows read", p.stdout)
+        self.assertFalse(os.path.exists(self.db))
+        p = subprocess.run([sys.executable, "-m", "bifrost.seed"], capture_output=True, text=True, cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        self.assertEqual((p.returncode, "usage" in p.stdout), (2, True))
+
     def test_5_unreadable_input_exits_2_and_writes_nothing(self):
         for body in ("not json", json.dumps({"at": 1}), json.dumps({"rows": "x"})):
             with open(self.src, "w") as f:

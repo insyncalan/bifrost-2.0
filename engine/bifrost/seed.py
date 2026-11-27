@@ -128,3 +128,7 @@ def main(argv=None, out=print, now=time.time):
     if not apply:
         out("Nothing written; add --apply to write %s." % ledger)
     return 1 if refused else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
