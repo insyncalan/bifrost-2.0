@@ -13,7 +13,9 @@ same second has the same id. The number of named tests (the design says 10 to 15
 import json
 import os
 import re
+import sqlite3
 import subprocess
+import sys
 
 from . import sweep as _sweep
 
@@ -265,3 +267,73 @@ def round_limit(ticket, events, build, ts):
     if rounds < ROUNDS:
         return None
     return _env(ticket, f"{ticket}:round-limit:{build}", ts, {"kind": "BUILD_ROUND_LIMIT_HIT", "rounds": rounds, "to": ["Jarvis", "Wanda"]})
+
+
+def _rounds(ledger, ticket, env):
+    """-> (the ticket's event bodies since its branch was cut, with this one last; what names this build). An event of the same id already in the ledger is not counted twice."""
+    from . import dume
+    con = _sweep.open_read_only(ledger)
+    try:
+        cut = con.execute("SELECT id FROM event_log WHERE ticket = ? AND kind = 'BRANCH_CREATED' ORDER BY id DESC LIMIT 1", (ticket,)).fetchone()
+        rows = con.execute("SELECT body FROM event_log WHERE ticket = ? AND id > ? AND event_id != ? ORDER BY id", (ticket, cut["id"] if cut else 0, dume.event_id(env))).fetchall()
+    finally:
+        con.close()
+    return [json.loads(r["body"]) for r in rows] + [env["event"]], cut["id"] if cut else 0
+
+
+def main(argv=None):
+    """python3 -m bifrost.build <ledger file> entry|exit <facts file> [--now SECONDS] [--pre-ci FOLDER] [--queue]: one check, from a JSON file of gathered facts
+    (the keys entry_check and exit_check read; entry also needs main_sha, the latest main). Prints the envelopes for Dum-E, one a line. Exit 0 = passed,
+    1 = refused (the envelope says why), 2 = it could not run. --pre-ci: the pre-CI record of exactly this head is read from that folder (exit only; it replaces a
+    pre_ci in the file). A refused exit that is the third failed round of this build adds BUILD_ROUND_LIMIT_HIT. --queue: each envelope is put in the outbox of
+    the ledger file, where `python3 -m bifrost.dume <ledger file> replay` takes it in; without it nothing is written."""
+    import time
+    args, opts, plain = list(sys.argv[1:] if argv is None else argv), {}, []
+    while args:
+        a = args.pop(0)
+        if a in ("--now", "--pre-ci") and args:
+            opts[a] = args.pop(0)
+        elif a == "--queue":
+            opts[a] = True
+        else:
+            plain.append(a)
+    try:
+        if len(plain) != 3 or plain[1] not in ("entry", "exit") or ("--pre-ci" in opts and plain[1] != "exit"):
+            raise ValueError("usage: python3 -m bifrost.build <ledger file> entry|exit <facts file> [--now SECONDS] [--pre-ci FOLDER] [--queue]")
+        ledger, what = plain[0], plain[1]
+        if not os.path.isfile(ledger):
+            raise ValueError(f"the ledger file {ledger} is not there")
+        with open(plain[2], encoding="utf-8") as fh:
+            f = json.load(fh)
+        if not isinstance(f, dict):
+            raise ValueError("the facts file must hold a JSON object")
+        now = int(opts["--now"]) if "--now" in opts else int(time.time())
+        if what == "entry":
+            if not (isinstance(f.get("ticket"), dict) and f["ticket"].get("id")) or not _sha(f.get("main_sha")):
+                raise ValueError("entry facts need ticket.id and main_sha (the full sha of the latest main)")
+            check = entry_check(dict(f, now=now))
+            envs = entry_envelopes(f["ticket"]["id"], check, f["main_sha"], now)
+        else:
+            if not f.get("ticket") or not _sha(f.get("head")):
+                raise ValueError("exit facts need ticket and head (the full sha the done signal names)")
+            if "--pre-ci" in opts:
+                f = dict(f, pre_ci=pre_ci_record(opts["--pre-ci"], f["head"]))
+            check = exit_check(f)
+            envs = [exit_envelope(f["ticket"], check, f["head"], now)]
+            if check["result"] == "fail":
+                events, cut = _rounds(ledger, str(f["ticket"]), envs[0])
+                limit = round_limit(str(f["ticket"]), events, cut, now)
+                envs += [limit] if limit else []
+        for env in envs:
+            if opts.get("--queue"):
+                from . import dume
+                dume.queue_out(ledger, env, now)
+            print(json.dumps(env, sort_keys=True, ensure_ascii=False))
+    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as e:
+        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    return 0 if check["result"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
