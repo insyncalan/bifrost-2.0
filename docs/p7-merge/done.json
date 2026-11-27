@@ -155,6 +155,14 @@
    "passes": false,
    "checked": null,
    "real_run": "draft clark#2510 (head cdaca924, branch mergify/merge-queue/*), run recorded in ~/ag/handover/d1-real-27-11/commit_checks_cdaca924.out: ten Ubuntu 3.x shards 1/10..10/10 all success (started 08:49:53Z, last finished 09:14:19Z), Mac shards and Mac smoke 'skipped', 'Tests passed' success 09:14:26Z, Scan failure 08:50:10Z (not required). Merged 09:14:52Z."
+  },
+  {
+   "id": "P7-02",
+   "what": "the engine orders the queue label and records the order in the ledger with the Dum-E request; Dum-E adds the label, the engine adds nothing itself (outbox row only, nothing sent offline)",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_02_queue_label",
+   "expected": "OK, 8 tests, 0 failures, 0 errors (QUEUE_LABEL_ORDERED with the label-add request, one order per ticket and head, none for Rework/hold/other stage). LIMIT: offline; the real Dum-E adding the label on a live PR is not covered.",
+   "passes": false,
+   "checked": null
   }
  ]
 }
