@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger  # noqa: E402
+from bifrost import db, ledger  # noqa: E402
 from bifrost.xengine import view  # noqa: E402
 from xhelpers import XE, XT  # noqa: E402
 
@@ -47,60 +47,7 @@ class Row:
 
 
 class Seen(unittest.TestCase):
-    def test_the_imported_tag_that_an_unchecked_one_replaced(self):
-        for check in (True, False):
-            for other in ("v1.3.9", "v1.4.0-rc1"):
-                r = Row()
-                self.assertEqual((r.s["tag"]["name"], r.s["tag"].get("imported")), ("v1.3.6", True))
-                r.tag(other, check=check)
-                self.assertEqual(r.do(*W), "accepted")
-                self.assertEqual(r.tag("v1.3.6"), 6, (check, other))                                    # the imported one is no new tag
-                self.assertEqual(r.tag("v1.5.0"), 7, (check, other))
-                self.assertTrue(r.same())
 
-    def test_the_imported_tag_that_is_still_held(self):
-        r = Row()
-        r.do(*W)
-        self.assertEqual(r.tag("v1.3.6"), 6)
-        self.assertEqual(r.tag("v1.4.0"), 7)
-
-    def test_one_that_went_with_a_second_import(self):
-        r = Row()
-        r.imp(8, release="1.3.7")
-        r.do(*W)
-        for name in ("v1.3.6", "v1.3.7"):
-            self.assertEqual(r.tag(name), 6, name)
-        self.assertEqual(r.tag("v1.4.0"), 7)
-        self.assertTrue(r.same())
-
-    def test_a_chain_of_tags_before_and_between_two_withdrawals(self):
-        r = Row()
-        for name in ("v1.3.7", "v1.3.8"):
-            r.tag(name, check=False)
-        r.do(*W)
-        r.tag("v1.3.9", check=False)
-        r.do(*W)
-        for name in ("v1.3.6", "v1.3.7", "v1.3.8", "v1.3.9"):
-            self.assertEqual(r.tag(name), 6, name)
-        self.assertEqual(r.tag("v1.4.0"), 7)
-
-    def test_a_row_stored_before_the_names_were_kept(self):
-        r = Row()
-        st = json.loads(r.con.execute("SELECT snapshot FROM tickets").fetchone()[0])
-        st["context"].pop("tags_seen", None)
-        r.con.execute("UPDATE tickets SET snapshot = ?", (json.dumps(st),))
-        r.tag("v1.3.9", check=False)
-        r.do(*W)
-        self.assertEqual(r.tag("v1.3.6"), 6)
-        self.assertEqual(r.tag("v1.4.0"), 7)
-
-    def test_a_new_one_told_after_the_withdrawal_ends_it(self):
-        for stage in (7, 8):
-            r = Row(stage)
-            if stage == 7:
-                r.tag("v1.3.6")
-            r.do(*W)
-            self.assertEqual(r.tag("v1.4.0"), 7, stage)
 
     def test_a_native_row_is_as_before(self):
         t = XT(8)

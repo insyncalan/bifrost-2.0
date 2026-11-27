@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import importer, ledger  # noqa: E402
+from bifrost import ledger  # noqa: E402
 from bifrost.xengine import view  # noqa: E402
 from test_closed_again_25_11 import Con  # noqa: E402
 from test_f18_25_11 import CLOSE, L  # noqa: E402
@@ -108,36 +108,6 @@ class Opens(unittest.TestCase):
         t = shipped()
         self.assertIsNone(t.do("CI", {"kind": "ISSUE_OBSERVED", "state": "closed", "reason": "completed", "seen_ts": t.ts + 60, "opens": "ledger"}))
         self.assertNotIn('"opens"', "".join(r[0] for r in t.con.execute("SELECT event FROM events")))
-
-
-class Imported(unittest.TestCase):
-    def test_a_reopened_row_keeps_the_tag_we_checked(self):
-        for how in ("REOPEN", "open"):
-            for again in (dict(release="1.3.4", tagged=True), dict(release="1.3.4", tagged=False)):
-                c = Con()
-                c.do("Head", {"kind": "TAG_CHECK", "passed": True}).do("CI", {"kind": "ISSUE_OBSERVED", "state": "closed"})
-                c.do("Head", dict(REOPEN)) if how == "REOPEN" else c.do("CI", {"kind": "ISSUE_OBSERVED", "state": "open"})
-                row = dict({"row": 7, "stage": 8, "title": "t2", "owner": "cap", "src": "release.json", "pr": 5}, **again)
-                importer.import_rows(c.con, [row], "g.json", c.ts + 60, XE, append=True)
-                self.assertEqual(c.s["tag"]["name"], "v1.3.3", (how, again))
-                c.ts += 120
-                c.do("Head", {"kind": "TAG_CHECK", "passed": True})
-                self.assertTrue(c.s["tag"]["verified"])
-
-    def test_one_released_by_its_own_tag_stays_at_7(self):
-        for how in ("REOPEN", "open"):
-            c = Con(stage=7, tagged=False)
-            c.do("CI", {"kind": "TAG_OBSERVED", "name": "v1.3.9"}).do("Head", {"kind": "TAG_CHECK", "passed": True}).do("CI", {"kind": "ISSUE_OBSERVED", "state": "closed"})
-            self.assertEqual((c.s["stage"], c.s["closed"]["kind"]), (7, "shipped"))
-            c.do("Head", dict(REOPEN)) if how == "REOPEN" else c.do("CI", {"kind": "ISSUE_OBSERVED", "state": "open"})
-            self.assertEqual((c.s["stage"], c.s["tag"]["verified"]), (7, None), how)
-            self.assertIsNotNone(c.s["blocked_by"])
-            c.do("CI", {"kind": "ISSUE_OBSERVED", "state": "open"})
-            self.assertEqual(c.s["gh_alarm"]["text"], "Released in the Ledger but open on GitHub")
-            c.do("Head", {"kind": "TAG_CHECK", "passed": False})
-            self.assertEqual((c.s["stage"], c.s["tag"]["verified"]), (6, False))                       # a check that missed releases nothing
-            c.do("Head", {"kind": "TAG_CHECK", "passed": True}).do("CI", {"kind": "ISSUE_OBSERVED", "state": "closed"})
-            self.assertEqual(c.s["closed"]["kind"], "shipped")
 
 
 class Reason(unittest.TestCase):

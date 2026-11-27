@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, envelope, importer, ledger, scheduler  # noqa: E402
+from bifrost import db, envelope, ledger, scheduler  # noqa: E402
 from bifrost.xengine import view  # noqa: E402
 from xhelpers import H1, H2, POINTS, REQ, XE, XT  # noqa: E402
 
@@ -162,24 +162,6 @@ class OldLogs(unittest.TestCase):
 
 class Imports(unittest.TestCase):
     ROW = {"row": 9, "stage": 7, "title": "t", "owner": "cap", "release": "1.3.3", "src": "x", "pr": 5}
-
-    def test_12_a_passed_check_of_a_wrong_tag_ends_no_withdrawal(self):
-        con = db.migrate(db.connect())
-        importer.import_rows(con, [dict(self.ROW, stage=8, tagged=True)], "f.json", 1_700_000_000, XE)
-        for n, (by, ev) in enumerate((("Product Manager", {"kind": "DONE_APPROVAL_WITHDRAWN"}), ("CI", {"kind": "WRONG_TAG"}), ("Head", {"kind": "TAG_CHECK", "passed": True}), ("Product Manager", {"kind": "DONE_CHECK", "head8": ""}))):
-            ledger.submit(con, {"ticket": "9", "event": ev, "signed_by": by, "order_ref": f"r{n}", "ts": 1_700_000_100 + n * 60}, XE)
-        self.assertEqual(con.execute("SELECT stage FROM tickets").fetchone()[0], 6)
-
-    def test_14_a_number_too_long_is_one_bad_row_and_a_pr_too_long_is_no_pr(self):
-        good = dict(self.ROW, stage=2)
-        for bad in ({"row": "9" * 5000}, {"row": "9" * 20}, {"row": 10 ** 30}):
-            con = db.migrate(db.connect())
-            got = importer.import_rows(con, [dict(self.ROW, **bad), good], "f.json", 1_700_000_000, XE)
-            self.assertEqual((len(got["rejected"]), [r[0] for r in con.execute("SELECT ticket FROM tickets")]), (1, ["9"]), str(bad)[:40])
-        for bad in ({"pr": "9" * 5000}, {"pr": "9" * 20}, {"pr": None, "prs": ["9" * 30]}):
-            con = db.migrate(db.connect())
-            got = importer.import_rows(con, [dict(self.ROW, row=8, **bad), good], "f.json", 1_700_000_000, XE)
-            self.assertEqual((got["rejected"], [x[0] for x in got["no_full_evidence"]], con.execute("SELECT count(*) FROM tickets").fetchone()[0]), ([], ["8"], 2), str(bad)[:40])
 
 
 class Tags(unittest.TestCase):

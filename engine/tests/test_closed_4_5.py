@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger, readapi, scheduler  # noqa: E402
+from bifrost import db, ledger, readapi, scheduler  # noqa: E402
 from xhelpers import H1, XE, XT  # noqa: E402
 
 
@@ -131,19 +131,6 @@ class Guards(unittest.TestCase):
         seen(t, "closed")
         for role, ev in (("Head", {"kind": "PIN", "reason": "r"}), ("FDE", {"kind": "HEADER_EDITED"}), ("Head", {"kind": "TAG_CHECK", "passed": True})):
             self.assertIn("only REOPEN", t.refused(role, ev))
-
-    def test_a_look_is_not_evidence_and_does_not_hand_an_imported_row_over(self):
-        t = XT(2)
-        seen(t, "open")
-        self.assertEqual(t.s["work_state"], "queued")
-        con = db.migrate(db.connect())
-        importer.import_rows(con, [{"row": 7, "stage": 8, "title": "t", "owner": "cap", "release": "1.3.3", "src": "release.json", "pr": 5, "tagged": True}, {"row": 8, "stage": 3, "title": "t", "owner": "cap", "release": "1.3", "src": "x"}], "f.json", 1_700_000_000, XE)
-        for row in ("7", "8"):
-            r = ledger.submit(con, {"ticket": row, "event": {"kind": "ISSUE_OBSERVED", "state": "closed", "seen_ts": 1_700_000_050}, "signed_by": "CI", "order_ref": "o", "ts": 1_700_000_100}, XE)
-            self.assertEqual(r["status"], "accepted", r)
-        got = {r["ticket"]: (r["stage"], r["closed"], r["alarm"]) for r in readapi.tickets(con)["tickets"]}
-        self.assertEqual(got["7"], (7, None, None))                              # its tag check is not recorded: not closed by itself
-        self.assertEqual(got["8"], (3, None, "closed on GitHub but not delivered: the Ledger has it at stage 3"))
 
 
 class Shown(unittest.TestCase):

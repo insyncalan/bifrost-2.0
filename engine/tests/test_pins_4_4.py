@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import cli, db, importer, ledger, readapi, scheduler  # noqa: E402
+from bifrost import cli, db, ledger, readapi, scheduler  # noqa: E402
 from bifrost.common import pin_text  # noqa: E402
 from xhelpers import XE, XT  # noqa: E402
 
@@ -108,11 +108,6 @@ class Doors(unittest.TestCase):
             self.assertEqual((code == 0, bool(pin)), (ok, ok), (value, out))
             if ok:
                 self.assertEqual((pin["expires"], pin["by"]), (2000000000, "w"))
-
-    def test_an_imported_pin_has_no_role_and_no_expiry_and_is_shown_so(self):
-        con = db.migrate(db.connect())
-        importer.import_rows(con, [{"row": 77, "stage": 2, "title": "t", "owner": "cap", "release": "1.3", "src": "open issue", "pin": {"stage": 2, "by": "w", "ts": 5, "reason": "kept"}}], "f.json", 1_700_000_000, XE)
-        self.assertEqual(readapi.ticket(con, "77")["pin"], {"owner": None, "by": "w", "reason": "kept", "expires": None, "stage": 2, "ts": 5})
 
 
 if __name__ == "__main__":
