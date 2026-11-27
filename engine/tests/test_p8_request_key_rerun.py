@@ -70,7 +70,7 @@ class TagReuse(unittest.TestCase):
         tower = Tower()
         for run in ("run-1", "run-2"):
             with mock.patch.dict(sys.modules, {"dume_client": tower}):
-                req = dume_steps.dume_request("jarvis", run_id=run)
+                req = dume_steps.dume_request("tester", run_id=run)
                 steps = dume_steps.DumeSteps(req, ops=("commit.get", "git.ref.create"))
                 steps.tag(SHA, "rehearsal-3")
             self.assertIn("rehearsal-3", tower.tags, run)
@@ -80,7 +80,7 @@ class TagReuse(unittest.TestCase):
     def test_one_run_asking_twice_is_one_request_to_the_tower(self):
         tower = Tower()
         with mock.patch.dict(sys.modules, {"dume_client": tower}):
-            req = dume_steps.dume_request("jarvis", run_id="run-1")
+            req = dume_steps.dume_request("tester", run_id="run-1")
             req("commit.get", {"ref": "rehearsal-3"})
             req("commit.get", {"ref": "rehearsal-3"})
         self.assertEqual(len({k for _, k in tower.sent}), 1)
