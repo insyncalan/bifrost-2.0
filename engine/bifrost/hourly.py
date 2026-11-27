@@ -16,7 +16,7 @@ from .collector import Collector, EtagPoller
 API = "https://api.github.com"
 MAX_PAGES = 50       # 5000 cards: beyond it the board is NOT CHECKED, not cut
 QUERY = ('query($owner:String!,$n:Int!,$after:String){user(login:$owner){projectV2(number:$n){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{number title} ... on PullRequest{number title}} '
-         'status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} release:fieldValueByName(name:"Release"){... on ProjectV2ItemFieldTextValue{text}}}}}}}')
+         'status:fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}} release:fieldValueByName(name:"Release"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}')
 
 
 def urllib_http(method, url, headers, data=None):
@@ -28,6 +28,11 @@ def urllib_http(method, url, headers, data=None):
         return e.code, None, None
     except (urllib.error.URLError, OSError, ValueError):      # a timeout, a refused connection, a body that is not JSON: an unread answer, never an exit with a traceback
         return 599, None, None
+
+
+def _select_name(v):
+    """A single-select field's value: {"name": ...} (GraphQL and REST); a bare string is taken as it is. Project #3's Release is a single-select (Jarvis, real read 27-11)."""
+    return v.get("name") if isinstance(v, dict) else v
 
 
 class Transport:
@@ -46,7 +51,7 @@ class Transport:
             if st != 200 or not body or body.get("errors"):
                 raise OSError("graphql status %s" % st)
             items = body["data"]["user"]["projectV2"]["items"]
-            out += [{"number": n["content"]["number"], "title": n["content"]["title"], "status": (n.get("status") or {}).get("name"), "release": (n.get("release") or {}).get("text")}
+            out += [{"number": n["content"]["number"], "title": n["content"]["title"], "status": (n.get("status") or {}).get("name"), "release": (n.get("release") or {}).get("name")}
                     for n in items["nodes"] if n.get("content")]
             if not items["pageInfo"]["hasNextPage"]:
                 return out
@@ -65,7 +70,7 @@ class Transport:
         for it in body:      # LIMIT: this field shape is read from the API docs, not from a real answer (NOT CHECKED)
             f = {x.get("name"): x.get("value") for x in it.get("fields") or []}
             c = it.get("content") or {}
-            out.append({"number": c.get("number"), "title": c.get("title"), "status": (f.get("Status") or {}).get("name"), "release": f.get("Release")})
+            out.append({"number": c.get("number"), "title": c.get("title"), "status": (f.get("Status") or {}).get("name"), "release": _select_name(f.get("Release"))})
         return out
 
     def board(self):

@@ -21,6 +21,12 @@ def _hour(now):
     return int(now) // 3600
 
 
+def board_release(v):
+    """The board's Release names are 'v1.3.6'; the ledger's are '1.3.6' (Jarvis, real read 27-11; Wanda to confirm they mean the same): one leading v is dropped before any compare."""
+    t = str(v or "").strip()
+    return t[1:] if t[:1] in ("v", "V") else t
+
+
 def board_vs_ledger(board, ledger, now):
     """board: {ticket: {"status", "release"}} or None (the read failed); ledger: {ticket: {"stage", "release", "seq"}}.
     -> {"checked", "diffs", "fixes": [board write orders], "alerts": [...], "log": [one line per diff]}. The ledger decides: only the board is changed."""
@@ -32,14 +38,16 @@ def board_vs_ledger(board, ledger, now):
         want = {"status": STATUS.get(row["stage"]), "release": row.get("release")}
         for field in ("status", "release"):
             have = (card or {}).get(field)
+            if field == "release":
+                have = board_release(have) or None
             if want[field] is None or have == want[field]:
                 continue
             key = f"drift:{ticket}:{field}:{want[field]}:{row.get('seq')}:{_hour(now)}"      # same drift in the same hour = one write (a retry); a card moved back later is fixed again (next hour, new key)
             diffs.append({"ticket": ticket, "field": field, "board": have, "ledger": want[field]})
-            fixes.append({"kind": "BOARD_SET", "ticket": ticket, "field": field, "value": want[field], "key": key})
+            fixes.append({"kind": "BOARD_SET", "ticket": ticket, "field": field, "value": ("v" + want[field]) if field == "release" else want[field], "key": key})
             log.append({"key": key, "ticket": ticket, "field": field, "board": have, "ledger": want[field], "action": "board fixed", "explained": False, "hour": _hour(now)})
     for ticket in sorted(set(board) - set(ledger)):
-        if not REAL_RELEASE.match(str((board[ticket] or {}).get("release") or "").strip()):
+        if not REAL_RELEASE.match(board_release((board[ticket] or {}).get("release"))):
             continue                                      # Wanda 27-11 09:46: a card with no real release (blank, backlog) is not tracked by the ledger: no alert
         alerts.append({"to": ["Wanda"], "ticket": ticket, "key": f"drift:{ticket}:no-ledger-row", "why": "a board card has no ledger row: left as it is, a person must look"})
         log.append({"key": f"drift:{ticket}:no-ledger-row", "ticket": ticket, "field": "card", "board": board[ticket].get("status"), "ledger": None, "action": "alert", "explained": False, "hour": _hour(now)})

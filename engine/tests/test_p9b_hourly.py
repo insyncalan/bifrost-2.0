@@ -22,14 +22,14 @@ class Http:
             return 500, None, None
         if url.endswith("/graphql"):
             return 200, None, {"data": {"user": {"projectV2": {"items": {"nodes": [
-                {"content": {"number": 2000, "title": "Row 1712 fix"}, "status": {"name": "3 Build"}, "release": {"text": "1.4"}}]}}}}}
+                {"content": {"number": 2000, "title": "Row 1712 fix"}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}}]}}}}}
         if "/pulls?" in url:
             return 200, "p", []
         return 200, "e", []        # events: nothing
 
 
 def cards(a, b):
-    return [{"content": {"number": 2000 + i, "title": "Row %d fix" % (1000 + i)}, "status": {"name": "3 Build"}, "release": {"text": "1.4"}} for i in range(a, b)]
+    return [{"content": {"number": 2000 + i, "title": "Row %d fix" % (1000 + i)}, "status": {"name": "3 Build"}, "release": {"name": "v1.4"}} for i in range(a, b)]
 
 
 class Paged(Http):
@@ -56,7 +56,7 @@ class Paged(Http):
             k = int(url.split("&page=")[1]) - 1
             if k == self.rest_bad:
                 return 500, None, None
-            return 200, None, [{"content": c["content"], "fields": [{"name": "Status", "value": {"name": "3 Build"}}, {"name": "Release", "value": "1.4"}]}
+            return 200, None, [{"content": c["content"], "fields": [{"name": "Status", "value": {"name": "3 Build"}}, {"name": "Release", "value": {"name": "v1.4"}}]}
                                for c in cards(k * 100, min(250, k * 100 + 100))]
         if "/pulls?" in url:
             self.calls.append((method, url, headers.get("Authorization"), data))
@@ -87,6 +87,20 @@ class Transports(unittest.TestCase):
                 return super().__call__(method, url, headers, data)
         t = self.make(Small(graphql_dead=True))
         self.assertEqual(len(t.board()), 30)
+
+    def test_4d_release_is_read_as_a_single_select_name_in_graphql_and_in_the_rest_failover(self):
+        q = hourly.QUERY
+        self.assertIn('release:fieldValueByName(name:"Release"){... on ProjectV2ItemFieldSingleSelectValue{name}}', q)      # project #3 Release is a single select (real read 27-11)
+        self.assertNotIn("ProjectV2ItemFieldTextValue", q)
+        self.assertEqual({c["release"] for c in self.make(Paged()).board().values()}, {"v1.4"})
+        class Small(Paged):
+            def __call__(self, method, url, headers, data=None):
+                if "/projectsV2/" in url:
+                    return 200, None, [{"content": c["content"], "fields": [{"name": "Status", "value": {"name": "3 Build"}}, {"name": "Release", "value": {"name": "v1.3.6"}}]} for c in cards(0, 30)]
+                return super().__call__(method, url, headers, data)
+        self.assertEqual({c["release"] for c in self.make(Small(graphql_dead=True)).board().values()}, {"v1.3.6"})      # the REST shape: value {"name": ...}
+        self.assertEqual(hourly._select_name({"name": "v1.3.6"}), "v1.3.6")
+        self.assertIsNone(hourly._select_name(None))
 
     def test_5_the_open_pr_list_is_paged_and_a_full_last_events_page_is_not_checked(self):
         http = Paged()

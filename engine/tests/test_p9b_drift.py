@@ -21,11 +21,21 @@ class Drift(unittest.TestCase):
         self.assertEqual(([f["ticket"] for f in extra["fixes"]], [a["ticket"] for a in extra["alerts"]]), (["1712"], ["9999"]))
 
     def test_1b_a_card_with_no_real_release_has_no_alert_but_a_real_release_has(self):
-        for rel in (None, "", "  ", "backlog", "1", "v1.4"):
-            got = drift.board_vs_ledger(dict({}, **{"8888": {"status": "2 Build", "release": rel}}), {}, NOW)
+        for rel in (None, "", "  ", "backlog", "1", "Unscheduled", "Backlog - Windows porting release"):
+            got = drift.board_vs_ledger({"8888": {"status": "2 Build", "release": rel}}, {}, NOW)
             self.assertEqual((got["alerts"], got["log"], got["fixes"]), ([], [], []), rel)
-        for rel in ("1.4", " 1.3.6 "):
+        for rel in ("1.4", " 1.3.6 ", "v1.3.6", "V1.4"):                         # the board names are 'v1.3.6' (Wanda 27-11 09:48: same as the ledger's 1.3.6)
             self.assertEqual([a["ticket"] for a in drift.board_vs_ledger({"8888": {"status": "2 Build", "release": rel}}, {}, NOW)["alerts"]], ["8888"], rel)
+
+    def test_1c_the_board_release_v1_3_6_equals_the_ledger_release_1_3_6(self):
+        ledger = {"1712": {"stage": "2", "release": "1.3.6", "seq": 4}}
+        same = drift.board_vs_ledger({"1712": {"status": "2 Build", "release": "v1.3.6"}}, ledger, NOW)
+        self.assertEqual((same["diffs"], same["fixes"]), ([], []))
+        other = drift.board_vs_ledger({"1712": {"status": "2 Build", "release": "v1.3.9"}}, ledger, NOW)
+        self.assertEqual([(d["field"], d["board"], d["ledger"]) for d in other["diffs"]], [("release", "1.3.9", "1.3.6")])
+        self.assertEqual([(f["field"], f["value"]) for f in other["fixes"]], [("release", "v1.3.6")])      # the fix is written in the board's own form
+        none = drift.board_vs_ledger({"1712": {"status": "2 Build", "release": None}}, ledger, NOW)
+        self.assertEqual([(d["field"], d["board"]) for d in none["diffs"]], [("release", None)])
 
     def test_2_a_board_that_could_not_be_read_is_not_checked_never_no_change(self):
         got = drift.board_vs_ledger(None, LEDGER, NOW)
