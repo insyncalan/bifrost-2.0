@@ -1,6 +1,6 @@
 """P11 / P9b: were the last N days of the shadow clean? Reads two files, writes nothing, calls nothing.
 
-  python3 engine/tools/clean_days_check.py --drift-log DRIFT.jsonl --until YYYY-MM-DD [--days 7] [--runs RUNS.jsonl]
+  python3 engine/tools/clean_days_check.py --drift-log DRIFT.jsonl --until YYYY-MM-DD [--days 7] [--runs RUNS.jsonl] [--a1]
 
 DRIFT.jsonl: the drift log of the hourly script (bifrost/hourly.py, bifrost/drift_job.py): one line a difference ({"hour", "explained"}) or a read that
 failed ({"hour", "line": "NOT CHECKED ..."}). RUNS.jsonl: one JSON line a run of the clock, with "now" (seconds) and "exit" (the line bifrost/tick.py
@@ -56,18 +56,46 @@ def days(drift, runs, until, n=7):
     return out
 
 
+def a1_last_24_runs(drift, runs):
+    """A1 pass rule (Human 27-11 ~22:50): the last 24 hourly runs with zero unexplained diffs. The drift lines carry "hour" (epoch hour), no run id, so a run is
+    an hour of the clock's run lines (`runs`: now, exit; two runs of one hour are one run). A clean hour writes no drift line: runs None = NOT CHECKED.
+    Window = the 24 latest run hours; drift lines of those hours are counted (a line with no "explained" is unexplained).
+    -> {"verdict": PASS | FAIL | NOT ENOUGH RUNS | NOT CHECKED, "runs", "diffs", "unexplained", "not_checked", "failed_runs"}. ValueError: a line that cannot be counted."""
+    if any(not _whole(l.get("hour")) or type(l.get("explained", False)) is not bool for l in drift):
+        raise ValueError("the drift log has a line whose hour is not a whole number or whose explained is not true or false")
+    if any(not _whole(r.get("now")) for r in runs or []):
+        raise ValueError("the run lines have a line whose now is not a whole number")
+    out = {"runs": 0, "diffs": 0, "unexplained": 0, "not_checked": 0, "failed_runs": 0}
+    if runs is None:
+        return dict(out, verdict="NOT CHECKED")
+    ok, bad = {r["now"] // 3600 for r in runs if _whole(r.get("exit")) and r["exit"] == 0}, {r["now"] // 3600 for r in runs if not (_whole(r.get("exit")) and r["exit"] == 0)}
+    window = sorted(ok | bad)[-24:]
+    out["runs"] = len(window)
+    if len(window) < 24:
+        return dict(out, verdict="NOT ENOUGH RUNS")
+    inside = [l for l in drift if window[0] <= l["hour"] <= window[-1]]
+    diffs = [l for l in inside if "line" not in l]
+    out.update(diffs=len(diffs), unexplained=len([l for l in diffs if not l.get("explained")]), not_checked=len(inside) - len(diffs), failed_runs=len(bad & set(window)))
+    if out["not_checked"]:
+        return dict(out, verdict="NOT CHECKED")
+    return dict(out, verdict="FAIL" if out["unexplained"] or out["failed_runs"] else "PASS")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="were the last N days of the shadow clean?")
     ap.add_argument("--drift-log", required=True)
     ap.add_argument("--until", required=True)
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--runs")
+    ap.add_argument("--a1", action="store_true", help="also print one line: the A1 rule (last 24 hourly runs, zero unexplained diffs); the 7-day verdict and exit are unchanged")
     try:
         a = ap.parse_args(argv)
         until = datetime.datetime.strptime(a.until, "%Y-%m-%d").date()
         if not 1 <= a.days <= 366:
             raise ValueError("--days must be 1 to 366")
-        got = days(_lines(a.drift_log), _lines(a.runs) if a.runs else None, until, a.days)
+        drift_lines, run_lines = _lines(a.drift_log), _lines(a.runs) if a.runs else None
+        got = days(drift_lines, run_lines, until, a.days)
+        a1 = a1_last_24_runs(drift_lines, run_lines) if a.a1 else None
     except SystemExit as e:
         return 0 if e.code == 0 else 2
     except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError) as e:
@@ -75,6 +103,8 @@ def main(argv=None):
         return 2
     for d in got:
         print(json.dumps(d, sort_keys=True))
+    if a1 is not None:
+        print(json.dumps({"a1_last_24_runs": a1}, sort_keys=True))
     return 0 if all(d["clean"] for d in got) else 1
 
 
