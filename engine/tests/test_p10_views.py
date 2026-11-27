@@ -347,6 +347,24 @@ class P10Views(Case):
         self.assertIn("3 of 4 rows compared", p.stdout)
         self.assertEqual(self.sbs("--old", str(po), "--new", str(pn), "--rows", "3").returncode, 0)
 
+    def test_side_by_side_old_file_holding_exactly_n_rows_and_a_short_new_view_names_the_new_view_not_the_old_file(self):
+        """Round 2 of the read of #151: 'old_rows < n' became '<= n' and nothing saw the case old rows == n."""
+        po, pn, ids = self.absent_files([], keep_new=None)
+        po, pn, ids = self.absent_files([], keep_new=sorted(self.rows(self.vb.build_release(self.db, now=T0)))[:-1])
+        n = len(ids)
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", str(n))
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("NEW view lacks rows", p.stdout)
+        self.assertNotIn("OLD file holds", p.stdout)
+        self.assertIn("%d of %d rows compared" % (n - 1, n), p.stdout)
+
+    def test_side_by_side_rows_1_is_accepted_and_compares_one_row(self):
+        """Round 2 of the read of #151: 'n < 1' became 'n < 2' and nothing asked for exactly 1 row."""
+        po, pn, ids = self.absent_files([])
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("1 rows compared, 0 with a difference", p.stdout)
+
     def test_side_by_side_is_not_checked_when_fewer_rows_were_compared_than_asked_and_never_same_on_zero_rows(self):
         """Read of #103: 0 rows compared printed 'same' and exited 0. Fewer rows than asked, or none, is exit 2 'not checked'."""
         new = self.vb.build_release(self.db, now=T0)
