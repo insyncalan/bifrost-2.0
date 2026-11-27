@@ -1,10 +1,14 @@
 """P10 D7, the board mirror executor. run(ledger, transport, now): for each ticket and board field the newest BOARD_SET order (drift.py) whose value is not already the one in state.board
 is sent once as project.field.set (requester ledger_sync, gh_dume.DumeGh.field_set); on ok it is recorded as BOARD_MIRRORED(field, value, written_ts = the transport reply time).
-An order without item_id (drift.py makes none: the board read must add it) is never sent: 'not mirrored: no item_id for <ticket>'; the item id is never the ticket number.
+An order whose item_id is not PVTI_ and letters, digits, - or _ is never sent either. An order without item_id (drift.py makes none: the board read must add it) is never sent: 'not mirrored: no item_id for <ticket>'; the item id is never the ticket number.
 A failed send records nothing (the next run sends again); an unknown field is never sent. The only board write is that op. The network is the transport's part (a fake in tests)."""
 import json
+import re
 
 from . import dume, gh_dume, sweep
+
+
+ITEM_ID = re.compile(r"PVTI_[A-Za-z0-9_-]+")      # a Projects v2 item id; anything else is never sent
 
 
 def _orders(ledger):
@@ -30,6 +34,9 @@ def run(ledger, transport, now, repo=next(iter(gh_dume.REPOS))):
                 continue
             if not isinstance(item, str) or not item.strip():
                 said.append("not mirrored: no item_id for %s" % (t,))
+                continue
+            if not ITEM_ID.fullmatch(item):
+                said.append("not mirrored: item_id is not a project item id (PVTI_...) for %s" % (t,))
                 continue
             if ((gw.state(t) or {}).get("board") or {}).get(field, {}).get("value") == value:
                 continue
