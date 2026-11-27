@@ -62,8 +62,8 @@
   {
    "id": "P0-02",
    "what": ".gitignore ignores node_modules and __pycache__",
-   "command": "git check-ignore -v zz/node_modules/x zz/__pycache__/a.pyc",
-   "expected": "exit 0; two lines, '.gitignore:1:node_modules/' and '.gitignore:2:__pycache__/'",
+   "command": "git check-ignore -q zz/node_modules/x && git check-ignore -q zz/__pycache__/a.txt",
+   "expected": "exit 0, no output; exit 1 if either the node_modules or the __pycache__ ignore pattern is missing (&& stops at the first miss). For the pattern text run `git check-ignore -v` on the same two paths: '.gitignore:1:node_modules/' and '.gitignore:2:__pycache__/'",
    "passes": false,
    "checked": null
   },
