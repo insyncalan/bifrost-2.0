@@ -197,9 +197,11 @@ class Collector:
         fin = c.get("completed_at")
         cur = self.checks.setdefault(head, {}).get(name)
         stale = bool(cur) and (cur["finished_utc"], cur["run_id"]) > (fin, run)
+        res = _result(c.get("conclusion"))
         e = self._put("check_run:%s" % run, "MERGIFY_RESULT" if mergify else "CI_RESULT", ticket=self._row(n, branch), head_sha=head,
-                      actor=(p.get("sender") or {}).get("login"), time=dubai(fin), result=_result(c.get("conclusion")), evidence=c.get("html_url"),
-                      run_id=run, check=name, finished_at=dubai(fin), finished_utc=fin, stale=stale, pr=n, queue_pr=self.draft_of.get(n))
+                      actor=(p.get("sender") or {}).get("login"), time=dubai(fin), result=res, evidence=c.get("html_url"),
+                      run_id=run, check=name, finished_at=dubai(fin), finished_utc=fin, stale=stale, pr=n, queue_pr=self.draft_of.get(n),
+                      **(self._files_of(n) if n and res == "fail" else {}))      # a red run can become MERGE_FAILED: it carries the PR's files like the conflict and dequeue lines
         if e and not stale and e["result"] != "not checked":   # a cancelled or skipped run (superseded, rule 21) never replaces an earlier result
             self.checks[head][name] = dict(run_id=run, result=e["result"], finished_at=e["finished_at"], finished_utc=fin)
 

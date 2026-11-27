@@ -11,7 +11,10 @@ from pathlib import Path
 ENGINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ENGINE))
 
-from bifrost import collector, github_lines
+from bifrost import collector, github_lines, merge_path
+from tests.test_p7_06b_collector import FILES, H, fix_item, pr_item
+from tests.test_p7_dequeue import FIRST, QA, body, comment, draft_check, draft_pr
+from tests.test_p7_checks_failed import REAL_2515
 
 H2 = "c" * 40
 PROOFS = {"honesty": H2, "named_tests": H2, "affected_tests": H2}
@@ -83,6 +86,111 @@ class ReadHeadRequired(unittest.TestCase):
         c, out = collector_with_out()
         c._rework_fix(payload())
         return out[0]
+
+
+def feed(items):
+    c, out = collector_with_out()
+    for i in items:
+        c.ingest(i)
+    return c, out
+
+
+def red_check(rid=1, conclusion="failure"):
+    return {"event": "check_run", "payload": {"sender": {"login": "mergify[bot]"}, "check_run": {"status": "completed", "head_sha": H, "name": "Tests passed", "id": rid, "conclusion": conclusion,
+            "completed_at": "2026-11-27T09:00:00Z", "html_url": "https://example.test/run/%d" % rid, "app": {"slug": "mergify"}, "pull_requests": [{"number": 7}], "check_suite": {"head_branch": "row-9"}}}}
+
+
+class FilesRealSequences(unittest.TestCase):
+    """Parker's list for #140 (330534c5): one test per survivor, the real read -> event sequence, never a hand-built event."""
+
+    def test_10_gap_read_with_files_then_failing_mergify_check_gives_merge_failed_with_files(self):
+        # kills: collector _check _put without **self._files_of(n) (the red path dropped pr_files)
+        _, out = feed([pr_item(FILES, dirty=False), red_check()])
+        red = [e for e in out if e["name"] == "MERGIFY_RESULT"][0]
+        self.assertEqual((red["pr_files"], red["evidence"], red["actor"]), (FILES, "https://example.test/run/1", "mergify[bot]"))
+        self.assertEqual([(x["reason"], x["pr_files"]) for x in merge_path.engine_events(out)], [("red", FILES)])
+
+    def test_11_red_check_run_without_a_pr_has_no_files_and_green_has_none(self):
+        # kills: collector _check 'n and' dropped; 'res == fail' widened
+        item = red_check()
+        item["payload"]["check_run"]["pull_requests"] = []
+        _, out = feed([pr_item(FILES, dirty=False), item])
+        self.assertNotIn("pr_files", out[-1])
+        self.assertNotIn("files_request", out[-1])
+        _, out = feed([pr_item(FILES, dirty=False), red_check(2, "success")])
+        self.assertNotIn("pr_files", out[-1])
+
+    def test_12_an_empty_file_list_read_is_kept_as_empty_not_not_read(self):
+        # kills: collector _files_of 'f is not None' -> 'f'; _pr 'files is not None' -> 'files'
+        _, out = feed([pr_item([], dirty=False), pr_item(None)])
+        c = [l for l in out if l["name"] == "MERGE_CONFLICT"][0]
+        self.assertEqual(c["pr_files"], [])
+        self.assertNotIn("files_request", c)
+        self.assertEqual(github_lines.envelope(c)["event"]["pr_files"], [])
+
+    def test_13_a_read_with_files_but_no_pr_number_stores_nothing(self):
+        # kills: collector _pr 'n and files is not None' -> 'files is not None'
+        item = pr_item(FILES, dirty=False)
+        del item["payload"]["pull_request"]["number"]
+        c, _ = feed([item])
+        self.assertEqual(c.pr_files, {})
+        self.assertEqual(c.state()["pr_files"], {})
+
+    def test_14_dequeue_line_carries_the_files_read_earlier_and_a_request_when_none(self):
+        # kills: collector _comment _put without **self._files_of(n)
+        _, out = feed([pr_item(FILES, dirty=False), comment(body(REAL_2515))])
+        d = [e for e in out if e["name"] == "MERGE_DEQUEUED"][0]
+        self.assertEqual((d["pr_files"], d["dequeue_code"], d["dequeue_checks"], d["evidence"]), (FILES, "CHECKS_FAILED", REAL_2515["dequeue_reason"]["checks"], "https://example.test/7#c1"))
+        self.assertEqual([(x["reason"], x["pr_files"]) for x in merge_path.engine_events(out) if x["type"] == "MERGE_FAILED"], [("red", FILES)])
+        _, out = feed([pr_item(None, dirty=False), comment(body(REAL_2515))])
+        d = [e for e in out if e["name"] == "MERGE_DEQUEUED"][0]
+        self.assertEqual((d["pr_files"], d["files_request"]), (None, "pulls/7/files"))
+
+    def test_15_interrupted_dequeue_with_a_failed_draft_check_carries_the_files(self):
+        # kills: merge_path.py interrupted-window MERGE_FAILED without e.get("pr_files")
+        _, out = feed([pr_item(FILES, dirty=False), draft_pr(), draft_check(), comment(body(FIRST))])
+        self.assertEqual([(x["reason"], x["pr_files"]) for x in merge_path.engine_events(out) if x["type"] == "MERGE_FAILED"], [("red", FILES)])
+
+    def test_16_merge_failed_copies_the_list(self):
+        # kills: merge_path.merge_failed list(pr_files) -> pr_files
+        files = ["a.py"]
+        ev = merge_path.merge_failed(H, "red", "9", files)
+        files.append("late.py")
+        self.assertEqual(ev["pr_files"], ["a.py"])
+        self.assertIsNot(ev["pr_files"], files)
+
+    def test_17_conflict_line_becomes_merge_failed_conflict_with_the_files(self):
+        # kills: merge_path.py MERGE_CONFLICT branch without e.get("pr_files") (and reason / ticket swaps)
+        _, out = feed([pr_item(FILES)])
+        got = merge_path.engine_events(out)
+        self.assertEqual([(x["type"], x["reason"], x["ticket"], x["head_sha"], x["pr_files"]) for x in got], [("MERGE_FAILED", "conflict", "9", H, FILES)])
+
+    def test_18_red_mergify_check_gives_ticket_and_reason_red(self):
+        # kills: merge_path.py:83 reason / ticket mutants
+        _, out = feed([pr_item(FILES, dirty=False), red_check()])
+        self.assertEqual([(x["reason"], x["ticket"], x["head_sha"]) for x in merge_path.engine_events(out)], [("red", "9", H)])
+
+    def test_19_conflict_pr_files_in_the_ledger_body_go_through_shaped(self):
+        # kills: github_lines MERGE_CONFLICT pr_files not through collector.shaped
+        _, out = feed([pr_item(FILES)])
+        line = [l for l in out if l["name"] == "MERGE_CONFLICT"][0]
+        for bad in ("a.py", ["a.py", ""], ["a.py", 3], {"a": 1}):
+            self.assertIsNone(github_lines.envelope(dict(line, pr_files=bad))["event"]["pr_files"], bad)
+        self.assertEqual(github_lines.envelope(dict(line, pr_files=["a.py"]))["event"]["pr_files"], ["a.py"])
+
+    def test_20_rework_fix_line_result_actor_and_default_actor(self):
+        # kills: collector _rework_fix result 'pass' -> 'fail'; 'p.get(actor) or dume-bot' default dropped
+        _, out = feed([fix_item()])
+        self.assertEqual((out[0]["result"], out[0]["actor"]), ("pass", "dume-bot"))
+        _, out = feed([fix_item(actor="delegate")])
+        self.assertEqual(out[0]["actor"], "delegate")
+
+    def test_21_rework_fix_envelope_needs_a_whole_pr(self):
+        # kills: github_lines REWORK_FIX_RECORDED guard 'not _whole(line.get(pr))' dropped
+        _, out = feed([fix_item()])
+        self.assertIsNotNone(github_lines.envelope(out[0]))
+        for bad in (None, "7", 0, -1, True):
+            self.assertIsNone(github_lines.envelope(dict(out[0], pr=bad)), bad)
 
 
 if __name__ == "__main__":

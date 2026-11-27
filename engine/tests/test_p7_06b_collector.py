@@ -76,6 +76,21 @@ class MergeFailedFiles(unittest.TestCase):
         self.assertEqual([l["pr_files"] for l in lines if l["name"] == "MERGE_CONFLICT"], [FILES])
 
 
+    def test_5b_red_check_run_carries_the_files_like_the_conflict_line(self):
+        def chk(conc, rid):
+            return {"event": "check_run", "payload": {"check_run": {"status": "completed", "head_sha": H, "name": "Tests passed", "id": rid, "conclusion": conc, "completed_at": "2026-11-27T09:00:00Z",
+                    "app": {"slug": "mergify"}, "pull_requests": [{"number": 7}], "check_suite": {"head_branch": "row-9"}}}}
+        lines = collect([pr_item(FILES, dirty=False), chk("failure", 1)])
+        red = [l for l in lines if l["name"] == "MERGIFY_RESULT"][0]
+        self.assertEqual(red["pr_files"], FILES)
+        self.assertEqual([e["pr_files"] for e in merge_path.engine_events(lines)], [FILES])      # the red MERGE_FAILED has them end to end
+        lines = collect([pr_item(None, dirty=False), chk("failure", 2)])
+        red = [l for l in lines if l["name"] == "MERGIFY_RESULT"][0]
+        self.assertEqual((red["pr_files"], red["files_request"]), (None, "pulls/7/files"))
+        lines = collect([pr_item(FILES, dirty=False), chk("success", 3)])
+        self.assertNotIn("pr_files", [l for l in lines if l["name"] == "MERGIFY_RESULT"][0])      # a green run is not a failure line: no files on it
+
+
 class ReworkFix(unittest.TestCase):
     def test_6_fix_becomes_one_event_per_ticket_and_head(self):
         lines = collect([fix_item(), fix_item(), fix_item(fixed_head=H)])
