@@ -23,6 +23,9 @@ class NotChecked(Exception):
     """a read that failed: the answer is 'not checked'."""
 
 
+QUEUE_LABEL = "queue"       # the label Dum-E adds when the engine orders a PR into Mergify's queue (merge_path.queue_order)
+
+
 def dubai(ts):
     """GitHub stamp (2026-11-26T20:00:00Z, +00:00 or any other offset, optional fraction) -> Dubai time, e.g. 2026-11-27T00:00:00+04:00 (RULES 15)."""
     if not ts:
@@ -110,6 +113,11 @@ class Collector:
             self.pr_row[n] = own
             self.branch_row[branch] = own
         sender = (p.get("sender") or {}).get("login")
+        if (pr.get("state") == "open" and pr.get("mergeable_state") == "dirty" and not pr.get("merged")
+                and any(l.get("name") == QUEUE_LABEL for l in pr.get("labels") or [])):
+            # a queued PR that no longer merges cleanly: one fact per PR + head (a later read of the same head adds nothing)
+            self._put("pr:%s:conflict:%s" % (n, head), "MERGE_CONFLICT", ticket=self._row(n, branch, title), head_sha=head, actor=sender,
+                      time=dubai(pr.get("updated_at")), result="fail", evidence=pr.get("html_url"), pr=n)
         if act == "ready_for_review":
             # key on the fact: PR + head + the ready time when named (timeline event), else PR + head + how many times it went back to draft (never updated_at,
             # which a later read of the same PR moves)
