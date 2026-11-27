@@ -8,11 +8,17 @@ merge_done_check(ticket, merge_sha, run): done_check at MERGED, exit 0 pass, 3 n
 release_events(rows, tag_sha, is_ancestor): per row `git merge-base --is-ancestor <merge_sha> <tag>`: inside the tag -> RELEASE_CHECK_PASSED (the engine makes it Released, or
 Released with done-check failed and a P0 ticket when the merge done check failed), not inside -> RELEASE_CHECK_FAILED (stays Merged, listed).
 
-LIMIT: stubs only in the tests; the exit-code meaning of tower/done_check.py (0 / 3 / other) is read from its docstring, not run against a real merge commit."""
+LIMIT: a tag step that raises after the tag was pushed logs "not checked"; a retry must find the tag already there (the tag step of the workflow's hands must accept an existing tag on the same sha and refuse one on another sha: not built here).
+Stubs only in the tests; the exit-code meaning of tower/done_check.py (0 / 3 / other) is read from its docstring, not run against a real merge commit."""
 
 
 def _log(log, step, result, why=""):
     log.append({"step": step, "result": result, "why": why})
+
+
+def exit_code(x):
+    """A real exit code is an int and not a bool (False == 0 would read as a pass). Anything else is None: the answer is not an exit code."""
+    return x if isinstance(x, int) and not isinstance(x, bool) else None
 
 
 def run_cut(plan, steps):
@@ -50,6 +56,10 @@ def run_cut(plan, steps):
     except Exception as e:
         _log(log, "check_assets", "not checked", "%s: %s" % (type(e).__name__, e))
         return out
+    code = exit_code(code)
+    if code is None:
+        _log(log, "check_assets", "not checked", "the asset check gave no exit code: nothing is published")
+        return out
     if code != 0:
         _log(log, "check_assets", "fail", "exit %s: the draft stays, nothing is published" % code)
         return out
@@ -67,8 +77,10 @@ def run_cut(plan, steps):
 def merge_done_check(ticket, merge_sha, run):
     """done_check on the merge commit. run(merge_sha) -> exit code. -> {"result": pass|fail|not checked, "event": engine event or None}."""
     try:
-        code = run(merge_sha)
+        code = exit_code(run(merge_sha))
     except Exception:
+        return {"result": "not checked", "event": None}
+    if code is None:
         return {"result": "not checked", "event": None}
     if code == 0:
         return {"result": "pass", "event": None}
