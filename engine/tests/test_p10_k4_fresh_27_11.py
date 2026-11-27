@@ -15,12 +15,18 @@ NC = "not checked"
 
 
 class Seeded(Real):
+    def put(self, env):                       # the ledger counts seq per ticket
+        self.seqs = getattr(self, "seqs", {})
+        self.seqs[env["ticket"]] = self.seqs.get(env["ticket"], 0) + 1
+        got = self.gw.append(dict(env, seq=self.seqs[env["ticket"]]))
+        self.assertEqual(got["status"], "accepted", got)
+
     def ticket(self, t, stage=3):
         self.put({"ticket": t, "source": "engine", "source_id": t + "-c", "event": {"kind": "TICKET_CREATED", "title": "t" + t}, "actor": "dume-bot", "role": "Engine", "ts": NOW, "stage": 0})
         self.put({"ticket": t, "source": "github", "source_id": t + "-p", "event": {"kind": "PR_OPENED", "pr": 50 + int(t)}, "head": HEAD, "actor": "dume-bot", "role": "Engine", "ts": NOW + 1, "stage": stage})
 
     def event(self, t, kind, who, at, **body):
-        self.put({"ticket": t, "source": "engine", "source_id": "%s-%s-%s" % (t, kind, at), "event": dict(body, kind=kind), "actor": who, "role": who, "ts": at})
+        self.put({"ticket": t, "source": "engine", "source_id": "%s-%s-%s" % (t, kind, at), "event": dict(body, kind=kind), "actor": who, "role": "Engine" if who.endswith("bot") or who.endswith("[bot]") else who, "ts": at})
 
     def hist(self, t="1"):
         return self.vb.build_panel(self.db, now=NOW + 200, required=("ci",))["tickets"][t]["sections"]["history"]
