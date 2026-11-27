@@ -319,7 +319,8 @@ def main(argv=None):
     ap.add_argument("--last-sha")
     ap.add_argument("--last-date")
     a = ap.parse_args(argv)
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path[:0] = [here, os.path.dirname(here)]                  # release/ for dume_steps, engine/ for the bifrost package (the ledger read)
     flags = [a.last_tag, a.last_sha, a.last_date]
     if a.ledger:
         if a.rows or (any(flags) and not all(flags)):
