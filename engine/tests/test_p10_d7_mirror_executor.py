@@ -198,5 +198,57 @@ class ItemId(D7):
         self.assertNotIn("4242", [c[1]["payload"]["item_id"] for c in tr.calls])
 
 
+class Recording(D7):
+    """Survivors of the read of ddf460e0: how a send is recorded."""
+
+    def test_a_send_the_ledger_already_holds_is_counted_sent_and_never_called_not_recorded(self):
+        self.order()
+        self.run_step(Fake(ts=T0 + 500))                       # status "2 Build" recorded at T0+500
+        self.order(value="3 Review")
+        self.run_step(Fake(ts=T0 + 900))                       # state is now "3 Review"
+        self.order(value="2 Build")                            # a newer order for the first value again: the same reply time gives the same event
+        got = self.run_step(Fake(ts=T0 + 500))
+        self.assertEqual(got["sent"], 1)
+        self.assertEqual(got["exit"], 0, got)
+        self.assertNotIn("not recorded", got.get("said", ""))
+
+    def test_two_values_for_the_same_ticket_field_and_reply_time_are_two_events(self):
+        self.order()
+        self.run_step(Fake(ts=T0 + 500))
+        self.order(value="3 Review")
+        got = self.run_step(Fake(ts=T0 + 500))                 # the same whole second: only the value tells the two events apart
+        self.assertEqual(got["exit"], 0, got)
+        from bifrost import sweep
+        con = sweep.open_read_only(self.db)
+        try:
+            kinds = [r[0] for r in con.execute("SELECT kind FROM event_log WHERE ticket = '1' AND kind = 'BOARD_MIRRORED'")]
+        finally:
+            con.close()
+        self.assertEqual(len(kinds), 2)                        # both are in the log (the state keeps the first: see the body, equal times)
+
+
+class ItemIdFormat(D7):
+    """A project item id is PVTI_ and then letters, digits, - or _; anything else is not sent."""
+
+    def test_an_item_id_that_is_not_a_project_item_id_is_not_sent_and_names_the_ticket(self):
+        for bad in ("1", "4242", "PVT_abc", "pvti_abc", "PVTI_", "PVTI_a b", "PVTI_a/b", " PVTI_abc", "I_kwDOabc"):
+            with self.subTest(item=bad):
+                self.order(item=bad)
+                tr = Fake()
+                got = self.run_step(tr)
+                self.assertEqual(tr.calls, [])
+                self.assertEqual(got["exit"], 2)
+                self.assertIn("not mirrored: item_id is not a project item id (PVTI_...) for 1", got["said"])
+                self.assertIsNone(self.board())
+
+    def test_a_well_formed_project_item_id_is_sent(self):
+        for good in ("PVTI_a", "PVTI_lADOA-bC_9"):
+            with self.subTest(item=good):
+                self.order(item=good, value=good)
+                tr = Fake()
+                self.run_step(tr)
+                self.assertEqual([c[1]["payload"]["item_id"] for c in tr.calls], [good])
+
+
 if __name__ == "__main__":
     unittest.main()
