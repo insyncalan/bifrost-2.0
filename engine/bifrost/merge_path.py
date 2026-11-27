@@ -6,6 +6,7 @@ from datetime import datetime
 
 INTERRUPTED_CODES = ("CHECKS_INTERRUPTED",)      # the only code seen so far (clark#2507, 27-11). It is what a red run on the draft gives AND what a reclaimed runner or a cancelled run gives. Any other code is recorded, nothing more.
 COMBINED = "Tests passed"      # the one check that is the combined run; any other Mergify check (e.g. Summary) says nothing about the tested sha
+FAILED_CODES = ("CHECKS_FAILED",)      # the real red of clark#2515 (27-11): the bot's payload lists the failing checks; the red of clark#2507 was CHECKS_INTERRUPTED. Any other code is recorded only.
 
 
 def merge_failed(head_sha, reason, ticket=None):
@@ -18,6 +19,12 @@ def _behind_tests_passed(check):
     is not a no-reply address), NOT 'Screenshots (Argos, advisory)', NOT the bifrost-* guards, NOT macOS (never blocks, Alan 23-11). An unknown check name is not counted (nothing guessed)."""
     c = str(check or "")
     return c == "Plan" or c.startswith("ubuntu-")
+
+
+def _failing_list_is_red(checks):
+    """The bot's list of failing checks (a list of names) holds the gate itself or a check behind it. Scan, the advisory checks, the bifrost guards and macOS alone are not red; a list that is
+    missing or not a list says nothing (nothing guessed)."""
+    return isinstance(checks, list) and any(isinstance(c, str) and (c == COMBINED or _behind_tests_passed(c)) for c in checks)
 
 
 def _utc(ts):
@@ -47,6 +54,10 @@ def engine_events(events):
             elif e["result"] == "fail":
                 passed.discard(e["head_sha"])
                 trees = {t: h for t, h in trees.items() if h != e["head_sha"]}
+                out.append(merge_failed(e["head_sha"], "red", e.get("ticket")))
+        elif n == "MERGE_DEQUEUED" and e.get("dequeue_code") in FAILED_CODES:      # the bot's own list of failing checks (clark#2515, 27-11): red when one of them stops "Tests passed"
+            if _failing_list_is_red(e.get("dequeue_checks")):
+                passed.discard(e["head_sha"])
                 out.append(merge_failed(e["head_sha"], "red", e.get("ticket")))
         elif n == "MERGE_DEQUEUED":      # the bot comment says the PR left the queue (a red run on the draft never reports a failed "Tests passed" there)
             if e.get("dequeue_code") in INTERRUPTED_CODES:
