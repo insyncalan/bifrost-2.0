@@ -10,12 +10,12 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null,
-   "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: tests pin the UNIQUE event id and per-ticket seq at the database, append-only, the inbox table and the work-state sub-states; no test names the Reverted-after-release state or the new roles list"
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: tests pin the UNIQUE event id and per-ticket seq at the database, append-only, the inbox table and the work-state sub-states; no test names the Reverted-after-release state or the new roles list; also not pinned: states 0-6 as a list; Reverted after release; new roles list (the only role list test pins the old seven roles)"
   },
   {
    "id": "P1-03",
    "what": "event fields of the design (actor from login, Dubai time, result, evidence, OUTSIDE_PIPELINE; check results also carry run id and finish time)",
-   "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_every_event_carries_the_fields_of_the_design -k test_a_bad_envelope_is_refused_and_listed -k test_result_takes_the_three_words",
+   "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_every_event_carries_the_fields_of_the_design -k test_a_bad_envelope_is_refused_and_listed -k test_result_takes_the_three_words -k test_a_github_fact_from_the_inbox_is_always_recorded_and_flagged",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null,
@@ -55,7 +55,7 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null,
-   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: no test pins that the self-check runs every hour (only the recompute and the exit code)"
   },
   {
    "id": "P1-08",
@@ -114,11 +114,11 @@
   {
    "id": "P3-05",
    "what": "escalations to Wanda go to the retro feed by 04:00 (retro cut 05:00), Jarvis live only where the design says",
-   "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_retro_feed_ -k test_merged_with_the_done_check_failing_goes_to_wanda_in_the_feed_only && python3 -m unittest tests.test_p3_clock -k test_after_0400_dubai",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_retro_feed_ -k test_merged_with_the_done_check_failing_goes_to_wanda_in_the_feed_only -k test_qa_hour_4 -k test_ready_to_merge_hour_4 && python3 -m unittest tests.test_p3_clock -k test_after_0400_dubai",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null,
-   "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: Jarvis-live scope is pinned only by the QA and Ready-to-Merge hour-4 tests"
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: the 05:00 retro cut is not pinned"
   },
   {
    "id": "P5-02",
@@ -158,12 +158,12 @@
   },
   {
    "id": "P5-06",
-   "what": "+2 reassign, +4 or later stop (bundle, delete branch, back to 1; second stop -> 0)",
+   "what": "+2 reassign, +4 or later stop (bundle, delete branch, back to 1; second stop → 0)",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_no_movement_at_2_reassigns -k test_second_stop_of_a_ticket && python3 -m unittest tests.test_p5_wire -k test_sweep_command_stops_with_the_bundle",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null,
-   "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH)"
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH); PARTIAL: second stop -> 0 is not asserted (only the label second; the engine routing to 0 is in bifrost/sweep.py, untested); only hour 4 is tested for +4, hour 8 stops in the P3 test"
   },
   {
    "id": "P5-07",
@@ -185,7 +185,7 @@
   },
   {
    "id": "P5-09",
-   "what": "exit check: done signal, named tests in the change, tests-first proof on the base sha, pre-CI green on that exact head, scan clean",
+   "what": "exit check: done signal, named tests in the change, tests-first proof on the base sha, pre-CI green on that exact head (Ready for QA refused until it is), scan clean",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_exit_",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
@@ -212,12 +212,12 @@
   },
   {
    "id": "P6-04",
-   "what": "read only for M or L or risk not none (declared or computed), a fresh Sonnet reader that never reruns green tests, paperwork findings as notes",
-   "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_s_ticket_with_risk_none_gets_no_read -k test_computed_size_over_the_declared_one -k test_a_required_list_that_is_empty",
+   "what": "read only for M or L or risk not \"none\" (declared or computed), a fresh Sonnet reader that never reruns tests green CI already shows (only to reproduce a suspected defect), paperwork findings recorded as notes that never cost a round",
+   "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_s_ticket_with_risk_none_gets_no_read -k test_computed_size_over_the_declared_one -k test_html_change_on_a_ticket_declared_none",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null,
-   "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: pins when the read is required; no test pins the fresh Sonnet reader, the never-rerun rule or paperwork notes (those are the reader's brief, not script)"
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: pins when the read is required; no test pins the fresh Sonnet reader, the never-rerun rule or paperwork notes (those are the reader's brief, not script); a declared risk other than none on an S ticket has no test"
   },
   {
    "id": "P6-07",
