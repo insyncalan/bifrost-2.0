@@ -65,6 +65,19 @@ class OutsidePipelineRecorded(unittest.TestCase):
         self.assertEqual(self.q("SELECT count(*) FROM event_log"), [(0,)], out)
         self.assertEqual(self.q("SELECT count(*) FROM rejected"), [(1,)])
 
+    def test_6_a_ticket_with_no_state_is_skipped_by_the_recompute_and_others_are_not_touched(self):
+        created = {"ticket": "3002", "seq": 1, "source": "engine", "source_id": "3002-1", "event": {"kind": "TICKET_CREATED"}, "stage": 0,
+                   "actor": "dume-bot", "role": "Engine", "ts": NOW}
+        self.gw.take_in(created)
+        self.gw.replay()
+        self.feed()
+        self.assertEqual(self.q("SELECT count(*) FROM event_log WHERE ticket = '3001'"), [(1,)])
+        self.assertEqual(self.q("SELECT ticket FROM ticket_state"), [("3002",)])
+        self.assertEqual(self.gw.self_check(), [])                     # the recompute passes the stateless ticket by (no crash, no row, no difference)
+        live, again = self.gw.rebuild()
+        self.assertEqual(([r["ticket"] for r in live], [r["ticket"] for r in again]), (["3002"], ["3002"]))
+        self.assertEqual(self.q("SELECT ticket FROM ticket_state"), [("3002",)])
+
 
 if __name__ == "__main__":
     unittest.main()
