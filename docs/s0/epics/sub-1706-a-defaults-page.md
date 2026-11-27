@@ -16,7 +16,7 @@ Facts on main:
 - Review days refusal: `src/clark/changes.py:184` `BAD_REVIEW_DAYS` and `src/clark/page/src/edit/ReviewDays.jsx:13` `REFUSED` both read "Choose a whole number of days from 1 to 365. Nothing was changed."
 - Copy my backups to: `src/clark/settings.py:171` `BACKUP_COPY_FOLDER = "backup_copy_folder"`, reader `settings.py:212` (`backup_copy_folder`), writer `:219` (`set_backup_copy_folder`); read at `src/clark/backup.py:452`; the input sits today in `src/clark/page/src/edit/Safety.jsx` (comment at `:13`, row 622).
 - Amber: the Classic amber text token on main is `--status-amber-text` (used at `src/clark/page/shell.css:116`, `:174`, `:291`); the dark amber ground `#352A10` is `--tone-amber-tint` in `src/clark/themes/prototype-2.0/tokens.css:26` and `:43` (pinned by `tests/test_theme_prototype_pinned.py:80`). The parent text said 0 hits for the hex; that was a case-sensitive search, the hex is on main in upper case.
-- The mock-up `FINAL-settings-A7` lives in the clark-plan repo (`mockups/1299-settings-restructure/html/`), not in this tree: its line cites (`:36`, `:82-83`) are NOT CHECKED here; they are quoted from ruling comment 7055248031 (21-11 05:36 Dubai).
+- The mock-up `FINAL-settings-A7` lives in the the plan repo repo (`mockups/1299-settings-restructure/html/`), not in this tree: its line cites (`:36`, `:82-83`) are NOT CHECKED here; they are quoted from ruling comment 7055248031 (21-11 05:36 Dubai).
 Size: 7 points, 5 new test files, 1 deliverable: within Rule 4 (5 test files).
 Mutation sweep: AP7 is a guarded store step; the mutation table is listed before the first push (see Guarded).
 
@@ -34,7 +34,7 @@ Mutation sweep: AP7 is a guarded store step; the mutation table is listed before
 
 ## Words
 
-APPROVED in NEW-WORDS (tower copy /home/creaite/wo/gates/NEW-WORDS.md, grepped 28-11): "Defaults for new and existing projects", "When something differs", "Show overrides in the Projects overview", "The amber override tag next to a value", "Not reviewed after (days)", "Copy my backups to", "One place for every project's backups", "Used by N of M projects", "Used by 1 of 1 project", "override it", "clark default".
+APPROVED in NEW-WORDS (tower copy the tower NEW-WORDS.md, grepped 28-11): "Defaults for new and existing projects", "When something differs", "Show overrides in the Projects overview", "The amber override tag next to a value", "Not reviewed after (days)", "Copy my backups to", "One place for every project's backups", "Used by N of M projects", "Used by 1 of 1 project", "override it", "clark default".
 Approved by the Head 28-11 00:56 Dubai, as written, tower NEW-WORDS.md line 2473: "1 overrides it", "2 override it", "none override it".
 No other new words in this sub.
 
@@ -43,7 +43,7 @@ No other new words in this sub.
 - Cites: `src/clark/schema.sql:455`, `src/clark/store.py:3225`, `src/clark/changes.py:184`, `src/clark/page/src/edit/ReviewDays.jsx:13`, `src/clark/settings.py:212`, `src/clark/backup.py:452`, `src/clark/themes/prototype-2.0/tokens.css:26`; comments 7190982700, 7055248031, 7054117972.
 - The parent row 1706 body, ledger copy fetched 28-11 00:52 Dubai (`dume_cli.py body 1706`), and the #1299 comments read from the ledger store (all times Dubai = created_at + 4h).
 - Code on origin/main ee525fb5b as named in Scope.
-- Not checked: any run; the mock-up lines (repo clark-plan); the ledger stage and board fields of the sub (row to be filed).
+- Not checked: any run; the mock-up lines (repo the plan repo); the ledger stage and board fields of the sub (row to be filed).
 
 ## Guarded / ask
 

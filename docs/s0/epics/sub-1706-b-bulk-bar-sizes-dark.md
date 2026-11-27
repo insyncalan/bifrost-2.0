@@ -15,7 +15,7 @@ Facts on main:
 - Dark tokens ARE on main (the parent text said 0 hits; that was a case-sensitive search and the hex is upper case in the file): `--set-ring: #2B3850; --set-win: #151F2C` in the dark blocks of `src/clark/themes/prototype-2.0/tokens.css:31` (`:root[data-theme=dark]`) and `:48` (the `prefers-color-scheme: dark` auto copy); `--grey-200: #2B3850` at `:22` and `:39`; the dark amber tag ground `--tone-amber-tint: #352A10` at `:26` and `:43`, pinned by `tests/test_theme_prototype_pinned.py:80`. Whether the tab and amber-tag rules read these tokens is NOT CHECKED; AP3 asserts it.
 - The amber text token is `--status-amber-text` (used at `src/clark/page/shell.css:116`, `:174`, `:291`).
 - Existing window tests: `tests/test_settings_window_1299.py` and `tests/test_settings_window_1299b.py` mention the ring and ground (names grepped, bodies not read).
-- The mock-up `FINAL-settings-A7` lives in the clark-plan repo, not in this tree: its line cite (`:3`) is NOT CHECKED here; it is quoted from the parent row.
+- The mock-up `FINAL-settings-A7` lives in the the plan repo repo, not in this tree: its line cite (`:3`) is NOT CHECKED here; it is quoted from the parent row.
 Size: 3 points, 3 new test files, 1 deliverable: within Rule 4.
 Mutation sweep: no guarded or non-UI logic beyond the bulk apply and copy (AP1); the mutation sweep for that logic is listed before the first push.
 
@@ -29,7 +29,7 @@ Mutation sweep: no guarded or non-UI logic beyond the bulk apply and copy (AP1);
 
 ## Words
 
-APPROVED in NEW-WORDS (tower copy /home/creaite/wo/gates/NEW-WORDS.md, grepped 28-11): "Asking on", "Asking off", "Use defaults", "Copy settings from", "Copy", "Clear", "Changed N project(s).", "Tick rows to change several at once." (stays OUT until this slice, now returns).
+APPROVED in NEW-WORDS (tower copy the tower NEW-WORDS.md, grepped 28-11): "Asking on", "Asking off", "Use defaults", "Copy settings from", "Copy", "Clear", "Changed N project(s).", "Tick rows to change several at once." (stays OUT until this slice, now returns).
 No other new words in this sub.
 
 ## Source of truth
