@@ -11,8 +11,11 @@ LIMIT (Dum-E, 27-11): (1) git.commit.files takes branch shard-times-<run id> wit
   (2) project.item.add and project.field.set carry the issue number as the request TARGET: this code calls request(op, payload, target), the optional third argument of dume_steps.dume_request (dume_client.send takes target). A `request` without a third argument cannot be used here.
   (3) ledger release
   "none" of a ticket is not sent (the ledger row may not exist yet). (4) run.list/pr.search/issue.list answers are read from detail.runs / detail.prs / detail.issues; a list that is not complete is "not checked", never "none"."""
+import argparse
+import json
 import os
 import re
+import sys
 
 ARTIFACT_ROOT = os.path.expanduser("~/wo/state/releases")      # the one folder run.artifact.download may write into (dume_queue.ARTIFACT_ROOT)
 RELEASE = "Tech Debt - Priority"
@@ -132,3 +135,41 @@ def file_flaky_tickets(request, tickets, repo="plan", by="", project=3):
             continue
         got["filed"].append({"title": title, "number": n, "item_id": item})
     return got
+
+
+def main(argv=None, request=None):
+    """`flaky-tickets --tickets FILE [--repo plan|code] [--send]`: the tickets.json of clark's flaky_quarantine.py (bare list or {"tickets": [...]}).
+    DRY by default (prints the titles, sends nothing); --send files them with file_flaky_tickets through dume_steps.dume_request. Exit 2 "not checked" (file unreadable, no list), 1 a ticket failed, else 0. No token here."""
+    ap = argparse.ArgumentParser(description="Quarantined-test tickets onto the board; dry unless --send.")
+    ap.add_argument("cmd", choices=["flaky-tickets"])
+    ap.add_argument("--tickets", required=True)
+    ap.add_argument("--repo", default="plan", choices=["plan", "code"])
+    ap.add_argument("--requester", default="jarvis")
+    ap.add_argument("--send", action="store_true")
+    a = ap.parse_args(argv)
+    try:
+        with open(a.tickets, encoding="utf-8") as f:
+            doc = json.load(f)
+        doc = doc.get("tickets") if isinstance(doc, dict) else doc
+        if not isinstance(doc, list) or not all(isinstance(t, dict) and t.get("title") for t in doc):
+            raise ValueError("no tickets list (each ticket needs a title)")
+    except (OSError, ValueError) as e:
+        print("not checked: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        return 2
+    if not a.send:
+        for t in doc:
+            print("would file: %s (Release %s)" % (t["title"], t.get("release") or RELEASE))
+        return 0
+    if request is None:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import dume_steps
+        request = dume_steps.dume_request(a.requester, a.repo)
+    got = file_flaky_tickets(request, doc, repo=a.repo, by=a.requester)
+    for x in got["failed"]:
+        print("failed: %s: %s" % (x["title"], x["why"]), file=sys.stderr)
+    print("flaky tickets: filed %d, already %d, failed %d" % (len(got["filed"]), len(got["already"]), len(got["failed"])))
+    return 1 if got["failed"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
