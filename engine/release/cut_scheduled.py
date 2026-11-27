@@ -39,6 +39,7 @@ def main(argv=None, request=None, check=None):
     ap.add_argument("--last-tag")
     ap.add_argument("--last-sha")
     ap.add_argument("--last-date")
+    ap.add_argument("--next-tag", help="the release tag to cut (vX.Y.Z, above the last release); default: the last tag with the patch number plus one")
     ap.add_argument("--main-ref", default=cut_plan.MAIN_REF)
     a = ap.parse_args(argv)
     now = a.now or datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -60,7 +61,9 @@ def main(argv=None, request=None, check=None):
             last, reads = {"tag": a.last_tag, "sha": a.last_sha, "date": a.last_date}, []
         else:
             last, reads = cut_snapshot.last_release_from_request(send)
-        snap = cut_snapshot.snapshot_from_ledger(a.ledger, last, a.repo, now=now)
+        if a.next_tag is not None:
+            cut_snapshot.check_next_tag(a.next_tag, last["tag"])
+        snap = cut_snapshot.snapshot_from_ledger(a.ledger, last, a.repo, next_tag=a.next_tag, now=now)
         snap["sources"] += reads
     except (OSError, ValueError, cut_snapshot.SnapshotError) as e:
         print("cut not run, snapshot not built: %s: %s" % (type(e).__name__, e), file=sys.stderr)

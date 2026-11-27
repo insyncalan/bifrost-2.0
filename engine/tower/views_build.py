@@ -116,13 +116,14 @@ def _claims(e):
 
 
 def _facts(evs):
-    """title, release, pr: the newest event body that names each. owner: the newest body.owner of a claim (_claims), for the whole life of the row; "" before a claim; "not known" when the newest claim is a BUILD_REASSIGNED that names no owner. Only
+    """title, release, pr: the newest event body that names each (`_src`: the kind of that event per field, for the release doc's `sources`; a field no event names has none: "not checked"). owner: the newest body.owner of a claim (_claims), for the whole life of the row; "" before a claim; "not known" when the newest claim is a BUILD_REASSIGNED that names no owner. Only
     while the ticket has no claim event at all, the owner of a TICKET_CREATED or SEEDED_FROM_OLD_LEDGER body (the old ledger's owner, shadow seed) counts (the hand-made fixture of tests.test_p10_views writes it there); an owner key in any other kind never does."""
-    f = {}
+    f, src = {}, {}
     for e in evs:
         for k in ("title", "release", "pr"):
             if e["body"].get(k) not in (None, ""):
                 f[k] = e["body"][k]
+                src[k] = e["body"].get("kind") or e["kind"]
         if e["body"].get("owner") not in (None, "") and (_claims(e) or e["body"].get("kind") in ("TICKET_CREATED", "SEEDED_FROM_OLD_LEDGER")):
             f.setdefault("_o", []).append((_claims(e), e["body"]["owner"]))
         elif e["body"].get("kind") == "BUILD_REASSIGNED":
@@ -132,6 +133,7 @@ def _facts(evs):
         o = [x for x in o if x[0]]
     if o:
         f["owner"] = o[-1][1]
+    f["_src"] = src
     return f
 
 
@@ -139,17 +141,18 @@ def build_release(db, now=None, rules=None):
     now = int(now if now is not None else time.time())
     rl = load_rules(rules)
     states, by = _load(db)
-    rels = {}
+    rels, srcs = {}, {}
     for s in states:
         evs = by.get(s["ticket"], [])
         f = _facts(evs)
+        srcs[str(s["ticket"])] = {k: f["_src"].get(k, "not checked") for k in ("release", "pr")}          # beside the rows, not in them: a row keeps the old view's fields
         gh = [e["stage"] for e in evs if e["source"] == "github" and e["stage"] is not None]
         pr = f.get("pr") or ""
         rel = f.get("release") or ""
         rels.setdefault(line_of(rel), []).append(dict(
             id=int(s["ticket"]) if s["ticket"].isdigit() else s["ticket"], title=str(f.get("title") or "")[:140], stage=s["stage"], owner=f.get("owner") or "", pr=pr, prs=[pr] if pr else [],
             closed=s["stage"] >= 5, gh_stage=gh[-1] if gh else None, tagged=s["stage"] == 6, src="event_log", status=None, in_project=False, release=rel))
-    return dict(at=now, asOf=_asof(now), rels=rels, phases=phases(rl), tags=[], source="ledger event_log and ticket_state (P1); read-only, no GitHub call", meta={k: {"base": ""} for k in rels})
+    return dict(at=now, asOf=_asof(now), rels=rels, sources=srcs, phases=phases(rl), tags=[], source="ledger event_log and ticket_state (P1); read-only, no GitHub call", meta={k: {"base": ""} for k in rels})
 
 
 def _name(c):

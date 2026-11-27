@@ -38,6 +38,46 @@
     "at": "27-11-2026 16:57 Dubai",
     "output": "Ran 1 test in 0.126s, OK"
    }
+  },
+  {
+   "id": "P4-02",
+   "what": "the lint of the five-item section: size S/M/L, no part sections, an L ticket needs a split note or links, 10-15 test cases each naming a test, risk from the fixed list; 15 fixture bodies each give exactly their one expected result, and the result names the item and says what is wrong",
+   "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_each_body_gives_its_one_expected_result_twice -k test_result_shape -k test_failures_name_the_item_and_say_what_is_wrong -k test_risk_list_is_the_design_list",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P4-03",
+   "what": "the Sonnet assessment is recorded as a READY_ASSESSMENT_RESULT with a fixed shape (row, hash, verdict, items, model, at); bad records are refused; the call is stubbed and an injected runner gives the record with the body's hash",
+   "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_shape -k test_bad_records_are_refused -k test_fail_needs_a_failing_item -k test_the_call_is_stubbed_and_makes_no_network_call",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P4-04",
+   "what": "failing items go to a ticket comment via the ledger writer (issue.comment order with every failing item and the hash, same body same order key), the ticket stays in state 0",
+   "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_todo_failing_items_go_to_a_ticket_comment_via_dume -k test_a_failing_body_without_a_ticket_number_is_refused",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P4-05",
+   "what": "hash lock: a passing body is READY_CHECK_PASSED with its section hash and the engine decider locks it (effect lock five_item_hash, state 0 to 1); the hash is the v<8 hex> section hash",
+   "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_a_passing_body_is_READY_CHECK_PASSED -k test_hash_in_lint_result_is_the_section_hash",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P4-06",
+   "what": "a body change inside the five items in stage 1 gives BODY_CHANGED (back to state 0); in stages 2, 3, 4 and 4R it gives BODY_CHANGED_IN_FLIGHT, which the engine decider escalates to the Head and the Specialist",
+   "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_todo_body_edit_in_stage_1_moves_the_ticket_to_state_0 -k test_todo_body_edit_in_stage_2_to_4_is_body_changed_in_flight_escalated",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
   }
  ]
 }
