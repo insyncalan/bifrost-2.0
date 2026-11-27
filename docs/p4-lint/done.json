@@ -57,7 +57,7 @@
   },
   {
    "id": "P4-04",
-   "what": "failing items go to a ticket comment via Dum-E (issue.comment order with every failing item and the hash, same body same order key), the ticket stays in state 0",
+   "what": "failing items go to a ticket comment via the ledger writer (issue.comment order with every failing item and the hash, same body same order key), the ticket stays in state 0",
    "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_todo_failing_items_go_to_a_ticket_comment_via_dume -k test_a_failing_body_without_a_ticket_number_is_refused",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
@@ -73,7 +73,7 @@
   },
   {
    "id": "P4-06",
-   "what": "a body change inside the five items in stage 1 gives BODY_CHANGED (back to state 0); in stages 2, 3, 4 and 4R it gives BODY_CHANGED_IN_FLIGHT, which the engine decider escalates to Jarvis and Wanda",
+   "what": "a body change inside the five items in stage 1 gives BODY_CHANGED (back to state 0); in stages 2, 3, 4 and 4R it gives BODY_CHANGED_IN_FLIGHT, which the engine decider escalates to the Head and the Specialist",
    "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_todo_body_edit_in_stage_1_moves_the_ticket_to_state_0 -k test_todo_body_edit_in_stage_2_to_4_is_body_changed_in_flight_escalated",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
