@@ -263,7 +263,7 @@ Done boxes:
 - [ ] P9a-07 Done 3: a force-push gives HEAD_CHANGED.
 
 Open question P9a-Q1 | OPEN | owner of the ruling: the plan owner | open question, not a build
-- Question: owner and release on a LIVE new ticket. The live collector's TICKET_CREATED carries no owner and no release (collector.py:223 gives ticket, actor, evidence, title, body, labels, time only); the seed path does carry them (seed.py: release kept in the state, owner in the event body). So a ticket created live has neither in the ledger until something writes them.
+- Question: owner and release on a LIVE new ticket. The live collector's TICKET_CREATED carries no owner and no release (collector.py:221 gives ticket, actor, evidence, title, body, labels, time only); the seed path does carry them (seed.py: release kept in the state, owner in the event body). So a ticket created live has neither in the ledger until something writes them.
 - The plan owner's recommendation (27-11, relayed): the board is the truth for both; the hourly collector reads them from the board into the ledger as an event (P9a).
 - Owner: the plan owner. Ruling: none yet. NOT CHECKED: the event name and shape, and how the board fields are read (no board transport on main).
 
