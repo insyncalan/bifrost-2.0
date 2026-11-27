@@ -1,0 +1,79 @@
+{
+ "phase": "P10",
+ "contract": "docs/implementation-plan.md, P10, Done; one missed item fails the phase",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "D1",
+   "what": "views_check.py exits 0 on the new source (views just built from the ledger database)",
+   "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_views_check_on_the_new_source",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D2",
+   "what": "a side-by-side of 20 rows shows the same fields, against a fixture of the old view shape taken from facts_build.py, not against live data",
+   "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_side_by_side_of_20_rows",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D3",
+   "what": "the panel has one line per check: pass / fail / not checked, head, time, built from check results written by the real engine path (qa.ci_result, qa._env, the gateway)",
+   "command": "cd engine && python3 -m unittest tests.test_p10_real_events -k test_a_real_ci_pass",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D4",
+   "what": "the views builder writes no board field (Status, Release) and does not touch the ledger",
+   "command": "cd engine && python3 -m unittest tests.test_p10_views -k test_the_builder_writes_no_board",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D5",
+   "what": "a side-by-side against the REAL old release.json of the tower (~/wo/web/data/release.json)",
+   "command": "none: not reachable from a build box",
+   "expected": "not built or not reachable: no command yet",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D6",
+   "what": "release rows carry owner / pr / release from the real ledger",
+   "command": "none: the real TICKET_CREATED (collector.py) carries title, body and labels only; owner, release and pr come from the legacy kinds OWNER_SET, RELEASE_SET, PR_SET that the importer and the xstate machine still list, whose body shape in a real ledger was not checked",
+   "expected": "not built or not reachable: no command yet",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D7",
+   "what": "the board_status section is filled from the mirror's record",
+   "command": "none: no mirror executor and no event on main that records a board write (only drift.py makes BOARD_SET orders)",
+   "expected": "not built or not reachable: no command yet",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D8",
+   "what": "something runs views_build.py on the tower and a page reads the new files",
+   "command": "none: nothing calls views_build.py or views_check.py --db outside its tests (grep of the repo)",
+   "expected": "not built or not reachable: no command yet",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D9",
+   "what": "merge and hold events of today's engine in the panel (MERGE_DEQUEUED, MERGE_INTERRUPTED, hold in history)",
+   "command": "none: not built",
+   "expected": "not built or not reachable: no command yet",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
