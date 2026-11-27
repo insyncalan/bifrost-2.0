@@ -17,13 +17,13 @@ Smallest next slice: a size cap plus one `{now, exit}` line per run for the shad
 ## Row 2: hourly drift check (board vs ledger, fix the board, alert on events never taken in)
 Exists on main:
 - drift.py:113-137 `board_vs_ledger`: ledger decides; BOARD_SET orders with unique keys; "no ledger row" alert (skips cards with no real release).
-- drift.py:140-150 `missing_events`: facts not held are taken in and alerted to Wanda; a failed read is NOT CHECKED.
+- drift.py:140-150 `missing_events`: facts not held are taken in and alerted to the owner; a failed read is NOT CHECKED.
 - drift_job.py:52-76 `run_hour` (log, dedupe by key, orders and alerts once), drift_job.py `daily_count`, drift.py:165 `shadow_verdict` (7 clean days plus drills), tools/clean_days_check.py uses daily_count.
 - drift.py:153 `shadow_compare` (engine stage vs Keeper stage, reason or unexplained).
 Missing:
 - `shadow_compare` was called by nothing but its own test: no hourly compare line reached the drift log, so the 7-day count (unexplained diffs) could not include engine-vs-Keeper differences.
 - Real transport for the shadow stage maps (the two inputs), reasons table (`known`): run_hour sets explained False always (drift_job.py header).
-- The orders in the shadow file are never applied to a board in shadow (by design); the live board write is P9b live, needs a token (Alan): NOT CHECKED.
+- The orders in the shadow file are never applied to a board in shadow (by design); the live board write is P9b live, needs a token (the owner): NOT CHECKED.
 Smallest pure slice (DONE here): `drift_job.compare_hour(shadow, keeper, log_path, now, known)`: one drift-log line per difference with an hourly unique key, a NOT CHECKED line when either map is None, counted by `daily_count` as diffs/unexplained. Chosen because the plan's Done line counts "unexplained diffs (drift log)" and this was the only plan-asked piece that is pure data in/out. Not wired into `hourly.main`: that needs the two maps (live reads, the replay above).
 Next after it: wire the two maps in `hourly.main` behind a flag once the replay exists.
 
