@@ -51,7 +51,7 @@ Goal: the repo builds and tests the same way on every machine, with one Node ver
 - [ ] P0-01 Reused: engine/ as copied (OLD master 21c0664), run_tests.py, xstate lock.
 New:
 - [ ] P0-02 .gitignore (node_modules, __pycache__).
-- [ ] P0-03 **Bifrost's own CI workflow** on Ubuntu (newest released Python, the pinned Node, `npm ci --ignore-scripts`, run_tests.py).
+- [ ] P0-03 **Bifrost's own CI workflow** on Ubuntu (Python 3.x as pinned in the workflow, the pinned Node from .nvmrc, `npm ci --ignore-scripts`, run_tests.py; pinning an exact newest Python version is not done).
 - [ ] P0-04 agents never hand-run the engine suite.
 - [ ] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
 - [ ] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
@@ -91,7 +91,7 @@ Done boxes:
 
 ## P2 State engine: the transition list, decide.mjs (CP) · L · Builder Cap · reader/tester Parker · needs: P1
 Goal: every arrow of the design, and nothing else, decided by XState 5.33.4 run as a script per decision.
-- [ ] P2-01 Reused: machine.mjs, generate.mjs, xengine.py, routes.mjs, diagram.mjs, common.py, cli.py (changes). Dropped here: worker.mjs (replaced by decide.mjs), core.mjs, rulesets/*.json (8 gate files), the gate and parts tests.
+- [ ] P2-01 Reused (all exist): machine.mjs, generate.mjs, xengine.py, routes.mjs, diagram.mjs, common.py, cli.py (changes). Added: decide.mjs (replaces worker.mjs). The old files worker.mjs, core.mjs, rulesets/*.json (8 gate files) and the gate and parts tests are kept while they have users; dropping them is a later row (P2-18).
 New:
 - [ ] P2-02 **`decide.mjs`**: Python calls `node decide.mjs` with the stored state and the event on stdin, gets back the next state or a refusal.
 - [ ] P2-03 a batch mode takes many events in one call for replays.
@@ -110,6 +110,7 @@ Done boxes:
 - [x] P2-15 Done 5 (done.json D5): diagram regenerated and equal to the checked-in file
 - [x] P2-16 Done 6 (done.json D6): a batch of N events gives the same states as N single calls, and no node process is left running after a call
 - [x] P2-17 Done 7 (done.json D7): xengine refuses to run on a Node version other than the pinned one.
+- [ ] P2-18 drop worker.mjs, core.mjs, the 8 gate rulesets and the gate and parts tests together with rulesets.py and engine_gate.py users, one PR, readers
 
 ## P3 Rules file and the hourly sweep (CP) · M · Builder Stark · reader/tester Wanda · needs: P2
 Goal: one rules file drives every HOURLY_TICK; sweeps never write.
