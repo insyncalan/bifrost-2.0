@@ -49,6 +49,11 @@ class TwoLeads(unittest.TestCase):
         self.assertTrue(g["ok"], g)
         self.assertEqual(g["ready_leads"], ["lead-a", "lead-b"])
 
+    def test_the_leads_are_listed_in_name_order_whatever_the_order_they_spoke(self):
+        g = gate(ready=[says("lead-b"), says("lead-a"), says("lead-d", ready=False), says("lead-c", ready=False)])
+        self.assertEqual((g["ready_leads"], g["not_ready"]), (["lead-a", "lead-b"], ["lead-c", "lead-d"]))
+        self.assertEqual(gate(ready=[says("lead-z"), says("lead-m"), says("lead-a")])["ready_leads"], ["lead-a", "lead-m", "lead-z"])
+
     def test_one_lead_the_same_lead_twice_or_a_lead_spelled_two_ways_is_not_two(self):
         for ready in ([says("lead-a")], [says("lead-a"), says("lead-a")], [says("lead-a"), says(" LEAD-A ")], []):
             g = gate(ready=ready)
@@ -156,6 +161,22 @@ class EpicNaming(unittest.TestCase):
         self.assertFalse(gate(epics=[dict(epic("e1", True, True, True), title="Epic - 2 Features x")])["ok"])
         self.assertTrue(gate(epics=[dict(epic("e1", *[True] * 12), title="Epic - 12 Features x")])["ok"])
 
+    def test_a_description_over_several_lines_is_a_description_and_a_missing_x_is_refused_not_a_crash(self):
+        self.assertTrue(gate(epics=[epic("e1", True, True, title="Epic - 2 Features first line\nsecond line")])["ok"])
+        for title in ("Epic -  Features description", "Epic -  Features d\nd"):
+            g = gate(epics=[epic("e1", True, True, title=title)])
+            self.assertFalse(g["ok"], title)
+            self.assertIn("named", g["reason"], title)
+
+    def test_every_bad_or_open_epic_is_named_not_only_the_first(self):
+        g = gate(epics=[epic("e1", True, True, title="Split"), epic("e2", True, True), epic("e3", True, True, title="Other")])
+        self.assertIn("e1", g["reason"])
+        self.assertIn("e3", g["reason"])
+        self.assertNotIn("e2", g["reason"])
+        g = gate(epics=[epic("e1", True, False), epic("e2", True, True), epic("e3", False, False)])
+        self.assertEqual(g["epics_open"], ["e1", "e3"])
+        self.assertIn("e1, e3", g["reason"])
+
     def test_a_badly_named_epic_stops_the_cut_even_when_all_its_parts_are_merged_and_the_plan_says_so(self):
         p = cut_plan.make_plan(snap(epics=[epic("e1", True, True, title="Split of 1458")]), NOON, True, lambda a, b: True)
         self.assertFalse(p["cut"])
@@ -238,6 +259,15 @@ class FromTheLedger(unittest.TestCase):
             self.write(odd, [("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features x", "parts": ["1", "2"]})])
             self.assertEqual([e["epic"] for e in cut_ready.epics_from_ledger(odd, [])], ["E1"])
 
+    def test_a_split_event_whose_parts_are_not_a_list_has_no_parts_and_so_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            for i, bad in enumerate(("ab", {"a": 1}, None, 7, "")):
+                p = os.path.join(d, "l%d.db" % i)
+                self.write(p, [("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features x", "parts": bad})])
+                got = cut_ready.epics_from_ledger(p, ["a", "b", "a", "1"])
+                self.assertEqual(got[0]["parts"], [], bad)
+                self.assertFalse(cut_ready.gate(snap(epics=got), SHA)["ok"], bad)
+
     def test_the_epics_come_from_the_epic_split_events_the_last_one_is_the_whole_list_and_a_part_is_merged_when_its_row_is_a_merged_row(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "ledger.db")
@@ -276,6 +306,14 @@ class InThePlan(unittest.TestCase):
             self.assertIn("need 2", p["reason"])
             self.assertEqual(p["steps"]["publish"], "no cut")
             self.assertEqual(p["released"], [])
+
+    def test_a_refusal_of_the_gate_still_names_the_green_sha_that_was_not_on_main(self):
+        main = [{"sha": "fork", "mergify": "success"}, {"sha": SHA, "mergify": "success"}]
+        for ready, epics, word in (([says("lead-a")], [], "need 2"), (None, [epic("e1", True, False)], "not merged"), (None, [epic("e1", True, True, title="Split")], "not named")):
+            p = cut_plan.make_plan(dict(snap(ready=ready, epics=epics), main=main), NOON, False, lambda a, b: a != "fork")
+            self.assertFalse(p["cut"])
+            self.assertIn(word, p["reason"])
+            self.assertTrue(p["reason"].endswith("; green fork is not on main, not picked"), p["reason"])
 
     def test_two_ready_leads_cut_and_the_plan_carries_the_gate_result(self):
         p = self.plan()
