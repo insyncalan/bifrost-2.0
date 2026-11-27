@@ -23,6 +23,12 @@ def says(lead, ready=True, evidence="ran the suite on the sha: Ran 4000 OK", sha
     return {"lead": lead, "sha": sha, "evidence": evidence, "ready": ready}
 
 
+def epic(name, *merged, title="DEFAULT"):
+    """An epic with one part per flag of `merged`."""
+    return {"epic": name, "title": "Epic - Backlog Features %s description" % name if title == "DEFAULT" else title,
+            "parts": [{"row": "%s-%d" % (name, i), "merged": m} for i, m in enumerate(merged)]}
+
+
 def snap(ready=None, resolutions=None, epics=None, n=5):
     merges = [{"row": "r%d" % i, "pr": i, "merge_sha": "m%d" % i, "files": ["src/clark/app.py"]} for i in range(n)]
     s = {"last_release": {"tag": "v1.0.0", "sha": "old"}, "next_tag": "v1.0.1", "merges": merges, "main": [{"sha": SHA, "mergify": "success"}],
@@ -110,7 +116,7 @@ class Disagreement(unittest.TestCase):
 
 class Epics(unittest.TestCase):
     def test_an_epic_with_a_sub_ticket_that_is_not_merged_stops_the_cut_and_is_named(self):
-        epics = [{"epic": "e1", "parts": [{"row": "1", "merged": True}, {"row": "2", "merged": False}]}, {"epic": "e2", "parts": [{"row": "3", "merged": True}]}]
+        epics = [epic("e1", True, False), epic("e2", True, True)]
         g = gate(epics=epics)
         self.assertFalse(g["ok"])
         self.assertEqual(g["epics_open"], ["e1"])
@@ -119,18 +125,35 @@ class Epics(unittest.TestCase):
 
     def test_a_part_that_does_not_say_merged_true_is_not_merged(self):
         for merged in (None, "true", 1, "yes"):
-            self.assertFalse(gate(epics=[{"epic": "e1", "parts": [{"row": "1", "merged": merged}]}])["ok"], merged)
-        self.assertFalse(gate(epics=[{"epic": "e1", "parts": [{"row": "1"}]}])["ok"])
+            self.assertFalse(gate(epics=[epic("e1", True, merged)])["ok"], merged)
+        self.assertFalse(gate(epics=[dict(epic("e1", True, True), parts=[{"row": "1", "merged": True}, {"row": "2"}])])["ok"])
 
     def test_all_parts_merged_or_no_epic_goes_on(self):
-        self.assertTrue(gate(epics=[{"epic": "e1", "parts": [{"row": "1", "merged": True}, {"row": "2", "merged": True}]}])["ok"])
+        self.assertTrue(gate(epics=[epic("e1", True, True)])["ok"])
         self.assertTrue(gate(epics=[])["ok"])
 
     def test_the_epic_stop_holds_even_with_two_ready_leads_and_a_resolved_disagreement(self):
         g = gate(ready=[says("lead-a"), says("lead-b"), says("lead-c", ready=False)], resolutions=[{"sha": SHA, "command": "c", "exit": 0}],
-                 epics=[{"epic": "e1", "parts": [{"row": "1", "merged": False}]}])
+                 epics=[epic("e1", True, False)])
         self.assertFalse(g["ok"])
         self.assertEqual(g["resolution"]["exit"], 0)
+
+
+class EpicNaming(unittest.TestCase):
+    def test_an_epic_not_named_epic_x_features_description_or_with_under_2_sub_tickets_stops_the_cut_and_is_named(self):
+        for title in ("Backlog Features description", "epic - Backlog Features description", "Epic - description only", "Epic - Features", "Epic - Backlog Features", "Epic - ", None, 5):
+            g = gate(epics=[epic("e1", True, True, title=title)])
+            self.assertFalse(g["ok"], title)
+            self.assertIn("e1", g["reason"], title)
+            self.assertIn("named", g["reason"], title)
+        for one in ([True], []):
+            self.assertFalse(gate(epics=[epic("e1", *one)])["ok"], one)
+        self.assertTrue(gate(epics=[epic("e1", True, True, title="Epic - Windows porting Features Keep the last line of an ask")])["ok"])
+
+    def test_a_badly_named_epic_stops_the_cut_even_when_all_its_parts_are_merged_and_the_plan_says_so(self):
+        p = cut_plan.make_plan(snap(epics=[epic("e1", True, True, title="Split of 1458")]), NOON, True, lambda a, b: True)
+        self.assertFalse(p["cut"])
+        self.assertIn("not named", p["reason"])
 
 
 class NotChecked(unittest.TestCase):
@@ -187,6 +210,21 @@ class FromTheLedger(unittest.TestCase):
             with self.assertRaises(sqlite3.Error):
                 cut_ready.ready_from_ledger(empty)
 
+    def test_the_epics_come_from_the_epic_split_events_the_last_one_is_the_whole_list_and_a_part_is_merged_when_its_row_is_a_merged_row(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "ledger.db")
+            self.write(p, [("EPIC_SPLIT", {"epic": "E1", "title": "Epic - Backlog Features big thing", "parts": ["1", "2"]}),
+                           ("EPIC_SPLIT", {"epic": "E1", "title": "Epic - Backlog Features big thing", "parts": ["1", "2", "3"]}),
+                           ("EPIC_SPLIT", {"epic": "E2", "title": "Epic - Low Features other", "parts": ["4", "5"]}), ("NOTE", {"text": "x"})])
+            got = cut_ready.epics_from_ledger(p, ["1", 2, "4", "5", "9"])
+            self.assertEqual([e["epic"] for e in got], ["E1", "E2"])
+            self.assertEqual([(x["row"], x["merged"]) for x in got[0]["parts"]], [("1", True), ("2", True), ("3", False)])
+            self.assertEqual([x["merged"] for x in got[1]["parts"]], [True, True])
+            self.assertEqual(got[0]["title"], "Epic - Backlog Features big thing")
+            self.assertFalse(cut_ready.gate(snap(epics=got), SHA)["ok"])                # E1 part 3 is not merged
+            self.assertEqual(cut_ready.epics_from_ledger(p, ["1", "2", "3", "4", "5"])[0]["parts"][2]["merged"], True)
+            self.assertTrue(cut_ready.gate(snap(epics=cut_ready.epics_from_ledger(p, ["1", "2", "3", "4", "5"])), SHA)["ok"])
+
     def test_what_the_ledger_holds_feeds_the_gate_end_to_end(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "ledger.db")
@@ -218,7 +256,7 @@ class InThePlan(unittest.TestCase):
         self.assertEqual(p["ready_gate"]["ready_leads"], ["lead-a", "lead-b"])
 
     def test_an_open_epic_or_an_unresolved_disagreement_stops_the_plan(self):
-        self.assertFalse(self.plan(epics=[{"epic": "e1", "parts": [{"row": "1", "merged": False}]}])["cut"])
+        self.assertFalse(self.plan(epics=[epic("e1", True, False)])["cut"])
         self.assertFalse(self.plan(ready=[says("lead-a"), says("lead-b"), says("lead-c", ready=False)])["cut"])
         self.assertTrue(self.plan(ready=[says("lead-a"), says("lead-b"), says("lead-c", ready=False)], resolutions=[{"sha": SHA, "command": "c", "exit": 0}])["cut"])
 

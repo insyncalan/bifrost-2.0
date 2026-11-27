@@ -94,7 +94,7 @@ class Ledger(unittest.TestCase):
 
     def snap_ready(self, *items):
         """The snapshot with two leads READY on every sha and no epic: the gate is tested in tests.test_p8_two_lead_ready, here the pick of the sha is."""
-        s = self.snap(*items, epics=[])
+        s = self.snap(*items)
         s["ready"] = [{"lead": l, "sha": c["sha"], "evidence": "ran the suite on the sha", "ready": True} for c in s["main"] for l in ("lead-a", "lead-b")]
         return s
 
@@ -108,7 +108,7 @@ class FromLedger(Ledger):
         self.assertEqual(s["main"], [{"sha": M, "mergify": "success", "why": "", "tested_sha": T, "draft_pr": 2505, "run": QUEUE["run_url"]}])
         self.assertEqual(s["merges"], [{"row": "1712", "pr": 2504, "merge_sha": M, "files": FILES, "stage": "5", "work": "active", "release": None,
                                         "merged_at": "2026-11-27T12:14:45+04:00", "merged_by": BOT, "ledger_known": True}])
-        self.assertEqual((s["last_release"], s["next_tag"], s["built_at"], s["sources"]), (LAST, "v1.0.1", NOW, ["ledger: bifrost.merged.rows", "ledger: CUT_READY events"]))
+        self.assertEqual((s["last_release"], s["next_tag"], s["built_at"], s["sources"]), (LAST, "v1.0.1", NOW, ["ledger: bifrost.merged.rows", "ledger: CUT_READY and EPIC_SPLIT events"]))
         self.assertEqual(set(s), {"last_release", "next_tag", "merges", "main", "mac", "built_at", "sources", "limits", "ready", "resolutions", "epics"})
 
     def test_2_a_merge_by_a_person_is_not_green(self):
@@ -169,8 +169,7 @@ class FromLedger(Ledger):
 
     def test_the_snapshot_carries_the_leads_cut_ready_events_of_the_ledger_and_the_epics_it_is_given_none_is_not_checked(self):
         s = self.snap(real(11, "1711", "a" * 40, "2026-11-27T08:00:00Z", BOT))
-        self.assertEqual((s["ready"], s["resolutions"], s["epics"]), ([], [], None))       # no statements, no epics given: the gate says NOT CHECKED
-        self.assertEqual(self.snap(real(11, "1711", "a" * 40, "2026-11-27T08:00:00Z", BOT), epics=[])["epics"], [])
+        self.assertEqual((s["ready"], s["resolutions"], s["epics"]), ([], [], []))       # no statements: no cut; no epic events: no epic
 
     def test_8_the_snapshot_feeds_make_plan_and_the_green_sha_is_picked(self):
         with tempfile.TemporaryDirectory() as d:
@@ -213,7 +212,7 @@ class Command(Ledger):
         with mock.patch.dict(sys.modules, {"dume_steps": NoClient()}):
             self.assertEqual(self.run_main("--out", out, "--ledger", path, "--repo", REPO, *flags)[0], 0)
             snap = json.load(open(out))
-            self.assertEqual((snap["last_release"]["tag"], snap["main"][0]["mergify"], snap["sources"]), ("v1.0.0", "success", ["ledger: bifrost.merged.rows", "ledger: CUT_READY events"]))
+            self.assertEqual((snap["last_release"]["tag"], snap["main"][0]["mergify"], snap["sources"]), ("v1.0.0", "success", ["ledger: bifrost.merged.rows", "ledger: CUT_READY and EPIC_SPLIT events"]))
             os.remove(out)
             rows = os.path.join(self.dir.name, "rows.json")
             Path(rows).write_text("{}")

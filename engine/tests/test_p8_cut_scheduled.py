@@ -61,8 +61,6 @@ class Scheduled(SL.Ledger):
         self.notes = os.path.join(self.dir.name, "notes.md")
         Path(self.notes).write_text(CL.NOTES)
         self.out = os.path.join(self.dir.name, "result.json")
-        self.epics = os.path.join(self.dir.name, "epics.json")
-        Path(self.epics).write_text("[]")
         self.fake = Reads()
 
     def ledger(self, files):
@@ -82,7 +80,7 @@ class Scheduled(SL.Ledger):
 
     def argv(self, path, *extra, last=False):
         a = ["--ledger", path, "--repo", SL.REPO, "--clone", self.repo, "--assets-dir", self.assets, "--notes-file", self.notes, "--requester", "jarvis",
-             "--now", CL.NOON, "--main-ref", "HEAD", "--out", self.out, "--epics", self.epics]
+             "--now", CL.NOON, "--main-ref", "HEAD", "--out", self.out]
         return a + (["--last-tag", "v1.0.0", "--last-sha", "0" * 40, "--last-date", LAST_DATE] if last else []) + list(extra)
 
     def run_cmd(self, argv):
@@ -105,7 +103,7 @@ class Scheduled(SL.Ledger):
         self.assertEqual(code, 0)
         self.assertEqual(self.fake.ops(), ["release.list", "commit.get", "commit.get", "git.ref.create", "run.list", "run.artifact.download", "release.create_draft", "release.asset_upload"])
         res = json.load(open(self.out))
-        self.assertEqual((res["decision"]["cut"], res["decision"]["tag"], res["published"], res["sources"]), (True, "v1.0.1", False, ["ledger: bifrost.merged.rows", "ledger: CUT_READY events", "release.list", "commit.get"]))
+        self.assertEqual((res["decision"]["cut"], res["decision"]["tag"], res["published"], res["sources"]), (True, "v1.0.1", False, ["ledger: bifrost.merged.rows", "ledger: CUT_READY and EPIC_SPLIT events", "release.list", "commit.get"]))
         self.assertEqual([e["step"] for e in res["log"]][-2:], ["check_assets", "publish"])
         self.assertEqual(res["log"][-1]["why"], "stop before publish")
         self.assertTrue(line.startswith("cut: yes v1.0.1"))

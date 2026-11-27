@@ -7,15 +7,18 @@ Rules (P8-17, P8-18): a cut needs TWO distinct leads who each said READY with ev
 lead on that sha counts). A lead who said NOT READY on that sha is a disagreement: it needs a recorded resolution on that sha, a command that was run there (its
 exit code decides: 0 goes on, anything else stops). An epic with a sub-ticket that is not merged stops the cut. Missing or malformed data is NOT CHECKED, never a pass.
 
-Snapshot keys read: "ready" [{lead, sha, evidence, ready: true|false}], "resolutions" [{sha, command, exit}], "epics" [{epic, parts: [{row, merged: true|false}]}].
-The statements are events in the ledger (CUT_READY, CUT_READY_RESOLVED, written through the ledger gateway); ready_from_ledger reads them, read only.
+Snapshot keys read: "ready" [{lead, sha, evidence, ready: true|false}], "resolutions" [{sha, command, exit}], "epics" [{epic, title, parts: [{row, merged: true|false}]}].
+The statements are events in the ledger (CUT_READY, CUT_READY_RESOLVED, EPIC_SPLIT, written through the ledger gateway at the split); ready_from_ledger and epics_from_ledger read them, read only.
+An epic (a split ticket) is named 'Epic - <x Features> <original ticket description>', has at least 2 parts (the sub-tickets), and goes to a cut only whole: any part not merged stops the cut.
 
 LIMIT: the gate trusts the lead names in the statements (it does not prove who is a lead); the ledger writer is what keeps them honest."""
 import json
 import pathlib
+import re
 import sqlite3
 
-KIND_READY, KIND_RESOLVED = "CUT_READY", "CUT_READY_RESOLVED"
+KIND_READY, KIND_RESOLVED, KIND_EPIC = "CUT_READY", "CUT_READY_RESOLVED", "EPIC_SPLIT"
+EPIC_TITLE = re.compile(r"Epic - \S.*\bFeatures?\b \S.*", re.DOTALL)      # 'Epic - <x Features> <original ticket description>' (ASSUMED reading of the rule: the words Features and a description follow 'Epic - ')
 
 
 def _text(v):
@@ -48,6 +51,7 @@ def gate(snapshot, sha):
     ready_leads = sorted(k for k, r in last.items() if r["ready"] and _text(r.get("evidence")))
     not_ready = sorted(k for k, r in last.items() if not r["ready"])
     open_epics = [str(e.get("epic")) for e in epics if any(p.get("merged") is not True for p in e["parts"])]
+    badly = [str(e.get("epic")) for e in epics if not (isinstance(e.get("title"), str) and EPIC_TITLE.fullmatch(e["title"]) and len(e["parts"]) >= 2)]
     out = {"ok": False, "reason": "", "ready_leads": ready_leads, "not_ready": not_ready, "resolution": None, "epics_open": open_epics}
     if len(ready_leads) < 2:
         out["reason"] = "READY with evidence from %d distinct lead(s) on %s, need 2: no cut" % (len(ready_leads), sha)
@@ -61,11 +65,31 @@ def gate(snapshot, sha):
         if res[-1]["exit"] != 0:
             out["reason"] = "disagreement on %s resolved by a command that exited %d: no cut" % (sha, res[-1]["exit"])
             return out
+    if badly:
+        out["reason"] = "epic(s) %s are not named 'Epic - <x Features> <description>' or have fewer than 2 sub-tickets: no cut" % ", ".join(badly)
+        return out
     if open_epics:
         out["reason"] = "epic(s) %s have a sub-ticket that is not merged: no cut" % ", ".join(open_epics)
         return out
     out.update(ok=True, reason="READY with evidence from %s on %s%s" % (" and ".join(ready_leads), sha, "; disagreement resolved by `%s` (exit 0)" % out["resolution"]["command"] if out["resolution"] else ""))
     return out
+
+
+def epics_from_ledger(db_path, merged_rows):
+    """[{epic, title, parts: [{row, merged}]}] from the EPIC_SPLIT events of a ledger (the last event of an epic is its whole list of sub-tickets). `merged_rows`: the row ids that are
+    merged (text). Read only; a missing ledger or table raises."""
+    con = sqlite3.connect(pathlib.Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        rows = con.execute("SELECT body FROM event_log WHERE kind = ? ORDER BY rowid", (KIND_EPIC,)).fetchall()
+    finally:
+        con.close()
+    last = {}
+    for (body,) in rows:
+        b = json.loads(body)
+        last[str(b.get("epic"))] = b
+    merged = {str(r) for r in merged_rows}
+    return [{"epic": k, "title": b.get("title"), "parts": [{"row": str(r), "merged": str(r) in merged} for r in (b.get("parts") if isinstance(b.get("parts"), list) else [])]}
+            for k, b in last.items()]
 
 
 def ready_from_ledger(db_path):
