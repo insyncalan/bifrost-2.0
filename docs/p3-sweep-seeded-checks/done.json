@@ -1,0 +1,15 @@
+{
+ "phase": "P3 sweep, seeded tickets",
+ "contract": "a ticket the seed put at stage 3 has no read checks: the stage-3 rungs say not checked for it, not a failure",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {"id": "S1", "what": "a seeded stage-3 ticket with no checks gets no QA_CHECK_START_DUE, QA_CHECK_RERUN_DUE or ESCALATED at hours 1, 2 and 4; its ticks say not checked",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep_seeded_checks -k test_s1", "expected": "OK, 0 failures, 0 errors, at least 1 test run", "passes": false, "checked": null},
+  {"id": "S2", "what": "a ticket not from the seed with no checks still gets the rungs and the hour-4 escalation",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep_seeded_checks -k test_s2", "expected": "OK, 0 failures, 0 errors, at least 1 test run", "passes": false, "checked": null},
+  {"id": "S3", "what": "a seeded ticket that has checks is judged by them as before",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep_seeded_checks -k test_s3", "expected": "OK, 0 failures, 0 errors, at least 1 test run", "passes": false, "checked": null},
+  {"id": "S4", "what": "the same now twice gives the same output",
+   "command": "cd engine && python3 -m unittest tests.test_p3_sweep_seeded_checks -k test_s4", "expected": "OK, 0 failures, 0 errors, at least 1 test run", "passes": false, "checked": null}
+ ]
+}

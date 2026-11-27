@@ -60,6 +60,8 @@ def _movement(ctx):
 def _blocking_checks(ctx):
     checks = ctx["state"].get("checks")
     if not isinstance(checks, dict) or not checks:
+        if "seed" in ctx["state"] and "checks" not in ctx["state"]:
+            return None, {}                                            # put in by the seed: nobody has read checks for it, so it is not checked, not failed
         return False, {}                                               # no check is known: none has a result
     return all(isinstance(c, dict) and c.get("result") in ("pass", "fail") for c in checks.values() if not isinstance(c, dict) or c.get("blocking")), {}
 
