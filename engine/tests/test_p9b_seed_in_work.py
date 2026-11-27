@@ -84,6 +84,38 @@ class RowsInWork(unittest.TestCase):
         code, out = self.seed([row(1543, 4, "none", ts=NOW + 1800)], "--apply", now=NOW + 3600)
         self.assertEqual((code, self.state()["1543"][:2], len(self.events())), (0, (4, NOW + 1800), 2), out)
 
+    def test_a_row_back_at_a_stage_it_had_with_the_same_time_is_written_again_not_counted_and_lost(self):
+        a, b = NOW - 9000, NOW - 5000
+        for r in (row(1543, 3, "1.4", ts=a), row(1543, 4, "1.4", ts=b), row(1543, 3, "1.4", ts=a)):
+            code, out = self.seed([r], "--apply")
+            self.assertEqual(code, 0, out)
+            self.assertIn("1 written", out)
+        self.assertEqual((self.state()["1543"], len(self.events())), ((3, a, "1.4"), 3))
+        code, out = self.seed([row(1543, 3, "1.4", ts=a)], "--apply")
+        self.assertIn("0 written, 1 already there", out)
+
+    def test_a_row_in_work_that_lost_its_release_keeps_no_old_release_and_is_then_already_there(self):
+        self.seed([row(1543, 3, "1.4")], "--apply")
+        code, out = self.seed([row(1543, 3, "none")], "--apply")
+        self.assertEqual((code, self.state()["1543"][2], len(self.events())), (0, None, 2), out)
+        code, out = self.seed([row(1543, 3, "none")], "--apply")
+        self.assertIn("0 written, 1 already there", out)
+        self.assertEqual(len(self.events()), 2)
+        self.seed([row(1543, 3, "1.4")], "--apply")
+        self.assertEqual((self.state()["1543"][2], len(self.events())), ("1.4", 3))
+
+    def test_a_row_number_twice_in_one_file_takes_the_first_and_lists_the_second(self):
+        code, out = self.seed([row(1543, 3, "none", ts=NOW - 50), row(1543, 3, "none", ts=NOW - 40)], "--apply")
+        self.assertEqual((code, self.events()), (0, [("1543", "SEEDED_FROM_OLD_LEDGER", NOW - 50, None)]), out)
+        self.assertIn("SKIPPED row 1543: the row number is in the file a second time", out)
+
+    def test_a_refused_row_is_not_counted_as_written_nor_named_as_dated_now(self):
+        code, out = self.seed([row(1601, 3.0, "1.4", ts=None), row(1602, 3, "none", ts=None)], "--apply")
+        self.assertEqual(code, 1, out)
+        self.assertIn("1 written", out)
+        self.assertIn("1 dated now (the row's time is no usable time): 1602", out)
+        self.assertIn("REFUSED row 1601", out)
+
     def test_a_dry_run_counts_the_rows_in_work_and_writes_nothing(self):
         code, out = self.seed([row(1543, 3, "none"), row(1500, 0, "none")])
         self.assertEqual((code, os.path.exists(self.db)), (0, False), out)
