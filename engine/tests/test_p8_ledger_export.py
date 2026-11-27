@@ -184,6 +184,19 @@ class Export(unittest.TestCase):
         self.assertEqual(self.run_export().returncode, 0)
         self.assertEqual(self.rows()[0]["owner"], "cap")
 
+    def test_e11_rows_seeded_by_the_real_seed_export_with_their_old_numbers_and_the_known_loss(self):
+        """the real seed (bifrost.seed, through seed.decide), then the export: old 0 1 2 3 7 8 come back as they were, old 5 and 6 come back as 6; an old 4 (In reads) also comes back as 6:
+        the seed keeps no trace of it (it writes no Rework sub-state), so that one is a KNOWN LOSS, pinned here so a change to the seed or the exporter is seen."""
+        rows = [old_row(n, st, "1.4.0") for n, st in ((10, 0), (11, 1), (12, 2), (13, 3), (14, 4), (15, 5), (16, 6), (17, 7), (18, 8))]
+        src = os.path.join(self.d.name, "old.json")
+        with open(src, "w", encoding="utf8") as f:
+            json.dump({"rows": rows}, f)
+        p = subprocess.run([sys.executable, "-m", "bifrost.seed", src, "--ledger", self.db, "--apply"], capture_output=True, text=True, cwd=str(ENGINE))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.run_export().returncode, 0)
+        got = {r["row"]: r["stage"] for r in self.rows()}
+        self.assertEqual(got, {10: 0, 11: 1, 12: 2, 13: 3, 14: 6, 15: 6, 16: 6, 17: 7, 18: 8})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,8 +5,8 @@ Output: {"rows": [...]} sorted by row number, sorted keys, one row per ticket wh
 ledger's word "none" when the ticket names no release), owner (text; "" when none or "not known"), hold (the hold reason while work_state is hold, else ""), pr (as the events name it, else null),
 title (text), src ("bifrost-ledger"), ts (ticket_state.since). title, owner, release and pr are taken as views_build.build_release takes them (views_build._facts).
 A ticket id that is not all digits is skipped and counted on stderr. Written as a temp file in the target folder, then renamed.
-LIMIT: old 5 (Reads passed) and old 6 (Merge ready) are ONE new stage (4 Ready to Merge); it comes back as 6. The old ledger has no "Reverted after release": it is old 8 with that text as the hold
-(unless the ticket has a hold of its own). Old 0 to 3 come back as they are; new stage 4 in sub-state Rework is old 4 In reads.
+LIMIT: old 5 (Reads passed) and old 6 (Merge ready) are ONE new stage (4 Ready to Merge); it comes back as 6. An old 4 (In reads) is also seeded as new 4 with no Rework sub-state, so it too comes back as 6 (a KNOWN LOSS: the seed keeps no trace of it; the 717-row old file of 27-11 has 0 rows at old 4 and 0 at old 5, 4 at old 6). The old ledger has no "Reverted after release": it is old 8 with that text as the hold
+(unless the ticket has a hold of its own). Old 0 to 3 come back as they are; new stage 4 in sub-state Rework is old 4 In reads (only a ticket the engine put into Rework, never a seeded one).
 Run: python3 tower/ledger_export.py --db LEDGER.db --out FILE.json    Exit 0 written, 2 NOT CHECKED (ledger unreadable or bad arguments; nothing written)."""
 import json
 import os
