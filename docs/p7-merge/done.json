@@ -9,7 +9,12 @@
    "command": "cd engine && python3 -m unittest tests.test_p7_merge -k test_1",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
-   "checked": null
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 2 tests | OK (fixture events: the engine side only)",
+    "reason": "NOT DONE yet: the fixture test of the engine side passes. Mergify has been on since 27-11 11:56 Dubai and its queue is running on clark PR #2504, but no finished Mergify combined run is recorded here (needs its run id and the merge sha it made). Flips to true only with that run id and merge sha."
+   }
   },
   {
    "id": "D2",
@@ -17,55 +22,84 @@
    "command": "cd engine && python3 -m unittest tests.test_p7_merge -k test_2",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
-   "checked": null
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 1 test | OK (fixture events: the engine side only)",
+    "reason": "NOT DONE yet: the fixture test of the engine side passes. Mergify has been on since 27-11 11:56 Dubai and its queue is running on clark PR #2504, but no finished Mergify combined run is recorded here (needs its run id and the merge sha it made). Flips to true only with that run id and merge sha."
+   }
   },
   {
    "id": "D3",
    "what": "a fix touching a file outside the PR is refused",
    "command": "cd engine && python3 -m unittest tests.test_p7_merge -k test_3",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 1 test | OK"
+   }
   },
   {
    "id": "D4",
    "what": "the engine orders the queue label once per head, only in stage 4, never on hold",
    "command": "cd engine && python3 -m unittest tests.test_p7_slice2 -k test_1",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 1 test | OK"
+   }
   },
   {
    "id": "D5",
    "what": "a Rework submit passes only with test-honesty, named tests on the fixed head and a read approval of that head",
    "command": "cd engine && python3 -m unittest tests.test_p7_slice2 -k test_2",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 3 tests | OK"
+   }
   },
   {
    "id": "D6",
    "what": "the reader gets only the fix diff",
    "command": "cd engine && python3 -m unittest tests.test_p7_slice2 -k test_3",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 1 test | OK"
+   }
   },
   {
    "id": "D7",
    "what": "a feature change holds the row, Wanda and Alan are told, 24 h waiting goes to Jarvis, only Wanda or Alan decide",
    "command": "cd engine && python3 -m unittest tests.test_p7_slice2 -k test_4",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 1 test | OK"
+   }
   },
   {
    "id": "D8",
    "what": "over 5 tickets in Rework goes to Jarvis",
    "command": "cd engine && python3 -m unittest tests.test_p7_merge -k test_4",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "c6c0628",
+    "at": "27-11-2026 11:43 Dubai",
+    "output": "Ran 1 test | OK"
+   }
   }
  ]
 }

@@ -102,7 +102,9 @@ def dume_request(requester, repo="code", wait=90):
     """The real `request` for DumeSteps: one Dum-E request through dume_client.send (same payload = same key, so a retry is de-duplicated). NOT called in tests."""
     import dume_client
 
-    def request(op, payload):
-        key = "cut:%s:%s" % (op.replace(".", "-"), hashlib.sha1(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16])
-        return dume_client.send(op, repo, "", payload, requester, key, reason="release cut", wait=wait)
+    def request(op, payload, target=""):
+        # 27-11: the optional third argument is the request TARGET (the issue number of project.item.add / project.field.set); it is part of the key, so the same payload on another issue is another request
+        body = [payload, str(target)] if target else payload   # no target: the key stays what it was
+        key = "cut:%s:%s" % (op.replace(".", "-"), hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16])
+        return dume_client.send(op, repo, target, payload, requester, key, reason="release cut", wait=wait)
     return request
