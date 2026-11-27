@@ -342,7 +342,7 @@
   {
    "id": "A43",
    "what": "_ticket of a leading-zero key drops the zeros",
-   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_ticket_of_a_leading_zero_key_is_the_number_without_the_zeros",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_ticket_of_a_leading_zero_key_is_the_key_seed_plan_gives",
    "expected": "Ran 1 test ... OK",
    "passes": false,
    "checked": null
@@ -366,7 +366,7 @@
   {
    "id": "A46",
    "what": "a leading-zero epic row is the epic ticket without the zeros",
-   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_leading_zero_epic_row_is_the_epic_ticket_without_the_zeros",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_leading_zero_epic_row_is_the_epic_ticket_as_the_stage_plan_keys_it",
    "expected": "Ran 1 test ... OK",
    "passes": false,
    "checked": null
@@ -391,6 +391,70 @@
    "id": "A49",
    "what": "a skipped epic row has a shadow ticket with stage none",
    "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_skipped_epic_row_has_a_shadow_ticket_with_stage_none",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A50",
+   "what": "a leading zero epic row is one shadow ticket with its stage and the split",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_leading_zero_epic_row_is_one_shadow_ticket_with_its_stage_and_the_split",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A51",
+   "what": "a repeated row number is taken once, the first split wins",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_repeated_row_number_is_taken_once_the_first_split_wins",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A52",
+   "what": "a repeated row number whose first row has no split gives no event",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_repeated_row_number_whose_first_row_has_no_split_gives_no_event",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A53",
+   "what": "a later event on the epic ticket does not queue the same split again",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_later_event_on_the_epic_ticket_does_not_queue_the_same_split_again",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A54",
+   "what": "a blank by is refused with the line",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_blank_by_is_refused_with_the_line",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A55",
+   "what": "the same bad row twice is named once",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_same_bad_row_twice_is_named_once",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A56",
+   "what": "the bad rows are named in sorted order",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_bad_rows_are_named_in_sorted_order",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A57",
+   "what": "the fold keeps a by key the event names even when empty",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_fold_keeps_a_by_key_the_event_names_even_when_empty",
    "expected": "Ran 1 test ... OK",
    "passes": false,
    "checked": null

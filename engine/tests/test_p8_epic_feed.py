@@ -263,9 +263,9 @@ class Epic(Base):
         self.assertEqual(feed._ticket({"row": 1726}), "1726")
         self.assertEqual(feed._ticket({"row": " 1726 "}), "1726")
 
-    def test_ticket_of_a_leading_zero_key_is_the_number_without_the_zeros(self):
-        self.assertEqual(feed._ticket({"row": "007"}), "7")
-        self.assertEqual(feed._ticket({"row": "0042"}), "42")
+    def test_ticket_of_a_leading_zero_key_is_the_key_seed_plan_gives(self):
+        self.assertEqual(feed._ticket({"row": "007"}), "007")
+        self.assertEqual(feed._ticket({"row": "0042"}), "0042")
 
     def test_ticket_of_zero_is_none(self):
         self.assertIsNone(feed._ticket({"row": "0"}))
@@ -276,9 +276,55 @@ class Epic(Base):
         self.assertIsNone(feed._ticket({"row": "\u00b2"}))
         self.assertIsNone(feed._ticket({"row": "\u0663"}))
 
-    def test_a_leading_zero_epic_row_is_the_epic_ticket_without_the_zeros(self):
+    def test_a_leading_zero_epic_row_is_the_epic_ticket_as_the_stage_plan_keys_it(self):
         self.feed([{**row(7, 2, epic_split={"title": "Epic - 2 Features x", "parts": [8, 9]}), "row": "007"}])
-        self.assertEqual([e[0] for e in self.events()], ["7"])
+        self.assertEqual([e[0] for e in self.events()], ["007"])
+
+    def test_a_leading_zero_epic_row_is_one_shadow_ticket_with_its_stage_and_the_split(self):
+        self.feed([{**row(7, 2, epic_split={"title": "Epic - 2 Features x", "parts": [8, 9]}), "row": "007"}])
+        self.assertEqual(self.stages(), {"007": "2"})
+        self.assertEqual(self.gw.con.execute("SELECT count(*) FROM ticket_state").fetchone()[0], 1)
+        self.assertIn("epic_split", json.loads(self.gw.con.execute("SELECT state FROM ticket_state WHERE ticket = '007'").fetchone()[0]))
+
+    def test_a_repeated_row_number_is_taken_once_the_first_split_wins(self):
+        a = epic()
+        b = {**epic(parts=[1, 2, 3]), "title": "other"}
+        self.feed([a, b])
+        ev = self.events()
+        self.assertEqual(len(ev), 1)
+        self.assertEqual(ev[0][2]["parts"], PARTS)
+        self.assertEqual([x for x in self.lines() if "epic" in x.get("key", "")], [])
+
+    def test_a_repeated_row_number_whose_first_row_has_no_split_gives_no_event(self):
+        self.feed([row(1726, 2), epic()])
+        self.assertEqual(self.events(), [])
+
+    def test_a_later_event_on_the_epic_ticket_does_not_queue_the_same_split_again(self):
+        self.feed([epic()])
+        self.feed([{**epic(), "hold": "waiting"}], at=T0 + 3600)
+        self.assertEqual(self.gw.con.execute("SELECT count(*) FROM event_log WHERE ticket = '1726' AND kind = 'HOLD_SET'").fetchone()[0], 1)
+        self.feed([{**epic(), "hold": "waiting"}], at=T0 + 7200)
+        self.assertEqual(len(self.events()), 1)
+
+    def test_a_blank_by_is_refused_with_the_line(self):
+        self.feed([epic(by=" ")])
+        self.assertEqual(self.events(), [])
+        self.assertEqual(len([x for x in self.lines() if "epic" in x.get("key", "")]), 1)
+
+    def test_the_same_bad_row_twice_is_named_once(self):
+        bad = {"title": "x", "parts": []}
+        self.feed([{**row(0, 2, epic_split=bad), "row": "0"}, {**row(0, 2, epic_split=bad), "row": "0"}])
+        self.assertIn("row(s) 0 is", [x for x in self.lines() if "epic" in x.get("key", "")][0]["line"])
+
+    def test_the_bad_rows_are_named_in_sorted_order(self):
+        bad = {"title": "x", "parts": []}
+        self.feed([row(7, 2, epic_split=bad), row(31, 2, epic_split=bad)])
+        self.assertIn("row(s) 31, 7 is", [x for x in self.lines() if "epic" in x.get("key", "")][0]["line"])
+
+    def test_the_fold_keeps_a_by_key_the_event_names_even_when_empty(self):
+        from bifrost import dume
+        env = {"ticket": "5", "ts": 1, "event": {"kind": "EPIC_SPLIT", "epic": "5", "title": "Epic - 2 Features x", "parts": [8, 9], "by": ""}}
+        self.assertEqual(dume.fold(None, env)["epic_split"].get("by"), "")
 
     def test_a_leading_zero_epic_row_cannot_be_one_of_its_own_parts(self):
         self.feed([{**row(7, 2, epic_split={"title": "Epic - 2 Features x", "parts": [7, 8]}), "row": "007"}])
