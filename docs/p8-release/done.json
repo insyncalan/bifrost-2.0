@@ -90,8 +90,12 @@
    "what": "rehearsal cut to before publish on a synthetic merged row (NOT the real cut; D8 stays false until a real cut)",
    "command": "TOWER only (needs the Head's Dum-E ops; not runnable on the lead's box): env -u PYTHONPATH python3 run_syn.py --ledger <scratch copy of the shadow ledger.db> --repo insyncalan/clark --clone <clark clone> --assets-dir <dir with clark-rehearsal-N-mac.zip + .sha256 + notes with the digest line> --notes-file <notes> --cut-now --rehearsal-tag rehearsal-N --out R.json. run_syn.py patches bifrost.merged.rows to return one row (PR 2528, merge_sha 605da587, mergify[bot], queue head_ref mergify/merge-queue/..., success) and then calls cut_scheduled.main(argv).",
    "expected": "'cut: yes rehearsal-N (1 merges, 0 user-visible); published no; exit 0'; log steps tag, mac_zip, draft, check_assets = pass; publish 'not run: stop before publish'; tag and draft deleted after. LIMIT: synthetic row, stop before publish, no publish op; without clark in the rehearsal the signature checks skip (apply only from 1.4.0); SIGNATURE_REQUIRED is False in the file; digest, publish-order and zip checks still run. Recorded run: rehearsal-4, 27-11 21:40, main 547373b, all as expected, per the Head's message; the run files are on the tower and were not read by the lead.",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "690c3bc (bifrost-2.0 main, includes PR 175; the code the two runs used)",
+    "at": "27-11-2026 22:04 Dubai (run a 22:04:24, run b 22:04:41; read by the checker 22:10)",
+    "output": "READ rehearsal-5a-result.json (commit 6b1fcb13) and rehearsal-5b-result.json (commit 013556ea) on branch d8-rehearsal-5-results: both give decision.cut true, tag rehearsal-5, sha 605da587, counts merges 1 / user_visible 0, published false, exit 0; log tag, mac_zip, draft, check_assets = pass, publish 'not run: stop before publish'. Same tag name twice. LIMIT: synthetic row, stop before publish, no publish op; the deleting of tag and draft after each run, and the tag being on GitHub at 605da587 before run b's draft, are NOT in the two files: they are the Head's message 22:05 (read back 404, releases top v1.3.14, v1.3.13) and were not re-read by the checker. NOTE: in both files mac_ticket still says 'published without clark-rehearsal-5-mac.zip: the Mac runner was off' while the log says mac_zip pass and published false: that is issue 173, fix in PR 176 (not on main at 690c3bc); it does not change D8a. D8 stays false until a real cut."
+   }
   }
  ]
 }
