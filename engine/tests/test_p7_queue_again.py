@@ -132,5 +132,22 @@ class P7QueueAgain(unittest.TestCase):
         self.assertEqual(gh.comments[0]["body"], body.replace("- [ ] Requeue this pull request", "- [x] Requeue this pull request"))
 
 
+    def test_10_two_boxes_in_one_comment_are_not_guessed_and_a_comment_that_vanishes_is_not_seen(self):
+        two = REAL.replace("</details>", BOX + "\n</details>")
+        gh = FakeGitHub([bot(1, two)])
+        res = queue_again.execute(ORDER, gh, "OWNER/clark")
+        self.assertEqual((res["ok"], res["status"]), (False, "no_box"))
+        self.assertFalse([c for c in gh.calls if c[0] == "edit"])
+        gone = FakeGitHub([bot(1, REAL)])
+        gone.edit_comment = lambda repo, cid, body: gone.comments.clear()      # the comment is gone after the edit
+        self.assertEqual(queue_again.execute(ORDER, gone, "OWNER/clark")["status"], "edit_not_seen")
+
+
+    def test_11_a_box_that_is_still_unticked_is_not_ok_even_when_the_text_says_requeue_requested(self):
+        odd = FakeGitHub([bot(1, REAL)])
+        odd.edit_comment = lambda repo, cid, body: odd.comments[0].update(body=REAL + "\nRequeue requested.")      # the tick was undone
+        self.assertEqual(queue_again.execute(ORDER, odd, "OWNER/clark")["status"], "edit_not_seen")
+
+
 if __name__ == "__main__":
     unittest.main()
