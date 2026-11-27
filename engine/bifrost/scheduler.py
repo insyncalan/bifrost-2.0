@@ -18,8 +18,7 @@ this stage entry does not fire again.
 import json
 
 from . import envelope, readapi, rulesets as _rs
-from .xengine import view
-from .common import Rejected, CONFIG, STAGE_NAMES, pin_text, void_text, work_state_of, work_text, kept_text
+from .common import Rejected, CONFIG, STAGE_NAMES, pin_text, void_text, work_state_of, work_text, kept_text, view
 
 
 def file_timers(folder=None):
