@@ -24,8 +24,11 @@ def zip_bytes(members):
         for n, data in members: z.writestr(n, data)
     return b.getvalue()
 class T(unittest.TestCase):
-    def setUp(s): s.d = tempfile.mkdtemp(); s.dest = s.d + "/out"; s.old = C.ARTIFACT_DOWNLOAD if hasattr(C, "ARTIFACT_DOWNLOAD") else None
+    def setUp(s):
+        s.d = tempfile.mkdtemp(); s.dest = s.d + "/out"; s.old = C.ARTIFACT_DOWNLOAD if hasattr(C, "ARTIFACT_DOWNLOAD") else None
+        s.root = getattr(Q, "ARTIFACT_ROOT", None); Q.ARTIFACT_ROOT = s.d      # the one folder downloads may land in; the real one is ~/wo/state/releases
     def tearDown(s):
+        Q.ARTIFACT_ROOT = s.root
         if s.old is not None: C.ARTIFACT_DOWNLOAD = s.old
     def pub(s, **k): return dict(dict(tag="v1.4.0", prerelease=False), **k)
     def art(s, members, name="release-v1.4.0"):
@@ -78,4 +81,20 @@ class T(unittest.TestCase):
         rq("run.artifact.download", s.dl())
         for pl in (s.dl(name="a/b"), s.dl(name="..\\x"), s.dl(name=""), s.dl(run_id="7"), s.dl(run_id=0), s.dl(run_id=True), s.dl(dest_dir="rel/dir"), s.dl(dest_dir="/a/../b"), s.dl(extra=1)):
             with s.assertRaises(Q.Invalid): rq("run.artifact.download", pl)
+    def test_artifact_download_dest_must_sit_under_the_one_releases_folder(s):
+        """Found in the read of 9e42e37: any absolute dest_dir was accepted (a key folder, a cron folder, /)."""
+        s.assertEqual(s.root, os.path.expanduser("~/wo/state/releases"))
+        rq("run.artifact.download", s.dl()); rq("run.artifact.download", s.dl(dest_dir=s.d))
+        os.symlink("/etc", s.d + "/way-out")
+        for bad in (os.path.expanduser("~/.ssh"), "/etc/cron.d", "/", os.path.dirname(s.d), s.d + "-beside", s.d + "/way-out/x"):
+            with s.assertRaises(Q.Invalid, msg=bad): rq("run.artifact.download", s.dl(dest_dir=bad))
+    def test_artifact_download_never_replaces_a_different_existing_file(s):
+        """Found in the read of 9e42e37: an existing file was overwritten silently. A different file refuses the whole download; an identical one is fine."""
+        os.makedirs(s.dest); open(s.dest + "/b.txt", "wb").write(b"mine")
+        r = C.execute(rq("run.artifact.download", s.dl()), False, s.art([("a.txt", b"new"), ("b.txt", b"theirs")]))
+        s.assertEqual(r["status"], "failed"); s.assertIn("b.txt", r["error"])
+        s.assertEqual((os.listdir(s.dest), open(s.dest + "/b.txt", "rb").read()), (["b.txt"], b"mine"))
+        r = C.execute(rq("run.artifact.download", s.dl()), False, s.art([("a.txt", b"new"), ("b.txt", b"mine")]))
+        s.assertEqual((r["status"], sorted(os.listdir(s.dest))), ("done", ["a.txt", "b.txt"]))
+
 if __name__ == "__main__": unittest.main()
