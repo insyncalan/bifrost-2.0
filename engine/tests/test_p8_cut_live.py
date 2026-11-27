@@ -50,16 +50,20 @@ def snapshot(shas, late=None, mac=True):
 
 class Fake:
     """a request(op, payload, target="") that records every call and answers like the consumer; reads the notes file and the zip when asked, as the consumer would."""
-    def __init__(self, mac=True):
-        self.sent, self.mac, self.notes_seen, self.uploaded = [], mac, None, None
+    def __init__(self, mac=True, sha_bad=False):
+        self.sent, self.mac, self.notes_seen, self.uploaded, self.sha_bad = [], mac, None, None, sha_bad
 
     def __call__(self, op, payload, target=""):
         self.sent.append((op, dict(payload), target))
         if op == "commit.get":
             return {"status": "failed", "detail": {"error": "HTTP 404 Not Found", "kind": "not_found"}}
         if op == "run.list":
-            runs = [{"id": 1, "name": "Release build", "head_branch": "v1.0.1", "status": "completed", "conclusion": "success"}] if self.mac else []
+            runs = [{"id": 11, "name": "Release build", "head_branch": "v1.0.1", "status": "completed", "conclusion": "success"}] if self.mac else []
             return {"status": "done", "detail": {"runs": runs}}
+        if op == "run.artifact.download":       # the consumer unpacks the artifact members into dest_dir
+            Path(payload["dest_dir"], ZIP).write_bytes(ZIP_BYTES)
+            Path(payload["dest_dir"], ZIP + ".sha256").write_text("%s  ../zips/%s\n" % ("0" * 64 if self.sha_bad else hashlib.sha256(ZIP_BYTES).hexdigest(), ZIP))
+            return {"status": "done", "detail": {"files": [{"name": ZIP}], "run_id": payload["run_id"]}}
         if op == "release.create_draft":
             self.notes_seen = Path(payload["notes_file"]).read_text(encoding="utf-8")
             return {"status": "done", "detail": {"release_id": 7, "tag": payload["tag"], "draft": True, "prerelease": False, "url": "u"}}
@@ -73,7 +77,7 @@ class Fake:
 
 
 class Env:
-    def __init__(self, test, late=False, mac=True, zip_present=True):
+    def __init__(self, test, late=False, mac=True, sha_bad=False):
         self.tmp = tempfile.TemporaryDirectory()
         test.addCleanup(self.tmp.cleanup)
         self.d = os.path.realpath(self.tmp.name)
@@ -82,12 +86,10 @@ class Env:
         self.shas = scratch(self.repo, ["a", "b", "c"])
         self.assets = os.path.join(self.d, "assets")
         os.mkdir(self.assets)
-        if zip_present:
-            Path(self.assets, ZIP).write_bytes(ZIP_BYTES)
         self.notes = os.path.join(self.d, "notes.md")
         Path(self.notes).write_text(NOTES)
         self.snap = snapshot(self.shas[:2], late=self.shas[2] if late else None, mac=mac)
-        self.fake = Fake(mac=mac)
+        self.fake = Fake(mac=mac, sha_bad=sha_bad)
 
     def run(self, check=lambda tag: (0, "ok"), **kw):
         kw.setdefault("publish", False)
@@ -103,7 +105,7 @@ class Live(unittest.TestCase):
     def test_1_default_stops_before_publish_and_never_sends_publish(self):
         e = Env(self)
         res = e.run()
-        self.assertEqual(e.fake.ops(), ["commit.get", "git.ref.create", "run.list", "release.create_draft", "release.asset_upload"])
+        self.assertEqual(e.fake.ops(), ["commit.get", "git.ref.create", "run.list", "run.artifact.download", "release.create_draft", "release.asset_upload"])
         self.assertNotIn("release.publish", e.fake.ops())
         pub = steps_of(res)["publish"]
         self.assertEqual((pub["result"], pub["why"]), ("not run", "stop before publish"))
@@ -142,11 +144,11 @@ class Live(unittest.TestCase):
         self.assertNotEqual(draft["notes_file"], e.notes)
         self.assertTrue(draft["notes_file"].startswith(e.assets + "/"))
         self.assertEqual(Path(e.notes).read_text(), NOTES)
-        import check_release_assets as C
-        self.assertEqual([m.group(0) for m in C.DIGEST.finditer(e.fake.notes_seen)], [want])
+        digest = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")      # the pattern of check_release_assets.DIGEST (that module needs the clark package)
+        self.assertEqual([m.group(0) for m in digest.finditer(e.fake.notes_seen)], [want])
 
     def test_6_no_zip_means_no_digest_line_mac_not_run_and_the_check_decides(self):
-        e = Env(self, mac=False, zip_present=False)
+        e = Env(self, mac=False)
         res = e.run(check=lambda tag: (1, "no zip"))
         self.assertEqual(e.fake.notes_seen, NOTES)
         self.assertNotIn("release.asset_upload", e.fake.ops())
@@ -155,11 +157,11 @@ class Live(unittest.TestCase):
     def test_7_every_request_sent_passes_the_real_validator(self):
         e = Env(self)
         e.run(publish=True)
-        self.assertEqual(set(e.fake.ops()), {"commit.get", "git.ref.create", "run.list", "release.create_draft", "release.asset_upload", "release.publish"})
+        self.assertEqual(set(e.fake.ops()), {"commit.get", "git.ref.create", "run.list", "run.artifact.download", "release.create_draft", "release.asset_upload", "release.publish"})
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(d + "/st")
-            Path(d, "st", "dume-allow.json").write_text("{}")
-            with mock.patch.object(Q, "ST", d + "/st"):
+            Path(d, "st", "dume-allow.json").write_text(json.dumps({op: ["jarvis"] for op in set(e.fake.ops())}))     # git.ref.create and run.list have no default entry
+            with mock.patch.object(Q, "ST", d + "/st"), mock.patch.object(Q, "ARTIFACT_ROOT", e.d):
                 for op, payload, target in e.fake.sent:
                     Q.validate(Q.request(op, "code", target, payload, "jarvis", "p8 live cut"))
 
@@ -172,6 +174,33 @@ class Live(unittest.TestCase):
         self.assertTrue(all(ev["tag_sha"] == e.shas[1] for ev in res["events"]))
         stopped = Env(self, late=True).run()                                  # nothing published: no event says Released
         self.assertEqual(stopped["events"], [])
+
+    def test_10_the_artifact_of_the_successful_run_is_downloaded_then_uploaded(self):
+        e = Env(self)
+        e.run()
+        dl = [(i, p) for i, (o, p, _) in enumerate(e.fake.sent) if o == "run.artifact.download"]
+        self.assertEqual(len(dl), 1)
+        self.assertEqual(dl[0][1], {"run_id": 11, "name": "release-v1.0.1", "dest_dir": e.assets})
+        ops = e.fake.ops()
+        self.assertLess(ops.index("run.artifact.download"), ops.index("release.create_draft"))
+        self.assertLess(ops.index("run.artifact.download"), ops.index("release.asset_upload"))
+        up = [p for o, p, _ in e.fake.sent if o == "release.asset_upload"][0]
+        self.assertEqual((up["file"], up["name"], e.fake.uploaded), (os.path.join(e.assets, ZIP), ZIP, ZIP_BYTES))
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(d + "/st")
+            Path(d, "st", "dume-allow.json").write_text(json.dumps({"run.artifact.download": ["jarvis"]}))
+            with mock.patch.object(Q, "ST", d + "/st"), mock.patch.object(Q, "ARTIFACT_ROOT", e.d):
+                Q.validate(Q.request("run.artifact.download", "code", "", dl[0][1], "jarvis", "p8 live cut"))
+            with mock.patch.object(Q, "ARTIFACT_ROOT", d):                    # an assets_dir outside the root is refused by the real validator
+                with self.assertRaises(Q.Invalid):
+                    Q.validate_artifact_download(dl[0][1])
+
+    def test_11_a_sha256_file_that_differs_stops_before_the_draft(self):
+        e = Env(self, sha_bad=True)
+        res = e.run(publish=True)
+        self.assertEqual(e.fake.ops(), ["commit.get", "git.ref.create", "run.list", "run.artifact.download"])
+        self.assertEqual((steps_of(res)["draft"]["result"], res["published"], L.exit_for(res)), ("not checked", False, 2))
+        self.assertIn("nothing drafted", steps_of(res)["draft"]["why"])
 
     def test_9_cli_exit_codes_with_an_injected_request(self):
         e = Env(self)

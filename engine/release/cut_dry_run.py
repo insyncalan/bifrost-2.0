@@ -11,7 +11,7 @@ Exit 0 when it ran (cut or no cut), 2 when it could not run (bad snapshot, bad c
 The asset check is NOT run: no draft exists in a dry run. It is logged "not run (dry run)" and counted as exit 0 ONLY here.
 
 LIMIT: this file imports neither the Dum-E client nor the queue and never calls the real request function, so it cannot send anything;
-it does not prove Dum-E has the ops (release.publish is not defined in Dum-E today), that GitHub accepts them, or that a real draft passes
+it does not prove Dum-E has the ops (release.publish and run.artifact.download are in dume_queue.OPS on main, but nothing here calls them), that GitHub accepts them, or that a real draft passes
 check_release_assets.py; "mergify" values are trusted from the snapshot."""
 import argparse
 import json
