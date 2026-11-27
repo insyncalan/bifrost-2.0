@@ -197,6 +197,9 @@ class Scheduled(SL.Ledger):
 
     def test_13_a_rehearsal_tag_cuts_to_the_draft_with_that_tag_and_never_a_version_tag(self):
         """--rehearsal-tag rehearsal-<n> skips the version check (a vX.Y.Z tag would match v* and could start the release workflows) and never publishes."""
+        zipname = "clark-rehearsal-7-mac.zip"          # a rehearsal tag starts no Mac build (that is the point): the zip is put in the assets folder by hand
+        Path(self.assets, zipname).write_bytes(CL.ZIP_BYTES)
+        Path(self.assets, zipname + ".sha256").write_text("%s  ../zips/%s\n" % (__import__("hashlib").sha256(CL.ZIP_BYTES).hexdigest(), zipname))
         code, line = self.run_cmd(self.argv(self.ledger([VISIBLE] * 5), "--rehearsal-tag", "rehearsal-7", last=True))
         self.assertEqual(code, 0, line)
         res = json.load(open(self.out))

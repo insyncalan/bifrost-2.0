@@ -199,6 +199,13 @@ def check_next_tag(next_tag, last_tag):
         raise SnapshotError("--next-tag %s is not above the last release %s" % (next_tag, last_tag))
 
 
+def check_rehearsal_tag(tag):
+    """--rehearsal-tag must be rehearsal-<letters and digits, single dashes> (ASCII only): a name that cannot match v*, so no release workflow can start on it."""
+    import re
+    if not re.fullmatch(r"rehearsal-[A-Za-z0-9]+(-[A-Za-z0-9]+)*", tag or ""):
+        raise SnapshotError("--rehearsal-tag %r is not a rehearsal-<n> name" % tag)
+
+
 def next_patch(tag):
     m = re.fullmatch(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)", tag or "")
     return "v%s.%s.%d" % (m.group(1), m.group(2), int(m.group(3)) + 1) if m else None
