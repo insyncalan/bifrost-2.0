@@ -12,7 +12,7 @@
    "checked": {
     "head": "949bbd5",
     "at": "27-11-2026 16:07 Dubai",
-    "output": "Ran 1 test in <1s; OK"
+    "output": "Ran 1 test, OK"
    }
   },
   {
@@ -24,7 +24,7 @@
    "checked": {
     "head": "949bbd5",
     "at": "27-11-2026 16:07 Dubai",
-    "output": "Ran 1 test in <1s; OK"
+    "output": "Ran 1 test, OK"
    }
   },
   {
@@ -36,7 +36,7 @@
    "checked": {
     "head": "949bbd5",
     "at": "27-11-2026 16:07 Dubai",
-    "output": "Ran 1 test in <1s; OK"
+    "output": "Ran 1 test, OK"
    }
   },
   {
@@ -48,7 +48,7 @@
    "checked": {
     "head": "949bbd5",
     "at": "27-11-2026 16:07 Dubai",
-    "output": "Ran 1 test in <1s; OK"
+    "output": "Ran 1 test, OK"
    }
   }
  ]
