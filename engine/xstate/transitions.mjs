@@ -53,7 +53,7 @@ export function build(rules = loadRules()) {
 export function decide({ machine, rules }, stored, event) {
   const cur = stored || { state: "none", ...BLANK() };
   if (!event || typeof event.type !== "string") return { ok: false, refused: "event has no type", state: cur };
-  if (!(cur.state in rules.states)) return { ok: false, refused: `unknown state ${cur.state}`, state: cur };
+  if (!Object.hasOwn(rules.states, cur.state)) return { ok: false, refused: `unknown state ${cur.state}`, state: cur };
   const snap = machine.resolveState({ value: "S_" + cur.state, context: { work: cur.work, done_check_failed: cur.done_check_failed, last_row: null } });
   const next = getNextSnapshot(machine, snap, event);
   const rowId = next.context.last_row;

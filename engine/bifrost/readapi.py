@@ -390,6 +390,17 @@ def states(con):
     return [_ctx(r) for r in con.execute("SELECT snapshot FROM tickets")]
 
 
+def ledger_states(con):
+    """P10: every row of ticket_state (the P1 ledger), by ticket number: [{ticket, seq, stage, sub_state, work_state, state (the stored JSON, as a dict), since}]. Read only."""
+    return [dict(r, state=json.loads(r["state"])) for r in con.execute("SELECT ticket, seq, stage, sub_state, work_state, state, since FROM ticket_state ORDER BY CAST(ticket AS INTEGER), ticket")]
+
+
+def ledger_events(con, ticket=None):
+    """P10: the rows of event_log (the P1 ledger), oldest first (all tickets, or one): each row as a dict, `body` read as a dict. Read only."""
+    q, a = "SELECT id, ticket, seq, kind, body, stage, head, actor, role, ts, time_dubai, result, evidence, run_id, finished_ts, source FROM event_log" + (" WHERE ticket = ?" if ticket is not None else "") + " ORDER BY id", ([str(ticket)] if ticket is not None else [])
+    return [dict(r, body=json.loads(r["body"])) for r in con.execute(q, a)]
+
+
 def report(con, since=0, now=None):
     """/api/report: the report lines after seq `since`, as scheduler.report_lines makes them from this module's reads; `now` (seconds, from the caller) lets a pin say EXPIRED.
     3.7 (ruling of the box owner 26-11 13:47, PROVISIONAL): merged in time (seq) order with scheduler.escalation_lines, one line per open escalation that has no Scheduler event of its own;

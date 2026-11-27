@@ -98,8 +98,10 @@ class A_NoDialogInTheCode(unittest.TestCase):
     def test_the_only_process_started_is_node_worker_mjs(self):
         py, _ = sources()
         found = [c for p in py for c in proc_calls(p)]
-        self.assertEqual([(f, name, arg) for f, _, name, arg in found], [("bifrost/decider.py", "subprocess.run", ["node", "decide.mjs"]), ("bifrost/decider.py", "subprocess.run", ["node", "--version"]),
+        self.assertEqual([(f, name, arg) for f, _, name, arg in found], [("bifrost/build.py", "subprocess.run", "?"),      # P5: git, for the five measures and the stop bundle (build._git, the one call site; pinned below)
+                          ("bifrost/decider.py", "subprocess.run", ["node", "decide.mjs"]), ("bifrost/decider.py", "subprocess.run", ["node", "--version"]),
                           ("bifrost/xengine.py", "subprocess.Popen", ["node", "worker.mjs"])], found)      # P2: the decider's one call per decision and its Node version check
+        self.assertEqual(re.findall(r"subprocess\.\w+\((.{0,40})", (ROOT / "bifrost" / "build.py").read_text()), ['["git", "-C", repo, *args], capture_outp'])      # P5: git and nothing else
 
     def test_no_gui_browser_or_pty_module_is_imported(self):
         py, _ = sources()

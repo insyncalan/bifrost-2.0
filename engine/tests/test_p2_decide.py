@@ -70,6 +70,7 @@ class P2(unittest.TestCase):
         self.assertFalse(got.get("outside_pipeline"), got)      # a typed outside_pipeline is not honoured
         self.assertFalse(decider.decide(None, {"type": "MERGED"})["ok"])      # no row and no github_fact: refused, not recorded
         self.assertFalse(decider.decide({"state": "9", "work": "active", "done_check_failed": False}, {"type": "QA_PASSED"})["ok"])      # unknown state: a refusal, not a crash
+        self.assertFalse(decider.decide({"state": "constructor", "work": "active", "done_check_failed": False}, {"type": "QA_PASSED"})["ok"])      # an object key is not a state
 
     def test_5_the_diagram_is_regenerated_and_equals_the_checked_in_file(self):
         p = subprocess.run(["node", "xstate/diagram.mjs"], cwd=ROOT / "engine", capture_output=True, text=True)

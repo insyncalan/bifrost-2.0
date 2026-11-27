@@ -1,0 +1,39 @@
+{
+ "phase": "P5",
+ "contract": "docs/implementation-plan.md, P5, Done; one missed item fails the phase",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "D1",
+   "what": "each of the six entry checks fails alone",
+   "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_entry_each_check_fails_alone",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D2",
+   "what": "scripted repo fixture: no movement at +2 reassigns, again at +4 BUILD_STOPPED with the bundle file present",
+   "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_no_movement_at_2",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D3",
+   "what": "exit check refuses a PR whose named tests pass on base",
+   "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_exit_refuses_named_tests",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "D4",
+   "what": "exit check refuses a head with no green pre-CI record, and one whose green pre-CI was on an older sha",
+   "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_exit_refuses_no_green_pre_ci",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
