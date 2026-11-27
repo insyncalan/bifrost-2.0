@@ -131,6 +131,23 @@ class P702(unittest.TestCase):
         self.assertEqual([s for s in lines[1]["steps"] if s["step"] == "queue label"], [])
         self.assertEqual(len(self.orders()), 1)
 
+    def test_8_the_head_is_the_one_of_ticket_state_not_the_newest_event_head_column(self):
+        import sqlite3
+        self.ready(head=H)
+        self.put("NOTE", 4, head=H2)                    # the newest event's head column is H2 ...
+        con = sqlite3.connect(self.path)
+        try:                                             # ... while ticket_state holds H (the source queue_again_orders reads)
+            st = json.loads(con.execute("SELECT state FROM ticket_state WHERE ticket = '9'").fetchone()[0])
+            st["head"] = H
+            con.execute("UPDATE ticket_state SET state = ? WHERE ticket = '9'", (json.dumps(st),))
+            con.commit()
+        finally:
+            con.close()
+        got = self.step()
+        self.assertEqual((got["exit"], got["orders"]), (0, 1), got)
+        o = self.orders()
+        self.assertEqual((o[0]["head_sha"], o[0]["order_key"].endswith(H)), (H, True), o)
+
 
 if __name__ == "__main__":
     unittest.main()

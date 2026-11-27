@@ -1,7 +1,7 @@
 """P7-02, the tick step that orders the `queue` label: for each ticket in stage 4 (active, not Rework) with a PR number and a head sha, merge_path.queue_order gives the order and this step
 records it, once per (ticket, head), as one QUEUE_LABEL_ORDERED event that carries the Dum-E request (gh_dume.DumeGh.label_add_request). Nothing is sent: no network, no gh. Dum-E's sender
 takes the request from the ledger (not built here).
-The PR and head of a ticket: the head is the newest head the ledger holds for the ticket, the PR number the newest `pr` an event of the ticket carries. A ticket without both gets no order."""
+The PR and head of a ticket: the head is the one in the ticket's ticket_state row (the source tick.queue_again_orders reads), the PR number the newest `pr` an event of the ticket carries. A ticket without both gets no order."""
 import json
 
 from . import dume, gh_dume, merge_path, sweep
@@ -12,8 +12,8 @@ def _ready(ledger):
     con = sweep.open_read_only(ledger)
     try:
         out = []
-        for t, stage, work, sub in con.execute("SELECT ticket, stage, work_state, sub_state FROM ticket_state WHERE stage = 4 ORDER BY ticket").fetchall():
-            head = con.execute("SELECT head FROM event_log WHERE ticket = ? AND head IS NOT NULL ORDER BY id DESC LIMIT 1", (t,)).fetchone()
+        for t, stage, work, sub, st in con.execute("SELECT ticket, stage, work_state, sub_state, state FROM ticket_state WHERE stage = 4 ORDER BY ticket").fetchall():
+            head = json.loads(st).get("head")
             pr = None
             for (b,) in con.execute("SELECT body FROM event_log WHERE ticket = ? ORDER BY id DESC", (t,)):
                 v = json.loads(b).get("pr")
@@ -21,7 +21,7 @@ def _ready(ledger):
                     pr = v
                     break
             if head and pr:
-                out.append((t, pr, head[0], {"state": "4R" if sub == "rework" else str(stage), "work": work}))
+                out.append((t, pr, head, {"state": "4R" if sub == "rework" else str(stage), "work": work}))
         held = {json.loads(b).get("order_key") for (b,) in con.execute("SELECT body FROM event_log WHERE kind = 'QUEUE_LABEL_ORDERED'")}
         return out, held
     finally:
