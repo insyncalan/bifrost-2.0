@@ -47,8 +47,9 @@ class D7(unittest.TestCase):
         finally:
             gw.close()
 
-    def order(self, field="status", value="2 Build", ticket="1"):
-        self.put(ticket, "BOARD_SET", field=field, value=value, key=f"k{self.n.get(ticket, 0)}")
+    def order(self, field="status", value="2 Build", ticket="1", item="PVTI_item1"):
+        extra = {} if item is None else {"item_id": item}
+        self.put(ticket, "BOARD_SET", field=field, value=value, key=f"k{self.n.get(ticket, 0)}", **extra)
 
     def run_step(self, tr, now=NOW):
         return self.step.run(self.db, tr, now)
@@ -154,6 +155,47 @@ class D7(unittest.TestCase):
         tr = Fake()
         self.run_step(tr)
         self.assertEqual((tr.calls, self.board()), ([], before))
+
+
+class ItemId(D7):
+    """The project item id comes from the order and only from the order: never from the ticket number."""
+
+    def test_an_order_without_item_id_sends_nothing_and_records_nothing(self):
+        self.order(item=None)
+        tr = Fake()
+        got = self.run_step(tr)
+        self.assertEqual(tr.calls, [])
+        self.assertIsNone(self.board())
+        self.assertEqual(got["exit"], 2)
+
+    def test_the_step_line_names_the_ticket_in_the_no_item_id_text(self):
+        self.order(item=None)
+        got = self.run_step(Fake())
+        self.assertIn("not mirrored: no item_id for 1", got["said"])
+
+    def test_an_empty_item_id_is_refused_too(self):
+        self.order(item="")
+        tr = Fake()
+        self.run_step(tr)
+        self.assertEqual(tr.calls, [])
+        self.assertIsNone(self.board())
+
+    def test_an_order_with_item_id_sends_exactly_that_item_id_and_records(self):
+        self.order(item="PVTI_abc123")
+        tr = Fake()
+        self.run_step(tr)
+        self.assertEqual(len(tr.calls), 1)
+        self.assertEqual(tr.calls[0][1]["payload"]["item_id"], "PVTI_abc123")
+        self.assertEqual(self.board()["status"]["value"], "2 Build")
+
+    def test_the_item_id_is_never_the_ticket_number(self):
+        self.put("4242", "TICKET_CREATED", stage=0, title="t")
+        self.order(ticket="4242", item=None)
+        self.order(ticket="4242", field="release", value="v1.2", item="PVTI_zz9")
+        tr = Fake()
+        self.run_step(tr)
+        self.assertEqual([c[1]["payload"]["item_id"] for c in tr.calls], ["PVTI_zz9"])
+        self.assertNotIn("4242", [c[1]["payload"]["item_id"] for c in tr.calls])
 
 
 if __name__ == "__main__":
