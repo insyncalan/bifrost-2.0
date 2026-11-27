@@ -563,8 +563,10 @@ def pr_slim(r): return {k: (r.get(k) if k != "title" else (r.get(k) or "")[:100]
 def read_doc(repo, n, title, body, comments=None, **extra):
     return dict(dict(row=int(n) if str(n or "").isdigit() else 0, repo=repo, title=title, state="read", labels=[], body=body, comments=comments or [], body_sha=hashlib.sha1(body.encode("utf-8")).hexdigest(), fetched_at=int(time.time())), **extra)
 def pr_row(x, body=True):
+    """One PR row. user = the author login; merged_by = the merger login. GitHub's LIST pulls endpoint has no merged_by (only the single-PR GET has it): in pr.list rows merged_by is None = not read, pr.get fills it. Logins only."""
     r = dict(number=x.get("number"), title=x.get("title"), state=x.get("state"), draft=x.get("draft"), head_sha=(x.get("head") or {}).get("sha"), head_ref=(x.get("head") or {}).get("ref"), base_ref=(x.get("base") or {}).get("ref"),
-             mergeable=x.get("mergeable"), mergeable_state=x.get("mergeable_state"), created_at=x.get("created_at"), labels=sorted(labels_of(x)), updated_at=x.get("updated_at"), closed_at=x.get("closed_at"), merged_at=x.get("merged_at"), merge_commit_sha=x.get("merge_commit_sha"), html_url=x.get("html_url"))
+             mergeable=x.get("mergeable"), mergeable_state=x.get("mergeable_state"), created_at=x.get("created_at"), labels=sorted(labels_of(x)), updated_at=x.get("updated_at"), closed_at=x.get("closed_at"), merged_at=x.get("merged_at"), merge_commit_sha=x.get("merge_commit_sha"), html_url=x.get("html_url"),
+             user=(x.get("user") or {}).get("login"), merged_by=(x.get("merged_by") or {}).get("login"))   # 27-11: logins only, never an email
     if body: r["body"] = x.get("body") or ""
     return r
 def op_pr_list_state(c, repo, n, p):
@@ -851,12 +853,12 @@ def op_repo_get(c, repo, n, p):
     if not isinstance(x, dict) or "name" not in x: raise Fatal(404, "repo %s not returned" % repo)
     return "done", dict(name=x.get("name"), full_name=x.get("full_name"), private=x.get("private"), default_branch=x.get("default_branch"), archived=x.get("archived"), visibility=x.get("visibility") or ("private" if x.get("private") else "public"))
 def op_commit_get(c, repo, n, p):
-    """reads4 READ op: GET commits/<payload.ref> (tag, branch or sha): sha, date, author (login only, never an email), message (first line)."""
+    """reads4 READ op: GET commits/<payload.ref> (tag, branch or sha): sha, date, author (login only, never an email), message (first line), tree (the commit's tree sha, None when absent), parents."""
     x = c.read("repos/%s/commits/%s" % (repo, urllib.parse.quote(p["ref"], safe="/")))
     if c.dry: return "done", {}
     if not isinstance(x, dict) or not x.get("sha"): raise Fatal(404, "commit %s not returned" % p["ref"])
     cm = x.get("commit") or {}
-    return "done", dict(ref=p["ref"], sha=x["sha"], date=(cm.get("author") or {}).get("date"), committer_date=(cm.get("committer") or {}).get("date"), author=(x.get("author") or {}).get("login"), message=(cm.get("message") or "").split("\n", 1)[0], parents=[q.get("sha") for q in (x.get("parents") or []) if q.get("sha")])   # 23-11 Wanda: parents so the stage 7 gate can check a merge-only head (Rule 20)
+    return "done", dict(ref=p["ref"], sha=x["sha"], date=(cm.get("author") or {}).get("date"), committer_date=(cm.get("committer") or {}).get("date"), author=(x.get("author") or {}).get("login"), message=(cm.get("message") or "").split("\n", 1)[0], parents=[q.get("sha") for q in (x.get("parents") or []) if q.get("sha")], tree=(cm.get("tree") or {}).get("sha"))   # 27-11 tree for the P8 Mergify-green rule; 23-11 Wanda: parents so the stage 7 gate can check a merge-only head (Rule 20)
 def is_coderabbit(x): return "coderabbitai" in str((x.get("user") or {}).get("login") or "").lower()
 def op_pr_reviews_get(c, repo, n, p):
     """READ op (22-11): reviews + inline review comments + issue comments of PR n, only author coderabbitai[bot]. Full entries go to the ISSUEBODY store (key prreviews.<n>, field comments); the result is a summary. Nothing is written."""
