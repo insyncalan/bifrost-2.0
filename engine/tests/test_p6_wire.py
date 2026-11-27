@@ -159,6 +159,52 @@ class Wired(unittest.TestCase):
         self.assertEqual((code, step["passed"], os.listdir(self.at("facts", "qa-verdict"))), (0, 1, []), step)
         self.assertEqual(self.kinds().count("QA_PASSED"), 1)
 
+    def entered(self):
+        self.assertEqual(self.run_qa("entry", self.file("e.json", self.entry_facts), "--repo", self.repo, "--queue")[0], 0)
+        self.take_in()
+        return self.file("v.json", {"ticket": "1712", "head": self.head})
+
+    def test_a_facts_file_cannot_say_the_read_and_the_by_eye_are_not_required(self):
+        """Own review 1: "required": {"read": false, "by_eye": false} in the facts gave QA_PASSED with the read and the by-eye never run."""
+        self.entered()
+        for check in BLOCKING[:3]:
+            self.result(check)
+        skip = self.file("skip.json", {"ticket": "1712", "head": self.head, "required": {"read": False, "by_eye": False}})
+        self.assertEqual(self.run_qa("verdict", skip, "--queue"), (2, []))
+        self.assertEqual(self.waiting(), 0)
+
+    def test_the_same_step_asked_again_later_is_not_a_failure_and_queues_nothing_more(self):
+        """Own review 2: the entry or the verdict run again at another time had the same id with another time in it: refused by the outbox, exit 2 at every tick."""
+        facts = self.entered()
+        self.now += 600
+        self.assertEqual(self.run_qa("entry", self.file("e.json", self.entry_facts), "--repo", self.repo, "--queue")[0], 0)
+        self.assertEqual(self.waiting(), 0)
+        for check in BLOCKING:
+            self.result(check)
+        self.assertEqual(self.run_qa("verdict", facts, "--queue")[0], 0)
+        self.now += 600                                                                          # asked again while the first still waits, then after it is in
+        self.assertEqual((self.run_qa("verdict", facts, "--queue")[0], self.waiting()), (0, 1))
+        self.take_in()
+        self.assertEqual((self.run_qa("verdict", facts, "--queue")[0], self.waiting(), self.kinds().count("QA_PASSED")), (0, 0, 1))
+
+    def test_a_head_has_one_verdict(self):
+        """Own review 3: after QA_FAILED was taken in, a later pass on the same head queued a QA_PASSED behind it."""
+        facts = self.entered()
+        for check in BLOCKING[:-1]:
+            self.result(check)
+        self.result("by_eye", "fail")
+        self.assertEqual(self.run_qa("verdict", facts, "--queue")[0], 1)
+        self.take_in()
+        self.result("by_eye", "pass", run=2)
+        self.assertEqual((self.run_qa("verdict", facts, "--queue"), self.waiting()), ((1, []), 0))      # still failed: the rework brings a new head
+        self.assertEqual([k for k in self.kinds() if k in ("QA_FAILED", "QA_PASSED")], ["QA_FAILED"])
+
+    def test_a_git_that_does_not_answer_is_exit_2_not_a_failed_qa(self):
+        """Own review 5: a git timeout left the command with a traceback and exit 1, which a verdict reads as QA_FAILED."""
+        from unittest import mock
+        with mock.patch.object(self.qa._build, "_git", side_effect=subprocess.TimeoutExpired("git", 120)):
+            self.assertEqual(self.run_qa("entry", self.file("e.json", self.entry_facts), "--repo", self.repo, "--queue"), (2, []))
+
 
 if __name__ == "__main__":
     unittest.main()

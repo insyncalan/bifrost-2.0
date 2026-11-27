@@ -184,6 +184,18 @@ def _started(con, ticket, head):
     return {c: c in blocking for c in SAID} if bodies else None
 
 
+def _decided(con, ticket, head):
+    """The verdict this head already has, in the ledger or still waiting in its outbox: "QA_PASSED", "QA_FAILED" or None. A head has one verdict."""
+    row = con.execute("SELECT kind FROM event_log WHERE ticket = ? AND kind IN ('QA_PASSED', 'QA_FAILED') AND head = ? ORDER BY id LIMIT 1", (ticket, head)).fetchone()
+    if row:
+        return row["kind"]
+    for r in con.execute("SELECT payload FROM outbox WHERE ticket = ? AND status = 'pending' ORDER BY id", (ticket,)):
+        w = json.loads(r["payload"])
+        if w.get("head") == head and w["event"].get("kind") in ("QA_PASSED", "QA_FAILED"):
+            return w["event"]["kind"]
+    return None
+
+
 def main(argv=None):
     """python3 -m bifrost.qa <ledger file> entry <facts file> --repo CLONE [--now SECONDS] [--queue]
        python3 -m bifrost.qa <ledger file> verdict <facts file> [--now SECONDS] [--queue]
@@ -191,10 +203,11 @@ def main(argv=None):
     `python3 -m bifrost.dume <ledger file> replay` takes it in; without it nothing is written.
     entry: facts ticket, head, base_sha, declared {"size", "risk"}; the size and risk are measured from the clone (base_sha...head; the caller fetches first).
       Exit 0, or 2 when it could not run.
-    verdict: facts ticket, head, and optionally required {"read", "by_eye"}; without it, what is required is what the QA entry of this head started (the
-      QA_CHECK_STARTED lines in the ledger or still waiting in its outbox). The results are the ticket's lines in the ledger, not what still waits in a queue.
-      Exit 0 = QA_PASSED, 1 = QA_FAILED, 3 = a blocking result is still owed (nothing printed, nothing queued), 2 = it could not run."""
-    import sqlite3
+      A head that was entered before (its check starts are in the ledger or wait in the outbox) is not entered again: exit 0, nothing printed or queued.
+    verdict: facts ticket, head. What is required is what the QA entry of this head started (the QA_CHECK_STARTED lines in the ledger or still waiting in
+      its outbox); a facts file cannot say it ("required" in the facts is refused). The results are the ticket's lines in the ledger, not what still
+      waits in a queue. Exit 0 = QA_PASSED, 1 = QA_FAILED, 3 = a blocking result is still owed (nothing printed, nothing queued), 2 = it could not run.
+      A head has one verdict: asked again, the exit is that verdict's and nothing is printed or queued (a pass after QA_FAILED needs a new head)."""
     import sys
     import time
     from . import sweep as _sweep
@@ -218,16 +231,27 @@ def main(argv=None):
         if what == "entry":
             if not _build._sha(f.get("base_sha")) or not isinstance(f.get("declared"), dict):
                 raise ValueError("entry facts need base_sha (a full sha) and declared {size, risk}")
-            envs = entry(ticket, f["declared"], computed_from_git(opts["--repo"], f["base_sha"], head), head, now)["envelopes"]
-        else:
             con = _sweep.open_read_only(ledger)
             try:
-                required = f["required"] if "required" in f else _started(con, ticket, head)
+                entered = _started(con, ticket, head) is not None
+            finally:
+                con.close()
+            if entered:
+                return 0
+            envs = entry(ticket, f["declared"], computed_from_git(opts["--repo"], f["base_sha"], head), head, now)["envelopes"]
+        else:
+            if "required" in f:
+                raise ValueError("what is required comes from the QA entry of the head, not from the facts file: take \"required\" out")
+            con = _sweep.open_read_only(ledger)
+            try:
+                required, decided = _started(con, ticket, head), _decided(con, ticket, head)
                 events = [json.loads(r["body"]) for r in con.execute("SELECT body FROM event_log WHERE ticket = ? ORDER BY id", (ticket,))]
             finally:
                 con.close()
-            if not isinstance(required, dict):
-                raise ValueError(f"the ledger holds no QA entry of head {head[:8]} for ticket {ticket[:40]} and the facts say no required list")
+            if decided:
+                return 0 if decided == "QA_PASSED" else 1
+            if required is None:
+                raise ValueError(f"the ledger holds no QA entry of head {head[:8]} for ticket {ticket[:40]}")
             env = verdict(ticket, required, results(events), head, now)
             if env is None:
                 return 3
@@ -236,8 +260,8 @@ def main(argv=None):
             if opts.get("--queue"):
                 _sweep.queue(ledger, env, now)
             print(json.dumps(env, sort_keys=True, ensure_ascii=False))
-    except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError, sqlite3.Error) as e:
-        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+    except Exception as e:                                             # whatever stopped it (a git that did not answer too): it could not run, never "failed QA"
+        print(f"{type(e).__name__}: {e}"[:500], file=sys.stderr)
         return 2
     return 1 if what == "verdict" and envs[0]["event"]["kind"] == "QA_FAILED" else 0
 

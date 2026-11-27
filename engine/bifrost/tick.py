@@ -7,7 +7,7 @@ The steps, in this order, each said in the one JSON line the tick prints ({"now"
   2 build       each <facts>/entry/*.json and <facts>/exit/*.json is checked once (bifrost.build, queued for Dum-E) and moved to <facts>/done/. A file
                 that could not be checked stays where it is and is tried at the next tick.
   2b qa         when <facts>/qa-entry or <facts>/qa-verdict is there: each file through bifrost.qa, queued, moved to <facts>/done/. A verdict that is
-                still owed a result stays in its folder and is asked again at the next tick (that is no failure).
+                still owed a result stays in its folder and is asked again at the next tick (that is no failure; the step names the files that wait).
   3 sweep       the hourly sweep with the Build measures from the clone (bifrost.sweep --queue): a stop makes its bundle in --bundles first.
   4 take in     what steps 2 and 3 queued.
   5 retro feed  the feed of the day that closed at the latest 04:00 Dubai is written to <feeds>/retro-<date of that 04:00>.jsonl, when it is not there.
@@ -58,12 +58,14 @@ def _files(ledger, now, facts, jobs):
     """Each *.json of the named folders of `facts` through its command, once, oldest name first. `jobs`: (folder, the command, its arguments after the ledger
     file and before the facts file, the ones after it). Exit 0 and 1 are results: the file is moved to <facts>/done/. Exit 3 is "still owed": the file stays
     and is tried at the next tick, and that is no failure. Exit 2: the file stays and the step says why."""
-    done, said, counts = Path(facts, "done"), [], {"passed": 0, "refused": 0, "could_not_run": 0, "owed": 0}
+    done, said, waits, counts = Path(facts, "done"), [], [], {"passed": 0, "refused": 0, "could_not_run": 0, "owed": 0}
     for what, fn, first, more in jobs:
         folder = Path(facts, what)
         for f in sorted(folder.glob("*.json")) if folder.is_dir() else []:
             code, err, _ = _quiet(fn, [ledger, *first, str(f), "--now", str(now), "--queue", *more])
             counts[("passed", "refused", "could_not_run", "owed")[code]] += 1
+            if code == 3:
+                waits.append(f"{what}/{f.name}")
             if code == 2:
                 said.append(f"{what}/{f.name}: {err}"[:300])
             if code in (2, 3):
@@ -77,7 +79,7 @@ def _files(ledger, now, facts, jobs):
                 os.replace(f, to)
             except OSError as e:
                 said.append(f"{what}/{f.name}: checked, not put away: {type(e).__name__}: {e}"[:300])
-    return {"exit": 2 if said else 0, **counts, **({"said": said} if said else {})}
+    return {"exit": 2 if said else 0, **counts, **({"said": said} if said else {}), **({"waiting": waits[:50]} if waits else {})}
 
 
 def checks(ledger, now, facts, pre_ci):
