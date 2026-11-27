@@ -1,6 +1,6 @@
 {
  "phase": "P8 B6 ledger export shape",
- "contract": "ordered 27-11 17:58: the export carries the key set of the live ledger.json (top level at, names, stage0_name, rows; each row the 11 keys incl. gate0 and gh, Jarvis 18:15 from ledger.py:169); the new ledger holds no gate0 or GitHub state, so gate0 and gh.* are written as null, never guessed",
+ "contract": "ordered 27-11 17:58: the export carries the key set of the live ledger.json (top level at, names, stage0_name, rows; each row the 11 keys incl. gate0 and gh, from ledger.py:169); the new ledger holds no gate0 or GitHub state, so gate0 and gh.* are written as null, never guessed",
  "rule": "only passes and checked change; an item is never edited or removed",
  "items": [
   {"id": "S1", "what": "an export of a ledger built by the real seed has the live top-level key set and the live row key set", "command": "cd engine && python3 -m unittest tests.test_p8_ledger_export_shape -k test_s1", "expected": "OK, 0 failures, 0 errors, at least 1 test run", "passes": false, "checked": null},

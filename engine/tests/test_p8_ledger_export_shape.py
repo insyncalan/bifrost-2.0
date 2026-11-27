@@ -1,8 +1,8 @@
 """P8 B6 shape follow-up: tower/ledger_export.py must write the SAME key set as the live old ledger.json, which is the output of `~/wo/ledger.py list --json`
-(ledger.py line 175): top level at (int, epoch seconds of the listing), names (the 8 stage names, NAMES[stage-1]), stage0_name ("Ticket review"), rows; each row exactly
-row, stage, release, owner, hold, pr, title, src, ts. The live shape was read from the 717-row file of 27-11 (top level at, names, stage0_name, rows; every row the 9 keys).
-The live shape has NO per-row gate0 and NO per-row gh: they live on the stored ledger row (ledger_guard.py:232 gate0, facts_build.py:28 gh_state) and `list --json` does not print them,
-and the new ledger holds no source for them, so they are NOT written (a test below pins that). The ledger is built by the real bifrost.seed. Temp files only; no network.
+(ledger.py lines 169-175): top level at (int, epoch seconds of the listing), names (the 8 stage names, NAMES[stage-1]), stage0_name ("Ticket review"), rows; each row exactly
+the 11 keys row, stage, release, owner, hold, pr, title, src, ts, gate0, gh. gh is {issue_state, pr_state, tag} and gate0 a record; both come from the stored old ledger row
+(ledger_guard.py:232 gate0, facts_build.py:28 gh_state). The new ledger holds neither, so both are written as null on every row (never a guessed value; a test below pins that).
+The ledger is built by the real bifrost.seed. Temp files only; no network.
 Run: cd engine && python3 -m unittest tests.test_p8_ledger_export_shape"""
 import json
 import os
@@ -17,7 +17,7 @@ ENGINE = Path(__file__).resolve().parent.parent
 EXPORT = ENGINE / "tower" / "ledger_export.py"
 NOW = 1795772000
 LIVE_TOP = ["at", "names", "rows", "stage0_name"]
-LIVE_ROW = ["gate0", "gh", "hold", "owner", "pr", "release", "row", "src", "stage", "title", "ts"]   # 11 keys, Jarvis 27-11 18:15, ledger.py:169
+LIVE_ROW = ["gate0", "gh", "hold", "owner", "pr", "release", "row", "src", "stage", "title", "ts"]   # the 11 live row keys (ledger.py:169)
 LIVE_NAMES = ["Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"]
 
 
