@@ -60,7 +60,7 @@
    "checked": {
     "head": "9012e0a",
     "at": "27-11-2026 19:39 Dubai",
-    "output": "checked by Parker (not the builder, not the item's author) on main 9012e0a via loadgate: 'Ran 1 test, OK'. Hostile: lines_changed forced to 0 in build.py:162 -> the test fails. Also test_a_merge_of_main_is_not_movement: Ran 1 OK. The two-hourly cadence after +4 is in P3 (tests.test_p3_sweep, plan P3). LIMIT: a fixture repo, not a live branch."
+    "output": "checked by a non-builder (not the builder, not the item's author) on main 9012e0a via loadgate: 'Ran 1 test, OK'. Hostile: lines_changed forced to 0 in build.py:162 -> the test fails. Also test_a_merge_of_main_is_not_movement: Ran 1 OK. The two-hourly cadence after +4 is in P3 (tests.test_p3_sweep, plan P3). LIMIT: a fixture repo, not a live branch."
    }
   },
   {
@@ -72,7 +72,7 @@
    "checked": {
     "head": "9012e0a",
     "at": "27-11-2026 19:39 Dubai",
-    "output": "checked by Parker (not the builder) on main 9012e0a via loadgate: 'Ran 1 test, OK'. Hostile: the hour-8 rung of rules/sweep.json moved to hour 9 -> the test fails. LIMIT: sweep on a test ledger with a stubbed measure, not a live build."
+    "output": "checked by a non-builder on main 9012e0a via loadgate: 'Ran 1 test, OK'. Hostile: the hour-8 rung of rules/sweep.json moved to hour 9 -> the test fails. LIMIT: sweep on a test ledger with a stubbed measure, not a live build."
    }
   },
   {
@@ -84,7 +84,7 @@
    "checked": {
     "head": "9012e0a",
     "at": "27-11-2026 19:39 Dubai",
-    "output": "checked by Parker (not the builder) on main 9012e0a via loadgate: 'Ran 1 test, OK'. LIMIT: the second-stop move to 0 Backlog is the engine's decide step, not read here."
+    "output": "checked by a non-builder on main 9012e0a via loadgate: 'Ran 1 test, OK'. LIMIT: the second-stop move to 0 Backlog is the engine's decide step, not read here."
    }
   }
  ]
