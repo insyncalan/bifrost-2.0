@@ -2,8 +2,10 @@
 ({"status", "detail", ...}); args = {"repo": "code", "target": "<number or comment id>", "payload": {...}} (the request of dume_queue.request). Ops: pr.get (READ), issue.comments.list
 (READ), issue.comment.edit (WRITE, the CLI is `dume comment-edit`; Dum-E allows it for jarvis and wanda only). Every reply is checked field by field; a reply that is not the expected shape,
 a status that is not done/noop, or a transport that raises gives DumeGhError (the executor turns it into not_checked). Nothing is retried; a write is sent once.
-Expected detail: pr.get {"state": str, "head": {"sha": 40 hex}}; issue.comments.list {"comments": [{"id": int>0, "user": {"login": str}, "body": str}], "complete": True};
-issue.comment.edit: status done or noop. Extra fields are dropped, not passed on. (These detail shapes are NOT CHECKED against a live Dum-E.)
+Real detail shapes (as reported from real Dum-E replies, not run live here): pr.get {"pr": {state open/closed, head_sha 40 hex, merged bool, mergeable bool|None, ...}, "store"};
+issue.comments.list {"count": int, "ids": [int], "last": [{id int, user str, body str, ...}], ...}; `last` is only the newest few. If len(last) < count the list is partial: it is returned as
+`last`, but when it holds no Mergify comment the adapter raises DumeGhError('comment list incomplete') so the executor says not_checked (retried), never the final no_box.
+issue.comment.edit: status done or noop. Extra fields are dropped, not passed on.
 The adapter edits only a body that is a Mergify comment (its payload block) with the requeue box ticked: it never widens what the executor checks."""
 import re
 
@@ -40,26 +42,33 @@ class DumeGh:
 
     def pr(self, repo, number):
         d = self._call("pr.get", repo, _int(number, "PR number"), {})
-        head = d.get("head") if isinstance(d, dict) else None
-        sha = head.get("sha") if isinstance(head, dict) else None
-        if not isinstance(d.get("state") if isinstance(d, dict) else None, str) or not d["state"] or not isinstance(sha, str) or not queue_again.SHA40.fullmatch(sha):
-            raise DumeGhError("pr.get: reply is not {state, head.sha}")
-        return {"state": d["state"], "head": {"sha": sha}}
+        p = d.get("pr") if isinstance(d, dict) else None
+        if not isinstance(p, dict):
+            raise DumeGhError("pr.get: reply has no pr")
+        sha, merged, mg = p.get("head_sha"), p.get("merged"), p.get("mergeable")
+        if (p.get("state") not in ("open", "closed") or not isinstance(sha, str) or not queue_again.SHA40.fullmatch(sha)
+                or type(merged) is not bool or (mg is not None and type(mg) is not bool)):
+            raise DumeGhError("pr.get: pr is not {state open/closed, head_sha, merged, mergeable}")
+        return {"state": p["state"], "head": {"sha": sha}, "merged": merged, "mergeable": mg}
 
     def comments_of(self, repo, number):
         d = self._call("issue.comments.list", repo, _int(number, "PR number"), {})
-        if not isinstance(d, dict) or d.get("complete") is not True or not isinstance(d.get("comments"), list):
-            raise DumeGhError("issue.comments.list: reply is not a complete list")
+        last = d.get("last") if isinstance(d, dict) else None
+        count, ids = d.get("count") if isinstance(d, dict) else None, d.get("ids") if isinstance(d, dict) else None
+        if (type(count) is not int or count < 0 or not isinstance(last, list) or not isinstance(ids, list)
+                or any(type(i) is not int for i in ids) or len(last) > count):
+            raise DumeGhError("issue.comments.list: reply is not {count, ids, last}")
         out, seen = [], set()
-        for c in d["comments"]:
-            user = c.get("user") if isinstance(c, dict) else None
-            if (not isinstance(c, dict) or type(c.get("id")) is not int or c["id"] < 1 or not isinstance(user, dict)
-                    or not isinstance(user.get("login"), str) or not isinstance(c.get("body"), str)):
-                raise DumeGhError("issue.comments.list: a comment is not {id, user.login, body}")
+        for c in last:
+            if (not isinstance(c, dict) or type(c.get("id")) is not int or c["id"] < 1 or not isinstance(c.get("user"), str)
+                    or not isinstance(c.get("body"), str)):
+                raise DumeGhError("issue.comments.list: a comment is not {id, user, body}")
             if c["id"] in seen:
                 raise DumeGhError("issue.comments.list: comment id %s twice" % c["id"])
             seen.add(c["id"])
-            out.append({"id": c["id"], "user": {"login": user["login"]}, "body": c["body"]})
+            out.append({"id": c["id"], "user": {"login": c["user"]}, "body": c["body"]})
+        if len(out) < count and not any(c["user"]["login"] == queue_again.BOT and "-*- Mergify Payload -*-" in c["body"] for c in out):
+            raise DumeGhError("comment list incomplete: %d of %d comments, no Mergify comment among them" % (len(out), count))
         return out
 
     def edit_comment(self, repo, comment_id, body):
