@@ -69,7 +69,21 @@ class Transports(unittest.TestCase):
         board = self.make(Paged()).board()
         self.assertEqual(len(board), 250)
         self.assertIsNone(self.make(Paged(bad_page=1, rest_bad=1)).board())                # GraphQL dies on page 2 and so does the REST failover
-        self.assertEqual(len(self.make(Paged(graphql_dead=True)).board()), 250)            # the REST failover follows its pages too
+        self.assertIsNone(self.make(Paged(graphql_dead=True)).board())                     # REST failover: page 1 only (cursors come in the Link header, not read here): a full page is not the whole board
+
+    def test_4b_the_graphql_query_text_asks_for_the_cursor_and_sends_it(self):
+        q = hourly.QUERY
+        for part in ("pageInfo", "hasNextPage", "endCursor", "$after:String", "after:$after"):
+            self.assertIn(part, q)
+
+    def test_4c_the_rest_failover_reads_a_short_board_in_one_page(self):
+        class Small(Paged):
+            def __call__(self, method, url, headers, data=None):
+                if "/projectsV2/" in url:
+                    return 200, None, [{"content": c["content"], "fields": [{"name": "Status", "value": {"name": "3 Build"}}]} for c in cards(0, 30)]
+                return super().__call__(method, url, headers, data)
+        t = self.make(Small(graphql_dead=True))
+        self.assertEqual(len(t.board()), 30)
 
     def test_5_the_open_pr_list_is_paged_and_a_full_last_events_page_is_not_checked(self):
         http = Paged()
