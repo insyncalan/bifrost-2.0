@@ -20,3 +20,10 @@ Goal: record what a real Mergify combined run does, for P7 done items D1 (green 
 - Not known: whether the Scan failure on the draft drops the PR. Scan is neither in merge_conditions nor in the needs of "Tests passed", so it should not; not checked until the run ends.
 - Not known: whether Mergify's refusal of Scan on its committer address also hits every probe draft; if so the probes that go green cannot be told apart from a Scan problem, and the red probe (which fails on Tests) is the informative one.
 - Not known: that the runner passes GITHUB_HEAD_REF to the tests (step 0).
+
+## Result (read 27-11, 15:58 Dubai)
+- Where the file lives: docs/handoff/mergify_probe_conflict.txt, not docs/probe/. The first run (#2515 at dc0e1586) failed on test_publish_public (every other file under docs/ must be decided there; docs/handoff is exempt). That red was a real one and is recorded in done.json D2 red_run_2.
+- Red (real): #2515 draft #2517: dequeue code CHECKS_FAILED (the red of #2507 was CHECKS_INTERRUPTED). Mergify re-queued #2515 itself after the fix push; it merged 11:52:35Z as d7648cf0, Tests passed on the draft pass.
+- Conflict: #2516 (label queue, head 00a3ec39) was not queued: DIRTY/CONFLICTING, no queued label, no draft, no refusal comment (read 15:57 by Jarvis). Not merged. A later refusal comment: NOT CHECKED.
+- Cleanup: tests/test_zz_mergify_probe_red.py and the probe file are deleted by a clark PR after this record; #2516 is closed unmerged.
+- Finding for the engine: dequeue code CHECKS_FAILED is not read by merge_path today (see D2 reason).
