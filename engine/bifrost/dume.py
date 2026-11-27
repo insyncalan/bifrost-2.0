@@ -191,13 +191,17 @@ def _chain(prev, row):
     return hashlib.sha256((prev + canon(row)).encode("utf-8")).hexdigest()
 
 
-def _reject_row(con, ts, env, reason):
-    """One row in `rejected`: what was refused, whole where it can be stored, and why."""
+def _reject_row(con, ts, env, reason, once=False):
+    """One row in `rejected`: what was refused, whole where it can be stored, and why. once: no second row when the same content was refused for the same reason (a replay pass gives the same lines again)."""
     try:
         payload = json.dumps(env, sort_keys=True, default=str, allow_nan=False)
     except (TypeError, ValueError, RecursionError):
         payload = json.dumps({"unreadable": repr(env)[:2000]})
     ticket = env.get("ticket") if isinstance(env, dict) and isinstance(env.get("ticket"), str) else None
+    if once:
+        there = con.execute("SELECT id FROM rejected WHERE reason = ? AND payload = ? AND ticket IS ? ORDER BY id LIMIT 1", (reason, payload, ticket)).fetchone()
+        if there:
+            return there[0]
     return con.execute("INSERT INTO rejected (ts, ticket, reason, payload) VALUES (?,?,?,?)", (max(1, int(ts)), ticket, reason, payload)).lastrowid
 
 
@@ -273,8 +277,8 @@ class Gateway:
 
     # ---- writing
 
-    def _reject(self, env, reason):
-        return _reject_row(self.con, self._now(), env, reason)
+    def _reject(self, env, reason, once=False):
+        return _reject_row(self.con, self._now(), env, reason, once)
 
     def _refusal(self, env, numbered):
         """Why this envelope is not written at all, or None: the writer, the shape, the date."""
@@ -353,7 +357,7 @@ class Gateway:
         if no:
             self._begin()
             try:
-                self._reject(env, no)
+                self._reject(env, no, once=True)               # the same line refused again at the next pass: listed once
                 self._end()
             except BaseException:
                 self._end(False)
