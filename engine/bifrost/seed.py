@@ -46,7 +46,7 @@ def read_rows(path):
 
 
 def plan(rows, have):
-    """-> (to_write [(ticket, stage, release)], unchanged [ticket], skipped [(row, why)]). have: {ticket: (stage, release)} already in the shadow ledger."""
+    """-> (to_write [(ticket, stage, release)], already_there [ticket], skipped [(row, why)]). have: {ticket: (stage, release)} already in the shadow ledger."""
     todo, same, skipped = [], [], []
     for r in rows:
         row = r.get("row") if isinstance(r, dict) else None
