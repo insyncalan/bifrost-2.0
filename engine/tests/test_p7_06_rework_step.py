@@ -219,12 +219,13 @@ class ReworkSubmitStep(unittest.TestCase):
         self.tick_once()
         con = self.sweep.open_read_only(self.path)
         try:
-            row = con.execute("SELECT ticket, kind, stage, body, seq FROM event_log WHERE kind = 'REWORK_SUBMITTED'").fetchone()
+            row = con.execute("SELECT ticket, kind, stage, body, seq, actor, ts FROM event_log WHERE kind = 'REWORK_SUBMITTED'").fetchone()
             n = con.execute("SELECT COUNT(*) FROM event_log WHERE ticket = '9'").fetchone()[0]
             ids = [r[0] for r in con.execute("SELECT event_id FROM event_log WHERE kind = 'REWORK_SUBMITTED'")]
         finally:
             con.close()
         self.assertEqual((row[0], row[1], row[2], row[4]), ("9", "REWORK_SUBMITTED", 4, n))
+        self.assertEqual((row[5], row[6]), ("dume-bot", self.now))      # the actor, and the tick's clock
         self.assertEqual(json.loads(row[3]), {"kind": "REWORK_SUBMITTED", "ticket": "9", "pr": 7, "result": "pass", "reasons": [], "head_sha": H2, "failed_head": H})
         self.assertEqual(len(ids), 1)
 
@@ -237,6 +238,27 @@ class ReworkSubmitStep(unittest.TestCase):
         self.assertEqual((line["exit"], line["submitted"], "said" in line), (0, 1, False))
         self.assertEqual([(e["pr"], e["head_sha"]) for e in self.submitted()], [(7, H2)])
         self.assertEqual(self.lines(self.tick_once()), [])       # and the next tick: held by the REWORK_SUBMITTED, no line
+
+    def test_21_gate_stage_5_in_rework_is_not_submitted(self):
+        self._not_submitted(stage=5)
+
+    def test_22_a_step_that_meets_its_own_held_event_again_records_and_says_nothing(self):
+        """The race: another run wrote the same event (same id, same content) between this run's read and its append. The ledger answers 'duplicate': not counted, not said."""
+        from bifrost import rework_submit_step as step
+        self.failed()
+        self.put("REWORK_FIX_RECORDED", 4, **FACT)
+        self.now += 3600
+        got = step.rework_submit_step(self.path, self.now)
+        self.assertEqual((got["exit"], got["submitted"]), (0, 1))
+        real = step._read
+        facts, failed, _ = real(self.path)
+        step._read = lambda ledger: (facts, failed, set())      # this run read before the other one wrote: nothing held yet
+        try:
+            again = step.rework_submit_step(self.path, self.now)
+        finally:
+            step._read = real
+        self.assertIsNone(again)
+        self.assertEqual(len(self.submitted()), 1)
 
 
 if __name__ == "__main__":
