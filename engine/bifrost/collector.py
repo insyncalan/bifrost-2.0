@@ -8,6 +8,7 @@ Check results also carry run_id, finished_at, check and `stale` (an older run on
 older result is recorded for the audit but is flagged stale and never replaces the newer one in current_checks()).
 LIMIT: row links come from the branch `row-<id>`, the title `Row <id>` or the PRs the collector has seen; a PR it cannot link gets ticket None (recorded, never dropped).
 Board facts are not collected here. Issues (a new plan issue = TICKET_CREATED, an edit = ISSUE_EDITED) and a published release (RELEASE_PUBLISHED) are (P9b, Keeper duties 5 and 9); only issues of `plan_repo` count. State is in memory (state()/load_state() for the store to persist)."""
+import json
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -17,6 +18,9 @@ DUBAI = timezone(timedelta(hours=4))
 _ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*(\d+)", re.I)
 _REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#(\d+)", re.I)
 _REVERT_BRANCH = re.compile(r"^revert-(\d+)")
+_MERGIFY_PAYLOAD = re.compile(r"-\*- Mergify Payload -\*-\s*(\{.*?\})\s*-\*- Mergify Payload End -\*-", re.S)      # the JSON Mergify hides in its bot comment
+MERGIFY_BOT = "mergify[bot]"
+_DRAFT_TITLE = re.compile(r"^merge queue: \w+ #(\d+)")      # Mergify's draft PR "merge queue: checking #2507 on main (3a41155)" names the PR it tests
 
 
 class NotChecked(Exception):
@@ -64,21 +68,25 @@ class Collector:
         self.branch_row = {}       # branch -> ticket
         self.drafts = {}           # (PR, head) -> times converted back to draft
         self.checks = {}           # head sha -> check name -> newest result (dict)
+        self.draft_of = {}         # draft PR number (Mergify merge queue) -> the PR number it tests
+        self.pr_head = {}          # PR number -> the newest head sha seen for it (a Mergify comment does not name the head)
 
     # ---- state for the store to keep ----
     def state(self):
-        return {"seen": sorted(self.seen), "pr_row": dict(self.pr_row), "branch_row": dict(self.branch_row), "checks": self.checks, "drafts": [[n, h, c] for (n, h), c in sorted(self.drafts.items())]}
+        return {"seen": sorted(self.seen), "pr_row": dict(self.pr_row), "branch_row": dict(self.branch_row), "checks": self.checks, "drafts": [[n, h, c] for (n, h), c in sorted(self.drafts.items())], "pr_head": dict(self.pr_head), "draft_of": dict(self.draft_of)}
 
     def load_state(self, s):
         self.seen, self.pr_row, self.branch_row, self.checks = set(s["seen"]), dict(s["pr_row"]), dict(s["branch_row"]), s["checks"]
         self.drafts = {(n, h): c for n, h, c in s.get("drafts", [])}
+        self.pr_head = {int(k): v for k, v in s.get("pr_head", {}).items()}      # a saved json has text keys
+        self.draft_of = {int(k): v for k, v in s.get("draft_of", {}).items()}
 
     def current_checks(self, head):
         return dict(self.checks.get(head, {}))
 
     # ---- input ----
     def ingest(self, item):
-        h = {"pull_request": self._pr, "check_run": self._check, "push": self._push, "issues": self._issue, "release": self._release}.get(item.get("event"))
+        h = {"pull_request": self._pr, "check_run": self._check, "push": self._push, "issues": self._issue, "release": self._release, "issue_comment": self._comment}.get(item.get("event"))
         if h:
             h(item.get("payload") or {})
 
@@ -112,6 +120,11 @@ class Collector:
         if own:
             self.pr_row[n] = own
             self.branch_row[branch] = own
+        draft = _DRAFT_TITLE.match(title or "") if (branch or "").startswith("mergify/merge-queue/") else None
+        if draft and n:
+            self.draft_of[n] = int(draft.group(1))      # a draft is not a ticket PR: its head says nothing about the PR it tests
+        elif n and head:
+            self.pr_head[n] = head
         sender = (p.get("sender") or {}).get("login")
         if (pr.get("state") == "open" and pr.get("mergeable_state") == "dirty" and not pr.get("merged")
                 and any(l.get("name") == QUEUE_LABEL for l in pr.get("labels") or [])):
@@ -155,15 +168,38 @@ class Collector:
         prs = c.get("pull_requests") or []
         n = prs[0].get("number") if prs else None
         branch = (c.get("check_suite") or {}).get("head_branch")
+        if n and head:
+            self.pr_head.setdefault(n, head)      # only fills a gap: a pull_request event names the head, a late check on an older head must not move it back
         mergify = (c.get("app") or {}).get("slug") == "mergify"
         fin = c.get("completed_at")
         cur = self.checks.setdefault(head, {}).get(name)
         stale = bool(cur) and (cur["finished_utc"], cur["run_id"]) > (fin, run)
         e = self._put("check_run:%s" % run, "MERGIFY_RESULT" if mergify else "CI_RESULT", ticket=self._row(n, branch), head_sha=head,
                       actor=(p.get("sender") or {}).get("login"), time=dubai(fin), result=_result(c.get("conclusion")), evidence=c.get("html_url"),
-                      run_id=run, check=name, finished_at=dubai(fin), stale=stale, pr=n)
+                      run_id=run, check=name, finished_at=dubai(fin), finished_utc=fin, stale=stale, pr=n, queue_pr=self.draft_of.get(n))
         if e and not stale and e["result"] != "not checked":   # a cancelled or skipped run (superseded, rule 21) never replaces an earlier result
             self.checks[head][name] = dict(run_id=run, result=e["result"], finished_at=e["finished_at"], finished_utc=fin)
+
+    # ---- Mergify's bot comment: the queue says it let a PR go ----
+    def _comment(self, p):
+        """Mergify's bot comment on a PR carries a JSON payload; state "dequeued" = the PR left the queue without merging (clark#2507, 27-11: a red run on the draft
+        reaches us only this way, 'Tests passed' never reports a fail there). One fact per queue entry (PR + queued_at + left_at), so the comment edited again is the
+        same event. Only mergify[bot], only on a pull request. The collector names the fact and its code; merge_path decides what it means."""
+        i, c = p.get("issue") or {}, p.get("comment") or {}
+        n = i.get("number")
+        if not n or not i.get("pull_request") or (c.get("user") or {}).get("login") != MERGIFY_BOT or p.get("action") not in ("created", "edited"):
+            return
+        for raw in _MERGIFY_PAYLOAD.findall(c.get("body") or ""):
+            try:
+                pay = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(pay, dict) or pay.get("state") != "dequeued" or not pay.get("left_at"):
+                continue
+            why = pay.get("dequeue_reason") if isinstance(pay.get("dequeue_reason"), dict) else {}
+            self._put("pr:%s:dequeued:%s:%s" % (n, pay.get("queued_at"), pay["left_at"]), "MERGE_DEQUEUED", ticket=self._row(n, None, i.get("title")), head_sha=self.pr_head.get(n),
+                      actor=MERGIFY_BOT, time=dubai(pay["left_at"]), evidence=c.get("html_url"), pr=n, queued_at=pay.get("queued_at"), left_at=pay["left_at"],
+                      dequeue_code=why.get("code"), dequeue_checks=why.get("checks"))
 
     # ---- plan issues (Keeper duty 5) and releases (duty 9) ----
     def _issue(self, p):
