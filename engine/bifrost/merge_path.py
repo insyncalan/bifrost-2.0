@@ -9,9 +9,10 @@ COMBINED = "Tests passed"      # the one check that is the combined run; any oth
 FAILED_CODES = ("CHECKS_FAILED",)      # the real red of clark#2515 (27-11): the bot's payload lists the failing checks; the red of clark#2507 was CHECKS_INTERRUPTED. Any other code is recorded only.
 
 
-def merge_failed(head_sha, reason, ticket=None):
-    """The engine event for a queue run that did not merge: reason is 'red' or 'conflict'."""
-    return {"type": "MERGE_FAILED", "head_sha": head_sha, "reason": reason, "ticket": ticket}
+def merge_failed(head_sha, reason, ticket=None, pr_files=None):
+    """The engine event for a queue run that did not merge: reason is 'red' or 'conflict'. pr_files: the PR's files as the collector line recorded them (the rework step reads them back from the
+    ledger); None is 'not read' (the collector then has a recorded request), never []."""
+    return {"type": "MERGE_FAILED", "head_sha": head_sha, "reason": reason, "ticket": ticket, "pr_files": list(pr_files) if isinstance(pr_files, list) else None}
 
 
 def _behind_tests_passed(check):
@@ -67,23 +68,23 @@ def engine_events(events):
             elif e["result"] == "fail":
                 passed.discard(e["head_sha"])
                 trees = {t: h for t, h in trees.items() if h != e["head_sha"]}
-                out.append(merge_failed(e["head_sha"], "red", e.get("ticket")))
+                out.append(merge_failed(e["head_sha"], "red", e.get("ticket"), e.get("pr_files")))
         elif n == "MERGE_DEQUEUED" and e.get("dequeue_code") in FAILED_CODES:      # the bot's own list of failing checks (clark#2515, 27-11): red when one of them stops "Tests passed"
             if _failing_list_is_red(e.get("dequeue_checks")):
                 passed.discard(e["head_sha"])
-                out.append(merge_failed(e["head_sha"], "red", e.get("ticket")))
+                out.append(merge_failed(e["head_sha"], "red", e.get("ticket"), e.get("pr_files")))
         elif n == "MERGE_DEQUEUED":      # the bot comment says the PR left the queue (a red run on the draft never reports a failed "Tests passed" there)
             if e.get("dequeue_code") in INTERRUPTED_CODES:
                 passed.discard(e["head_sha"])
                 if _failed_in_window(events, e.get("pr"), e.get("queued_at"), e.get("left_at")):      # a failed check on its draft inside this entry: red -> Rework
-                    out.append(merge_failed(e["head_sha"], "red", e.get("ticket")))
+                    out.append(merge_failed(e["head_sha"], "red", e.get("ticket"), e.get("pr_files")))
                 else:      # nothing failed: an interruption says nothing about the PR (Mergify): stays in stage 4, queued again, no Rework
                     out.append({"type": "MERGE_INTERRUPTED", "ticket": e.get("ticket"), "head_sha": e["head_sha"], "pr": e.get("pr"), "dequeue_code": e.get("dequeue_code"),
                                 "left_at": e.get("left_at"), "evidence": e.get("evidence")})
         elif n == "MERGE_CONFLICT":
             passed.discard(e["head_sha"])
             trees = {t: h for t, h in trees.items() if h != e["head_sha"]}
-            out.append(merge_failed(e["head_sha"], "conflict", e.get("ticket")))
+            out.append(merge_failed(e["head_sha"], "conflict", e.get("ticket"), e.get("pr_files")))
         elif n == "MERGED":
             tested_sha = e["head_sha"] if e["head_sha"] in passed else trees.get(e.get("tree")) if e.get("tree") else None      # same sha, or the same tree (a tree not read is not a pass)
             tested = tested_sha is not None
