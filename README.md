@@ -35,3 +35,9 @@ Ticket-to-release pipeline for the clark team: state engine, ledger (single sour
 
 `engine/release/test_release_assets.py`: 52 ran OK in a clean export of clark origin/main 31104fa5c; NOT RUN inside this repo (needs the `clark` package).
 `engine/tower/tests/` (26 files): NOT RUN (need the tower's `~/wo` modules, NATS and its state folder).
+
+## Mac: Node 24.22.1
+
+Before engine runs on a Mac: `source bifrost-env.sh` (puts `~/.local/opt/node-v<.nvmrc version>/bin` first in PATH for that shell only; prints the node version and path, or one line and returns 1 if it is missing or the version differs from `.nvmrc`).
+
+Install: download the tarball from nodejs.org, verify it against `SHASUMS256.txt`, unpack it to `~/.local/opt` (giving `~/.local/opt/node-v24.22.1`). It sits beside, and does not replace, any other node.
