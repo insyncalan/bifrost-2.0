@@ -116,13 +116,13 @@ def _claims(e):
 
 def _facts(evs):
     """title, release, pr: the newest event body that names each. owner: the newest body.owner of a claim (_claims), for the whole life of the row; "" before a claim; "not known" when the newest claim is a BUILD_REASSIGNED that names no owner. Only
-    while the ticket has no claim event at all, the owner of a TICKET_CREATED body counts (the hand-made fixture of tests.test_p10_views writes it there); an owner key in any other kind never does."""
+    while the ticket has no claim event at all, the owner of a TICKET_CREATED or SEEDED_FROM_OLD_LEDGER body (the old ledger's owner, shadow seed) counts (the hand-made fixture of tests.test_p10_views writes it there); an owner key in any other kind never does."""
     f = {}
     for e in evs:
         for k in ("title", "release", "pr"):
             if e["body"].get(k) not in (None, ""):
                 f[k] = e["body"][k]
-        if e["body"].get("owner") not in (None, "") and (_claims(e) or e["body"].get("kind") == "TICKET_CREATED"):
+        if e["body"].get("owner") not in (None, "") and (_claims(e) or e["body"].get("kind") in ("TICKET_CREATED", "SEEDED_FROM_OLD_LEDGER")):
             f.setdefault("_o", []).append((_claims(e), e["body"]["owner"]))
         elif e["body"].get("kind") == "BUILD_REASSIGNED":
             f.setdefault("_o", []).append((True, NOT_KNOWN))          # the lead changed and the event does not say to whom: the old owner is no longer the owner

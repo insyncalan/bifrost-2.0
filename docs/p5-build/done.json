@@ -8,32 +8,48 @@
    "what": "each of the six entry checks fails alone",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_entry_each_check_fails_alone",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "D2",
    "what": "scripted repo fixture: no movement at +2 reassigns, again at +4 BUILD_STOPPED with the bundle file present",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_no_movement_at_2",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "D3",
    "what": "exit check refuses a PR whose named tests pass on base",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_exit_refuses_named_tests",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   },
   {
    "id": "D4",
    "what": "exit check refuses a head with no green pre-CI record, and one whose green pre-CI was on an older sha",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_exit_refuses_no_green_pre_ci",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+    "head": "949bbd5",
+    "at": "27-11-2026 16:07 Dubai",
+    "output": "Ran 1 test, OK"
+   }
   }
  ]
 }
