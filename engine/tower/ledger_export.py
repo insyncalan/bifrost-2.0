@@ -97,7 +97,7 @@ def main(argv=None):
     at = int(time.time())
     if "--now" in a:
         v = a[a.index("--now") + 1] if a.index("--now") + 1 < len(a) else ""
-        if not (v.isascii() and v.isdigit() and int(v) > 1e9):
+        if not (v.isascii() and v.isdigit() and len(v) <= 12 and 1e9 < int(v) <= time.time() + 86400):
             print("NOT CHECKED: --now needs an epoch in seconds: nothing written")
             return 2
         at = int(v)
