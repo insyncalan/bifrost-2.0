@@ -337,6 +337,16 @@ class P10Views(Case):
         self.assertIn("the NEW view lacks rows the old file holds (old %d rows, both hold 3)" % (len(ids) + 2), p.stdout)
         self.assertRegex(p.stdout.splitlines()[-1], r"^%d old rows not in the new view" % (len(ids) + 2 - 3))
 
+    def test_side_by_side_n_minus_1_shared_rows_with_rows_n_is_not_checked_and_names_the_new_view(self):
+        """Boundary of the read of #151: the files share n-1 rows (the old one holds more, the new one is the short side) and n are asked."""
+        po, pn, ids = self.absent_files([1, 2], keep_new=None)
+        po, pn, ids = self.absent_files([1, 2], keep_new=ids[:3])
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "4")
+        self.assertEqual(p.returncode, 2, p.stdout)
+        self.assertIn("NEW view lacks rows", p.stdout)
+        self.assertIn("3 of 4 rows compared", p.stdout)
+        self.assertEqual(self.sbs("--old", str(po), "--new", str(pn), "--rows", "3").returncode, 0)
+
     def test_side_by_side_is_not_checked_when_fewer_rows_were_compared_than_asked_and_never_same_on_zero_rows(self):
         """Read of #103: 0 rows compared printed 'same' and exited 0. Fewer rows than asked, or none, is exit 2 'not checked'."""
         new = self.vb.build_release(self.db, now=T0)
