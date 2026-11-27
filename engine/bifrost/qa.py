@@ -1,0 +1,155 @@
+"""P6, QA: script-decided QA on one head. Computed size and risk at QA entry (RISK_RAISED when higher than the ticket declared), which checks the ticket needs,
+the results kept per head with the newest run winning, a computed merge of main (CI again, the read stands), and the verdict (QA_PASSED only when every blocking
+result is on the same head). Scripts only: nothing here asks a model and nothing is typed by a person. This module decides and makes envelopes; it never writes
+the ledger (Dum-E does) and starts no check itself (the caller starts what the QA_CHECK_STARTED envelopes name).
+
+Design: "Stage 3: QA". Engine rows T15 (RISK_RAISED), T16 (QA_FAILED), T17 (QA_PASSED), T18 (HEAD_CHANGED). The numbers and path lists are in rules/qa.json.
+LIMITS: the size bands (at most 399, at most 800 changed lines) and the path rules were ruled by the Head on 27-11 and are kept in the rules file; a result is a
+QA_CHECK_RESULT body (check, head, result, run_id, finished_at), so the caller maps the collector's CI_RESULT lines to the check "ci" or "mac"; the read, the
+by-eye, test-honesty and scope are run by others (P12, a fresh reader), only their result lines are read here."""
+import json
+import os
+import re
+from datetime import datetime
+
+from . import build as _build
+
+RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules", "qa.json")
+RESULT_KINDS = ("QA_CHECK_RESULT",)
+DECIDED = ("pass", "fail")
+
+
+def load(path=None):
+    with open(path or RULES, encoding="utf-8") as f:
+        rules = json.load(f)
+    bands = rules["size"]
+    if not (isinstance(bands.get("S"), int) and isinstance(bands.get("M"), int) and 0 < bands["S"] < bands["M"]):
+        raise ValueError("qa rules: size bands must be whole numbers with S under M")
+    if set(rules["risk_paths"]) != set(rules["risks"]) - {"none"} or rules["risks"][0] != "none" or rules["sizes"] != ["S", "M", "L"]:
+        raise ValueError("qa rules: every risk but none needs its path rule, and no other risk has one")
+    for kind, how in rules["risk_paths"].items():
+        words = [w for key in ("extensions", "tokens") for w in how.get(key) or []]
+        if set(how) - {"extensions", "tokens"} or not words or any(not isinstance(w, str) or not re.fullmatch(r"[a-z0-9]+", w) for w in words):
+            raise ValueError(f"qa rules: the path rule of {kind} must list extensions or tokens, lower-case words")
+    return rules
+
+
+def computed(lines, paths, rules=None):
+    """Size from the changed lines, risk from the paths touched. -> {"size", "lines", "risk": [kinds, empty = none]}."""
+    rules = rules or load()
+    if not isinstance(lines, int) or isinstance(lines, bool) or lines < 0 or paths is None:
+        raise ValueError("not checked: the changed lines or the paths were not read")
+    size = "S" if lines <= rules["size"]["S"] else "M" if lines <= rules["size"]["M"] else "L"
+    risk = set()
+    for p in paths:
+        tokens = [t for t in re.split(r"[/._-]", str(p).lower()) if t]      # whole parts of the path: feedback.py is not "db", author.md is not "auth"
+        for kind, how in rules["risk_paths"].items():
+            if (tokens and "." in str(p) and tokens[-1] in (how.get("extensions") or [])) or set(tokens) & set(how.get("tokens") or []):
+                risk.add(kind)
+    risk = sorted(risk)
+    return {"size": size, "lines": lines, "risk": risk}
+
+
+def computed_from_git(repo, base, head, rules=None):
+    """The same, measured: `git diff --shortstat` and the names of the changed files, base...head."""
+    base, head = _build._ref(base), _build._ref(head)
+    stat = _build._git(repo, "diff", "--shortstat", f"{base}...{head}")[1]
+    lines = sum(int(part.split()[0]) for part in stat.split(",") if "insertion" in part or "deletion" in part)
+    names = _build._git(repo, "diff", "--name-only", f"{base}...{head}")[1]
+    return computed(lines, [n for n in names.splitlines() if n], rules)
+
+
+def _env(ticket, sid, ts, body, head, **more):
+    return dict({"ticket": str(ticket), "source": "qa", "source_id": sid, "event": body, "head": head, "actor": "engine", "role": "Engine", "ts": int(ts)}, **more)
+
+
+def entry(ticket, declared, comp, head, ts, rules=None):
+    """QA entry. `declared`: the ticket's {"size", "risk"}; `comp`: computed(). The rules use the higher of declared and computed.
+    -> {"size", "risk", "raised", "required": {check: bool}, "envelopes": [RISK_RAISED when raised, then one QA_CHECK_STARTED per check to start, all on head]}."""
+    rules = rules or load()
+    sizes = rules["sizes"]
+    if declared.get("size") not in sizes or declared.get("risk") not in rules["risks"]:
+        raise ValueError(f"the ticket declares no size or risk from the lists: {declared.get('size')!r}, {declared.get('risk')!r}")
+    if not _build._sha(head):
+        raise ValueError("the head is not a full sha")
+    said = [] if declared["risk"] == "none" else [declared["risk"]]
+    size = max(declared["size"], comp["size"], key=sizes.index)
+    risk = sorted(set(said) | set(comp["risk"]))
+    raised = sizes.index(comp["size"]) > sizes.index(declared["size"]) or bool(set(comp["risk"]) - set(said))
+    required = {"test_honesty": True, "scope": True, "ci": True,
+                "read": raised or size != "S" or bool(risk),
+                "by_eye": raised or "visible UI" in risk}
+    out = []
+    if raised:
+        out.append(_env(ticket, f"{ticket}:risk:{head}", ts, {"kind": "RISK_RAISED", "declared": dict(declared), "computed": comp, "size": size, "risk": risk}, head))
+    for check in [c for c in rules["blocking"] if required[c]] + sorted(rules["never_blocks"]):
+        out.append(_env(ticket, f"{ticket}:start:{check}:{head}", ts, {"kind": "QA_CHECK_STARTED", "check": check, "blocking": check in required}, head))
+    return {"size": size, "risk": risk, "raised": raised, "required": required, "envelopes": out}
+
+
+def _when(rec):
+    at = rec.get("finished_at")
+    try:
+        at = datetime.fromisoformat(at).timestamp() if isinstance(at, str) else float(at)
+    except (TypeError, ValueError):
+        at = float("-inf")                                             # a line with no finish time never beats one that has it
+    run = rec.get("run_id")
+    return (at, run if isinstance(run, (int, float)) and not isinstance(run, bool) else -1)
+
+
+def results(events):
+    """`events`: the ticket's event bodies in ledger order. -> {head: {check: the result line that counts}}.
+    Per head and check the newest run wins (finish time, then run id), whatever order the lines arrived in; "not checked" (a cancelled or errored run) never
+    replaces a pass or a fail. HEAD_CHANGED with merge_of_main true carries the read of the old head to the new one; nothing else is carried."""
+    out = {}
+    for e in events:
+        kind = e.get("kind")
+        if kind == "HEAD_CHANGED":
+            new, old = e.get("head"), e.get("from")
+            read = out.get(old, {}).get("read")
+            if e.get("merge_of_main") is True and _build._sha(new) and read and read.get("result") in DECIDED \
+                    and out.get(new, {}).get("read", {}).get("result") not in DECIDED:
+                out.setdefault(new, {})["read"] = dict(read, head=new, carried_from=read.get("carried_from") or old)
+            continue
+        if kind not in RESULT_KINDS or not _build._sha(e.get("head")) or not e.get("check"):
+            continue
+        cur = out.setdefault(e["head"], {}).get(e["check"])
+        if cur is None or (e.get("result") in DECIDED and (cur.get("result") not in DECIDED or _when(e) > _when(cur))) \
+                or (e.get("result") not in DECIDED and cur.get("result") not in DECIDED and _when(e) > _when(cur)):
+            out[e["head"]][e["check"]] = dict(e)
+    return out
+
+
+def is_merge_of_main(repo, old_head, new_head, main):
+    """True only when new_head is exactly what git computes for "merge main into old_head": two parents, the first is old_head, the second is on main, and the
+    tree is the computed merge tree (nothing added by hand). Any git error raises: the caller records "not checked" and every check runs again."""
+    old_head, new_head, main = _build._ref(old_head), _build._ref(new_head), _build._ref(main)
+    parents = _build._git(repo, "rev-list", "--parents", "-n", "1", new_head)[1].split()[1:]
+    if len(parents) != 2 or parents[0] != _build._git(repo, "rev-parse", old_head)[1]:
+        return False
+    if _build._git(repo, "merge-base", "--is-ancestor", parents[1], main, ok=(0, 1))[0]:
+        return False
+    code, tree = _build._git(repo, "merge-tree", "--write-tree", parents[0], parents[1], ok=(0, 1))
+    return code == 0 and tree.splitlines()[0] == _build._git(repo, "rev-parse", f"{new_head}^{{tree}}")[1]
+
+
+def verdict(ticket, required, res, head, ts, rules=None):
+    """-> the QA_FAILED envelope when a blocking check failed on this head; the QA_PASSED envelope when every blocking check that is required has a pass on this
+    exact head; None while one is still owed. An extra file named by the scope script makes the read required. A Mac result never blocks: a fail or no result is
+    listed for filing (Tech Debt - Priority, ledger release none)."""
+    rules = rules or load()
+    if not _build._sha(head):
+        return None
+    mine = res.get(head) or {}
+    need = dict(required)
+    if (mine.get("scope") or {}).get("extra_files"):
+        need["read"] = True
+    blocking = [c for c in rules["blocking"] if need.get(c)]
+    failed = [c for c in blocking if (mine.get(c) or {}).get("result") == "fail"]
+    if failed:
+        return _env(ticket, f"{ticket}:qa-failed:{head}", ts, {"kind": "QA_FAILED", "failed": failed, "checks": {c: (mine.get(c) or {}).get("result") or "not checked" for c in blocking}}, head, result="fail")
+    if any((mine.get(c) or {}).get("result") != "pass" for c in blocking):
+        return None
+    debt = [dict({"check": c, "result": (mine.get(c) or {}).get("result") or "not run"}, **filing) for c, filing in sorted(rules["never_blocks"].items())
+            if (mine.get(c) or {}).get("result") != "pass"]
+    return _env(ticket, f"{ticket}:qa-passed:{head}", ts, {"kind": "QA_PASSED", "checks": {c: mine[c].get("run_id") for c in blocking}, "tech_debt": debt}, head, result="pass")

@@ -1,0 +1,59 @@
+{
+ "about": "P6 QA: the numbers and path lists the QA scripts use. A change here is a rule change, read like code.",
+ "size": {
+  "S": 399,
+  "M": 800
+ },
+ "size_note": "changed lines (additions + deletions): at most 399 is S, at most 800 is M, over 800 is L (the PR size bands of the team rules, rule 4)",
+ "risk_paths": {
+  "visible UI": {
+   "extensions": [
+    "html",
+    "css",
+    "js"
+   ]
+  },
+  "data": {
+   "tokens": [
+    "db",
+    "ledger",
+    "sqlite",
+    "migrations"
+   ]
+  },
+  "security": {
+   "tokens": [
+    "auth",
+    "secret",
+    "secrets",
+    "token",
+    "key"
+   ]
+  }
+ },
+ "risks": [
+  "none",
+  "visible UI",
+  "data",
+  "security"
+ ],
+ "sizes": [
+  "S",
+  "M",
+  "L"
+ ],
+ "blocking": [
+  "test_honesty",
+  "scope",
+  "ci",
+  "read",
+  "by_eye"
+ ],
+ "never_blocks": {
+  "mac": {
+   "release": "Tech Debt - Priority",
+   "ledger_release": "none"
+  }
+ },
+ "risk_note": "extensions: the file name ends in it; tokens: a whole part of the path after splitting on / . _ - (so feedback.py is not db and author.md is not auth); case is ignored"
+}
