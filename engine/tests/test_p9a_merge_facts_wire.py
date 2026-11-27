@@ -94,10 +94,10 @@ class TheTransportRead(unittest.TestCase):
             self.assertEqual(dume.problems(env, numbered=False), [], env)
 
     def test_a_merge_by_a_person_reads_no_queue_and_is_whole_without_one(self):
-        http, state = Http(by="alan"), {}
+        http, state = Http(by="a-person"), {}
         facts = transport(http, state).github_facts(NOW - 3600)
         e = by_kind(facts, "MERGE_FACTS")[0]["event"]
-        self.assertEqual((e["merged_by"], e["queue"], e["tree"], e["files"]), ("alan", None, TREE, ["engine/a.py", "docs/b.md"]))
+        self.assertEqual((e["merged_by"], e["queue"], e["tree"], e["files"]), ("a-person", None, TREE, ["engine/a.py", "docs/b.md"]))
         self.assertFalse([c for c in http.calls if "state=closed" in c[1] or "check-runs" in c[1]])
         self.assertEqual(state.get("merges"), {})
 
