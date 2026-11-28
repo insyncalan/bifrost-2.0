@@ -5,6 +5,7 @@ For rows marked 'identical tree' the file must still match, except files listed 
 (not at the tsv path now). A listed entry that is no longer true fails the test, so the lists cannot rot.
 """
 import hashlib
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -84,6 +85,48 @@ class CopiedFilesRecord(unittest.TestCase):
     def test_allow_list_has_reasons(self):
         for p, why in {**CHANGED, **MISSING}.items():
             self.assertTrue(why.strip(), p)
+
+    def test_identical_tree_row_set_is_pinned(self):
+        # a deliberate add/remove of an identical-tree row updates this pin in the same change
+        paths = sorted(r["path"] for r in rows() if "identical tree" in r["version"])
+        self.assertEqual(len(paths), 314)
+        self.assertEqual(hashlib.sha256("\n".join(paths).encode()).hexdigest()[:12], "a4f58cd8ef69")
+
+
+class ProblemsBranches(unittest.TestCase):
+    """problems() on a tmp fixture: tiny tsv, tiny tree."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "a.txt").write_bytes(b"alpha")
+        (self.root / "b.txt").write_bytes(b"beta")
+        self.sha_a, self.sha_b = sha12(self.root / "a.txt"), sha12(self.root / "b.txt")
+
+    def run_problems(self, rows_, **kw):
+        tsv = self.root / "t.tsv"
+        head = "new_path\torigin\torigin_version\tsha256\n"
+        tsv.write_text(head + "".join(f"{p}\to\tbundle (identical tree)\t{s}\n" for p, s in rows_), encoding="utf-8")
+        kw.setdefault("changed", {})
+        kw.setdefault("missing", {})
+        return problems(tsv=tsv, root=self.root, **kw)
+
+    def test_clean_fixture_returns_empty(self):
+        self.assertEqual(self.run_problems([("a.txt", self.sha_a), ("b.txt", self.sha_b)]), [])
+
+    def test_stale_changed_entry_reported(self):
+        got = self.run_problems([("a.txt", self.sha_a)], changed={"a.txt": "x"})
+        self.assertEqual(got, ["stale CHANGED entry (sha equals tsv): a.txt"])
+
+    def test_stale_missing_entry_reported(self):
+        got = self.run_problems([("a.txt", self.sha_a)], missing={"a.txt": "x"})
+        self.assertEqual(got, ["stale MISSING entry (file exists): a.txt"])
+
+    def test_allow_entry_without_row_reported(self):
+        got = self.run_problems([("a.txt", self.sha_a)], changed={"b.txt": "x"}, missing={"c.txt": "x"})
+        self.assertEqual(got, ["allow-list entry has no identical-tree row: b.txt",
+                               "allow-list entry has no identical-tree row: c.txt"])
 
 
 if __name__ == "__main__":
