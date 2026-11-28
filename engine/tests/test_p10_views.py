@@ -326,6 +326,13 @@ class P10Views(Case):
         p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
         self.assertEqual(p.stdout.splitlines()[-2], "1 old row not in the new view (not compared, not a pass): first ids 7")
 
+    def test_side_by_side_says_2_old_rows_in_the_plural_for_exactly_2_absent_ids(self):
+        """Read of #151 (2fb4dd09): 'len(absent) == 1' became 'len(absent) <= 2' and nothing asked for exactly 2."""
+        po, pn, ids = self.absent_files([4, 5])
+        p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertIn("2 old rows not in the new view", p.stdout)
+
     def test_side_by_side_not_checked_names_the_file_that_lacks_rows_and_still_prints_the_absent_line(self):
         po, pn, ids = self.absent_files([1, 2], keep_new=None)
         n = len(ids)
@@ -365,6 +372,7 @@ class P10Views(Case):
         p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "1")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("1 rows compared, 0 with a difference", p.stdout)
+        self.assertNotIn("old row", p.stdout)                                                  # no absent rows: no absent line (not "0 old rows ...")
 
     def test_side_by_side_lists_the_absent_ids_in_sorted_order_whatever_order_the_old_file_holds_them(self):
         """Round 3 of the read of #151: absent_ids sorted() became unsorted and nothing saw it (the old file held them in order)."""
