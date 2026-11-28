@@ -181,6 +181,27 @@ class Wired(unittest.TestCase):
         with mock.patch.object(self.qa._build, "_git", side_effect=subprocess.TimeoutExpired("git", 120)):
             self.assertEqual(self.run_qa("entry", self.file("e.json", self.entry_facts), "--repo", self.repo, "--queue"), (2, []))
 
+    def test_the_tick_runs_the_qa_files_and_an_owed_verdict_waits(self):
+        self.file("facts/qa-entry/1712.json", self.entry_facts)
+        self.file("facts/qa-verdict/1712.json", {"ticket": "1712", "head": self.head})
+
+        def tick():
+            self.now += 60
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = self.tick.main([self.path, "--now", str(self.now), "--repo", self.repo, "--bundles", self.at("bundles"), "--facts", self.at("facts")])
+            said = json.loads(out.getvalue())
+            return code, [s for s in said["steps"] if s["step"] == "qa"][0]
+        code, step = tick()
+        self.assertEqual((code, step["exit"], step["owed"]), (0, 0, 1), step)
+        self.assertIn("QA_CHECK_STARTED", self.kinds())
+        self.assertEqual((os.listdir(self.at("facts", "qa-entry")), os.listdir(self.at("facts", "qa-verdict"))), ([], ["1712.json"]))      # checked and put away; owed stays
+        for check in BLOCKING:
+            self.result(check)
+        code, step = tick()
+        self.assertEqual((code, step["passed"], os.listdir(self.at("facts", "qa-verdict"))), (0, 1, []), step)
+        self.assertEqual(self.kinds().count("QA_PASSED"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

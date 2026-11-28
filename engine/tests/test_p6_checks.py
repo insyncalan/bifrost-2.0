@@ -199,6 +199,14 @@ class Checks(unittest.TestCase):
         self.put("HEAD_CHANGED", head="e" * 40, **{"from": self.head})
         self.assertEqual(self.run_qa("starts", "--orders", self.at("orders")), (0, []))
 
+    def test_a_ci_line_of_the_collector_becomes_the_result_line_of_its_check(self):
+        facts = self.github((8002, "macOS shard 1", "failure", "10:01"), (8001, "Tests passed", "success", "10:00"), (8003, "lint", "success", "10:02"),
+                            (8004, "Tests passed", "success", "10:03", "mergify"))
+        code, envs = self.run_qa("results", self.file("r.json", facts), "--queue")
+        self.assertEqual((code, len(envs)), (0, 1), envs)                                        # a check no rule names , Mergify's own line and a macOS run are not QA results
+        self.take_in()
+        self.assertEqual(self.results(), [("ci", "pass", 8001, self.head)])
+
 
 if __name__ == "__main__":
     unittest.main()

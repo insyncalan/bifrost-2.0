@@ -474,6 +474,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH)"
   },
   {
+   "id": "P6-08r",
+   "what": "W5-3 re-point of P6-08 and P6-08-x1 (their tests were deleted with the Mac check): QA has no Mac check and no RISK_RAISED; the verdict regressions that stay (refused heads, no results, ci and scope fail order, blocking list, QA_PASSED to state 4)",
+   "command": "cd engine && python3 -m unittest tests.test_w5_qa",
+   "expected": "Ran 9 tests, OK, 0 failures, 0 errors",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; P6-08 and P6-08-x1 are left as they were (their named tests are gone)"
+  },
+  {
    "id": "P6-08-x1",
    "what": "Mac result never blocks: the edges (filing text and order, head and shard rules, entry start not blocking, collector name match, rules refusals)",
    "command": "cd engine && python3 -m unittest tests.test_p6_08_gaps",

@@ -246,7 +246,7 @@ def _one_ticket(con, row, rows, clocks, live_roles, now, measure):
 
 
 def _checks_view(state):
-    """Each check as the panel shows it: its result; "not checked" where a blocking check has none; "not run" where one that never blocks (a Mac shard) has none."""
+    """Each check as the panel shows it: its result; "not checked" where a blocking check has none."""
     checks = state.get("checks")
     if not isinstance(checks, dict):
         return None

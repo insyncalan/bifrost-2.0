@@ -105,6 +105,13 @@ class RealEvents(Real):
         self.assertEqual(self.vc.main_new(["--db", empty, "--views", self.out], now=time.time(), out=lines.append), 1)
         self.assertTrue(any("no ticket" in x and "NOT_CHECKED" in x for x in lines), lines)
 
+    def test_a_real_fail_shows_fail_and_an_undecided_result_shows_not_checked(self):
+        self.ci("fail", run=1)
+        self.qa_result("test_honesty", "running")
+        lines = self.lines(("ci", "test_honesty"))
+        self.assertEqual(lines["ci"]["result"], "fail")
+        self.assertEqual(lines["test_honesty"]["result"], "not checked")
+
 
 class HoldHistory(Real):
     def hold(self, kind, who, at, **body):

@@ -38,5 +38,47 @@ class QaChecks(unittest.TestCase):
         self.assertNotIn("mac", json.dumps(qa.load()["ci_checks"]))
 
 
+A, B = "a" * 40, "b" * 40
+NEED = {"read": True, "by_eye": False}
+
+
+def res(check, result="pass", head=A, run=1):
+    return {"kind": "QA_CHECK_RESULT", "check": check, "head": head, "result": result, "run_id": run, "finished_at": "2026-11-27T02:00:00+04:00"}
+
+
+class Verdict(unittest.TestCase):
+    """The verdict regressions that stay (no Mac): refused heads, a head with no results, two blocking fails, the blocking list, QA_PASSED to state 4."""
+    def verdict(self, extra, head=A, rules=None):
+        base = [res(c) for c in ("test_honesty", "scope", "ci", "read")]
+        return qa.verdict("1712", NEED, qa.results(base + extra), head, ts=1795000000, rules=rules)
+
+    def test_a_head_that_is_not_a_full_sha_gets_no_verdict_and_the_full_sha_does(self):
+        self.assertEqual(self.verdict([])["event"]["kind"], "QA_PASSED")
+        for bad in ("", "short", "a" * 39, "a" * 41, "g" * 40, None):
+            self.assertIsNone(self.verdict([], head=bad), repr(bad))
+
+    def test_a_head_with_no_results_gets_no_verdict_whatever_another_head_holds(self):
+        got = qa.results([res(c) for c in ("test_honesty", "scope", "ci", "read")])
+        self.assertIsNone(qa.verdict("1712", NEED, got, B, ts=1795000000))
+        self.assertIsNone(qa.verdict("1712", NEED, {}, A, ts=1795000000))
+
+    def test_ci_and_scope_failing_together_are_both_named_in_the_order_of_the_blocking_list(self):
+        env = self.verdict([res("ci", "fail", run=9), res("scope", "fail", run=8)])
+        want = [c for c in qa.load()["blocking"] if c in ("ci", "scope")]
+        self.assertEqual((env["event"]["kind"], env["event"]["failed"], env["result"]), ("QA_FAILED", want, "fail"))
+        self.assertEqual(env["event"]["checks"]["read"], "pass")
+
+    def test_a_blocking_list_without_a_listed_check_is_refused(self):
+        with self.assertRaises(ValueError) as cm:
+            qa.verdict("1712", NEED, {}, A, ts=1795000000, rules=dict(qa.load(), blocking=["test_honesty", "scope", "ci", "read"]))
+        self.assertIn("blocking must list", str(cm.exception))
+
+    def test_qa_passed_moves_the_engine_to_state_4(self):
+        from bifrost import decider
+        env = self.verdict([])
+        got = decider.decide({"state": "3", "work": "active", "done_check_failed": False}, dict(env["event"], type="QA_PASSED"))
+        self.assertEqual(got["state"]["state"], "4")
+
+
 if __name__ == "__main__":
     unittest.main()

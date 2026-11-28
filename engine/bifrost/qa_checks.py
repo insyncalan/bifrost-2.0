@@ -11,7 +11,7 @@ not scope or test_honesty, a head that is not a full sha, an order file that is 
 
 OPEN (not decided here; each is a required argument, nothing is invented):
  1. THE SHAPE THE TICK READS. tick runs `qa.main results` on each <facts>/qa-results/*.json: a JSON list of the collector's lines, and qa.ci_result takes only
-    lines {name: "CI_RESULT", ticket, head_sha, check, run_id, finished_at, result, evidence} whose check run the rules name under ci_checks (ci, mac). A
+    lines {name: "CI_RESULT", ticket, head_sha, check, run_id, finished_at, result, evidence} whose check run the rules name under ci_checks (ci). A
     QA_CHECK_RESULT envelope for scope or test_honesty used to be dropped by that reader. RULED and done: qa.ready_result takes in these envelopes (script checks
     only) and refuses any other; see test_p6_results_reader.
  2. base: where the base sha of a ticket comes from (--base is one value for the whole run).

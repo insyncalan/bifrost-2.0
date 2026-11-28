@@ -65,6 +65,15 @@ class P601ReusedScripts(unittest.TestCase):
             self.assertEqual((env["event"]["check"], env["event"]["result"]), ("ci", "not checked"))
         self.assertEqual(self.qa.ci_result(dict(base, result="pass"))["event"]["result"], "pass")
 
+    def test_the_two_reused_checks_are_named_and_block_every_ticket(self):
+        self.assertEqual(self.qa.ALWAYS, ("test_honesty", "scope", "ci"))
+        self.assertEqual(self.rules["blocking"], ["test_honesty", "scope", "ci", "read", "by_eye"])
+        self.assertEqual(self.rules["ordered"], ["test_honesty", "scope", "read", "by_eye"])
+        got = self.qa.entry("1712", S_NONE, {"size": "S", "lines": 1, "risk": []}, A, 1795000000)
+        self.assertEqual((got["required"]["test_honesty"], got["required"]["scope"]), (True, True))
+        started = {e["event"]["check"]: e["event"]["blocking"] for e in got["envelopes"]}
+        self.assertEqual((started["test_honesty"], started["scope"]), (True, True))
+
 
 if __name__ == "__main__":
     unittest.main()
