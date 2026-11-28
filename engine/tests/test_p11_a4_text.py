@@ -91,6 +91,35 @@ class Text(Fixture):
             self.assertEqual((code, out), (2, ""))
             self.assertTrue(err.startswith(f"not checked: {text} cannot be read as a sqlite file"), err)
 
+    def test_selfcheck_ok_line_without_migrations_says_schema_unknown(self):
+        p, con = self.crafted()
+        con.execute("DROP TABLE schema_migrations")
+        con.commit()
+        con.close()
+        code, out, err = run(p, "selfcheck")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "self-check: 9 event(s), 3 ticket(s), 3 state row(s), schema unknown (0 migration(s))\n")
+
+    def test_cut_last_line_text_only_when_no_other_problem(self):
+        lines = Path(self.backup).read_bytes().split(b"\n")
+        lines[2] = lines[2][:-10] + b"garbage}}"                                  # line 3 cannot be read
+        Path(self.backup).write_bytes(b"\n".join(lines[:5]))                        # and no end of line after the last: cut AND a problem found in the loop
+        code, out, err = run(self.db, "verify-backup")
+        self.assertEqual((code, err), (1, ""))
+        self.assertEqual(out.splitlines()[0], "line 3 of the backup cannot be read")
+        self.assertNotIn("no end", out)
+
+    def test_verify_backup_of_a_file_without_ticket_state_is_exit_2(self):
+        p, con = self.crafted()
+        con.execute("DROP TABLE ticket_state")
+        con.commit()
+        con.close()
+        shutil.copy(self.backup, p + ".backup.jsonl")
+        for cmd in ("verify-backup", "selfcheck", "rebuild"):
+            code, out, err = run(p, cmd)
+            self.assertEqual((code, out), (2, ""), cmd)
+            self.assertEqual(err, f"not checked: {p} is a sqlite file but not a ledger (no table ticket_state)\n", cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

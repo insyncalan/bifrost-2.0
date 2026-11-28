@@ -28,6 +28,11 @@ class Pins(unittest.TestCase):
         got = drift.board_vs_ledger({"1712": {"status": "9 Unknown", "release": "1.4"}}, {"1712": {"stage": "none", "release": "1.4", "seq": 1}}, T0)
         self.assertEqual(got["fixes"], [])      # a stage with no board text is not ordered as None
 
+    def test_a_status_that_differs_only_in_case_is_a_diff(self):
+        got = drift.board_vs_ledger({"7": {"status": "2 build", "release": "v1.3"}}, {"7": {"stage": "2", "release": "1.3", "seq": 1}}, T0)
+        self.assertEqual([(f["kind"], f["ticket"], f["field"], f["value"]) for f in got["fixes"]], [("BOARD_SET", "7", "status", "2 Build")])
+        self.assertEqual(len(got["log"]), 1)
+
     def test_2_the_fix_key_changes_at_the_exact_hour_boundary_and_not_inside_the_hour(self):
         board, ledger = {"1": {"status": "1 Ready for Build", "release": None}}, {"1": {"stage": "2", "release": None, "seq": 4}}
         key = lambda now: drift.board_vs_ledger(board, ledger, now)["fixes"][0]["key"]

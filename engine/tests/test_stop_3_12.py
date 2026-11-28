@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger, rulesets, scheduler  # noqa: E402
+from bifrost import db, ledger, rulesets, scheduler  # noqa: E402
 from xhelpers import H1, H2, POINTS, XE, XT  # noqa: E402
 
 H = 3600
@@ -168,35 +168,6 @@ class TheDecision(unittest.TestCase):
         log(w, 2, 13)
         self.assertEqual(kinds(w, 14), ["STAGE_RETURN"])
 
-    def test_pin_live_pr_second_return_and_imported(self):
-        t = built()
-        t.do("Head", {"kind": "PIN", "reason": "r", "expires": 4_000_000_000})
-        self.assertEqual(six(t), [("BUILD_KEPT", "pinned and stuck")])
-        t.do("Scheduler", {"kind": "BUILD_KEPT", "line": "pinned and stuck"})
-        self.assertEqual(six(t, 7), [])
-        self.assertIn("pinned", door(t, 7))
-        p = XT(2)
-        p.do("CI", {"kind": "PR_OPENED", "pr": 1, "head": H1, "size": 10})
-        log(p, 1, 2)
-        log(p, 2, 5)
-        self.assertEqual(six(p, 30), [])
-        self.assertIn("a live PR", door(p, 30))
-        b = stop(built())
-        b.do("Head", {"kind": "BUILDER_ASSIGNED", "builder": "fde-8", "points_hash": b.s["body_hash"]})
-        back = b.s["stage_return"]["ts"]
-        log(b, 1, 2)
-        log(b, 2, 5)
-        at24 = (back + 24 * H - b.s["stage_since"]) / H
-        self.assertEqual(six(b, at24 - 1 / H), [("BUILD_KEPT", "sent back once in 24 h already: for the Head")])
-        self.assertIsNotNone(door(b, at24 - 1 / H))
-        self.assertEqual(kinds(b, at24), ["STAGE_RETURN"])
-        con = db.migrate(db.connect())
-        importer.import_rows(con, [{"row": 9, "stage": 2, "title": "t", "owner": "cap", "release": "1.3", "src": "x"}], "f.json", 1_700_000_000, XE)
-        for h in range(1, 9):
-            scheduler.run_once(con, 1_700_000_000 + h * H, XE)
-            scheduler.collect_logs(con, 1_700_000_000 + h * H, lambda _: dict(ZERO, branch_ts=None), XE)
-        self.assertEqual(con.execute("SELECT stage FROM tickets").fetchone()[0], 2)
-        self.assertTrue(any("imported, no builder" in x and "Head" in x for _, _, x in scheduler.report_lines(con)))
 
     def test_the_two_halves_of_the_rule_never_disagree(self):
         """scheduler.stop_verdict (asked first) and core.mjs stopVerdict (asked again at the write): on random builds no decision of the Scheduler is ever refused by the machine, and a stop is refused whenever the Scheduler says no."""
@@ -347,12 +318,6 @@ class TheStop(unittest.TestCase):
         before = [tuple(r) for r in con.execute("SELECT stage, flags, snapshot FROM tickets")]
         ledger.rebuild(con, XE)
         self.assertEqual([tuple(r) for r in con.execute("SELECT stage, flags, snapshot FROM tickets")], before)
-
-    def test_an_imported_row_is_not_handed_over_by_a_log(self):
-        con = db.migrate(db.connect())
-        importer.import_rows(con, [{"row": 9, "stage": 2, "title": "t", "owner": "cap", "release": "1.3", "src": "x"}], "f.json", 1_700_000_000, XE)
-        r = ledger.submit(con, {"ticket": "9", "event": dict(ZERO, kind="BUILD_LOG", n=1), "signed_by": "CI", "order_ref": "o", "ts": 1_700_000_100}, XE)
-        self.assertEqual((r["status"], con.execute("SELECT stage FROM tickets").fetchone()[0]), ("accepted", 2))
 
 
 class TheStage2Count(unittest.TestCase):

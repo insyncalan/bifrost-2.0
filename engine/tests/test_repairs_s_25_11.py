@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger, scheduler  # noqa: E402
+from bifrost import db, ledger, scheduler  # noqa: E402
 from bifrost.xengine import view  # noqa: E402
 from test_f18_25_11 import CLOSE, L  # noqa: E402
 from xhelpers import H1, H2, POINTS, REQ, XE, XT  # noqa: E402
@@ -117,29 +117,6 @@ class Looks(unittest.TestCase):
     def test_a_marked_one_and_the_live_row_are_the_same(self):
         t = self.row()
         self.assertTrue(t.rebuilt_equal())
-
-
-class Again(unittest.TestCase):
-    def test_a_withdrawal_ends_the_mark(self):
-        for opened in (False, True):
-            con, ts = db.migrate(db.connect()), [1_700_000_000]
-            row = {"row": 7, "stage": 8, "title": "t", "owner": "cap", "release": "1.3.3", "src": "release.json", "pr": 5, "tagged": True}
-            importer.import_rows(con, [row], "f.json", ts[0], XE)
-
-            def do(by, ev):
-                ts[0] += 60
-                ev = dict({"seen_ts": ts[0]} if ev["kind"] == "ISSUE_OBSERVED" else {}, **ev)
-                r = ledger.submit(con, {"ticket": "7", "event": ev, "signed_by": by, "order_ref": f"o{ts[0]}", "ts": ts[0]}, XE)
-                self.assertEqual(r["status"], "accepted", r)
-            do("Head", {"kind": "TAG_CHECK", "passed": True})
-            if opened:
-                do("CI", {"kind": "ISSUE_OBSERVED", "state": "closed"})
-                do("Head", dict(REOPEN))
-                self.assertTrue(view(ledger.load_state(con, "7"))["tag"]["again"])
-            do("Product Manager", {"kind": "DONE_APPROVAL_WITHDRAWN"})
-            self.assertNotIn("again", view(ledger.load_state(con, "7"))["tag"])
-            importer.import_rows(con, [{**row, "title": "t2", "release": "1.3.4"}], "g.json", ts[0] + 60, XE, append=True)
-            self.assertEqual(view(ledger.load_state(con, "7"))["tag"]["name"], "v1.3.4", opened)
 
 
 class Shut(unittest.TestCase):

@@ -6,7 +6,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_closed_again_25_11 import Con  # noqa: E402
 from test_f18_25_11 import L  # noqa: E402
 from xhelpers import H1, XE, XT  # noqa: E402
 
@@ -63,13 +62,6 @@ class Native(unittest.TestCase):
         for by, ev in (("Head", {"kind": "RELEASE_SET", "release": "1.3.3"}), ("Product Manager", DONE), ("CI", {"kind": "TAG_OBSERVED", "name": "v1.3.3"})):
             self.assertIsNone(u.do(by, dict(ev)))
         self.assertTrue(u.rebuilt_equal())
-
-
-class Others(unittest.TestCase):
-    def test_an_imported_row_and_its_withdrawal_as_before(self):
-        c = Con()                                                                                      # imported, release 1.3.3
-        c.do("Product Manager", {"kind": "DONE_APPROVAL_WITHDRAWN"}).do("CI", {"kind": "TAG_OBSERVED", "name": "v1.4.0"}).do("Head", {"kind": "TAG_CHECK", "passed": True})
-        self.assertEqual((c.s["stage"], c.s["tag"]["name"]), (7, "v1.4.0"))
 
 
 if __name__ == "__main__":

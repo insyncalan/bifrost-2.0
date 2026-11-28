@@ -64,7 +64,7 @@ Done boxes:
 
 ## P1 Ledger, event store and the Dum-E gateway (CP) · L · Builder Stark · reader/tester Wanda · needs: P0
 Goal: one append-only event ledger, one writer (Dum-E), nothing lost in an outage.
-- [ ] P1-01 Reused: db.py, replay.py (as is); migrations, envelope.py, roles.py, ledger.py (changes); TOWER dume_consumer.py, dume_queue.py, dume_client.py, gh_shared.py, dume_watch.py; WIP x-ir2, m-ir8 (set to 10 min), y-ir16 (untested: run their tests first).
+- [x] P1-01 Reused: db.py, replay.py (as is); migrations, envelope.py, roles.py, ledger.py (changes); TOWER dume_consumer.py, dume_queue.py, dume_client.py, gh_shared.py, dume_watch.py; WIP x-ir2, m-ir8 (set to 10 min), y-ir16 (untested: run their tests first).
 New:
 - [ ] P1-02 migration 0008 (states 0-6 + Reverted after release, Rework and hold sub-states, event id = source + source id UNIQUE, per-ticket seq, inbox table, new roles).
 - [ ] P1-03 event fields of the design (actor from login, Dubai time, result, evidence, OUTSIDE_PIPELINE; check results also carry run id and finish time).
@@ -137,7 +137,7 @@ Done boxes (P2-18a; the 10 items P2-18a-1..10 do not exist yet in `docs/p2-state
 
 ## P3 Rules file and the hourly sweep (CP) · M · Builder Stark · reader/tester Wanda · needs: P2
 Goal: one rules file drives every HOURLY_TICK; sweeps never write.
-- [ ] P3-01 Reused: scheduler.py, rulesets.py (changes); WIP m-b314 escalation events (untested).
+- [x] P3-01 Reused: scheduler.py, rulesets.py (changes); WIP m-b314 escalation events (untested).
 New:
 - [ ] P3-02 rules/sweep.json (stage, hour, gather, act, verify, action) for stages 0 (Active Sprint only), 2, 3, 4, 5.
 - [ ] P3-03 sweep output = envelopes handed to Dum-E.
@@ -222,7 +222,7 @@ Goal: independent, script-decided QA on one head.
 New:
 - [ ] P6-02 computed size (`git diff --shortstat`) and risk (paths) with RISK_RAISED.
 - [ ] P6-03 parallel starts on the done signal.
-- [ ] P6-04 read only for M or L or risk not "none" (declared or computed), a fresh Sonnet reader that never reruns tests green CI already shows (only to reproduce a suspected defect), paperwork findings recorded as notes that never cost a round.
+- [ ] P6-04 PARTIAL (tests pin only when the read is required): read only for M or L or risk not "none" (declared or computed), a fresh Sonnet reader that never reruns tests green CI already shows (only to reproduce a suspected defect), paperwork findings recorded as notes that never cost a round.
 - [ ] P6-05 delta read on new commits.
 - [ ] P6-06 by-eye by a fresh agent with screenshots at 1400 and 900 only (no Argos).
 - [ ] P6-07 CI result lines from the collector with run id and finish time, newest per head wins.

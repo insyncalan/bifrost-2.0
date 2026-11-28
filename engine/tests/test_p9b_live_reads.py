@@ -92,6 +92,16 @@ class S5Events(unittest.TestCase):
         since = calendar.timegm(time.strptime("2026-11-27T03:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))
         self.assertIsNone(live_reads.github_facts(EtagPoller(net), ["o/r"], since))
 
+    def test_4_an_event_exactly_at_since_is_taken_and_one_second_older_is_not(self):
+        since = calendar.timegm(time.strptime("2026-11-27T03:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))     # the hourly window start
+
+        def facts(at):
+            net = Net({"/repos/o/r/events?per_page=100&page=1": [(200, "x", [merged_pr(7, "1707", at)])]})
+            return live_reads.github_facts(EtagPoller(net), ["o/r"], since)
+        self.assertEqual([f["ticket"] for f in facts("2026-11-27T03:00:00Z")], ["1707"])           # on the start: kept
+        self.assertEqual(facts("2026-11-27T02:59:59Z"), [])                                         # one second before: dropped
+        self.assertEqual([f["ticket"] for f in facts("2026-11-27T03:00:01Z")], ["1707"])           # one second after: kept
+
 
 class S6Board(unittest.TestCase):
     """The ticket of a card is its content issue number: clark-plan #N = ledger row N (Wanda 27-11 09:55). The 'Row N' in a title is not read."""
