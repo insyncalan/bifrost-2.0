@@ -370,8 +370,9 @@ def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transpo
             if a.feed:      # the Keeper rows file is read once more as rows; unread (None) is a NOT CHECKED line and no event
                 feed.run(gw, seed.read_rows(a.keeper_rows) if keeper is not None else None, a.drift_log, now())
             if a.replay:      # None = NOT CHECKED (compare_hour logs it), never an empty map
-                rep = shadow_replay.replay(a.ledger)
-                shadow, why = (rep["stages"] if rep else None), (shadow_replay.note(rep) if rep else None)
+                rep = shadow_replay.fold(a.ledger)      # an empty stage map is NOT CHECKED too, its count line is still logged
+                shadow = (rep["stages"] or None) if rep else None
+                why = shadow_replay.note(rep) if shadow else None
                 if rep:
                     drift_job._append(a.drift_log, shadow_replay.log_lines(rep, int(now()) // drift_job.HOUR))
             else:

@@ -4,7 +4,7 @@ is only copied and is never written; the scratch is removed after the run (its p
 A ticket with no engine state after the replay is seed only when its log holds SEEDED_FROM_OLD_LEDGER (the engine refuses that record for a ticket it does not hold, and a stage that only an
 envelope names is never a move): it is left out of the map, never filled with the seeded stage (the delegate's ruling 28-11), and log_lines() gives one explained line for it and a count line.
 An event the transition list refuses is listed in the result ("refused"), the ticket keeps its last accepted stage. No Node at the pinned version, a missing, empty or unreadable ledger: None = NOT CHECKED,
-never an empty map. LIMITS: two Node calls a move, slow for a long log; the stage text of a ticket in a board-named sub state is the ledger_rows text."""
+never an empty map: replay() is None too when events gave no ticket a state. An engine fault mid-fold (engine_gate raises Unavailable, ValueError/KeyError/TypeError of its answer included) is None, never a partial map. LIMITS: two Node calls a move, slow for a long log; the stage text of a ticket in a board-named sub state is the ledger_rows text."""
 import os
 import shutil
 import sqlite3
@@ -40,7 +40,13 @@ def _events(path, scratch):
 
 
 def replay(path):
-    """-> {"stages": {ticket: stage}, "seed_only": [ticket], "refused": [(ticket, kind, reason)]} or None (NOT CHECKED)."""
+    """The result of fold() or None (NOT CHECKED) when the map is empty: events that gave no ticket a state (a seed-only ledger, every event refused) are not a clean map."""
+    res = fold(path)
+    return res if res and res["stages"] else None
+
+
+def fold(path):
+    """The full result, an empty "stages" included (hourly keeps the count line of a seed-only ledger). -> {"stages": {ticket: stage}, "seed_only": [ticket], "refused": [(ticket, kind, reason)]} or None (NOT CHECKED)."""
     scratch = tempfile.mkdtemp(prefix="shadow-replay-")
     SCRATCH_PATHS.append(os.path.join(scratch, "scratch.db"))
     try:

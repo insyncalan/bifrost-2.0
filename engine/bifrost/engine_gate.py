@@ -63,9 +63,12 @@ def decide(state, env):
         answer = decider.decide(state["engine"] if state else None, dict({k: v for k, v in body.items() if k != "kind"}, type=body["kind"], actor=env["role"]))
     except (RuntimeError, OSError, subprocess.SubprocessError) as e:      # decider.WrongNode is a RuntimeError
         raise dume.Unavailable(f"the state engine did not answer: {type(e).__name__}: {str(e)[:300]}") from e
-    if not answer.get("ok"):
-        raise dume.Refused(f"event {eid!r}: {answer.get('refused')}: refused, nothing was written")
-    stage, sub, work = columns(answer["state"])
+    try:      # an answer the engine gave in a shape this gate cannot read is the engine's fault (Unavailable), not a refusal of the event
+        if not answer.get("ok"):
+            raise dume.Refused(f"event {eid!r}: {answer.get('refused')}: refused, nothing was written")
+        stage, sub, work = columns(answer["state"])
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise dume.Unavailable(f"the state engine's answer cannot be read: {type(e).__name__}: {str(e)[:300]}") from e
     if state is None or stage != after["stage"]:
         after["since"] = ts
     was = state["work_state"] if state else None
