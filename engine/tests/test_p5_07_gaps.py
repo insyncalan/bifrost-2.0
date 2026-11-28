@@ -108,6 +108,24 @@ class HardStopAtEight(Case):
         self.assertEqual([(e["event"]["kind"], e["event"]["act"], e["event"]["missed"], e["result"]) for e in late], [("HOURLY_TICK", "hard_stop", True, "not checked")])
         self.assertEqual([e for e in out if e["event"]["kind"] == "ESCALATED"], [])
 
+    def test_a_missed_hour_carries_no_measure(self):
+        self.build()
+        self.run_sweep(0)
+        out = self.run_sweep(9, write=False)                                       # no sweep ran between hour 0 and 9: the rungs at 2, 4 and 8 are missed
+        missed = [e for e in out if e["event"].get("missed")]
+        self.assertEqual([e["event"]["hour"] for e in missed], [2, 4, 8])
+        self.assertEqual([e["event"]["gathered"] for e in missed], [None] * 3)      # a measure is of now: none was taken for a missed hour
+
+    def test_the_same_hour_on_time_carries_the_measure(self):
+        self.build()
+        self.run_sweep(0)
+        self.measures[("1800", "build_progress")]["tests_passing"] = 1
+        out = self.run_sweep(2, write=False)
+        tick = [e for e in out if e["event"]["kind"] == "HOURLY_TICK"]
+        self.assertEqual(len(tick), 1)
+        self.assertEqual(tick[0]["event"]["gathered"], {"branch_exists": True, "tests_passing": 1, "commits": 0, "lines_changed": 0, "last_commit_ts": T0})
+        self.assertNotIn("missed", tick[0]["event"])
+
     def test_the_rules_file_has_one_hard_stop_at_hour_8_of_stage_2_and_no_other_hard_8h(self):
         rules = json.loads((ENGINE / "rules" / "sweep.json").read_text(encoding="utf-8"))
         hard = [r for r in rules["rungs"] if r.get("act") == "hard_stop"]
