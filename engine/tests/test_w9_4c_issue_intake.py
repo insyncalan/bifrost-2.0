@@ -146,6 +146,14 @@ class Routing(unittest.TestCase):
         self.assertEqual([r[0] for r in con.execute("SELECT kind FROM event_log ORDER BY seq")], ["TICKET_CREATED", "READY_CHECK_PASSED", "BODY_CHANGED"])
         self.assertEqual(con.execute("SELECT stage FROM ticket_state WHERE ticket = '7'").fetchone()[0], 0)
 
+    def test_a_reopened_issue_is_submitted_as_a_fact_after_its_close_and_the_stage_stays(self):
+        self.at_stage(2, body())
+        evs = [issue_event(70, "closed", body(), "2026-11-28T12:00:00Z", closed_at="2026-11-28T12:00:00Z"), issue_event(71, "reopened", body(), "2026-11-28T12:30:00Z")]
+        c = feed.run_once(self.con, Fake(list(reversed(evs))), PLAN, {"last_id": 0, "etag": None}, 5000)
+        self.assertEqual((c["accepted"], c["dropped"]), (2, {}))
+        self.assertEqual([tuple(r) for r in self.con.execute("SELECT kind, stage, outside_pipeline, actor FROM event_log ORDER BY seq DESC LIMIT 2")], [("ISSUE_REOPENED", 2, 1, "lead"), ("ISSUE_CLOSED", 2, 1, "lead")])
+        self.assertEqual(len(c["closed_by_hand"]), 1)      # only the close goes in the jsonl list; the reopen is in the ledger, in order
+
     def test_a_ticket_closed_by_hand_in_build_keeps_its_stage_and_gets_a_flagged_event(self):
         self.at_stage(2, body())
         c = feed.run_once(self.con, Fake([issue_event(70, "closed", body(), "2026-11-28T12:00:00Z", closed_at="2026-11-28T12:00:00Z")]), PLAN, {"last_id": 0, "etag": None}, 5000)
