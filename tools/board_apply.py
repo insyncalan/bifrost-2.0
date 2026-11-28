@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""W9-4i: sends the pending BOARD_SET orders (put in the outbox by drift_daily --apply) to the board through Dum-E project.field.set. Prints ONE line: board_apply DAY sent=N failed=N pending=N not_checked=N (applied|dry-run).
+
+    python3 tools/board_apply.py --db LEDGER --board-json ITEMS.json --status-field ID --release-field ID [--apply]
+
+Without --apply it runs on a COPY of the ledger, calls Dum-E not at all and the file is not touched. --board-json is the project items list (each item's "id" is the item id). Exit 0 = ran, 2 = NOT CHECKED (no ledger, board file unreadable, a rejected order).
+LIMIT: live Dum-E, the live board and the real field ids are NOT CHECKED; the tests use a fake client."""
+import argparse
+import datetime
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+sys.path.insert(0, HERE)
+from bifrost import board_writer, db  # noqa: E402
+import shadow_daily  # noqa: E402
+
+DUBAI = datetime.timezone(datetime.timedelta(hours=4))
+
+
+def live_client(op, pl, key):
+    sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
+    import dume_client
+    return dume_client.send(op, "plan", "0", pl, "bifrost", key, "board write from ledger outbox")
+
+
+def item_ids(items):
+    out = {}
+    for it in items if isinstance(items, list) else []:
+        c = it.get("content") if isinstance(it, dict) and isinstance(it.get("content"), dict) else {}
+        if it.get("type") == "Issue" and c.get("repository") == shadow_daily.PLAN_REPO and it.get("id") and isinstance(c.get("number"), int):
+            out[str(c["number"])] = it["id"]
+    return out
+
+
+def main(argv=None, client=None, clock=None):
+    ap = argparse.ArgumentParser(description="W9-4i: send the pending board orders")
+    ap.add_argument("--db", required=True)
+    ap.add_argument("--board-json", required=True)
+    ap.add_argument("--status-field", type=int, required=True)
+    ap.add_argument("--release-field", type=int, required=True)
+    ap.add_argument("--apply", action="store_true")
+    a = ap.parse_args(argv)
+    now = clock() if clock else datetime.datetime.now(DUBAI)
+    day = now.strftime("%Y-%m-%d")
+    items = shadow_daily.load_json(a.board_json) if os.path.isfile(a.board_json) else None
+    if not os.path.isfile(a.db) or not isinstance(items, list):
+        print("board_apply %s not_checked (the ledger file or the board items are not there)" % day)
+        return 2
+    with tempfile.TemporaryDirectory() as d:
+        path = a.db
+        if not a.apply:
+            path = os.path.join(d, "copy.db")
+            shutil.copyfile(a.db, path)
+        try:
+            con = db.migrate(db.connect(path))
+            try:
+                out = board_writer.send_pending(con, int(now.timestamp()), client or live_client, item_ids(items),
+                                                {"status": a.status_field, "release": a.release_field}, dry=not a.apply)
+            finally:
+                con.close()
+        except sqlite3.Error as e:
+            print("board_apply %s not_checked (the ledger could not be used: %s)" % (day, e))
+            return 2
+    for k, e in out["errors"]:
+        print("  %s: %s" % (k, e), file=sys.stderr)
+    print("board_apply %s sent=%d failed=%d pending=%d not_checked=%d %s" % (day, out["sent"], out["failed"], out["pending"], out["not_checked"], "applied" if a.apply else "dry-run"))
+    return 2 if out["not_checked"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
