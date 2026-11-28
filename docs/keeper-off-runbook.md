@@ -10,5 +10,11 @@ Gates before Keeper is switched off (each a measured fact, written with the comm
 5. ROLLBACK (the Head's ruling): BEFORE removal save the Keeper cron line to a file and write its md5 next to it; rollback = put that line back (the Head does it). File path and md5 = ______ (fill at removal).
 6. COLLECTOR COVERAGE (the reviewer): the list of Keeper poll jobs vs the Collector's events is the reviewer's gate 4, not the author's.
 
+Blockers before the switch-off (gates 7 to 10; the Head, 28-11 19:34, from the reviewer's gate 4 list). KEEPER stays ON until all four are on main:
+7. W9-4a: `daily_cut.py` (one of the six reused files) must not read `keeper-snap-cut.json` (it refuses to cut when that file is older than 15 minutes; daily_cut.py lines 38-43 at the time of writing): move its reads to the Collector / Dum-E data, tests first, and the release cut must still work with Keeper off.
+8. W9-4b: the poller (Collector covers every Keeper poll job): owner Cap.
+9. W9-4c: issue intake: owner Cap.
+10. W9-4d: `ledger_verify` checks I18 and I21 read Keeper's `_keeper_prs` and `_keeper_meta` (ledger_verify.py lines 118 and 136-137): retire them or re-feed them from the ledger (the PR says which).
+
 Who decides: the Head for the switch-off timing once gates 1 to 5 are written green. Tokens/secrets Keeper holds, if any, are the human's: NOT CHECKED which secrets Keeper uses.
 N = 7 (the human, 27-11 work package J2, the 7-clean-day clock; ruled again by the Head 28-11 18:15).
