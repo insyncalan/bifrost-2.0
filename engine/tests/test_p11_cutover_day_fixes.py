@@ -67,6 +67,30 @@ class B5Safety(Base, Fake):
         self.assertEqual(code, 2, out + err)
         self.assertFalse([l for l in out.splitlines() if l.startswith("FAIL")], out)
 
+    def test_exit_1_with_stdout_and_a_traceback_is_not_checked(self):
+        fake = self.script("outtrace", "echo 'a line on stdout'; echo 'Traceback (most recent call last):' >&2; exit 1")
+        code, out, err = self.run_tool("b5-check", self.ledger, "--count-file", self.counts(), "--work", self.work, "--run", "--python", fake)
+        self.assertEqual(code, 2, out + err)
+        self.assertFalse([l for l in out.splitlines() if l.startswith("FAIL")], out)
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith("NOT CHECKED")]), 3, out)
+
+    def test_exit_1_with_stdout_and_no_module_named_is_not_checked(self):
+        fake = self.script("outnomod", "echo 'a line on stdout'; echo 'No module named bifrost' >&2; exit 1")
+        code, out, err = self.run_tool("b5-check", self.ledger, "--count-file", self.counts(), "--work", self.work, "--run", "--python", fake)
+        self.assertEqual(code, 2, out + err)
+        self.assertFalse([l for l in out.splitlines() if l.startswith("FAIL")], out)
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith("NOT CHECKED")]), 3, out)
+
+    def test_b5_dangling_symlink_dest_is_refused_with_the_is_there_already_text(self):
+        self.work.mkdir(parents=True, exist_ok=True)
+        os.symlink(self.root / "no-such-target", self.work / "b5")                              # exists() is False for it, lexists() is True
+        counts = self.counts()
+        before = tree(self.root)
+        code, out, err = self.run_tool("b5-check", self.ledger, "--count-file", counts, "--work", self.work, "--run")
+        self.assertEqual((code, tree(self.root)), (2, before), out + err)
+        self.assertIn("is there already", out + err)
+        self.assertNotIn("FileExistsError", out + err)
+
 
 class B3Safety(Base, Fake):
     def hold_wal(self):

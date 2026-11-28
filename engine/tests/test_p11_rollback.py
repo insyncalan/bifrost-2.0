@@ -200,6 +200,19 @@ class Rollback(unittest.TestCase):
         self.assertEqual((code, out.splitlines()[-1]), (1, "C3 FAILED"))
         self.assertIn("after put back: forced", err)
 
+    def test_kept_dir_equal_to_root_is_allowed(self):
+        for n in ("ledger.db", "ledger.db.backup.jsonl"):
+            shutil.copy2(self.kept / n, self.root / n)
+        code, out, err = self.run_tool(kept=self.root)
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("outside", err)
+
+    def test_dry_without_expect_checksum_is_exit_0_with_the_not_compared_line(self):
+        was = listing(self.tmp.name)
+        code, out, err = self.run_tool(checksum=None)
+        self.assertEqual((code, listing(self.tmp.name)), (0, was), err)
+        self.assertEqual(out.splitlines()[-1], "kept copy: checksum and checks agree (no --expect-checksum given: checksum not compared)")
+
 
 if __name__ == "__main__":
     unittest.main()
