@@ -319,6 +319,21 @@ def _sections(s, evs, rules, now, required):
     return {k: sec[k] for k in SECTIONS}, why, key, name
 
 
+def build_events(evs):
+    """W8-1: the event list of one ticket, in ledger order: [{event, head, result, time (Dubai)}], or "no events". A malformed row (not a dict, no event name) is a row with event and result "not checked"; it never raises."""
+    out = []
+    for e in evs:
+        try:
+            kind, body = e["kind"], e["body"]
+            if not isinstance(kind, str) or not kind:
+                raise ValueError
+            res = e["result"] or (body.get("result") if isinstance(body, dict) else None)
+            out.append(dict(event=kind, head=e["head"], result=res or None, time=e["time_dubai"]))
+        except (TypeError, KeyError, ValueError):
+            out.append(dict(event=NC, head=None, result=NC, time=None))
+    return out or "no events"
+
+
 def build_panel(db, now=None, required=(), rules=None):
     now = int(now if now is not None else time.time())
     rl = load_rules(rules)
@@ -326,7 +341,7 @@ def build_panel(db, now=None, required=(), rules=None):
     tickets = {}
     for s in states:
         sec, why, key, name = _sections(s, by.get(s["ticket"], []), rl, now, tuple(required))
-        tickets[s["ticket"]] = dict(ticket=s["ticket"], stage=s["stage"], state_key=key, stage_name=name, work_state=s["work_state"], head=s["state"].get("head"), sections=sec, reasons=why)
+        tickets[s["ticket"]] = dict(ticket=s["ticket"], stage=s["stage"], state_key=key, stage_name=name, work_state=s["work_state"], head=s["state"].get("head"), events=build_events(by.get(s["ticket"], [])), sections=sec, reasons=why)
     return dict(at=now, asOf=_asof(now), required=list(required), tickets=tickets, source="ledger event_log and ticket_state (P1); read-only")
 
 
