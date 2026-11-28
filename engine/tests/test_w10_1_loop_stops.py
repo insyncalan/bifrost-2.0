@@ -110,6 +110,16 @@ class LoopStops(unittest.TestCase):
         self.assertEqual(c.check(text)[0], [])
         self.assertNotIn("reports when the count reaches", text)
 
+    def test_a_header_that_only_starts_like_a_column_does_not_match_it(self):
+        code, out, _ = run(GOOD.replace("Budget cap", "Budget capital"))
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL table: no Budget cap column in the header", out)
+
+    def test_an_escaped_pipe_in_a_cell_counts_as_an_extra_cell(self):
+        row = [ln for ln in GOOD.splitlines() if ln.startswith("Retro |")][0]
+        code, out, _ = run(GOOD.replace(row, row.replace("1 per morning", "1 per morning \\| or less")))
+        self.assertEqual((code, out.strip()), (1, "FAIL Retro: 7 cells, the header has 6"))
+
     def test_the_default_file_is_docs_loop_stop_conditions(self):
         self.assertTrue(c.DEFAULT.endswith(os.path.join("docs", "loop-stop-conditions.md")))
         self.assertEqual(os.path.dirname(os.path.dirname(c.DEFAULT)), str(Path(__file__).resolve().parents[2]))
