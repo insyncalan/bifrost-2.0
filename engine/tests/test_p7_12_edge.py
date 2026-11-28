@@ -113,6 +113,8 @@ class Edge(unittest.TestCase):
 
     def test_9_a_title_with_no_row_gives_a_line_with_no_ticket_and_no_envelope(self):
         out = lines(detail(title="no row here", head_ref="feature/x"))
+        self.assertEqual([e["name"] for e in out], ["MERGE_CONFLICT"])      # not vacuous: the line exists
+        self.assertIsNone(out[0]["ticket"])
         self.assertTrue(all(github_lines.envelope(e) is None for e in out))
 
     def test_10_engine_events_keep_the_order_of_two_conflicts_and_drop_nothing(self):
