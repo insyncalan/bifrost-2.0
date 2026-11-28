@@ -69,10 +69,10 @@ class Clock(unittest.TestCase):
         self.assertEqual(len(lines), 1, lines)                                                   # one line a tick, whatever the steps printed
         return code, json.loads(lines[0])
 
-    def events(self):
+    def events(self, ticket="1712"):
         con = self.sweep.open_read_only(self.path)
         try:
-            return [(k, json.loads(b)) for k, b in con.execute("SELECT kind, body FROM event_log WHERE ticket = '1712' ORDER BY id")]
+            return [(k, json.loads(b)) for k, b in con.execute("SELECT kind, body FROM event_log WHERE ticket = ? ORDER BY id", (ticket,))]
         finally:
             con.close()
 
@@ -129,8 +129,8 @@ class Clock(unittest.TestCase):
         self.assertEqual({s["step"]: s["exit"] for s in said["steps"] if s["step"] == "sweep"}, {"sweep": 2})
         self.assertIn("HOLD_SET", [k for k, _ in self.events()])                                 # what waited was taken in all the same
 
-    def exit_facts(self, name, head):
-        self.file("facts/exit/%s.json" % name, {"ticket": "1712", "head": head, "base_sha": self.base, "ready_for_qa": {"head": head, "pr": 2500, "ticket": "1712"},
+    def exit_facts(self, name, head, ticket="1712"):
+        self.file("facts/exit/%s.json" % name, {"ticket": ticket, "head": head, "base_sha": self.base, "ready_for_qa": {"head": head, "pr": 2500, "ticket": ticket},
                                                 "named_tests": NAMED, "tests_in_change": NAMED, "base_run": {"sha": self.base, "results": {t: "fail" for t in NAMED}},
                                                 "scan": {"head": head, "result": "clean"}})
         self.file("pre-ci/%s.json" % head, {"head": head, "result": "pass"})
@@ -158,13 +158,18 @@ class Clock(unittest.TestCase):
 
     def test_a_checked_file_that_cannot_be_put_away_keeps_the_counts_and_the_other_files(self):
         """Own review 4: one failed move dropped the step's counts and left the files after it unchecked."""
+        gw = _tick_seed.gateway(self.path, lambda: T0)                                           # a second ticket at stage 2 by the engine's own moves: one build exit per ticket
+        got = gw.append({"ticket": "1713", "seq": 1, "source": "engine", "source_id": "1713-1", "event": {"kind": "TICKET_CREATED"}, "actor": "dume-bot", "role": "Engine", "ts": T0 - 10})
+        self.assertEqual(got["status"], "accepted", got)
+        _tick_seed.to_stage_2(gw, "1713", T0 - 9)
+        gw.close()
         self.exit_facts("a", "a" * 40)
-        self.exit_facts("b", "b" * 40)
+        self.exit_facts("b", "b" * 40, ticket="1713")
         Path(self.at("facts", "done")).write_text("in the way")
         code, said = self.run_tick(T0)
         step = [s for s in said["steps"] if s["step"] == "build"][0]
         self.assertEqual((code, step["exit"], step["passed"]), (2, 2, 2), said)
-        self.assertEqual([b["result"] for k, b in self.events() if k == "BUILD_EXIT_CHECKED"], ["pass", "pass"])       # both checked, both in the ledger
+        self.assertEqual([b["result"] for k, b in self.events() + self.events("1713") if k == "BUILD_EXIT_CHECKED"], ["pass", "pass"])       # both checked, both in the ledger
 
     def test_a_time_no_clock_can_show_is_refused_before_anything_is_written(self):
         """Own review 5: --now 10**18 ran every step, wrote the ledger with that time, then raised with no summary line."""
