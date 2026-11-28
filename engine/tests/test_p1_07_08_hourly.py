@@ -176,6 +176,63 @@ class Watch(Base):
     def test_k_the_threshold_constant_is_900(self):
         self.assertEqual(dume.QUEUE_ALERT_AGE, 900)
 
+    def queue_item(self, table, sid, age):
+        """One pending item in `table` that has waited `age` seconds at T0."""
+        e = env(sid=sid)
+        del e["seq"]
+        con = dume._open(self.ledger)
+        try:
+            dume._queue(con, table, e, T0 - age)
+        finally:
+            con.close()
+
+    def set_status(self, table, status):
+        con = sqlite3.connect(self.ledger)
+        try:
+            con.execute(f"UPDATE {table} SET status = ?", (status,))
+            con.commit()
+        finally:
+            con.close()
+
+    def told_rows(self, table):
+        con = sqlite3.connect(self.ledger)
+        try:
+            return con.execute("SELECT queue FROM watch_state WHERE queue = ?", (table,)).fetchall()
+        finally:
+            con.close()
+
+    def watch_lines(self, now):
+        sent = []
+        gw = dume.Gateway(self.ledger, now=lambda: now, alert=sent.append)
+        try:
+            gw.watch(now)
+        finally:
+            gw.close()
+        return [x for x in sent if "queue alert" in x]
+
+    def check_told_once_then_cleared_then_again(self, table):
+        self.queue_item(table, f"{table}-first", 901)
+        first = self.watch_lines(T0)
+        self.assertEqual(len(first), 1, first)
+        self.assertIn(f"{table}:", first[0])
+        self.assertEqual(len(self.told_rows(table)), 1)
+        again = self.watch_lines(T0 + 60)                       # still old: told once, no second alert
+        self.assertEqual(again, [], again)
+        self.assertEqual(len(self.told_rows(table)), 1)
+        self.set_status(table, "sent" if table == "outbox" else "done")                           # drained
+        self.assertEqual(self.watch_lines(T0 + 120), [])
+        self.assertEqual(self.told_rows(table), [], "the told state is cleared once the queue holds no old item")
+        self.queue_item(table, f"{table}-second", 901 + 180)     # a new old item after the drain
+        again = self.watch_lines(T0 + 180)
+        self.assertEqual(len(again), 1, again)
+        self.assertEqual(len(self.told_rows(table)), 1)
+
+    def test_l_outbox_alert_told_once_cleared_after_drain_and_given_again(self):
+        self.check_told_once_then_cleared_then_again("outbox")
+
+    def test_m_inbox_alert_told_once_cleared_after_drain_and_given_again(self):
+        self.check_told_once_then_cleared_then_again("inbox")
+
 
 if __name__ == "__main__":
     unittest.main()

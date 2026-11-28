@@ -82,14 +82,9 @@
    "what": "queue older than 15 min alerts the head of delivery",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_outbox_",
    "expected": "Ran 3 tests, OK, 0 failures, 0 errors",
-   "passes": true,
-   "checked": {
-    "head": "629532d0",
-    "at": "27-11-2026 22:51 Dubai",
-    "output": "Ran 3 tests in 0.248s (OK); exit 0; run alone from the repo root by a checker, not the builder",
-    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
-   },
-   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked. UNTICKED by the builder at the reader's order (28-11 04:50): the alert reaches only the shadow file, no delivery to a person is traced; the named tests prove the 15 min rule only"
   },
   {
    "id": "P1-09",
