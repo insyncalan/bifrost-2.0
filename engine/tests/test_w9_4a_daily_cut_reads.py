@@ -1,0 +1,190 @@
+"""W9-4a: the daily release cut reads GitHub at cut time through the Dum-E READ ops (release.list, commit.get, commit.list, commit.checks, pr.list, pr.diff), not the Keeper snapshot.
+The replies below are built from the reply shapes the tower's Dum-E gave on 28-11 (relayed, the raw JSON file was not on this box). Any read that fails or is incomplete = NOT CHECKED, no cut."""
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tower"))
+import daily_cut as dc  # noqa: E402
+
+L, C1, C2, C3 = (("%x" % n).ljust(40, "0") for n in (0xa1, 0xb2, 0xc3, 0xd4))
+SINCE = "2026-11-27T20:00:00Z"
+
+
+def ok(detail):
+    return detail
+
+
+def checks(*pairs):
+    return {"sha": "x", "check_runs": [{"name": n, "status": "completed", "conclusion": c} for n, c in pairs], "all_completed": True}
+
+
+GREEN = checks(("Tests", "success"), ("Scan", "success"), ("Screenshots (Argos, advisory)", "failure"))
+
+
+def pr(n, merge_sha, updated, merged="2026-11-28T09:00:00Z", title=None):
+    return {"number": n, "title": title or "PR %d" % n, "state": "closed", "merge_commit_sha": merge_sha, "merged_at": merged, "updated_at": updated, "created_at": "2026-11-20T00:00:00Z"}
+
+
+class Fake:
+    """a reader that answers (op, target) from a table and records every call"""
+    def __init__(self, over=None):
+        self.calls = []
+        self.t = {
+            ("release.list", ""): {"complete": True, "count": 3, "releases": [{"tag_name": "v1.3.14", "draft": False}, {"tag_name": "v1.3.13", "draft": False}, {"tag_name": "v1.3.15", "draft": True}]},
+            ("commit.get", "v1.3.14"): {"ref": "v1.3.14", "sha": L, "date": SINCE, "committer_date": SINCE},
+            ("commit.list", ""): {"commits": [{"sha": C3, "date": "2026-11-28T08:00:00Z"}, {"sha": C2, "date": "2026-11-28T07:00:00Z"}, {"sha": C1, "date": "2026-11-28T06:00:00Z"},
+                                              {"sha": L, "date": SINCE}], "count": 4, "rows_shown": 4, "complete": True, "truncated": False, "ref": "main"},
+            ("commit.checks", C3): GREEN, ("commit.checks", C2): GREEN, ("commit.checks", C1): GREEN,
+            ("pr.list", ""): {"complete": False, "count": 900, "rows_shown": 300, "prs": [pr(21, C3, "2026-11-28T08:30:00Z"), pr(20, C2, "2026-11-28T07:30:00Z"),
+                                                                                       pr(5, "f" * 40, "2026-11-20T00:00:00Z", merged="2026-11-20T00:00:00Z")]},
+            ("pr.diff", "21"): {"pr": 21, "truncated": False, "file_list": [{"filename": "src/clark/app.py", "status": "modified"}]},
+            ("pr.diff", "20"): {"pr": 20, "truncated": False, "file_list": [{"filename": "docs/a.md", "status": "added"}]},
+        }
+        self.t.update(over or {})
+
+    def read(self, op, target, payload):
+        self.calls.append((op, target, payload))
+        key = (op, target)
+        if op in ("commit.list", "pr.list", "release.list"):
+            key = (op, "")
+        v = self.t.get(key)
+        if isinstance(v, Exception):
+            raise v
+        if v is None:
+            raise dc.ReadFailed(op, {"status": "failed", "detail": {"error": "HTTP 422 No commit found for SHA: %s" % target, "kind": "bad_payload"}})
+        return v
+
+
+class Cut(unittest.TestCase):
+    def run_cut(self, reader, *args, last_cut=None, train=True):
+        with tempfile.TemporaryDirectory() as st:
+            if train:
+                with open(os.path.join(st, "train.json"), "w") as fh:
+                    json.dump({"line": "1.3", "next_patch": 0}, fh)
+            if last_cut:
+                with open(os.path.join(st, "last_cut.json"), "w") as fh:
+                    json.dump(last_cut, fh)
+            old = dc.STATE, dc.DUME
+            dc.STATE, dc.DUME = st, False
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    dc.cli(["--no-send", "--cutoff", "2026-11-28T12:00:00Z", *args], reader)
+            finally:
+                dc.STATE, dc.DUME = old
+            return buf.getvalue()
+
+    def test_a_cut_is_possible_from_live_reads_with_no_keeper_snapshot_anywhere(self):
+        r = Fake()
+        out = self.run_cut(r)
+        self.assertIn("would cut v1.3.15: branch release-v1.3.15 and tag v1.3.15-rc1 on %s" % C3[:8], out)
+        self.assertIn("1 user-visible: #21", out)
+        self.assertNotIn("keeper_snap", sys.modules)
+        self.assertEqual({op for op, _, _ in r.calls}, {"release.list", "commit.get", "commit.list", "commit.checks", "pr.list", "pr.diff"})
+
+    def test_a_stale_keeper_snapshot_file_is_neither_read_nor_needed(self):
+        with tempfile.TemporaryDirectory() as home:
+            with open(os.path.join(home, "keeper-snap-cut.json"), "w") as fh:
+                fh.write("{}")
+            os.utime(os.path.join(home, "keeper-snap-cut.json"), (1, 1))
+            self.assertIn("would cut v1.3.15", self.run_cut(Fake()))
+        with open(dc.__file__) as fh:
+            self.assertNotIn("keeper_snap", fh.read().split('"""')[2])      # no import or call of the snapshot reader in the code
+
+    def test_a_failed_read_is_not_checked_and_nothing_is_cut(self):
+        for op_key in (("release.list", ""), ("commit.list", ""), ("pr.list", ""), ("pr.diff", "21"), ("commit.checks", C3)):
+            r = Fake({op_key: dc.ReadFailed(op_key[0], {"status": "error"})})
+            out = self.run_cut(r)
+            self.assertIn("NOT CHECKED", out, op_key)
+            self.assertNotIn("would cut", out, op_key)
+
+    def test_an_incomplete_commit_list_or_release_list_or_a_truncated_diff_is_not_checked(self):
+        cl = dict(Fake().t[("commit.list", "")], complete=False, count=1000, rows_shown=300)
+        self.assertIn("NOT CHECKED", self.run_cut(Fake({("commit.list", ""): cl})))
+        self.assertIn("NOT CHECKED", self.run_cut(Fake({("release.list", ""): {"complete": False, "count": 40, "releases": []}})))
+        self.assertIn("NOT CHECKED", self.run_cut(Fake({("pr.diff", "21"): {"pr": 21, "truncated": True, "file_list": []}})))
+
+    def test_the_merged_pr_list_must_reach_back_to_the_last_release_or_it_is_not_checked(self):
+        prs = [pr(21, C3, "2026-11-28T08:30:00Z"), pr(20, C2, "2026-11-28T07:30:00Z")]       # oldest entry is newer than the last release: older merges may be cut off
+        self.assertIn("NOT CHECKED", self.run_cut(Fake({("pr.list", ""): {"complete": False, "count": 900, "rows_shown": 300, "prs": prs}})))
+        self.assertIn("would cut", self.run_cut(Fake({("pr.list", ""): {"complete": True, "count": 2, "rows_shown": 2, "prs": prs}})))
+
+    def test_a_head_without_tests_and_scan_green_is_skipped_for_the_next_green_one(self):
+        r = Fake({("commit.checks", C3): checks(("Tests", "success")), ("commit.checks", C2): GREEN,
+                  ("pr.diff", "20"): {"pr": 20, "truncated": False, "file_list": [{"filename": "clark.command"}]}})
+        out = self.run_cut(r)
+        self.assertIn("would cut v1.3.15: branch release-v1.3.15 and tag v1.3.15-rc1 on %s" % C2[:8], out)
+
+    def test_no_green_commit_means_no_cut_and_head_any_does_not_read_checks(self):
+        none = {("commit.checks", s): checks(("Tests", "failure"), ("Scan", "success")) for s in (C3, C2, C1)}
+        out = self.run_cut(Fake(none))
+        self.assertIn("NO GREEN COMMIT", out)
+        self.assertNotIn("would cut", out)
+        r = Fake(none)
+        out = self.run_cut(r, "--head-any")
+        self.assertIn("would cut v1.3.15: branch cut-v1.3.15", out)
+        self.assertFalse([c for c in r.calls if c[0] == "commit.checks"])
+
+    def test_no_user_visible_item_or_below_the_minimum_is_no_cut(self):
+        docs = {("pr.diff", "21"): {"pr": 21, "truncated": False, "file_list": [{"filename": "docs/b.md"}]}}
+        self.assertIn("0 user-visible", self.run_cut(Fake(docs)))
+        self.assertIn("below this run's minimum 5", self.run_cut(Fake(), "--min", "5"))
+
+    def test_a_taken_rc_name_goes_to_the_next_and_a_failed_probe_is_not_checked(self):
+        r = Fake({("commit.get", "v1.3.15-rc1"): {"ref": "v1.3.15-rc1", "sha": C2}})
+        self.assertIn("tag v1.3.15-rc2", self.run_cut(r))
+        r = Fake({("commit.get", "v1.3.15-rc1"): dc.ReadFailed("commit.get", {"status": "failed", "detail": {"error": "HTTP 500 boom", "kind": "server"}})})
+        out = self.run_cut(r)
+        self.assertIn("NOT CHECKED", out)
+        self.assertNotIn("would cut", out)
+
+    def test_an_unpublished_cut_in_last_cut_json_is_the_base(self):
+        t = Fake({("commit.get", C1): {"ref": C1, "sha": C1, "date": "2026-11-28T06:00:00Z", "committer_date": "2026-11-28T06:00:00Z"}})
+        out = self.run_cut(t, last_cut={"sha": C1, "version": "1.3.15"})
+        self.assertIn("would cut v1.3.16", out)
+        self.assertIn("last release v1.3.15", out)
+
+    def test_apply_creates_the_branch_and_the_rc_through_dume_and_records_the_cut(self):
+        sent = []
+
+        class Client:
+            @staticmethod
+            def send(op, repo, target, payload, requester, key, **kw):
+                sent.append((op, repo, payload["steps"], key))
+                return {"status": "done", "detail": {}}
+
+            @staticmethod
+            def ok(res):
+                return res.get("status") in ("done", "noop")
+
+        with tempfile.TemporaryDirectory() as st:
+            with open(os.path.join(st, "train.json"), "w") as fh:
+                json.dump({"line": "1.3", "next_patch": 0}, fh)
+            old = dc.STATE, dc.DUME, dc.dume_client
+            dc.STATE, dc.DUME, dc.dume_client = st, True, Client
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as buf:
+                    dc.cli(["--no-send", "--apply", "--cutoff", "2026-11-28T12:00:00Z"], Fake())
+            finally:
+                dc.STATE, dc.DUME, dc.dume_client = old
+            with open(os.path.join(st, "last_cut.json")) as fh:
+                self.assertEqual(json.load(fh), {"sha": C3, "version": "1.3.15"})
+            with open(os.path.join(st, "train.json")) as fh:
+                self.assertEqual(json.load(fh)["next_patch"], 1)
+        self.assertIn("DONE: branch and tag created", buf.getvalue())
+        self.assertEqual([(o, r, [x["payload"]["ref"] for x in steps]) for o, r, steps, _ in sent], [("batch", "code", ["refs/heads/release-v1.3.15", "refs/tags/v1.3.15-rc1"])])
+
+    def test_the_rule_for_a_user_visible_file(self):
+        self.assertTrue(dc.user_visible(["src/clark/app.py"]))
+        self.assertTrue(dc.user_visible(["clark.command"]))
+        for only in (["docs/a.md"], [".github/w.yml"], ["dev/x.py"], ["tests/t.py"], ["src/clark/tests/t.py"], ["src/clark/test_a.py"], []):
+            self.assertFalse(dc.user_visible(only), only)
+
+
+if __name__ == "__main__":
+    unittest.main()
