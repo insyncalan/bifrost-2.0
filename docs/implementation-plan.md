@@ -53,8 +53,8 @@ New:
 - [ ] P0-02 .gitignore (node_modules, __pycache__).
 - [x] P0-03 **Bifrost's own CI workflow** on Ubuntu (Python 3.x as pinned in the workflow, the pinned Node from .nvmrc, `npm ci --ignore-scripts`, run_tests.py; pinning an exact newest Python version is not done).
 - [ ] P0-04 the builder runs the full engine suite once before the PR; Bifrost CI runs it otherwise; no other hand-runs (agents run only named modules via loadgate -p 70). Ruling: the Specialist 28-11 07:05, on the reader's read: plan line 44 wins over the design text.
-- [ ] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
-- [ ] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
+- [x] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
+- [x] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
 **New task: choose and pin one Node version** (Wanda chooses, one line to Alan): recorded in `.nvmrc` and package.json `engines`; installed on the Mac, the tower and every lead box, and used by CI.
 Done boxes:
 - [x] P0-07 Done 1 (done.json D1): CI job on Ubuntu: `python3 run_tests.py` exit 0, 0 failed.
