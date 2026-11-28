@@ -93,5 +93,42 @@ class ConflictGivesNoQueueAgain(W.P7D2Wire.__mro__[1]):                      # u
         self.assertIsNone(merge_path.requeue_order(intr, {"state": "4R", "work": "active"}, set()))
 
 
+STATE4 = {"stage": 4, "sub_state": None, "work_state": "active", "head": None, "since": 1, "hold": None, "escalated_to": None, "engine": {"state": "4", "work": "active", "done_check_failed": False}}
+
+
+class ConflictPins(unittest.TestCase):
+    def ledger_states(self, events):
+        """The engine events (merge_path.engine_events) as the gateway's decide (engine_gate.decide) takes them: the ticket's state after each one."""
+        from bifrost import engine_gate
+        st, out = STATE4, []
+        for n, e in enumerate(events, 1):
+            body = dict({k: v for k, v in e.items() if k != "type"}, kind=e["type"])
+            st = engine_gate.decide(st, {"ticket": "1712", "seq": n, "source": "engine", "source_id": "s%d" % n, "event": body, "stage": 4, "actor": "dume-bot", "role": "Engine", "ts": 100 + n})
+            out.append((st["stage"], st["sub_state"], st["engine"]["state"], st.get("row")))
+        return out
+
+    def test_10_merge_interrupted_after_merge_failed_same_head_leaves_ticket_in_rework(self):
+        dq = {"name": "MERGE_DEQUEUED", "head_sha": H, "ticket": "1712", "pr": 2500, "dequeue_code": "CHECKS_INTERRUPTED", "left_at": W.LEFT, "queued_at": "2026-11-27T08:33:14+00:00"}
+        events = merge_path.engine_events(facts(detail()) + [dq])
+        self.assertEqual([(e["type"], e["head_sha"]) for e in events], [("MERGE_FAILED", H), ("MERGE_INTERRUPTED", H)])
+        # TRUE result, read from the code: MERGE_INTERRUPTED has no row in rules/transitions.json, so the ledger RECORDS it and the state stays where the conflict put it: 4R (stage 4, Rework)
+        self.assertEqual(self.ledger_states(events), [(4, "rework", "4R", "T20"), (4, "rework", "4R", "T20")])
+        self.assertEqual(self.ledger_states(events[::-1]), [(4, None, "4", None), (4, "rework", "4R", "T20")])      # the other order: the interruption changes nothing, the conflict then moves to 4R
+        self.assertIsNone(merge_path.requeue_order(dict(events[1], pr=2500), {"state": "4R", "work": "active"}, set()))      # and no order to queue it again
+
+    def test_p7_d2_mergify_refusal_comment_ignored_for_conflict(self):
+        # INVENTED fixture: no real refusal text of Mergify for a conflicting PR is known here. It copies the shape of the bot comments of test_p7_dequeue (comment(): a mergify[bot]
+        # issue_comment on the PR) with a plain body (no hidden payload block) and a made-up sentence; nothing in the code reads the sentence.
+        from tests.test_p7_dequeue import FIRST, body, comment, collect, pr_seen
+        refused = body(dict(FIRST, state="refused", dequeue_reason={"code": "PR_CONFLICT", "label": "conflict", "message": "invented"}))      # invented state and code, the real payload frame
+        for text in (refused, "The pull request cannot be queued: it has merge conflicts that must be resolved first.", "**Merge conflict**: this pull request conflicts with main."):
+            for action in ("created", "edited"):
+                conflict = [{"name": "MERGE_CONFLICT", "head_sha": H, "ticket": "1712", "pr": 7}]
+                base = merge_path.engine_events(conflict)
+                got = collect([pr_seen(H), comment(text, action=action)])
+                self.assertEqual(got, [], (text, action))      # the comment alone gives no collector fact
+                self.assertEqual(merge_path.engine_events(got + conflict), base, (text, action))
+                self.assertEqual([e["type"] for e in base], ["MERGE_FAILED"])      # one event, no MERGE_INTERRUPTED, so no order to queue again either
+
 if __name__ == "__main__":
     unittest.main()
