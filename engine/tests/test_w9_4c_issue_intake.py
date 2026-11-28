@@ -1,0 +1,125 @@
+"""W9-4c: plan-issue intake. The Collector turns an edit of the five-item section into BODY_CHANGED (evidence = the section hash), a close into the fact ISSUE_CLOSED, and drops labels, assignments, review
+decisions and mergeable_state (listed in `dropped`). The feed names the edit by the ticket's stage, compares it with the ledger's last hash, and refreshes the ISSUEBODY copy once per new hash."""
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+from bifrost import db, feed, ledger  # noqa: E402
+from bifrost.collector import Collector  # noqa: E402
+from bifrost.ready import five_items_hash  # noqa: E402
+
+PLAN = "org/plan"
+
+
+def body(cases="1. it works | test: tests/a.py::test_a", extra=""):
+    return "intro %s\n\n## Five items\nSize: S\n%s\n\n## Notes\nfree text\n" % (extra, cases)
+
+
+def issue_event(i, action, text, at="2026-11-28T09:00:00Z", **more):
+    return {"id": str(i), "type": "IssuesEvent", "created_at": at, "actor": {"login": "lead"}, "repo": {"name": PLAN},
+            "payload": {"action": action, "issue": dict({"number": 7, "html_url": "https://x/7", "created_at": "2026-11-28T08:00:00Z", "updated_at": at, "body": text}, **more)}}
+
+
+class Fake:
+    def __init__(self, events):
+        self.events = events
+
+    def __call__(self, repo, etag, page):
+        return {"status": 200, "etag": "e%d" % len(self.events), "poll_interval": 60, "items": self.events if page == 1 else [], "next_page": None}
+
+
+class Collect(unittest.TestCase):
+    def feed(self, *evs):
+        from bifrost import poller
+        col, out = Collector(plan_repo=PLAN), []
+        col.emit = out.append
+        poller.poll_once(Fake(list(reversed(evs))), PLAN, {"last_id": 0}, col.ingest, prime=False)
+        return col, out
+
+    def test_an_edit_of_the_section_is_a_body_changed_with_the_hash_and_every_edit_is_its_own_event(self):
+        a, b = body(), body("1. it works | test: tests/a.py::test_a\n2. more | test: tests/a.py::test_b")
+        col, out = self.feed(issue_event(1, "opened", a), issue_event(2, "edited", b, "2026-11-28T09:10:00Z"), issue_event(3, "edited", a, "2026-11-28T09:20:00Z"))
+        self.assertEqual([e["name"] for e in out], ["TICKET_CREATED", "BODY_CHANGED", "BODY_CHANGED"])
+        self.assertEqual([e["body_hash"] for e in out], [five_items_hash(a), five_items_hash(b), five_items_hash(a)])      # a flip back is a new event
+        self.assertEqual((out[1]["evidence"], out[1]["ticket"], out[1]["actor"]), (five_items_hash(b), "7", "lead"))
+        self.assertEqual(len({e["event_id"] for e in out}), 3)
+        col2, again = self.feed(issue_event(2, "edited", b, "2026-11-28T09:10:00Z"), issue_event(2, "edited", b, "2026-11-28T09:10:00Z"))
+        self.assertEqual(len(again), 1)      # the same edit twice is one event
+
+    def test_close_is_a_fact_and_labels_assignments_and_edits_without_a_section_are_dropped_and_listed(self):
+        col, out = self.feed(issue_event(1, "closed", body(), closed_at="2026-11-28T10:00:00Z"), issue_event(2, "labeled", body()), issue_event(3, "assigned", body()), issue_event(4, "edited", "no section here"))
+        self.assertEqual([e["name"] for e in out], ["ISSUE_CLOSED"])
+        self.assertEqual(sorted(col.dropped), [("issues", "assigned"), ("issues", "edited without a five-item section"), ("issues", "labeled")])
+
+    def test_a_pull_request_label_or_review_action_is_dropped_not_an_event(self):
+        pr = {"number": 11, "title": "row 7", "head": {"sha": "%040x" % 7, "ref": "row-7-x"}, "updated_at": "2026-11-28T09:00:00Z", "mergeable_state": "dirty"}
+        col = Collector(plan_repo=PLAN)
+        for act in ("labeled", "review_requested", "synchronize"):
+            self.assertEqual(col.ingest({"event": "pull_request", "delivery": "1", "payload": {"action": act, "pull_request": pr, "sender": {"login": "x"}, "repository": {"full_name": PLAN}}}), [])
+        self.assertEqual(len(col.dropped), 3)
+
+
+class Routing(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.con = db.migrate(db.connect(os.path.join(self.tmp.name, "l.db")))
+        self.calls = []
+
+    def refresh(self, t, h):
+        self.calls.append((t, h[:12]))
+        return True
+
+    def at_stage(self, stage, hash_body):
+        """Ticket 7 created with the given body, then moved to `stage` by real engine events."""
+        steps = [("TICKET_CREATED", {"body_hash": five_items_hash(hash_body)}), ("READY_CHECK_PASSED", {}), ("BUILD_ENTRY_CHECKED", {"result": "pass"})]
+        for n, (typ, more) in enumerate(steps[:stage + 1 if stage < 2 else 3]):
+            out = ledger.submit(self.con, {"ticket": "7", "source": "t", "source_id": str(n), "event": dict({"type": typ}, **more), "actor": "a", "role": "Builder", "ts": 1000 + n}, 1)
+            self.assertEqual(out["status"], "accepted", out)
+        return self.con.execute("SELECT stage FROM ticket_state WHERE ticket = '7'").fetchone()[0]
+
+    def run_feed(self, text, action="edited"):
+        return feed.run_once(self.con, Fake([issue_event(50, action, text, "2026-11-28T11:00:00Z")]), PLAN, {"last_id": 0, "etag": None}, 5000, refresh=self.refresh)
+
+    def test_an_edit_at_stage_1_is_body_changed_and_goes_back_to_backlog_and_refreshes_once(self):
+        self.assertEqual(self.at_stage(1, body()), 1)
+        new = body("1. changed | test: tests/a.py::test_a")
+        c = self.run_feed(new)
+        kinds = [r[0] for r in self.con.execute("SELECT kind FROM event_log WHERE ticket = '7' ORDER BY seq")]
+        self.assertEqual((kinds[-1], c["accepted"], c["refresh"], self.calls), ("BODY_CHANGED", 1, {"ok": 1}, [("7", five_items_hash(new)[:12])]))
+        self.assertEqual(self.con.execute("SELECT stage FROM ticket_state WHERE ticket = '7'").fetchone()[0], 0)
+
+    def test_an_edit_in_flight_is_escalated_by_name_and_the_stage_does_not_move(self):
+        self.assertEqual(self.at_stage(2, body()), 2)
+        c = self.run_feed(body("1. changed | test: tests/a.py::test_a"))
+        self.assertEqual(self.con.execute("SELECT kind FROM event_log WHERE ticket = '7' ORDER BY seq DESC LIMIT 1").fetchone()[0], "BODY_CHANGED_IN_FLIGHT")
+        self.assertEqual((c["accepted"], self.con.execute("SELECT stage FROM ticket_state WHERE ticket = '7'").fetchone()[0]), (1, 2))
+
+    def test_the_same_section_again_or_an_edit_outside_it_changes_nothing_and_makes_no_refresh(self):
+        self.at_stage(1, body())
+        c = self.run_feed(body(extra="a typo fixed outside the section"))
+        self.assertEqual((c["body_same"], c["inbox"], c["accepted"], c["refresh"], self.calls), (1, 0, 0, {}, []))
+
+    def test_an_edit_at_stage_0_or_for_an_unknown_ticket_is_counted_not_sent_and_with_no_hash_known_an_edit_is_sent(self):
+        self.at_stage(0, body())
+        c = self.run_feed(body("1. changed | test: tests/a.py::test_a"))
+        self.assertEqual((c["body_ignored"], c["accepted"]), ({"stage_0": 1}, 0))
+        con2 = db.migrate(db.connect(os.path.join(self.tmp.name, "n.db")))
+        c = feed.run_once(con2, Fake([issue_event(51, "edited", body(), "2026-11-28T11:00:00Z")]), PLAN, {"last_id": 0, "etag": None}, 5000, refresh=self.refresh)
+        self.assertEqual((c["body_ignored"], c["accepted"]), ({"stage_None": 1}, 0))      # no ticket row yet: there is no row to take the edit
+        self.con.execute("DELETE FROM inbox")
+        self.assertIsNone(feed.last_body_hash(self.con, "99"))      # no hash anywhere: body_route does not baseline silently
+
+    def test_a_failed_refresh_is_counted_and_a_close_and_the_drops_show_in_the_run_counters(self):
+        self.at_stage(1, body())
+        c = feed.run_once(self.con, Fake([issue_event(60, "closed", body(), "2026-11-28T12:00:00Z", closed_at="2026-11-28T12:00:00Z"), issue_event(61, "labeled", body(), "2026-11-28T12:01:00Z"),
+                                          issue_event(62, "edited", body("1. new | test: tests/a.py::test_a"), "2026-11-28T12:02:00Z")]), PLAN, {"last_id": 0, "etag": None}, 5000, refresh=lambda t, h: False)
+        self.assertEqual((c["fact"], c["dropped"], c["refresh"], c["accepted"]), ({"ISSUE_CLOSED": 1}, {"issues:labeled": 1}, {"failed": 1}, 1))
+        self.assertIn("refresh=failed:1 dropped=issues:labeled:1", feed.line(c))
+
+
+if __name__ == "__main__":
+    unittest.main()

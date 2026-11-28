@@ -19,7 +19,18 @@ from bifrost import db, feed  # noqa: E402
 import poll_events  # noqa: E402
 
 
-def main(argv=None, fetch=None, out=print, clock=time.time):
+def dume_refresh(plan_repo, requester):
+    """refresh(ticket, hash) -> True when the issue.get was queued or done. The key holds the hash: a new body hash is a new request, the same one is de-duplicated by the queue."""
+    sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
+    import dume_client
+
+    def refresh(ticket, h):
+        res = dume_client.send("issue.get", plan_repo, str(ticket), {}, requester, "refresh:%s:%s:%s" % (plan_repo, ticket, h[:12]), "refresh ISSUEBODY", wait=0)
+        return (res or {}).get("status") in ("queued", "done", "noop")
+    return refresh
+
+
+def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None):
     ap = argparse.ArgumentParser(description="W9-4e: one feed run")
     for a in ("--repo", "--db", "--state-file", "--lock-file", "--run-log"):
         ap.add_argument(a, required=True)
@@ -51,7 +62,7 @@ def main(argv=None, fetch=None, out=print, clock=time.time):
             os.replace(tmp, a.state_file)
         con = db.migrate(db.connect(a.db))
         now = int(clock())
-        c = feed.run_once(con, fetch or poll_events.dume_fetch(a.requester), a.repo, state, now, save, a.plan_repo)
+        c = feed.run_once(con, fetch or poll_events.dume_fetch(a.requester), a.repo, state, now, save, a.plan_repo, refresh or dume_refresh(a.plan_repo, a.requester))
         with open(a.run_log, "a") as f:
             f.write(json.dumps(dict(c, ts=now), sort_keys=True) + "\n")
         out(feed.line(c))
