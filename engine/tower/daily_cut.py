@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Daily release cut (Alan 17-11: a release every day from midnight Dubai; skip days with no user-visible item).
 
-Reads the keeper snapshot ~/wo/state/keeper-snap-cut.json (no GitHub call: Dum-E / the Keeper is the only reader; a snapshot older than 15 min = NOT CHECKED, no cut). Dry run by default; --apply creates the branch release-vX.Y.N and the tag vX.Y.N-rc1
+Reads GitHub AT CUT TIME through the Dum-E READ ops release.list, commit.get, commit.list, run.list, pr.list and pr.diff (Dum-E is the only GitHub caller; no Keeper snapshot, no 15-minute rule). Any read that fails, is incomplete or is truncated = NOT CHECKED, no cut. Dry run by default; --apply creates the branch release-vX.Y.N and the tag vX.Y.N-rc1
 on the chosen commit. It never publishes: publishing stays Jarvis's step after the Ubuntu gate and the one macOS smoke run.
 
 Rule:
-  1. candidate = newest commit on main, committed at or before the cutoff (default: now), that is green: Tests and Scan
-     both succeeded on that exact head.
+  1. candidate = newest commit on main, committed at or before the cutoff (default: now), that is green: the Tests and Scan
+     WORKFLOW runs (run.list, branch main, event push) both succeeded on that exact head.
   2. items = merged pull requests between the last release tag and the candidate. User-visible = the PR changes at least
      one file under src/clark/ (not tests) or clark.command. Tests, docs, .github and dev only = not user-visible.
   3. no user-visible item -> skip. 00:00 and 12:00 runs cut with 1 or more; an hourly run between them (--min 5) cuts at once when
@@ -16,10 +16,10 @@ Rule:
 """
 import argparse, json, subprocess, sys, time, datetime as dt, os
 sys.path.insert(0, os.path.expanduser('~/wo'))
-import keeper_snap
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     import dume_client; DUME = dume_client.switch_on('daily_cut')   # Dum-E write side; OFF unless state/dume-switch.json says daily_cut true
-except Exception: DUME = False
+except Exception: dume_client, DUME = None, False
 
 REPO = "insyncalan/clark"
 STATE = os.path.expanduser("~/wo/state")
@@ -34,81 +34,159 @@ def gh(path, method="GET", data=None):
     raise NotChecked("NOT CHECKED: direct GitHub reads are off (Dum-E read op not wired here yet): " + path[:80])
 
 
-def snapshot():
-    """the Keeper's cut snapshot (releases, tags, main commits, push runs, compare, merged PRs since the base, user-visible flag per PR); older than 15 min or missing = NotChecked"""
+class ReadFailed(RuntimeError):
+    """a Dum-E read that did not come back done (op, the whole reply)"""
+    def __init__(self, op, res):
+        super().__init__("%s: %s" % (op, str((res or {}).get("status"))))
+        self.op, self.res = op, res or {}
+
+
+class DumeReader:
+    """the live reader: one Dum-E READ op per call (release.list, commit.get, commit.list work for insyncalan/clark and are refused for the shield repos; the requester 'daily_cut' needs the allow rule for release.list, commit.get, commit.list, run.list, pr.list, pr.diff), asked as the cut's own requester; a fresh key each time (a read must not come from an old answer). Returns the reply's detail."""
+    requester = "daily_cut"
+
+    def read(self, op, target, payload):
+        if dume_client is None:
+            raise NotChecked("NOT CHECKED: dume_client is not importable here: no GitHub read possible")
+        res = dume_client.send(op, "code", target, payload, self.requester, "daily_cut:rd:%s:%s:%d" % (op, target or "-", time.time_ns() // 1000), wait=90)
+        if (res or {}).get("status") != "done" or not isinstance((res or {}).get("detail"), dict):
+            raise ReadFailed(op, res)
+        return res["detail"]
+
+
+def user_visible(files):
+    """a change is user-visible when it touches a file under src/clark/ (not in a tests folder, not a test_* file) or clark.command. Same as the Keeper's rule (keeper_snap.py:168) with ONE deliberate difference (the Head 19:49): a renamed file's previous_filename is checked too, so a file moved out of src/clark/ counts as user-visible (it changes the product)."""
+    def one(path):
+        parts = path.split("/")
+        return path == "clark.command" or (path.startswith("src/clark/") and "tests" not in parts[:-1] and not parts[-1].startswith("test_"))
+    return any(one(f) for f in files)
+
+
+def rd(reader, op, target, payload):
+    """a read; a failed one is NOT CHECKED with the op named"""
     try:
-        return keeper_snap.load("cut", parts=("cut",))
-    except keeper_snap.NotChecked as e:
-        raise NotChecked(str(e))
+        return reader.read(op, target, payload)
+    except ReadFailed as e:
+        raise NotChecked("NOT CHECKED: the Dum-E read %s did not come back done (%s): no cut" % (op, str(e.res.get("status"))))
 
 
-def main():
+def tag_exists(reader, name):
+    """commit.get on a tag name: done = it exists; failed with HTTP 422 = it does not; anything else = NOT CHECKED"""
+    try:
+        reader.read("commit.get", name, {"ref": name})
+        return True
+    except ReadFailed as e:
+        err = str((e.res.get("detail") or {}).get("error") or "")
+        if e.res.get("status") == "failed" and "422" in err:
+            return False
+        raise NotChecked("NOT CHECKED: could not tell whether tag %s exists (%s)" % (name, (err or str(e.res.get("status")))[:80]))
+
+
+def main_runs(reader, since):
+    """The workflow runs of main pushes, read through run.list (the old script's 'Tests' and 'Scan' are WORKFLOW names, not check-run names: a main head has check_runs Argos + Scan and no 'Tests').
+    -> {head_sha: {workflow name: conclusion or None}}, the newest run of a name winning. Pages go back until a run older than `since` is seen or a page is short; ten full pages that never reach it is NOT CHECKED."""
+    per, got, seen_old = 100, {}, False
+    for page in range(1, 11):
+        d = rd(reader, "run.list", "", {"branch": "main", "event": "push", "per_page": per, "page": page})
+        runs = d.get("runs")
+        if not isinstance(runs, list):
+            raise NotChecked("NOT CHECKED: run.list gave no runs list: no cut")
+        for r in runs:
+            if not isinstance(r, dict) or not isinstance(r.get("head_sha"), str) or not isinstance(r.get("name"), str):
+                continue
+            cur = got.setdefault(r["head_sha"], {})
+            at = r.get("created_at") or ""
+            if r["name"] not in cur or at >= cur[r["name"]][0]:
+                cur[r["name"]] = (at, r.get("conclusion") if r.get("status") == "completed" else None)
+            if at and at < since:
+                seen_old = True
+        if len(runs) < per or seen_old:
+            return {h: {n: v[1] for n, v in names.items()} for h, names in got.items()}
+    raise NotChecked("NOT CHECKED: run.list main pushes did not reach back to %s in 10 pages: no cut" % since)
+
+
+def green(runs, sha):
+    """Tests and Scan workflow runs both completed with success on that exact head; a head without them is not green"""
+    got = runs.get(sha) or {}
+    return got.get("Tests") == "success" and got.get("Scan") == "success"
+
+
+def main(argv=None, reader=None):
+    reader = reader or DumeReader()
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--cutoff", help="ISO UTC time; default now")
     ap.add_argument("--head-any", action="store_true", help="option D (Alan 18-11): cut the newest main head even if main Tests are not green; the gate then runs on the branch cut-vX.Y.N")
     ap.add_argument("--no-send", action="store_true", help="print only: no message to Jarvis, no line in state/daily_cut.log")
     ap.add_argument("--min", type=int, default=1, help="least user-visible items to cut (scheduled 00:00/12:00 runs: 1; the hourly between-run: 5)")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     cutoff = a.cutoff or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = []
-    # baseline = newest v1.3.x release/tag, numeric sort (20-11 fix); its commit is the last cut. All reads come from the Keeper snapshot (22-11).
     import re
-    S = snapshot()
-    names = list(S["releases"]) + list(S["tags"])
+    # baseline = newest v1.3.x published release, numeric sort (20-11 fix); its commit is the last cut. Every read is live (Dum-E READ ops at cut time).
+    rl = rd(reader, "release.list", "", {"n": 200, "max_pages": 5})
+    if rl.get("complete") is not True:
+        raise NotChecked("NOT CHECKED: release.list is not complete (count %s): no cut" % rl.get("count"))
+    names = [r["tag_name"] for r in rl.get("releases") or [] if not r.get("draft") and isinstance(r.get("tag_name"), str)]
     found = {tuple(map(int, m.groups())) for n in names for m in [re.fullmatch(r"v(1)\.(3)\.(\d+)", n)] if m}
+    if not found:
+        raise NotChecked("NOT CHECKED: no published v1.3.x release in release.list: no base")
     base = max(found)
     last = "v%d.%d.%d" % base
     lc = os.path.join(STATE, "last_cut.json")
     override = None
-    if os.path.exists(lc):   # a cut made but not yet published counts as the base, only if its version is newer than the newest tag
-        j = json.load(open(lc))
+    if os.path.exists(lc):   # a cut made but not yet published counts as the base, only if its version is newer than the newest published release
+        with open(lc) as fh:
+            j = json.load(fh)
         try:
             jv = tuple(map(int, j["version"].split(".")))
         except Exception:
             jv = ()
         if jv > base:
             override = j
-    if S["last_tag"] != last or (override and S["last_sha"] != override["sha"]) or (not override and S["last"] != last):
-        raise NotChecked("NOT CHECKED: the keeper snapshot was built for another base (%s, %s) than state now says (%s%s): run again after the next keeper run" % (S["last_tag"], S["last"], last, ", last_cut.json" if override else ""))
-    last_sha, last, base_ver, since = S["last_sha"], S["last"], tuple(S["base_ver"]), S["since"]
-    snap_at = time.strftime("%H:%M", time.gmtime(S["cut_at"] + 14400))
-    out.append(f"last release {last} ({last_sha[:8]}); cutoff {cutoff}; keeper snapshot of {snap_at} Dubai")
-    green = {}
-    for hs, nm, concl in S["runs"]:
-        green.setdefault(hs, {}).setdefault(nm, concl)
-    commits = [c for c in S["commits"] if c["date"] <= cutoff]   # newest first, committed at or before the cutoff
+    base_ver = tuple(map(int, override["version"].split("."))) if override else base
+    last = "v%d.%d.%d" % base_ver
+    ref = override["sha"] if override else last
+    cm = rd(reader, "commit.get", ref, {"ref": ref})
+    last_sha, since = cm.get("sha"), cm.get("committer_date") or cm.get("date")
+    if not isinstance(last_sha, str) or not isinstance(since, str):
+        raise NotChecked(f"NOT CHECKED: commit.get {ref} gave no sha or date: no cut")
+    out.append(f"last release {last} ({last_sha[:8]}; base from {'state/last_cut.json, a cut not yet published' if override else 'release.list'}); cutoff {cutoff}; read live from Dum-E at {time.strftime('%H:%M', time.gmtime(time.time() + 14400))} Dubai")
+    cl = rd(reader, "commit.list", "", {"ref": "main", "since": since, "until": cutoff, "n": 300, "max_pages": 10})
+    if cl.get("truncated") or (cl.get("complete") is not True and (cl.get("rows_shown") or 0) < (cl.get("count") or 0)):
+        raise NotChecked(f"NOT CHECKED: commit.list main since {since} is incomplete (count {cl.get('count')}, shown {cl.get('rows_shown')}): no cut")
+    allc = cl.get("commits") or []
+    ids = [c.get("sha") for c in allc]
+    if last_sha not in ids:
+        raise NotChecked(f"NOT CHECKED: the last release commit {last_sha[:8]} is not in commit.list main since {since}: no cut")
+    commits = allc[:ids.index(last_sha)]   # newest first: the commits after the last release, at or before the cutoff
     cand = None
-    for c in commits:
-        d = green.get(c["sha"], {})
-        if a.head_any or (d.get("Tests") == "success" and d.get("Scan") == "success"):
+    runs = {} if a.head_any else main_runs(reader, since)
+    for c in commits[:60]:
+        if a.head_any or green(runs, c["sha"]):
             cand = c["sha"]
             break
     if not cand:
         out.append("NO GREEN COMMIT in the newest 60 commits before the cutoff: no cut. Not checked: older commits.")
         return report(out, False, nosend=a.no_send)
     out.append(f"candidate {cand[:8]} (" + ("newest commit before the cutoff, main green NOT required: the gate runs on the cut branch" if a.head_any else "newest commit before the cutoff with Tests and Scan green on that head") + ")")
-    cm = S["compare"]
-    if cand == last_sha or cm["status"] in ("identical", "behind"):
-        out.append("candidate has nothing new since the last release: skip.")
-        return report(out, False, nosend=a.no_send)
-    if cand == cm["head"]:
-        shas = set(cm["shas"])
-    elif cand in cm["shas"]:
-        shas = set(cm["shas"][:cm["shas"].index(cand) + 1])   # compare lists oldest first on a linear main: the commits up to the candidate
-    else:
-        raise NotChecked(f"NOT CHECKED: candidate {cand[:8]} is not in the snapshot's compare ({last_sha[:8]}...{cm['head'][:8]}); run again after the next keeper run")
-    if cm["total_commits"] > 250:
-        shas = set()   # beyond 250 commits fall back to dates, as before
-    until = next(c["date"] for c in S["commits"] if c["sha"] == cand)
+    shas = {c["sha"] for c in commits[[c["sha"] for c in commits].index(cand):]}   # the commits after the last release up to the candidate
+    pl = rd(reader, "pr.list", "", {"state": "closed", "n": 300, "max_pages": 10})
+    prs_all = pl.get("prs") or []
+    ups = [p.get("updated_at") for p in prs_all]
+    if pl.get("complete") is not True and not (ups and all(isinstance(u, str) for u in ups) and ups == sorted(ups, reverse=True) and ups[-1] < since):
+        raise NotChecked(f"NOT CHECKED: pr.list closed does not reach back to {since} (oldest listed {ups[-1] if ups else None}, newest first not shown): no cut")
     prs = {}
-    for p in S["merged"]:
-        if since <= p["merged_at"] and (p.get("merge_sha") in shas if shas else p["merged_at"] <= until):   # the sha set is the upper bound (a squash commit is dated a second or two before merged_at)
-            prs[p["n"]] = p["title"]
-    miss = [n for n in prs if str(n) not in S["visible"]]
-    if miss:
-        raise NotChecked("NOT CHECKED: no user-visible flag in the snapshot for PRs " + ", ".join("#%d" % n for n in miss[:10]))
-    vis = [n for n in sorted(prs) if S["visible"][str(n)]]
+    for p in prs_all:
+        if p.get("merged_at") and p.get("merge_commit_sha") in shas:
+            prs[p["number"]] = p.get("title")
+    visible = {}
+    for n in sorted(prs):
+        d = rd(reader, "pr.diff", str(n), {})
+        if d.get("truncated") or not isinstance(d.get("file_list"), list):
+            raise NotChecked(f"NOT CHECKED: pr.diff #{n} is truncated or has no file list: no cut")
+        visible[n] = user_visible([x for f in d["file_list"] for x in (f.get("filename"), f.get("previous_filename")) if x])
+    vis = [n for n in sorted(prs) if visible[n]]
     out.append(f"{len(prs)} merged PRs since {last}; {len(vis)} user-visible: " + ", ".join(f"#{n}" for n in vis))
     if not vis or len(vis) < a.min:
         out.append(f"{len(vis)} user-visible, below this run's minimum {a.min}: no cut now.")
@@ -117,12 +195,12 @@ def main():
     if not os.path.exists(tj):
         out.append("no state/train.json (Jarvis creates it when the 1.3 train starts): would cut, but no version line is set. REPORT ONLY.")
         return report(out, True, nosend=a.no_send)
-    t = json.load(open(tj))
+    with open(tj) as fh:
+        t = json.load(fh)
     ver = "%d.%d.%d" % (base_ver[0], base_ver[1], base_ver[2] + 1)   # newest published patch + 1 (train.json no longer sets the patch)
     branch = f"cut-v{ver}" if a.head_any else f"release-v{ver}"
     rc = 1   # first free rc name: an earlier hand cut may already hold v{ver}-rc1 (18-11)
-    taken = set(S["tags"]) | set(S["releases"])   # tag names from the snapshot (an rc made after the snapshot comes back from Dum-E as a conflict, nothing is moved)
-    while f"v{ver}-rc{rc}" in taken:
+    while f"v{ver}-rc{rc}" in names or tag_exists(reader, f"v{ver}-rc{rc}"):   # a tag that exists (commit.get done) is taken; 422 = free; anything else NOT CHECKED
         rc += 1
     out.append(f"would cut v{ver}: branch {branch} and tag v{ver}-rc{rc} on {cand[:8]}")
     if a.apply:
@@ -134,9 +212,11 @@ def main():
         else:
             out.append("NOT DONE: the Dum-E switch for daily_cut is off; no direct gh write. State not changed.")
             return report(out, True, nosend=a.no_send)
-        json.dump({"sha": cand, "version": ver}, open(lc, "w"))
+        with open(lc, "w") as fh:
+            json.dump({"sha": cand, "version": ver}, fh)
         t["next_patch"] += 1
-        json.dump(t, open(tj, "w"))
+        with open(tj, "w") as fh:
+            json.dump(t, fh)
         out.append(f"DONE: branch and tag created. Next: Ubuntu gate on the branch, one macOS smoke run, publish (Jarvis).")
     else:
         out.append("dry run: nothing created.")
@@ -158,8 +238,12 @@ def report(out, cut, quiet=False, nosend=False):
                        cwd=os.path.dirname(wo), capture_output=True, timeout=60)
 
 
-if __name__ == "__main__":
+def cli(argv=None, reader=None):
     try:
-        main()
+        main(argv, reader)
     except NotChecked as e:   # nothing readable: say so, write nothing, no message to Jarvis
-        report(["last release unknown", str(e)], False, quiet=True, nosend="--no-send" in sys.argv)
+        report(["last release unknown", str(e)], False, quiet=True, nosend="--no-send" in (sys.argv[1:] if argv is None else argv))
+
+
+if __name__ == "__main__":
+    cli()
