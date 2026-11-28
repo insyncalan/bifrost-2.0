@@ -4,8 +4,14 @@ a test says so. No source file is changed by this file.
 
 Names: "live import" = bifrost.cutover.main(... --apply); "row count" = rows of ticket_state against the length of the list file (b5-check row count) and
 `in_ledger` against `rows` (cutover); "rebuild equals live" = the line "rebuild equals live: yes|NO" of the cutover command and the b5-check `rebuild` line.
-No new function name is invented: tests are written against the names that exist on main. The one red test (an unequal rebuild names the differing tickets)
-asks the cutover command for the tickets, as the P11-07 text for a difference says: a ticket number of the differing rows appears in its output."""
+No new function name is invented: tests are written against the names that exist on main.
+Unmutated run on main (loadgate -p 70, engine/): Ran 9 tests, FAILED (failures=2). 7 are green pins, 2 are red:
+test_a_ticket_state_that_differs_from_the_events_fails_the_command_and_names_only_that_ticket and test_a_missing_and_a_changed_row_are_both_named.
+The two red tests ask the cutover command to name the differing tickets (a ticket number of each differing row appears in its output).
+SOURCE of "names the ticket": none. ASSUMED: not in the plan row; chosen so the operator can see which ticket differs.
+Read and found no text that says the output must name a ticket: docs/implementation-plan.md:339 ("P11-07 Done 2: `rebuild` equals live"),
+docs/plan-boxes-p11/done.json P11-07 ("what": same row count, same state row for every ticket, same event count and checksum; the original is not written),
+docs/p11-cutover/steps.md:28 (B5: "`dume rebuild` exit 0"), docs/p11-live-steps/runbook.md:21 (B5: "rebuild ... exit 0"; four lines: row count, rebuild, selfcheck, verify-backup)."""
 import io
 import json
 import re
