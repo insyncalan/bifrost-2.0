@@ -95,6 +95,30 @@ class TestRowChecks(unittest.TestCase):
         self.assertEqual(rowcheck.check_reached({"states": [], "rows": 3}, "t"), [])
         self.assertEqual(rowcheck.check_reached([], "t"), [])
 
+    def test_sweep_non_string_texts_get_only_the_type_line(self):
+        for key, bad in (("gather", 5), ("act", None), ("verify", ["x"])):
+            b = copy.deepcopy(SWEEP)
+            b["rungs"][1][key] = bad
+            self.assertEqual(rowcheck.check_sweep(b, "s.json"), [f"s.json: row 2 (stage 0 hour 2): {key} must be a string"])
+
+    def test_reach_states_not_a_dict_gives_no_lines(self):
+        self.assertEqual(rowcheck.check_reached({"states": ["A", "B"], "rows": TRANS["rows"]}, "t"), [])
+
+    def test_reach_rows_not_a_list_gives_no_lines(self):
+        self.assertEqual(rowcheck.check_reached({"states": {"none": "N", "1": "One"}, "rows": {"a": 1}}, "t"), [])
+        self.assertEqual(rowcheck.check_reached({"states": {"none": "N", "1": "One"}, "rows": 3}, "t"), [])
+
+    def test_reach_row_not_a_dict_is_skipped_without_crash(self):
+        b = {"states": {"none": "N", "1": "One", "2": "Two"},
+             "rows": ["x", 5, None, ["from"], {"from": ["none"], "to": "1"}]}
+        self.assertEqual(rowcheck.check_reached(b, "t"), ["t: state 2 is not reached from none"])
+
+    def test_reach_from_not_a_list_is_skipped(self):
+        b = {"states": {"none": "N", "1": "One"}, "rows": [{"from": "none", "to": "1"}]}
+        self.assertEqual(rowcheck.check_reached(b, "t"), ["t: state 1 is not reached from none"])
+        b["rows"] = [{"from": {"none": 1}, "to": "1"}, {"to": "1"}]
+        self.assertEqual(rowcheck.check_reached(b, "t"), ["t: state 1 is not reached from none"])
+
 
 if __name__ == "__main__":
     unittest.main()
