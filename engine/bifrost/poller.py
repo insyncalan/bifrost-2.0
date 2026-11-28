@@ -5,10 +5,22 @@ re-read, never lost. DELIVERY IS AT-LEAST-ONCE: the caller hands the events on F
 Result of poll_once: {"status": "ok"|"unchanged"|"primed"|"gap"|"not_checked", "new", "mapped", "skipped": [(type, id)], "why"}. not_checked = the read failed or a page was not readable: state unchanged, never "no change".
 gap = more pages existed than MAX_PAGES and the last event seen was not reached: events may be missed (a list that ENDS without it is ok: all that exists was read; a 200 with no items is unchanged) (the daily drift check catches them); the items read are still handed on.
 MAPPED (PullRequestEvent, IssuesEvent, ReleaseEvent, PushEvent): the sender is the event's actor, the repository its repo name, created_at stands in for pushed_at. NOT MAPPED, listed in `skipped`: any other type. An event whose repo is not the repo argument is counted in `other_repo` and not handed on.
-NOT CHECKED against a real reply (tests use fixtures written from the documented Events API shapes; the first real events.list call is the check): (1) check_run is not an Events API type, so CI_RESULT does not come from here
+Real reply seen 28-11 (first real run, tower): detail {status 200, etag, poll_interval 60, items: 30 raw events, next_page 2}; events.list returns 30 per page, a page over 600000 bytes is a failed read (not_checked). Still NOT CHECKED against a real reply (tests use fixtures written from the documented Events API shapes; the first real events.list call is the check): (1) check_run is not an Events API type, so CI_RESULT does not come from here
 (commit.checks per open head is the other read); (2) a PushEvent has no `forced` flag, so a force-push is not seen as one; (3) a tag created without a release is a CreateEvent (ref_type tag, no sha): not mapped;
 (4) the pull_request object of a PullRequestEvent may lack merged_by / merge_commit_sha: the Collector then lists the item in its own `skipped` and NO MERGED event is made: that merge is LOST from the feed (the daily drift check shows it); a test pins this."""
-MAX_PAGES = 10
+import hashlib
+import re
+
+MAX_PAGES = 10      # 10 pages of 30 events = the Events API window of 300
+KEY_OK = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")      # what Dum-E accepts in a request key (letters, digits, - _ . :)
+
+
+def dume_key(prefix, *parts):
+    """A Dum-E request key: prefix + ':' + a hash of the parts. A repo name has '/', an ETag has '/' and quotes (W/"abc"): none of that may reach the key. The same parts give the same key."""
+    key = "%s:%s" % (prefix, hashlib.sha1("|".join(str(p) for p in parts).encode()).hexdigest()[:16])
+    if not KEY_OK.match(key):
+        raise ValueError("not a valid Dum-E key: %r" % prefix)
+    return key
 
 
 def _num(i):
