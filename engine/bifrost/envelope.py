@@ -8,7 +8,7 @@ from . import db
 from .roles import is_role
 
 
-STATES = tuple(f"S{n}" for n in range(8))
+STATES = tuple(f"S{n}" for n in range(7))
 MAX_INT, MAX_DEPTH = 2 ** 53 - 1, 100      # whole numbers both languages keep exactly; nesting the store's JSON check can read
 
 
@@ -111,7 +111,7 @@ def submit(con, env, now=1):
     """-> ('accepted', seq) or ('rejected', rejected_id). `now` is only the time stamped on a rejection that has no usable ts."""
     why = problems(env)
     if not why:
-        why = [f"{f} {env[f]!r} is not a state S0 to S7" for f in ("from_state", "to_state") if env.get(f) is not None and env[f] not in STATES]
+        why = [f"{f} {env[f]!r} is not a state S0 to S6" for f in ("from_state", "to_state") if env.get(f) is not None and env[f] not in STATES]
     if why:
         return "rejected", _reject(con, env, why, now)
     seq = db.append_event(con, env["ticket"], env["event"], env["signed_by"], env["order_ref"], env["ts"],
