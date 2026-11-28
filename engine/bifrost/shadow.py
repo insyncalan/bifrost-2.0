@@ -1,5 +1,5 @@
 """W9-2: the Keeper shadow, the one allowed shadow. Each day the engine's side and the old Keeper's side are compared on four things: the stage of every ticket, its release, the number of GitHub events of the day (by COUNT, not by id: the sides' ids are not the same kind),
-and the board writes each side made (the engine's are only WOULD-BE writes: it writes nothing to the board in shadow). A difference is EXPLAINED when the caller lists it with a non-empty reason
+and the board writes each side made (the engine's are only WOULD-BE writes: it writes nothing to the board in shadow; a Keeper write with no value is compared by ticket and field, W9-2d). A difference is EXPLAINED when the caller lists it with a non-empty reason
 (a ruled difference, not a guess: the table of reasons is written down BEFORE the run, and a new reason needs a dated line in comms first) and UNEXPLAINED otherwise. A day is clean when it has no unexplained difference; a side that could not be read (None) makes the day NOT CHECKED. One unexplained or
 not-checked day restarts the count; the shadow is done after N = 7 clean days in a row (clean = explained differences only) that contained the 4 drills: release cut, force-push, revert, hand merge
 (a drill that no real day produced is STAGED and marked so). RELEASE: the engine side takes it from the ledger's release events (drift.ledger_release: the tag of the last RELEASE_CHECK_PASSED / RELEASE_PUBLISHED event of a Released ticket, None before), the Keeper side is the board's Release field; a leading 'v' is dropped on both sides before the compare; a wrong board Release is an UNEXPLAINED difference. A side or an item that cannot be read
@@ -66,9 +66,18 @@ def compare_day(day, engine, keeper, explained=None):
     n = lambda side: sum(1 for i in side["events"] if i.startswith("github:"))      # events by COUNT per day (ruled 28-11): Keeper's raw ids never equal the engine's, which are made from the fact
     if n(engine) != n(keeper):
         add("event_count", "github", n(engine), n(keeper))
-    w = lambda side: {(x["ticket"], x["field"], str(x["value"])) for x in side["writes"]}
-    for x in sorted(w(engine) ^ w(keeper), key=str):
-        add("write", "/".join(map(str, x)), x in w(engine), x in w(keeper))
+    # writes (W9-2d): a Keeper write with a value is compared by value; one with NO value (None: the old Keeper logs only which ticket it wrote) is compared BY TICKET and field:
+    # the engine's would-be write of that (ticket, field) matches it whatever its value, and a no-value Keeper write with no engine write for that (ticket, field) is a difference.
+    kn = {(x["ticket"], x["field"]) for x in keeper["writes"] if x["value"] is None}
+    ew = {(x["ticket"], x["field"], str(x["value"])) for x in engine["writes"]}
+    kw = {(x["ticket"], x["field"], str(x["value"])) for x in keeper["writes"] if x["value"] is not None}
+    e_ticket = {(t, f) for t, f, _ in ew}
+    for x in sorted(((t, f, v) for t, f, v in ew if (t, f) not in kn and (t, f, v) not in kw), key=str):
+        add("write", "/".join(x), True, False)
+    for x in sorted(kw - ew, key=str):
+        add("write", "/".join(x), False, True)
+    for t, f in sorted(kn - e_ticket):
+        add("write", "%s/%s/(no value)" % (t, f), False, True)
     return {"day": day, "status": "unexplained" if any(d["explained"] is None for d in out) else "clean", "diffs": out}
 
 
