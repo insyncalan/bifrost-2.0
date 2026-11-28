@@ -16,11 +16,6 @@ Test cases:
 9. case 9 is true | test: tests/test_x.py::test_case_9
 10. case 10 is true | test: tests/test_x.py::test_case_10
 11. case 11 is true | test: tests/test_x.py::test_case_11
-12. case 12 is true | test: tests/test_x.py::test_case_12
-13. case 13 is true | test: tests/test_x.py::test_case_13
-14. case 14 is true | test: tests/test_x.py::test_case_14
-15. case 15 is true | test: tests/test_x.py::test_case_15
-16. case 16 is true | test: tests/test_x.py::test_case_16
 
 ## Scope
 in: the box

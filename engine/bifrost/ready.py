@@ -4,7 +4,7 @@ The five items live in one section of the ticket body headed `## Five items`; on
     Split: <note or links; an L ticket needs one>
     Risk: visible UI | data | security | none
     Test cases:
-    1. <testable statement> | test: <test name>      (10 to 15 lines)
+    1. <testable statement> | test: <test name>      (5 to 10 lines)
 The Sonnet assessment is a recorded result (READY_ASSESSMENT_RESULT); the call itself is a stub until it is wired."""
 import re
 
@@ -12,7 +12,7 @@ from . import lint
 
 SIZES = ("S", "M", "L")
 RISKS = ("visible UI", "data", "security", "none")
-MIN_CASES, MAX_CASES = 10, 15
+MIN_CASES, MAX_CASES = 5, 10
 NO_SPLIT = ("", "n/a", "na", "none", "-", "one piece")
 
 FIELD = re.compile(r"^\s*(?:[-*]\s*)?[*_]*(size|split|risk)[*_]*\s*:\s*[*_]*\s*(.*?)\s*$", re.I)

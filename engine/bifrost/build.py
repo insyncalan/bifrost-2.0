@@ -9,7 +9,7 @@ tests passing are records made by the caller's runs, read here, not run here; th
 The measures read the branch in the clone they are given (the caller fetches first; a branch that is not there is logged "not checked", it is not "no movement").
 lines_changed is the diff against the base, so lines a merge of main brought in are counted; the movement rule does not use it. The sweep's envelopes of one
 hour are queued once: a second sweep of the same hour with other numbers has the same ids and the ledger refuses it. An entry check of the same ticket in the
-same second has the same id. The number of named tests (the design says 10 to 15) is the Ready lint's part, not checked here."""
+same second has the same id. The number of named tests (the design says 5 to 10) is the Ready lint's part, not checked here."""
 import json
 import os
 import re

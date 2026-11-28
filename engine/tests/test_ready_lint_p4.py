@@ -28,6 +28,19 @@ class Fixtures(unittest.TestCase):
             self.assertEqual(codes, [] if want == "pass" else [want], name)
             self.assertEqual(a["ok"], want == "pass", name)
 
+    def test_the_case_count_rule_is_five_to_ten_and_each_case_names_its_test(self):
+        """W4-1: 5 and 10 pass, 4 and 11 are refused (CASES_COUNT); a case with no named test is refused (CASE_TEST)."""
+        base = read("01_pass_m.md")
+        head, _, rest = base.partition("Test cases:\n")
+        tail = rest[rest.index("\n## Scope"):]
+
+        def with_cases(n):
+            return head + "Test cases:\n" + "\n".join("%d. case %d is true | test: tests/test_x.py::test_case_%d" % (i, i, i) for i in range(1, n + 1)) + "\n" + tail
+        for n, ok in ((4, False), (5, True), (10, True), (11, False)):
+            r = ready.ready_lint(with_cases(n))
+            self.assertEqual((r["ok"], r["cases"], [f["code"] for f in r["failures"]]), (ok, n, [] if ok else ["CASES_COUNT"]), n)
+        self.assertEqual([f["code"] for f in ready.ready_lint(with_cases(5).replace(" | test: tests/test_x.py::test_case_3", ""))["failures"]], ["CASE_TEST"])
+
     def test_result_shape(self):
         r = ready.ready_lint(read("01_pass_m.md"))
         self.assertEqual(set(r), {"ok", "hash", "failures", "size", "risk", "cases"})

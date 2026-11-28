@@ -6,10 +6,10 @@
 06_fail_part_heading.md	PART_SECTION
 07_fail_part_bold.md	PART_SECTION
 08_fail_l_no_split.md	SPLIT_L
-09_fail_nine_cases.md	CASES_COUNT
-10_fail_sixteen_cases.md	CASES_COUNT
+09_fail_four_cases.md	CASES_COUNT
+10_fail_eleven_cases.md	CASES_COUNT
 11_fail_case_no_test.md	CASE_TEST
 12_fail_case_empty_test.md	CASE_TEST
 13_fail_risk_missing.md	RISK
 14_fail_risk_not_listed.md	RISK
-15_pass_fifteen_cases_ui.md	pass
+15_pass_five_cases_ui.md	pass
