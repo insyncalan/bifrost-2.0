@@ -67,7 +67,7 @@ Goal: one append-only event ledger, one writer (Dum-E), nothing lost in an outag
 - [x] P1-01 Reused: db.py, replay.py (as is); migrations, envelope.py, roles.py, ledger.py (changes); TOWER dume_consumer.py, dume_queue.py, dume_client.py, gh_shared.py, dume_watch.py; WIP x-ir2, m-ir8 (set to 10 min), y-ir16 (untested: run their tests first).
 New:
 - [ ] P1-02 migration 0008 (states 0-6 + Reverted after release, Rework and hold sub-states, event id = source + source id UNIQUE, per-ticket seq, inbox table, new roles).
-- [x] P1-03 event fields of the design (actor from login, Dubai time, result, evidence, OUTSIDE_PIPELINE; check results also carry run id and finish time).
+- [x] P1-03 event fields of the design (actor from login, Dubai time, result, evidence, OUTSIDE_PIPELINE; check results also carry run id and finish time). LIMIT: the test passes the actor in the envelope: it proves the actor is stored as sent, not that it is derived from the login.
 - [x] P1-04 compare-and-append.
 - [x] P1-05 outbox (engine orders) and inbox (raw GitHub events) replayed in order.
 - [x] P1-06 backup + checksum after each write.
