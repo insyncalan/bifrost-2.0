@@ -1,0 +1,15 @@
+{
+ "phase": "P4 plan row P4-01 (the only P4 row with no done item)",
+ "contract": "the other P4 rows already have items in docs/p4-lint/done.json (P4-02 to P4-06, D1 to D3 = P4-07 to P4-09); this file adds only the missing row so no id is in two files",
+ "rule": "only passes and checked change; an item is never edited or removed",
+ "items": [
+  {
+   "id": "P4-01",
+   "what": "Reused: lint.py hash is `v<8 hex>` and the legacy hash paths are deleted (the TOWER ticket_lint.py rule-source half is not proved by a test)",
+   "command": "cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_unhashed_text_does_not_change_it -k test_legacy_hash_paths_are_gone",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  }
+ ]
+}
