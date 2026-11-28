@@ -3,12 +3,12 @@ name every failing step (all "FAIL " lines of the whole output); exit 1 with no 
 After 8 blocks in a row the stop is allowed with a note (the loop cap, DEV-RULES-13 R13; Claude Code ends the turn after 8 consecutive blocks too). A green run resets the count, and so does a stop that
 is not a continuation (stop_hook_active false): only consecutive blocks are counted.
     python3 tools/stop_hook_pre_ci.py [--cmd "<command>"] [--state DIR] [--timeout SECONDS]      hook JSON on stdin; prints {"decision": "block", "reason": ...} to block, else nothing
-The "FAIL <step>" line format is the ruling of 28-11 (Jarvis, on Stark's read), not read from pre_ci.py. The command is split with shlex and run without a shell: pipes and env settings in PRE_CI_CMD do not work.
+The "FAIL <step>" line format is the 28-11 ruling, not read from pre_ci.py. The command is split with shlex and run without a shell: pipes and env settings in PRE_CI_CMD do not work.
 After the 8th allow the count stays at 8 until a green run or a stop that is not a continuation resets it. Standard library only; writes only the counter file <state>/<session id>.count (atomic).
 Hook format (relayed 28-11 from a read of code.claude.com/docs/en/hooks.md by a Sonnet agent, the last 1,722 characters unread; I did not read the page): stdin JSON has session_id, transcript_path, cwd,
 hook_event_name, stop_hook_active (true when Claude is already continuing from a stop hook) and last_assistant_message; block = exit 2 (stderr goes to Claude) or exit 0 with stdout {"decision": "block",
 "reason": text}; no output and exit 0 = allow. This script uses the JSON form. Register: settings.json hooks.Stop[].hooks[] = {type: command, command, timeout}, no matcher (hook-file edit: not in this PR).
-NOT CHECKED: pre_ci.py is Cap's W5-7 and is not on main, so its real name, flags, exit codes and output are not known: the command comes from PRE_CI_CMD or --cmd (wire it when it lands), the 0 / 1 /
+NOT CHECKED: pre_ci.py is plan row W5-7 and is not on main, so its real name, flags, exit codes and output are not known: the command comes from PRE_CI_CMD or --cmd (wire it when it lands), the 0 / 1 /
 other exit contract is the design's, and the failing names are its "FAIL " lines."""
 import json
 import os
