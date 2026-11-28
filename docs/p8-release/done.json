@@ -104,6 +104,14 @@
    "expected": "Ran 55 tests ... OK, 0 failures, 0 errors, 0 skipped (exact count: fewer or more than 55 means the file changed and this line is re-stated). Every case of plan row P8-19 is one named test, mapped there. LIMIT: the leads' READY statements are CUT_READY and CUT_READY_RESOLVED events and the epics are EPIC_SPLIT events of the ledger, read read-only (engine/release/cut_ready.py); the gate trusts the lead names in them, it does not prove who the leads are; the tests write the events through the real ledger gateway, no real lead has posted through the live gateway, and who writes EPIC_SPLIT at the split is not built here",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "P8-01",
+   "what": "plan row P8-01 inventory: the reused files check_release_assets.py, daily_cut.py and done_check.py exist on main at their paths, and the four WIP branches n-q77, n-h3, y-rt14, m-ir4 are listed in docs/reuse-map.md as CHANGES (untested), none claimed as on main",
+   "command": "cd engine && python3 -m unittest tests.test_p8_01_reused_inventory",
+   "expected": "Ran 4 tests ... OK, 0 failures, 0 errors, 0 skipped. LIMIT: an inventory check only (files exist and are not empty, the WIP branches are labelled untested, the plan row text is pinned); it does not prove the content of the WIP branches",
+   "passes": true,
+   "checked": "28-11-2026 14:20 on main 04554154908a: Ran 4 tests in 0.004s, OK"
   }
  ]
 }
