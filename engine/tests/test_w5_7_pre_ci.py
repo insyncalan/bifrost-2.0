@@ -139,6 +139,20 @@ class PreCI(unittest.TestCase):
         self.assertEqual((p.returncode, lines[-1]), (1, "FAIL scan"))
         self.assertTrue(lines[0].startswith("scan fail"))      # each result line is printed as it lands
 
+    def test_a_clone_without_node_modules_is_not_checked_on_smoke_never_a_fail(self):
+        f, _ = self.head(self.GOOD, name="nonode")
+        link = os.path.join(self.repo, "engine", "xstate", "node_modules")
+        target = os.readlink(link)
+        os.remove(link)
+        try:
+            p = subprocess.run([sys.executable, PRE, f, "--repo", self.repo, "--no-gate"], capture_output=True, text=True)
+        finally:
+            os.symlink(target, link)
+        self.assertEqual(p.returncode, 2, p.stdout)
+        out = self.parse(p.stdout)
+        self.assertEqual((out["steps"]["smoke"]["result"], out["steps"]["smoke"]["why"]), ("not_checked", "xstate not installed: run npm ci in engine/xstate"))
+        self.assertNotIn("FAIL", p.stdout)
+
     def test_a_busy_box_does_not_start_the_tests_and_that_is_not_checked(self):
         f, _ = self.head(self.GOOD, name="busy")
         la = os.path.join(self.tmp, "loadavg")

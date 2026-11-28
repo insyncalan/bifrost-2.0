@@ -12,7 +12,7 @@ Steps (each alone; one failing never hides another):
   6 smoke     one engine decision through decide.mjs (a new ticket goes to stage 0) and the transitions file parses
 Output: one JSON line {"head", "base", "result": "pass"|"fail"|"not_checked", "steps": {name: {"result", "why"}}, "pr_size"} (pr_size is information, never a failure).
 Exit 0 pass; 1 ONLY when a step failed, then a `FAIL <step>` line per failed step is printed last; 2 on any internal error or unreadable input (a traceback exits 2, never 1) or a step not checked (never a pass; a load gate that does not start a run, rc 75, is not checked). Each step prints its result line as it lands.
-LIMIT: the tools run are the ones next to this file, so run it from the BASE checkout; the scan is the small port, not the clark scan; "affected" is by file name, not by import."""
+LIMIT: needs npm ci in engine/xstate first (without it smoke is not_checked; named and affected tests that need node fail with their own error); the tools run are the ones next to this file, so run it from the BASE checkout; the scan is the small port, not the clark scan; "affected" is by file name, not by import."""
 import ast
 import json
 import os
@@ -123,8 +123,11 @@ def steps(facts, repo, gate):
     s["py39"] = step("fail", "; ".join(bad)) if bad else step("pass", "python3.9" if py else "the 3.9 grammar of the running Python (no python3.9 on this box)")
     # 6 smoke
     code = "import json,sys; sys.path.insert(0,'.'); from bifrost import decide; r=decide.decide(None, {'type':'TICKET_CREATED'}); assert r['ok'] and r['state']['state']=='0', r; json.load(open('../rules/transitions.json'))"
-    rc, out = run([sys.executable, "-c", code], cwd=os.path.join(repo, "engine"))
-    s["smoke"] = step("pass" if rc == 0 else "fail", (out.splitlines() or [""])[-1] if rc else "")
+    if not os.path.isdir(os.path.join(repo, "engine", "xstate", "node_modules")):
+        s["smoke"] = step("not_checked", "xstate not installed: run npm ci in engine/xstate")      # a missing prerequisite is never a code failure
+    else:
+        rc, out = run([sys.executable, "-c", code], cwd=os.path.join(repo, "engine"))
+        s["smoke"] = step("pass" if rc == 0 else "fail", (out.splitlines() or [""])[-1] if rc else "")
     size = git(repo, "diff", "--shortstat", mb, head)
     return s, size
 
