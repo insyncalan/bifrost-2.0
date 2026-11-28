@@ -96,6 +96,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked. UNTICKED by the builder at the reader's order (28-11 04:50): the alert reaches only the shadow file, no delivery to a person is traced; the named tests prove the 15 min rule only"
   },
   {
+   "id": "P1-08-x1",
+   "what": "queue alert gaps: the two queues are told apart, only pending items count, an empty queue is silent, the line names ledger and Dubai time, a watch that cannot send is NOT CHECKED and comes again",
+   "command": "cd engine && python3 -m unittest tests.test_p1_08_gaps",
+   "expected": "Ran 9 tests, OK, 0 failures, 0 errors",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked. LIMIT: the line says 'for the head'; no code addresses a named person and delivery is not traced"
+  },
+  {
    "id": "P1-09",
    "what": "Delete the code for old engine log versions (legacy hashes, MIGRATED, old envelope shapes): the ledger is rebuilt",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_legacy_",
