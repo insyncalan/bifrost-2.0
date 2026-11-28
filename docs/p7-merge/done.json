@@ -120,7 +120,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p7_07_feature_change",
    "expected": "Ran 5 tests, OK",
    "passes": true,
-   "checked": "28-11-2026 14:49 Dubai head 356998b2 (checker run by Parker, not the builder, ran this command alone: Ran 5 tests, OK; LIMIT: temp ledger, outbox row only, no real notice delivery, later decision not proven)"
+   "checked": "28-11-2026 14:49 Dubai head 356998b2 (a checker, not the builder, ran this command alone: Ran 5 tests, OK; LIMIT: temp ledger, outbox row only, no real notice delivery, later decision not proven)"
   },
   {
    "id": "P7-08",
@@ -128,7 +128,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p7_08_09_alerts_step -k test_1 -k test_2 -k test_4 -k test_5 -k test_6 -k test_7",
    "expected": "Ran 6 tests, OK",
    "passes": true,
-   "checked": "28-11-2026 14:49 Dubai head 356998b2 (checker run by Parker, not the builder, ran this command alone: Ran 6 tests, OK; LIMIT: held Rework tickets only, --now clock, no delivery beyond the outbox row)"
+   "checked": "28-11-2026 14:49 Dubai head 356998b2 (a checker, not the builder, ran this command alone: Ran 6 tests, OK; LIMIT: held Rework tickets only, --now clock, no delivery beyond the outbox row)"
   },
   {
    "id": "P7-09",
@@ -136,7 +136,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p7_08_09_alerts_step -k test_3",
    "expected": "Ran 1 test, OK",
    "passes": true,
-   "checked": "28-11-2026 14:49 Dubai head 356998b2 (checker run by Parker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: only the 5 to 6 step, no dedupe test for the over-limit alert)"
+   "checked": "28-11-2026 14:49 Dubai head 356998b2 (a checker, not the builder, ran this command alone: Ran 1 test, OK; LIMIT: only the 5 to 6 step, no dedupe test for the over-limit alert)"
   },
   {
    "id": "P7-01",
@@ -178,7 +178,7 @@
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_04_tested_sha",
    "expected": "OK, 6 tests, 0 failures, 0 errors. LIMIT: the engine judges the merge after the fact (flags outside_pipeline and sha_mismatch); it does not prove Mergify itself merges only the tested sha, and no live merge is replayed here (D1 real run covers one).",
    "passes": true,
-   "checked": "28-11-2026 14:49 Dubai head 356998b2 (checker run by Parker, not the builder, ran this command alone: Ran 6 tests, OK; LIMIT: judges the merge after the fact, does not prove Mergify merges only the tested sha)"
+   "checked": "28-11-2026 14:49 Dubai head 356998b2 (a checker, not the builder, ran this command alone: Ran 6 tests, OK; LIMIT: judges the merge after the fact, does not prove Mergify merges only the tested sha)"
   },
   {
    "id": "P7-06",

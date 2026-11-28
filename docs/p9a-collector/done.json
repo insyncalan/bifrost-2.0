@@ -9,7 +9,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p9a_collector -k test_expected_event_names_in_order -k test_event_fields -k test_ci_result_carries_run_id_and_finish_time -k test_mergify_result_is_its_own_event -k test_hand_merge_and_tag_flags -k test_revert_linked_to_row_of_reverted_pr -k test_force_push_gives_head_changed",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "28-11-2026 14:49 Dubai head 356998b2 (checker run by Parker, not the builder, ran this command alone: Ran 7 tests, OK; recorded-stream fixture only, not the live GitHub feed)"
+   "checked": "28-11-2026 14:49 Dubai head 356998b2 (a checker, not the builder, ran this command alone: Ran 7 tests, OK; recorded-stream fixture only, not the live GitHub feed)"
   },
   {
    "id": "P9a-03",
@@ -17,7 +17,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p9a_collector -k test_catch_up_after_live_adds_nothing -k test_catch_up_takes_in_what_live_missed -k test_same_ready_fact_live_and_catch_up",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "28-11-2026 14:49 Dubai head 356998b2 (checker run by Parker, not the builder, ran this command alone: Ran 3 tests, OK; recorded-stream fixture only, not the live GitHub feed)"
+   "checked": "28-11-2026 14:49 Dubai head 356998b2 (a checker, not the builder, ran this command alone: Ran 3 tests, OK; recorded-stream fixture only, not the live GitHub feed)"
   },
   {
    "id": "P9a-04",
@@ -25,7 +25,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p9a_collector -k test_event_fields -k test_duplicate_delivery_gives_one_event -k test_different_delivery_id_same_fact_is_one_event",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "28-11-2026 14:49 Dubai head 356998b2 (checker run by Parker, not the builder, ran this command alone: Ran 3 tests, OK; recorded-stream fixture only, not the live GitHub feed)"
+   "checked": "28-11-2026 14:49 Dubai head 356998b2 (a checker, not the builder, ran this command alone: Ran 3 tests, OK; recorded-stream fixture only, not the live GitHub feed)"
   },
   {
    "id": "P9a-06",
@@ -33,7 +33,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p9a_collector -k test_revert_linked_to_row_of_reverted_pr -k test_revert_of_unseen_pr_falls_back -k test_unmatched_revert_is_recorded",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "28-11-2026 14:49 Dubai head 356998b2 (checker run by Parker, not the builder, ran this command alone: Ran 3 tests, OK; recorded-stream fixture only, not the live GitHub feed)"
+   "checked": "28-11-2026 14:49 Dubai head 356998b2 (a checker, not the builder, ran this command alone: Ran 3 tests, OK; recorded-stream fixture only, not the live GitHub feed)"
   },
   {
    "id": "P9a-07",
@@ -41,7 +41,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p9a_collector -k test_force_push_gives_head_changed -k test_plain_push_is_head_changed_not_flagged -k test_push_to_main_is_not_a_head_change",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": "28-11-2026 14:49 Dubai head 356998b2 (checker run by Parker, not the builder, ran this command alone: Ran 3 tests, OK; recorded-stream fixture only, not the live GitHub feed)"
+   "checked": "28-11-2026 14:49 Dubai head 356998b2 (a checker, not the builder, ran this command alone: Ran 3 tests, OK; recorded-stream fixture only, not the live GitHub feed)"
   }
  ]
 }
