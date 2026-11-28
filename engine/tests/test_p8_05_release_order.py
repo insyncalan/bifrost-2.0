@@ -3,6 +3,8 @@ Entry point: cut_run.run_cut(plan, steps) (engine/release/cut_run.py). Two layer
   A. a recording steps object whose asset check works like the real one (every expected asset must be in the draft, else a non-zero exit);
   B. the real DumeSteps over a fake request, so the order of the GitHub operations is pinned as well.
 Every order assert is an assertEqual on the WHOLE ordered call list.
+NOTE: this is the bare cut_run/DumeSteps layer (ops order with a fake request), NOT the live gate: the live layer LiveSteps stops at WaitForZip before any draft (test_p8_cut_live.py:155, P8-15 / D9).
+Tests 11-13 (DumeSteps) and 6/7/12 are this bare layer. Plan P8-15 says the draft WAITS (nothing drafted) without the zip: the LIVE layer stops BEFORE the draft; on the bare layer the draft is made and the asset check then refuses publish, which test 12 pins.
 Run: cd engine && python3 -m unittest tests.test_p8_05_release_order"""
 import sys
 import unittest
@@ -87,13 +89,15 @@ class TestReleaseOrder(unittest.TestCase):
                          [("tag", "pass", ""), ("mac_zip", "not run", "RuntimeError: mac_zip broke")])
         self.assertTrue(got["published"])
 
-    def test_6_a_missing_asset_refuses_to_publish_and_the_draft_stays(self):
+    def test_6_bare_layer_a_missing_asset_refuses_to_publish(self):
+        """Bare layer: the Recorder always drafts, so a draft without the zip exists here. this is the bare cut_run/DumeSteps layer (ops order with a fake request), NOT the live gate: the live layer LiveSteps stops at WaitForZip before any draft (test_p8_cut_live.py:155, P8-15 / D9). This pins only: the asset check fails, no publish."""
         st = Recorder(expected=(ZIP,), mac=None)                    # the zip is expected, the Mac step built none: the draft lacks it
         got = cut_run.run_cut(PLAN, st)
         self.assertEqual(st.calls, [("tag", S, TAG), ("mac_zip", TAG), ("draft", TAG, ()), ("check_assets", TAG)])
         self.assertEqual((got["published"], got["log"][-1]["step"], got["log"][-1]["result"]), (False, "check_assets", "fail"))
 
     def test_7_the_asset_check_must_pass_before_publish_for_every_expected_asset(self):
+        """Bare layer (see the module note): pins the check-before-publish order for a second expected asset, not the live draft rule."""
         st = Recorder(expected=(ZIP, ZIP + ".sha256"), mac=ZIP)       # the digest file is expected too but never drafted
         got = cut_run.run_cut(PLAN, st)
         self.assertEqual(st.calls, [("tag", S, TAG), ("mac_zip", TAG), ("draft", TAG, (ZIP,)), ("check_assets", TAG)])
@@ -157,7 +161,8 @@ class TestReleaseOrderOverDumeOps(unittest.TestCase):
         self.assertEqual(f.calls[3][1]["prerelease"], False)        # the draft itself is not a pre-release
         self.assertTrue(got["published"])
 
-    def test_12_no_mac_run_still_tags_and_drafts_and_the_missing_zip_refuses_publish(self):
+    def test_12_bare_layer_no_mac_run_sends_a_draft_and_the_failed_asset_check_refuses_publish(self):
+        """this is the bare cut_run/DumeSteps layer (ops order with a fake request), NOT the live gate: the live layer LiveSteps stops at WaitForZip before any draft (test_p8_cut_live.py:155, P8-15 / D9). Here DumeSteps.draft sends release.create_draft even with no zip; LiveSteps.draft raises WaitForZip first (cut_live.py:94), so the real cut sends no draft."""
         f = Fake(runs=False)
         got = cut_run.run_cut(PLAN, dume(f))
         self.assertEqual(f.ops(), ["commit.get", "git.ref.create", "run.list", "release.create_draft"])
