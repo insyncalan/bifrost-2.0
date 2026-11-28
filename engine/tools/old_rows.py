@@ -1,7 +1,9 @@
 """P11-10 (d) and (e): the input gate and the row accounting of the 7.2 run on the old rows. It reads one JSON file and checks plain dicts; it runs no compare,
 opens no database and writes nothing.
 
-load(path)    the rows (a dict keyed by the row number as text); a missing file raises InputMissing, message "NOT CHECKED: input missing: <path>".
+load(path)    the rows (a dict keyed by the row number as text); a missing file raises InputMissing, message "NOT CHECKED: input missing: <path>";
+              a file that is not valid JSON (empty or truncated too) raises InputNotJson, message "NOT CHECKED: input is not valid JSON: <path>".
+              This module has no command line: a caller that turns these two errors into an exit code is outside it (exit 2 not set here).
 summary(rows) the checks of Done (d); returns {"n": rows in the file, "stage_counts": {stage: count}}, both computed from the file.
 account(n, r) the check of Done (e) on a compare result r (imported, duplicate, rejected, skipped); returns the counts or raises.
 
@@ -16,11 +18,18 @@ class InputMissing(FileNotFoundError):
     pass
 
 
+class InputNotJson(ValueError):
+    pass
+
+
 def load(path):
     path = Path(path)
     if not path.is_file():
         raise InputMissing(f"NOT CHECKED: input missing: {path}")
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        raise InputNotJson(f"NOT CHECKED: input is not valid JSON: {path}") from None
 
 
 def summary(rows):

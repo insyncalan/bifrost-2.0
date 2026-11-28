@@ -53,6 +53,21 @@ class InputGate(Base):
         self.assertEqual(str(cm.exception), "NOT CHECKED: input missing: %s" % gone)
         self.assertIsInstance(cm.exception, FileNotFoundError)
 
+    def test_7_2_input_that_is_not_valid_json_is_not_checked_with_the_path_in_the_message(self):
+        for name, text in (("empty.json", ""), ("truncated.json", '{"1": {"row": 1, "stage"'), ("text.json", "not json")):
+            p = Path(self.tmp.name) / name
+            p.write_text(text)
+            with self.assertRaises(self.tool.InputNotJson, msg=name) as cm:
+                self.tool.load(p)
+            self.assertEqual(str(cm.exception), "NOT CHECKED: input is not valid JSON: %s" % p)
+
+    def test_7_2_valid_json_of_the_wrong_shape_loads_and_summary_refuses_it(self):
+        p = Path(self.tmp.name) / "scalar.json"
+        p.write_text("3")
+        with self.assertRaises(ValueError) as cm:
+            self.tool.summary(self.tool.load(p))
+        self.assertEqual(str(cm.exception), "input is not a dict of rows: int")
+
     def test_7_2_input_that_is_not_a_dict_is_refused(self):
         with self.assertRaises(ValueError) as cm:
             self.tool.summary(self.tool.load(rows_file(self.tmp.name, [row(1)])))
