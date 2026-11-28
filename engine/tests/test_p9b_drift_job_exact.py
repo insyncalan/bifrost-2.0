@@ -118,6 +118,58 @@ class Exact(unittest.TestCase):
         self.assertEqual([o["kind"] for o in self.out], ["BOARD_SET", "ALERT", "ALERT"])
         self.assertEqual([o.get("ticket") for o in self.out], ["1712", "9999", "1712"])
 
+    BOARD_BOTH = {"1712": {"status": "1 Ready for Build", "release": None}, "9999": {"status": "2 Build", "release": "1.4"}}
+    FIX = {"kind": "BOARD_SET", "ticket": "1712", "field": "status", "value": "2 Build"}
+    ALERT = {"to": ["Wanda"], "ticket": "9999", "key": "drift:9999:no-ledger-row", "why": "a board card has no ledger row: left as it is, a person must look", "kind": "ALERT"}
+
+    def test_15_a_same_hour_retry_emits_the_board_fix_once_and_logs_it_once(self):
+        t = Transport({"1712": {"status": "1 Ready for Build", "release": None}}, [])
+        key = "drift:1712:status:2 Build:2:%d" % H
+        first = self.run_hour(t)
+        self.assertEqual(first["fixed"], 1)
+        self.assertEqual(self.out, [dict(self.FIX, key=key)])
+        lines_after_first = self.lines()
+        self.assertEqual(len(lines_after_first), 1)
+        again = self.run_hour(t)
+        self.assertEqual(again, {"checked": True, "github_checked": True, "fixed": 0, "taken_in": 0, "kinds": [("status", False, 1)]})
+        self.assertEqual(self.out, [dict(self.FIX, key=key)])
+        self.assertEqual(self.lines(), lines_after_first)
+
+    def test_16_a_same_hour_retry_sends_the_no_ledger_row_alert_once_and_logs_it_once(self):
+        t = Transport({"1712": {"status": "2 Build", "release": None}, "9999": {"status": "2 Build", "release": "v1.4"}}, [])
+        self.run_hour(t)
+        self.assertEqual(self.out, [self.ALERT])
+        lines_after_first = self.lines()
+        self.assertEqual([l["key"] for l in lines_after_first], ["drift:9999:no-ledger-row"])
+        self.run_hour(t)
+        self.assertEqual(self.out, [self.ALERT])
+        self.assertEqual(self.lines(), lines_after_first)
+
+    def test_17_the_next_hour_emits_the_fix_again_but_the_hourless_alert_stays_once(self):
+        t = Transport(self.BOARD_BOTH, [])
+        self.run_hour(t)
+        self.run_hour(t)
+        key0, key1 = "drift:1712:status:2 Build:2:%d" % H, "drift:1712:status:2 Build:2:%d" % (H + 1)
+        self.assertEqual(self.out, [dict(self.FIX, key=key0), self.ALERT])
+        nxt = self.run_hour(t, hour=1)
+        self.assertEqual(nxt["fixed"], 1)
+        self.assertEqual(self.out, [dict(self.FIX, key=key0), self.ALERT, dict(self.FIX, key=key1)])
+        self.assertEqual([l["key"] for l in self.lines()], [key0, "drift:9999:no-ledger-row", key1])
+
+    def test_18_the_github_read_starts_one_hour_back_and_after_an_outage_at_zero(self):
+        class Spy(Transport):
+            def github_facts(self, since):
+                self.asked.append(since)
+                return []
+        board = {"1712": {"status": "2 Build", "release": None}}
+        t = Spy(board, [])
+        self.run_hour(t)
+        self.assertEqual(t.asked, [T0 - HOUR])
+        self.run_hour(t, after_outage=True)
+        self.assertEqual(t.asked, [T0 - HOUR, 0])
+        self.run_hour(t, hour=2, after_outage=False)
+        self.assertEqual(t.asked, [T0 - HOUR, 0, T0 + HOUR])
+
 
 class Counts(unittest.TestCase):
     LINES = [{"kind": "status", "explained": False, "hour": H}, {"kind": "status_alias", "explained": True, "hour": H}, {"kind": "status", "explained": False, "hour": H + 1},
