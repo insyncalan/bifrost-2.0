@@ -130,5 +130,38 @@ class ConflictPins(unittest.TestCase):
                 self.assertEqual(merge_path.engine_events(got + conflict), base, (text, action))
                 self.assertEqual([e["type"] for e in base], ["MERGE_FAILED"])      # one event, no MERGE_INTERRUPTED, so no order to queue again either
 
+    def test_p7_d2_comment_of_a_non_bot_login_gives_no_fact(self):
+        from tests.test_p7_dequeue import FIRST, body, comment, collect, pr_seen
+        self.assertEqual([e["name"] for e in collect([pr_seen(H), comment(body(FIRST))])], ["MERGE_DEQUEUED"])      # control: the same comment from the bot is one fact
+        for login in ("octocat", "mergify", "mergify-bot", "github-actions[bot]"):
+            self.assertEqual(collect([pr_seen(H), comment(body(FIRST), user=login)]), [], login)
+
+    def test_p7_d2_comment_action_deleted_gives_no_fact(self):
+        from tests.test_p7_dequeue import FIRST, body, comment, collect, pr_seen
+        for action in ("created", "edited"):
+            self.assertEqual([e["name"] for e in collect([pr_seen(H), comment(body(FIRST), action=action)])], ["MERGE_DEQUEUED"], action)      # control
+        for action in ("deleted", None, ""):
+            self.assertEqual(collect([pr_seen(H), comment(body(FIRST), action=action)]), [], action)
+
+    def test_p7_d2_dequeued_state_without_left_at_gives_no_dequeued_payload(self):
+        from tests.test_p7_dequeue import FIRST, body, comment, collect, pr_seen
+        self.assertEqual(len(collect([pr_seen(H), comment(body(FIRST))])), 1)      # control: with left_at it is one fact
+        for left in ("missing", None, ""):
+            pay = {k: v for k, v in FIRST.items() if k != "left_at"}
+            if left != "missing":
+                pay["left_at"] = left
+            self.assertEqual(collect([pr_seen(H), comment(body(pay))]), [], left)
+
+    def test_p7_d2_dequeued_with_a_conflict_code_gives_no_interruption_and_leaves_the_conflict_alone(self):
+        self.assertNotIn("PR_CONFLICT", merge_path.INTERRUPTED_CODES)
+        self.assertNotIn("PR_CONFLICT", merge_path.FAILED_CODES)
+        self.assertIn("CHECKS_INTERRUPTED", merge_path.INTERRUPTED_CODES)      # the membership test is not an empty one
+        dq = {"name": "MERGE_DEQUEUED", "head_sha": H, "ticket": "1712", "pr": 2500, "dequeue_code": "PR_CONFLICT", "left_at": W.LEFT, "queued_at": "2026-11-27T08:33:14+00:00"}
+        self.assertEqual(merge_path.engine_events([dq]), [])      # alone: recorded by the collector, no engine event
+        events = merge_path.engine_events(facts(detail()) + [dq])
+        self.assertEqual([(e["type"], e["head_sha"]) for e in events], [("MERGE_FAILED", H)])      # the conflicting PR: one MERGE_FAILED, no MERGE_INTERRUPTED
+        self.assertEqual([e["type"] for e in merge_path.engine_events([dq] + facts(detail()))], ["MERGE_FAILED"])
+        self.assertEqual(merge_path.engine_events([dict(dq, dequeue_code="CHECKS_INTERRUPTED")])[0]["type"], "MERGE_INTERRUPTED")      # control: a real interruption code still gives one
+
 if __name__ == "__main__":
     unittest.main()
