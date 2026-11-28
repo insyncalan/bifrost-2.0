@@ -79,6 +79,14 @@ class Tip(Fixture):
         got = self.measure()
         self.assertEqual((got["last_commit_ts"], got["head"]), (T0 + 900, tip))
 
+    def test_the_last_commit_time_is_the_committer_date_not_the_author_date(self):
+        Path(self.repo, "a.txt").write_text("x\n")
+        git(self.repo, "add", "-A")
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+                   GIT_AUTHOR_DATE="%d +0000" % (T0 + 100), GIT_COMMITTER_DATE="%d +0000" % (T0 + 700))
+        subprocess.run(["git", "-C", self.repo, "commit", "-q", "-m", "dates differ"], check=True, capture_output=True, env=env)
+        self.assertEqual(self.measure()["last_commit_ts"], T0 + 700)
+
     def test_commits_count_from_the_last_logged_head(self):
         first = self.work("1\n", msg="c1")
         self.work("2\n", msg="c2")
@@ -222,6 +230,33 @@ class FromTheLedger(Fixture):
         self.put("BUILD_PROGRESS_MEASURED", T0 + H, 2, measures={"head": first})
         self.work("2\n", msg="c2")
         self.assertEqual(self.fn()("1712", "build_progress")["commits"], 1)
+
+    def test_a_measure_logged_before_the_branch_was_created_does_not_move_the_count_from_even_when_its_head_is_a_branch_commit(self):
+        early = self.work("1\n", msg="c1")
+        self.put("BUILD_PROGRESS_MEASURED", T0 - 5, 2, measures={"head": early})
+        self.put("BRANCH_CREATED", T0, 2, branch="row-1712", base=self.base)
+        self.work("2\n", msg="c2")
+        self.assertEqual(self.fn()("1712", "build_progress")["commits"], 2)              # counted from the recorded base, not from the early log's head
+
+    def test_a_branch_created_with_no_name_is_looked_for_as_row_dash_the_ticket(self):
+        tip = self.work("one\ntwo\nthree\n")
+        self.put("BRANCH_CREATED", T0, 2, base=self.base)
+        got = self.fn()("1712", "build_progress")
+        self.assertEqual((got["branch_exists"], got["head"], got["commits"]), (True, tip, 1))
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "branch", "row_1712")
+        git(self.repo, "branch", "-D", "row-1712")
+        self.assertFalse(self.fn()("1712", "build_progress")["branch_exists"])           # row_1712 is not the default name
+
+    def test_lines_are_against_the_merge_base_when_the_recorded_base_is_a_later_main(self):
+        self.work("one\ntwo\nthree\n")
+        git(self.repo, "checkout", "-q", "main")
+        Path(self.repo, "m.txt").write_text("m1\nm2\nm3\nm4\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "main moves")
+        later = git(self.repo, "rev-parse", "HEAD")
+        self.put("BRANCH_CREATED", T0, 2, branch="row-1712", base=later)
+        self.assertEqual(self.fn()("1712", "build_progress")["lines_changed"], 1)        # the branch's one line, not the four lines main has and the branch lacks
 
 
 class BetweenRungs(Fixture):
