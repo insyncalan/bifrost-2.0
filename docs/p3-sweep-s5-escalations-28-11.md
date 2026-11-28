@@ -5,12 +5,12 @@ Order: WORK-PACKAGE-27-11-1700.md line 37 (S5). Read-only; one output file (this
 ## Definitions (from the code, origin/main 77ceb79 of the bifrost-p5p6 clone)
 - `blocking_checks_have_result` (engine/bifrost/sweep.py `_blocking_checks`): pass when every blocking check in state["checks"] has result pass/fail. With no `checks` key it was FALSE (fail) in the code that made the run; since commit d45adc1 a seeded ticket (state has "seed", no "checks") returns None = not checked.
 - `left_stage` (`_never`, sweep.py VERIFY): always False. The row is still in the stage at the rung, so it has not left: fails at hour 4 of stage 4 (design: "not merged at +4 -> ESCALATED the Head and the P6 tester").
-- Time base: hours = (now - clock) // 3600; clock = newest event of the stage's clock kinds (rules/sweep.json: stage 3 BUILD_EXIT_CHECKED, stage 4 QA_PASSED), else the row's `since`. In the seeded db no such event exists, so clock = since = the old ledger row's own ts (seed.py lines 14-18).
+- Time base: hours = (now - clock) // 3600; clock = newest event of the stage's clock kinds (engine/rules/sweep.json: stage 3 BUILD_EXIT_CHECKED, stage 4 QA_PASSED), else the row's `since`. In the seeded db no such event exists, so clock = since = the old ledger row's own ts (seed.py lines 14-18).
 - Escalation line (sweep.py `_one_ticket`): `stage S, hour H: <verify> failed`, to the Head and the P6 tester, live to the Head. `missed:true` = the rung was made up late.
 - SEED-AGE = the failure exists only because of what the seed gave (no checks carried, or a clock not the real entry). REAL = the old ledger shows the ticket really stayed past what the rule asks.
 
 ## Run identified
-The 119-line file is a sweep of ag/handover/ledger-seed-before-d2-live-27-11.db (535 tickets, seed with old row time, md5 6fd28013), at a now between 27-11 16:33:34 and 17:25:06 Dubai (from tick hour 103 of 1046 and the not-missed hour 4 of 1584). The earlier shadow-sweep note of 27-11 describes a different, older scratch ledger (520 rows, 1 line), not this run.
+The 119-line file is a sweep of ag/handover/ledger-seed-before-d2-live-27-11.db (535 tickets, seed with old row time, md5 6fd28013), at a now between 27-11 16:33:34 and 17:25:06 Dubai (from tick hour 103 of 1046 and the not-missed hour 4 of 1584). The earlier shadow-sweep note of 27-11 describes a different, older scratch ledger (520 rows, 1 line), not this run. The scratch db and the sweep output file are not committed; the per-ticket rows below are the author's facts from reading them, not something a reader can re-run from this repo.
 
 ## Table
 Clock = since (Dubai). Old-ledger state read from `ledger.py list --json` 28-11 (ts of the row).
