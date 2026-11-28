@@ -52,7 +52,7 @@ Goal: the repo builds and tests the same way on every machine, with one Node ver
 New:
 - [x] P0-02 .gitignore (node_modules, __pycache__).
 - [x] P0-03 **Bifrost's own CI workflow** on Ubuntu (Python 3.x as pinned in the workflow, the pinned Node from .nvmrc, `npm ci --ignore-scripts`, run_tests.py; pinning an exact newest Python version is not done).
-- [ ] P0-04 the builder runs the full engine suite once before the PR; Bifrost CI runs it otherwise; no other hand-runs (agents run only named modules via loadgate -p 70). Ruling: the Specialist 28-11 07:05, on the reader's read: plan line 44 wins over the design text.
+- [x] P0-04 the builder runs the full engine suite once before the PR; Bifrost CI runs it otherwise; no other hand-runs (agents run only named modules via loadgate -p 70). Ruling: the Specialist 28-11 07:05, on the reader's read: plan line 44 wins over the design text.
 - [x] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
 - [x] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
 **New task: choose and pin one Node version** (Wanda chooses, one line to Alan): recorded in `.nvmrc` and package.json `engines`; installed on the Mac, the tower and every lead box, and used by CI.
@@ -67,10 +67,10 @@ Goal: one append-only event ledger, one writer (Dum-E), nothing lost in an outag
 - [x] P1-01 Reused: db.py, replay.py (as is); migrations, envelope.py, roles.py, ledger.py (changes); TOWER dume_consumer.py, dume_queue.py, dume_client.py, gh_shared.py, dume_watch.py; WIP x-ir2, m-ir8 (set to 10 min), y-ir16 (untested: run their tests first).
 New:
 - [ ] P1-02 migration 0008 (states 0-6 + Reverted after release, Rework and hold sub-states, event id = source + source id UNIQUE, per-ticket seq, inbox table, new roles).
-- [ ] P1-03 event fields of the design (actor from login, Dubai time, result, evidence, OUTSIDE_PIPELINE; check results also carry run id and finish time).
-- [ ] P1-04 compare-and-append.
-- [ ] P1-05 outbox (engine orders) and inbox (raw GitHub events) replayed in order.
-- [ ] P1-06 backup + checksum after each write.
+- [x] P1-03 event fields of the design (actor from login, Dubai time, result, evidence, OUTSIDE_PIPELINE; check results also carry run id and finish time).
+- [x] P1-04 compare-and-append.
+- [x] P1-05 outbox (engine orders) and inbox (raw GitHub events) replayed in order.
+- [x] P1-06 backup + checksum after each write.
 - [ ] P1-07 hourly self-check (recompute and compare).
 - [ ] P1-08 queue older than 15 min alerts Wanda.
 - [ ] P1-09 **Delete the code for old engine log versions** (legacy hashes, MIGRATED, old envelope shapes): the ledger is rebuilt.
