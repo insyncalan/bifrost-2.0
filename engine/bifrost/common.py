@@ -1,14 +1,18 @@
 """What every module shares and the engine used to hold: the refusal, the stage names, the gate order and the fallback numbers.
 The engine itself is the XState machine (xstate/), generated from the nine ruleset files; the old Python engine.py is in archive/engine-py-24-11/ (kept, not deleted).
 The numbers below are only the fallback for a name a gate file does not carry (the gate files win: scheduler.file_timers, xstate/generate.mjs)."""
+import json
+from pathlib import Path
+
 from .roles import ROLES  # noqa: F401  (re-exported: the roles are Wanda's roles.py)
 
-# Folded 24-11 (Alan, Wanda M17922): old 5 "Reads passed" and old 6 "Merge ready" are ONE stage, id 5 "Ready to merge". Id 6 is retired, never reused;
-# Renumbered 24-11 (Human, via Wanda M18014): 0 Backlog, 1 Ready to build, 2 Building, 3 PR open, 4 In reads, 5 Ready to merge, 6 Merged, 7 Released: eight stages, no hole.
+# The stage names are read from rules/transitions.json (the one list, design v2.0), never typed here again: 0 Backlog, 1 Ready for Build, 2 Build, 3 QA,
+# 4 Ready to Merge (4R Rework is stage 4, not an id of its own), 5 Merged, 6 Released. A stage that file does not carry shows as "no such stage".
 # The old ledger's ids (0 to 8, with 5 and 6 apart, 7 Merged, 8 Released) are kept on the IMPORT side only (importer.py, the MIGRATED event): see OLD_STAGE_NAMES.
-STAGE_NAMES = {0: "Backlog", 1: "Ready to build", 2: "Building", 3: "PR open", 4: "In reads", 5: "Ready to merge", 6: "Merged", 7: "Released"}
+_STATES = json.loads((Path(__file__).resolve().parent.parent.parent / "rules" / "transitions.json").read_text())["states"]
+STAGE_NAMES = {int(k): v.split(" ", 1)[1] for k, v in _STATES.items() if k.isdigit()}
 OLD_STAGE_NAMES = {0: "Ticket review", 1: "Not started", 2: "Building", 3: "PR open", 4: "In reads", 5: "Reads passed", 6: "Merge ready", 7: "Merged", 8: "Released"}
-RETIRED_STAGES = ()      # the id 6 retired by the fold is reused (Merged) since the renumber
+RETIRED_STAGES = ()
 GATE_ORDER = ("LINT", "BUILDER", "CI_SCAN", "PT_MAP_CI", "READ", "MERGE_ARGOS", "DONE", "TAG")
 CONFIG = {
     "required_checks": ["Tests passed", "bifrost-point-map", "bifrost-closes-guard", "bifrost-test-exists", "nocards"],

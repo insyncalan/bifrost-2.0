@@ -1,7 +1,7 @@
 """The fold that derives a ticket row from its events, and the rebuild check (item 1.5).
 
 SCAFFOLD: the event vocabulary here is the minimum a rebuild test needs (`set` merges fields into the snapshot, `flag`
-sets a flag, a to_state of S0 to S4 moves the stage; S5 to S7 never do: 6.8, only the engine derives 5 from the evidence). The real state engine (item 1.8) replaces `apply_to_row`; the rebuild test
+sets a flag, a to_state of S0 to S3 moves the stage; S4 to S6 never do: 6.8, only the engine derives 4 from the evidence). The real state engine (item 1.8) replaces `apply_to_row`; the rebuild test
 does not change because it only needs: the same events, folded in seq order, give the same rows.
 No clock is read anywhere in this file: every time comes from the event (`ts`), so replay is independent of when it runs.
 """
@@ -10,10 +10,10 @@ import json
 from .common import frozen_at, view
 from .db import canon
 
-# Stage number of a state name (stages 0 to 7 of the design since the renumber of 24-11); a state not listed here keeps the stage it had.
-STAGE_OF = {"S0": 0, "S1": 1, "S2": 2, "S3": 3, "S4": 4, "S5": 5, "S6": 6, "S7": 7}
-HELD_FROM = 5      # 6.8: stage 5 (Ready to merge) and above are never set from a to_state
-TO_STATE_NO_PROOF = ("held below 5: to_state %s is no proof of stage %d; stage 5 needs a read APPROVE by a non-author reader on the exact head, "
+# Stage number of a state name (stages 0 to 6 of design v2.0, rules/transitions.json); a state not listed here keeps the stage it had.
+STAGE_OF = {"S0": 0, "S1": 1, "S2": 2, "S3": 3, "S4": 4, "S5": 5, "S6": 6}
+HELD_FROM = 4      # 6.8: stage 4 (Ready to Merge) and above (5 Merged, 6 Released) are never set from a to_state
+TO_STATE_NO_PROOF = ("held below 4: to_state %s is no proof of stage %d; stage 4 needs a read APPROVE by a non-author reader on the exact head, "
                      "Tests passed success on that head and the gate 0-4 evidence, which only the engine derives (6.8)")
 
 
@@ -29,7 +29,7 @@ def apply_to_row(row, ticket, event, ts, to_state):
         snap[k] = v
     for k, v in (event.get("flag") or {}).items():
         flags[k] = v
-    if to_state is not None and to_state in STAGE_OF and STAGE_OF[to_state] >= HELD_FROM:      # 6.8 (Wanda 12:02): a to_state is no proof; the row stays below 5 and says what is missing
+    if to_state is not None and to_state in STAGE_OF and STAGE_OF[to_state] >= HELD_FROM:      # 6.8: a to_state is no proof; the row stays below 4 and says what is missing
         blocked = TO_STATE_NO_PROOF % (to_state, STAGE_OF[to_state])
     elif to_state is not None and to_state in STAGE_OF:
         blocked = None

@@ -19,7 +19,7 @@ def make_events(seed=1, tickets=20, per_ticket=130):
             ts += rnd.randint(1, 600)
             roll = rnd.random()
             if roll < 0.18:                                  # a move: forward most of the time, a void back to S0 now and then
-                nxt = "S0" if rnd.random() < 0.12 else f"S{min(7, int(state[1]) + 1)}"
+                nxt = "S0" if rnd.random() < 0.12 else f"S{min(6, int(state[1]) + 1)}"
                 ev = {"kind": "MOVE"}
                 out.append(dict(ticket=t, event=ev, signed_by=rnd.choice(ROLES), order_ref=f"ORD-{n}-{i}", ts=ts, from_state=state, to_state=nxt))
                 state = nxt
