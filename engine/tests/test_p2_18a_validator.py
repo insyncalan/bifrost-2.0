@@ -150,6 +150,103 @@ class TestRowValidator(unittest.TestCase):
             probs = rowcheck.check_shipped(Path(d))
             self.assertEqual(len(probs), 3)
 
+    # P2-18a-1: pins for the survivors of the validator read (#239)
+    def test_transitions_unknown_effect_key_refused(self):
+        b = copy.deepcopy(TRANS)
+        b["rows"][2]["effect"]["zap"] = 1
+        one_line(self, rowcheck.check_transitions(b, "transitions.json"), "transitions.json", b["rows"][2]["id"], "effect: unknown key", '"zap"')
+
+    def test_transitions_row_not_an_object_refused(self):
+        b = copy.deepcopy(TRANS)
+        b["rows"][1] = "x"
+        self.assertEqual(rowcheck.check_transitions(b, "transitions.json"), ["transitions.json: row 2: not an object"])
+
+    def test_transitions_rows_not_a_list_refused_without_a_crash(self):
+        b = copy.deepcopy(TRANS)
+        b["rows"] = {"a": 1}
+        self.assertEqual(rowcheck.check_transitions(b, "transitions.json"), ["transitions.json: rows must be a list"])
+
+    def test_sweep_row_not_an_object_refused(self):
+        b = copy.deepcopy(SWEEP)
+        b["rungs"][1] = 5
+        self.assertEqual(rowcheck.check_sweep(b, "sweep.json"), ["sweep.json: row 2: not an object"])
+
+    def test_sweep_hour_of_wrong_type_refused(self):
+        for bad in ("2", True, 1.5, None, [2]):
+            with self.subTest(hour=bad):
+                b = copy.deepcopy(SWEEP)
+                b["rungs"][1]["hour"] = bad
+                one_line(self, rowcheck.check_sweep(b, "sweep.json"), "sweep.json", "row 2", "hour must be a whole number or an object of every and from")
+
+    def test_sweep_unknown_pass_key_refused(self):
+        b = copy.deepcopy(SWEEP)
+        b["rungs"][12]["action"]["pass"]["zap"] = 1
+        one_line(self, rowcheck.check_sweep(b, "sweep.json"), "sweep.json", "action.pass", "zap")
+
+    def test_sweep_pass_outcome_missing_key_refused(self):
+        b = copy.deepcopy(SWEEP)
+        del b["rungs"][12]["action"]["pass"]["escalate"]
+        one_line(self, rowcheck.check_sweep(b, "sweep.json"), "sweep.json", "action.pass", "missing key escalate")
+
+    def test_sweep_fail_outcome_missing_key_refused(self):
+        b = copy.deepcopy(SWEEP)
+        del b["rungs"][2]["action"]["fail"]["event"]
+        one_line(self, rowcheck.check_sweep(b, "sweep.json"), "sweep.json", "action.fail", "missing key event")
+
+    def test_true_is_no_whole_number(self):
+        b = copy.deepcopy(SWEEP)
+        b["rungs"][1]["stage"] = True
+        one_line(self, rowcheck.check_sweep(b, "sweep.json"), "sweep.json", "stage must be a whole number")
+        b = copy.deepcopy(SWEEP)
+        i = next(i for i, r in enumerate(b["rungs"]) if isinstance(r["hour"], dict))
+        b["rungs"][i]["hour"]["from"] = True
+        one_line(self, rowcheck.check_sweep(b, "sweep.json"), "sweep.json", "from must be a whole number")
+        b["rungs"][i]["hour"]["from"] = 1
+        b["rungs"][i]["hour"]["every"] = True
+        one_line(self, rowcheck.check_sweep(b, "sweep.json"), "sweep.json", "every must be a whole number")
+        b = copy.deepcopy(QA)
+        b["size"]["S"] = True
+        one_line(self, rowcheck.check_qa(b, "qa.json"), "qa.json", "size", "S must be a whole number")
+
+    def test_every_required_key_is_required(self):
+        for k in rowcheck.TRANS_TOP:
+            with self.subTest(file="transitions", key=k):
+                b = copy.deepcopy(TRANS)
+                del b[k]
+                one_line(self, rowcheck.check_transitions(b, "transitions.json"), f"missing key {k}")
+        for k in rowcheck.SWEEP_TOP:
+            with self.subTest(file="sweep", key=k):
+                b = copy.deepcopy(SWEEP)
+                del b[k]
+                one_line(self, rowcheck.check_sweep(b, "sweep.json"), f"missing key {k}")
+        for k in rowcheck.SWEEP_RUNG:
+            with self.subTest(file="sweep rung", key=k):
+                b = copy.deepcopy(SWEEP)
+                del b["rungs"][1][k]
+                self.assertIn(f"missing key {k}", " ".join(rowcheck.check_sweep(b, "sweep.json")))
+        for k in rowcheck.QA_TOP:
+            with self.subTest(file="qa", key=k):
+                b = copy.deepcopy(QA)
+                del b[k]
+                one_line(self, rowcheck.check_qa(b, "qa.json"), f"missing key {k}")
+        for k in rowcheck.QA_SIZE:
+            with self.subTest(file="qa size", key=k):
+                b = copy.deepcopy(QA)
+                del b["size"][k]
+                one_line(self, rowcheck.check_qa(b, "qa.json"), "size", f"missing key {k}")
+        for k, (_, req) in rowcheck.TRANS_ROW.items():
+            with self.subTest(file="transitions row", key=k):
+                b = copy.deepcopy(TRANS)
+                del b["rows"][2][k]
+                one_line(self, rowcheck.check_transitions(b, "transitions.json"), f"missing key {k}")
+
+    def test_check_file_unreadable_says_cannot_be_read(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "qa.json"
+            p.mkdir()
+            self.assertEqual(rowcheck.check_file(p), ["qa.json: cannot be read"])
+
 
 if __name__ == "__main__":
     unittest.main()
