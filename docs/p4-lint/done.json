@@ -48,7 +48,7 @@
    "checked": {
     "head": "77ceb79 (main)",
     "at": "28-11 05:00 Dubai",
-    "output": "read-only done-check on main 77ceb79 by the Tech lead (Cap), exit 0; 4 tests OK (checked 23743cb9)"
+    "output": "read-only done-check on main 77ceb79 by the Tech lead (Cap), exit 0; 4 tests OK (checked 23743cb9); LIMIT: clauses are covered by the 15 fixture bodies (EXPECTED.tsv) and the shape and list tests; no test beyond the 15 bodies."
    }
   },
   {
