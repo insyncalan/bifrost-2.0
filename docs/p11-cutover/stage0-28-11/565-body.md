@@ -33,6 +33,8 @@ Size: the FDE counts the diff before the PR; over 5 test files or about 400 line
 | AP1 | After the build step the scan also reads the built pages. | 2 built files read: `src/clark/page/page.html`, `src/clark/page/page-view.html`; 0 left unread | no layout | no layout | `ci_scan.py:262`; `.gitignore:21-22`; `scan.yml:41-81` | NEW: tests/test_ci_scan_built_pages_565.py::test_the_scan_reads_both_built_pages |
 | AP2 | A secret or listed word in a built page is refused and never printed. | exit 1; report holds neither the planted secret nor the word | no layout | no layout | `ci_scan.py:432-435`; `tests/test_ci_scan.py:152`, `:164` (source-file versions of this check) | NEW: ...::test_a_secret_in_a_built_page_is_not_printed, ...::test_a_listed_word_in_a_built_page_is_refused_and_not_printed |
 | AP3 | Clean pages pass; a missing or unreadable page is not a pass. | clean: exit 0; missing or unreadable: exit 2 or 1, never 0 | no layout | no layout | `ci_scan.py:432-435` | NEW: ...::test_clean_built_pages_pass, ...::test_a_missing_built_page_is_not_a_pass |
+| AP4 | Without the option the scan behaves as before; the source-file tests stay green. | 0 edits to `tests/test_ci_scan.py`; source-file tests green | no layout | no layout | `tests/test_ci_scan.py:152`, `:164`; `.github/CODEOWNERS:8` | tests/test_ci_scan.py::test_a_secret_is_refused_and_not_printed |
+| AP5 | The scan workflow builds the pages before the built-page scan and still runs the scan from the base branch. | `python3 dev/tools/build_page.py` before the scan step; `trusted/` path kept | no layout | no layout | `scan.yml:41-81`, `:79`; `tests.yml:270` | NEW: tests/test_ci_scan_built_pages_565.py::test_the_scan_workflow_builds_before_scanning_built_pages, ...::test_the_scan_workflow_still_runs_the_scan_from_the_base_branch |
 
 ## Words
 
@@ -52,15 +54,15 @@ Guarded: yes. CODEOWNERS on origin/main ece39f7b9 lists `/.github/` (`:4`), `/de
 
 1. How do the built pages reach the scan: a build step added to `scan.yml` plus a new option of `ci_scan.py` reading the 2 built files outside git, or the scan moved into `tests.yml` after its build? owner: Human; ruling: open, goes to the Human (Head 28-11 05:51: the owner question tab, through the AI lead). Recommended: the scan runs in `scan.yml` after a build step, with a new option of `ci_scan.py` that reads the 2 built files outside git (the scan stays the one place; guarded file, two critical reads).
 2. Is the built-page scan a required check that blocks a pull request, like the scan today? owner: Human; ruling: open, goes to the Human (Head 28-11 05:51: the owner question tab, through the AI lead). Recommended: yes, required and blocking, like the scan today, once it has run clean for a week; advisory until then.
-3. Epic/child: none named on the ticket; not an epic, no children (NOT CHECKED on the board). Recommended: none named: a single row, no children (NOT CHECKED on the board).
+3. Epic/child: none named on the ticket; not an epic, no children (NOT CHECKED on the board). owner: Head; ruling: open. Recommended: none named: a single row, no children (NOT CHECKED on the board).
 
 ## Definition of done
 
 DoD-1 | AP1: the scan reads both built pages | `python3 dev/run_tests.py tests/test_ci_scan_built_pages_565.py::test_the_scan_reads_both_built_pages` passes (NEW)
-DoD-2 | AP2: secret or listed word in a built page refused and not printed | the two AP2 tests pass (NEW)
-DoD-3 | AP3: clean pages pass, missing or unreadable is not a pass | the AP3 tests pass (NEW)
-DoD-4 | existing scan tests unchanged | `tests/test_ci_scan.py` passes with 0 edits to that file (`git diff origin/main -- tests/test_ci_scan.py` is empty)
-DoD-5 | the workflow builds before the built-page scan | `grep -n build_page .github/workflows/scan.yml` shows the build line before the scan line (or the move into `tests.yml`, per the ruling)
+DoD-2 | AP2: secret or listed word in a built page refused and not printed | tests/test_ci_scan_built_pages_565.py::test_a_secret_in_a_built_page_is_not_printed and tests/test_ci_scan_built_pages_565.py::test_a_listed_word_in_a_built_page_is_refused_and_not_printed (NEW)
+DoD-3 | AP3: clean pages pass, missing or unreadable is not a pass | tests/test_ci_scan_built_pages_565.py::test_clean_built_pages_pass and tests/test_ci_scan_built_pages_565.py::test_a_missing_built_page_is_not_a_pass (NEW)
+DoD-4 | AP4: existing scan tests unchanged, 0 edits to `tests/test_ci_scan.py` (`git diff origin/main -- tests/test_ci_scan.py` is empty) | tests/test_ci_scan.py::test_a_secret_is_refused_and_not_printed
+DoD-5 | AP5: the workflow builds before the built-page scan (`grep -n build_page .github/workflows/scan.yml` shows the build line before the scan line, or the move into `tests.yml`, per the ruling) | tests/test_ci_scan_built_pages_565.py::test_the_scan_workflow_builds_before_scanning_built_pages (NEW)
 
 Each new test fails when its change is reverted. Tests and Scan are green on the merged head; the Product Manager writes the done-check naming the merged head.
 

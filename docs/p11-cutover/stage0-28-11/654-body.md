@@ -37,7 +37,7 @@ All 10 cases are manual review checks with NEW names (no repo test; evidence is 
 |---|---|---|---|---|---|---|
 | AP1 | Part A reads the whole core set and the list shows it | 13 files, 19,667 lines at ece39f7b9; 8 to 10 readers; units at most 2,500 lines | no layout | no layout | row text, Plan A | BY EYE (count the 13 file names in the list) |
 | AP2 | Part C measures and does not guess | 3 measurements, each with number, unit, command; page size against 1.7 MB | no layout | no layout | row text, Plan C; `dev/tools/perf_baseline.py` | BY EYE + the commands on the issue |
-| AP3 | Output is one ranked list on this issue | file:line, severity, one-line fix per entry | no layout | no layout | row text, Output | BY EYE |
+| AP3 | Output is one ranked list on this issue | 1 list; per entry 1 file:line, severity "HIGH", "MEDIUM" or "LOW", 1 one-line fix | no layout | no layout | row text, Output | BY EYE |
 | AP4 | Unproved findings are dropped | each HIGH re-read by 1 fresh reader (Head ruling, Open question 3) | no layout | no layout | row text, Output | BY EYE |
 | AP5 | The review follows the row's rules | read-only; no tests under a load hold; 0 secrets or client names | no layout | no layout | row text, Rules | `git diff origin/main --stat` empty |
 | AP6 | Spend stays inside the agreed figure; nothing starts before the answer | estimate 1.7 to 2.4M tokens, cap one lead-day; 0 agents before Open question 1 | no layout | no layout | row text, Rules | BY EYE (the ruling on the row) |
@@ -67,12 +67,12 @@ Guarded: no. The plan changes no file. CODEOWNERS on ece39f7b9 lists none of the
 
 ## Definition of done
 
-DoD-1 | AP1: all 13 core files are named in the ranked list | BY EYE: count the 13 file names in the list (cases 1, 2)
-DoD-2 | AP2: 3 measurements on the issue with number, unit, command | BY EYE: each has a command that can be re-run (cases 3 to 5)
-DoD-3 | AP3: one ranked list, each entry with file:line, severity, one-line fix | BY EYE (cases 6, 7)
-DoD-4 | AP4: each HIGH entry has a "re-read by a fresh reader" line; others say "not re-read" | BY EYE (case 8)
-DoD-5 | AP5: 0 repo files changed | `git diff origin/main --stat` for the row's work is empty (case 9)
-DoD-6 | AP6: the Human's go and figure are on the row before any agent started | BY EYE: ruling comment time earlier than the first agent (case 10)
+DoD-1 | AP1: all 13 core files are named in the ranked list | NOT CHECKABLE HERE: review row, no mock-up or screenshot exists; a human counts the 13 file names in the list (cases 1, 2)
+DoD-2 | AP2: 3 measurements on the issue with number, unit, command | NOT CHECKABLE HERE: review row, no mock-up or screenshot exists; a human re-runs each command on the issue (cases 3 to 5)
+DoD-3 | AP3: one ranked list, each entry with file:line, severity, one-line fix | NOT CHECKABLE HERE: review row, no mock-up or screenshot exists; a human reads the list (cases 6, 7)
+DoD-4 | AP4: each HIGH entry has a "re-read by a fresh reader" line; others say "not re-read" | NOT CHECKABLE HERE: review row, no mock-up or screenshot exists; a human reads the list (case 8)
+DoD-5 | AP5: 0 repo files changed | NOT CHECKABLE HERE: no test file exists for a review row; the output of `git diff origin/main --stat` for the row's work is empty (case 9)
+DoD-6 | AP6: the Human's go and figure are on the row before any agent started | NOT CHECKABLE HERE: review row, no mock-up or screenshot exists; a human compares the ruling comment time with the first agent (case 10)
 
 Not checked: nothing was built or run for this plan.
 

@@ -51,15 +51,15 @@ Guarded: no. Nothing is touched by this row; later work is page CSS and JSX. `.g
 
 ## Open questions
 
-1. When is the phone work scheduled, if ever? owner: Human. Proposed ruling (Product Manager to confirm): not scheduled; the row stays Idea, low in the backlog.
-2. Do phone checks stay out of every Done-when meanwhile? Answered by the row: the Human, 29-10-2026, "every phone check in any Done-when is not required".
-3. Epic/child links: none named in the row; not an epic, no children (NOT CHECKED on the board). Recommended: none named: treat it as a single row, no children, and say NOT CHECKED until the board is read.
+1. When is the phone work scheduled, if ever? owner: Human; ruling: open. Proposed (Product Manager to confirm): not scheduled; the row stays Idea, low in the backlog.
+2. Do phone checks stay out of every Done-when meanwhile? owner: Human; ruling: the Human, 29-10-2026, "every phone check in any Done-when is not required" (answered by the row text).
+3. Epic/child links: none named in the row; not an epic, no children (NOT CHECKED on the board). owner: Head; ruling: open. Recommended: none named: treat it as a single row, no children, and say NOT CHECKED until the board is read.
 
 ## Definition of done
 
-DoD-1 | AP1: laptop widths 1400 and 900 are the target; `git grep -n "1400, 900" origin/main -- tests` shows the laptop widths and cases 2 and 10 return 0 phone requirements | command + named fact
-DoD-2 | The two existing phone rules stay: `git show origin/main:src/clark/page/src/edit/edit.css | grep -n "max-width: 480px"` and the same for `shell.css` with 560px each return 1 or more lines | command
-DoD-3 | The row changes no file: `git diff origin/main --stat` for the row's work is empty | command
+DoD-1 | AP1: laptop widths 1400 and 900 are the target; `git grep -n "1400, 900" origin/main -- tests` shows the laptop widths and cases 2 and 10 return 0 phone requirements | NOT CHECKABLE HERE (no repo test file; command check, names NEW: check-165-laptop-widths-1400-900, check-165-no-phone-width-required-in-tests, check-165-other-dods-no-phone)
+DoD-2 | The two existing phone rules stay: a grep for max-width 480px in edit.css and for max-width 560px in shell.css on origin/main each return 1 or more lines | NOT CHECKABLE HERE (no repo test file; command check, names NEW: check-165-edit-css-480-rule, check-165-shell-css-560-rule)
+DoD-3 | The row changes no file: `git diff origin/main --stat` for the row's work is empty | NOT CHECKABLE HERE (no repo test file; command check, name NEW: check-165-no-code-diff)
 DoD-4 | AP2 to AP4: built only when the Human schedules the row | NOT CHECKABLE HERE (not scheduled)
 
 This row stays in the backlog. It is done only when the Human schedules it and the points are built, or when the Human closes it.

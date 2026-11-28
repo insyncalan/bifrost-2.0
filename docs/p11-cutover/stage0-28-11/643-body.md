@@ -32,12 +32,12 @@ Cases 1, 2, 9, 10 are manual checks (a ruling or a note, no repo test; evidence 
 
 Held: the points are the row's own statements and cannot be built or tested until the Human lifts the park.
 
-| # | What must be true | Exact value | Source | Test |
-|---|---|---|---|---|
-| AP1 | While parked, clark stores no API key in the keychain and nothing is built | 0 keys; 0 PRs | comment 7075100567; `src/clark/ai_providers.py:2-3` | cases 1, 2 |
-| AP2 | Held: a Claude API key is given and used for a direct Messages call | key only in the keychain; 1 new direct call | row body, paragraph 2 | cases 3, 4, 6, 7 |
-| AP3 | Held: an OpenAI API key is given for ask clark | key only in the keychain | row body, paragraph 2 | cases 5, 6, 7 |
-| AP4 | Held: low priority, after the subscription release | priority low; depends on #54 | row body, last paragraph | case 9 |
+| # | What must be true | Exact value | Widths | Source | Test |
+|---|---|---|---|---|---|
+| AP1 | While parked, clark stores no API key in the keychain and nothing is built | 0 keys; 0 PRs | no layout | comment 7075100567; `src/clark/ai_providers.py:2-3` | cases 1, 2 |
+| AP2 | Held: a Claude API key is given and used for a direct Messages call | 1 key, only in the keychain; 1 new direct call | no layout | row body, paragraph 2 | cases 3, 4, 6, 7 |
+| AP3 | Held: an OpenAI API key is given for ask clark | 1 key, only in the keychain | no layout | row body, paragraph 2 | cases 5, 6, 7 |
+| AP4 | Held: low priority, after the subscription release | priority low; depends on #54 | no layout | row body, last paragraph | case 9 |
 
 ## Words
 
@@ -61,10 +61,10 @@ Guarded: NOT CHECKED on ece39f7b9 (CODEOWNERS not re-read in this pass; the earl
 
 ## Definition of done
 
-DoD-1 | AP1: 0 keys stored by clark and 0 PRs while parked | check: `git log origin/main --oneline -S"keychain" -- src/clark/ai_providers.py` shows no key-store change, and the board shows Not started
+DoD-1 | AP1: 0 keys stored by clark and 0 PRs while parked (`git log origin/main --oneline -S"keychain" -- src/clark/ai_providers.py` shows no key-store change, and the board shows Not started) | NOT CHECKABLE HERE (parked, no repo test; manual command check, names park-643-no-key-stored and park-643-no-code-diff)
 DoD-2 | AP2: Claude API key route | NOT CHECKABLE HERE (parked; when un-parked: tests of cases 3, 4, 6, 7 pass)
 DoD-3 | AP3: OpenAI API key route | NOT CHECKABLE HERE (parked; when un-parked: tests of cases 5, 6, 7 pass)
-DoD-4 | AP4: row stays low priority | check: the board/ledger priority field reads low
+DoD-4 | AP4: row stays low priority (the board/ledger priority field reads low) | NOT CHECKABLE HERE (parked, no repo test; manual board read, name park-643-priority-low-note)
 
 Signed: AI lead
 

@@ -33,10 +33,12 @@ Cases 6, 7, 10, 11 name NEW tests to write (none on main). The others are existi
 
 | # | What must be true | Exact value | Source | Test |
 |---|---|---|---|---|
-| AP1 | `docs/public/README.md` exists on main as a plain file, starting `# clark`, with the run commands, the `## Licence` heading and none of the 3 old phrases | 1 file; first line `# clark`; 0 of the 3 phrases | cases 1 to 5 | cases 1 to 5 |
-| AP2 | It carries the zip README's Python and Chrome sentence word for word | 1 sentence, unchanged | case 6 | case 6 |
-| AP3 | It holds no ISO date and no link to a file that is not in the public copy | 0 dates; 0 links | case 7 | case 7 |
-| AP4 | The publishing tool takes it as the snapshot's `README.md`, refuses a linked one, and is itself unchanged | tool diff 0 lines | cases 8 to 11 | cases 8 to 11 |
+| AP1 | `docs/public/README.md` exists on main as a plain file, starting `# clark`, with none of the 3 old phrases | 1 file; first line `# clark`; 0 of the 3 phrases | cases 1, 2, 5 | cases 1, 2, 5; no layout |
+| AP2 | It carries the zip README's Python and Chrome sentence word for word | 1 sentence, unchanged | case 6 | case 6; no layout |
+| AP3 | It holds the run commands `python3 dev/run_tests.py` and `python3 -m clark --demo`, the `## Licence` heading and `LICENSE` | 2 commands; heading `## Licence` | cases 3, 4 | cases 3, 4; no layout |
+| AP4 | It holds no ISO date and no link to a file that is not in the public copy | 0 dates; 0 links | case 7 | case 7; no layout |
+| AP5 | The publishing tool takes it as the snapshot's `README.md` and refuses a linked one | 1 snapshot `README.md` equal to the source bytes; 1 linked source refused | cases 8, 9 | cases 8, 9; no layout |
+| AP6 | The publishing tool and its test file are unchanged | tool diff 0 lines | cases 10, 11 | cases 10, 11; no layout |
 
 ## Words
 
@@ -61,9 +63,9 @@ Guarded path listed: `dev/tools/publish_public.py` and `tests/test_publish_publi
 
 ## Definition of done
 
-DoD-1 | `docs/public/README.md` is on main as a plain file starting `# clark` | `python3 dev/run_tests.py tests/test_publish_public.py -k test_the_real_public_readme_in_this_repo_is_plain` passes and does not skip
+DoD-1 | `docs/public/README.md` is on main as a plain file starting `# clark` | tests/test_publish_public.py::ThePublicReadme::test_the_real_public_readme_in_this_repo_is_plain passes and does not skip
 DoD-2 | the file holds the Python 3.9 and Chrome sentence | tests/test_public_readme_740.py::test_public_readme_has_the_python_and_chrome_sentences_of_the_zip_readme passes (NEW)
-DoD-3 | the file keeps the run-tests and demo commands, `## Licence`, `LICENSE` | same command as DoD-1
+DoD-3 | the file keeps the run-tests and demo commands, `## Licence`, `LICENSE` | tests/test_publish_public.py::ThePublicReadme::test_the_real_public_readme_in_this_repo_is_plain passes and does not skip
 DoD-4 | no ISO date and no private-file link | tests/test_public_readme_740.py::test_public_readme_has_no_iso_date_and_no_link_to_a_private_file passes (NEW)
 DoD-5 | the snapshot README.md is the source bytes | tests/test_publish_public.py::ThePublicReadme::test_the_snapshots_readme_is_the_public_one_and_its_source_folder_is_absent passes
 DoD-6 | the tool is unchanged | `git diff origin/main --stat -- dev/tools/publish_public.py tests/test_publish_public.py` is empty, and tests/test_public_readme_740.py::test_publish_public_tool_is_unchanged_by_this_row passes (NEW)

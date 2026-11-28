@@ -57,9 +57,9 @@ Mutation sweep: owed (see Guarded). Priority and kind: the row is LOW and says n
 ## Words
 
 The refusal texts are printed by the tool to the person who publishes. The Product Manager's wording suggestions (comment 6492015192, 29-10) are the only candidates; none is in NEW-WORDS yet; the Head approved them 28-11 05:52 (below) and W1 and W2 must be registered in NEW-WORDS before the build:
-- W1 APPROVED (Head 28-11 05:52), register in NEW-WORDS before the build: "a person's name written in disguise (encoded, reversed or with look-alike letters). Search the file for odd-looking text and replace it with neutral wording" 
-- W2 APPROVED (Head 28-11 05:52), register in NEW-WORDS before the build: "text hidden under more than four layers of encoding, so it can't be checked. Replace it with plain text."
-- W3 (reworded by the Head 28-11 05:52): "If a search for the name finds nothing, the name may still be hidden: read the file around any odd-looking text." APPROVED (a line for `docs/publishing-the-public-copy.md`, When a check refuses)
+- W1 APPROVED (Head 28-11 05:52), register in NEW-WORDS before the build: "a person's name written in disguise (encoded, reversed or with look-alike letters). Search the file for odd-looking text and replace it with neutral wording" [marker: NEEDS-HEAD-LINT-TOKEN]
+- W2 APPROVED (Head 28-11 05:52), register in NEW-WORDS before the build: "text hidden under more than four layers of encoding, so it can't be checked. Replace it with plain text." [marker: NEEDS-HEAD-LINT-TOKEN]
+- W3 (reworded by the Head 28-11 05:52): "If a search for the name finds nothing, the name may still be hidden: read the file around any odd-looking text." [marker: NEEDS-HEAD-LINT-TOKEN] APPROVED (a line for `docs/publishing-the-public-copy.md`, When a check refuses)
 
 ## Source of truth
 

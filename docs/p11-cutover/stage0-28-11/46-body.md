@@ -16,6 +16,16 @@ Facts on main (ece39f7b9, read): `schema.sql:19` keeps `layout ... CHECK (layout
 3. Keep the unused `spine` and `cover` values in the schema CHECK, or remove them? owner: Head; ruling: open. Recommended: leave them (no migration, no guarded-file change).
 4. If reversed one day: Spine and Boxed with a plain header, or the prototype's navy cover over every layout? owner: Product Manager; ruling: open (only if the hold is reversed). Recommended: Boxed only, as the Human decided 28-10; no design work while the hold stands.
 
+## Numbered points
+
+Held: the points are the row's own statements; AP3 is void while the hold stands.
+
+| # | What must be true | Exact value | Widths | Themes | Source | Test |
+|---|---|---|---|---|---|---|
+| AP1 | The row stays on hold: no build, no Settings layout cards, no `data-layout` marker | 0 PRs for this row; 0 layout cards in Settings | no layout | no layout | the Human's words of 28-10-2026 (comment of 28-10 16:48); `publish.py:23` | none, because the board is read by the Head |
+| AP2 | The report keeps one layout, Boxed, and the schema CHECK is unchanged | 1 layout drawn (Boxed); CHECK still lists 3 values at `schema.sql:19` | no layout | no layout | `schema.sql:19`; `store.py:132` | none, because the check is a git grep |
+| AP3 | Only if the hold is reversed: Settings shows 3 layout cards (Boxed, Health spine, Cover-led) saved with Undo, drawn on the dashboard and in the published file | 3 cards; 12 test cases below (cases 1 to 12); Spine stacked at 900 px, sticky at 1400 px | 1400 and 900 | light and dark, 4.5:1 text | Five items cases 1 to 12 (old readiness comment, brought up to the current Dashboard) | cases 1 to 12 (all NEW names) |
+
 ## Words
 
 No words are written by this row now (on hold). If it is ever un-held, the three layout card names (Boxed, Health spine, Cover-led) and their Undo text are new words and go to the Head for approval before the build.
@@ -28,8 +38,8 @@ No words are written by this row now (on hold). If it is ever un-held, the three
 
 ## Definition of done
 
-DoD-1 | AP1: the row stays on hold with no build and 0 PRs | check: the board/ledger shows Backlog low, and no open PR names this row
-DoD-2 | AP2: the report keeps one layout, Boxed | check: `git grep -n "'boxed','spine','cover'" origin/main -- src/clark/schema.sql` still shows the CHECK unchanged (no migration)
+DoD-1 | AP1: the row stays on hold with no build and 0 PRs; the board/ledger shows Backlog low and no open PR names this row | NOT CHECKABLE HERE (a board and PR read by the Head, no test file; PR state NOT CHECKED, no gh)
+DoD-2 | AP2: the report keeps one layout, Boxed; `git grep -n "'boxed','spine','cover'" origin/main -- src/clark/schema.sql` still shows the CHECK unchanged (no migration) | NOT CHECKABLE HERE (a git grep on origin/main, no test file)
 DoD-3 | AP3: if un-held, cases 1 to 12 below pass as tests | NOT CHECKABLE HERE (on hold)
 
 Signed: AI lead
@@ -59,6 +69,6 @@ All 12 test names are NEW (none exist on main; names not read as existing). Case
 
 The two alternatives to Boxed (standard), chosen in Settings.
 Done when: to be written at the readiness check, before the build starts.
-Original sizing: M; review: Light. Team: lead team (Human, 28-10-2026: "team will be the two named leads"; the Head may rebalance).
+Original sizing: M; review: Light. Team: a named lead (Human, 28-10-2026: "team will be the two named leads"; the Head may rebalance).
 From: BRD FR-4. Filed by the Product Manager, 28-10-2026.
 (Comments, 14, are kept in 46-orig.md: readiness check, partial branch and PR #49 reviews, the Human's hold decision of 28-10 16:48, the AI lead's review of 29-10 asking for a rebuild on the current Dashboard.)

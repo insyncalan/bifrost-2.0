@@ -33,10 +33,14 @@ Cases 1 is a named test on the branch (read by the reader 31-10, not on main, no
 
 | # | What must be true | Exact value | Widths | Themes | Source | Test |
 |---|---|---|---|---|---|---|
-| AP1 | Client page drafts an email for one or ticked items | 3 actions: Copy for Outlook, Copy as text, Open in mail app | NOT CHECKED (to set) | NOT CHECKED (to set) | ticket text, BRD FR-94/95 | cases 2-5 |
-| AP2 | No hidden row, internal note or team address in any draft | 0 of the 3 | n/a | n/a | ticket text | case 1 |
-| AP3 | Contact address passes the client checks | exact domain and subdomain refused | n/a | n/a | `draft_email.py:209` (main) | cases 7-10 |
-| AP4 | A draft never changes clark | 0 store writes | n/a | n/a | ticket text | case 11 |
+| AP1 | Client page drafts an email for one or ticked items | 3 actions: Copy for Outlook, Copy as text, Open in mail app (mail app only at 2000 characters or fewer) | 1400 and 900 (the standard pair; other widths NOT CHECKED, the Product Manager names them) | NOT CHECKED (to set) | ticket text, BRD FR-94/95 | cases 2-5 |
+| AP2 | No hidden row, internal note or team address in any draft | 0 of the 3 | no layout | no layout | ticket text | case 1 |
+| AP3 | Contact address passes the client checks | 2 forms refused: the exact own domain and a subdomain of it; 1 more check: no line break or hidden character in the contact name | no layout | no layout | `src/clark/draft_email.py:209` (main) | cases 7-10 |
+| AP4 | A draft never changes clark | 0 store writes | no layout | no layout | ticket text | case 11 |
+| AP5 | The visible words (button names, empty-state lines) are approved before a build | 1 word list approved by the Product Manager | no layout | no layout | `## Words` below | none, because the approval is a comment |
+| AP6 | The published page is checked by eye at the widths and themes the Product Manager names | screenshots at 1400 and 900 px, in the themes named | 1400 and 900 | NOT CHECKED (to set) | Product Manager names them | none, because it is by eye |
+| AP7 | The hold of 28-10 is lifted by a Human comment on the ticket before any build | 1 Human comment on the ticket (id named in the PR) | no layout | no layout | Human 28-10-2026 hold comment; Open questions 1 | none, because it is a comment |
+| AP8 | The published file builds and passes the build check | 0 build check failures | no layout | no layout | ticket text | case 12 |
 
 ## Words
 
@@ -45,24 +49,26 @@ The visible words (button names, empty-state lines) are not listed in the ticket
 ## Source of truth
 
 - Ticket text and the 28-10 hold comment (Human), the 31-10 reader comment (MEDIUM: hold not lifted on the ticket; own_domains has no screen; LOW: exact-match domain, line breaks in name).
-- Code read on origin/main ece39f7b9: `src/clark/draft_email.py` (header, `is_outside` :209), `.github/CODEOWNERS`.
+- Code read on origin/main ece39f7b9: `src/clark/draft_email.py` (header, `src/clark/draft_email.py:209` `is_outside`), `.github/CODEOWNERS`.
 - Not checked: the branch code and tests, BRD FR-94/95, tickets 39, 43, 49, 50 state, any test run.
 
 ## Open questions
 
-1. Is the hold of 28-10 lifted for the client? owner: Human. The ticket has no un-hold; the branch cites "the owner, 31-10-2026". Recommended: the Human writes one line on the ticket lifting or keeping the hold.
-2. Answer on ticket 49 (a dependency named in the ticket): what is it and is it given? owner: Human. NOT CHECKED. Recommended: the Human or the Product Manager reads ticket 49 and writes what it gives on this ticket; until then the dependency stays open and NOT CHECKED.
-3. Reader findings of 31-10 (own_domains screen, subdomain match, line break in name): fix in this ticket (cases 8-10) or file as Tech Debt? owner: Product Manager. Recommended: fix in this ticket, they guard client output.
-4. Which AI lead holds it now (ticket named the named lead team)? owner: Head. Recommended: the Head names the lead team when he lifts the hold; the body keeps 'lead team' until then.
+1. Is the hold of 28-10 lifted for the client? owner: Human; ruling: open. The ticket has no un-hold; the branch cites "the owner, 31-10-2026". Recommended: the Human writes one line on the ticket lifting or keeping the hold.
+2. Answer on ticket 49 (a dependency named in the ticket): what is it and is it given? owner: Human; ruling: open. NOT CHECKED. Recommended: the Human or the Product Manager reads ticket 49 and writes what it gives on this ticket; until then the dependency stays open and NOT CHECKED.
+3. Reader findings of 31-10 (own_domains screen, subdomain match, line break in name): fix in this ticket (cases 8-10) or file as Tech Debt? owner: Product Manager; ruling: open. Recommended: fix in this ticket, they guard client output.
+4. Which AI lead holds it now (the ticket named a team)? owner: Head; ruling: open. Recommended: the Head names the lead team when he lifts the hold; the body keeps 'lead team' until then.
 
 ## Definition of done
 
-DoD-1 | the hold is lifted by a Human comment on the ticket | check: the comment exists (id named in the PR)
-DoD-2 | cases 1-12 pass | `python3 dev/run_tests.py` for the named tests, all green
-DoD-3 | no draft carries a hidden row, internal note or team address | case 1 test green
-DoD-4 | the published file builds | `build_page --check` OK
-DoD-5 | the words are approved | Product Manager APPROVE naming the word list
-DoD-6 | by eye on the published page at the widths and themes the Product Manager names | NOT CHECKABLE HERE (UI; evidence: screenshots)
+DoD-1 | AP1: the client page drafts an email for one item and for ticked items, with Copy for Outlook, Copy as text and the mail-app limit | NOT CHECKABLE HERE (tests are NEW and their file is not written yet: test_client_email_one_item_and_ticked_set, test_client_email_copy_for_outlook, test_client_email_copy_as_text, test_client_email_mailto_limit)
+DoD-2 | AP2: no draft carries a hidden row, internal note or team address | NOT CHECKABLE HERE (the test is on the branch, its file is not read here: test_no_kind_item_or_set_of_items_puts_a_hidden_row_an_internal_note_or_a_team_address_in_an_email)
+DoD-3 | AP3: the contact address passes the client checks | NOT CHECKABLE HERE (tests are NEW and their file is not written yet: test_client_contact_own_domain_refused, test_client_contact_subdomain_of_own_domain, test_client_contact_name_no_line_break, test_own_domains_has_a_screen)
+DoD-4 | AP4: a draft changes nothing in clark | NOT CHECKABLE HERE (the test is NEW and its file is not written yet: test_client_email_never_writes_to_the_store)
+DoD-5 | AP5: the words are approved | NOT CHECKABLE HERE (a Product Manager APPROVE comment naming the word list, no test file)
+DoD-6 | AP6: by eye on the published page at the widths and themes the Product Manager names | NOT CHECKABLE HERE (UI; evidence: screenshots)
+DoD-7 | AP7: the hold is lifted by a Human comment on the ticket | NOT CHECKABLE HERE (the comment exists, its id is named in the PR; no test file)
+DoD-8 | AP8: the published file builds (`build_page --check` OK) | NOT CHECKABLE HERE (the test is NEW and its file is not written yet: test_build_page_check_with_client_email)
 
 Signed: AI lead
 
@@ -71,6 +77,6 @@ Signed: AI lead
 > The client can draft an email to the project contact about one item or a set of ticked items (BRD FR-94, FR-95). The same builder as the editor's, run inside the published page: no server, no model, nothing leaves the page but what the client copies. Copy for Outlook, Copy as text, Open in mail app (short emails only). Only published rows and fields; the contact address goes through the client checks. A draft email never carries a change into clark.
 >
 > Done when: to be written at the readiness check (Team/04). It includes a test that publishes a page with a hidden row, an internal note and a team address, and finds none of them in any drafted email.
-> Size: M. Review: Full (client output). Team: lead team (Human, 28-10-2026: "team will be the two named leads"; Head may rebalance).
+> Size: M. Review: Full (client output). Team: a named lead (Human, 28-10-2026: "team will be the two named leads"; Head may rebalance).
 > Depends on: #50 (the editor's Draft email), #39 (publish), #43 (client checks), and the Human's answer on #49.
 > From: Human, 28-10-2026: "client can use this functionality". Filed by Product Manager.

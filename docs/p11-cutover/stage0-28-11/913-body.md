@@ -43,6 +43,7 @@ Cases 1-10 are manual checks of the written proposal and the ruling; the names a
 | AP3 | The proposal names the guard against silently losing 3.9 coverage | `py39-compile` (exists on main) + `ast.parse(feature_version=(3,9))` + import of every `clark.*` module; 1 measured full 3.9 run compared with the subset before any merge | no layout | no layout | comment 6860782415; `tests.yml:358-375` | BY EYE: the proposal text (cases 5-6) |
 | AP4 | The proposal says what a build would touch and how big it is | `is_v39()` in `dev/tools/run_support.py`, `--quick-39` in `dev/run_tests.py`, `tests-py39` on 1 shard (now 3), tests in `tests/test_run_tests.py`; 0 files built by this row | no layout | no layout | comment 6860782415; `run_support.py:405`; `run_tests.py:734` | BY EYE: the proposal text (cases 7-8) |
 | AP5 | A person rules whether the guarded change is built now | 1 ruling by the Head, as a ledger comment | no layout | no layout | comment 6860782415 | BY EYE: the comment id (case 9) |
+| AP6 | The row changes no file | 0 files changed | no layout | no layout | row text; case 10 | NOT CHECKABLE HERE: no test file exists for a proposal row; `git diff origin/main --stat` for the row's work is empty (case 10) |
 
 ## Words
 
@@ -66,12 +67,12 @@ Guarded: yes if built. `.github/` is listed in CODEOWNERS on origin/main ece39f7
 
 ## Definition of done
 
-DoD-1 | Case 1-3: the list of version-dependent quick files is written, with the count and the main sha it was counted on | BY EYE: the written list in the ledger comment
-DoD-2 | Case 4: the `--quick-39` subset and the safer default are written | BY EYE: the proposal text names the 100-file rule
-DoD-3 | Case 5-6: the coverage guard and the measured full run are written | BY EYE: the proposal text names `py39-compile`, `ast.parse(feature_version=(3,9))`, the `clark.*` import and the full-run comparison
-DoD-4 | Case 7-8: the touched files, size and guarded note are written | BY EYE: the proposal text names the 4 files and "two critical readers"
-DoD-5 | Case 9: the Head rules build now or later | BY EYE: 1 ledger comment with the ruling
-DoD-6 | Case 10: the row changes no file | `git diff origin/main --stat` for the row's work is empty
+DoD-1 | Case 1-3: the list of version-dependent quick files is written, with the count and the main sha it was counted on | NOT CHECKABLE HERE: proposal text row, no mock-up or screenshot exists; a human checks the written list in the ledger comment
+DoD-2 | Case 4: the `--quick-39` subset and the safer default are written | NOT CHECKABLE HERE: proposal text row, no mock-up or screenshot exists; a human checks the proposal text names the 100-file rule
+DoD-3 | Case 5-6: the coverage guard and the measured full run are written | NOT CHECKABLE HERE: proposal text row, no mock-up or screenshot exists; a human checks the proposal text names `py39-compile`, `ast.parse(feature_version=(3,9))`, the `clark.*` import and the full-run comparison
+DoD-4 | Case 7-8: the touched files, size and guarded note are written | NOT CHECKABLE HERE: proposal text row, no mock-up or screenshot exists; a human checks the proposal text names the 4 files and "two critical readers"
+DoD-5 | Case 9: the Head rules build now or later | NOT CHECKABLE HERE: proposal text row, no mock-up or screenshot exists; a human checks 1 ledger comment with the ruling
+DoD-6 | Case 10: the row changes no file | NOT CHECKABLE HERE: no test file exists for a proposal row; the output of `git diff origin/main --stat` for the row's work is empty
 
 Signed: AI lead (revised at stage 0, 28-11; draft, not posted)
 
