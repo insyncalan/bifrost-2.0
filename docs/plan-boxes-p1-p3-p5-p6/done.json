@@ -156,6 +156,14 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; the box is the whole P1 gateway test module"
   },
   {
+   "id": "P3-01",
+   "what": "the reused files scheduler.py and rulesets.py are still on main with the escalation and sweep names the plan row relies on, and the files that take over (bifrost/sweep.py reading the one rules file engine/rules/sweep.json, dume.py folding ESCALATED) are beside them. Pinned by name: the 18 event kinds scheduler.line() words (UNASSIGNED_ALERT, STUCK_ALERT, STALLED, CHASE, STUCK_CHECK, BALANCE_COUNT, READY_ESCALATED, DEEP_DIVE, BUILDER_RELEASED, STAGE_RETURN, BUILD_NOT_CHECKED, BUILD_KEPT, EVIDENCE_READ, BUILD_STAYS, SWEEP_PAUSED, PIN_EXPIRED, HOLD_OLD, CUT_ALERT); rulesets.HANDLED_EVENTS holds LOOP_RESOLVED, READY_ESCALATED, STUCK_ALERT, UNASSIGNED_ALERT, SWEEP_PAUSED, SWEEP_RESUMED, STALLED, CHASE; SWEEP_RESUMERS and LOOP_RESOLVERS; the three readapi.escalations kinds (loop, back_to_4_from_5, ready); the two rules/transitions.json rows with work escalated (T09 BUILD_ROUND_LIMIT_HIT, T14 BODY_CHANGED_IN_FLIGHT, both to Jarvis and Wanda); the sweep.json escalation roles per stage and live = Jarvis; the ESCALATED envelope kind in sweep.py and its fold in dume.py. LIMIT / NOT CHECKED: the WIP branch m-b314 (reuse map: wip/m-b314 b466d97, 'escalation open/resolve events') is not on main and the commit is not in the repository, so what it holds is NOT CHECKED; on main there is no event named for opening or resolving an escalation other than ESCALATED and LOOP_RESOLVED (the test pins that no ESCALATION_OPENED/ESCALATION_RESOLVED name is in HANDLED_EVENTS). 'changes' is not pinned as a diff: the test cannot show that scheduler.py and rulesets.py are changed as the plan intends (the plan row P3-02 puts the new rules in rules/sweep.json, which exists and is read by sweep.py, not by rulesets.py), only that the names above are present today. No live run.",
+   "command": "cd engine/tests && PYTHONPATH=.. ~/wo/loadgate.sh -p 70 -- python3 -m unittest test_p3_01_reused_files",
+   "expected": "Ran 9 tests ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
    "id": "P3-02",
    "what": "rules/sweep.json (stage, hour, gather, act, verify, action) for stages 0 (Active Sprint only), 2, 3, 4, 5",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_rule_changed_ -k test_backlog_row_not_in_active_sprint -k test_build_hour_2 -k test_qa_hour_4 -k test_ready_to_merge_hour_4 -k test_merged_",
