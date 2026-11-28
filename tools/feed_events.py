@@ -3,7 +3,7 @@
 
     flock-protected:  python3 tools/feed_events.py --repo owner/name --db LEDGER --state-file FILE --lock-file FILE --run-log FILE [--requester poller]
 
-It is the ledger's writer's job (Dum-E identity on the tower): nothing else writes the ledger. One run line is printed and ONE JSON line (the counters + ts) is appended to --run-log for the shadow day job.
+It is the ledger's writer's job (Dum-E identity on the tower): nothing else writes the ledger. The plan issues closed by hand (ISSUE_CLOSED, ruling B) are appended to closed-by-hand.jsonl next to the run log (--closed-log to move it), once each. One run line is printed and ONE JSON line (the counters + ts) is appended to --run-log for the shadow day job.
 A second run while the lock is held does nothing and says so (exit 0). Exit 0 ok/unchanged/skipped, 1 gap (events may be missed, the daily drift covers them), 2 not checked (a failed read or an engine failure).
 LIMIT: the live ledger path, the requester's allow rule and a real events.list reply are NOT CHECKED here (tests use fakes)."""
 import argparse
@@ -17,6 +17,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 from bifrost import db, feed, poller  # noqa: E402
 import poll_events  # noqa: E402
+
+
+def append_closed(path, rows, now):
+    """Append the plan issues closed by hand that the list does not hold yet (by event_id): a re-read after a crash adds nothing. One JSON line each: ticket, actor, time, event_id, evidence, seen_ts."""
+    have = set()
+    if os.path.isfile(path):
+        with open(path) as f:
+            have = {json.loads(x).get("event_id") for x in f if x.strip()}
+    new = [r for r in rows if r.get("event_id") not in have]
+    if new:
+        with open(path, "a") as f:
+            for r in new:
+                f.write(json.dumps(dict(r, seen_ts=now), sort_keys=True) + "\n")
+    return len(new)
 
 
 def dume_refresh(plan_repo, requester):
@@ -35,6 +49,7 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None):
     for a in ("--repo", "--db", "--state-file", "--lock-file", "--run-log"):
         ap.add_argument(a, required=True)
     ap.add_argument("--plan-repo", default="insyncalan/clark-plan", help="the repo whose new issues are tickets, not the polled repo")
+    ap.add_argument("--closed-log", help="the closed-by-hand list, one JSON line per closed plan issue (default: closed-by-hand.jsonl next to --run-log)")
     ap.add_argument("--requester", default="poller")
     a = ap.parse_args(argv)
     lock = open(a.lock_file, "a")
@@ -63,6 +78,8 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None):
         con = db.migrate(db.connect(a.db))
         now = int(clock())
         c = feed.run_once(con, fetch or poll_events.dume_fetch(a.requester), a.repo, state, now, save, a.plan_repo, refresh or dume_refresh(a.plan_repo, a.requester))
+        closed_log = a.closed_log or os.path.join(os.path.dirname(os.path.abspath(a.run_log)), "closed-by-hand.jsonl")
+        append_closed(closed_log, c["closed_by_hand"], now)
         with open(a.run_log, "a") as f:
             f.write(json.dumps(dict(c, ts=now), sort_keys=True) + "\n")
         out(feed.line(c))

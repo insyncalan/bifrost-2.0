@@ -121,6 +121,37 @@ class Routing(unittest.TestCase):
         self.assertIn("refresh=failed:1 dropped=issues:labeled:1", feed.line(c))
 
 
+class Closed(unittest.TestCase):
+    def test_a_closed_plan_issue_is_listed_with_ticket_actor_and_time_once_even_when_read_twice(self):
+        import json
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+        import feed_events
+        with tempfile.TemporaryDirectory() as t:
+            con = db.migrate(db.connect(os.path.join(t, "l.db")))
+            c = feed.run_once(con, Fake([issue_event(60, "closed", body(), "2026-11-28T12:00:00Z", closed_at="2026-11-28T12:00:00Z")]), PLAN, {"last_id": 0, "etag": None}, 5000)
+            self.assertEqual((c["fact"], c["accepted"], len(c["closed_by_hand"])), ({"ISSUE_CLOSED": 1}, 0, 1))
+            row = c["closed_by_hand"][0]
+            self.assertEqual((row["ticket"], row["actor"], row["time"], row["event_id"]), ("7", "lead", "2026-11-28T16:00:00+04:00", "github:issue:7:closed:2026-11-28T16:00:00+04:00"))
+            path = os.path.join(t, "closed-by-hand.jsonl")
+            self.assertEqual((feed_events.append_closed(path, c["closed_by_hand"], 5000), feed_events.append_closed(path, c["closed_by_hand"], 5060)), (1, 0))
+            self.assertEqual([json.loads(x)["ticket"] for x in open(path)], ["7"])
+            self.assertEqual(json.loads(open(path).read())["seen_ts"], 5000)
+
+    def test_the_command_writes_the_list_next_to_the_run_log(self):
+        import json
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+        import feed_events
+        with tempfile.TemporaryDirectory() as t:
+            db.migrate(db.connect(os.path.join(t, "l.db"))).close()
+            with open(os.path.join(t, "s.json"), "w") as f:
+                json.dump({"last_id": 0}, f)
+            a = ["--repo", PLAN, "--plan-repo", PLAN, "--db", os.path.join(t, "l.db"), "--state-file", os.path.join(t, "s.json"), "--lock-file", os.path.join(t, "l.lock"), "--run-log", os.path.join(t, "runs.jsonl")]
+            lines = []
+            fake = Fake([issue_event(60, "closed", body(), "2026-11-28T12:00:00Z", closed_at="2026-11-28T12:00:00Z")])
+            self.assertEqual(feed_events.main(a, fake, lines.append, lambda: 5000, refresh=lambda t, h: True), 0)
+            self.assertEqual([json.loads(x)["ticket"] for x in open(os.path.join(t, "closed-by-hand.jsonl"))], ["7"])
+
+
 class Key(unittest.TestCase):
     def test_the_refresh_key_has_no_slash_and_a_new_hash_is_a_new_key(self):
         import types
