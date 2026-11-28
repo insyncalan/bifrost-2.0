@@ -27,6 +27,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
+   "id": "P1-03-x1",
+   "what": "gap tests for P1-03: the exact reason text of each event field, the edges of stage and ts, the stored defaults of the optional fields and the flag, Dubai time at midnight, nothing written by a refused envelope",
+   "command": "cd engine && python3 -m unittest tests.test_p1_03_gaps",
+   "expected": "Ran 12 tests, OK, 0 failures, 0 errors",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+  },
+  {
    "id": "P1-04",
    "what": "compare-and-append",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_stale_",
