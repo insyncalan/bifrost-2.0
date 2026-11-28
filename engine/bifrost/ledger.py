@@ -65,7 +65,7 @@ def submit(con, env, now=1):
     """One event in. -> {status: accepted|duplicate|rejected, ...}. `expect_seq` in the envelope = the last number the writer read (compare-and-append). An engine failure writes nothing and raises."""
     why = _problem(env)
     if why:
-        return _reject(con, env, why, now) if not con.in_transaction else None
+        return _reject(con, env, why, now)
     ev, t = env["event"], env["ticket"]
     eid = f"{env['source']}:{env['source_id']}"
     sha = hashlib.sha256(db.canon({k: env[k] for k in ("ticket", "event", "actor", "role", "ts")}).encode()).hexdigest()

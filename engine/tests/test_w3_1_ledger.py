@@ -96,6 +96,14 @@ class Ledger(unittest.TestCase):
         self.assertEqual((ledger.drain_inbox(self.con, 6001), self.count()), (0, 4))
         self.assertEqual(ledger.queue_alerts(self.con, 7000), [])
 
+    def test_a_malformed_envelope_in_the_inbox_is_listed_and_the_drain_goes_on(self):
+        ledger.inbox_put(self.con, "gh:bad", {"ticket": "T1"}, 5000)
+        ledger.inbox_put(self.con, "gh:1", STREAM[0], 5000)
+        self.assertEqual(ledger.drain_inbox(self.con, 6000), 2)
+        rows = [tuple(r) for r in self.con.execute("SELECT event_id, status FROM inbox ORDER BY id")]
+        self.assertEqual(rows, [("gh:bad", "rejected"), ("gh:1", "done")])
+        self.assertEqual((self.count(), self.count("rejected")), (1, 1))
+
     def test_the_daily_recompute_equals_the_live_table_and_finds_a_change(self):
         self.feed()
         self.assertEqual(ledger.recompute(self.con), [])
