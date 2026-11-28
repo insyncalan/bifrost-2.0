@@ -99,12 +99,12 @@
   },
   {
    "id": "P0-04",
-   "what": "agents never hand-run the engine suite: the rule is written in README and the framework design, and the full suite runs only in Bifrost CI (smoke.sh)",
-   "command": "grep -n 'agents run only named modules via loadgate -p 70' README.md; grep -c 'agents never hand-run the engine suite' 'docs/Bifrost 2.0 Framework Design.md'; grep -c 'bash engine/smoke.sh' .github/workflows/bifrost-ci.yml",
-   "expected": "31:The full suite runs in Bifrost CI; agents run only named modules via loadgate -p 70.  then 1  then 1",
+   "what": "the builder runs the full engine suite once before the PR, CI runs it otherwise, no other hand-runs: the rule is written in README and the framework design, and CI runs the suite via smoke.sh",
+   "command": "grep -n 'The builder runs the full engine suite once before the PR' README.md; grep -c 'the builder runs the full engine suite once before the PR' 'docs/Bifrost 2.0 Framework Design.md'; grep -c 'bash engine/smoke.sh' .github/workflows/bifrost-ci.yml",
+   "expected": "31:The builder runs the full engine suite once before the PR; otherwise it runs in Bifrost CI. Agents run only named modules via loadgate -p 70; no other hand-runs of the full suite.  then 1  then 1",
    "passes": false,
    "checked": null,
-   "LIMIT": "the plan row names no test; this proves the rule text is in README and the design doc and that CI runs the suite via smoke.sh, not that an agent cannot hand-run the suite (nothing enforces it). The 'newest' wording and the enforcement are not tested."
+   "LIMIT": "the plan row names no test; this proves the rule text is in README and the design doc and that CI runs the suite via smoke.sh, not that nobody hand-runs the suite (nothing enforces it)."
   }
  ]
 }
