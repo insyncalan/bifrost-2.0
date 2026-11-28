@@ -69,7 +69,8 @@ class Writer(unittest.TestCase):
 
     def test_failure_stays_pending_and_the_retry_sends_with_the_same_key(self):
         self.order("1", "release", "v1.2")
-        self.go(Fake([{"status": "error"}]), "--apply")
+        code, _ = self.go(Fake([{"status": "error"}]), "--apply")
+        self.assertEqual(code, 2, "an API-error row makes exit 2")
         self.assertEqual(self.rows(), [("K:1:release", "pending", 1)])
         f = Fake()
         _, line = self.go(f, "--apply")
@@ -168,14 +169,15 @@ class Writer(unittest.TestCase):
         self.order("2", "status", "1 Ready for Build")
         f = Fake([RuntimeError("boom")])
         code, line = self.go(f, "--apply")
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 2, "a row that failed (API error) is not a clean run")
         self.assertIn("sent=1 failed=1 pending=1", line)
         self.assertEqual(len(f.calls), 2)
 
     def test_a_ticket_not_on_the_board_is_failed_and_stays_pending(self):
         self.order("9", "status", "1 Ready for Build")
         f = Fake()
-        _, line = self.go(f, "--apply")
+        code, line = self.go(f, "--apply")
+        self.assertEqual(code, 2)
         self.assertIn("sent=0 failed=1 pending=1", line)
         self.assertEqual(f.calls, [])
 
