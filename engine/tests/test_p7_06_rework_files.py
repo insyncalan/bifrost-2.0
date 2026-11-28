@@ -192,6 +192,46 @@ class ReworkReadStep(unittest.TestCase):
         self.assertIn("read order not recorded", line["said"])
         self.assertNotIn("NOT CHECKED", line["said"])
 
+    def test_17_a_refusal_is_said_with_the_first_150_characters_of_its_reason(self):
+        self.failed()
+        self.moved()
+        gw = self.dume.Gateway(self.path, now=lambda: self.now)
+        try:
+            gw.append({"ticket": "9", "seq": gw.last_seq("9") + 1, "source": "rework-read", "source_id": "9:" + H2, "event": {"kind": "NOTE", "ticket": "9"},
+                       "stage": 4, "actor": "dume-bot", "role": "Engine", "ts": self.now})
+        finally:
+            gw.close()
+        said = self.lines(self.tick_once())[0]["said"]
+        head = "ticket 9: read order not recorded: "
+        reason = ("event id 'rework-read:9:%s' is already used by NOTE (event 4 of ticket 9) with other content (IR-3): refused, no" % H2)
+        self.assertEqual(len(reason), 150)
+        self.assertEqual(said, head + reason)
+
+    def test_18_the_order_event_is_written_by_the_engine_as_dume_bot(self):
+        self.failed()
+        self.moved()
+        self.tick_once()
+        con = self.sweep.open_read_only(self.path)
+        try:
+            self.assertEqual([tuple(r) for r in con.execute("SELECT role, actor FROM event_log WHERE kind = 'READ_FIX_DIFF'")], [("Engine", "dume-bot")])
+        finally:
+            con.close()
+
+    def test_19_the_plan_order_with_a_queue_label_line_has_rework_read_right_before_it(self):
+        self.failed()
+        self.moved()
+        self.put("TICKET_CREATED", 0, ticket="8")                        # a second ticket in stage 4, active, with a PR and a head: the queue label step has an order for it
+        self.put("NOTE", 4, ticket="8", pr=5)
+        con = sqlite3.connect(self.path)
+        try:
+            st = dict(json.loads(con.execute("SELECT state FROM ticket_state WHERE ticket = '8'").fetchone()[0]), stage=4, sub_state=None, work_state="active", head=H3)
+            con.execute("UPDATE ticket_state SET stage = 4, sub_state = NULL, work_state = 'active', state = ? WHERE ticket = '8'", (json.dumps(st),))
+            con.commit()
+        finally:
+            con.close()
+        said = self.tick_once()
+        self.assertEqual([s["step"] for s in said["steps"]], ["take in", "sweep", "take in", "rework read", "queue label"])
+
     def test_15_two_new_heads_before_one_tick_are_ordered_oldest_first(self):
         self.failed()
         self.moved(head=H2, before=H)
@@ -213,6 +253,14 @@ class ReworkReadStep(unittest.TestCase):
         self.assertIn("rework submit", names)
         self.assertIn(STEP, names)
         self.assertEqual(names.index(STEP), names.index("rework submit") + 1)
+
+    def test_20_a_merge_failed_without_a_head_is_not_checked_and_orders_nothing(self):
+        self.put("MERGE_FAILED", 4, reason="red", pr_files=["a.py"])
+        self.moved()
+        line = self.lines(self.tick_once())[0]
+        self.assertEqual(self.orders(), [])
+        self.assertEqual((line["exit"], line["ordered"]), (0, 0))
+        self.assertEqual(line["said"], "NOT CHECKED: ticket 9 has no MERGE_FAILED with a head: fix-diff read not ordered")
 
 
 if __name__ == "__main__":
