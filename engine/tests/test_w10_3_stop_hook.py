@@ -39,6 +39,13 @@ class StopHook(unittest.TestCase):
         self.assertIn("FAIL named_tests: tests/test_x.py::test_a", got["reason"])
         self.assertIn("block 1 of 8", got["reason"])
 
+    def test_a_crash_with_a_traceback_is_not_checked_and_every_fail_line_is_named(self):
+        code, out, err = self.run_hook(self.fake(1, "Traceback (most recent call last):\n  File x\nValueError: boom"))
+        self.assertEqual((code, out, "no FAIL line" in err), (0, "", True))
+        many = "\n".join(f"FAIL step{i}" for i in range(40)) + "\nsummary line"
+        reason = json.loads(self.run_hook(self.fake(1, many))[1])["reason"]
+        self.assertTrue(all(f"FAIL step{i}" in reason for i in range(40)))
+
     def test_a_green_run_allows_and_resets_the_count(self):
         self.run_hook(self.fake(1, "FAIL x"))
         self.run_hook(self.fake(1, "FAIL x"))
