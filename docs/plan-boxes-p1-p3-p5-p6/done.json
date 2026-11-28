@@ -408,7 +408,7 @@
    "what": "read only for M or L or risk not \"none\" (declared or computed), a fresh Sonnet reader that never reruns tests green CI already shows (only to reproduce a suspected defect), paperwork findings recorded as notes that never cost a round",
    "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_s_ticket_with_risk_none_gets_no_read -k test_computed_size_over_the_declared_one -k test_html_change_on_a_ticket_declared_none",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": true,
+   "passes": false,
    "checked": {
     "head": "0e2d0998",
     "at": "28-11-2026 14:03 Dubai",
