@@ -20,7 +20,7 @@ VIEWS = ENGINE / "tower" / "views_build.py"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import cli, db, ledger  # noqa: E402
-from xhelpers import XE  # noqa: E402
+from xhelpers import XE, XT  # noqa: E402
 
 OLD = ("xengine", "rulesets", "scheduler", "lint", "diagram")
 
@@ -147,6 +147,104 @@ class TestOperatorCommands(unittest.TestCase):
         rc, lines = run(con, ["dispose", "1500", "superseded", "--ref", "x", "--reason", "r", "--by", "w"])
         self.assertTrue(lines[0].startswith("DRY RUN") or lines[0].startswith("REFUSED"), lines)
         self.assertFalse(lines[0].startswith("RETIRED"))
+
+
+REL = ["release", "1500", "1.3.9", "--by", "w"]
+DIS = ["dispose", "1500", "shipped", "--ref", "f", "--reason", "r", "--by", "w"]
+UNDO = {"release": {"kind": "RELEASE_SET", "release": "none"}, "dispose": {"kind": "DISPOSED", "disposition": "superseded", "ref": "g", "reason": "x"}}
+
+
+def stage3(path=None):
+    con = db.migrate(db.connect(path) if path else db.connect())
+    for n, (by, ev, ts) in enumerate(XT(3).log):
+        assert ledger.submit(con, {"ticket": "1500", "event": ev, "signed_by": by, "order_ref": "o%d" % n, "ts": ts}, XE)["status"] == "accepted"
+    return con
+
+
+def send(con, by, ev, ref, ts):
+    assert ledger.submit(con, {"ticket": "1500", "event": ev, "signed_by": by, "order_ref": ref, "ts": ts}, XE)["status"] == "accepted"
+
+
+class TestGenericOnReleaseDispose(unittest.TestCase):
+    """What the CLI does for any command, kept alive on the two commands that stay (release, dispose): retry, two writers, saved file, dry-run copy, dead worker."""
+
+    def apply(self, con, argv, engine=XE, now=1_700_100_000):
+        out = []
+        rc = cli.main(list(argv) + ["--apply"], con=con, engine=engine, out=out.append, now=now)
+        return rc, " ".join(out)
+
+    def test_retry_is_already_applied_and_a_command_undone_since_is_applied_again(self):
+        for name, argv in (("release", REL), ("dispose", DIS)):
+            with self.subTest(name):
+                con = stage3()
+                self.assertEqual(self.apply(con, argv, now=1_700_100_060)[0], 0)
+                n = events(con)
+                rc, out = self.apply(con, argv, now=1_700_100_120)
+                self.assertEqual((rc, events(con), "already applied" in out), (0, n, True), out)
+                send(con, "Head", UNDO[name], "u1", 1_700_100_180)
+                rc, out = self.apply(con, argv, now=1_700_100_240)
+                self.assertEqual((rc, events(con), "already applied" in out), (0, n + 2, False), out)
+
+    def test_two_writers_another_event_between_read_and_write_is_exit_3_and_nothing_of_ours_is_written(self):
+        class Slow:
+            versions = XE.versions
+
+            def __init__(me, fn):
+                me.fn = fn
+
+            def decide(me, *a, **k):
+                got = XE.decide(*a, **k)
+                fn, me.fn = me.fn, None
+                if fn:
+                    fn()
+                return got
+        for name, argv in (("release", REL), ("dispose", DIS)):
+            with self.subTest(name):
+                con = stage3()
+                n = events(con)
+                rc, out = self.apply(con, argv, Slow(lambda: send(con, "FDE", {"kind": "ACTIVITY", "what": "a push"}, "a1", 1_700_100_030)), now=1_700_100_060)
+                self.assertEqual((rc, events(con)), (3, n + 1), out)
+                self.assertIn("row 1500 changed while writing", out)
+                self.assertEqual(self.apply(con, argv, now=1_700_100_120)[0], 0)
+                self.assertEqual(events(con), n + 2)
+
+    def test_the_cli_works_on_a_saved_file_call_after_call(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = str(Path(d) / "s.db")
+            stage3(f).close()
+            for argv in (REL, DIS):
+                out = []
+                self.assertEqual(cli.main(argv + ["--apply", "--db", f], engine=XE, out=out.append, now=1_700_100_000), 0, out)
+            con = db.migrate(db.connect(f))
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM events WHERE order_ref LIKE 'CLI-1500-%'").fetchone()[0], 2)
+
+    def test_a_dry_run_makes_no_file_and_changes_none(self):
+        with tempfile.TemporaryDirectory() as d:
+            gone = Path(d) / "typo.db"
+            out = []
+            rc = cli.main(REL + ["--db", str(gone)], engine=XE, out=out.append, now=1000)
+            self.assertEqual((rc, out[0].startswith("database could not be opened, NOT CHECKED ("), sorted(p.name for p in Path(d).iterdir())), (2, True, []), out)
+            f = Path(d) / "l.db"
+            stage3(str(f)).close()
+            before = f.read_bytes()
+            out = []
+            self.assertEqual(cli.main(REL + ["--db", str(f)], engine=XE, out=out.append, now=1000), 0)
+            self.assertTrue(out[0].startswith("DRY RUN row 1500 release"), out)
+            self.assertEqual(f.read_bytes(), before)
+
+    def test_a_dead_worker_is_exit_2_and_nothing_is_written(self):
+        class Dies:
+            versions = XE.versions
+
+            def decide(me, *a, **k):
+                raise RuntimeError("the xstate worker died")
+        con = stage3()
+        n = events(con)
+        for argv in (REL, DIS):
+            for flag in ((), ("--apply",)):
+                out = []
+                rc = cli.main(list(argv) + list(flag), con=con, engine=Dies(), out=out.append, now=1000)
+                self.assertEqual((rc, events(con), out[0].startswith("the machine did not answer, NOT CHECKED")), (2, n, True), out)
 
 
 if __name__ == "__main__":
