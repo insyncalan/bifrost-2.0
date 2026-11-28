@@ -50,7 +50,7 @@ class Rework(unittest.TestCase):
         self.assertEqual(self.sub(proofs=None)["result"], "fail")
 
     def test_files_that_are_not_lists_give_a_fail_with_a_reason_and_never_raise(self):
-        for bad in (None, 5, "a.py"):
+        for bad in (None, 5, "a.py", [["a"]], [{}], ["a", 1]):
             for kw in ({"pr_files": bad}, {"fix_files": bad}):
                 ev = self.sub(**kw)
                 self.assertEqual(ev["result"], "fail", kw)
