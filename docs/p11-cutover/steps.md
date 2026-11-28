@@ -12,7 +12,7 @@ Nothing in this file changes a live box, a cron, the board, a token or the old l
 | # | step | command (from the repo root unless said) | passes when |
 |---|---|---|---|
 | A1 | The shadow clock ran every hour for 7 Dubai days, with no unexplained difference and no failed read | `python3 engine/tools/clean_days_check.py --drift-log DRIFT.jsonl --runs RUNS.jsonl --until YYYY-MM-DD` | exit 0, seven lines, each `"clean": true` |
-| A2 | The import of PR 8 on the Active Sprint list, dry (PR 8 merged first; held) | `cd engine && python3 -m bifrost.cutover SCRATCH.db active-sprint.json` | exit 0, the count equals the list |
+| A2 | The import of PR 8 on the Active Sprint list, dry (PR 8 merged first; held) | `cd engine && python3 -m bifrost.cutover LEDGER.db active-sprint.json` (LEDGER.db = the NEW empty Bifrost ledger file of B4; the dry run never opens it; never the snapshot copy, never the tower's live ledger) | exit 0, the count equals the list |
 | A3 | The rollback drill on a scratch ledger | `cd engine && python3 -m unittest tests.test_p11_clean_days -k test_the_copy_put_back` | Ran 1 test, OK |
 | A4 | The new ledger file agrees with itself | `cd engine && python3 -m bifrost.dume LEDGER.db selfcheck && python3 -m bifrost.dume LEDGER.db verify-backup && python3 -m bifrost.dume LEDGER.db rebuild` | each exit 0 |
 
@@ -24,8 +24,8 @@ A1, the files: DRIFT.jsonl is the drift log of the hourly script (`docs/p9b-hour
 | B1 | A1 to A4 read on the day's files; the Active Sprint list exported and its row count written down | builder, reader checks |
 | B2 | Writers stopped: Keeper cron and the old ledger's writers off (P9b: Keeper cron removal) | Jarvis |
 | B3 | Copy kept: the new ledger file AND its `.backup.jsonl`, with `dume checksum` written down; the old NATS ledger set read-only | Jarvis / Wanda |
-| B4 | Import: `python3 -m bifrost.cutover LEDGER.db active-sprint.json --apply` | builder, on the word of Wanda |
-| B5 | Checks: row count equals the list (plan Done 1); `dume rebuild` exit 0 (plan Done 2); `selfcheck`, `verify-backup` exit 0 | reader |
+| B4 | Import: `python3 -m bifrost.cutover LEDGER.db active-sprint.json --apply`, where LEDGER.db is a NEW EMPTY Bifrost ledger file (never the snapshot copy, never the tower's live ledger) | builder, on the word of Wanda |
+| B5 | Checks, run on that same LEDGER.db of B4 (`b5-check`; count must equal the list count): row count equals the list (plan Done 1); `dume rebuild` exit 0 (plan Done 2); `selfcheck`, `verify-backup` exit 0 | reader |
 | B6 | Alan's tower dashboards and the Bifrost pipeline view on the tower dashboard updated to read the new ledger (order of 27-11 15:2x, Wanda's relay of Alan); each looked at once and the count it shows checked against the ledger's own count (which page and which count: the one who names the runner writes them here before the day) | Jarvis names the runner, Wanda verifies |
 | B7 | Alan signs the cutover record (plan Done 3) | Alan |
 
