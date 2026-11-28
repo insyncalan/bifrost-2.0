@@ -1,0 +1,78 @@
+"""W9-4b: event delivery without Keeper. The poller reads the repo's GitHub Events API through ONE Dum-E READ op (events.list: payload {repo, etag?, page}; reply {status 200|304, etag, poll_interval, items, next_page}),
+turns each new event into the webhook-shaped item the Collector takes ({"event", "delivery", "payload"}) and hands it to `ingest` (Collector.ingest). Collector and ledger are unchanged.
+Pure: `fetch` and `ingest` are given; no network, no clock, no file here. State is a dict {"etag", "last_id"} the caller keeps; it moves ONLY after every new item of the poll was handed on, so a failed poll is
+re-read, never lost (the Collector and the ledger drop an event id they already have).
+Result of poll_once: {"status": "ok"|"unchanged"|"gap"|"not_checked", "new", "mapped", "skipped": [(type, id)], "why"}. not_checked = the read failed or a page was not readable: state unchanged, never "no change".
+gap = the pages given (at most MAX_PAGES) did not reach the last event seen: events may be missed (the daily drift check catches them); the items read are still handed on.
+MAPPED (PullRequestEvent, IssuesEvent, ReleaseEvent, PushEvent): the sender is the event's actor, the repository its repo name, created_at stands in for pushed_at. NOT MAPPED, listed in `skipped`: any other type.
+NOT CHECKED against a real reply (tests use fixtures written from the documented Events API shapes; the first real events.list call is the check): (1) check_run is not an Events API type, so CI_RESULT does not come from here
+(commit.checks per open head is the other read); (2) a PushEvent has no `forced` flag, so a force-push is not seen as one; (3) a tag created without a release is a CreateEvent (ref_type tag, no sha): not mapped;
+(4) the pull_request object of a PullRequestEvent may lack merged_by / merge_commit_sha: the Collector then lists the item in its own `skipped`."""
+MAX_PAGES = 10
+
+
+def _num(i):
+    return int(i) if isinstance(i, str) and i.isdigit() else None
+
+
+def map_event(ev):
+    """One Events API object -> a webhook-shaped item, or None when the type is not mapped or the object is not readable."""
+    if not isinstance(ev, dict) or not isinstance(ev.get("payload"), dict) or not isinstance(ev.get("actor"), dict) or not isinstance(ev.get("repo"), dict):
+        return None
+    kind, p, who, repo = ev.get("type"), ev["payload"], {"login": ev["actor"].get("login")}, {"full_name": ev["repo"].get("name")}
+    delivery = str(ev.get("id"))
+    if kind == "PullRequestEvent":
+        body = {"action": p.get("action"), "pull_request": p.get("pull_request"), "sender": who, "repository": repo}
+        return {"event": "pull_request", "delivery": delivery, "payload": body}
+    if kind == "IssuesEvent":
+        return {"event": "issues", "delivery": delivery, "payload": {"action": p.get("action"), "issue": p.get("issue"), "sender": who, "repository": repo}}
+    if kind == "ReleaseEvent":
+        return {"event": "release", "delivery": delivery, "payload": {"action": p.get("action"), "release": p.get("release"), "sender": who, "repository": repo}}
+    if kind == "PushEvent":
+        return {"event": "push", "delivery": delivery, "payload": {"ref": p.get("ref"), "before": p.get("before"), "after": p.get("head"), "sender": who,
+                                                                  "repository": dict(repo, pushed_at=ev.get("created_at"))}}
+    return None
+
+
+def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES):
+    """One poll. fetch(repo, etag, page) -> the reply dict or None (a failed read); ingest(item) is called for each new item, oldest first."""
+    etag, last = state.get("etag"), state.get("last_id")
+    if last is not None and not isinstance(last, int):
+        return _res("not_checked", why="the saved last_id is not a number")
+    page, got, first_etag, reached = 1, [], None, False
+    while page and page <= max_pages:
+        r = fetch(repo, etag if page == 1 else None, page)
+        if not isinstance(r, dict) or r.get("status") not in (200, 304):
+            return _res("not_checked", why="events.list read failed (page %s)" % page)
+        if r["status"] == 304:
+            if page == 1:
+                return _res("unchanged")
+            return _res("not_checked", why="a 304 on page %s" % page)
+        items = r.get("items")
+        if not isinstance(items, list) or any(not isinstance(i, dict) or _num(i.get("id")) is None for i in items):
+            return _res("not_checked", why="a page with an event that has no numeric id (page %s)" % page)
+        if page == 1:
+            first_etag = r.get("etag") if isinstance(r.get("etag"), str) else None
+        got += items
+        if last is not None and any(_num(i["id"]) <= last for i in items):
+            reached = True
+            break
+        nxt = r.get("next_page")
+        page = nxt if isinstance(nxt, int) and not isinstance(nxt, bool) and nxt > page else 0
+    new = sorted({_num(i["id"]): i for i in got if last is None or _num(i["id"]) > last}.items())
+    skipped, mapped = [], 0
+    for n, ev in new:
+        item = map_event(ev)
+        if item is None:
+            skipped.append((ev.get("type"), str(n)))
+            continue
+        ingest(item)
+        mapped += 1
+    state["etag"] = first_etag
+    if new:
+        state["last_id"] = new[-1][0]
+    return _res("gap" if (last is not None and not reached) else "ok", new=len(new), mapped=mapped, skipped=skipped)
+
+
+def _res(status, new=0, mapped=0, skipped=(), why=""):
+    return {"status": status, "new": new, "mapped": mapped, "skipped": list(skipped), "why": why}
