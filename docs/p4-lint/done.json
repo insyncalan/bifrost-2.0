@@ -48,7 +48,7 @@
    "checked": {
     "head": "77ceb79 (main)",
     "at": "28-11 05:00 Dubai",
-    "output": "read-only done-check on main 77ceb79 by the Tech lead (Cap), exit 0; 4 tests OK (checked 23743cb9); LIMIT: clauses are covered by the 15 fixture bodies (EXPECTED.tsv) and the shape and list tests; no test beyond the 15 bodies."
+    "output": "ran `cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_each_body_gives_its_one_expected_result_twice -k test_result_shape -k test_failures_name_the_item_and_say_what_is_wrong -k test_risk_list_is_the_design_list` on main 77ceb79 (read-only done-check by the Tech lead): exit 0, 4 tests OK (checked 23743cb9); LIMIT: clauses are covered by the 15 fixture bodies (EXPECTED.tsv) and the shape and list tests; no test beyond the 15 bodies."
    }
   },
   {
@@ -60,7 +60,7 @@
    "checked": {
     "head": "77ceb79 (main)",
     "at": "28-11 05:00 Dubai",
-    "output": "read-only done-check on main 77ceb79 by the Tech lead (Cap), exit 0; 4 OK, LIMIT the Sonnet call is a stub, only the injected runner ran"
+    "output": "ran `cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_shape -k test_bad_records_are_refused -k test_fail_needs_a_failing_item -k test_the_call_is_stubbed_and_makes_no_network_call` on main 77ceb79 (read-only done-check by the Tech lead): exit 0, 4 tests OK (checked 23743cb9); LIMIT: the Sonnet call is a stub (NotImplementedError); only the injected runner path ran, no real assessment."
    }
   },
   {
@@ -72,7 +72,7 @@
    "checked": {
     "head": "77ceb79 (main)",
     "at": "28-11 05:00 Dubai",
-    "output": "read-only done-check on main 77ceb79 by the Tech lead (Cap), exit 0; 2 OK, LIMIT order as data, no real ledger or GitHub"
+    "output": "ran `cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_todo_failing_items_go_to_a_ticket_comment_via_dume -k test_a_failing_body_without_a_ticket_number_is_refused` on main 77ceb79 (read-only done-check by the Tech lead): exit 0, 2 tests OK (checked 23743cb9); LIMIT: the order is built and checked as data (op issue.comment, key); no real ledger writer or GitHub call ran."
    }
   },
   {
@@ -84,7 +84,7 @@
    "checked": {
     "head": "77ceb79 (main)",
     "at": "28-11 05:00 Dubai",
-    "output": "read-only done-check on main 77ceb79 by the Tech lead (Cap), exit 0; 3 OK (done.json had passes:false, checked:null; now passes)"
+    "output": "ran `cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_a_passing_body_is_READY_CHECK_PASSED -k test_hash_in_lint_result_is_the_section_hash -k test_result_shape` on main 77ceb79 (read-only done-check by the Tech lead): exit 0, 3 tests OK (done.json had passes:false, checked:null; now passes) (checked 23743cb9)"
    }
   },
   {
@@ -96,7 +96,7 @@
    "checked": {
     "head": "77ceb79 (main)",
     "at": "28-11 05:00 Dubai",
-    "output": "read-only done-check on main 77ceb79 by the Tech lead (Cap), exit 0; 2 OK, decider ran for real on node v24, escalation is an effects list, no message sent; LIMIT: the decider ran for real with node v24; escalation targets are checked as the effects list, no message was sent."
+    "output": "ran `cd engine && python3 -m unittest tests.test_ready_lint_p4 -k test_todo_body_edit_in_stage_1_moves_the_ticket_to_state_0 -k test_todo_body_edit_in_stage_2_to_4_is_body_changed_in_flight_escalated` on main 77ceb79 (read-only done-check by the Tech lead): exit 0, 2 tests OK (checked 23743cb9); LIMIT: the decider ran for real with node v24; escalation targets are checked as the effects list, no message was sent."
    }
   }
  ]
