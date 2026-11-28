@@ -13,7 +13,7 @@ GOOD = (Path(__file__).resolve().parent / "fixtures" / "ready" / "pass_five_ui.m
 BAD = (Path(__file__).resolve().parent / "fixtures" / "ready" / "fail_four.md").read_text()
 ROWS = [{"ticket": str(t), "title": f"row {t}", "old_merged": t == 109} for t in range(101, 110)]
 STATUS = {"101": "8 Released", "102": "7 Merged", "103": "6 Merge ready", "104": "3 PR open", "105": "3 PR open", "106": "1 Not started", "107": "1 Not started", "108": "0 Ticket review", "109": "7 Merged"}
-ITEMS = [{"content": {"number": int(t), "type": "Issue"}, "status": s} for t, s in STATUS.items()]
+ITEMS = [{"type": "Issue", "content": {"number": int(t), "type": "Issue", "repository": "insyncalan/clark-plan"}, "status": s} for t, s in STATUS.items()]
 PRS = {"104": {"draft": True}, "105": {"draft": False}}
 BODIES = {"106": GOOD, "107": BAD}
 WANT = {"101": 6, "102": 5, "103": 4, "104": 2, "105": 3, "106": 1, "107": 0, "108": 0, "109": 0}
@@ -45,6 +45,18 @@ def stages(path):
 
 
 class SeedStage(unittest.TestCase):
+    def test_an_item_of_another_repo_or_a_pull_request_with_a_plan_number_is_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = fixture(d)
+            for number, kind, repo in ((101, "PullRequest", "insyncalan/clark"), (103, "Issue", "insyncalan/clark"), (106, "PullRequest", "insyncalan/clark")):      # after the real item: a last-wins read would take it
+                ITEMS_EXTRA = {"type": kind, "content": {"number": number, "type": kind, "repository": repo}, "status": "0 Ticket review"}
+                items = json.load(open(os.path.join(d, "items.json")))
+                json.dump(items + [ITEMS_EXTRA], open(os.path.join(d, "items.json"), "w"))
+            self.assertEqual(sorted(seed_stage.load_items(json.load(open(os.path.join(d, "items.json"))))), sorted(STATUS))
+            code, rep = cli(d, "--apply")
+            got, _ = stages(path)
+            self.assertEqual((code, {t: got[t] for t in WANT}), (0, WANT))
+
     def test_a_dry_run_is_the_default_counts_the_moves_and_writes_nothing(self):
         with tempfile.TemporaryDirectory() as d:
             path = fixture(d)

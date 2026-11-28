@@ -16,6 +16,8 @@ import sys
 
 from . import db, ledger, ready
 
+PLAN_REPO = "insyncalan/clark-plan"      # the same filter as tools/shadow_daily.py: only an Issue of the plan repo is a ticket
+
 CHAIN = {                  # the events that walk a ticket from 0 Backlog up to a stage; each is a row of rules/transitions.json
     1: ("READY_CHECK_PASSED",),
     2: ("READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED"),
@@ -28,14 +30,17 @@ PASSES = ("BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED")      # these two rows are
 
 
 def load_items(raw):
-    """-> {ticket: item} from the stored read (a list, or the Dum-E file whose body is that list as text)."""
+    """-> {ticket: item} from the stored read (a list, or the Dum-E file whose body is that list as text); only Issues of the plan repo."""
     if isinstance(raw, dict) and isinstance(raw.get("body"), str):
         raw = json.loads(raw["body"])
     if not isinstance(raw, list):
         raise ValueError("the items are not a list")
     out = {}
     for it in raw:
-        n = (it.get("content") or {}).get("number") if isinstance(it, dict) else None
+        c = it.get("content") if isinstance(it, dict) and isinstance(it.get("content"), dict) else {}
+        if it.get("type") != "Issue" or c.get("repository") != PLAN_REPO:      # a PR or an issue of another repo can carry a plan row's number: never a ticket here
+            continue
+        n = c.get("number")
         if isinstance(n, int) and not isinstance(n, bool):
             out[str(n)] = it
     return out
