@@ -57,7 +57,7 @@ Button names: "Open in your mail app" is an existing word (NEW-WORDS.md:221; the
 1. Is the hold of 28-10 lifted for the client? owner: Human; ruling: open. The ticket has no un-hold; the branch cites "the owner, 31-10-2026". Recommended: the Human writes one line on the ticket lifting or keeping the hold.
 2. Answer on ticket 49 (a dependency named in the ticket): what is it and is it given? owner: Human; ruling: open. NOT CHECKED. Recommended: the Human or the Product Manager reads ticket 49 and writes what it gives on this ticket; until then the dependency stays open and NOT CHECKED.
 3. Reader findings of 31-10 (own_domains screen, subdomain match, line break in name): fix in this ticket (cases 8-10) or file as Tech Debt? owner: Product Manager; ruling: fix in this ticket, binding after the hold lifts (Product Manager). Recommended: fix in this ticket, they guard client output.
-4. Which AI lead holds it now (ticket named the a named lead team)? owner: the Head; ruling: Head 06:27 28-11: Head names the lead team when the hold lifts; body keeps 'lead team'. Recommended: the Head names the lead team when he lifts the hold; the body keeps 'lead team' until then.
+4. Which AI lead holds it now (ticket named a named lead team)? owner: the Head; ruling: Head 06:27 28-11: Head names the lead team when the hold lifts; body keeps 'lead team'. Recommended: the Head names the lead team when he lifts the hold; the body keeps 'lead team' until then.
 
 ## Definition of done
 
@@ -77,6 +77,6 @@ Signed: Cap (AI lead)
 > The client can draft an email to the project contact about one item or a set of ticked items (BRD FR-94, FR-95). The same builder as the editor's, run inside the published page: no server, no model, nothing leaves the page but what the client copies. Copy for Outlook, Copy as text, Open in mail app (short emails only). Only published rows and fields; the contact address goes through the client checks. A draft email never carries a change into clark.
 >
 > Done when: to be written at the readiness check (Team/04). It includes a test that publishes a page with a hidden row, an internal note and a team address, and finds none of them in any drafted email.
-> Size: M. Review: Full (client output). Team: a named lead (Human, 28-10-2026: "team will be the two named leads"; Head may rebalance).
+> Size: M. Review: Full (client output). Team: a named lead (Human, 28-10-2026: "team will be the two named leads"; the Head may rebalance).
 > Depends on: #50 (the editor's Draft email), #39 (publish), #43 (client checks), and the Human's answer on #49.
 > From: Human, 28-10-2026: "client can use this functionality". Filed by Product Manager.

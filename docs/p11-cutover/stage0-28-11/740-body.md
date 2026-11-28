@@ -20,7 +20,7 @@ Test cases:
 3. The file holds the commands `python3 dev/run_tests.py` and `python3 -m clark --demo` | test: tests/test_publish_public.py::ThePublicReadme::test_the_real_public_readme_in_this_repo_is_plain
 4. The file holds the heading `## Licence` and the name `LICENSE` | test: tests/test_publish_public.py::ThePublicReadme::test_the_real_public_readme_in_this_repo_is_plain
 5. The file holds none of the 3 phrases `holds one snapshot`, `with no history`, `no licence yet` | test: tests/test_publish_public.py::ThePublicReadme::test_the_real_public_readme_in_this_repo_is_plain
-6. The file carries the sentence "This needs Python 3.9 or newer. Google Chrome works best." word for word | test: tests/test_public_readme_740.py::test_public_readme_has_the_python_and_chrome_sentences_of_the_zip_readme
+6. The file carries the sentence "This needs Python 3.9 or newer. Google Chrome works best." word for word | test: tests/test_public_readme_740.py::test_public_readme_has_the_python_and_chrome_one_sentence_of_the_zip_readme
 7. The file holds 0 ISO dates (YYYY-MM-DD) and 0 links to a file not in the public copy | test: tests/test_public_readme_740.py::test_public_readme_has_no_iso_date_and_no_link_to_a_private_file
 8. The snapshot's `README.md` is the bytes of the source and the private README is left out | test: tests/test_publish_public.py::ThePublicReadme::test_the_snapshots_readme_is_the_public_one_and_its_source_folder_is_absent
 9. A linked (non-plain) public README is refused | test: tests/test_publish_public.py::ThePublicReadme::test_a_linked_public_readme_is_not_accepted
@@ -64,7 +64,7 @@ Guarded path listed: `dev/tools/publish_public.py` and `tests/test_publish_publi
 ## Definition of done
 
 DoD-1 | `docs/public/README.md` is on main as a plain file starting `# clark` | tests/test_publish_public.py::ThePublicReadme::test_the_real_public_readme_in_this_repo_is_plain passes and does not skip
-DoD-2 | the file holds the Python 3.9 and Chrome sentence | tests/test_public_readme_740.py::test_public_readme_has_the_python_and_chrome_sentences_of_the_zip_readme passes (NEW)
+DoD-2 | the file holds the Python 3.9 and Chrome sentence | tests/test_public_readme_740.py::test_public_readme_has_the_python_and_chrome_one_sentence_of_the_zip_readme passes (NEW)
 DoD-3 | the file keeps the run-tests and demo commands, `## Licence`, `LICENSE` | tests/test_publish_public.py::ThePublicReadme::test_the_real_public_readme_in_this_repo_is_plain passes and does not skip
 DoD-4 | no ISO date and no private-file link | tests/test_public_readme_740.py::test_public_readme_has_no_iso_date_and_no_link_to_a_private_file passes (NEW)
 DoD-5 | the snapshot README.md is the source bytes | tests/test_publish_public.py::ThePublicReadme::test_the_snapshots_readme_is_the_public_one_and_its_source_folder_is_absent passes, and tests/test_publish_public.py::ThePublicReadme::test_a_linked_public_readme_is_not_accepted passes (case 9: a linked README is refused)
