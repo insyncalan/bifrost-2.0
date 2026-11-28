@@ -276,7 +276,7 @@
    "id": "P5-09-x1",
    "what": "exit check refusals pinned by check name and reason text: signal on another head or not linked to the ticket, named tests unread or missing from the change, base proof absent or on another sha, pre-CI absent, on another head or failed, scan absent, on another head or not clean, a short head not checked, the fail result and its envelope",
    "command": "cd engine && python3 -m unittest tests.test_p5_09_gaps",
-   "expected": "Ran 9 tests, OK, 0 failures, 0 errors",
+   "expected": "Ran 12 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"

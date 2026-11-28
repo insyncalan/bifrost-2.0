@@ -72,6 +72,25 @@ class ExitRefusals(unittest.TestCase):
         self.assertEqual(self.refused(scan={"head": OLD, "result": "clean"}), ("fail", [("scan_clean", NC + "no scan result for this head")]))
         self.assertEqual(self.refused(scan={"head": HEAD, "result": "2 findings"}), ("fail", [("scan_clean", "the scan: 2 findings")]))
 
+    def test_pre_ci_error_and_any_other_result_than_pass_are_refused_with_the_result_in_the_reason(self):
+        self.assertEqual(self.refused(pre_ci={"head": HEAD, "result": "error"}), ("fail", [("pre_ci_green", "pre-CI on this head: error")]))
+        self.assertEqual(self.refused(pre_ci={"head": HEAD, "result": "running"}), ("fail", [("pre_ci_green", "pre-CI on this head: running")]))
+        self.assertEqual(self.refused(pre_ci={"head": HEAD}), ("fail", [("pre_ci_green", "pre-CI on this head: None")]))
+        self.assertEqual(self.refused(pre_ci={"head": HEAD, "result": "PASS"}), ("fail", [("pre_ci_green", "pre-CI on this head: PASS")]))
+
+    def test_scan_error_and_any_other_result_than_clean_are_refused_with_the_result_in_the_reason(self):
+        self.assertEqual(self.refused(scan={"head": HEAD, "result": "error"}), ("fail", [("scan_clean", "the scan: error")]))
+        self.assertEqual(self.refused(scan={"head": HEAD, "result": "pass"}), ("fail", [("scan_clean", "the scan: pass")]))
+        self.assertEqual(self.refused(scan={"head": HEAD}), ("fail", [("scan_clean", "the scan: None")]))
+
+    def test_an_error_on_the_base_counts_as_a_test_that_does_not_pass_there(self):
+        named = p5.exit_facts()["named_tests"]
+        self.assertEqual(self.refused(base_run={"sha": BASE, "results": {t: "error" for t in named}}), ("pass", []))
+        self.assertEqual(self.refused(base_run={"sha": BASE, "results": {named[0]: "error", named[1]: "pass"}}),
+                         ("fail", [("tests_first", "pass on the base already: " + named[1])]))
+        self.assertEqual(self.refused(base_run={"sha": BASE, "results": {named[0]: "error", named[1]: "skipped"}}),
+                         ("fail", [("tests_first", NC + "no result on the base for: " + named[1])]))
+
     def test_every_failing_check_is_listed_together_and_the_envelope_carries_the_refusal(self):
         got = self.build.exit_check(p5.exit_facts(ready_for_qa=None, pre_ci=None, scan=None))
         self.assertEqual([x["check"] for x in got["failing"]], ["done_signal", "pre_ci_green", "scan_clean"])
