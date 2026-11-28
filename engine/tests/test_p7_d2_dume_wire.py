@@ -91,7 +91,7 @@ class DumeSource(unittest.TestCase):
             self.assertEqual(got["lines"][0]["key"], "not-checked:read:2500:10")
 
     def test_6b_dume_value_error_and_key_error_give_not_checked(self):
-        for exc, text in ((ValueError("bad json"), "bad json"), (KeyError("sha"), "'sha'")):
+        for exc, text in ((ValueError("bad json"), "ValueError: bad json"), (KeyError("sha"), "KeyError: 'sha'")):
             got = step(Dume({2500: [exc]}), 10, {})
             self.assertEqual(got, {"items": [], "lines": [{"key": "not-checked:read:2500:10",
                              "line": "NOT CHECKED: PR 2500 could not be read (%s), no conflict check this hour" % text}]}, exc)

@@ -364,7 +364,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transpo
             if not callable(transport):
                 raise TypeError("not a transport")
         except Exception as e:
-            print("NOT CHECKED: the Dum-E transport could not be made (%s): nothing read, nothing written" % e, file=sys.stderr)
+            print("NOT CHECKED: the Dum-E transport could not be made (%s): nothing read, nothing written" % live_reads.named(e), file=sys.stderr)
             return 2
         dume_get = dume_pr_getter(transport)
     tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now, project_token=project_token, **({"dume_get": dume_get} if dume_get else {}))

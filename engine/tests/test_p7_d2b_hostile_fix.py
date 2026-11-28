@@ -1,6 +1,8 @@
 """P7 d2b: hostile inputs of --dume-conflicts (hourly.dume_pr_getter, live_reads.mergeable_items dume path, hourly.main). Offline, fakes only.
 Each test states the EXPECTED safe behaviour. Out of scope here (LIMITS in the PR body): repos alias None/empty, mergeable_state case, dirty with a bad head sha, duplicate PRs, hostile list entries.
 Run: cd engine && python3 -m unittest tests.test_p7_d2b_hostile_fix"""
+import contextlib
+import io
 import os
 import subprocess
 import tempfile
@@ -73,6 +75,19 @@ class Items(unittest.TestCase):
             self.assertEqual(len(r["lines"]), 1, type(exc).__name__)
             self.assertIn("NOT CHECKED", r["lines"][0]["line"])
 
+    def test_15_the_line_names_the_exception_class(self):
+        for exc, cls in ((KeyError(), "KeyError"), (KeyError(""), "KeyError"), (KeyError("k"), "KeyError"), (ValueError("boom"), "ValueError"),
+                         (OSError("disk"), "OSError"), (RuntimeError(), "RuntimeError"), (subprocess.TimeoutExpired("dume", 1), "TimeoutExpired")):
+            def g(repo, n, e=exc):
+                raise e
+            r, st = run_items(g)
+            self.assertEqual(len(r["lines"]), 1, repr(exc))
+            self.assertIn("(%s: " % cls, r["lines"][0]["line"], repr(exc))
+        r, st = run_items(lambda repo, n: (_ for _ in ()).throw(ValueError("boom")))
+        self.assertIn("(ValueError: boom)", r["lines"][0]["line"])
+        r, st = run_items(lambda repo, n: None)
+        self.assertIn("(no pr detail for this PR)", r["lines"][0]["line"])      # our own NotChecked keeps its plain text
+
     def test_12_empty_pr_detail_gives_a_line_at_once(self):
         for rep in (None, {}, ""):
             r, st = run_items(lambda repo, n, rep=rep: rep)
@@ -101,17 +116,32 @@ class MainFlag(unittest.TestCase):
             return 200, None, [pull("unknown")]
         return 200, None, []
 
-    def run_main(self, factory):
+    def run_main(self, factory, err=None):
+        if err is not None:
+            with contextlib.redirect_stderr(err):
+                return self.run_main(factory)
         return hourly.main(["--repos", REPO] + self.base + ["--dume-conflicts"], http=self.http, env=self.env, now=lambda: T0, make_dume_transport=factory)
 
     def test_30_factory_raises_gives_a_line_and_a_return_code(self):
         def f():
             raise RuntimeError("no dume cli")
-        self.assertEqual(self.run_main(f), 2)
+        err = io.StringIO()
+        self.assertEqual(self.run_main(f, err), 2)
+        self.assertIn("NOT CHECKED: the Dum-E transport could not be made", err.getvalue())
+        self.assertIn("RuntimeError: no dume cli", err.getvalue())
+
+    def test_32_factory_raises_with_an_empty_message_still_names_the_class(self):
+        def f():
+            raise KeyError()
+        err = io.StringIO()
+        self.assertEqual(self.run_main(f, err), 2)
+        self.assertIn("(KeyError: )", err.getvalue())
 
     def test_31_factory_returns_a_non_transport(self):
         for bad in (None, 5, "x"):
-            self.assertEqual(self.run_main(lambda b=bad: b), 2, repr(bad))
+            err = io.StringIO()
+            self.assertEqual(self.run_main(lambda b=bad: b, err), 2, repr(bad))
+            self.assertIn("NOT CHECKED: the Dum-E transport could not be made", err.getvalue(), repr(bad))
 
 
 if __name__ == "__main__":

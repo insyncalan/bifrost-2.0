@@ -8,6 +8,11 @@ UNKNOWN_HOURS = 3        # mergeable_state still "unknown" after this many hours
 _KINDS = {"PullRequestEvent": "pull_request", "IssuesEvent": "issues", "ReleaseEvent": "release"}
 
 
+def named(e):
+    """an exception as a NOT CHECKED text: `ClassName: message`, so an empty message (KeyError()) still names what went wrong."""
+    return "%s: %s" % (type(e).__name__, e)
+
+
 def _queued(pr):
     return pr.get("state") == "open" and any(l.get("name") == QUEUE_LABEL for l in pr.get("labels") or [])
 
@@ -32,8 +37,10 @@ def mergeable_items(poller, repo, prs, hour, state, dume_get=None):
                     if not isinstance(detail, dict) or detail.get("number") != n:
                         raise NotChecked("no pr detail for this PR")
                     body = dume_pr_item(detail)["payload"]["pull_request"]
+                except NotChecked:
+                    raise
                 except Exception as e:      # the Dum-E path only, any failure of the read (a pass is never the answer); the REST path catches NotChecked alone, as on main
-                    raise NotChecked(e)
+                    raise NotChecked(named(e))
         except NotChecked as e:
             lines.append({"key": "not-checked:read:%s:%s" % (n, hour), "line": "NOT CHECKED: PR %s could not be read (%s), no conflict check this hour" % (n, e)})
             continue
