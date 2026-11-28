@@ -1,4 +1,5 @@
-"""P2-18a-1 (and -11: unknown `to`, empty sweep texts, check_reached): the row validator for rules/transitions.json, engine/rules/sweep.json and engine/rules/qa.json.
+"""P2-18a-1 (and -11: unknown `to`, empty sweep texts, check_reached): the row validator for
+rules/transitions.json, engine/rules/sweep.json and engine/rules/qa.json.
 
 Strict keys and types; every problem is ONE line: "<file>: <row>: <key> <what is wrong>". Pure functions, standard library only (no rulesets, xengine,
 scheduler or lint), so the old validators can go later. Each function returns a list of lines; empty = valid.

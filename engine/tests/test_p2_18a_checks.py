@@ -63,7 +63,8 @@ class TestRowChecks(unittest.TestCase):
         for key in ("gather", "act", "verify"):
             b = copy.deepcopy(SWEEP)
             b["rungs"][1][key] = "  "
-            one_line(self, rowcheck.check_sweep(b, "sweep.json"), "sweep.json: row 2", key, "empty")
+            self.assertEqual(rowcheck.check_sweep(b, "sweep.json"),
+                             ["sweep.json: row 2 (stage 0 hour 2): %s must not be empty" % key])
 
     def test_state_with_no_way_in_reported(self):
         b = copy.deepcopy(TRANS)

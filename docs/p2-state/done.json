@@ -150,6 +150,14 @@
    "expected": "OK, 12 tests, 0 failures, 0 errors (10 in test_p2_09_work_state, 2 in test_p2_09_active_rows). LIMIT: pins today's rules/transitions.json and decide/gate offline; does not prove a live ticket shows the work state on the board or that the escalation target is notified.",
    "passes": true,
    "checked": "27-11-2026 22:20 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: Ran 12 tests, OK; pins today's rules offline, not live board or notification)"
+  },
+  {
+   "id": "P2-18a-11",
+   "what": "row checks: a transition row whose `to` is not a state of `states` (and not `=`) is refused with one line, an empty sweep `gather`, `act` or `verify` text is refused with one line, a state no chain of rows reaches from `none` is reported with one line, a cut chain is reported; the shipped rule files pass",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_18a_checks",
+   "expected": "OK, 19 tests, 0 failures, 0 errors (Ran 19 tests, OK). LIMIT: offline pure-function checks on fixtures and the shipped rule files; `node xstate/routes.mjs` stays the exact check (it also reads `when`); not run here: tests.test_p2_18a_validator, tests.test_p2_decide, routes.mjs.",
+   "passes": false,
+   "checked": null
   }
  ]
 }
