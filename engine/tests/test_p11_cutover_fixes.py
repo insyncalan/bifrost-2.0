@@ -1,11 +1,14 @@
 """P11 cutover fixes: the ledger path is escaped when it is opened read-only (? # % in a directory name), and a title that cannot be stored refuses the whole list."""
+import hashlib
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parents[1]
@@ -137,6 +140,64 @@ class CutoverDeepList(unittest.TestCase):
         with self.assertRaises(ValueError) as cm:
             cutover.load(self.list)
         self.assertIn(self.list, str(cm.exception))
+
+
+class CutoverDryRunLeavesBehind(unittest.TestCase):
+    """P11-20: the dry run opens an existing ledger read-only (mode=ro). In WAL mode that may create ledger.db-wal (0 bytes) and ledger.db-shm (the 32 KiB
+    wal index, no ledger content). It never changes the ledger bytes and never writes an event. immutable=1 would avoid the files but ignore a live -wal."""
+
+    def setUp(self):
+        from bifrost import cutover, dume
+        self.cutover, self.dume = cutover, dume
+        self.dir = tempfile.TemporaryDirectory(prefix="p11w-")
+        self.addCleanup(self.dir.cleanup)
+        self.list = os.path.join(self.dir.name, "list.json")
+        self.ledger = os.path.join(self.dir.name, "ledger.db")
+        Path(self.list).write_text(json.dumps(rows("one", "two", "three")), encoding="utf-8")
+
+    def cmd(self, *more):
+        out = io.StringIO()
+        return self.cutover.main([self.ledger, self.list, *more], out=out), out.getvalue()
+
+    def sha(self):
+        return hashlib.sha256(Path(self.ledger).read_bytes()).hexdigest()
+
+    def events(self):
+        con = sqlite3.connect("file:" + urllib.parse.quote(self.ledger) + "?mode=ro", uri=True)
+        try:
+            return con.execute("SELECT count(*), coalesce(max(id), 0) FROM event_log").fetchone(), con.execute("SELECT count(*) FROM rejected").fetchone()[0]
+        finally:
+            con.close()
+
+    def test_a_dry_run_on_an_existing_ledger_leaves_the_ledger_bytes_and_events_alone(self):
+        self.assertEqual(self.cmd("--apply", "--now", str(T0))[0], 0)
+        sha, ev = self.sha(), self.events()
+        for _ in range(2):
+            code, text = self.cmd()
+            self.assertEqual(code, 0, text)
+            self.assertEqual(self.sha(), sha)
+            self.assertEqual(self.events(), ev)                           # no event, no rejected row
+        names = set(os.listdir(self.dir.name))
+        self.assertLessEqual(names, {"list.json", "ledger.db", "ledger.db-wal", "ledger.db-shm", "ledger.db.backup.jsonl"})
+        wal = os.path.join(self.dir.name, "ledger.db-wal")
+        if os.path.exists(wal):
+            self.assertEqual(os.path.getsize(wal), 0, "a -wal made by a dry run holds nothing")
+
+    def test_a_dry_run_counts_rows_of_a_live_wal_that_is_not_in_the_db_file_yet(self):
+        self.assertEqual(self.cmd("--apply", "--now", str(T0))[0], 0)
+        gw = self.dume.Gateway(self.ledger, now=lambda: T0)
+        try:
+            gw.con.execute("PRAGMA wal_autocheckpoint = 0")
+            res = gw.append({"ticket": "1800", "seq": 1, "source": "other", "source_id": "1800", "stage": 0, "actor": "cutover", "role": "Engine", "ts": T0,
+                             "event": {"kind": "TICKET_CREATED", "active_sprint": True, "title": "x"}})
+            self.assertEqual(res["status"], "accepted", res)
+            self.assertGreater(os.path.getsize(os.path.join(self.dir.name, "ledger.db-wal")), 0, "the row is in the -wal only")
+            Path(self.list).write_text(json.dumps(rows("one") + [{"row": 1800, "title": "n"}]), encoding="utf-8")
+            code, text = self.cmd()
+            self.assertEqual(code, 1, text)                               # 1800 has an event that is not the cutover's: seen only if the -wal is read
+            self.assertIn("refused: 1800: the ticket has events in the ledger that are not the cutover's", text)
+        finally:
+            gw.close()
 
 
 if __name__ == "__main__":

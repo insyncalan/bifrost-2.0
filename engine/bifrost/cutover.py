@@ -1,7 +1,8 @@
 """P11, the import of the cutover: the Active Sprint list becomes one TICKET_CREATED event per item, at 0 Backlog, written through Dum-E (bifrost/dume.py), the one
 writer. Nothing else of a row is read: not its stage, its release, its verdict or its pull request ("The ledger is rebuilt. All items from the Active Sprint release
 start as Backlog", the design). The list is checked whole first, against the ledger too (a ticket that has events of its own is refused): one bad or repeated row and nothing is written. The event id is cutover:<row>, so a second run adds
-nothing. Dry run unless --apply:
+nothing. Dry run unless --apply: it opens an EXISTING ledger read-only (mode=ro, not immutable: a live -wal is read, so the count is right), which in WAL mode may
+leave an empty ledger.db-wal and the ledger.db-shm index; it never changes the ledger bytes and writes no event (pinned in test_p11_cutover_fixes.py); with no ledger it makes none.
 
     python3 -m bifrost.cutover <ledger> <active-sprint.json> [--apply] [--now SECONDS] [--expect N]     exit 0 done, 1 the list is refused or the counts differ,
     2 cannot be run (or the list does not have the N rows that --expect says: nothing is written)
