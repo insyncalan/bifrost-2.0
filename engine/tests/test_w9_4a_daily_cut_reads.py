@@ -141,6 +141,10 @@ class Cut(unittest.TestCase):
                 r["status"], r["conclusion"] = "in_progress", None
         self.assertIn("on %s" % C2[:8], self.run_cut(Fake({("run.list", ""): old, ("pr.diff", "20"): {"pr": 20, "truncated": False, "file_list": [{"filename": "clark.command"}]}})))
 
+    def test_a_file_moved_out_of_src_clark_is_user_visible_by_its_previous_name(self):
+        r = Fake({("pr.diff", "21"): {"pr": 21, "truncated": False, "file_list": [{"filename": "docs/app.py", "previous_filename": "src/clark/app.py", "status": "renamed"}]}})
+        self.assertIn("1 user-visible: #21", self.run_cut(r))
+
     def test_the_requester_is_not_a_person_name(self):
         self.assertEqual(dc.DumeReader.requester, "daily_cut")
 

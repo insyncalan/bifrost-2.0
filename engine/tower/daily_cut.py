@@ -55,7 +55,7 @@ class DumeReader:
 
 
 def user_visible(files):
-    """a change is user-visible when it touches a file under src/clark/ (not in a tests folder, not a test_* file) or clark.command. The words are the old script's own rule 2; the Keeper's code that set the old flag is a separate function: compare the two on a real cutoff (the dry-run diff)."""
+    """a change is user-visible when it touches a file under src/clark/ (not in a tests folder, not a test_* file) or clark.command. Same as the Keeper's rule (keeper_snap.py:168) with ONE deliberate difference (the Head 19:49): a renamed file's previous_filename is checked too, so a file moved out of src/clark/ counts as user-visible (it changes the product)."""
     def one(path):
         parts = path.split("/")
         return path == "clark.command" or (path.startswith("src/clark/") and "tests" not in parts[:-1] and not parts[-1].startswith("test_"))
