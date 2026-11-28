@@ -1,4 +1,4 @@
-"""W10-1, the loop-stop-conditions check: every recurring job in the rules file states all five things: iteration cap, budget cap, circuit breaker, stop signal, state place.
+r"""W10-1, the loop-stop-conditions check: every recurring job in the rules file states all five things: iteration cap, budget cap, circuit breaker, stop signal, state place.
 
     python3 tools/check_loop_stops.py [FILE]        FILE defaults to docs/loop-stop-conditions.md next to this tools folder
 

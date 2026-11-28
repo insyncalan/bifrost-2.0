@@ -120,6 +120,14 @@ class LoopStops(unittest.TestCase):
         code, out, _ = run(GOOD.replace(row, row.replace("1 per morning", "1 per morning \\| or less")))
         self.assertEqual((code, out.strip()), (1, "FAIL Retro: 7 cells, the header has 6"))
 
+    def test_the_tools_compile_without_any_warning(self):
+        import subprocess
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        for name in ("check_loop_stops.py", "stop_hook_pre_ci.py", "stop_hook_install.py"):
+            path = os.path.join(root, "tools", name)
+            p = subprocess.run([sys.executable, "-W", "error", "-c", "import sys, pathlib; compile(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'), sys.argv[1], 'exec')", path], capture_output=True, text=True)
+            self.assertEqual((p.returncode, p.stderr), (0, ""), name)
+
     def test_the_default_file_is_docs_loop_stop_conditions(self):
         self.assertTrue(c.DEFAULT.endswith(os.path.join("docs", "loop-stop-conditions.md")))
         self.assertEqual(os.path.dirname(os.path.dirname(c.DEFAULT)), str(Path(__file__).resolve().parents[2]))
