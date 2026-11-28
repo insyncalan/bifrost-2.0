@@ -80,6 +80,15 @@
    "limit": "LIMIT: the clark scripts are not run here, their output is a fixture; the wiring branch is not changed here and must handle the None the mapper now returns",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "D7",
+   "what": "a script runs the ordered scope and test-honesty checks through an injectable runner, maps each result with the mapper and writes one line per order to <facts>/qa-results/<ticket>-<head>-<check>.json (idempotent, atomic; unknown check, head that is not a full sha, missing ticket spec refused; a runner that raises or times out gives a not-checked line)",
+   "command": "cd engine/tests && python3 -m unittest test_p6_wiring_script",
+   "expected": "OK, 0 failures, 0 errors, at least 16 tests run",
+   "limit": "LIMIT: fakes only, no real clark script was run. OPEN decisions (module docstring of bifrost/qa_checks.py): 1 the tick's qa-results reader (qa.ci_result) takes only collector CI_RESULT lines, so these QA_CHECK_RESULT lines are not yet taken in by the tick; 2 where base comes from; 3 where the ticket spec comes from; 4 which clone is at the head; 5 run id and clock",
+   "passes": false,
+   "checked": null
   }
  ]
 }
