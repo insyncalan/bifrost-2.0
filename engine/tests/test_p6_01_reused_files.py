@@ -67,6 +67,14 @@ class P601ReusedScripts(unittest.TestCase):
         self.assertEqual(env["ts"], int(datetime.fromisoformat(fact["finished_at"]).timestamp()))
         self.assertEqual((env["event"]["kind"], env["event"]["head"]), ("QA_CHECK_RESULT", A))
 
+    def test_a_ci_line_with_an_unknown_or_missing_result_is_not_checked_never_a_pass(self):
+        """The collector's result is read as pass or fail only; anything else, or no result at all, becomes the event result "not checked"."""
+        base = {"name": "CI_RESULT", "ticket": "1712", "head_sha": A, "check": "Tests passed", "run_id": 7, "finished_at": "2026-11-27T02:00:00+04:00"}
+        for fact in (dict(base, result="bogus"), dict(base)):
+            env = self.qa.ci_result(fact)
+            self.assertEqual((env["event"]["check"], env["event"]["result"]), ("ci", "not checked"))
+        self.assertEqual(self.qa.ci_result(dict(base, result="pass"))["event"]["result"], "pass")
+
 
 if __name__ == "__main__":
     unittest.main()
