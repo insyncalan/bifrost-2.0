@@ -27,7 +27,7 @@ def dume_fetch(requester):
         payload = {"repo": repo, "page": page}
         if etag:
             payload["etag"] = etag
-        res = dume_client.send("events.list", repo, "", payload, requester, "poll:%s:%s:%d:%d" % (repo, etag or "-", page, int(time.time())))
+        res = dume_client.send("events.list", repo, "", payload, requester, poller.dume_key("poll", repo, etag or "-", page) + ":%d" % int(time.time()))
         return res.get("detail") if dume_client.ok(res) and isinstance(res.get("detail"), dict) else None
     return fetch
 

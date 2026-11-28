@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from bifrost import poller  # noqa: E402
@@ -155,6 +156,33 @@ class Poller(unittest.TestCase):
             self.assertEqual([json.loads(x)["name"] for x in lines if x.startswith("{")], ["TICKET_CREATED"])
             self.assertEqual(json.load(open(st))["last_id"], 104)
             self.assertFalse(os.path.exists(st + ".tmp"))
+
+    def test_a_dume_key_with_a_repo_slash_and_a_weak_etag_is_valid_and_stable(self):
+        k = poller.dume_key("poll", "insyncalan/clark-plan", 'W/"abc/def"', 1)
+        self.assertRegex(k + ":1764300000", poller.KEY_OK)
+        self.assertEqual(k, poller.dume_key("poll", "insyncalan/clark-plan", 'W/"abc/def"', 1))
+        self.assertNotEqual(k, poller.dume_key("poll", "insyncalan/clark-plan", 'W/"abc/def"', 2))
+        self.assertNotRegex("poll:insyncalan/clark-plan:W/\"x\":1", poller.KEY_OK)      # what the first real run sent
+
+    def test_the_command_sends_a_valid_key_for_a_weak_etag(self):
+        import types
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+        import poll_events
+        sent = []
+        fake = types.SimpleNamespace(send=lambda op, repo, target, payload, requester, key, *a, **k: sent.append(key) or {"status": "done", "detail": {"status": 304, "etag": "x", "items": []}},
+                                     ok=lambda r: True)
+        with unittest.mock.patch.dict(sys.modules, {"dume_client": fake}):
+            poll_events.dume_fetch("poller")("insyncalan/clark-plan", 'W/"a/b"', 1)
+        self.assertRegex(sent[0], poller.KEY_OK)
+
+    def test_ten_pages_of_thirty_are_read_and_an_eleventh_is_not(self):
+        events = [ev(1000 - n, "WatchEvent", {}) for n in range(300)]
+        fake = Fake(events, per_page=30)
+        r = poller.poll_once(fake, PLAN, {"last_id": 1}, Collector(plan_repo=PLAN).ingest)
+        self.assertEqual((len(fake.calls), r["status"], r["new"]), (10, "ok", 300))      # the window ended on page 10: all of it read
+        fake = Fake(events + [ev(5000 - n, "WatchEvent", {}) for n in range(30)], per_page=30)
+        r = poller.poll_once(fake, PLAN, {"last_id": 1}, Collector(plan_repo=PLAN).ingest)
+        self.assertEqual((len(fake.calls), r["status"]), (10, "gap"))      # more pages exist than the limit: a gap, said so
 
 
 if __name__ == "__main__":
