@@ -54,6 +54,7 @@ class Drift(unittest.TestCase):
         out = drift.run_daily(self.con, board, events, "2026-11-28", 5000)
         self.assertEqual(sorted(n["item"] for n in out["not_checked"]), ["T1", "T2", "T3", "T8", "github event 0", "github event 1", "github event 2"])
         self.assertEqual((out["taken_in"], out["board"]), (["gh:77"], "checked"))
+        self.assertEqual((out["orders"], self.orders()), (0, 0))      # a not-checked ticket (T1 has a board entry with no status) never gets an order
         self.assertEqual(drift.run_daily(self.con, ["x"], 5, "2026-11-28", 5000)["not_checked"][0]["item"], "board")
 
     def test_a_rework_ticket_reads_as_the_rework_status(self):

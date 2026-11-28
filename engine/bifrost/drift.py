@@ -2,7 +2,7 @@
 A board that differs is FIXED by an order for Dum-E (outbox, one key per ticket, field and day, so a retry never doubles); a GitHub event the ledger never took in is put in the inbox and
 alerted, never lost; the ledger is never overwritten. A read that failed (None) is "not checked", never a pass. This module reads the ledger tables (ticket_state, outbox, inbox, event_log) and writes only the outbox and the inbox, never event_log; it compares plain data, makes no GitHub call
 and reads no clock (the caller gives the day and the time). It sends no message: for each GitHub event it takes in it returns an alert target (ALERT_TO, the roles to tell) and Dum-E sends it.
-Bad data never raises: a board entry or event that cannot be read, or a ticket in a stage the list does not know, is listed under "not_checked" and the run goes on (nothing is written for it)."""
+Only the Status field is compared; the board's Release field is NOT compared here. Bad data never raises: a board entry or event that cannot be read, or a ticket in a stage the list does not know, is listed under "not_checked" and the run goes on (nothing is written for it)."""
 import json
 from pathlib import Path
 
@@ -53,8 +53,9 @@ def run_daily(con, board, github_events, day, now):
         for t, b in sorted(board.items(), key=lambda kv: str(kv[0])):
             if not isinstance(b, dict) or not isinstance(b.get("status"), str):
                 out["not_checked"].append({"item": str(t), "why": "the board entry has no status text"})
+        skip = {x["item"] for x in out["not_checked"]}      # a not-checked ticket gets no order and no listing as a difference
         board = {t: b for t, b in board.items() if isinstance(b, dict) and isinstance(b.get("status"), str)}
-        out["board"], out["diffs"] = "checked", compare(want, board)
+        out["board"], out["diffs"] = "checked", compare({t: v for t, v in want.items() if t not in skip}, board)
         for d in out["diffs"]:
             if d["kind"] == "fix":
                 key = f"BOARD_SET:{d['ticket']}:status:{day}"
