@@ -342,6 +342,34 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class CliOptions(Fixture):
+    """The command line of A4: an option that does not belong to a command is exit 2 (not checked) and touches nothing."""
+    def test_options_that_do_not_belong_are_exit_2_with_a_message_and_nothing_is_written(self):
+        out = os.path.join(self.dir.name, "never.db")
+        before, names = self.snapshot(), sorted(os.listdir(self.dir.name))
+        for argv, said in (((self.db, "selfcheck", "--out", out), "selfcheck takes no option"),
+                           ((self.db, "selfcheck", "--backup", self.backup), "selfcheck takes no option"),
+                           ((self.db, "verify-backup", "--out", out), "verify-backup takes no --out"),
+                           ((self.db, "rebuild", "--backup", self.backup), "rebuild takes no --backup")):
+            code, text, err = run(*argv)
+            self.assertEqual((code, text), (2, ""), argv)
+            self.assertIn(said, err)
+        self.assertFalse(os.path.exists(out))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(sorted(os.listdir(self.dir.name)), names)
+
+    def test_an_option_without_its_path_is_exit_2(self):
+        for argv, name in (((self.db, "rebuild", "--out"), "--out"), ((self.db, "verify-backup", "--backup"), "--backup")):
+            code, text, err = run(*argv)
+            self.assertEqual((code, text), (2, ""), argv)
+            self.assertIn(f"{name} needs a path", err)
+
+    def test_the_three_steps_md_commands_each_exit_0_on_a_good_copy(self):
+        self.assertTrue(os.path.exists(self.backup))
+        for cmd in ("selfcheck", "verify-backup", "rebuild"):
+            self.assertEqual(run(self.db, cmd)[0], 0, cmd)
+
+
 class SeededState(unittest.TestCase):
     """C5: a ledger the seed filled (state written by seed.decide: engine, release and seed keys) must pass selfcheck and a rebuild from the log must equal the live table.
     The seed keys are a pure function of the logged events (release and title in the SEEDED event), so replay stays honest."""
