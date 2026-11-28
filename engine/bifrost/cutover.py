@@ -1,0 +1,102 @@
+"""W9-3: the cutover. Every Active Sprint row becomes a TICKET_CREATED event at 0 Backlog in the new ledger (the 7 rows the old ledger had merged start at Backlog too, stage 0: ruled 28-11).
+The WHOLE list is checked first and nothing is written if any row is bad. A dry run checks and counts only (an existing --db is opened read-only); `--apply` writes, and only into a ledger that is new
+or holds only cutover events, and never twice for a ticket. One event per row, id = cutover + the row id. rows.json: [{"ticket": "1234", "title": "...", "old_merged": true|false}].
+Usage: python3 -m bifrost.cutover rows.json --ts N [--expect N] [--db ledger.sqlite [--apply]]. Exit 0 = ok, 1 = rows refused or the created count is not --expect, 2 = nothing written (bad list, wrong count, bad ledger).
+The count check (plan W9: count equals the rows) is run with --apply on an EMPTY scratch ledger; --apply on the live ledger is a hand step for Alan, never a test."""
+import argparse
+import json
+import os
+import sqlite3
+import sys
+
+from . import db, ledger
+
+
+def _envelope(row, ts):
+    return {"ticket": str(row["ticket"]).strip(), "source": "cutover", "source_id": str(row["ticket"]).strip(), "actor": "cutover", "role": "Dum-E", "ts": ts,
+            "event": {"type": "TICKET_CREATED", "title": row.get("title"), "old_merged": bool(row.get("old_merged"))}}
+
+
+def check(con, rows, expect=None):
+    """-> the problems of the whole list against ledger `con` (read only). Empty = fine."""
+    if not isinstance(rows, list) or not rows:
+        return ["the list is empty or not a list"]
+    bad, seen = [], set()
+    for i, r in enumerate(rows):
+        t = r.get("ticket") if isinstance(r, dict) else None
+        if not isinstance(t, (str, int)) or isinstance(t, bool) or not str(t).strip():
+            bad.append(f"row {i}: not an object with a ticket id")
+        elif str(t).strip() in seen:
+            bad.append(f"row {i}: ticket {str(t).strip()} is repeated")
+        else:
+            seen.add(str(t).strip())
+    if expect is not None and len(rows) != expect:
+        bad.append(f"the list has {len(rows)} rows, --expect says {expect}")
+    if con is not None:
+        have = {r[0] for r in con.execute("SELECT DISTINCT ticket FROM event_log")}
+        bad += [f"ticket {t} already has events in the ledger" for t in sorted(seen & have)]
+        other = con.execute("SELECT COUNT(*) FROM event_log WHERE source != 'cutover'").fetchone()[0]
+        if other:
+            bad.append(f"the ledger holds {other} events that are not cutover events")
+    return bad
+
+
+def run(con, rows, ts):
+    """Write the rows (the list was checked). -> {"rows", "created", "duplicate", "refused", "old_merged", "stages"}."""
+    out = {"rows": len(rows), "created": 0, "duplicate": 0, "refused": [], "old_merged": sum(1 for r in rows if r.get("old_merged")), "stages": {}}
+    for r in rows:
+        o = ledger.submit(con, _envelope(r, ts), ts)
+        if o["status"] == "accepted":
+            out["created"] += 1
+        elif o["status"] == "duplicate":
+            out["duplicate"] += 1
+        else:
+            out["refused"].append((str(r["ticket"]), o["reason"]))
+    for s, n in con.execute("SELECT stage, COUNT(*) FROM ticket_state GROUP BY stage"):
+        out["stages"][s] = n
+    return out
+
+
+def _read_only(path):
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def main(argv=None):
+    a = argparse.ArgumentParser()
+    a.add_argument("rows")
+    a.add_argument("--apply", action="store_true")
+    a.add_argument("--db")
+    a.add_argument("--ts", type=int, required=True)
+    a.add_argument("--expect", type=int)
+    n = a.parse_args(argv)
+    if n.apply and not n.db:
+        sys.exit("--apply needs --db")
+    try:
+        with open(n.rows) as f:
+            rows = json.load(f)
+    except (OSError, ValueError) as e:
+        print(json.dumps({"applied": False, "problems": [f"rows file: {type(e).__name__}"]}))
+        return 2
+    exists = bool(n.db) and os.path.exists(n.db)
+    try:
+        look = _read_only(n.db) if exists else db.migrate(db.connect())
+        problems = check(look, rows, n.expect)
+        look.close()
+    except sqlite3.Error as e:
+        problems = [f"ledger: {e}"]
+    if problems:
+        print(json.dumps({"applied": False, "problems": problems}))
+        return 2
+    if not n.apply:
+        out = run(db.migrate(db.connect()), rows, n.ts) if not exists else {"rows": len(rows), "created": 0, "checked_only": True}
+        print(json.dumps(dict(out, applied=False), sort_keys=True))
+        return 0
+    out = run(db.migrate(db.connect(n.db)), rows, n.ts)
+    print(json.dumps(dict(out, applied=True), sort_keys=True))
+    return 0 if not out["refused"] and (n.expect is None or out["created"] == n.expect) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
