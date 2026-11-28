@@ -87,6 +87,13 @@ class PreCI(unittest.TestCase):
         self.assertEqual((rc, out["steps"]["py39"]["result"]), (1, "fail"))
         self.assertTrue(all(v["result"] == "pass" for k, v in out["steps"].items() if k != "py39"), out)
 
+    def test_a_plain_bad_python_file_is_caught_by_the_compile_step_and_exits_1(self):
+        edits = dict(self.GOOD, **{"engine/bifrost/bad_file.py": "def broken(:\n    pass\n"})      # not imported by any test: only the compile step can see it
+        f, _ = self.head(edits, name="badfile")
+        rc, out, _ = self.run_pre(f)
+        self.assertEqual((rc, out["steps"]["py39"]["result"]), (1, "fail"))
+        self.assertIn("bad_file.py", out["steps"]["py39"]["why"])
+
     def test_d3_a_deleted_test_an_added_skip_and_fewer_asserts_each_fail_alone(self):
         cases = {"deleted": self.GOOD["engine/tests/test_foo.py"].replace("    def test_keep(self):\n        self.assertEqual(foo.one(), 1)\n", ""),
                  "skip": self.GOOD["engine/tests/test_foo.py"].replace("    def test_keep", "    @unittest.skip('x')\n    def test_keep"),
