@@ -71,6 +71,15 @@
    "limit": "LIMIT: the clark scripts are not run here, their output is a fixture read from clark origin/main; a scope exit 1 with extra files maps to a pass that carries them (the read is then required), by design",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "D6b",
+   "what": "the mapper guards that stop a pass are each pinned (exit code against ok and the lists, bool exit code, each honesty list alone, bad head or run id, the envelope shape and role), the same inputs give no envelope as qa.ci_result gives none (ticket, finish time), and a script ticket that is not the ticket asked for is not checked",
+   "command": "cd engine/tests && python3 -m unittest test_p6_mapper",
+   "expected": "OK, 0 failures, 0 errors, at least 31 tests run",
+   "limit": "LIMIT: the clark scripts are not run here, their output is a fixture; the wiring branch is not changed here and must handle the None the mapper now returns",
+   "passes": false,
+   "checked": null
   }
  ]
 }

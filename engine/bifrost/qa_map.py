@@ -6,9 +6,11 @@ Names: the checks are `scope` and `test_honesty` ("test honesty", the name pre_c
 does not fail QA; the verdict then waits for the read); scope exit 1 without any extra file is a fail. Honesty exit 1 is a fail carrying files, deleted,
 skips, asserts and errors. Exit 2, an exit code the scripts do not use, output that is not a JSON object, a missing or non-boolean `ok`, or an exit code that
 disagrees with `ok` or with the lists is "not checked": never a pass (qa.verdict leaves a not-checked blocking check open).
+Own ticket: when the script output has a `ticket` (scope_check does, honesty_check does not) it must be the ticket asked for, else "not checked".
 LIMITS: the clark scripts are not run or changed here; their output shape is read from clark origin/main (scope_check: ok, ticket, changed, extra;
 honesty_check: ok, files, deleted, skips, asserts, errors)."""
 import json
+from datetime import datetime
 
 from . import build as _build
 from . import qa as _qa
@@ -33,14 +35,29 @@ def _facts(check, out):
 
 
 def result(check, code, out, ticket, head, run_id, finished_at):
-    """-> the QA_CHECK_RESULT envelope (qa._env shape, source qa, source_id <ticket>:result:<check>:<run_id>, ts = finished_at). `code`: the script's exit code,
-    `out`: its parsed --json output (or the JSON text), `finished_at`: ISO time. An unknown check name raises ValueError; anything unreadable is "not checked"."""
+    """-> the QA_CHECK_RESULT envelope (qa._env shape, source qa, source_id <ticket>:result:<check>:<run_id> with the canonical check name, role QA, ts =
+    finished_at). `code`: the script's exit code, `out`: its parsed --json output (or the JSON text or bytes), `finished_at`: ISO time. Parity with qa.ci_result:
+    None (no envelope) for a ticket that is not a non-empty str or int, a head that is not a full sha, a run id that is not a whole number, or a finished_at that
+    is not an ISO time after 1970. An unknown check name raises ValueError. Anything the script said that cannot be read, that disagrees with its exit code, or
+    that names another ticket than the one asked for is "not checked" (the facts are dropped; a ticket mismatch says both tickets in `evidence`)."""
     name = NAMES.get(check) if isinstance(check, str) else None
     if name is None:
         raise ValueError(f"the mapper reads scope and test_honesty, not {check!r}")
+    if not isinstance(ticket, (str, int)) or isinstance(ticket, bool) or not str(ticket).strip() or not _build._sha(head) \
+            or not isinstance(run_id, int) or isinstance(run_id, bool):
+        return None
+    try:
+        ts = int(datetime.fromisoformat(finished_at).timestamp())
+    except (TypeError, ValueError):
+        return None
+    if ts <= 0:
+        return None
+    ticket = str(ticket)
     facts = _facts(name, out) if code in (0, 1) and not isinstance(code, bool) else None
     verdict, more = "not checked", {}
-    if facts is not None:
+    if facts is not None and "ticket" in facts and str(facts["ticket"]) != ticket:
+        more = {"evidence": f"the script's own ticket {facts['ticket']!r} is not the ticket asked for {ticket!r}"}
+    elif facts is not None:
         if name == "scope":
             extra = facts["extra"]
             if code == 0 and facts["ok"] and not extra:
@@ -57,10 +74,5 @@ def result(check, code, out, ticket, head, run_id, finished_at):
             more = {k: facts[k] for k in LISTS[name]}
         if verdict == "not checked":
             more = {}                                                  # the script and its exit code disagree: no fact is kept as a result
-    sha = head if _build._sha(head) else None
-    if sha is None or not isinstance(run_id, int) or isinstance(run_id, bool):
-        raise ValueError("the mapper needs a full head sha and a whole run id")
-    from datetime import datetime
-    ts = int(datetime.fromisoformat(finished_at).timestamp())
-    body = dict({"kind": "QA_CHECK_RESULT", "check": name, "head": sha, "result": verdict, "run_id": run_id, "finished_at": finished_at, "exit_code": code}, **more)
-    return _qa._env(ticket, f"{ticket}:result:{name}:{run_id}", ts, body, sha, role="QA")
+    body = dict({"kind": "QA_CHECK_RESULT", "check": name, "head": head, "result": verdict, "run_id": run_id, "finished_at": finished_at, "exit_code": code}, **more)
+    return _qa._env(ticket, f"{ticket}:result:{name}:{run_id}", ts, body, head, role="QA")
