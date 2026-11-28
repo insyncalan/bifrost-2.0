@@ -80,13 +80,27 @@ class InTag(unittest.TestCase):
 
     def test_empty_rows(self):
         self.assertEqual(in_tag.check_tag([], "v1", self.repo),
-                         {"released": [], "not_in_tag": [], "not_checked": [], "notes": []})
+                         {"released": [], "not_in_tag": [], "not_checked": [], "notes": [], "events": []})
 
     def test_failed_done_check_in_tag_stays_released_with_note(self):
         r = in_tag.check_tag(self.rows(self.a, self.c), "v1", self.repo, done_check_failed={"T0", "T1"})
         self.assertEqual(r["released"], ["T0"])
         self.assertEqual(r["notes"], [{"ticket": "T0", "note": "merge done-check failed"}])
         self.assertEqual(r["not_in_tag"], [{"ticket": "T1", "merge_sha": self.c}])
+
+    def test_a_released_row_carries_the_tag_into_the_ledger(self):
+        import json
+        from bifrost import db, ledger
+        r = in_tag.check_tag(self.rows(self.a, self.c), "v1", self.repo)
+        self.assertEqual(r["events"], [{"type": "RELEASE_CHECK_PASSED", "result": "pass", "tag": "v1"}])
+        con = db.migrate(db.connect())
+        con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES ('T0', 1, 5, NULL, 'active', ?, 1)",
+                    (json.dumps({"state": "5", "work": "active", "done_check_failed": False}),))
+        out = ledger.submit(con, {"ticket": "T0", "source": "release", "source_id": "v1:T0", "event": r["events"][0], "actor": "login", "role": "Builder", "ts": 2000})
+        self.assertEqual(out["status"], "accepted", out)
+        self.assertEqual(con.execute("SELECT stage FROM ticket_state WHERE ticket = 'T0'").fetchone()[0], 6)
+        body = con.execute("SELECT body FROM event_log WHERE ticket = 'T0' AND kind = 'RELEASE_CHECK_PASSED'").fetchone()[0]
+        self.assertEqual(json.loads(body)["tag"], "v1")
 
 
 if __name__ == "__main__":
