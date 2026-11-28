@@ -100,7 +100,8 @@ def read_scope(prior_read_head, new_head, is_ancestor, *, base):
     `new_head`: the head now; `is_ancestor(a, b) -> bool`: supplied by the caller (this function runs no git); `base`: the branch base sha (keyword only).
     -> None when nothing is to be read (the prior read is of this very head); (prior_read_head, new_head) when the prior read is an ancestor of the new head
     (only the new commits); else (base, new_head), the full range (no prior read, or a rebase or force push made the prior read no ancestor).
-    Raises ValueError for a head or base that is not a full sha. is_ancestor is asked only when there is a prior read of another head."""
+    Raises ValueError for a new head or a prior read head that is not a full sha. `base` is checked only on the full-range path: on the delta path (the prior read is
+    an ancestor) it is not looked at, so a bad base gives no error there. is_ancestor is asked only when there is a prior read of another head."""
     if not _build._sha(new_head):
         raise ValueError("the new head is not a full sha")
     if prior_read_head is not None and not _build._sha(prior_read_head):
