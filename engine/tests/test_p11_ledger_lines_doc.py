@@ -22,7 +22,15 @@ class LedgerLines(unittest.TestCase):
             self.assertIn("NEW EMPTY Bifrost ledger file", r)
             self.assertIn("never the snapshot copy", r)
             self.assertIn("never the tower's live ledger", r)
-        self.assertIn("`cd engine && python3 -m bifrost.cutover LEDGER.db active-sprint.json --apply`", row(STEPS, "B4"))
+        for lines in (STEPS, RUNBOOK):
+            self.assertIn("`cd engine && python3 -m bifrost.cutover LEDGER.db active-sprint.json --apply`", row(lines, "B4"))
+
+    def test_no_doc_says_cutover_py_is_held_or_not_on_main(self):
+        for text in ("\n".join(STEPS), "\n".join(RUNBOOK), PREFLIGHT):
+            self.assertNotIn("PR 8 (held)", text)
+            self.assertNotIn("not on main", text)
+            self.assertNotIn("until PR 8 merges", text)
+            self.assertNotIn("PR 8 merged first", text)
 
     def test_b5_runs_on_a_copy_of_the_b4_file_in_both_docs(self):
         for lines in (STEPS, RUNBOOK):
@@ -47,6 +55,13 @@ class LedgerLines(unittest.TestCase):
         a2 = row(STEPS, "A2")
         self.assertIn("python3 -m bifrost.cutover SCRATCH.db active-sprint.json", a2)
         self.assertNotIn("LEDGER.db", a2)
+
+    def test_the_runbook_limit_says_what_the_code_does_with_the_ledger(self):
+        limit = "\n".join(RUNBOOK).split("## LIMIT added 27-11", 1)[1]
+        self.assertNotIn("never opens the ledger", limit)
+        self.assertNotIn("refuses tickets already there", limit)
+        self.assertIn("opens the ledger read-only", limit)
+        self.assertIn("operating rule", limit)
 
     def test_preflight_check_7_names_scratch_db_for_a2(self):
         part = PREFLIGHT.split("## Checks", 1)[1].split("\n## ", 1)[0]

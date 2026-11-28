@@ -41,7 +41,7 @@ class B1Preflight(unittest.TestCase):
         limit = text().split("## LIMIT", 1)[1]
         self.assertRegex(limit, r"A2[^\n]*NOT RUN")
         self.assertIn("INFERRED", limit)
-        self.assertIn("PR 8", limit)
+        self.assertIn("cutover.py", limit)
 
     def test_the_live_marker_is_kept(self):
         self.assertIn("LIVE", text())
