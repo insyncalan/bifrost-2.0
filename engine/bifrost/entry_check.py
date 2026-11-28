@@ -1,0 +1,106 @@
+"""W5-1b, Ready for Build -> Build entry check (design v2.0, "Stage 1 Ready for Build -> 2 Build"). Scripts only: nothing here asks a model, reads git or the board, or writes the ledger.
+The caller (Dum-E) gathers the facts after PICKUP_REQUESTED and hands them in; the check decides and `build_event` makes the BUILD_ENTRY_CHECKED body for ledger.submit.
+Checks: (1) the pickup came from Alan or from a logged Jarvis relay that quotes Alan, (2) queue order: the ticket is the top of the queue, (3) every ticket it depends on has merged,
+(4) file clash: no ticket in stages 2-4 touches a file this ticket names, (5) the claim names exactly one owner, (6) the five-item hash equals the one recorded at the Ready check.
+A fact that was not gathered fails its check as "not checked": never a pass. A failing check (2)(3)(4)(5)(6) gives reason "blocked", a clash (4) gives "clash" (the two reasons row T05 takes; clash wins).
+
+    python3 -m bifrost.entry_check <facts.json>      exit 0 pass, 1 fail, 2 could not run; prints {"result", "reason", "failing", ...} as JSON"""
+import json
+import re
+import sys
+
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+NC = "not checked: "
+
+
+def entry_check(f):
+    """f: ticket, head (the main sha the branch is cut from), pickup {by: "Alan"|"Jarvis", quote, actor, time, pr?}, queue_top, depends_on [{ticket, merged}], files [paths],
+    busy [{ticket, stage, files}], claim {owners: [..]}, five_hash {now, ready}.
+    -> {"result": "pass"|"fail", "reason": None|"blocked"|"clash", "failing": [{"check", "why"}], "head", "pr", "actor", "time"}: the last four echo the pickup, the same fields the exit
+    check echoes; one that was not given is "not checked: ...", never invented. `pr` is "none yet" when the pickup says there is no PR (key present, value None)."""
+    head, bad = f.get("head"), []
+    known = isinstance(head, str) and bool(SHA.match(head))
+
+    def no(check, why):
+        bad.append({"check": check, "why": why})
+    pk = f.get("pickup") if isinstance(f.get("pickup"), dict) else {}
+    if not pk:
+        no("pickup", NC + "no pickup record")
+    elif pk.get("by") == "Alan":
+        pass
+    elif pk.get("by") == "Jarvis":
+        if not (isinstance(pk.get("quote"), str) and pk["quote"].strip()):
+            no("pickup", "a Jarvis relay must quote Alan")
+    else:
+        no("pickup", "the pickup is not from Alan or a logged Jarvis relay: %r" % (pk.get("by"),))
+    if not known:
+        no("head", NC + "the main head is not a full sha")
+    top = f.get("queue_top")
+    if top is None:
+        no("queue_order", NC + "the queue was not read")
+    elif str(top) != str(f.get("ticket")):
+        no("queue_order", "the top of the queue is %s, not this ticket" % top)
+    deps = f.get("depends_on")
+    if not isinstance(deps, list):
+        no("dependencies", NC + "the dependencies were not read")
+    else:
+        open_ = [str(d.get("ticket")) for d in deps if not (isinstance(d, dict) and d.get("merged") is True)]
+        if open_:
+            no("dependencies", "not merged: " + ", ".join(open_))
+    files, busy = f.get("files"), f.get("busy")
+    clash = []
+    if not isinstance(files, list) or not isinstance(busy, list):
+        no("file_clash", NC + "the ticket's files or the tickets in stages 2-4 were not read")
+    else:
+        mine = set(files)
+        for b in busy:
+            if isinstance(b, dict) and str(b.get("ticket")) != str(f.get("ticket")) and mine & set(b.get("files") or []):
+                clash.append("%s (%s)" % (b.get("ticket"), ", ".join(sorted(mine & set(b["files"])))))
+        if clash:
+            no("file_clash", "same files as: " + "; ".join(clash))
+    owners = (f.get("claim") or {}).get("owners") if isinstance(f.get("claim"), dict) else None
+    if not isinstance(owners, list):
+        no("claim", NC + "the claim was not read")
+    elif len(set(owners)) != 1:
+        no("claim", "the claim names %d owners, it must name one" % len(set(owners)))
+    h = f.get("five_hash") if isinstance(f.get("five_hash"), dict) else {}
+    if not h.get("now") or not h.get("ready"):
+        no("hash_matches", NC + "a five-item hash was not read")
+    elif h["now"] != h["ready"]:
+        no("hash_matches", "the five-item section changed since the Ready check")
+
+    def echo(v, what):
+        return v if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip() else NC + what + " not given"
+    pr = "none yet" if "pr" in pk and pk["pr"] is None else echo(pk.get("pr"), "the PR")
+    return {"result": "fail" if bad else "pass", "reason": None if not bad else ("clash" if clash else "blocked"), "failing": bad,
+            "head": head if known else NC + "no head", "pr": pr, "actor": echo(pk.get("actor"), "the actor"), "time": echo(pk.get("time"), "the time")}
+
+
+def build_event(got):
+    """The BUILD_ENTRY_CHECKED event body for ledger.submit, pass and fail alike: the PR, head, actor and time of the pickup go in `evidence`, as in BUILD_EXIT_CHECKED.
+    A fail carries `reason` (blocked | clash) so row T05 takes it and the ticket stays in Ready for Build."""
+    ev = {"type": "BUILD_ENTRY_CHECKED", "result": got["result"], "head": got["head"], "evidence": {"pr": got["pr"], "actor": got["actor"], "time": got["time"]}}
+    if got["result"] == "fail":
+        ev["reason"] = got["reason"]
+    return ev
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        if len(argv) != 1:
+            raise ValueError("usage: python3 -m bifrost.entry_check <facts.json>")
+        with open(argv[0], encoding="utf-8") as fh:
+            f = json.load(fh)
+        if not isinstance(f, dict):
+            raise ValueError("the facts file must hold a JSON object")
+        got = entry_check(f)
+    except (ValueError, OSError) as e:
+        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    print(json.dumps(got, sort_keys=True))
+    return 0 if got["result"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
