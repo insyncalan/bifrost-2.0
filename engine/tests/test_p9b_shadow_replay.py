@@ -192,6 +192,7 @@ class Hourly(Base):
 
     def test_11_a_known_reasons_table_entry_beats_the_seed_only_reason_for_the_same_ticket(self):
         g = self.gw()
+        self.history(g, "1712")      # a ticket with history keeps the map non-empty (an empty map is NOT CHECKED)
         self.seed(g, "1801")      # seed only: no engine history, so the replay leaves it out and gives it the seed-only reason
         self.seed(g, "1802")
         g.close()

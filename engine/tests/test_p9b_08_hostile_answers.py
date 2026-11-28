@@ -208,10 +208,9 @@ class Fold(Hostile):
 
 
 class Second(Hostile):
-    @unittest.expectedFailure
     def test_23_seed_row_before_history_is_not_listed_as_refused(self):
-        """GAP-E (a ruling is needed, not fixed here): SEEDED_FROM_OLD_LEDGER is no row of rules/transitions.json, so a seed record for a ticket with no state is rule-refused,
-        and the refused list only drops it for a ticket that stays seed-only. A seeded ticket that later has history lists its seed record as a refusal. Red until the delegate rules."""
+        """GAP-E (the delegate ruled: seed records are skipped before decide): SEEDED_FROM_OLD_LEDGER is no row of rules/transitions.json, so a seed record for a ticket with no state is rule-refused,
+        and the refused list only drops it for a ticket that stays seed-only. A seeded ticket that later has history lists its seed record as a refusal."""
         g = self.gw()
         self.seed(g, "1801")
         self.history(g, "1801")
@@ -219,6 +218,22 @@ class Second(Hostile):
         res = shadow_replay.replay(self.path)
         self.assertEqual(res["stages"], {"1801": "4"})
         self.assertEqual(res["refused"], [])
+
+    def test_26_seed_records_do_not_eat_the_20_line_cap(self):
+        g = self.gw()
+        for i in range(21):
+            t = str(2000 + i)
+            self.seed(g, t)
+            self.history(g, t)
+            self.add(g, t, "READY_CHECK_PASSED", n="again")      # one real refusal each: no row for this event in stage 4
+        g.close()
+        res = shadow_replay.replay(self.path)
+        self.assertEqual(len(res["stages"]), 21)
+        self.assertEqual({k for _, k, _ in res["refused"]}, {"READY_CHECK_PASSED"})      # no seed record listed
+        self.assertEqual(len(res["refused"]), 21)
+        line = [l for l in shadow_replay.log_lines(res, 7) if l["kind"] == "shadow_replay_refused"][0]
+        self.assertNotIn("SEEDED_FROM_OLD_LEDGER", line["reason"])
+        self.assertEqual(line["reason"].count("READY_CHECK_PASSED"), 20)
 
     def test_24_first_event_refused_ticket_is_in_neither_map_nor_seed_only(self):
         g = self.gw()
