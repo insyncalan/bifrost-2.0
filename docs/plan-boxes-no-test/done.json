@@ -34,6 +34,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
+   "id": "P5-11-x1",
+   "what": "a fixed recorded stream (done signal, pre-CI records, scan) played through the real exit command gives the recorded answer at every step, two plays end in the same envelopes, a record of another head or a result other than pass never passes; no network, no clock, no sleep",
+   "command": "cd engine && python3 -W ignore -m unittest tests.test_p5_11_gaps",
+   "expected": "OK, 0 failures, 0 errors, Ran 7 tests",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+  },
+  {
    "id": "P6-05",
    "what": "a merge of main is not a new commit (read stands); a builder commit is, its delta is that commit and the read is not carried",
    "command": "cd engine && python3 -W ignore -m unittest tests.test_p6_no_test_boxes -k test_p6_05",

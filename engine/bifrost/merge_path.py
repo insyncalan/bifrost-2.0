@@ -84,10 +84,12 @@ def engine_events(events):
         elif n == "MERGE_DEQUEUED" and e.get("dequeue_code") in FAILED_CODES:      # the bot's own list of failing checks (clark#2515, 27-11): red when one of them stops "Tests passed"
             if _failing_list_is_red(e.get("dequeue_checks")):
                 passed.discard(e["head_sha"])
+                trees = {t: h for t, h in trees.items() if h != e["head_sha"]}      # P7-04: a pass taken back never vouches by tree either
                 out.append(merge_failed(e["head_sha"], "red", e.get("ticket"), e.get("pr_files")))
         elif n == "MERGE_DEQUEUED":      # the bot comment says the PR left the queue (a red run on the draft never reports a failed "Tests passed" there)
             if e.get("dequeue_code") in INTERRUPTED_CODES:
                 passed.discard(e["head_sha"])
+                trees = {t: h for t, h in trees.items() if h != e["head_sha"]}      # P7-04: same
                 if _failed_in_window(events, e.get("pr"), e.get("queued_at"), e.get("left_at")):      # a failed check on its draft inside this entry: red -> Rework
                     out.append(merge_failed(e["head_sha"], "red", e.get("ticket"), e.get("pr_files")))
                 else:      # nothing failed: an interruption says nothing about the PR (Mergify): stays in stage 4, queued again, no Rework
