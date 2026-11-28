@@ -206,6 +206,46 @@ class NotChecked(unittest.TestCase):
             self.assertIn("NOT CHECKED: no sha", cut_ready.gate(blank, sha)["reason"])
 
 
+class ExactReasons(unittest.TestCase):
+    """The reason text is what a person reads when the cut stops: pinned whole."""
+    def test_no_sha(self):
+        self.assertEqual(cut_ready.gate(snap(), "")["reason"], "NOT CHECKED: no sha to ask about")
+
+    def test_ready_missing(self):
+        self.assertEqual(cut_ready.gate(dict(snap(), ready=None), SHA)["reason"], "NOT CHECKED: the leads' READY statements are missing or not a list: no cut")
+
+    def test_epics_missing(self):
+        self.assertEqual(cut_ready.gate(dict(snap(), epics=None), SHA)["reason"], "NOT CHECKED: the epics and their parts are missing or malformed: no cut")
+
+    def test_one_lead(self):
+        self.assertEqual(gate(ready=[says("lead-a")])["reason"], "READY with evidence from 1 distinct lead(s) on %s, need 2: no cut" % SHA)
+
+    def test_disagreement_without_resolution(self):
+        r = gate(ready=[says("lead-a"), says("lead-b"), says("lead-c", ready=False)])["reason"]
+        self.assertEqual(r, "disagreement on %s (NOT READY from lead-c) with no recorded resolution (a command run on the sha decides): no cut" % SHA)
+
+    def test_badly_named_epic(self):
+        r = gate(epics=[epic("e1", True, True, title="Split")])["reason"]
+        self.assertEqual(r, "epic(s) e1 are not named 'Epic - <x> Features <description>' with x = their number of sub-tickets, or have fewer than 2 sub-tickets: no cut")
+
+    def test_ok(self):
+        self.assertEqual(gate()["reason"], "READY with evidence from lead-a and lead-b on %s" % SHA)
+
+    def test_open_epic(self):
+        self.assertEqual(gate(epics=[epic("e1", True, False)])["reason"], "epic(s) e1 have a sub-ticket that is not merged: no cut")
+
+    def test_a_refusal_carries_no_resolution_and_empty_lists(self):
+        g = cut_ready.gate(dict(snap(), ready=None), SHA)
+        self.assertEqual((g["ok"], g["resolution"], g["ready_leads"], g["not_ready"], g["epics_open"]), (False, None, [], [], []))
+
+    def test_lead_names_are_compared_ignoring_case(self):
+        g = gate(ready=[says("Lead-A"), says("LEAD-A"), says("lead-a")])
+        self.assertEqual(g["ready_leads"], ["lead-a"])
+        self.assertIn("1 distinct", g["reason"])
+        g = gate(ready=[says("STRASSE"), says("stra\u00dfe")])             # casefold, not lower: sharp s and ss are one name
+        self.assertEqual(g["ready_leads"], ["strasse"])
+
+
 class FromTheLedger(unittest.TestCase):
     def write(self, path, events):
         gw = dume.Gateway(path, now=lambda: 1000)
@@ -409,6 +449,29 @@ class FromTheLedger(unittest.TestCase):
             self.write(os.path.join(d, "one.db"), [("CUT_READY", says("lead-a"))])
             ready, res = cut_ready.ready_from_ledger(os.path.join(d, "one.db"))
             self.assertFalse(cut_ready.gate(snap(ready=ready, resolutions=res), SHA)["ok"])
+
+    def test_error_texts_name_what_is_wrong(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = self.bare(d, [("1503", "EPIC_SPLIT", {"epic": "1505", "parts": ["1"]})])
+            with self.assertRaises(ValueError) as cm:
+                cut_ready.epics_from_ledger(q, [])
+            self.assertIn("differ: the epic row is unknown", str(cm.exception))
+            r = self.bare(d, [("", "EPIC_SPLIT", {"parts": ["1"]})], "r.db")
+            with self.assertRaises(ValueError) as cm:
+                cut_ready.epics_from_ledger(r, [])
+            self.assertIn("its epic is unknown, not merged into another", str(cm.exception))
+            with self.assertRaises(ValueError) as cm:
+                cut_ready.epics_from_ledger(q, [], live_epics=-1)
+            self.assertIn("a count (0 or more) or a list of epic row numbers", str(cm.exception))
+
+    def test_rows_are_read_oldest_first_by_rowid(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "o.db")
+            self.write(p, [("CUT_READY", says("lead-a")), ("CUT_READY", says("lead-b")), ("CUT_READY", says("lead-c"))])
+            self.assertEqual([r["lead"] for r in cut_ready.ready_from_ledger(p)[0]], ["lead-a", "lead-b", "lead-c"])
+            q = self.bare(d, [("E1", "EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features old", "parts": ["1", "2"]}),
+                              ("E1", "EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features new", "parts": ["1", "2"]})])
+            self.assertEqual(cut_ready.epics_from_ledger(q, [])[0]["title"], "Epic - 2 Features new")
 
 
 class InThePlan(unittest.TestCase):
