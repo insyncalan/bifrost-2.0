@@ -95,7 +95,7 @@ def main(argv=None):
         if not isinstance(f, dict):
             raise ValueError("the facts file must hold a JSON object")
         got = entry_check(f)
-    except (ValueError, OSError) as e:
+    except (ValueError, OSError, TypeError, AttributeError) as e:      # a fact of the wrong type (an unhashable owner or file) is 'could not run' (2), never a traceback that reads as a fail (1)
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         return 2
     print(json.dumps(got, sort_keys=True))
