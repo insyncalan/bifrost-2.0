@@ -4,9 +4,9 @@
 
 In: on the published client page, the client can draft an email to the project contact about one item or a set of ticked items (BRD FR-94, FR-95). The same builder as the editor's (`src/clark/draft_email.py`), run inside the published page: no server, no model, nothing leaves the page but what the client copies. Actions: Copy for Outlook, Copy as text, Open in mail app (short emails only, `MAILTO_LIMIT` 2000). Only published rows and fields; the contact address goes through the client checks. A draft email never carries a change into clark.
 Out: sending mail; any server or model call; editor Draft email (ticket 50, exists on main); any change to what publish includes beyond the contact address.
-The ticket's own words (names replaced by roles): "The client can draft an email to the project contact about one item or a set of ticked items ... Only published rows and fields; the contact address goes through the client checks. A draft email never carries a change into clark." Human 28-10-2026 12:48: "client can use this functionality" and the same day (12:48) "Put this on hold for the client for now - editor only".
+The ticket's own words (names replaced by roles): "The client can draft an email to the project contact about one item or a set of ticked items ... Only published rows and fields; the contact address goes through the client checks. A draft email never carries a change into clark." owner 28-10-2026 12:48: "client can use this functionality" and the same day (12:48) "Put this on hold for the client for now - editor only".
 Facts on main (ece39f7b9, read): `src/clark/draft_email.py` (editor builder, `is_outside` at :209) exists; no `client_contact`, `client_email` module or `tests/test_client_email.py` file exists on main (0 matches in the file list). The client-page work sits on branch `origin/team-<named-lead>-51-client-email-r` (head 907a778e, the Product Manager's word; the commit exists in clark, `git cat-file -t` returns commit, and `git rev-parse origin/team-<named-lead>-51-client-email-r` returns 907a778e; the earlier head df0bfce8 is a commit on the same branch), NOT in main (`git merge-base --is-ancestor 907a778e origin/main` says not an ancestor). On that head 15 tests exist in `tests/test_client_email.py` (15 `def test_` lines counted by git grep; none run by me) and `tests/test_client_contact.py` exists too. The files are not on main. Not shipped, so no close.
-Guarded: touches `src/clark/__main__.py` (listed in .github/CODEOWNERS, Human review) if the contact route is added there; schema and migration files NOT CHECKED against CODEOWNERS.
+Guarded: touches `src/clark/__main__.py` (listed in .github/CODEOWNERS, owner review) if the contact route is added there; schema and migration files NOT CHECKED against CODEOWNERS.
 
 ## Five items
 
@@ -39,7 +39,7 @@ Case 1 is a named test on the branch (`tests/test_client_email.py:255` on 907a77
 | AP4 | A draft never changes clark | 0 store writes | no layout | no layout | ticket text | case 11 |
 | AP5 | The visible words (button names, empty-state lines) are approved before a build | 1 word list approved by the Product Manager | no layout | no layout | `## Words` below | none, because the approval is a comment |
 | AP6 | The published page is checked by eye at the widths and themes the Product Manager names | screenshots at 1400 and 900 px, in the themes named | 1400 and 900 | NOT CHECKED (to set) | Product Manager names them | none, because it is by eye |
-| AP7 | The hold of 28-10 is lifted by a Human comment on the ticket before any build | 1 Human comment on the ticket (id named in the PR) | no layout | no layout | Human 28-10-2026 hold comment; Open questions 1 | none, because it is a comment |
+| AP7 | The hold of 28-10 is lifted by a owner comment on the ticket before any build | 1 owner comment on the ticket (id named in the PR) | no layout | no layout | Owner 28-10-2026 hold comment; Open questions 1 | none, because it is a comment |
 | AP8 | The published file builds and passes the build check | 0 build check failures | no layout | no layout | ticket text | case 12 |
 
 ## Words
@@ -48,14 +48,14 @@ Button names: "Open in your mail app" is an existing word (NEW-WORDS.md:221; the
 
 ## Source of truth
 
-- Ticket text and the 28-10 hold comment (Human), the 31-10 reader comment (MEDIUM: hold not lifted on the ticket; own_domains has no screen; LOW: exact-match domain, line breaks in name).
+- Ticket text and the 28-10 hold comment (owner), the 31-10 reader comment (MEDIUM: hold not lifted on the ticket; own_domains has no screen; LOW: exact-match domain, line breaks in name).
 - Code read on origin/main ece39f7b9: `src/clark/draft_email.py` (header, `src/clark/draft_email.py:209` `is_outside`), `.github/CODEOWNERS`.
 - Not checked: the branch code and tests, BRD FR-94/95, tickets 39, 43, 49, 50 state, any test run.
 
 ## Open questions
 
-1. Is the hold of 28-10 lifted for the client? owner: Human; ruling: open. The ticket has no un-hold; the branch cites "the owner, 31-10-2026". Recommended: the Human writes one line on the ticket lifting or keeping the hold.
-2. Answer on ticket 49 (a dependency named in the ticket): what is it and is it given? owner: Human; ruling: open. NOT CHECKED. Recommended: the Human or the Product Manager reads ticket 49 and writes what it gives on this ticket; until then the dependency stays open and NOT CHECKED.
+1. Is the hold of 28-10 lifted for the client? owner: owner; ruling: open. The ticket has no un-hold; the branch cites "the owner, 31-10-2026". Recommended: the owner writes one line on the ticket lifting or keeping the hold.
+2. Answer on ticket 49 (a dependency named in the ticket): what is it and is it given? owner: owner; ruling: open. NOT CHECKED. Recommended: the owner or the Product Manager reads ticket 49 and writes what it gives on this ticket; until then the dependency stays open and NOT CHECKED.
 3. Reader findings of 31-10 (own_domains screen, subdomain match, line break in name): fix in this ticket (cases 8-10) or file as Tech Debt? owner: Product Manager; ruling: fix in this ticket, binding after the hold lifts (Product Manager). Recommended: fix in this ticket, they guard client output.
 4. Which AI lead holds it now (ticket named a named lead team)? owner: the Head; ruling: Head 06:27 28-11: Head names the lead team when the hold lifts; body keeps 'lead team'. Recommended: the Head names the lead team when he lifts the hold; the body keeps 'lead team' until then.
 
@@ -67,7 +67,7 @@ DoD-3 | AP3: the contact address passes the client checks | NOT CHECKABLE HERE (
 DoD-4 | AP4: a draft changes nothing in clark | NOT CHECKABLE HERE (the file is on branch 907a778e, not main; the name is NEW, mapping NOT CHECKED: test_client_email_never_writes_to_the_store)
 DoD-5 | AP5: the words are approved | NOT CHECKABLE HERE (a Product Manager APPROVE comment naming the word list, no test file)
 DoD-6 | AP6: by eye on the published page at the widths and themes the Product Manager names | NOT CHECKABLE HERE (UI; evidence: screenshots)
-DoD-7 | AP7: the hold is lifted by a Human comment on the ticket | NOT CHECKABLE HERE (the comment exists, its id is named in the PR; no test file)
+DoD-7 | AP7: the hold is lifted by a owner comment on the ticket | NOT CHECKABLE HERE (the comment exists, its id is named in the PR; no test file)
 DoD-8 | AP8: the published file builds (`build_page --check` OK) | NOT CHECKABLE HERE (the file is on branch 907a778e, not main; the name is NEW, mapping NOT CHECKED: test_build_page_check_with_client_email)
 
 Signed: Cap (AI lead)
@@ -77,6 +77,6 @@ Signed: Cap (AI lead)
 > The client can draft an email to the project contact about one item or a set of ticked items (BRD FR-94, FR-95). The same builder as the editor's, run inside the published page: no server, no model, nothing leaves the page but what the client copies. Copy for Outlook, Copy as text, Open in mail app (short emails only). Only published rows and fields; the contact address goes through the client checks. A draft email never carries a change into clark.
 >
 > Done when: to be written at the readiness check (Team/04). It includes a test that publishes a page with a hidden row, an internal note and a team address, and finds none of them in any drafted email.
-> Size: M. Review: Full (client output). Team: a named lead (Human, 28-10-2026: "team will be the two named leads"; the Head may rebalance).
-> Depends on: #50 (the editor's Draft email), #39 (publish), #43 (client checks), and the Human's answer on #49.
-> From: Human, 28-10-2026: "client can use this functionality". Filed by Product Manager.
+> Size: M. Review: Full (client output). Team: a named lead (owner, 28-10-2026: "team will be the two named leads"; the Head may rebalance).
+> Depends on: #50 (the editor's Draft email), #39 (publish), #43 (client checks), and the owner's answer on #49.
+> From: Owner, 28-10-2026: "client can use this functionality". Filed by Product Manager.

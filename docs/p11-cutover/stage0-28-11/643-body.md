@@ -2,7 +2,7 @@
 
 ## Scope in and out
 
-Parked: the Human ruled on the row via the Specialist (comment 7075100567, 22-11 06:03 UTC): "Parked 22-11 (Human via AI lead, 09:58): clark does NOT store an API key in the keychain until the Human decides. No build. Stays Not started." Nobody builds this row until the Human decides.
+Parked: the owner ruled on the row via the Specialist (comment 7075100567, 22-11 06:03 UTC): "Parked 22-11 (owner via AI lead, 09:58): clark does NOT store an API key in the keychain until the owner decides. No build. Stays Not started." Nobody builds this row until the owner decides.
 In (when un-parked): a Claude API key (a new direct Messages API call; the row says there is no code for it) and an OpenAI API key for ask clark, both kept only in the keychain.
 Out: the subscription sign-in routes (Claude command and ChatGPT command), which came first; any key stored anywhere but the keychain; Cards; any new visible word.
 Facts on main (ece39f7b9, read): `src/clark/ai_providers.py:2-3` says "There is no key here, no keychain and no network call"; `ai_providers.py:4` names the API-key route as "a later item (#643)". `ai_connect.py:91-92` and `:308` and `ai_service.py:32` only treat an existing API-key login of the person's own command as "not signed in" (read by line; not a key route). So the row is NOT shipped and NOT superseded.
@@ -26,11 +26,11 @@ Test cases:
 9. Held: the row stays low priority and after the subscription release | test: park-643-priority-low-note
 10. Held: the key-entry words are approved by the Head before the build | test: park-643-words-approved-note
 
-Cases 1, 2, 9, 10 are manual checks (a ruling or a note, no repo test; evidence is the ledger/board value and the Human's comment). Cases 3-8 are NEW test names to write when un-parked (none exist on main; NOT CHECKED by run).
+Cases 1, 2, 9, 10 are manual checks (a ruling or a note, no repo test; evidence is the ledger/board value and the owner's comment). Cases 3-8 are NEW test names to write when un-parked (none exist on main; NOT CHECKED by run).
 
 ## Numbered points
 
-Held: the points are the row's own statements and cannot be built or tested until the Human lifts the park.
+Held: the points are the row's own statements and cannot be built or tested until the owner lifts the park.
 
 | # | What | Exact value | Widths | Themes | Source | Test |
 |---|---|---|---|---|---|---|
@@ -45,17 +45,17 @@ No words are written by this row now. If un-parked, the key-entry words are new 
 
 ## Source of truth
 
-- The row text (the Human, 04-11-2026, on the #53 questions; time not checked) and comment 7075100567 (the park), both quoted below.
+- The row text (the owner, 04-11-2026, on the #53 questions; time not checked) and comment 7075100567 (the park), both quoted below.
 - `src/clark/ai_providers.py:1-5`, `ai_connect.py:91-92,308`, `ai_service.py:32` on origin/main ece39f7b9.
 - Not checked: whether #54 is merged and released; the content of the other files that mention "api key" (`ai_codex.py`, `ask_claude.py`, `secret_screen.py`, Help content); any run.
 
 ## Guarded / ask
 
-Guarded: no. CODEOWNERS on origin/main (read via git show): none of `ai_providers.py`, `ai_codex.py`, `ai_connect.py`, `ai_service.py`, `ask_claude.py`, `secret_screen.py` is listed. If a build starts, re-read CODEOWNERS then. No file is touched now. Tokens, secrets or keys handling needs the Human directly.
+Guarded: no. CODEOWNERS on origin/main (read via git show): none of `ai_providers.py`, `ai_codex.py`, `ai_connect.py`, `ai_service.py`, `ask_claude.py`, `secret_screen.py` is listed. If a build starts, re-read CODEOWNERS then. No file is touched now. Tokens, secrets or keys handling needs the owner directly.
 
 ## Open questions
 
-1. When, if ever, is the park lifted so a key may be stored in the keychain? owner: Human; ruling: open. Recommended: keep it parked.
+1. When, if ever, is the park lifted so a key may be stored in the keychain? owner: owner; ruling: open. Recommended: keep it parked.
 2. If un-parked, which comes first, the Claude key or the OpenAI key, one PR or split? owner: Product Manager; ruling: Product Manager 28-11 06:27: wait, leave until question 1 (the park lift) is ruled.
 3. Close as parked backlog, or keep open on the board? owner: the Head; ruling: Head 06:27 28-11: keep open, Not started, no release.
 
@@ -72,8 +72,8 @@ Signed: Cap (AI lead)
 
 The live body (person names replaced by roles, the release number removed), every line prefixed with "> ":
 
-> The Human, 04-11-2026, on the #53 questions: 'Start with login with subscription for Claude and OpenAI; the APIs can follow later. Create a backlog item for APIs as low priority.'
+> the owner, 04-11-2026, on the #53 questions: 'Start with login with subscription for Claude and OpenAI; the APIs can follow later. Create a backlog item for APIs as low priority.'
 >
 > The first AI release (#54) signs in through the Claude and ChatGPT subscriptions. This item is the later, optional route: a Claude API key (a new direct Messages API call; there is no code for it) and an OpenAI API key, both kept only in the keychain.
 >
-> **Priority:** low. **Depends on:** #54. **Related:** #53 (the review), #52. Filed by the Product Manager at the Human's instruction.
+> **Priority:** low. **Depends on:** #54. **Related:** #53 (the review), #52. Filed by the Product Manager at the owner's instruction.

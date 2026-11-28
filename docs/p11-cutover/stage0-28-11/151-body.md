@@ -70,7 +70,7 @@ The refusal texts are printed by the tool to the person who publishes. The Produ
 
 ## Guarded / ask
 
-Guarded: yes. `.github/CODEOWNERS` on origin/main ece39f7b9 lists `/dev/tools/publish_public.py`, `/tests/test_publish_public.py` and `/tests/test_publish_public_slow.py` (all three owned by the Human's account). Owed: two named reads (two non-author readers of the diff, an FDE and a second reader) and a mutation sweep: one hostile test per AP at most and one killer round (the Human 23-11 21:15: mutation on guarded files and non-UI new logic). No UI: Classic and Cards do not apply.
+Guarded: yes. `.github/CODEOWNERS` on origin/main ece39f7b9 lists `/dev/tools/publish_public.py`, `/tests/test_publish_public.py` and `/tests/test_publish_public_slow.py` (all three owned by the owner's account). Owed: two named reads (two non-author readers of the diff, an FDE and a second reader) and a mutation sweep: one hostile test per AP at most and one killer round (the owner 23-11 21:15: mutation on guarded files and non-UI new logic). No UI: Classic and Cards do not apply.
 
 ## Open questions
 
@@ -79,7 +79,7 @@ Guarded: yes. `.github/CODEOWNERS` on origin/main ece39f7b9 lists `/dev/tools/pu
 3. Where does the look-alike table live: import `src/clark/confusables.py` (it needs `clark.edit_ai`) or a small table inside the tool, which says "Standard library only" (`publish_public.py:30`)? owner: Product Manager; ruling: ANSWERED 24-11: a small table inside the tool. Recommended: a small table inside the tool, so the tool stays standalone.
 4. How are chance refusals on big random data stopped (AP12): names of 5 letters or more only in the reversed and ROT13 forms, or skip a line that is one long run without spaces? owner: Product Manager; ruling: ANSWERED 24-11: names of 5 letters or more only in the reversed and ROT13 forms; a 4-letter name in ROT13 is not found, accepted. Recommended: the first (the second reader's own first suggestion; `_LONG_NAME` at `:659` exists), at the cost that a 4-letter name ROT13-encoded is not found.
 5. Does this need a split (12 points, one guarded file and two guarded test files)? owner: the Head; ruling: the Head 28-11 05:51: split, PR A = AP1 to AP6 and AP11; PR B = AP8, AP10 and AP12 (time not checked).
-6. Do the words under Words need approval before the build? owner: the Head; ruling: open. W1, W2 and W3 stay [marker: NEEDS-HEAD-LINT-TOKEN]; the Head's 28-11 05:52 lines (W1 and W2 approved as written, W3 reworded; time not checked) are not recorded as a relay quoting the Human, so Q6 is back to open (Product Manager batch 28-11 06:27). Recommended: the Head quotes the Human's words and time for W1 to W3, then W1 and W2 go into NEW-WORDS before the build.
+6. Do the words under Words need approval before the build? owner: the Head; ruling: open. W1, W2 and W3 stay [marker: NEEDS-HEAD-LINT-TOKEN]; the Head's 28-11 05:52 lines (W1 and W2 approved as written, W3 reworded; time not checked) are not recorded as a relay quoting the owner, so Q6 is back to open (Product Manager batch 28-11 06:27). Recommended: the Head quotes the owner's words and time for W1 to W3, then W1 and W2 go into NEW-WORDS before the build.
 7. Does this row continue PR 142 or restart from main? owner: the Head; ruling: the Head 28-11 05:51: restart from main, not PR 142 (time not checked).
 
 ## Definition of done

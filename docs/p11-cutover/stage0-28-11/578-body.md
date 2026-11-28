@@ -52,7 +52,7 @@ Guarded: no. `.github/CODEOWNERS` on origin/main ece39f7b9 lists `dev/tools/publ
 ## Open questions
 
 1. Is this row already done by row 1380? owner: Head; ruling: open (the repo shows AP1 by the record and AP2 by `tests/test_past_reports.py:323`). Recommended: close as shipped/superseded by row 1380.
-2. The title says "never pruned": is pruning wanted? owner: Human; ruling: open (the body asks nothing about it; code and record say kept copies are never pruned on purpose). Recommended: no; drop the word from the title.
+2. The title says "never pruned": is pruning wanted? owner: owner; ruling: open (the body asks nothing about it; code and record say kept copies are never pruned on purpose). Recommended: no; drop the word from the title.
 
 ## Definition of done
 
