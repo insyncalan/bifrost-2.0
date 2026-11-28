@@ -627,23 +627,6 @@
    "design": "hand tag"
   },
   {
-   "id": "T38",
-   "from": [
-    "1"
-   ],
-   "event": "PICKUP_REQUESTED",
-   "when": {
-    "actor": [
-     "Jarvis",
-     "Alan"
-    ]
-   },
-   "ctx": {},
-   "to": "1",
-   "effect": {},
-   "design": "pickup by the owner or a delegate relay quoting the owner; then BUILD_ENTRY_CHECKED"
-  },
-  {
    "id": "T39",
    "from": [
     "2",
