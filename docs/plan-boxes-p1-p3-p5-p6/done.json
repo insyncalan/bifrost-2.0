@@ -316,7 +316,7 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null,
-   "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH)"
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; the command needs no node"
   },
   {
    "id": "P6-04",
@@ -334,7 +334,7 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null,
-   "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH)"
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; the command needs no node"
   },
   {
    "id": "P6-07",

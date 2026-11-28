@@ -146,6 +146,11 @@ class ReadRequired(unittest.TestCase):
                 self.assertEqual(got["required"]["by_eye"], risk == "visible UI")
         self.assertFalse(self.entry("S", "none")["required"]["read"])                             # the contrast: S with no risk has no read
 
+    def test_a_declared_m_ticket_with_no_risk_needs_the_read_but_not_by_eye(self):
+        got = self.entry("M", "none")
+        self.assertEqual((got["size"], got["raised"], got["required"]["read"], got["required"]["by_eye"]), ("M", False, True, False))
+        self.assertIn("read", [e["event"]["check"] for e in got["envelopes"]])
+
 
 if __name__ == "__main__":
     unittest.main()
