@@ -1,4 +1,4 @@
-"""P11 B4 and B5 name one ledger file: B4 imports into a NEW EMPTY Bifrost ledger file, B5 (b5-check) runs on that same file; A2 and check 7 are a dry run on SCRATCH.db.
+"""P11 B4 and B5 name one ledger file: B4 imports into a NEW EMPTY Bifrost ledger file, B5 (b5-check) runs on a COPY of that file; A2 and check 7 are a dry run on SCRATCH.db.
 Text checks on docs/p11-cutover/steps.md, docs/p11-live-steps/runbook.md and check 7 of docs/p11-cutover/b1-preflight.md; nothing is read from a box."""
 import unittest
 from pathlib import Path
@@ -23,11 +23,20 @@ class LedgerLines(unittest.TestCase):
             self.assertIn("never the snapshot copy", r)
             self.assertIn("never the tower's live ledger", r)
 
-    def test_b5_runs_on_the_same_file_in_both_docs(self):
+    def test_b5_runs_on_a_copy_of_the_b4_file_in_both_docs(self):
         for lines in (STEPS, RUNBOOK):
             r = row(lines, "B5")
-            self.assertIn("that same LEDGER.db of B4", r)
-            self.assertIn("count", r)
+            self.assertIn("COPY of B4's LEDGER.db", r)
+            self.assertIn("work/b5", r)
+            self.assertIn("never opened for write", r)
+            self.assertNotIn("same LEDGER.db", r)
+        self.assertIn("count must equal the list count", row(STEPS, "B5"))
+        self.assertIn("its row count must equal the list count", row(RUNBOOK, "B5"))
+
+    def test_b5_row_says_copy_next_to_b5_in_steps_and_runbook(self):
+        for lines in (STEPS, RUNBOOK):
+            r = row(lines, "B5")
+            self.assertRegex(r, r"b5-check`?[^|]{0,80}COPY|COPY[^|]{0,80}b5-check")
 
     def test_a2_is_a_dry_run_on_scratch_db(self):
         a2 = row(STEPS, "A2")
