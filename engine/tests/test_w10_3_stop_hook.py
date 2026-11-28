@@ -103,6 +103,29 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual((ok.returncode, ok.stdout), (0, ""))
 
 
+class FactsFromGit(unittest.TestCase):
+    def _repo(self, d):
+        for a in (["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", "commit", "-q", "--allow-empty", "-m", "x"]):
+            subprocess.run(["git", "-C", d] + a, check=True)
+        subprocess.run(["git", "-C", d, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+        return subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+    def test_the_hook_writes_head_and_base_from_git_and_runs_the_command_in_the_repo(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as st:
+            sha = self._repo(d)
+            script = Path(d, "show.py")
+            script.write_text("import json, os, sys\nf = json.load(open(sys.argv[1]))\nprint(f['head'] == f['base_sha'], os.path.realpath(sys.argv[2]) == os.path.realpath(os.getcwd()), len(f['head']))\nprint('FAIL shown')\nsys.exit(1)\n")
+            reason, note = h.decide({"session_id": "f1", "cwd": d}, f"{sys.executable} show.py {{facts}} {{repo}}", st)
+            self.assertIn("FAIL shown", reason)
+            self.assertEqual(json.loads(Path(st, "f1.facts.json").read_text()), {"head": sha, "base_sha": sha})
+
+    def test_a_field_git_cannot_give_is_not_checked_and_the_stop_is_allowed(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as st:
+            self.assertEqual(h.decide({"session_id": "f2", "cwd": d}, f"{sys.executable} -c 'import sys; sys.exit(1)' {{facts}}", st)[0], None)
+            _, note = h.decide({"session_id": "f2", "cwd": d}, "false {facts}", st)
+            self.assertIn("not checked", note)
+
+
 class Install(unittest.TestCase):
     def test_the_hook_is_added_once_and_other_settings_are_kept(self):
         with tempfile.TemporaryDirectory() as d:
