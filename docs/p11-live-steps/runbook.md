@@ -19,7 +19,7 @@ Source: `docs/p11-cutover/steps.md` sections B and C. Script: `engine/tools/cuto
 | B3 | Copy kept: ledger file AND `.backup.jsonl`, dume checksum written down | head of delivery / lead | `b3-copy` | the copy folder, the dume checksum, `OK b3-copy ...` |
 | B4 | Import `python3 -m bifrost.cutover LEDGER.db active-sprint.json --apply` | builder, on the lead's word | LIVE, not scripted (needs `bifrost/cutover.py`, PR 8) | the importer's own lines |
 | B5 | Row count equals the list; rebuild, selfcheck, verify-backup exit 0 | reader | `b5-check` | four lines: row count, rebuild, selfcheck, verify-backup |
-| B6 | Tower dashboards and pipeline view read the new ledger, each looked at once | head of delivery names the runner, lead verifies | LIVE, not scripted | by eye against dume counts: NOT CHECKED by any script |
+| B6 | Tower dashboards and pipeline view read the new ledger, each looked at once | head of delivery names the runner, lead verifies | LIVE by eye; the count compare `b6-count-check` exists (dry, read-only) | by eye at the live pages: NOT CHECKED by any script; the count per `views_build.py` file against the ledger: `OK` or `FAIL page: shows N, dume M` |
 | B7 | The owner signs the cutover record | owner | LIVE, not scripted | nothing |
 | C2-C3 | Rollback (before B7): put back both kept files, checksum equals B3, checks exit 0 | head of delivery | `rollback-put-back` on a scratch ledger only | four lines: checksum, selfcheck, verify-backup, rebuild |
 
