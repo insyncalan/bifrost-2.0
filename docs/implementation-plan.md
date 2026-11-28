@@ -199,7 +199,7 @@ Goal: independent, script-decided QA on one head.
 New:
 - [ ] P6-02 computed size (`git diff --shortstat`) and risk (paths) with RISK_RAISED.
 - [ ] P6-03 parallel starts on the done signal.
-- [x] P6-04 read only for M or L or risk not "none" (declared or computed), a fresh Sonnet reader that never reruns tests green CI already shows (only to reproduce a suspected defect), paperwork findings recorded as notes that never cost a round.
+- [ ] P6-04 PARTIAL (tests pin only when the read is required): read only for M or L or risk not "none" (declared or computed), a fresh Sonnet reader that never reruns tests green CI already shows (only to reproduce a suspected defect), paperwork findings recorded as notes that never cost a round.
 - [ ] P6-05 delta read on new commits.
 - [ ] P6-06 by-eye by a fresh agent with screenshots at 1400 and 900 only (no Argos).
 - [ ] P6-07 CI result lines from the collector with run id and finish time, newest per head wins.
