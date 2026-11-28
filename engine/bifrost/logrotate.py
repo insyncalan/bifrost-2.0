@@ -6,7 +6,7 @@
 4. Over MAX_TOTAL_BYTES with nothing old enough: nothing is deleted or cut; one NOT CHECKED line per Dubai day goes to the drift log and the files keep growing.
 5. A rename that fails is a NOT CHECKED line in the drift log; the run goes on appending to the old file.
 Readers (drift_job._log_keys, tools/clean_days_check.py) take every retained file, oldest first, through read_lines: a torn last line stays one line of its own file.
-LIMITS: RETAIN_DAYS 14 is the row's recommendation, not a measured value. MAX_BYTES (50 MB) and MAX_TOTAL_BYTES (10 x MAX_BYTES) are GUESSES, no real file size was read: the owner sets them.
+LIMITS: RETAIN_DAYS 14, MAX_BYTES (50 MB) and MAX_TOTAL_BYTES (10 x MAX_BYTES) are tunable guesses, not measured (no real file size was read); the owner sets them. All three are named constants below, in this one place.
 A key whose only line sits in a file removed after RETAIN_DAYS (the no-ledger-row alert key) is forgotten with that file. Fixtures only: not run against a real disk or cron."""
 import datetime
 import fcntl

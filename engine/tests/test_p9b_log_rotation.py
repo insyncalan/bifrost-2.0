@@ -272,6 +272,13 @@ class Rotation(unittest.TestCase):
         res = unittest.TextTestRunner(stream=io.StringIO()).run(suite)
         self.assertTrue(res.wasSuccessful(), [str(f[0]) for f in res.failures + res.errors])
 
+    def test_16_the_three_limits_are_named_in_one_place_and_said_not_measured(self):
+        for name in ("RETAIN_DAYS", "MAX_BYTES", "MAX_TOTAL_BYTES"):
+            self.assertTrue(hasattr(logrotate, name), name)
+        self.assertIn("not measured", logrotate.__doc__)
+        self.assertIn("not measured", (ENGINE / "bifrost" / "shadow_sink.py").read_text(encoding="utf-8"))
+        self.assertIn("not measured", (ENGINE.parent / "docs" / "p9b-hourly-install.md").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
