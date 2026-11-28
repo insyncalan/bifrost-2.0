@@ -68,6 +68,60 @@
     "passes": false,
     "checked": null,
     "note": "NOT CHECKED / NOT YET TRUE on main (77ceb79, read and run 28-11): (1) 'TICKET_CREATED only': the importer writes CREATED (importer.py _one_row), then MIGRATED, then MERGE_FACT_IMPORTED for a row with a merged PR (a run on 2 fictional rows stored exactly those kinds); (2) 'no old-stage mapping': importer.stage_now still maps old 5,6 -> 4 or 5, 7 -> 6, 8 -> 7 (the same run: old stage 7 row stored at stage 6, old stage 0 row at 0); (3) 'legacy code deleted': stage_now, pin_diffs, evidence_for, verify, drops, the MIGRATED event and the `legacy` record are all still in importer.py; bifrost PR 8 (held) deletes them, and cutover.py is not on main (boxes-without-a-done-item.md, section 'Needs PR 8 (held until cutover)', box P11-01). None of the three is pinned, because a pin would fail or freeze the old code; a pin for each is to be written when PR 8 is on main. The three tests only pin the part that is true before and after: they do not prove the row is done"
+  },
+  {
+   "id": "P11-03",
+   "what": "P11-03 every Active Sprint item starts at 0 Backlog: pins what the row stands on and that holds before and after PR 8: stage 0 is '0 Backlog' (rules/transitions.json states, common.STAGE_NAMES), the only transition from none is TICKET_CREATED to 0, and a ticket made by TICKET_CREATED alone is at stage 0 in ticket_state",
+   "command": "cd engine/tests && PYTHONPATH=.. python3 -W ignore -m unittest test_p11_03_to_08_rows -k Stage0Backlog",
+   "expected": "Ran 3 tests, OK",
+   "passes": false,
+   "checked": null,
+   "note": "NOT CHECKED: that the IMPORT puts every Active Sprint row there: bifrost/cutover.py is not on main (PR 8, held) and importer.py on main still maps old stages and writes MIGRATED (see item P11-01 and plan Q2: 7 of 33 rows are old Merge ready/Merged/Released, ruling open). No test of the import is written until PR 8 is on main"
+  },
+  {
+   "id": "P11-04",
+   "what": "P11-04 switch",
+   "command": "none: the switch is live steps B4 and B6 of docs/p11-cutover/steps.md (import on the live ledger; tower dashboards and pipeline view read the new ledger, 'by eye against dume counts: NOT CHECKED by any script', docs/p11-live-steps/runbook.md table rows B4, B6); engine/tools/cutover_day.py:1 'B1, B2, B4, B6, B7 are people'",
+   "expected": "not built or not reachable: no command yet",
+   "passes": false,
+   "checked": null,
+   "note": "NOT CHECKED, not testable on the build box (read 28-11 on main 77ceb79): the switch is live steps B4 and B6 of docs/p11-cutover/steps.md (import on the live ledger; tower dashboards and pipeline view read the new ledger, 'by eye against dume counts: NOT CHECKED by any script', docs/p11-live-steps/runbook.md table rows B4, B6); engine/tools/cutover_day.py:1 'B1, B2, B4, B6, B7 are people'"
+  },
+  {
+   "id": "P11-05",
+   "what": "P11-05 old NATS ledger read-only (the one release-cut rehearsal of P8 D8 is allowed by the 27-11 ruling and is not ticked by the builder)",
+   "command": "none: setting the old NATS ledger read-only is a live part of B3 (docs/p11-cutover/steps.md B3 row: 'the old NATS ledger set read-only', run by the head of delivery and the coordination lead); no code in this repo does it (engine/tools/cutover_day.py:97 b3_copy only copies the NEW ledger file and its backup); the rehearsal needs a real rehearsal-<n> ref and a real draft release (P8 D8), not a file check",
+   "expected": "not built or not reachable: no command yet",
+   "passes": false,
+   "checked": null,
+   "note": "NOT CHECKED, not testable on the build box (read 28-11 on main 77ceb79): setting the old NATS ledger read-only is a live part of B3 (docs/p11-cutover/steps.md B3 row: 'the old NATS ledger set read-only', run by the head of delivery and the coordination lead); no code in this repo does it (engine/tools/cutover_day.py:97 b3_copy only copies the NEW ledger file and its backup); the rehearsal needs a real rehearsal-<n> ref and a real draft release (P8 D8), not a file check"
+  },
+  {
+   "id": "P11-06",
+   "what": "P11-06 Done 1 (count part): b5-check compares the row count of the ledger (ticket_state) with the length of the Active Sprint list (a JSON list) or a bare whole number: the line reads 'OK row count: the ledger holds N row(s), the list N', a different count is 'FAIL row count: ...' with exit 1, a count file that is neither is NOT CHECKED exit 2 and writes no work folder; the count is of tickets, not events",
+   "command": "cd engine/tests && PYTHONPATH=.. python3 -W ignore -m unittest test_p11_03_to_08_rows -k RowCount",
+   "expected": "Ran 4 tests, OK",
+   "passes": false,
+   "checked": null,
+   "note": "NOT CHECKED: the live import on the real ledger and the real Active Sprint list (needs cutover.py, PR 8 held, and the tower); the pin runs on a scratch ledger of 3 tickets and 4 events made with the Gateway. docs/p11-live-steps/runbook.md LIMIT: the count is of the WHOLE ledger, it fits an empty-then-imported ledger only"
+  },
+  {
+   "id": "P11-07-cmd",
+   "what": "P11-07 Done 2 (the command part, next to item P11-07): 'rebuild equals live' is run as flag-free `dume COPY rebuild` (dry) inside b5-check, first of rebuild, selfcheck, verify-backup, exit 0 on a good ledger without writing it; rebuild with another flag is REFUSED exit 2; rebuild --out NEW gives a ledger with the same dume checksum",
+   "command": "cd engine/tests && PYTHONPATH=.. python3 -W ignore -m unittest test_p11_03_to_08_rows -k RebuildEqualsLive",
+   "expected": "Ran 5 tests, OK",
+   "passes": false,
+   "checked": null,
+   "note": "NOT CHECKED: rebuild equals live on the real new ledger after the import (live step B5, needs PR 8 and the live system); the pin runs on scratch ledgers. Same subject as item P11-07 above (tests.test_p11_a4_ledger_checks), different assertions: the b5-check wiring and the refusal"
+  },
+  {
+   "id": "P11-08",
+   "what": "P11-08 Done 3: the owner signs the cutover",
+   "command": "none: a human signature: step B7 'The owner signs the cutover record' (docs/p11-cutover/steps.md B7; docs/p11-live-steps/runbook.md B7 'owner, LIVE, not scripted'); cutover_day.py has no sign subcommand (engine/tools/cutover_day.py:261 registers b3-copy, b5-check, rollback-put-back only)",
+   "expected": "not built or not reachable: no command yet",
+   "passes": false,
+   "checked": null,
+   "note": "NOT CHECKED, not testable on the build box (read 28-11 on main 77ceb79): a human signature: step B7 'The owner signs the cutover record' (docs/p11-cutover/steps.md B7; docs/p11-live-steps/runbook.md B7 'owner, LIVE, not scripted'); cutover_day.py has no sign subcommand (engine/tools/cutover_day.py:261 registers b3-copy, b5-check, rollback-put-back only)"
   }
  ]
 }
