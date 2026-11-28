@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import dume, drift_job, feed, github_lines, known_reasons, live_reads, logrotate, merged, seed, shadow_sink
+from . import dume, drift_job, feed, github_lines, known_reasons, live_reads, logrotate, merged, seed, shadow_replay, shadow_sink
 from .collector import _DRAFT_TITLE, MAX_FILES, MERGIFY_BOT, Collector, EtagPoller, rest_pr_item
 from .merge_path import COMBINED
 
@@ -335,6 +335,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transpo
     ap.add_argument("--known-reasons", default=None, help="the known-reasons table (default: engine/rules/known_reasons.json when it exists)")
     ap.add_argument("--feed", action="store_true", help="make the shadow ledger follow the --keeper-rows file (bifrost.feed): off by default")
     ap.add_argument("--dume-conflicts", action="store_true", help="read the mergeable state of a queued PR through Dum-E (pr.get) instead of REST pulls/N: off by default")
+    ap.add_argument("--replay", action="store_true", help="the shadow map is replayed from the shadow events through the engine (bifrost.shadow_replay): off by default")
     ap.add_argument("--after-outage", action="store_true", help="read GitHub from the beginning, once, with no saved ETags")
     try:
         a = ap.parse_args(argv)
@@ -368,9 +369,18 @@ def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transpo
             keeper = read_keeper_rows(a.keeper_rows, now())
             if a.feed:      # the Keeper rows file is read once more as rows; unread (None) is a NOT CHECKED line and no event
                 feed.run(gw, seed.read_rows(a.keeper_rows) if keeper is not None else None, a.drift_log, now())
-            shadow = {t: r["stage"] for t, r in drift_job.ledger_rows(gw).items()}
-            known = dict(table["shadow"], **keeper_known(shadow, a.keeper_rows, now()))      # the Keeper-proven reasons win
-            drift_job.compare_hour(shadow, keeper, a.drift_log, now(), known=known, note=SHADOW_NOTE)
+            if a.replay:      # None = NOT CHECKED (compare_hour logs it), never an empty map
+                rep = shadow_replay.replay(a.ledger)
+                shadow, why = (rep["stages"] if rep else None), (shadow_replay.note(rep) if rep else None)
+                if rep:
+                    drift_job._append(a.drift_log, shadow_replay.log_lines(rep, int(now()) // drift_job.HOUR))
+            else:
+                rep, why = None, SHADOW_NOTE
+                shadow = {t: r["stage"] for t, r in drift_job.ledger_rows(gw).items()}
+            known = {t: shadow_replay.SEED_ONLY for t in (rep or {}).get("seed_only", [])}      # the engine's own seed-only fact is the weakest reason
+            known.update(table["shadow"])      # P9b-06: a table reason beats seed-only
+            known.update(keeper_known(shadow or {}, a.keeper_rows, now()))      # the Keeper-proven reasons win
+            drift_job.compare_hour(shadow, keeper, a.drift_log, now(), known=known, note=why)
             hour = int(now()) // drift_job.HOUR
             mine = [l for l in (json.loads(x) for x in open(a.drift_log, encoding="utf-8") if x.strip()) if l.get("kind") == "shadow" and l.get("hour") == hour]
             print(drift_job.summary_line(drift_job.counts_by_kind(mine) + res["kinds"]))

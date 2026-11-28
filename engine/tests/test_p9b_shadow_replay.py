@@ -190,5 +190,27 @@ class Hourly(Base):
         self.assertIn("2 tickets left out as seed only", sh[0]["reason"])
 
 
+    def test_11_a_known_reasons_table_entry_beats_the_seed_only_reason_for_the_same_ticket(self):
+        g = self.gw()
+        self.seed(g, "1801")      # seed only: no engine history, so the replay leaves it out and gives it the seed-only reason
+        self.seed(g, "1802")
+        g.close()
+        d = self.dir.name
+        table = os.path.join(d, "kr.json")
+        json.dump({"entries": [{"id": "kr-1", "cause": "keeper_gap_duty_5", "scope": "shadow", "tickets": ["1801"], "reason": "table reason for 1801", "proof": "2201",
+                                "added": "2026-11-17", "expires": "2026-11-25"}]}, open(table, "w"))
+        keeper = os.path.join(d, "keeper.json")
+        json.dump({"rows": [{"row": 1801, "stage": 3, "release": "1.4"}, {"row": 1802, "stage": 3, "release": "1.4"}]}, open(keeper, "w"))
+        os.utime(keeper, (T0 + 1940, T0 + 1940))
+        drift = os.path.join(d, "drift.jsonl")
+        argv = ["--ledger", self.path, "--drift-log", drift, "--shadow", os.path.join(d, "s.jsonl"), "--state", os.path.join(d, "st.json"), "--keeper-rows", keeper,
+                "--known-reasons", table, "--replay"]
+        self.assertEqual(hourly.main(argv, http=Http(), env={"BIFROST_GH_TOKEN": "t"}, now=lambda: T0 + 2000), 0)
+        sh = {l["ticket"]: l for l in (json.loads(x) for x in open(drift)) if l.get("kind") == "shadow"}
+        self.assertIn("table reason for 1801", sh["1801"]["reason"])
+        self.assertNotIn(shadow_replay.SEED_ONLY, sh["1801"]["reason"])
+        self.assertIn(shadow_replay.SEED_ONLY, sh["1802"]["reason"])      # no table entry: the seed-only reason stands
+
+
 if __name__ == "__main__":
     unittest.main()
