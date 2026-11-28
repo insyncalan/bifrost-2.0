@@ -1,0 +1,85 @@
+"""W9-4e: the event feed. One run = poller -> Collector -> envelope -> inbox -> (state saved) -> ledger append. The live feed the shadow clock needs. Dum-E is the ledger's one writer; this is that writer's job.
+ORDER (crash safe, every step is idempotent): (0) drain what a crashed run left pending in the inbox; (1) poll, hand each new item to the Collector, put each envelope in the inbox (INSERT OR IGNORE by event id);
+(2) save the state (etag, last_id, the Collector's pr_row) ONLY NOW; (3) drain the inbox: ledger.submit each envelope in order (the same id and content twice = duplicate, changes nothing).
+A crash before (2) re-reads the same events and puts the same envelopes (ignored); a crash in (3) leaves the rest pending for the next run. Nothing is half written: submit is one transaction.
+ENVELOPE: {ticket, source 'github', source_id, event {type = the collector name, result, head, evidence, github_fact true + the collector's extras}, actor = login, role, ts}. Role by login: mergify[bot] Mergify,
+github-actions[bot] CI, any other GitHub. `github_fact` makes the engine RECORD a fact that has no row (flagged outside the pipeline) instead of refusing it. Only names the engine list knows are sent (LIST, read from
+rules/transitions.json, so a name the list gains is picked up with no code change); CI_RESULT and TAG_CREATED are collector FACTS and are COUNTED as "fact"; READY_FOR_QA and PICKUP_REQUESTED are TRIGGERS (PM ruling A2: no row): COUNTED as "trigger" by name and kept in the run log (trigger_log: name, ticket, head, actor, time, evidence), never submitted or rejected; any other name the list lacks is COUNTED by name (not_in_list), and a collector event with no ticket is COUNTED by name (ticket_less): neither goes to the ledger or the rejected table.
+COUNTERS (one dict per run, the shadow day job reads them from the run log): poll (ok|unchanged|primed|gap|not_checked; a first run only PRIMES: no history is replayed), new, mapped, skipped (event types the poller does not map), other_repo (events of another repo, not handed on), collector_skipped, events, inbox (new envelopes), accepted, duplicate,
+rejected, fact {name: n}, trigger {name: n}, not_in_list {name: n}, ticket_less {name: n}, engine_error (an engine failure stopped the drain; the rest stay pending).
+LIMIT: a trigger stays a trigger even if the list gains its name (the ruling is no row)."""
+import datetime
+import json
+import os
+
+from . import db, ledger, poller
+from .collector import Collector
+from .decide import EngineError
+
+TRIGGERS = frozenset(("READY_FOR_QA", "PICKUP_REQUESTED"))      # triggers, no row (PM ruling A2, 28-11): counted as "trigger" and kept in the run log; not submitted, not rejected
+FACTS = frozenset(("CI_RESULT", "TAG_CREATED"))      # collector FACTS, not engine list events (ruled by the reader, 28-11): counted as "fact"
+ROLE = {"mergify[bot]": "Mergify", "github-actions[bot]": "CI"}
+_RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rules", "transitions.json")
+LIST = frozenset(r["event"] for r in json.load(open(_RULES))["rows"])
+_BASE = ("event_id", "source", "source_id", "name", "ticket", "head_sha", "actor", "time", "result", "evidence", "outside_pipeline")
+
+
+def envelope(e):
+    """One Collector event -> the ledger envelope (a dict), or raises ValueError when its time is not readable."""
+    extras = {k: v for k, v in e.items() if k not in _BASE}
+    body = {"type": e["name"], "result": e.get("result"), "head": e.get("head_sha"), "evidence": e.get("evidence"), "github_fact": True, **extras}
+    ts = int(datetime.datetime.fromisoformat(e["time"]).timestamp())
+    return {"ticket": str(e["ticket"]), "source": e["source"], "source_id": e["source_id"], "event": body, "actor": e["actor"], "role": ROLE.get(e["actor"], "GitHub"), "ts": ts}
+
+
+def _bump(d, k):
+    d[k] = d.get(k, 0) + 1
+
+
+def drain(con, now, c):
+    """ledger.drain_inbox with the outcome of each envelope counted. An engine failure stops the drain (the rest stay pending) and is counted."""
+    for r in con.execute("SELECT id, payload FROM inbox WHERE status = 'pending' ORDER BY id").fetchall():
+        try:
+            out = ledger.submit(con, json.loads(r["payload"]), now)
+        except EngineError:
+            c["engine_error"] += 1
+            return
+        con.execute("UPDATE inbox SET status = ?, note = ?, updated_ts = ? WHERE id = ?", ("rejected" if out["status"] == "rejected" else "done", out.get("reason"), now, r["id"]))
+        c[{"accepted": "accepted", "duplicate": "duplicate"}.get(out["status"], "rejected")] += 1
+
+
+def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None):
+    """One feed run. `state` {etag, last_id, pr_row} is changed in place and handed to `save` after the inbox holds every new envelope and before the ledger append. -> the counters."""
+    c = dict(poll="not_checked", new=0, mapped=0, skipped=0, other_repo=0, collector_skipped=0, events=0, inbox=0, accepted=0, duplicate=0, rejected=0, fact={}, trigger={}, trigger_log=[], not_in_list={}, ticket_less={}, engine_error=0)
+    drain(con, now, c)
+    col = Collector(plan_repo=plan_repo or repo)
+    col.pr_row = {int(k): v for k, v in (state.get("pr_row") or {}).items()}
+    puts = {"n": 0}
+
+    def ingest(item):
+        for e in col.ingest(item):
+            c["events"] += 1
+            if e["name"] in TRIGGERS:
+                _bump(c["trigger"], e["name"])
+                c["trigger_log"].append({k: e.get(k) for k in ("name", "ticket", "head_sha", "actor", "time", "evidence")})
+            elif e["name"] not in LIST:
+                _bump(c["fact"] if e["name"] in FACTS else c["not_in_list"], e["name"])
+            elif e.get("ticket") is None:
+                _bump(c["ticket_less"], e["name"])
+            else:
+                env, before = envelope(e), con.total_changes
+                ledger.inbox_put(con, env["source"] + ":" + env["source_id"], env, now)
+                puts["n"] += con.total_changes - before
+    r = poller.poll_once(fetch, repo, state, ingest)
+    c.update(poll=r["status"], new=r["new"], mapped=r["mapped"], skipped=len(r["skipped"]), other_repo=r["other_repo"], collector_skipped=len(col.skipped), inbox=puts["n"])
+    if r["status"] in ("ok", "unchanged", "primed", "gap"):
+        state["pr_row"] = {str(k): v for k, v in col.pr_row.items()}
+        save(state)
+    drain(con, now, c)
+    return c
+
+
+def line(c):
+    f = lambda d: ",".join("%s:%d" % kv for kv in sorted(d.items())) or "none"
+    return "feed poll=%s new=%d mapped=%d other_repo=%d events=%d inbox=%d accepted=%d duplicate=%d rejected=%d fact=%s trigger=%s not_in_list=%s ticket_less=%s engine_error=%d" % (
+        c["poll"], c["new"], c["mapped"], c["other_repo"], c["events"], c["inbox"], c["accepted"], c["duplicate"], c["rejected"], f(c["fact"]), f(c["trigger"]), f(c["not_in_list"]), f(c["ticket_less"]), c["engine_error"])
