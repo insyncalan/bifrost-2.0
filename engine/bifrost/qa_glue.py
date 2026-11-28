@@ -18,6 +18,7 @@ from . import qa_results as _res
 
 CODES = {"PASS": 0, "QA_FAILED": 1, "NOT_CHECKED": 2}
 IGNORED = ("mac", "mergify")
+CI_CHECK = "engine"                                              # the one check-run of bifrost-ci.yml (job `engine`); read from the workflow and a real check-runs REST read
 
 
 def _text(path):
@@ -83,7 +84,7 @@ def ci_line(runs, ticket, head, run_id, finished_at):
         name = str(r.get("name", "")).lower()
         if r.get("head_sha") != head or any(w in name for w in IGNORED) or r.get("conclusion") == "skipped":
             continue
-        if not (name == "plan" or name.startswith("ubuntu-")):
+        if name != CI_CHECK:
             continue                                             # an unknown check name says nothing
         seen.append(r.get("conclusion") if r.get("status") == "completed" else None)
     if any(c in ("failure", "timed_out") for c in seen):
@@ -97,7 +98,7 @@ def ci_line(runs, ticket, head, run_id, finished_at):
 
 def verdict_event(need, lines, head, ticket):
     """lines: result lines, plus `server` lines from server_line(); a non-list or a non-dict line is not checked (None, no event). A newest `server` line that failed is QA_FAILED.
-    LIMIT: the event does not name the failing checks."""
+    LIMIT: the event does not name the failing checks; a newer NOT_CHECKED run does not clear an older fail (conservative)."""
     if not isinstance(lines, list) or not all(isinstance(x, dict) for x in lines):
         return None
     server_failed = _qa.latest(lines).get(head, {}).get("server") == "fail"

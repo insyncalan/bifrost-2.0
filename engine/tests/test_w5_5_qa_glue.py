@@ -32,7 +32,7 @@ def run_dir(verdict, hon, rest=None):
 
 
 def runs(n, conclusion, status="completed", head=H):
-    return [{"name": f"ubuntu-{i}", "status": status, "conclusion": conclusion, "head_sha": head} for i in range(n)]
+    return [{"name": g.CI_CHECK, "status": status, "conclusion": conclusion, "head_sha": head} for i in range(n)]
 
 
 def engine(event):
@@ -100,6 +100,11 @@ class Glue(unittest.TestCase):
         self.assertEqual(g.read_run(run_dir("PASS", HON_OK, "tests:x"), "410", H, 1, AT)["result"], "not checked")      # a PASS that names a failing module
         self.assertIsNone(g.server_line(run_dir("PASS", HON_OK, "tests:x"), "410", H, 1, AT))
 
+    def test_a_bad_head_gives_no_event(self):
+        hon = g.read_run(run_dir("PASS", HON_OK), "410", H, 1, AT)
+        for bad in (None, "short", "z" * 40):
+            self.assertIsNone(g.verdict_event(NEED, lines(hon), bad, "410"))
+
     def test_bad_input_is_not_checked_and_never_raises(self):
         self.assertIsNone(g.run_stamp(tempfile.mkdtemp()))
         hon = g.read_run(run_dir("PASS", HON_OK), "410", H, 1, AT)
@@ -113,6 +118,9 @@ class Glue(unittest.TestCase):
 
     def test_ci_check_runs_are_mapped_and_mac_and_mergify_are_ignored(self):
         f = lambda rs: g.ci_line(rs, "1712", H, 1, AT)["result"]
+        self.assertEqual(g.CI_CHECK, "engine")                                                               # the real check-run of bifrost-ci.yml
+        self.assertEqual(f([{"name": "engine", "status": "completed", "conclusion": "success", "head_sha": H}]), "pass")
+        self.assertEqual(f([{"name": "engine", "status": "completed", "conclusion": "failure", "head_sha": H}]), "fail")
         self.assertEqual(f(runs(3, "success")), "pass")
         self.assertEqual(f(runs(2, "success") + runs(1, "failure")), "fail")
         self.assertEqual(f(runs(2, "success") + runs(1, "cancelled")), "not checked")
