@@ -150,6 +150,22 @@
    "expected": "OK, 12 tests, 0 failures, 0 errors (10 in test_p2_09_work_state, 2 in test_p2_09_active_rows). LIMIT: pins today's rules/transitions.json and decide/gate offline; does not prove a live ticket shows the work state on the board or that the escalation target is notified.",
    "passes": true,
    "checked": "27-11-2026 22:20 Dubai on main 0b7ee82, the base of this PR (the PR head adds only this file) (a checker, not the builder, ran this command alone: Ran 12 tests, OK; pins today's rules offline, not live board or notification)"
+  },
+  {
+   "id": "P2-01",
+   "what": "the reused files exist (machine.mjs, generate.mjs, routes.mjs, diagram.mjs, xengine.py, common.py, cli.py), decide.mjs exists, and the old files the plan keeps until row P2-18 (worker.mjs, core.mjs, the 8 gate rulesets) are still there. LIMIT: file presence only; it does not prove the reused files are changed as the plan says (only cli.py is named as changed), and 'the gate and parts tests are kept' is not pinned.",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_01_reused_files",
+   "expected": "OK, 0 failures, 0 errors, 3 tests run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "P2-05",
+   "what": "rules/transitions.json holds one row per line of the design's transition list, including PR_REVERTED on Merged -> 2 Build (original build lead, fresh branch from main), DECISION_RECORDED other route -> 0 Backlog as a new ticket, and PR_REVERTED after release -> Reverted + new ticket. Proven: those 3 named rows exist with the stated from/event/to and effect (rows T29, T25, T34; PR #160), and the check catches a changed target. LIMIT: the test pins the 3 named rows only, not one row per design line; rules/transitions.json holds 37 rows, the design transition list (Framework Design, line 300 onward) has 38 table lines (counted by eye of a line count, not matched row by row).",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_05_named_rows",
+   "expected": "OK, 0 failures, 0 errors, 2 tests run",
+   "passes": false,
+   "checked": null
   }
  ]
 }
