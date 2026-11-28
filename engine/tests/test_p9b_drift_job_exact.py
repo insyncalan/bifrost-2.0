@@ -92,6 +92,17 @@ class Exact(unittest.TestCase):
         self.assertEqual(got["kinds"], [("not_on_board", True, 1)])
         self.assertEqual(self.lines()[0]["reason"], "not on board: issue closed (completed)")
 
+    # FINDING: in drift_job.run_hour (drift_job.py:88-91) a board order is emitted only if its key is among the keys newly written to the drift log. For a card MISSING from the
+    # board, board_vs_ledger gives the orders per-field keys (drift:T:status:... / drift:T:release:...) while the log line key is drift:T:card:not_on_board:..., so those orders are
+    # never emitted and fixed is 0. The plan row decides whether that is intended (drift.py header: "Dum-E must add the card, not built"). When the plan rules the orders
+    # should be emitted, remove this marker: the test then goes green. It asserts the DESIRED behaviour and does not pin today's.
+    @unittest.expectedFailure
+    def test_missing_card_orders_are_emitted_by_run_hour_expected_failure(self):
+        key = "drift:1712:status:2 Build:2:%d" % H
+        got = self.run_hour(Transport({"1": {"status": "0 Backlog", "release": None}}, []))
+        self.assertEqual(self.out, [{"kind": "BOARD_SET", "ticket": "1712", "field": "status", "value": "2 Build", "key": key}])
+        self.assertEqual(got["fixed"], len(self.out))
+
     def test_7_one_unread_issue_state_is_the_whole_not_checked_line(self):
         self.run_hour(Transport({"1": {"status": "0 Backlog", "release": None}}, [], None))
         self.assertEqual(self.lines()[-1], {"key": "not-checked:issues:%d" % H, "line": "NOT CHECKED: the state of 1 issues that are not on the board was not read, they stay unexplained", "hour": H})
