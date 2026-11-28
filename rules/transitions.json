@@ -448,6 +448,21 @@
    "design": "MAC_CHECK_FAILED or not run"
   },
   {
+   "id": "T34",
+   "from": [
+    "6"
+   ],
+   "event": "PR_REVERTED",
+   "when": {},
+   "ctx": {},
+   "to": "6",
+   "effect": {
+    "new_ticket": true,
+    "new_ticket_state": "0"
+   },
+   "design": "Released row reverted: a new ticket in Backlog, the row stays Released"
+  },
+  {
    "id": "T35",
    "from": [
     "0",
