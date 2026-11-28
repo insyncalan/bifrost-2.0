@@ -1,4 +1,4 @@
-"""P11 cutover fixes: the ledger path is escaped when it is opened read-only (? # % in a directory name), (P11-12)."""
+"""P11 cutover fixes: the ledger path is escaped when it is opened read-only (? # % in a directory name), and a title that cannot be stored refuses the whole list."""
 import io
 import json
 import os
@@ -45,6 +45,49 @@ class CutoverFixes(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("0 created, 3 there before", text)
         self.assertEqual(sorted(os.listdir(self.dir.name)), ["a?b#c%d", "list.json"])   # no stray file made by a cut-off path
+
+    def test_a_lone_surrogate_title_in_the_middle_refuses_the_whole_list(self):
+        self.put(rows("one", "\ud800", "three"))
+        ledger = os.path.join(self.dir.name, "ledger.db")
+        for extra in ((), ("--apply", "--now", str(T0))):
+            code, text = self.cmd(ledger, *extra)
+            self.assertEqual(code, 1, text)                               # the same exit as a row with no number
+            self.assertIn("refused: 1702: the title cannot be stored (UnicodeEncodeError)", text)
+            self.assertFalse(os.path.exists(ledger), "no ledger made, no event written")
+
+    def test_the_refusal_exit_is_the_one_of_a_row_with_no_number(self):
+        self.put(rows("one") + [{"title": "no number"}])
+        self.assertEqual(self.cmd(os.path.join(self.dir.name, "x.db"), "--apply")[0], 1)
+
+    def test_a_refused_title_writes_nothing_into_an_existing_ledger(self):
+        ledger = os.path.join(self.dir.name, "ledger.db")
+        self.put(rows("one"))
+        self.assertEqual(self.cmd(ledger, "--apply", "--now", str(T0))[0], 0)
+        self.put(rows("one", "\ud800", "three"))
+        self.assertEqual(self.cmd(ledger, "--apply", "--now", str(T0))[0], 1)
+        from bifrost import dume
+        gw = dume.Gateway(ledger, now=lambda: T0)
+        try:
+            self.assertEqual(gw.con.execute("SELECT count(*) FROM event_log").fetchone()[0], 1)
+        finally:
+            gw.close()
+
+    def test_only_the_bad_title_is_named_when_the_first_and_last_rows_are_bad_too(self):
+        envs, bad = self.cutover.envelopes(rows("\ud800", "ok", "\udfff"), T0)
+        self.assertEqual([b[0] for b in bad], ["1701", "1703"])
+        self.assertEqual(len(envs), 1)
+
+    def test_unicode_titles_are_still_accepted(self):
+        self.put(rows("café", "中文", "\U0001f600 emoji"))
+        ledger = os.path.join(self.dir.name, "ledger.db")
+        code, text = self.cmd(ledger, "--apply", "--now", str(T0))
+        self.assertEqual(code, 0, text)
+        self.assertIn("3 created", text)
+
+    def test_a_missing_or_non_text_title_is_as_before(self):
+        envs, bad = self.cutover.envelopes([{"row": 1701}, {"row": 1702, "title": None}, {"row": 1703, "title": 5}], T0)
+        self.assertEqual(bad, [])
+        self.assertEqual([e["event"]["title"] for e in envs], [None, None, None])
 
 
 if __name__ == "__main__":

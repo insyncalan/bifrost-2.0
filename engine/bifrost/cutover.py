@@ -41,9 +41,23 @@ def envelopes(rows, ts):
         else:
             seen.add(ticket)
             title = row.get("title")
+            why = _unstorable(title)
+            if why:
+                bad.append((ticket, f"the title cannot be stored ({why})"))      # the whole list is refused, so nothing is written (the gateway would refuse this row only, after the rows before it)
+                continue
             out.append({"ticket": ticket, "seq": 1, "source": "cutover", "source_id": ticket, "stage": 0, "actor": "cutover", "role": "Engine", "ts": int(ts),
                         "event": {"kind": "TICKET_CREATED", "active_sprint": True, "title": title if isinstance(title, str) else None}})
     return out, bad
+
+
+def _unstorable(title):
+    """The error name when a title cannot be written as UTF-8 (a lone surrogate), else None. Another title than text is stored as none."""
+    if isinstance(title, str):
+        try:
+            title.encode("utf-8")
+        except UnicodeError as e:
+            return type(e).__name__
+    return None
 
 
 def run(path, rows, ts, apply=True):
