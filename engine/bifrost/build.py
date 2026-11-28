@@ -22,8 +22,10 @@ from . import sweep as _sweep
 ENTRY = ("queue_order", "dependencies", "file_clash", "freshness", "one_owner", "hash_match")
 EXIT = ("done_signal", "named_tests_in_change", "tests_first", "pre_ci_green", "scan_clean")
 REASON = {"queue_order": "blocked", "dependencies": "blocked", "file_clash": "clash", "freshness": "stale", "one_owner": "blocked", "hash_match": "stale"}
-FRESH_DAYS, ROUNDS, DAY = 7, 3, 86400
-ROUND_KINDS = ("BUILD_EXIT_CHECKED", "PRE_CI_RECORDED")
+FRESH_DAYS, DAY = 7, 86400
+ROUND_KINDS = ("BUILD_EXIT_CHECKED", "PRE_CI_RECORDED", "QA_FAILED")          # a QA fail is a Build round too (design, stage 3; row T16 effect round 1)
+RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rules", "qa.json")
+CAP_NAMES = ("build", "read", "merge_refusals")
 NOT_CHECKED = "not checked: "
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
@@ -283,12 +285,24 @@ def exit_envelope(ticket, check, head, ts):
                 head=head, result=check["result"])
 
 
-def round_limit(ticket, events, build, ts):
+def caps(path=None):
+    """The loop caps from rules/qa.json (or `path`): {"build", "read", "merge_refusals"}, each a whole number of at least 1. Read on every call, so a change of
+    the file is a change of the cap. A file that lacks one or holds another kind of value raises ValueError. READ and merge refusals are kept here for their
+    readers; only the Build cap is counted by this module."""
+    with open(path or RULES, encoding="utf-8") as fh:
+        got = json.load(fh).get("caps")
+    if not isinstance(got, dict) or any(type(got.get(k)) is not int or got[k] < 1 for k in CAP_NAMES) or set(got) - set(CAP_NAMES):
+        raise ValueError("qa rules: caps must hold build, read and merge_refusals, each a whole number of at least 1")
+    return {k: got[k] for k in CAP_NAMES}
+
+
+def round_limit(ticket, events, build, ts, rules=None):
     """`events`: the ticket's event bodies since its branch was cut, oldest first; `build`: what names this build of the ticket (the id or time of its
     BRANCH_CREATED). Three failed rounds (a failed pre-CI, a failed exit check) -> the BUILD_ROUND_LIMIT_HIT envelope for Jarvis and Wanda; fewer -> None.
+    A failed QA (QA_FAILED) is a round too. The number of rounds is the Build cap of rules/qa.json (`rules`: another file, for tests).
     One escalation per build: a fourth failure gives the same id, which the ledger takes once."""
-    rounds = sum(1 for e in events if e.get("kind") in ROUND_KINDS and e.get("result") == "fail")
-    if rounds < ROUNDS:
+    rounds = sum(1 for e in events if e.get("kind") == "QA_FAILED" or (e.get("kind") in ROUND_KINDS and e.get("result") == "fail"))
+    if rounds < caps(rules)["build"]:
         return None
     return _env(ticket, f"{ticket}:round-limit:{build}", ts, {"kind": "BUILD_ROUND_LIMIT_HIT", "rounds": rounds, "to": ["Jarvis", "Wanda"]})
 

@@ -24,7 +24,8 @@ SWEEP_ACTION = {"log": (STR, False), "pass": (DICT, False), "fail": (DICT, False
 SWEEP_OUTCOME = {"event": (None, True), "escalate": (LIST, True), "stop": (STR, False), "ends": (BOOL, False), "once": (BOOL, False)}
 QA_TOP = {"about": (STR, True), "size": (DICT, True), "size_note": (STR, True), "risk_paths": (DICT, True), "risks": (LIST, True), "sizes": (LIST, True),
           "blocking": (LIST, True), "never_blocks": (DICT, True), "risk_note": (STR, True), "ci_checks": (DICT, True), "ci_checks_note": (STR, True),
-          "ordered": (LIST, True), "ordered_note": (STR, True)}
+          "ordered": (LIST, True), "ordered_note": (STR, True), "caps": (DICT, True), "caps_note": (STR, True)}
+QA_CAPS = {"build": (INT, True), "read": (INT, True), "merge_refusals": (INT, True)}
 QA_SIZE = {"S": (INT, True), "M": (INT, True)}
 
 _PY = {STR: str, INT: int, LIST: list, DICT: dict, BOOL: bool}
@@ -123,6 +124,9 @@ def check_qa(body, file="qa.json"):
     _block(body, QA_TOP, file, "", out)
     if isinstance(body.get("size"), dict):
         _block(body["size"], QA_SIZE, file, "size", out)
+    if isinstance(body.get("caps"), dict):
+        _block(body["caps"], QA_CAPS, file, "caps", out)
+        out.extend(f"{file}: caps: {k} must be at least 1" for k in QA_CAPS if type(body["caps"].get(k)) is int and body["caps"][k] < 1)
     return out
 
 

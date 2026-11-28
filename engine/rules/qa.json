@@ -75,5 +75,11 @@
   "read",
   "by_eye"
  ],
- "ordered_note": "the checks a work order starts; ci and mac are started by the push itself"
+ "ordered_note": "the checks a work order starts; ci and mac are started by the push itself",
+ "caps": {
+  "build": 3,
+  "read": 2,
+  "merge_refusals": 2
+ },
+ "caps_note": "loop caps: failed Build rounds (a failed pre-CI, exit check or QA counts one) before BUILD_ROUND_LIMIT_HIT; READ rounds that ask for changes; merge refusals. Read by bifrost/build.py caps()"
 }
