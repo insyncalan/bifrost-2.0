@@ -1,4 +1,4 @@
-"""W5-5 glue: the QA Server run of the fixture pair (#410 PASS, #411 FAIL: a deleted test) -> the verdict -> the engine through decide.mjs. The run files are built in the
+"""W5-5 glue (LIMIT: the node check asserts the state only, not the T16 fields): the QA Server run of the fixture pair (#410 PASS, #411 FAIL: a deleted test) -> the verdict -> the engine through decide.mjs. The run files are built in the
 format the QA Lead relayed (NOT MEASURED here), not read from the server."""
 import json
 import os
@@ -31,8 +31,8 @@ def run_dir(verdict, hon, rest=None):
     return d
 
 
-def runs(n, conclusion, status="completed"):
-    return [{"name": f"ubuntu-{i}", "status": status, "conclusion": conclusion} for i in range(n)]
+def runs(n, conclusion, status="completed", head=H):
+    return [{"name": f"ubuntu-{i}", "status": status, "conclusion": conclusion, "head_sha": head} for i in range(n)]
 
 
 def engine(event):
@@ -51,37 +51,60 @@ def lines(hon_line, scope="pass", ci="pass"):
 
 class Glue(unittest.TestCase):
     def test_the_pass_run_gives_qa_passed_and_the_engine_moves_to_stage_4(self):
-        hon = g.read_run(run_dir("PASS", HON_OK), "1712", H, 1, AT)
+        hon = g.read_run(run_dir("PASS", HON_OK), "410", H, 1, AT)
         self.assertEqual(hon["result"], "pass")
-        ev = g.verdict_event(NEED, lines(hon), H, "1712")
+        ev = g.verdict_event(NEED, lines(hon), H, "410")
         self.assertEqual(ev["type"], "QA_PASSED")
         r, st = engine(ev)
         self.assertEqual((r["ok"], st["state"]), (True, "4"))
 
     def test_the_fail_run_names_the_deleted_test_and_the_engine_sends_the_ticket_back_to_build(self):
-        hon = g.read_run(run_dir("QA_FAILED", HON_BAD), "1712", H, 1, AT)
+        hon = g.read_run(run_dir("QA_FAILED", HON_BAD), "410", H, 1, AT)
         self.assertEqual((hon["result"], hon["deleted"]), ("fail", ["tests/test_x.py: T.test_b"]))
-        ev = g.verdict_event(NEED, lines(hon), H, "1712")
+        ev = g.verdict_event(NEED, lines(hon), H, "410")
         self.assertEqual(ev["type"], "QA_FAILED")
         self.assertEqual(engine(ev)[1]["state"], "2")
 
     def test_ci_failure_and_scope_failure_together_are_one_qa_failed_whichever_is_first(self):
-        hon = g.read_run(run_dir("PASS", HON_OK), "1712", H, 1, AT)
+        hon = g.read_run(run_dir("PASS", HON_OK), "410", H, 1, AT)
         for scope, ci in (("fail", "pass"), ("pass", "fail"), ("fail", "fail")):
-            self.assertEqual(g.verdict_event(NEED, lines(hon, scope, ci), H, "1712")["type"], "QA_FAILED")
+            self.assertEqual(g.verdict_event(NEED, lines(hon, scope, ci), H, "410")["type"], "QA_FAILED")
 
     def test_missing_or_unreadable_run_files_are_not_checked_and_no_event_follows(self):
         for d in (tempfile.mkdtemp(), run_dir("PASS", None), run_dir("NOT_CHECKED", HON_OK), run_dir("PASS", HON_BAD)):
-            hon = g.read_run(d, "1712", H, 1, AT)
+            hon = g.read_run(d, "410", H, 1, AT)
             self.assertEqual(hon["result"], "not checked", d)
-            self.assertIsNone(g.verdict_event(NEED, lines(hon), H, "1712"))
+            self.assertIsNone(g.verdict_event(NEED, lines(hon), H, "410"))
 
     def test_a_failing_test_module_or_npm_ci_is_qa_failed_with_honesty_ok(self):
         d = run_dir("QA_FAILED", HON_OK, "tests:test_w5_5_qa_fixture npm_ci")
         self.assertEqual(g.server_verdict(d), ("QA_FAILED", ["tests:test_w5_5_qa_fixture", "npm_ci"]))
-        hon = g.read_run(d, "1712", H, 1, AT)
-        self.assertIsNone(g.verdict_event(NEED, lines(hon), H, "1712"))                 # the lines alone owe a verdict: honesty is not the failure here
-        self.assertEqual(g.verdict_event(NEED, lines(hon), H, "1712", server_failed=True)["type"], "QA_FAILED")
+        hon = g.read_run(d, "410", H, 1, AT)
+        both = lines(hon) + [g.server_line(d, "410", H, 1, AT)]
+        self.assertIsNone(g.verdict_event(NEED, lines(hon), H, "410"))                  # the check lines alone owe a verdict
+        self.assertEqual(g.verdict_event(NEED, both, H, "410")["type"], "QA_FAILED")
+
+    def test_an_older_failing_run_does_not_beat_a_newer_passing_run(self):
+        old = g.server_line(run_dir("QA_FAILED", HON_OK, "tests:x"), "410", H, 1, AT)
+        new = g.server_line(run_dir("PASS", HON_OK), "410", H, 2, "2026-11-28T18:00:00+04:00")
+        hon = g.read_run(run_dir("PASS", HON_OK), "410", H, 2, "2026-11-28T18:00:00+04:00")
+        self.assertEqual(g.verdict_event(NEED, lines(hon) + [old, new], H, "410")["type"], "QA_PASSED")
+        self.assertEqual(g.verdict_event(NEED, lines(hon) + [new, old], H, "410")["type"], "QA_PASSED")
+
+    def test_a_verdict_line_for_another_ticket_or_head_or_word_is_not_checked(self):
+        d = run_dir("PASS", HON_OK)
+        self.assertEqual(g.read_run(d, "999", H, 1, AT)["result"], "not checked")
+        self.assertEqual(g.read_run(d, "410", "deadbeef" + "0" * 32, 1, AT)["result"], "not checked")
+        self.assertEqual(g.read_run(d, "410", "short", 1, AT), None)
+        self.assertEqual(g.read_run(run_dir("MAYBE", HON_OK), "410", H, 1, AT)["result"], "not checked")
+        self.assertEqual(g.read_run(run_dir("PASS", HON_OK, "tests:x"), "410", H, 1, AT)["result"], "not checked")      # a PASS that names a failing module
+        self.assertIsNone(g.server_line(run_dir("PASS", HON_OK, "tests:x"), "410", H, 1, AT))
+
+    def test_bad_input_is_not_checked_and_never_raises(self):
+        self.assertIsNone(g.run_stamp(tempfile.mkdtemp()))
+        hon = g.read_run(run_dir("PASS", HON_OK), "410", H, 1, AT)
+        for bad in (None, "x", [None], [hon, 5]):
+            self.assertIsNone(g.verdict_event(NEED, bad, H, "410"))
 
     def test_run_id_and_finish_time_come_from_the_file_mtime(self):
         d = run_dir("PASS", HON_OK)
@@ -95,8 +118,10 @@ class Glue(unittest.TestCase):
         self.assertEqual(f(runs(2, "success") + runs(1, "cancelled")), "not checked")
         self.assertEqual(f(runs(2, "success") + runs(1, None, "in_progress")), "not checked")
         self.assertEqual(f(runs(2, "success") + runs(1, "skipped")), "pass")
-        self.assertEqual(f(runs(1, "success") + [{"name": "macos-shard-1", "status": "completed", "conclusion": "failure"}, {"name": "Mergify Merge Protections", "status": "completed", "conclusion": "failure"}]), "pass")
+        self.assertEqual(f(runs(1, "success") + [{"name": "macos-shard-1", "status": "completed", "conclusion": "failure", "head_sha": H}, {"name": "Mergify Merge Protections", "status": "completed", "conclusion": "failure", "head_sha": H}]), "pass")
         self.assertEqual(f([]), "not checked")
+        self.assertEqual(f(runs(2, "success") + runs(1, "failure", head="d" * 40)), "pass")                 # another head's run does not count
+        self.assertEqual(f(runs(2, "success") + [{"name": "Argos", "status": "completed", "conclusion": "failure", "head_sha": H}, None]), "pass")  # unknown names and junk are ignored
 
 
 if __name__ == "__main__":
