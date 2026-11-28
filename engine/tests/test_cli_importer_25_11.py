@@ -29,7 +29,6 @@ from xhelpers import XE  # noqa: E402
 
 TS = 1_700_000_000
 OLD_FILE = ROOT.parent / "data-out" / "import-1.3.db"
-COPY = ROOT.parent / "data" / "ledger-copy-24-11.json"
 BASE = {"row": 9, "stage": 2, "title": "t", "owner": "cap", "release": "1.3.3", "src": "x"}
 
 
@@ -276,39 +275,6 @@ class DeadWorker(Cli):
 
     def test_a_refusal_of_the_machine_is_still_1(self):
         self.assertEqual(self.run_("own", "1500", "nobody", "--by", "w")[0], 1)
-
-
-class Command(Tmp):
-    def setUp(self):
-        super().setUp()
-        self.db = str(self.dir / "n.db")
-        self.cwd = os.getcwd()
-        os.chdir(self.dir)                                                                     # a file made by mistake lands here, and is found
-        self.addCleanup(os.chdir, self.cwd)
-
-    def copy(self, *rows):
-        return self.file("c.json", json.dumps(list(rows)))
-
-    def there(self):
-        return sorted(p.name for p in self.dir.iterdir())
-
-    def stored(self, f=None):
-        with contextlib.closing(db.connect(f or self.db)) as con:
-            return con.execute("SELECT count(*) FROM events").fetchone()[0]
-
-    def lock(self, kind):
-        con = sqlite3.connect(self.db, isolation_level=None)
-        self.addCleanup(con.close)
-        con.execute("BEGIN " + kind)
-        return con
-
-
-    def cannot(self, f, *more):
-        """The dry run and --apply say the same, exit 2, and nothing is made."""
-        c, was = self.copy(BASE, dict(BASE, row=10)), self.there()
-        dry, done = self.main(c, "--db", f, *more), self.main(c, "--db", f, "--apply", *more)
-        self.assertEqual((dry, dry[0], len(dry[1]), dry[1][0].startswith("REFUSED: the database could not be opened, NOT CHECKED (")), (done, 2, 1, True), (dry, done))
-        self.assertEqual(self.there(), was)
 
 
 class ReadApi(Tmp):
