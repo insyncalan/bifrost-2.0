@@ -5,6 +5,7 @@ Nothing here reads a clock: every time is given by the caller. Standard library 
 import datetime
 import hashlib
 import json
+import re
 
 from . import db
 from .decide import EngineError, decide, decide_batch
@@ -13,6 +14,9 @@ from .roles import LEDGER_ROLES
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 ALERT_AFTER = 15 * 60
 RESULTS = (None, "pass", "fail", "not checked")
+QA_CHECKS = ("test_honesty", "scope", "ci", "read", "by_eye")
+QA_RESULT_ROLES = ("Dum-E",)      # the one writer: qa_submit runs as Dum-E, so a QA result cannot be typed in by a builder or a reader
+_SHA = re.compile(r"[0-9a-f]{40}\Z")
 
 
 class Conflict(Exception):
@@ -41,6 +45,27 @@ def _problem(env):
         return "ts is missing or not whole seconds above 0"
     if ev.get("result") not in RESULTS:
         return f"result {ev.get('result')!r} is not pass, fail or not checked"
+    if ev["type"] == "QA_CHECK_RESULT":
+        return _qa_problem(env, ev)
+    return None
+
+
+def _qa_problem(env, ev):
+    """A QA result line must say which check, on which full-sha head, with a decided or not-checked result, which run and when it finished: otherwise it cannot be told from another run."""
+    if env["role"] not in QA_RESULT_ROLES:
+        return f"QA_CHECK_RESULT comes from {QA_RESULT_ROLES[0]} only, not {env['role']!r}"
+    if ev.get("check") not in QA_CHECKS:
+        return f"check {ev.get('check')!r} is not one of {', '.join(QA_CHECKS)}"
+    if not isinstance(ev.get("head"), str) or not _SHA.match(ev["head"]):
+        return "head is missing or not a full sha"
+    if ev.get("result") is None:
+        return "result is missing"
+    run = ev.get("run_id")
+    if isinstance(run, bool) or not isinstance(run, (str, int)) or not str(run).strip():
+        return "run_id is missing"
+    at = ev.get("finished_at")
+    if isinstance(at, bool) or not isinstance(at, int) or at <= 0:
+        return "finished_at is missing or not whole seconds above 0"
     return None
 
 
@@ -91,7 +116,7 @@ def submit(con, env, now=1):
             "INSERT INTO event_log (ticket, seq, event_id, source, source_id, kind, body, stage, head, actor, role, ts, time_dubai, result, evidence, outside_pipeline, run_id, finished_ts, content_sha, writer) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Dum-E')",
             (t, seq + 1, eid, env["source"], env["source_id"], ev["type"], db.canon(ev), st, ev.get("head"), env["actor"], env["role"], env["ts"],
-             datetime.datetime.fromtimestamp(env["ts"], DUBAI).strftime("%d-%m-%Y %H:%M"), ev.get("result"), db.canon(ev["evidence"]) if isinstance(ev.get("evidence"), (dict, list)) else ev.get("evidence"), outside, ev.get("run_id"), ev.get("finished_ts"), sha))
+             datetime.datetime.fromtimestamp(env["ts"], DUBAI).strftime("%d-%m-%Y %H:%M"), ev.get("result"), db.canon(ev["evidence"]) if isinstance(ev.get("evidence"), (dict, list)) else ev.get("evidence"), outside, ev.get("run_id"), ev.get("finished_ts", ev.get("finished_at")), sha))
         if st is not None:
             since = env["ts"] if prev is None or stage_of(prev)[0] != st else con.execute("SELECT since FROM ticket_state WHERE ticket = ?", (t,)).fetchone()[0]
             con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES (?,?,?,?,?,?,?) ON CONFLICT(ticket) DO UPDATE SET "
