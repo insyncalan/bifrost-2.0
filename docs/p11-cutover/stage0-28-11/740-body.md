@@ -2,7 +2,7 @@
 
 ## Scope in and out
 
-Parked: the Head's comment 6661102825 (05-11): "PARKED (the Head, 05-11): State On hold; nobody builds it; the earlier draft stays as reference." No later order lifts it. The Product Manager ruled option A (22-11 03:30, as written in the row).
+Parked: the Head's comment 6661102825 (05-11 14:53 UTC, 18:53 Dubai; ledger created_at 2026-11-05T14:53:59Z): "PARKED (the Head, 05-11): State On hold; nobody builds it; the earlier draft stays as reference." No later order lifts it. The Product Manager ruled option A (22-11 03:30, as written in the row).
 In (once un-parked): add `docs/public/README.md` to the private repo as a plain file, so `dev/tools/publish_public.py` puts it on the public copy as `README.md`; the tool is not changed.
 Out: any change to `dev/tools/publish_public.py` or `tests/test_publish_public.py` (option B, not chosen); the private `README.md` (never published); the zip README; Cards; any UI.
 Facts on main (ece39f7b9): `docs/public/README.md` does not exist (`git cat-file -e` fails, `git ls-tree origin/main docs/public/` is empty). `dev/tools/publish_public.py:82-83` holds `PUBLIC_README_SOURCE = "docs/public/README.md"` and `PUBLIC_README = "README.md"`; `:358-376` is `use_public_readme`, which refuses when the source is missing (the row title says `:355`: the function starts at `:358`). `docs/publishing-the-public-copy.md:26-28` says the snapshot README is that file byte for byte. `docs/zip/README.md:43` and `README.md:61` hold "This needs Python 3.9 or newer. Google Chrome works best." `README.md:94` is the run-tests line, `:104-106` the Licence section. Not superseded: the file is still missing.
@@ -42,7 +42,7 @@ Cases 6, 7, 10, 11 name NEW tests to write (none on main). The others are existi
 
 ## Words
 
-No product words. The sentence in case 6 is existing zip README text. The rest of the README prose is open question 3.
+No product words. The sentence in case 6 is existing text, copied from `docs/zip/README.md:43` and `README.md:61`; no new words. The rest of the README prose (what the project is, run from source, Licence) is [marker: NEEDS-HEAD-LINT-TOKEN]: the builder writes it from `README.md:94` and `:104-106` minus the 3 forbidden phrases, and the Head approves the words before it goes in (Q3).
 
 ## Source of truth
 
@@ -58,8 +58,8 @@ Guarded path listed: `dev/tools/publish_public.py` and `tests/test_publish_publi
 
 1. Which option, A or B? owner: Product Manager; ruling: 22-11 03:30 (as written in the row): option A, because the tool and the doc already expect the file; not guarded.
 2. Is the public README a short repo README, not a copy of the zip README? owner: Product Manager; ruling: 22-11 03:30: yes, short; it may hold the run-tests and demo lines; the zip README must not.
-3. Who writes the README prose (what the project is, run from source, Licence), and does it need the Head's word approval? owner: Product Manager; ruling: open. Recommended: reuse the private README run-tests (`:94`) and Licence (`:104-106`) sections and cut what the test forbids.
-4. When is the park lifted? owner: Head; ruling: open. Recommended: keep it on hold.
+3. Who writes the README prose (what the project is, run from source, Licence), and does it need the Head's word approval? owner: Product Manager; ruling: Product Manager 28-11 06:27: reuse `README.md:94` and `:104-106` minus the forbidden words; the builder writes the prose; the Head approves the words first.
+4. When is the park lifted? owner: the Head; ruling: Head 06:27 28-11: keep on hold.
 
 ## Definition of done
 
@@ -67,7 +67,7 @@ DoD-1 | `docs/public/README.md` is on main as a plain file starting `# clark` | 
 DoD-2 | the file holds the Python 3.9 and Chrome sentence | tests/test_public_readme_740.py::test_public_readme_has_the_python_and_chrome_sentences_of_the_zip_readme passes (NEW)
 DoD-3 | the file keeps the run-tests and demo commands, `## Licence`, `LICENSE` | tests/test_publish_public.py::ThePublicReadme::test_the_real_public_readme_in_this_repo_is_plain passes and does not skip
 DoD-4 | no ISO date and no private-file link | tests/test_public_readme_740.py::test_public_readme_has_no_iso_date_and_no_link_to_a_private_file passes (NEW)
-DoD-5 | the snapshot README.md is the source bytes | tests/test_publish_public.py::ThePublicReadme::test_the_snapshots_readme_is_the_public_one_and_its_source_folder_is_absent passes
+DoD-5 | the snapshot README.md is the source bytes | tests/test_publish_public.py::ThePublicReadme::test_the_snapshots_readme_is_the_public_one_and_its_source_folder_is_absent passes, and tests/test_publish_public.py::ThePublicReadme::test_a_linked_public_readme_is_not_accepted passes (case 9: a linked README is refused)
 DoD-6 | the tool is unchanged | `git diff origin/main --stat -- dev/tools/publish_public.py tests/test_publish_public.py` is empty, and tests/test_public_readme_740.py::test_publish_public_tool_is_unchanged_by_this_row passes (NEW)
 
 ## Original ticket text
@@ -79,3 +79,5 @@ Neutralised: person names replaced by roles, release numbers removed. The stored
 The Product Manager's rulings 22-11 03:30 (as stored): "option A, create docs/public/README.md, because publish_public.py and docs/publishing-the-public-copy.md already expect that file; not guarded." and "yes, a short repo README, not a copy of the zip one; it may hold the run_tests and demo lines its existing test needs, the zip README must not."
 Park comment (as stored, name replaced): "PARKED (the Head, 05-11): State On hold; nobody builds it; the earlier draft stays as reference."
 Full stored text with names: 740-orig.md.
+
+Signed: Cap (AI lead)

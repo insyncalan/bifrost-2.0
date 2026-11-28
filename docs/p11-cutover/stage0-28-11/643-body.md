@@ -2,7 +2,7 @@
 
 ## Scope in and out
 
-Parked: the Human ruled on the row (comment 7075100567, 22-11 06:03 UTC, via the AI lead): "Parked 22-11 (Human via AI lead, 09:58): clark does NOT store an API key in the keychain until the Human decides. No build. Stays Not started." Nobody builds this row until the Human decides.
+Parked: the Human ruled on the row via the Specialist (comment 7075100567, 22-11 06:03 UTC): "Parked 22-11 (Human via AI lead, 09:58): clark does NOT store an API key in the keychain until the Human decides. No build. Stays Not started." Nobody builds this row until the Human decides.
 In (when un-parked): a Claude API key (a new direct Messages API call; the row says there is no code for it) and an OpenAI API key for ask clark, both kept only in the keychain.
 Out: the subscription sign-in routes (Claude command and ChatGPT command), which came first; any key stored anywhere but the keychain; Cards; any new visible word.
 Facts on main (ece39f7b9, read): `src/clark/ai_providers.py:2-3` says "There is no key here, no keychain and no network call"; `ai_providers.py:4` names the API-key route as "a later item (#643)". `ai_connect.py:91-92` and `:308` and `ai_service.py:32` only treat an existing API-key login of the person's own command as "not signed in" (read by line; not a key route). So the row is NOT shipped and NOT superseded.
@@ -32,12 +32,12 @@ Cases 1, 2, 9, 10 are manual checks (a ruling or a note, no repo test; evidence 
 
 Held: the points are the row's own statements and cannot be built or tested until the Human lifts the park.
 
-| # | What must be true | Exact value | Widths | Source | Test |
-|---|---|---|---|---|---|
-| AP1 | While parked, clark stores no API key in the keychain and nothing is built | 0 keys; 0 PRs | no layout | comment 7075100567; `src/clark/ai_providers.py:2-3` | cases 1, 2 |
-| AP2 | Held: a Claude API key is given and used for a direct Messages call | 1 key, only in the keychain; 1 new direct call | no layout | row body, paragraph 2 | cases 3, 4, 6, 7 |
-| AP3 | Held: an OpenAI API key is given for ask clark | 1 key, only in the keychain | no layout | row body, paragraph 2 | cases 5, 6, 7 |
-| AP4 | Held: low priority, after the subscription release | priority low; depends on #54 | no layout | row body, last paragraph | case 9 |
+| # | What | Exact value | Widths | Themes | Source | Test |
+|---|---|---|---|---|---|---|
+| AP1 | While parked, clark stores no API key in the keychain and nothing is built | 0 keys; 0 PRs | no layout | no layout | comment 7075100567; `src/clark/ai_providers.py:2-3` | cases 1, 2 |
+| AP2 | Held: a Claude API key is given and used for a direct Messages call | 1 key, only in the keychain; 1 new direct call | no layout | no layout | row body, paragraph 2 | cases 3, 4, 6, 7 |
+| AP3 | Held: an OpenAI API key is given for ask clark | 1 key, only in the keychain | no layout | no layout | row body, paragraph 2 | cases 5, 6, 7 |
+| AP4 | Held: low priority, after the subscription release | priority low; depends on #54 | no layout | no layout | row body, last paragraph | case 9 |
 
 ## Words
 
@@ -45,19 +45,19 @@ No words are written by this row now. If un-parked, the key-entry words are new 
 
 ## Source of truth
 
-- The row text (the Human, 04-11-2026, on the #53 questions) and comment 7075100567 (the park), both quoted below.
+- The row text (the Human, 04-11-2026, on the #53 questions; time not checked) and comment 7075100567 (the park), both quoted below.
 - `src/clark/ai_providers.py:1-5`, `ai_connect.py:91-92,308`, `ai_service.py:32` on origin/main ece39f7b9.
-- Not checked: whether #54 is merged and released; the content of the other files that mention "api key" (`ai_codex.py`, `ask_claude.py`, `secret_screen.py`, Help content); CODEOWNERS on this sha; any run.
+- Not checked: whether #54 is merged and released; the content of the other files that mention "api key" (`ai_codex.py`, `ask_claude.py`, `secret_screen.py`, Help content); any run.
 
 ## Guarded / ask
 
-Guarded: NOT CHECKED on ece39f7b9 (CODEOWNERS not re-read in this pass; the earlier body said none of `ai_providers.py`, `ai_codex.py`, `ai_connect.py`, `ai_service.py`, `ask_claude.py`, `secret_screen.py` is listed on 8e5b753d). No file is touched now. Tokens, secrets or keys handling needs the Human directly. If a build starts, re-read CODEOWNERS then.
+Guarded: no. CODEOWNERS on origin/main (read via git show): none of `ai_providers.py`, `ai_codex.py`, `ai_connect.py`, `ai_service.py`, `ask_claude.py`, `secret_screen.py` is listed. If a build starts, re-read CODEOWNERS then. No file is touched now. Tokens, secrets or keys handling needs the Human directly.
 
 ## Open questions
 
 1. When, if ever, is the park lifted so a key may be stored in the keychain? owner: Human; ruling: open. Recommended: keep it parked.
-2. If un-parked, which comes first, the Claude key or the OpenAI key, one PR or split? owner: Product Manager; ruling: open (only after question 1). Recommended: leave until question 1 is ruled.
-3. Close as parked backlog, or keep open on the board? owner: Head; ruling: open. Recommended: keep open, Not started, no release.
+2. If un-parked, which comes first, the Claude key or the OpenAI key, one PR or split? owner: Product Manager; ruling: Product Manager 28-11 06:27: wait, leave until question 1 (the park lift) is ruled.
+3. Close as parked backlog, or keep open on the board? owner: the Head; ruling: Head 06:27 28-11: keep open, Not started, no release.
 
 ## Definition of done
 
@@ -66,7 +66,7 @@ DoD-2 | AP2: Claude API key route | NOT CHECKABLE HERE (parked; when un-parked: 
 DoD-3 | AP3: OpenAI API key route | NOT CHECKABLE HERE (parked; when un-parked: tests of cases 5, 6, 7 pass)
 DoD-4 | AP4: row stays low priority (the board/ledger priority field reads low) | NOT CHECKABLE HERE (parked, no repo test; manual board read, name park-643-priority-low-note)
 
-Signed: AI lead
+Signed: Cap (AI lead)
 
 ## Original ticket text
 

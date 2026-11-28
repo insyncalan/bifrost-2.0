@@ -8,8 +8,8 @@ Risk: security
 Test cases:
 1. A name in base64 (any of the 4 alignments, also base64url) is refused by file number, the word never printed | test: test_a_name_in_base64_is_refused_by_file_number_only
 2. A name in hex (spaces, colons, \x) is refused the same way | test: test_a_name_in_hex_is_refused_by_file_number_only
-3. A name in ROT13 (names of 5 letters or more) is refused the same way | test: test_a_name_in_rot13_is_refused_by_file_number_only
-4. A reversed name (5 letters or more) is refused the same way | test: test_a_reversed_name_is_refused_by_file_number_only
+3. A name in ROT13 (names of 5 letters or more only) is refused the same way; a 4-letter name in ROT13 is not found (0 findings) | test: test_a_name_in_rot13_is_refused_by_file_number_only
+4. A reversed name (5 letters or more only) is refused the same way; a 4-letter name reversed is not found (0 findings) | test: test_a_reversed_name_is_refused_by_file_number_only
 5. A name with a Cyrillic look-alike letter is refused the same way | test: test_a_name_with_a_look_alike_letter_is_refused_by_file_number_only
 6. A name with a combining accent is refused the same way | test: test_a_name_with_a_combining_accent_is_refused_by_file_number_only
 7. A name of 5 letters or more inside a longer word is refused; a 4-letter name stays whole-word only (exists on main, read, not run) | test: test_the_long_names_are_found_inside_a_longer_word_and_the_short_ones_are_not
@@ -43,8 +43,8 @@ Mutation sweep: owed (see Guarded). Priority and kind: the row is LOW and says n
 |---|---|---|---|---|---|---|
 | AP1 | A listed name written base64-encoded in a file is refused by file number, the word never printed (also base64url and a name starting at any of the 4 alignments of the run). | 1 finding of the form `file #N: ...` for a file holding the name in base64; 0 occurrences of the word or of the encoded text in the output | no layout | no layout | ticket "Fix idea"; `publish_public.py:1160-1166`; comment 6492624699 (caught list) | NEW (to write): tests/test_publish_public.py::test_a_name_in_base64_is_refused_by_file_number_only |
 | AP2 | A listed name written in hex is refused the same way (hex with spaces or colons, `\x` escapes as the second reader tried them). | 1 finding for a file holding the name as 2-digit hex bytes; 0 occurrences of the word in the output | no layout | no layout | ticket; `publish_public.py:1132` (the `\x` escape already decoded); comment 6492624699 | NEW (to write): tests/test_publish_public.py::test_a_name_in_hex_is_refused_by_file_number_only |
-| AP3 | A listed name written ROT13 is refused the same way. | 1 finding for a file holding the name ROT13-encoded; 0 occurrences of the word in the output | no layout | no layout | ticket; `publish_public.py:1160-1166`; the tool already keeps its own words ROT13 (`:555-559`), and `:71-72` list two hand-over file names in ROT13: the new read is not checked against them | NEW (to write): tests/test_publish_public.py::test_a_name_in_rot13_is_refused_by_file_number_only |
-| AP4 | A listed name written reversed is refused the same way. | 1 finding for a file holding the name reversed; 0 occurrences of the word in the output | no layout | no layout | ticket; `publish_public.py:1160-1166` | NEW (to write): tests/test_publish_public.py::test_a_reversed_name_is_refused_by_file_number_only |
+| AP3 | A listed name of 5 letters or more written ROT13 is refused the same way; a 4-letter name in ROT13 is not found (question 4, accepted). | 1 finding for a file holding a 5+ letter name ROT13-encoded; 0 findings for a 4-letter name in ROT13; 0 occurrences of the word in the output | no layout | no layout | ticket; `publish_public.py:1160-1166`; the tool already keeps its own words ROT13 (`:555-559`), and `:71-72` list two hand-over file names in ROT13: the new read is not checked against them | NEW (to write): tests/test_publish_public.py::test_a_name_in_rot13_is_refused_by_file_number_only |
+| AP4 | A listed name of 5 letters or more written reversed is refused the same way; a 4-letter name reversed is not found (question 4, accepted). | 1 finding for a file holding a 5+ letter name reversed; 0 findings for a 4-letter name reversed; 0 occurrences of the word in the output | no layout | no layout | ticket; `publish_public.py:1160-1166` | NEW (to write): tests/test_publish_public.py::test_a_reversed_name_is_refused_by_file_number_only |
 | AP5 | A listed name spelled with a Cyrillic look-alike letter is refused the same way. | 1 finding for a file holding the name with 1 Latin letter replaced by its Cyrillic look-alike (U+0430 for a); 0 occurrences of the word in the output | no layout | no layout | ticket "compare folded look-alikes (the tool already has a confusables skeleton elsewhere in the repo)"; `src/clark/confusables.py:62` `skeleton`; `publish_public.py:1148-1157` (NFKC only) | NEW (to write): tests/test_publish_public.py::test_a_name_with_a_look_alike_letter_is_refused_by_file_number_only |
 | AP6 | A listed name with a combining accent on one letter is refused the same way. | 1 finding for a file holding the name with U+0301 after 1 letter; 0 occurrences of the word in the output | no layout | no layout | ticket; `publish_public.py:1155` (only category Cf is removed, not marks); `src/clark/confusables.py:5` (the skeleton removes combining marks) | NEW (to write): tests/test_publish_public.py::test_a_name_with_a_combining_accent_is_refused_by_file_number_only |
 | AP7 | A listed name that is part of a longer word is refused (the name followed by a letter). Built for names of 5 letters or more; for a 4-letter name main pins the opposite (question 2). | for names of 5 letters or more: refused in `<Name>Bot`, `<Name>2`, `x<name>y`, `my_<name>_id` (already asserted); for a 4-letter name: ruling open (question 2) | no layout | no layout | `publish_public.py:658-662`; `tests/test_publish_public.py:2225-2232` | tests/test_publish_public.py::test_the_long_names_are_found_inside_a_longer_word_and_the_short_ones_are_not (exists, read at ece39f7b9: name and assertions; not run) |
@@ -56,15 +56,16 @@ Mutation sweep: owed (see Guarded). Priority and kind: the row is LOW and says n
 
 ## Words
 
-The refusal texts are printed by the tool to the person who publishes. The Product Manager's wording suggestions (comment 6492015192, 29-10) are the only candidates; none is in NEW-WORDS yet; the Head approved them 28-11 05:52 (below) and W1 and W2 must be registered in NEW-WORDS before the build:
-- W1 APPROVED (Head 28-11 05:52), register in NEW-WORDS before the build: "a person's name written in disguise (encoded, reversed or with look-alike letters). Search the file for odd-looking text and replace it with neutral wording" [marker: NEEDS-HEAD-LINT-TOKEN]
-- W2 APPROVED (Head 28-11 05:52), register in NEW-WORDS before the build: "text hidden under more than four layers of encoding, so it can't be checked. Replace it with plain text." [marker: NEEDS-HEAD-LINT-TOKEN]
-- W3 (reworded by the Head 28-11 05:52): "If a search for the name finds nothing, the name may still be hidden: read the file around any odd-looking text." [marker: NEEDS-HEAD-LINT-TOKEN] APPROVED (a line for `docs/publishing-the-public-copy.md`, When a check refuses)
+The refusal texts are printed by the tool to the person who publishes. The Product Manager's wording suggestions (comment 6492015192, 29-10) are the only candidates; none is in NEW-WORDS yet; all three are [marker: NEEDS-HEAD-LINT-TOKEN] (no valid approval relay is recorded; question 6 is open):
+- W1: "a person's name written in disguise (encoded, reversed or with look-alike letters). Search the file for odd-looking text and replace it with neutral wording" [marker: NEEDS-HEAD-LINT-TOKEN]
+- W2: "text hidden under more than four layers of encoding, so it can't be checked. Replace it with plain text." [marker: NEEDS-HEAD-LINT-TOKEN]
+- W3 (the 28-11 05:52 rewording is not an approval; time not checked): "If a search for the name finds nothing, the name may still be hidden: read the file around any odd-looking text." [marker: NEEDS-HEAD-LINT-TOKEN] (a line for `docs/publishing-the-public-copy.md`, When a check refuses)
 
 ## Source of truth
 
 - The row's live body (kept below) and the ledger comments 6492015192 and 6493127045 (Product Manager plain-words read, 29-10), 6492624699 (second reader attack read, 29-10), 7048416086 (NOT READY check, 20-11, 23:15 Dubai).
 - Code on origin/main ece39f7b9: `dev/tools/publish_public.py:86`, `:454`, `:475`, `:555-559`, `:658-662`, `:1132-1166`, `:1191-1230`; `tests/test_publish_public.py:672`, `:927-941`, `:1829-1842`, `:2209`, `:2225`; `tests/test_publish_public_slow.py:20-35`; `tests/_growth.py`; `src/clark/confusables.py:62`; `docs/publishing-the-public-copy.md` ("The guard" paragraph, line 48).
+- `tests/test_publish_public.py:2229` (read with git show on origin/main ece39f7b9, not run): inside `test_the_long_names_are_found_inside_a_longer_word_and_the_short_ones_are_not`, it asserts `self.kinds(text) == {"a person's name"}` for the 5+ letter names inside a longer word. This ticket does not change it: AP7 is built, and AP10's new kinds are for hidden copies, not for an in-word name. It changes only if the build gives in-word names a new kind (NOT CHECKED). The 4-letter negative cases of AP3 and AP4 are new tests, not edits to it.
 - Not checked: any run; the real dry run; the PR 142 state and head; `comms/pipeline/dc-151-20-11.md`; the measured times (they are the second reader's, not re-run); every test above except those marked exists is a proposal.
 
 ## Guarded / ask
@@ -77,9 +78,9 @@ Guarded: yes. `.github/CODEOWNERS` on origin/main ece39f7b9 lists `/dev/tools/pu
 2. Short names inside a longer word: main pins a 4-letter name as a whole word only (`publish_public.py:658` comment; `tests/test_publish_public.py:2232` asserts set() for `%sx` and `%s2`), the ticket says "a longer word that contains it". owner: Product Manager; ruling: ANSWERED by the Product Manager 24-11 (comment 7128582470): keep 4-letter names whole-word only; AP7 stays "5 letters or more" and is built. Recommended: keep 4-letter names whole-word only because everyday words contain them, and mark AP7 as built.
 3. Where does the look-alike table live: import `src/clark/confusables.py` (it needs `clark.edit_ai`) or a small table inside the tool, which says "Standard library only" (`publish_public.py:30`)? owner: Product Manager; ruling: ANSWERED 24-11: a small table inside the tool. Recommended: a small table inside the tool, so the tool stays standalone.
 4. How are chance refusals on big random data stopped (AP12): names of 5 letters or more only in the reversed and ROT13 forms, or skip a line that is one long run without spaces? owner: Product Manager; ruling: ANSWERED 24-11: names of 5 letters or more only in the reversed and ROT13 forms; a 4-letter name in ROT13 is not found, accepted. Recommended: the first (the second reader's own first suggestion; `_LONG_NAME` at `:659` exists), at the cost that a 4-letter name ROT13-encoded is not found.
-5. Does this need a split (12 points, one guarded file and two guarded test files)? owner: Head; ruling: Head 28-11 05:51: split, PR A = AP1 to AP6 and AP11; PR B = AP8, AP10 and AP12.
-6. Do the words under Words need approval before the build? owner: Head; ruling: Head 28-11 05:52: W1 APPROVED as written. W2 APPROVED as written. W3 REWORDED. W1 and W2 are tool texts and must be registered in NEW-WORDS before the build. Recommended: approve the three lines before the build (the Head did, 28-11 05:52; W1 and W2 go into NEW-WORDS first).
-7. Does this row continue PR 142 or restart from main? owner: Head; ruling: Head 28-11 05:51: restart from main, not PR 142.
+5. Does this need a split (12 points, one guarded file and two guarded test files)? owner: the Head; ruling: the Head 28-11 05:51: split, PR A = AP1 to AP6 and AP11; PR B = AP8, AP10 and AP12 (time not checked).
+6. Do the words under Words need approval before the build? owner: the Head; ruling: open. W1, W2 and W3 stay [marker: NEEDS-HEAD-LINT-TOKEN]; the Head's 28-11 05:52 lines (W1 and W2 approved as written, W3 reworded; time not checked) are not recorded as a relay quoting the Human, so Q6 is back to open (Product Manager batch 28-11 06:27). Recommended: the Head quotes the Human's words and time for W1 to W3, then W1 and W2 go into NEW-WORDS before the build.
+7. Does this row continue PR 142 or restart from main? owner: the Head; ruling: the Head 28-11 05:51: restart from main, not PR 142 (time not checked).
 
 ## Definition of done
 
@@ -94,11 +95,11 @@ DoD-8 | AP8: four layers are found and a fifth is refused | tests/test_publish_p
 DoD-9 | AP9: the real tree still passes | NOT CHECKABLE HERE (a dry run on the real tree, which this box cannot run)
 DoD-10 | AP10: a hidden copy has its own kind and a next step | tests/test_publish_public.py::test_a_hidden_copy_has_its_own_kind_with_a_next_step
 DoD-11 | AP11: wrapped base64 is read as one run | tests/test_publish_public.py::test_a_name_in_wrapped_base64_is_found_at_any_line_break
-DoD-12 | AP12: no chance refusals on big random data; a 5 MB file stays fast | tests/test_publish_public_slow.py::test_the_hidden_name_forms_are_quick_on_a_five_megabyte_file
+DoD-12 | AP12: no chance refusals on big random data; a 5 MB file stays fast | tests/test_publish_public_slow.py::test_the_hidden_name_forms_are_quick_on_a_five_megabyte_file and tests/test_publish_public.py::test_random_data_is_not_refused_by_chance (random data: 0 refusals in 25 random base64 files of 1 MB and in the 5 MB file)
 
 Each new test fails when its change is reverted. Tests passed and Scan are green on the merged head; two non-author reads and the mutation sweep are done before the merge; the Product Manager writes APPROVE-DONECHECK naming the merged head.
 
-Signed: AI lead
+Signed: Cap (AI lead)
 
 ## Original ticket text
 

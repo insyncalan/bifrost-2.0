@@ -12,6 +12,7 @@ Facts on main today (ece39f7b9):
 - NEW since the last body: job `py39-compile` (`tests.yml:358-375`, `python3 dev/tools/pre_ci.py --compile39`) compiles every tracked .py file on Python 3.9 on every pull request (added by the Bifrost 2.0 P12 change, #2497, 27-11). It covers the "compile" part of the coverage guard in AP3; it runs no tests and no import check.
 - A grep for `quick-39`, `is_v39` and `runs-on-39` in dev, tests and .github finds nothing: the subset is not built, so the row is NOT shipped or superseded.
 - The count in the title (292) and the engineer's count (549 quick of 909 files, 13-11) differ; main now has 1754 `tests/test_*.py` files by a path listing (a different measure; not reconciled, NOT CHECKED).
+Counts (549, 34, 100, 515, 449) are from 13-11 and are not re-counted today: they are re-counted on the build sha when a build is ruled.
 Held back: not parked. Comment 6683014864 says the AI lead can produce the file list from the repo "when the row is Ready".
 Mutation sweep: not run (proposal only, nothing built). If a build is ruled later, the guarded-file rule applies to the workflow change.
 
@@ -29,7 +30,7 @@ Test cases:
 6. One measured full 3.9 run is named as the comparison against the subset before any merge | test: proposal-913-measured-full-run
 7. The build scope is named without building: `is_v39()` in `dev/tools/run_support.py`, `--quick-39` in `dev/run_tests.py`, `tests-py39` on 1 shard, tests in `tests/test_run_tests.py` | test: proposal-913-build-scope
 8. The guarded note is written: `.github/workflows/tests.yml` needs two critical readers and a mutation line in the PR | test: proposal-913-guarded-note
-9. The Head rules, in a ledger comment, whether the guarded change is built now | test: proposal-913-head-ruling
+9. the Head rules, in a ledger comment, whether the guarded change is built now | test: proposal-913-head-ruling
 10. The row changes no file (the diff of the row is empty) | test: proposal-913-no-code-diff
 
 Cases 1-10 are manual checks of the written proposal and the ruling; the names are NEW (no repo test; evidence is the proposal text and the comment ids).
@@ -61,9 +62,9 @@ Guarded: yes if built. `.github/` is listed in CODEOWNERS on origin/main ece39f7
 
 ## Open questions
 
-1. Build the guarded change now, bundled with unguarded work under the PR cap, or keep this row a proposal? owner: Head; ruling: open (recommended: keep it a proposal until the Head names the PR slot, as the row says nothing is built now).
-2. Which subset: the 34-file rule or the 100-file rule? owner: Product Manager; ruling: open (recommended: the 100-file rule, the safer default).
-3. Is the new `py39-compile` job (27-11) enough of a guard that the full measured 3.9 run can be dropped? owner: Head; ruling: open (recommended: keep the measured run, it is the only proof the subset loses nothing).
+1. Build the guarded change now, bundled with unguarded work under the PR cap, or keep this row a proposal? owner: the Head; ruling: Head 06:27 28-11: keep a proposal until the Head names the PR slot.
+2. Which subset: the 34-file rule or the 100-file rule? owner: Product Manager; ruling: Product Manager 28-11 06:27: the 100-file rule.
+3. Is the new `py39-compile` job (27-11) enough of a guard that the full measured 3.9 run can be dropped? owner: the Head; ruling: Head 06:27 28-11: keep the measured 3.9 run.
 
 ## Definition of done
 
@@ -74,7 +75,7 @@ DoD-4 | Case 7-8: the touched files, size and guarded note are written | NOT CHE
 DoD-5 | Case 9: the Head rules build now or later | NOT CHECKABLE HERE: proposal text row, no mock-up or screenshot exists; a human checks 1 ledger comment with the ruling
 DoD-6 | Case 10: the row changes no file | NOT CHECKABLE HERE: no test file exists for a proposal row; the output of `git diff origin/main --stat` for the row's work is empty
 
-Signed: AI lead (revised at stage 0, 28-11; draft, not posted)
+Signed: Cap (AI lead) (revised at stage 0, 28-11; draft, not posted)
 
 ## Original ticket text
 

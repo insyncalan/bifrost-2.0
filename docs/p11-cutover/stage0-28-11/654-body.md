@@ -6,6 +6,7 @@ The row's own words: "Nothing is built or run until [the Human] says go". The Hu
 In (plan A + C, the row's own recommendation "go on A and C"):
 - A: a core pass of 13 files by 8 to 10 reader agents: `src/clark/store.py`, `changes.py`, `server.py`, `publish.py`, `excel.py`, `excel_import.py`, `secret_screen.py`, `platform.py` and the 5 `ai_*` files (`ai_codex.py`, `ai_connect.py`, `ai_menu.py`, `ai_providers.py`, `ai_service.py`).
 - C: a performance measurement by 1 or 2 agents: start-up time, slow routes and queries on the demo data, page size.
+- Split rule (the 2,500-line unit limit against `store.py` 4,859 and `changes.py` 3,611 lines, counted by `git show origin/main:<path> | wc -l`): a file over 2,500 lines is cut at a function boundary into parts of at most 2,500 lines, each part one unit; so `store.py` is at least 2 parts and `changes.py` at least 2 parts, and the other 11 files (each at most 2,060 lines) stay whole. 19,667 lines at 2,500 per unit is at least 8 units, matching 8 to 10 readers.
 - Output: one ranked list on this issue.
 Out: part B (about 25 units, needs its own go from the Human); fixing anything in the same pass (each fix is a small PR, one builder, a fresh reader); tests; any performance guess without a measurement; any build or run before the go.
 Facts on main (ece39f7b9, `git show` + `wc -l`): the 13 A files exist, 19,667 lines in total (store 4,859; changes 3,611; server 2,060; excel_import 2,027; excel 1,783; publish 1,728; platform 1,292; ai_menu 944; ai_connect 428; secret_screen 360; ai_codex 256; ai_service 171; ai_providers 148); the row says "about 14k lines" (measured 04-11), now 1.4 times that. `docs/REUSE-FROM-CREAITE.md`, `dev/demo_data.py`, `src/clark/demo_seed.py` exist. A part C tool already exists on main: `dev/tools/perf_baseline.py` with `tests/test_tools_perf_baseline.py` (commit 07f1a6710, 11-11, "perf baseline tool ... (part C)"; contents NOT read). Not superseded: no ranked review list exists on the row.
@@ -19,7 +20,7 @@ Split: one piece
 Risk: none
 Test cases:
 1. The ranked list on the issue names all 13 core files, each with a finding or the words "read, no finding" | test: review-654-13-files-named
-2. Part A used 8 to 10 reader agents, each unit at most 2,500 lines | test: review-654-reader-units
+2. Part A used 8 to 10 reader agents, each unit at most 2,500 lines, with the split rule applied (store.py in at least 2 parts, changes.py in at least 2 parts) | test: review-654-reader-units
 3. Start-up time is on the issue with number, unit and the command that gave it | test: review-654-startup-measured
 4. Slow routes and queries on the demo data are on the issue with number, unit and command | test: review-654-routes-measured
 5. Page size in bytes of the editing page is on the issue with the command, against the row's 1.7 MB | test: review-654-page-size-measured
@@ -35,10 +36,10 @@ All 10 cases are manual review checks with NEW names (no repo test; evidence is 
 
 | # | What must be true | Exact value | Widths | Themes | Source | Test |
 |---|---|---|---|---|---|---|
-| AP1 | Part A reads the whole core set and the list shows it | 13 files, 19,667 lines at ece39f7b9; 8 to 10 readers; units at most 2,500 lines | no layout | no layout | row text, Plan A | BY EYE (count the 13 file names in the list) |
+| AP1 | Part A reads the whole core set and the list shows it | 13 files, 19,667 lines at ece39f7b9; 8 to 10 readers; units at most 2,500 lines; split rule: store.py and changes.py each in at least 2 parts | no layout | no layout | row text, Plan A | BY EYE (count the 13 file names in the list) |
 | AP2 | Part C measures and does not guess | 3 measurements, each with number, unit, command; page size against 1.7 MB | no layout | no layout | row text, Plan C; `dev/tools/perf_baseline.py` | BY EYE + the commands on the issue |
 | AP3 | Output is one ranked list on this issue | 1 list; per entry 1 file:line, severity "HIGH", "MEDIUM" or "LOW", 1 one-line fix | no layout | no layout | row text, Output | BY EYE |
-| AP4 | Unproved findings are dropped | each HIGH re-read by 1 fresh reader (Head ruling, Open question 3) | no layout | no layout | row text, Output | BY EYE |
+| AP4 | Unproved findings are dropped | each HIGH re-read by 1 fresh reader (the Head ruling, Open question 3) | no layout | no layout | row text, Output | BY EYE |
 | AP5 | The review follows the row's rules | read-only; no tests under a load hold; 0 secrets or client names | no layout | no layout | row text, Rules | `git diff origin/main --stat` empty |
 | AP6 | Spend stays inside the agreed figure; nothing starts before the answer | estimate 1.7 to 2.4M tokens, cap one lead-day; 0 agents before Open question 1 | no layout | no layout | row text, Rules | BY EYE (the ruling on the row) |
 
@@ -60,14 +61,14 @@ Guarded: no. The plan changes no file. CODEOWNERS on ece39f7b9 lists none of the
 ## Open questions
 
 1. Go on parts A and C, or go on part B, and what token budget? owner: Human; ruling: open. Blocks stamping. Recommended: go on A and C at 1.7 to 2.4M tokens, capped at one lead-day, with the figure the Human sets.
-2. The row calls Plan A modules "guarded code" but CODEOWNERS lists none of them: which list is meant? owner: Head; ruling: Head 28-11 01:35 (as recorded in the earlier body, ledger comment not re-read): "guarded code" means "the core modules"; keep the order.
-3. Who proves or drops part A findings, since the row has the second pass only in part B? owner: Head; ruling: Head 28-11 01:38 (as recorded earlier): one fresh reader re-reads each HIGH finding; MEDIUM and LOW go as found, marked "not re-read".
-4. Where does part C run the app, given the shared laptop and its load hold? owner: Head; ruling: Head 28-11 01:38 (as recorded earlier): on the test server queue, one run at a time.
-5. New: `dev/tools/perf_baseline.py` already exists on main (part C tool). Does part C reuse it as the measuring command? owner: Head; ruling: open. Recommended: yes, run it and quote its output.
+2. The row calls Plan A modules "guarded code" but CODEOWNERS lists none of them: which list is meant? owner: the Head; ruling: the Head 28-11 01:35 (re-read in the folder file 654-orig.md, Open question 2, text matches; the ledger comment itself NOT CHECKED): "guarded code" means "the core modules"; keep the order.
+3. Who proves or drops part A findings, since the row has the second pass only in part B? owner: the Head; ruling: the Head 28-11 01:38 (re-read in the folder file 654-orig.md, Open question 3, text matches; the ledger comment itself NOT CHECKED): one fresh reader re-reads each HIGH finding; MEDIUM and LOW go as found, marked "not re-read".
+4. Where does part C run the app, given the shared laptop and its load hold? owner: the Head; ruling: the Head 28-11 01:38 (re-read in the folder file 654-orig.md, Open question 4, text matches; the ledger comment itself NOT CHECKED): on the test server queue, one run at a time.
+5. New: `dev/tools/perf_baseline.py` already exists on main (part C tool). Does part C reuse it as the measuring command? owner: the Head; ruling: Head 06:27 28-11: yes, reuse dev/tools/perf_baseline.py and quote its output.
 
 ## Definition of done
 
-DoD-1 | AP1: all 13 core files are named in the ranked list | NOT CHECKABLE HERE: review row, no mock-up or screenshot exists; a human counts the 13 file names in the list (cases 1, 2)
+DoD-1 | AP1: all 13 core files are named in the ranked list | NOT CHECKABLE HERE: review row, no mock-up or screenshot exists; a human counts the 13 file names in the list (cases 1, 2; the split rule above is checked by counting parts)
 DoD-2 | AP2: 3 measurements on the issue with number, unit, command | NOT CHECKABLE HERE: review row, no mock-up or screenshot exists; a human re-runs each command on the issue (cases 3 to 5)
 DoD-3 | AP3: one ranked list, each entry with file:line, severity, one-line fix | NOT CHECKABLE HERE: review row, no mock-up or screenshot exists; a human reads the list (cases 6, 7)
 DoD-4 | AP4: each HIGH entry has a "re-read by a fresh reader" line; others say "not re-read" | NOT CHECKABLE HERE: review row, no mock-up or screenshot exists; a human reads the list (case 8)
@@ -76,7 +77,7 @@ DoD-6 | AP6: the Human's go and figure are on the row before any agent started |
 
 Not checked: nothing was built or run for this plan.
 
-Signed: AI lead, DRAFT for the Head
+Signed: Cap (AI lead), DRAFT for the Head
 
 ## Original ticket text
 
