@@ -110,7 +110,8 @@ class Replay(Base):
         self.assertEqual(len(lines), 1)
         self.assertIn("seed only, no engine history", lines[0]["reason"])
         self.assertIs(lines[0]["explained"], True)
-        self.assertNotIn("3", [v for v in res["stages"].values() if v != "4"])      # never the Keeper stage copied in
+        self.assertEqual(res["stages"], {"1712": "4"})      # the map holds the engine ticket only: the seeded stage 3 is not in it as a value either
+        self.assertNotIn("3", res["stages"].values())      # never the Keeper stage copied in
 
     def test_5_the_map_is_not_the_seeded_stage(self):
         g = self.gw()

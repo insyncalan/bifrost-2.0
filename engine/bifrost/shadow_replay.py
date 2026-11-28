@@ -1,6 +1,6 @@
 """P9b-08: the shadow stage map, replayed. stages(ledger_path) -> {ticket: stage} for drift_job.compare_hour, computed by the state engine: the shadow ledger's event_log is folded, in order
 (per ticket by seq), through engine_gate.decide into a SCRATCH ledger in a temp dir; the stage is read from the scratch ticket_state (the same text as drift_job.ledger_rows). The shadow ledger
-is only copied and is never written; the scratch is removed after the run (its path is kept in SCRATCH_PATHS for the tests).
+is only copied and is never written; TIMES: the ORDER is ticket, seq only (ts is not an order key), but each event's own ts is still passed to the engine (decide reads it as the ticket's "since"), and the scratch clock is max(ts of all rows)+1 so no source ts counts as ahead of the clock; SEQ: the scratch renumbers seq per ticket (last accepted + 1), so a gap or a refused record in the source leaves no gap in the scratch; the scratch is removed after the run (its path is kept in SCRATCH_PATHS for the tests).
 A ticket with no engine state after the replay is seed only when its log holds SEEDED_FROM_OLD_LEDGER (the engine refuses that record for a ticket it does not hold, and a stage that only an
 envelope names is never a move): it is left out of the map, never filled with the seeded stage (the delegate's ruling 28-11), and log_lines() gives one explained line for it and a count line.
 An event the transition list refuses is listed in the result ("refused"), the ticket keeps its last accepted stage. No Node at the pinned version, a missing, empty or unreadable ledger: None = NOT CHECKED,
@@ -15,6 +15,7 @@ from . import drift_job, dume, engine_gate
 NOTE = "replay of the shadow events through the engine"
 SEED_ONLY = "seed only, no engine history"
 SEED_KIND = "SEEDED_FROM_OLD_LEDGER"
+LAST_FAULT = None       # why the last fold() was None after an engine or file fault: "Class: message", one escaped line (None after a clean run or when the file held no event); read by hourly for the NOT CHECKED line
 SCRATCH_PATHS = []      # the scratch ledgers made by this process (test seam: they are gone after each run)
 
 
@@ -45,8 +46,14 @@ def replay(path):
     return res if res and res["stages"] else None
 
 
+def _fault(e):
+    return f"{type(e).__name__}: {str(e)[:300]}".encode("unicode_escape").decode("ascii")
+
+
 def fold(path):
     """The full result, an empty "stages" included (hourly keeps the count line of a seed-only ledger). -> {"stages": {ticket: stage}, "seed_only": [ticket], "refused": [(ticket, kind, reason)]} or None (NOT CHECKED)."""
+    global LAST_FAULT
+    LAST_FAULT = None
     scratch = tempfile.mkdtemp(prefix="shadow-replay-")
     SCRATCH_PATHS.append(os.path.join(scratch, "scratch.db"))
     try:
@@ -67,7 +74,8 @@ def fold(path):
             stages = {t: v["stage"] for t, v in drift_job.ledger_rows(gw).items()}
         finally:
             gw.close()
-    except (dume.Unavailable, sqlite3.Error, OSError):      # decider.WrongNode arrives as Unavailable
+    except (dume.Unavailable, sqlite3.Error, OSError) as e:      # decider.WrongNode arrives as Unavailable
+        LAST_FAULT = _fault(e)
         return None
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

@@ -373,6 +373,8 @@ def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transpo
                 rep = shadow_replay.fold(a.ledger)      # an empty stage map is NOT CHECKED too, its count line is still logged
                 shadow = (rep["stages"] or None) if rep else None
                 why = shadow_replay.note(rep) if shadow else None
+                if rep is None and shadow_replay.LAST_FAULT:
+                    print("NOT CHECKED: shadow replay fault: " + shadow_replay.LAST_FAULT, file=sys.stderr)
                 if rep:
                     drift_job._append(a.drift_log, shadow_replay.log_lines(rep, int(now()) // drift_job.HOUR))
             else:
@@ -381,7 +383,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transpo
             known = {t: shadow_replay.SEED_ONLY for t in (rep or {}).get("seed_only", [])}      # the engine's own seed-only fact is the weakest reason
             known.update(table["shadow"])      # P9b-06: a table reason beats seed-only
             known.update(keeper_known(shadow or {}, a.keeper_rows, now()))      # the Keeper-proven reasons win
-            drift_job.compare_hour(shadow, keeper, a.drift_log, now(), known=known, note=why)
+            drift_job.compare_hour(shadow, keeper, a.drift_log, now(), known=known, note=why, cause=(shadow_replay.LAST_FAULT if a.replay else None))
             hour = int(now()) // drift_job.HOUR
             mine = [l for l in (json.loads(x) for x in open(a.drift_log, encoding="utf-8") if x.strip()) if l.get("kind") == "shadow" and l.get("hour") == hour]
             print(drift_job.summary_line(drift_job.counts_by_kind(mine) + res["kinds"]))

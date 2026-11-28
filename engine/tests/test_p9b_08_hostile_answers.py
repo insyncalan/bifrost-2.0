@@ -24,10 +24,10 @@ class Hostile(Base):
             json.dump({"rows": keeper_rows}, f)
         os.utime(keeper, (now - 60, now - 60))
         argv = ["--ledger", self.path, "--drift-log", self.drift, "--shadow", os.path.join(d, "s.jsonl"), "--state", os.path.join(d, "st.json"), "--keeper-rows", keeper] + list(extra)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             self.assertEqual(hourly.main(argv, http=Http(), env={"BIFROST_GH_TOKEN": "t"}, now=lambda: now), 0)
-        self.stdout = out.getvalue()
+        self.stdout, self.stderr = out.getvalue(), err.getvalue()
         with open(self.drift) as f:
             return [json.loads(l) for l in f]
 
@@ -210,7 +210,7 @@ class Fold(Hostile):
 class Second(Hostile):
     def test_23_seed_row_before_history_is_not_listed_as_refused(self):
         """GAP-E (the delegate ruled: seed records are skipped before decide): SEEDED_FROM_OLD_LEDGER is no row of rules/transitions.json, so a seed record for a ticket with no state is rule-refused,
-        and the refused list only drops it for a ticket that stays seed-only. A seeded ticket that later has history lists its seed record as a refusal."""
+        and the refused list only drops it for a ticket that stays seed-only. The replay skips every seed record before decide, so a seeded ticket that later has history lists no refusal for its seed record."""
         g = self.gw()
         self.seed(g, "1801")
         self.history(g, "1801")
@@ -254,6 +254,112 @@ class Second(Hostile):
         self.assertTrue(res["stages"] and all(isinstance(t, str) and isinstance(v, str) for t, v in res["stages"].items()), res["stages"])
         lines = self.hour([{"row": 1712, "stage": 4, "release": "1.4"}, {"row": 1713, "stage": int(res["stages"]["1713"]), "release": "1.4"}])
         self.assertEqual(self.reasons_of(lines, "shadow"), [])      # string "4" against the Keeper stage 4: no diff for either ticket
+
+
+class FirstRefused(Hostile):
+    """A ticket whose FIRST event the transition list refuses and that has no seed record: the scratch ledger holds no state for it, so it is in no stage map and not seed-only; only the refused list names it."""
+
+    def test_27_first_event_refused_alone_is_not_checked_and_hourly_logs_count_and_refused(self):
+        g = self.gw()
+        self.add(g, "1900", "READY_CHECK_PASSED")
+        g.close()
+        res = shadow_replay.fold(self.path)
+        self.assertEqual((res["stages"], res["seed_only"]), ({}, []))
+        self.assertEqual([(t, k) for t, k, _ in res["refused"]], [("1900", "READY_CHECK_PASSED")])
+        self.assertIsNone(shadow_replay.replay(self.path))      # no ticket has a state: NOT CHECKED, not an empty map
+        lines = self.hour([{"row": 1900, "stage": 1, "release": "1.4"}])
+        self.assertEqual([l["reason"] for l in lines if l["key"].startswith("shadow-replay:count")], ["history 0, seed-only 0"])
+        self.assertEqual(len(self.reasons_of(lines, "shadow_replay_refused")), 1)
+        self.assertEqual(self.reasons_of(lines, "shadow"), [])      # no map: no diff for 1900
+        self.assertEqual([l["line"] for l in lines if "NOT CHECKED" in l.get("line", "") and "shadow events" in l["line"]], ["NOT CHECKED: shadow events could not be read, no shadow compare this hour"])
+
+    def test_28_first_event_refused_next_to_a_ticket_with_history_is_an_unexplained_diff(self):
+        g = self.gw()
+        self.history(g, "1712")
+        self.add(g, "1900", "READY_CHECK_PASSED")
+        g.close()
+        lines = self.hour([{"row": 1712, "stage": 4, "release": "1.4"}, {"row": 1900, "stage": 1, "release": "1.4"}])
+        diff = self.reasons_of(lines, "shadow")
+        self.assertEqual([(l["ticket"], l["shadow"], l["keeper"], l["explained"]) for l in diff], [("1900", None, "1", False)])
+        self.assertEqual(len(self.reasons_of(lines, "shadow_replay_refused")), 1)
+        self.assertIn("1900 READY_CHECK_PASSED", self.reasons_of(lines, "shadow_replay_refused")[0]["reason"])
+
+
+class KeeperOverTable(Hostile):
+    """hourly.py: known = seed-only (weakest), then the known-reasons table, then the Keeper-proven reasons (closed on GitHub, backlog). A pin of the existing order, not a fix."""
+
+    def test_29_keeper_reason_beats_table_reason_beats_seed_only(self):
+        g = self.gw()
+        self.history(g, "1712")
+        self.seed(g, "1802")      # seed only, a table entry and a Keeper row closed on GitHub: the Keeper reason wins
+        self.seed(g, "1804")      # seed only and a table entry: the table reason wins
+        self.seed(g, "1805")      # seed only, nothing else
+        g.close()
+        table = os.path.join(self.dir.name, "kr.json")
+        json.dump({"entries": [{"id": "kr-1", "cause": "keeper_gap_duty_5", "scope": "shadow", "tickets": ["1802", "1803", "1804"], "reason": "table reason", "proof": "2201",
+                                "added": "2026-11-17", "expires": "2026-11-25"}]}, open(table, "w"))
+        lines = self.hour([{"row": 1712, "stage": 4, "release": "1.4"}, {"row": 1802, "stage": 3, "release": "1.4", "gh": {"issue_state": "closed"}},
+                           {"row": 1803, "stage": 1, "release": "backlog"}, {"row": 1804, "stage": 3, "release": "1.4"}, {"row": 1805, "stage": 3, "release": "1.4"}],
+                          extra=("--replay", "--known-reasons", table))
+        why = {l["ticket"]: l["reason"] for l in self.reasons_of(lines, "shadow")}
+        self.assertIn(hourly.CLOSED_REASON, why["1802"])
+        self.assertNotIn("table reason", why["1802"])
+        self.assertIn(hourly.BACKLOG_REASON, why["1803"])      # not in the ledger at all: the Keeper reason still wins over the table
+        self.assertNotIn("table reason", why["1803"])
+        self.assertIn("table reason", why["1804"])
+        self.assertNotIn(shadow_replay.SEED_ONLY, why["1804"])
+        self.assertIn(shadow_replay.SEED_ONLY, why["1805"])
+        self.assertNotIn("table reason", why["1805"])
+
+
+class Cause(Hostile):
+    """An engine fault makes the replay None (NOT CHECKED); the cause (class name and message, one escaped line) is kept in shadow_replay.LAST_FAULT and printed in the NOT CHECKED line."""
+
+    def test_30_the_cause_of_an_engine_fault_is_kept(self):
+        g = self.gw()
+        self.history(g, "1712")
+        g.close()
+        with mock.patch.object(decider, "decide", side_effect=decider.WrongNode("node v1 is not\nthe pinned")):
+            self.assertIsNone(shadow_replay.replay(self.path))
+        self.assertTrue((shadow_replay.LAST_FAULT or "").startswith("Unavailable: the state engine did not answer: WrongNode: node v1 is not"), shadow_replay.LAST_FAULT)
+        self.assertNotIn("\n", shadow_replay.LAST_FAULT)      # one line, escaped
+        self.assertIn("\\n", shadow_replay.LAST_FAULT)
+        self.assertEqual(shadow_replay.replay(self.path)["stages"], {"1712": "4"})      # a clean run clears it
+        self.assertIsNone(shadow_replay.LAST_FAULT)
+
+    def test_31_hourly_replay_engine_fault_prints_the_cause_and_exits_0(self):
+        g = self.gw()
+        self.history(g, "1712")
+        g.close()
+        with mock.patch.object(decider, "decide", side_effect=decider.WrongNode("node v1 is not the pinned")):
+            lines = self.hour([{"row": 1712, "stage": 4, "release": "1.4"}])      # self.hour asserts the exit status is 0: a fault in the replay does not fail the run
+        nc = [l["line"] for l in lines if "line" in l and "shadow events" in l["line"]]
+        self.assertEqual(len(nc), 1)
+        self.assertTrue(nc[0].startswith("NOT CHECKED: shadow events could not be read ("), nc[0])
+        self.assertIn("WrongNode: node v1 is not the pinned", nc[0])
+        self.assertEqual(self.reasons_of(lines, "shadow"), [])      # no map: no diff
+        self.assertEqual([l for l in lines if l.get("key", "").startswith("shadow-replay:")], [])      # no count line for a fault
+        self.assertIn("NOT CHECKED: shadow replay fault: Unavailable", self.stderr)
+
+    def test_32_hourly_without_a_fault_has_no_cause_text(self):
+        g = self.gw()
+        self.history(g, "1712")
+        g.close()
+        lines = self.hour([])      # the Keeper rows file holds no row: that read is the NOT CHECKED one
+        self.assertEqual([l for l in lines if "shadow events" in l.get("line", "")], [])
+        self.assertNotIn("shadow replay fault", self.stderr)
+
+
+class Duplicate(Hostile):
+    def test_33_a_duplicate_event_row_is_ignored_not_refused_not_counted(self):
+        """The source cannot hold a duplicate event id (test_13), so the replay is given the rows twice: the second copy of every event is a gateway 'duplicate' and is skipped."""
+        g = self.gw()
+        self.history(g, "1712")
+        g.close()
+        real = shadow_replay._events
+        with mock.patch.object(shadow_replay, "_events", side_effect=lambda path, scratch: (lambda r: list(r) + list(r))(real(path, scratch))):
+            res = shadow_replay.replay(self.path)
+        self.assertEqual((res["stages"], res["refused"], res["seed_only"]), ({"1712": "4"}, [], []))
 
 
 if __name__ == "__main__":
