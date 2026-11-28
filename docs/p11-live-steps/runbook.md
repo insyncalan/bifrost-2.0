@@ -40,6 +40,8 @@ python3 engine/tools/cutover_day.py rollback-put-back --kept SCRATCH/kept --targ
 ```
 `--count-file` is the Active Sprint export (a JSON list, its length is the count) or a file holding just the number. `rollback-put-back` refuses a target outside `--work`: on the day, the real put back (C2) is done by hand by the head of delivery with the two kept files, then `dume checksum`, `selfcheck`, `verify-backup`, `rebuild` are read as in B5.
 
+A2 (steps.md section A, the dry import) is run on an EMPTY scratch ledger: a new path with no file yet, `cd engine && python3 -m bifrost.cutover SCRATCH.db active-sprint.json`, exit 0 with "dry run: N rows, 0 refused". A2 is run on an EMPTY scratch ledger ONLY: a seeded copy is not A2 (a dry run on the seeded shadow ledger refuses every ticket that already has events, exit 1, nothing written, and is not expected to exit 0; PM ruling).
+
 ## LIMIT
 - Tested only on scratch ledgers made with the repo's Gateway in a temp folder. Not run on a real box, the real ledger or the real Active Sprint list.
 - A copy of a ledger file while a writer has it open was NOT tested; B2 exists for that. The `-wal` is not copied: a ledger whose last writes are only in its `-wal` is copied behind its backup and `b3-copy` refuses it (verify-backup FAIL); stop the writer cleanly first (B2).

@@ -58,6 +58,14 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
    "checked": "27-11-2026 22:37 Dubai on head 4ecba45 (run again after the read; the first run was on the older base 0c94a98) (a checker, not the builder, ran this command alone: Ran 3 tests, OK; it pins the text of the cutover step only: the live update of the dashboards and the pipeline view is not run and not ticked here)"
+  },
+  {
+   "id": "S8",
+   "what": "step A2, the dry import, is run on an EMPTY scratch ledger only: exit 0 with 33 rows and 0 refused, --expect 33 exit 0, --expect 32 exit 2 with nothing written; a seeded copy is not A2 (exit 1, refused count, nothing written); steps.md and the runbook say so",
+   "command": "cd engine && python3 -m unittest tests.test_p11_a2_empty_ledger",
+   "expected": "OK, 0 failures, 0 errors, Ran 4 tests",
+   "passes": false,
+   "checked": null
   }
  ]
 }

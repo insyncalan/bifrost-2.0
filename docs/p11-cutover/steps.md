@@ -12,7 +12,7 @@ Nothing in this file changes a live box, a cron, the board, a token or the old l
 | # | step | command (from the repo root unless said) | passes when |
 |---|---|---|---|
 | A1 | The shadow clock ran every hour for 7 Dubai days, with no unexplained difference and no failed read | `python3 engine/tools/clean_days_check.py --drift-log DRIFT.jsonl --runs RUNS.jsonl --until YYYY-MM-DD` | exit 0, seven lines, each `"clean": true` |
-| A2 | The import (`bifrost/cutover.py`, on main) on the Active Sprint list, dry | `cd engine && python3 -m bifrost.cutover SCRATCH.db active-sprint.json` | exit 0, the count equals the list |
+| A2 | The import (`bifrost/cutover.py`, on main) on the Active Sprint list, dry | `cd engine && python3 -m bifrost.cutover SCRATCH.db active-sprint.json` | exit 0 and "dry run: N rows, 0 refused", N equal to the list (`--expect N` exit 0, another number exit 2). A2 is run on an EMPTY scratch ledger (a new path, no file yet) ONLY: a seeded copy is not A2 and is not expected to exit 0 (it refuses every ticket that already has events, exit 1, nothing written; PM ruling) |
 | A3 | The rollback drill on a scratch ledger | `cd engine && python3 -m unittest tests.test_p11_clean_days -k test_the_copy_put_back` | Ran 1 test, OK |
 | A4 | The new ledger file agrees with itself | `cd engine && python3 -m bifrost.dume LEDGER.db selfcheck && python3 -m bifrost.dume LEDGER.db verify-backup && python3 -m bifrost.dume LEDGER.db rebuild` | each exit 0 |
 
@@ -42,4 +42,4 @@ After B7 there is no rollback in this file: the new ledger is the truth and a fa
 - A1 trusts the two files: a run line proves the clock was started that hour with exit 0, not that GitHub was read whole (failed reads are the NOT CHECKED lines, which also spoil the day).
 - The steps of B and C that touch Keeper, the cron and the old ledger are named, not written out: their commands belong to the owners of those boxes.
 - The tower dashboards and the pipeline view are LIVE changes on the tower: this file names the step (B6) and no command, because the views and their files belong to the tower's owners and are not in this repo; who runs it: Jarvis names the runner, Wanda verifies (Wanda 27-11 15:31, as relayed to this branch). The sheet check of B6 is by eye against `dume` counts: NOT CHECKED by any script here.
-- A2 and B4 run `bifrost/cutover.py`, which is on main (PR #321).
+- A2 and B4 run `bifrost/cutover.py`, which is on main (PR #321). A2 is on an EMPTY scratch ledger only; a dry run on a seeded copy of the shadow ledger is not A2 (tests.test_p11_a2_empty_ledger, fixture ledgers and a 33-row fixture list).
