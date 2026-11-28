@@ -286,5 +286,100 @@ class C_Output(Case):
         self.assertEqual(mods, {"json", "os", "re", "shlex", "subprocess", "sys"})
 
 
+class E_Harden(Case):
+    """Added after a mutation sweep of p10_tower_run.py: each test pins a value that a mutant left unchanged."""
+
+    def alt_done(self, d5=None, d8=None):
+        d = json.loads(DONE.read_text())
+        for i in d["items"]:
+            if i["id"] == "D5" and d5 is not None:
+                i["expected"] = d5
+            if i["id"] == "D8" and d8 is not None:
+                i["expected"] = d8
+        alt = os.path.join(self.t.name, "alt-done.json")
+        Path(alt).write_text(json.dumps(d))
+        return alt
+
+    def run_alt(self, alt, fake=None, rows="20"):
+        fake = fake or Fake()
+        fake.vdir = self.v
+        lines = []
+        rc = P.run(["--db", self.db, "--old-release", self.old, "--views-dir", self.v, "--rows", rows, "--python", "PY"], runner=fake, out=lines.append, done_json=alt)
+        return rc, lines
+
+    def test_the_phrase_looked_for_is_the_first_quoted_one_that_holds_the_marker_not_the_first_quoted_one(self):
+        alt = self.alt_done("exit 0 or 1, not 'x' and a last line 'N rows compared, M with a difference' with N = 20", "after 'noise' it prints 'views_build: N rows written to <VIEWS_DIR>' and exits 0")
+        rc, lines = self.run_alt(alt)
+        self.assertEqual((rc, self.item(lines, "D5")[:7], self.item(lines, "D8")[:7]), (0, "D5 PASS", "D8 PASS"))
+
+    def test_an_expected_text_without_a_quoted_phrase_is_not_checked_never_fail_and_never_pass(self):
+        rc, lines = self.run_alt(self.alt_done("exit 0 or 1 with N = 20"))
+        self.assertEqual((rc, self.item(lines, "D5")), (2, "D5 NOT CHECKED the expected text of done.json has no phrase this script can look for"))
+
+    def test_d5_last_line_is_the_last_non_blank_line_and_surrounding_blanks_are_ignored(self):
+        for out in ("20 rows compared, 3 with a difference  \n", "20 rows compared, 3 with a difference\n\n  \n\n", "  20 rows compared, 3 with a difference\n"):
+            with self.subTest(out):
+                self.setUp()
+                rc, lines, _ = self.go(Fake(**{"views_sidebyside.py": (0, out)}))
+                self.assertEqual((rc, self.item(lines, "D5")[:7]), (0, "D5 PASS"))
+
+    def test_d8_a_word_that_only_contains_fail_is_not_a_fail_line(self):
+        rc, lines, _ = self.go(Fake(**{"views_check.py": (0, "release OK age 1 FAILURES none, NOFAIL\n")}))
+        self.assertEqual((rc, self.item(lines, "D8")[:7]), (0, "D8 PASS"))
+
+    def test_rows_default_to_20_when_done_json_names_no_n_and_a_21_is_the_fail(self):
+        alt = self.alt_done("exit 0 or 1 and a last line 'N rows compared, M with a difference'")
+        rc, lines = self.run_alt(alt)
+        self.assertEqual((rc, self.item(lines, "D5")[:7]), (0, "D5 PASS"))
+        self.setUp()
+        rc, lines = self.run_alt(alt, Fake(**{"views_sidebyside.py": (0, "21 rows compared, 3 with a difference\n")}), rows="21")
+        self.assertEqual((rc, self.item(lines, "D5")), (1, "D5 FAIL --rows 21 but done.json expects N = 20"))
+
+    def test_rows_with_a_leading_zero_are_run_and_printed_as_the_number(self):
+        rc, lines, f = self.go(rows="020")
+        self.assertEqual(rc, 0)
+        self.assertTrue([x for x in lines if x.startswith("RUN") and x.endswith("--rows 20)")], lines)
+        self.assertEqual(f.calls[-1][0][-2:], ["--rows", "20"])
+
+    def test_a_flag_that_is_the_last_argument_has_no_value_and_takes_its_default(self):
+        fake = Fake()
+        fake.vdir = self.v
+        lines = []
+        rc = P.run(["--db", self.db, "--old-release", self.old, "--views-dir", self.v, "--rows"], runner=fake, out=lines.append)
+        self.assertEqual(rc, 0)
+        self.assertTrue(lines[0].startswith("RUN") and (" %s tower/views_build.py" % P.shlex.quote(P.sys.executable)) in lines[0], lines[0])
+        self.assertEqual(fake.calls[-1][0][-2:], ["--rows", "20"])
+
+    def test_the_usage_the_refusal_and_the_not_checked_lines_say_exactly_this(self):
+        lines = []
+        P.run([], runner=Fake(), out=lines.append)
+        self.assertEqual(lines[0], "usage: p10_tower_run.py --db LEDGER.db --old-release PATH --views-dir DIR [--rows 20] [--python PATH] [--reuse]")
+        repo = os.path.join(self.t.name, "repo")
+        os.mkdir(repo)
+        lines = []
+        P.run(["--db", self.db, "--old-release", self.old, "--views-dir", os.path.join(repo, "v")], runner=Fake(), out=lines.append, repo=repo)
+        self.assertEqual(lines[0], "refused: --views-dir %s is inside the repo %s (private release data must not land in it)" % (os.path.join(repo, "v"), repo))
+        miss = os.path.join(self.t.name, "nope.db")
+        _, lines, _ = self.go(db=miss)
+        self.assertEqual(self.item(lines, "D8"), "D8 NOT CHECKED ledger db %s does not exist" % miss)
+        Path(self.v).write_text("a file")
+        _, lines, _ = self.go()
+        self.assertEqual([self.item(lines, "D5"), self.item(lines, "D8")], ["D5 NOT CHECKED %s is not a directory" % self.v, "D8 NOT CHECKED %s is not a directory" % self.v])
+
+    def test_exit_2_says_the_last_output_line_of_the_command(self):
+        _, lines, _ = self.go(Fake(**{"views_sidebyside.py": (2, "first line\nnot checked: x\n\n")}))
+        self.assertEqual(self.item(lines, "D5"), "D5 NOT CHECKED exit 2 (the command says not checked): not checked: x")
+
+    def test_a_missing_text_says_where_it_looked_the_last_line_for_d5_and_the_whole_output_for_d8(self):
+        _, lines, _ = self.go(Fake(**{"views_sidebyside.py": (0, "nothing\n"), "views_build.py": (0, "done\n")}))
+        self.assertTrue(self.item(lines, "D5").startswith("D5 FAIL exit 0 but the expected text /") and self.item(lines, "D5").endswith("/ is not the last line"), self.item(lines, "D5"))
+        self.assertTrue(self.item(lines, "D8").startswith("D8 FAIL exit 0 but the expected text /") and self.item(lines, "D8").endswith("/ is not in the output"), self.item(lines, "D8"))
+
+    def test_a_refused_exit_names_the_accepted_exits(self):
+        _, lines, _ = self.go(Fake(**{"views_sidebyside.py": (3, "x\n"), "views_build.py": (1, "x\n")}))
+        self.assertEqual(self.item(lines, "D5"), "D5 FAIL exit 3, accepted [0, 1]")
+        self.assertEqual(self.item(lines, "D8"), "D8 FAIL exit 1, accepted [0]")
+
+
 if __name__ == "__main__":
     unittest.main()
