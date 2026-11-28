@@ -53,6 +53,14 @@ class RunsWrapper(unittest.TestCase):
             self.assertEqual(r.returncode, 2, args)
         self.assertFalse(self.runs.exists())
 
+    def test_second_argument_not_dashdash_is_usage_exit_2_and_command_not_run(self):
+        marker = Path(self.dir.name) / "ran"
+        r = run(str(self.runs), "-x", "touch", str(marker))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("usage: hourly_run.sh", r.stderr)
+        self.assertFalse(marker.exists())
+        self.assertFalse(self.runs.exists())
+
     def test_a_runs_file_that_cannot_be_written_is_exit_2_and_the_command_is_not_run(self):
         marker = Path(self.dir.name) / "ran"
         r = run(str(Path(self.dir.name) / "no-folder" / "runs.jsonl"), "--", "touch", str(marker))

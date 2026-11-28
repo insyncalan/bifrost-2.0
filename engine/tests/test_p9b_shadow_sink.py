@@ -67,6 +67,13 @@ class ShadowSink(unittest.TestCase):
             s.run_record(T0, 0)
         self.assertEqual(lines(p), ['{"a": 2, "b": 1}', json.dumps({"exit": 0, "kind": "RUN", "now": T0}), ""])
 
+    def test_run_record_writes_the_exit_it_is_given(self):
+        from bifrost import shadow_sink
+        p = os.path.join(self.dir.name, "r.jsonl")
+        with shadow_sink.Sink(p) as s:
+            s.run_record(100, 2)
+        self.assertEqual(lines(p), [json.dumps({"exit": 2, "kind": "RUN", "now": 100}, sort_keys=True), ""])
+
 
 if __name__ == "__main__":
     unittest.main()

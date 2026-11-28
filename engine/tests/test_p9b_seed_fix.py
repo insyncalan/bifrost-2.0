@@ -72,6 +72,12 @@ class SeedFix(unittest.TestCase):
         self.seed([row(1, 3, title="Fix the thing")])
         self.assertEqual(self.rel()["1"]["title"], "Fix the thing")
 
+    def test_a_title_longer_than_300_characters_is_cut_to_300(self):
+        title = "".join(chr(97 + i % 26) for i in range(301))
+        self.seed([row(1, 3, title=title)])
+        got = self.states()["1"][2]["seed"]["title"]
+        self.assertEqual((len(got), got), (300, title[:300]))
+
     def test_5_a_held_row_is_held_and_a_released_hold_is_active_again(self):
         self.seed([row(1, 3, hold="HOLD: waits Alan")])
         stage, work, st = self.states()["1"]
