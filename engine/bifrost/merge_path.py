@@ -2,8 +2,9 @@
 each PR on that run's green. A red batch is split: the group is halved and each half tested again, until the failing PR stands alone; it gets MERGE_FAILED (Rework),
 the rest get MERGED. A batch of one is a single PR. Mergify does this on GitHub; this module is the engine-side model the fixture test holds Mergify's events to.
 Pure: `combined_ok(prs)` is the combined CI run on those PRs together (True = green); nothing here runs CI, calls GitHub or writes the ledger.
--> {"events": [{"type": "MERGED" | "MERGE_FAILED", "pr": n}] in queue order, "runs": number of combined runs}.
-LIMIT: each run tests its group on top of what already merged; Mergify's real splitting order and the exact config keys are NOT CHECKED here (the app on
+Any queued PRs are batched here, with no disjoint filter (the design: only disjoint PRs batch, and Mergify does the combining). The events are {"type", "pr"}, not the
+ledger envelope: ticket, event id, head and time come with the W3 wrapper. -> {"events": [{"type": "MERGED" | "MERGE_FAILED", "pr": n}] in queue order, "runs": number of combined runs}.
+LIMIT: a PR entry that is None or unhashable is not refused up front (the caller passes PR numbers); each run tests its group on top of what already merged; Mergify's real splitting order and the exact config keys are NOT CHECKED here (the app on
 bifrost-2.0, the plan tier and the engine check name are not checked)."""
 
 
