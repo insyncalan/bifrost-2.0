@@ -208,8 +208,8 @@ New:
 - [x] P5-07 8 h hard stop. (done.json D6)
 - [ ] P5-08 3-round limit.
 - [ ] P5-09 exit check: done signal, named tests in the change, tests-first proof on the base sha, **pre-CI green on that exact head** (Ready for QA refused until it is), scan clean.
-- [ ] P5-10 **CI does not run at Build exit.**
-- [ ] P5-11 Until the hold on P9a is lifted, READY_FOR_QA and pre-CI results come from a recorded fixture stream.
+- [x] P5-10 **CI does not run at Build exit.**
+- [x] P5-11 Until the hold on P9a is lifted, READY_FOR_QA and pre-CI results come from a recorded fixture stream.
 Done boxes:
 - [x] P5-12 Done 1 (done.json D1): tests for each entry check failing alone
 - [x] P5-13 Done 2 (done.json D2): scripted repo fixture: no movement at +2 → reassign, again at +4 → BUILD_STOPPED with bundle file present
