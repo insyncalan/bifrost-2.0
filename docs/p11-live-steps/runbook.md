@@ -14,7 +14,7 @@ Source: `docs/p11-cutover/steps.md` sections B and C. Script: `engine/tools/cuto
 ## The order
 | # | step | who | scripted? | what it prints |
 |---|---|---|---|---|
-| B1 | A1 to A4 read on the day's files; the Active Sprint export row count written down | builder, reader checks | partly: A1, A3 and A4 have their own commands in `steps.md`; the export count is read by `b5-check --count-file` later | A1 one JSON line a day; A3 `Ran 1 test, OK`; A4 three exit codes |
+| B1 | A1 to A4 read on the day's files; the Active Sprint export row count written down | builder, reader checks | `cutover_day.py b1-preflight` (dry, read-only; `--run` adds check 9 on a copy in `--work`); the 14 checks of `docs/p11-cutover/b1-preflight.md` as PASS/FAIL/NOT CHECKED lines | A1 one JSON line a day; A3 `Ran 1 test, OK`; A4 three exit codes |
 | B2 | Writers stopped: Keeper cron and the old ledger's writers off | head of delivery | LIVE, not scripted | nothing from here |
 | B3 | Copy kept: ledger file AND `.backup.jsonl`, dume checksum written down | head of delivery / lead | `b3-copy` | the copy folder, the dume checksum, `OK b3-copy ...` |
 | B4 | Import `python3 -m bifrost.cutover LEDGER.db active-sprint.json --apply` | builder, on the lead's word | LIVE, not scripted (needs `bifrost/cutover.py`, PR 8) | the importer's own lines |

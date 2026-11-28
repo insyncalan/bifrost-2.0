@@ -1,19 +1,26 @@
-"""P11 live steps B3, B5 and C2-C3 of docs/p11-cutover/steps.md as one script. Only the checkable parts; B1, B2, B4, B6, B7 are people (docs/p11-live-steps/runbook.md).
+"""P11 live steps B1 (pre-flight), B3, B5 and C2-C3 of docs/p11-cutover/steps.md as one script. Only the checkable parts; B2, B4, B6, B7 are people (docs/p11-live-steps/runbook.md).
 
   python3 engine/tools/cutover_day.py b3-copy LEDGER.db --work DIR [--run]
   python3 engine/tools/cutover_day.py b5-check LEDGER.db --count-file FILE --work DIR [--run]
   python3 engine/tools/cutover_day.py rollback-put-back --kept DIR --target SCRATCH.db --work DIR [--ledger LIVE.db] [--run]
+  python3 engine/tools/cutover_day.py b1-preflight --work DIR [--repo DIR] [--drift-log F --runs F --until YYYY-MM-DD] [--count-file F] [--ledger LIVE.db] [--wrapper F] [--run]
 
 DRY by default: without --run each prints what it would do and writes nothing. With --run it writes only under --work. There is no --apply: the import (B4) is
 not here. The ledger named is only read (copied); every dume command runs on a copy inside --work, and rollback-put-back overwrites only a --target inside --work.
 Each check prints one line: OK, FAIL or NOT CHECKED, the command and its exit code. Every dume call runs with --no-catch-up (read-only: a copy is never repaired
 from its backup before it is judged). dume exit 1 is a FAIL only when dume printed its own report on stdout; a command that errors (exit other than 0 or 1, cannot
 start, times out, a Traceback or 'No module named' on stderr, exit 1 with nothing on stdout) is NOT CHECKED, never OK and never FAIL.
-Exit codes, the same for b3-copy, b5-check and rollback-put-back: 0 all OK, 1 a FAIL, 2 anything NOT CHECKED, a refusal or a bad argument."""
+b1-preflight is read-only: it prints one line a check of docs/p11-cutover/b1-preflight.md (PASS, FAIL or NOT CHECKED, the check number first) and a last line that
+says whether B1 is passed (checks 4, 7, 9 and 11 all PASS: the stop condition). Check 9 (dume on a copy) runs only with --run, into --work; without it check 9 is NOT CHECKED,
+so a dry run never exits 0. The live ledger, drift log, runs file, count file and wrapper are only read; the work folder must not be the ledger's folder.
+Exit codes, the same for b1-preflight, b3-copy, b5-check and rollback-put-back: 0 all OK, 1 a FAIL, 2 anything NOT CHECKED, a refusal or a bad argument."""
 import argparse
+import contextlib
 import hashlib
+import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -199,6 +206,154 @@ def b5_check(a):
     return 1 if "FAIL" in results else 2 if "NOT CHECKED" in results else 0
 
 
+def _sub(argv, cwd):
+    """-> (exit code, stdout, stderr), or None when the command cannot start or times out."""
+    try:
+        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return r.returncode, r.stdout, r.stderr
+
+
+def _unittest_state(got):
+    """-> (state, detail) of a unittest run: OK with at least one test = PASS, exit 1 with FAILED = FAIL, anything else NOT CHECKED."""
+    if got is None:
+        return "NOT CHECKED", "the test run could not start"
+    code, _, err = got
+    ran = re.search(r"Ran (\d+) tests?", err)
+    if code == 0 and ran and int(ran.group(1)) >= 1:
+        return "PASS", f"{ran.group(0)}, OK"
+    if code == 1 and "FAILED" in err:
+        return "FAIL", err.strip().splitlines()[-1]
+    return "NOT CHECKED", f"exit {code}, {ran.group(0) if ran else 'no Ran line'}"
+
+
+def _json_file(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def b1_preflight(a):
+    repo = os.path.realpath(a.repo)
+    eng = os.path.join(repo, "engine")
+    ledger = None
+    if a.ledger:
+        ledger, _ = _ledger(a.ledger)
+    work = _work(a.work, os.path.dirname(os.path.realpath(ledger)) if ledger else None)
+    res = {}
+
+    def say(n, state, name, detail):
+        res[n] = state
+        print(f"{state} {n} {name}: {detail}")
+
+    def want(n, name, *flags):
+        miss = [f for f in flags if not getattr(a, f)]
+        if miss:
+            say(n, "NOT CHECKED", name, "not given: --" + ", --".join(m.replace("_", "-") for m in miss))
+        return not miss
+
+    paths = ("engine/tools/clean_days_check.py", "engine/tools/cutover_day.py", "docs/p11-cutover/steps.md")
+    gone = [p for p in paths if not os.path.isfile(os.path.join(repo, p))]
+    say(1, "FAIL" if gone else "PASS", "steps file and cutover tools", f"missing {', '.join(gone)}" if gone else f"{len(paths)} paths there")
+    try:
+        items = {x["id"]: x.get("passes") for x in _json_file(os.path.join(repo, "docs/p9b-drift/done.json"))["items"]}
+        bad = [i for i in ("P9b-04", "P9b-05") if items.get(i) is not True]
+        say(2, "FAIL" if bad else "PASS", "P9b done", f"{', '.join(bad)} not true" if bad else "P9b-04 and P9b-05 true")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        say(2, "NOT CHECKED", "P9b done", f"{type(e).__name__}: {e}")
+    days = None
+    if want(3, "drift log and runs file", "drift_log", "runs"):
+        bad = [f for f in (a.drift_log, a.runs) if not os.path.isfile(f)]
+        if not bad and os.path.getsize(a.runs) == 0:
+            bad = [a.runs + " is empty"]
+        say(3, "FAIL" if bad else "PASS", "drift log and runs file", f"{', '.join(bad)}" if bad else "both there, runs not empty")
+    if want(4, "seven clean days", "drift_log", "runs", "until"):
+        got = _sub([a.python, os.path.join(eng, "tools", "clean_days_check.py"), "--drift-log", a.drift_log, "--runs", a.runs, "--until", a.until], eng)
+        try:
+            days = [json.loads(x) for x in got[1].splitlines() if x.strip()] if got else None
+        except ValueError:
+            days = None
+        if got is None or got[0] not in (0, 1) or days is None:
+            say(4, "NOT CHECKED", "seven clean days", "the tool did not run" if got is None else f"exit {got[0]}")
+            days = None
+        else:
+            ok = got[0] == 0 and len(days) == 7 and all(d.get("clean") is True for d in days)
+            say(4, "PASS" if ok else "FAIL", "seven clean days", f"exit {got[0]}, {len(days)} day line(s)")
+    if days is None:
+        say(5, "NOT CHECKED", "no drift difference", "check 4 did not run")
+    else:
+        diffs = sum(d.get("diffs", 0) for d in days)
+        say(5, "FAIL" if diffs else "PASS", "no drift difference", f"{diffs} difference(s) in {len(days)} day(s)")
+    if want(6, "wrapper writes the run line", "wrapper"):
+        try:
+            with open(a.wrapper, encoding="utf-8") as f:
+                hit = any("rc=$?" in x for x in f)
+            say(6, "PASS" if hit else "FAIL", "wrapper writes the run line", "rc=$? found" if hit else "no line with rc=$?")
+        except OSError as e:
+            say(6, "NOT CHECKED", "wrapper writes the run line", f"{type(e).__name__}: {e}")
+    count = None
+    if want(11, "Active Sprint row count", "count_file"):
+        try:
+            count = _list_count(a.count_file)
+            say(11, "PASS", "Active Sprint row count", f"{count} row(s): write this number down")
+        except (OSError, ValueError) as e:
+            say(11, "NOT CHECKED", "Active Sprint row count", f"{type(e).__name__}: {e}")
+    if not os.path.isfile(os.path.join(eng, "bifrost", "cutover.py")):
+        say(7, "NOT CHECKED", "import dry", "bifrost/cutover.py is not on main: A2 is not run")
+    elif count is None:
+        say(7, "NOT CHECKED", "import dry", "no row count (check 11)")
+    else:
+        scratch = os.path.join(work, "b1-a2", "scratch.db")                                    # a path that is only named: the dry run never opens it
+        got = _sub([a.python, "-m", "bifrost.cutover", scratch, a.count_file], eng)
+        m = re.search(r"dry run: (\d+) rows, 0 refused, nothing written", got[1]) if got else None
+        if got is None or got[0] != 0 or not m:
+            say(7, "FAIL" if got and got[0] == 1 else "NOT CHECKED", "import dry", "no dry run line" if got else "the command did not run")
+        else:
+            say(7, "PASS" if int(m.group(1)) == count else "FAIL", "import dry", f"{m.group(1)} row(s), the list {count}")
+    state, detail = _unittest_state(_sub([a.python, "-m", "unittest", "tests.test_p11_clean_days", "-k", "test_the_copy_put_back"], eng))
+    say(8, state, "rollback drill", detail)
+    if ledger is None:
+        say(9, "NOT CHECKED", "dume on a copy", "not given: --ledger")
+        say(10, "NOT CHECKED", "b5-check plan", "not given: --ledger")
+    else:
+        _b1_ledger(a, ledger, work, count, say)
+    try:
+        with open(os.path.join(repo, "docs", "implementation-plan.md"), encoding="utf-8") as f:
+            lines = [x for x in f if x.startswith("Open question P11")]
+        ok = len(lines) == 2 and all("| OPEN |" in x for x in lines)
+        say(12, "PASS" if ok else "FAIL", "open plan questions", f"{len(lines)} line(s), expect two, both OPEN")
+    except OSError as e:
+        say(12, "NOT CHECKED", "open plan questions", f"{type(e).__name__}: {e}")
+    state, detail = _unittest_state(_sub([a.python, "-m", "unittest", "tests.test_p11_cutover_day", "tests.test_p11_clean_days"], eng))
+    say(13, state, "day tools test set", detail)
+    stop = [n for n in (4, 7, 9, 11) if res[n] != "PASS"]
+    code = 1 if "FAIL" in res.values() else 2 if "NOT CHECKED" in res.values() else 0
+    if stop:
+        print("B1 NOT PASSED: check(s) " + ", ".join(map(str, stop)) + " not PASS; do not start B2")
+    else:
+        print("B1 PASSED: checks 4, 7, 9 and 11 are PASS" + ("" if code == 0 else f"; not every check passed (exit {code})"))
+    return code
+
+
+def _b1_ledger(a, ledger, work, count, say):
+    if count is None:
+        say(10, "NOT CHECKED", "b5-check plan", "no row count (check 11)")
+    else:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = b5_check(argparse.Namespace(ledger=ledger, count_file=a.count_file, work=work, run=False, python=a.python))
+        say(10, "PASS" if code == 0 else "FAIL" if code == 1 else "NOT CHECKED", "b5-check plan", f"dry, exit {code}")
+    if not a.run:
+        say(9, "NOT CHECKED", "dume on a copy", "dry: add --run to copy into --work and run selfcheck, verify-backup, rebuild there")
+        return
+    dest = os.path.join(work, "b1", "copy")
+    _copy_pair(ledger, dest)
+    copy = os.path.join(dest, os.path.basename(ledger))
+    got = [_dume(a.python, copy, s) for s in ("selfcheck", "verify-backup", "rebuild")]
+    states = [g[0] for g in got]
+    say(9, "FAIL" if "FAIL" in states else "NOT CHECKED" if "NOT CHECKED" in states else "PASS", "dume on a copy", ", ".join(f"{s} {g[0]}" for s, g in zip(("selfcheck", "verify-backup", "rebuild"), got)))
+
+
 def rollback_put_back(a):
     kept = os.path.realpath(a.kept)
     try:
@@ -258,10 +413,18 @@ def rollback_put_back(a):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="P11 live steps B3, B5, C2-C3: dry by default, writes only under --work")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, fn in (("b3-copy", b3_copy), ("b5-check", b5_check), ("rollback-put-back", rollback_put_back)):
+    for name, fn in (("b1-preflight", b1_preflight), ("b3-copy", b3_copy), ("b5-check", b5_check), ("rollback-put-back", rollback_put_back)):
         p = sub.add_parser(name)
         p.set_defaults(fn=fn)
-        if name != "rollback-put-back":
+        if name == "b1-preflight":
+            p.add_argument("--repo", default=os.path.dirname(ENGINE), help="the repo root to read (default: this one)")
+            p.add_argument("--drift-log", help="DRIFT.jsonl (only read)")
+            p.add_argument("--runs", help="RUNS.jsonl (only read)")
+            p.add_argument("--until", help="last day, YYYY-MM-DD")
+            p.add_argument("--count-file", help="the Active Sprint export (JSON list) or a file holding the row count")
+            p.add_argument("--ledger", help="the ledger file (only read; check 9 runs on a copy under --work with --run)")
+            p.add_argument("--wrapper", help="the hourly wrapper script (only read)")
+        if name not in ("rollback-put-back", "b1-preflight"):
             p.add_argument("ledger", help="the ledger file (only read)")
         if name == "b5-check":
             p.add_argument("--count-file", required=True, help="the Active Sprint export (JSON list) or a file holding the row count")

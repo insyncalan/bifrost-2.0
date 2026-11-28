@@ -478,6 +478,78 @@
     "limit": "Proves a manifest that lists only the ledger.db (backup removed from the list) makes rollback-put-back --run exit 2 with the scratch target unchanged. Temp folder and a ledger made with bifrost.dume Gateway only (3 events); the reverse (only the backup listed) is not tried. NOT run against the real shadow ledger.db, the live tower or a Mac; the tool is called in-process (main(argv)), so the exit code as its own process is not pinned.",
     "by": "So P11-live S1-S34 run, Sonnet (checker agent of the AI lead; not the builder, who is the second lead)"
    }
+  },
+  {
+   "id": "S35",
+   "what": "b1-preflight: everything in order with --run: 13 check lines all PASS, the last line says B1 PASSED, exit 0",
+   "command": "cd engine && python3 -m unittest tests.test_p11_b1_script -k test_everything_in_order_and_run",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S36",
+   "what": "b1-preflight: a dry run (no --run) never exits 0: check 9 is NOT CHECKED and the last line says B1 NOT PASSED",
+   "command": "cd engine && python3 -m unittest tests.test_p11_b1_script -k test_dry_never_exits_0",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S37",
+   "what": "b1-preflight: a dry run writes nothing; with --run only the work folder is written",
+   "command": "cd engine && python3 -m unittest tests.test_p11_b1_script -k test_dry_writes_nothing_and_run_writes_only_under_work",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S38",
+   "what": "b1-preflight: a work folder inside the ledger folder, or a missing ledger or backup, is refused with exit 2",
+   "command": "cd engine && python3 -m unittest tests.test_p11_b1_script -k test_a_work_folder_inside_the_ledger_folder -k test_a_missing_ledger_file_is_refused",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S39",
+   "what": "b1-preflight: check 1 (tool files), 2 (P9b done) and 12 (two open plan questions) FAIL or are NOT CHECKED as the doc says",
+   "command": "cd engine && python3 -m unittest tests.test_p11_b1_script -k test_check_1_ -k test_check_2_ -k test_check_12_",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S40",
+   "what": "b1-preflight: checks 3, 4, 5 and 6 (hourly files, seven clean days, no drift difference, wrapper line) each judge PASS, FAIL and NOT CHECKED",
+   "command": "cd engine && python3 -m unittest tests.test_p11_b1_script -k test_check_3_ -k test_check_4_ -k test_check_5_ -k test_check_6_",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S41",
+   "what": "b1-preflight: checks 7, 8 and 13 (import dry, rollback drill, test set) judge PASS, FAIL and NOT CHECKED",
+   "command": "cd engine && python3 -m unittest tests.test_p11_b1_script -k test_check_7_ -k test_check_8_ -k test_check_13_",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S42",
+   "what": "b1-preflight: checks 9, 10 and 11 (dume on a copy, b5-check plan, row count) judge as the doc says",
+   "command": "cd engine && python3 -m unittest tests.test_p11_b1_script -k test_check_9_ -k test_check_10_ -k test_check_11_",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S43",
+   "what": "b1-preflight: a FAIL beats a NOT CHECKED in the exit code; the last line names the blocking checks 4, 7, 9, 11; there is no --apply",
+   "command": "cd engine && python3 -m unittest tests.test_p11_b1_script -k test_a_fail_beats -k test_the_stop_line -k test_a_check_other -k test_the_command_has_no_apply_flag",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null
   }
  ]
 }
