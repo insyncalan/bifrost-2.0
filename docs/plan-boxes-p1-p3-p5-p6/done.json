@@ -179,6 +179,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
+   "id": "P3-03-x1",
+   "what": "sweep envelopes: exact key set, every source_id text, why text, waiting, made-up and stop bodies, held line clock and wording, the not-checked envelope, ticket order, the command's refusal texts",
+   "command": "cd engine && python3 -m unittest tests.test_p3_03_gaps",
+   "expected": "Ran 28 tests, OK, 0 failures, 0 errors",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+  },
+  {
    "id": "P3-04",
    "what": "held rows get one daily 'held N days' line",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep -k test_a_held_row_gets_no_rung_and_one_held_n_days_line_a_day",
