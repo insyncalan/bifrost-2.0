@@ -1,6 +1,6 @@
 """P1-06 gaps: backup + checksum after each write. The first tests read the backup after a run of writes; these pin it write by write.
 Pinned: the backup grows by one line at each accepted write and holds that event with the chain value of the ledger so far; a duplicate, a rejected and a conflicting write add no line;
-a replayed item is backed up at once; verify names a changed checksum, a changed event and a missing line; a ledger with no backup file is told; a restore refuses a changed checksum and a path that is there.
+a replayed item is backed up at once; verify names a changed checksum, a changed event (checksums made again) and a missing line; a restore tells the number of events (0, 1, many, a half written last line left out); a ledger with no backup file is told; a restore refuses a changed checksum and a path that is there.
 Run: cd engine && python3 -m unittest tests.test_p1_06_gaps"""
 import hashlib
 import json
@@ -91,6 +91,37 @@ class BackupAfterEachWrite(Case):
         p.write_text(good, encoding="utf-8")
         with self.assertRaises(FileExistsError):
             self.dume.restore(str(p), self.path)
+
+    def test_8_verify_names_an_event_changed_with_its_checksum_chain_made_again(self):
+        self.gw.append(env())
+        self.gw.append(env(seq=2, kind="HOLD_SET"))
+        self.gw.append(env(seq=3, kind="HOLD_CLEARED"))
+        p = Path(self.path + ".backup.jsonl")
+        a, b, c = self.backup()
+        b["event"]["ts"] += 1
+        b["sha256"] = sha(a["sha256"], b["event"])
+        c["sha256"] = sha(b["sha256"], c["event"])
+        p.write_text("".join(json.dumps(x) + "\n" for x in (a, b, c)), encoding="utf-8")
+        self.assertEqual(self.gw.verify_backup(), ["line 2 of the backup is not event 2 of the ledger"])
+
+    def test_9_a_restore_tells_the_number_of_events_for_none_one_and_many(self):
+        for n in (0, 1, 4):
+            with self.subTest(events=n):
+                gw = self.dume.Gateway(os.path.join(self.dir.name, f"src{n}.db"), now=lambda: T0)
+                self.addCleanup(gw.close)
+                for i in range(1, n + 1):
+                    gw.append(env(seq=i, kind="TICKET_CREATED" if i == 1 else "HOLD_SET"))
+                b = os.path.join(self.dir.name, f"src{n}.db.backup.jsonl")
+                if n == 0:
+                    Path(b).write_text("", encoding="utf-8")
+                self.assertEqual(self.dume.restore(b, os.path.join(self.dir.name, f"new{n}.db")), n)
+
+    def test_10_a_restore_counts_the_whole_events_and_not_a_half_written_last_line(self):
+        self.gw.append(env())
+        self.gw.append(env(seq=2, kind="HOLD_SET"))
+        p = Path(self.path + ".backup.jsonl")
+        p.write_text(p.read_text(encoding="utf-8") + '{"event": {"tick', encoding="utf-8")
+        self.assertEqual(self.dume.restore(str(p), os.path.join(self.dir.name, "cut.db")), 2)
 
 
 if __name__ == "__main__":

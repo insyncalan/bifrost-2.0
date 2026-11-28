@@ -72,7 +72,7 @@
    "id": "P1-06-x1",
    "what": "backup + checksum after each write, pinned write by write: one line per accepted write with the chain value so far, none for a duplicate, rejected or conflicting write, a replayed item backed up, verify and restore refuse a changed checksum",
    "command": "cd engine && python3 -m unittest tests.test_p1_06_gaps",
-   "expected": "OK, 0 failures, 0 errors, Ran 7 tests",
+   "expected": "OK, 0 failures, 0 errors, Ran 10 tests",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
