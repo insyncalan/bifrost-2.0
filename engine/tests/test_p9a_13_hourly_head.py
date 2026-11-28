@@ -153,6 +153,12 @@ class Hourly(unittest.TestCase):
         for n in (True, "7", None, 7.0):
             self.assertEqual(collect([read(A, n=n), read(B, n=n)]), [], repr(n))
 
+    def test_22_a_pr_number_that_is_zero_or_negative_gives_none_and_does_not_crash(self):
+        # the code keeps the head for such a number but writes no fact: only an int above zero is a PR number
+        for n in (0, -1, -7):
+            self.assertEqual(collect([read(A, n=n), read(B, n=n)]), [], repr(n))
+            self.assertEqual(collect([read(A, n=n), read(B, n=n), read(C, n=n)]), [], repr(n))
+
     def test_20_the_read_fact_carries_result_actor_and_evidence(self):
         def with_user(head):
             item = read(head)
