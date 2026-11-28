@@ -188,6 +188,20 @@ class P305WhoIsTold(Case):
         self.assertEqual(self.sweep.retro_feed(self.path, cut + 24 * H, out), 1)
         self.assertEqual(json.loads(Path(out).read_text(encoding="utf-8"))["ticket"], "1901")
 
+    def test_p3_05_the_feed_day_holds_the_first_second_after_its_start_and_not_the_cut_itself(self):
+        cut = self.sweep.feed_cut(T0)
+        day = 24 * H
+        _, feed_role = roles()
+        for ticket, ts in (("1910", cut - day - 1), ("1911", cut - day), ("1912", cut - 1), ("1913", cut)):
+            self.put(ticket, "ESCALATED", ts, to=[feed_role], why="feed day edge")
+        out = str(Path(self.dir.name) / "f.jsonl")
+
+        def tickets(at):
+            self.sweep.retro_feed(self.path, at, out)
+            return [json.loads(x)["ticket"] for x in Path(out).read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(tickets(cut), ["1911", "1912"])            # exactly cut - 24h is in, one second before it is out, exactly the cut is out
+        self.assertEqual(tickets(cut + day), ["1913"])              # exactly the cut is in the next feed
+
 
 if __name__ == "__main__":
     unittest.main()

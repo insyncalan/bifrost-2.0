@@ -178,7 +178,7 @@
    "id": "P3-05-x1",
    "what": "who is told per rung (the live role told live only where a rung names it, the feed role by the retro feed; both read from the rules file), the 04:00 Dubai feed cut before the 05:00 retro, the feed day edge",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep_rungs -k test_p3_05_",
-   "expected": "Ran 6 tests, OK, 0 failures, 0 errors",
+   "expected": "Ran 7 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; closes the PARTIAL of P3-05"
