@@ -1,0 +1,169 @@
+"""W5-7: the local pre-CI. ONE command, six steps, scripts only (never a model), same tools as CI where there is one, run under the load gate (-p 70).
+
+    python3 tools/pre_ci.py <facts.json> --repo CLONE [--gate PATH] [--no-gate]
+
+facts.json: {"head": full sha, "base_sha": full sha, "named_tests": ["tests/<file>.py::<name>", ...], "tests_in_change": [...] (optional)}. CLONE is a checkout of the PR head.
+Steps (each alone; one failing never hides another):
+  1 scan      tools/ci_scan.py (a small port of the clark scan: secrets, secret file names, programs and archives, size, noreply addresses) over BASE..HEAD
+  2 honesty   tools/honesty_check.py (no test deleted, no new skip, assert count not lower) and, from the exit check, the two checks that need no later record: named tests in the change, tests first
+  3 named     each named test, run alone (unittest -k, engine/tests layout), through the load gate
+  4 affected  the test modules of the changed files (a changed engine/<x>/<name>.py runs the test files whose name holds <name>; a changed test file runs itself), through the load gate
+  5 py39      every changed .py file compiles on Python 3.9 (python3.9 if the box has one, else the 3.9 grammar of the running Python; the step says which)
+  6 smoke     one engine decision through decide.mjs (a new ticket goes to stage 0) and the transitions file parses
+Output: one JSON line {"head", "base", "result": "pass"|"fail"|"not_checked", "steps": {name: {"result", "why"}}, "pr_size"} (pr_size is information, never a failure).
+Exit 0 pass, 1 a step failed, 2 a step could not run (not checked is never a pass; a load gate that does not start a run, rc 75, is not checked).
+LIMIT: the tools run are the ones next to this file, so run it from the BASE checkout; the scan is the small port, not the clark scan; "affected" is by file name, not by import."""
+import ast
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+NAMED = re.compile(r"tests/(test_[A-Za-z0-9_]+)\.py::(test[A-Za-z0-9_]*)\Z")
+
+
+def run(cmd, cwd=None, env=None, timeout=900):
+    p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def step(res, why=""):
+    return {"result": res, "why": why[:300]}
+
+
+def git(repo, *a):
+    rc, out = run(["git", "-C", repo, *a])
+    if rc:
+        raise RuntimeError(f"git {a[0]} failed ({rc})")
+    return out
+
+
+def tested(gate, repo, args):
+    """Run a unittest command in CLONE/engine through the gate -> (rc, output); 75 = the gate did not start it."""
+    cmd = ["bash", gate, "-p", "70", "-w", "600", "--"] if gate else []
+    env = dict(os.environ, PYTHONPATH=".")
+    return run(cmd + [sys.executable, "-m", "unittest", *args], cwd=os.path.join(repo, "engine"), env=env)
+
+
+def test_step(gate, repo, args, label):
+    rc, out = tested(gate, repo, args)
+    if rc == 0:
+        return step("pass")
+    if rc == 75:
+        return step("not_checked", f"{label}: the load gate did not start it")
+    return step("fail", f"{label}: " + (out.splitlines() or [""])[-1])
+
+
+def steps(facts, repo, gate):
+    head, base = facts["head"], facts["base_sha"]
+    s = {}
+    mb = git(repo, "merge-base", base, head)
+    changed = [f for f in git(repo, "diff", "--name-only", "--diff-filter=AMR", mb, head).splitlines() if f]
+    # 1 scan
+    rc, out = run([sys.executable, os.path.join(HERE, "ci_scan.py"), "--repo", repo, "--base", base, "--head", head])
+    s["scan"] = step("pass" if rc == 0 else "fail" if rc == 1 else "not_checked", out if rc else "")
+    # 2 honesty + the two exit checks
+    rc, out = run([sys.executable, os.path.join(HERE, "honesty_check.py"), "--repo", repo, "--base", base, "--head", head, "--json"])
+    why = "" if rc == 0 else "honesty_check exit %d: %s" % (rc, out[:200])
+    res = "pass" if rc == 0 else "fail" if rc == 1 else "not_checked"
+    sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+    from bifrost import exit_check
+    ch = exit_check.tests_changed(repo, base, head)
+    got = exit_check.exit_check({"head": head, "named_tests": facts.get("named_tests"), "tests_in_change": facts.get("tests_in_change", ch), "tests_changed": ch})
+    mine = [f for f in got["failing"] if f["check"] in ("named_tests_in_change", "tests_first")]
+    if mine:
+        why += "; " + "; ".join(f"{f['check']}: {f['why']}" for f in mine)
+        res = "not_checked" if res == "not_checked" else ("fail" if all(not f["why"].startswith(exit_check.NC) for f in mine) or res == "fail" else "not_checked")
+    s["honesty"] = step(res, why.strip("; "))
+    # 3 named tests
+    named, bad, parts = facts.get("named_tests") or [], [], []
+    for t in named:
+        m = NAMED.match(t) if isinstance(t, str) else None
+        if not m:
+            bad.append(f"not a named test: {str(t)[:60]}")
+            continue
+        parts.append(test_step(gate, repo, ["discover", "-s", "tests", "-t", "tests", "-p", m.group(1) + ".py", "-k", m.group(2)], t))
+    s["named"] = step("not_checked", "no named tests were given") if not named else step("fail", "; ".join(bad)) if bad else _fold(parts)
+    # 4 affected tests
+    mods = set()
+    all_tests = sorted(f[:-3] for f in os.listdir(os.path.join(repo, "engine", "tests")) if f.startswith("test_") and f.endswith(".py"))
+    for f in changed:
+        if f.startswith("engine/tests/test_") and f.endswith(".py"):
+            mods.add(os.path.basename(f)[:-3])
+        elif f.startswith("engine/") and f.endswith((".py", ".mjs")):
+            stem = os.path.basename(f).rsplit(".", 1)[0]
+            mods |= {t for t in all_tests if stem in t}
+    s["affected"] = _fold([test_step(gate, repo, ["discover", "-s", "tests", "-t", "tests", "-p", m + ".py"], m) for m in sorted(mods)]) if mods else step("pass", "no test file is affected")
+    # 5 python 3.9
+    py = shutil.which("python3.9")
+    bad = []
+    for f in changed:
+        if f.endswith(".py"):
+            src = git(repo, "show", f"{head}:{f}")
+            try:
+                if py:
+                    rc, out = _compile39(py, src, f)
+                    if rc:
+                        bad.append(f"{f}: {out.splitlines()[-1] if out else 'does not compile'}")
+                else:
+                    ast.parse(src, f, feature_version=(3, 9))
+            except SyntaxError as e:
+                bad.append(f"{f}:{e.lineno}: {e.msg}")
+    s["py39"] = step("fail", "; ".join(bad)) if bad else step("pass", "python3.9" if py else "the 3.9 grammar of the running Python (no python3.9 on this box)")
+    # 6 smoke
+    code = "import json,sys; sys.path.insert(0,'.'); from bifrost import decide; r=decide.decide(None, {'type':'TICKET_CREATED'}); assert r['ok'] and r['state']['state']=='0', r; json.load(open('../rules/transitions.json'))"
+    rc, out = run([sys.executable, "-c", code], cwd=os.path.join(repo, "engine"))
+    s["smoke"] = step("pass" if rc == 0 else "fail", (out.splitlines() or [""])[-1] if rc else "")
+    size = git(repo, "diff", "--shortstat", mb, head)
+    return s, size
+
+
+def _compile39(py, src, name):
+    p = subprocess.run([py, "-c", "import sys; compile(sys.stdin.read(), sys.argv[1], 'exec')", name], input=src, capture_output=True, text=True, timeout=60)
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def _fold(parts):
+    for want in ("fail", "not_checked"):
+        hit = [p for p in parts if p["result"] == want]
+        if hit:
+            return step(want, "; ".join(p["why"] for p in hit))
+    return step("pass")
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    gate, repo = os.path.join(HERE, "qa_server", "loadgate.sh"), None
+    try:
+        if "--repo" in argv:
+            i = argv.index("--repo")
+            repo = argv[i + 1]
+            del argv[i:i + 2]
+        if "--gate" in argv:
+            i = argv.index("--gate")
+            gate = argv[i + 1]
+            del argv[i:i + 2]
+        if "--no-gate" in argv:
+            argv.remove("--no-gate")
+            gate = None
+        if len(argv) != 1 or not repo:
+            raise ValueError("usage: python3 tools/pre_ci.py <facts.json> --repo CLONE [--gate PATH] [--no-gate]")
+        with open(argv[0], encoding="utf-8") as fh:
+            facts = json.load(fh)
+        if not isinstance(facts, dict) or not all(isinstance(facts.get(k), str) and SHA.match(facts[k]) for k in ("head", "base_sha")):
+            raise ValueError("the facts need head and base_sha as full shas")
+        s, size = steps(facts, repo, gate)
+    except (ValueError, IndexError, OSError, RuntimeError, subprocess.SubprocessError) as e:
+        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    res = "fail" if any(v["result"] == "fail" for v in s.values()) else "not_checked" if any(v["result"] == "not_checked" for v in s.values()) else "pass"
+    print(json.dumps({"head": facts["head"], "base": facts["base_sha"], "result": res, "steps": s, "pr_size": size}, sort_keys=True))
+    return {"pass": 0, "fail": 1}.get(res, 2)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
