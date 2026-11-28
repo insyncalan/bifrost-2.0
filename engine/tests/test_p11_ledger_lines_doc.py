@@ -31,6 +31,10 @@ class LedgerLines(unittest.TestCase):
             self.assertIn("never opened for write", r)
             self.assertNotIn("same LEDGER.db", r)
         self.assertIn("count must equal the list count", row(STEPS, "B5"))
+        self.assertIn("never the `-wal` or `-shm`", row(STEPS, "B5"))
+        self.assertIn("never `-wal` or `-shm`", row(RUNBOOK, "B5"))
+        for lines in (STEPS, RUNBOOK):
+            self.assertIn("B4's file is the NEW EMPTY ledger", row(lines, "B5"))
         self.assertIn("its row count must equal the list count", row(RUNBOOK, "B5"))
 
     def test_b5_row_says_copy_next_to_b5_in_steps_and_runbook(self):
