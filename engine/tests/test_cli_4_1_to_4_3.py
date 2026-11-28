@@ -1,5 +1,5 @@
 """Items 4.1 to 4.3: the CLI keeps the tower's command names and arguments, gives the same result on the same input (the old ledger_cmds.plan is the ORACLE,
-read from the tower copy, never run against a live ledger), and a retry is safe. One difference is deliberate and asserted: `correct` cannot type a stage in."""
+read from the tower copy, never run against a live ledger), and a retry is safe. The six commands retired in P2-18a-9 (correct, unpin, own, setpr, verdict, sizereason) are no longer compared here; release and dispose are."""
 import io
 import json
 import sys
@@ -66,19 +66,6 @@ class SameAsTheOldCommand(Base):
                 self.assertEqual(result[1].get(k), v, f"old {k}")
         return result, rc, out
 
-    def test_own(self):
-        self.both(["own", "1500", "cap", "--by", "w"], {"owner": ""}, [("owner", "cap")])
-        self.assertEqual(ctx(self.con)["owner"], "cap")
-        n = self.con.execute("SELECT count(*) FROM events").fetchone()[0]
-        result, rc, out = self.both(["own", "1500", "cap", "--by", "w2"], {"owner": "cap"}, "refuse")   # own of an owned row, NOT a repeat (a different --by, like :156); the exact repeat is the known difference below
-        self.assertEqual(result, ("refuse", "row 1500 is already owned by cap"))                       # the old words (ledger_cmds.py:159)
-        self.assertEqual(out, "REFUSED: row 1500: the ticket is already owned by cap\n")                # the new words (core.mjs:997)
-        self.assertEqual((self.con.execute("SELECT count(*) FROM events").fetchone()[0], ctx(self.con)["owner"]), (n, "cap"))
-        con = new_ticket()
-        self.con = con
-        run(con, "own", "1500", "cap", "--by", "w", "--apply")
-        for argv, d in ((["own", "1500", "nobody", "--by", "w"], {"owner": ""}), (["own", "1500", "lang"], {"owner": ""})):
-            self.both(argv, d, "refuse")
 
     def test_release(self):
         self.both(["release", "1500", "1.3.5", "--by", "w"], {"release": None}, [("release", "1.3.5")])
@@ -88,114 +75,19 @@ class SameAsTheOldCommand(Base):
         self.both(["release", "1500", "abc", "--by", "w"], {"release": None}, "refuse")
         self.both(["release", "1500", "1.3.5"], {"release": None}, "refuse")
 
-    def test_sizereason(self):
-        self.both(["sizereason", "1500", "--reason", "  one change  ", "--by", "w"], {"size_reason": None}, [("size_reason", "one change")])
-        self.assertEqual(ctx(self.con)["size_reason"], "one change")
-        self.both(["sizereason", "1500", "--clear", "--by", "w"], {"size_reason": "x"}, [("size_reason", None)])
-        self.assertIsNone(ctx(self.con)["size_reason"])
-        for argv, d in ((["sizereason", "1500", "--clear", "--by", "w2"], {"size_reason": None}), (["sizereason", "1500", "--clear", "--reason", "x", "--by", "w"], {"size_reason": "x"}),
-                        (["sizereason", "1500", "--reason", "x"], {})):
-            self.both(argv, d, "refuse")
 
-    def test_dispose_and_verdict(self):
+    def test_dispose(self):
         for kind in ("superseded", "not-planned", "duplicate", "shipped"):
             self.con = new_ticket()
             self.both(["dispose", "1500", kind, "--ref", "12", "--reason", "r", "--by", "w"], {}, [("disposition", old.plan("dispose", ["1500", kind, "--ref", "12", "--reason", "r", "--by", "w"], {"row": 1500}, 1000)[2]["disposition"])]) if False else self.both(["dispose", "1500", kind, "--ref", "12", "--reason", "r", "--by", "w"], {}, [])
             self.assertEqual(ctx(self.con)["disposition"]["kind"], kind)
         for argv in (["dispose", "1500", "bogus", "--ref", "12", "--reason", "r", "--by", "w"], ["dispose", "1500", "duplicate", "--reason", "r", "--by", "w"]):
             self.both(argv, {}, "refuse")
-        self.con = new_ticket()
-        self.both(["verdict", "1500", "DONE", "--ref", "f.md", "--by", "w"], {}, [])
-        self.assertEqual(ctx(self.con)["verdict"]["value"], "DONE")
-        self.both(["verdict", "1500", "MAYBE", "--ref", "f.md", "--by", "w"], {}, "refuse")
-        self.both(["verdict", "1500", "DONE", "--by", "w"], {}, "refuse")
-
-    def test_pin_unpin_and_correct(self):
-        self.both(["correct", "1500", "9", "--reason", "x", "--by", "w"], {"stage": 0}, "refuse")                      # bad stage: both refuse
-        self.both(["correct", "1500", "0", "--reason", "x", "--by", "w"], {"stage": 0}, "refuse")                      # already there: both refuse
-        rc, out = run(self.con, "correct", "1500", "0", "--reason", "pin it", "--by", "w", "--pin", "--apply")       # the second deliberate difference (Q4, the Head 25-11 02:34): the old CLI takes a pin without an expiry, the new one refuses it
-        self.assertEqual((rc, ctx(self.con)["pinned"]), (1, None), out)
-        self.assertIn("--expires", out if isinstance(out, str) else " ".join(out))
-        rc, out = run(self.con, "correct", "1500", "0", "--reason", "pin it", "--by", "w", "--pin", "--expires", "4000000000", "--apply")
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(ctx(self.con)["pinned"]["reason"], "pin it")
-        self.both(["correct", "1500", "0", "--reason", "x", "--by", "w"], {"stage": 0, "pin": {"by": "w"}}, "refuse")  # pinned without --pin: both refuse
-        self.both(["unpin", "1500", "--reason", "done", "--by", "w"], {"pin": {"by": "w"}}, [("pin", None)])
-        self.assertIsNone(ctx(self.con)["pinned"])
-        self.both(["unpin", "1500", "--reason", "again", "--by", "w"], {"pin": None}, "refuse")                           # (a different reason: the same words again would be the retry below)
-
-    def test_the_one_deliberate_difference_correct_cannot_type_a_stage_in(self):
-        argv = ["correct", "1500", "5", "--reason", "x", "--by", "w"]
-        nd, o, n, why, by = old.plan(argv[0], argv[1:], {"row": 1500, "stage": 0}, 1000)
-        self.assertEqual(n["stage"], 5, "the old command types stage 5 in")
-        rc, out = run(self.con, *argv, "--apply")
-        self.assertEqual(rc, 1)
-        self.assertIn("cannot be typed in", out)
-        self.assertEqual(ctx(self.con)["stage"], 0)
-
-    def test_known_difference_an_exact_repeat_of_own_is_a_retry_not_a_refusal(self):
-        # known difference, CLI ruling A (Wanda 26-11 04:51, PROVISIONAL, ALAN): the 4.3/D1 retry rule wins
-        argv = ["own", "1500", "cap", "--by", "w"]
-        self.assertEqual(run(self.con, *argv, "--apply")[0], 0)
-        n = self.con.execute("SELECT count(*) FROM events").fetchone()[0]
-        with self.assertRaises(old.Refused) as r:
-            old.plan(argv[0], argv[1:], {"row": 1500, "stage": 0, "owner": "cap"}, 1000)
-        self.assertEqual(str(r.exception), "row 1500 is already owned by cap")                           # the old command refuses (ledger_cmds.py:159)
-        rc, out = run(self.con, *argv, "--apply")
-        self.assertEqual(rc, 0, out)                                                                       # the new cli: a retry, exit 0 (cli.py:230)
-        self.assertIn("already applied", out)
-        self.assertIn("Nothing new written.", out)
-        self.assertEqual((self.con.execute("SELECT count(*) FROM events").fetchone()[0], ctx(self.con)["owner"]), (n, "cap"))
 
 
-@unittest.skipIf(old is None, "the tower copy of ledger_cmds.py is not on this box")
-class SetPr(Base):
-    def keeper(self, open_prs=None, closed=None):
-        f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
-        json.dump({"open_prs": open_prs or {}, "closed_prs": closed or {}}, f)
-        f.close()
-        self.addCleanup(Path(f.name).unlink)
-        old.keeper_prs = lambda: ({int(n): x for n, x in (open_prs or {}).items()}, {int(n): x for n, x in (closed or {}).items()})
-        return f.name
 
-    def check(self, d, args, expect):
-        try:
-            old.plan("setpr", ["1500", *args], dict({"row": 1500}, **d), 1000)
-            was = "accept"
-        except old.Refused:
-            was = "refuse"
-        self.assertEqual(was, expect, f"old {args}")
-        return was
 
-    def test_setpr_gives_the_same_verdicts(self):
-        k = self.keeper({"1600": {"title": "Row 1500: x", "body": "Row(s): 1500"}, "1601": {"title": "other work", "body": ""}},
-                        {"1700": {"title": "Row 1500 old", "body": "Row(s): 1500", "merged_at": None}, "1701": {"title": "Row 1500 old", "body": "", "merged_at": "2026-11-01"},
-                         "1702": {"title": "Row 1500 closed", "body": "Row(s): 1500", "merged_at": "2026-11-02"}})
-        cases = [
-            (["1600", "--by", "w", "--why", "t"], {"pr": None}, "accept", ["setpr", "1500", "1600", "--by", "w", "--why", "t", "--keeper", k], 0),
-            (["1999", "--by", "w", "--why", "t"], {"pr": None}, "refuse", ["setpr", "1500", "1999", "--by", "w", "--why", "t", "--keeper", k], 1),      # not in the data
-            (["1601", "--by", "w", "--why", "t"], {"pr": None}, "refuse", ["setpr", "1500", "1601", "--by", "w", "--why", "t", "--keeper", k], 1),      # does not name the row
-            (["1601", "--by", "w", "--why", "t", "--body-verified-by", "r", "--evidence", "e"], {"pr": None}, "accept",
-             ["setpr", "1500", "1601", "--by", "w", "--why", "t", "--body-verified-by", "r", "--evidence", "e", "--keeper", k], 0),                      # the 23-11 override
-            (["1601", "--by", "w", "--why", "t", "--body-verified-by", "r"], {"pr": None}, "refuse", ["setpr", "1500", "1601", "--by", "w", "--why", "t", "--body-verified-by", "r", "--keeper", k], 1),
-            (["1700", "--by", "w", "--why", "t"], {"pr": None}, "refuse", ["setpr", "1500", "1700", "--by", "w", "--why", "t", "--keeper", k], 1),      # closed, not merged
-            (["x", "--by", "w", "--why", "t"], {"pr": None}, "refuse", ["setpr", "1500", "x", "--by", "w", "--why", "t", "--keeper", k], 1),
-            (["1600", "--by", "w", "--why", "t"], {"pr": 1600}, "refuse", None, None),                                                                      # already has it (needs state: below)
-        ]
-        for oargs, d, expect, newargv, rc in cases:
-            self.check(d, oargs, expect)
-            if newargv:
-                self.assertEqual(run(self.con, *newargv)[0], rc, newargv)
-        run(self.con, "setpr", "1500", "1600", "--by", "w", "--why", "t", "--keeper", k, "--apply")
-        self.assertEqual(ctx(self.con)["ledger_pr"], 1600)
-        self.assertEqual(run(self.con, "setpr", "1500", "1600", "--by", "w", "--why", "t", "--keeper", k, "--apply")[0], 0)      # retry: already applied
-        self.assertEqual(run(self.con, "setpr", "1500", "1601", "--by", "w", "--why", "t", "--keeper", k, "--apply")[0], 1)      # replacing an open PR is refused
-        self.check({"pr": 1600}, ["1601", "--by", "w", "--why", "t"], "refuse")
 
-    def test_without_keeper_data_it_is_not_checked(self):
-        rc, out = run(self.con, "setpr", "1500", "1600", "--by", "w", "--why", "t")
-        self.assertEqual(rc, 1)
-        self.assertIn("NOT CHECKED", out)
 
 
 class Idempotency(Base):

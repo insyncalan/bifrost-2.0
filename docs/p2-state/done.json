@@ -169,7 +169,7 @@
   },
   {
    "id": "P2-18a-9",
-   "what": "the operator commands correct, unpin, own, setpr, verdict, sizereason are retired in engine/bifrost/cli.py (one line RETIRED: <cmd> ..., exit 1, no event written, also with --apply); release and dispose are left as they are until P2-18a-6; cli.py and views_build.py import none of xengine, rulesets, scheduler, bifrost.lint, bifrost.diagram. LIMIT: release and dispose are not ported or retired here (they wait for P2-18a-6); the old cli tests that used the six commands as a vehicle (retry, two writers, saved file, dry run, dead worker) were deleted, not ported to release.",
+   "what": "the operator commands correct, unpin, own, setpr, verdict, sizereason are retired in engine/bifrost/cli.py (one line RETIRED: <cmd> ..., exit 1, no event written, also with --apply); release and dispose are left as they are until P2-18a-6; cli.py and views_build.py import none of xengine, rulesets, scheduler, bifrost.lint, bifrost.diagram. LIMIT: release and dispose are not ported or retired here (they wait for P2-18a-6); the old cli tests that used the six commands were deleted or ported; the generic behaviour that still lives on release and dispose (retry, two writers, saved file, dry-run copy, dead worker) keeps ONE ported case each (class TestGenericOnReleaseDispose); the other edge cases of those tests are not re-covered.",
    "command": "cd engine && python3 -m unittest tests.test_p2_18a_commands",
    "expected": "OK, 0 failures, 0 errors",
    "passes": false,

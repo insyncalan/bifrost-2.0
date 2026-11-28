@@ -123,6 +123,13 @@ class TestOperatorCommands(unittest.TestCase):
     def test_sizereason_retired(self):
         self.check("sizereason")
 
+    def test_a_flag_before_the_command_is_still_retired(self):
+        con = seeded()
+        before = events(con)
+        rc, lines = run(con, ["--db", "never-opened.db", "correct", "1500", "1", "--pin", "--reason", "r", "--expires", "9999999999", "--by", "x", "--apply"])
+        self.assertEqual((rc, len(lines), lines[0].startswith("RETIRED: correct "), events(con)), (1, 1, True, before), lines)
+        self.assertFalse(Path("never-opened.db").exists())
+
     def test_sizereason_clear_retired(self):
         con = seeded()
         rc, lines = run(con, ["sizereason", "1500", "--clear", "--by", "x"])

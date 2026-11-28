@@ -61,6 +61,19 @@ def parse(argv, need_pos):
     return pos, o
 
 
+def first_word(argv):
+    """The first word that is no flag and no flag's value (the flags are those of parse()); None if there is none. Used only to find a retired command."""
+    i = 0
+    while i < len(argv):
+        if argv[i] in FLAGS_VALUE:
+            i += 2
+        elif argv[i].startswith("--"):
+            i += 1
+        else:
+            return argv[i]
+    return None
+
+
 def need(o, *names):
     for n in names:
         if not (o.get(n) or "").strip():
@@ -155,11 +168,12 @@ def main(argv=None, con=None, engine=None, out=print, now=None):
         return feature_change_cmd.main(argv[1:], now)
     now = int(now or time.time())
     try:
-        if argv and argv[0] in RETIRED:                                    # before parsing and before the database: nothing is read, nothing is written
-            out("RETIRED: %s has no row in rules/transitions.json: %s. Nothing written." % (argv[0], RETIRED[argv[0]]))
+        word = first_word(argv)
+        if word in RETIRED:                                                # before parsing and before the database: nothing is read, nothing is written; also `--db F correct ...`
+            out("RETIRED: %s has no row in rules/transitions.json: %s. Nothing written." % (word, RETIRED[word]))
             return 1
         if not argv or argv[0] not in COMMANDS:
-            raise Refused("command must be one of " + " ".join(list(COMMANDS) + list(RETIRED)))
+            raise Refused("command must be one of " + " ".join(COMMANDS))
         cmd = argv[0]
         pos, o = parse(argv, COMMANDS[cmd])
         if digits(pos[1]) is None:
