@@ -322,6 +322,78 @@
    "expected": "Ran 1 test ... OK",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "A41",
+   "what": "the two reader tests run on a base without cut_ready",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_reader_tests_do_not_skip_on_a_base_without_the_reader",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A42",
+   "what": "_ticket keeps a plain number as its text",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_ticket_keeps_a_plain_number_as_its_text",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A43",
+   "what": "_ticket of a leading-zero key drops the zeros",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_ticket_of_a_leading_zero_key_is_the_number_without_the_zeros",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A44",
+   "what": "_ticket of zero is none",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_ticket_of_zero_is_none",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A45",
+   "what": "_ticket of a non-ASCII digit is none",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_ticket_of_a_non_ascii_digit_is_none_not_a_crash",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A46",
+   "what": "a leading-zero epic row is the epic ticket without the zeros",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_leading_zero_epic_row_is_the_epic_ticket_without_the_zeros",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A47",
+   "what": "a leading-zero epic row cannot be one of its own parts",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_leading_zero_epic_row_cannot_be_one_of_its_own_parts",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A48",
+   "what": "a zero epic row gives no event and the line",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_zero_epic_row_gives_no_event_and_the_line",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A49",
+   "what": "a skipped epic row has a shadow ticket with stage none",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_skipped_epic_row_has_a_shadow_ticket_with_stage_none",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
   }
  ]
 }

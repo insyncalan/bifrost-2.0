@@ -51,8 +51,10 @@ def _refusals(gw, targets, hour, notes):
 
 
 def _ticket(r):
+    """The epic row's ticket as text: a whole number above 0 written with ASCII digits, without leading zeros ('007' -> '7'); None for '0', a non-ASCII digit or anything else."""
     row = r.get("row") if isinstance(r, dict) else None
-    return str(row).strip() if isinstance(row, (int, str)) and not isinstance(row, bool) and str(row).strip().isdigit() else None
+    t = str(row).strip() if isinstance(row, (int, str)) and not isinstance(row, bool) else ""
+    return str(int(t)) if t.isascii() and t.isdigit() and int(t) > 0 else None
 
 
 def epic_events(gw, rows, hour, ts):

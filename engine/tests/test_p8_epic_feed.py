@@ -17,6 +17,22 @@ try:
 except ImportError:
     cut_ready = None
 
+
+def read_epics(db, merged_rows):
+    """The P8 reader (release/cut_ready.epics_from_ledger) when this base has it (PR 212); otherwise the same read of the ledger, so the two reader tests run on every base:
+    the last EPIC_SPLIT event of each epic ticket is its whole list of parts."""
+    if cut_ready is not None:
+        return cut_ready.epics_from_ledger(db, merged_rows)
+    import sqlite3
+    con = sqlite3.connect(db)
+    try:
+        rows = con.execute("SELECT ticket, body FROM event_log WHERE kind = 'EPIC_SPLIT' ORDER BY rowid").fetchall()
+    finally:
+        con.close()
+    last = {str(t): json.loads(b) for t, b in rows}
+    merged = {str(r) for r in merged_rows}
+    return [{"epic": k, "title": b.get("title"), "parts": [{"row": str(r), "merged": str(r) in merged} for r in b.get("parts")]} for k, b in last.items()]
+
 TITLE = "Epic - 3 Features split a big ticket"
 PARTS = [1727, 1728, 1729]
 
@@ -107,20 +123,21 @@ class Epic(Base):
         self.assertEqual(len(self.events("1726")), 1)
 
     def test_replay_then_the_p8_reader_sees_the_split(self):
-        if cut_ready is None:
-            self.skipTest("release/cut_ready.py is not on this base (PR 212)")
         self.feed([epic(), epic(1800, "Epic - 2 Features other", [1801, 1802])])
-        got = {e["epic"]: e for e in cut_ready.epics_from_ledger(self.db, ["1727"])}
+        got = {e["epic"]: e for e in read_epics(self.db, ["1727"])}
         self.assertEqual(set(got), {"1726", "1800"})
         self.assertEqual(got["1726"]["title"], TITLE)
         self.assertEqual([(p["row"], p["merged"]) for p in got["1726"]["parts"]], [("1727", True), ("1728", False), ("1729", False)])
 
+    def test_the_reader_tests_do_not_skip_on_a_base_without_the_reader(self):
+        self.assertTrue(callable(read_epics))
+        self.feed([epic()])
+        self.assertEqual([e["epic"] for e in read_epics(self.db, [])], ["1726"])
+
     def test_the_reader_sees_the_last_event_of_a_changed_split(self):
-        if cut_ready is None:
-            self.skipTest("release/cut_ready.py is not on this base (PR 212)")
         self.feed([epic()])
         self.feed([epic(title="Epic - 2 Features split smaller", parts=[1727, 1728])], at=T0 + 3600)
-        got = cut_ready.epics_from_ledger(self.db, [])
+        got = read_epics(self.db, [])
         self.assertEqual([p["row"] for p in got[0]["parts"]], ["1727", "1728"])
 
     def bad(self, **sp):
@@ -241,6 +258,44 @@ class Epic(Base):
         self.feed([epic()])
         src, actor = self.gw.con.execute("SELECT source, actor FROM event_log WHERE kind = 'EPIC_SPLIT'").fetchone()
         self.assertEqual((src, actor), (feed.seed.SOURCE, feed.seed.ACTOR))
+
+    def test_ticket_keeps_a_plain_number_as_its_text(self):
+        self.assertEqual(feed._ticket({"row": 1726}), "1726")
+        self.assertEqual(feed._ticket({"row": " 1726 "}), "1726")
+
+    def test_ticket_of_a_leading_zero_key_is_the_number_without_the_zeros(self):
+        self.assertEqual(feed._ticket({"row": "007"}), "7")
+        self.assertEqual(feed._ticket({"row": "0042"}), "42")
+
+    def test_ticket_of_zero_is_none(self):
+        self.assertIsNone(feed._ticket({"row": "0"}))
+        self.assertIsNone(feed._ticket({"row": 0}))
+        self.assertIsNone(feed._ticket({"row": "000"}))
+
+    def test_ticket_of_a_non_ascii_digit_is_none_not_a_crash(self):
+        self.assertIsNone(feed._ticket({"row": "\u00b2"}))
+        self.assertIsNone(feed._ticket({"row": "\u0663"}))
+
+    def test_a_leading_zero_epic_row_is_the_epic_ticket_without_the_zeros(self):
+        self.feed([{**row(7, 2, epic_split={"title": "Epic - 2 Features x", "parts": [8, 9]}), "row": "007"}])
+        self.assertEqual([e[0] for e in self.events()], ["7"])
+
+    def test_a_leading_zero_epic_row_cannot_be_one_of_its_own_parts(self):
+        self.feed([{**row(7, 2, epic_split={"title": "Epic - 2 Features x", "parts": [7, 8]}), "row": "007"}])
+        self.assertEqual(self.events(), [])
+
+    def test_a_zero_epic_row_gives_no_event_and_the_line(self):
+        self.feed([{**epic(), "row": "0"}])
+        self.assertEqual(self.events(), [])
+        self.assertEqual(len([x for x in self.lines() if "epic" in x.get("key", "")]), 1)
+
+    def test_a_skipped_epic_row_has_a_shadow_ticket_with_stage_none(self):
+        self.feed([row(1726, 1, release="none", epic_split={"title": TITLE, "parts": list(PARTS)})])
+        ev = self.events("1726")
+        self.assertEqual(len(ev), 1)
+        self.assertIsNone(ev[0][3])
+        self.assertEqual(self.stages()["1726"], "0")
+        self.assertEqual(self.gw.con.execute("SELECT count(*) FROM event_log WHERE ticket = '1726' AND stage IS NOT NULL").fetchone()[0], 0)
 
 
 if __name__ == "__main__":
