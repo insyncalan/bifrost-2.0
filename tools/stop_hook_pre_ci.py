@@ -1,11 +1,14 @@
 """W10-3, the Stop hook that runs pre-CI (spec: comms/parker/stop-hook-pre-ci-spec-28-11.md). When the agent tries to stop: run the pre-CI command; exit 0 = allow, exit 1 = BLOCK the stop and
 hand the agent the tail of pre-CI's output (the failing steps are in it); anything else (exit 2, a crash, a timeout, no command) = "not checked": allow and say so, never a pass and never a block on a guess.
-After 8 blocks in one session the stop is allowed with a note (the loop cap, DEV-RULES-13 R13); a green run resets the count.
+After 8 blocks in a row the stop is allowed with a note (the loop cap, DEV-RULES-13 R13; Claude Code ends the turn after 8 consecutive blocks too). A green run resets the count, and so does a stop that
+is not a continuation (stop_hook_active false): only consecutive blocks are counted.
     python3 tools/stop_hook_pre_ci.py [--cmd "<command>"] [--state DIR] [--timeout SECONDS]      hook JSON on stdin; prints {"decision": "block", "reason": ...} to block, else nothing
 Standard library only; writes only the counter file <state>/<session id>.count (atomic).
-NOT CHECKED: pre_ci.py is Cap's W5-7 and is not on main, so its real name, flags, exit codes and output are not known: the default command is read from the environment variable
-PRE_CI_CMD and must be set by whoever registers the hook; the exit-code contract 0 / 1 / other is the design's (scripts, pass or fail), not read from the script. The hook JSON format
-(stdin: session_id; stdout: decision block + reason) is from memory of the hook protocol and is to be checked against the Claude Code hook documentation before the hook is registered."""
+Hook format (relayed 28-11 from a read of code.claude.com/docs/en/hooks.md by a Sonnet agent, the last 1,722 characters unread; I did not read the page): stdin JSON has session_id, transcript_path, cwd,
+hook_event_name, stop_hook_active (true when Claude is already continuing from a stop hook) and last_assistant_message; block = exit 2 (stderr goes to Claude) or exit 0 with stdout {"decision": "block",
+"reason": text}; no output and exit 0 = allow. This script uses the JSON form. Register: settings.json hooks.Stop[].hooks[] = {type: command, command, timeout}, no matcher (hook-file edit: not in this PR).
+NOT CHECKED: pre_ci.py is Cap's W5-7 and is not on main, so its real name, flags, exit codes and output are not known: the command comes from PRE_CI_CMD or --cmd (wire it when it lands), the 0 / 1 /
+other exit contract is the design's, and the failing names are the output tail, not parsed."""
 import json
 import os
 import re
@@ -46,6 +49,8 @@ def decide(hook_in, cmd, state_dir, timeout=TIMEOUT):
     if not cmd:
         return None, "not checked: no pre-CI command is set (PRE_CI_CMD or --cmd)"
     counter = os.path.join(state_dir, f"{sid}.count")
+    if hook_in.get("stop_hook_active") is not True:
+        _write(counter, 0)                                         # not a continuation of a stop hook: a new chain of blocks starts
     try:
         p = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=timeout)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:

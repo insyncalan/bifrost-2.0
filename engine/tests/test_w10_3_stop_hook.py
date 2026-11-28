@@ -25,9 +25,10 @@ class StopHook(unittest.TestCase):
         Path(p).write_text(f"import sys, time\ntime.sleep({sleep})\nprint({out!r})\nsys.exit({code})\n")
         return f"{sys.executable} {p}"
 
-    def run_hook(self, cmd, sid="s1", timeout=30):
+    def run_hook(self, cmd, sid="s1", timeout=30, active=True):
         out, err = io.StringIO(), io.StringIO()
-        code = h.main(["--cmd", cmd, "--state", self.state, "--timeout", str(timeout)], stdin=io.StringIO(json.dumps({"session_id": sid})), stdout=out, stderr=err)
+        hook = {"session_id": sid, "hook_event_name": "Stop", "stop_hook_active": active}
+        code = h.main(["--cmd", cmd, "--state", self.state, "--timeout", str(timeout)], stdin=io.StringIO(json.dumps(hook)), stdout=out, stderr=err)
         return code, out.getvalue(), err.getvalue()
 
     def test_a_failing_step_blocks_the_stop_and_the_reason_names_it(self):
@@ -51,6 +52,13 @@ class StopHook(unittest.TestCase):
         code, out, err = self.run_hook(cmd)
         self.assertEqual((out, "stop allowed after 8 blocks" in err), ("", True))
         self.assertIn("block 1 of 8", json.loads(self.run_hook(cmd, sid="s2")[1])["reason"])
+
+    def test_a_stop_that_is_not_a_continuation_starts_a_new_count(self):
+        cmd = self.fake(1, "FAIL x")
+        for _ in range(3):
+            self.run_hook(cmd)
+        self.assertIn("block 1 of 8", json.loads(self.run_hook(cmd, active=False)[1])["reason"])
+        self.assertIn("block 2 of 8", json.loads(self.run_hook(cmd)[1])["reason"])
 
     def test_exit_2_a_timeout_a_missing_command_and_bad_input_are_not_checked_and_never_block(self):
         for cmd, kw in ((self.fake(2, "boom"), {}), (self.fake(0, "", sleep=3), {"timeout": 1}), ("/nonexistent/pre_ci", {}), ("", {})):
