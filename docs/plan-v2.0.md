@@ -15,7 +15,7 @@
 ## W1 Delete the old machine (size M, critical path)
 Goal: one engine in the repo. Today ledger.py line 55 builds XEngine, which starts worker.mjs, so the ledger must move onto the decide.mjs path FIRST, and only then is the old machine deleted. Features the old machine kept alive (circuit breaker, LOOP_RESOLVED, void rows, close reasons, fold tolerance, stall chase, snapshot fields, return grace) are not in the v2.0 design and get no rows.
 Rows:
-- [ ] W1-0 Move the ledger onto the decide.mjs path (xengine.py and ledger.py line 55 call `node decide.mjs`, not worker.mjs); this row comes before every delete row.
+- [x] W1-0 Move the ledger onto the decide.mjs path (xengine.py and ledger.py line 55 call `node decide.mjs`, not worker.mjs); this row comes before every delete row.
 - [ ] W1-1 Delete worker.mjs, core.mjs, rulesets/, rulesets.py, scheduler.py and the gate/parts tests that use them, in ONE PR, after `grep -rn "rulesets\|scheduler\|core.mjs\|worker.mjs" engine` shows no kept file imports them.
 - [ ] W1-2 Delete the code for old engine log versions (old P1-09).
 - [ ] W1-3 Keep the 7 pins already ruled for the cutover steps (old P11-06/07); add nothing new.
@@ -26,23 +26,25 @@ Order: W1-0, then W1-1, W1-2, W1-3.
 Goal: one transition table drives the engine, and one 4-hour sweep rule per stage. New code inside the size guide; xstate/transitions.mjs (72 lines) and sweep.py with sweep.json are read-only references. engine/rules/transitions.json is not in the tree on main 352a8fe8 (only qa.json and sweep.json), so it is created here.
 Rows:
 - [ ] W2-1 Create rules/transitions.json (generate.mjs reads it) equal to the trimmed transition list (27 rows; the 26-11 design list had 40); remove BUILD_REASSIGNED, QA_CHECK_RERUN, RISK_RAISED, READY_ASSESSMENT_RESULT as required, REWORK_QUEUE_OVER_LIMIT, the Released-done-check-failed and Reverted-after-release states, and the second-stop rule.
-- [ ] W2-2 sweep.json: one 4 h rule per stage (about 8 rows; 17 rung rows today).
+- [x] W2-2 sweep.json: one 4 h rule per stage (about 8 rows; 17 rung rows today).
 Done: `node engine/xstate/routes.mjs` exits 0 and one test per list row, generated from the file, passes.
 Order: W2-1, W2-2.
 
 ## W3 Ledger and Dum-E hands (size M, critical path)
 Goal: one writer to the ledger, and the collector produces every event the list needs. ledger.py (576 lines), collector.py (368), dume.py (715) and the gateway rules are read-only references.
 Rows:
-- [ ] W3-1 Compare-and-append, the event id rule, outbox/inbox replay and the 15 minute alert: confirm with one run each (all have done.json items); no new tests.
-- [ ] W3-2 (collector.py on main already produces them, Stark 17:23; only malformed-item handling was missing; names kept: CI_RESULT, TAG_CREATED) Collector producers for the events the list needs: TICKET_CREATED, READY_FOR_QA, CI result, MERGED, PR_REVERTED, HEAD_CHANGED, tag (the collector makes only TICKET_CREATED, MERGE_CONFLICT, HEAD_CHANGED and PR_REVERTED today).
-- [ ] W3-3 Drop the checksum after every write and the hourly self-check; recompute once a day.
+- [x] W3-1 Compare-and-append, the event id rule, outbox/inbox replay and the 15 minute alert: confirm with one run each (all have done.json items); no new tests.
+- [x] W3-2 (collector.py on main already produces them, Stark 17:23; only malformed-item handling was missing; names kept: CI_RESULT, TAG_CREATED) Collector producers for the events the list needs: TICKET_CREATED, READY_FOR_QA, CI result, MERGED, PR_REVERTED, HEAD_CHANGED, tag (the collector makes only TICKET_CREATED, MERGE_CONFLICT, HEAD_CHANGED and PR_REVERTED today).
+- [x] W3-3 Drop the checksum after every write and the hourly self-check; recompute once a day.
+- [x] W3-3b The daily ledger recompute job: read-only, one line, ALERT on a difference, exit 2 when not checked. Proof: engine/tests/test_w3_3b_recompute_daily.py (#469).
+- [x] W3-3c ledger.recompute reports a ticket whose events are all refused on replay and does not crash. Proof: engine/tests/test_w3_1_ledger.py::Ledger.test_a_ticket_whose_events_are_all_refused_on_replay_is_reported_not_a_crash (#471).
 Done: a recorded GitHub fixture stream goes in and the ledger state equals the expected states (functional); the same stream twice changes nothing (regression).
-Order: W3-1, W3-2, W3-3.
+Order: W3-1, W3-2, W3-3, W3-3b, W3-3c.
 
 ## W4 Ready check (size S, beside the critical path)
 Goal: the Ready lint holds the 5 to 10 case rule. lint.py (section hash and lock, 303 lines) and ticket_lint.py (468, tower) are read-only references.
 Rows:
-- [ ] W4-1 Decided 28-11: the test-case count rule is 5 to 10 (Alan 28-11; was 10 to 15), each case names its test.
+- [x] W4-1 Decided 28-11: the test-case count rule is 5 to 10 (Alan 28-11; was 10 to 15), each case names its test.
 - [ ] W4-2 The Ready assessment is optional; the lint stays.
 Done: the lint accepts a 5-case and a 10-case ticket and refuses 4 and 11 (functional, regression).
 Order: W4-1, W4-2.
@@ -50,13 +52,13 @@ Order: W4-1, W4-2.
 ## W5 Build and QA (size L, critical path)
 Goal: pre-CI and QA decide one PR, with progress measured as named tests passing. build.py (363), qa.py (441), qa_checks.py, qa_map.py, rowcheck.py and the pre_ci.py work are read-only references. Old P12 (pre-CI) belongs inside this package.
 Rows:
-- [ ] W5-1 Decided 28-11: build progress = named tests passing only; stop at 4 h with no movement; no reassign and no 8-hour hard stop.
+- [x] W5-1 Decided 28-11: build progress = named tests passing only; stop at 4 h with no movement; no reassign and no 8-hour hard stop.
 - [x] W5-1b The ENTRY check producer (BUILD_ENTRY_CHECKED): there is none in main. Not yet built; owner to be named by Jarvis. Done = a test: the entry check emits BUILD_ENTRY_CHECKED with the same evidence fields. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w5_1b_entry_check Ran 13 OK + #461 follow-up
-- [ ] W5-2 Exit check: a script checks that the named tests are in the diff (no run on the base sha).
-- [ ] W5-3 QA: drop RISK_RAISED and the Mac row from the QA checks; Mac stays a release-stage note.
+- [x] W5-2 Exit check: a script checks that the named tests are in the diff (no run on the base sha).
+- [x] W5-3 QA: drop RISK_RAISED and the Mac row from the QA checks; Mac stays a release-stage note.
 - [ ] W5-4 Finish the P6 items still false by name from docs/p6-qa/done.json (mapper, wiring script, results reader); count not measured.
 - [ ] W5-5 QA runs on the dedicated QA Server under Hawkeye (build and operate); server details not measured here.
-- [ ] W5-6 A Bifrost copy of the test-honesty script that reads engine/tests/*.py (the clark script reads tests/*.py, so it passes vacuously on Bifrost PRs; found by QA on #396); one test that a deleted test is caught (added 28-11 17:2x, Wanda).
+- [x] W5-6 A Bifrost copy of the test-honesty script that reads engine/tests/*.py (the clark script reads tests/*.py, so it passes vacuously on Bifrost PRs; found by QA on #396); one test that a deleted test is caught (added 28-11 17:2x, Wanda).
 Done: pre-CI and QA decide one fixture PR (one pass, one QA_FAILED regression), and the fixture PR's QA runs on the QA Server with one command (command: not measured here, written when W5-5 is built).
 Order: W5-1, W5-1b, W5-2, W5-3, W5-4, W5-6, W5-5.
 
@@ -88,22 +90,25 @@ Order: W8-1, W8-2.
 ## W9 Switch (size S plus shadow, critical path)
 Goal: Dum-E replaces Keeper. drift.py (155), drift_job.py (119), cutover.py (119), cutover_day.py and the cutover steps are read-only references.
 Rows:
-- [ ] W9-1 Daily drift check (board against ledger), not hourly.
-- [ ] W9-2 Keeper shadow run (the one allowed shadow) until clean.
+- [ ] W9-1 Daily drift check (board against ledger), not hourly. OPEN until the first run: the drift cron is installed (29-11 23:57-23:59, dry, no --apply) and first runs at 23:58 on 29-11 (tower fact, Jarvis).
+- [ ] W9-2 Keeper shadow run (the one allowed shadow) until clean. OPEN: the go-live went ahead on the Head's order of 29-11 01:09 before seven clean days; no clean-day count exists.
 - [x] W9-2b Release from the RELEASE_PUBLISHED/tag events into the shadow compare and drift (Romanoff PM = B, via Jarvis 18:45; small). Owner Cap, read Stark. Must be merged before day 1 of the 7 clean days: the clock does not start until W9-2b is merged and the daily job runs. Done = a test: ledger release from the tag events vs the board Release (leading v dropped); a wrong board Release shows as an unexplained diff; release not read = not_checked. TICKED 28-11 22:45 (code row only) on Hawkeye PASS main 89e073ba: test_w9_2_shadow release cases + test_w9_1_drift Ran 11 OK
 - [x] W9-2c The daily shadow runner (Jarvis 28-11 19:33): the tree has shadow.py and its test but no runner; a daily job reads the live board and the ledger and runs the shadow compare. Owner Cap, read Parker, QA Hawkeye (PR from Cap's bundle ee4a3503). Done = a test: the runner on fixtures (board and ledger) writes the daily result; a failed board read = not_checked, never clean. Needs requester 'shadow' on project.items.list in the Dum-E allow file (Wanda). TICKED 28-11 22:45 (code row only) on Hawkeye PASS main 89e073ba: test_w9_2c_shadow_daily Ran 8 OK, tool run on scratch inputs exit 2 NOT_CHECKED as designed; the shadow outcome is W9-2
-- [ ] W9-3 Cutover: Active Sprint rows become TICKET_CREATED at Backlog (the 7 old-merged rows stay at stage 0, ruled 28-11 ~11:00).
-- [ ] W9-3c Seed at the true stage (after the cutover, a separate command: the cutover refuses a second --apply): `python3 -m bifrost.seed_stage` adds legal events to the cutover tickets from the board Status read (0 Ticket review stays Backlog; 1 Not started goes to 1 only if the ready lint passes; 3 PR open goes to 2 or 3 by the PR draft state; 6 to 4; 7 to 5; 8 to 6; old-merged rows stay at Backlog). Dry run default, --apply explicit, a ticket not at Backlog refused, anything not proved from a fact stays at Backlog and is listed.
-- [ ] W9-4 Keeper off.
+- [x] W9-2d The shadow compares Keeper writes by ticket and field when they carry no value; a valued write is still compared by value. Proof: engine/tests/test_w9_2d_writes_by_ticket.py (#465).
+- [x] W9-2e shadow_daily compares events by count per day, not by id. Proof: engine/tests/test_w9_2.py::Shadow.test_events_are_compared_by_count_per_day_not_by_id (#466).
+- [x] W9-3 Cutover: Active Sprint rows become TICKET_CREATED at Backlog (the 7 old-merged rows stay at stage 0, ruled 28-11 ~11:00). Done 29-11 01:36 (tower fact, Jarvis; not re-run here): cutover --apply, 47 TICKET_CREATED at Backlog, the 7 old_merged kept at stage 0, 0 refused; the Done count equals the rows (47 = 47); ledger db sha256 87e679a6. Code and test: engine/bifrost/cutover.py, engine/tests/test_w9_3_cutover.py.
+- [x] W9-3c Seed at the true stage (after the cutover, a separate command: the cutover refuses a second --apply): `python3 -m bifrost.seed_stage` adds legal events to the cutover tickets from the board Status read (0 Ticket review stays Backlog; 1 Not started goes to 1 only if the ready lint passes; 3 PR open goes to 2 or 3 by the PR draft state; 6 to 4; 7 to 5; 8 to 6; old-merged rows stay at Backlog). Dry run default, --apply explicit, a ticket not at Backlog refused, anything not proved from a fact stays at Backlog and is listed. Applied 29-11 02:3x (tower fact, Jarvis): 18 tickets moved.
+- [x] W9-4 Keeper off. Done 29-11 01:32:54 (tower fact, Jarvis): Keeper off (state/dume-keeper-inside.json enabled=false, the keeper cron paused). Steps: docs/keeper-off-runbook.md.
 - [x] W9-4a daily_cut.py cuts off the ledger snapshot, not keeper-snap-cut.json (today it refuses to cut when that file is older than 15 min). Owner Parker. Done = a test: daily_cut picks the green sha from the ledger with no Keeper file.
 - [x] W9-4b Event delivery into the Collector: a poller or a webhook feed (main has no poller; the Collector takes webhook-shaped items only). Owner Cap, after W9-2c. Done = a test: a PR/CI event from a fixture feed reaches the ledger. PR from Cap's bundle 12b1fe3e; needs requester 'poller' on events.list in the Dum-E allow file (installed by Jarvis 28-11 19:40).
 - [x] W9-4c Issue event intake (Romanoff PM rulings 28-11 19:35 via Jarvis, design line 232): take in issue body edits and the ISSUEBODY refresh; record an issue close as a hand act; DROP label events; DROP review decision and mergeable_state. Owner Cap. Done = a test per kept event and a test that dropped events are ignored. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w9_4c_issue_intake Ran 15 OK
-- [ ] W9-4d Retire or re-feed ledger_verify I18/I21 (they read Keeper's tables; I21 fails for good once Keeper is off). Tower step, owner Jarvis (retires ledger_verify I18/I21 on the tower). Done = a test: verify passes with no Keeper tables.
+- [x] W9-4d Retire or re-feed ledger_verify I18/I21 (they read Keeper's tables; I21 fails for good once Keeper is off). Tower step, owner Jarvis (retires ledger_verify I18/I21 on the tower). Done = a test: verify passes with no Keeper tables. Done 29-11 (tower fact, Jarvis): the patch is applied, ledger_verify I18/I21 retired (Stark's PR).
 - [x] W9-4e The event feed (Jarvis 28-11 19:41): no code in main turns a Collector event into a ledger envelope and appends it (the Collector emit has no caller); this is the live feed the shadow clock waits on. Owner Cap, after W9-4b. Done = a test: a fixture PR/CI event goes collector -> envelope -> append and shows in the ledger.
 - [x] W9-4f Reopen handling (ruling by Jarvis 28-11 22:16, Alan's delegate): the feed also submits ISSUE_REOPENED as a github_fact; closed_by_hand ignores a ticket whose last close/reopen event is a reopen. Owners: Cap (feed), Stark (drift). Follow-up PR after #451/#454. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w9_4c reopen + test_w9_1b_closed_by_hand Ran 15 OK
 - [x] W9-4g Wiring (ruling by Jarvis 28-11 22:16, Alan's delegate): the daily drift job calls run_daily with closed= taken from ledger events (closed-by-hand.jsonl as fallback); Stark names the caller; one wiring row. Jarvis installs the cron on the tower in W9-4d once it exists. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w9_4g_drift_daily Ran 6 OK (live run of drift_daily on the tower NOT CHECKED)
+- [x] W9-4i Board writer (project.field.set) for after Keeper stops: the option id is sent, never the text; a failed row stays pending and retries on the same key. Proof: engine/tests/test_w9_4i_board_writer.py (#470).
 Done: shadow clean for the days the owner sets; `cutover --apply` count equals the rows.
-Order: W9-1, W9-2, W9-2b, W9-2c, W9-3, W9-3c, W9-4a, W9-4b, W9-4c, W9-4e, W9-4f, W9-4g, W9-4d, W9-4.
+Order: W9-1, W9-2, W9-2b, W9-2c, W9-2d, W9-2e, W9-3, W9-3c, W9-4a, W9-4b, W9-4c, W9-4e, W9-4f, W9-4g, W9-4i, W9-4d, W9-4.
 
 ## W10 Working practice (Alan 28-11 ~18:40: "introduce all the points"; size S, beside the critical path)
 Goal: the team works the way the Anthropic library says (S.H.I.E.L.D/learning/anthropic, delivery/rules/anthropic-development-principles.md): verified before done, loops that stop, goals not nudges, repeated work as skills.
