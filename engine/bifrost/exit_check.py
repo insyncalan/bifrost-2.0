@@ -6,7 +6,7 @@ A fact that was not gathered fails its check as "not checked": never a pass. Nam
     python3 -m bifrost.exit_check <facts.json> [--repo CLONE]      exit 0 pass, 1 fail, 2 could not run; prints {"result", "failing"} as JSON
 
 --repo reads tests_changed from git (merge base of facts.base_sha and head, to head) and replaces a tests_changed in the file.
-LIMIT: two classes holding one test name in a file collapse to one entry; async tests are not walked; a renamed file counts all its tests as new."""
+LIMIT: two classes holding one test name in a file collapse to one entry; async tests are not walked; a renamed file counts all its tests as new; the same test name in another file is told apart by its path only."""
 import ast
 import json
 import re
