@@ -125,6 +125,24 @@ class Stops(unittest.TestCase):
         self.assertEqual(self.stops(out), [])
         self.assertNotIn("BUILD_REASSIGNED", self.kinds(out))
 
+    def test_after_the_stop_at_6_the_sweep_at_8_gives_no_second_stop_and_no_escalation(self):
+        self.run_sweep(0)
+        self.run_sweep(2, passing=1)
+        self.run_sweep(4, passing=2)
+        self.assertEqual(len(self.stops(self.run_sweep(6, passing=2))), 1)
+        out = self.run_sweep(8, passing=2)
+        self.assertEqual(self.stops(out), [], self.kinds(out))
+        self.assertNotIn("ESCALATED", self.kinds(out))
+
+    def test_after_the_hard_stop_at_8_the_sweep_at_10_gives_no_stop(self):
+        self.run_sweep(0)
+        for h, n in ((2, 1), (4, 2), (6, 3)):
+            self.run_sweep(h, passing=n)
+        self.assertEqual(len(self.stops(self.run_sweep(8, passing=3))), 1)
+        out = self.run_sweep(10, passing=3)
+        self.assertEqual(self.stops(out), [], self.kinds(out))
+        self.assertNotIn("ESCALATED", self.kinds(out))
+
 
 if __name__ == "__main__":
     unittest.main()
