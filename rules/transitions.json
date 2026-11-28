@@ -8,12 +8,10 @@
   "4": "4 Ready to Merge",
   "4R": "4 Rework",
   "5": "5 Merged",
-  "6": "6 Released",
-  "REV": "Reverted after release"
+  "6": "6 Released"
  },
  "final": [
-  "6",
-  "REV"
+  "6"
  ],
  "rows": [
   {
@@ -89,21 +87,6 @@
    "design": ""
   },
   {
-   "id": "T06",
-   "from": [
-    "1"
-   ],
-   "event": "BUILD_ENTRY_CHECKED",
-   "when": {
-    "result": "fail",
-    "reason": "stale"
-   },
-   "ctx": {},
-   "to": "0",
-   "effect": {},
-   "design": "READY_LINT_FAILED"
-  },
-  {
    "id": "T07",
    "from": [
     "1"
@@ -118,21 +101,6 @@
     "start_clock": true
    },
    "design": "then BRANCH_CREATED"
-  },
-  {
-   "id": "T08",
-   "from": [
-    "2"
-   ],
-   "event": "BUILD_REASSIGNED",
-   "when": {},
-   "ctx": {},
-   "to": "2",
-   "effect": {
-    "new_lead": true,
-    "keep_clock": true
-   },
-   "design": ""
   },
   {
    "id": "T09",
@@ -158,33 +126,11 @@
     "2"
    ],
    "event": "BUILD_STOPPED",
-   "when": {
-    "stop": [
-     "first",
-     "hard_8h"
-    ]
-   },
+   "when": {},
    "ctx": {},
    "to": "1",
    "effect": {
     "bundle": true
-   },
-   "design": ""
-  },
-  {
-   "id": "T11",
-   "from": [
-    "2"
-   ],
-   "event": "BUILD_STOPPED",
-   "when": {
-    "stop": "second"
-   },
-   "ctx": {},
-   "to": "0",
-   "effect": {
-    "bundle": true,
-    "split": true
    },
    "design": ""
   },
@@ -238,21 +184,6 @@
      "Wanda"
     ],
     "no_reset": true
-   },
-   "design": ""
-  },
-  {
-   "id": "T15",
-   "from": [
-    "3"
-   ],
-   "event": "RISK_RAISED",
-   "when": {},
-   "ctx": {},
-   "to": "3",
-   "effect": {
-    "read_required": true,
-    "by_eye_required": true
    },
    "design": ""
   },
@@ -390,29 +321,6 @@
    "design": ""
   },
   {
-   "id": "T25",
-   "from": [
-    "4R"
-   ],
-   "event": "DECISION_RECORDED",
-   "when": {
-    "route": "other_route",
-    "actor": [
-     "Wanda",
-     "Alan"
-    ]
-   },
-   "ctx": {
-    "work": "hold"
-   },
-   "to": "0",
-   "effect": {
-    "work": "active",
-    "new_ticket": true
-   },
-   "design": ""
-  },
-  {
    "id": "T26",
    "from": [
     "4"
@@ -526,42 +434,18 @@
     "6"
    ],
    "event": "MAC_CHECK_FAILED",
-   "when": {},
-   "ctx": {},
-   "to": "6",
-   "effect": {
-    "tech_debt_ticket": true
+   "when": {
+    "result": [
+     "fail",
+     "not_run"
+    ]
    },
-   "design": ""
-  },
-  {
-   "id": "T38",
-   "from": [
-    "6"
-   ],
-   "event": "MAC_NOT_RUN",
-   "when": {},
    "ctx": {},
    "to": "6",
    "effect": {
     "tech_debt_ticket": true
    },
    "design": "MAC_CHECK_FAILED or not run"
-  },
-  {
-   "id": "T34",
-   "from": [
-    "6"
-   ],
-   "event": "PR_REVERTED",
-   "when": {},
-   "ctx": {},
-   "to": "REV",
-   "effect": {
-    "new_ticket": true,
-    "new_ticket_state": "0"
-   },
-   "design": ""
   },
   {
    "id": "T35",
