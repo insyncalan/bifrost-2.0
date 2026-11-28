@@ -218,7 +218,7 @@
    "checked": {
     "head": "356998b2",
     "at": "28-11-2026 14:46 Dubai",
-    "output": "Ran 28 tests: OK; exit 0; run alone from the worktree root by Parker (checker, not the builder)",
+    "output": "Ran 28 tests: OK; exit 0; run alone from the worktree root by a checker, not the builder",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
@@ -431,7 +431,7 @@
    "checked": {
     "head": "356998b2",
     "at": "28-11-2026 14:46 Dubai",
-    "output": "Ran 8 tests: OK; exit 0; run alone from the worktree root by Parker (checker, not the builder)",
+    "output": "Ran 8 tests: OK; exit 0; run alone from the worktree root by a checker, not the builder",
     "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
    },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
