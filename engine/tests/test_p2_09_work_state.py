@@ -66,7 +66,7 @@ class EscalatedRows(unittest.TestCase):
               "engine": state_for(row)}
         first = engine_gate.decide(st, env)
         self.assertEqual((first["work_state"], first["escalated_to"]), ("escalated", row["effect"]["to"]))
-        later = engine_gate.decide(first, dict(env, ts=11, source_id="2", event={"kind": "BUILD_REASSIGNED"}))      # T08: stays in 2, names no one
+        later = engine_gate.decide(first, dict(env, ts=11, source_id="2", role="Jarvis", event={"kind": "BUILD_REASSIGNED"}))      # T08: stays in 2, names no one (P2-18a-2: only the delegate role signs it)
         self.assertEqual((later["work_state"], later["escalated_to"]), ("escalated", row["effect"]["to"]))
 
 

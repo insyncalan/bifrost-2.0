@@ -65,3 +65,12 @@ def pickup_event(actor, relay_by=None, quote=None):
     if relay_by == DELEGATE_ROLE and quote and re.search(r"(?i)\b%s\b" % re.escape(OWNER_ROLE), quote):
         return {"type": "PICKUP_REQUESTED", "actor": OWNER_ROLE, "relay_by": DELEGATE_ROLE, "quote": quote.strip()}
     raise ValueError("pickup needs the %s, or a %s relay whose quote names the %s" % (OWNER_ROLE, DELEGATE_ROLE, OWNER_ROLE))
+
+
+LEDGER_OF = {OWNER_ROLE: "Alan", DELEGATE_ROLE: "Jarvis"}      # the ledger role that signs for each pickup word (roles.py LEDGER_ROLES); the row T38 lists exactly these two
+
+
+def ledger_pickup_event(actor, relay_by=None, quote=None):
+    """pickup_event with the actor set to the ledger role the rows read (the owner word and the delegate word are not ledger roles)."""
+    ev = pickup_event(actor, relay_by, quote)
+    return dict(ev, actor=LEDGER_OF[relay_by if "relay_by" in ev else actor])

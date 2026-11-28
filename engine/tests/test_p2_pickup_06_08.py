@@ -1,7 +1,6 @@
 """P2-10 (cli pickup), P2-06 (an unlisted move is refused AND logged in `rejected`), P2-08 (HEAD_CHANGED sets void_results and rerun_checks).
 Run: cd engine && python3 -m unittest tests.test_p2_pickup_06_08
-OPEN QUESTION (design 'Stage 1' table): PICKUP_REQUESTED has no row of its own in rules/transitions.json; the design moves the ticket by BUILD_ENTRY_CHECKED (T05-T07).
-So the decider refuses PICKUP_REQUESTED today ('no row'), and the cli pickup stops there. No row is invented here."""
+P2-18a-2 closed the open question: row T38 takes PICKUP_REQUESTED in stage 1 from the owner role or the delegate role; the ticket stays in 1 and BUILD_ENTRY_CHECKED (T05-T07) moves it."""
 import io
 import json
 import sys
@@ -41,9 +40,11 @@ class Pickup10(unittest.TestCase):
 
     def test_cli_pickup_by_the_owner_asks_the_decider_and_writes_nothing(self):
         code, out = run_cli("pickup", "1700", "--by", "owner", "--stage", "1")
-        self.assertIn("no row for state 1 and event PICKUP_REQUESTED", out)      # stops at the decider's refusal (OPEN QUESTION above)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(out.startswith("OK row 1700 pickup (by owner): row T38, stage 1"), out)
+        code, out = run_cli("pickup", "1700", "--by", "owner", "--stage", "2")
+        self.assertIn("no row for state 2 and event PICKUP_REQUESTED", out)      # only stage 1 takes a pickup
         self.assertEqual(code, 1)
-        self.assertTrue(out.startswith("REFUSED: row 1700"), out)
 
     def test_cli_pickup_relay_needs_a_quote_that_has_the_owner_word(self):
         for argv in (("--by", "delegate"), ("--by", "delegate", "--quote", " "), ("--by", "delegate", "--quote", NO_WORD), ("--by", "other", "--quote", QUOTE), ("--quote", QUOTE)):
@@ -53,7 +54,7 @@ class Pickup10(unittest.TestCase):
                 self.assertTrue(out.startswith("REFUSED: row 1700"), out)
                 self.assertNotIn("decider", out)      # refused before the decider is asked
         code, out = run_cli("pickup", "1700", "--stage", "1", "--by", "delegate", "--quote", QUOTE)
-        self.assertIn("decider", out)      # a valid relay reaches the decider
+        self.assertEqual((code, out.startswith("OK row 1700 pickup (by delegate, relay quoting the owner): row T38")), (0, True), out)      # a valid relay reaches the decider and its row
 
     def test_cli_pickup_needs_a_row_and_a_stage_0_to_6(self):
         for argv in (("pickup", "x", "--by", "owner", "--stage", "1"), ("pickup", "1700", "--by", "owner"), ("pickup", "1700", "--by", "owner", "--stage", "9")):

@@ -52,7 +52,7 @@ class Wired(unittest.TestCase):
         self.assertEqual(self.put("TICKET_CREATED", stage=5)["stage"], 0)                        # the stage an envelope names is not a move: the transition list is
         self.assertEqual(self.put("READY_CHECK_PASSED")["stage"], 1)
         self.assertEqual(self.put("BUILD_ENTRY_CHECKED", result="pass")["stage"], 2)
-        self.assertEqual(self.put("HOLD_SET", reason="waiting")["status"], "accepted")
+        self.assertEqual(self.put("HOLD_SET", reason="waiting", role="Jarvis")["status"], "accepted")
         self.assertEqual(self.row(), (2, None, "hold", 4))
         live, again = self.gw.rebuild()
         self.assertEqual(live, again)                                                            # the same engine folds the log again to the same table
@@ -74,7 +74,7 @@ class Wired(unittest.TestCase):
         fake.parent.mkdir()
         fake.write_text("#!/bin/sh\necho v20.0.0\n")
         fake.chmod(0o755)
-        queued = self.env("BUILD_REASSIGNED")
+        queued = self.env("BUILD_REASSIGNED", role="Jarvis")
         del queued["seq"]
         self.assertEqual(self.dume.queue_out(self.path, queued, self.now), "queued")
         old = os.environ["PATH"]
@@ -120,10 +120,10 @@ class Wired(unittest.TestCase):
         self.put("BUILD_ROUND_LIMIT_HIT", rounds=3, to=["Jarvis", "Wanda"])                       # row T09: escalated, to Jarvis and Wanda
         st = self.state()
         self.assertEqual((st["work_state"], st["escalated_to"], st["hold"]), ("escalated", ["Jarvis", "Wanda"], None))
-        self.put("HOLD_SET", reason="waiting", role="Wanda")
+        self.put("HOLD_SET", reason="waiting", role="Jarvis")
         st = self.state()
-        self.assertEqual((st["work_state"], st["hold"]["reason"], st["hold"]["actor"], st["escalated_to"]), ("hold", "waiting", "Wanda", None))
-        self.put("HOLD_RELEASED", role="Wanda")
+        self.assertEqual((st["work_state"], st["hold"]["reason"], st["hold"]["actor"], st["escalated_to"]), ("hold", "waiting", "Jarvis", None))
+        self.put("HOLD_RELEASED", role="Jarvis")
         st = self.state()
         self.assertEqual((st["work_state"], st["hold"], st["escalated_to"]), ("active", None, None))
 

@@ -125,7 +125,11 @@
     "2"
    ],
    "event": "BUILD_REASSIGNED",
-   "when": {},
+   "when": {
+    "actor": [
+     "Jarvis"
+    ]
+   },
    "ctx": {},
    "to": "2",
    "effect": {
@@ -562,7 +566,12 @@
     "6"
    ],
    "event": "HOLD_SET",
-   "when": {},
+   "when": {
+    "actor": [
+     "Jarvis",
+     "Alan"
+    ]
+   },
    "ctx": {},
    "to": "=",
    "effect": {
@@ -583,7 +592,12 @@
     "6"
    ],
    "event": "HOLD_RELEASED",
-   "when": {},
+   "when": {
+    "actor": [
+     "Jarvis",
+     "Alan"
+    ]
+   },
    "ctx": {
     "work": "hold"
    },
@@ -608,6 +622,23 @@
     "outside_pipeline": true
    },
    "design": "hand tag"
+  },
+  {
+   "id": "T38",
+   "from": [
+    "1"
+   ],
+   "event": "PICKUP_REQUESTED",
+   "when": {
+    "actor": [
+     "Jarvis",
+     "Alan"
+    ]
+   },
+   "ctx": {},
+   "to": "1",
+   "effect": {},
+   "design": "pickup by the owner or a delegate relay quoting the owner; then BUILD_ENTRY_CHECKED"
   }
  ]
 }
