@@ -292,13 +292,14 @@ def rest_pr_item(pr):
 def dume_pr_item(d):
     """The Dum-E pr.get detail (flat: head_sha, head_ref, labels as names, mergeable bool|None, mergeable_state) -> a webhook-shaped PR item (rest_pr_item). The state is "dirty" only
     for a read that says so itself: mergeable False (GitHub: conflicts) with mergeable_state "dirty" or not given. mergeable None (GitHub still computing), a contradicting pair or a
-    detail that is not this shape is "unknown": no conflict fact (nothing guessed). Input is not modified."""
+    detail that is not this shape is "unknown": no conflict fact (nothing guessed). A read that says mergeable True with mergeable_state "clean" is "clean" (not a wait). Input is not modified."""
     d = d if isinstance(d, dict) else {}
     sha, labels = d.get("head_sha"), d.get("labels")
     ok = isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) and isinstance(labels, list) and all(isinstance(x, str) for x in labels)
     dirty = ok and d.get("mergeable") is False and d.get("mergeable_state") in ("dirty", None)
+    clean = ok and d.get("mergeable") is True and d.get("mergeable_state") == "clean"
     return rest_pr_item({"number": d.get("number"), "title": d.get("title"), "state": d.get("state"), "merged": d.get("merged") is True, "merged_at": d.get("merged_at"),
-                         "mergeable_state": "dirty" if dirty else "unknown", "updated_at": d.get("updated_at"), "html_url": d.get("html_url"),
+                         "mergeable_state": "dirty" if dirty else "clean" if clean else "unknown", "updated_at": d.get("updated_at"), "html_url": d.get("html_url"),
                          "head": {"sha": sha if ok else None, "ref": d.get("head_ref")}, "labels": [{"name": x} for x in labels] if ok else []})
 
 
