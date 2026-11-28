@@ -1,0 +1,159 @@
+"""The ledger: one append-only event list (event_log), the state of each ticket computed from it (ticket_state). Dum-E is the one writer; the engine (decide.py) decides every move.
+Compare-and-append per ticket (a write succeeds only if the sequence is still the one it read), event id = source + ':' + source id (seen twice changes nothing, the same id with other content is refused),
+an inbox of raw events and an outbox of orders that wait for an outage to end (replayed in order, idempotent by id), an alert when a queue is older than 15 minutes, and a daily recompute-and-compare.
+Nothing here reads a clock: every time is given by the caller. Standard library only."""
+import datetime
+import hashlib
+import json
+
+from . import db
+from .decide import EngineError, decide, decide_batch
+from .roles import LEDGER_ROLES
+
+DUBAI = datetime.timezone(datetime.timedelta(hours=4))
+ALERT_AFTER = 15 * 60
+RESULTS = (None, "pass", "fail", "not checked")
+
+
+class Conflict(Exception):
+    """Another event of this ticket came in after the one the writer read."""
+
+
+def stage_of(state):
+    """The engine state '4R' is stage 4 in sub-state Rework; 'none' is no stage."""
+    s = state["state"]
+    return (None, None) if s == "none" else (4, "Rework") if s == "4R" else (int(s), None)
+
+
+def _problem(env):
+    if not isinstance(env, dict):
+        return "the envelope is not an object"
+    for k in ("ticket", "source", "source_id", "actor"):
+        if not isinstance(env.get(k), str) or not env[k].strip():
+            return f"{k} is missing"
+    ev = env.get("event")
+    if not isinstance(ev, dict) or not isinstance(ev.get("type"), str) or not ev["type"].strip():
+        return "event must be an object with a type"
+    if env.get("role") not in LEDGER_ROLES:
+        return f"role {env.get('role')!r} is not a ledger role"
+    ts = env.get("ts")
+    if isinstance(ts, bool) or not isinstance(ts, int) or ts <= 0:
+        return "ts is missing or not whole seconds above 0"
+    if ev.get("result") not in RESULTS:
+        return f"result {ev.get('result')!r} is not pass, fail or not checked"
+    return None
+
+
+def _reject(con, env, why, now):
+    ts = env.get("ts") if isinstance(env, dict) and isinstance(env.get("ts"), int) and env["ts"] > 0 else now
+    t = env.get("ticket") if isinstance(env, dict) and isinstance(env.get("ticket"), str) else None
+    by = env.get("actor") if isinstance(env, dict) and isinstance(env.get("actor"), str) else None
+    rid = con.execute("INSERT INTO rejected (ts, ticket, signed_by, reason, payload) VALUES (?,?,?,?,?)", (ts, t, by, why, json.dumps(env, default=str, sort_keys=True))).lastrowid
+    return {"status": "rejected", "rejected_id": rid, "reason": why}
+
+
+def last_seq(con, ticket):
+    return con.execute("SELECT COALESCE(MAX(seq), 0) FROM event_log WHERE ticket = ?", (ticket,)).fetchone()[0]
+
+
+def load_state(con, ticket):
+    r = con.execute("SELECT state FROM ticket_state WHERE ticket = ?", (ticket,)).fetchone()
+    return json.loads(r[0]) if r else None
+
+
+def submit(con, env, now=1):
+    """One event in. -> {status: accepted|duplicate|rejected, ...}. `expect_seq` in the envelope = the last number the writer read (compare-and-append). An engine failure writes nothing and raises."""
+    why = _problem(env)
+    if why:
+        return _reject(con, env, why, now)
+    ev, t = env["event"], env["ticket"]
+    eid = f"{env['source']}:{env['source_id']}"
+    sha = hashlib.sha256(db.canon({k: env[k] for k in ("ticket", "event", "actor", "role", "ts")}).encode()).hexdigest()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        seen = con.execute("SELECT content_sha, seq FROM event_log WHERE event_id = ?", (eid,)).fetchone()
+        if seen:
+            out = {"status": "duplicate", "seq": seen["seq"]} if seen["content_sha"] == sha else _reject(con, env, f"event id {eid} was used before with other content", now)
+            con.execute("COMMIT")
+            return out
+        seq = last_seq(con, t)
+        if env.get("expect_seq") is not None and env["expect_seq"] != seq:
+            raise Conflict(f"ticket {t}: another event came in after event {env['expect_seq']}")
+        prev = load_state(con, t)
+        got = decide(prev, ev)
+        if not got["ok"]:
+            out = _reject(con, env, got["refused"], now)
+            con.execute("COMMIT")
+            return out
+        st, sub = stage_of(got["state"])
+        outside = 1 if got.get("outside_pipeline") else 0
+        con.execute(
+            "INSERT INTO event_log (ticket, seq, event_id, source, source_id, kind, body, stage, head, actor, role, ts, time_dubai, result, evidence, outside_pipeline, run_id, finished_ts, content_sha, writer) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Dum-E')",
+            (t, seq + 1, eid, env["source"], env["source_id"], ev["type"], db.canon(ev), st, ev.get("head"), env["actor"], env["role"], env["ts"],
+             datetime.datetime.fromtimestamp(env["ts"], DUBAI).strftime("%d-%m-%Y %H:%M"), ev.get("result"), ev.get("evidence"), outside, ev.get("run_id"), ev.get("finished_ts"), sha))
+        if st is not None:
+            since = env["ts"] if prev is None or stage_of(prev)[0] != st else con.execute("SELECT since FROM ticket_state WHERE ticket = ?", (t,)).fetchone()[0]
+            con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES (?,?,?,?,?,?,?) ON CONFLICT(ticket) DO UPDATE SET "
+                        "seq=excluded.seq, stage=excluded.stage, sub_state=excluded.sub_state, work_state=excluded.work_state, state=excluded.state, since=excluded.since",
+                        (t, seq + 1, st, sub, got["state"]["work"], db.canon(got["state"]), since))
+        con.execute("COMMIT")
+        return {"status": "accepted", "seq": seq + 1, "stage": st}
+    except BaseException:      # an engine failure, a conflict or an interrupt: nothing is half written
+        if con.in_transaction:
+            con.execute("ROLLBACK")
+        raise
+
+
+# ---- outage: raw GitHub events wait in the inbox, engine orders in the outbox; both replay in order, once each by id.
+
+def inbox_put(con, event_id, payload, now):
+    con.execute("INSERT OR IGNORE INTO inbox (event_id, payload, received_ts, updated_ts) VALUES (?,?,?,?)", (event_id, db.canon(payload), now, now))
+
+
+def outbox_put(con, ticket, kind, payload, idem_key, now):
+    con.execute("INSERT OR IGNORE INTO outbox (ticket, kind, payload, idem_key, created_ts, updated_ts) VALUES (?,?,?,?,?,?)", (ticket, kind, db.canon(payload), idem_key, now, now))
+
+
+def drain_inbox(con, now):
+    """Replay the pending inbox in the order it came in. An engine failure stops the drain and leaves that event pending. -> how many were taken in."""
+    n = 0
+    for r in con.execute("SELECT id, payload FROM inbox WHERE status = 'pending' ORDER BY id").fetchall():
+        try:
+            out = submit(con, json.loads(r["payload"]), now)
+        except EngineError:
+            break
+        con.execute("UPDATE inbox SET status = ?, note = ?, updated_ts = ? WHERE id = ?", ("rejected" if out["status"] == "rejected" else "done", out.get("reason"), now, r["id"]))
+        n += 1
+    return n
+
+
+def queue_alerts(con, now):
+    """The queues whose oldest pending item is older than 15 minutes and that were not told yet (the alert is told once; an empty queue clears it). -> list of queue names."""
+    told, out = {r[0] for r in con.execute("SELECT queue FROM watch_state")}, []
+    for q, col in (("inbox", "received_ts"), ("outbox", "created_ts")):
+        old = con.execute(f"SELECT MIN({col}) FROM {q} WHERE status = 'pending'").fetchone()[0]
+        if old is None:
+            con.execute("DELETE FROM watch_state WHERE queue = ?", (q,))
+        elif now - old > ALERT_AFTER and q not in told:
+            con.execute("INSERT INTO watch_state (queue, told_ts) VALUES (?,?)", (q, now))
+            out.append(q)
+    return out
+
+
+def recompute(con):
+    """The daily check: replay every ticket's events through the engine and compare with ticket_state. -> readable differences (empty = the same)."""
+    out = []
+    for (t,) in con.execute("SELECT DISTINCT ticket FROM event_log ORDER BY ticket").fetchall():
+        events = [json.loads(r[0]) for r in con.execute("SELECT body FROM event_log WHERE ticket = ? ORDER BY seq", (t,))]
+        results, final = decide_batch(None, events)
+        out += [f"{t}: event {i + 1} is refused on replay: {r['refused']}" for i, r in enumerate(results) if not r["ok"]]
+        live = load_state(con, t)
+        if live != final and not (live is None and final["state"] == "none"):
+            out.append(f"{t}: live {live!r} != recomputed {final!r}")
+        row = con.execute("SELECT seq, stage, sub_state, work_state FROM ticket_state WHERE ticket = ?", (t,)).fetchone()
+        st, sub = stage_of(final)
+        want = (len(events), st, sub, final["work"])
+        if st is not None and (row is None or tuple(row) != want):
+            out.append(f"{t}: columns {tuple(row) if row else None} != recomputed {want} (seq, stage, sub_state, work_state)")
+    return out
