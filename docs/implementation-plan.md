@@ -215,18 +215,18 @@ Done boxes:
 Goal: merges only through the queue; Rework lane with limits.
 - [ ] P7-01 Reused: Mergify (approved 24-11), TOWER dume_consumer label ops.
 New:
-- [ ] P7-02 `queue` label ordered by the engine, added by Dum-E.
+- [x] P7-02 `queue` label ordered by the engine, added by Dum-E.
 - [ ] P7-03 Mergify combined CI run = the full Ubuntu suite and the scan, once (Mac non-blocking).
-- [ ] P7-04 Mergify merges exactly the sha it tested.
-- [ ] P7-05 MERGE_FAILED → Rework.
+- [x] P7-04 Mergify merges exactly the sha it tested.
+- [x] P7-05 MERGE_FAILED → Rework.
 - [ ] P7-06 Rework touches only PR files, test-honesty again, CI on the fixed head, read of the fix diff only.
-- [ ] P7-07 FEATURE_CHANGE_NEEDED → hold until Wanda or Alan decides (back to build lead, or a new Backlog ticket).
-- [ ] P7-08 24 h → Jarvis.
-- [ ] P7-09 over 5 in Rework → Jarvis.
+- [x] P7-07 FEATURE_CHANGE_NEEDED → hold until Wanda or Alan decides (back to build lead, or a new Backlog ticket).
+- [x] P7-08 24 h → Jarvis.
+- [x] P7-09 over 5 in Rework → Jarvis.
 - [ ] P7-10 Mergify config in clark is a guarded file: Alan's go needed.
 Done boxes:
 - [x] P7-11 Done 1 (done.json D1): on a test repo: green PR merged by Mergify at the tested sha, MERGED recorded with the merge sha
-- [ ] P7-12 Done 2 (done.json D2): conflict → Rework
+- [x] P7-12 Done 2 (done.json D2): conflict → Rework
 - [x] P7-13 Done 3 (done.json D3): a fix touching a new file → refused.
 
 ## P8 Release automation and release check (CP) · M · Builder Parker · reader/tester Stark · needs: P7 (P9a for live)
