@@ -4,6 +4,7 @@ build it by hand, so nothing here imports or names the module that produces it. 
 import hashlib
 import os
 import sqlite3
+import stat
 import sys
 import tempfile
 import unittest
@@ -150,6 +151,112 @@ class ReportFile(unittest.TestCase):
         self.assertEqual(len(lines), 1 + 1 + 1, "count line + n_mismatch + n_skipped, nothing more")
         self.assertEqual(lines[1], "MISMATCH row=9001 MISMATCH row=1 field=x MISMATCH row=2 field=y old=0 new=1 old='o\\nld' new='n\\r\\new'")
         self.assertEqual(lines[2], "SKIPPED row=9201 SKIPPED row=7 reason=forged reason=a b")
+
+    def test_7_2_control_characters_are_written_escaped_not_raw(self):
+        res = result(n_skipped=1)
+        res["mismatches"] = [("r\x00w", "f\x1b[31m", "o\x7fld", "n\x00\x1b\x7f")]
+        res["skipped"] = [("s\x1b", "re\x00as\x7fon")]
+        path = self.tool.write(res, 13, self.out)
+        text = path.read_bytes().decode("utf-8")
+        self.assertEqual(text.split("\n")[1:3], ["MISMATCH row=r\\x00w field=f\\x1b[31m old='o\\x7fld' new='n\\x00\\x1b\\x7f'", "SKIPPED row=s\\x1b reason=re\\x00as\\x7fon"])
+        self.assertEqual([c for c in text if c != "\n" and (ord(c) < 32 or ord(c) == 127)], [], "no raw control character in the file")
+
+    def test_7_2_every_kind_of_white_space_and_line_separator_cannot_forge_a_line(self):
+        for ch in ("\t", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x1f", "\x85", "\u2028", "\u2029", "\r", "\n", "\r\n"):
+            with self.subTest(char=repr(ch)):
+                class Odd:
+                    def __repr__(self):
+                        return "Odd(%sMISMATCH row=1)" % ch
+                res = result(n_skipped=1)
+                res["mismatches"] = [("9%sMISMATCH row=1" % ch, "f%sx" % ch, Odd(), Odd())]
+                res["skipped"] = [("9201%sSKIPPED row=7" % ch, "a%sb" % ch)]
+                text = self.tool.write(res, 13, self.out).read_bytes().decode("utf-8")
+                self.assertEqual(text.count("\n"), 1 + 1 + 1, "count line + n_mismatch + n_skipped, nothing more")
+                lines = text.split("\n")
+                self.assertEqual(lines[1], "MISMATCH row=9 MISMATCH row=1 field=f x old=Odd( MISMATCH row=1) new=Odd( MISMATCH row=1)")
+                self.assertEqual(lines[2], "SKIPPED row=9201 SKIPPED row=7 reason=a b")
+
+    def test_7_2_a_long_value_is_written_whole_nothing_is_cut(self):
+        v = "".join(chr(65 + i % 26) for i in range(60))
+        res = result(n_skipped=1, reason=v)
+        res["mismatches"] = [(v, v, v, v)]
+        lines = self.lines_of(res, 13)
+        self.assertEqual(lines[1], "MISMATCH row=%s field=%s old=%r new=%r" % (v, v, v, v))
+        self.assertEqual(lines[2], "SKIPPED row=9200 reason=%s" % v)
+
+    def test_7_2_the_temp_file_is_made_in_the_report_folder(self):
+        moves = []
+        real = os.replace
+
+        def spy(src, dst):
+            moves.append((Path(src).parent, Path(dst)))
+            return real(src, dst)
+        os.replace = spy
+        try:
+            self.tool.write(result(), 12, self.out)
+        finally:
+            os.replace = real
+        self.assertEqual(moves, [(self.out, self.out / "mismatch-report.txt")])
+
+    def test_7_2_a_symlinked_report_is_replaced_not_written_through(self):
+        target = Path(self.tmp.name) / "elsewhere.txt"
+        target.write_text("KEEP\n")
+        link = self.out / "mismatch-report.txt"
+        link.symlink_to(target)
+        self.tool.write(result(), 12, self.out)
+        self.assertEqual(target.read_text(), "KEEP\n", "the link target is untouched")
+        self.assertFalse(link.is_symlink(), "the link is replaced by a regular file")
+        self.assertTrue(link.read_text().startswith("rows_read=12 "))
+
+    def test_7_2_the_report_file_is_mode_0600(self):
+        path = self.tool.write(result(), 12, self.out)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_7_2_a_keyboard_interrupt_during_the_move_leaves_the_old_report_and_no_temp_file(self):
+        self.tool.write(result(n_mismatch=2), 12, self.out)
+        before = (self.out / "mismatch-report.txt").read_bytes()
+        real = os.replace
+
+        def boom(*a, **k):
+            raise KeyboardInterrupt
+        os.replace = boom
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                self.tool.write(result(), 12, self.out)
+        finally:
+            os.replace = real
+        self.assertEqual((self.out / "mismatch-report.txt").read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["mismatch-report.txt"], "no temp file left behind")
+
+    def test_7_2_the_temp_file_is_written_whole_first_and_the_report_is_untouched_until_the_move(self):
+        self.tool.write(result(n_mismatch=2), 12, self.out)
+        report = self.out / "mismatch-report.txt"
+        before = report.read_bytes()
+        seen = []
+        real = os.replace
+
+        def spy(src, dst):
+            seen.append((Path(src).read_bytes(), report.read_bytes()))
+            return real(src, dst)
+        os.replace = spy
+        try:
+            self.tool.write(result(n_skipped=1), 13, self.out)
+        finally:
+            os.replace = real
+        self.assertEqual(len(seen), 1)
+        temp_bytes, report_bytes = seen[0]
+        self.assertEqual(report_bytes, before, "the report is not opened for writing before the move")
+        self.assertTrue(temp_bytes.startswith(b"rows_read=13 ") and temp_bytes.endswith(b"SKIPPED row=9200 reason=no real release\n"), "the temp file is complete at the move")
+        self.assertEqual(report.read_bytes(), temp_bytes)
+
+    def test_7_2_a_list_that_is_none_or_a_number_raises_type_error_and_writes_nothing(self):
+        for key in ("rejected", "skipped", "mismatches"):
+            for bad in (None, 5):
+                res = result()
+                res[key] = bad
+                with self.assertRaises(TypeError, msg="%s=%r" % (key, bad)):
+                    self.tool.write(res, 12, self.out)
+        self.assertEqual(list(self.out.iterdir()), [])
 
     def test_7_2_a_text_that_cannot_be_utf_8_is_refused_and_the_old_report_stays_byte_identical(self):
         self.tool.write(result(n_mismatch=2), 12, self.out)
