@@ -56,7 +56,8 @@ def tests_changed(repo, base, head):
 
 def exit_check(f):
     """f: ticket, head, ready_for_qa {head, pr, ticket}, named_tests, tests_in_change, tests_changed, pre_ci {head, result}, scan {head, result}.
-    -> {"result": "pass" | "fail", "failing": [{"check", "why"}]}"""
+    -> {"result": "pass" | "fail", "failing": [{"check", "why"}], "head", "pr", "actor", "time"}: the last four echo the done signal (the PR, the head, who gave it and when);
+    one that was not given is "not checked: ...", never invented."""
     head, bad = f.get("head"), []
     known = isinstance(head, str) and bool(SHA.match(head))                # no head is never a match: None equals None proves nothing
 
@@ -94,7 +95,16 @@ def exit_check(f):
             no(check, f"the record is of {str(rec.get('head'))[:8]}, an other head")
         elif rec.get("result") != want:
             no(check, f"{key}: {rec.get('result')}")
-    return {"result": "fail" if bad else "pass", "failing": bad}
+    def echo(v, what):
+        return v if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip() else NC + what + " not given"
+    sig = sig if isinstance(sig, dict) else {}
+    return {"result": "fail" if bad else "pass", "failing": bad, "head": head if known else NC + "no head", "pr": echo(sig.get("pr"), "the PR"),
+            "actor": echo(sig.get("actor"), "the actor"), "time": echo(sig.get("time"), "the time")}
+
+
+def build_event(got):
+    """The BUILD_EXIT_CHECKED event body for ledger.submit, pass and fail alike: the PR, head, actor and time of the done signal go in `evidence`."""
+    return {"type": "BUILD_EXIT_CHECKED", "result": got["result"], "head": got["head"], "evidence": {"pr": got["pr"], "actor": got["actor"], "time": got["time"]}}
 
 
 def main(argv=None):

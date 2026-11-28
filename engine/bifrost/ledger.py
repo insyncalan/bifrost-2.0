@@ -91,7 +91,7 @@ def submit(con, env, now=1):
             "INSERT INTO event_log (ticket, seq, event_id, source, source_id, kind, body, stage, head, actor, role, ts, time_dubai, result, evidence, outside_pipeline, run_id, finished_ts, content_sha, writer) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Dum-E')",
             (t, seq + 1, eid, env["source"], env["source_id"], ev["type"], db.canon(ev), st, ev.get("head"), env["actor"], env["role"], env["ts"],
-             datetime.datetime.fromtimestamp(env["ts"], DUBAI).strftime("%d-%m-%Y %H:%M"), ev.get("result"), ev.get("evidence"), outside, ev.get("run_id"), ev.get("finished_ts"), sha))
+             datetime.datetime.fromtimestamp(env["ts"], DUBAI).strftime("%d-%m-%Y %H:%M"), ev.get("result"), db.canon(ev["evidence"]) if isinstance(ev.get("evidence"), (dict, list)) else ev.get("evidence"), outside, ev.get("run_id"), ev.get("finished_ts"), sha))
         if st is not None:
             since = env["ts"] if prev is None or stage_of(prev)[0] != st else con.execute("SELECT since FROM ticket_state WHERE ticket = ?", (t,)).fetchone()[0]
             con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES (?,?,?,?,?,?,?) ON CONFLICT(ticket) DO UPDATE SET "
