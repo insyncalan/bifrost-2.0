@@ -141,6 +141,109 @@ class B_NotChecked(Case):
         self.assertEqual([x[:14] for x in lines if x[:1] == "D"], ["D5 NOT CHECKED", "D8 NOT CHECKED"])
 
 
+class D_Review298(Case):
+    def raiser(self, name, exc):
+        base = Fake()
+
+        def f(cmd, cwd):
+            if os.path.basename(cmd[1]) == name:
+                base.calls.append(cmd)
+                raise exc
+            return base(cmd, cwd)
+        base.vdir = self.v
+        return f
+
+    def test_d5_runner_raising_is_not_checked_exit_2(self):
+        lines = []
+        rc = P.run(["--db", self.db, "--old-release", self.old, "--views-dir", self.v, "--python", "PY"], runner=self.raiser("views_sidebyside.py", OSError("no")), out=lines.append)
+        self.assertEqual((rc, self.item(lines, "D5"), self.item(lines, "D8")[:7]), (2, "D5 NOT CHECKED cannot run: OSError", "D8 PASS"))
+
+    def test_d8_check_runner_raising_is_not_checked_not_pass(self):
+        lines = []
+        rc = P.run(["--db", self.db, "--old-release", self.old, "--views-dir", self.v, "--python", "PY"], runner=self.raiser("views_check.py", OSError("no")), out=lines.append)
+        self.assertEqual((rc, self.item(lines, "D8")), (2, "D8 NOT CHECKED cannot run: OSError"))
+
+    def test_timeout_is_not_checked_not_a_traceback_in_d8_build_d8_check_and_d5(self):
+        for name, key, other in (("views_build.py", "D8", "D5"), ("views_check.py", "D8", None), ("views_sidebyside.py", "D5", None)):
+            with self.subTest(name):
+                self.setUp()
+                lines = []
+                exc = P.subprocess.TimeoutExpired("PY", 1800)
+                rc = P.run(["--db", self.db, "--old-release", self.old, "--views-dir", self.v, "--python", "PY"], runner=self.raiser(name, exc), out=lines.append)
+                self.assertEqual((rc, self.item(lines, key)), (2, key + " NOT CHECKED cannot run: TimeoutExpired"))
+
+    def test_d5_text_before_or_after_the_line_does_not_pass(self):
+        for last in ("x 20 rows compared, 3 with a difference", "20 rows compared, 3 with a difference x", "20 rows compared, 3 with a difference."):
+            with self.subTest(last):
+                self.setUp()
+                rc, lines, _ = self.go(Fake(**{"views_sidebyside.py": (0, last + "\n")}))
+                self.assertEqual(rc, 1)
+                self.assertTrue(self.item(lines, "D5").startswith("D5 FAIL exit 0 but the expected text /"), self.item(lines, "D5"))
+
+    def test_rows_zero_and_non_digit_are_refused_exit_2_exact_lines(self):
+        for bad in ("0", "abc", "-1", "2.5", "\u00b2", ""):
+            with self.subTest(bad):
+                self.setUp()
+                rc, lines, f = self.go(rows=bad)
+                self.assertEqual((rc, f.calls), (2, []))
+                self.assertEqual(lines[1:], ["D5 NOT CHECKED no or bad arguments", "D8 NOT CHECKED no or bad arguments"])
+                self.assertTrue(lines[0].startswith("usage: p10_tower_run.py"))
+
+    def test_rows_other_than_20_is_a_d5_fail_naming_done_json_and_no_d5_command(self):
+        rc, lines, f = self.go(Fake(**{"views_sidebyside.py": (0, "5 rows compared, 1 with a difference\n")}), rows="5")
+        self.assertEqual((rc, self.item(lines, "D5"), self.item(lines, "D8")[:7]), (1, "D5 FAIL --rows 5 but done.json expects N = 20", "D8 PASS"))
+        self.assertEqual([c for c in f.calls if "views_sidebyside.py" in c[0][1]], [])
+
+    def test_rows_above_20_is_also_a_d5_fail(self):
+        rc, lines, f = self.go(rows="25")
+        self.assertEqual((rc, self.item(lines, "D5")), (1, "D5 FAIL --rows 25 but done.json expects N = 20"))
+
+    def test_real_runner_sets_the_1800_second_timeout_and_returns_code_and_output(self):
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen.update(kw)
+            return type("R", (), {"returncode": 3, "stdout": "o", "stderr": "e"})()
+        old = P.subprocess.run
+        P.subprocess.run = fake_run
+        try:
+            self.assertEqual(P.real_runner(["x"], "/c"), (3, "oe"))
+        finally:
+            P.subprocess.run = old
+        self.assertEqual((seen["timeout"], seen["cwd"]), (1800, "/c"))
+
+    def test_views_dir_inside_the_repo_is_refused_exit_2_and_nothing_made(self):
+        repo = os.path.join(self.t.name, "repo")
+        os.mkdir(repo)
+        for vd in (os.path.join(repo, "views"), repo, os.path.join(repo, "a", "..", "views")):
+            with self.subTest(vd):
+                fake, lines = Fake(), []
+                fake.vdir = vd
+                rc = P.run(["--db", self.db, "--old-release", self.old, "--views-dir", vd, "--python", "PY"], runner=fake, out=lines.append, repo=repo)
+                self.assertEqual((rc, fake.calls, os.listdir(repo)), (2, [], []))
+                self.assertEqual(lines[1:], ["D5 NOT CHECKED views dir inside the repo", "D8 NOT CHECKED views dir inside the repo"])
+        sib = os.path.join(self.t.name, "repo-views")
+        fake, lines = Fake(), []
+        fake.vdir = sib
+        rc = P.run(["--db", self.db, "--old-release", self.old, "--views-dir", sib, "--python", "PY"], runner=fake, out=lines.append, repo=repo)
+        self.assertEqual(rc, 0)          # a sibling whose name starts with the repo name is not inside it
+
+    def test_the_real_repo_root_is_the_default_guard(self):
+        self.assertEqual(P.REPO, str(ENGINE.parent))
+
+    def test_reuse_with_a_stale_release_json_is_d5_not_checked_when_this_run_did_not_build(self):
+        os.mkdir(self.v)
+        Path(self.v, "release.json").write_text("{}")
+        for over in ({"views_build.py": (1, "views_build: 22 rows written to {V}\n")}, {"views_build.py": (0, "done\n")}):
+            with self.subTest(over):
+                rc, lines, f = self.go(Fake(**over), extra=["--reuse"])
+                self.assertEqual((rc, self.item(lines, "D5")[:14]), (2, "D5 NOT CHECKED"))
+                self.assertIn("cannot show release.json belongs to this run", self.item(lines, "D5"))
+                self.assertEqual([c for c in f.calls if "views_sidebyside.py" in c[0][1]], [])
+        rc, lines, _ = self.go(extra=["--reuse"])
+        self.assertEqual((rc, self.item(lines, "D5")[:7]), (0, "D5 PASS"))
+
+
 class C_Output(Case):
     def test_commands_printed_exactly(self):
         _, lines, f = self.go()

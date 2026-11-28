@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 ENGINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = os.path.dirname(ENGINE)
 DONE_JSON = os.path.join(os.path.dirname(ENGINE), "docs", "p10-views", "done.json")
 PASS, FAIL, NC = "PASS", "FAIL", "NOT CHECKED"
 
@@ -60,19 +61,37 @@ def judge(rc, out, ok_exits, rx, last_line=False, no_fail=False):
     return PASS, "exit %s and the expected text was found" % rc
 
 
-def run(argv, runner=real_runner, out=print, done_json=None, engine=ENGINE):
+def required_rows(expected):
+    """D5 says `N = 20`: read the number from the text; 20 when it names none."""
+    m = re.search(r"\bN = (\d+)", expected)
+    return int(m.group(1)) if m else 20
+
+
+def under(path, root):
+    p, r = os.path.realpath(path), os.path.realpath(root)
+    return p == r or p.startswith(r + os.sep)
+
+
+def run(argv, runner=real_runner, out=print, done_json=None, engine=ENGINE, repo=REPO):
     a = list(argv)
 
     def arg(k, d=None):
         return a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else d
     db, old, vdir, rows, py = arg("--db"), arg("--old-release"), arg("--views-dir"), arg("--rows", "20"), arg("--python", sys.executable)
-    if not (db and old and vdir) or not rows.isdigit() or int(rows) < 1:
+    if not (db and old and vdir) or not re.fullmatch(r"[0-9]+", rows) or int(rows) < 1:
         out("usage: p10_tower_run.py --db LEDGER.db --old-release PATH --views-dir DIR [--rows 20] [--python PATH] [--reuse]")
         out("D5 NOT CHECKED no or bad arguments")
         out("D8 NOT CHECKED no or bad arguments")
         return 2
+    if under(vdir, repo):
+        out("refused: --views-dir %s is inside the repo %s (private release data must not land in it)" % (vdir, repo))
+        out("D5 NOT CHECKED views dir inside the repo")
+        out("D8 NOT CHECKED views dir inside the repo")
+        return 2
+    rows = str(int(rows))
     exp5, exp8 = load_expected(done_json)
     res = {}
+    built = False
     if os.path.exists(vdir) and not os.path.isdir(vdir):
         res["D5"] = res["D8"] = (NC, "%s is not a directory" % vdir)
     elif os.path.isdir(vdir) and os.listdir(vdir) and "--reuse" not in a:
@@ -86,7 +105,7 @@ def run(argv, runner=real_runner, out=print, done_json=None, engine=ENGINE):
         out("RUN (cd %s && %s)" % (shlex.quote(engine), shlex.join(cmd)))
         try:
             return runner(cmd, engine)
-        except Exception as e:          # noqa: BLE001  cannot run = not checked
+        except (OSError, subprocess.TimeoutExpired) as e:          # cannot run or timed out = not checked
             return None, "cannot run: %s" % type(e).__name__
     if "D8" not in res:
         b = [py, "tower/views_build.py", "--db", db, "--out", vdir]
@@ -96,6 +115,7 @@ def run(argv, runner=real_runner, out=print, done_json=None, engine=ENGINE):
             res["D8"] = (NC, o1)
         else:
             v = judge(rc, o1, accepted_exits(exp8), template(exp8, "<VIEWS_DIR>", {"N": r"\d+", "<VIEWS_DIR>": re.escape(vdir)}))
+            built = v[0] == PASS
             if v[0] == PASS:                                            # `&&`: the check runs only after the build exited 0
                 rc2, o2 = go(c)
                 v = (NC, o2) if rc2 is None else judge(rc2, o2, accepted_exits(exp8), r"", no_fail=True)
@@ -106,6 +126,10 @@ def run(argv, runner=real_runner, out=print, done_json=None, engine=ENGINE):
             res["D5"] = (NC, "old release file %s does not exist" % old)
         elif not os.path.isfile(new):
             res["D5"] = (NC, "new release file %s does not exist (D8 did not write it)" % new)
+        elif "--reuse" in a and not built:
+            res["D5"] = (NC, "--reuse: this run did not build %s, so it cannot show release.json belongs to this run" % new)
+        elif int(rows) != required_rows(exp5):
+            res["D5"] = (FAIL, "--rows %s but done.json expects N = %d" % (rows, required_rows(exp5)))
         else:
             rc, o = go([py, "tower/views_sidebyside.py", "--old", old, "--new", new, "--rows", rows])
             res["D5"] = (NC, o) if rc is None else judge(rc, o, accepted_exits(exp5), template(exp5, "N rows", {"N": rows, "M": r"\d+"}), last_line=True)
