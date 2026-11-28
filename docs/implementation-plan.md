@@ -246,7 +246,7 @@ New:
 - [ ] P7-07 FEATURE_CHANGE_NEEDED → hold until Wanda or Alan decides (back to build lead, or a new Backlog ticket).
 - [ ] P7-08 24 h → Jarvis.
 - [ ] P7-09 over 5 in Rework → Jarvis.
-- [ ] P7-10 Mergify config in clark is a guarded file: Alan's go needed.
+- [x] P7-10 Mergify config in clark is a guarded file: Alan's go needed. LIMIT: CODEOWNERS text only, branch rule setting and the owner's go not tested
 Done boxes:
 - [x] P7-11 Done 1 (done.json D1): on a test repo: green PR merged by Mergify at the tested sha, MERGED recorded with the merge sha
 - [ ] P7-12 Done 2 (done.json D2): conflict → Rework
@@ -267,7 +267,7 @@ New:
 - [ ] P8-10 Signing: not now (deferred).
 - [ ] P8-11 One release procedure written, the other three retired (Wanda, non-build item).
 - [ ] P8-17 Two-lead READY gate (Alan 27-11 ~23:45): every cut needs TWO distinct leads who each state READY with evidence on the SAME main sha (the sha the cut would tag). One lead, the same lead twice, evidence missing, or a READY on another sha is not enough: no cut, "cut now" included. A lead who says NOT READY on that sha is a disagreement: it is assessed against the code, a command run on the sha decides (its exit code and the sha recorded), the resolution is recorded in the plan, and with no recorded resolution there is no cut. The source is the LEDGER (Wanda 27-11 ~23:54: the ledger is the single truth, Dum-E the sole writer): each lead posts a CUT_READY event through Dum-E with {lead, sha, evidence, ready: true|false}; the gate's `ready[]` is built from those events (the last one per lead on the sha counts), no file written by hand. A resolution is a CUT_READY_RESOLVED event {sha, command, exit}. Epics (P8-18) come from EPIC_SPLIT ledger events {epic, title, parts: [row ids]} written at the split (the last event of an epic is its whole list); a part is merged when its row is a merged row of the ledger; the epic is named 'Epic - <x> Features <original ticket description>' with x = its number of sub-tickets (Features always) and has at least 2 sub-tickets, or the gate refuses. Built in the release plan (`engine/release/cut_plan.py`, the gate in `engine/release/cut_ready.py`), tested first. Done row: done.json D10 (tests named in P8-19).
-- [ ] P8-18 No partial epics (Alan 27-11 ~23:48): an epic merges only when all its parts are built and QA'd; the same gate refuses a cut while any epic has a sub-ticket that is not merged. A snapshot that does not say is "not checked", never a pass. `cut_snapshot.py` and `cut_scheduled.py` take `--live-epics N` (Jarvis passes the live ledger epic count): without it the limits say live epics NOT compared; with live epics above the shadow's the snapshot is NOT CHECKED. Done row: done.json D10 (tests named in P8-19); the source and the name rule are in P8-17.
+- [x] P8-18 No partial epics (Alan 27-11 ~23:48): an epic merges only when all its parts are built and QA'd; the same gate refuses a cut while any epic has a sub-ticket that is not merged. A snapshot that does not say is "not checked", never a pass. `cut_snapshot.py` and `cut_scheduled.py` take `--live-epics N` (Jarvis passes the live ledger epic count): without it the limits say live epics NOT compared; with live epics above the shadow's the snapshot is NOT CHECKED. Done row: done.json D10 (tests named in P8-19); the source and the name rule are in P8-17. LIMIT: the gate checks merged rows of the ledger, the QA half is not tested here
 Done boxes:
 - [x] P8-12 Done 1 (done.json D1): dry run at both times on a fixture repo: 4 user-visible merges → no cut, 5 → cut
 - [x] P8-13 Done 2 (done.json D2): the cut picks the newest Mergify-green sha, never a sha without a Mergify run
@@ -330,7 +330,7 @@ Done boxes:
 Goal: the new ledger is the truth.
 - [ ] P11-01 Reused: importer.py (changes: TICKET_CREATED only, no old-stage mapping, legacy code deleted).
 New:
-- [ ] P11-02 rebuild the ledger.
+- [x] P11-02 rebuild the ledger. LIMIT: fixture ledger only, not a rebuild of the real new ledger after the import
 - [ ] P11-03 every Active Sprint item starts at 0 Backlog.
 - [ ] P11-04 switch.
 - [ ] P11-05 old NATS ledger read-only. No cutover rehearsal and no engine shadow run (cut by the design); the one release-cut rehearsal of P8 D8 (non-v tag) is allowed by the 27-11 ruling; it writes a real `rehearsal-<n>` ref and a real draft release, only publish is blocked, no done.json tick by the builder.

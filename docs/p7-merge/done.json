@@ -193,8 +193,8 @@
    "what": "The Mergify config in clark is a guarded file: .mergify.yml exists at the repository root and has its own line in .github/CODEOWNERS (it sits outside /.github/), with the same owner as /.github/, so a change to it needs the owner's review",
    "command": "cd ~/dev.env/clark && git fetch -q origin && W=$(mktemp -d /tmp/p710.XXXXXX) && git worktree add -q --detach $W origin/main && (cd $W && ~/wo/loadgate.sh -p 70 -- python3 dev/run_tests.py test_codeowners_mergify_p7_10); rc=$?; git worktree remove --force $W; exit $rc",
    "expected": "1 file passed, 0 failed (3 tests: the config exists at the root; it has a /.mergify.yml line in CODEOWNERS; that line names the same owner as /.github/). LIMIT: the test reads the CODEOWNERS file only. It does NOT prove that the branch rule 'Require review from Code Owners' is switched on in GitHub (a setting, NOT CHECKED by any test), and the owner's actual go on a given change to .mergify.yml is a person's decision, not testable.",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "28-11-2026 15:10 Dubai head clark 04d13f8a (a checker, not the builder, ran this command alone: 1 file passed, 0 failed, 3 tests; LIMIT: CODEOWNERS text only, the branch rule 'Require review from Code Owners' and the owner's go are not tested)"
   }
  ]
 }
