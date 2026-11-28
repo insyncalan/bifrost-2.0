@@ -18,13 +18,14 @@ import time
 import urllib.error
 import urllib.request
 
-from . import dume, drift_job, github_lines, live_reads, merged, seed, shadow_sink
+from . import dume, drift_job, feed, github_lines, live_reads, merged, seed, shadow_sink
 from .collector import _DRAFT_TITLE, MAX_FILES, MERGIFY_BOT, Collector, EtagPoller, rest_pr_item
 from .merge_path import COMBINED
 
 API = "https://api.github.com"
 KEEPER_ROWS_MAX_AGE = 2 * 3600      # a Keeper rows file older than this counts as unread (NOT CHECKED), never as the current ledger
 CLOSED_REASON = "Keeper row closed on GitHub, not in the shadow ledger"      # the rule: a Keeper-only row whose gh.issue_state is closed is a known gap; an open one is a real gap
+BACKLOG_REASON = "not seeded: backlog (no real release)"      # a Keeper row seed.plan skips for its release: the ledger does not track backlog rows (owner ruling 27-11); a real-release gap is NOT this
 SHADOW_NOTE = "shadow map = the seeded ledger rows as they are, not a replay of the events"
 MERGE_RETRY_HOURS = 24      # a merge whose facts were not read whole is read again each hour this long, then left as it is
 QUEUE_REF = "mergify/merge-queue/"
@@ -50,7 +51,8 @@ def _select_name(v):
 
 
 class Transport:
-    def __init__(self, http, token, repos, owner, project, state, plan_repo=None, now=time.time, project_token=None):
+    def __init__(self, http, token, repos, owner, project, state, plan_repo=None, now=time.time, project_token=None, dume_get=None):
+        self.dume_get = dume_get      # opt-in: dume_get(repo, n) -> the Dum-E pr.get detail, read in place of REST pulls/N for the mergeable state
         self.http, self.repos, self.owner, self.project, self.state, self.now = http, repos, owner, project, state, now      # now: the clock of the retry of an owed merge
         self.plan_repo = plan_repo or owner + "/clark-plan"      # a ledger row N is clark-plan #N: an issue of another repo has no row (Parker 27-11)
         self.h = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}      # the lead-read token: every repo read
@@ -247,7 +249,7 @@ class Transport:
             prs = self._open_prs(repo)
             if prs is None:
                 return None      # the open-PR list could not be read in full: the whole GitHub read is NOT CHECKED this hour
-            got = live_reads.mergeable_items(self.poller, repo, prs, hour, un.setdefault(repo, {}))
+            got = live_reads.mergeable_items(self.poller, repo, prs, hour, un.setdefault(repo, {}), dume_get=self.dume_get)
             c = Collector(facts.append)
             for item in got["items"]:
                 c.ingest(item)
@@ -281,9 +283,25 @@ def read_keeper_closed(path, now):
         return set()
 
 
+def read_keeper_backlog(path, now):
+    """{ticket} of the Keeper rows seed.plan skips for 'release is not a real release' (the seed's own skip list), from the same fresh file; not a ticket the plan also takes under that number; the empty set when the file is unread."""
+    keeper = read_keeper_rows(path, now)
+    if keeper is None:
+        return set()
+    try:
+        todo, same, skipped = seed.plan(seed.read_rows(path), {})
+    except (OSError, ValueError, AttributeError, TypeError):
+        return set()
+    taken = {w[0] for w in todo} | set(same)
+    return {str(t).strip() for t, why in skipped if why.startswith("release ") and str(t).strip() in keeper and str(t).strip() not in taken}
+
+
 def keeper_known(shadow, path, now):
-    """{ticket: reason} for the diffs with a stated cause: a Keeper row the shadow ledger does not hold AND that is closed on GitHub. A ticket the shadow holds (stage differs) or an open Keeper-only row is not known."""
-    return {t: CLOSED_REASON for t in read_keeper_closed(path, now) if t not in shadow}
+    """{ticket: reason} for the diffs with a stated cause, for a ticket the shadow ledger does not hold: a backlog row the seed skips (BACKLOG_REASON), or a row closed on GitHub (CLOSED_REASON, wins when both).
+    A ticket the shadow holds (stage differs), an open row with a real release and an in-work row the seed takes are not known (real gaps)."""
+    known = {t: BACKLOG_REASON for t in read_keeper_backlog(path, now) if t not in shadow}
+    known.update({t: CLOSED_REASON for t in read_keeper_closed(path, now) if t not in shadow})
+    return known
 
 
 def main(argv=None, http=urllib_http, env=None, now=time.time):
@@ -297,6 +315,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
     ap.add_argument("--owner", default="insyncalan")
     ap.add_argument("--project", type=int, default=3)
     ap.add_argument("--keeper-rows", default=None, help="`ledger.py list --json` output of the old ledger, refreshed hourly by the owner (older than 2 hours = NOT CHECKED); without it the shadow compare is NOT CHECKED")
+    ap.add_argument("--feed", action="store_true", help="make the shadow ledger follow the --keeper-rows file (bifrost.feed): off by default")
     ap.add_argument("--after-outage", action="store_true", help="read GitHub from the beginning, once, with no saved ETags")
     try:
         a = ap.parse_args(argv)
@@ -322,6 +341,8 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
         try:
             res = drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
             keeper = read_keeper_rows(a.keeper_rows, now())
+            if a.feed:      # the Keeper rows file is read once more as rows; unread (None) is a NOT CHECKED line and no event
+                feed.run(gw, seed.read_rows(a.keeper_rows) if keeper is not None else None, a.drift_log, now())
             shadow = {t: r["stage"] for t, r in drift_job.ledger_rows(gw).items()}
             known = keeper_known(shadow, a.keeper_rows, now())
             drift_job.compare_hour(shadow, keeper, a.drift_log, now(), known=known, note=SHADOW_NOTE)

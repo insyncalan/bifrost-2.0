@@ -88,6 +88,8 @@ def board_vs_ledger(board, ledger, now, causes=None, issue_states=None):
             log.append({"key": key, "ticket": ticket, "field": "card", "board": None, "ledger": want["status"], "action": "board fixed", "kind": "not_on_board", "reason": reason,
                         "explained": explained, "hour": _hour(now)})
             continue
+        if card is None:      # nothing to put on the board (no board text for the stage, no release): no card is no diff
+            continue
         for field in ("status", "release"):
             have = card.get(field)
             if field == "release":

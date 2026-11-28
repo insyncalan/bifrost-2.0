@@ -1,5 +1,7 @@
 # P7 D2: what "the conflict read" must prove (27-11-2026)
 
+> Superseded on this point by PR #185 (27-11 22:23 Dubai): D2 in `docs/p7-merge/done.json` is now passes true, flipped by the checker on the item's own rule (the CHECKS_FAILED fix, #76) with 3 LIMITS named in its checked text: the live conflict read is one PR (not a queue run), the QUEUE_AGAIN executor is called by nothing, the pass-back is recorded only by the real runs. The line below, `D2 stays passes:false`, was true when written (17:58, before #76 and the tick) and is kept as history.
+
 Base: origin/p7-d2-adapter (adapter gh_dume.py is NOT on main; #92 tick step 4c IS on main, 2e01772).
 
 ## What done.json D2 asks

@@ -48,6 +48,7 @@ stateDiagram-v2
     S5 --> S6: RELEASE_CHECK_PASSED
     S5 --> S6: RELEASE_CHECK_PASSED
     S6 --> S6: MAC_CHECK_FAILED
+    S6 --> S6: MAC_NOT_RUN
     S6 --> SREV: PR_REVERTED
     S0 --> S0: HOLD_SET
     S1 --> S1: HOLD_SET

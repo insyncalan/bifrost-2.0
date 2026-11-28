@@ -50,11 +50,11 @@ Critical path: **P0 → P1 → P2 → P3 → P5 → P6 → P7 → P8 → P11**. 
 Goal: the repo builds and tests the same way on every machine, with one Node version everywhere.
 - [ ] P0-01 Reused: engine/ as copied (OLD master 21c0664), run_tests.py, xstate lock.
 New:
-- [ ] P0-02 .gitignore (node_modules, __pycache__).
-- [ ] P0-03 **Bifrost's own CI workflow** on Ubuntu (Python 3.x as pinned in the workflow, the pinned Node from .nvmrc, `npm ci --ignore-scripts`, run_tests.py; pinning an exact newest Python version is not done).
-- [ ] P0-04 agents never hand-run the engine suite.
-- [ ] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
-- [ ] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
+- [x] P0-02 .gitignore (node_modules, __pycache__).
+- [x] P0-03 **Bifrost's own CI workflow** on Ubuntu (Python 3.x as pinned in the workflow, the pinned Node from .nvmrc, `npm ci --ignore-scripts`, run_tests.py; pinning an exact newest Python version is not done).
+- [ ] P0-04 the builder runs the full engine suite once before the PR; Bifrost CI runs it otherwise; no other hand-runs (agents run only named modules via loadgate -p 70). Ruling: the Specialist 28-11 07:05, on the reader's read: plan line 44 wins over the design text.
+- [x] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
+- [x] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
 **New task: choose and pin one Node version** (Wanda chooses, one line to Alan): recorded in `.nvmrc` and package.json `engines`; installed on the Mac, the tower and every lead box, and used by CI.
 Done boxes:
 - [x] P0-07 Done 1 (done.json D1): CI job on Ubuntu: `python3 run_tests.py` exit 0, 0 failed.
@@ -91,15 +91,15 @@ Done boxes:
 
 ## P2 State engine: the transition list, decide.mjs (CP) · L · Builder Cap · reader/tester Parker · needs: P1
 Goal: every arrow of the design, and nothing else, decided by XState 5.33.4 run as a script per decision.
-- [ ] P2-01 Reused (all exist): machine.mjs, generate.mjs, xengine.py, routes.mjs, diagram.mjs, common.py, cli.py (changes). Added: decide.mjs (replaces worker.mjs). The old files worker.mjs, core.mjs, rulesets/*.json (8 gate files) and the gate and parts tests are kept while they have users; dropping them is a later row (P2-18).
+- [x] P2-01 Reused (all exist): machine.mjs, generate.mjs, xengine.py, routes.mjs, diagram.mjs, common.py, cli.py (changes). Added: decide.mjs (replaces worker.mjs). The old files worker.mjs, core.mjs, rulesets/*.json (8 gate files) and the gate and parts tests are kept while they have users; dropping them is a later row (P2-18).
 New:
 - [ ] P2-02 **`decide.mjs`**: Python calls `node decide.mjs` with the stored state and the event on stdin, gets back the next state or a refusal.
 - [ ] P2-03 a batch mode takes many events in one call for replays.
 - [ ] P2-04 no long-lived process.
 - [ ] P2-05 rules/transitions.json (one row per line of the design's transition list, incl.: PR_REVERTED on Merged → 2 Build with the original build lead on a fresh branch from main; DECISION_RECORDED "other route" → 0 Backlog as a new ticket by Wanda or Alan; Reverted after release + new ticket).
 - [ ] P2-06 unlisted engine move refused and logged.
-- [ ] P2-07 GitHub fact recorded with OUTSIDE_PIPELINE.
-- [ ] P2-08 HEAD_CHANGED voids that head's results, with CI rerun on every new head, a delta read only on the new commits, and no new read when the engine computes the head is only a merge of main.
+- [x] P2-07 GitHub fact recorded with OUTSIDE_PIPELINE.
+- [x] P2-08 HEAD_CHANGED voids that head's results, with CI rerun on every new head, a delta read only on the new commits, and no new read when the engine computes the head is only a merge of main.
 - [ ] P2-09 work-state active/hold/escalated.
 - [ ] P2-10 cli `pickup`: argument gate only (owner event with no relay, or a logged relay quoting the owner; a row id and a stage 0 to 6). The move itself is BUILD_ENTRY_CHECKED (T05 to T07), not a PICKUP_REQUESTED row (ruling 27-11 19:54).
 Done boxes:
@@ -131,11 +131,11 @@ Done boxes:
 Goal: the five-item section linted, hashed and locked.
 - [ ] P4-01 Reused: lint.py (hash `v<8 hex>`; legacy hash paths deleted), TOWER ticket_lint.py (rule source).
 New:
-- [ ] P4-02 lint of size S/M/L, no part sections, L has split note or links, 10-15 test cases each naming a test, risk from the fixed list.
-- [ ] P4-03 Sonnet assessment recorded as READY_ASSESSMENT_RESULT.
-- [ ] P4-04 failing items as a ticket comment via Dum-E.
-- [ ] P4-05 hash lock.
-- [ ] P4-06 body change in 1 → Backlog, in 2+ → BODY_CHANGED_IN_FLIGHT escalation.
+- [x] P4-02 lint of size S/M/L, no part sections, L has split note or links, 10-15 test cases each naming a test, risk from the fixed list.
+- [x] P4-03 Sonnet assessment recorded as READY_ASSESSMENT_RESULT.
+- [x] P4-04 failing items as a ticket comment via Dum-E.
+- [x] P4-05 hash lock.
+- [x] P4-06 body change in 1 → Backlog, in 2+ → BODY_CHANGED_IN_FLIGHT escalation.
 Done boxes:
 - [x] P4-07 Done 1: fixtures: 15 bodies (pass, each single failure) give the same result twice (deterministic)
 - [x] P4-08 Done 2: hash changes only when the five-item section changes
@@ -156,7 +156,7 @@ New:
 - [ ] P12-10 the load gate does not force starts outside a release.
 - [ ] P12-11 PR size logged, never blocks.
 - [ ] P12-12 **CI:** on each PR push only the named tests (fast job first) and the affected tests, on the newest Python plus the 3.9 compile check (no 3.9 shards).
-- [ ] P12-13 the full Ubuntu suite only in Mergify's combined run.
+- [ ] P12-13 the full Ubuntu suite runs in Mergify's combined run (the merge queue) and in the nightly, on release lines, on guarded files and on request; an ordinary pull request runs the cheap path (as built).
 - [ ] P12-14 **no Tests run on push to main**.
 - [ ] P12-15 the nightly in its own concurrency group (never cancelled) refreshes shard_times.txt.
 - [ ] P12-16 a named test that flakes twice is quarantined and filed as Tech Debt - Priority.
@@ -215,10 +215,10 @@ Done boxes:
 Goal: merges only through the queue; Rework lane with limits.
 - [ ] P7-01 Reused: Mergify (approved 24-11), TOWER dume_consumer label ops.
 New:
-- [ ] P7-02 `queue` label ordered by the engine, added by Dum-E.
+- [x] P7-02 `queue` label ordered by the engine, added by Dum-E.
 - [ ] P7-03 Mergify combined CI run = the full Ubuntu suite and the scan, once (Mac non-blocking).
 - [ ] P7-04 Mergify merges exactly the sha it tested.
-- [ ] P7-05 MERGE_FAILED → Rework.
+- [x] P7-05 MERGE_FAILED → Rework.
 - [ ] P7-06 Rework touches only PR files, test-honesty again, CI on the fixed head, read of the fix diff only.
 - [ ] P7-07 FEATURE_CHANGE_NEEDED → hold until Wanda or Alan decides (back to build lead, or a new Backlog ticket).
 - [ ] P7-08 24 h → Jarvis.

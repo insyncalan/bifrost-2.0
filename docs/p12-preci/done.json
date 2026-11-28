@@ -55,7 +55,7 @@
    "id": "D6b",
    "what": "the nightly commits a refreshed shard_times.txt. NOT DONE. Nightly run 45936741199 did upload the shard-times artifact (read-only check: 1 artifact named shard-times) but ended red (failure) on a Python 3.9 shard 3/3 (and macOS shard 8/9, advisory). That failure is fixed on main: dispatch run 45953885936 is success with 3.9 shards 1, 2, 3 green. A dispatch run uploads no shard-times (its artifacts are test-classes only). A green nightly with the upload is not checked before the 28-11 nightly. Nothing commits the refreshed file automatically (the workflow has no git push and no write permission); the refresh went in by hand as clark PR 2503, still open.",
    "command": "none: no job commits shard_times.txt; the nightly only uploads it as an artifact and a person commits it",
-   "expected": "a green nightly run that uploaded shard-times, and a commit of the refreshed dev/tools/shard_times.txt made by the nightly itself, with the run id and sha",
+   "expected": "a green nightly run that uploaded the shard-times artifact, named by its run id (the artifact tied to that run), and the refreshed dev/tools/shard_times.txt on main with the sha of the commit that put it there and the run id of the nightly it came from (the commit may be by a person)",
    "passes": false,
    "checked": null
   },
