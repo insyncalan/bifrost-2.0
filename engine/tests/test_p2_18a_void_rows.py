@@ -3,7 +3,7 @@ events PR_CLOSED_UNMERGED, SCOPE_CHANGE (renamed from SCOPE_CHANGED; the old eng
 RELEASE_PULLED_BACK_TO_PRERELEASE (renamed from RELEASE_PULLED_BACK).
 Flag: `done_void` lives IN THE STATE as a row effect ({"done_void": True}, the old flag of common.py done_void); the effect key is added to rowcheck TRANS_EFFECT in the build PR.
 BODY_CHANGED on 5 and 6 is a T04-style row (state stays, effect done_void), NOT BODY_CHANGED_IN_FLIGHT (T14).
-SCOPE_CHANGE: 1 -> 0 (T04 style); stages 2, 3, 4 escalate with no reset (T14 style); 5 and 6 stay with done_void. Stage 0 and 4R are not pinned.
+SCOPE_CHANGE: 1 -> 0 (T04 style); stages 2, 3, 4 escalate with no reset (T14 style); 5 and 6 stay with done_void. Stage 0: no change (already Backlog); 4R: like stage 4 (escalate, no reset). Both ruled by the PM (28-11 15:49), the design has no 4R.
 PR_CLOSED_UNMERGED: stages 3 and 4 -> 2 and clear scan, checks, approval (the T29 clear list, branch kept: no branch effect); stage 2 stays and is listed; stages 0, 1, 5, 6 have no row.
 ISSUE_REOPENED and RELEASE_PULLED_BACK_TO_PRERELEASE: from 6, state stays and the row is listed (mapping line 72).
 The events come from the collector or Dum-E only (actor condition, as the signer rows of test_p2_18a_actor): a wrong role is refused.
@@ -70,6 +70,14 @@ class TestVoidRows(unittest.TestCase):
             with self.subTest(frm=frm):
                 got = self.go(frm, "SCOPE_CHANGE")
                 self.assertEqual((got["state"], got["effects"]), (st(frm, work="escalated"), ESCALATE))
+
+    def test_scope_change_in_backlog_changes_nothing_ruled_by_the_pm(self):
+        got = self.go("0", "SCOPE_CHANGE")
+        self.assertEqual((got["state"], got["effects"]), (st("0"), {}))
+
+    def test_scope_change_in_4r_escalates_like_stage_4_ruled_by_the_pm(self):
+        got = self.go("4R", "SCOPE_CHANGE")
+        self.assertEqual((got["state"], got["effects"]), (st("4R", work="escalated"), ESCALATE))
 
     def test_scope_change_on_merged_and_released_stays_and_flags_done_void(self):
         for frm in ("5", "6"):
