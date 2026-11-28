@@ -105,6 +105,34 @@ class P10D8Cli(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.out)), ["panel.json", "release.json"])
         self.assertEqual(self.check().returncode, 0)
 
+    def test_build_without_db_or_out_prints_usage_and_exits_2(self):
+        p = self.run_script(BUILD, "--db", self.db)
+        self.assertEqual(p.returncode, 2)
+        self.assertTrue(p.stdout.startswith("usage: views_build.py"), p.stdout)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_build_on_an_unreadable_ledger_prints_not_checked_and_exits_2(self):
+        missing = os.path.join(self.tmp.name, "no_such_dir", "x.db")
+        p = self.run_script(BUILD, "--db", missing, "--out", self.out)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertTrue(p.stdout.startswith("NOT CHECKED: ledger unreadable"), p.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "release.json")))
+
+    def test_check_exits_1_and_prints_fail_older_than_600_s_for_a_stale_view(self):
+        self.build()
+        path = os.path.join(self.out, "release.json")
+        with open(path) as f:
+            doc = json.load(f)
+        doc["at"] = doc["at"] - 3600
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        p = self.check()
+        self.assertEqual(p.returncode, 1, p.stdout)
+        first = p.stdout.splitlines()[0]
+        self.assertEqual(first.split()[:2], ["release", "FAIL"], p.stdout)
+        self.assertIn("older than 600 s", first)
+        self.assertEqual(p.stdout.splitlines()[1].split()[:2], ["panel", "OK"])
+
 
 if __name__ == "__main__":
     unittest.main()
