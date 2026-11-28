@@ -75,7 +75,7 @@ class Collector:
         self.fixes = set()         # (ticket, fixed head) already recorded as REWORK_FIX_RECORDED
         self.pr_head = {}          # PR number -> the newest head sha seen for it (a Mergify comment does not name the head)
         self.is_read = False       # the item being ingested is a REST read (delivery "rest:<n>")
-        self.is_hourly = False     # ... and it is the hourly open-PR read (rest_pr_item(hourly=True), set by live_reads.mergeable_items); a conflict read (P7-12) is not
+        self.is_hourly = False     # ... and it is the hourly open-PR read: today the one caller of rest_pr_item(hourly=True) is the dirty branch of live_reads.mergeable_items (queued PRs only), so the head fact fires for dirty queued PRs only; dume_pr_item (P7-12 conflict reads) never sets it
 
     # ---- state for the store to keep ----
     def state(self):
