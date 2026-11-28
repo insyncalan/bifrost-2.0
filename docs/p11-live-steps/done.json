@@ -558,6 +558,14 @@
    "expected": "Ran 2 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "S45",
+   "what": "b1-preflight: checks that are only NOT CHECKED give exit 2, never 0; check 7 follows the command's exit code and its dry line; check 10 follows the b5-check exit code and needs a row count; check 12 needs the OPEN word in the status column; every flag of the not-given lists is needed; a unittest run with exit 1 but no FAILED line is NOT CHECKED",
+   "command": "cd engine && python3 -m unittest tests.test_p11_b1_script -k test_not_checked_checks_alone -k test_check_7_exit_code -k test_unittest_state_exit_1 -k test_check_10_follows -k test_check_12_a_closed -k test_every_flag",
+   "expected": "Ran 6 tests, OK, 0 failures, 0 errors",
+   "passes": false,
+   "checked": null
   }
  ]
 }

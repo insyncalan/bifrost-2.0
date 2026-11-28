@@ -130,6 +130,8 @@ class B1Preflight(Base):
         self.ledger.unlink()
         code, states, out = self.run_b1("--run")
         self.assertEqual((code, states), (2, {}), out)
+        self.assertIn("refused", out)
+        self.assertIn("ledger.db", out)
 
     def test_check_1_a_missing_tool_file_fails(self):
         (self.repo / "docs/p11-cutover/steps.md").unlink()
@@ -299,6 +301,66 @@ class B1Preflight(Base):
     def test_the_command_has_no_apply_flag(self):
         code, _, _ = self.run_b1("--apply")
         self.assertEqual(code, 2)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = self.tool.main(["b1-preflight", "--repo", str(self.repo), "--work", str(self.work), "--apply"])
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments: --apply", err.getvalue())
+        self.assertNotIn("invalid choice", err.getvalue())
+
+
+STUB_CUTOVER_EXIT = """import json, sys
+n = len(json.load(open(sys.argv[2])))
+{line}sys.exit({code})
+"""
+
+
+class B1Review(Base):
+    def stub7(self, code, dry=True):
+        line = 'print("dry run: %d rows, 0 refused, nothing written" % n)\n' if dry else 'print("something else")\n'
+        self.put("engine/bifrost/cutover.py", STUB_CUTOVER_EXIT.format(line=line, code=code))
+
+    def test_check_7_exit_code_and_dry_line_both_decide(self):
+        for code, dry, want in ((0, True, "PASS"), (1, True, "FAIL"), (2, True, "NOT CHECKED"), (1, False, "FAIL"), (2, False, "NOT CHECKED"), (0, False, "NOT CHECKED")):
+            self.stub7(code, dry)
+            self.only(7, want)
+
+    def test_unittest_state_exit_1_counts_as_failed_only_with_the_word_FAILED(self):
+        st = self.tool._unittest_state
+        self.assertEqual(st((1, "", "Ran 2 tests in 0.1s\n\nFAILED (failures=1)\n"))[0], "FAIL")
+        self.assertEqual(st((1, "", "Traceback\nImportError: x\n"))[0], "NOT CHECKED")
+        self.assertEqual(st((1, "", "Ran 2 tests in 0.1s\n\nOK\n"))[0], "NOT CHECKED")
+        self.assertEqual(st((2, "", "FAILED\n"))[0], "NOT CHECKED")
+        self.assertEqual(st(None)[0], "NOT CHECKED")
+
+    def test_check_10_follows_the_b5_check_exit_code_and_needs_a_row_count(self):
+        for code, want in ((0, "PASS"), (1, "FAIL"), (2, "NOT CHECKED")):
+            with mock.patch.object(self.tool, "b5_check", lambda ns, c=code: c):
+                self.only(10, want)
+        self.count.unlink()
+        self.only(10, "NOT CHECKED")
+
+    def test_check_12_a_closed_line_that_says_open_in_its_text_fails(self):
+        self.put("docs/implementation-plan.md", "Open question P11-Q1 | OPEN | a\nOpen question P11-Q2 | CLOSED | was OPEN until the 5th\n")
+        self.only(12, "FAIL")
+        self.put("docs/implementation-plan.md", "Open question P11-Q1 | OPEN | a\nOpen question P11-Q2 | OPEN | b\n")
+        self.only(12, "PASS")
+
+    def test_every_flag_of_every_want_list_is_needed(self):
+        full = {"--drift-log": self.drift, "--runs": self.runs, "--until": "2026-11-07", "--count-file": self.count, "--wrapper": self.repo / "hourly.sh"}
+        for n, flags in ((3, ("--drift-log", "--runs")), (4, ("--drift-log", "--runs", "--until")), (6, ("--wrapper",)), (11, ("--count-file",))):
+            for gone in flags:
+                args = ["b1-preflight", "--repo", self.repo, "--work", self.work]
+                for k, v in full.items():
+                    if k != gone:
+                        args += [k, v]
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    self.tool.main([str(x) for x in args])
+                states = {int(m): s for s, m in LINE.findall(out.getvalue())}
+                self.assertEqual(states.get(n), "NOT CHECKED", (n, gone, out.getvalue(), err.getvalue()))
+                line = [x for x in out.getvalue().splitlines() if x.startswith("NOT CHECKED %d " % n)][0]
+                self.assertIn("not given: " + gone, line)
 
 
 if __name__ == "__main__":
