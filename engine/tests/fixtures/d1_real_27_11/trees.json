@@ -1,5 +1,0 @@
-{"source": "git rev-parse <sha>^{tree} in the clark clone ~/dev.env/clark (remote origin = insyncalan/clark), after git fetch origin refs/pull/2510/head and refs/pull/2518/head (read-only fetch); run by Cap 27-11 17:04 Dubai",
- "trees": {"cdaca924bdfee0f704b9bc0fe0680f66c2eb390c": "95fa41b53b95fad9cb1148f71d3a6f43bfbf08a4",
-           "0e3ea802": "334c4f9bb453575174833b12482e80d38cde7c86",
-           "3c797b05": "95fa41b53b95fad9cb1148f71d3a6f43bfbf08a4",
-           "d7648cf0": "334c4f9bb453575174833b12482e80d38cde7c86"}}

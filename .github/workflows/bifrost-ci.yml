@@ -25,5 +25,5 @@ jobs:
       - name: Install xstate
         run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: engine/xstate
-      - name: Smoke (runs the engine suite once, the route test and the diagram check)
-        run: bash engine/smoke.sh
+      - name: Engine tests (standard library, run_tests.py)
+        run: python3 engine/run_tests.py
