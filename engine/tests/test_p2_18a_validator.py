@@ -255,6 +255,37 @@ class TestRowValidator(unittest.TestCase):
             p.mkdir()
             self.assertEqual(rowcheck.check_file(p), ["qa.json: cannot be read"])
 
+    def test_sweep_rung_without_hour_is_one_missing_key_line(self):
+        b = copy.deepcopy(SWEEP)
+        del b["rungs"][1]["hour"]
+        problems = rowcheck.check_sweep(b, "sweep.json")
+        self.assertEqual(problems, [f"sweep.json: row 2 (stage {b['rungs'][1]['stage']} hour None): missing key hour"])
+
+    def test_empty_row_id_is_labelled_by_position(self):
+        b = copy.deepcopy(TRANS)
+        b["rows"][1]["id"] = ""
+        b["rows"][1]["zap"] = 1
+        self.assertEqual(rowcheck.check_transitions(b, "transitions.json"), ['transitions.json: row 2: unknown key "zap"'])
+
+    def test_sweep_hour_object_problem_names_hour(self):
+        b = copy.deepcopy(SWEEP)
+        i = next(i for i, r in enumerate(b["rungs"]) if isinstance(r["hour"], dict))
+        r = b["rungs"][i]
+        del r["hour"]["from"]
+        where = f"row {i + 1} (stage {r['stage']} hour from None)"
+        self.assertEqual(rowcheck.check_sweep(b, "sweep.json"), [f"sweep.json: {where}: hour: missing key from"])
+
+    def test_unknown_key_is_not_ascii_escaped(self):
+        b = copy.deepcopy(QA)
+        b["\u00e9"] = 1
+        self.assertEqual(rowcheck.check_qa(b, "qa.json"), ['qa.json: unknown key "\u00e9"'])
+        b = copy.deepcopy(TRANS)
+        b["rows"][0]["when"] = {"\u00e9": 1}
+        b["rows"][0]["effect"] = {"\u00e9": 1}
+        out = rowcheck.check_transitions(b, "transitions.json")
+        self.assertTrue(any(l.endswith('when: unknown key "\u00e9"') for l in out), out)
+        self.assertTrue(any(l.endswith('effect: unknown key "\u00e9"') for l in out), out)
+
 
 if __name__ == "__main__":
     unittest.main()

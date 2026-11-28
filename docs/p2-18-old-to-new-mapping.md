@@ -273,7 +273,7 @@ Each key of each file in `engine/rulesets/` and its new home. Row ids T## are in
 Each step adds a row, a field or a small function. Nothing existing is edited except where stated. All depend on the transition list staying one file.
 
 1. A row validator for `rules/transitions.json` and `engine/rules/sweep.json`/`qa.json` (strict keys and types, one-line refusal), plus its test. Home of old `gate_files_why`, `KEYS`, `validate` (Table 1 Section 4).
-2. An `actor` condition on the rows that need a signer, using the existing `when: {actor: [...]}` (`transitions.mjs:19-21`); the list comes from the old `EVENT_SIGNERS` and the gate files' `signed_by_roles`, mapped to the ledger roles. Add a `PICKUP_REQUESTED` row (open question in `tests/test_p2_pickup_06_08.py:3-4`).
+2. An `actor` condition on the rows that need a signer, using the existing `when: {actor: [...]}` (`transitions.mjs:19-21`); the list comes from the old `EVENT_SIGNERS` and the gate files' `signed_by_roles`, mapped to the ledger roles. No `PICKUP_REQUESTED` row: the pickup move is BUILD_ENTRY_CHECKED (plan P2-10, ruling 27-11 19:54; `tests/test_p2_pickup_06_08.py:3-4,44`).
 3. A row that clears `work: escalated` (the old LOOP_RESOLVED; roles from `rulesets.py:25` `LOOP_RESOLVERS`).
 4. Count QA fails as a Build round (`build.py:26` `ROUND_KINDS` plus `QA_FAILED`), and move the cap 3 and the other caps (READ 2, merge refusals 2) into the sweep or qa rules file.
 5. Rows for events the old gates voided and the new list lacks: PR closed unmerged, scope change, body change on Merged and Released (flag `done_void`), identical patch, issue reopened, release pulled back.
