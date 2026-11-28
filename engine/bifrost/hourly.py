@@ -51,7 +51,8 @@ def _select_name(v):
 
 
 class Transport:
-    def __init__(self, http, token, repos, owner, project, state, plan_repo=None, now=time.time, project_token=None, dume_get=None):
+    def __init__(self, http, token, repos, owner, project, state, plan_repo=None, now=time.time, project_token=None, dume_get=None, head_feed=False):
+        self.head_feed = head_feed      # opt-in (--head-feed): the open-PR list also feeds live_reads.head_items; the last heads are kept in state["heads"]
         self.dume_get = dume_get      # opt-in: dume_get(repo, n) -> the Dum-E pr.get detail, read in place of REST pulls/N for the mergeable state
         self.http, self.repos, self.owner, self.project, self.state, self.now = http, repos, owner, project, state, now      # now: the clock of the retry of an owed merge
         self.plan_repo = plan_repo or owner + "/clark-plan"      # a ledger row N is clark-plan #N: an issue of another repo has no row (Parker 27-11)
@@ -245,14 +246,19 @@ class Transport:
         hour = int(since) // 3600
         facts = self._merges(facts)
         un = self.state.setdefault("unknown", {})
+        saved, new_heads = self.state.get("heads"), {}
         for repo in self.repos:
             prs = self._open_prs(repo)
             if prs is None:
                 return None      # the open-PR list could not be read in full: the whole GitHub read is NOT CHECKED this hour
-            got = live_reads.mergeable_items(self.poller, repo, prs, hour, un.setdefault(repo, {}), dume_get=self.dume_get)
             c = Collector(facts.append)
+            if self.head_feed:
+                new_heads[repo] = live_reads.head_items(c, repo, prs, saved.get(repo) if isinstance(saved, dict) else None)["heads"]
+            got = live_reads.mergeable_items(self.poller, repo, prs, hour, un.setdefault(repo, {}), dume_get=self.dume_get)
             for item in got["items"]:
                 c.ingest(item)
+        if self.head_feed:
+            self.state["heads"] = new_heads      # only when every list was read
         return github_lines.handed_on(facts)
 
 
@@ -334,6 +340,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transpo
     ap.add_argument("--keeper-rows", default=None, help="`ledger.py list --json` output of the old ledger, refreshed hourly by the owner (older than 2 hours = NOT CHECKED); without it the shadow compare is NOT CHECKED")
     ap.add_argument("--feed", action="store_true", help="make the shadow ledger follow the --keeper-rows file (bifrost.feed): off by default")
     ap.add_argument("--dume-conflicts", action="store_true", help="read the mergeable state of a queued PR through Dum-E (pr.get) instead of REST pulls/N: off by default")
+    ap.add_argument("--head-feed", action="store_true", help="feed every open PR of the list to the collector so a moved head is PR_HEAD_CHANGED; the last heads are kept in the state file: off by default")
     ap.add_argument("--after-outage", action="store_true", help="read GitHub from the beginning, once, with no saved ETags")
     try:
         a = ap.parse_args(argv)
@@ -356,7 +363,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transpo
     if a.dume_conflicts:      # opt-in only: the real transport is the `dume` CLI (tick_cli.real_transport), built here and nowhere else
         from . import tick_cli
         dume_get = dume_pr_getter((make_dume_transport or (lambda: tick_cli.real_transport))())
-    tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now, project_token=project_token, **({"dume_get": dume_get} if dume_get else {}))
+    tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now, project_token=project_token, head_feed=a.head_feed, **({"dume_get": dume_get} if dume_get else {}))
     with shadow_sink.Sink(a.shadow) as sh:
         emit = sh.emit
         gw = dume.Gateway(a.ledger, now=lambda: int(now()), alert=emit)

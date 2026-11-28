@@ -2,7 +2,7 @@
 EtagPoller / the two board readers. An unread answer is never 'nothing new': it is None or a NOT CHECKED line."""
 from datetime import datetime, timezone
 
-from .collector import QUEUE_LABEL, Collector, NotChecked, dume_pr_item, rest_pr_item
+from .collector import _DRAFT_TITLE, QUEUE_LABEL, Collector, NotChecked, _SHA40, dume_pr_item, rest_pr_item
 
 UNKNOWN_HOURS = 3        # mergeable_state still "unknown" after this many hours: a NOT CHECKED line, never "clean"
 _KINDS = {"PullRequestEvent": "pull_request", "IssuesEvent": "issues", "ReleaseEvent": "release"}
@@ -10,6 +10,34 @@ _KINDS = {"PullRequestEvent": "pull_request", "IssuesEvent": "issues", "ReleaseE
 
 def _queued(pr):
     return pr.get("state") == "open" and any(l.get("name") == QUEUE_LABEL for l in pr.get("labels") or [])
+
+
+def head_items(c, repo, prs, saved):
+    """P9a-14. The open PRs of the list read (prs) are handed to the collector c as rest_pr_item reads, so a PR whose head moved since the saved heads gives PR_HEAD_CHANGED (the collector's rule).
+    Call it BEFORE mergeable_items, on the same c. saved: {"<pr>": sha} of the last hour (anything else is taken as none). A PR that is not open, is merged, or is a merge-queue draft is not read and not kept;
+    a head that is not 40 hex is a NOT CHECKED line and keeps its saved head. -> {"items": the items handed on, "lines": NOT CHECKED lines, "heads": {"<pr>": sha} to save when the whole list was read}."""
+    saved = saved if isinstance(saved, dict) else {}
+    for k, v in saved.items():
+        if str(k).isdigit() and isinstance(v, str) and _SHA40.fullmatch(v):
+            c.pr_head[int(k)] = v
+    items, lines, heads = [], [], {}
+    for pr in prs:
+        n, ref = pr.get("number"), (pr.get("head") or {}).get("ref")
+        if type(n) is not int or n < 1 or pr.get("state") != "open" or pr.get("merged") or pr.get("merged_at"):
+            continue
+        if str(ref or "").startswith("mergify/merge-queue/") and _DRAFT_TITLE.match(str(pr.get("title") or "")):
+            continue
+        sha = (pr.get("head") or {}).get("sha")
+        if not (isinstance(sha, str) and _SHA40.fullmatch(sha)):
+            lines.append({"key": "not-checked:head:%s:%s" % (repo, n), "line": "NOT CHECKED: head of PR %s in %s is not a whole sha, no head check this hour" % (n, repo)})
+            if isinstance(saved.get(str(n)), str) and _SHA40.fullmatch(saved[str(n)]):
+                heads[str(n)] = saved[str(n)]
+            continue
+        item = rest_pr_item(pr)
+        c.ingest(item)
+        items.append(item)
+        heads[str(n)] = sha
+    return {"items": items, "lines": lines, "heads": heads}
 
 
 def mergeable_items(poller, repo, prs, hour, state, dume_get=None):
