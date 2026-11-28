@@ -55,6 +55,13 @@ class Reads(unittest.TestCase):
         h = IssueHttp({1: ("CLOSED", "DUPLICATE"), 2: ("OPEN", None), 4: ("CLOSED", None)}, errors=True)
         self.assertEqual(self.make(h).issue_states(["1", "2", "3", "4", "x"]), {"1": "closed duplicate", "2": "open", "4": "closed no reason"})
 
+    def test_a_non_numeric_ticket_is_not_in_the_query_and_the_digit_ones_are_read(self):
+        h = IssueHttp({12: ("OPEN", None)})
+        self.assertEqual(self.make(h).issue_states(["12", "abc"]), {"12": "open"})
+        q = h.calls[0][3]["query"]
+        self.assertIn("i12:issue(number:12)", q)
+        self.assertNotIn("abc", q)
+
     def test_4_a_read_error_is_none_and_no_tickets_is_no_call(self):
         self.assertIsNone(self.make(IssueHttp(fail=True)).issue_states(["1"]))
         h = IssueHttp()
