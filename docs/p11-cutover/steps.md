@@ -12,7 +12,7 @@ Nothing in this file changes a live box, a cron, the board, a token or the old l
 | # | step | command (from the repo root unless said) | passes when |
 |---|---|---|---|
 | A1 | The shadow clock ran every hour for 7 Dubai days, with no unexplained difference and no failed read | `python3 engine/tools/clean_days_check.py --drift-log DRIFT.jsonl --runs RUNS.jsonl --until YYYY-MM-DD` | exit 0, seven lines, each `"clean": true` |
-| A2 | The import of PR 8 on the Active Sprint list, dry (PR 8 merged first; held) | `cd engine && python3 -m bifrost.cutover LEDGER.db active-sprint.json` (LEDGER.db = the NEW empty Bifrost ledger file of B4; the dry run never opens it; never the snapshot copy, never the tower's live ledger) | exit 0, the count equals the list |
+| A2 | The import of PR 8 on the Active Sprint list, dry (PR 8 merged first; held) | `cd engine && python3 -m bifrost.cutover SCRATCH.db active-sprint.json` | exit 0, the count equals the list |
 | A3 | The rollback drill on a scratch ledger | `cd engine && python3 -m unittest tests.test_p11_clean_days -k test_the_copy_put_back` | Ran 1 test, OK |
 | A4 | The new ledger file agrees with itself | `cd engine && python3 -m bifrost.dume LEDGER.db selfcheck && python3 -m bifrost.dume LEDGER.db verify-backup && python3 -m bifrost.dume LEDGER.db rebuild` | each exit 0 |
 

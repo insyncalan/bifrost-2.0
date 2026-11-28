@@ -1,4 +1,4 @@
-"""P11 B4 and B5 name one ledger file: B4 imports into a NEW EMPTY Bifrost ledger file, B5 (b5-check) runs on that same file.
+"""P11 B4 and B5 name one ledger file: B4 imports into a NEW EMPTY Bifrost ledger file, B5 (b5-check) runs on that same file; A2 and check 7 are a dry run on SCRATCH.db.
 Text checks on docs/p11-cutover/steps.md, docs/p11-live-steps/runbook.md and check 7 of docs/p11-cutover/b1-preflight.md; nothing is read from a box."""
 import unittest
 from pathlib import Path
@@ -29,20 +29,19 @@ class LedgerLines(unittest.TestCase):
             self.assertIn("that same LEDGER.db of B4", r)
             self.assertIn("count", r)
 
-    def test_a2_does_not_use_a_scratch_db(self):
+    def test_a2_is_a_dry_run_on_scratch_db(self):
         a2 = row(STEPS, "A2")
-        self.assertNotIn("SCRATCH.db", a2)
-        self.assertIn("NEW empty Bifrost ledger file of B4", a2)
+        self.assertIn("python3 -m bifrost.cutover SCRATCH.db active-sprint.json", a2)
+        self.assertNotIn("LEDGER.db", a2)
 
-    def test_preflight_check_7_names_the_ledger_file_for_a2(self):
+    def test_preflight_check_7_names_scratch_db_for_a2(self):
         part = PREFLIGHT.split("## Checks", 1)[1].split("\n## ", 1)[0]
         hit = [l for l in part.splitlines() if l.startswith("7. (A2) ")]
         self.assertEqual(len(hit), 1, hit)
         c7 = hit[0]
-        self.assertIn("python3 -m bifrost.cutover LEDGER.db active-sprint.json", c7)
-        self.assertNotIn("SCRATCH.db", c7)
-        self.assertIn("NEW empty Bifrost ledger file of B4", c7)
-        self.assertIn("never the snapshot copy", c7)
+        self.assertIn("python3 -m bifrost.cutover SCRATCH.db active-sprint.json", c7)
+        self.assertNotIn("LEDGER.db", c7)
+        self.assertIn("The dry run never opens the ledger", c7)
 
 
 if __name__ == "__main__":
