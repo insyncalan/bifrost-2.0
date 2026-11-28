@@ -317,14 +317,14 @@ Open question P11-Q1 | OPEN | owner of the ruling: the coordination lead, then t
 - (d) "Old 5 and 6 both -> 4" has no written source (head-role read of #90, 16:36: bifrost-lite-proposal says 5 Ready to merge, 6 Merged). A source must be written before cutover.
 - NOT CHECKED: ~40 test files that pin importer values; cutover.py; live rows already imported with the 24-11 numbers.
 
-Open question P11-Q2 | OPEN | owner of the ruling: the plan owner | open question, not a build
+Open question P11-Q2 | ANSWERED | owner of the ruling: the plan owner | open question, not a build
 - Question: Active Sprint import starts every ticket at stage 0 although 7 of the 33 Active Sprint rows are old Merge ready / Merged / Released. Facts from the plan owner 27-11 17:15, NOT re-measured here: 7 of the 33 rows are old Merge ready, Merged or Released; the import (`bifrost.cutover`, docs/p11-cutover/steps.md B4) writes all of them at stage 0.
 - What the code does (read 27-11 on origin/main): `bifrost/cutover.py` is NOT on main (it is in PR 8, held; steps.md line 45), so what it does with the stage of an imported row is NOT CHECKED. The plan text says stage 0 (P11-01 "no old-stage mapping", P11-03 "every Active Sprint item starts at 0 Backlog"). For comparison, the code on main that does read the old stage: importer.py:50 `stage_now` (24-11 numbering, deleted by PR 8) and seed.py:34 `STAGE_MAP` (old 5,6 -> 4, 7 -> 5, 8 -> 6; shadow ledger only). By that map the 7 rows would land at 4, 5 or 6 by their old column.
 - (a) Keep all at stage 0 and let the stage-0 lint / ruling cycle run again for the 7.
 - (b) Import the old stage with the 24-11 numbering (new 4 Ready to Merge, 5 Merged, 6 Released), with a test first.
 - (c) Close or merge-check those 7 by hand before the import.
 - Recommendation (a recommendation, not a ruling): (c), then (a) for what remains, so no row restarts the cycle after it is already merged or released. NOT CHECKED: the 7 rows themselves; whether the 24-11 numbering equals the ledger's (see P11-Q1).
-- Owner: the plan owner. Ruling: none yet.
+- Owner: the plan owner. Ruling: the owner 28-11 ~11:00, on the question, reply "keep at stage 0 (recommended)" (relayed by the coordination lead, then the Head 13:12): the 7 old-merged Active Sprint rows stay at stage 0; P11-03 stands (option a; the recommendation above is superseded by this ruling).
 
 ## Cut from the plan (design, "Not in Bifrost 2.0")
 Engine shadow run and cutover rehearsal (the P8 D8 release-cut rehearsal with a non-v tag is the one exception, ruling 27-11: it writes a real `rehearsal-<n>` ref and a real draft release, only publish is blocked, no done.json tick by the builder); nightly mutation sweeps and oracle; hostile tests on every read; the Mac 10-times repeat job; done-checks by hand for split rows; a second release suite on the cut commit; Argos screenshots; Python 3.9 test shards; Tests on every push to main.
