@@ -74,6 +74,7 @@ class Collector:
         self.pr_files = {}         # PR number -> the PR's file list, when a read gave it (pull_request.pr_files); the MERGE_FAILED body carries it
         self.fixes = set()         # (ticket, fixed head) already recorded as REWORK_FIX_RECORDED
         self.pr_head = {}          # PR number -> the newest head sha seen for it (a Mergify comment does not name the head)
+        self.is_read = False       # the item being ingested is a REST read (delivery "rest:<n>")
 
     # ---- state for the store to keep ----
     def state(self):
@@ -92,6 +93,7 @@ class Collector:
 
     # ---- input ----
     def ingest(self, item):
+        self.is_read = str(item.get("delivery") or "").startswith("rest:")      # a REST read (rest_pr_item), not a live event
         h = {"pull_request": self._pr, "check_run": self._check, "push": self._push, "issues": self._issue, "release": self._release, "issue_comment": self._comment, "rework_fix": self._rework_fix}.get(item.get("event"))
         if h:
             h(item.get("payload") or {})
@@ -155,6 +157,12 @@ class Collector:
             if ticket:
                 self._put("pr:%s:head:%s" % (n, head), "PR_HEAD_CHANGED", ticket=ticket, head_sha=head, actor=sender, time=dubai(pr.get("updated_at")), evidence=pr.get("html_url"),
                           pr=n, previous_head=_fact(before, "sha"), forced=p.get("forced") is True)
+        if act is None and self.is_read and pr.get("state") == "open" and not pr.get("merged") and not draft and type(n) is int and n > 0 and _fact(head, "sha") and _fact(seen_head, "sha") and seen_head != head:
+            # P9a-13: the hourly read of an open PR shows a head other than the last one seen: the same fact and key as a synchronize (so one event for both). No earlier head: no fact (one head is not a change).
+            ticket = self._row(n, branch, title)
+            if ticket:
+                self._put("pr:%s:head:%s" % (n, head), "PR_HEAD_CHANGED", ticket=ticket, head_sha=head, actor=sender, time=dubai(pr.get("updated_at")), evidence=pr.get("html_url"),
+                          pr=n, previous_head=seen_head, forced=False)
         if act == "ready_for_review":
             # key on the fact: PR + head + the ready time when named (timeline event), else PR + head + how many times it went back to draft (never updated_at,
             # which a later read of the same PR moves)
