@@ -141,6 +141,18 @@ class ReadApiSource(unittest.TestCase):
         self.assertIsInstance(self.events[0]["body"], dict)
         self.assertEqual([e["id"] for e in self.events], sorted(e["id"] for e in self.events))
 
+    def test_two_events_of_one_ticket_keep_their_ledger_order_in_history_and_in_the_newest_value(self):
+        """the builder groups events per ticket in the order the read API gives them (seq order): history lists the moves oldest first, and the PR shown is the newest event's."""
+        extra = dict(next(e for e in self.events if e["ticket"] == "3002" and e["kind"] == "PR_OPENED"), id=10 ** 6, seq=6, stage=4, ts=T0 - 50, body={"kind": "PR_OPENED", "pr": 7777})
+        self.events = self.events + [extra]
+        rel, _ = self.fed(self.vb.build_release, now=T0)
+        row = next(r for v in rel["rels"].values() for r in v if r["id"] == 3002)
+        self.assertEqual((row["pr"], rel["sources"]["3002"]["pr"]), (7777, "PR_OPENED"))
+        pan, _ = self.fed(self.vb.build_panel, now=T0, required=("Tests passed",))
+        hist = pan["tickets"]["3002"]["sections"]["history"]
+        self.assertEqual([h["seq"] for h in hist], [1, 2, 6])
+        self.assertEqual([(h["from"], h["to"]) for h in hist][:2], [("(none)", "0 Backlog"), ("0 Backlog", "3 QA")])
+
 
 if __name__ == "__main__":
     unittest.main()
