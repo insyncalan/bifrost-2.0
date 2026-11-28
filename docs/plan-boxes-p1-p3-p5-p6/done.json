@@ -169,7 +169,7 @@
    "id": "P3-05-x1",
    "what": "retro feed window edges: an escalation at 03:59:59 is in the day that closes at 04:00, one at exactly 04:00 is in the next day; only ESCALATED lines; ledger order; empty day; two days; a repeated id once; Dubai cut not UTC; the tick feed at exactly 04:00",
    "command": "cd engine && python3 -m unittest tests.test_p3_05_gaps",
-   "expected": "Ran 9 tests, OK, 0 failures, 0 errors",
+   "expected": "Ran 11 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; LIMIT: the 05:00 retro cut itself is not pinned, only the 04:00 feed cut"

@@ -1,6 +1,7 @@
 """P3-05 gap tests: the retro feed (bifrost/sweep.py retro_feed, feed_cut; bifrost/tick.py feed) at its window edges.
 Real temp sqlite ledgers, no sleep. LIMIT: the ledger is filled by the Dum-E gateway in the test; the sweep rules that make an ESCALATED are pinned elsewhere (test_p3_sweep)."""
 import datetime
+import hashlib
 import json
 import os
 import sys
@@ -126,6 +127,28 @@ class P305RetroFeedGaps(unittest.TestCase):
         before = self.tick.feed(self.path, CUT - 1, feeds)                                       # one second earlier: the day before, a different file
         self.assertEqual(os.path.basename(before["file"]), "retro-2026-11-27.jsonl")
         self.assertEqual(before["lines"], 0)
+
+    def test_retro_feed_lines_are_written_with_sorted_keys_gaps(self):
+        self.put(CUT - 60, to=["Jarvis", "Wanda"], live=["Jarvis"], hour=8, why="full")
+        self.put(CUT - 30)
+        self.assertEqual(self.feed(CUT)[0], 2)
+        raw = Path(self.out).read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(raw), 2)
+        for line in raw:
+            self.assertEqual(line, json.dumps(json.loads(line), sort_keys=True, ensure_ascii=False))
+            self.assertEqual(list(json.loads(line)), sorted(json.loads(line)))
+
+    def test_tick_feed_second_call_for_the_same_day_writes_nothing_again_gaps(self):
+        feeds = os.path.join(self.dir.name, "feeds")
+        self.put(CUT - 1, to=["Wanda"], why="03:59:59")
+        first = self.tick.feed(self.path, CUT, feeds)
+        self.assertEqual((first["written"], first["lines"]), (True, 1))
+        before = hashlib.md5(Path(first["file"]).read_bytes()).hexdigest()
+        self.put(CUT - 2, to=["Wanda"], why="late arrival for the closed day")
+        again = self.tick.feed(self.path, CUT + 3600, feeds)
+        self.assertEqual(again, {"exit": 0, "file": first["file"], "written": False})
+        self.assertEqual(hashlib.md5(Path(first["file"]).read_bytes()).hexdigest(), before)
+        self.assertEqual(sorted(os.listdir(feeds)), ["retro-2026-11-28.jsonl"])
 
 
 if __name__ == "__main__":
