@@ -101,6 +101,10 @@ class Event(unittest.TestCase):
                     json.dump(f, fh)
                 self.assertEqual(e.main([p]), code)
             self.assertEqual(e.main([os.path.join(d, "none.json")]), 2)
+            for bad in (facts(claim={"owners": [["cap"]]}), facts(files=[["a.py"]])):
+                with open(p, "w") as fh:
+                    json.dump(bad, fh)
+                self.assertEqual(e.main([p]), 2, bad)
 
 
 if __name__ == "__main__":
