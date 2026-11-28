@@ -68,6 +68,13 @@ class Ledger(unittest.TestCase):
         self.assertEqual(self.con.execute("SELECT outside_pipeline FROM event_log WHERE seq = 4").fetchone()[0], 1)
         self.assertEqual(ledger.load_state(self.con, "T1")["state"], "5")
 
+    def test_a_malformed_envelope_inside_an_open_transaction_is_refused_and_logged_not_none(self):
+        self.con.execute("BEGIN")
+        out = ledger.submit(self.con, {"ticket": "T1"})
+        self.con.execute("COMMIT")
+        self.assertEqual(out["status"], "rejected")
+        self.assertEqual((self.count(), self.count("rejected")), (0, 1))
+
     def test_a_role_that_is_not_listed_is_refused_and_logged(self):
         out = ledger.submit(self.con, dict(STREAM[0], role="Someone"))
         self.assertEqual((out["status"], self.count(), self.count("rejected")), ("rejected", 0, 1))
@@ -109,6 +116,10 @@ class Ledger(unittest.TestCase):
         self.assertEqual(ledger.recompute(self.con), [])
         bad = json.dumps({"state": "2", "work": "active", "done_check_failed": False})
         self.con.execute("UPDATE ticket_state SET state = ? WHERE ticket = 'T1'", (bad,))
+        self.assertEqual(len(ledger.recompute(self.con)), 1)
+        self.con.execute("UPDATE ticket_state SET state = ? WHERE ticket = 'T1'", (json.dumps(ledger.load_state(self.con, "T1") | {"state": "3"}),))
+        self.assertEqual(ledger.recompute(self.con), [])
+        self.con.execute("UPDATE ticket_state SET work_state = 'hold', seq = 9 WHERE ticket = 'T1'")      # a column that no longer matches the log is a difference too
         self.assertEqual(len(ledger.recompute(self.con)), 1)
 
     def test_a_wrong_node_version_is_an_engine_error(self):

@@ -43,6 +43,19 @@ class Drift(unittest.TestCase):
         self.assertEqual(drift.run_daily(self.con, {}, [new], "2026-11-28", 5001)["taken_in"], [])
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM inbox").fetchone()[0], 1)
 
+    def test_a_taken_in_event_returns_an_alert_target(self):
+        out = drift.run_daily(self.con, {}, [dict(STREAM[0], source_id="99")], "2026-11-28", 5000)
+        self.assertEqual(out["alerts"], [{"to": ["Wanda"], "event_id": "gh:99"}])
+
+    def test_bad_data_is_listed_as_not_checked_and_never_raises(self):
+        self.con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES ('T8', 1, 7, NULL, 'active', '{}', 1)")
+        board = {"T1": {"status": None}, "T2": None, "T3": "text", "T4": {"status": "0 Backlog"}}
+        events = [{"ticket": "T1"}, "x", None, dict(STREAM[0], source_id="77")]
+        out = drift.run_daily(self.con, board, events, "2026-11-28", 5000)
+        self.assertEqual(sorted(n["item"] for n in out["not_checked"]), ["T1", "T2", "T3", "T8", "github event 0", "github event 1", "github event 2"])
+        self.assertEqual((out["taken_in"], out["board"]), (["gh:77"], "checked"))
+        self.assertEqual(drift.run_daily(self.con, ["x"], 5, "2026-11-28", 5000)["not_checked"][0]["item"], "board")
+
     def test_a_rework_ticket_reads_as_the_rework_status(self):
         self.con.execute("UPDATE ticket_state SET stage = 4, sub_state = 'Rework' WHERE ticket = 'T1'")
         self.assertEqual(drift.ledger_status(self.con)["T1"], "4 Rework")
