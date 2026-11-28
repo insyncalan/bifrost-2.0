@@ -42,13 +42,6 @@ CORRECT = ["correct", "1500", "3", "--reason", "r", "--by", "x"]
 
 
 class TheWords(unittest.TestCase):
-    def test_a_signed_pin_names_its_owner_and_by_if_given(self):
-        for role, by, who in (("Head", None, "owner Head"), ("Human", "w", "owner Human, by w"), ("Head", "w", "owner Head, by w")):
-            with self.subTest(role=role, by=by):
-                t, con = signed(role, by)
-                self.assertEqual(t.refused("Head", {"kind": "PR_SET", "pr": 7}), "the ticket is pinned (%s): unpin it first" % who)
-                self.assertEqual(cli_words(con, SETPR), (1, "REFUSED: row 1500: row 1500 is pinned (%s): unpin it first" % who))
-                self.assertEqual(cli_words(con, CORRECT), (1, "REFUSED: row 1500: row 1500 is pinned (%s): give --pin to re-pin, or unpin it first" % who))
 
 
     def test_the_old_words_are_gone(self):

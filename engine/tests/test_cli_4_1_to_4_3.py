@@ -44,41 +44,6 @@ class Base(unittest.TestCase):
         self.con = new_ticket()
 
 
-class Names(Base):
-    def test_the_six_names_and_the_two_helpers_exist_with_the_old_argument_shape(self):
-        self.assertEqual(set(cli.COMMANDS), {"correct", "unpin", "own", "release", "setpr", "dispose", "verdict", "sizereason"})
-        for argv in (["own", "1500", "cap", "--by", "w"], ["release", "1500", "1.3.9", "--by", "w"], ["sizereason", "1500", "--reason", "big", "--by", "w"],
-                     ["dispose", "1500", "duplicate", "--ref", "12", "--reason", "same", "--by", "w"], ["verdict", "1500", "DONE", "--ref", "f.md", "--by", "w"]):
-            rc, out = run(self.con, *argv)
-            self.assertEqual(rc, 0, out)
-            self.assertTrue(out.startswith("DRY RUN row 1500 "), out)
-
-    def test_dry_run_is_the_default_and_writes_nothing(self):
-        before = self.con.execute("SELECT count(*) FROM events").fetchone()[0]
-        for argv in (["own", "1500", "cap", "--by", "w"], ["release", "1500", "1.3.9", "--by", "w"]):
-            self.assertEqual(run(self.con, *argv)[0], 0)
-        self.assertEqual(self.con.execute("SELECT count(*) FROM events").fetchone()[0], before)
-
-    def test_apply_writes_one_event_and_the_state_follows(self):
-        rc, out = run(self.con, "own", "1500", "cap", "--by", "w", "--apply")
-        self.assertEqual((rc, out.startswith("OK row 1500 own")), (0, True), out)
-        self.assertEqual(ctx(self.con)["owner"], "cap")
-        row = self.con.execute("SELECT event, signed_by FROM events ORDER BY seq DESC LIMIT 1").fetchone()
-        self.assertEqual((json.loads(row[0])["kind"], row[1]), ("OWNER_SET", "Head"))
-
-    def test_exit_codes(self):
-        self.assertEqual(run(self.con, "own", "1500", "nobody", "--by", "w")[0], 1)            # refused
-        self.assertEqual(run(self.con, "own", "9999", "cap", "--by", "w")[0], 1)               # not in the ledger
-        self.assertEqual(run(self.con, "frobnicate", "1500")[0], 1)
-        self.assertEqual(run(self.con, "own", "x", "cap", "--by", "w")[0], 1)
-        rc, out = cli.main(["own", "1500", "cap", "--by", "w", "--db", "/nonexistent-dir/x.db"], out=lambda s: None), None
-        self.assertEqual(rc, 2)
-
-    def test_a_row_that_is_not_a_number_and_unknown_flags_are_refused(self):
-        self.assertIn("unknown flag", run(self.con, "own", "1500", "cap", "--by", "w", "--bogus")[1])
-        self.assertIn("needs a value", run(self.con, "own", "1500", "cap", "--by")[1])
-
-
 @unittest.skipIf(old is None, "the tower copy of ledger_cmds.py is not on this box")
 class SameAsTheOldCommand(Base):
     """The same input to the old plan() and to the new CLI: both refuse, or both accept and make the same change."""

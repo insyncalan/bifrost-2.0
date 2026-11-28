@@ -43,13 +43,6 @@ class Saved(unittest.TestCase):
             con.close()
         self.assertEqual(self.dump(self.f), before)
 
-    def test_the_cli_works_on_a_saved_file_call_after_call(self):
-        con = db.migrate(db.connect(self.f))
-        fill(con)
-        con.close()
-        out = []
-        for a in (["correct", "1500", "3", "--reason", "keep", "--by", "w", "--pin", "--expires", "4000000000", "--apply"], ["unpin", "1500", "--reason", "r", "--by", "w", "--apply"]):
-            self.assertEqual(cli.main(a + ["--db", self.f], engine=XE, out=out.append, now=1_700_100_000), 0, out)
 
     def test_a_file_saved_by_the_earlier_code_gets_only_what_it_lacks(self):
         for upto in (1, 2, 3, 4, 5):
@@ -88,20 +81,8 @@ class PinAgain(unittest.TestCase):
     P = ("correct", "1500", "3", "--reason", "keep", "--by", "w", "--pin", "--expires", "4000000000", "--apply")
     U = ("unpin", "1500", "--reason", "r", "--by", "w", "--apply")
 
-    def test_pin_unpin_pin_is_pinned_and_unpin_again_is_not(self):
-        self.assertIsNotNone(self.run_all(self.P, self.U, self.P)[1]["pinned"])
-        self.assertIsNone(self.run_all(self.P, self.U, self.P, self.U)[1]["pinned"])
 
-    def test_a_real_retry_still_writes_nothing(self):
-        con, s = self.run_all(self.P, self.P, self.P)
-        self.assertEqual(con.execute("SELECT count(*) FROM events WHERE order_ref LIKE 'CLI-%'").fetchone()[0], 1)
-        con, s = self.run_all(self.P, self.U, self.U)
-        self.assertEqual(con.execute("SELECT count(*) FROM events WHERE order_ref LIKE 'CLI-%'").fetchone()[0], 2)
 
-    def test_owner_a_b_a_ends_at_a(self):
-        o = lambda w: ("own", "1500", w, "--by", "x", "--apply")
-        con, s = self.run_all(o("cap"), o("banner"), o("cap"))
-        self.assertEqual(s["owner"], "cap")
 
 
 if __name__ == "__main__":

@@ -261,85 +261,15 @@ class Cli(unittest.TestCase):
         self.addCleanup(Path(f.name).unlink)
         return f.name
 
-    def test_one_argument_too_many_is_refused(self):
-        """C01 (only too few is refused): an extra word is never dropped in silence."""
-        rc, out = self.run_("own", "1500", "cap", "banner", "--by", "w", "--apply")
-        self.assertEqual((rc, out), (1, "REFUSED: expected 2 positional arguments after the row, got 3"))
-        self.assertEqual(self.events(), 1)
-        self.assertEqual(self.run_("own", "1500", "--by", "w")[1], "REFUSED: expected 2 positional arguments after the row, got 1")
-
-    def test_a_flag_is_never_the_value_of_the_flag_before_it(self):
-        """C03 (the next word is the value, whatever it is): `--by --apply` is refused: nobody is called --apply, and the write is not lost either."""
-        rc, out = self.run_("own", "1500", "cap", "--by", "--apply")
-        self.assertEqual((rc, out), (1, "REFUSED: --by needs a value"))
-
-    def test_a_correct_on_a_pinned_row_is_told_of_the_pin_and_who_set_it(self):
-        """C05 (no word of the pin): without --pin the answer names the pin and how to go on, whatever stage was typed."""
-        self.run_("correct", "1500", "0", "--reason", "keep", "--by", "w", "--pin", "--expires", "4000000000", "--apply")
-        self.assertTrue(self.ctx()["pinned"])
-        for st in ("0", "3"):
-            with self.subTest(stage=st):
-                rc, out = self.run_("correct", "1500", st, "--reason", "other", "--by", "x")
-                # moved with 4.4 (Wanda 26-11 07:37): was "REFUSED: row 1500: row 1500 is pinned (by w): give --pin to re-pin, or unpin it first"
-                self.assertEqual((rc, out), (1, "REFUSED: row 1500: row 1500 is pinned (owner Head, by w): give --pin to re-pin, or unpin it first"))
-
-    def test_an_old_pr_that_is_open_is_not_replaced_even_when_the_copy_also_lists_it_closed(self):
-        """C13 (open is not looked at): the refusal says the old PR is open; a reopened PR still in closed_prs is open, not free to replace."""
-        new, old = {"title": "Row 1500: new", "body": ""}, {"title": "Row 1500: old", "body": ""}
-        self.run_("setpr", "1500", "1600", "--by", "w", "--why", "t", "--keeper", self.keeper({"1600": old}), "--apply")
-        self.assertEqual(self.ctx()["ledger_pr"], 1600)
-        for closed in ({}, {"1600": dict(old, merged_at=None)}):
-            with self.subTest(closed=closed):
-                rc, out = self.run_("setpr", "1500", "1601", "--by", "w", "--why", "t", "--keeper", self.keeper({"1600": old, "1601": new}, closed), "--apply")
-                self.assertEqual((rc, out), (1, "REFUSED: row 1500: old PR 1600 is still open: not replaced"))
-                self.assertEqual(self.ctx()["ledger_pr"], 1600)
-
-    def test_an_old_pr_the_copy_does_not_know_is_not_checked_and_not_replaced(self):
-        """C15 (unknown is not looked at)."""
-        self.run_("setpr", "1500", "1600", "--by", "w", "--why", "t", "--keeper", self.keeper({"1600": {"title": "Row 1500: old"}}), "--apply")
-        rc, out = self.run_("setpr", "1500", "1601", "--by", "w", "--why", "t", "--keeper", self.keeper({"1601": {"title": "Row 1500: new"}}), "--apply")
-        self.assertEqual((rc, out), (1, "REFUSED: row 1500: old PR 1600 is not in the Keeper data: NOT CHECKED"))
-        self.assertEqual(self.ctx()["ledger_pr"], 1600)
 
 
-    def test_a_ledger_that_another_writer_holds_is_a_conflict_exit_3(self):
-        """C23 (exit 1, as if refused): 3 means nothing was written and it can be tried again; a refusal is 1."""
-        with tempfile.TemporaryDirectory() as d:
-            p = os.path.join(d, "x.db")
-            mine, other = db.migrate(db.connect(p)), db.connect(p)
-            try:
-                ledger.submit(mine, created(), XE)
-                mine.execute("PRAGMA busy_timeout = 20")
-                other.execute("BEGIN IMMEDIATE")
-                rc, out = self.run_("own", "1500", "cap", "--by", "w", "--apply", con=mine)
-                other.execute("ROLLBACK")
-                self.assertEqual((rc, out), (3, "CONFLICT: row 1500 changed while writing; nothing written, try again (database is locked)"))
-                self.assertEqual(mine.execute("SELECT count(*) FROM events").fetchone()[0], 1)
-                self.assertEqual(self.run_("own", "1500", "cap", "--by", "w", "--apply", con=mine)[0], 0)
-            finally:
-                mine.close()
-                other.close()
 
-    def test_a_row_is_a_number_even_when_the_ledger_holds_the_word(self):
-        """C27 (any word is a row): the first argument is refused for what it is, before the ledger is asked, so a ticket that is not a row is never written by these commands."""
-        ledger.submit(self.con, created("T1", ref="t1"), XE)
-        rc, out = self.run_("own", "T1", "cap", "--by", "w", "--apply")
-        self.assertEqual((rc, out), (1, "REFUSED: first argument must be the row number"))
-        self.assertEqual(self.events(), 2)
 
-    def test_a_write_the_ledger_refuses_is_not_reported_as_done(self):
-        """C29 (any answer but duplicate is OK): the state moved between the dry check and the write, the ledger refuses: REFUSED with its reason, exit 1."""
-        e = Engine(lambda asked: Rejected("moved meanwhile") if len(asked) == 2 else None)
-        rc, out = self.run_("own", "1500", "cap", "--by", "w", "--apply", engine=e)
-        self.assertEqual((rc, out), (1, "REFUSED: row 1500: moved meanwhile"))
-        self.assertEqual((e.asked, self.events()), (["OWNER_SET", "OWNER_SET"], 1))
 
-    def test_a_merged_pr_is_looked_up_among_the_closed_ones(self):
-        """C31 (only the open ones): a PR that is closed and merged can be set; one that is closed and not merged cannot, and is said so."""
-        k = self.keeper({}, {"1700": {"title": "Row 1500: x", "merged_at": "2026-11-01"}, "1701": {"title": "Row 1500: x", "merged_at": None}})
-        self.assertEqual(self.run_("setpr", "1500", "1701", "--by", "w", "--why", "t", "--keeper", k, "--apply"), (1, "REFUSED: row 1500: PR 1701 is closed and not merged"))
-        rc, out = self.run_("setpr", "1500", "1700", "--by", "w", "--why", "t", "--keeper", k, "--apply")
-        self.assertEqual((rc, self.ctx()["ledger_pr"]), (0, 1700), out)
+
+
+
+
 
 
 class Rulesets(unittest.TestCase):

@@ -143,12 +143,6 @@ class OtherPathsIntoFive(unittest.TestCase):
                     self.assertIn("no gate evidence yet", t.s["blocked_by"])          # never (5, None): the import is a fact, not proof
                     self.assertIsNotNone(t.refused("Head", {"kind": "MERGED", "head": H1, "merge_sha": "m" * 40}))
 
-    def test_cli_correct_cannot_type_5(self):
-        t = XT(4)
-        with self.assertRaises(cli.Refused) as e:
-            cli.plan("correct", "T", ["correct", "T", "5"], {"reason": "r", "by": "w", "pin": True, "expires": "1900000000"}, t.s)
-        self.assertIn("stage 5 cannot be typed in", str(e.exception))
-        self.assertEqual(t.stage, 4)
 
     def test_a_pin_keeps_the_derived_stage(self):
         t = XT(4)

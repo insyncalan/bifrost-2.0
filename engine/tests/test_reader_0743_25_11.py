@@ -53,12 +53,6 @@ class Interrupt(unittest.TestCase):
             ledger.rebuild(After(con), XE)
         self.assertFalse(con.in_transaction)
 
-    def test_1_the_cli_does_not_say_that_nothing_was_written(self):
-        con, t = ledger_of()
-        said = []
-        with self.assertRaises(KeyboardInterrupt):
-            cli.main(["own", "7", "banner", "--by", "x", "--apply"], con=After(con), engine=XE, out=said.append, now=t.ts + 900)
-        self.assertEqual(said, [])
 
     def test_1_before_the_commit_nothing_is_there(self):
         con, t = ledger_of()

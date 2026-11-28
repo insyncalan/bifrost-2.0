@@ -116,13 +116,6 @@ class Cli(unittest.TestCase):
         r = ledger.submit(self.con, {"ticket": "1500", "event": {"kind": "CREATED", "hash": "v1", "points": ["AP1"], "author_actor": "pm"}, "signed_by": "Head", "order_ref": "o1", "ts": 100}, XE)
         assert r["status"] == "accepted", r
 
-    def test_cli_141_setpr_without_keeper_data_is_not_checked_exit_1_nothing_written(self):
-        for apply in ((), ("--apply",)):
-            with self.subTest(apply=apply):
-                lines = []
-                rc = cli.main(["setpr", "1500", "1600", "--by", "w", "--why", "t", *apply], con=self.con, engine=XE, out=lines.append, now=1000)
-                self.assertEqual((rc, lines), (1, ["REFUSED: row 1500: Keeper data not given (--keeper FILE), NOT CHECKED"]))
-                self.assertEqual(self.con.execute("SELECT count(*) FROM events").fetchone()[0], 1)
 
     # ------------------------------------------------------------ cli.py:151-152 (Lang tick read 6a3ee89, 9.5 NO; skeptic Lang-tick-skeptic-6a3ee89-26-11.md:13-22)
 
@@ -133,31 +126,7 @@ class Cli(unittest.TestCase):
         self.addCleanup(Path(f.name).unlink)
         return f.name
 
-    def test_cli_152_setpr_of_a_pr_the_keeper_data_does_not_hold_is_not_checked_exit_1_nothing_written(self):
-        """The Keeper data is read and holds other PRs, never 1600 (not open, not closed): the PR was not checked. Exit 1, the exact NOT CHECKED line,
-        no event, the row's pr unchanged; never 'OK row 1500 setpr: pr None -> 1600' (Lang's mutant: the missing PR taken as a merged PR that names the row)."""
-        other = {"title": "Row 1500: other", "body": "", "merged_at": "2026-11-25T10:00:00Z"}
-        for open_prs, closed_prs in (({}, {}), ({"1601": other}, {}), ({}, {"1602": other}), ({"1601": other}, {"1602": other})):
-            for apply in ((), ("--apply",)):
-                with self.subTest(open_prs=sorted(open_prs), closed_prs=sorted(closed_prs), apply=apply):
-                    lines = []
-                    rc = cli.main(["setpr", "1500", "1600", "--by", "w", "--reason", "t", "--keeper", self.keeper(open_prs, closed_prs), *apply],
-                                  con=self.con, engine=XE, out=lines.append, now=1000)
-                    self.assertEqual((rc, lines), (1, ["REFUSED: row 1500: PR 1600 is not in the Keeper data (open_prs/closed_prs): NOT CHECKED"]))
-                    self.assertEqual(self.con.execute("SELECT count(*) FROM events").fetchone()[0], 1)
-                    self.assertIsNone(view(ledger.load_state(self.con, "1500"))["ledger_pr"])
-                    for x in lines:
-                        self.assertIsNone(SAID_OF_A_CHECK_THAT_RAN.search(x), x)
 
-    def test_cli_152_the_same_command_with_the_pr_in_the_keeper_data_is_written(self):
-        """The control: the refusal above comes from the missing PR alone; the same command with PR 1600 merged in closed_prs writes PR_SET."""
-        merged = {"title": "Row 1500: done", "body": "", "merged_at": "2026-11-25T10:00:00Z"}
-        lines = []
-        rc = cli.main(["setpr", "1500", "1600", "--by", "w", "--reason", "t", "--keeper", self.keeper({}, {"1600": merged}), "--apply"],
-                      con=self.con, engine=XE, out=lines.append, now=1000)
-        self.assertEqual((rc, lines), (0, ["OK row 1500 setpr: pr None -> 1600"]))
-        self.assertEqual(self.con.execute("SELECT count(*) FROM events").fetchone()[0], 2)
-        self.assertEqual(view(ledger.load_state(self.con, "1500"))["ledger_pr"], 1600)
 
 
 if __name__ == "__main__":

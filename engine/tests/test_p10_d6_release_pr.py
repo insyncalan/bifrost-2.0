@@ -1,5 +1,5 @@
 """P10 D6: release and pr of a release.json row come from the events the real writers make, newest wins, and a row with no such event says "not checked" (never a guessed value).
-Writers used, not hand-made dicts: bifrost.cli.plan (the body of the legacy OWNER_SET / RELEASE_SET / PR_SET: `release`, `pr`), bifrost.github_lines.envelope of a bifrost.collector.Collector line
+Writers used, not hand-made dicts: the legacy RELEASE_SET / PR_SET bodies (`release`, `pr`; the first from bifrost.cli.plan, the second built by hand: setpr is retired), bifrost.github_lines.envelope of a bifrost.collector.Collector line
 (READY_FOR_QA, PR_REVERTED: body.pr), all sent through dume.Gateway.append. Temp files only; no network.
 Run: cd engine && python3 -m unittest tests.test_p10_d6_release_pr"""
 import datetime
@@ -41,15 +41,16 @@ class D6(unittest.TestCase):
         self.assertEqual(got["status"], "accepted", got)
 
     def legacy(self, ticket, cmd, value, **o):
-        """the body the command line writes (cli.plan), sent through the gateway"""
-        ev, _ = self.cli.plan(cmd, ticket, ["", "", value], dict(by="head", reason="r", **o), dict(CTX))
+        """the body of the legacy event, sent through the gateway (release: what cli.plan writes; setpr is retired in the CLI, so its PR_SET body is built here)"""
+        if cmd == "release":
+            ev, _ = self.cli.plan(cmd, ticket, ["", "", value], dict(by="head", reason="r", **o), dict(CTX))
+        else:
+            ev = {"kind": "PR_SET", "pr": int(value), "reason": "r", "by": "head"}
         self.send(ticket, "%s-%s-%s" % (ticket, cmd, self.n.get(ticket, 0)), ev)
         return ev
 
     def set_pr(self, ticket, n):
-        with open(self.keeper, "w") as f:
-            json.dump({"open_prs": {str(n): {"title": "row %s fix" % ticket, "body": ""}}, "closed_prs": {}}, f)
-        return self.legacy(ticket, "setpr", str(n), keeper=self.keeper)
+        return self.legacy(ticket, "setpr", str(n))
 
     def collector_pr(self, ticket, pr, head=SHA, action="ready_for_review"):
         when = datetime.datetime.fromtimestamp(T0 + 100_000 - 60, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

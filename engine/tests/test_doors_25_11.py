@@ -223,29 +223,8 @@ class TheCliComparesAsTheMachineCuts(unittest.TestCase):
         code = cli.main(["sizereason", "1500", "--reason", reason, "--by", "w", "--apply"], con=con, engine=XE, out=out.append, now=now)
         return code, out[0]
 
-    def test_the_same_command_again_is_already_applied_whatever_the_text(self):
-        for n, reason in enumerate(self.REASONS):
-            con = put(db.migrate(db.connect()), XT(3), "1500")
-            self.assertEqual(self.run_(con, reason, 1_700_100_000)[0], 0, n)
-            code, out = self.run_(con, reason, 1_700_100_100)
-            self.assertEqual((code, "already applied" in out), (0, True), (n, out))
-            self.assertEqual(con.execute("SELECT count(*) FROM events WHERE order_ref LIKE 'CLI-%'").fetchone()[0], 1, n)
-            con.execute("SELECT 1")
 
-    def test_what_the_dry_run_shows_is_what_is_written(self):
-        for reason in self.REASONS:
-            con = put(db.migrate(db.connect()), XT(3), "1500")
-            out = []
-            cli.main(["sizereason", "1500", "--reason", reason, "--by", "w"], con=con, engine=XE, out=out.append, now=1_700_100_000)
-            self.run_(con, reason, 1_700_100_000)
-            self.assertIn("-> %s (by w" % ctx(con, "1500")["size_reason"], out[0])
 
-    def test_text_that_is_no_text_is_refused_in_the_dry_run_too_and_can_be_printed(self):
-        for extra in ([], ["--apply"]):
-            con = put(db.migrate(db.connect()), XT(3), "1500")
-            out = []
-            self.assertEqual(cli.main(["sizereason", "1500", "--reason", "x" + LONE, "--by", "w"] + extra, con=con, engine=XE, out=out.append, now=1_700_100_000), 1)
-            self.assertIn("REFUSED", out[0].encode("utf-8").decode())
 
 
 class WhatCannotBeStoredIsRejected(unittest.TestCase):

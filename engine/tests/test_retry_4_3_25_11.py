@@ -43,73 +43,10 @@ class D1(unittest.TestCase):
     def ctx(self):
         return json.loads(self.con.execute("SELECT snapshot FROM tickets").fetchone()[0])["context"]
 
-    def test_undone_by_an_event_then_again_is_applied_again_and_a_plain_retry_is_not(self):
-        for name, (argv, undo) in CMDS.items():
-            with self.subTest(name):
-                self.setUp()
-                self.assertEqual(self.cli(argv)[0], 0)
-                held, n = {k: self.ctx()[k] for k in ("owner", "release", "disposition", "verdict", "size_reason", "pinned")}, self.n()
-                rc, out = self.cli(argv)
-                self.assertEqual((rc, self.n(), "already applied" in out), (0, n, True), "a retry")
-                for kind, data in undo:
-                    self.now += 60
-                    self.send("Head", dict(data, kind=kind), f"u{self.now}", self.now)
-                n = self.n()
-                rc, out = self.cli(argv)
-                self.assertEqual((rc, self.n(), "already applied" in out), (0, n + 1, False), out)
-                strip = lambda d: {k: ({a: b for a, b in v.items() if a != "ts"} if isinstance(v, dict) else v) for k, v in d.items()}
-                self.assertEqual(strip({k: self.ctx()[k] for k in held}), strip(held))
 
-    def test_unpin_and_size_reason_clear_the_other_way_round(self):
-        self.send("Head", {"kind": "PIN", "reason": "a", "expires": int(EXP)}, "p1", self.now)
-        u = ["unpin", "1500", "--reason", "u", "--by", "w"]
-        self.assertEqual(self.cli(u)[0], 0)
-        self.send("Head", {"kind": "PIN", "reason": "b", "expires": int(EXP)}, "p2", self.now + 1)
-        self.assertEqual(self.cli(u)[0], 0)
-        self.assertIsNone(self.ctx()["pinned"])
-        self.send("Head", {"kind": "SIZE_REASON", "reason": "x"}, "s1", self.now + 2)
-        c = ["sizereason", "1500", "--clear", "--by", "w"]
-        self.assertEqual(self.cli(c)[0], 0)
-        self.send("Head", {"kind": "SIZE_REASON", "reason": "y"}, "s2", self.now + 3)
-        self.assertEqual(self.cli(c)[0], 0)
-        self.assertIsNone(self.ctx()["size_reason"])
 
-    def test_a_retry_with_something_unrelated_in_between_is_still_a_retry(self):
-        for name, (argv, _) in CMDS.items():
-            self.setUp()
-            self.cli(argv)
-            self.now += 60
-            self.send("FDE", {"kind": "ACTIVITY", "what": "a push"}, f"a{self.now}", self.now)
-            n = self.n()
-            rc, out = self.cli(argv)
-            self.assertEqual((rc, self.n(), "already applied" in out), (0, n, True), name)
 
-    def test_a_late_write_whose_twin_got_in_first_is_already_applied_or_applied_again_if_that_was_undone(self):
-        argv, undo = CMDS["own"]
-        for undone in (False, True):
-            self.setUp()
-            n, box = self.n(), []
 
-            class Between:
-                versions = XE.versions
-
-                def decide(me, s, by, ev, ts, **k):                                # the dry decide of the CLI: after its read, before its write
-                    if not box:
-                        box.append(1)
-                        self.assertEqual(cli.main(list(argv) + ["--apply"], con=self.con, engine=XE, out=lambda x: None, now=self.now + 1), 0)
-                        if undone:
-                            self.send("Head", dict(undo[0][1], kind=undo[0][0]), "u", self.now + 2)
-                    return XE.decide(s, by, ev, ts, **k)
-            out = []
-            self.assertEqual(cli.main(list(argv) + ["--apply"], con=self.con, engine=Between(), out=out.append, now=self.now + 60), 0)
-            self.assertEqual((self.n(), self.ctx()["owner"], "already applied" in " ".join(out)), (n + (3 if undone else 1), "cap", not undone))
-
-    def test_the_same_pin_with_another_expiry_or_reason_is_a_new_command(self):
-        argv, _ = CMDS["pin"]
-        self.cli(argv)
-        n = self.n()
-        other = argv[:-1] + ["4000000001"]
-        self.assertEqual((self.cli(other)[0], self.n(), self.ctx()["pinned"]["expires"]), (0, n + 1, 4000000001))
 
 
 class Import(unittest.TestCase):

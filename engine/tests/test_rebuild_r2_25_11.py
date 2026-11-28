@@ -326,15 +326,6 @@ class Shown(Case):
         ledger.rebuild(con, XE)
         self.assertEqual((rows(con, "R")[0]["blocked_by"], "no longer folds" in readapi.ticket(con, "R")["blocked_by"]), (None, True))
 
-    def test_the_cli(self):
-        con = db.migrate(db.connect())
-        put(con, "7", 4)
-        seq = raw(con, "7", ("Head", BAD))[0]
-        ledger.rebuild(con, XE)
-        for tail in ([], ["--apply"]):
-            out = []
-            self.assertEqual(cli.main(["own", "7", "cap", "--by", "x", *tail], con, XE, out.append, 1_900_000_000), 1)
-            self.assertEqual(out, ["REFUSED: row 7: " + marks(con, "7")[0]["text"]])
 
     def test_replay_mismatches_names_it_each_time(self):
         con, seq = self.file()

@@ -193,19 +193,6 @@ class Old(unittest.TestCase):
         got = scheduler.run_once(con, u.ts + 10 * 3600, XE)
         self.assertEqual((got.get("frozen"), got["rejected"], got["accepted"] > 0), (["T"], 0, True))
 
-    def test_11_the_cli_works_on_it(self):
-        from bifrost import cli
-        t = XT(6)
-        con = db.migrate(db.connect())
-        for n, (by, ev, ts) in enumerate(t.log):
-            ledger.submit(con, {"ticket": "7", "event": ev, "signed_by": by, "order_ref": f"o{n}", "ts": ts}, XE)
-        s = json.loads(con.execute("SELECT snapshot FROM tickets").fetchone()[0])
-        s["status"], s["error"] = "error", {"message": "x"}
-        con.execute("UPDATE tickets SET snapshot=?", (json.dumps(s),))
-        self.add(con, "Head", {"kind": "MERGED", "head": 12345678, "merge_sha": "m"}, 1)
-        said = []
-        code = cli.main(["own", "7", "banner", "--by", "x", "--apply"], con=con, engine=XE, out=said.append, now=t.ts + 900)
-        self.assertEqual((code, view(ledger.load_state(con, "7"))["owner"]), (0, "banner"), said)
 
 
 if __name__ == "__main__":

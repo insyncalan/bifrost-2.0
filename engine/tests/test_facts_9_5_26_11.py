@@ -166,37 +166,30 @@ class Cli(Tmp):
     def count(self):
         return self.con.execute("SELECT count(*) FROM events").fetchone()[0]
 
-    def test_cli_75_a_keeper_file_that_is_not_there_is_not_checked(self):
-        k = str(self.dir / "keeper-gone.json")
-        for apply in ((), ("--apply",)):
-            with self.subTest(apply=apply):
-                got = self.run_("setpr", "1500", "1600", "--by", "w", "--why", "t", "--keeper", k, *apply, con=self.con)
-                self.assertEqual(got, (1, ["REFUSED: row 1500: Keeper data not readable, NOT CHECKED (%s)" % ("[Errno 2] No such file or directory: %r" % k)[:80]]))
-                self.assertEqual(self.count(), 1)
 
     def test_cli_223_a_database_that_cannot_be_opened_is_not_checked_exit_2(self):
         for apply in ((), ("--apply",)):
             with self.subTest(apply=apply):
-                got = self.run_("own", "1500", "cap", "--by", "w", "--db", str(self.junk), *apply)
+                got = self.run_("release", "1500", "1.3.8", "--by", "w", "--db", str(self.junk), *apply)
                 self.assertEqual(got, (2, ["database could not be opened, NOT CHECKED (file is not a database)"]))
                 self.assertEqual((sha(self.junk), sorted(p.name for p in self.dir.iterdir())), (self.was, ["junk.db"]))
 
     def test_cli_248_a_machine_that_dies_at_the_question_is_not_checked_exit_2(self):
         for apply in ((), ("--apply",)):
             with self.subTest(apply=apply):
-                self.assertEqual(self.run_("own", "1500", "cap", "--by", "w", *apply, con=self.con, engine=Dies(1)),
+                self.assertEqual(self.run_("release", "1500", "1.3.8", "--by", "w", *apply, con=self.con, engine=Dies(1)),
                                  (2, ["the machine did not answer, NOT CHECKED (the xstate worker died): row 1500, nothing written"]))
                 e = XEngine()
                 self.addCleanup(e.close)
                 e._p.kill()
                 e._p.wait()
-                rc, out = self.run_("own", "1500", "cap", "--by", "w", *apply, con=self.con, engine=e)
+                rc, out = self.run_("release", "1500", "1.3.8", "--by", "w", *apply, con=self.con, engine=e)
                 self.assertEqual((rc, len(out), out[0].startswith("the machine did not answer, NOT CHECKED (the xstate worker died"), out[0].endswith("): row 1500, nothing written")), (2, 1, True, True), out)
                 self.assertEqual((self.count(), self.con.in_transaction), (1, False))
 
     def test_cli_273_a_machine_that_dies_at_the_write_is_not_checked_exit_2(self):
         with mock.patch.object(ledger, "submit", side_effect=RuntimeError("the xstate worker died")):
-            got = self.run_("own", "1500", "cap", "--by", "w", "--apply", con=self.con)
+            got = self.run_("release", "1500", "1.3.8", "--by", "w", "--apply", con=self.con)
         self.assertEqual(got, (2, ["the machine did not answer, NOT CHECKED (the xstate worker died): row 1500, nothing written"]))
         self.assertEqual(self.count(), 1)
 

@@ -58,63 +58,11 @@ class Cli(unittest.TestCase):
     def setpr(self, n, data):
         return self.run_("setpr", "1500", n, "--by", "w", "--why", "t", "--keeper", self.keeper(data), "--apply")
 
-    def test_setpr_takes_plain_digits_only(self):
-        for n in NO_NUMBERS[:-2]:
-            with self.subTest(n=n[:20]):
-                self.assertEqual(self.setpr(n, {"open_prs": {"5": {"title": "Row 1500"}, "3": {"title": "Row 1500"}}}), (1, "REFUSED: row 1500: pr must be a number"))
-        for n in NO_NUMBERS[-2:]:
-            self.assertEqual(self.setpr(n, {}), (1, "REFUSED: row 1500: pr must be a number"))
-        self.assertEqual(self.setpr("1600", {"open_prs": {"1600": {"title": "Row 1500"}}})[0], 0)
-        self.assertEqual(view(ledger.load_state(self.con, "1500"))["ledger_pr"], 1600)
 
-    def test_the_first_argument_is_a_row_number_in_plain_digits(self):
-        for n in NO_NUMBERS:
-            with self.subTest(n=n[:20]):
-                self.assertEqual(self.run_("own", n, "cap", "--by", "w", "--apply"), (1, "REFUSED: first argument must be the row number"))
-        self.assertEqual(self.run_("own", "1500", "cap", "--by", "w", "--apply")[0], 0)
 
-    def test_a_stage_is_typed_in_plain_digits(self):
-        for n in NO_NUMBERS:
-            with self.subTest(n=n[:20]):
-                self.assertEqual(self.run_("correct", "1500", n, "--reason", "r", "--by", "w"), (1, "REFUSED: row 1500: stage must be a number 0..7"))
-        for n in ("٠", "0_0", "+0"):      # the stage the row is at, written so: int() took it
-            self.assertEqual(self.run_("correct", "1500", n, "--reason", "r", "--by", "w", "--pin", "--expires", "4000000000", "--apply"), (1, "REFUSED: row 1500: stage must be a number 0..7"))
-        self.assertEqual(self.run_("correct", "1500", "8", "--reason", "r", "--by", "w"), (1, "REFUSED: row 1500: stage must be 0..7"))
-        self.assertIn("stage 7 cannot be typed in", self.run_("correct", "1500", "7", "--reason", "r", "--by", "w")[1])
-        self.assertIn("already at stage 0", self.run_("correct", "1500", "0", "--reason", "r", "--by", "w")[1])
 
-    def test_an_expiry_is_whole_seconds_the_log_can_keep(self):
-        for n in NO_NUMBERS:
-            with self.subTest(n=n[:20]):
-                rc, out = self.run_("correct", "1500", "0", "--reason", "r", "--by", "w", "--pin", "--expires", n, "--apply")
-                self.assertEqual((rc, out), (1, "REFUSED: row 1500: --expires must be whole seconds, not %r" % n))
-        self.assertEqual(self.con.execute("SELECT count(*) FROM events").fetchone()[0], 1)
-        self.assertEqual(self.run_("correct", "1500", "0", "--reason", "r", "--by", "w", "--pin", "--expires", "4000000000", "--apply")[0], 0)
-        rc, out = self.run_("correct", "1500", "0", "--reason", "r", "--by", "w", "--pin", "--expires", "4000000000", "--apply")
-        self.assertEqual((rc, "already applied" in out), (0, True), out)
 
-    def test_keeper_data_with_a_pr_that_is_no_number_is_not_checked(self):
-        for k in ("²", "1_600", "٣", "x", "9" * 5000):
-            for where in ("open_prs", "closed_prs"):
-                with self.subTest(k=k[:20], where=where):
-                    rc, out = self.setpr("1600", {"open_prs": {"1600": {"title": "Row 1500"}}, **({where: {k: {"title": "Row 1500"}, "1600": {"title": "Row 1500"}}})})
-                    self.assertEqual((rc, out), (1, "REFUSED: row 1500: Keeper data not readable, NOT CHECKED (%s)" % ("%r is not a PR number" % k)[:80]))
-        self.assertIsNone(view(ledger.load_state(self.con, "1500"))["ledger_pr"])
 
-    def test_the_retry_question_never_raises_on_a_number(self):
-        """in_force is asked when the last command in the log has the same key: an order planted by another door can carry any argument."""
-        ctx = {"pinned": {"reason": "r", "by": "w", "expires": 5}, "ledger_pr": 5}
-        for n in NO_NUMBERS:
-            with self.subTest(n=n[:20]):
-                try:
-                    self.assertFalse(cli.in_force("setpr", ["setpr", "1500", n], {}, ctx))
-                    self.assertFalse(cli.in_force("correct", ["correct", "1500", "0"], {"reason": "r", "by": "w", "expires": n}, ctx))
-                except ValueError as e:
-                    self.fail(str(e)[:120])
-        self.assertTrue(cli.in_force("setpr", ["setpr", "1500", "5"], {}, ctx))
-        self.assertFalse(cli.in_force("setpr", ["setpr", "1500", "x"], {}, dict(ctx, ledger_pr=None)))      # no number asked for, none on the row: not the same thing
-        self.assertTrue(cli.in_force("correct", ["correct", "1500", "0"], {"reason": "r", "by": "w", "expires": "5"}, ctx))
-        self.assertFalse(cli.in_force("correct", ["correct", "1500", "0"], {"reason": "r", "by": "w"}, ctx))
 
 
 class GateFiles(unittest.TestCase):

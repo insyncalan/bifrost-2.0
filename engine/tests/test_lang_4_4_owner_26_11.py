@@ -67,19 +67,7 @@ class RefusalNamesTheOwner(unittest.TestCase):
             self.assertIn(role, msg, (role, by, msg))
             self.assertNotIn("(by ?)", msg)
 
-    def test_cli_setpr_refusal_names_the_owner(self):               # cli.py:139
-        for role, by in CASES:
-            code, msg = run_cli(pinned(role, by), ["setpr", "1500", "7", "--reason", "r", "--by", "w"])
-            self.assertEqual(code, 1, msg)
-            self.assertIn(role, msg, (role, by, msg))
-            self.assertNotIn("(by None)", msg)
 
-    def test_cli_correct_refusal_names_the_owner(self):             # cli.py:97
-        for role, by in CASES:
-            code, msg = run_cli(pinned(role, by), ["correct", "1500", "3", "--reason", "r", "--by", "w"])
-            self.assertEqual(code, 1, msg)
-            self.assertIn(role, msg, (role, by, msg))
-            self.assertNotIn("(by None)", msg)
 
 
 class AcceptAll:
@@ -102,27 +90,7 @@ class AcceptAll:
 class TheCliRefusesOnItsOwn(unittest.TestCase):
     """F4 (kills M18, cli.py:103-104 removed). GREEN on 6b2bbf9."""
 
-    def test_plan_refuses_a_pin_without_an_expiry(self):
-        t = XT(3)
-        con = db.migrate(db.connect())
-        load(con, "1500", t)
-        from bifrost.xengine import view
-        ctx = view(ledger.current(con, "1500", XE))
-        o = dict(apply=False, pin=True, clear=False, reason="keep", by="w")
-        with self.assertRaises(cli.Refused) as e:
-            cli.plan("correct", "1500", ["correct", "1500", "3"], o, ctx)
-        self.assertIn("--expires", str(e.exception))
 
-    def test_main_refuses_before_the_engine_is_asked(self):
-        for apply in (False, True):
-            con = db.migrate(db.connect())
-            load(con, "1500", XT(3))
-            eng, out = AcceptAll(), []
-            argv = ["correct", "1500", "3", "--reason", "keep", "--by", "w", "--pin"] + (["--apply"] if apply else [])
-            code = cli.main(argv, con=con, engine=eng, out=out.append, now=1_700_100_000)
-            self.assertEqual(code, 1, (apply, out))
-            self.assertIn("--expires", " ".join(out), (apply, out))
-            self.assertEqual(eng.asked, [], (apply, out))
 
 
 if __name__ == "__main__":

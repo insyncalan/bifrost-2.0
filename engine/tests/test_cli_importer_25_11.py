@@ -116,59 +116,6 @@ class Cli(Tmp):
     GOOD = {"title": "Row 1500: x"}
 
 
-class Keeper(Cli):
-    def test_a_keeper_entry_of_another_shape_is_not_checked(self):
-        for bad in (None, 5, "Row 1500", ["Row 1500"], [], True, {"title": 1500}, {"title": 0}, {"title": True}, {"title": ["Row 1500"]}, {"title": {"a": "Row 1500"}}, {"title": "Row 1500", "body": 5},
-                    {"title": "Row 1500", "body": ["b"]}, {"title": "other", "body": ["Row 1500"]}):
-            for where in ("open_prs", "closed_prs"):
-                for apply in ((), ("--apply",)):
-                    with self.subTest(bad=bad, where=where, apply=apply):
-                        rc, out = self.setpr("1600", {where: {"1600": bad}}, *apply)
-                        self.assertEqual((rc, out), (1, "REFUSED: row 1500: Keeper data not readable, NOT CHECKED (PR 1600 is not an object with a title and a body of text)"))
-        self.assertEqual(self.con.execute("SELECT count(*) FROM events").fetchone()[0], 1)
-
-    def test_so_is_the_entry_of_the_old_pr(self):
-        self.assertEqual(self.setpr("1600", {"open_prs": {"1600": self.GOOD}}, "--apply")[0], 0)
-        for bad in (None, 5, "x", [1], {"title": 7}):
-            rc, out = self.setpr("1601", {"open_prs": {"1601": self.GOOD}, "closed_prs": {"1600": bad}}, "--apply")
-            self.assertEqual((rc, "NOT CHECKED (PR 1600 is not" in out), (1, True), (bad, out))
-        self.assertEqual(view(ledger.load_state(self.con, "1500"))["ledger_pr"], 1600)
-
-    def test_a_list_of_prs_or_no_object_at_all_is_not_checked(self):
-        for data in ([], 5, None, "x", {"open_prs": [self.GOOD]}, {"open_prs": ["1600"]}, {"closed_prs": 5}, {"open_prs": "1600"}):
-            rc, out = self.setpr("1600", data)
-            self.assertEqual((rc, "NOT CHECKED" in out), (1, True), (data, out))
-
-    def test_what_the_keeper_writes_is_read_as_before(self):
-        for e in (self.GOOD, {"title": "Row 1500", "body": None}, {"title": None, "body": "row 1500"}, {"body": "row 1500"}, {"title": "", "body": "row 1500", "number": 1600, "draft": False, "labels": []}):
-            rc, out = self.setpr("1600", {"open_prs": {"1600": e}, "closed_prs": {"7": {"title": "y", "merged_at": None}, "8": {}}})
-            self.assertEqual((rc, out.startswith("DRY RUN")), (0, True), out)
-        rc, out = self.setpr("1600", {"open_prs": {"1600": {"title": None}}})
-        self.assertEqual((rc, out), (1, "REFUSED: row 1500: PR 1600 does not name row 1500 (Keeper title/body: '')"))
-
-    def test_an_entry_of_another_pr_stops_nothing(self):
-        for other in (None, 5, False, "x", [1], {"title": 7}, {"title": "z", "body": []}):
-            for where in ("open_prs", "closed_prs"):
-                with self.subTest(other=other, where=where):
-                    data = {"open_prs": {"1600": self.GOOD}, "closed_prs": {}}
-                    data[where]["7"] = other
-                    rc, out = self.setpr("1600", data)
-                    self.assertEqual((rc, out.startswith("DRY RUN row 1500 setpr: pr None -> 1600")), (0, True), out)
-        self.assertEqual(self.setpr("1600", {"open_prs": {"1600": self.GOOD}}, "--apply")[0], 0)
-        for bad in (None, 5, {"title": 7}):                                                    # the row's present PR is one the command uses, in either list
-            for where in ("open_prs", "closed_prs"):
-                data = {"open_prs": {"1601": self.GOOD}, "closed_prs": {}}
-                data[where]["1600"] = bad
-                self.assertIn("NOT CHECKED (PR 1600 is not", self.setpr("1601", data)[1])
-        rc, out = self.setpr("1601", {"open_prs": {"1601": self.GOOD}, "closed_prs": {"1600": {"title": "y", "merged_at": None}, "7": None}})
-        self.assertEqual((rc, out.startswith("DRY RUN row 1500 setpr: pr 1600 -> 1601")), (0, True), out)
-
-    def test_the_rule_on_the_keys_is_as_before(self):
-        for key in ("x", "1_0", "", "-1", "1.0"):
-            rc, out = self.setpr("1600", {"open_prs": {"1600": self.GOOD}, "closed_prs": {key: {"title": "y"}}})
-            self.assertEqual((rc, out), (1, "REFUSED: row 1500: Keeper data not readable, NOT CHECKED (%r is not a PR number)" % key))
-
-
 class DryRun(Tmp):
     """O3: a dry run of a command makes no file and changes none."""
 
@@ -182,60 +129,10 @@ class DryRun(Tmp):
     def there(self):
         return sorted(p.name for p in self.dir.iterdir())
 
-    def test_a_file_that_is_not_there_is_exit_2_and_is_not_made(self):
-        for f in ("typo.db", "no/typo.db", "a?b.db"):
-            rc, out = self.run_(f=f)
-            self.assertEqual((rc, out.startswith("database could not be opened, NOT CHECKED ("), self.there()), (2, True, []), out)
 
-    def test_nobody_takes_the_file_between_the_look_and_the_copy(self):
-        """The copy would wait for a lock without end: the read lock of the look is kept."""
-        f, got = str(self.dir / "l.db"), []
-        ticket(db.migrate(db.connect(f)))
 
-        class Con(sqlite3.Connection):
-            def backup(self, target):
-                with contextlib.closing(sqlite3.connect(f, isolation_level=None, timeout=0)) as other:
-                    try:
-                        other.execute("BEGIN EXCLUSIVE")
-                        got.append("taken")
-                    except sqlite3.OperationalError as e:
-                        got.append(str(e))
-                super().backup(target)
-        with mock.patch.object(readapi, "open_readonly", lambda path: sqlite3.connect(path, factory=Con)):
-            self.assertEqual((self.run_()[0], got), (0, ["database is locked"]))
 
-    def test_a_file_is_not_migrated(self):
-        for name, make in (("e.db", lambda f: Path(f).write_text("")), ("o.db", three_migrations)):
-            make(str(self.dir / name))
-            was = sha(self.dir / name)
-            self.assertEqual(self.run_(f=name), (1, "REFUSED: row 1500 is not in the ledger"))     # asked of a copy that has every table
-            self.assertEqual((sha(self.dir / name), self.there()), (was, [name]))
-            (self.dir / name).unlink()
 
-    def test_it_says_what_apply_then_does(self):
-        for name in ("l.db", "a?b#c%20 d.db"):
-            f = str(self.dir / name)
-            ticket(db.migrate(db.connect(f)))
-            was = sha(f)
-            rc, out = self.run_(f=name)
-            self.assertEqual((rc, out[:29], sha(f)), (0, "DRY RUN row 1500 own: owner  ", was), out)
-            self.assertEqual(self.run_("--apply", f=name), (0, "OK row 1500 own: owner  -> cap"))
-            self.assertIn("already applied", self.run_(f=name)[1])
-        self.assertEqual(self.there(), ["a?b#c%20 d.db", "l.db"])
-
-    def test_a_last_event_that_cannot_be_read_is_exit_2(self):
-        """O7."""
-        class Con:
-            def __init__(self, con):
-                self.con = con
-
-            def execute(self, sql, *a):
-                if "order_ref LIKE" in sql:
-                    raise sqlite3.OperationalError("database is locked")
-                return self.con.execute(sql, *a)
-        for apply in ((), ("--apply",)):
-            rc, out = self.run_(*apply, con=Con(ticket(fresh())))
-            self.assertEqual((rc, out), (2, "database could not be opened, NOT CHECKED (database is locked)"))
 
 
 class DeadWorker(Cli):
@@ -253,25 +150,7 @@ class DeadWorker(Cli):
                 raise self.error
             return XE.decide(*a, **k)
 
-    def test_a_killed_worker_is_exit_2_and_the_next_command_works(self):
-        for apply in ((), ("--apply",)):
-            e = XEngine()
-            self.addCleanup(e.close)
-            e._p.kill()
-            e._p.wait()
-            rc, out = self.run_("own", "1500", "cap", "--by", "w", *apply, engine=e)
-            self.assertEqual((rc, out.startswith("the machine did not answer, NOT CHECKED (the xstate worker died"), self.con.execute("SELECT count(*) FROM events").fetchone()[0]), (2, True, 1), out)
-            self.assertIn("nothing written", out)
-            self.assertEqual(self.run_("own", "1500", "cap", "--by", "w", engine=e)[0], 0)
 
-    def test_a_worker_that_dies_at_the_write_or_cannot_start_is_exit_2_and_nothing_is_written(self):
-        for at in (1, 2):
-            for err in (RuntimeError("the xstate worker died"), FileNotFoundError("node")):
-                with self.subTest(at=at, err=err):
-                    rc, out = self.run_("own", "1500", "cap", "--by", "w", "--apply", engine=self.Dies(at, err))
-                    self.assertEqual((rc, out), (2, f"the machine did not answer, NOT CHECKED ({err}): row 1500, nothing written"))
-                    self.assertEqual((self.con.execute("SELECT count(*) FROM events").fetchone()[0], self.con.in_transaction), (1, False))
-        self.assertEqual(self.run_("own", "1500", "cap", "--by", "w", "--apply")[0], 0)
 
     def test_a_refusal_of_the_machine_is_still_1(self):
         self.assertEqual(self.run_("own", "1500", "nobody", "--by", "w")[0], 1)

@@ -117,21 +117,7 @@ class AnExpiredPinStillBlocks(unittest.TestCase):
         k.write_text(json.dumps({"open_prs": {"1600": {"title": "Row 1500: the fix", "body": ""}}, "closed_prs": {}}))
         return str(k)
 
-    def test_setpr_at_the_cli(self):
-        late, n = self.pinned_then_expired(), self.events()
-        rc, out = self.run_("setpr", "1500", "1600", "--reason", "t", "--by", "x", "--keeper", self.keeper(), "--apply", now=late)
-        self.assertEqual((rc, out), (1, "REFUSED: row 1500: row 1500 is pinned (owner Head, by w): unpin it first"))      # moved with 4.4 (Wanda 26-11 07:37): was "(by w)"
-        self.assertEqual(self.events(), n)
-        self.assertEqual(self.run_("unpin", "1500", "--reason", "r", "--by", "w", "--apply", now=late + 60)[0], 0)      # control
-        self.assertEqual(self.run_("setpr", "1500", "1600", "--reason", "t", "--by", "x", "--keeper", self.keeper(), "--apply", now=late + 120)[0], 0)
 
-    def test_correct_at_the_cli(self):
-        late, n = self.pinned_then_expired(), self.events()
-        for st in ("0", "3"):
-            with self.subTest(stage=st):
-                rc, out = self.run_("correct", "1500", st, "--reason", "other", "--by", "x", "--apply", now=late)
-                self.assertEqual((rc, out), (1, "REFUSED: row 1500: row 1500 is pinned (owner Head, by w): give --pin to re-pin, or unpin it first"))      # moved with 4.4 (Wanda 26-11 07:37): was "(by w)"
-                self.assertEqual(self.events(), n)
 
 
 if __name__ == "__main__":

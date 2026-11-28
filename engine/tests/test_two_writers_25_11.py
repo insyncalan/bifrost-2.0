@@ -264,114 +264,15 @@ class ChangedWhileWriting(Base):
         rc = cli.main(list(argv) + (["--keeper", self.keeper] if argv[0] == "setpr" else []) + ["--apply"], con=con or self.con, engine=engine, out=out.append, now=self.now)
         return rc, " ".join(out)
 
-    def test_another_event_in_between_is_exit_3_nothing_is_written_and_the_same_command_again_is_applied_once(self):
-        for name, argv in CMDS.items():
-            self.setUp()
-            if name == "unpin":
-                self.send(self.con, "Head", {"kind": "PIN", "reason": "a", "expires": int(EXP)}, "p1", self.now)
-            before, rej = self.n(self.con), self.n(self.con, "rejected")
-            rc, out = self.cli(argv, Slow(lambda: self.send(self.other, "FDE", {"kind": "ACTIVITY", "what": "a push"}, "a", self.now)))
-            self.assertEqual((rc, self.n(self.con), self.n(self.con, "rejected")), (3, before + 1, rej), (name, out))
-            self.assertIn("row 1500 changed while writing", out)
-            self.assertFalse(self.con.in_transaction)
-            rc, out = self.cli(argv)
-            self.assertEqual((rc, self.n(self.con), "already applied" in out), (0, before + 2, False), (name, out))
-            rc, out = self.cli(argv)
-            self.assertEqual((rc, self.n(self.con), "already applied" in out), (0, before + 2, True), (name, out))
 
-    def test_the_same_command_in_between_is_already_applied(self):
-        for name, argv in CMDS.items():
-            self.setUp()
-            if name == "unpin":
-                self.send(self.con, "Head", {"kind": "PIN", "reason": "a", "expires": int(EXP)}, "p1", self.now)
-            before = self.n(self.con)
-            rc, out = self.cli(argv, Slow(lambda: self.assertEqual(self.cli(argv, con=self.other)[0], 0)))
-            self.assertEqual((rc, self.n(self.con), "already applied" in out), (0, before + 1, True), (name, out))
 
-    def test_the_same_command_on_the_changed_row_got_in_first_then_it_is_exit_3_and_already_applied(self):
-        before = self.n(self.con)
 
-        def first():
-            self.send(self.other, "FDE", {"kind": "ACTIVITY", "what": "a push"}, "a", self.now)
-            self.assertEqual(self.cli(CMDS["verdict"], con=self.other)[0], 0)
-        self.assertEqual(self.cli(CMDS["verdict"], Slow(first))[0], 3)
-        rc, out = self.cli(CMDS["verdict"])
-        self.assertEqual((rc, self.n(self.con), "already applied" in out), (0, before + 2, True))
 
-    def test_the_pin_of_a_stage_the_row_has_left_is_not_written(self):
-        rc, out = self.cli(CMDS["pin"], Slow(lambda: self.put(self.other, [(b, e, self.now) for b, e, _ in moves(3, 4)], tag="m")))
-        self.assertEqual((rc, self.ctx(self.con)["stage"], self.ctx(self.con)["pinned"]), (3, 4, None))
-        rc, out = self.cli(CMDS["pin"])
-        self.assertEqual(rc, 1)
-        self.assertIn("is 4 now", out)
 
-    def test_a_pr_the_other_process_set_is_not_replaced(self):
-        two = [x.replace("100", "200") for x in CMDS["setpr"]]
-        self.assertEqual(self.cli(CMDS["setpr"], Slow(lambda: self.assertEqual(self.cli(two, con=self.other)[0], 0)))[0], 3)
-        rc, out = self.cli(CMDS["setpr"])
-        self.assertEqual((rc, self.ctx(self.con)["ledger_pr"]), (1, 200))
-        self.assertIn("old PR 200 is still open", out)
 
-    def test_an_event_of_another_row_is_no_conflict(self):
-        self.put(self.con, XT(3).log, row="1501")
-        rc, out = self.cli(CMDS["own"], Slow(lambda: self.send(self.other, "FDE", {"kind": "ACTIVITY", "what": "p"}, "a", self.now, row="1501")))
-        self.assertEqual(rc, 0, out)
 
-    def test_an_event_between_the_two_reads_of_the_cli_is_seen(self):
-        for first in ("snapshot", "MAX(seq)"):                                                         # the other process writes before the CLI's second read, whichever that is
-            self.setUp()
-            box = []
 
-            def turn(sql):
-                if "SELECT" in sql and ("snapshot" in sql or "MAX(seq)" in sql) and not self.con.in_transaction:
-                    box.append(sql)
-                    if len(box) == 2:
-                        self.assertEqual(self.cli(["own", "1500", "banner", "--by", "x"], con=self.other)[0], 0)
-            rc, out = self.cli(CMDS["own"], con=Between(self.con, turn))
-            self.assertEqual((rc, self.ctx(self.con)["owner"]), (3, "banner"), out)
 
-    def test_a_twin_that_was_undone_by_another_command_is_planned_again_on_the_row_as_it_is(self):
-        two = [x.replace("100", "200") for x in CMDS["setpr"]]
-
-        def twin_then_other():
-            self.assertEqual(self.cli(CMDS["setpr"], con=self.other)[0], 0)
-            self.send(self.other, "Head", {"kind": "PR_SET", "pr": 200, "reason": "r"}, "u", self.now)
-        before = self.n(self.con)
-        rc, out = self.cli(CMDS["setpr"], Slow(twin_then_other))
-        self.assertEqual((rc, self.ctx(self.con)["ledger_pr"], self.n(self.con)), (1, 200, before + 2), out)
-        self.assertIn("old PR 200 is still open", out)
-        self.assertEqual(self.cli(two)[0], 1)
-
-    def test_a_twin_that_was_undone_and_then_another_event_is_exit_3_too(self):
-        reads = []
-
-        def turn(sql):
-            if "MAX(seq)" in sql and not self.con.in_transaction:
-                reads.append(sql)
-            elif len(reads) >= 2 and sql.startswith("BEGIN") and len(reads) < 99:
-                reads.extend([0] * 99)
-                self.send(self.other, "FDE", {"kind": "ACTIVITY", "what": "p"}, "a", self.now)
-
-        def twin_then_undone():
-            self.assertEqual(self.cli(CMDS["own"], con=self.other)[0], 0)
-            self.send(self.other, "Head", {"kind": "OWNER_SET", "owner": "hill"}, "u", self.now)
-        before = self.n(self.con)
-        rc, out = self.cli(CMDS["own"], Slow(twin_then_undone), Between(self.con, turn))
-        self.assertEqual((rc, self.n(self.con), self.ctx(self.con)["owner"]), (3, before + 3, "hill"), out)
-
-    def test_a_command_that_was_written_is_never_called_a_conflict(self):
-        done = []
-
-        class Once(Between):
-            def execute(self, sql, *a):
-                if done:
-                    raise sqlite3.OperationalError("database is locked")
-                got = self._con.execute(sql, *a)
-                if sql == "COMMIT":
-                    done.append(1)
-                return got
-        rc, out = self.cli(CMDS["own"], con=Once(self.con, None))
-        self.assertEqual((rc, done, self.ctx(self.con)["owner"]), (0, [1], "cap"), out)
 
     def test_submit_says_conflict_after_duplicate_and_before_the_machine_and_leaves_nothing_open(self):
         seq = self.n(self.con)

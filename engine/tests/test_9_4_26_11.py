@@ -221,11 +221,11 @@ class D_CliWritesNoSecret(unittest.TestCase):
                 e.close()
                 con.close()
             env = dict(os.environ, **FAKES, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1")
-            runs = [(["own", "1500", "cap", "--by", "w"], 0, "DRY RUN row 1500 own"),
-                    (["own", "1500", "cap", "--by", "w", "--apply"], 0, "OK row 1500 own"),
+            runs = [(["release", "1500", "1.3.8", "--by", "w"], 0, "DRY RUN row 1500 release"),
+                    (["release", "1500", "1.3.8", "--by", "w", "--apply"], 0, "OK row 1500 release"),
                     (["release", "1500", "1.3.9", "--by", "w", "--reason", "r", "--apply"], 0, "OK row 1500 release"),
-                    (["own", "1500", "nobody", "--by", "w"], 1, "REFUSED: row 1500"),
-                    (["own", "1500", "cap", "--by", "w", "--db", str(Path(tmp) / "no" / "x.db")], 2, "database could not be opened, NOT CHECKED")]
+                    (["release", "1500", "bad", "--by", "w"], 1, "REFUSED: row 1500"),
+                    (["release", "1500", "1.3.8", "--by", "w", "--db", str(Path(tmp) / "no" / "x.db")], 2, "database could not be opened, NOT CHECKED")]
             for argv, rc, head in runs:
                 full = argv if "--db" in argv else [*argv, "--db", str(f)]
                 r = subprocess.run([sys.executable, "-W", "ignore", "-m", "bifrost.cli", *full], cwd=tmp, env=env, capture_output=True, text=True, timeout=120)

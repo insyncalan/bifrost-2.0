@@ -60,23 +60,7 @@ class SetprPrNotInKeeper(unittest.TestCase):
     def events(self):
         return self.con.execute("SELECT count(*) FROM events").fetchone()[0]
 
-    def test_cli_151_152_a_pr_not_in_the_keeper_data_is_not_checked_and_not_written(self):
-        """cli.py:151-152: rc 1, the NOT CHECKED line exactly, events unchanged (1), the row keeps no PR; with and without --apply."""
-        for name, data in KEEPERS.items():
-            for apply in ((), ("--apply",)):
-                with self.subTest(keeper=name, apply=apply):
-                    self.setUp()  # a fresh ledger per case: a write in one case cannot change the next
-                    rc, out = self.run_("setpr", "1500", "1600", "--by", "w", "--why", "t", "--keeper", self.keeper(data), *apply)
-                    self.assertEqual((rc, out), (1, LINE))
-                    self.assertEqual(self.events(), 1)
-                    self.assertIsNone(view(ledger.load_state(self.con, "1500"))["ledger_pr"])
 
-    def test_the_same_pr_once_in_the_keeper_data_is_written(self):
-        """Control: the refusal above is about the missing PR only; the same command with PR 1600 open and naming the row is OK, rc 0, 2 events."""
-        k = self.keeper({"open_prs": {"1600": {"title": "Row 1500: fix", "body": ""}}, "closed_prs": {}})
-        rc, out = self.run_("setpr", "1500", "1600", "--by", "w", "--why", "t", "--keeper", k, "--apply")
-        self.assertEqual((rc, out), (0, "OK row 1500 setpr: pr None -> 1600"))
-        self.assertEqual(self.events(), 2)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,8 @@
-"""Item 4.1 to 4.3: the ledger decision commands keep their names and arguments (correct, unpin, own, release, setpr, dispose, verdict, sizereason), now as events.
+"""Item 4.1 to 4.3: the ledger decision commands keep their names and arguments (release, dispose), now as events; correct, unpin, own, setpr, verdict and sizereason are RETIRED (P2-18a-9: one `RETIRED:` line, exit 1, nothing written).
   python3 -m bifrost.cli [--db FILE] <command> <row> ... --by NAME [--apply]      (same syntax as the tower's ledger_cmds.py; DRY RUN is the default)
 The dry run asks a copy of the file in memory: the file is read, never made, migrated or written; one that is not there, or cannot be read as it stands, is exit 2.
 Exit: 0 done or dry run, 1 refused (nothing written), 2 database or machine unreadable (NOT CHECKED, nothing written), 3 conflict (nothing written).
 What is different, on purpose, and said in the output where it matters:
-  - `correct <row> <stage>` cannot TYPE a stage in (the stage is derived from evidence): it is accepted only as `--pin` of the stage the evidence gives now, otherwise refused with the derived stage and what blocks it.
   - the name after --by is audit text in the event; the role that signs is Head (the ledger decisions are the Head's), or --role ROLE.
 IDEMPOTENCY (4.3): the order_ref of the event is the key CLI-<ticket>-<op>-<hash of the arguments>-@<last event seq of the ticket when it was read>. The same command on the same
 state gives the same key: the ledger answers 'duplicate' and `--apply` says 'already applied' (exit 0). A refused command writes no event, so retrying it needs no new key.
@@ -19,14 +18,21 @@ import time
 from pathlib import Path
 
 from . import db, envelope, ledger, readapi
-from .common import Rejected, kept_text, view
+from .common import Rejected, view
 from .envelope import digits
 from .roles import is_role
-from .xengine import XEngine
 
 FLAGS_VALUE = ("--by", "--quote", "--stage", "--reason", "--ref", "--why", "--body-verified-by", "--evidence", "--role", "--keeper", "--db", "--expires")
 FLAGS_BOOL = ("--apply", "--pin", "--clear")
-COMMANDS = {"correct": 2, "unpin": 1, "own": 2, "release": 2, "setpr": 2, "dispose": 2, "verdict": 2, "sizereason": 1}
+COMMANDS = {"release": 2, "dispose": 2}                                                       # release and dispose wait for P2-18a-6
+RETIRED = {                                                                                  # P2-18a-9: no row in rules/transitions.json takes these any more; they print one line, exit 1, write nothing
+    "correct": "a stage is derived from evidence and is not typed or pinned by hand",
+    "unpin": "there is no pin to remove",
+    "own": "the owner comes from the pickup and the entry check",
+    "setpr": "the PR link comes from the collector facts",
+    "verdict": "the done check is a computed fact, not a typed verdict",
+    "sizereason": "size and risk are computed",
+}
 
 
 class Refused(Exception):
@@ -61,141 +67,24 @@ def need(o, *names):
             raise Refused("--%s is required" % n)
 
 
-def keeper_prs(path, *used):
-    """The Keeper's open and closed PRs by number. Every key is a PR number; what an entry holds is asked only of the PRs the command uses."""
-    def cast(m):
-        for n in m or {}:
-            if digits(n) is None:
-                raise ValueError("%r is not a PR number" % n)
-            if digits(n) in used and not (isinstance(m[n], dict) and all(isinstance(m[n].get(f), (str, type(None))) for f in ("title", "body"))):
-                raise ValueError("PR %s is not an object with a title and a body of text" % n)
-        return {digits(n): x for n, x in (m or {}).items()}
-    try:
-        k = json.load(open(path))
-        return cast(k.get("open_prs")), cast(k.get("closed_prs"))
-    except Exception as e:  # noqa: BLE001
-        raise Refused("Keeper data not readable, NOT CHECKED (%s)" % str(e)[:80])
-
-
-def names_rows(x, row):
-    import re
-    text = "%s\n%s" % (x.get("title") or "", x.get("body") or "")
-    for m in re.finditer(r"(?i)\brows?\s*#?(\d{2,4}(?:\s*(?:,|and|&)\s*#?\d{2,4})*)", text):
-        if row in {int(n) for n in re.findall(r"\d{2,4}", m.group(1))}:
-            return True
-    return False
-
-
-def pin_who(p):
-    """4.4 (Wanda 26-11 07:37): a pinned refusal names the owner (the role that signed the PIN), plus "by" if given; an imported pin has no owner."""
-    by = p.get("by")
-    by = None if by is None or not str(by).strip() else by
-    return "owner %s%s" % (p.get("owner") or "not recorded", "" if by is None else ", by %s" % by)
-
-
 def plan(cmd, row, pos, o, ctx):
     """-> (event dict, text of what changes). Raises Refused. `ctx` is the ticket's context (never changed here)."""
-    if cmd == "correct":
-        need(o, "reason", "by")
-        st = digits(pos[2])
-        if st is None:
-            raise Refused("stage must be a number 0..7")
-        if st > 7:
-            raise Refused("stage must be 0..7")
-        if ctx["pinned"] and not o["pin"]:
-            raise Refused("row %s is pinned (%s): give --pin to re-pin, or unpin it first" % (row, pin_who(ctx["pinned"])))
-        if st != ctx["stage"]:
-            raise Refused("stage %d cannot be typed in: the stage is derived from the evidence and is %d now (%s). A correction is a fact event, or --pin of the stage shown" % (st, ctx["stage"], ctx["blocked_by"]))
-        if not o["pin"]:
-            raise Refused("row %s is already at stage %d, nothing to change" % (row, st))
-        ev = {"kind": "PIN", "reason": o["reason"], "by": o["by"]}
-        if o.get("expires") is None:
-            raise Refused("--expires is required: a pin needs an expiry (whole seconds)")
-        if o.get("expires") is not None:
-            if digits(o["expires"]) is None:
-                raise Refused("--expires must be whole seconds, not %r" % o["expires"])
-            ev["expires"] = digits(o["expires"])
-        return ev, "pin stage %d" % st
-    if cmd == "unpin":
-        need(o, "reason", "by")
-        return {"kind": "UNPIN", "reason": o["reason"], "by": o["by"]}, "pin %s -> None" % (ctx["pinned"] or {}).get("stage")
     if cmd == "dispose":
         need(o, "ref", "reason", "by")
         return {"kind": "DISPOSED", "disposition": pos[2], "ref": o["ref"], "reason": o["reason"], "by": o["by"]}, "disposition %s -> %s" % (ctx["disposition"], pos[2])
-    if cmd == "verdict":
-        need(o, "ref", "by")
-        return {"kind": "VERDICT", "value": pos[2], "ref": o["ref"], "by": o["by"]}, "verdict %s -> %s" % (ctx["verdict"], pos[2])
-    if cmd == "sizereason":
-        if o["clear"]:
-            need(o, "by")
-            if o.get("reason"):
-                raise Refused("--clear and --reason cannot be used together")
-            return {"kind": "SIZE_REASON", "clear": True, "by": o["by"]}, "size_reason %s -> None" % ctx["size_reason"]
-        need(o, "reason", "by")
-        return {"kind": "SIZE_REASON", "reason": o["reason"], "by": o["by"]}, "size_reason %s -> %s" % (ctx["size_reason"], kept_text(o["reason"]))
-    if cmd == "own":
-        need(o, "by")
-        return {"kind": "OWNER_SET", "owner": pos[2], "by": o["by"]}, "owner %s -> %s" % (ctx["owner"] or "", pos[2].lower())
     if cmd == "release":
         need(o, "by")
         return {"kind": "RELEASE_SET", "release": pos[2], "by": o["by"]}, "release %s -> %s" % (ctx["release"], pos[2])
-    if cmd == "setpr":
-        need(o, "reason", "by")
-        n, r = digits(pos[2]), digits(row)
-        if n is None:
-            raise Refused("pr must be a number")
-        if ctx["pinned"]:
-            raise Refused("row %s is pinned (%s): unpin it first" % (row, pin_who(ctx["pinned"])))
-        if not o.get("keeper"):
-            raise Refused("Keeper data not given (--keeper FILE), NOT CHECKED")
-        op, cl = keeper_prs(o["keeper"], n, ctx["ledger_pr"])
-        x = op.get(n) or cl.get(n)
-        if not x:
-            raise Refused("PR %d is not in the Keeper data (open_prs/closed_prs): NOT CHECKED" % n)
-        if n not in op and not x.get("merged_at"):
-            raise Refused("PR %d is closed and not merged" % n)
-        bv, ev = (o.get("body-verified-by") or "").strip(), (o.get("evidence") or "").strip()
-        if bool(bv) != bool(ev):
-            raise Refused("--body-verified-by and --evidence must be given together")
-        why = o["reason"]
-        if not names_rows(x, r):
-            if not bv:
-                raise Refused("PR %d does not name row %d (Keeper title/body: %r)" % (n, r, (x.get("title") or "")[:80]))
-            why = "%s | title does not name row; body verified by %s: %s" % (why.strip(), bv, ev)
-        cur = ctx["ledger_pr"]
-        if cur == n:
-            raise Refused("row %d already has pr %d" % (r, n))
-        if cur:
-            if cur in op:
-                raise Refused("old PR %s is still open: not replaced" % cur)
-            c = cl.get(cur)
-            if c is None:
-                raise Refused("old PR %s is not in the Keeper data: NOT CHECKED" % cur)
-            if c.get("merged_at"):
-                raise Refused("old PR %s is merged: not replaced" % cur)
-        return {"kind": "PR_SET", "pr": n, "reason": why, "by": o["by"]}, "pr %s -> %d" % (cur, n)
     raise Refused("unknown command %s" % cmd)
 
 
 def in_force(cmd, pos, o, ctx):
     """D1 (25-11): is what this command asks for what the row holds NOW? Only then is the same command again a retry: if anything, through any door, undid it since, it is a new command."""
     is_ = lambda cur, **want: bool(cur) and all(cur.get(k) == v for k, v in want.items())
-    if cmd == "correct":
-        return is_(ctx["pinned"], reason=o.get("reason"), by=o.get("by"), expires=digits(o.get("expires") or ""))
-    if cmd == "unpin":
-        return not ctx["pinned"]
-    if cmd == "own":
-        return (ctx["owner"] or "") == pos[2].lower()
     if cmd == "release":
         return ctx["release"] == pos[2]
-    if cmd == "setpr":
-        return digits(pos[2]) is not None and ctx["ledger_pr"] == digits(pos[2])
     if cmd == "dispose":
         return is_(ctx["disposition"], kind=pos[2], ref=o.get("ref"), reason=o.get("reason"), by=o.get("by"))
-    if cmd == "verdict":
-        return is_(ctx["verdict"], value=pos[2], ref=o.get("ref"), by=o.get("by"))
-    if cmd == "sizereason":
-        return ctx["size_reason"] is None if o["clear"] else ctx["size_reason"] == kept_text(o.get("reason") or "")
     return False
 
 
@@ -266,8 +155,11 @@ def main(argv=None, con=None, engine=None, out=print, now=None):
         return feature_change_cmd.main(argv[1:], now)
     now = int(now or time.time())
     try:
+        if argv and argv[0] in RETIRED:                                    # before parsing and before the database: nothing is read, nothing is written
+            out("RETIRED: %s has no row in rules/transitions.json: %s. Nothing written." % (argv[0], RETIRED[argv[0]]))
+            return 1
         if not argv or argv[0] not in COMMANDS:
-            raise Refused("command must be one of " + " ".join(COMMANDS))
+            raise Refused("command must be one of " + " ".join(list(COMMANDS) + list(RETIRED)))
         cmd = argv[0]
         pos, o = parse(argv, COMMANDS[cmd])
         if digits(pos[1]) is None:
@@ -278,7 +170,7 @@ def main(argv=None, con=None, engine=None, out=print, now=None):
     row = pos[1]
     try:
         con = con or db.migrate((db.connect if o["apply"] else readapi.in_memory)(o.get("db") or "bifrost.db"))
-        engine = engine or XEngine()
+        engine = engine or ledger.default_engine()
         seq = ledger.last_seq(con, row)                                  # before the row: an event between the two reads is then one we have not seen (D3)
         stored = ledger.current(con, row, engine)
         last = con.execute("SELECT seq, order_ref FROM events WHERE ticket=? AND order_ref LIKE ? ORDER BY seq DESC LIMIT 1", (row, "CLI-%s-%s-%%" % (row, cmd))).fetchone()

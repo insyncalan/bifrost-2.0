@@ -29,8 +29,8 @@ def populate(path):
     t = XT().reach(6, parts=(1, 2))                                        # a PARTIAL row
     for i, (by, ev, ts) in enumerate(t.log):
         ledger.submit(con, {"ticket": "2100", "event": ev, "signed_by": by, "order_ref": f"p-{i}", "ts": ts}, XE)
-    cli.main(["own", "2003", "wanda", "--by", "w", "--apply"], con=con, engine=XE, out=lambda s: None, now=1_700_100_000)
-    cli.main(["correct", "2004", "4", "--reason", "keep", "--by", "w", "--pin", "--expires", "4000000000", "--apply"], con=con, engine=XE, out=lambda s: None, now=1_700_100_000)
+    ledger.submit(con, {"ticket": "2003", "event": {"kind": "OWNER_SET", "owner": "banner", "by": "w"}, "signed_by": "Head", "order_ref": "own1", "ts": 1_700_100_000}, XE)
+    ledger.submit(con, {"ticket": "2004", "event": {"kind": "PIN", "reason": "keep", "by": "w", "expires": 4000000000}, "signed_by": "Head", "order_ref": "pin1", "ts": 1_700_100_000}, XE)
     ledger.submit(con, {"ticket": "2005", "event": {"kind": "HOLD", "reason": "waiting for the Human"}, "signed_by": "Head", "order_ref": "h1", "ts": 1_700_100_100}, XE)
     since = json.loads(con.execute("SELECT snapshot FROM tickets WHERE ticket='2003'").fetchone()[0])["context"]["stage_since"]
     scheduler.run_once(con, since + 13 * H, XE)                            # stuck alerts on the tickets at stages 3 to 7
@@ -61,7 +61,7 @@ class Api(unittest.TestCase):
 
     def test_a_ticket_list_filters_by_stage_owner_and_text_and_pages(self):
         self.assertEqual({r["ticket"] for r in readapi.tickets(self.ro, stage=7)["tickets"]}, {"2008"})      # step 8 (released) is stage 7 since the renumber
-        self.assertEqual([r["ticket"] for r in readapi.tickets(self.ro, owner="Wanda")["tickets"]], ["2003"])
+        self.assertEqual([r["ticket"] for r in readapi.tickets(self.ro, owner="Banner")["tickets"]], ["2003"])
         allr = readapi.tickets(self.ro, limit=4)
         self.assertEqual((allr["total"], len(allr["tickets"])), (10, 4))
         self.assertEqual(readapi.tickets(self.ro, limit=4, offset=8)["tickets"][0]["ticket"], "2008")
@@ -138,7 +138,7 @@ class Http(unittest.TestCase):
         self.assertEqual(self.srv.server_address[0], "127.0.0.1")
         s, b = self.get("/api/health")
         self.assertEqual((s, b["ok"]), (200, True))
-        self.assertEqual(self.get("/api/ticket/2003")[1]["owner"], "wanda")
+        self.assertEqual(self.get("/api/ticket/2003")[1]["owner"], "banner")
         self.assertEqual(self.get("/api/ticket/zzz")[0], 404)
 
     def test_any_other_method_is_refused_and_changes_nothing(self):

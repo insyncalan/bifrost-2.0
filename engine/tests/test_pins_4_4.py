@@ -97,18 +97,5 @@ class EveryReport(unittest.TestCase):
         self.assertEqual([(r["ticket"], r["pin"]["owner"]) for r in readapi.pinned(self.con)], [("P", "Head")])
 
 
-class Doors(unittest.TestCase):
-    def test_the_cli_takes_an_expiry_and_refuses_a_bad_one(self):
-        for value, ok in (("2000000000", True), ("soon", False), ("-5", False), ("1", False)):
-            con = db.migrate(db.connect())
-            load(con, "1500", XT(3))
-            out = []
-            code = cli.main(["correct", "1500", "3", "--reason", "keep", "--by", "w", "--pin", "--expires", value, "--apply"], con=con, engine=XE, out=out.append, now=1_700_100_000)
-            pin = json.loads(con.execute("SELECT snapshot FROM tickets").fetchone()[0])["context"]["pinned"]
-            self.assertEqual((code == 0, bool(pin)), (ok, ok), (value, out))
-            if ok:
-                self.assertEqual((pin["expires"], pin["by"]), (2000000000, "w"))
-
-
 if __name__ == "__main__":
     unittest.main()
