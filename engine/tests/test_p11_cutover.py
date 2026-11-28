@@ -47,6 +47,12 @@ class Cutover(unittest.TestCase):
         src = (ENGINE / "bifrost" / "cutover.py").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"MIGRATED|legacy|old_stage|importer", src), [])
 
+    def test_ticket_created_is_the_machine_event_that_starts_a_ticket_at_stage_0(self):
+        from bifrost import github_lines
+        diagram = (ENGINE / "xstate" / "diagram.mjs").read_text()
+        self.assertIn('[*] --> S0: TICKET_CREATED', diagram)
+        self.assertEqual(github_lines.MOVES["TICKET_CREATED"], "TICKET_CREATED")
+
     def test_rebuild_equals_live(self):
         got = self.cutover.run(self.path, self.cutover.load(self.list), T0)
         self.assertIs(got["rebuild_equals_live"], True)

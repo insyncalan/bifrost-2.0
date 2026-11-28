@@ -62,7 +62,7 @@
   },
   {
     "id": "P11-01",
-    "what": "P11-01 Reused: importer.py (importer.py is deleted by PR 8, so the old pins on it are retired). Pins after PR 8: a row of the list gets exactly one TICKET_CREATED event first, at seq 1 and stage 0, and sits at stage 0 in ticket_state (bifrost/cutover.py). Not pinned any more: that diagram.mjs and github_lines.MOVES name TICKET_CREATED as the start of a ticket at stage 0 (no cutover test reads them)",
+    "what": "P11-01 Reused: importer.py (importer.py is deleted by PR 8, so the old pins on it are retired). Pins after PR 8: a row of the list gets exactly one TICKET_CREATED event first, at seq 1 and stage 0, and sits at stage 0 in ticket_state (bifrost/cutover.py). Also pinned, in the same file: tests.test_p11_cutover test_ticket_created_is_the_machine_event_that_starts_a_ticket_at_stage_0 reads engine/xstate/diagram.mjs as text for the line '[*] --> S0: TICKET_CREATED' and checks github_lines.MOVES['TICKET_CREATED'] == 'TICKET_CREATED' (it replaces the same-named test of the deleted test_p11_01_reused_files)",
     "command": "cd engine && python3 -m unittest tests.test_p11_cutover -k test_same_row_count_as_the_list_and_every_item_starts_at_backlog",
     "expected": "Ran 1 test, OK",
     "passes": false,
