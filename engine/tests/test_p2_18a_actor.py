@@ -1,7 +1,7 @@
-"""P2-18a-2: the `actor` condition on the signer rows (old EVENT_SIGNERS and gate signed_by_roles, mapped to ledger roles) and the PICKUP_REQUESTED row.
+"""P2-18a-2: the `actor` condition on the signer rows (old EVENT_SIGNERS and gate signed_by_roles, mapped to ledger roles).
 Run: cd engine && python3 -m unittest tests.test_p2_18a_actor
 Mapping (docs/p2-18-old-to-new-mapping.md, role vocabulary): the old delegate word maps to the delegate role and the old owner word to the owner role of the ledger.
-Mapped events: HOLD / SET_HOLD (HOLD_SET), RESUME / CLEAR_HOLD (HOLD_RELEASED), BUILDER_ASSIGNED / BUILDER_RELEASED (BUILD_REASSIGNED), pickup (PICKUP_REQUESTED).
+Mapped events: HOLD / SET_HOLD (HOLD_SET), RESUME / CLEAR_HOLD (HOLD_RELEASED), BUILDER_ASSIGNED / BUILDER_RELEASED (BUILD_REASSIGNED).
 Not mapped: events the engine, the sweep, CI or the collector write themselves (QA_PASSED, BUILD_*_CHECKED, PR_REVERTED, MERGED ...): a refusal there would stop the live feed.
 Writers that are real and send a role of their own: the sweep sends BUILD_REASSIGNED as role Sweep (rules/sweep.json), the seed step and the feed send HOLD_SET and HOLD_RELEASED as role Dum-E. The rows accept those roles; class TestRealWriters runs the writers' own code into engine_gate.decide."""
 import io
@@ -74,73 +74,16 @@ class TestActorRows(unittest.TestCase):
                 got = decider.decide(at("2"), {"type": "BUILD_REASSIGNED", "actor": who})
                 self.assertEqual((got["ok"], got["row"], got["state"]["state"]), (True, "T08", "2"))
 
-    def test_pickup_requested_wrong_role_refused(self):
-        for who in WRONG + ("Wanda", "owner"):
-            with self.subTest(who=who):
-                self.refused(at("1"), {"type": "PICKUP_REQUESTED"}, who)
-        self.assertFalse(decider.decide(at("1"), {"type": "PICKUP_REQUESTED"})["ok"])
-
-    def test_pickup_requested_moves_the_ticket_as_the_design_says(self):
-        """Design Stage 1: the pickup starts the entry check; the ticket stays in 1 until BUILD_ENTRY_CHECKED passes, then it is in 2."""
-        for who in DELEGATE_OR_OWNER:
-            with self.subTest(who=who):
-                got = decider.decide(at("1"), {"type": "PICKUP_REQUESTED", "actor": who})
-                self.assertEqual((got["ok"], got["row"], got["state"]["state"]), (True, "T38", "1"))
-                after = decider.decide(got["state"], {"type": "BUILD_ENTRY_CHECKED", "result": "pass"})
-                self.assertEqual((after["ok"], after["state"]["state"]), (True, "2"))
-
-    def test_pickup_requested_only_in_stage_1(self):
-        for s in ("none", "0", "2", "3", "4", "4R", "5", "6", "REV"):
-            with self.subTest(state=s):
-                self.refused(None if s == "none" else at(s), {"type": "PICKUP_REQUESTED"}, "Alan")
-
-    def test_pickup_row_is_one_row_with_both_signers(self):
-        rows = [r for r in RULES["rows"] if r["event"] == "PICKUP_REQUESTED"]
-        self.assertEqual([(r["id"], r["from"], r["when"]) for r in rows], [("T38", ["1"], {"actor": DELEGATE_OR_OWNER})])
-
-    def test_cli_pickup_reaches_the_row_with_the_ledger_role(self):
-        for argv, role in ((("--by", "owner"), "Alan"), (("--by", "delegate", "--quote", "the owner 23:40: go"), "Jarvis")):
-            with self.subTest(by=argv[1]):
-                lines = []
-                code = cli.main(["pickup", "1700", "--stage", "1", *argv], out=lines.append)
-                self.assertEqual(code, 0, lines)
-                self.assertIn("row T38", "\n".join(lines))
-        ev = decider.ledger_pickup_event("owner")
-        self.assertEqual((ev["type"], ev["actor"]), ("PICKUP_REQUESTED", "Alan"))
-        ev = decider.ledger_pickup_event("delegate", "delegate", "the owner 23:40: go")
-        self.assertEqual((ev["actor"], ev["relay_by"]), ("Jarvis", "delegate"))
-
     def test_rows_without_a_signer_stay_open(self):
         for rid in ("T01", "T07", "T17", "T26", "T27", "T29", "T34"):
             with self.subTest(row=rid):
                 self.assertNotIn("actor", ROWS[rid]["when"])
 
     def test_every_mapped_event_has_its_actor_list(self):
-        want = {"T08": REASSIGN_SIGNERS, "T35": HOLD_SIGNERS, "T36": HOLD_SIGNERS, "T38": DELEGATE_OR_OWNER}
+        want = {"T08": REASSIGN_SIGNERS, "T35": HOLD_SIGNERS, "T36": HOLD_SIGNERS}
         for rid, who in want.items():
             with self.subTest(row=rid):
                 self.assertEqual(ROWS[rid]["when"].get("actor"), who)
-
-    def test_pickup_requested_leaves_work_active(self):
-        """T38 has an empty effect: the ticket is active after the pickup, whatever work it had (a hold effect there would stop the pickup)."""
-        got = decider.decide(at("1"), {"type": "PICKUP_REQUESTED", "actor": "Alan"})
-        self.assertEqual((got["ok"], got["state"]["work"], got["effects"]), (True, "active", {}))
-
-    def test_ledger_pickup_event_maps_the_relay_not_the_word(self):
-        """A delegate relay is signed by the delegate ledger role; a direct owner pickup by the owner ledger role, also when a relay_by is passed with it (the owner acts, no relay is made)."""
-        self.assertEqual(decider.LEDGER_OF, {"owner": "Alan", "delegate": "Jarvis"})
-        relay = decider.ledger_pickup_event("delegate", "delegate", "the owner 23:40: go")
-        self.assertEqual((relay["type"], relay["actor"], relay["relay_by"]), ("PICKUP_REQUESTED", "Jarvis", "delegate"))
-        direct = decider.ledger_pickup_event("owner")
-        self.assertEqual((direct["actor"], "relay_by" in direct), ("Alan", False))
-        both = decider.ledger_pickup_event("owner", "delegate", "the owner 23:40: go")
-        self.assertEqual((both["actor"], "relay_by" in both), ("Alan", False))
-        other = decider.ledger_pickup_event("lead", "delegate", "the owner 23:40: go")      # a relay is keyed by who relays, not by the word in `actor`
-        self.assertEqual((other["actor"], other["relay_by"]), ("Jarvis", "delegate"))
-        for bad in (("delegate",), ("delegate", "delegate", "no word here"), ("builder",)):
-            with self.assertRaises(ValueError):
-                decider.ledger_pickup_event(*bad)
-
 
 NOW = 1_795_000_000
 

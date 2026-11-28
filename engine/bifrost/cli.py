@@ -236,7 +236,7 @@ def pickup(argv, out):
         if digits(o["stage"]) is None or digits(o["stage"]) > 6:
             raise Refused("--stage must be a number 0..6")
         try:
-            ev = decider.ledger_pickup_event(o["by"], o["by"] if o["by"] != decider.OWNER_ROLE else None, o.get("quote"))
+            ev = decider.pickup_event(o["by"], o["by"] if o["by"] != decider.OWNER_ROLE else None, o.get("quote"))
         except ValueError as e:
             raise Refused("%s (--by %s, or --by %s with a non-empty --quote that contains the word %s)" % (e, decider.OWNER_ROLE, decider.DELEGATE_ROLE, decider.OWNER_ROLE))
     except Refused as e:
