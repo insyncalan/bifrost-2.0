@@ -16,6 +16,7 @@ ENGINE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(ENGINE / "tests"))
 from bifrost import dume, ledger_check, seed  # noqa: E402
+from release import cut_ready  # noqa: E402
 from test_p1_ledger_gateway import env, T0  # noqa: E402
 
 EPIC = "1726"
@@ -145,6 +146,13 @@ class Fold(unittest.TestCase):
             self.assertNotIn("epic_split", replay([created(), e]), name)
             self.assertFalse(dume.epic_split_ok(e), name)
 
+    def test_epic_split_ok_compares_the_ticket_and_the_parts_as_whole_numbers(self):
+        """A ticket written with a leading zero ('007') is the epic row 7: a part 7 is the epic itself, whichever way the number is written."""
+        self.assertFalse(dume.epic_split_ok(split(title="Epic - 2 Features x", parts=[7, 8], ticket="007")))
+        self.assertFalse(dume.epic_split_ok(split(title="Epic - 2 Features x", parts=[7, 8], ticket="7")))
+        self.assertTrue(dume.epic_split_ok(split(title="Epic - 2 Features x", parts=[8, 9], ticket="007")))
+        self.assertNotIn("epic_split", replay([created("007"), split(title="Epic - 2 Features x", parts=[7, 8], ticket="007")]))
+
     def test_a_non_numeric_ticket_is_not_an_epic_row_for_the_parts_check(self):
         e = split(ticket="abc", parts=[1, 2, 3])
         self.assertEqual(replay([created("abc"), e])["epic_split"]["parts"], [1, 2, 3])
@@ -243,6 +251,33 @@ class LedgerPaths(unittest.TestCase):
         con.commit()
         con.close()
         self.assertEqual(ledger_check.selfcheck(p)["code"], 1)
+
+
+class FoldAndGate(unittest.TestCase):
+    """P8-17: the fold keeps the last WHOLE split; the gate's reader (cut_ready.epics_from_ledger) takes the last event as it is. They differ for a malformed later split."""
+
+    def ledger(self, *splits):
+        d = tempfile.TemporaryDirectory(prefix="p11fg-")
+        self.addCleanup(d.cleanup)
+        db = os.path.join(d.name, "ledger.db")
+        gw = dume.Gateway(db, now=lambda: T0 + 100, decide=seed.decide)
+        for e in (created(),) + splits:
+            self.assertEqual(gw.append(e)["status"], "accepted")
+        gw.close()
+        return db
+
+    def test_a_malformed_later_split_fold_keeps_earlier_reader_takes_it(self):
+        bad = split(title="no form", parts=[1801], seq=3)
+        db = self.ledger(split(), bad)
+        self.assertEqual(state_of(db, EPIC)["epic_split"], {"title": TITLE, "parts": PARTS})
+        got = cut_ready.epics_from_ledger(db, [])
+        self.assertEqual([(e["epic"], e["title"], [p["row"] for p in e["parts"]]) for e in got], [(EPIC, "no form", ["1801"])])
+
+    def test_a_malformed_split_alone_fold_has_no_epic_split_reader_returns_it(self):
+        db = self.ledger(split(title="no form", parts=[1801], seq=2))
+        self.assertNotIn("epic_split", state_of(db, EPIC))
+        got = cut_ready.epics_from_ledger(db, [])
+        self.assertEqual([(e["epic"], e["title"], [p["row"] for p in e["parts"]]) for e in got], [(EPIC, "no form", ["1801"])])
 
 
 if __name__ == "__main__":

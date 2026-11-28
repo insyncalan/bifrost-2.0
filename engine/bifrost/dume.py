@@ -149,7 +149,9 @@ def epic_split_ok(env):
         return False
     if not all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in parts) or len(set(parts)) != len(parts):
         return False
-    return int(m.group(1)) == len(parts) and str(env.get("ticket")) not in {str(x) for x in parts}
+    t = str(env.get("ticket"))
+    own = int(t) if t.isascii() and t.isdigit() else t          # '007' and '7' are the same epic row; a text ticket stays text
+    return int(m.group(1)) == len(parts) and own not in {str(x) if isinstance(own, str) else x for x in parts}
 
 
 def fold(state, env):
@@ -173,7 +175,7 @@ def fold(state, env):
     if ev["kind"] == "SEEDED_FROM_OLD_LEDGER":
         st["seed"] = {"title": ev.get("title") or "", "owner": ev.get("owner") or "", **({"pr": ev["pr"]} if "pr" in ev else {})}      # pr only when the event names it (null too): a ledger seeded before the pr was copied has no pr key
     if ev["kind"] == "EPIC_SPLIT" and epic_split_ok(env):
-        st["epic_split"] = {"title": ev["title"], "parts": list(ev["parts"]), **({"by": ev["by"]} if "by" in ev else {})}      # the last whole split of a row is its list (P8-17: the last EPIC_SPLIT event of an epic is its whole list, as the reader takes it); a malformed one changes nothing
+        st["epic_split"] = {"title": ev["title"], "parts": list(ev["parts"]), **({"by": ev["by"]} if "by" in ev else {})}      # the last whole split of a row is its list (P8-17: the last whole split; a malformed later event is ignored by the fold and refused by the gate (cut_ready.epics_from_ledger)); a malformed one changes nothing
     if "seed" in st or "engine" in st:                          # a seeded ticket: the shape of the state engine's own state (engine_gate refuses a state without it), computed again at every event
         st["engine"] = {"state": str(st["stage"]), "work": "hold" if st["work_state"] == "hold" else "active", "done_check_failed": False}
     return st

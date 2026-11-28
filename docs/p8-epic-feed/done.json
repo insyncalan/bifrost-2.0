@@ -466,6 +466,62 @@
    "expected": "Ran 36 tests ... OK",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "A59",
+   "what": "row 1 is a usable epic row and gets its event (mutant survivor pinned)",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_row_one_is_a_usable_epic_row_and_gets_its_event",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A60",
+   "what": "two different unusable rows are both named",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_two_different_unusable_rows_are_both_named",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A61",
+   "what": "the last split is the one with the later rowid when two share a seq",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_the_last_split_is_the_one_with_the_later_rowid_when_two_share_a_seq",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A62",
+   "what": "eight bad rows are named in text sorted order whatever the hash seed",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_eight_bad_rows_are_named_in_text_sorted_order_whatever_the_hash_seed",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A63",
+   "what": "a first row the stage plan does not take does not use up the row number (the feed follows seed.plan via the shared seed.takeable)",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_first_row_the_stage_plan_does_not_take_does_not_use_up_the_row_number",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A64",
+   "what": "the whole module test_p9b_seed_fix (seed.usable_row, release_ok, takeable)",
+   "command": "cd engine && python3 -m unittest tests.test_p9b_seed_fix",
+   "expected": "Ran 10 tests ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "A65",
+   "what": "the whole module test_p11_a4_one_reducer",
+   "command": "cd engine && python3 -m unittest tests.test_p11_a4_one_reducer",
+   "expected": "Ran 22 tests ... OK",
+   "passes": false,
+   "checked": null
   }
  ]
 }

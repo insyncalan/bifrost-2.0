@@ -162,6 +162,14 @@
    "expected": "Ran 1 test ... OK",
    "passes": false,
    "checked": false
+  },
+  {
+   "id": "F21",
+   "what": "a malformed later split: the fold keeps the earlier whole split, the gate's reader (cut_ready.epics_from_ledger) takes the malformed one; for a malformed split alone the fold has no epic_split and the reader returns it; epic_split_ok compares ticket and parts as whole numbers",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.FoldAndGate tests.test_p11_fold_epic_split.Fold.test_epic_split_ok_compares_the_ticket_and_the_parts_as_whole_numbers",
+   "expected": "Ran 3 tests ... OK",
+   "passes": false,
+   "checked": false
   }
  ]
 }
