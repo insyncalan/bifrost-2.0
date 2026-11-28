@@ -123,6 +123,25 @@ class BackupAfterEachWrite(Case):
         p.write_text(p.read_text(encoding="utf-8") + '{"event": {"tick', encoding="utf-8")
         self.assertEqual(self.dume.restore(str(p), os.path.join(self.dir.name, "cut.db")), 2)
 
+    def test_11_verify_names_a_backup_longer_than_the_ledger(self):
+        self.gw.append(env())
+        self.gw.append(env(seq=2, kind="HOLD_SET"))
+        p = Path(self.path + ".backup.jsonl")
+        a, b = self.backup()
+        extra = dict(b["event"], id=b["event"]["id"] + 1, seq=3, source_id="1712-3")      # a whole, chained line the ledger does not hold
+        line = {"event": extra, "sha256": sha(b["sha256"], extra)}
+        p.write_text(p.read_text(encoding="utf-8") + json.dumps(line) + "\n", encoding="utf-8")
+        self.assertEqual(self.gw.verify_backup(), ["the ledger holds 2 event(s), the backup 3"])
+
+    def test_12_the_text_for_a_line_that_does_not_chain_is_exactly_this(self):
+        self.gw.append(env())
+        self.gw.append(env(seq=2, kind="HOLD_SET"))
+        p = Path(self.path + ".backup.jsonl")
+        good = p.read_text(encoding="utf-8")
+        second = json.loads(good.splitlines()[1])
+        p.write_text(good.replace(second["sha256"], "0" * 64), encoding="utf-8")
+        self.assertEqual(self.gw.verify_backup(), ["line 2 of the backup does not chain: its checksum is not the one of its event after line 1"])
+
 
 if __name__ == "__main__":
     unittest.main()

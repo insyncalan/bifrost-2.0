@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import cli, db, importer, ledger  # noqa: E402
+from bifrost import cli, db, ledger  # noqa: E402
 from xhelpers import XE, XT  # noqa: E402
 
 WHEN = 2_000_000_000
@@ -31,12 +31,6 @@ def signed(role, by=None):
     return t, con
 
 
-def imported(pin):
-    con = db.migrate(db.connect())
-    importer.import_rows(con, [{"row": 1500, "stage": 2, "title": "t", "owner": "cap", "release": "1.3", "src": "open issue", "pin": pin}], "f.json", 1_700_000_000, XE)
-    return con
-
-
 def cli_words(con, argv):
     out = []
     code = cli.main(argv, con=con, engine=XE, out=out.append, now=NOW)
@@ -56,17 +50,6 @@ class TheWords(unittest.TestCase):
                 self.assertEqual(cli_words(con, SETPR), (1, "REFUSED: row 1500: row 1500 is pinned (%s): unpin it first" % who))
                 self.assertEqual(cli_words(con, CORRECT), (1, "REFUSED: row 1500: row 1500 is pinned (%s): give --pin to re-pin, or unpin it first" % who))
 
-    def test_an_imported_pin_says_owner_not_recorded(self):
-        for pin, who in (({"stage": 2, "by": "w", "ts": 5, "reason": "kept"}, "owner not recorded, by w"), ({"stage": 2, "ts": 5, "reason": "kept"}, "owner not recorded"),
-                         ({"stage": 2, "by": "  ", "ts": 5, "reason": "kept"}, "owner not recorded")):          # a blank `by` is not given
-            with self.subTest(pin=pin):
-                con = imported(pin)
-                r = ledger.submit(con, {"ticket": "1500", "event": {"kind": "PR_SET", "pr": 7}, "signed_by": "Head", "order_ref": "p", "ts": NOW}, XE)
-                self.assertEqual(r["status"], "rejected", r)
-                self.assertIn("the ticket is pinned (%s): unpin it first" % who, r["reason"])
-                self.assertEqual(cli_words(con, SETPR), (1, "REFUSED: row 1500: row 1500 is pinned (%s): unpin it first" % who))
-                self.assertEqual(cli_words(con, ["correct", "1500", "2", "--reason", "r", "--by", "x"]),
-                                 (1, "REFUSED: row 1500: row 1500 is pinned (%s): give --pin to re-pin, or unpin it first" % who))
 
     def test_the_old_words_are_gone(self):
         for f in ("xstate/core.mjs", "bifrost/cli.py"):

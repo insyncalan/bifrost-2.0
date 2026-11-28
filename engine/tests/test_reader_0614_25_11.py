@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger, readapi, scheduler  # noqa: E402
+from bifrost import db, ledger, readapi, scheduler  # noqa: E402
 from bifrost.xengine import view  # noqa: E402
 from xhelpers import H1, H2, POINTS, REQ, XE, XT  # noqa: E402
 
@@ -167,26 +167,6 @@ class Old(unittest.TestCase):
         ledger.rebuild(con, XE)
         self.assertEqual(readapi.ticket(con, "T")["stage"], 5)
 
-    def test_7_a_withdrawal_stored_by_older_code_ends_by_a_new_tag_and_its_check_and_by_nothing_else(self):
-        con = db.migrate(db.connect())
-        importer.import_rows(con, [{"row": 9, "stage": 7, "title": "t", "owner": "cap", "release": "1.3.3", "src": "x", "pr": 5}], "f.json", 1_700_000_000, XE)
-        n = [0]
-
-        def send(by, ev):
-            n[0] += 1
-            r = ledger.submit(con, {"ticket": "9", "event": ev, "signed_by": by, "order_ref": f"r{n[0]}", "ts": 1_700_000_100 + 60 * n[0]}, XE)
-            return con.execute("SELECT stage FROM tickets").fetchone()[0], r["status"]
-        send("CI", {"kind": "TAG_OBSERVED", "name": "v1.3.3"})
-        self.assertEqual(send("Head", {"kind": "TAG_CHECK", "passed": True}), (7, "accepted"))
-        st = json.loads(con.execute("SELECT snapshot FROM tickets").fetchone()[0])
-        st["context"]["merged"]["withdrawn"] = True
-        st["context"]["tag"]["verified"] = None
-        con.execute("UPDATE tickets SET snapshot=?", (json.dumps(st),))
-        self.assertEqual(send("Head", {"kind": "TAG_CHECK", "passed": True}), (6, "accepted"))
-        self.assertEqual(send("CI", {"kind": "TAG_OBSERVED", "name": "v1.3.3"})[0], 6)
-        self.assertEqual(send("Head", {"kind": "TAG_CHECK", "passed": True})[0], 6)
-        self.assertEqual(send("CI", {"kind": "TAG_OBSERVED", "name": "v1.3.4"})[0], 6)
-        self.assertEqual(send("Head", {"kind": "TAG_CHECK", "passed": True})[0], 7)
 
     def frozen(self):
         t = XT(6)

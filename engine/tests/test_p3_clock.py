@@ -179,6 +179,20 @@ class Clock(unittest.TestCase):
         self.assertEqual((code, out.getvalue()), (2, ""))
         self.assertEqual([k for k, _ in self.events()], ["TICKET_CREATED", "READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BRANCH_CREATED"])      # the seed alone
 
+    def test_now_10_to_the_11_minus_1_is_a_time_a_clock_can_show_and_10_to_the_11_is_not(self):
+        def tick(now):
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                code = self.tick.main([self.path, "--now", str(now), "--repo", self.repo, "--bundles", self.at("bundles")])
+            return code, err.getvalue()
+        code, err = tick(10 ** 11)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.strip(), f"ValueError: --now {10 ** 11} is not a time a clock can show")
+        self.assertEqual([k for k, _ in self.events()], ["TICKET_CREATED", "READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BRANCH_CREATED"])      # nothing was run
+        code, err = tick(10 ** 11 - 1)
+        self.assertNotIn("a clock can show", err)
+        self.assertEqual(code, 0, err)                                                           # the steps ran
+
 
 if __name__ == "__main__":
     unittest.main()

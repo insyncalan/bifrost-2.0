@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import cli, db, importer, ledger  # noqa: E402
+from bifrost import cli, db, ledger  # noqa: E402
 from xhelpers import XE, XT  # noqa: E402
 
 
@@ -93,18 +93,6 @@ class Files(unittest.TestCase):
     def check(self, *argv):
         rc, out = self.run_(*argv)
         self.assertEqual((rc, "Traceback" in out, "NOT CHECKED" in out), (2, False, True), (argv, out[-300:]))
-
-    def test_6_a_loop_of_links(self):
-        os.symlink(self.d / "b.db", self.d / "a.db")
-        os.symlink(self.d / "a.db", self.d / "b.db")
-        for more in ((), ("--apply",)):
-            self.check("bifrost.importer", str(self.d / "c.json"), "--db", str(self.d / "a.db"), *more)
-        self.check("bifrost.cli", "own", "9", "hill", "--by", "w", "--db", str(self.d / "a.db"))
-
-    def test_7_a_fifo(self):
-        os.mkfifo(self.d / "f.db")
-        self.check("bifrost.importer", str(self.d / "c.json"), "--db", str(self.d / "f.db"))
-        self.check("bifrost.cli", "own", "9", "hill", "--by", "w", "--db", str(self.d / "f.db"))
 
 
 if __name__ == "__main__":

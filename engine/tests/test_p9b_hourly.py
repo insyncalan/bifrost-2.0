@@ -88,6 +88,17 @@ class Transports(unittest.TestCase):
         t = self.make(Small(graphql_dead=True))
         self.assertEqual(len(t.board()), 30)
 
+    def test_4g_the_rest_failover_with_exactly_100_cards_is_not_read_and_99_is_(self):
+        def rest(n):
+            class Exact(Paged):
+                def __call__(self, method, url, headers, data=None):
+                    if "/projectsV2/" in url:
+                        return 200, None, [{"content": c["content"], "fields": [{"name": "Status", "value": {"name": "3 Build"}}]} for c in cards(0, n)]
+                    return super().__call__(method, url, headers, data)
+            return Exact(graphql_dead=True)
+        self.assertIsNone(self.make(rest(100)).board())
+        self.assertEqual(len(self.make(rest(99)).board()), 99)
+
     def test_4d_release_is_read_as_a_single_select_name_in_graphql_and_in_the_rest_failover(self):
         q = hourly.QUERY
         self.assertIn('release:fieldValueByName(name:"Release"){... on ProjectV2ItemFieldSingleSelectValue{name}}', q)      # project #3 Release is a single select (real read 27-11)
