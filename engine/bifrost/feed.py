@@ -5,7 +5,7 @@ A crash before (2) re-reads the same events and puts the same envelopes (ignored
 ENVELOPE: {ticket, source 'github', source_id, event {type = the collector name, result, head, evidence, github_fact true + the collector's extras}, actor = login, role, ts}. Role by login: mergify[bot] Mergify,
 github-actions[bot] CI, any other GitHub. `github_fact` makes the engine RECORD a fact that has no row (flagged outside the pipeline) instead of refusing it. Only names the engine list knows are sent (LIST, read from
 rules/transitions.json, so a name the list gains is picked up with no code change); CI_RESULT and TAG_CREATED are collector FACTS and are COUNTED as "fact"; READY_FOR_QA and PICKUP_REQUESTED are TRIGGERS (PM ruling A2: no row): COUNTED as "trigger" by name and kept in the run log (trigger_log: name, ticket, head, actor, time, evidence), never submitted or rejected; any other name the list lacks is COUNTED by name (not_in_list), and a collector event with no ticket is COUNTED by name (ticket_less): neither goes to the ledger or the rejected table.
-BODY EDITS (W9-4c): an edited plan issue with a five-item section gives BODY_CHANGED (evidence and body_hash = the section hash); body_route() compares it with the ledger's last hash for the ticket (same = body_same, nothing sent), then names it by stage: 1 BODY_CHANGED, 2-4 BODY_CHANGED_IN_FLIGHT, any other stage counted in body_ignored. Each new hash of a plan issue (opened or edited) calls `refresh(ticket, hash)` once: Dum-E issue.get, requester poller, key per hash, reason "refresh ISSUEBODY" (NOT CHECKED: that it rewrites ISSUEBODY). ISSUE_CLOSED is SUBMITTED as a github_fact event (no row: recorded outside_pipeline, state unchanged) and is also LISTED: c["closed_by_hand"] lists ticket, actor, time, event_id, and feed_events.py appends each new one to closed-by-hand.jsonl (ruling B, 28-11: no new state; drift and the sweep read the list). Labels, assignments, review decisions and mergeable_state are dropped by ruling and counted in `dropped`.
+BODY EDITS (W9-4c): an edited plan issue with a five-item section gives BODY_CHANGED (evidence and body_hash = the section hash); it goes into the inbox as it is and drain() calls body_route() when its turn comes (so the creation and ready check of the same poll are already in the ledger): it compares it with the ledger's last hash for the ticket (same = body_same, nothing sent), then names it by stage: 1 BODY_CHANGED, 2-4 BODY_CHANGED_IN_FLIGHT, any other stage counted in body_ignored. Each new hash of a plan issue (opened or edited) calls `refresh(ticket, hash)` once: Dum-E issue.get, requester poller, key per hash, reason "refresh ISSUEBODY" (NOT CHECKED: that it rewrites ISSUEBODY). ISSUE_CLOSED is SUBMITTED as a github_fact event (no row: recorded outside_pipeline, state unchanged) and is also LISTED: c["closed_by_hand"] lists ticket, actor, time, event_id, and feed_events.py appends each new one to closed-by-hand.jsonl (ruling B, 28-11: no new state; drift and the sweep read the list). Labels, assignments, review decisions and mergeable_state are dropped by ruling and counted in `dropped`.
 COUNTERS (one dict per run, the shadow day job reads them from the run log): poll (ok|unchanged|primed|gap|not_checked; a first run only PRIMES: no history is replayed), new, mapped, skipped (event types the poller does not map), other_repo (events of another repo, not handed on), collector_skipped, events, inbox (new envelopes), accepted, duplicate,
 rejected, fact {name: n}, trigger {name: n}, not_in_list {name: n}, ticket_less {name: n}, engine_error (an engine failure stopped the drain; the rest stay pending).
 LIMIT: a trigger stays a trigger even if the list gains its name (the ruling is no row)."""
@@ -41,8 +41,15 @@ def _bump(d, k):
 def drain(con, now, c):
     """ledger.drain_inbox with the outcome of each envelope counted. An engine failure stops the drain (the rest stay pending) and is counted."""
     for r in con.execute("SELECT id, payload FROM inbox WHERE status = 'pending' ORDER BY id").fetchall():
+        env = json.loads(r["payload"])
+        if env["event"].get("type") == "BODY_CHANGED":      # named by the stage the ledger has NOW: an edit in the same poll as its ticket's creation or ready check comes after them in this drain
+            name = body_route(con, {"ticket": env["ticket"], "body_hash": env["event"].get("body_hash")}, c)
+            if name is None:
+                con.execute("UPDATE inbox SET status = 'done', note = 'body edit not sent', updated_ts = ? WHERE id = ?", (now, r["id"]))
+                continue
+            env = dict(env, event=dict(env["event"], type=name))
         try:
-            out = ledger.submit(con, json.loads(r["payload"]), now)
+            out = ledger.submit(con, env, now)
         except EngineError:
             c["engine_error"] += 1
             return
@@ -59,7 +66,7 @@ def last_body_hash(con, ticket):
     return None
 
 
-def body_route(con, e, c):
+def body_route(con, e, c):      # called by drain() for each BODY_CHANGED envelope, in inbox order
     """A BODY_CHANGED from the Collector -> the engine event name for the ticket's stage, or None (counted). Stage 1 BODY_CHANGED; stages 2-4 BODY_CHANGED_IN_FLIGHT; none at 0 or 5+ or with no ticket row.
     The hash is compared with the ledger's last one first: the same section again changes nothing. With no hash known the edit IS submitted (a duplicate is harmless, a lost edit is not)."""
     if last_body_hash(con, e["ticket"]) == e["body_hash"]:
@@ -88,11 +95,6 @@ def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, 
             c["events"] += 1
             if e["name"] in ("TICKET_CREATED", "BODY_CHANGED") and e.get("ticket") is not None and e.get("body_hash") and refresh and last_body_hash(con, e["ticket"]) != e["body_hash"]:
                 _bump(c["refresh"], "ok" if refresh(e["ticket"], e["body_hash"]) else "failed")      # the ISSUEBODY copy of the plan issue is refreshed (one issue.get per body hash)
-            if e["name"] == "BODY_CHANGED":
-                routed = body_route(con, e, c)
-                if routed is None:
-                    continue
-                e = dict(e, name=routed)
             if e["name"] == "ISSUE_CLOSED":      # still a fact (no state, ruling B), but RECORDED so the drift check and the sweep can read the list daily
                 c["closed_by_hand"].append({k: e.get(k) for k in ("ticket", "actor", "time", "event_id", "evidence")})
             if e["name"] in TRIGGERS:

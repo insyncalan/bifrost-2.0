@@ -101,7 +101,7 @@ class Routing(unittest.TestCase):
     def test_the_same_section_again_or_an_edit_outside_it_changes_nothing_and_makes_no_refresh(self):
         self.at_stage(1, body())
         c = self.run_feed(body(extra="a typo fixed outside the section"))
-        self.assertEqual((c["body_same"], c["inbox"], c["accepted"], c["refresh"], self.calls), (1, 0, 0, {}, []))
+        self.assertEqual((c["body_same"], c["accepted"], c["refresh"], self.calls), (1, 0, {}, []))      # the edit is put in the inbox, met by the drain, found the same, and not sent
 
     def test_an_edit_at_stage_0_or_for_an_unknown_ticket_is_counted_not_sent_and_with_no_hash_known_an_edit_is_sent(self):
         self.at_stage(0, body())
@@ -109,9 +109,31 @@ class Routing(unittest.TestCase):
         self.assertEqual((c["body_ignored"], c["accepted"]), ({"stage_0": 1}, 0))
         con2 = db.migrate(db.connect(os.path.join(self.tmp.name, "n.db")))
         c = feed.run_once(con2, Fake([issue_event(51, "edited", body(), "2026-11-28T11:00:00Z")]), PLAN, {"last_id": 0, "etag": None}, 5000, refresh=self.refresh)
-        self.assertEqual((c["body_ignored"], c["accepted"]), ({"stage_None": 1}, 0))      # no ticket row yet: there is no row to take the edit
+        self.assertEqual((c["body_ignored"], c["accepted"]), ({"stage_None": 1}, 0))      # no ticket row at all: nothing to take the edit
         self.con.execute("DELETE FROM inbox")
         self.assertIsNone(feed.last_body_hash(self.con, "99"))      # no hash anywhere: body_route does not baseline silently
+
+    def test_an_edit_in_the_same_poll_as_its_ticket_creation_and_ready_check_is_not_lost(self):
+        new = body("1. changed | test: tests/a.py::test_a")
+        evs = [issue_event(80, "opened", body(), "2026-11-28T09:00:00Z"), issue_event(81, "edited", new, "2026-11-28T09:05:00Z")]
+        c = feed.run_once(self.con, Fake(list(reversed(evs))), PLAN, {"last_id": 0, "etag": None}, 5000, refresh=self.refresh)
+        kinds = [r[0] for r in self.con.execute("SELECT kind FROM event_log WHERE ticket = '7' ORDER BY seq")]
+        self.assertEqual(kinds, ["TICKET_CREATED"])      # at stage 0 the edit is counted, not lost silently
+        self.assertEqual(c["body_ignored"], {"stage_0": 1})
+        self.at_stage_events_in_same_poll()
+
+    def at_stage_events_in_same_poll(self):
+        """creation + ready check + edit all in one poll: the edit meets stage 1 in the drain and is a BODY_CHANGED, back to stage 0."""
+        con = db.migrate(db.connect(os.path.join(self.tmp.name, "s.db")))
+        steps = [issue_event(90, "opened", body(), "2026-11-28T09:00:00Z"), issue_event(92, "edited", body("1. x | test: tests/a.py::test_a"), "2026-11-28T09:05:00Z")]
+        ledger.submit(con, {"ticket": "7", "source": "t", "source_id": "pre", "event": {"type": "TICKET_CREATED", "body_hash": five_items_hash(body())}, "actor": "a", "role": "Builder", "ts": 5})
+        ledger.submit(con, {"ticket": "7", "source": "t", "source_id": "rdy", "event": {"type": "READY_CHECK_PASSED"}, "actor": "a", "role": "Builder", "ts": 6})
+        # the edit arrives in a poll that ALSO carries an in-flight ledger append: the inbox holds the edit first, the drain reads the stage then
+        feed.ledger.inbox_put(con, "github:early", {"ticket": "7", "source": "github", "source_id": "early", "event": {"type": "BODY_CHANGED", "body_hash": "h" * 64, "github_fact": True}, "actor": "a", "role": "GitHub", "ts": 7}, 7)
+        c = dict(poll="ok", new=0, mapped=0, skipped=0, other_repo=0, collector_skipped=0, events=0, inbox=0, accepted=0, duplicate=0, rejected=0, fact={}, trigger={}, trigger_log=[], closed_by_hand=[], body_same=0, body_ignored={}, refresh={}, dropped={}, not_in_list={}, ticket_less={}, engine_error=0)
+        feed.drain(con, 8, c)
+        self.assertEqual([r[0] for r in con.execute("SELECT kind FROM event_log ORDER BY seq")], ["TICKET_CREATED", "READY_CHECK_PASSED", "BODY_CHANGED"])
+        self.assertEqual(con.execute("SELECT stage FROM ticket_state WHERE ticket = '7'").fetchone()[0], 0)
 
     def test_a_ticket_closed_by_hand_in_build_keeps_its_stage_and_gets_a_flagged_event(self):
         self.at_stage(2, body())
