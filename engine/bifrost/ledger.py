@@ -172,6 +172,8 @@ def recompute(con):
     for (t,) in con.execute("SELECT DISTINCT ticket FROM event_log ORDER BY ticket").fetchall():
         events = [json.loads(r[0]) for r in con.execute("SELECT body FROM event_log WHERE ticket = ? ORDER BY seq", (t,))]
         results, final = decide_batch(None, events)
+        if final is None:       # every event was refused: the replay has no state (the refusals are listed below); it is the empty state, never a crash
+            final = results[-1]["state"] if results and isinstance(results[-1].get("state"), dict) else {"state": "none", "work": "active", "done_check_failed": False}
         out += [f"{t}: event {i + 1} is refused on replay: {r['refused']}" for i, r in enumerate(results) if not r["ok"]]
         live = load_state(con, t)
         if live != final and not (live is None and final["state"] == "none"):

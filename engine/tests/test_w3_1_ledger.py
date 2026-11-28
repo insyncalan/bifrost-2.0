@@ -122,6 +122,15 @@ class Ledger(unittest.TestCase):
         self.con.execute("UPDATE ticket_state SET work_state = 'hold', seq = 9 WHERE ticket = 'T1'")      # a column that no longer matches the log is a difference too
         self.assertEqual(len(ledger.recompute(self.con)), 1)
 
+    def test_a_ticket_whose_events_are_all_refused_on_replay_is_reported_not_a_crash(self):
+        self.feed()
+        # a ticket in the log whose only event the engine refuses (READY_CHECK_PASSED with no TICKET_CREATED before it): the replay has no state
+        self.con.execute("INSERT INTO event_log (ticket, seq, event_id, source, source_id, kind, body, stage, actor, role, ts, time_dubai, content_sha, writer) "
+                         "SELECT 'T2', 1, 'gh:r2', source, 'r2', kind, body, stage, actor, role, ts, time_dubai, 'r2sha', writer FROM event_log WHERE event_id = 'gh:2'")
+        out = ledger.recompute(self.con)
+        self.assertEqual(len(out), 1)
+        self.assertIn("T2: event 1 is refused on replay", out[0])
+
     def test_a_wrong_node_version_is_an_engine_error(self):
         with tempfile.TemporaryDirectory() as d:
             x = Path(d, "engine", "xstate")
