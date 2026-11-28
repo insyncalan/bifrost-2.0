@@ -1,0 +1,125 @@
+"""P11-09 (a), the part of the 7.2 report that does not depend on which module runs the compare: the report FILE written from a compare result
+(engine/tools/mismatch_report.py). The result is the plain dict the tool documents (imported, duplicate, rejected, skipped, mismatches, rebuilt_equal); the tests
+build it by hand, so nothing here imports or names the module that produces it. One test per behaviour of Done (a) of the row."""
+import hashlib
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ENGINE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ENGINE / "tools"))
+
+STDOUT_CAP_MISMATCHES, STDOUT_CAP_SKIPPED, MARGIN = 50, 40, 25      # the old stdout caps, held here as variables; the file must exceed both
+
+
+def result(n_imported=7, n_duplicate=2, n_rejected=3, n_mismatch=0, n_skipped=0, rebuilt_equal=True, reason="no real release"):
+    return {"imported": n_imported, "duplicate": n_duplicate, "rejected": [(9100 + i, "impossible stage") for i in range(n_rejected)],
+            "skipped": [(9200 + i, reason) for i in range(n_skipped)],
+            "mismatches": [(9300 + i, "stage", i, i + 1) for i in range(n_mismatch)], "rebuilt_equal": rebuilt_equal}
+
+
+def tree(root):
+    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path(root).rglob("*")) if p.is_file()}
+
+
+class ReportFile(unittest.TestCase):
+    def setUp(self):
+        import mismatch_report
+        self.tool = mismatch_report
+        self.tmp = tempfile.TemporaryDirectory(prefix="p11-09-")
+        self.addCleanup(self.tmp.cleanup)
+        self.out = Path(self.tmp.name) / "report"
+        self.out.mkdir()
+
+    def lines_of(self, res, rows_read=None):
+        if rows_read is None:
+            rows_read = res["imported"] + res["duplicate"] + len(res["rejected"]) + len(res["skipped"])
+        path = self.tool.write(res, rows_read, self.out)
+        text = path.read_text()
+        self.assertTrue(text.endswith("\n") and not text.endswith("\n\n"), "one final newline, no trailing blank line")
+        return text.split("\n")[:-1]
+
+    def test_7_2_file_is_complete_and_the_count_line_is_first_and_exact(self):
+        n_m, n_s = STDOUT_CAP_MISMATCHES + MARGIN, STDOUT_CAP_SKIPPED + MARGIN
+        res = result(n_mismatch=n_m, n_skipped=n_s, rebuilt_equal=False)
+        lines = self.lines_of(res)
+        self.assertEqual(len(lines), 1 + n_m + n_s, "every mismatch and every skipped row has a line: nothing is cut at a cap")
+        self.assertEqual(lines[0], "rows_read=%d compared=12 imported=7 duplicate=2 rejected=3 skipped=%d mismatches=%d rebuilt_equal=False" % (12 + n_s, n_s, n_m))
+        self.assertEqual(lines[1], "MISMATCH row=9300 field=stage old=0 new=1")
+        self.assertEqual(lines[n_m], "MISMATCH row=%d field=stage old=%d new=%d" % (9300 + n_m - 1, n_m - 1, n_m))
+        self.assertEqual(lines[n_m + 1], "SKIPPED row=9200 reason=no real release")
+        self.assertEqual(lines[-1], "SKIPPED row=%d reason=no real release" % (9200 + n_s - 1))
+
+    def test_7_2_rebuilt_equal_in_the_count_line_is_the_value_given(self):
+        for flag in (True, False):
+            self.assertTrue(self.lines_of(result(rebuilt_equal=flag))[0].endswith(" rebuilt_equal=%s" % flag), flag)
+
+    def test_7_2_mismatch_lines_then_skipped_lines_and_no_other_line(self):
+        lines = self.lines_of(result(n_mismatch=3, n_skipped=2))
+        self.assertEqual([x.split()[0] for x in lines], ["rows_read=14"] + ["MISMATCH"] * 3 + ["SKIPPED"] * 2)
+        self.assertNotIn("", lines, "no blank line")
+
+    def test_7_2_a_result_with_nothing_to_list_is_the_count_line_alone(self):
+        self.assertEqual(self.lines_of(result()), ["rows_read=12 compared=12 imported=7 duplicate=2 rejected=3 skipped=0 mismatches=0 rebuilt_equal=True"])
+
+    def test_7_2_mismatch_values_are_shown_as_python_values(self):
+        res = result()
+        res["mismatches"] = [(9001, "title", "Old title", None), (9002, "stage", 3, "x y")]
+        self.assertEqual(self.lines_of(res)[1:], ["MISMATCH row=9001 field=title old='Old title' new=None", "MISMATCH row=9002 field=stage old=3 new='x y'"])
+
+    def test_7_2_every_skipped_row_has_its_reason_and_is_not_compared(self):
+        res = result(n_skipped=0)
+        res["skipped"] = [(9201, "no real release"), (9202, "backlog"), (9203, "line one\nline two\r\nthree")]
+        lines = self.lines_of(res)
+        self.assertEqual(lines[0], "rows_read=15 compared=12 imported=7 duplicate=2 rejected=3 skipped=3 mismatches=0 rebuilt_equal=True")
+        self.assertEqual(lines[1:], ["SKIPPED row=9201 reason=no real release", "SKIPPED row=9202 reason=backlog",
+                                     "SKIPPED row=9203 reason=line one line two three"], "one line per row, a reason with a line break stays on one line")
+        self.assertFalse([x for x in lines if x.startswith("MISMATCH ")])
+
+    def test_7_2_compared_is_imported_plus_duplicate_plus_rejected_and_skipped_are_apart(self):
+        res = result(n_imported=10, n_duplicate=4, n_rejected=1, n_skipped=5)
+        fields = dict(kv.split("=", 1) for kv in self.lines_of(res)[0].split())
+        self.assertEqual((fields["compared"], fields["rows_read"], fields["rejected"], fields["skipped"]), ("15", "20", "1", "5"))
+
+    def test_7_2_a_row_count_that_does_not_add_up_is_refused_and_nothing_is_written(self):
+        with self.assertRaises(ValueError) as cm:
+            self.tool.write(result(n_skipped=2), 99, self.out)
+        self.assertEqual(str(cm.exception), "rows_read 99 is not compared 12 + skipped 2")
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_7_2_the_run_writes_only_the_report_file_and_opens_no_database(self):
+        inp = Path(self.tmp.name) / "in"
+        inp.mkdir()
+        (inp / "rows.json").write_text('[{"row": 1}]')
+        db = inp / "scratch.db"
+        c = sqlite3.connect(str(db))
+        c.execute("create table t(x)")
+        c.commit()
+        c.close()
+        before, targets, real = tree(inp), [], sqlite3.connect
+
+        def spy(target, *a, **k):
+            targets.append(target)
+            return real(target, *a, **k)
+        sqlite3.connect = spy
+        try:
+            path = self.tool.write(result(n_mismatch=2, n_skipped=1), 13, self.out)
+        finally:
+            sqlite3.connect = real
+        self.assertEqual(tree(inp), before, "every input file is sha256-identical")
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [path.name], "only the report file is in the report folder")
+        self.assertEqual(path.name, "mismatch-report.txt")
+        self.assertEqual(targets, [], "the tool opens no database")
+
+    def test_7_2_a_folder_that_is_not_there_is_an_error_not_a_made_folder(self):
+        gone = Path(self.tmp.name) / "nope"
+        with self.assertRaises(FileNotFoundError) as cm:
+            self.tool.write(result(), 12, gone)
+        self.assertEqual(str(cm.exception), "the report folder is not there: %s" % gone)
+        self.assertFalse(gone.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
