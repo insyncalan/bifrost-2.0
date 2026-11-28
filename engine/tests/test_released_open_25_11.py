@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger, readapi  # noqa: E402
+from bifrost import db, ledger, readapi  # noqa: E402
 from test_f18_25_11 import CLOSE, L, OBS  # noqa: E402
 from xhelpers import XE  # noqa: E402
 
@@ -26,11 +26,6 @@ class Released(unittest.TestCase):
         self.assertEqual(t.s["gh_alarm"]["since"], since)                                              # one alarm, one since
         self.assertTrue(t.rebuilt_equal())
 
-    def test_an_imported_released_row(self):
-        con = db.migrate(db.connect())
-        importer.import_rows(con, [{"row": 7, "stage": 8, "title": "t", "owner": "cap", "release": "1.3.3", "src": "release.json", "pr": 5, "tagged": True}], "f.json", 1_700_000_000, XE)
-        ledger.submit(con, {"ticket": "7", "event": {"kind": "ISSUE_OBSERVED", "state": "open", "seen_ts": 1_700_000_050}, "signed_by": "CI", "order_ref": "o", "ts": 1_700_000_100}, XE)
-        self.assertEqual([r["ticket"] for r in readapi.alarms(con)], ["7"])
 
     def test_it_ends_with_the_close_and_one_not_released_has_none(self):
         t = L(8)

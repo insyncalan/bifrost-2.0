@@ -151,6 +151,55 @@ class Wired(unittest.TestCase):
         self.assertEqual(got["status"], "rejected", got)
         self.assertIn("rebuild", got["reason"])
 
+    def fresh(self, name):
+        """A new ledger for one more ticket path: the numbers and the clock go on."""
+        self.gw = self.dume.Gateway(os.path.join(self.dir.name, f"{name}.db"), now=lambda: self.now, decide=self.gate.decide)
+        self.addCleanup(self.gw.close)
+        self.path = os.path.join(self.dir.name, f"{name}.db")
+
+    def to_stage(self, n):
+        """Build -> QA (3) -> merge queue (4) -> merged (5) -> release checked (6), by the engine's own moves."""
+        self.to_build()
+        for kind, body in (("BUILD_EXIT_CHECKED", {"result": "pass"}), ("QA_PASSED", {}), ("MERGED", {}), ("RELEASE_CHECK_PASSED", {}))[:n - 2]:
+            self.assertEqual(self.put(kind, **body)["status"], "accepted", kind)
+
+    def test_a_ticket_reverted_after_the_release_check_is_in_stage_7_with_no_sub_state(self):
+        self.to_stage(6)
+        self.assertEqual(self.row()[:3], (6, None, "active"))
+        got = self.put("PR_REVERTED")                                                            # row T34: 6 -> REV
+        self.assertEqual((got["status"], got["stage"]), ("accepted", 7), got)
+        self.assertEqual(self.row()[:3], (7, None, "active"))
+        self.assertEqual(self.state()["stage"], 7)
+
+    def test_a_move_that_goes_back_sets_since_to_the_time_of_the_event_as_a_forward_move_does(self):
+        def back_from_2():                                                                       # T10: 2 -> 1
+            self.to_build()
+            return self.put("BUILD_STOPPED", stop="first")
+
+        def back_from_3():                                                                       # T16: 3 -> 2
+            self.to_build()
+            self.put("BUILD_EXIT_CHECKED", result="pass")
+            return self.put("QA_FAILED")
+
+        def back_from_4r():                                                                      # T24: 4R -> 2
+            self.to_build()
+            for kind, body in (("BUILD_EXIT_CHECKED", {"result": "pass"}), ("QA_PASSED", {}), ("MERGE_FAILED", {}), ("FEATURE_CHANGE_NEEDED", {})):
+                self.put(kind, **body)
+            return self.put("DECISION_RECORDED", route="build_lead", role="Wanda")
+
+        for name, run, stage in (("T10", back_from_2, 1), ("T16", back_from_3, 2), ("T24", back_from_4r, 2)):
+            with self.subTest(row=name):
+                self.fresh(name)
+                got = run()
+                self.assertEqual((got["status"], got["stage"]), ("accepted", stage), got)
+                self.assertEqual(self.state()["since"], self.now)                                # the event's own time, not the time the ticket reached the stage it left
+                self.assertEqual(self.gw.con.execute("SELECT count(*) FROM ticket_state").fetchone()[0], 1)
+        self.fresh("same")
+        self.to_stage(3)
+        before = self.state()["since"]
+        self.put("RISK_RAISED")                                                                  # T15: 3 -> 3, the stage is the same: since stays
+        self.assertEqual(self.state()["since"], before)
+
 
 if __name__ == "__main__":
     unittest.main()

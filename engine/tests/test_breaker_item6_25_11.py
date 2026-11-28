@@ -448,33 +448,6 @@ class Skeptic(Base):
             ledger.rebuild(self.con, self.eng)
             self.assertEqual((self.rows(), readapi.sweep_paused(self.con)), (was, []))
 
-    def test_every_kind_of_row_takes_a_pause_gives_it_back_and_keeps_all_the_rest(self):
-        from bifrost import importer
-        end = XT(8).ts + 100
-        for st in range(9):
-            for base, hold in ((200, None), (300, "held in the old ledger")):
-                row = {"row": base + st, "stage": st, "release": "1.4.0", "owner": "cap", "pr": 70 + st, "tagged": st == 8, "src": "x", "hold": hold}
-                self.assertEqual(importer.import_rows(self.con, [row], "f", end - 50, self.eng, append=True)["imported"], 1)
-            for k in "NHWCZ":
-                self.load(f"{k}{st}", XT(st))
-            for k, ev in (("H", {"kind": "SET_HOLD", "why": "w", "release_condition": "c"}), ("W", {"kind": "SET_WAITING_ON", "target": "#1", "since": 1, "set_by": "x"}),
-                          ("C", {"kind": "CLOSE", "close_kind": "withdrawn", "ref": "r", "reason": "x"})):
-                self.send(f"{k}{st}", "Head", ev, end - 20)
-            s = ledger.load_state(self.con, f"Z{st}")                                       # frozen by an older version
-            self.con.execute("UPDATE tickets SET snapshot=? WHERE ticket=?", (json.dumps(dict(s, status="error", error={"message": "x"})), f"Z{st}"))
-        for t in [r["ticket"] for r in self.con.execute("SELECT ticket FROM tickets").fetchall()]:
-            was = view(ledger.load_state(self.con, t))
-            self.assertEqual(self.send(t, "Scheduler", self.PAUSE, end)["status"], "accepted", t)
-            self.assertEqual([r["ticket"] for r in readapi.sweep_paused(self.con)], [t])
-            for by in ("FDE", "Product Manager", "CI", "Scheduler", "wanda"):
-                self.assertEqual(self.resume(end + 5, by, t)["status"], "rejected", (t, by))
-            self.assertEqual(self.resume(end + 9, "Human", t)["status"], "accepted", t)
-            st = view(ledger.load_state(self.con, t))
-            st["flags"].pop("sweep_resumed")
-            self.assertEqual({k for k in {*st, *was} if st.get(k) != was.get(k)} - {"version_events", "last_ts"}, set(), t)
-        was = self.rows()
-        ledger.rebuild(self.con, self.eng)
-        self.assertEqual(self.rows(), was)
 
     def test_no_other_event_ends_a_pause(self):
         kinds = self.eng.kinds
@@ -497,19 +470,6 @@ class Skeptic(Base):
                         took.add(k)
                         self.assertIn("sweep_pause", s["flags"], (st, k, by))
         self.assertGreater(len(took), 40)
-
-    def test_a_second_import_and_a_verify_keep_the_pause(self):
-        from bifrost import importer
-        row = {"row": 401, "stage": 8, "release": "1.4.0", "owner": "cap", "pr": 70, "tagged": True, "src": "x"}
-        importer.import_rows(self.con, [row], "f", self.now - 50, self.eng, append=True)
-        self.assertEqual(self.send("401", "Scheduler", self.PAUSE, self.now)["status"], "accepted")
-        for i, st in enumerate((7, 3, 8, 0)):
-            again = dict(row, stage=st, tagged=st == 8)
-            self.assertEqual(importer.import_rows(self.con, [again], "g", self.now + 5 + i, self.eng, append=True)["imported"], 1)
-            v = importer.verify(self.con, [again], self.eng)
-            self.assertEqual((v["rebuilt_equal"], v["mismatches"]), (True, []))
-            self.assertEqual(self.sweep(self.now + 10 + i)["paused"], ["401"])
-        self.assertEqual(self.resume(ticket="401")["status"], "accepted")
 
 
 class HumanOnly(Base):

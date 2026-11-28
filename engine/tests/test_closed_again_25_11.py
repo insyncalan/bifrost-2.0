@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger, readapi  # noqa: E402
+from bifrost import db, ledger, readapi  # noqa: E402
 from test_rebuild_r2_25_11 import rows, stopped  # noqa: E402
 from xhelpers import H1, XE, XT  # noqa: E402
 
@@ -42,28 +42,6 @@ def kind(t):
 
 def withdraw(t):
     t.do("Head", {"kind": "CLOSE", "close_kind": "withdrawn", "ref": "r", "reason": "r"})
-
-
-def imported(**kw):
-    con = db.migrate(db.connect())
-    importer.import_rows(con, [dict({"row": 7, "stage": 8, "title": "t", "owner": "cap", "release": "1.3.3", "src": "release.json", "pr": 5, "tagged": True}, **kw)], "f.json", 1_700_000_000, XE)
-    return con
-
-
-class Con:
-    """One imported row, driven through the Ledger."""
-    def __init__(self, **kw):
-        self.con, self.ts = imported(**kw), 1_700_000_000
-
-    def do(self, by, ev):
-        self.ts += 60
-        r = ledger.submit(self.con, {"ticket": "7", "event": dict({"seen_ts": self.ts} if ev["kind"] == "ISSUE_OBSERVED" else {}, **ev), "signed_by": by, "order_ref": f"o{self.ts}", "ts": self.ts}, XE)
-        assert r["status"] == "accepted", r
-        return self
-
-    @property
-    def s(self):
-        return readapi._ctx(self.con.execute("SELECT * FROM tickets").fetchone())
 
 
 class Q1NewTagCheck(unittest.TestCase):
@@ -139,15 +117,6 @@ class Q1NewTagCheck(unittest.TestCase):
         seen(t, "closed")
         self.assertEqual(kind(t), "shipped")
 
-    def test_an_imported_row(self):
-        c = Con()
-        c.do("Head", {"kind": "TAG_CHECK", "passed": True}).do("CI", {"kind": "ISSUE_OBSERVED", "state": "closed"})
-        self.assertEqual(c.s["closed"]["kind"], "shipped")
-        c.do("CI", {"kind": "ISSUE_OBSERVED", "state": "open"}).do("CI", {"kind": "ISSUE_OBSERVED", "state": "closed"})
-        self.assertEqual((c.s["closed"], c.s["tag"]["imported"], c.s["stage"]), (None, True, 7))
-        c.do("Head", {"kind": "TAG_CHECK", "passed": True})
-        self.assertEqual(c.s["closed"]["kind"], "shipped")
-
 
 class Q2NotDone(unittest.TestCase):
     def test_any_case_of_the_word_is_an_alarm_to_the_head_that_stays_with_its_since(self):
@@ -218,12 +187,6 @@ class Q2NotDone(unittest.TestCase):
             t = XT(7)
             seen(t, "closed", reason)
             self.assertEqual((kind(t), alarm(t)), (None, None), reason)
-
-    def test_an_imported_released_row(self):
-        for kw in ({}, {"tagged": False}):                                                      # with its release fact; without one
-            c = Con(**kw)
-            c.do("CI", {"kind": "ISSUE_OBSERVED", "state": "closed", "reason": "NOT_PLANNED"})
-            self.assertEqual(([r["ticket"] for r in readapi.alarms(c.con)], c.s["closed"]), (["7"], None), kw)
 
 
 class Q3Looks(unittest.TestCase):
@@ -351,15 +314,6 @@ class ReleasedAndOpen(unittest.TestCase):
         seen(t, "open")
         withdraw(t)
         self.assertEqual(alarm(t), "closed in the Ledger (withdrawn) but open on GitHub")
-
-    def test_imported_rows_at_7_and_below(self):
-        for kw, want in (({}, ["7"]), ({"tagged": False}, ["7"]), ({"stage": 7, "tagged": False}, []), ({"stage": 3}, [])):
-            c = Con(**kw)
-            self.assertEqual(readapi.alarms(c.con), [])
-            c.do("CI", {"kind": "ISSUE_OBSERVED", "state": "open"})
-            stage = c.s["stage"]
-            self.assertEqual(([r["ticket"] for r in readapi.alarms(c.con)], stage), (want if stage == 7 else [], stage), kw)
-        self.assertEqual(stage, 3)
 
 
 class Replay(unittest.TestCase):

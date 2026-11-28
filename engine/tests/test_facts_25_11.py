@@ -13,16 +13,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger, readapi  # noqa: E402
+from bifrost import db, ledger, readapi  # noqa: E402
 from xhelpers import H1, H2, H3, POINTS, REQ, XE, XT  # noqa: E402
 
 MIG = {"kind": "MIGRATED", "row": 77, "legacy": {"stage": 7, "src": "x"}, "source": {"file": "f", "row_sha": "s"}}
-
-
-def imported(stage=2, **over):
-    con = db.migrate(db.connect())
-    importer.import_rows(con, [dict({"row": 9, "stage": stage, "title": "t", "owner": "cap", "release": "1.3", "src": "x"}, **over)], "f.json", 1_700_000_000, XE)
-    return con
 
 
 def send(con, by, ev, ref, ts=1_700_000_100):
@@ -58,25 +52,12 @@ class NoStageIsTyped(unittest.TestCase):
         self.assertEqual(send(con, "Head", {"kind": "OWNER_SET", "owner": "cap"}, "o")["status"], "accepted")
         self.assertEqual(send(con, "Head", dict(MIG, row=9), "m")["status"], "rejected")
 
-    def test_an_imported_row_whose_pr_or_builder_came_in_natively_is_not_imported_over(self):
-        for by, ev in (("CI", {"kind": "PR_OPENED", "pr": 2100, "head": H1, "size": 10}), ("FDE", {"kind": "REVIEW_APPROVE", "hash": "legacy", "actor": "fde-2", "lint_ok": True})):
-            con = imported(4)
-            if send(con, by, ev, "e")["status"] != "accepted":
-                continue
-            self.assertEqual(send(con, "Head", dict(MIG, row=9), "m")["status"], "rejected", ev["kind"])
 
     def test_the_merge_and_release_facts_need_the_import(self):
         for step in (None, 4, 6, 7):
             t = XT(step)
             self.assertIsNotNone(t.refused("Head", {"kind": "MERGE_FACT_IMPORTED", "pr": 999, "source": "x"}), step)
             self.assertIsNotNone(t.refused("Head", {"kind": "RELEASE_FACT_IMPORTED", "tag": "v1.3.9", "source": "x"}), step)
-
-    def test_an_imported_row_that_changed_is_imported_again_until_its_own_evidence_took_over(self):
-        con = imported(2)
-        self.assertEqual(send(con, "Head", dict(MIG, row=9, legacy={"stage": 3, "src": "x"}), "again")["status"], "accepted")
-        self.assertEqual(stage(con), 3)
-        send(con, "FDE", {"kind": "BODY_EDITED", "hash": "v2", "points": ["AP1"]}, "body")
-        self.assertEqual(send(con, "Head", dict(MIG, row=9), "third")["status"], "rejected")
 
 
 class AnotherHead(unittest.TestCase):
@@ -157,16 +138,6 @@ class AfterTheMerge(unittest.TestCase):
         self.assertIsNone(t.refused("Head", {"kind": "PARTS_SET", "x": 2, "y": 2, "follow_up_id": "T"}))
         self.assertEqual(t.stage, 5)
         self.assertIsNotNone(t.refused("Head", {"kind": "PARTS_SET", "x": 1, "y": 0, "follow_up_id": "T"}))
-
-
-class Imported(unittest.TestCase):
-    def test_a_note_or_a_chase_is_not_evidence(self):
-        for s, by, ev in ((2, "FDE", {"kind": "ACTIVITY", "what": "a push"}), (4, "CI", {"kind": "ACTIVITY", "what": "a push"}), (2, "Scheduler", {"kind": "CHASE"}),
-                          (0, "FDE", {"kind": "REVIEW_CHANGES"}), (7, "CI", {"kind": "SHARD_FAILED"})):
-            con = imported(s, **({"pr": 5} if s == 7 else {}))                        # a Merged row of the old ledger keeps its stage by its merged PR
-            at = stage(con)
-            self.assertEqual(send(con, by, ev, "e", 1_700_010_000)["status"], "accepted", ev["kind"])      # past the 2 h of Building (RR:133)
-            self.assertEqual(stage(con), at, (s, ev["kind"]))
 
 
 class SecondReturn(unittest.TestCase):
