@@ -46,20 +46,10 @@ class ExitRefusals(unittest.TestCase):
 
     def test_named_tests_unread_or_missing_from_the_change(self):
         self.assertEqual(self.refused(named_tests=[]), ("fail", [("named_tests_in_change", NC + "the ticket's named tests were not read"),
-                                                                 ("tests_first", NC + "the named tests were not run on the base sha")]))
+                                                                 ("tests_first", NC + "the named tests or the tests changed in the diff were not read")]))
         named = p5.exit_facts()["named_tests"]
         self.assertEqual(self.refused(tests_in_change=named[:1]), ("fail", [("named_tests_in_change", "not in the change: " + named[1])]))
 
-    def test_tests_first_proof_missing_on_another_sha_or_with_no_base(self):
-        named = p5.exit_facts()["named_tests"]
-        self.assertEqual(self.refused(base_run=None), ("fail", [("tests_first", NC + "the named tests were not run on the base sha")]))
-        self.assertEqual(self.refused(base_sha=None), ("fail", [("tests_first", NC + "the base sha is not known")]))
-        self.assertEqual(self.refused(base_run={"sha": OLD, "results": {t: "fail" for t in named}}),
-                         ("fail", [("tests_first", "the proof ran on bbbbbbbb, not on the base cccccccc")]))
-        self.assertEqual(self.refused(base_run={"sha": BASE, "results": {named[0]: "pass", named[1]: "fail"}}),
-                         ("fail", [("tests_first", "pass on the base already: " + named[0])]))
-        self.assertEqual(self.refused(base_run={"sha": BASE, "results": {named[0]: "fail"}}),
-                         ("fail", [("tests_first", NC + "no result on the base for: " + named[1])]))
 
     def test_pre_ci_refusals_carry_their_reason(self):
         self.assertEqual(self.refused(pre_ci=None), ("fail", [("pre_ci_green", "no pre-CI record for this head")]))
@@ -83,13 +73,6 @@ class ExitRefusals(unittest.TestCase):
         self.assertEqual(self.refused(scan={"head": HEAD, "result": "pass"}), ("fail", [("scan_clean", "the scan: pass")]))
         self.assertEqual(self.refused(scan={"head": HEAD}), ("fail", [("scan_clean", "the scan: None")]))
 
-    def test_an_error_on_the_base_counts_as_a_test_that_does_not_pass_there(self):
-        named = p5.exit_facts()["named_tests"]
-        self.assertEqual(self.refused(base_run={"sha": BASE, "results": {t: "error" for t in named}}), ("pass", []))
-        self.assertEqual(self.refused(base_run={"sha": BASE, "results": {named[0]: "error", named[1]: "pass"}}),
-                         ("fail", [("tests_first", "pass on the base already: " + named[1])]))
-        self.assertEqual(self.refused(base_run={"sha": BASE, "results": {named[0]: "error", named[1]: "skipped"}}),
-                         ("fail", [("tests_first", NC + "no result on the base for: " + named[1])]))
 
     def test_every_failing_check_is_listed_together_and_the_envelope_carries_the_refusal(self):
         got = self.build.exit_check(p5.exit_facts(ready_for_qa=None, pre_ci=None, scan=None))

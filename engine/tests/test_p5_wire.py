@@ -130,7 +130,7 @@ class Wired(unittest.TestCase):
         self.put("BRANCH_CREATED", T0, 2, branch="row-1712", base=self.base)
         head, old = "a" * 40, "b" * 40
         facts = self.file("exit.json", {"ticket": "1712", "head": head, "base_sha": self.base, "ready_for_qa": {"head": head, "pr": 2500, "ticket": "1712"},
-                                        "named_tests": NAMED, "tests_in_change": NAMED, "base_run": {"sha": self.base, "results": {t: "fail" for t in NAMED}},
+                                        "named_tests": NAMED, "tests_in_change": NAMED, "tests_changed": list(NAMED),
                                         "scan": {"head": head, "result": "clean"}})
         self.file("pre-ci/%s.json" % old, {"head": old, "result": "pass"})                     # green, on an older head
         for n in (1, 2, 3):
@@ -160,7 +160,7 @@ class Wired(unittest.TestCase):
         self.put("BRANCH_CREATED", T0, 2, branch="row-1712", base=self.base)
         head = "a" * 40
         facts = self.file("exit.json", {"ticket": "1712", "head": head, "base_sha": self.base, "ready_for_qa": {"head": head, "pr": 2500, "ticket": "1712"},
-                                        "named_tests": NAMED, "tests_in_change": NAMED, "base_run": {"sha": self.base, "results": {t: "fail" for t in NAMED}},
+                                        "named_tests": NAMED, "tests_in_change": NAMED, "tests_changed": list(NAMED),
                                         "scan": {"head": head, "result": "clean"}})
         said = []
         for n in range(1, 6):

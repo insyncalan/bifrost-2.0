@@ -46,7 +46,7 @@ class RecordedStream(unittest.TestCase):
                 for head, result in step["pre_ci"].items():
                     Path(folder, head + ".json").write_text(json.dumps({"head": head, "result": result}))
                 facts = {"ticket": "1712", "head": A, "base_sha": BASE, "ready_for_qa": step["signal"], "named_tests": NAMED, "tests_in_change": NAMED,
-                         "base_run": {"sha": BASE, "results": {t: "fail" for t in NAMED}}, "scan": {"head": A, "result": step["scan"]}}
+                         "tests_changed": list(NAMED), "scan": {"head": A, "result": step["scan"]}}
                 path = os.path.join(d, "facts-%d.json" % n)
                 Path(path).write_text(json.dumps(facts))
                 out = io.StringIO()
@@ -82,7 +82,7 @@ class RecordedStream(unittest.TestCase):
 
     def test_p5_11_a_fact_of_another_head_given_straight_to_the_check_is_refused(self):
         facts = {"ticket": "1712", "head": A, "base_sha": BASE, "ready_for_qa": {"head": A, "pr": 2500, "ticket": "1712"}, "named_tests": NAMED,
-                 "tests_in_change": NAMED, "base_run": {"sha": BASE, "results": {t: "fail" for t in NAMED}}, "pre_ci": {"head": A, "result": "pass"},
+                 "tests_in_change": NAMED, "tests_changed": list(NAMED), "pre_ci": {"head": A, "result": "pass"},
                  "scan": {"head": A, "result": "clean"}}
         self.assertEqual(self.build.exit_check(facts)["result"], "pass")
         got = self.build.exit_check(dict(facts, pre_ci={"head": B, "result": "pass"}))
@@ -102,7 +102,7 @@ class RecordedStream(unittest.TestCase):
 
     def test_p5_11_a_scan_of_another_head_is_not_a_scan_of_this_head(self):
         facts = {"ticket": "1712", "head": A, "base_sha": BASE, "ready_for_qa": {"head": A, "pr": 2500, "ticket": "1712"}, "named_tests": NAMED,
-                 "tests_in_change": NAMED, "base_run": {"sha": BASE, "results": {t: "fail" for t in NAMED}}, "pre_ci": {"head": A, "result": "pass"},
+                 "tests_in_change": NAMED, "tests_changed": list(NAMED), "pre_ci": {"head": A, "result": "pass"},
                  "scan": {"head": A, "result": "clean"}}
         self.assertEqual(self.build.exit_check(facts)["result"], "pass")
         got = self.build.exit_check(dict(facts, scan={"head": B, "result": "clean"}))

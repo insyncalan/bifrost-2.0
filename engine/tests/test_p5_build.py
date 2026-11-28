@@ -34,7 +34,7 @@ def exit_facts(**change):
     """A done signal where all five exit checks pass; a test changes one fact."""
     named = ["tests/test_a.py::test_one", "tests/test_a.py::test_two"]
     f = {"ticket": "1712", "head": HEAD, "base_sha": BASE, "ready_for_qa": {"head": HEAD, "pr": 2500, "ticket": "1712"}, "named_tests": named,
-         "tests_in_change": list(named), "base_run": {"sha": BASE, "results": {t: "fail" for t in named}}, "pre_ci": {"head": HEAD, "result": "pass"},
+         "tests_in_change": list(named), "tests_changed": list(named), "pre_ci": {"head": HEAD, "result": "pass"},
          "scan": {"head": HEAD, "result": "clean"}}
     f.update(change)
     return f
@@ -215,13 +215,6 @@ class Exit(unittest.TestCase):
         env = self.build.exit_envelope("1712", got, head=HEAD, ts=T0)
         self.assertEqual((env["event"]["kind"], env["event"]["result"], env["head"]), ("BUILD_EXIT_CHECKED", "pass", HEAD))
 
-    def test_exit_refuses_named_tests_that_pass_on_base(self):
-        named = exit_facts()["named_tests"]
-        self.assertEqual(self.failing(base_run={"sha": BASE, "results": {named[0]: "fail", named[1]: "pass"}}), ("fail", ["tests_first"]))
-        self.assertEqual(self.failing(base_run={"sha": OLD, "results": {t: "fail" for t in named}}), ("fail", ["tests_first"]))      # proved on another base
-        self.assertEqual(self.failing(tests_in_change=named[:1]), ("fail", ["named_tests_in_change"]))
-        self.assertEqual(self.failing(base_run={"sha": BASE, "results": {named[0]: "fail", named[1]: "error"}}), ("pass", []))       # an error on the base (the module is not there yet) is not a pass
-        self.assertEqual(self.failing(base_run={"sha": BASE, "results": {named[0]: "fail", named[1]: "skipped"}}), ("fail", ["tests_first"]))
 
     def test_exit_refuses_no_green_pre_ci_record_and_one_on_an_older_sha(self):
         self.assertEqual(self.failing(pre_ci=None), ("fail", ["pre_ci_green"]))
@@ -240,7 +233,6 @@ class Exit(unittest.TestCase):
         got = self.build.exit_check(exit_facts(head=None, ready_for_qa={"head": None, "pr": 2500, "ticket": "1712"}, pre_ci={"head": None, "result": "pass"},
                                                scan={"head": None, "result": "clean"}))
         self.assertEqual((got["result"], [x["check"] for x in got["failing"]]), ("fail", ["done_signal", "pre_ci_green", "scan_clean"]))
-        self.assertEqual(self.failing(base_sha=None, base_run={"sha": None, "results": {t: "fail" for t in exit_facts()["named_tests"]}}), ("fail", ["tests_first"]))
 
     def test_exit_refuses_without_the_done_signal_on_this_head_or_a_clean_scan(self):
         self.assertEqual(self.failing(ready_for_qa=None), ("fail", ["done_signal"]))

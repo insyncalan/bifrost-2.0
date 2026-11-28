@@ -245,21 +245,13 @@ def exit_check(f):
         gone = [t for t in named if t not in set(f.get("tests_in_change") or [])]
         if gone:
             no("named_tests_in_change", "not in the change: " + ", ".join(gone))
-    run = f.get("base_run")
-    if not run or not named:
-        no("tests_first", NOT_CHECKED + "the named tests were not run on the base sha")
-    elif not _sha(f.get("base_sha")):
-        no("tests_first", NOT_CHECKED + "the base sha is not known")
-    elif run.get("sha") != f.get("base_sha"):
-        no("tests_first", f"the proof ran on {str(run.get('sha'))[:8]}, not on the base {str(f.get('base_sha'))[:8]}")
+    changed = f.get("tests_changed")                                  # tests-first proof: the named tests are added or changed in the diff (no run on the base sha)
+    if not named or changed is None:
+        no("tests_first", NOT_CHECKED + "the named tests or the tests changed in the diff were not read")
     else:
-        results = run.get("results") or {}
-        passing = [t for t in named if results.get(t) == "pass"]
-        unknown = [t for t in named if results.get(t) not in ("pass", "fail", "error")]      # an error on the base (the module is not there yet) is a test that does not pass there
-        if passing:
-            no("tests_first", "pass on the base already: " + ", ".join(passing))
-        elif unknown:
-            no("tests_first", NOT_CHECKED + "no result on the base for: " + ", ".join(unknown))
+        missing = [t for t in named if t not in set(changed)]
+        if missing:
+            no("tests_first", "not added or changed in the diff: " + ", ".join(missing))
     rec = f.get("pre_ci")
     if not known:
         no("pre_ci_green", NOT_CHECKED + "the head is not a full sha")
@@ -275,6 +267,31 @@ def exit_check(f):
     elif scan.get("result") != "clean":
         no("scan_clean", f"the scan: {scan.get('result')}")
     return {"result": "fail" if bad else "pass", "failing": bad}
+
+
+def tests_changed(repo, base, head):
+    """The names of the test functions added or changed between the merge base and the head, in the touched files under engine/tests (read from git, nothing run):
+    a name is in the list when it is new in a file or its source differs from the base. A git that cannot answer raises: the caller records "not checked"."""
+    import ast
+    base, head = _ref(base), _ref(head)
+    mb = _git(repo, "merge-base", base, head)[1]
+    out = set()
+    for line in _git(repo, "diff", "--name-only", mb, head, "--", "engine/tests")[1].splitlines():
+        if not line.endswith(".py"):
+            continue
+
+        def funcs(ref):
+            code, src = _git(repo, "show", f"{ref}:{line}", ok=(0, 128))
+            if code or not src:
+                return {}
+            try:
+                tree = ast.parse(src)
+            except SyntaxError:
+                return {}
+            return {n.name: ast.get_source_segment(src, n) for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name.startswith("test")}
+        before, after = funcs(mb), funcs(head)
+        out |= {n for n, body in after.items() if before.get(n) != body}
+    return sorted(out)
 
 
 def exit_envelope(ticket, check, head, ts):

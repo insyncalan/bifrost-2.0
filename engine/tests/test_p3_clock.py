@@ -93,7 +93,7 @@ class Clock(unittest.TestCase):
     def test_a_facts_file_is_checked_once_and_put_away(self):
         head = "a" * 40
         self.file("facts/exit/1712.json", {"ticket": "1712", "head": head, "base_sha": self.base, "ready_for_qa": {"head": head, "pr": 2500, "ticket": "1712"},
-                                           "named_tests": NAMED, "tests_in_change": NAMED, "base_run": {"sha": self.base, "results": {t: "fail" for t in NAMED}},
+                                           "named_tests": NAMED, "tests_in_change": NAMED, "tests_changed": list(NAMED),
                                            "scan": {"head": head, "result": "clean"}})
         self.file("pre-ci/%s.json" % head, {"head": head, "result": "pass"})
         code, said = self.run_tick(T0)
@@ -131,7 +131,7 @@ class Clock(unittest.TestCase):
 
     def exit_facts(self, name, head, ticket="1712"):
         self.file("facts/exit/%s.json" % name, {"ticket": ticket, "head": head, "base_sha": self.base, "ready_for_qa": {"head": head, "pr": 2500, "ticket": ticket},
-                                                "named_tests": NAMED, "tests_in_change": NAMED, "base_run": {"sha": self.base, "results": {t: "fail" for t in NAMED}},
+                                                "named_tests": NAMED, "tests_in_change": NAMED, "tests_changed": list(NAMED),
                                                 "scan": {"head": head, "result": "clean"}})
         self.file("pre-ci/%s.json" % head, {"head": head, "result": "pass"})
 

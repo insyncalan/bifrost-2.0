@@ -19,7 +19,7 @@ FIVE = {"done_signal", "named_tests_in_change", "tests_first", "pre_ci_green", "
 def exit_facts(**change):
     named = ["tests/test_a.py::test_one"]
     f = {"ticket": "1712", "head": HEAD, "base_sha": "c" * 40, "ready_for_qa": {"head": HEAD, "pr": 2500, "ticket": "1712"}, "named_tests": named,
-         "tests_in_change": list(named), "base_run": {"sha": "c" * 40, "results": {t: "fail" for t in named}}, "pre_ci": {"head": HEAD, "result": "pass"},
+         "tests_in_change": list(named), "tests_changed": list(named), "pre_ci": {"head": HEAD, "result": "pass"},
          "scan": {"head": HEAD, "result": "clean"}}
     f.update(change)
     return f
