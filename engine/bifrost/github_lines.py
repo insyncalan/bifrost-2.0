@@ -6,6 +6,7 @@ Each line keeps its own id (source `github`, the line's source_id), so the live 
   READY_FOR_QA         -> READY_FOR_QA, a record: the PR and its head
   MERGE_CONFLICT       -> MERGE_FAILED with reason "conflict", a move (the engine has a row for it from Ready to Merge only; from another stage it refuses, on record)
   REWORK_FIX_RECORDED  -> REWORK_FIX_RECORDED, a record (P7-06): pr, fixed_head, fix_files, proofs {honesty, named_tests, affected_tests -> sha}, read_head; the rework submit step reads it
+  PR_HEAD_CHANGED      -> PR_HEAD_CHANGED, a record (P9a-12): pr, head_sha (the new head), previous_head (null when unknown), forced; from a pull_request synchronize
   PR_REVERTED          -> PR_REVERTED, a move: `pr` and `reverted_pr` are the PR that was reverted (null when the revert does not name it), `revert_pr` the revert itself
 None: a line that cannot be an event (no ticket, a time without its offset, no id, a head that is not 40 hex where the kind needs one, text that cannot be encoded) or a
 name not listed here. LIMITS: RELEASE_PUBLISHED and TAG_CREATED name no ticket, so they are no ledger event here. ISSUE_EDITED is NOT turned into the engine's BODY_CHANGED or
@@ -26,7 +27,7 @@ SOURCE, ROLE = "github", "GitHub"
 MAX_BODY = 20000
 MOVES = {"TICKET_CREATED": "TICKET_CREATED", "MERGE_CONFLICT": "MERGE_FAILED", "PR_REVERTED": "PR_REVERTED"}
 PROOFS = ("honesty", "named_tests", "affected_tests")
-RECORDS = {"ISSUE_EDITED": "ISSUE_EDITED", "READY_FOR_QA": "READY_FOR_QA", "REWORK_FIX_RECORDED": "REWORK_FIX_RECORDED"}
+RECORDS = {"ISSUE_EDITED": "ISSUE_EDITED", "READY_FOR_QA": "READY_FOR_QA", "REWORK_FIX_RECORDED": "REWORK_FIX_RECORDED", "PR_HEAD_CHANGED": "PR_HEAD_CHANGED"}
 
 
 def _whole(v):
@@ -74,16 +75,18 @@ def envelope(line):
             if fix is None or not isinstance(proofs, dict) or not head or not read or not _whole(line.get("pr")):
                 return None
             body.update(pr=_whole(line.get("pr")), fixed_head=head, fix_files=fix, proofs={k: collector._fact(proofs.get(k), "sha") for k in PROOFS}, read_head=read)
+        elif name == "PR_HEAD_CHANGED":
+            body.update(pr=_whole(line.get("pr")), head_sha=head, previous_head=collector._fact(line.get("previous_head"), "sha"), forced=line.get("forced") is True)
         elif name == "READY_FOR_QA":
             body.update(pr=_whole(line.get("pr")), head_sha=head)
         elif name == "MERGE_CONFLICT":
             body.update(reason="conflict", pr=_whole(line.get("pr")), head_sha=head, pr_files=collector.shaped(None, line.get("pr_files"), None, None)["files"])
         else:
             body.update(pr=_whole(line.get("reverted_pr")), reverted_pr=_whole(line.get("reverted_pr")), revert_pr=_whole(line.get("revert_pr")), head_sha=head, url=_text(line.get("evidence")))
-        if name in ("READY_FOR_QA", "MERGE_CONFLICT") and not (head and body["pr"]):
+        if name in ("READY_FOR_QA", "MERGE_CONFLICT", "PR_HEAD_CHANGED") and not (head and body["pr"]):
             return None
         env = {"ticket": str(ticket).strip(), "source": SOURCE, "source_id": line["source_id"], "event": body, "actor": str(line.get("actor") or "github"), "role": ROLE, "ts": ts}
-        if name in ("READY_FOR_QA", "MERGE_CONFLICT"):
+        if name in ("READY_FOR_QA", "MERGE_CONFLICT", "PR_HEAD_CHANGED"):
             env["head"] = head
         if name == "PR_REVERTED":
             env["outside_pipeline"] = bool(line.get("outside_pipeline"))
