@@ -200,14 +200,14 @@ Done boxes:
 Goal: pickup to QA with measured progress and the stop rules.
 - [ ] P5-01 Reused: WIP y-s311/s312/s313 stall and stop (untested).
 New:
-- [ ] P5-02 six entry checks (queue order, dependencies merged, file clash against open PR diffs, freshness 7 days, one owner, hash match).
-- [ ] P5-03 branch order to Dum-E (`row-<id>` from latest main).
+- [x] P5-02 six entry checks (queue order, dependencies merged, file clash against open PR diffs, freshness 7 days, one owner, hash match).
+- [x] P5-03 branch order to Dum-E (`row-<id>` from latest main).
 - [ ] P5-04 build verify = pre-CI, at most 3 rounds.
 - [x] P5-05 five measures by script every 2 h. (done.json D5, D6)
 - [ ] P5-06 +2 reassign, +4 or later stop (bundle, delete branch, back to 1; second stop → 0).
 - [x] P5-07 8 h hard stop. (done.json D6)
 - [ ] P5-08 3-round limit.
-- [ ] P5-09 exit check: done signal, named tests in the change, tests-first proof on the base sha, **pre-CI green on that exact head** (Ready for QA refused until it is), scan clean.
+- [x] P5-09 exit check: done signal, named tests in the change, tests-first proof on the base sha, **pre-CI green on that exact head** (Ready for QA refused until it is), scan clean.
 - [ ] P5-10 **CI does not run at Build exit.**
 - [ ] P5-11 Until the hold on P9a is lifted, READY_FOR_QA and pre-CI results come from a recorded fixture stream.
 Done boxes:
@@ -220,13 +220,13 @@ Done boxes:
 Goal: independent, script-decided QA on one head.
 - [ ] P6-01 Reused: WIP n-e87 evidence pack (untested); the test-honesty and scope scripts from P12.
 New:
-- [ ] P6-02 computed size (`git diff --shortstat`) and risk (paths) with RISK_RAISED.
+- [x] P6-02 computed size (`git diff --shortstat`) and risk (paths) with RISK_RAISED.
 - [ ] P6-03 parallel starts on the done signal.
 - [ ] P6-04 PARTIAL (tests pin only when the read is required): read only for M or L or risk not "none" (declared or computed), a fresh Sonnet reader that never reruns tests green CI already shows (only to reproduce a suspected defect), paperwork findings recorded as notes that never cost a round.
 - [ ] P6-05 delta read on new commits.
 - [ ] P6-06 by-eye by a fresh agent with screenshots at 1400 and 900 only (no Argos).
-- [ ] P6-07 CI result lines from the collector with run id and finish time, newest per head wins.
-- [ ] P6-08 Mac result never blocks (Tech Debt - Priority, ledger release none).
+- [x] P6-07 CI result lines from the collector with run id and finish time, newest per head wins.
+- [x] P6-08 Mac result never blocks (Tech Debt - Priority, ledger release none).
 Done boxes:
 - [x] P6-09 Done 1 (done.json D1): html change on a ticket declared "none" → RISK_RAISED, read and by-eye required
 - [x] P6-10 Done 2 (done.json D2): S ticket with risk "none" → no read
