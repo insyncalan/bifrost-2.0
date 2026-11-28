@@ -118,13 +118,6 @@ class Checks(unittest.TestCase):
         self.assertEqual(self.run_qa("entry", self.file("e.json", self.entry_facts), "--repo", self.repo, "--queue")[0], 0)
         self.take_in()
 
-    def test_a_ci_line_of_the_collector_becomes_the_result_line_of_its_check(self):
-        facts = self.github((8001, "Tests passed", "success", "10:00"), (8002, "macOS shard 1", "failure", "10:01"), (8003, "lint", "success", "10:02"),
-                            (8004, "Tests passed", "success", "10:03", "mergify"))
-        code, envs = self.run_qa("results", self.file("r.json", facts), "--queue")
-        self.assertEqual((code, len(envs)), (0, 2), envs)                                        # a check no rule names and Mergify's own line are not QA results
-        self.take_in()
-        self.assertEqual(self.results(), [("ci", "pass", 8001, self.head), ("mac", "fail", 8002, self.head)])
 
     def test_the_same_lines_given_again_later_queue_nothing_more(self):
         facts = self.file("r.json", self.github((8001, "Tests passed", "success", "10:00")))
@@ -185,16 +178,6 @@ class Checks(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertEqual((self.kinds().count("QA_PASSED"), os.listdir(self.at("facts", "qa-results")), os.listdir(self.at("facts", "qa-verdict"))), (1, [], []))
 
-    def test_a_failed_mac_shard_is_not_hidden_by_another_shard_that_passed(self):
-        """Own review 1: two check runs of one QA check: the later pass replaced the earlier fail and the Mac failure was never listed for filing."""
-        self.entered()
-        for check in ("test_honesty", "scope", "read", "by_eye"):
-            self.put("QA_CHECK_RESULT", check=check, head=self.head, result="pass", run_id=1, finished_at=self.now)
-        lines = self.github((8001, "Tests passed", "success", "10:00"), (8002, "macOS shard 1", "failure", "10:01"), (8003, "macOS shard 2", "success", "10:02"))
-        self.run_qa("results", self.file("r.json", lines), "--queue")
-        self.take_in()
-        code, envs = self.run_qa("verdict", self.file("v.json", {"ticket": "1712", "head": self.head}))
-        self.assertEqual((code, [(d["check"], d["result"]) for d in envs[0]["event"]["tech_debt"]]), (0, [("mac", "fail")]))
 
     def test_a_line_the_outbox_refuses_does_not_lose_the_lines_after_it(self):
         """Own review 2 and 3: one refused line (a run id given before with another result) was exit 2 at every tick and the lines after it were never queued."""

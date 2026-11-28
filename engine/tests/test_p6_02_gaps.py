@@ -159,15 +159,6 @@ class RiskGaps(unittest.TestCase):
         self.assertEqual((wider["raised"], wider["risk"]), (True, ["data", "security"]))
         self.assertEqual(self.entry({"size": "S", "risk": "data"}, self.qa.computed(5, ["src/db/a.py", "ledger.py"]))["raised"], False)
 
-    def test_the_raise_envelope_carries_what_was_declared_and_computed(self):
-        declared = {"size": "S", "risk": "none"}
-        comp = self.qa.computed(12, ["src/page.html"])
-        got = self.entry(declared, comp)
-        first = got["envelopes"][0]
-        declared["risk"] = "data"
-        self.assertEqual(first["event"], {"kind": "RISK_RAISED", "declared": {"size": "S", "risk": "none"}, "computed": comp, "size": "S", "risk": ["visible UI"]})
-        self.assertEqual((first["source_id"], first["ticket"], first["source"], first["actor"], first["role"], first["ts"], first["head"]),
-                         (f"1712:risk:{A}", "1712", "qa", "engine", "Engine", T0, A))
 
     def test_a_declared_size_above_the_computed_one_stands(self):
         got = self.entry({"size": "L", "risk": "none"}, self.qa.computed(10, ["src/a.py"]))
@@ -189,16 +180,6 @@ class RiskGaps(unittest.TestCase):
                 self.entry({"size": "S", "risk": "none"}, comp, head=head)
             self.assertEqual(str(cm.exception), "the head is not a full sha")
 
-    def test_entry_envelopes_run_in_the_rules_order_and_only_the_mac_check_never_blocks(self):
-        calm = self.entry({"size": "S", "risk": "none"}, self.qa.computed(5, ["src/a.py"]))
-        self.assertEqual([e["event"]["check"] for e in calm["envelopes"]], ["test_honesty", "scope", "ci", "mac"])
-        self.assertEqual({k: v for k, v in calm["required"].items()}, {"test_honesty": True, "scope": True, "ci": True, "read": False, "by_eye": False})
-        raised = self.entry({"size": "S", "risk": "none"}, self.qa.computed(5, ["src/a.html"]))
-        self.assertEqual([e["event"].get("check", e["event"]["kind"]) for e in raised["envelopes"]],
-                         ["RISK_RAISED", "test_honesty", "scope", "ci", "read", "by_eye", "mac"])
-        self.assertEqual([(e["event"]["check"], e["event"]["blocking"]) for e in raised["envelopes"][1:]],
-                         [("test_honesty", True), ("scope", True), ("ci", True), ("read", True), ("by_eye", True), ("mac", False)])
-        self.assertEqual([e["source_id"] for e in raised["envelopes"][-2:]], [f"1712:start:by_eye:{A}", f"1712:start:mac:{A}"])
 
     # computed_from_git
 

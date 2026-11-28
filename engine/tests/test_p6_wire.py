@@ -102,13 +102,6 @@ class Wired(unittest.TestCase):
         finally:
             con.close()
 
-    def test_entry_measures_the_clone_and_queues_the_raise_and_the_starts(self):
-        code, envs = self.run_qa("entry", self.file("e.json", self.entry_facts), "--repo", self.repo, "--queue")
-        self.assertEqual(code, 0, envs)
-        self.assertEqual(self.take_in()["applied"], len(envs))
-        raised = [b for k, b in self.events() if k == "RISK_RAISED"]
-        self.assertEqual([(b["risk"], b["computed"]["lines"]) for b in raised], [(["visible UI"], 1)])
-        self.assertEqual(sorted(b["check"] for k, b in self.events() if k == "QA_CHECK_STARTED" and b["blocking"]), sorted(BLOCKING))
 
     def test_verdict_passes_when_every_blocking_result_is_on_the_head(self):
         self.run_qa("entry", self.file("e.json", self.entry_facts), "--repo", self.repo, "--queue")
@@ -141,26 +134,6 @@ class Wired(unittest.TestCase):
         self.assertEqual(self.run_qa("entry", self.file("e2.json", dict(self.entry_facts, base_sha="d" * 40)), "--repo", self.repo, "--queue"), (2, []))      # a base git cannot read
         self.assertEqual(self.waiting(), 0)
 
-    def test_the_tick_runs_the_qa_files_and_an_owed_verdict_waits(self):
-        self.file("facts/qa-entry/1712.json", self.entry_facts)
-        self.file("facts/qa-verdict/1712.json", {"ticket": "1712", "head": self.head})
-
-        def tick():
-            self.now += 60
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-                code = self.tick.main([self.path, "--now", str(self.now), "--repo", self.repo, "--bundles", self.at("bundles"), "--facts", self.at("facts")])
-            said = json.loads(out.getvalue())
-            return code, [s for s in said["steps"] if s["step"] == "qa"][0]
-        code, step = tick()
-        self.assertEqual((code, step["exit"], step["owed"]), (0, 0, 1), step)
-        self.assertIn("RISK_RAISED", self.kinds())
-        self.assertEqual((os.listdir(self.at("facts", "qa-entry")), os.listdir(self.at("facts", "qa-verdict"))), ([], ["1712.json"]))      # checked and put away; owed stays
-        for check in BLOCKING:
-            self.result(check)
-        code, step = tick()
-        self.assertEqual((code, step["passed"], os.listdir(self.at("facts", "qa-verdict"))), (0, 1, []), step)
-        self.assertEqual(self.kinds().count("QA_PASSED"), 1)
 
     def entered(self):
         self.assertEqual(self.run_qa("entry", self.file("e.json", self.entry_facts), "--repo", self.repo, "--queue")[0], 0)

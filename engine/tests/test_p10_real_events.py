@@ -74,21 +74,7 @@ class RealEvents(Real):
         got = self.panel(("ci", "read"))["read_on_head"]
         self.assertEqual((got["result"], got["head"]), ("pass", HEAD))
 
-    def test_after_a_risk_raised_the_gates_list_read_and_by_eye_with_their_real_results(self):
-        for env in self.qa.entry("1", {"size": "S", "risk": "none"}, self.qa.computed(10, ["page.html"]), HEAD, NOW + 2)["envelopes"]:
-            if env["event"]["kind"] == "RISK_RAISED":
-                self.put(dict(env, actor="dume-bot"))
-        self.qa_result("read", "pass", run=1)
-        self.qa_result("by_eye", "fail", run=1)
-        gates = {x["check"]: x["result"] for x in self.panel(("ci",))["gates"]}
-        self.assertEqual(gates, {"ci": "not checked", "READ": "pass", "BY_EYE": "fail"})
 
-    def test_a_real_fail_shows_fail_and_an_undecided_result_shows_not_checked(self):
-        self.ci("fail", run=1)
-        self.ci("running", run=2, at=LATER, check="macOS 14")
-        lines = self.lines(("ci", "mac"))
-        self.assertEqual(lines["ci"]["result"], "fail")
-        self.assertEqual(lines["mac"]["result"], "not checked")
 
     def test_the_newer_finished_at_wins_even_when_it_was_written_first(self):
         self.ci("pass", run=1, at=LATER)

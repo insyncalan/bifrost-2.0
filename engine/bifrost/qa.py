@@ -1,11 +1,11 @@
-"""P6, QA: script-decided QA on one head. Computed size and risk at QA entry (RISK_RAISED when higher than the ticket declared), which checks the ticket needs,
+"""P6, QA: script-decided QA on one head. Computed size and risk at QA entry (the read and by-eye become required when higher than the ticket declared), which checks the ticket needs,
 the results kept per head with the newest run winning, a computed merge of main (CI again, the read stands), and the verdict (QA_PASSED only when every blocking
 result is on the same head). Scripts only: nothing here asks a model and nothing is typed by a person. This module decides and makes envelopes; it never writes
 the ledger (Dum-E does) and starts no check itself (the caller starts what the QA_CHECK_STARTED envelopes name).
 
-Design: "Stage 3: QA". Engine rows T15 (RISK_RAISED), T16 (QA_FAILED), T17 (QA_PASSED), T18 (HEAD_CHANGED). The numbers and path lists are in rules/qa.json.
+Design: "Stage 3: QA". Engine rows QA_FAILED, QA_PASSED, HEAD_CHANGED. The numbers and path lists are in rules/qa.json.
 LIMITS: the size bands (at most 399, at most 800 changed lines) and the path rules were ruled by the Head on 27-11 and are kept in the rules file; a result is a
-QA_CHECK_RESULT body (check, head, result, run_id, finished_at), so the caller maps the collector's CI_RESULT lines to the check "ci" or "mac"; the read, the
+QA_CHECK_RESULT body (check, head, result, run_id, finished_at), so the caller maps the collector's CI_RESULT lines to the check "ci"; the read, the
 by-eye, test-honesty and scope are run by others (P12, a fresh reader), only their result lines are read here."""
 import json
 import os
@@ -22,8 +22,8 @@ SAID = ("read", "by_eye")                                              # these d
 
 
 def _checked(rules):
-    if not isinstance(rules.get("blocking"), list) or set(ALWAYS + SAID) - set(rules["blocking"]) or not isinstance(rules.get("never_blocks"), dict):
-        raise ValueError("qa rules: blocking must list " + ", ".join(ALWAYS + SAID) + ", and never_blocks must be there")
+    if not isinstance(rules.get("blocking"), list) or set(ALWAYS + SAID) - set(rules["blocking"]) or rules.get("never_blocks") != {}:
+        raise ValueError("qa rules: blocking must list " + ", ".join(ALWAYS + SAID) + "; QA has no never-blocking check (Mac is a release-stage note)")
     return rules
 
 
@@ -73,7 +73,7 @@ def _env(ticket, sid, ts, body, head, **more):
 
 def entry(ticket, declared, comp, head, ts, rules=None):
     """QA entry. `declared`: the ticket's {"size", "risk"}; `comp`: computed(). The rules use the higher of declared and computed.
-    -> {"size", "risk", "raised", "required": {check: bool}, "envelopes": [RISK_RAISED when raised, then one QA_CHECK_STARTED per check to start, all on head]}."""
+    -> {"size", "risk", "raised", "required": {check: bool}, "envelopes": [one QA_CHECK_STARTED per check to start, all on head]}."""
     rules = rules or load()
     sizes = rules["sizes"]
     if declared.get("size") not in sizes or declared.get("risk") not in rules["risks"]:
@@ -88,10 +88,8 @@ def entry(ticket, declared, comp, head, ts, rules=None):
                 "read": raised or size != "S" or bool(risk),
                 "by_eye": raised or "visible UI" in risk}
     out = []
-    if raised:
-        out.append(_env(ticket, f"{ticket}:risk:{head}", ts, {"kind": "RISK_RAISED", "declared": dict(declared), "computed": comp, "size": size, "risk": risk}, head))
-    for check in [c for c in rules["blocking"] if required[c]] + sorted(rules["never_blocks"]):
-        out.append(_env(ticket, f"{ticket}:start:{check}:{head}", ts, {"kind": "QA_CHECK_STARTED", "check": check, "blocking": check in required}, head))
+    for check in [c for c in rules["blocking"] if required[c]]:
+        out.append(_env(ticket, f"{ticket}:start:{check}:{head}", ts, {"kind": "QA_CHECK_STARTED", "check": check, "blocking": True}, head))
     return {"size": size, "risk": risk, "raised": raised, "required": required, "envelopes": out}
 
 
@@ -162,7 +160,7 @@ def results(events):
 
 
 def _of_all(names):
-    """One QA check can be several check runs of a head (the Mac shards: each line carries its run's `name`). The check's line is the newest fail when one
+    """One QA check can be several check runs of a head (several check runs: each line carries its run's `name`). The check's line is the newest fail when one
     of them failed, else the newest that is not decided, else the newest pass: a pass of one never hides the fail of another."""
     lines = list(names.values())
     for pick in (lambda x: x.get("result") == "fail", lambda x: x.get("result") not in DECIDED):
@@ -187,8 +185,7 @@ def is_merge_of_main(repo, old_head, new_head, main):
 
 def verdict(ticket, required, res, head, ts, rules=None):
     """-> the QA_FAILED envelope when a blocking check failed on this head; the QA_PASSED envelope when every blocking check that is required has a pass on this
-    exact head; None while one is still owed. An extra file named by the scope script makes the read required. A Mac result never blocks: a fail or no result is
-    listed for filing (Tech Debt - Priority, ledger release none)."""
+    exact head; None while one is still owed. An extra file named by the scope script makes the read required."""
     rules = _checked(rules or load())
     if any(not isinstance(required.get(c), bool) for c in SAID):
         raise ValueError("the required list must say read and by_eye, true or false")
@@ -205,9 +202,7 @@ def verdict(ticket, required, res, head, ts, rules=None):
         return _env(ticket, f"{ticket}:qa-failed:{head}", ts, {"kind": "QA_FAILED", "failed": failed, "checks": {c: (mine.get(c) or {}).get("result") or "not checked" for c in blocking}}, head, result="fail")
     if any((mine.get(c) or {}).get("result") != "pass" for c in blocking):
         return None
-    debt = [dict({"check": c, "result": (mine.get(c) or {}).get("result") or "not run"}, **filing) for c, filing in sorted(rules["never_blocks"].items())
-            if (mine.get(c) or {}).get("result") != "pass"]
-    return _env(ticket, f"{ticket}:qa-passed:{head}", ts, {"kind": "QA_PASSED", "checks": {c: mine[c].get("run_id") for c in blocking}, "tech_debt": debt}, head, result="pass")
+    return _env(ticket, f"{ticket}:qa-passed:{head}", ts, {"kind": "QA_PASSED", "checks": {c: mine[c].get("run_id") for c in blocking}}, head, result="pass")
 
 
 def _started(con, ticket, head):
@@ -264,7 +259,7 @@ class LineRefused(ValueError):
 
 def ready_result(line, rules=None):
     """One READY-MADE line (a QA_CHECK_RESULT envelope that bifrost.qa_checks wrote for a script check) -> the envelope, rebuilt from its own facts, or LineRefused.
-    Only the script checks may arrive this way (ALWAYS minus the rules' ci_checks: scope and test_honesty); a line can never claim ci, mac, read, by_eye or an
+    Only the script checks may arrive this way (ALWAYS minus the rules' ci_checks: scope and test_honesty); a line can never claim ci, read, by_eye or an
     unknown check, so no pass of those can be forged. The ticket, head (full sha), run id and finish time must be there and the source_id must be exactly
     <ticket>:result:<check>:<run_id>; a result that is not pass or fail is "not checked", as ci_result does."""
     rules = rules or load()
@@ -294,7 +289,7 @@ def ready_result(line, rules=None):
 
 
 def orders(ledger, folder, now, rules=None):
-    """The checks a QA entry started and a work order starts (rules "ordered": not ci, not mac) -> one order file each, <folder>/<check>/<ticket>-<head>.json,
+    """The checks a QA entry started and a work order starts (rules "ordered": not ci) -> one order file each, <folder>/<check>/<ticket>-<head>.json,
     written once. Not ordered: a check that has its pass or fail on the head, a head that has its verdict or was replaced (HEAD_CHANGED), an order already there, and an order its runner
     took (moved to <folder>/<check>/taken/). Reads the ledger, writes only the folder. -> the orders written now."""
     rules = rules or load()
@@ -339,7 +334,7 @@ def main(argv=None):
        python3 -m bifrost.qa <ledger file> starts --orders FOLDER [--now SECONDS]
     results: the file is a JSON list of lines: a collector line of a check the rules name becomes its QA_CHECK_RESULT (ci_result); a ready-made
       QA_CHECK_RESULT envelope of a script check (scope, test_honesty) is taken in as it is (ready_result); a line that is not an object, or an envelope that claims
-      another kind or check (ci, mac, read, by_eye), has no full head, no ticket, a source_id other than <ticket>:result:<check>:<run_id> or no finish time is
+      another kind or check (ci, read, by_eye), has no full head, no ticket, a source_id other than <ticket>:result:<check>:<run_id> or no finish time is
       refused like a line the outbox refuses (stderr, exit 1). Exit 0;
       1 = taken, but a line was not queued and is said on stderr (the outbox refused it: the same run given before with other content; or it finished
       more than 10 minutes after now: the ledger refuses an order dated ahead); the lines after it are still queued; 2 = it could not run.

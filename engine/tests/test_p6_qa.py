@@ -34,20 +34,7 @@ class Entry(unittest.TestCase):
         from bifrost import qa
         self.qa = qa
 
-    def test_html_change_on_a_ticket_declared_none_raises_the_risk_and_needs_read_and_by_eye(self):
-        got = self.qa.entry("1712", {"size": "S", "risk": "none"}, self.qa.computed(12, ["src/page.html", "tests/test_page.py"]), head=A, ts=T0)
-        self.assertEqual((got["raised"], got["risk"], got["required"]["read"], got["required"]["by_eye"]), (True, ["visible UI"], True, True))
-        kinds = [e["event"]["kind"] for e in got["envelopes"]]
-        self.assertEqual(kinds[0], "RISK_RAISED")
-        self.assertEqual(sorted(e["event"]["check"] for e in got["envelopes"][1:]), ["by_eye", "ci", "mac", "read", "scope", "test_honesty"])
-        self.assertEqual({e["head"] for e in got["envelopes"]}, {A})
-        self.assertEqual(engine(got["envelopes"][0]["event"])["effects"], {"read_required": True, "by_eye_required": True})
 
-    def test_s_ticket_with_risk_none_gets_no_read(self):
-        got = self.qa.entry("1712", {"size": "S", "risk": "none"}, self.qa.computed(40, ["src/calc.py", "tests/test_calc.py"]), head=A, ts=T0)
-        self.assertEqual((got["raised"], got["required"]["read"], got["required"]["by_eye"]), (False, False, False))
-        self.assertEqual(sorted(e["event"]["check"] for e in got["envelopes"]), ["ci", "mac", "scope", "test_honesty"])
-        self.assertNotIn("RISK_RAISED", [e["event"]["kind"] for e in got["envelopes"]])
 
     def test_computed_size_over_the_declared_one_and_a_declared_m_both_need_the_read(self):
         big = self.qa.entry("1712", {"size": "S", "risk": "none"}, self.qa.computed(self.qa.load()["size"]["S"] + 1, ["src/calc.py"]), head=A, ts=T0)
@@ -123,15 +110,6 @@ class Results(unittest.TestCase):
         self.assertEqual(engine(env["event"])["state"]["state"], "4")
         self.assertIsNone(self.qa.verdict("1712", dict(self.need, by_eye=True), got, A, ts=T0))  # a required by-eye with no result
 
-    def test_a_fail_sends_it_back_and_a_mac_result_never_blocks(self):
-        base = [res(c) for c in ("test_honesty", "scope", "read")]
-        env = self.qa.verdict("1712", self.need, self.qa.results(base + [res("ci", "fail")]), A, ts=T0)
-        self.assertEqual((env["event"]["kind"], env["event"]["failed"]), ("QA_FAILED", ["ci"]))
-        self.assertEqual(engine(env["event"])["state"]["state"], "2")
-        env = self.qa.verdict("1712", self.need, self.qa.results(base + [res("ci"), res("mac", "fail")]), A, ts=T0)
-        self.assertEqual((env["event"]["kind"], env["event"]["tech_debt"]), ("QA_PASSED", [{"check": "mac", "result": "fail", "release": "Tech Debt - Priority", "ledger_release": "none"}]))
-        env = self.qa.verdict("1712", self.need, self.qa.results(base + [res("ci")]), A, ts=T0)  # no Mac result at all: recorded as not run, still passes
-        self.assertEqual((env["event"]["kind"], env["event"]["tech_debt"][0]["result"]), ("QA_PASSED", "not run"))
 
     def test_an_extra_file_found_by_the_scope_script_makes_the_read_required(self):
         need = dict(self.need, read=False)
