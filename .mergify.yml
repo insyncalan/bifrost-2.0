@@ -1,0 +1,25 @@
+# Merge queue for main. A PR joins when it is not a draft, targets main, the engine check passes
+# and Wanda has applied the label `reads-approved` after the second reader's APPROVE.
+# Stacked PRs that target feeder branches (base is not main) are never queued.
+queue_rules:
+  - name: main
+    queue_conditions:
+      - base = main
+      - -draft
+      - check-success = engine
+      - label = reads-approved
+    merge_conditions:
+      - check-success = engine
+    merge_method: squash
+
+pull_request_rules:
+  - name: Queue PRs with approved reads
+    conditions:
+      - base = main
+      - -draft
+      - -closed
+      - check-success = engine
+      - label = reads-approved
+    actions:
+      queue:
+        name: main
