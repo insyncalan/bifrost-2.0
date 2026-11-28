@@ -74,13 +74,21 @@ class Job(unittest.TestCase):
         self.assertIn("closed_by_hand=0", line)
         self.assertIn("fix=3", line)
 
-    def test_the_feed_jsonl_is_the_fallback_and_a_missing_one_is_said_not_assumed(self):
+    def test_the_feed_jsonl_is_the_fallback(self):
         log = os.path.join(self.d.name, "closed-by-hand.jsonl")
         Path(log).write_text(json.dumps({"ticket": "3", "actor": "a", "time": "t", "event_id": "e", "evidence": "u", "seen_ts": 1}) + "\n")
-        self.assertIn("closed_by_hand=1", self.go("--closed-log", log)[1])
-        code, line = self.go("--closed-log", os.path.join(self.d.name, "nope.jsonl"))
+        code, line = self.go("--closed-log", log)
+        self.assertEqual(code, 0, line)
+        self.assertIn("closed_by_hand=1", line)
+
+    def test_a_closed_log_that_cannot_be_read_is_exit_2_says_not_checked_and_orders_nothing_even_with_apply(self):
+        code, line = self.go("--apply", "--closed-log", os.path.join(self.d.name, "nope.jsonl"))
+        self.assertEqual(code, 2, line)
         self.assertIn("closed_log=not_read", line)
-        self.assertEqual(code, 0)
+        self.assertIn("not_checked", line)
+        self.assertIn("dry-run", line)
+        self.assertEqual(self.orders(), 0)      # no fallback, so a hand-closed ticket might still be ordered a board fix: nothing is written
+        self.assertEqual(self.go("--apply")[0], 0)      # no --closed-log given at all: the ledger alone decides, as before
 
     def test_an_unreadable_ledger_or_board_is_exit_2_not_checked(self):
         code, line = self.go(board=False)      # no board file and the live read gives None
