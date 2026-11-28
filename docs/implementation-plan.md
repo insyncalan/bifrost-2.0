@@ -48,13 +48,13 @@ Critical path: **P0 → P1 → P2 → P3 → P5 → P6 → P7 → P8 → P11**. 
 
 ## P0 Repo, Bifrost CI, pinned Node (CP) · M · Builder Cap · reader/tester Parker · needs: none
 Goal: the repo builds and tests the same way on every machine, with one Node version everywhere.
-- [ ] P0-01 Reused: engine/ as copied (OLD master 21c0664), run_tests.py, xstate lock.
+- [x] P0-01 Reused: engine/ as copied (OLD master 21c0664), run_tests.py, xstate lock.
 New:
-- [ ] P0-02 .gitignore (node_modules, __pycache__).
-- [ ] P0-03 **Bifrost's own CI workflow** on Ubuntu (Python 3.x as pinned in the workflow, the pinned Node from .nvmrc, `npm ci --ignore-scripts`, run_tests.py; pinning an exact newest Python version is not done).
+- [x] P0-02 .gitignore (node_modules, __pycache__).
+- [x] P0-03 **Bifrost's own CI workflow** on Ubuntu (Python 3.x as pinned in the workflow, the pinned Node from .nvmrc, `npm ci --ignore-scripts`, run_tests.py; pinning an exact newest Python version is not done).
 - [ ] P0-04 agents never hand-run the engine suite.
-- [ ] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
-- [ ] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
+- [x] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
+- [x] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
 **New task: choose and pin one Node version** (Wanda chooses, one line to Alan): recorded in `.nvmrc` and package.json `engines`; installed on the Mac, the tower and every lead box, and used by CI.
 Done boxes:
 - [x] P0-07 Done 1 (done.json D1): CI job on Ubuntu: `python3 run_tests.py` exit 0, 0 failed.
@@ -99,8 +99,8 @@ New:
 - [ ] P2-05 rules/transitions.json (one row per line of the design's transition list, incl.: PR_REVERTED on Merged → 2 Build with the original build lead on a fresh branch from main; DECISION_RECORDED "other route" → 0 Backlog as a new ticket by Wanda or Alan; Reverted after release + new ticket).
 - [ ] P2-06 unlisted engine move refused and logged.
 - [ ] P2-07 GitHub fact recorded with OUTSIDE_PIPELINE.
-- [ ] P2-08 HEAD_CHANGED voids that head's results, with CI rerun on every new head, a delta read only on the new commits, and no new read when the engine computes the head is only a merge of main.
-- [ ] P2-09 work-state active/hold/escalated.
+- [x] P2-08 HEAD_CHANGED voids that head's results, with CI rerun on every new head, a delta read only on the new commits, and no new read when the engine computes the head is only a merge of main.
+- [x] P2-09 work-state active/hold/escalated.
 - [ ] P2-10 cli `pickup`: argument gate only (owner event with no relay, or a logged relay quoting the owner; a row id and a stage 0 to 6). The move itself is BUILD_ENTRY_CHECKED (T05 to T07), not a PICKUP_REQUESTED row (ruling 27-11 19:54).
 Done boxes:
 - [x] P2-11 Done 1 (done.json D1): one test per transition row, generated from the file: count = rows
