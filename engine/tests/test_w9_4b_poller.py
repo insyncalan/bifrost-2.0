@@ -134,22 +134,26 @@ class Poller(unittest.TestCase):
         r = poller.poll_once(Fake([ev(500, "PullRequestEvent", {"action": "closed", "pull_request": pr}, who="mergify[bot]")]), PLAN, state, col.ingest, prime=False)
         self.assertEqual((r["mapped"], out, len(col.skipped)), (1, [], 1))      # the merge is LOST from the feed, listed in the Collector's skipped (the daily drift check shows it)
 
-    def test_the_command_saves_the_state_before_it_prints_and_primes_a_first_run(self):
+    def test_the_command_prints_the_events_first_and_saves_after_so_a_crash_between_repeats_never_loses(self):
         import json
         import tempfile
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
         import poll_events
         with tempfile.TemporaryDirectory() as t:
             st, seen = os.path.join(t, "s.json"), []
-
-            def out(line):
-                seen.append(os.path.isfile(st) and json.load(open(st)).get("last_id"))
-            self.assertEqual(poll_events.main(["--repo", PLAN, "--plan-repo", PLAN, "--state-file", st], Fake(EVENTS), out), 0)
-            self.assertEqual(seen, [103])      # the only line (poll primed) came after the save; no event was printed
-            seen.clear()
+            self.assertEqual(poll_events.main(["--repo", PLAN, "--plan-repo", PLAN, "--state-file", st], Fake(EVENTS), lambda line: None), 0)      # a first run primes
+            self.assertEqual(json.load(open(st))["last_id"], 103)
             fake = Fake([ev(104, "IssuesEvent", {"action": "opened", "issue": {"number": 8, "html_url": "x", "created_at": "2026-11-28T14:00:00Z"}})] + EVENTS, etag="e2")
-            poll_events.main(["--repo", PLAN, "--plan-repo", PLAN, "--state-file", st], fake, out)
-            self.assertEqual(seen, [104, 104])      # the event line and the poll line both come after the state holds 104
+
+            def crash(line):
+                raise RuntimeError("killed after the event was printed, before the save")
+            with self.assertRaises(RuntimeError):
+                poll_events.main(["--repo", PLAN, "--plan-repo", PLAN, "--state-file", st], fake, crash)
+            self.assertEqual(json.load(open(st))["last_id"], 103)      # not saved: the event is read again, not lost
+            lines = []
+            self.assertEqual(poll_events.main(["--repo", PLAN, "--plan-repo", PLAN, "--state-file", st], fake, lines.append), 0)
+            self.assertEqual([json.loads(x)["name"] for x in lines if x.startswith("{")], ["TICKET_CREATED"])
+            self.assertEqual(json.load(open(st))["last_id"], 104)
             self.assertFalse(os.path.exists(st + ".tmp"))
 
 

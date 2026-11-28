@@ -1,7 +1,7 @@
 """W9-4b: event delivery without Keeper. The poller reads the repo's GitHub Events API through ONE Dum-E READ op (events.list: payload {repo, etag?, page}; reply {status 200|304, etag, poll_interval, items, next_page}),
 turns each new event into the webhook-shaped item the Collector takes ({"event", "delivery", "payload"}) and hands it to `ingest` (Collector.ingest). Collector and ledger are unchanged.
 Pure: `fetch` and `ingest` are given; no network, no clock, no file here. State is a dict {"etag", "last_id"} the caller keeps; it moves ONLY after every new item of the poll was handed on, so a failed poll is
-re-read, never lost (the Collector and the ledger drop an event id they already have).
+re-read, never lost. DELIVERY IS AT-LEAST-ONCE: the caller hands the events on FIRST and saves the state AFTER, so a crash between the two repeats events, never loses them (the Collector and the ledger drop an event id they already have).
 Result of poll_once: {"status": "ok"|"unchanged"|"primed"|"gap"|"not_checked", "new", "mapped", "skipped": [(type, id)], "why"}. not_checked = the read failed or a page was not readable: state unchanged, never "no change".
 gap = more pages existed than MAX_PAGES and the last event seen was not reached: events may be missed (a list that ENDS without it is ok: all that exists was read; a 200 with no items is unchanged) (the daily drift check catches them); the items read are still handed on.
 MAPPED (PullRequestEvent, IssuesEvent, ReleaseEvent, PushEvent): the sender is the event's actor, the repository its repo name, created_at stands in for pushed_at. NOT MAPPED, listed in `skipped`: any other type. An event whose repo is not the repo argument is counted in `other_repo` and not handed on.
