@@ -4,6 +4,14 @@
  "rule": "only passes and checked change; an item is never edited or removed",
  "items": [
   {
+   "id": "P1-01",
+   "what": "the reused files of plan row P1-01 are on main as the row names them: db.py and replay.py (function names pinned, no legacy/deprecated/compat/shim/TODO/FIXME token, standard library plus db.py <-> replay.py and replay.py -> common.py only); migrations 0001, 0006, 0008 in name order; envelope.py, roles.py, ledger.py present, each imported by another bifrost module; the five TOWER files dume_consumer.py, dume_queue.py, dume_client.py, gh_shared.py, dume_watch.py present in engine/tower and valid Python, with callers (release/dume_steps.py, bifrost/gh_dume.py); and the three WIP ideas as they stand on main: IR-2 one write path (only dume.py inserts into event_log and ticket_state), IR-8 future limit 10 minutes (dume.FUTURE_LIMIT 600), IR-16 event id source:source_id. LIMIT / NOT CHECKED: 'as is' is not a diff or hash; the proxy is the legacy-token and import checks above, so a changed line in db.py or replay.py that holds none of them passes. 'changes' for migrations, envelope.py, roles.py, ledger.py is not pinned (P1-02..P1-09 change them). The tower tests import dume_queue and dume_consumer from the tower copy in ~/wo, which differs from engine/tower, so they are not a run of the engine/tower files; dume_watch.py has no caller or test on main. The WIP branches x-ir2 f955c46, m-ir8 1540275, y-ir16 136e7ed are not in this repository: their own tests and content are NOT CHECKED.",
+   "command": "cd engine/tests && PYTHONPATH=.. ~/wo/loadgate.sh -p 70 -- python3 -m unittest test_p1_01_reused_files",
+   "expected": "Ran 10 tests ... OK",
+   "passes": false,
+   "checked": null
+  },
+  {
    "id": "P1-02",
    "what": "migration 0008 (states 0-6 + Reverted after release, Rework and hold sub-states, event id = source + source id UNIQUE, per-ticket seq, inbox table, new roles)",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_ir2_the_database_refuses_a_row_written_around_the_gateway -k test_ir2_the_ledger_is_append_only_at_the_database -k test_stale_two_gateways_on_one_file -k test_a_github_fact_from_the_inbox_is_always_recorded -k test_the_work_state_beside_the_stage_follows",
