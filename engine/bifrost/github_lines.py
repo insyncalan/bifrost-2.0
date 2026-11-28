@@ -5,6 +5,7 @@ Each line keeps its own id (source `github`, the line's source_id), so the live 
   ISSUE_EDITED         -> ISSUE_EDITED, a record with the same copy (title, labels, body) as it is now
   READY_FOR_QA         -> READY_FOR_QA, a record: the PR and its head
   MERGE_CONFLICT       -> MERGE_FAILED with reason "conflict", a move (the engine has a row for it from Ready to Merge only; from another stage it refuses, on record)
+  REWORK_FIX_RECORDED  -> REWORK_FIX_RECORDED, a record (P7-06): pr, fixed_head, fix_files, proofs {honesty, named_tests, affected_tests -> sha}, read_head; the rework submit step reads it
   PR_REVERTED          -> PR_REVERTED, a move: `pr` and `reverted_pr` are the PR that was reverted (null when the revert does not name it), `revert_pr` the revert itself
 None: a line that cannot be an event (no ticket, a time without its offset, no id, a head that is not 40 hex where the kind needs one, text that cannot be encoded) or a
 name not listed here. LIMITS: RELEASE_PUBLISHED and TAG_CREATED name no ticket, so they are no ledger event here. ISSUE_EDITED is NOT turned into the engine's BODY_CHANGED or
@@ -24,7 +25,8 @@ from . import collector, dume, merged
 SOURCE, ROLE = "github", "GitHub"
 MAX_BODY = 20000
 MOVES = {"TICKET_CREATED": "TICKET_CREATED", "MERGE_CONFLICT": "MERGE_FAILED", "PR_REVERTED": "PR_REVERTED"}
-RECORDS = {"ISSUE_EDITED": "ISSUE_EDITED", "READY_FOR_QA": "READY_FOR_QA"}
+PROOFS = ("honesty", "named_tests", "affected_tests")
+RECORDS = {"ISSUE_EDITED": "ISSUE_EDITED", "READY_FOR_QA": "READY_FOR_QA", "REWORK_FIX_RECORDED": "REWORK_FIX_RECORDED"}
 
 
 def _whole(v):
@@ -65,10 +67,17 @@ def envelope(line):
         body = {"kind": kind}
         if name in ("TICKET_CREATED", "ISSUE_EDITED"):
             body.update(_issue_copy(line))
+        elif name == "REWORK_FIX_RECORDED":
+            fix = collector.shaped(None, line.get("fix_files"), None, None)["files"]
+            proofs = line.get("proofs")
+            head, read = collector._fact(line.get("fixed_head"), "sha"), collector._fact(line.get("read_head"), "sha")
+            if fix is None or not isinstance(proofs, dict) or not head or not read or not _whole(line.get("pr")):
+                return None
+            body.update(pr=_whole(line.get("pr")), fixed_head=head, fix_files=fix, proofs={k: collector._fact(proofs.get(k), "sha") for k in PROOFS}, read_head=read)
         elif name == "READY_FOR_QA":
             body.update(pr=_whole(line.get("pr")), head_sha=head)
         elif name == "MERGE_CONFLICT":
-            body.update(reason="conflict", pr=_whole(line.get("pr")), head_sha=head)
+            body.update(reason="conflict", pr=_whole(line.get("pr")), head_sha=head, pr_files=collector.shaped(None, line.get("pr_files"), None, None)["files"])
         else:
             body.update(pr=_whole(line.get("reverted_pr")), reverted_pr=_whole(line.get("reverted_pr")), revert_pr=_whole(line.get("revert_pr")), head_sha=head, url=_text(line.get("evidence")))
         if name in ("READY_FOR_QA", "MERGE_CONFLICT") and not (head and body["pr"]):
