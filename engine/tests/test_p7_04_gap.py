@@ -51,6 +51,21 @@ class PassTakenBack(unittest.TestCase):
         self.assertEqual(flags(final(evs + [merged("t1", T1)])), (False, False, D2))
 
 
+    def test_a_red_dequeue_drops_only_its_own_trees_pass(self):
+        evs = [facts("t1", D1, T1), result("t1", D1), facts("t2", D2, T2), result("t2", D2), dequeue("CHECKS_FAILED", D1, dequeue_checks=["ubuntu-latest (compile)"])]
+        self.assertEqual(flags(final(evs + [merged("t2", T2)])), (False, False, D2))      # the other PR's pass by tree stays
+        self.assertEqual(flags(final(evs + [merged("t1", T1)])), UNTESTED)
+
+    def test_an_interrupted_dequeue_drops_only_its_own_trees_pass(self):
+        evs = [facts("t1", D1, T1), result("t1", D1), facts("t2", D2, T2), result("t2", D2), dequeue("CHECKS_INTERRUPTED", D1)]
+        self.assertEqual(flags(final(evs + [merged("t2", T2)])), (False, False, D2))
+        self.assertEqual(flags(final(evs + [merged("t1", T1)])), UNTESTED)
+
+    def test_same_tree_head_unchanged_no_new_pass_after_the_dequeue_is_not_tested(self):
+        evs = PASSED + [dequeue("CHECKS_INTERRUPTED", D1)]
+        self.assertEqual(flags(final(evs + [merged("t1", T1)])), UNTESTED)      # the dequeued head's tree, no new pass: not tested
+
+
 class WhatDoesNotVouch(unittest.TestCase):
     def test_another_check_or_a_stale_pass_never_vouches(self):
         other = dict(result("t1", D1), check="Summary")
