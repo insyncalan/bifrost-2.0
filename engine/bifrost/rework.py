@@ -57,7 +57,7 @@ def alerts(rows, now):
         out.append({"to": ["Jarvis"], "event": "REWORK_QUEUE_OVER_LIMIT", "count": len(rows)})
     for r in rows:
         try:
-            since = datetime.fromisoformat(r["hold_since"]) if r.get("work") == "hold" else None
+            since = datetime.fromisoformat(r.get("hold_since")) if r.get("work") == "hold" else None
         except (TypeError, ValueError):                       # a hold with no readable time: not checked, said so (same alert as no offset)
             since = datetime.min
         if since is not None and since.tzinfo is None:       # not checked, said so: the other alerts of this call still go out
