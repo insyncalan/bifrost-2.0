@@ -81,7 +81,7 @@
    "id": "P1-07-x1",
    "what": "hourly self-check gaps: alert fields and key, joined problem lines, hour edges, not-checked keeps the told marker, watch still runs without a ledger path",
    "command": "cd engine && python3 -m unittest tests.test_p1_07_gaps",
-   "expected": "Ran 1 test, OK",
+   "expected": "Ran 2 tests, OK",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"

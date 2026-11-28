@@ -109,6 +109,33 @@ class SelfCheckGaps(unittest.TestCase):
         self.assertEqual(failed, ["NOT CHECKED: queue watch failed (boom); it is tried again next hour"])
         self.assertEqual(len(self.said) + len([x for x in self.sent if x["hour"] == H + 9]), 1)
 
+    def test_p1_07_gaps_told_again_after_clean_hour(self):
+        # hour 1 problem: ALERT; hour 2 same problem: told already, none; hour 3 clean: OK line, no alert, told marker gone; hour 4 same problem: ALERT again, same key
+        c = sqlite3.connect(self.ledger)
+        good = c.execute("SELECT stage FROM ticket_state").fetchone()[0]
+        c.close()
+        self.set_stage(5)
+        st = {}
+        self.go(T0, st)
+        self.assertEqual([x["kind"] for x in self.sent], ["ALERT"])
+        key = self.sent[0]["key"]
+        self.assertIn("told", st["selfcheck"])
+        self.go(T0 + HOUR, st)
+        self.assertEqual(len(self.sent), 1)
+        self.set_stage(good)
+        self.said.clear()
+        self.go(T0 + 2 * HOUR, st)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(len(self.said), 1)
+        self.assertTrue(self.said[0].startswith("self-check OK: "))
+        self.assertNotIn("told", st["selfcheck"])
+        self.assertEqual(st["selfcheck"]["hour"], H + 2)
+        self.set_stage(5)
+        self.go(T0 + 3 * HOUR, st)
+        self.assertEqual([x["kind"] for x in self.sent], ["ALERT", "ALERT"])
+        self.assertEqual(self.sent[1]["key"], key)
+        self.assertEqual(self.sent[1]["hour"], H + 3)
+
 
 if __name__ == "__main__":
     unittest.main()
