@@ -133,6 +133,7 @@ class Collector:
             self.pr_row[n] = own
             self.branch_row[branch] = own
         draft = _DRAFT_TITLE.match(title or "") if (branch or "").startswith("mergify/merge-queue/") else None
+        seen_head = self.pr_head.get(n)      # the head before this event moves it (the fallback for previous_head)
         if draft and n:
             self.draft_of[n] = int(draft.group(1))      # a draft is not a ticket PR: its head says nothing about the PR it tests
         elif n and head:
@@ -146,6 +147,14 @@ class Collector:
             # a queued PR that no longer merges cleanly: one fact per PR + head (a later read of the same head adds nothing)
             self._put("pr:%s:conflict:%s" % (n, head), "MERGE_CONFLICT", ticket=self._row(n, branch, title), head_sha=head, actor=sender,
                       time=dubai(pr.get("updated_at")), result="fail", evidence=pr.get("html_url"), pr=n, **self._files_of(n))
+        if act == "synchronize" and not draft and type(n) is int and n > 0 and _fact(head, "sha"):
+            # P9a-12: the PR's head moved. One fact per (PR, new head), so the live event and the catch-up read are one event. No row, no fact. previous_head: the payload's
+            # `before`, else the head seen before this event (never the new head itself), else None. forced: only when the payload says so (a synchronize has no such field: false).
+            ticket = self._row(n, branch, title)
+            before = _fact(p.get("before"), "sha") or (seen_head if seen_head != head else None)
+            if ticket:
+                self._put("pr:%s:head:%s" % (n, head), "PR_HEAD_CHANGED", ticket=ticket, head_sha=head, actor=sender, time=dubai(pr.get("updated_at")), evidence=pr.get("html_url"),
+                          pr=n, previous_head=_fact(before, "sha"), forced=p.get("forced") is True)
         if act == "ready_for_review":
             # key on the fact: PR + head + the ready time when named (timeline event), else PR + head + how many times it went back to draft (never updated_at,
             # which a later read of the same PR moves)
