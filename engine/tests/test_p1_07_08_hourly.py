@@ -100,11 +100,18 @@ class SelfCheck(Base):
 
         def count():
             return len([l for l in self.alerts("self-check") if l["kind"] == "ALERT"])
+
+        def pin_key_text():
+            want = hashlib.sha256(json.dumps(ledger_check.selfcheck(self.ledger)["lines"]).encode()).hexdigest()
+            self.assertEqual(told_key(), want)                                  # state["selfcheck"]["told"] is the full hash of the problem lines
+            keys = [l["key"] for l in self.alerts("self-check") if l["kind"] == "ALERT"]
+            self.assertEqual(keys, ["selfcheck:" + want[:12]] * count(), keys)  # every ALERT carries exactly selfcheck:<first 12 hex>
         self.assertEqual(len(good), 1, good)
         self.break_row()
         self.run_it(T0)                       # hour 1: problem present, told
         self.assertEqual(count(), 1)
         self.assertEqual(len(told_key() or ""), 64)
+        pin_key_text()
         self.run_it(T0 + HOUR)                # hour 2: same problem, told once only
         self.assertEqual(count(), 1)
         set_stage(good[0][0])
@@ -115,6 +122,7 @@ class SelfCheck(Base):
         self.run_it(T0 + 3 * HOUR)            # hour 4: the same problem comes back, told again
         self.assertEqual(count(), 2)
         self.assertEqual(len(told_key() or ""), 64)
+        pin_key_text()
 
     def test_d_code_2_is_not_checked_and_never_ok(self):
         with mock.patch.object(ledger_check, "selfcheck", return_value={"code": 2, "lines": ["not checked: the ledger file x is gone"]}):
