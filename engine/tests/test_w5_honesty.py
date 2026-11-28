@@ -1,4 +1,4 @@
-"""W5-3: the bifrost honesty check reads engine/tests/*.py (a copy reading tests/*.py passed vacuously on bifrost PRs)."""
+"""W5-6: the bifrost honesty check reads engine/tests/*.py (a copy reading tests/*.py passed vacuously on bifrost PRs)."""
 import os
 import subprocess
 import sys

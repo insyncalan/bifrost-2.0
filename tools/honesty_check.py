@@ -12,7 +12,8 @@ It reads the two commits with git and nothing else: no test is run, nothing is w
 pass. Exit 1: at least one fails (each is reported on its own line). Exit 2: it could not check (not checked is never a pass).
 
 LIMIT: it counts, it does not judge. An assert swapped for a weaker one, a test body emptied but kept, or a skip written as an
-early `return` passes here; the read is what catches those. A file moved and rewritten so far that git no longer pairs it
+early `return` passes here; the read is what catches those. The assert count is per file: a test MOVED to another file is a false FAIL on check 3 while
+check 1 allows the move. The skip/xfail and assert-count checks have no test of their own (one test per row). A file moved and rewritten so far that git no longer pairs it
 is a delete and an add: its tests must all be new in touched files, but its assert count is not compared.
 """
 import argparse
