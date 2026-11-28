@@ -287,5 +287,40 @@ class ReworkFixRefusals(unittest.TestCase):
         self.assertIsNone(github_lines.envelope(dict(line, fix_files=None)))
 
 
+class SurvivorPins(unittest.TestCase):
+    def test_30_merge_failed_keeps_an_empty_file_list_and_none_means_not_read(self):
+        # kills: merge_path.merge_failed "list(pr_files) if isinstance(pr_files, list) else None" -> "if pr_files else None" (an empty list read as not read)
+        want = {"type": "MERGE_FAILED", "head_sha": H, "reason": "red", "ticket": "9"}
+        self.assertEqual(merge_path.merge_failed(H, "red", "9", pr_files=[]), dict(want, pr_files=[]))
+        self.assertEqual(merge_path.merge_failed(H, "red", "9", pr_files=None), dict(want, pr_files=None))
+        self.assertEqual(merge_path.merge_failed(H, "red", "9"), dict(want, pr_files=None))
+
+    def test_31_rework_fix_accepts_an_int_ticket_and_refuses_bool_and_float(self):
+        # kills: collector._rework_fix "type(t) not in (str, int)" -> isinstance (bool accepted) / float added / int dropped
+        c, out = collector_with_out()
+        c._rework_fix(payload(ticket=9))
+        self.assertEqual([(o["ticket"], o["source_id"]) for o in out], [("9", "rework-fix:9:" + H2)])
+        self.assertEqual(c.fixes, {("9", H2)})
+        for bad in (True, False, 9.0):
+            c, out = collector_with_out()
+            c._rework_fix(payload(ticket=bad))
+            self.assertEqual((out, c.fixes), ([], set()), bad)
+
+    def test_32_fix_record_without_recorded_at_has_time_none(self):
+        # kills: collector._rework_fix time "... if p.get('recorded_at') else None" -> a default time
+        for kw in (dict(recorded_at=None), dict(recorded_at="")):
+            c, out = collector_with_out()
+            c._rework_fix(payload(**kw))
+            self.assertEqual(len(out), 1)
+            self.assertIsNone(out[0]["time"])
+        c, out = collector_with_out()
+        p = payload()
+        del p["recorded_at"]
+        c._rework_fix(p)
+        self.assertEqual(len(out), 1)
+        self.assertIsNone(out[0]["time"])
+        self.assertEqual((out[0]["actor"], out[0]["result"], out[0]["head_sha"]), ("dume-bot", "pass", H2))
+
+
 if __name__ == "__main__":
     unittest.main()
