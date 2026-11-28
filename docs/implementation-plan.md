@@ -140,8 +140,8 @@ Goal: one rules file drives every HOURLY_TICK; sweeps never write.
 - [x] P3-01 Reused: scheduler.py, rulesets.py (changes); WIP m-b314 escalation events (untested).
 New:
 - [ ] P3-02 rules/sweep.json (stage, hour, gather, act, verify, action) for stages 0 (Active Sprint only), 2, 3, 4, 5.
-- [ ] P3-03 sweep output = envelopes handed to Dum-E.
-- [ ] P3-04 held rows get one daily "held N days" line.
+- [x] P3-03 sweep output = envelopes handed to Dum-E.
+- [x] P3-04 held rows get one daily "held N days" line.
 - [ ] P3-05 escalations to Wanda go to the retro feed by 04:00 (retro cut 05:00), Jarvis live only where the design says.
 Done boxes:
 - [x] P3-06 Done 1 (done.json D1): a rule changed in the file changes the tick with no code change (test)
@@ -223,7 +223,7 @@ New:
 - [ ] P6-02 computed size (`git diff --shortstat`) and risk (paths) with RISK_RAISED.
 - [ ] P6-03 parallel starts on the done signal.
 - [ ] P6-04 PARTIAL (tests pin only when the read is required): read only for M or L or risk not "none" (declared or computed), a fresh Sonnet reader that never reruns tests green CI already shows (only to reproduce a suspected defect), paperwork findings recorded as notes that never cost a round.
-- [ ] P6-05 delta read on new commits.
+- [x] P6-05 delta read on new commits.
 - [ ] P6-06 by-eye by a fresh agent with screenshots at 1400 and 900 only (no Argos).
 - [ ] P6-07 CI result lines from the collector with run id and finish time, newest per head wins.
 - [ ] P6-08 Mac result never blocks (Tech Debt - Priority, ledger release none).
