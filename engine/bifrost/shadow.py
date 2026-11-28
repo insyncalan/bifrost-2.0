@@ -1,4 +1,4 @@
-"""W9-2: the Keeper shadow, the one allowed shadow. Each day the engine's side and the old Keeper's side are compared on four things: the stage of every ticket, its release, the events by id,
+"""W9-2: the Keeper shadow, the one allowed shadow. Each day the engine's side and the old Keeper's side are compared on four things: the stage of every ticket, its release, the number of GitHub events of the day (by COUNT, not by id: the sides' ids are not the same kind),
 and the board writes each side made (the engine's are only WOULD-BE writes: it writes nothing to the board in shadow). A difference is EXPLAINED when the caller lists it with a non-empty reason
 (a ruled difference, not a guess: the table of reasons is written down BEFORE the run, and a new reason needs a dated line in comms first) and UNEXPLAINED otherwise. A day is clean when it has no unexplained difference; a side that could not be read (None) makes the day NOT CHECKED. One unexplained or
 not-checked day restarts the count; the shadow is done after N = 7 clean days in a row (clean = explained differences only) that contained the 4 drills: release cut, force-push, revert, hand merge
@@ -63,8 +63,9 @@ def compare_day(day, engine, keeper, explained=None):
         ra, rb = drift.norm_release((a or {}).get("release")), drift.norm_release((b or {}).get("release"))
         if ra != rb:
             add("release", t, ra, rb)
-    for i in sorted(set(engine["events"]) ^ set(keeper["events"])):
-        add("event", i, i in engine["events"], i in keeper["events"])
+    n = lambda side: sum(1 for i in side["events"] if i.startswith("github:"))      # events by COUNT per day (ruled 28-11): Keeper's raw ids never equal the engine's, which are made from the fact
+    if n(engine) != n(keeper):
+        add("event_count", "github", n(engine), n(keeper))
     w = lambda side: {(x["ticket"], x["field"], str(x["value"])) for x in side["writes"]}
     for x in sorted(w(engine) ^ w(keeper), key=str):
         add("write", "/".join(map(str, x)), x in w(engine), x in w(keeper))

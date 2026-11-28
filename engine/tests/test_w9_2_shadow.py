@@ -3,7 +3,7 @@ import unittest
 
 from bifrost import db, ledger, shadow
 
-SIDE = {"tickets": {"T1": {"stage": "1 Ready for Build", "release": None}}, "events": ["gh:1", "gh:2"], "writes": [{"ticket": "T1", "field": "status", "value": "1 Ready for Build"}]}
+SIDE = {"tickets": {"T1": {"stage": "1 Ready for Build", "release": None}}, "events": ["github:1", "github:2"], "writes": [{"ticket": "T1", "field": "status", "value": "1 Ready for Build"}]}
 
 
 def copy(side, **over):
@@ -19,15 +19,36 @@ class Shadow(unittest.TestCase):
         self.assertEqual((r["status"], r["diffs"]), ("clean", []))
 
     def test_every_kind_of_difference_is_found_and_an_unexplained_one_restarts_the_count(self):
-        k = copy(SIDE, tickets={"T1": {"stage": "2 Build", "release": "v1"}, "T2": {"stage": "0 Backlog", "release": None}}, events=["gh:1", "gh:3"], writes=[])
+        k = copy(SIDE, tickets={"T1": {"stage": "2 Build", "release": "v1"}, "T2": {"stage": "0 Backlog", "release": None}}, events=["github:1"], writes=[])
         r = self.day("d3", k)
-        self.assertEqual(sorted({d["kind"] for d in r["diffs"]}), ["event", "release", "stage", "write"])
+        self.assertEqual(sorted({d["kind"] for d in r["diffs"]}), ["event_count", "release", "stage", "write"])
         self.assertEqual(r["status"], "unexplained")
         self.assertEqual(shadow.streak([self.day("d1"), self.day("d2"), r, self.day("d4")]), 1)
 
+    def test_events_are_compared_by_count_per_day_not_by_id(self):
+        k = copy(SIDE, events=["github:100", "github:200"])      # other ids, the same number: Keeper's ids are its own, the engine's are made from the fact (ruled 28-11, count compare)
+        self.assertEqual((self.day("d1", k)["status"], self.day("d1", k)["diffs"]), ("clean", []))
+        r = self.day("d1", copy(SIDE, events=["github:1"]))
+        self.assertEqual(r["status"], "unexplained")
+        self.assertEqual(r["diffs"], [{"kind": "event_count", "key": "github", "engine": 2, "keeper": 1, "explained": None}])
+        r = self.day("d1", copy(SIDE, events=[]))      # a recorded day with no events at all is a count of 0, not a missing side
+        self.assertEqual([(d["engine"], d["keeper"]) for d in r["diffs"]], [(2, 0)])
+
+    def test_only_github_events_are_counted_so_an_import_or_other_source_never_makes_a_difference(self):
+        e = copy(SIDE, events=["github:1", "github:2", "cutover:T1", "gh:x"])
+        k = copy(SIDE, events=["github:7", "github:8"])
+        self.assertEqual(shadow.compare_day("d1", e, k)["status"], "clean")
+
+    def test_a_count_difference_can_be_explained_by_its_one_key(self):
+        r = self.day("d1", copy(SIDE, events=[]), {("event_count", "github"): "the engine maps only the facts, Keeper counts every GitHub event (ruled 28-11)"})
+        self.assertEqual((r["status"], len(r["diffs"])), ("clean", 1))
+
+    def test_a_side_with_no_events_recorded_is_still_not_checked(self):
+        self.assertEqual(shadow.compare_day("d1", SIDE, copy(SIDE, events=None))["status"], "not_checked")
+
     def test_an_explained_difference_keeps_the_count_but_is_listed(self):
-        k = copy(SIDE, events=["gh:1", "gh:2", "gh:9"])
-        r = self.day("d1", k, {("event", "gh:9"): "Keeper wrote a comment event the engine does not model (ruled 28-11)"})
+        k = copy(SIDE, events=["github:1", "github:2", "github:9"])
+        r = self.day("d1", k, {("event_count", "github"): "Keeper wrote a comment event the engine does not model (ruled 28-11)"})
         self.assertEqual((r["status"], len(r["diffs"])), ("clean", 1))
         self.assertEqual(shadow.streak([r, self.day("d2")]), 2)
 
@@ -63,9 +84,9 @@ class Shadow(unittest.TestCase):
         self.assertEqual(shadow.engine_side(con, {})["tickets"]["T1"]["release"], "1.2")
 
     def test_a_blank_or_non_text_reason_is_not_an_explanation(self):
-        k = copy(SIDE, events=["gh:1", "gh:2", "gh:9"])
+        k = copy(SIDE, events=["github:1", "github:2", "github:9"])
         for why in ("", "  ", None, 5):
-            self.assertEqual(self.day("d1", k, {("event", "gh:9"): why})["status"], "unexplained")
+            self.assertEqual(self.day("d1", k, {("event_count", "github"): why})["status"], "unexplained")
 
     def test_junk_in_a_side_is_not_checked_and_never_raises(self):
         for bad in (copy(SIDE, writes=[["x", None]]), copy(SIDE, events=[[1]]), copy(SIDE, events=[{"a": 1}]), copy(SIDE, tickets={"T1": "text"}),
