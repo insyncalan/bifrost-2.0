@@ -5,16 +5,12 @@ a test says so. No source file is changed by this file.
 Names: "live import" = bifrost.cutover.main(... --apply); "row count" = rows of ticket_state against the length of the list file (b5-check row count) and
 `in_ledger` against `rows` (cutover); "rebuild equals live" = the line "rebuild equals live: yes|NO" of the cutover command and the b5-check `rebuild` line.
 No new function name is invented: tests are written against the names that exist on main.
-Unmutated run on main (loadgate -p 70, engine/): Ran 9 tests, FAILED (failures=2). 7 are green pins, 2 are red:
-test_a_ticket_state_that_differs_from_the_events_fails_the_command_and_names_only_that_ticket and test_a_missing_and_a_changed_row_are_both_named.
-The two red tests ask the cutover command to name the differing tickets (a ticket number of each differing row appears in its output).
-SOURCE of "names the ticket": none. ASSUMED: not in the plan row; chosen so the operator can see which ticket differs.
-Read and found no text that says the output must name a ticket: docs/implementation-plan.md:339 ("P11-07 Done 2: `rebuild` equals live"),
-docs/plan-boxes-p11/done.json P11-07 ("what": same row count, same state row for every ticket, same event count and checksum; the original is not written),
-docs/p11-cutover/steps.md:28 (B5: "`dume rebuild` exit 0"), docs/p11-live-steps/runbook.md:21 (B5: "rebuild ... exit 0"; four lines: row count, rebuild, selfcheck, verify-backup)."""
+Unmutated run on main (loadgate -p 70, engine/): Ran 7 tests, OK. All 7 are green pins of behaviour that already exists.
+NOT COVERED: the ticket numbers of a differing row are not in the command output (the PM ruled DROP on 28-11 16:11: no test asks for it, cutover.py is not changed);
+the real Active Sprint list and ledger; `rebuild --out`; tampers other than ticket_state; the verify-backup failing path; the ticket SET (b5-check compares counts only).
+Read and found no text that says the output must name a ticket: docs/implementation-plan.md:339, docs/plan-boxes-p11/done.json P11-07, docs/p11-cutover/steps.md:28, docs/p11-live-steps/runbook.md:21."""
 import io
 import json
-import re
 import sqlite3
 import sys
 import tempfile
@@ -115,24 +111,6 @@ class TestRebuildEqualsLive(Base):
         self.assertEqual((code, text.splitlines()[-1].endswith("rebuild equals live: yes")), (0, True), text)
         code, lines = self.b5(lst)
         self.assertEqual((code, [l.split(" ")[0] + " " + l.split(" ")[1] for l in lines]), (0, ["OK row", "OK rebuild", "OK selfcheck", "OK verify-backup"]), lines)
-
-    def test_a_ticket_state_that_differs_from_the_events_fails_the_command_and_names_only_that_ticket(self):
-        lst = self.put_list(ROWS)
-        self.assertEqual(self.apply(lst)[0], 0)
-        self.tamper("UPDATE ticket_state SET stage = 3 WHERE ticket = ?", "1702")
-        code, text = self.apply(lst)                                                             # a second run adds nothing and judges the ledger again
-        self.assertEqual(code, 1, text)
-        self.assertIn("rebuild equals live: NO", text)
-        self.assertEqual(sorted(set(re.findall(r"\b17\d\d\b", text))), ["1702"], text)
-
-    def test_a_missing_and_a_changed_row_are_both_named(self):
-        lst = self.put_list(ROWS)
-        self.assertEqual(self.apply(lst)[0], 0)
-        self.tamper("DELETE FROM ticket_state WHERE ticket = ?", "1701")
-        self.tamper("UPDATE ticket_state SET stage = 2 WHERE ticket = ?", "1703")
-        code, text = self.apply(lst)
-        self.assertEqual(code, 1, text)
-        self.assertEqual(sorted(set(re.findall(r"\b17\d\d\b", text))), ["1701", "1703"], text)
 
     def test_b5_check_rebuild_is_fail_on_an_unequal_ledger_and_the_count_is_still_ok(self):
         lst = self.put_list(ROWS)
