@@ -106,6 +106,22 @@ class Daily(unittest.TestCase):
         self.assertEqual((rc, line), (2, "shadow 2026-11-28 NOT_RECORDED day already recorded as unexplained"))
         self.assertEqual(open(os.path.join(self.state, "2026-11-28.json")).read(), first)
 
+    def test_a_not_checked_day_is_replaced_by_one_clean_rerun_and_says_so_but_an_unexplained_day_stays(self):
+        self.assertEqual(self.go(keeper=False)[0], 2)      # a blip: no Keeper side
+        self.assertEqual(self.go(keeper=False)[0], 2)      # identical re-run
+        rc, line = self.go()
+        self.assertEqual(rc, 0, line)
+        d = self.dayfile()
+        self.assertEqual((d["status"], d["replaced"].startswith("not_checked at ")), ("clean", True))
+        self.assertEqual(self.go()[0], 0)      # the clean day may be written again
+
+    def test_a_ledger_path_with_a_question_mark_or_a_hash_is_opened(self):
+        odd = os.path.join(self.tmp.name, "led?ger#1.db")
+        os.rename(self.db, odd)
+        self.db = odd
+        rc, line = self.go()
+        self.assertEqual(rc, 0, line)
+
     def test_a_day_with_no_file_restarts_the_streak(self):
         for d in ("2026-11-20", "2026-11-21", "2026-11-25", "2026-11-26"):
             self.assertEqual(self.go(d)[0], 0)

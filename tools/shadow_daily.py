@@ -13,9 +13,12 @@ Inputs
   keeper side --keeper-json FILE {"tickets": {ticket: {"stage", "release"}}, "events": [ids] | null, "writes": [...] | null}. Nothing records Keeper's per-day events or writes today:
               null = NOT CHECKED, the day is not_checked (a made-up empty list would fake a clean day). No file = not_checked.
   state dir   --state-dir (default ~/wo/state/shadow): <day>.json = the compare_day result (+ "verdict"), reasons.json {"kind|key": reason} written BEFORE the run, drills.json [{"name","staged","day"}].
+A day is recorded ONCE: an UNEXPLAINED day file is final (exit 2 "day already recorded as unexplained"); a not_checked day file is replaced only by a clean same-day re-run, and the day file then says "replaced": "not_checked at <time>".
+Board read: one project Issue without a string Status makes the WHOLE board unreadable (None) and the day not_checked (kept on purpose: safe; the first live run is read by eye).
 The streak and the drills seen are counted from the day files in the state dir, in date order. The Status texts of the board that are not a Status text of transitions.json are listed in the line (the first live run must be read by eye).
 LIMIT: the live board read and the allow rule are NOT CHECKED against the tower; the tests use fixtures and no network."""
 import argparse
+import pathlib
 import datetime
 import json
 import os
@@ -74,7 +77,7 @@ def open_ledger(path):
     if not path or not os.path.isfile(path):
         return None
     try:
-        con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        con = sqlite3.connect(pathlib.Path(path).resolve().as_uri() + "?mode=ro", uri=True)      # as_uri: a path with ? or # is quoted, not read as a URI part
         con.row_factory = sqlite3.Row
         con.execute("SELECT 1 FROM ticket_state LIMIT 1")
         return con
@@ -154,8 +157,11 @@ def run(args, now=None, read_board=None):
     result = dict(result, verdict=line, status_of_shadow=st)
     os.makedirs(args.state_dir, exist_ok=True)
     old = load_json(os.path.join(args.state_dir, day + ".json"))
-    if isinstance(old, dict) and old.get("status") in ("unexplained", "not_checked") and (old.get("status"), old.get("diffs")) != (result["status"], result["diffs"]):
-        print("shadow %s NOT_RECORDED day already recorded as %s" % (day, old["status"]))      # a day is recorded ONCE: a bad day is not overwritten (an identical re-run and a clean day are allowed)
+    result = dict(result, recorded_at=now.strftime("%H:%M"))
+    if isinstance(old, dict) and old.get("status") == "not_checked" and result["status"] == "clean":
+        result["replaced"] = "not_checked at %s" % (old.get("recorded_at") or "unknown time")      # ruling: a blip must not cost the day, so ONE clean same-day re-run replaces a not_checked day (and says so)
+    elif isinstance(old, dict) and old.get("status") in ("unexplained", "not_checked") and (old.get("status"), old.get("diffs")) != (result["status"], result["diffs"]):
+        print("shadow %s NOT_RECORDED day already recorded as %s" % (day, old["status"]))      # a day is recorded ONCE: an unexplained day is final, a not_checked day only gives way to a clean re-run (an identical re-run and a clean day are allowed)
         return 2
     tmp = os.path.join(args.state_dir, day + ".json.tmp")
     with open(tmp, "w") as f:
