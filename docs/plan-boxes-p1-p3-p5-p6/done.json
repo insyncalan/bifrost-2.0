@@ -310,6 +310,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: pins when the read is required; no test pins the fresh Sonnet reader, the never-rerun rule or paperwork notes (those are the reader's brief, not script); a declared risk other than none on an S ticket has no test"
   },
   {
+   "id": "P6-05",
+   "what": "delta read on new commits: read_scope(prior_read_head, new_head, is_ancestor, base=) -> None (same head, no read), (prior, new) when the prior read is an ancestor, else (base, new) the full range",
+   "command": "cd engine && python3 -m unittest tests.test_p6_05_read_scope",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+  },
+  {
    "id": "P6-07",
    "what": "CI result lines from the collector with run id and finish time, newest per head wins",
    "command": "cd engine && python3 -m unittest tests.test_p6_checks -k test_a_ci_line_of_the_collector -k test_a_late_line_of_an_older_run && python3 -m unittest tests.test_p6_qa -k test_a_late_result_from_an_older_run -k test_newest_run_order_with_a_tie",
