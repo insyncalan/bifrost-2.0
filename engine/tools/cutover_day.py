@@ -208,8 +208,10 @@ def b5_check(a):
 
 def _sub(argv, cwd):
     """-> (exit code, stdout, stderr), or None when the command cannot start or times out."""
+    argv = [argv[0], "-B"] + list(argv[1:])    # -B and the env var: a dry run never writes __pycache__
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     try:
-        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT)
+        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT, env=env)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return r.returncode, r.stdout, r.stderr

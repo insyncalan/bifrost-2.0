@@ -550,6 +550,14 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "S44",
+   "what": "b1-preflight: the python runs of checks 4, 7, 8 and 13 write no __pycache__ or .pyc outside --work (-B and PYTHONDONTWRITEBYTECODE=1); a unittest run that ran 0 tests or has no Ran line is NOT CHECKED",
+   "command": "cd engine && python3 -m unittest tests.test_p11_b1_script -k test_a_dry_run_writes_no_pycache -k test_unittest_state_needs",
+   "expected": "Ran 2 tests, OK, 0 failures, 0 errors",
+   "passes": false,
+   "checked": null
   }
  ]
 }

@@ -4,12 +4,15 @@ Run: cd engine && python3 -m unittest tests.test_p11_b1_script"""
 import hashlib
 import io
 import json
+import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ENGINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ENGINE))
@@ -264,6 +267,34 @@ class B1Preflight(Base):
         self.assertEqual(code, 2)
         self.assertIn("B1 PASSED", out.replace("NOT PASSED", ""))
         self.assertIn("not every check passed", out)
+
+    def test_a_dry_run_writes_no_pycache_or_pyc_outside_work(self):
+        def files():
+            return {str(p.relative_to(self.root)) for p in self.root.rglob("*") if "__pycache__" in p.parts or p.suffix == ".pyc"}
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+        seen = []
+        real = subprocess.run
+
+        def spy(argv, *a, **kw):
+            seen.append((list(argv), (kw.get("env") or {}).get("PYTHONDONTWRITEBYTECODE")))
+            return real(argv, *a, **kw)
+        before = files()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(self.tool.subprocess, "run", spy):
+            code, states, out = self.run_b1()
+        self.assertEqual(files() - before, set(), out)
+        python_runs = [(argv, flag) for argv, flag in seen if "bifrost.dume" not in argv and ("-m" in argv or any(x.endswith("clean_days_check.py") for x in argv))]
+        self.assertEqual(len(python_runs), 4, python_runs)
+        for argv, flag in python_runs:
+            self.assertEqual((argv[1], flag), ("-B", "1"), argv)
+
+    def test_unittest_state_needs_at_least_one_test_run(self):
+        st = self.tool._unittest_state
+        self.assertEqual(st((0, "", "Ran 1 test in 0.001s\n\nOK\n"))[0], "PASS")
+        self.assertEqual(st((0, "", "Ran 3 tests in 0.001s\n\nOK\n"))[0], "PASS")
+        state, detail = st((0, "", "Ran 0 tests in 0.000s\n\nOK\n"))
+        self.assertEqual((state, detail), ("NOT CHECKED", "exit 0, Ran 0 tests"))
+        state, detail = st((0, "", "OK\n"))
+        self.assertEqual((state, detail), ("NOT CHECKED", "exit 0, no Ran line"))
 
     def test_the_command_has_no_apply_flag(self):
         code, _, _ = self.run_b1("--apply")
