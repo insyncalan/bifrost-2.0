@@ -151,4 +151,9 @@ def recompute(con):
         live = load_state(con, t)
         if live != final and not (live is None and final["state"] == "none"):
             out.append(f"{t}: live {live!r} != recomputed {final!r}")
+        row = con.execute("SELECT seq, stage, sub_state, work_state FROM ticket_state WHERE ticket = ?", (t,)).fetchone()
+        st, sub = stage_of(final)
+        want = (len(events), st, sub, final["work"])
+        if st is not None and (row is None or tuple(row) != want):
+            out.append(f"{t}: columns {tuple(row) if row else None} != recomputed {want} (seq, stage, sub_state, work_state)")
     return out
