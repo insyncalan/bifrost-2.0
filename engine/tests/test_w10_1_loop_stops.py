@@ -1,0 +1,75 @@
+"""W10-1: the loop-stop-conditions check passes a rules file where each of the five jobs has an iteration cap, a budget cap and a circuit breaker (functional), fails and names the job and the missing field on a bad file, and does not pass what it could not check (regression)."""
+import io
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+import check_loop_stops as c  # noqa: E402
+
+GOOD = (Path(__file__).resolve().parent / "fixtures" / "loop_stops" / "good.md").read_text(encoding="utf-8")
+
+
+def run(text):
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "rules.md")
+        Path(f).write_text(text, encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        code = c.main([f], stdout=out, stderr=err)
+        return code, out.getvalue(), err.getvalue()
+
+
+def blank(text, job, col):
+    """TEXT with cell number COL (0 = job name) of the table line of JOB replaced by an empty cell."""
+    lines = text.splitlines()
+    for i, ln in enumerate(lines):
+        if ln.lower().startswith(job.lower() + " |"):
+            cells = ln.split(" | ")
+            cells[col] = ""
+            lines[i] = " | ".join(cells)
+    return "\n".join(lines) + "\n"
+
+
+class LoopStops(unittest.TestCase):
+    def test_the_good_file_passes_with_all_five_jobs(self):
+        code, out, err = run(GOOD)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("5 jobs", out)
+
+    def test_each_missing_field_fails_and_names_the_job_and_the_field(self):
+        for job in c.JOBS:
+            for name, col in c.FIELDS:
+                code, out, err = run(blank(GOOD, job, col))
+                self.assertEqual(code, 1, f"{job} {name}")
+                self.assertEqual(out.strip().splitlines(), [f"FAIL {job}: missing {name}"])
+
+    def test_a_placeholder_cell_counts_as_missing_and_every_failure_is_listed(self):
+        bad = GOOD.replace("20 helper spawns/day", "TBD").replace("3 errored ticks | no open PR", "none | no open PR")
+        code, out, _ = run(bad)
+        self.assertEqual(code, 1)
+        self.assertEqual(out.strip().splitlines(), ["FAIL Build check: missing budget cap", "FAIL QA watch: missing circuit breaker"])
+
+    def test_a_named_job_with_no_line_fails_as_missing(self):
+        code, out, _ = run("\n".join(ln for ln in GOOD.splitlines() if not ln.startswith("Retro |")) + "\n")
+        self.assertEqual((code, out.strip()), (1, "FAIL Retro: missing, no line for this job in the table"))
+
+    def test_the_table_may_use_edge_pipes_and_any_case(self):
+        text = "\n".join("| " + ln + " |" if " | " in ln and not ln.startswith("---") else ln for ln in GOOD.splitlines()).replace("Build check", "BUILD CHECK")
+        self.assertEqual(run(text)[0], 0)
+
+    def test_a_file_it_cannot_read_or_with_no_table_is_not_a_pass(self):
+        err = io.StringIO()
+        self.assertEqual(c.main(["/no/such/file.md"], stderr=err), 2)
+        self.assertIn("not checked", err.getvalue())
+        code, out, err = run("# Loop stop conditions\nno table here\n")
+        self.assertEqual((code, out, "not checked" in err), (2, "", True))
+
+    def test_the_default_file_is_docs_loop_stop_conditions(self):
+        self.assertTrue(c.DEFAULT.endswith(os.path.join("docs", "loop-stop-conditions.md")))
+        self.assertEqual(os.path.dirname(os.path.dirname(c.DEFAULT)), str(Path(__file__).resolve().parents[2]))
+
+
+if __name__ == "__main__":
+    unittest.main()
