@@ -102,6 +102,25 @@ class InTag(unittest.TestCase):
         body = con.execute("SELECT body FROM event_log WHERE ticket = 'T0' AND kind = 'RELEASE_CHECK_PASSED'").fetchone()[0]
         self.assertEqual(json.loads(body)["tag"], "v1")
 
+    def test_the_drift_check_and_the_shadow_read_that_tag_from_the_ledger(self):
+        from bifrost import db, drift, ledger, shadow
+        con = db.migrate(db.connect())
+        for t in ("T0", "T1"):
+            con.execute("INSERT INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES (?, 1, 5, NULL, 'active', ?, 1)",
+                        (t, '{"state": "5", "work": "active", "done_check_failed": false}'))
+        for t in ("T0", "T1"):
+            ev = in_tag.check_tag(self.rows(self.a), "v1", self.repo)["events"][0]
+            self.assertEqual(ledger.submit(con, {"ticket": t, "source": "release", "source_id": "v1:" + t, "event": ev, "actor": "login", "role": "Builder", "ts": 2000})["status"], "accepted")
+        self.assertEqual(drift.ledger_release(con, []), {"T0": "1", "T1": "1"})
+        self.assertEqual({t: v["release"] for t, v in shadow.engine_side(con, {})["tickets"].items()}, {"T0": "1", "T1": "1"})
+        board = {"T0": {"status": "6 Released", "release": "v1"}, "T1": {"status": "6 Released", "release": "1"}}      # with and without the v: both are the ledger's release
+        ok = drift.run_daily(con, board, [], "2026-11-28", 5000)
+        self.assertEqual((ok["diffs"], ok["not_checked"]), ([], []))
+        board["T1"]["release"] = "v2"
+        bad = drift.run_daily(con, board, [], "2026-11-28", 5000)
+        self.assertEqual([(d["ticket"], d["kind"], d["ledger"], d["board"]) for d in bad["diffs"]], [("T1", "release_fix", "1", "2")])
+
+
 
 if __name__ == "__main__":
     unittest.main()
