@@ -424,7 +424,8 @@
    },
    "to": "6",
    "effect": {
-    "p0_fix_ticket": true
+    "p0_fix_ticket": true,
+    "listed": true
    },
    "design": "Released, done-check failed"
   },
@@ -446,6 +447,21 @@
     "tech_debt_ticket": true
    },
    "design": "MAC_CHECK_FAILED or not run"
+  },
+  {
+   "id": "T34",
+   "from": [
+    "6"
+   ],
+   "event": "PR_REVERTED",
+   "when": {},
+   "ctx": {},
+   "to": "6",
+   "effect": {
+    "new_ticket": true,
+    "new_ticket_state": "0"
+   },
+   "design": "new ticket (0 Backlog); the row stays Released"
   },
   {
    "id": "T35",
