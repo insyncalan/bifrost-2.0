@@ -96,6 +96,15 @@
     "limit": "the workflow pins python-version \"3.x\", so 'newest released Python' is not proven; the run was on an earlier commit (51cc82dc), files proven identical to main; the mapped command is grep and gh only, it does not itself run the tests.",
     "by": "So wanda none qa p0-03 diff, Sonnet checker agent (not the builder)"
    }
+  },
+  {
+   "id": "P0-04",
+   "what": "agents never hand-run the engine suite: the rule is written in README and the framework design, and the full suite runs only in Bifrost CI (smoke.sh)",
+   "command": "grep -n 'agents run only named modules via loadgate -p 70' README.md; grep -c 'agents never hand-run the engine suite' 'docs/Bifrost 2.0 Framework Design.md'; grep -c 'bash engine/smoke.sh' .github/workflows/bifrost-ci.yml",
+   "expected": "31:The full suite runs in Bifrost CI; agents run only named modules via loadgate -p 70.  then 1  then 1",
+   "passes": false,
+   "checked": null,
+   "LIMIT": "the plan row names no test; this proves the rule text is in README and the design doc and that CI runs the suite via smoke.sh, not that an agent cannot hand-run the suite (nothing enforces it). The 'newest' wording and the enforcement are not tested."
   }
  ]
 }
