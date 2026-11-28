@@ -240,6 +240,14 @@ class TestRowValidator(unittest.TestCase):
                 del b["rows"][2][k]
                 one_line(self, rowcheck.check_transitions(b, "transitions.json"), f"missing key {k}")
 
+    def test_sweep_hour_every_and_from_are_each_required(self):
+        for k in ("every", "from"):
+            with self.subTest(key=k):
+                b = copy.deepcopy(SWEEP)
+                i = next(i for i, r in enumerate(b["rungs"]) if isinstance(r["hour"], dict))
+                del b["rungs"][i]["hour"][k]
+                one_line(self, rowcheck.check_sweep(b, "sweep.json"), "sweep.json", "hour", f"missing key {k}")
+
     def test_check_file_unreadable_says_cannot_be_read(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
