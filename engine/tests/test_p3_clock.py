@@ -14,6 +14,7 @@ from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ENGINE))
+from tests import _tick_seed  # noqa: E402
 T0 = 1795000000                                                       # 15:06 Dubai
 H, DAY = 3600, 86400
 NAMED = ["tests/test_a.py::test_one", "tests/test_a.py::test_two"]
@@ -40,11 +41,13 @@ class Clock(unittest.TestCase):
         self.base = git(self.repo, "rev-parse", "HEAD")
         git(self.repo, "branch", "row-1712")
         self.path = self.at("ledger.db")
-        gw = dume.Gateway(self.path, now=lambda: T0)
-        for seq, (kind, ts, stage, body) in enumerate((("TICKET_CREATED", T0 - 10, 0, {}), ("BRANCH_CREATED", T0, 2, {"branch": "row-1712", "base": self.base})), 1):
-            got = gw.append({"ticket": "1712", "seq": seq, "source": "engine", "source_id": "1712-%d" % seq, "event": dict(body, kind=kind), "stage": stage,
-                             "actor": "dume-bot", "role": "Engine", "ts": ts})
-            self.assertEqual(got["status"], "accepted", got)
+        gw = _tick_seed.gateway(self.path, lambda: T0)
+        got = gw.append({"ticket": "1712", "seq": 1, "source": "engine", "source_id": "1712-1", "event": {"kind": "TICKET_CREATED"}, "actor": "dume-bot", "role": "Engine", "ts": T0 - 10})
+        self.assertEqual(got["status"], "accepted", got)
+        _tick_seed.to_stage_2(gw, "1712", T0 - 9)                                                  # READY_CHECK_PASSED, BUILD_ENTRY_CHECKED: stage 2 by the engine's own moves
+        got = gw.append({"ticket": "1712", "seq": gw.last_seq("1712") + 1, "source": "engine", "source_id": "1712-4", "event": {"kind": "BRANCH_CREATED", "branch": "row-1712", "base": self.base},
+                         "actor": "dume-bot", "role": "Engine", "ts": T0})
+        self.assertEqual(got["status"], "accepted", got)
         gw.close()
         self.file("tests.json", {"1712": 0})
 
@@ -102,8 +105,8 @@ class Clock(unittest.TestCase):
 
     def test_after_0400_dubai_the_retro_feed_of_the_day_is_written_once(self):
         cut = self.sweep.feed_cut(T0)                                                            # the 04:00 Dubai that closes the day T0 is in
-        gw = self.dume.Gateway(self.path, now=lambda: T0 + 600)
-        got = gw.append({"ticket": "1712", "seq": 3, "source": "sweep", "source_id": "1712:x:ESCALATED", "event": {"kind": "ESCALATED", "to": ["Wanda"], "why": "test"},
+        gw = _tick_seed.gateway(self.path, lambda: T0 + 600)
+        got = gw.append({"ticket": "1712", "seq": gw.last_seq("1712") + 1, "source": "sweep", "source_id": "1712:x:ESCALATED", "event": {"kind": "ESCALATED", "to": ["Wanda"], "why": "test"},
                          "stage": 2, "actor": "sweep", "role": "Sweep", "ts": T0 + 300})
         gw.close()
         self.assertEqual(got["status"], "accepted", got)
@@ -169,7 +172,7 @@ class Clock(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             code = self.tick.main([self.path, "--now", str(10 ** 18), "--repo", self.repo, "--bundles", self.at("bundles")])
         self.assertEqual((code, out.getvalue()), (2, ""))
-        self.assertEqual([k for k, _ in self.events()], ["TICKET_CREATED", "BRANCH_CREATED"])
+        self.assertEqual([k for k, _ in self.events()], ["TICKET_CREATED", "READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BRANCH_CREATED"])      # the seed alone
 
 
 if __name__ == "__main__":
