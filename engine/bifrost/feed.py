@@ -5,7 +5,7 @@ A crash before (2) re-reads the same events and puts the same envelopes (ignored
 ENVELOPE: {ticket, source 'github', source_id, event {type = the collector name, result, head, evidence, github_fact true + the collector's extras}, actor = login, role, ts}. Role by login: mergify[bot] Mergify,
 github-actions[bot] CI, any other GitHub. `github_fact` makes the engine RECORD a fact that has no row (flagged outside the pipeline) instead of refusing it. Only names the engine list knows are sent (LIST, read from
 rules/transitions.json, so a name the list gains is picked up with no code change); CI_RESULT and TAG_CREATED are collector FACTS and are COUNTED as "fact"; READY_FOR_QA and PICKUP_REQUESTED are TRIGGERS (PM ruling A2: no row): COUNTED as "trigger" by name and kept in the run log (trigger_log: name, ticket, head, actor, time, evidence), never submitted or rejected; any other name the list lacks is COUNTED by name (not_in_list), and a collector event with no ticket is COUNTED by name (ticket_less): neither goes to the ledger or the rejected table.
-COUNTERS (one dict per run, the shadow day job reads them from the run log): poll, new, mapped, skipped (event types the poller does not map), collector_skipped, events, inbox (new envelopes), accepted, duplicate,
+COUNTERS (one dict per run, the shadow day job reads them from the run log): poll (ok|unchanged|primed|gap|not_checked; a first run only PRIMES: no history is replayed), new, mapped, skipped (event types the poller does not map), other_repo (events of another repo, not handed on), collector_skipped, events, inbox (new envelopes), accepted, duplicate,
 rejected, fact {name: n}, trigger {name: n}, not_in_list {name: n}, ticket_less {name: n}, engine_error (an engine failure stopped the drain; the rest stay pending).
 LIMIT: a trigger stays a trigger even if the list gains its name (the ruling is no row)."""
 import datetime
@@ -48,11 +48,11 @@ def drain(con, now, c):
         c[{"accepted": "accepted", "duplicate": "duplicate"}.get(out["status"], "rejected")] += 1
 
 
-def run_once(con, fetch, repo, state, now, save=lambda s: None):
+def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None):
     """One feed run. `state` {etag, last_id, pr_row} is changed in place and handed to `save` after the inbox holds every new envelope and before the ledger append. -> the counters."""
-    c = dict(poll="not_checked", new=0, mapped=0, skipped=0, collector_skipped=0, events=0, inbox=0, accepted=0, duplicate=0, rejected=0, fact={}, trigger={}, trigger_log=[], not_in_list={}, ticket_less={}, engine_error=0)
+    c = dict(poll="not_checked", new=0, mapped=0, skipped=0, other_repo=0, collector_skipped=0, events=0, inbox=0, accepted=0, duplicate=0, rejected=0, fact={}, trigger={}, trigger_log=[], not_in_list={}, ticket_less={}, engine_error=0)
     drain(con, now, c)
-    col = Collector(plan_repo=repo)
+    col = Collector(plan_repo=plan_repo or repo)
     col.pr_row = {int(k): v for k, v in (state.get("pr_row") or {}).items()}
     puts = {"n": 0}
 
@@ -71,8 +71,8 @@ def run_once(con, fetch, repo, state, now, save=lambda s: None):
                 ledger.inbox_put(con, env["source"] + ":" + env["source_id"], env, now)
                 puts["n"] += con.total_changes - before
     r = poller.poll_once(fetch, repo, state, ingest)
-    c.update(poll=r["status"], new=r["new"], mapped=r["mapped"], skipped=len(r["skipped"]), collector_skipped=len(col.skipped), inbox=puts["n"])
-    if r["status"] in ("ok", "unchanged", "gap"):
+    c.update(poll=r["status"], new=r["new"], mapped=r["mapped"], skipped=len(r["skipped"]), other_repo=r["other_repo"], collector_skipped=len(col.skipped), inbox=puts["n"])
+    if r["status"] in ("ok", "unchanged", "primed", "gap"):
         state["pr_row"] = {str(k): v for k, v in col.pr_row.items()}
         save(state)
     drain(con, now, c)
@@ -81,5 +81,5 @@ def run_once(con, fetch, repo, state, now, save=lambda s: None):
 
 def line(c):
     f = lambda d: ",".join("%s:%d" % kv for kv in sorted(d.items())) or "none"
-    return "feed poll=%s new=%d mapped=%d events=%d inbox=%d accepted=%d duplicate=%d rejected=%d fact=%s trigger=%s not_in_list=%s ticket_less=%s engine_error=%d" % (
-        c["poll"], c["new"], c["mapped"], c["events"], c["inbox"], c["accepted"], c["duplicate"], c["rejected"], f(c["fact"]), f(c["trigger"]), f(c["not_in_list"]), f(c["ticket_less"]), c["engine_error"])
+    return "feed poll=%s new=%d mapped=%d other_repo=%d events=%d inbox=%d accepted=%d duplicate=%d rejected=%d fact=%s trigger=%s not_in_list=%s ticket_less=%s engine_error=%d" % (
+        c["poll"], c["new"], c["mapped"], c["other_repo"], c["events"], c["inbox"], c["accepted"], c["duplicate"], c["rejected"], f(c["fact"]), f(c["trigger"]), f(c["not_in_list"]), f(c["ticket_less"]), c["engine_error"])

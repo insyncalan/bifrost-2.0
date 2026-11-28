@@ -23,6 +23,7 @@ def main(argv=None, fetch=None, out=print, clock=time.time):
     ap = argparse.ArgumentParser(description="W9-4e: one feed run")
     for a in ("--repo", "--db", "--state-file", "--lock-file", "--run-log"):
         ap.add_argument(a, required=True)
+    ap.add_argument("--plan-repo", default="insyncalan/clark-plan", help="the repo whose new issues are tickets, not the polled repo")
     ap.add_argument("--requester", default="poller")
     a = ap.parse_args(argv)
     lock = open(a.lock_file, "a")
@@ -50,7 +51,7 @@ def main(argv=None, fetch=None, out=print, clock=time.time):
             os.replace(tmp, a.state_file)
         con = db.migrate(db.connect(a.db))
         now = int(clock())
-        c = feed.run_once(con, fetch or poll_events.dume_fetch(a.requester), a.repo, state, now, save)
+        c = feed.run_once(con, fetch or poll_events.dume_fetch(a.requester), a.repo, state, now, save, a.plan_repo)
         with open(a.run_log, "a") as f:
             f.write(json.dumps(dict(c, ts=now), sort_keys=True) + "\n")
         out(feed.line(c))

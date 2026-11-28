@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """W9-4b: one poll of a repo's events through the Dum-E READ op events.list, the new events printed one JSON line each (the Collector's events). Nothing is written to the ledger or the board here.
 
-    python3 tools/poll_events.py --repo owner/name [--state-file FILE] [--requester NAME] [--dry-run]
+    python3 tools/poll_events.py --repo owner/name [--plan-repo owner/name] [--since ID] [--state-file FILE] [--requester NAME] [--dry-run]
 
 State (etag, last_id) is kept in --state-file and moves only on a poll that handed everything on; --dry-run reads and prints but never saves it: use it for the FIRST REAL CALL (the shape of a real
-reply is NOT CHECKED; the tests use a fake of the contract). Last line: poll <status> new=N mapped=M skipped=K. Exit 0 ok/unchanged, 1 gap, 2 not checked.
+reply is NOT CHECKED; the tests use a fake of the contract). A first poll with no state PRIMES (records the newest id, hands nothing on, status primed); --since ID starts from an id. Last line: poll <status> new=N mapped=M skipped=K. Exit 0 ok/unchanged, 1 gap, 2 not checked.
 LIMIT: the events are printed, not yet put in the ledger: the step from a Collector event to a ledger envelope is not in main (NOT CHECKED who owns it)."""
 import argparse
 import json
@@ -36,6 +36,8 @@ def main(argv=None, fetch=None, out=print):
     ap = argparse.ArgumentParser(description="W9-4b: one events poll")
     ap.add_argument("--repo", required=True)
     ap.add_argument("--state-file")
+    ap.add_argument("--plan-repo", default="insyncalan/clark-plan", help="the repo whose new issues are tickets (the Collector's plan_repo), not the polled repo")
+    ap.add_argument("--since", type=int, help="first poll only: hand on the events newer than this id instead of priming")
     ap.add_argument("--requester", default="poller")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
@@ -46,16 +48,24 @@ def main(argv=None, fetch=None, out=print):
     except (OSError, ValueError):
         out("poll not_checked new=0 mapped=0 skipped=0 (the state file is not readable)")
         return 2
-    col = Collector(emit=lambda e: out(json.dumps(e, sort_keys=True)), plan_repo=a.repo)
+    got = []
+    col = Collector(emit=got.append, plan_repo=a.plan_repo)
+    if a.since is not None and state.get("last_id") is None:
+        state["last_id"] = a.since
     try:
         r = poller.poll_once(fetch or dume_fetch(a.requester), a.repo, state, col.ingest)
     except Exception as e:      # noqa: BLE001  (a crash is not_checked, never "no change")
         out("poll not_checked new=0 mapped=0 skipped=0 (crash: %s)" % type(e).__name__)
         return 2
-    if a.state_file and not a.dry_run and r["status"] in ("ok", "unchanged", "gap"):
-        json.dump(state, open(a.state_file, "w"))
-    out("poll %s new=%d mapped=%d skipped=%d collector_skipped=%d%s" % (r["status"], r["new"], r["mapped"], len(r["skipped"]), len(col.skipped), (" (%s)" % r["why"]) if r["why"] else ""))
-    return {"ok": 0, "unchanged": 0, "gap": 1}.get(r["status"], 2)
+    if a.state_file and not a.dry_run and r["status"] in ("ok", "unchanged", "primed", "gap"):
+        tmp = a.state_file + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(state, f)
+        os.replace(tmp, a.state_file)      # the state is saved BEFORE anything is printed: a crash after the print cannot re-emit
+    for e in got:
+        out(json.dumps(e, sort_keys=True))
+    out("poll %s new=%d mapped=%d skipped=%d collector_skipped=%d other_repo=%d%s" % (r["status"], r["new"], r["mapped"], len(r["skipped"]), len(col.skipped), r["other_repo"], (" (%s)" % r["why"]) if r["why"] else ""))
+    return {"ok": 0, "unchanged": 0, "primed": 0, "gap": 1}.get(r["status"], 2)
 
 
 if __name__ == "__main__":

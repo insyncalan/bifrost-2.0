@@ -2,17 +2,17 @@
 turns each new event into the webhook-shaped item the Collector takes ({"event", "delivery", "payload"}) and hands it to `ingest` (Collector.ingest). Collector and ledger are unchanged.
 Pure: `fetch` and `ingest` are given; no network, no clock, no file here. State is a dict {"etag", "last_id"} the caller keeps; it moves ONLY after every new item of the poll was handed on, so a failed poll is
 re-read, never lost (the Collector and the ledger drop an event id they already have).
-Result of poll_once: {"status": "ok"|"unchanged"|"gap"|"not_checked", "new", "mapped", "skipped": [(type, id)], "why"}. not_checked = the read failed or a page was not readable: state unchanged, never "no change".
-gap = the pages given (at most MAX_PAGES) did not reach the last event seen: events may be missed (the daily drift check catches them); the items read are still handed on.
-MAPPED (PullRequestEvent, IssuesEvent, ReleaseEvent, PushEvent): the sender is the event's actor, the repository its repo name, created_at stands in for pushed_at. NOT MAPPED, listed in `skipped`: any other type.
+Result of poll_once: {"status": "ok"|"unchanged"|"primed"|"gap"|"not_checked", "new", "mapped", "skipped": [(type, id)], "why"}. not_checked = the read failed or a page was not readable: state unchanged, never "no change".
+gap = more pages existed than MAX_PAGES and the last event seen was not reached: events may be missed (a list that ENDS without it is ok: all that exists was read; a 200 with no items is unchanged) (the daily drift check catches them); the items read are still handed on.
+MAPPED (PullRequestEvent, IssuesEvent, ReleaseEvent, PushEvent): the sender is the event's actor, the repository its repo name, created_at stands in for pushed_at. NOT MAPPED, listed in `skipped`: any other type. An event whose repo is not the repo argument is counted in `other_repo` and not handed on.
 NOT CHECKED against a real reply (tests use fixtures written from the documented Events API shapes; the first real events.list call is the check): (1) check_run is not an Events API type, so CI_RESULT does not come from here
 (commit.checks per open head is the other read); (2) a PushEvent has no `forced` flag, so a force-push is not seen as one; (3) a tag created without a release is a CreateEvent (ref_type tag, no sha): not mapped;
-(4) the pull_request object of a PullRequestEvent may lack merged_by / merge_commit_sha: the Collector then lists the item in its own `skipped`."""
+(4) the pull_request object of a PullRequestEvent may lack merged_by / merge_commit_sha: the Collector then lists the item in its own `skipped` and NO MERGED event is made: that merge is LOST from the feed (the daily drift check shows it); a test pins this."""
 MAX_PAGES = 10
 
 
 def _num(i):
-    return int(i) if isinstance(i, str) and i.isdigit() else None
+    return int(i) if isinstance(i, str) and i.isascii() and i.isdigit() else None      # ASCII digits only (str.isdigit accepts "\u00b2")
 
 
 def map_event(ev):
@@ -34,12 +34,13 @@ def map_event(ev):
     return None
 
 
-def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES):
-    """One poll. fetch(repo, etag, page) -> the reply dict or None (a failed read); ingest(item) is called for each new item, oldest first."""
+def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True):
+    """One poll. fetch(repo, etag, page) -> the reply dict or None (a failed read); ingest(item) is called for each new item, oldest first.
+    PRIME (default): a first poll with no last_id hands nothing on; it only records the newest id and the etag (status "primed") so history is not replayed; start from an id with state[\"last_id\"] = N, or prime=False."""
     etag, last = state.get("etag"), state.get("last_id")
     if last is not None and not isinstance(last, int):
         return _res("not_checked", why="the saved last_id is not a number")
-    page, got, first_etag, reached = 1, [], None, False
+    page, got, first_etag, reached, truncated = 1, [], None, False, False
     while page and page <= max_pages:
         r = fetch(repo, etag if page == 1 else None, page)
         if not isinstance(r, dict) or r.get("status") not in (200, 304):
@@ -59,9 +60,19 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES):
             break
         nxt = r.get("next_page")
         page = nxt if isinstance(nxt, int) and not isinstance(nxt, bool) and nxt > page else 0
+        truncated = bool(page) and page > max_pages
+    if last is None and prime:
+        ids = [_num(i["id"]) for i in got]
+        state["etag"] = first_etag
+        if ids:
+            state["last_id"] = max(ids)
+        return _res("primed")
     new = sorted({_num(i["id"]): i for i in got if last is None or _num(i["id"]) > last}.items())
-    skipped, mapped = [], 0
+    skipped, mapped, other = [], 0, 0
     for n, ev in new:
+        if isinstance(ev.get("repo"), dict) and ev["repo"].get("name") != repo:      # an event of another repo is not this stream's: counted, not handed on
+            other += 1
+            continue
         item = map_event(ev)
         if item is None:
             skipped.append((ev.get("type"), str(n)))
@@ -71,8 +82,10 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES):
     state["etag"] = first_etag
     if new:
         state["last_id"] = new[-1][0]
-    return _res("gap" if (last is not None and not reached) else "ok", new=len(new), mapped=mapped, skipped=skipped)
+    if last is not None and not got:
+        return _res("unchanged")      # a 200 with no items: nothing new
+    return _res("gap" if (last is not None and not reached and truncated) else "ok", new=len(new), mapped=mapped, skipped=skipped, other_repo=other)
 
 
-def _res(status, new=0, mapped=0, skipped=(), why=""):
-    return {"status": status, "new": new, "mapped": mapped, "skipped": list(skipped), "why": why}
+def _res(status, new=0, mapped=0, skipped=(), why="", other_repo=0):
+    return {"status": status, "new": new, "mapped": mapped, "skipped": list(skipped), "why": why, "other_repo": other_repo}

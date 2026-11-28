@@ -18,6 +18,7 @@ import feed_events  # noqa: E402
 
 PLAN = "org/plan"
 H, M = "%040x" % 7, "%040x" % 8
+S0 = {"last_id": 0, "etag": None}      # a state that has been primed at the start: every event is new
 
 
 def ev(i, kind, payload, who="lead", at="2026-11-28T08:00:00Z"):
@@ -64,7 +65,7 @@ class Feed(unittest.TestCase):
 
     def clean(self):
         con = self.con("baseline.db")
-        c = feed.run_once(con, Fake(EVENTS), PLAN, {}, 5000)
+        c = feed.run_once(con, Fake(EVENTS), PLAN, dict(S0), 5000)
         return con, c
 
     def test_a_recorded_stream_gives_the_expected_ledger_and_counters(self):
@@ -80,7 +81,7 @@ class Feed(unittest.TestCase):
     def test_the_same_stream_twice_changes_nothing(self):
         con, _ = self.clean()
         before = self.dump(con)
-        state = {}
+        state = dict(S0)
         c = feed.run_once(con, Fake(EVENTS), PLAN, state, 6000)      # the state was lost: everything is read again
         self.assertEqual((self.dump(con), c["inbox"], c["accepted"], c["rejected"]), (before, 0, 0, 0))
         c = feed.run_once(con, Fake(EVENTS), PLAN, state, 7000)      # now the etag matches: 304
@@ -93,9 +94,9 @@ class Feed(unittest.TestCase):
         def boom(s):
             raise RuntimeError("killed before the state was saved")
         with self.assertRaises(RuntimeError):
-            feed.run_once(con, Fake(EVENTS), PLAN, {}, 5000, boom)
+            feed.run_once(con, Fake(EVENTS), PLAN, dict(S0), 5000, boom)
         self.assertEqual((self.dump(con)[0], con.execute("SELECT COUNT(*) FROM inbox WHERE status = 'pending'").fetchone()[0]), ([], 3))      # nothing in the ledger yet, the envelopes wait
-        feed.run_once(con, Fake(EVENTS), PLAN, {}, 5001, saved.append)      # no state was saved: the same events are read again
+        feed.run_once(con, Fake(EVENTS), PLAN, dict(S0), 5001, saved.append)      # no state was saved: the same events are read again
         self.assertEqual(self.dump(con), want)
         self.assertEqual(con.execute("SELECT COUNT(*) FROM inbox").fetchone()[0], 3)      # no second copy of any envelope
 
@@ -108,7 +109,7 @@ class Feed(unittest.TestCase):
             if n["n"] == 2:
                 raise RuntimeError("killed in the append")
             return real(*a, **k)
-        state = {}
+        state = dict(S0)
         with mock.patch.object(ledger, "submit", flaky), self.assertRaises(RuntimeError):
             feed.run_once(con, Fake(EVENTS), PLAN, state, 5000, lambda s: None)
         self.assertEqual(len(self.dump(con)[0]), 1)      # the first envelope was appended whole, the second is not half written
@@ -116,22 +117,22 @@ class Feed(unittest.TestCase):
         self.assertEqual((self.dump(con), c["accepted"]), (want, 2))
         con2 = self.con("e.db")
         with mock.patch.object(ledger, "submit", side_effect=EngineError("node missing")):
-            c = feed.run_once(con2, Fake(EVENTS), PLAN, {}, 5000)
+            c = feed.run_once(con2, Fake(EVENTS), PLAN, dict(S0), 5000)
         self.assertEqual((c["engine_error"], c["accepted"], con2.execute("SELECT COUNT(*) FROM inbox WHERE status = 'pending'").fetchone()[0]), (1, 0, 3))
-        feed.run_once(con2, Fake(EVENTS), PLAN, {}, 5001)
+        feed.run_once(con2, Fake(EVENTS), PLAN, dict(S0), 5001)
         self.assertEqual(self.dump(con2), want)
 
     def test_a_name_the_list_gains_is_picked_up_without_a_code_change(self):
         con = self.con()
         with mock.patch.object(feed, "LIST", feed.LIST | {"READY_FOR_QA"}), mock.patch.object(feed, "TRIGGERS", frozenset()):
-            c = feed.run_once(con, Fake(EVENTS), PLAN, {}, 5000)
+            c = feed.run_once(con, Fake(EVENTS), PLAN, dict(S0), 5000)
         self.assertEqual((c["trigger"], c["inbox"], c["accepted"]), ({}, 4, 4))
         self.assertIn("READY_FOR_QA", [e[3] for e in self.dump(con)[0]])
 
     def test_a_trigger_is_counted_and_logged_with_its_head_actor_and_time_and_never_submitted_or_rejected(self):
         con = self.con()
         extra = ev(106, "PullRequestEvent", {"action": "labeled", "pull_request": pr()})
-        c = feed.run_once(con, Fake(EVENTS), PLAN, {}, 5000)
+        c = feed.run_once(con, Fake(EVENTS), PLAN, dict(S0), 5000)
         self.assertEqual(c["trigger"], {"READY_FOR_QA": 1})
         self.assertEqual([(t["name"], t["ticket"], t["head_sha"], t["actor"]) for t in c["trigger_log"]], [("READY_FOR_QA", "7", H, "builder")])
         self.assertTrue(c["trigger_log"][0]["time"])
@@ -139,16 +140,28 @@ class Feed(unittest.TestCase):
         with mock.patch.object(feed, "TRIGGERS", frozenset(("PICKUP_REQUESTED",))), mock.patch.object(feed, "Collector") as K:
             K.return_value.pr_row, K.return_value.skipped = {}, []
             K.return_value.ingest.return_value = [{"name": "PICKUP_REQUESTED", "ticket": "9", "head_sha": H, "actor": "lead", "time": "2026-11-28T09:00:00+04:00", "source": "github", "source_id": "x"}]
-            c = feed.run_once(self.con("p.db"), Fake([extra]), PLAN, {}, 5000)
+            c = feed.run_once(self.con("p.db"), Fake([extra]), PLAN, dict(S0), 5000)
         self.assertEqual((c["trigger"], c["inbox"], c["accepted"], c["rejected"]), ({"PICKUP_REQUESTED": 1}, 0, 0, 0))
+
+    @staticmethod
+    def put_state(path, state):
+        with open(path, "w") as f:
+            json.dump(state, f)
+
+    def test_a_first_run_only_primes_and_replays_no_history(self):
+        con, saved = self.con(), []
+        c = feed.run_once(con, Fake(EVENTS), PLAN, {}, 5000, saved.append)
+        self.assertEqual((c["poll"], c["new"], c["inbox"], c["accepted"], self.dump(con)[0]), ("primed", 0, 0, 0, []))
+        self.assertEqual(saved[-1]["last_id"], 105)
 
     def test_the_command_takes_the_paths_as_arguments_appends_one_run_line_and_runs_one_at_a_time(self):
         db_path = os.path.join(self.t, "c.db")
         self.con("c.db").close()
-        a = ["--repo", PLAN, "--db", db_path, "--state-file", os.path.join(self.t, "s.json"), "--lock-file", os.path.join(self.t, "l.lock"), "--run-log", os.path.join(self.t, "runs.jsonl")]
+        a = ["--repo", PLAN, "--plan-repo", PLAN, "--db", db_path, "--state-file", os.path.join(self.t, "s.json"), "--lock-file", os.path.join(self.t, "l.lock"), "--run-log", os.path.join(self.t, "runs.jsonl")]
         lines = []
+        self.put_state(a[7], S0)
         self.assertEqual(feed_events.main(a, Fake(EVENTS), lines.append, lambda: 5000), 0)
-        self.assertTrue(lines[-1].startswith("feed poll=ok new=5 mapped=5 events=5 inbox=3 accepted=3 duplicate=0 rejected=0 fact=TAG_CREATED:1 trigger=READY_FOR_QA:1 not_in_list=none ticket_less=none engine_error=0"), lines[-1])
+        self.assertTrue(lines[-1].startswith("feed poll=ok new=5 mapped=5 other_repo=0 events=5 inbox=3 accepted=3 duplicate=0 rejected=0 fact=TAG_CREATED:1 trigger=READY_FOR_QA:1 not_in_list=none ticket_less=none engine_error=0"), lines[-1])
         run = json.loads(open(a[-1]).read().splitlines()[-1])
         self.assertEqual((run["ts"], run["accepted"], run["fact"], run["trigger"]), (5000, 3, {"TAG_CREATED": 1}, {"READY_FOR_QA": 1}))
         self.assertEqual(feed_events.main(a, Fake(EVENTS), lines.append, lambda: 5060), 0)      # the saved etag: 304
@@ -160,7 +173,7 @@ class Feed(unittest.TestCase):
                 self.assertEqual(feed_events.main(a, Fake(EVENTS), lines.append), 0)
             self.assertEqual(lines[-1], "feed skipped: another run holds the lock")
         self.assertEqual(len(open(a[-1]).read().splitlines()), 2)      # a skipped run writes no run line
-        self.assertEqual(feed_events.main(a[:3] + [os.path.join(self.t, "none.db")] + a[4:], Fake(EVENTS), lines.append), 2)      # no ledger file: not checked
+        self.assertEqual(feed_events.main(a[:5] + [os.path.join(self.t, "none.db")] + a[6:], Fake(EVENTS), lines.append), 2)      # no ledger file: not checked
 
 
 if __name__ == "__main__":
