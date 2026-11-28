@@ -50,6 +50,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
+   "id": "P1-04-x1",
+   "what": "compare-and-append gap tests: exact conflict text and cuts, per-ticket seq, nothing else touched by a refused call, order of the checks, the next try",
+   "command": "cd engine && python3 -m unittest tests.test_p1_04_gaps",
+   "expected": "Ran 16 tests, OK, 0 failures, 0 errors",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+  },
+  {
    "id": "P1-05",
    "what": "outbox (engine orders) and inbox (raw GitHub events) replayed in order",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_kill_a_replay_is_in_the_order_the_events_came -k test_a_github_fact_from_the_inbox_is_always_recorded -k test_an_engine_order_in_the_outbox_that_went_stale -k test_a_github_fact_dated_ahead_waits_in_the_inbox",
