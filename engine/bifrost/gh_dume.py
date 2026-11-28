@@ -49,7 +49,10 @@ class DumeGh:
         if (p.get("state") not in ("open", "closed") or not isinstance(sha, str) or not queue_again.SHA40.fullmatch(sha)
                 or type(merged) is not bool or (mg is not None and type(mg) is not bool)):
             raise DumeGhError("pr.get: pr is not {state open/closed, head_sha, merged, mergeable}")
-        return {"state": p["state"], "head": {"sha": sha}, "merged": merged, "mergeable": mg}
+        out = {"state": p["state"], "head": {"sha": sha}, "merged": merged, "mergeable": mg}
+        if "mergeable_state" in p:      # passed through as the reply gives it; absent when the reply has none
+            out["mergeable_state"] = p["mergeable_state"]
+        return out
 
     def comments_of(self, repo, number):
         d = self._call("issue.comments.list", repo, _int(number, "PR number"), {})
