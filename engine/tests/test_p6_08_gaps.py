@@ -85,6 +85,20 @@ class MacNeverBlocks(unittest.TestCase):
     def test_a_refused_head_makes_no_verdict_and_no_filing(self):
         self.assertIsNone(self.verdict([res("mac", "fail")], head="short"))
 
+    def test_ci_and_scope_failing_together_are_both_named_in_the_order_of_the_blocking_list(self):
+        env = self.verdict([res("ci", "fail", run=9), res("scope", "fail", run=8), res("mac", "fail")])
+        want = [c for c in self.qa.load()["blocking"] if c in ("ci", "scope")]
+        self.assertEqual(sorted(want), ["ci", "scope"])                          # the rules list holds both, so both must be named
+        self.assertEqual((env["event"]["kind"], env["event"]["failed"], env["result"]), ("QA_FAILED", want, "fail"))
+        self.assertEqual((env["event"]["checks"]["ci"], env["event"]["checks"]["scope"], env["event"]["checks"]["read"]), ("fail", "fail", "pass"))
+
+    def test_a_head_that_is_not_a_full_sha_is_refused_in_every_form_while_the_full_sha_gives_a_verdict(self):
+        extra = [res("mac", "fail")]
+        control = self.verdict(extra, head=A)
+        self.assertEqual((control["event"]["kind"], control["event"]["tech_debt"][0]["result"]), ("QA_PASSED", "fail"))   # the same results do give a verdict on the full sha
+        for bad in ("", "short", "a" * 39, "a" * 41, "g" * 40, None):
+            self.assertIsNone(self.verdict(extra, head=bad), repr(bad))           # LIMIT: with no results for such a head the verdict is None anyway, so this pins the refusal as an outcome, not the sha check itself
+
     def test_a_head_with_no_results_gets_no_verdict_whatever_another_head_holds(self):
         got = self.qa.results(self.base + [res("mac", "fail")])
         self.assertIsNone(self.qa.verdict("1712", NEED, got, B, ts=T0))
