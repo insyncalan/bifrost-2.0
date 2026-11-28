@@ -183,7 +183,7 @@
   {
    "id": "P7-06",
    "what": "Rework touches only the PR's files, test-honesty and the named and affected tests run again on the FIXED head, and the read is the fix diff only: a rework fix whose proofs are all on the fixed head is submitted once per (ticket, fixed_head) and the ticket goes back to the queue; a proof from another head or a missing proof fails and names it; a fix that touches a file outside the PR is refused; a fixed head equal to the failed head is no new commit; a gate-held, escalated or not-in-Rework ticket is not submitted",
-   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_05_06_rework tests.test_p7_06_rework_step && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p7_merge -k test_3",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 -- python3 -m unittest tests.test_p7_05_06_rework tests.test_p7_06_rework_step && ~/wo/loadgate.sh -p 70 -- python3 -m unittest tests.test_p7_merge -k test_3",
    "expected": "first command: OK, Ran 26 tests (4 in test_p7_05_06_rework, 22 in test_p7_06_rework_step); second command: OK, Ran 1 test (test_3_a_fix_that_touches_a_file_outside_the_pr_is_refused). Both exit 0. LIMIT: offline, a temp ledger and hand-built facts; it does not prove the collector writes REWORK_FIX_RECORDED from a real fix push, nor that CI really ran again on a real fixed head (the facts are inputs here); the Rework limits (24 h, over 5) are P7-08 and P7-09, not this item.",
    "passes": false,
    "checked": null
@@ -191,7 +191,7 @@
   {
    "id": "P7-10",
    "what": "The Mergify config in clark is a guarded file: .mergify.yml exists at the repository root and has its own line in .github/CODEOWNERS (it sits outside /.github/), with the same owner as /.github/, so a change to it needs the owner's review",
-   "command": "cd ~/dev.env/clark && git fetch -q origin && git checkout -q origin/main && ~/wo/loadgate.sh -p 70 python3 dev/run_tests.py test_codeowners_mergify_p7_10",
+   "command": "cd ~/dev.env/clark && git fetch -q origin && W=$(mktemp -d /tmp/p710.XXXXXX) && git worktree add -q --detach $W origin/main && (cd $W && ~/wo/loadgate.sh -p 70 -- python3 dev/run_tests.py test_codeowners_mergify_p7_10); rc=$?; git worktree remove --force $W; exit $rc",
    "expected": "1 file passed, 0 failed (3 tests: the config exists at the root; it has a /.mergify.yml line in CODEOWNERS; that line names the same owner as /.github/). LIMIT: the test reads the CODEOWNERS file only. It does NOT prove that the branch rule 'Require review from Code Owners' is switched on in GitHub (a setting, NOT CHECKED by any test), and the owner's actual go on a given change to .mergify.yml is a person's decision, not testable.",
    "passes": false,
    "checked": null
