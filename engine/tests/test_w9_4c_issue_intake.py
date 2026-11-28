@@ -113,6 +113,17 @@ class Routing(unittest.TestCase):
         self.con.execute("DELETE FROM inbox")
         self.assertIsNone(feed.last_body_hash(self.con, "99"))      # no hash anywhere: body_route does not baseline silently
 
+    def test_a_failed_refresh_is_kept_in_the_state_and_tried_again_until_it_works(self):
+        self.at_stage(1, body())
+        state, saved = {"last_id": 0, "etag": None}, []
+        new = body("1. new | test: tests/a.py::test_a")
+        c = feed.run_once(self.con, Fake([issue_event(95, "edited", new, "2026-11-28T12:02:00Z")]), PLAN, state, 5000, saved.append, refresh=lambda t, h: False)
+        self.assertEqual((c["refresh"], saved[-1]["refresh_pending"]), ({"failed": 1}, {"7": five_items_hash(new)}))
+        c = feed.run_once(self.con, Fake([]), PLAN, state, 5060, saved.append, refresh=lambda t, h: False)
+        self.assertEqual((c["refresh"], saved[-1]["refresh_pending"]), ({"retry_failed": 1}, {"7": five_items_hash(new)}))
+        c = feed.run_once(self.con, Fake([]), PLAN, state, 5120, saved.append, refresh=self.refresh)
+        self.assertEqual((c["refresh"], saved[-1]["refresh_pending"], self.calls), ({"retried_ok": 1}, {}, [("7", five_items_hash(new)[:12])]))
+
     def test_an_edit_in_the_same_poll_as_its_ticket_creation_and_ready_check_is_not_lost(self):
         new = body("1. changed | test: tests/a.py::test_a")
         evs = [issue_event(80, "opened", body(), "2026-11-28T09:00:00Z"), issue_event(81, "edited", new, "2026-11-28T09:05:00Z")]

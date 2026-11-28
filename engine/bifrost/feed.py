@@ -86,6 +86,13 @@ def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, 
     """One feed run. `state` {etag, last_id, pr_row} is changed in place and handed to `save` after the inbox holds every new envelope and before the ledger append. -> the counters."""
     c = dict(poll="not_checked", new=0, mapped=0, skipped=0, other_repo=0, collector_skipped=0, events=0, inbox=0, accepted=0, duplicate=0, rejected=0, fact={}, trigger={}, trigger_log=[], closed_by_hand=[], body_same=0, body_ignored={}, refresh={}, dropped={}, not_in_list={}, ticket_less={}, engine_error=0)
     drain(con, now, c)
+    pend = state.setdefault("refresh_pending", {})      # {ticket: hash} of ISSUEBODY refreshes that failed: tried again every run until one works
+    for t_, h_ in list(pend.items()):
+        if refresh and refresh(t_, h_):
+            del pend[t_]
+            _bump(c["refresh"], "retried_ok")
+        else:
+            _bump(c["refresh"], "retry_failed")
     col = Collector(plan_repo=plan_repo or repo)
     col.pr_row = {int(k): v for k, v in (state.get("pr_row") or {}).items()}
     puts = {"n": 0}
@@ -94,7 +101,12 @@ def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, 
         for e in col.ingest(item):
             c["events"] += 1
             if e["name"] in ("TICKET_CREATED", "BODY_CHANGED") and e.get("ticket") is not None and e.get("body_hash") and refresh and last_body_hash(con, e["ticket"]) != e["body_hash"]:
-                _bump(c["refresh"], "ok" if refresh(e["ticket"], e["body_hash"]) else "failed")      # the ISSUEBODY copy of the plan issue is refreshed (one issue.get per body hash)
+                ok = refresh(e["ticket"], e["body_hash"])
+                _bump(c["refresh"], "ok" if ok else "failed")
+                if ok:
+                    pend.pop(e["ticket"], None)
+                else:
+                    pend[e["ticket"]] = e["body_hash"]      # kept in the state, so the next run retries it      # the ISSUEBODY copy of the plan issue is refreshed (one issue.get per body hash)
             if e["name"] == "ISSUE_CLOSED":      # still a fact (no state, ruling B), but RECORDED so the drift check and the sweep can read the list daily
                 c["closed_by_hand"].append({k: e.get(k) for k in ("ticket", "actor", "time", "event_id", "evidence")})
             if e["name"] in TRIGGERS:
@@ -112,7 +124,7 @@ def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, 
     for k in col.dropped:
         _bump(c["dropped"], "%s:%s" % k)
     c.update(poll=r["status"], new=r["new"], mapped=r["mapped"], skipped=len(r["skipped"]), other_repo=r["other_repo"], collector_skipped=len(col.skipped), inbox=puts["n"])
-    if r["status"] in ("ok", "unchanged", "primed", "gap"):
+    if r["status"] in ("ok", "unchanged", "primed", "gap") or pend:
         state["pr_row"] = {str(k): v for k, v in col.pr_row.items()}
         save(state)
     drain(con, now, c)
