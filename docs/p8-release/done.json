@@ -124,6 +124,18 @@
     "at": "28-11-2026 Dubai",
     "output": "cd engine && python3 -m unittest tests.test_p8_no_freeze -> Ran 8 tests in 0.054s | OK. Whole-tree scanners with the file in place (test_p5_no_test_boxes test_p6_no_test_boxes test_p9a_no_test_boxes test_state_names_x11 test_9_4_26_11 test_facts_9_5_26_11 test_n4_every_match_26_11 test_import_rules_25_11 test_doors_25_11 test_validator_doors_25_11 test_p1_wire + this file): Ran 133 tests OK. The 19 other modules that read a done.json or run P8 cut tests: Ran 262 tests OK (skipped=1). Each test was red against a mutant of cut_plan.py or cut_live.py and restored by git checkout."
    }
+  },
+  {
+   "id": "P8-04",
+   "what": "the cut makes no cut branch, no candidate or rc tag and no second run: the plan's key set and steps are fixed, cut_live sends exactly one final tag and the exact op list, a main sha whose mergify is not exactly 'success' is skipped and never re-run, the newest 'success' sha is the one tagged, and no engine/release source has the words 'candidate' or 'cut branch' (plan row P8-04)",
+   "command": "cd engine && python3 -m unittest tests.test_p8_no_cut_branch",
+   "expected": "Ran 7 tests ... OK, 0 failures, 0 errors, 0 skipped (exact count: fewer or more than 7 means the file changed and this line is re-stated). LIMIT: unit tests on plain-data snapshots and a recording stub of request; not a live cut; no real Mergify run, Dum-E request or GitHub call; 'no second run' is pinned as no run-starting or re-run op in the plan or in cut_live (its run ops are the reads run.list and run.artifact.download), not as a fact about the Mergify queue",
+   "passes": true,
+   "checked": {
+    "head": "0455415 plus this commit (bifrost-2.0 main 0455415)",
+    "at": "28-11-2026 14:18 Dubai",
+    "output": "Ran 7 tests in 0.072s | OK (python3 -W ignore -m unittest tests.test_p8_no_cut_branch, run in engine/ in the worktree)"
+   }
   }
  ]
 }
