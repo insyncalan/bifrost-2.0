@@ -109,11 +109,7 @@
    "command": "cd engine && python3 -m unittest tests.test_p2_pickup_06_08.HeadChanged08 tests.test_p6_qa.Results.test_a_computed_merge_of_main_reruns_ci_and_needs_no_new_read",
    "expected": "OK, 0 failures, 0 errors, 4 tests run",
    "passes": true,
-   "checked": {
-    "head": "77ceb79 (main)",
-    "at": "28-11 05:42 Dubai",
-    "output": "read-only done-check by the Tech lead (Cap), exit 0 ; 4 OK; LIMIT no test does the delta read itself"
-   }
+   "checked": "28-11 05:42 Dubai, 77ceb79 (main): read-only done-check by the Tech lead (Cap), exit 0; 4 OK; LIMIT no test does the delta read itself"
   },
   {
    "id": "P2-10",
@@ -153,11 +149,7 @@
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_09_work_state tests.test_p2_09_active_rows",
    "expected": "OK, 12 tests, 0 failures, 0 errors (10 in test_p2_09_work_state, 2 in test_p2_09_active_rows). LIMIT: pins today's rules/transitions.json and decide/gate offline; does not prove a live ticket shows the work state on the board or that the escalation target is notified.",
    "passes": true,
-   "checked": {
-    "head": "77ceb79 (main)",
-    "at": "28-11 05:42 Dubai",
-    "output": "read-only done-check by the Tech lead (Cap), exit 0 ; 12 OK; LIMIT pins today's rules offline, not the live board"
-   }
+   "checked": "28-11 05:42 Dubai, 77ceb79 (main): read-only done-check by the Tech lead (Cap), exit 0; 12 OK; LIMIT pins today's rules offline, not the live board"
   }
  ]
 }
