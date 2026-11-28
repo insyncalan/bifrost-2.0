@@ -56,6 +56,43 @@ class Pins2(unittest.TestCase):
         for t in ("2002", "2003", "2004", "2006"):
             self.assertIn("SKIPPED row %s" % t, out.getvalue())
 
+    def _seed_releases(self, pairs):
+        rows = [{"row": r, "stage": 2, "release": rel, "owner": "cap", "hold": "", "pr": None, "title": "t%s" % r, "src": "x", "ts": 1} for r, rel in pairs]
+        with tempfile.TemporaryDirectory() as d:
+            src, db = os.path.join(d, "list.json"), os.path.join(d, "ledger.db")
+            with open(src, "w") as f:
+                json.dump({"at": 1, "names": ["Not started"], "stage0_name": "Ticket review", "rows": rows}, f)
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = seed.main([src, "--ledger", db, "--apply"])
+            self.assertEqual(code, 0, out.getvalue())
+            gw = dume.Gateway(db, now=lambda: 1, backup=False)
+            try:
+                got = {t: r["release"] for t, r in drift_job.ledger_rows(gw).items()}
+            finally:
+                gw.close()
+        return got, out.getvalue()
+
+    def test_5_a_draft_release_with_a_tag_name_makes_no_event_a_published_one_makes_one(self):
+        out = []
+        c = Collector(out.append)
+        for rid, draft in ((920, True), (921, False)):
+            payload = {"action": "published", "sender": {"login": "alan"}, "release": {"id": rid, "tag_name": "v1.4", "draft": draft, "prerelease": False, "target_commitish": "a" * 40,
+                                                                                      "published_at": "2026-11-27T08:00:00Z", "assets": []}}
+            c.ingest({"event": "release", "delivery": "r-%s" % rid, "payload": payload})
+        self.assertEqual([e["event_id"] for e in out], ["github:release:v1.4:921"])
+
+    def test_6_a_bare_number_with_no_dot_is_not_a_real_release_when_seeding(self):
+        got, text = self._seed_releases(((2101, "12"), (2102, "1.3")))
+        self.assertEqual(got, {"2102": "1.3"})
+        self.assertIn("SKIPPED row 2101", text)
+
+    def test_7_text_after_the_dotted_digits_is_not_a_real_release_when_seeding(self):
+        got, text = self._seed_releases(((2201, "1.3x"), (2202, "1.3-rc"), (2203, "1.3 beta"), (2204, "1.3")))
+        self.assertEqual(got, {"2204": "1.3"})
+        for t in ("2201", "2202", "2203"):
+            self.assertIn("SKIPPED row %s" % t, text)
+
 
 if __name__ == "__main__":
     unittest.main()
