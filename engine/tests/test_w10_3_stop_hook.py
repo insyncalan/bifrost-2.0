@@ -121,12 +121,85 @@ class Install(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             f = os.path.join(d, "settings.json")
             out = io.StringIO()
-            self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x"], stdout=out), 0)
+            self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--create"], stdout=out), 0)
             self.assertEqual((os.path.exists(f), "Stop" in out.getvalue()), (False, True))
             Path(f).write_text("[1]")
             err = io.StringIO()
             self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--apply"], stderr=err), 2)
             self.assertEqual(Path(f).read_text(), "[1]")
+
+    def test_gap1_a_missing_file_is_refused_unless_create(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "settings.json")
+            for extra in ([], ["--apply"]):
+                err = io.StringIO()
+                self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x"] + extra, stderr=err), 2)
+                self.assertFalse(os.path.exists(f))
+            self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--create", "--apply"], stdout=io.StringIO()), 0)
+            self.assertEqual(oct(os.stat(f).st_mode & 0o777), "0o600")
+            self.assertIn("Stop", json.loads(Path(f).read_text())["hooks"])
+
+    def test_gap2_wrong_types_are_a_clean_refusal(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "settings.json")
+            for bad in ({"hooks": "x"}, {"hooks": []}, {"hooks": {"Stop": "x"}}, {"hooks": {"Stop": {}}}):
+                Path(f).write_text(json.dumps(bad))
+                err = io.StringIO()
+                self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--apply"], stderr=err), 2)
+                self.assertIn("not changed", err.getvalue())
+                self.assertEqual(json.loads(Path(f).read_text()), bad)
+            self.assertEqual(sorted(os.listdir(d)), ["settings.json"])
+
+    def test_gap3_a_backup_is_made_before_the_write_and_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "settings.json")
+            Path(f).write_text('{"a": 1}')
+            out = io.StringIO()
+            self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--apply"], stdout=out), 0)
+            baks = [n for n in os.listdir(d) if n.startswith("settings.json.bak-")]
+            self.assertEqual(len(baks), 1)
+            self.assertRegex(baks[0], r"^settings\.json\.bak-\d{8}-\d{4}")
+            self.assertEqual(Path(d, baks[0]).read_text(), '{"a": 1}')
+            self.assertIn(os.path.join(d, baks[0]), out.getvalue())
+
+    def test_gap4_mode_is_kept_and_a_symlink_is_followed(self):
+        with tempfile.TemporaryDirectory() as d:
+            real = os.path.join(d, "real.json")
+            link = os.path.join(d, "settings.json")
+            Path(real).write_text("{}")
+            os.chmod(real, 0o640)
+            os.symlink(real, link)
+            self.assertEqual(inst.main(["--settings", link, "--pre-ci", "x", "--apply"], stdout=io.StringIO()), 0)
+            self.assertTrue(os.path.islink(link))
+            self.assertEqual(oct(os.stat(real).st_mode & 0o777), "0o640")
+            self.assertIn("Stop", json.loads(Path(real).read_text())["hooks"])
+
+    def test_gap5_our_entry_is_found_by_script_name_and_updated_not_doubled(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "settings.json")
+            old = "/old/place/python  /old/place/tools/stop_hook_pre_ci.py --cmd 'old cmd'"
+            Path(f).write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": old, "timeout": 5}]}]}}))
+            self.assertEqual(inst.main(["--settings", f, "--pre-ci", "new cmd", "--timeout", "99", "--apply"], stdout=io.StringIO()), 0)
+            hooks = [h for g in json.loads(Path(f).read_text())["hooks"]["Stop"] for h in g["hooks"]]
+            self.assertEqual(len(hooks), 1)
+            self.assertIn("new cmd", hooks[0]["command"])
+            self.assertEqual((hooks[0]["timeout"], "/old/place" in hooks[0]["command"]), (99, False))
+
+    def test_gap6_the_temp_file_is_removed_when_the_write_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "settings.json")
+            Path(f).write_text("{}")
+            real_replace = os.replace
+            def boom(*a, **k):
+                raise OSError("disk full")
+            os.replace = boom
+            try:
+                err = io.StringIO()
+                self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--apply"], stderr=err), 2)
+            finally:
+                os.replace = real_replace
+            self.assertEqual(Path(f).read_text(), "{}")
+            self.assertEqual([n for n in os.listdir(d) if not n.startswith("settings.json")], [])
 
 
 if __name__ == "__main__":
