@@ -1,5 +1,5 @@
 {
- "about": "Bifrost 2.0 sweep: one 4-hour rule per stage (design 'Hourly rungs'). Hours count from the stage clock. An hour with no row is logged 'waiting'. Change behaviour here, not in code.",
+ "about": "Bifrost 2.0 sweep: one 4-hour rule per stage (design 'Hourly rungs'). Hours count from the stage clock. An hour with no row is logged 'waiting'. A ticket on a skip list (drift.closed_by_hand: a plan issue closed by hand) gets no rung at any stage. Change behaviour here, not in code.",
  "clocks": {
   "0": [],
   "2": ["BRANCH_CREATED", "QA_FAILED"],
@@ -8,6 +8,7 @@
   "5": ["MERGED"]
  },
  "live": ["Jarvis"],
+ "skip": ["closed_by_hand"],
  "rungs": [
   {"stage": 0, "hour": 4, "gather": "none", "act": "none", "verify": "left_stage", "action": {"fail": {"event": null, "escalate": ["Wanda"]}}},
   {"stage": 2, "hour": 0, "gather": "build_progress", "act": "baseline", "verify": "always", "action": {"log": "BUILD_PROGRESS_MEASURED"}},

@@ -36,6 +36,13 @@ class Sweep(unittest.TestCase):
         for gone in ("BUILD_REASSIGNED", "hard_8h", "QA_CHECK_RERUN_DUE", "QA_CHECK_START_DUE", "ready_work"):
             self.assertNotIn(gone, text)
 
+    def test_a_ticket_closed_by_hand_is_skipped_by_every_rung(self):
+        """W2-2b: the list is drift.closed_by_hand(); the sweep skips those tickets whatever their stage clock says."""
+        self.assertEqual(SWEEP["skip"], ["closed_by_hand"])
+        import inspect
+        from bifrost import drift
+        self.assertEqual(list(inspect.signature(drift.closed_by_hand).parameters)[:2], ["con", "records"])
+
     def test_row_count_is_about_eight(self):
         self.assertLessEqual(len(SWEEP["rungs"]), 8)
 
