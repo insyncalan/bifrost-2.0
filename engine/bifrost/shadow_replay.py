@@ -57,6 +57,8 @@ def fold(path):
         try:
             refused = []
             for r in rows:
+                if r["kind"] == SEED_KIND:      # no row of the transition list: the engine would refuse it, and a refusal line for it would eat the 20-line cap
+                    continue
                 env = dume._envelope(r)
                 env["seq"] = gw.last_seq(env["ticket"]) + 1      # a refused record leaves no number behind
                 got = gw.append(env)
