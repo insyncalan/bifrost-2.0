@@ -56,7 +56,7 @@ def main(argv):
     except Exception as e:
         print("not checked: cannot compare %s and %s (%s)" % (old_p, new_p, type(e).__name__))
         return 2
-    if len(res) < n or not res:
+    if len(res) < n:
         old_rows = len(views_build._by_id(docs[0]))
         why = ("the OLD file holds %d rows" % old_rows) if old_rows < n else ("the NEW view lacks rows the old file holds (old %d rows, both hold %d)" % (old_rows, len(res)))
         print("not checked: %d of %d rows compared (%s): this says nothing about the views" % (len(res), n, why))
@@ -80,9 +80,9 @@ def main(argv):
         for k, v in r["by_design"].items():
             print("%-8s %s old %s new %s" % (r["id"], k, v["old"], v["new"]))
     bad = [r for r in res if not r["same"]]
-    print("%d rows compared, %d with a difference" % (len(res), len(bad)))
     if absent:
         print(absent_line(absent))
+    print("%d rows compared, %d with a difference" % (len(res), len(bad)))
     return 1 if bad else 0
 
 

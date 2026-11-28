@@ -300,6 +300,7 @@ class P10Views(Case):
         shown = [x.split()[0] for x in p.stdout.splitlines() if " same" in x and x.split()[0].isdigit()]
         self.assertEqual(shown, [str(i) for i in ids[:5]], p.stdout)                         # the three absent ids 1 2 3 are not in the 5 rows compared
         self.assertRegex(p.stdout, r"3 old rows? not in the new view")
+        self.assertEqual(p.stdout.splitlines()[-1], "5 rows compared, 0 with a difference")      # the last line stays the count (the absent line comes before it)
         self.assertNotIn("DIFF", p.stdout)
         self.assertEqual(self.vb.side_by_side(old, new, 5)[0]["id"], 1)                       # the library default stays as it was: an absent row is listed as a difference in 'id'
 
@@ -319,11 +320,11 @@ class P10Views(Case):
         po, pn, ids = self.absent_files(list(range(1, 13)))
         p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
         self.assertEqual(p.returncode, 0, p.stdout)
-        self.assertIn("12 old rows not in the new view (not compared, not a pass): first ids 1, 2, 3, 4, 5, 6, 7, 8, 9, 10", p.stdout.splitlines()[-1])
-        self.assertNotIn("11", p.stdout.splitlines()[-1])
+        self.assertIn("12 old rows not in the new view (not compared, not a pass): first ids 1, 2, 3, 4, 5, 6, 7, 8, 9, 10", p.stdout.splitlines()[-2])
+        self.assertNotIn("11", p.stdout.splitlines()[-2])
         po, pn, ids = self.absent_files([7])
         p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
-        self.assertEqual(p.stdout.splitlines()[-1], "1 old row not in the new view (not compared, not a pass): first ids 7")
+        self.assertEqual(p.stdout.splitlines()[-2], "1 old row not in the new view (not compared, not a pass): first ids 7")
 
     def test_side_by_side_not_checked_names_the_file_that_lacks_rows_and_still_prints_the_absent_line(self):
         po, pn, ids = self.absent_files([1, 2], keep_new=None)
@@ -370,7 +371,7 @@ class P10Views(Case):
         po, pn, ids = self.absent_files([9, 3, 12, 1, 7, 5, 11, 2, 10, 4, 8, 6])
         p = self.sbs("--old", str(po), "--new", str(pn), "--rows", "3")
         self.assertEqual(p.returncode, 0, p.stdout)
-        self.assertIn("12 old rows not in the new view (not compared, not a pass): first ids 1, 2, 3, 4, 5, 6, 7, 8, 9, 10", p.stdout.splitlines()[-1])
+        self.assertIn("12 old rows not in the new view (not compared, not a pass): first ids 1, 2, 3, 4, 5, 6, 7, 8, 9, 10", p.stdout.splitlines()[-2])
 
     def test_side_by_side_is_not_checked_when_fewer_rows_were_compared_than_asked_and_never_same_on_zero_rows(self):
         """Read of #103: 0 rows compared printed 'same' and exited 0. Fewer rows than asked, or none, is exit 2 'not checked'."""
