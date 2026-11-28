@@ -106,11 +106,41 @@ class InputGate(Base):
             self.tool.summary({})
         self.assertEqual(str(cm.exception), "input has no rows")
 
+    def test_7_2_a_directory_as_input_is_not_checked_as_not_a_file(self):
+        with self.assertRaises(self.tool.InputNotFile) as cm:
+            self.tool.load(self.tmp.name)
+        self.assertEqual(str(cm.exception), "NOT CHECKED: input is not a file: %s" % self.tmp.name)
+
+    def test_7_2_input_that_is_not_utf8_is_not_checked_with_the_path_in_the_message(self):
+        p = Path(self.tmp.name) / "latin.json"
+        p.write_bytes(b'{"1": {"title": "caf\xe9"}}')
+        with self.assertRaises(self.tool.InputNotJson) as cm:
+            self.tool.load(p)
+        self.assertEqual(str(cm.exception), "NOT CHECKED: input is not UTF-8 text: %s" % p)
+
+    def test_7_2_a_first_value_that_is_not_a_dict_is_refused_not_a_raw_error(self):
+        for bad in (3, None):
+            with self.assertRaises(ValueError, msg=repr(bad)) as cm:
+                self.tool.summary({"1": bad})
+            self.assertEqual(str(cm.exception), "row key 1: value is not a dict: %s" % type(bad).__name__)
+
+    def test_7_2_a_row_without_the_row_or_stage_key_is_refused_not_a_raw_error(self):
+        for missing in ("row", "stage"):
+            odd = row(1)
+            del odd[missing]
+            with self.assertRaises(ValueError, msg=missing) as cm:
+                self.tool.summary({"1": odd})
+            self.assertEqual(str(cm.exception), "row key 1: missing required key: %s" % missing)
+        with self.assertRaises(ValueError) as cm:
+            self.tool.summary({"1": {}})
+        self.assertEqual(str(cm.exception), "row key 1: missing required key: row")
+
     def test_7_2_the_real_input_file_loads_and_is_consistent(self):
         try:
             rows = self.tool.load(REAL)
         except self.tool.InputMissing as e:
-            self.skipTest(str(e))
+            print("NOT CHECKED: real input file absent: %s" % REAL, file=sys.stderr)
+            self.skipTest("NOT CHECKED: real input file absent: %s" % REAL)
         got = self.tool.summary(rows)
         self.assertEqual(got["n"], len(rows))
         self.assertEqual(sum(got["stage_counts"].values()), len(rows))
