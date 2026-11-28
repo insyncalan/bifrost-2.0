@@ -2,6 +2,8 @@
 
 ## Maybe done
 
+CLOSE CANDIDATE (no Ready body needed): the Ready lint of the case count (4, needs 10 to 15) does not apply to a row that is closed as shipped by row 1380; if the Product Manager rules keep, six more cases are written then, not before.
+
 Both asks of the ticket are answered on main by row 1380. Proposed: the Head closes this row as shipped/superseded by row 1380, with the reason stated. If the Head does not close it, no build is owed beyond the Product Manager's done-check naming the merged head.
 
 ## Scope in and out

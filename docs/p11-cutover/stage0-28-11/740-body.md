@@ -29,6 +29,15 @@ Test cases:
 
 Cases 6, 7, 10, 11 name NEW tests to write (none on main). The others are existing tests read by name on main (not run); 1-5 skip today because the file is absent. Case 3's phrases come from the existing test as written in the earlier draft; assertions NOT re-read line by line here.
 
+## Numbered points
+
+| # | What must be true | Exact value | Source | Test |
+|---|---|---|---|---|
+| AP1 | `docs/public/README.md` exists on main as a plain file, starting `# clark`, with the run commands, the `## Licence` heading and none of the 3 old phrases | 1 file; first line `# clark`; 0 of the 3 phrases | cases 1 to 5 | cases 1 to 5 |
+| AP2 | It carries the zip README's Python and Chrome sentence word for word | 1 sentence, unchanged | case 6 | case 6 |
+| AP3 | It holds no ISO date and no link to a file that is not in the public copy | 0 dates; 0 links | case 7 | case 7 |
+| AP4 | The publishing tool takes it as the snapshot's `README.md`, refuses a linked one, and is itself unchanged | tool diff 0 lines | cases 8 to 11 | cases 8 to 11 |
+
 ## Words
 
 No product words. The sentence in case 6 is existing zip README text. The rest of the README prose is open question 3.

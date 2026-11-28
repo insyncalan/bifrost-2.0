@@ -50,9 +50,9 @@ Guarded: yes. CODEOWNERS on origin/main ece39f7b9 lists `/.github/` (`:4`), `/de
 
 ## Open questions
 
-1. How do the built pages reach the scan: a build step added to `scan.yml` plus a new option of `ci_scan.py` reading the 2 built files outside git, or the scan moved into `tests.yml` after its build? owner: Human; ruling: open, goes to the Human (Head 28-11 05:51: the owner question tab, through the AI lead).
-2. Is the built-page scan a required check that blocks a pull request, like the scan today? owner: Human; ruling: open, goes to the Human (Head 28-11 05:51: the owner question tab, through the AI lead).
-3. Epic/child: none named on the ticket; not an epic, no children (NOT CHECKED on the board).
+1. How do the built pages reach the scan: a build step added to `scan.yml` plus a new option of `ci_scan.py` reading the 2 built files outside git, or the scan moved into `tests.yml` after its build? owner: Human; ruling: open, goes to the Human (Head 28-11 05:51: the owner question tab, through the AI lead). Recommended: the scan runs in `scan.yml` after a build step, with a new option of `ci_scan.py` that reads the 2 built files outside git (the scan stays the one place; guarded file, two critical reads).
+2. Is the built-page scan a required check that blocks a pull request, like the scan today? owner: Human; ruling: open, goes to the Human (Head 28-11 05:51: the owner question tab, through the AI lead). Recommended: yes, required and blocking, like the scan today, once it has run clean for a week; advisory until then.
+3. Epic/child: none named on the ticket; not an epic, no children (NOT CHECKED on the board). Recommended: none named: a single row, no children (NOT CHECKED on the board).
 
 ## Definition of done
 

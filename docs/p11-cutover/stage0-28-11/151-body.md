@@ -56,10 +56,10 @@ Mutation sweep: owed (see Guarded). Priority and kind: the row is LOW and says n
 
 ## Words
 
-The refusal texts are printed by the tool to the person who publishes. The Product Manager's wording suggestions (comment 6492015192, 29-10) are the only candidates; none is in NEW-WORDS yet, and the words need approval before the build:
-- "a person's name written in disguise (encoded, reversed or with look-alike letters). Search the file for odd-looking text and replace it with neutral wording" NEEDS THE HEAD
-- "text hidden under more than four layers of encoding, so it can't be checked. Replace it with plain text." NEEDS THE HEAD
-- "If a search for the name finds nothing, it is hidden: read the file around odd-looking text." NEEDS THE HEAD (a line for `docs/publishing-the-public-copy.md`, When a check refuses)
+The refusal texts are printed by the tool to the person who publishes. The Product Manager's wording suggestions (comment 6492015192, 29-10) are the only candidates; none is in NEW-WORDS yet; the Head approved them 28-11 05:52 (below) and W1 and W2 must be registered in NEW-WORDS before the build:
+- W1 APPROVED (Head 28-11 05:52), register in NEW-WORDS before the build: "a person's name written in disguise (encoded, reversed or with look-alike letters). Search the file for odd-looking text and replace it with neutral wording" 
+- W2 APPROVED (Head 28-11 05:52), register in NEW-WORDS before the build: "text hidden under more than four layers of encoding, so it can't be checked. Replace it with plain text."
+- W3 (reworded by the Head 28-11 05:52): "If a search for the name finds nothing, the name may still be hidden: read the file around any odd-looking text." APPROVED (a line for `docs/publishing-the-public-copy.md`, When a check refuses)
 
 ## Source of truth
 
@@ -73,12 +73,12 @@ Guarded: yes. `.github/CODEOWNERS` on origin/main ece39f7b9 lists `/dev/tools/pu
 
 ## Open questions
 
-1. Are stacked disguises out of scope? owner: Product Manager; ruling: answered by the row: the ticket lists single forms only, and the second reader names stacked forms as not claimed (comment 6492624699); stacked forms stay out (Scope).
+1. Are stacked disguises out of scope? owner: Product Manager; ruling: answered by the row: the ticket lists single forms only, and the second reader names stacked forms as not claimed (comment 6492624699); stacked forms stay out (Scope). Recommended: keep stacked disguises out of scope (single forms only); the second reader named them as not claimed.
 2. Short names inside a longer word: main pins a 4-letter name as a whole word only (`publish_public.py:658` comment; `tests/test_publish_public.py:2232` asserts set() for `%sx` and `%s2`), the ticket says "a longer word that contains it". owner: Product Manager; ruling: ANSWERED by the Product Manager 24-11 (comment 7128582470): keep 4-letter names whole-word only; AP7 stays "5 letters or more" and is built. Recommended: keep 4-letter names whole-word only because everyday words contain them, and mark AP7 as built.
 3. Where does the look-alike table live: import `src/clark/confusables.py` (it needs `clark.edit_ai`) or a small table inside the tool, which says "Standard library only" (`publish_public.py:30`)? owner: Product Manager; ruling: ANSWERED 24-11: a small table inside the tool. Recommended: a small table inside the tool, so the tool stays standalone.
 4. How are chance refusals on big random data stopped (AP12): names of 5 letters or more only in the reversed and ROT13 forms, or skip a line that is one long run without spaces? owner: Product Manager; ruling: ANSWERED 24-11: names of 5 letters or more only in the reversed and ROT13 forms; a 4-letter name in ROT13 is not found, accepted. Recommended: the first (the second reader's own first suggestion; `_LONG_NAME` at `:659` exists), at the cost that a 4-letter name ROT13-encoded is not found.
 5. Does this need a split (12 points, one guarded file and two guarded test files)? owner: Head; ruling: Head 28-11 05:51: split, PR A = AP1 to AP6 and AP11; PR B = AP8, AP10 and AP12.
-6. Do the words under Words need approval before the build? owner: Head; ruling: open: the Head approves the three lines when he has seen them (sent 28-11); not approved unseen.
+6. Do the words under Words need approval before the build? owner: Head; ruling: Head 28-11 05:52: W1 APPROVED as written. W2 APPROVED as written. W3 REWORDED. W1 and W2 are tool texts and must be registered in NEW-WORDS before the build. Recommended: approve the three lines before the build (the Head did, 28-11 05:52; W1 and W2 go into NEW-WORDS first).
 7. Does this row continue PR 142 or restart from main? owner: Head; ruling: Head 28-11 05:51: restart from main, not PR 142.
 
 ## Definition of done

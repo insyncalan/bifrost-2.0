@@ -51,9 +51,9 @@ The visible words (button names, empty-state lines) are not listed in the ticket
 ## Open questions
 
 1. Is the hold of 28-10 lifted for the client? owner: Human. The ticket has no un-hold; the branch cites "the owner, 31-10-2026". Recommended: the Human writes one line on the ticket lifting or keeping the hold.
-2. Answer on ticket 49 (a dependency named in the ticket): what is it and is it given? owner: Human. NOT CHECKED.
+2. Answer on ticket 49 (a dependency named in the ticket): what is it and is it given? owner: Human. NOT CHECKED. Recommended: the Human or the Product Manager reads ticket 49 and writes what it gives on this ticket; until then the dependency stays open and NOT CHECKED.
 3. Reader findings of 31-10 (own_domains screen, subdomain match, line break in name): fix in this ticket (cases 8-10) or file as Tech Debt? owner: Product Manager. Recommended: fix in this ticket, they guard client output.
-4. Which AI lead holds it now (ticket named the named lead team)? owner: Head.
+4. Which AI lead holds it now (ticket named the named lead team)? owner: Head. Recommended: the Head names the lead team when he lifts the hold; the body keeps 'lead team' until then.
 
 ## Definition of done
 

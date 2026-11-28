@@ -9,11 +9,30 @@ Guarded paths if ever built: `store.py` (the layout value list at :132), `schema
 
 Facts on main (ece39f7b9, read): `schema.sql:19` keeps `layout ... CHECK (layout IN ('boxed','spine','cover'))`; `store.py:132` lists the same three; `publish.py:23` says spine and cover "render boxed in v0.1"; `publish.py:101` publishes the `layout` column. No `Spine.jsx`, no `LayoutCards.jsx`, no layout test file for spine or cover on main, and no `layOf` / `data-layout` marker for a report layout (the only `data-layout` hit is the board/list toggle in `WorkItems.jsx:327`). `Cover.jsx` on main is a different, existing component (not read here).
 
-Open questions for the Human / Head:
-1. Close as declined (the Human removed the feature), or keep parked as Backlog low?
-2. Is PR #49 to be closed by the Head (the 28-10 comments say so)? State NOT CHECKED.
-3. Keep the unused `spine` and `cover` values in the schema CHECK, or leave them (no migration)?
-4. If reversed one day: Spine and Boxed with a plain header, or the prototype's navy cover over every layout (a design call raised once by the Product Manager)?
+## Open questions
+
+1. Close as declined (the Human removed the feature), or keep parked as Backlog low? owner: Human; ruling: open. Recommended: close, as declined by the Human's 28-10 words; reopen as a new row if the layouts ever come back.
+2. Is PR #49 to be closed by the Head (the 28-10 comments say so)? owner: Head; ruling: open. Recommended: yes, close it with the stated reason (partial, unmerged, feature removed); its state is NOT CHECKED here.
+3. Keep the unused `spine` and `cover` values in the schema CHECK, or remove them? owner: Head; ruling: open. Recommended: leave them (no migration, no guarded-file change).
+4. If reversed one day: Spine and Boxed with a plain header, or the prototype's navy cover over every layout? owner: Product Manager; ruling: open (only if the hold is reversed). Recommended: Boxed only, as the Human decided 28-10; no design work while the hold stands.
+
+## Words
+
+No words are written by this row now (on hold). If it is ever un-held, the three layout card names (Boxed, Health spine, Cover-led) and their Undo text are new words and go to the Head for approval before the build.
+
+## Source of truth
+
+- The Human's words of 28-10-2026 and the hold decision (comment of 28-10 16:48), quoted under Scope.
+- `schema.sql:19`, `store.py:132`, `publish.py:23` and `:101` on origin/main ece39f7b9 (read only).
+- Not checked: PR #49's current state; whether the board still shows this row as Backlog low; CODEOWNERS on this sha.
+
+## Definition of done
+
+DoD-1 | AP1: the row stays on hold with no build and 0 PRs | check: the board/ledger shows Backlog low, and no open PR names this row
+DoD-2 | AP2: the report keeps one layout, Boxed | check: `git grep -n "'boxed','spine','cover'" origin/main -- src/clark/schema.sql` still shows the CHECK unchanged (no migration)
+DoD-3 | AP3: if un-held, cases 1 to 12 below pass as tests | NOT CHECKABLE HERE (on hold)
+
+Signed: AI lead
 
 ## Five items
 

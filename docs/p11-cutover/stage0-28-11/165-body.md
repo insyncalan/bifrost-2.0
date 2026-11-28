@@ -53,7 +53,7 @@ Guarded: no. Nothing is touched by this row; later work is page CSS and JSX. `.g
 
 1. When is the phone work scheduled, if ever? owner: Human. Proposed ruling (Product Manager to confirm): not scheduled; the row stays Idea, low in the backlog.
 2. Do phone checks stay out of every Done-when meanwhile? Answered by the row: the Human, 29-10-2026, "every phone check in any Done-when is not required".
-3. Epic/child links: none named in the row; not an epic, no children (NOT CHECKED on the board).
+3. Epic/child links: none named in the row; not an epic, no children (NOT CHECKED on the board). Recommended: none named: treat it as a single row, no children, and say NOT CHECKED until the board is read.
 
 ## Definition of done
 
