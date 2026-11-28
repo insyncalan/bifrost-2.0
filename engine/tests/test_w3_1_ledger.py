@@ -68,6 +68,13 @@ class Ledger(unittest.TestCase):
         self.assertEqual(self.con.execute("SELECT outside_pipeline FROM event_log WHERE seq = 4").fetchone()[0], 1)
         self.assertEqual(ledger.load_state(self.con, "T1")["state"], "5")
 
+    def test_a_malformed_envelope_inside_an_open_transaction_is_refused_and_logged_not_none(self):
+        self.con.execute("BEGIN")
+        out = ledger.submit(self.con, {"ticket": "T1"})
+        self.con.execute("COMMIT")
+        self.assertEqual(out["status"], "rejected")
+        self.assertEqual((self.count(), self.count("rejected")), (0, 1))
+
     def test_a_role_that_is_not_listed_is_refused_and_logged(self):
         out = ledger.submit(self.con, dict(STREAM[0], role="Someone"))
         self.assertEqual((out["status"], self.count(), self.count("rejected")), ("rejected", 0, 1))
