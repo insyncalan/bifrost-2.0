@@ -100,6 +100,7 @@ class A_NoDialogInTheCode(unittest.TestCase):
         found = [c for p in py for c in proc_calls(p)]
         self.assertEqual([(f, name, arg) for f, _, name, arg in found], [("bifrost/build.py", "subprocess.run", "?"),      # P5: git, for the five measures and the stop bundle (build._git, the one call site; pinned below)
                           ("bifrost/decider.py", "subprocess.run", ["node", "decide.mjs"]), ("bifrost/decider.py", "subprocess.run", ["node", "--version"]),
+                          ("bifrost/qa_checks.py", "subprocess.run", "?"),      # P6 wiring: the clark scope and honesty scripts, one call site (qa_checks.subprocess_runner; tests inject a fake)
                           ("bifrost/tick_cli.py", "subprocess.run", "?"),      # P7 D2: the `dume` CLI, one call per request, only when the tick runs live (tick_cli.real_transport)
                           ("bifrost/xengine.py", "subprocess.Popen", ["node", "worker.mjs"])], found)      # P2: the decider's one call per decision and its Node version check
         self.assertEqual(re.findall(r"subprocess\.\w+\((.{0,40})", (ROOT / "bifrost" / "build.py").read_text()), ['["git", "-C", repo, *args], capture_outp'])      # P5: git and nothing else

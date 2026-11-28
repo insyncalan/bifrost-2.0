@@ -517,5 +517,203 @@ class P10Views(Case):
         self.assertIn("not checked", rb.lower())
 
 
+class D2D4Harden(Case):
+    """Tests added after a mutation sweep of the code that D2, D3 and D4 run: each pins a value a mutant of views_build, views_sidebyside or views_check left unchanged."""
+
+    def led(self, evs, name="s.db"):
+        """A small ledger through the gateway. evs: dicts with ticket, kind and optional body, stage, head, result, run_id, finished_ts, source, ts."""
+        from bifrost import dume
+        path = os.path.join(self.tmp.name, name)
+        gw = dume.Gateway(path, now=lambda: T0, backup=False, catch_up=False)
+        seqs = {}
+        for n, e in enumerate(evs):
+            e = dict(e)
+            t, kind, body = e.pop("ticket"), e.pop("kind"), e.pop("body", {})
+            seqs[t] = seqs.get(t, 0) + 1
+            env = {"ticket": t, "seq": seqs[t], "source": e.pop("source", "engine"), "source_id": f"{t}-{seqs[t]}", "event": dict({"kind": kind}, **body), "actor": "dume-bot", "role": "Engine",
+                   "ts": e.pop("ts", T0 - 50_000 + n * 10)}
+            env.update(e)
+            r = gw.append({k: v for k, v in env.items() if v is not None})
+            assert r["status"] == "accepted", r
+        gw.close()
+        return path
+
+    def test_release_row_closed_tagged_title_cut_and_gh_stage_come_from_the_stage_and_the_github_events(self):
+        db = self.led([
+            {"ticket": "4000", "kind": "TICKET_CREATED", "stage": 4, "body": {"title": "t" * 150}},
+            {"ticket": "4001", "kind": "TICKET_CREATED", "stage": 5},
+            {"ticket": "4002", "kind": "TICKET_CREATED", "stage": 6},
+            {"ticket": "4003", "kind": "TICKET_CREATED", "stage": 7},
+            {"ticket": "4004", "kind": "TICKET_CREATED", "stage": 1},
+            {"ticket": "4004", "kind": "PR_OPENED", "stage": 2, "source": "github"},
+            {"ticket": "4004", "kind": "PR_OPENED", "stage": 3, "source": "github"},
+            {"ticket": "4004", "kind": "TICKET_CREATED", "stage": 4}])
+        rows = self.rows(self.vb.build_release(db, now=T0))
+        self.assertEqual([rows[i]["closed"] for i in (4000, 4001, 4002, 4003)], [False, True, True, True])
+        self.assertEqual([rows[i]["tagged"] for i in (4000, 4001, 4002, 4003)], [False, False, True, False])      # 7 = Reverted after release is not tagged
+        self.assertEqual(rows[4000]["title"], "t" * 140)
+        self.assertEqual(rows[4004]["gh_stage"], 3)                                                              # the newest github event; the engine event at 4 does not count
+        self.assertIsNone(rows[4000]["gh_stage"])
+
+    def test_release_gh_stage_is_the_github_stage_and_none_for_a_row_with_only_engine_events(self):
+        rows = self.rows(self.vb.build_release(self.db, now=T0))
+        self.assertEqual([rows[3000 + i]["gh_stage"] for i in range(4)], [3, None, 3, None])
+
+    def test_the_views_carry_the_dubai_clock_and_are_written_world_readable(self):
+        rel, pan = self.vb.build_all(self.db, self.out, now=T0)
+        self.assertEqual((rel["asOf"], pan["asOf"]), ("15:06 Dubai", "15:06 Dubai"))
+        for f in ("release.json", "panel.json"):
+            self.assertEqual(os.stat(os.path.join(self.out, f)).st_mode & 0o777, 0o644)
+
+    def test_line_of_names_the_release_line_and_none_for_no_release(self):
+        self.assertEqual([self.vb.line_of(x) for x in ("1.2.0", "v1.3.4", "", None, "x")], ["1.2", "1.3", "none", "none", "none"])
+        db = self.led([{"ticket": "4100", "kind": "TICKET_CREATED", "stage": 0, "body": {"title": "no release"}}])
+        self.assertEqual(list(self.vb.build_release(db, now=T0)["rels"]), ["none"])
+
+    def test_the_panel_ci_lists_only_checks_on_the_current_head_newest_finish_first_then_run_id_and_keeps_read_apart(self):
+        old, fin = "c" * 40, T0 - 1000
+        db = self.led([
+            {"ticket": "5000", "kind": "TICKET_CREATED", "stage": 0},
+            {"ticket": "5000", "kind": "PR_OPENED", "stage": 3, "head": old, "body": {"pr": 7}},
+            {"ticket": "5000", "kind": "CI_RESULT", "head": old, "result": "pass", "body": {"check": "OldHeadOnly"}},
+            {"ticket": "5000", "kind": "PR_OPENED", "head": HEAD, "body": {"pr": 7}},
+            {"ticket": "5000", "kind": "CI_RESULT", "head": HEAD, "result": "pass", "run_id": "1", "finished_ts": fin, "body": {"check": "Tests passed"}},
+            {"ticket": "5000", "kind": "CI_RESULT", "head": HEAD, "result": "fail", "run_id": "1", "finished_ts": T0 - 2000, "body": {"check": "Tests passed"}},      # later event, earlier finish: loses
+            {"ticket": "5000", "kind": "CI_RESULT", "head": HEAD, "result": "pass", "run_id": "2", "finished_ts": T0 - 500, "body": {"check": "Scan"}},
+            {"ticket": "5000", "kind": "CI_RESULT", "head": HEAD, "result": "fail", "run_id": "1", "finished_ts": T0 - 500, "body": {"check": "Scan"}},                # same finish, lower run id, later event: loses
+            {"ticket": "5000", "kind": "CI_RESULT", "head": HEAD, "result": "pass", "finished_ts": T0 - 100, "body": {"check": "read"}}])
+        from bifrost import dume
+        sec = self.vb.build_panel(db, now=T0)["tickets"]["5000"]["sections"]
+        self.assertEqual([(x["check"], x["result"], x["head"]) for x in sec["ci"]], [("Scan", "pass", HEAD), ("Tests passed", "pass", HEAD)])
+        self.assertEqual(sec["ci"][1]["time"], dume.dubai(fin))
+        self.assertEqual((sec["read_on_head"]["check"], sec["read_on_head"]["result"], sec["read_on_head"]["time"]), ("READ", "pass", dume.dubai(T0 - 100)))
+
+    def test_a_required_read_that_never_ran_is_not_checked_in_read_on_head_and_in_the_gates_never_a_pass(self):
+        db = self.led([
+            {"ticket": "5001", "kind": "TICKET_CREATED", "stage": 0},
+            {"ticket": "5001", "kind": "PR_OPENED", "stage": 3, "head": HEAD, "body": {"pr": 8}},
+            {"ticket": "5001", "kind": "CI_RESULT", "head": HEAD, "result": "pass", "body": {"check": "Tests passed"}}])
+        t = self.vb.build_panel(db, now=T0, required=("READ",))["tickets"]["5001"]
+        self.assertEqual(t["sections"]["read_on_head"], "not checked")
+        self.assertEqual(t["reasons"]["read_on_head"], "no READ result recorded on head aaaaaaaa")
+        self.assertEqual(t["sections"]["gates"], [{"check": "READ", "result": "not checked", "head": HEAD, "time": None}])
+        self.assertEqual([x["check"] for x in t["sections"]["ci"]], ["Tests passed"])
+
+    def test_a_risk_event_adds_read_and_by_eye_to_the_required_gates(self):
+        db = self.led([
+            {"ticket": "5002", "kind": "TICKET_CREATED", "stage": 0},
+            {"ticket": "5002", "kind": "PR_OPENED", "stage": 3, "head": HEAD, "body": {"pr": 9}},
+            {"ticket": "5002", "kind": "RISK_RAISED"}])
+        g = self.vb.build_panel(db, now=T0, required=("Tests passed",))["tickets"]["5002"]["sections"]["gates"]
+        self.assertEqual([(x["check"], x["result"]) for x in g], [("Tests passed", "not checked"), ("READ", "not checked"), ("BY_EYE", "not checked")])
+        g = self.vb.build_panel(db, now=T0, required=("read",))["tickets"]["5002"]["sections"]["gates"]
+        self.assertEqual([x["check"] for x in g], ["READ", "BY_EYE"])                                          # a gate already named is not added twice
+
+    def test_time_in_stage_is_never_negative_and_history_keeps_the_last_20_moves(self):
+        evs = [{"ticket": "5003", "kind": "TICKET_CREATED", "stage": 1}] + [{"ticket": "5003", "kind": "PR_OPENED", "stage": 2 - n % 2} for n in range(24)]
+        db = self.led(evs)
+        t = self.vb.build_panel(db, now=T0 - 200_000)["tickets"]["5003"]["sections"]
+        self.assertEqual(t["time_in_stage"]["seconds"], 0)
+        h = self.vb.build_panel(db, now=T0)["tickets"]["5003"]["sections"]["history"]
+        self.assertEqual([m["seq"] for m in h], list(range(6, 26)))
+
+    def test_merge_state_is_the_newest_merge_event_and_board_status_the_mirror_record_with_the_newest_time(self):
+        db = self.led([
+            {"ticket": "5004", "kind": "TICKET_CREATED", "stage": 0},
+            {"ticket": "5004", "kind": "MERGE_QUEUED"},
+            {"ticket": "5004", "kind": "MERGED"},
+            {"ticket": "5004", "kind": "BOARD_MIRRORED", "source": "github", "body": {"field": "status", "value": "In QA", "written_ts": T0 - 300}},
+            {"ticket": "5004", "kind": "BOARD_MIRRORED", "source": "github", "body": {"field": "release", "value": "1.2.0", "written_ts": T0 - 100}}])
+        from bifrost import dume
+        s = self.vb.build_panel(db, now=T0)["tickets"]["5004"]["sections"]
+        self.assertEqual((s["merge_state"]["event"], s["merge_state"]["seq"]), ("MERGED", 3))
+        self.assertEqual(s["board_status"], {"status": "In QA", "release": "1.2.0", "time": dume.dubai(T0 - 100), "source": "github"})
+
+    def test_views_build_command_prints_the_number_of_rows_written_and_the_usage_line_exactly(self):
+        out = os.path.join(self.tmp.name, "cmd")
+        p = subprocess.run([sys.executable, str(ENGINE / "tower" / "views_build.py"), "--db", self.db, "--out", out], capture_output=True, text=True, timeout=60)
+        self.assertEqual((p.returncode, p.stdout), (0, "views_build: 22 rows written to %s\n" % out))
+        p = subprocess.run([sys.executable, str(ENGINE / "tower" / "views_build.py")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.stdout, "usage: views_build.py --db LEDGER.db --out DIR [--required a,b] [--side-by-side OLD_release.json [--rows N]]\n")
+
+    # ---- views_check (the new source) ----
+    def check(self, now, views=None):
+        lines = []
+        rc = self.vc.main_new(["--db", self.db, "--views", views or self.out], now=now, out=lines.append)
+        return rc, lines
+
+    def test_views_check_a_view_exactly_600_s_old_is_ok_and_601_s_is_a_fail_naming_the_limit(self):
+        self.vb.build_all(self.db, self.out, now=T0)
+        self.assertEqual(self.check(T0 + 600)[0], 0)
+        rc, lines = self.check(T0 + 601)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any(x.startswith("release") and "FAIL" in x and "age 601 older than 600 s" in x for x in lines), lines)
+
+    def test_views_check_without_db_or_views_prints_the_usage_and_exits_1(self):
+        lines = []
+        self.assertEqual(self.vc.main_new([], out=lines.append), 1)
+        self.assertEqual(lines, ["usage: views_check.py --db LEDGER.db --views DIR"])
+        lines = []
+        self.assertEqual(self.vc.main_new(["--db", self.db], out=lines.append), 1)
+        self.assertEqual(lines, ["usage: views_check.py --db LEDGER.db --views DIR"])
+
+    def test_views_check_on_a_ledger_without_a_ticket_is_not_checked_never_a_pass(self):
+        self.db = self.led([])
+        self.vb.build_all(self.db, self.out, now=T0)
+        rc, lines = self.check(T0 + 5)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any(x.startswith("ledger_tickets") and "NOT_CHECKED" in x for x in lines), lines)
+
+    def test_views_check_names_at_most_8_differing_rows_and_counts_them_all(self):
+        self.vb.build_all(self.db, self.out, now=T0)
+        p = Path(self.out) / "release.json"
+        doc = json.loads(p.read_text())
+        for i in range(3000, 3009):
+            self.rows(doc)[i]["owner"] = "x"
+        p.write_text(json.dumps(doc))
+        rc, lines = self.check(T0 + 5)
+        self.assertEqual(rc, 1)
+        line = [x for x in lines if x.startswith("release_vs_ledger")][0]
+        self.assertIn("rows that differ: 9 %s" % [str(i) for i in range(3000, 3008)], line)
+
+    def test_views_check_fails_when_the_panel_differs_from_the_ledger_and_names_the_ticket(self):
+        self.vb.build_all(self.db, self.out, now=T0)
+        p = Path(self.out) / "panel.json"
+        doc = json.loads(p.read_text())
+        doc["tickets"]["3004"]["stage"] = 1
+        p.write_text(json.dumps(doc))
+        rc, lines = self.check(T0 + 5)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any(x.startswith("panel_vs_ledger") and "FAIL" in x and "tickets that differ: 1 ['3004']" in x for x in lines), lines)
+
+    def test_views_check_an_unreadable_panel_file_is_a_fail_missing_or_unreadable(self):
+        self.vb.build_all(self.db, self.out, now=T0)
+        (Path(self.out) / "panel.json").write_text("not json")
+        rc, lines = self.check(T0 + 5)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any(x.startswith("panel ") and "FAIL" in x and "missing or unreadable" in x for x in lines), lines)
+
+    def test_views_check_builds_the_panel_with_the_gates_the_panel_file_was_built_with(self):
+        self.vb.build_all(self.db, self.out, now=T0, required=("Tests passed", "nocards"))
+        rc, lines = self.check(T0 + 5)
+        self.assertEqual(rc, 0, lines)
+
+    def test_views_check_a_ledger_that_cannot_be_read_is_one_vs_ledger_not_checked_line(self):
+        self.vb.build_all(self.db, self.out, now=T0)
+        lines = []
+        rc = self.vc.main_new(["--db", self.db + ".missing", "--views", self.out], now=T0 + 5, out=lines.append)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len([x for x in lines if x.startswith("vs_ledger") and "NOT_CHECKED" in x]), 1, lines)
+
+    def test_view_age_uses_the_file_time_when_the_at_is_not_an_epoch_and_never_goes_below_0(self):
+        p = Path(self.out) / "v.json"
+        p.write_text("{}")
+        m = os.path.getmtime(p)
+        self.assertEqual(self.vc.view_age(str(p), {"at": 5}, m + 7), 7)
+        self.assertEqual(self.vc.view_age(str(p), {"at": m + 1000}, m), 0)
+        self.assertEqual(self.vc.view_age(str(p), {}, m - 50), 0)
+        self.assertIsNone(self.vc.view_age(str(p) + ".gone", {}, m))
+
+
 if __name__ == "__main__":
     unittest.main()

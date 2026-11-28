@@ -3,6 +3,13 @@
   python3 engine/tools/cutover_day.py b3-copy LEDGER.db --work DIR [--run]
   python3 engine/tools/cutover_day.py b5-check LEDGER.db --count-file FILE --work DIR [--run]
   python3 engine/tools/cutover_day.py rollback-put-back --kept DIR --target SCRATCH.db --work DIR [--ledger LIVE.db] [--run]
+  python3 engine/tools/cutover_day.py c1-check [--flag PAUSE_FLAG_FILE] [--cron-text CRONTAB_TEXT_FILE]
+  python3 engine/tools/cutover_day.py c4-check LEDGER.db --cron-text CRONTAB_TEXT_FILE --keeper-pattern TEXT
+
+c1-check and c4-check (steps C1 and C4) are READ-ONLY and take no --work and no --run: they read the files named (a crontab saved as text; the real crontab is never
+read) and write nothing. c1-check: stopped (exit 0) when the flag file is there, or the text has no active (not commented) line for bifrost.tick and bifrost.hourly;
+exit 1 when either is still active or the flag is absent and no text is given. c4-check: the ledger file is writable (os.access W_OK) and an active line holding
+--keeper-pattern is in the text (the docs name no Keeper cron line or pause flag: both are arguments). Exit 2 on a bad argument or a missing file.
 
 DRY by default: without --run each prints what it would do and writes nothing. With --run it writes only under --work. There is no --apply: the import (B4) is
 not here. The ledger named is only read (copied); every dume command runs on a copy inside --work, and rollback-put-back overwrites only a --target inside --work.
@@ -255,6 +262,55 @@ def rollback_put_back(a):
     return 1 if "FAIL" in results else 2 if "NOT CHECKED" in results else 0
 
 
+CLOCK = ("bifrost.tick", "bifrost.hourly")
+
+
+def _active_lines(path):
+    """the crontab text file's lines that are not blank and not commented out; a file that cannot be read is Refused"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeError) as e:
+        raise Refused(f"the crontab text file {path} cannot be read: {type(e).__name__}") from None
+    return [l for l in (x.strip() for x in lines) if l and not l.startswith("#")]
+
+
+def c1_check(a):
+    if not a.flag and not a.cron_text:
+        raise Refused("name a pause flag (--flag) or a crontab text file (--cron-text)")
+    active = None if not a.cron_text else _active_lines(a.cron_text)
+    if a.flag and os.path.isfile(a.flag):
+        print(f"OK C1 stopped: the pause flag {a.flag} is there")
+        return 0
+    if active is None:
+        print(f"FAIL C1 not stopped: the pause flag {a.flag} is not there and no crontab text was given")
+        return 1
+    running = [n for n in CLOCK if any(n in l for l in active)]
+    if running:
+        print(f"FAIL C1 not stopped: an active cron line is still there for {', '.join(running)}")
+        return 1
+    print(f"OK C1 stopped: no active cron line for {' or '.join(CLOCK)} in {a.cron_text}")
+    return 0
+
+
+def c4_check(a):
+    if not a.keeper_pattern:
+        raise Refused("--keeper-pattern must name text that is in the Keeper cron line (the docs do not name the line)")
+    if not os.path.isfile(a.ledger):
+        raise Refused(f"the ledger file {a.ledger} is not there")
+    active = _active_lines(a.cron_text)
+    fails = []
+    if not os.access(a.ledger, os.W_OK):
+        fails.append(f"the old ledger {a.ledger} is not writable")
+    if not any(a.keeper_pattern in l for l in active):
+        fails.append(f"the Keeper cron line ({a.keeper_pattern}) is missing or commented out in {a.cron_text}")
+    if fails:
+        print("FAIL C4: " + "; ".join(fails))
+        return 1
+    print(f"OK C4: the old ledger is writable and the Keeper cron line ({a.keeper_pattern}) is active")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="P11 live steps B3, B5, C2-C3: dry by default, writes only under --work")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -272,6 +328,15 @@ def main(argv=None):
         p.add_argument("--work", required=True, help="scratch folder: the only place written")
         p.add_argument("--run", action="store_true", help="do it (into --work); without it, print the plan only")
         p.add_argument("--python", default=sys.executable, help="interpreter for the dume commands")
+    p = sub.add_parser("c1-check")
+    p.set_defaults(fn=c1_check)
+    p.add_argument("--flag", help="the pause flag file: stopped when it is there")
+    p.add_argument("--cron-text", help="the crontab saved as a text file (never the real crontab)")
+    p = sub.add_parser("c4-check")
+    p.set_defaults(fn=c4_check)
+    p.add_argument("ledger", help="the old ledger file (only checked, not opened)")
+    p.add_argument("--cron-text", required=True, help="the crontab saved as a text file")
+    p.add_argument("--keeper-pattern", required=True, help="text in the Keeper cron line")
     try:
         a = ap.parse_args(argv)
     except SystemExit as e:

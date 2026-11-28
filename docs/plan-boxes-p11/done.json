@@ -8,8 +8,14 @@
    "what": "P11-02 rebuild the ledger: the rebuild command makes a NEW ledger file from the event log of a fixture, equal to the original state table, and leaves the input alone",
    "command": "cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_rebuild_makes_a_new_file_equal_to_the_original_state_and_leaves_the_input_alone",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "0b7ee82 (bifrost-2.0 main, #184 in)",
+    "at": "27-11-2026 22:25 Dubai",
+    "output": "python3 -m unittest tests.test_p11_a4_ledger_checks -k test_rebuild_makes_a_new_file_equal_to_the_original_state_and_leaves_the_input_alone: Ran 1 test in 0.202s OK (loadgate -p 70, engine/)",
+    "limit": "Rebuild on a FIXTURE ledger only (3 tickets, 9 events): state rows, event count and checksum equal, input bytes unchanged. NOT a rebuild of the real new ledger after the import (needs the import code, PR 8, held). The note of the item still holds: the command line form without --out and the exit code as its own process are not pinned here.",
+    "by": "checker (not the builder)"
+   },
    "note": "pins only the rebuild tool (bifrost/ledger_check.py rebuild) on a fixture ledger; it does not pin a rebuild of the live new ledger after the import (that needs the import code, PR 8, held)"
   },
   {
@@ -56,8 +62,14 @@
    "what": "P11 step A4 rebuild: the rebuild makes a new ledger file from the events of a fixture, with the same state row for every ticket, the same event count and the same checksum as the original, and leaves the input alone",
    "command": "cd engine && python3 -m unittest tests.test_p11_a4_ledger_checks -k test_rebuild_makes_a_new_file_equal_to_the_original_state_and_leaves_the_input_alone",
    "expected": "Ran 1 test, OK",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "0b7ee82 (bifrost-2.0 main, #184 in)",
+    "at": "27-11-2026 22:25 Dubai",
+    "output": "python3 -m unittest tests.test_p11_a4_ledger_checks -k test_rebuild_makes_a_new_file_equal_to_the_original_state_and_leaves_the_input_alone: Ran 1 test in 0.202s OK (loadgate -p 70, engine/)",
+    "limit": "Rebuild on a FIXTURE ledger only (3 tickets, 9 events): state rows, event count and checksum equal, input bytes unchanged. NOT a rebuild of the real new ledger after the import (needs the import code, PR 8, held). The note of the item still holds: the command line form without --out and the exit code as its own process are not pinned here.",
+    "by": "checker (not the builder)"
+   },
    "note": "pins the rebuild tool called as a function with an output file on a fixture of 3 tickets and 9 events (code 0, state rows, event count, checksum, input bytes); it does not pin the exit code of the command line form without --out (the dry rebuild of steps.md A4, tests.test_p11_a4_ledger_checks test_the_command_with_out_and_without checks code 0 in the same process) nor the exit code of the command as its own process, and not a rebuild of the real new ledger after the import"
   },
   {

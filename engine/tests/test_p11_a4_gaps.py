@@ -5,8 +5,10 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ENGINE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ENGINE))
@@ -173,6 +175,78 @@ class RebuildGaps(Fixture):
         for target in (self.db, os.path.join(self.dir.name, "nodir", "x.db")):
             ledger_check.rebuild(self.db, target)
         self.assertEqual(sorted(os.listdir(self.dir.name)), names)
+
+
+class PinnedSurvivors(Fixture):
+    def test_a_missing_seq_1_is_a_gap_of_its_own(self):
+        p, con = self.crafted()
+        con.execute("DELETE FROM event_log WHERE ticket='300' AND seq = 1")            # 300 now has seq 2, 3, 4: it starts at 2
+        con.commit()
+        con.close()
+        r = ledger_check.selfcheck(p)
+        self.assertEqual(r["code"], 1, r)
+        self.assertEqual(r["gaps"], [{"ticket": "300", "missing": [1]}], r)
+        self.assertIn("gap: ticket 300 misses seq 1", r["lines"])
+        self.assertEqual(run(p, "selfcheck")[0], 1)
+
+    def _scratch_spy(self):
+        """Records every scratch folder rebuild makes: (path, still there at the end of the call is checked by the caller)."""
+        made, real = [], tempfile.TemporaryDirectory
+
+        def spy(*a, **k):
+            d = real(*a, **k)
+            made.append(d.name)
+            return d
+        return made, mock.patch.object(ledger_check.tempfile, "TemporaryDirectory", spy)
+
+    def test_the_scratch_folder_is_made_beside_out_and_is_gone_after_success(self):
+        outdir = os.path.join(self.dir.name, "outdir")
+        os.mkdir(outdir)
+        out = os.path.join(outdir, "new.db")
+        made, patch = self._scratch_spy()
+        with patch:
+            r = ledger_check.rebuild(self.db, out)
+        self.assertEqual(r["code"], 0, r)
+        self.assertEqual(len(made), 1, made)
+        self.assertEqual(os.path.dirname(made[0]), outdir)                              # beside --out, not in the system temp folder
+        self.assertFalse(os.path.exists(made[0]))
+        self.assertEqual(os.listdir(outdir), ["new.db"])
+
+    def test_no_scratch_folder_is_left_after_a_refused_rebuild_with_out(self):
+        outdir = os.path.join(self.dir.name, "outdir")
+        os.mkdir(outdir)
+        p, con = self.crafted("gap.db")
+        con.execute("DELETE FROM event_log WHERE ticket='300' AND seq = 2")            # a gap: the rebuild is refused
+        con.commit()
+        con.close()
+        made, patch = self._scratch_spy()
+        with patch:
+            r = ledger_check.rebuild(p, os.path.join(outdir, "new.db"))
+            r2 = ledger_check.rebuild(self.db, os.path.join(self.dir.name, "nodir", "x.db"))
+        self.assertEqual((r["code"], r2["code"]), (1, 2), (r, r2))
+        self.assertEqual(os.listdir(outdir), [])
+        for d in made:
+            self.assertFalse(os.path.exists(d), d)
+
+    def test_a_dry_rebuild_scratch_is_gone_too(self):
+        made, patch = self._scratch_spy()
+        with patch:
+            self.assertEqual(ledger_check.rebuild(self.db)["code"], 0)
+        self.assertEqual(len(made), 1, made)
+        self.assertFalse(os.path.exists(made[0]))
+
+    def test_the_migration_count_in_the_one_line_is_the_whole_count(self):
+        p = os.path.join(self.dir.name, "empty.db")
+        dume.Gateway(p).close()
+        con = raw(p)
+        try:
+            n = con.execute("SELECT count(*) FROM schema_migrations").fetchone()[0]
+        finally:
+            con.close()
+        self.assertEqual(n, 8)                                                          # the migrations the ledger carries today
+        code, out, _ = run(p, "selfcheck")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, "self-check: 0 event(s), 0 ticket(s), 0 state row(s), schema 0008_ledger_gateway.sql (8 migration(s))\n")
 
 
 if __name__ == "__main__":

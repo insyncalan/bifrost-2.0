@@ -126,16 +126,26 @@
    "what": "corrects D6 (its text said no command yet): release rows carry owner / pr / release from the events the real writers make, and a seeded row's pr reaches its view row; D6 stays as written, to be marked superseded",
    "command": "cd engine && python3 -m unittest tests.test_p10_d6_release_pr tests.test_p10_d6_seed_fields",
    "expected": "OK, 0 failures, 0 errors, Ran 12 tests (6 + 6). LIMIT: the writers' real shapes (cli plan, collector envelope, seed) are used, not a copy of the tower's real ledger; a row with no such event says not checked",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+      "head": "77ceb79c",
+      "at": "28-11-2026 09:33 Dubai",
+      "output": "Ran 12 tests (6 + 6), OK, as printed; checked by a non-builder, command run alone",
+      "reason": "LIMIT: the writers' real shapes (cli plan, collector envelope, seed) are used, not a copy of the tower's real ledger; a row with no such event says not checked"
+    }
   },
   {
    "id": "D7b",
    "what": "corrects D7 (its text said no mirror executor): the board_status section is filled from the mirror's record (BOARD_MIRRORED), written by the mirror executor; D7 stays as written, to be marked superseded",
    "command": "cd engine && python3 -m unittest tests.test_p10_board_mirror tests.test_p10_d7_mirror_executor",
    "expected": "OK, 0 failures, 0 errors, Ran 63 tests (10 + 53). LIMIT: a fake transport, no network and no real board write; the live mirror run is not covered",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": {
+      "head": "77ceb79c",
+      "at": "28-11-2026 09:33 Dubai",
+      "output": "Ran 63 tests (10 + 53), OK, as printed; checked by a non-builder, command run alone",
+      "reason": "LIMIT: a fake transport, no network and no real board write; the live mirror run is not covered"
+    }
   }
  ]
 }
