@@ -44,6 +44,23 @@ class P502Gaps(unittest.TestCase):
         self.assertEqual(whys(self.check(queue=tie)), [("queue_order", "the top of the queue is 99, not 1712")])
         self.assertEqual(self.check(queue=tie[:2])["result"], "pass")
 
+    def test_queue_order_compares_ticket_numbers_as_numbers_and_ids_of_either_type_as_the_same_ticket(self):
+        q = [{"id": 10, "priority": "P1", "release": "1.4"}, {"id": 9, "priority": "P1", "release": "1.4"}]
+        self.assertEqual(whys(self.check(id=10, queue=q)), [("queue_order", "the top of the queue is 9, not 10")])
+        self.assertEqual(self.check(id=9, queue=q)["result"], "pass")
+        self.assertEqual(self.check(id="9", queue=q)["result"], "pass")
+        q = [{"id": "10", "priority": "P1", "release": "1.4"}, {"id": "9", "priority": "P1", "release": "1.4"}]
+        self.assertEqual(self.check(id=9, queue=q)["result"], "pass")
+
+    def test_an_empty_merged_list_is_a_wait_for_every_dependency_and_a_merged_list_not_read_is_not_checked(self):
+        self.assertEqual(whys(self.check(merged=[])), [("dependencies", "not merged yet: 1700")])
+        self.assertEqual(whys(self.check(merged=None)), [("dependencies", "not checked: the merged tickets were not read")])
+        self.assertEqual(self.check(depends_on=[], merged=[])["result"], "pass")
+
+    def test_the_lint_not_run_text_joins_both_causes_with_a_semicolon_and_a_space(self):
+        got = self.check(ready_since=T0 - 8 * DAY, files=["src/b.py", "src/a.py"], main_changed=["src/b.py", "src/a.py"], lint=None, in_flight=[])
+        self.assertEqual(whys(got), [("freshness", "not checked: the Ready lint is due again (more than 7 days in Ready for Build; changed on main: src/a.py, src/b.py) and did not run")])
+
     def test_a_lower_priority_number_wins_even_over_an_older_release(self):
         q = [{"id": "1712", "priority": "P1", "release": "1.1"}, {"id": "1713", "priority": "P0", "release": "1.9"}]
         self.assertEqual(whys(self.check(queue=q)), [("queue_order", "the top of the queue is 1713, not 1712")])
