@@ -156,7 +156,7 @@ New:
 - [ ] P12-10 the load gate does not force starts outside a release.
 - [ ] P12-11 PR size logged, never blocks.
 - [ ] P12-12 **CI:** on each PR push only the named tests (fast job first) and the affected tests, on the newest Python plus the 3.9 compile check (no 3.9 shards).
-- [ ] P12-13 the full Ubuntu suite only in Mergify's combined run.
+- [ ] P12-13 the full Ubuntu suite runs in Mergify's combined run (the merge queue) and in the nightly, on release lines, on guarded files and on request; an ordinary pull request runs the cheap path (as built).
 - [ ] P12-14 **no Tests run on push to main**.
 - [ ] P12-15 the nightly in its own concurrency group (never cancelled) refreshes shard_times.txt.
 - [ ] P12-16 a named test that flakes twice is quarantined and filed as Tech Debt - Priority.
@@ -215,10 +215,10 @@ Done boxes:
 Goal: merges only through the queue; Rework lane with limits.
 - [ ] P7-01 Reused: Mergify (approved 24-11), TOWER dume_consumer label ops.
 New:
-- [ ] P7-02 `queue` label ordered by the engine, added by Dum-E.
+- [x] P7-02 `queue` label ordered by the engine, added by Dum-E.
 - [ ] P7-03 Mergify combined CI run = the full Ubuntu suite and the scan, once (Mac non-blocking).
 - [ ] P7-04 Mergify merges exactly the sha it tested.
-- [ ] P7-05 MERGE_FAILED → Rework.
+- [x] P7-05 MERGE_FAILED → Rework.
 - [ ] P7-06 Rework touches only PR files, test-honesty again, CI on the fixed head, read of the fix diff only.
 - [ ] P7-07 FEATURE_CHANGE_NEEDED → hold until Wanda or Alan decides (back to build lead, or a new Backlog ticket).
 - [ ] P7-08 24 h → Jarvis.
