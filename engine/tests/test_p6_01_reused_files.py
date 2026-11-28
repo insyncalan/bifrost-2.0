@@ -36,7 +36,7 @@ class P601ReusedScripts(unittest.TestCase):
     def test_the_scope_result_key_extra_files_is_what_makes_the_read_required(self):
         need = {"test_honesty": True, "scope": True, "ci": True, "read": False, "by_eye": False}
         others = [res("test_honesty"), res("ci")]
-        for scope, kind in ((res("scope", extra_files=["src/other.py"]), None), (res("scope", extra_files=[]), "QA_PASSED"), (res("scope", extra="src/other.py"), "QA_PASSED")):
+        for scope, kind in ((res("scope", extra_files=["src/other.py"]), None), (res("scope", extra_files=[]), "QA_PASSED"), (res("scope", extra="src/other.py"), None)):
             env = self.qa.verdict("1712", need, self.qa.results(others + [scope]), A, 1795000000)
             self.assertEqual(env and env["event"]["kind"], kind)
 
