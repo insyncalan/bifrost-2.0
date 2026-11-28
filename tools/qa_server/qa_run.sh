@@ -41,6 +41,28 @@ for m in $MODS; do
   ( cd "$DIR/engine" && bash "$GATE" -p 70 env PYTHONPATH=. python3 -m unittest discover -s tests -t tests -p "$m.py" ) > "$OUT/$m.log" 2>&1; rc=$?
   if [ $rc -eq 75 ]; then NOTCHK+=("tests:$m"); elif [ $rc -ne 0 ]; then FAILED+=("tests:$m"); fi      # 75 = the load gate did not start it (over the gate): not checked, never a pass and never a test failure
 done
+# pre-CI (W5-7): tools/pre_ci.py of the BASE (a PR cannot edit its own checker; PRE_CI_FROM=<dir holding tools/pre_ci.py> overrides): six steps, one JSON line, FAIL <step> lines last.
+# facts: head, base_sha and the ticket's named tests ("tests/<file>.py::<name>", one per line in $QA_NAMED, default $RUNS/named/<ref>.txt). Exit 0 pass, 1 = a step failed
+# (-> QA_FAILED pre_ci:<steps>), anything else = not checked (-> NOT_CHECKED pre_ci). No pre_ci.py at the base: not run, said in the line, never a pass.
+PRE=none; PRECI_DIR=${PRE_CI_FROM:-}
+if [ -z "$PRECI_DIR" ] && git -C "$DIR" cat-file -e "$BASE:tools/pre_ci.py" 2>/dev/null; then
+  BW=$OUT/base-tree; rm -rf "$BW"; git -C "$DIR" worktree prune; git -C "$DIR" worktree add -q --detach "$BW" "$BASE" >/dev/null 2>&1 && PRECI_DIR=$BW
+fi
+if [ -n "$PRECI_DIR" ] && [ -f "$PRECI_DIR/tools/pre_ci.py" ]; then
+  NAMED=${QA_NAMED:-$RUNS/named/$REF.txt}
+  python3 -I - "$OUT/pre_ci_facts.json" "$HEAD" "$BASE" "$NAMED" <<'PY'
+import json, os, sys
+out, head, base, named = sys.argv[1:5]
+tests = [l.strip() for l in open(named)] if os.path.isfile(named) else []
+json.dump({"head": head, "base_sha": base, "named_tests": [t for t in tests if t]}, open(out, "w"))
+PY
+  python3 "$PRECI_DIR/tools/pre_ci.py" "$OUT/pre_ci_facts.json" --repo "$DIR" --gate "$GATE" > "$OUT/pre_ci.out" 2> "$OUT/pre_ci.err"; pc=$?
+  case $pc in
+    0) PRE=pass;;
+    1) PRE=fail; FAILED+=("pre_ci:$(grep '^FAIL ' "$OUT/pre_ci.out" | awk '{print $2}' | paste -sd, -)");;
+    *) PRE=not_checked; NOTCHK+=(pre_ci);;
+  esac
+fi
 # CI intake (PR runs only): the Actions API jobs of the newest run on this exact head -> $OUT/ci_runs.json [{name,status,conclusion}] and $OUT/ci.txt pass|fail|not_checked.
 # (the checks API is 403 for this token; the Actions API answers). Mac and mergify jobs are ignored, skipped jobs count for nothing, a job not finished = not checked.
 CI=none
@@ -64,6 +86,6 @@ PY
 fi
 if [ ${#FAILED[@]} -gt 0 ]; then V=QA_FAILED; X=1; WHAT=${FAILED[*]}
 elif printf '%s\n' "${NOTCHK[@]:-}" | grep -qv '^note:\|^$'; then V=NOT_CHECKED; X=2; WHAT=${NOTCHK[*]}
-else V=PASS; X=0; if [ "$CI" = pass ]; then CIW="ci pass"; else CIW="CI not run (local)"; fi; WHAT="honesty ok; tests: ${MODS:-none changed} ok; $CIW; scope/read/by-eye NOT RUN here"; fi
+else V=PASS; X=0; if [ "$CI" = pass ]; then CIW="ci pass"; else CIW="CI not run (local)"; fi; if [ "$PRE" = pass ]; then PW="pre-CI pass"; else PW="pre-CI NOT RUN"; fi; WHAT="honesty ok; tests: ${MODS:-none changed} ok; $PW; $CIW; scope/read/by-eye NOT RUN here"; fi
 echo "QA $REF $H8 $V $WHAT" | tee "$OUT/verdict.txt"
 exit $X
