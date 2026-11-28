@@ -41,6 +41,16 @@ def _read(path):
         return f.read()
 
 
+def _has_time_line(text):
+    """The weakest safe rule: at least one line `<name> <seconds>` (the reader, dev/run_tests.py shard_weights of the code repo, splits at the first space, skips names
+    starting with #, and takes seconds that fullmatch \\d+(\\.\\d+)?). Other lines are skipped by that reader too, so they are not refused here."""
+    for ln in text.splitlines():
+        name, _, secs = ln.partition(" ")
+        if name and not name.startswith("#") and re.fullmatch(r"\d+(\.\d+)?", secs.strip()):
+            return True
+    return False
+
+
 def shard_times_pr(request, read_file=_read, write_file=_write, repo="code", by="", root=ARTIFACT_ROOT, workflow="tests.yml", artifact="shard-times"):
     sent = []
     out = {"result": "", "run_id": None, "branch": None, "pr": None, "conclusion": None, "sent": sent}
@@ -71,8 +81,11 @@ def shard_times_pr(request, read_file=_read, write_file=_write, repo="code", by=
     if "shard_times.txt" not in [f.get("name") for f in (res.get("detail") or {}).get("files") or []]:
         return stop("not run", "artifact %s of run %d holds no shard_times.txt" % (artifact, rid))
     src = dest + "/shard_times.txt"
-    if not read_file(src).strip():
+    text = read_file(src)
+    if not text.strip():
         return stop("not run", "shard_times.txt of run %d is empty" % rid)
+    if not _has_time_line(text):
+        return stop("not run", "shard_times.txt of run %d has no line \"<test file> <seconds>\"" % rid)
     res = ask("pr.search", {"query": branch, "state": "all"})
     if not _ok(res):
         return stop("failed", _why(res) or "pr.search %s" % res.get("status"))
@@ -174,7 +187,7 @@ def _shard_times(a, request, read_file, write_file):
             return res
     try:
         got = shard_times_pr(ask, read_file=read_file, write_file=write_file, repo=a.repo, by=a.requester)
-    except OSError as e:
+    except (OSError, ValueError) as e:   # ValueError holds UnicodeDecodeError: a file that is not UTF-8
         print("not checked: %s: %s" % (type(e).__name__, e), file=sys.stderr)
         return 2
     print("shard-times: %s run %s branch %s pr %s%s" % (got["result"], got["run_id"], got["branch"], ("#%s" % got["pr"]) if got["pr"] else "-", (" (%s)" % got["why"]) if got.get("why") else ""))
