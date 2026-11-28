@@ -278,8 +278,8 @@ Each step adds a row, a field or a small function. Nothing existing is edited ex
 4. Count QA fails as a Build round (`build.py:26` `ROUND_KINDS` plus `QA_FAILED`), and move the cap 3 and the other caps (READ 2, merge refusals 2) into the sweep or qa rules file.
 5. Rows for events the old gates voided and the new list lacks: PR closed unmerged, scope change, body change on Merged and Released (flag `done_check_void`), identical patch, issue reopened, release pulled back.
 6. A close row and a closed state (superseded, duplicate, not planned, shipped) with late facts waiting (Table 1 Section 6, close row).
-7. Replay tolerance (`fold`): decide with the owner whether `rebuild` must let an accepted event through after a rule change.
-8. Optional, each needs a ruling first: circuit breaker, cut-stuck alert (6 h), `waiting_on` and `stalled` work-states, rules version stored with each event.
+7. Replay tolerance (`fold`): ruled yes by the Product Manager 28-11 05:53: `rebuild` lets an accepted event through after a rule change.
+8. Optional items, ruled by the Product Manager 28-11 05:53: circuit breaker no (stays OFF; deleting it is the owner's plan item 6), cut-stuck alert (6 h) yes (alert only, never stops a cut), `waiting_on` yes, `stalled` and `done_pending_check` stay as on main (nothing new), rules version stored with each event yes.
 9. Port or retire the operator commands `correct, unpin, own, release, setpr, dispose, verdict, sizereason` (`cli.py:29`).
 
 Then `views_build.py` and `cli.py` must stop importing the old modules (Section below) before 18b.
