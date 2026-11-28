@@ -2,6 +2,7 @@
 (engine/tools/mismatch_report.py). The result is the plain dict the tool documents (imported, duplicate, rejected, skipped, mismatches, rebuilt_equal); the tests
 build it by hand, so nothing here imports or names the module that produces it. One test per behaviour of Done (a) of the row."""
 import hashlib
+import os
 import sqlite3
 import sys
 import tempfile
@@ -112,6 +113,99 @@ class ReportFile(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), [path.name], "only the report file is in the report folder")
         self.assertEqual(path.name, "mismatch-report.txt")
         self.assertEqual(targets, [], "the tool opens no database")
+
+    def test_7_2_a_second_write_replaces_the_file_it_does_not_append(self):
+        first = result(n_mismatch=3, n_skipped=2)
+        second = result(n_imported=1, n_duplicate=0, n_rejected=0)
+        self.tool.write(first, 14, self.out)
+        path = self.tool.write(second, 1, self.out)
+        want = b"rows_read=1 compared=1 imported=1 duplicate=0 rejected=0 skipped=0 mismatches=0 rebuilt_equal=True\n"
+        self.assertEqual(path.read_bytes(), want, "the file is the second write only")
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["mismatch-report.txt"], "no backup file")
+
+    def test_7_2_non_ascii_text_is_written_as_utf_8_bytes(self):
+        res = result()
+        res["mismatches"] = [(9001, "title", "caf\u00e9 \u65e5\u672c", "\U0001f600")]
+        res["skipped"] = [(9201, "r\u00e9sum\u00e9 \u65e5\u672c \U0001f600")]
+        path = self.tool.write(res, 13, self.out)
+        want = ("rows_read=13 compared=12 imported=7 duplicate=2 rejected=3 skipped=1 mismatches=1 rebuilt_equal=True\n"
+                "MISMATCH row=9001 field=title old='caf\u00e9 \u65e5\u672c' new='\U0001f600'\n"
+                "SKIPPED row=9201 reason=r\u00e9sum\u00e9 \u65e5\u672c \U0001f600\n").encode("utf-8")
+        self.assertEqual(path.read_bytes(), want, "the bytes on disk are UTF-8, whatever the locale")
+
+    def test_7_2_an_old_or_new_value_whose_repr_has_a_line_break_cannot_forge_a_line(self):
+        class Odd:
+            def __repr__(self):
+                return "Odd(\nMISMATCH row=1)"
+        res = result()
+        res["mismatches"] = [(9001, "stage", Odd(), Odd())]
+        lines = self.lines_of(res)
+        self.assertEqual(lines[1:], ["MISMATCH row=9001 field=stage old=Odd( MISMATCH row=1) new=Odd( MISMATCH row=1)"])
+
+    def test_7_2_a_value_with_a_line_break_cannot_forge_a_line(self):
+        res = result(n_skipped=1)
+        res["mismatches"] = [("9001\nMISMATCH row=1", "x\nMISMATCH row=2 field=y old=0 new=1", "o\nld", "n\r\new")]
+        res["skipped"] = [("9201\nSKIPPED row=7 reason=forged", "a\nb")]
+        lines = self.lines_of(res, 13)
+        self.assertEqual(len(lines), 1 + 1 + 1, "count line + n_mismatch + n_skipped, nothing more")
+        self.assertEqual(lines[1], "MISMATCH row=9001 MISMATCH row=1 field=x MISMATCH row=2 field=y old=0 new=1 old='o\\nld' new='n\\r\\new'")
+        self.assertEqual(lines[2], "SKIPPED row=9201 SKIPPED row=7 reason=forged reason=a b")
+
+    def test_7_2_a_text_that_cannot_be_utf_8_is_refused_and_the_old_report_stays_byte_identical(self):
+        self.tool.write(result(n_mismatch=2), 12, self.out)
+        before = (self.out / "mismatch-report.txt").read_bytes()
+        res = result(n_skipped=1, reason="bad \ud800 surrogate")
+        with self.assertRaises(UnicodeEncodeError):
+            self.tool.write(res, 13, self.out)
+        self.assertEqual((self.out / "mismatch-report.txt").read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["mismatch-report.txt"], "no temp file left behind")
+
+    def test_7_2_a_failed_move_leaves_the_old_report_and_no_temp_file(self):
+        self.tool.write(result(n_mismatch=2), 12, self.out)
+        before = (self.out / "mismatch-report.txt").read_bytes()
+        real = os.replace
+
+        def boom(*a, **k):
+            raise OSError("no move")
+        os.replace = boom
+        try:
+            with self.assertRaises(OSError):
+                self.tool.write(result(), 12, self.out)
+        finally:
+            os.replace = real
+        self.assertEqual((self.out / "mismatch-report.txt").read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["mismatch-report.txt"], "no temp file left behind")
+
+    def test_7_2_a_successful_write_leaves_only_the_report_file(self):
+        self.tool.write(result(n_skipped=1), 13, self.out)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["mismatch-report.txt"])
+
+    def test_7_2_a_rows_read_smaller_than_compared_plus_skipped_is_refused(self):
+        with self.assertRaises(ValueError) as cm:
+            self.tool.write(result(n_skipped=2), 13, self.out)
+        self.assertEqual(str(cm.exception), "rows_read 13 is not compared 12 + skipped 2")
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_7_2_rebuilt_equal_must_be_a_bool(self):
+        for bad in (1, 0, "yes", None):
+            with self.assertRaises(ValueError, msg=repr(bad)) as cm:
+                self.tool.write(result(rebuilt_equal=bad), 12, self.out)
+            self.assertEqual(str(cm.exception), "rebuilt_equal must be True or False, got %r" % (bad,))
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_7_2_counts_must_be_whole_non_negative_numbers_and_not_bool(self):
+        cases = [("imported", True), ("imported", 7.0), ("imported", -1), ("duplicate", False), ("duplicate", 2.5), ("duplicate", -2)]
+        for key, bad in cases:
+            res = result()
+            res[key] = bad
+            with self.assertRaises(ValueError, msg="%s=%r" % (key, bad)) as cm:
+                self.tool.write(res, 12, self.out)
+            self.assertEqual(str(cm.exception), "%s must be a whole number of 0 or more, got %r" % (key, bad))
+        for bad in (True, 12.0, -12):
+            with self.assertRaises(ValueError, msg="rows_read=%r" % (bad,)) as cm:
+                self.tool.write(result(), bad, self.out)
+            self.assertEqual(str(cm.exception), "rows_read must be a whole number of 0 or more, got %r" % (bad,))
+        self.assertEqual(list(self.out.iterdir()), [])
 
     def test_7_2_a_folder_that_is_not_there_is_an_error_not_a_made_folder(self):
         gone = Path(self.tmp.name) / "nope"
