@@ -211,17 +211,6 @@ class Importer(Tmp):
         self.rows = self.dir / "rows.json"
         self.rows.write_text(json.dumps(self.ROWS))
 
-    def run_(self, *argv, engine=None):
-        lines = []
-        with mock.patch.object(importer, "XEngine", (lambda: engine) if engine else XEngine):
-            try:
-                rc = importer.main([str(self.rows), *argv], out=lines.append)
-            except Exception as e:  # noqa: BLE001
-                self.fail(f"a traceback, not an answer: {e!r}")
-        clean(self, lines)
-        return rc, lines
-
-
 # ---------------------------------------------------------------- sweep
 
 REVIEWED = {      # every 'no change' wording of the code today, read one by one (26-11): none follows a failed check

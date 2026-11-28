@@ -143,12 +143,6 @@ class Flaky(unittest.TestCase):
 
 
 class Q20(unittest.TestCase):
-    def row(self, *names):
-        self.con, self.n = db.migrate(db.connect()), 0
-        importer.import_rows(self.con, [{"row": 9, "stage": 7, "title": "t", "owner": "cap", "release": "1.3.6", "src": "x", "pr": 5}], "f.json", T, XE)
-        for x in names:
-            self.tag(x)
-        return self.do("Product Manager", {"kind": "DONE_APPROVAL_WITHDRAWN"})
 
     def do(self, by, ev):
         self.n += 1

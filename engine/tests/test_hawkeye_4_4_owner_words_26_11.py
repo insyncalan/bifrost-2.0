@@ -31,12 +31,6 @@ def signed(role, by=None):
     return t, con
 
 
-def imported(pin):
-    con = db.migrate(db.connect())
-    importer.import_rows(con, [{"row": 1500, "stage": 2, "title": "t", "owner": "cap", "release": "1.3", "src": "open issue", "pin": pin}], "f.json", 1_700_000_000, XE)
-    return con
-
-
 def cli_words(con, argv):
     out = []
     code = cli.main(argv, con=con, engine=XE, out=out.append, now=NOW)

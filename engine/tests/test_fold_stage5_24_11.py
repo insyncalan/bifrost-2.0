@@ -218,11 +218,6 @@ class OneLineToChange(unittest.TestCase):
 
 
 class TheImport(unittest.TestCase):
-    def import_rows(self, rows):
-        con = db.migrate(db.connect())
-        importer.import_rows(con, rows, "fictional.json", 1700000000)
-        return {r["ticket"]: r["stage"] for r in con.execute("SELECT ticket, stage FROM tickets")}
-
     def row(self, n, stage, **kw):
         return dict({"row": n, "stage": stage, "title": f"Row {n}: fictional", "owner": "cap", "release": "1.3.9", "src": "open issue"}, **kw)
 

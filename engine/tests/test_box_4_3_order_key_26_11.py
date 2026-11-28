@@ -105,15 +105,12 @@ class OrderKey(unittest.TestCase):
 
 
 class TheSameImportAgain(unittest.TestCase):
-    """An import order names the row and the hash of the row as read (importer.py, its head): the same copy again is the same import, wherever the copy lies now.
-    (A pin: 'duplicate' on the base too, which said it of anything; it is the importer's _as_recorded that keeps it under the key of Q62.)"""
+    """An import order names the row and the hash of the row as read: the same copy again is the same import, wherever the copy lies now. The tests of this class
+    went with the old import in P11; the class keeps only its set-up."""
 
     def setUp(self):
         self.con = db.migrate(db.connect())
         self.addCleanup(self.con.close)
-
-    def imp(self, source, n):
-        return importer.import_rows(self.con, [dict(ROW)], source, 1_700_000_000 + n, XE, append=True)
 
 
 if __name__ == "__main__":

@@ -34,15 +34,6 @@ class Numbers(unittest.TestCase):
             self.assertEqual(envelope.digits(t), n)
 
 
-class Importer(unittest.TestCase):
-    def run_(self, *rows, engine=None):
-        con = fresh()
-        try:
-            return con, importer.import_rows(con, list(rows), "copy.json", 1000, engine or XE)
-        except Exception as e:  # noqa: BLE001
-            self.fail(f"one bad row stopped the whole import: {str(e)[:120]!r}")
-
-
 class Cli(unittest.TestCase):
     def setUp(self):
         self.con = fresh()

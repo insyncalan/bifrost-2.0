@@ -47,6 +47,25 @@ class Cutover(unittest.TestCase):
         src = (ENGINE / "bifrost" / "cutover.py").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"MIGRATED|legacy|old_stage|importer", src), [])
 
+    def test_no_kept_test_file_refers_to_the_deleted_importer_module(self):
+        import ast
+        # one door left on purpose: a dry-run test that is skipped on a box with no 24-11 copy; it waits for a ruling (its helper is the only reference)
+        waiting = {"test_cli_importer_25_11.py"}
+        found = []
+        for path in sorted((ENGINE / "tests").glob("*.py")):
+            if path.name == Path(__file__).name or path.name in waiting:
+                continue
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Name) and node.id == "importer":
+                    found.append((path.name, node.lineno, "name importer"))
+                elif isinstance(node, ast.ImportFrom) and (node.module == "bifrost.importer" or any(a.name == "importer" for a in node.names)):
+                    found.append((path.name, node.lineno, "from-import"))
+                elif isinstance(node, ast.Import) and any(a.name.endswith(".importer") or a.name == "importer" for a in node.names):
+                    found.append((path.name, node.lineno, "import"))
+                elif isinstance(node, ast.Constant) and isinstance(node.value, str) and "bifrost." + "importer" in node.value:
+                    found.append((path.name, node.lineno, "string"))
+        self.assertEqual(found, [])
+
     def test_ticket_created_is_the_machine_event_that_starts_a_ticket_at_stage_0(self):
         from bifrost import github_lines
         diagram = (ENGINE / "xstate" / "diagram.mjs").read_text()

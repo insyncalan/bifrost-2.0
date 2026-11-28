@@ -19,12 +19,6 @@ from xhelpers import H1, H2, H3, POINTS, REQ, XE, XT  # noqa: E402
 MIG = {"kind": "MIGRATED", "row": 77, "legacy": {"stage": 7, "src": "x"}, "source": {"file": "f", "row_sha": "s"}}
 
 
-def imported(stage=2, **over):
-    con = db.migrate(db.connect())
-    importer.import_rows(con, [dict({"row": 9, "stage": stage, "title": "t", "owner": "cap", "release": "1.3", "src": "x"}, **over)], "f.json", 1_700_000_000, XE)
-    return con
-
-
 def send(con, by, ev, ref, ts=1_700_000_100):
     return ledger.submit(con, {"ticket": "9", "event": ev, "signed_by": by, "order_ref": ref, "ts": ts}, XE)
 

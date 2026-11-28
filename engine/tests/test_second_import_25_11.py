@@ -26,14 +26,6 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.con, self.n = db.migrate(db.connect()), 0
 
-    def imp(self, *rows, engine=XE):
-        out = None
-        for row in rows:
-            self.n += 1
-            out = importer.import_rows(self.con, [row], "c.json", TS + self.n, engine, append=True)
-            self.assertEqual(out["rejected"], [])
-        return out
-
     def send(self, by, kind, **data):
         self.n += 1
         return ledger.submit(self.con, {"ticket": "9", "event": dict(data, kind=kind), "signed_by": by, "order_ref": f"n{self.n}", "ts": TS + self.n}, XE)
@@ -48,11 +40,6 @@ class Case(unittest.TestCase):
 
     def kinds(self):
         return [json.loads(r[0])["kind"] for r in self.con.execute("SELECT event FROM events ORDER BY seq")]
-
-    def same_after_rebuild(self, *rows):
-        v = importer.verify(self.con, list(rows), XE)
-        self.assertTrue(v["rebuilt_equal"])
-        return v["mismatches"]
 
 
 class OnlyTheImportSetIt(Case):                                                              # C2
@@ -88,19 +75,7 @@ class Stopped(Case):                                                            
             return XE.decide(s, by, ev, ts, **k)
 
 
-class Verify(Case):                                                                         # 7.2
-    FULL = dict(OnlyTheImportSetIt.FULL)
-
-    def listed(self, row):
-        return self.same_after_rebuild(row)
-
-
 class ReleasedByTheTagCheck(Case):                                                           # Q20
-    def merged(self):
-        self.setUp()
-        self.imp(R7)
-
-
     def test_a_row_of_our_own_is_not_released_by_the_tag_check_alone(self):
         t = XT(7)
         t.do("CI", {"kind": "TAG_OBSERVED", "name": "v1.3.9"})

@@ -44,28 +44,6 @@ def withdraw(t):
     t.do("Head", {"kind": "CLOSE", "close_kind": "withdrawn", "ref": "r", "reason": "r"})
 
 
-def imported(**kw):
-    con = db.migrate(db.connect())
-    importer.import_rows(con, [dict({"row": 7, "stage": 8, "title": "t", "owner": "cap", "release": "1.3.3", "src": "release.json", "pr": 5, "tagged": True}, **kw)], "f.json", 1_700_000_000, XE)
-    return con
-
-
-class Con:
-    """One imported row, driven through the Ledger."""
-    def __init__(self, **kw):
-        self.con, self.ts = imported(**kw), 1_700_000_000
-
-    def do(self, by, ev):
-        self.ts += 60
-        r = ledger.submit(self.con, {"ticket": "7", "event": dict({"seen_ts": self.ts} if ev["kind"] == "ISSUE_OBSERVED" else {}, **ev), "signed_by": by, "order_ref": f"o{self.ts}", "ts": self.ts}, XE)
-        assert r["status"] == "accepted", r
-        return self
-
-    @property
-    def s(self):
-        return readapi._ctx(self.con.execute("SELECT * FROM tickets").fetchone())
-
-
 class Q1NewTagCheck(unittest.TestCase):
     def test_the_old_tag_check_ends_with_the_reopening_and_the_label_is_withheld(self):
         for how in ("REOPEN", "github", "event"):

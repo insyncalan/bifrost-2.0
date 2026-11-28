@@ -6,7 +6,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_closed_again_25_11 import Con  # noqa: E402
 from test_f18_25_11 import L  # noqa: E402
 from xhelpers import H1, XE, XT  # noqa: E402
 

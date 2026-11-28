@@ -8,7 +8,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import ledger  # noqa: E402
 from bifrost.xengine import view  # noqa: E402
-from test_closed_again_25_11 import Con  # noqa: E402
 from test_f18_25_11 import CLOSE, L  # noqa: E402
 from xhelpers import H1, POINTS, REQ, XE  # noqa: E402
 

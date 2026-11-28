@@ -845,13 +845,6 @@ class Reading(Base):
 
 
 # ---- D8: verify -----------------------------------------------------------------------------------------------------------------------------------------
-class Verify(Base):
-    ROW = {"row": 9, "stage": 2, "title": "t", "owner": "cap", "release": "1.3.9", "src": "s"}
-
-    def setUp(self):
-        super().setUp()
-        self.con = self.ledger(XT(3))
-        importer.import_rows(self.con, [self.ROW], "f.json", 1_700_000_000, XE, append=True)
 
 
 if __name__ == "__main__":

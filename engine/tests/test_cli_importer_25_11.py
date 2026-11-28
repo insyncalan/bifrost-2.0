@@ -278,26 +278,6 @@ class DeadWorker(Cli):
         self.assertEqual(self.run_("own", "1500", "nobody", "--by", "w")[0], 1)
 
 
-class Verify(unittest.TestCase):
-    def imp(self, *rows, append=False):
-        self.con = getattr(self, "con", None) if append else fresh()
-        return importer.import_rows(self.con, list(rows), "c.json", TS, XE, append=True)
-
-    def ver(self, *rows):
-        try:
-            return importer.verify(self.con, list(rows), XE)
-        except Exception as e:  # noqa: BLE001
-            self.fail(f"the replay check ended with an error, after the rows were written: {e!r}")
-
-
-class Twice(Tmp):
-    def imp(self, *rows):
-        self.con = fresh()
-        return importer.import_rows(self.con, list(rows), "c.json", TS, XE)
-
-    WHY = ["the same row number appears twice with different contents"]
-
-
 class Command(Tmp):
     def setUp(self):
         super().setUp()
@@ -343,11 +323,6 @@ class Command(Tmp):
     def stored(self, f=None):
         with contextlib.closing(db.connect(f or self.db)) as con:
             return con.execute("SELECT count(*) FROM events").fetchone()[0]
-
-    def machine(self, e):
-        p = mock.patch.object(importer, "XEngine", e)
-        p.start()
-        self.addCleanup(p.stop)
 
     def lock(self, kind):
         con = sqlite3.connect(self.db, isolation_level=None)

@@ -14,34 +14,6 @@ from xhelpers import H1, XE  # noqa: E402
 T = 1_700_000_000
 
 
-class Row:
-    """An imported row as the old code stored it: the withdrawal only as the last void, the tag as `verified` says."""
-
-    def __init__(self, verified, release_fact, closed):
-        self.con, self.n = db.migrate(db.connect()), 0
-        importer.import_rows(self.con, [{"row": 9, "stage": 8 if release_fact else 7, "title": "t", "owner": "cap", "release": "1.3.6", "src": "x", "pr": 5, **({"tagged": True} if release_fact else {})}], "f.json", T, XE)
-        self.do("CI", {"kind": "TAG_OBSERVED", "name": "v1.3.9"})
-        self.do("Head", {"kind": "TAG_CHECK", "passed": True})
-        self.do("Product Manager", {"kind": "DONE_APPROVAL_WITHDRAWN"})
-        if closed:
-            self.do("CI", {"kind": "ISSUE_OBSERVED", "state": "closed", "reason": "completed", "seen_ts": T + 60 * self.n})
-        st = json.loads(self.con.execute("SELECT snapshot FROM tickets").fetchone()[0])
-        assert st["context"].pop("done_withdrawn")
-        st["context"]["tag"]["verified"] = verified
-        self.con.execute("UPDATE tickets SET snapshot = ?", (json.dumps(st),))
-
-    def do(self, by, ev):
-        self.n += 1
-        r = ledger.submit(self.con, {"ticket": "9", "event": ev, "signed_by": by, "order_ref": f"r{self.n}", "ts": T + 100 + 60 * self.n}, XE)
-        assert r["status"] == "accepted", r
-        return self.at
-
-    @property
-    def at(self):
-        s = view(ledger.load_state(self.con, "9"))
-        return s["stage"], bool(s["closed"])
-
-
 ROWS = [(v, f, c) for v in (True, None) for f in (True, False) for c in (True, False)]
 
 

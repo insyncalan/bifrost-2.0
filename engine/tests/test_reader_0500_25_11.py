@@ -28,12 +28,6 @@ def evidence(t, head, reader="r9"):
         t.refused(by, ev)
 
 
-def imported(stage, **over):
-    con = db.migrate(db.connect())
-    importer.import_rows(con, [dict({"row": 9, "stage": stage, "title": "t", "owner": "cap", "release": "1.3.3", "src": "x", "pr": 5}, **over)], "f.json", 1_700_000_000, XE)
-    return con
-
-
 def send(con, by, ev, n):
     return ledger.submit(con, {"ticket": "9", "event": ev, "signed_by": by, "order_ref": f"r{n}", "ts": 1_700_000_100 + n * 60}, XE)
 
@@ -45,13 +39,6 @@ def stage(con):
 class ImportedRelease(unittest.TestCase):
     VOIDS = (("FDE", {"kind": "BODY_EDITED", "hash": "v2", "points": ["AP1"]}), ("Head", {"kind": "SCOPE_CHANGE"}), ("FDE", {"kind": "POINT_MARKED_PROPOSAL"}), ("Product Manager", {"kind": "READY_CHECK_WITHDRAWN"}),
              ("CI", {"kind": "TEST_RENAMED_OR_REMOVED", "test": "t"}), ("CI", {"kind": "POINTS_VERSION_CHANGED"}), ("CI", {"kind": "PART_FOLLOWUP_MISSING"}))
-
-    def released(self):
-        con = imported(7)
-        send(con, "CI", {"kind": "TAG_OBSERVED", "name": "v1.3.3"}, 1)
-        send(con, "Head", {"kind": "TAG_CHECK", "passed": True}, 2)
-        self.assertEqual(stage(con), 7)
-        return con
 
 
 class Evidence(unittest.TestCase):

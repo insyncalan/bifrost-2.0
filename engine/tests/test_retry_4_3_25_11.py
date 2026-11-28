@@ -116,9 +116,6 @@ class Import(unittest.TestCase):
     R = {"row": 9, "stage": 2, "title": "t", "owner": "cap", "release": "1.3.9", "src": "s"}
     M = {"row": 9, "stage": 7, "title": "t", "owner": "cap", "release": "1.3.9", "src": "s", "pr": 5}
 
-    def imp(self, con, row, engine=XE, ts=1_700_000_000):
-        return importer.import_rows(con, [row], "f.json", ts, engine, append=True)
-
     def ctx(self, con):
         return json.loads(con.execute("SELECT snapshot FROM tickets").fetchone()[0])["context"]
 

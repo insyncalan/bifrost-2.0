@@ -15,7 +15,7 @@ from test_late_old_log_25_11 import old  # noqa: E402
 from test_loops_firm_25_11 import again, changes, esc, red, saved  # noqa: E402
 from test_partial_merge_25_11 import part2, STEPS  # noqa: E402
 from test_stop_3_12 import log, stop  # noqa: E402
-from test_tag_seen_25_11 import Row, W  # noqa: E402
+from test_tag_seen_25_11 import W  # noqa: E402
 from xhelpers import H1, H2, REQ, XE, XT  # noqa: E402
 
 BAD = {"xstate$$type": 1}

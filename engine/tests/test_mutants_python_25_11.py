@@ -165,15 +165,6 @@ class Envelope(unittest.TestCase):
                 self.assertEqual(envelope.problems(dict(created(), signed_by=who)), ["signed_by is missing"])
 
 
-class Importer(unittest.TestCase):
-    def imported(self, *rows, ts=1000, engine=None, **kw):
-        con = fresh()
-        try:
-            return con, importer.import_rows(con, list(rows), "copy.json", ts, engine or XE, **kw)
-        except Exception as e:  # noqa: BLE001
-            self.fail(f"one bad row stopped the whole import: {e!r}")
-
-
 class ReadApi(unittest.TestCase):
     def test_a_page_never_holds_more_than_500(self):
         """R01 (5000): the limit asked for is cut at 500, for tickets and for rejected events, and the answer says so."""
