@@ -1,4 +1,4 @@
-"""P2-18a-1: the row validator for rules/transitions.json, engine/rules/sweep.json and engine/rules/qa.json.
+"""P2-18a-1 (and -11: unknown `to`, empty sweep texts, check_reached): the row validator for rules/transitions.json, engine/rules/sweep.json and engine/rules/qa.json.
 
 Strict keys and types; every problem is ONE line: "<file>: <row>: <key> <what is wrong>". Pure functions, standard library only (no rulesets, xengine,
 scheduler or lint), so the old validators can go later. Each function returns a list of lines; empty = valid.
@@ -81,6 +81,9 @@ def check_transitions(body, file="transitions.json"):
             if rid in seen:
                 out.append(f"{file}: {where}: id is used twice")
             seen.add(rid)
+        to = r.get("to")
+        if isinstance(to, str) and to != "=" and isinstance(body.get("states"), dict) and to not in body["states"]:
+            out.append(f"{file}: {where}: to {json.dumps(to, ensure_ascii=False)} is not a state in states (use = to stay)")
         if isinstance(r.get("when"), dict):
             out.extend(f"{file}: {where}: when: unknown key {json.dumps(k, ensure_ascii=False)}" for k in r["when"] if k not in TRANS_WHEN)
         if isinstance(r.get("effect"), dict):
@@ -104,6 +107,7 @@ def check_sweep(body, file="sweep.json"):
         hw = f"from {h.get('from')}" if isinstance(h, dict) else f"{h}"
         where = f"row {n} (stage {r.get('stage')} hour {hw})"
         _block(r, SWEEP_RUNG, file, where, out)
+        out.extend(f"{file}: {where}: {k} must not be empty" for k in ("gather", "act", "verify") if isinstance(r.get(k), str) and not r[k].strip())
         if isinstance(h, dict):
             _block(h, SWEEP_HOUR, file, where + ": hour", out)
         elif "hour" in r and type(h) is not int:
@@ -130,6 +134,22 @@ def check_qa(body, file="qa.json"):
     return out
 
 
+def check_reached(body, file="transitions.json", start="none"):
+    """P2-18a-11 (replaces load_reached): one line for each state of `states` that no chain of rows reaches from `start`. Reads from, to only
+    (a `when` or `ctx` that blocks a row is not seen here: `node xstate/routes.mjs` is the exact check). Bad shapes give no lines (check_transitions says them)."""
+    if not isinstance(body, dict) or not isinstance(body.get("states"), dict) or not isinstance(body.get("rows"), list):
+        return []
+    rows = [r for r in body["rows"] if isinstance(r, dict) and isinstance(r.get("from"), list) and isinstance(r.get("to"), str)]
+    seen, todo = {start}, [start]
+    while todo:
+        s = todo.pop()
+        for r in rows:
+            if s in r["from"] and r["to"] != "=" and r["to"] not in seen:
+                seen.add(r["to"])
+                todo.append(r["to"])
+    return [f"{file}: state {k} is not reached from {start}" for k in body["states"] if k not in seen]
+
+
 CHECKS = {"transitions.json": check_transitions, "sweep.json": check_sweep, "qa.json": check_qa}
 SHIPPED = (("transitions.json", "rules/transitions.json"), ("sweep.json", "engine/rules/sweep.json"), ("qa.json", "engine/rules/qa.json"))
 
@@ -145,7 +165,8 @@ def check_file(path):
         return [f"{p.name}: cannot be read"]
     except ValueError:
         return [f"{p.name}: not JSON"]
-    return CHECKS[p.name](body, p.name)
+    out = CHECKS[p.name](body, p.name)
+    return out + check_reached(body, p.name) if p.name == "transitions.json" else out
 
 
 def check_shipped(root):
