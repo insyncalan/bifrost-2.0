@@ -1,5 +1,7 @@
 """P2-18a-10b (tests first): a read result from the ticket's owner is refused. The owner is the one on the passed BUILD_ENTRY_CHECKED line (build.py entry_envelopes);
-the reader is the `actor` of the read's QA_CHECK_RESULT line. Run: cd engine && python3 -m unittest tests.test_p2_18a_reader_author"""
+the reader is the `actor` of the read's QA_CHECK_RESULT line.
+Source: PM 16:07 28-11 via WO-M30061: the owner is not a reader (refused), a read line with no actor is NOT CHECKED, a read by another reader counts. Plan row P2-18a-10b of plan PR #363
+(docs/implementation-plan.md l.125, not yet on main): closes T2 entry_refusals READER_IS_AUTHOR (docs/p2-18-old-to-new-mapping.md l.219, GAP; old test engine/xstate/machine.mjs:15); Design L149: the read is by a fresh reader that never saw the build. Run: cd engine && python3 -m unittest tests.test_p2_18a_reader_author"""
 import sys
 import unittest
 from pathlib import Path
