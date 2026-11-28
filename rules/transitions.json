@@ -127,7 +127,8 @@
    "event": "BUILD_REASSIGNED",
    "when": {
     "actor": [
-     "Jarvis"
+     "Jarvis",
+     "Sweep"
     ]
    },
    "ctx": {},
@@ -569,7 +570,8 @@
    "when": {
     "actor": [
      "Jarvis",
-     "Alan"
+     "Alan",
+     "Dum-E"
     ]
    },
    "ctx": {},
@@ -595,7 +597,8 @@
    "when": {
     "actor": [
      "Jarvis",
-     "Alan"
+     "Alan",
+     "Dum-E"
     ]
    },
    "ctx": {
