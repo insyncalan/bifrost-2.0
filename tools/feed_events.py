@@ -15,7 +15,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import db, feed  # noqa: E402
+from bifrost import db, feed, poller  # noqa: E402
 import poll_events  # noqa: E402
 
 
@@ -25,7 +25,7 @@ def dume_refresh(plan_repo, requester):
     import dume_client
 
     def refresh(ticket, h):
-        res = dume_client.send("issue.get", plan_repo, str(ticket), {}, requester, "refresh:%s:%s:%s" % (plan_repo, ticket, h[:12]), "refresh ISSUEBODY", wait=0)
+        res = dume_client.send("issue.get", plan_repo, str(ticket), {}, requester, poller.dume_key("refresh", plan_repo, ticket, h), "refresh ISSUEBODY", wait=0)
         return (res or {}).get("status") in ("queued", "done", "noop")
     return refresh
 

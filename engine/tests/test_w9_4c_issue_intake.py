@@ -121,5 +121,24 @@ class Routing(unittest.TestCase):
         self.assertIn("refresh=failed:1 dropped=issues:labeled:1", feed.line(c))
 
 
+class Key(unittest.TestCase):
+    def test_the_refresh_key_has_no_slash_and_a_new_hash_is_a_new_key(self):
+        import types
+        import unittest.mock
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+        import feed_events
+        from bifrost import poller
+        sent = []
+        fake = types.SimpleNamespace(send=lambda op, repo, target, payload, requester, key, reason="", wait=90: sent.append((op, key, reason, wait)) or {"status": "queued"})
+        with unittest.mock.patch.dict(sys.modules, {"dume_client": fake}):
+            r = feed_events.dume_refresh("insyncalan/clark-plan", "poller")
+            self.assertTrue(r("7", "a" * 64) and r("7", "b" * 64))
+        self.assertEqual([x[0] for x in sent], ["issue.get", "issue.get"])
+        self.assertEqual(sent[0][2], "refresh ISSUEBODY")
+        for _, k, _, _ in sent:
+            self.assertRegex(k, poller.KEY_OK)
+        self.assertNotEqual(sent[0][1], sent[1][1])
+
+
 if __name__ == "__main__":
     unittest.main()
