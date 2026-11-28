@@ -1,4 +1,7 @@
 """W5-2: the tests-first proof reads the diff (named tests added or changed), never a run on the base sha."""
+import contextlib
+import io
+import json
 import os
 import subprocess
 import tempfile
@@ -50,6 +53,42 @@ class TestsFirst(unittest.TestCase):
                 fh.write(NEW)
             git(repo, "commit", "-qam", "change")
             self.assertEqual(build.tests_changed(repo, "main", "pr"), NAMED)
+
+
+class ExitCommand(unittest.TestCase):
+    """The production path: build.main(<ledger>, "exit", <facts>, "--repo", <clone>) reads the tests-first proof from git."""
+    def run_exit(self, named):
+        from bifrost import dume
+        with tempfile.TemporaryDirectory() as d:
+            repo = os.path.join(d, "repo")
+            os.makedirs(os.path.join(repo, "engine", "tests"))
+            git(repo, "init", "-q", "-b", "main")
+            path = os.path.join(repo, "engine", "tests", "test_x.py")
+            with open(path, "w") as fh:
+                fh.write(OLD)
+            git(repo, "add", "-A"); git(repo, "commit", "-qm", "base")
+            base = subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip()
+            git(repo, "checkout", "-qb", "pr")
+            with open(path, "w") as fh:
+                fh.write(NEW)
+            git(repo, "commit", "-qam", "change")
+            head = subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip()
+            ledger = os.path.join(d, "ledger.db")
+            dume.Gateway(ledger).close()
+            facts = {"ticket": "1712", "head": head, "base_sha": base, "ready_for_qa": {"head": head, "pr": 9, "ticket": "1712"}, "named_tests": named,
+                     "tests_in_change": named, "pre_ci": {"head": head, "result": "pass"}, "scan": {"head": head, "result": "clean"}}
+            with open(os.path.join(d, "facts.json"), "w") as fh:
+                json.dump(facts, fh)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = build.main([ledger, "exit", os.path.join(d, "facts.json"), "--repo", repo, "--now", "1795000000"])
+            return code, out.getvalue()
+
+    def test_a_named_test_in_the_diff_passes_and_one_not_in_it_fails(self):
+        self.assertEqual(self.run_exit(NAMED)[0], 0)
+        code, printed = self.run_exit(NAMED + ["tests/test_x.py::test_a"])
+        self.assertEqual(code, 1)
+        self.assertIn("tests_first", printed)
 
 
 if __name__ == "__main__":

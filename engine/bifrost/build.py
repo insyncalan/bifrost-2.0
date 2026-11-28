@@ -275,7 +275,7 @@ def tests_changed(repo, base, head):
     """The test functions added or changed between the merge base and the head, in the touched files under engine/tests (read from git, nothing run), as
     "tests/<file>.py::<name>" (the path from engine/, the format of the ticket's named tests). In the list when new in a file or its source differs from the base.
     A git that cannot answer raises: the caller records "not checked".
-    LIMIT: a test of the same name in another file is a different entry only by its path; async tests are not walked; a renamed file counts all its tests as new."""
+    LIMIT: a test of the same name in another file is a different entry only by its path; async tests are not walked; two classes holding the same test name in one file collapse to one entry; a renamed file counts all its tests as new."""
     import ast
     base, head = _ref(base), _ref(head)
     mb = _git(repo, "merge-base", base, head)[1]
