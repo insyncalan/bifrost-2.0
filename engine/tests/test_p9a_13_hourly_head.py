@@ -5,6 +5,7 @@ itself the change; a read of one head is not a change). A merged or closed PR gi
 Offline: recorded shapes and a temp ledger. LIMITS: not run against a real PR read; live_reads.mergeable_items still hands on only dirty queued PRs (its pins are unchanged), so the
 collector side is what this proves; no read order (P7-06c).
 Run: cd engine && python3 -m unittest tests.test_p9a_13_hourly_head"""
+import json
 import os
 import sys
 import tempfile
@@ -110,6 +111,33 @@ class Hourly(unittest.TestCase):
         out = []
         collector.Collector(out.append).ingest(read(A))
         self.assertEqual(out, [])
+
+    def test_14_a_merge_queue_draft_read_gives_no_head_fact(self):
+        q = dict(ref="mergify/merge-queue/x", title="merge queue: checking #7 on main (3a41155)")
+        self.assertEqual(collect([read(A), read(B, **q)]), [])
+        self.assertEqual(collect([read(A, **q), read(B, **q)]), [])
+
+    def test_15_a_bad_earlier_head_gives_no_fact(self):
+        out = []
+        c = collector.Collector(out.append)
+        c.ingest(read("abc123"))
+        c.ingest(read(B))
+        self.assertEqual([l for l in out if l["name"] == "PR_HEAD_CHANGED"], [])
+
+    def test_16_state_roundtrip_through_json(self):
+        out = []
+        c = collector.Collector(out.append)
+        c.ingest(read(A))
+        s = json.loads(json.dumps(c.state()))
+        d = collector.Collector(out.append)
+        d.load_state(s)
+        d.ingest(read(B))
+        self.assertEqual([(l["head_sha"], l["previous_head"]) for l in out if l["name"] == "PR_HEAD_CHANGED"], [(B, A)])
+
+    def test_17_a_rest_item_with_an_action_is_not_the_hourly_read(self):
+        item = read(B)
+        item["payload"]["action"] = "edited"
+        self.assertEqual(collect([read(A), item]), [])
 
 
 class Ledger(unittest.TestCase):
