@@ -2,6 +2,8 @@
 The old sections are not rebuilt (design, Logging). Reads the ledger table event_log only; writes nothing."""
 import json
 import sqlite3
+import urllib.parse
+from pathlib import Path
 
 from . import db
 
@@ -26,8 +28,22 @@ def build_events(rows):
     return out or "no events"
 
 
+SQL = "SELECT kind, body, head, result, time_dubai FROM event_log WHERE ticket = ? ORDER BY seq"
+
+
 def ticket_panel(source, ticket):
-    """The events of one ticket from the ledger (event_log), in the ticket's sequence order. `source` is a connection or a database path."""
-    con = source if isinstance(source, sqlite3.Connection) else db.connect(str(source))
-    con.row_factory = sqlite3.Row
-    return build_events(con.execute("SELECT kind, body, head, result, time_dubai FROM event_log WHERE ticket = ? ORDER BY seq", (str(ticket),)).fetchall())
+    """The events of one ticket from the ledger (event_log), in the ticket's sequence order. `source` is a connection (read as is) or a database path (opened read-only: a missing,
+    unreadable or non-database path creates nothing and gives one "not checked" row)."""
+    if isinstance(source, sqlite3.Connection):
+        source.row_factory = sqlite3.Row
+        return build_events(source.execute(SQL, (str(ticket),)).fetchall())
+    uri = "file:" + urllib.parse.quote(str(Path(source).absolute()), safe="/") + "?mode=ro"
+    try:
+        con = sqlite3.connect(uri, uri=True)
+        try:
+            con.row_factory = sqlite3.Row
+            return build_events(con.execute(SQL, (str(ticket),)).fetchall())
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return build_events([None])

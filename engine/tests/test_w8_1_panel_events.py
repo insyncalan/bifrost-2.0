@@ -1,6 +1,9 @@
 """W8-1: the ticket panel is the event list of the ticket: one row per ledger event (event, head, result, time Dubai), in ledger order."""
+import hashlib
 import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -43,6 +46,28 @@ class Panel(unittest.TestCase):
         bad = panel.build_events([None, "x", {"kind": None}, {"kind": "MERGED", "head": HEAD, "result": "pass", "time_dubai": DUBAI}])
         self.assertEqual([r["event"] for r in bad], ["not checked"] * 3 + ["MERGED"])
         self.assertTrue(all(r["result"] == "not checked" for r in bad[:3]))
+
+    def test_a_path_is_read_only_creates_nothing_and_changes_nothing(self):
+        sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
+        nc = [dict(event="not checked", head=None, result="not checked", time=None)]
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = os.path.join(tmp, "none.db")
+            self.assertEqual(panel.ticket_panel(missing, "7"), nc)
+            self.assertFalse(os.path.exists(missing))                      # (a) nothing created
+            odd = os.path.join(tmp, "a b#c?d%e")                           # (c) space, #, ?, % in the directory name
+            os.mkdir(odd)
+            ledger = os.path.join(odd, "ledger.db")
+            con = db.migrate(db.connect(ledger))
+            add(con, "7", "PR_OPENED", head=HEAD)
+            con.close()
+            before = sha(ledger)
+            self.assertEqual([(r["event"], r["head"]) for r in panel.ticket_panel(ledger, "7")], [("PR_OPENED", HEAD)])   # (b)
+            self.assertEqual(sha(ledger), before)
+            junk = os.path.join(tmp, "junk.db")                            # (d) not a database
+            Path(junk).write_text("this is not an sqlite file, just text\n" * 20)
+            before = sha(junk)
+            self.assertEqual(panel.ticket_panel(junk, "7"), nc)
+            self.assertEqual(sha(junk), before)
 
 
 if __name__ == "__main__":
