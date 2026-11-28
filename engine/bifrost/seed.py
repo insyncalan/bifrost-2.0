@@ -9,7 +9,7 @@ Stage numbers (fixed 27-11, order M25208: the first version copied importer.stag
 (rules/transitions.json). Old 5 and 6 -> 4 (green read or not), old 7 Merged -> 5, old 8 Released -> 6; 0 to 4 stay as they are (no row has an old 4 now; whether it should be 3 is NOT decided). Each seeded
 state carries the state engine's own state ({"state", "work", "done_check_failed"}), so the engine gate takes the sweep's and the collector's events on it; the old row's title and owner are in the event
 body (the views read them there), a non-empty old `hold` is one HOLD_SET event (a hold that is gone on a later run is a HOLD_RELEASED).
-LIMITS: a row with no real release (1.3, 1.3.6 ...) is not seeded, as the importer does (Alan 24-11), and is listed here as SKIPPED; the drift check ignores such cards (Wanda 27-11 09:46). The old stage is a
+LIMITS: a row with no real release (1.3, 1.3.6 ...) is not seeded, as the importer does, and is listed here as SKIPPED; the drift check ignores such cards. The old stage is a
 recorded fact, not proof.
 Change of 27-11-2026 ~14:40, for the shadow ledger only ("seed change yes"): a row IN WORK (old stage 2 to 6) whose release is the old ledger's word "none" IS seeded, with no release
 in its state; and each seeded event is dated by the old row's own time (`ts`: a whole number of seconds, above 0 and not ahead of now), so a ticket's clock starts where the row's
