@@ -2,7 +2,7 @@
     python3 tools/stop_hook_install.py --settings FILE --pre-ci "<pre-CI command>" [--timeout SECONDS] [--create] [--apply]
 Without --apply it only prints the settings it would write (a dry run). With --apply it first copies FILE to FILE.bak-<YYYYmmdd-HHMM> (the path is printed), then writes it atomically, keeping its mode and following a symlink to the real file. A missing FILE is refused unless --create. Registering a hook is a hook-file edit: the owner runs it, not an agent.
 Shape written (relayed from the hooks documentation, not read here): hooks.Stop = [{"hooks": [{"type": "command", "command": <command>, "timeout": <seconds>}]}], no matcher. The command line
-sets PRE_CI_CMD for the script by passing --cmd. A settings file that is not a JSON object, or a hooks / hooks.Stop of the wrong type, is refused (exit 2), never overwritten. Our own entry is recognised by the script name stop_hook_pre_ci.py in its command, so a changed path updates it and never adds a second."""
+sets PRE_CI_CMD for the script by passing --cmd. A settings file that is not a JSON object, or a hooks / hooks.Stop of the wrong type, is refused (exit 2), never overwritten. Our own entry is recognised by running the script stop_hook_pre_ci.py (the script, or python followed by it, as command tokens; a command that only mentions the name, like echo stop_hook_pre_ci.py, is not ours), so a changed path updates it and never adds a second. A Stop entry that is not an object with a list of hook objects is refused. Applying twice changes nothing the second time: no backup, no write."""
 import json
 import os
 import shlex
@@ -13,6 +13,16 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = "stop_hook_pre_ci.py"
+
+
+def _is_ours(command):
+    """True when COMMAND runs our script: the script itself, or an interpreter (python...) followed by it, as tokens. A command that only mentions the name (echo stop_hook_pre_ci.py) is not ours."""
+    try:
+        t = shlex.split(command) if isinstance(command, str) else []
+    except ValueError:
+        return False
+    base = [os.path.basename(x) for x in t[:2]]
+    return bool(base) and (base[0] == SCRIPT or (len(base) > 1 and base[0].startswith("python") and base[1] == SCRIPT))
 
 
 def install(settings, pre_ci, timeout=330):
@@ -27,7 +37,10 @@ def install(settings, pre_ci, timeout=330):
     stop = hooks.setdefault("Stop", [])
     if not isinstance(stop, list):
         raise ValueError("hooks.Stop is not a list")
-    ours = [h for g in stop if isinstance(g, dict) and isinstance(g.get("hooks"), list) for h in g["hooks"] if isinstance(h, dict) and SCRIPT in str(h.get("command", ""))]
+    for g in stop:
+        if not isinstance(g, dict) or not isinstance(g.get("hooks"), list) or not all(isinstance(h, dict) for h in g["hooks"]):
+            raise ValueError("a hooks.Stop entry is not an object with a list of hook objects")
+    ours = [h for g in stop for h in g["hooks"] if _is_ours(h.get("command"))]
     if ours:
         for h in ours:
             h.update({"type": "command", "command": cmd, "timeout": timeout})
@@ -91,6 +104,9 @@ def main(argv, stdout=sys.stdout, stderr=sys.stderr):
         stderr.write(f"not changed: {e}\n")
         return 2
     text = json.dumps(new, indent=2) + "\n"
+    if apply and existed and new == cur:
+        stdout.write(f"already installed, nothing written: {path}\n")
+        return 0
     if not apply:
         stdout.write(text)
         return 0

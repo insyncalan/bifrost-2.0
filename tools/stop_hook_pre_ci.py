@@ -3,8 +3,8 @@ name every failing step (all "FAIL " lines of the whole output); exit 1 with no 
 After 8 blocks in a row the stop is allowed with a note (the loop cap, DEV-RULES-13 R13; Claude Code ends the turn after 8 consecutive blocks too). A green run resets the count, and so does a stop that
 is not a continuation (stop_hook_active false): only consecutive blocks are counted.
     python3 tools/stop_hook_pre_ci.py [--cmd "<command>"] [--state DIR] [--timeout SECONDS]      hook JSON on stdin; prints {"decision": "block", "reason": ...} to block, else nothing
-In the command, {facts} becomes a facts.json the hook writes from git in the session folder (head = HEAD, base_sha = origin/main; not derivable = not checked) and {repo} that folder; the command runs there. The "FAIL <step>" line format is the 28-11 ruling, not read from pre_ci.py. The command is split with shlex and run without a shell: pipes and env settings in PRE_CI_CMD do not work.
-After the 8th allow the count stays at 8 until a green run or a stop that is not a continuation resets it. Standard library only; writes only the counter file <state>/<session id>.count (atomic).
+In the command, {facts} becomes a facts.json the hook writes from git into a private temporary folder that is removed when the run ends (nothing of it stays in the state folder) (head = HEAD, base_sha = origin/main; not derivable = not checked) and {repo} the session folder. The command runs with that folder as its working directory, EVERY command does, not only one with placeholders, so a relative path in PRE_CI_CMD or --cmd resolves against the session folder. Write the placeholders bare, never inside quotes: each is shell-quoted by the hook (shlex), a quote around it would break it. The "FAIL <step>" line format is the 28-11 ruling, not read from pre_ci.py. The command is split with shlex and run without a shell: pipes and env settings in PRE_CI_CMD do not work.
+After the 8th allow the count stays at 8 until a green run or a stop that is not a continuation resets it. Standard library only; in the state folder it writes only the counter file <state>/<session id>.count (atomic); the facts file is a private temporary one removed after each run.
 Hook format (relayed 28-11 from a read of code.claude.com/docs/en/hooks.md by a Sonnet agent, the last 1,722 characters unread; I did not read the page): stdin JSON has session_id, transcript_path, cwd,
 hook_event_name, stop_hook_active (true when Claude is already continuing from a stop hook) and last_assistant_message; block = exit 2 (stderr goes to Claude) or exit 0 with stdout {"decision": "block",
 "reason": text}; no output and exit 0 = allow. This script uses the JSON form. Register: settings.json hooks.Stop[].hooks[] = {type: command, command, timeout}, no matcher (hook-file edit: not in this PR).
@@ -41,7 +41,7 @@ def _write(path, n):
         pass                                                       # an unwritable counter: the next run reads 0, the cap still ends a loop that does write
 
 
-def _facts(repo, sid, state_dir):
+def _facts(repo, tmp):
     """Write facts.json from git in REPO -> (path, None) or (None, why): head = HEAD, base_sha = origin/main, both full 40-hex. A field git cannot give is not checked, never a fail."""
     sha = {}
     for key, rev in (("head", "HEAD"), ("base_sha", "origin/main")):
@@ -53,9 +53,9 @@ def _facts(repo, sid, state_dir):
         if q.returncode or not re.fullmatch(r"[0-9a-f]{40}", out):
             return None, f"{key} ({rev}) is not available in {repo}"
         sha[key] = out
-    path = os.path.join(state_dir, f"{sid}.facts.json")
+    path = os.path.join(tmp, "facts.json")
     try:
-        with open(path, "w", encoding="utf-8") as fh:
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
             json.dump(sha, fh)
     except OSError as e:
         return None, f"facts file not written ({type(e).__name__})"
@@ -73,15 +73,19 @@ def decide(hook_in, cmd, state_dir, timeout=TIMEOUT):
     if hook_in.get("stop_hook_active") is not True:
         _write(counter, 0)                                         # not a continuation of a stop hook: a new chain of blocks starts
     repo = hook_in.get("cwd") if isinstance(hook_in.get("cwd"), str) and os.path.isdir(hook_in.get("cwd")) else os.getcwd()
-    if "{facts}" in cmd or "{repo}" in cmd:
-        facts, why = _facts(repo, sid, state_dir)
-        if why:
-            return None, f"not checked: {why}"
-        cmd = cmd.replace("{facts}", shlex.quote(facts)).replace("{repo}", shlex.quote(repo))
+    tmp = tempfile.TemporaryDirectory(prefix="stop-hook-facts-")   # the facts file lives here (0700 folder, file 0600) and is removed on every path out
     try:
-        p = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=timeout, cwd=repo)
-    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
-        return None, f"not checked: pre-CI did not run ({type(e).__name__})"
+        if "{facts}" in cmd or "{repo}" in cmd:
+            facts, why = _facts(repo, tmp.name)
+            if why:
+                return None, f"not checked: {why}"
+            cmd = cmd.replace("{facts}", shlex.quote(facts)).replace("{repo}", shlex.quote(repo))
+        try:
+            p = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=timeout, cwd=repo)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+            return None, f"not checked: pre-CI did not run ({type(e).__name__})"
+    finally:
+        tmp.cleanup()
     if p.returncode == 0:
         _write(counter, 0)
         return None, None

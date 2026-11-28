@@ -114,16 +114,39 @@ class FactsFromGit(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as st:
             sha = self._repo(d)
             script = Path(d, "show.py")
-            script.write_text("import json, os, sys\nf = json.load(open(sys.argv[1]))\nprint(f['head'] == f['base_sha'], os.path.realpath(sys.argv[2]) == os.path.realpath(os.getcwd()), len(f['head']))\nprint('FAIL shown')\nsys.exit(1)\n")
+            script.write_text("import json, os, sys\nf = json.load(open(sys.argv[1]))\nprint(f['head'] == f['base_sha'], os.path.realpath(sys.argv[2]) == os.path.realpath(os.getcwd()), len(f['head']))\nprint('FAIL ' + json.dumps(f))\nsys.exit(1)\n")
             reason, note = h.decide({"session_id": "f1", "cwd": d}, f"{sys.executable} show.py {{facts}} {{repo}}", st)
-            self.assertIn("FAIL shown", reason)
-            self.assertEqual(json.loads(Path(st, "f1.facts.json").read_text()), {"head": sha, "base_sha": sha})
+            self.assertEqual(json.loads(reason.split("FAIL ", 1)[1]), {"head": sha, "base_sha": sha})
 
     def test_a_field_git_cannot_give_is_not_checked_and_the_stop_is_allowed(self):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as st:
             self.assertEqual(h.decide({"session_id": "f2", "cwd": d}, f"{sys.executable} -c 'import sys; sys.exit(1)' {{facts}}", st)[0], None)
             _, note = h.decide({"session_id": "f2", "cwd": d}, "false {facts}", st)
             self.assertIn("not checked", note)
+
+    def test_no_facts_file_stays_behind_on_any_exit(self):
+        old = tempfile.tempdir
+        try:
+            for code, lines in ((0, ""), (1, "FAIL x"), (2, ""), (1, "")):
+                with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as st, tempfile.TemporaryDirectory() as scratch:
+                    self._repo(d)
+                    Path(d, "p.py").write_text(f"import sys\nprint({lines!r})\nsys.exit({code})\n")
+                    tempfile.tempdir = scratch
+                    h.decide({"session_id": "c1", "cwd": d}, f"{sys.executable} p.py {{facts}}", st)
+                    tempfile.tempdir = old
+                    self.assertEqual(os.listdir(scratch), [], f"exit {code}")
+                    self.assertEqual([n for n in os.listdir(st) if "facts" in n], [])
+        finally:
+            tempfile.tempdir = old
+
+    def test_a_hostile_repo_path_reaches_the_command_whole(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as st:
+            d = os.path.join(root, "a b;c'd\"e\nf $(x)")
+            os.mkdir(d)
+            self._repo(d)
+            Path(d, "show.py").write_text("import os, sys\nsys.stderr.write('A' if sys.argv[2] == os.getcwd() else 'B')\nprint('FAIL ' + ('same' if sys.argv[2] == os.getcwd() else 'differs'))\nsys.exit(1)\n")
+            reason, note = h.decide({"session_id": "c2", "cwd": d}, f"{sys.executable} show.py {{facts}} {{repo}}", st)
+            self.assertIn("FAIL same", reason)
 
 
 class Install(unittest.TestCase):
@@ -223,6 +246,41 @@ class Install(unittest.TestCase):
                 os.replace = real_replace
             self.assertEqual(Path(f).read_text(), "{}")
             self.assertEqual([n for n in os.listdir(d) if not n.startswith("settings.json")], [])
+
+    def test_gap4_a_stop_entry_that_is_not_an_object_with_a_hooks_list_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "settings.json")
+            for bad in ({"hooks": {"Stop": ["x"]}}, {"hooks": {"Stop": [{"hooks": "x"}]}}, {"hooks": {"Stop": [{"hooks": {}}]}}, {"hooks": {"Stop": [{}]}}, {"hooks": {"Stop": [{"hooks": ["x"]}]}}):
+                Path(f).write_text(json.dumps(bad))
+                err = io.StringIO()
+                self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--apply"], stderr=err), 2)
+                self.assertEqual(json.loads(Path(f).read_text()), bad)
+            self.assertEqual(sorted(os.listdir(d)), ["settings.json"])
+
+    def test_gap5_a_command_that_only_mentions_the_script_name_is_not_ours(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "settings.json")
+            mine = "echo stop_hook_pre_ci.py"
+            Path(f).write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": mine}]}]}}))
+            self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--apply"], stdout=io.StringIO()), 0)
+            cmds = [h["command"] for g in json.loads(Path(f).read_text())["hooks"]["Stop"] for h in g["hooks"]]
+            self.assertEqual(len(cmds), 2)
+            self.assertEqual(cmds[0], mine)
+            self.assertTrue(inst._is_ours(cmds[1]))
+            self.assertTrue(inst._is_ours("/x/y/stop_hook_pre_ci.py --cmd z"))
+            self.assertFalse(inst._is_ours("cat /x/stop_hook_pre_ci.py"))
+            self.assertFalse(inst._is_ours(None))
+
+    def test_gap6_a_second_apply_that_changes_nothing_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "settings.json")
+            Path(f).write_text("{}")
+            self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--apply"], stdout=io.StringIO()), 0)
+            before = (Path(f).read_text(), os.stat(f).st_mtime_ns, sorted(os.listdir(d)))
+            out = io.StringIO()
+            self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--apply"], stdout=out), 0)
+            self.assertEqual((Path(f).read_text(), os.stat(f).st_mtime_ns, sorted(os.listdir(d))), before)
+            self.assertIn("nothing written", out.getvalue())
 
 
 if __name__ == "__main__":
