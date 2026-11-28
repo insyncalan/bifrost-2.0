@@ -43,7 +43,7 @@ The last line of each run (also one JSON line in `feed-runs.jsonl`, with `ts`):
 
 - `poll=gap`: more pages existed than the 10-page window (300 events); events may be missed, the daily drift check shows them. Exit 1.
 - `poll=not_checked` or `engine_error>0`: a read or the engine failed; nothing was lost (state moves only after the inbox holds the envelopes; the rest stays pending and is drained next run). Exit 2.
-- `fact` (CI_RESULT, TAG_CREATED, ISSUE_CLOSED) and `trigger` (READY_FOR_QA, PICKUP_REQUESTED) are counted and kept out of the ledger by ruling; `not_in_list` is any other name the engine list lacks; `ticket_less` is an event with no ticket (a release or tag); `dropped` is labels, assignments, review decisions, mergeable_state.
+- `fact` (CI_RESULT, TAG_CREATED) and `trigger` (READY_FOR_QA, PICKUP_REQUESTED) are counted and kept out of the ledger by ruling (ISSUE_CLOSED and ISSUE_REOPENED are not counted here: the feed submits them as a github_fact, recorded, state unchanged, and they feed the closed-by-hand list); `not_in_list` is any other name the engine list lacks; `ticket_less` is an event with no ticket (a release or tag); `dropped` is labels, assignments, review decisions, mergeable_state.
 - `rejected>0`: the engine refused an event; the reason is in the ledger's `rejected` table. Never silent.
 - `refresh=failed:n`: the ISSUEBODY refresh was not queued; the next new hash of that issue tries again.
 
