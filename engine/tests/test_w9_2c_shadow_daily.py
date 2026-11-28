@@ -1,0 +1,107 @@
+"""W9-2c: the daily shadow runner (tools/shadow_daily.py) on fixtures, no network: a clean day, a diff day, an unreadable side; and that it writes nothing to the ledger."""
+import contextlib
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+import shadow_daily  # noqa: E402
+from bifrost import db, ledger  # noqa: E402
+
+PLAN = "insyncalan/clark-plan"
+
+
+def item(n, status, release=None, kind="Issue", repo=PLAN):
+    return {"status": status, "release": release, "type": kind, "content": {"number": n, "repository": repo}}
+
+
+class Daily(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        t = self.tmp.name
+        self.db, self.state = os.path.join(t, "ledger.db"), os.path.join(t, "shadow")
+        con = db.migrate(db.connect(self.db))
+        ledger.submit(con, {"ticket": "7", "source": "gh", "source_id": "1", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1000})
+        self.ids = [r[0] for r in con.execute("SELECT event_id FROM event_log ORDER BY event_id")]
+        con.close()
+        self.board = os.path.join(t, "board.json")
+        self.keeper = os.path.join(t, "keeper.json")
+        self.put(self.board, [item(7, "0 Backlog"), item(8, "9 PR", kind="PullRequest", repo="insyncalan/clark"), item(9, "0 Backlog", repo="insyncalan/clark")])
+        self.put(self.keeper, {"tickets": {"7": {"stage": "0 Backlog", "release": None}}, "events": self.ids, "writes": []})
+
+    @staticmethod
+    def put(path, obj):
+        with open(path, "w") as f:
+            json.dump(obj, f)
+
+    def go(self, day="2026-11-28", keeper=True, extra=()):
+        argv = ["--db", self.db, "--day", day, "--board-json", self.board, "--state-dir", self.state] + (["--keeper-json", self.keeper] if keeper else []) + list(extra)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = shadow_daily.main(argv)
+        return rc, out.getvalue().strip()
+
+    def dayfile(self, day="2026-11-28"):
+        return json.load(open(os.path.join(self.state, day + ".json")))
+
+    def md5(self):
+        return hashlib.md5(open(self.db, "rb").read()).hexdigest()
+
+    def test_a_clean_day_exits_0_writes_the_day_file_and_one_line_and_touches_no_ledger(self):
+        before = self.md5()
+        rc, line = self.go()
+        self.assertEqual(rc, 0, line)
+        self.assertEqual(len(line.splitlines()), 1)
+        self.assertIn("CLEAN diffs=0 unexplained=0 streak=1/7", line)
+        d = self.dayfile()
+        self.assertEqual((d["day"], d["status"], d["diffs"]), ("2026-11-28", "clean", []))
+        self.assertEqual(self.md5(), before)      # the ledger file is byte for byte the same: nothing written
+
+    def test_a_diff_day_exits_1_restarts_the_count_and_an_explained_reason_makes_it_clean(self):
+        self.assertEqual(self.go("2026-11-27")[0], 0)
+        self.put(self.keeper, {"tickets": {"7": {"stage": "2 Build", "release": None}}, "events": self.ids, "writes": []})
+        rc, line = self.go()
+        self.assertEqual(rc, 1, line)
+        self.assertIn("UNEXPLAINED", line)
+        self.assertIn("streak=0/7", line)
+        d = self.dayfile()
+        self.assertEqual([(x["kind"], x["key"], x["engine"], x["keeper"]) for x in d["diffs"]], [("stage", "7", "0 Backlog", "2 Build")])
+        os.makedirs(self.state, exist_ok=True)
+        self.put(os.path.join(self.state, "reasons.json"), {"stage|7": "Keeper lags one cycle (ruled)"})
+        rc, line = self.go()
+        self.assertEqual(rc, 0, line)
+        self.assertIn("CLEAN diffs=1 unexplained=0 streak=2/7", line)
+
+    def test_an_unreadable_side_exits_2_not_clean_and_restarts_the_count(self):
+        self.assertEqual(self.go("2026-11-27")[0], 0)
+        rc, line = self.go(keeper=False)      # no Keeper side
+        self.assertEqual(rc, 2, line)
+        self.assertIn("NOT_CHECKED", line)
+        self.assertIn("not_read=keeper side", line)
+        self.assertIn("streak=0/7", line)
+        self.put(self.keeper, {"tickets": {"7": {"stage": "0 Backlog", "release": None}}, "events": None, "writes": None})      # nothing records the events and writes: null, not an empty list
+        self.assertEqual(self.go()[0], 2)
+        self.put(self.board, {"not": "a list"})      # the board unreadable
+        rc, line = self.go()
+        self.assertEqual(rc, 2)
+        self.assertIn("not_read=board", line)
+        os.rename(self.db, self.db + ".gone")      # the ledger missing
+        rc, line = self.go()
+        self.assertEqual(rc, 2)
+        self.assertIn("ledger", line)
+
+    def test_the_board_items_keep_only_plan_issues_with_string_keys_and_a_bad_item_is_unreadable(self):
+        b = shadow_daily.board_from_items([item(7, "0 Backlog", "v1"), item(8, "2 Build", kind="PullRequest"), {"status": "x", "type": None, "content": {}}])
+        self.assertEqual(b, {"7": {"status": "0 Backlog", "release": "v1"}})
+        self.assertIsNone(shadow_daily.board_from_items([item(7, "0 Backlog"), "junk"]))
+        self.assertIsNone(shadow_daily.board_from_items([{"type": "Issue", "status": 5, "content": {"number": 7, "repository": PLAN}}]))
+        self.assertIsNone(shadow_daily.board_from_items(None))
+
+
+if __name__ == "__main__":
+    unittest.main()
