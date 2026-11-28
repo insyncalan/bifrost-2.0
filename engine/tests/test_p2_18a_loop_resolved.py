@@ -1,6 +1,6 @@
 """P2-18a-3: the row that clears `work: escalated` (old LOOP_RESOLVED; resolvers from rulesets.py LOOP_RESOLVERS, mapped to ledger roles).
 Run: cd engine && python3 -m unittest tests.test_p2_18a_loop_resolved
-Mapping: the old Head, Human and Specialist resolvers keep a ledger role (the three in RESOLVERS below). FDE and Product Manager are not in LEDGER_ROLES, so they have no ledger identity here (design decision, reported)."""
+Mapping: three of the five old resolver roles keep a ledger role (the three in RESOLVERS below). The other two (the field engineer and the product manager) are not in LEDGER_ROLES, so they have no ledger identity here (design decision, reported)."""
 import json
 import unittest
 from pathlib import Path
