@@ -131,11 +131,11 @@ Done boxes:
 Goal: the five-item section linted, hashed and locked.
 - [ ] P4-01 Reused: lint.py (hash `v<8 hex>`; legacy hash paths deleted), TOWER ticket_lint.py (rule source).
 New:
-- [ ] P4-02 lint of size S/M/L, no part sections, L has split note or links, 10-15 test cases each naming a test, risk from the fixed list.
-- [ ] P4-03 Sonnet assessment recorded as READY_ASSESSMENT_RESULT.
-- [ ] P4-04 failing items as a ticket comment via Dum-E.
-- [ ] P4-05 hash lock.
-- [ ] P4-06 body change in 1 → Backlog, in 2+ → BODY_CHANGED_IN_FLIGHT escalation.
+- [x] P4-02 lint of size S/M/L, no part sections, L has split note or links, 10-15 test cases each naming a test, risk from the fixed list.
+- [x] P4-03 Sonnet assessment recorded as READY_ASSESSMENT_RESULT.
+- [x] P4-04 failing items as a ticket comment via Dum-E.
+- [x] P4-05 hash lock.
+- [x] P4-06 body change in 1 → Backlog, in 2+ → BODY_CHANGED_IN_FLIGHT escalation.
 Done boxes:
 - [x] P4-07 Done 1: fixtures: 15 bodies (pass, each single failure) give the same result twice (deterministic)
 - [x] P4-08 Done 2: hash changes only when the five-item section changes
