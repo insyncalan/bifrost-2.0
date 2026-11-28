@@ -20,8 +20,16 @@ class P4DoneLimits(unittest.TestCase):
             out,
         )
 
-    def test_p4_03_04_checked_records_keep_a_limit(self):
-        for item_id in ("P4-03", "P4-04"):
+    def test_p4_06_checked_record_keeps_its_limit_text(self):
+        item = _item("P4-06")
+        self.assertTrue(item["passes"])
+        self.assertIn(
+            "LIMIT: the decider ran for real with node v24; escalation targets are checked as the effects list, no message was sent.",
+            item["checked"]["output"],
+        )
+
+    def test_p4_03_04_06_checked_records_keep_a_limit(self):
+        for item_id in ("P4-03", "P4-04", "P4-06"):
             self.assertIn("LIMIT", _item(item_id)["checked"]["output"], item_id)
 
 

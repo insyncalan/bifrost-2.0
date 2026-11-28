@@ -96,7 +96,7 @@
    "checked": {
     "head": "77ceb79 (main)",
     "at": "28-11 05:00 Dubai",
-    "output": "read-only done-check on main 77ceb79 by the Tech lead (Cap), exit 0; 2 OK, decider ran for real on node v24, escalation is an effects list, no message sent"
+    "output": "read-only done-check on main 77ceb79 by the Tech lead (Cap), exit 0; 2 OK, decider ran for real on node v24, escalation is an effects list, no message sent; LIMIT: the decider ran for real with node v24; escalation targets are checked as the effects list, no message was sent."
    }
   }
  ]
