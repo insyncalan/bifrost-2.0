@@ -79,9 +79,11 @@ def latest(results):
 
 
 def verdict(need, by_head, head):
-    """-> "QA_FAILED" when a required check failed on this head, "QA_PASSED" when every required check passed on it, None while one is owed (or the head is no full sha)."""
+    """-> None when `need` is not a dict or does not require test_honesty, scope and ci (they block every ticket); "QA_FAILED" when a required check failed on this head, "QA_PASSED" when every required check passed on it, None while one is owed (or the head is no full sha)."""
     if not isinstance(head, str) or not SHA.match(head):
         return None
+    if not isinstance(need, dict) or any(need.get(c) is not True for c in ALWAYS):
+        return None      # a verdict made from nothing is never a pass: test_honesty, scope and ci are always required
     mine = by_head.get(head) or {}
     must = [c for c in ("test_honesty", "scope", "ci", "read", "by_eye") if need.get(c)]
     if any(mine.get(c) == "fail" for c in must):
