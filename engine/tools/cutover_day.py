@@ -2,6 +2,7 @@
 
   python3 engine/tools/cutover_day.py b3-copy LEDGER.db --work DIR [--run]
   python3 engine/tools/cutover_day.py b5-check LEDGER.db --count-file FILE --work DIR [--run]
+  python3 engine/tools/cutover_day.py b6-count-check LEDGER.db [--panel panel.json] [--release release.json]
   python3 engine/tools/cutover_day.py rollback-put-back --kept DIR --target SCRATCH.db --work DIR [--ledger LIVE.db] [--run]
 
 DRY by default: without --run each prints what it would do and writes nothing. With --run it writes only under --work. There is no --apply: the import (B4) is
@@ -9,6 +10,9 @@ not here. The ledger named is only read (copied); every dume command runs on a c
 Each check prints one line: OK, FAIL or NOT CHECKED, the command and its exit code. Every dume call runs with --no-catch-up (read-only: a copy is never repaired
 from its backup before it is judged). dume exit 1 is a FAIL only when dume printed its own report on stdout; a command that errors (exit other than 0 or 1, cannot
 start, times out, a Traceback or 'No module named' on stderr, exit 1 with nothing on stdout) is NOT CHECKED, never OK and never FAIL.
+b6-count-check (B6, only the number; the look at the live pages stays by eye): reads the files views_build.py writes and compares what each shows with the ledger's own count (the
+ticket_state rows, the number `dume selfcheck` prints as "N ticket(s)"): panel.json shows len(tickets), release.json the rows of every release line under rels. Opens the ledger immutable (no -wal/-shm made; a non-empty -wal is NOT CHECKED),
+writes nothing, so it has no --run. Prints OK or FAIL (page, both numbers) or NOT CHECKED per page; exit 0 all equal, 1 a page differs (also when another page is NOT CHECKED), 2 NOT CHECKED only.
 Exit codes, the same for b3-copy, b5-check and rollback-put-back: 0 all OK, 1 a FAIL, 2 anything NOT CHECKED, a refusal or a bad argument."""
 import argparse
 import hashlib
@@ -162,6 +166,54 @@ def _row_count(path):
         con.close()
 
 
+def _shown(page, path):
+    """-> the count a views_build.py file shows: panel.json len(tickets), release.json the rows of all `rels` lines. ValueError when it is not that format."""
+    with open(path, encoding="utf-8") as f:
+        got = json.load(f)
+    key = "tickets" if page == "panel" else "rels"
+    if not isinstance(got, dict) or not isinstance(got.get(key), dict):
+        raise ValueError(f"not a views_build.py {page}.json: no `{key}` object")
+    if page == "panel":
+        return len(got[key])
+    if not all(isinstance(v, list) for v in got[key].values()):
+        raise ValueError("a release line in `rels` is not a list of rows")
+    return sum(len(v) for v in got[key].values())
+
+
+def b6_count_check(a):
+    pages = [(n, p) for n, p in (("panel", a.panel), ("release", a.release)) if p]
+    if not pages:
+        print("NOT CHECKED: no page named (give --panel and/or --release)")
+        return 2
+    if not os.path.isfile(a.ledger):
+        print(f"NOT CHECKED: the ledger file {a.ledger} is not there")
+        return 2
+    wal = a.ledger + "-wal"
+    if os.path.isfile(wal) and os.path.getsize(wal):
+        print(f"NOT CHECKED: {wal} holds uncommitted-to-file pages (a writer has the ledger open): this check does not read past it")
+        return 2
+    try:
+        con = sqlite3.connect("file:" + a.ledger + "?immutable=1", uri=True)      # immutable: no lock, no -wal/-shm made beside the file (mode=ro makes both)
+        try:
+            want = con.execute("SELECT count(*) FROM ticket_state").fetchone()[0]
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        print(f"NOT CHECKED: the ledger {a.ledger} cannot be counted: {type(e).__name__}: {e}")
+        return 2
+    results = []
+    for name, path in pages:
+        try:
+            have = _shown(name, path)
+        except (OSError, ValueError) as e:
+            results.append("NOT CHECKED")
+            print(f"NOT CHECKED {name}: {path}: {type(e).__name__}: {e}")
+            continue
+        results.append("OK" if have == want else "FAIL")
+        print(f"{results[-1]} {name}: shows {have}, dume {want}")
+    return 1 if "FAIL" in results else 2 if "NOT CHECKED" in results else 0
+
+
 def b5_check(a):
     ledger, _ = _ledger(a.ledger)
     work = _work(a.work, os.path.dirname(os.path.realpath(ledger)))
@@ -258,6 +310,11 @@ def rollback_put_back(a):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="P11 live steps B3, B5, C2-C3: dry by default, writes only under --work")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("b6-count-check")
+    p.set_defaults(fn=b6_count_check)
+    p.add_argument("ledger", help="the ledger file (opened read-only)")
+    p.add_argument("--panel", help="panel.json as views_build.py writes it")
+    p.add_argument("--release", help="release.json as views_build.py writes it")
     for name, fn in (("b3-copy", b3_copy), ("b5-check", b5_check), ("rollback-put-back", rollback_put_back)):
         p = sub.add_parser(name)
         p.set_defaults(fn=fn)

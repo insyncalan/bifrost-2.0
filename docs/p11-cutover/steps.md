@@ -26,7 +26,7 @@ A1, the files: DRIFT.jsonl is the drift log of the hourly script (`docs/p9b-hour
 | B3 | Copy kept: the new ledger file AND its `.backup.jsonl`, with `dume checksum` written down; the old NATS ledger set read-only | Jarvis / Wanda |
 | B4 | Import: `python3 -m bifrost.cutover LEDGER.db active-sprint.json --apply` | builder, on the word of Wanda |
 | B5 | Checks: row count equals the list (plan Done 1); `dume rebuild` exit 0 (plan Done 2); `selfcheck`, `verify-backup` exit 0 | reader |
-| B6 | Alan's tower dashboards and the Bifrost pipeline view on the tower dashboard updated to read the new ledger (order of 27-11 15:2x, Wanda's relay of Alan); each looked at once and the count it shows checked against the ledger's own count (which page and which count: the one who names the runner writes them here before the day) | Jarvis names the runner, Wanda verifies |
+| B6 | Alan's tower dashboards and the Bifrost pipeline view on the tower dashboard updated to read the new ledger (order of 27-11 15:2x, Wanda's relay of Alan); each looked at once and the count it shows checked against the ledger's own count (which page and which count: the one who names the runner writes them here before the day); the count compare exists: `python3 engine/tools/cutover_day.py b6-count-check LEDGER.db --panel panel.json --release release.json` (dry, read-only: what each file of `views_build.py` shows against the ledger's ticket count), the look by eye at the live pages stays | Jarvis names the runner, Wanda verifies |
 | B7 | Alan signs the cutover record (plan Done 3) | Alan |
 
 ## C. Rollback (before B7; LIVE on the day, drilled in A3)
