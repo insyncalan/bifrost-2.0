@@ -98,10 +98,10 @@ class Epic(Base):
         ev = self.events()
         self.assertEqual([e[2]["parts"] for e in ev], [PARTS, [1727, 1728]])
 
-    def test_a_changed_split_keeps_the_first_in_the_state_the_fold_takes_the_first_only(self):
+    def test_a_changed_split_is_the_state_the_fold_takes_the_last(self):
         self.feed([epic()])
         self.feed([epic(title="Epic - 2 Features split smaller", parts=[1727, 1728])], at=T0 + 3600)
-        self.assertEqual(self.gw.state("1726")["epic_split"]["parts"], PARTS)
+        self.assertEqual(self.gw.state("1726")["epic_split"]["parts"], [1727, 1728])
 
     def test_a_split_that_goes_back_to_an_earlier_value_is_a_new_event(self):
         self.feed([epic()])

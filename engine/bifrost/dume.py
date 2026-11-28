@@ -172,8 +172,8 @@ def fold(state, env):
         st["release"] = ev["release"]                           # null too: a row in work that lost its release keeps no old one
     if ev["kind"] == "SEEDED_FROM_OLD_LEDGER":
         st["seed"] = {"title": ev.get("title") or "", "owner": ev.get("owner") or "", **({"pr": ev["pr"]} if "pr" in ev else {})}      # pr only when the event names it (null too): a ledger seeded before the pr was copied has no pr key
-    if ev["kind"] == "EPIC_SPLIT" and "epic_split" not in st and epic_split_ok(env):
-        st["epic_split"] = {"title": ev["title"], "parts": list(ev["parts"]), **({"by": ev["by"]} if "by" in ev else {})}      # the first split of a row stays (the op never overwrites it)
+    if ev["kind"] == "EPIC_SPLIT" and epic_split_ok(env):
+        st["epic_split"] = {"title": ev["title"], "parts": list(ev["parts"]), **({"by": ev["by"]} if "by" in ev else {})}      # the last whole split of a row is its list (P8-17: the last EPIC_SPLIT event of an epic is its whole list, as the reader takes it); a malformed one changes nothing
     if "seed" in st or "engine" in st:                          # a seeded ticket: the shape of the state engine's own state (engine_gate refuses a state without it), computed again at every event
         st["engine"] = {"state": str(st["stage"]), "work": "hold" if st["work_state"] == "hold" else "active", "done_check_failed": False}
     return st

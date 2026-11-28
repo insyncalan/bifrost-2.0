@@ -77,8 +77,8 @@
   },
   {
    "id": "A10",
-   "what": "a changed split keeps the first in the state the fold takes the first only",
-   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_changed_split_keeps_the_first_in_the_state_the_fold_takes_the_first_only",
+   "what": "a changed split is the state the fold takes the last",
+   "command": "cd engine && python3 -m unittest tests.test_p8_epic_feed.Epic.test_a_changed_split_is_the_state_the_fold_takes_the_last",
    "expected": "Ran 1 test ... OK",
    "passes": false,
    "checked": null

@@ -61,8 +61,8 @@
   },
   {
    "id": "F8",
-   "what": "a different second split keeps the first",
-   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_a_different_second_split_keeps_the_first",
+   "what": "a different second split replaces the first",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_a_different_second_split_replaces_the_first",
    "expected": "Ran 1 test ... OK",
    "passes": false,
    "checked": false
@@ -151,6 +151,14 @@
    "id": "F19",
    "what": "a hand edit of epic split in the state is found",
    "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.LedgerPaths.test_a_hand_edit_of_epic_split_in_the_state_is_found",
+   "expected": "Ran 1 test ... OK",
+   "passes": false,
+   "checked": false
+  },
+  {
+   "id": "F20",
+   "what": "a malformed second split keeps the first",
+   "command": "cd engine && python3 -m unittest tests.test_p11_fold_epic_split.Fold.test_a_malformed_second_split_keeps_the_first",
    "expected": "Ran 1 test ... OK",
    "passes": false,
    "checked": false

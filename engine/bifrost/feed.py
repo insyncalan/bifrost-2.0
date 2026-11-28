@@ -60,7 +60,7 @@ def _ticket(r):
 def epic_events(gw, rows, hour, ts):
     """P8: the live row's epic_split {title, parts[, by]} -> a shadow EPIC_SPLIT event on the epic row's ticket, stage None (no stage change), whatever the stage plan did with the row.
     Body {kind, epic, title, parts[, by]}. A row with no epic_split (or None) adds nothing; a split that fails dume.epic_split_ok (or a by that is not text) adds no event and the run gets ONE
-    NOT CHECKED line naming the rows. Idempotent: a split equal to the ticket's last EPIC_SPLIT event in the shadow queues nothing; a changed one is a new event (the reader takes the last, the fold keeps the first).
+    NOT CHECKED line naming the rows. Idempotent: a split equal to the ticket's last EPIC_SPLIT event in the shadow queues nothing; a changed one is a new event (the reader and the fold both take the last).
     -> (events, drift lines)."""
     out, bad, seen = [], [], set()
     for r in rows:

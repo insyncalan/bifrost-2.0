@@ -89,12 +89,16 @@ class Fold(unittest.TestCase):
         twice = replay([created(), split(), split(seq=3)])
         self.assertEqual({k: v for k, v in twice.items()}, once)
 
-    def test_a_different_second_split_keeps_the_first(self):
-        first = replay([created(), split()])
+    def test_a_different_second_split_replaces_the_first(self):
+        """P8-17: the last EPIC_SPLIT event of an epic is its whole list; the state holds the same split the reader takes."""
         for other in (split(title="Epic - 2 Features other", parts=[1801, 1802], seq=3),
                       split(parts=[1727, 1728, 1730], seq=3),
                       split(title="Epic - 3 Features changed words", seq=3)):
-            self.assertEqual(replay([created(), split(), other]), first)
+            self.assertEqual(replay([created(), split(), other])["epic_split"], replay([created(), other])["epic_split"])
+            self.assertNotEqual(replay([created(), split(), other])["epic_split"], replay([created(), split()])["epic_split"])
+
+    def test_a_malformed_second_split_keeps_the_first(self):
+        self.assertEqual(replay([created(), split(), split(title="no form", seq=3)]), replay([created(), split()]))
 
     def test_a_malformed_first_split_then_a_good_one_gives_the_good_one(self):
         bad = split(title="no form", seq=2)
@@ -202,7 +206,7 @@ class LedgerPaths(unittest.TestCase):
 
     def test_the_live_write_equals_the_replay_for_an_epic_row(self):
         live = state_of(self.db, EPIC)
-        self.assertEqual(live["epic_split"], {"title": TITLE, "parts": PARTS})
+        self.assertEqual(live["epic_split"], {"title": "Epic - 2 Features other", "parts": [1801, 1802]})
         con = sqlite3.connect(self.db)
         con.row_factory = sqlite3.Row
         try:
@@ -220,7 +224,7 @@ class LedgerPaths(unittest.TestCase):
         self.assertEqual(ledger_check.rebuild(self.db)["code"], 0)
         out = os.path.join(self.dir.name, "new.db")
         self.assertEqual(ledger_check.rebuild(self.db, out)["code"], 0)
-        self.assertEqual(state_of(out, EPIC)["epic_split"], {"title": TITLE, "parts": PARTS})
+        self.assertEqual(state_of(out, EPIC)["epic_split"], {"title": "Epic - 2 Features other", "parts": [1801, 1802]})
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(dume.main([self.db, "selfcheck"]), 0)
 
