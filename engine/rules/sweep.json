@@ -1,0 +1,21 @@
+{
+ "about": "Bifrost 2.0 sweep: one 4-hour rule per stage (design 'Hourly rungs'). Hours count from the stage clock. An hour with no row is logged 'waiting'. Change behaviour here, not in code.",
+ "clocks": {
+  "0": [],
+  "2": ["BRANCH_CREATED", "QA_FAILED"],
+  "3": ["BUILD_EXIT_CHECKED"],
+  "4": ["QA_PASSED"],
+  "5": ["MERGED"]
+ },
+ "live": ["Jarvis"],
+ "rungs": [
+  {"stage": 0, "hour": 4, "gather": "none", "act": "none", "verify": "left_stage", "action": {"fail": {"event": null, "escalate": ["Wanda"]}}},
+  {"stage": 2, "hour": 0, "gather": "build_progress", "act": "baseline", "verify": "always", "action": {"log": "BUILD_PROGRESS_MEASURED"}},
+  {"stage": 2, "hour": 4, "gather": "build_progress", "act": "measure", "verify": "movement", "action": {"log": "BUILD_PROGRESS_MEASURED", "fail": {"event": "BUILD_STOPPED", "escalate": ["Jarvis", "Wanda"], "ends": true}}},
+  {"stage": 2, "hour": {"every": 2, "from": 6}, "gather": "build_progress", "act": "measure", "verify": "movement", "action": {"log": "BUILD_PROGRESS_MEASURED", "fail": {"event": "BUILD_STOPPED", "escalate": ["Jarvis", "Wanda"], "ends": true}}},
+  {"stage": 3, "hour": 4, "gather": "checks", "act": "none", "verify": "blocking_checks_have_result", "action": {"fail": {"event": null, "escalate": ["Jarvis", "Wanda"]}}},
+  {"stage": 4, "hour": 4, "gather": "merge_queue", "act": "none", "verify": "left_stage", "action": {"fail": {"event": null, "escalate": ["Jarvis", "Wanda"]}}},
+  {"stage": 5, "hour": 0, "gather": "none", "act": "none", "verify": "done_check_passes", "action": {"fail": {"event": null, "escalate": ["Wanda"]}}},
+  {"stage": 5, "hour": {"every": 1, "from": 1}, "gather": "cut", "act": "none", "verify": "not_left_out_of_a_cut", "action": {"fail": {"event": null, "escalate": ["Jarvis", "Wanda"], "once": true}}}
+ ]
+}

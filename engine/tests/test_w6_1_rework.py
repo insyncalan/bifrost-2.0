@@ -39,7 +39,8 @@ class Rework(unittest.TestCase):
         self.assertEqual((ev["type"], notice["to"]), ("FEATURE_CHANGE_NEEDED", ["Wanda", "Alan"]))
         t = row("4R", "FEATURE_CHANGE_NEEDED")
         self.assertEqual((t["to"], t["effect"]["work"]), ("4R", "hold"))
-        self.assertEqual({row("4R", "DECISION_RECORDED", route=r)["when"]["actor"] == ["Wanda", "Alan"] for r in ("build_lead", "other_route")}, {True})
+        d = row("4R", "DECISION_RECORDED", route="build_lead")                         # the list holds one decision row (T24); only Wanda or Alan decide
+        self.assertEqual((d["when"]["actor"], d["to"]), (["Wanda", "Alan"], "2"))
 
     def test_a_file_outside_the_pr_a_missing_proof_a_stale_read_or_no_new_commit_is_refused(self):
         self.assertIn("file not in the PR: x.py", self.sub(fix_files=["a.py", "x.py"])["reasons"])
