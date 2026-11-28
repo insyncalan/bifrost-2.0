@@ -101,6 +101,22 @@ class Shadow(unittest.TestCase):
         self.assertEqual((side["tickets"]["T1"]["stage"], side["events"], side["writes"]), ("0 Backlog", ["gh:1"], [{"ticket": "T1", "field": "status", "value": "0 Backlog"}]))
         self.assertEqual(con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], 0)      # shadow: nothing is written
 
+    def test_a_day_keeps_only_the_event_ids_of_that_dubai_day(self):
+        con = db.migrate(db.connect())
+        t0 = 1795809600      # 2026-11-28 00:00 Dubai (UTC+4) = 2026-11-27 20:00 UTC
+        for sid, ts in (("before", t0 - 1), ("first", t0), ("last", t0 + 86399), ("next", t0 + 86400)):
+            ledger.submit(con, {"ticket": "T" + sid, "source": "gh", "source_id": sid, "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": ts})
+        board = {}
+        self.assertEqual(shadow.engine_side(con, board, "2026-11-28")["events"], ["gh:first", "gh:last"])
+        self.assertEqual(shadow.engine_side(con, board, "2026-11-27")["events"], ["gh:before"])
+        self.assertEqual(sorted(shadow.engine_side(con, board)["events"]), ["gh:before", "gh:first", "gh:last", "gh:next"])      # no day: the whole log, as before
+        self.assertEqual(shadow.engine_side(con, board, "2026-11-28")["tickets"], shadow.engine_side(con, board)["tickets"])      # tickets and writes are not day-filtered
+
+    def test_a_day_that_is_not_a_date_gives_no_engine_side(self):
+        con = db.migrate(db.connect())
+        for bad in ("28-11-2026", "", "2026-13-01", 5):
+            self.assertIsNone(shadow.engine_side(con, {}, bad), bad)
+
 
 if __name__ == "__main__":
     unittest.main()

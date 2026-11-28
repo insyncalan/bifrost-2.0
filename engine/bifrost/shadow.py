@@ -5,20 +5,31 @@ not-checked day restarts the count; the shadow is done after N = 7 clean days in
 (a drill that no real day produced is STAGED and marked so). RELEASE: the engine side takes it from the ledger's release events (drift.ledger_release: the tag of the last RELEASE_CHECK_PASSED / RELEASE_PUBLISHED event of a Released ticket, None before), the Keeper side is the board's Release field; a leading 'v' is dropped on both sides before the compare; a wrong board Release is an UNEXPLAINED difference. A side or an item that cannot be read
 (None, a wrong type, a junk write, an event id that is not a string) makes the day NOT CHECKED, never clean and never an exception. Pure: no clock, no GitHub, no write; the caller keeps the list of day results. NOT CHECKED: the written W9-2 shadow spec was not on this box; the boxes here follow the summary of it (daily compare, explained or not, N = 7, 4 drills).
 A side is {"tickets": {ticket: {"stage": "...", "release": "..."|None}}, "events": [id strings], "writes": [{"ticket": str, "field": str, "value": str|number|None}]}."""
+import datetime
+
 from . import drift
 
 N_DAYS = 7
 DRILLS = ("release_cut", "force_push", "revert", "hand_merge")
 
 
-def engine_side(con, board):
-    """The engine's side from the ledger: stage text of each ticket, event ids, and the would-be board writes (drift.compare against `board`). Reads only. board None (not read) -> None (not checked)."""
+def engine_side(con, board, day=None):
+    """The engine's side from the ledger: stage text of each ticket, event ids, and the would-be board writes (drift.compare against `board`). Reads only. board None (not read) -> None (not checked).
+    day ('YYYY-MM-DD', Dubai): only the event ids whose event time (ts, the writer's) lies in that Dubai day (UTC+4), so they compare with ONE day of the Keeper's ids; without a day: the whole log. tickets and writes are never day-filtered.
+    A day that is not a date string -> None (not checked)."""
     if not isinstance(board, dict):
         return None
+    where, args = "", ()
+    if day is not None:
+        try:
+            start = int(datetime.datetime.combine(datetime.date.fromisoformat(day), datetime.time(), datetime.timezone(datetime.timedelta(hours=4))).timestamp())
+        except (ValueError, TypeError):
+            return None
+        where, args = " WHERE ts >= ? AND ts < ?", (start, start + 86400)
     status = drift.ledger_status(con)
     rel = drift.ledger_release(con, [])
     return {"tickets": {t: {"stage": s, "release": rel.get(t, {"unread": "no release tag"})} for t, s in status.items()},
-            "events": [r[0] for r in con.execute("SELECT event_id FROM event_log ORDER BY event_id")],
+            "events": [r[0] for r in con.execute("SELECT event_id FROM event_log" + where + " ORDER BY event_id", args)],
             "writes": [{"ticket": d["ticket"], "field": "status", "value": d["ledger"]} for d in drift.compare(status, board) if d["kind"] == "fix"]}
 
 
