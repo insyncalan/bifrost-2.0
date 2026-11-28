@@ -84,6 +84,38 @@ class SelfCheck(Base):
         self.run_it(T0 + 2 * HOUR)
         self.assertEqual(len([l for l in self.alerts("self-check") if l["kind"] == "ALERT"]), 2)
 
+    def test_a2_a_self_check_problem_is_told_again_after_a_clean_hour(self):
+        con = sqlite3.connect(self.ledger)
+        good = con.execute("SELECT stage FROM ticket_state").fetchall()
+        con.close()
+
+        def set_stage(rows):
+            c = sqlite3.connect(self.ledger)
+            c.execute("UPDATE ticket_state SET stage = ?", (rows,))
+            c.commit()
+            c.close()
+
+        def told_key():
+            return json.load(open(self.state)).get("selfcheck", {}).get("told")
+
+        def count():
+            return len([l for l in self.alerts("self-check") if l["kind"] == "ALERT"])
+        self.assertEqual(len(good), 1, good)
+        self.break_row()
+        self.run_it(T0)                       # hour 1: problem present, told
+        self.assertEqual(count(), 1)
+        self.assertEqual(len(told_key() or ""), 64)
+        self.run_it(T0 + HOUR)                # hour 2: same problem, told once only
+        self.assertEqual(count(), 1)
+        set_stage(good[0][0])
+        self.run_it(T0 + 2 * HOUR)            # hour 3: clean, the marker is gone and nothing is sent
+        self.assertEqual(count(), 1)
+        self.assertNotIn("told", json.load(open(self.state))["selfcheck"])
+        self.break_row()
+        self.run_it(T0 + 3 * HOUR)            # hour 4: the same problem comes back, told again
+        self.assertEqual(count(), 2)
+        self.assertEqual(len(told_key() or ""), 64)
+
     def test_d_code_2_is_not_checked_and_never_ok(self):
         with mock.patch.object(ledger_check, "selfcheck", return_value={"code": 2, "lines": ["not checked: the ledger file x is gone"]}):
             self.run_it()
