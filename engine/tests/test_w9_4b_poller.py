@@ -41,7 +41,7 @@ class Fake:
 
 class Poller(unittest.TestCase):
     def run_poll(self, fake, state, col):
-        return poller.poll_once(fake, PLAN, state, col.ingest)
+        return poller.poll_once(fake, PLAN, state, col.ingest, prime=False)
 
     def test_a_recorded_stream_gives_the_expected_events_oldest_first_and_unmapped_types_are_listed(self):
         col, state, fake = Collector(plan_repo=PLAN), {}, Fake(EVENTS)
@@ -97,15 +97,60 @@ class Poller(unittest.TestCase):
         import poll_events
         with tempfile.TemporaryDirectory() as t:
             st, lines, fake = os.path.join(t, "s.json"), [], Fake(EVENTS)
-            self.assertEqual(poll_events.main(["--repo", PLAN, "--state-file", st, "--dry-run"], fake, lines.append), 0)
+            self.assertEqual(poll_events.main(["--repo", PLAN, "--plan-repo", PLAN, "--state-file", st, "--since", "0", "--dry-run"], fake, lines.append), 0)
             self.assertFalse(os.path.exists(st))      # dry run: no state saved
-            self.assertEqual(poll_events.main(["--repo", PLAN, "--state-file", st], fake, lines.append), 0)
+            self.assertEqual(poll_events.main(["--repo", PLAN, "--plan-repo", PLAN, "--state-file", st, "--since", "0"], fake, lines.append), 0)
             self.assertEqual(json.load(open(st)), {"etag": "e1", "last_id": 103})
             self.assertEqual([json.loads(x)["name"] for x in lines if x.startswith("{")], ["TICKET_CREATED", "MERGED", "RELEASE_PUBLISHED"] * 2)
             self.assertTrue(lines[-1].startswith("poll ok new=4 mapped=3 skipped=1"))
             fake.fail = True
-            self.assertEqual(poll_events.main(["--repo", PLAN, "--state-file", st, "--dry-run"], fake, lines.append), 2)
+            self.assertEqual(poll_events.main(["--repo", PLAN, "--plan-repo", PLAN, "--state-file", st, "--dry-run"], fake, lines.append), 2)
             self.assertIn("poll not_checked", lines[-1])
+
+    def test_a_first_poll_only_primes_and_an_empty_200_or_an_ended_list_is_not_a_gap(self):
+        col, state, fake = Collector(plan_repo=PLAN), {}, Fake(EVENTS)
+        out = []
+        col.emit = out.append
+        r = poller.poll_once(fake, PLAN, state, col.ingest)
+        self.assertEqual((r["status"], r["new"], out, state), ("primed", 0, [], {"etag": "e1", "last_id": 103}))
+        r = poller.poll_once(lambda *a: {"status": 200, "etag": "e2", "items": [], "next_page": None}, PLAN, state, col.ingest)
+        self.assertEqual((r["status"], state["last_id"]), ("unchanged", 103))
+        r = poller.poll_once(Fake([ev(300, "IssuesEvent", {"action": "opened", "issue": {"number": 9, "html_url": "x", "created_at": "2026-11-28T14:00:00Z"}})], etag="e3"), PLAN, state, col.ingest)
+        self.assertEqual((r["status"], r["new"]), ("ok", 1))      # the list ended without id 103: all that exists was read
+
+    def test_a_non_ascii_digit_id_is_not_checked_and_an_event_of_another_repo_is_counted_not_handed_on(self):
+        col, state = Collector(plan_repo=PLAN), {"etag": None, "last_id": 1}
+        r = poller.poll_once(lambda *a: {"status": 200, "etag": "x", "items": [dict(EVENTS[0], id="\u00b2")], "next_page": None}, PLAN, state, col.ingest)
+        self.assertEqual((r["status"], state["last_id"]), ("not_checked", 1))
+        out = []
+        col.emit = out.append
+        r = poller.poll_once(Fake([ev(400, "IssuesEvent", {"action": "opened", "issue": {"number": 5, "html_url": "x", "created_at": "2026-11-28T14:00:00Z"}}, repo="org/other")], etag="e9"), PLAN, state, col.ingest)
+        self.assertEqual((r["status"], r["new"], r["mapped"], r["other_repo"], out), ("ok", 1, 0, 1, []))
+
+    def test_a_merge_event_without_merged_by_or_merge_commit_sha_gives_no_merged_event(self):
+        col, state, out = Collector(plan_repo=PLAN), {}, []
+        col.emit = out.append
+        pr = {"number": 11, "title": "row 7", "head": {"sha": H, "ref": "row-7-x"}, "merged": True, "merged_at": "2026-11-28T10:00:00Z", "updated_at": "2026-11-28T10:00:00Z"}
+        r = poller.poll_once(Fake([ev(500, "PullRequestEvent", {"action": "closed", "pull_request": pr}, who="mergify[bot]")]), PLAN, state, col.ingest, prime=False)
+        self.assertEqual((r["mapped"], out, len(col.skipped)), (1, [], 1))      # the merge is LOST from the feed, listed in the Collector's skipped (the daily drift check shows it)
+
+    def test_the_command_saves_the_state_before_it_prints_and_primes_a_first_run(self):
+        import json
+        import tempfile
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+        import poll_events
+        with tempfile.TemporaryDirectory() as t:
+            st, seen = os.path.join(t, "s.json"), []
+
+            def out(line):
+                seen.append(os.path.isfile(st) and json.load(open(st)).get("last_id"))
+            self.assertEqual(poll_events.main(["--repo", PLAN, "--plan-repo", PLAN, "--state-file", st], Fake(EVENTS), out), 0)
+            self.assertEqual(seen, [103])      # the only line (poll primed) came after the save; no event was printed
+            seen.clear()
+            fake = Fake([ev(104, "IssuesEvent", {"action": "opened", "issue": {"number": 8, "html_url": "x", "created_at": "2026-11-28T14:00:00Z"}})] + EVENTS, etag="e2")
+            poll_events.main(["--repo", PLAN, "--plan-repo", PLAN, "--state-file", st], fake, out)
+            self.assertEqual(seen, [104, 104])      # the event line and the poll line both come after the state holds 104
+            self.assertFalse(os.path.exists(st + ".tmp"))
 
 
 if __name__ == "__main__":
