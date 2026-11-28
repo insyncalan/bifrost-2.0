@@ -51,10 +51,10 @@ def _refusals(gw, targets, hour, notes):
 
 
 def _ticket(r):
-    """The epic row's ticket as text: a whole number above 0 written with ASCII digits, without leading zeros ('007' -> '7'); None for '0', a non-ASCII digit or anything else."""
+    """The epic row's ticket as text, the SAME key seed.plan gives the row (str(row).strip(), '007' stays '007', so the split lands on the ticket the stage plan made); None for '0', a non-ASCII digit or anything else."""
     row = r.get("row") if isinstance(r, dict) else None
     t = str(row).strip() if isinstance(row, (int, str)) and not isinstance(row, bool) else ""
-    return str(int(t)) if t.isascii() and t.isdigit() and int(t) > 0 else None
+    return t if t.isascii() and t.isdigit() and int(t) > 0 else None
 
 
 def epic_events(gw, rows, hour, ts):
@@ -62,14 +62,17 @@ def epic_events(gw, rows, hour, ts):
     Body {kind, epic, title, parts[, by]}. A row with no epic_split (or None) adds nothing; a split that fails dume.epic_split_ok (or a by that is not text) adds no event and the run gets ONE
     NOT CHECKED line naming the rows. Idempotent: a split equal to the ticket's last EPIC_SPLIT event in the shadow queues nothing; a changed one is a new event (the reader takes the last, the fold keeps the first).
     -> (events, drift lines)."""
-    out, bad = [], []
+    out, bad, seen = [], [], set()
     for r in rows:
+        t = _ticket(r)
+        if t is not None and t in seen:                      # as seed.plan: a repeated row number, only the first is taken
+            continue
+        seen.add(t)
         sp = r.get("epic_split") if isinstance(r, dict) else None
         if sp is None:
             continue
-        t = _ticket(r)
         ev = {"kind": "EPIC_SPLIT", "epic": t, "title": sp.get("title"), "parts": sp.get("parts")} if isinstance(sp, dict) else None
-        if t is None or ev is None or not dume.epic_split_ok({"ticket": t, "event": ev}) or ("by" in sp and not (isinstance(sp["by"], str) and sp["by"].strip())):
+        if t is None or ev is None or not dume.epic_split_ok({"ticket": str(int(t)), "event": ev}) or ("by" in sp and not (isinstance(sp["by"], str) and sp["by"].strip())):
             bad.append(str(r.get("row")) if isinstance(r, dict) else "?")
             continue
         if "by" in sp:
