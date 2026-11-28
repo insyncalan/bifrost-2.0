@@ -8,7 +8,7 @@ Circuit breaker default: 3 consecutive empty or errored ticks stop the loop and 
 A "helper spawn" cap counts only the spawns this loop job makes. It is separate from the lead's running-agent floor and ceiling (min 10, target 15, max 20 running): the floor counts agents running now, the cap counts spawns the job may start in a day.
 
 ## The five jobs (all values proposed)
-Budget cap is RECORDED only, not enforced: each job writes its spawn count to its state file and reports when the count reaches the cap, but nothing stops a spawn at the cap yet (NOT CHECKED: any enforcement). The iteration cap and the circuit breaker are the stops that act.
+Budget cap is RECORDED only, not enforced: each job writes its spawn count to its state file, but the cap is never enforced and never reported (the budget cap rule, R7, is parked): nothing stops a spawn or raises an alert at the cap. The iteration cap and the circuit breaker are the stops that act.
 State files live in `~/wo/state/loops/<job>.log` (one line per tick: time, result, count).
 | Job | Iteration cap | Budget cap (recorded only) | Circuit breaker | Stop signal | State lives in |
 |---|---|---|---|---|---|
