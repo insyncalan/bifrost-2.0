@@ -21,7 +21,10 @@ from . import dume
 def load(path):
     """The rows of the list file, as written."""
     with open(path, encoding="utf-8") as f:
-        data = json.load(f)
+        try:
+            data = json.load(f)
+        except RecursionError:                                     # a list nested deeper than the reader goes: cannot be run (exit 2), not a traceback
+            raise ValueError(f"NOT CHECKED: the list is nested too deep: {path}") from None
     if isinstance(data, dict):
         data = [dict(v, row=v.get("row", k)) if isinstance(v, dict) else v for k, v in data.items()]
     if not isinstance(data, list):

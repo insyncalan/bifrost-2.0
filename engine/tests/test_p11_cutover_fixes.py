@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -88,6 +89,54 @@ class CutoverFixes(unittest.TestCase):
         envs, bad = self.cutover.envelopes([{"row": 1701}, {"row": 1702, "title": None}, {"row": 1703, "title": 5}], T0)
         self.assertEqual(bad, [])
         self.assertEqual([e["event"]["title"] for e in envs], [None, None, None])
+
+
+class CutoverDeepList(unittest.TestCase):
+    """P11-19: a list nested too deep for the JSON reader cannot be run (exit 2), it does not end in a traceback (exit 1, the code of a refused list)."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory(prefix="p11d-")
+        self.addCleanup(self.dir.cleanup)
+        self.list = os.path.join(self.dir.name, "list.json")
+        self.ledger = os.path.join(self.dir.name, "ledger.db")
+
+    def run_cli(self, text, *more):
+        Path(self.list).write_text(text, encoding="utf-8")
+        r = subprocess.run([sys.executable, "-m", "bifrost.cutover", self.ledger, self.list, *more], cwd=str(ENGINE), capture_output=True, text=True,
+                           env=dict(os.environ, PYTHONPATH=str(ENGINE)))
+        return r.returncode, r.stdout + r.stderr
+
+    def test_a_list_100000_deep_exits_2_with_a_message_and_writes_nothing(self):
+        for extra in ((), ("--apply", "--now", str(T0))):
+            code, text = self.run_cli("[" * 100000, *extra)
+            self.assertEqual(code, 2, text)
+            self.assertIn("nested too deep: " + self.list, text)
+            self.assertNotIn("Traceback", text)
+            self.assertFalse(os.path.exists(self.ledger))
+
+    def test_a_list_10000_deep_exits_2_too_closed_or_open(self):
+        code, text = self.run_cli("[" * 10000)
+        self.assertEqual(code, 2, text)
+        code, text = self.run_cli("[" * 10000 + "]" * 10000)
+        self.assertEqual(code, 2, text)
+        self.assertIn("nested too deep", text)
+
+    def test_a_deep_object_exits_2_too(self):
+        code, text = self.run_cli('{"a":' * 10000 + "1" + "}" * 10000)
+        self.assertEqual(code, 2, text)
+
+    def test_a_normal_list_is_read_and_a_shallow_nested_row_is_refused_as_before(self):
+        self.assertEqual(self.run_cli(json.dumps([{"row": 1701, "title": "one"}]), "--apply", "--now", str(T0))[0], 0)
+        code, text = self.run_cli(json.dumps([[[[1]]]]))
+        self.assertEqual(code, 1, text)
+        self.assertIn("the row has no number", text)
+
+    def test_load_names_the_path_in_the_error(self):
+        from bifrost import cutover
+        Path(self.list).write_text("[" * 100000, encoding="utf-8")
+        with self.assertRaises(ValueError) as cm:
+            cutover.load(self.list)
+        self.assertIn(self.list, str(cm.exception))
 
 
 if __name__ == "__main__":
