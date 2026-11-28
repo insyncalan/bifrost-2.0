@@ -69,6 +69,24 @@ class TestCapsPins(unittest.TestCase):
             env = build.round_limit("1712", [fail()] * 5, build=T0, ts=T0, rules=p)
             self.assertEqual(env["event"]["rounds"], 5)
 
+    def test_a_cap_of_2_in_the_file_is_the_round_limit(self):
+        """End to end through build.py: round_limit reads the Build cap from the file it is given, not a built-in 3."""
+        with tempfile.TemporaryDirectory() as d:
+            p = write(d, dict(QA, caps=dict(GOOD, build=2)))
+            self.assertIsNone(build.round_limit("1712", [fail()], build=T0, ts=T0, rules=p))
+            self.assertEqual(build.round_limit("1712", [fail()] * 2, build=T0, ts=T0, rules=p)["event"]["rounds"], 2)
+
+    def test_check_qa_caps_of_1_2_2_are_valid(self):
+        b = copy.deepcopy(QA)
+        b["caps"] = {"build": 1, "read": 2, "merge_refusals": 2}
+        self.assertEqual(rowcheck.check_qa(b, "qa.json"), [])
+
+    def test_check_qa_refuses_a_cap_of_0_for_each_of_the_three_caps(self):
+        for k in ("build", "read", "merge_refusals"):
+            with self.subTest(cap=k):
+                b = copy.deepcopy(QA)
+                b["caps"] = dict(GOOD, **{k: 0})
+                self.assertEqual(rowcheck.check_qa(b, "qa.json"), [f"qa.json: caps: {k} must be at least 1"])
 
     def test_a_cap_of_1_is_valid_for_each_of_the_three_caps(self):
         """'At least 1' means 1 is accepted: each cap alone at 1 is read back as 1."""
