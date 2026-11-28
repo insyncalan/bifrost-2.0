@@ -74,6 +74,7 @@ class Collector:
         self.pr_files = {}         # PR number -> the PR's file list, when a read gave it (pull_request.pr_files); the MERGE_FAILED body carries it
         self.fixes = set()         # (ticket, fixed head) already recorded as REWORK_FIX_RECORDED
         self.pr_head = {}          # PR number -> the newest head sha seen for it (a Mergify comment does not name the head)
+        self.skipped = []          # items that were not a readable fact: (event, delivery, error type); never raised, never dropped silently
 
     # ---- state for the store to keep ----
     def state(self):
@@ -92,9 +93,12 @@ class Collector:
 
     # ---- input ----
     def ingest(self, item):
-        h = {"pull_request": self._pr, "check_run": self._check, "push": self._push, "issues": self._issue, "release": self._release, "issue_comment": self._comment, "rework_fix": self._rework_fix}.get(item.get("event"))
-        if h:
-            h(item.get("payload") or {})
+        try:
+            h = {"pull_request": self._pr, "check_run": self._check, "push": self._push, "issues": self._issue, "release": self._release, "issue_comment": self._comment, "rework_fix": self._rework_fix}.get(item.get("event"))
+            if h:
+                h(item.get("payload") or {})
+        except Exception as e:      # a malformed item is listed and skipped; the stream goes on
+            self.skipped.append((item.get("event") if isinstance(item, dict) else None, item.get("delivery") if isinstance(item, dict) else None, type(e).__name__))
 
     def catch_up(self, reader, since=None):
         """hourly catch-up: reader(since) returns webhook-shaped items; the same ingest, so repeats are dropped by id."""
