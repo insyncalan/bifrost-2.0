@@ -202,5 +202,63 @@ class P10D8Cli(unittest.TestCase):
         self.assertIn("the ledger holds no ticket", line)
 
 
+    def side_with_old(self, edit):
+        """build, write release.json to an old file after `edit(doc)`, then run side-by-side against it."""
+        self.build()
+        with open(os.path.join(self.out, "release.json")) as f:
+            doc = json.load(f)
+        edit(doc)
+        old = os.path.join(self.tmp.name, "old_edited.json")
+        with open(old, "w") as f:
+            json.dump(doc, f)
+        return self.run_script(BUILD, "--db", self.db, "--out", self.out, "--side-by-side", old)
+
+    def test_build_side_by_side_without_rows_prints_exactly_20_rows_and_not_the_21st_ticket(self):
+        db = os.path.join(self.tmp.name, "big.db")
+        make_ledger(db, 24)
+        out = os.path.join(self.tmp.name, "bigviews")
+        self.assertEqual(self.run_script(BUILD, "--db", db, "--out", out).returncode, 0)
+        old = os.path.join(self.tmp.name, "big_old.json")
+        with open(os.path.join(out, "release.json")) as f:
+            doc = f.read()
+        with open(old, "w") as f:
+            f.write(doc)
+        p = self.run_script(BUILD, "--db", db, "--out", out, "--side-by-side", old)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        lines = p.stdout.splitlines()
+        self.assertEqual(lines[0], "views_build: 24 rows written to %s" % out)
+        self.assertEqual(lines[1:21], ["%-8d %-5s %s" % (3000 + i, "same", "") for i in range(20)])
+        self.assertTrue(lines[21].endswith(":"), p.stdout)
+        self.assertEqual(len(lines), 22, p.stdout)
+        self.assertFalse([l for l in lines if l.startswith("3020")], "the 21st ticket 3020 must not be printed: " + p.stdout)
+
+    def test_build_side_by_side_prints_diff_for_a_changed_row_and_same_for_a_control_row(self):
+        def edit(doc):
+            for v in doc["rels"].values():
+                for r in v:
+                    if r["id"] == 3001:
+                        r["title"] = "Changed title"
+        p = self.side_with_old(edit)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        lines = p.stdout.splitlines()
+        self.assertIn("3001     DIFF  title", lines)
+        self.assertIn("3000     same  ", lines)
+        self.assertNotIn("3001     same  ", lines)
+
+    def test_build_side_by_side_lists_a_ticket_missing_from_the_new_view_as_diff_in_id(self):
+        def edit(doc):
+            line = next(iter(doc["rels"]))
+            ghost = dict(doc["rels"][line][0])
+            ghost["id"] = 9999
+            doc["rels"][line].append(ghost)
+        p = self.side_with_old(edit)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        lines = p.stdout.splitlines()
+        self.assertEqual(lines[0], "views_build: %d rows written to %s" % (self.rows(), self.out))
+        self.assertEqual(lines[1:8], ["%-8d %-5s %s" % (3000 + i, "same", "") for i in range(6)] + ["9999     DIFF  id"])
+        self.assertTrue(lines[8].endswith(":"), p.stdout)
+        self.assertEqual(len(lines), 9, p.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
