@@ -15,6 +15,7 @@ import sys
 import time
 
 from . import dume
+from .common import ro_uri
 
 
 def load(path):
@@ -74,7 +75,7 @@ def _taken(path, envs):
     """The rows whose ticket has events in the ledger but none from the cutover: their seq 1 would conflict. Read only; no ledger yet is no conflict."""
     if not os.path.exists(path):
         return []
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con = sqlite3.connect(ro_uri(path) + "?mode=ro", uri=True)
     try:
         return [(env["ticket"], "the ticket has events in the ledger that are not the cutover's")
                 for env in envs

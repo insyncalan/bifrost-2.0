@@ -1,7 +1,17 @@
 """What every module shares and the engine used to hold: the refusal, the stage names, the gate order and the fallback numbers.
 The engine itself is the XState machine (xstate/), generated from the nine ruleset files; the old Python engine.py is in archive/engine-py-24-11/ (kept, not deleted).
 The numbers below are only the fallback for a name a gate file does not carry (the gate files win: scheduler.file_timers, xstate/generate.mjs)."""
+import os
+import urllib.parse
+
 from .roles import ROLES  # noqa: F401  (re-exported: the roles are Wanda's roles.py)
+
+
+def ro_uri(path):
+    """The sqlite `file:` URI of a path, without a query: the caller adds `?mode=ro` (and `&immutable=1`). The absolute path is percent-escaped ('/' kept), so a ?, # or % in
+    a folder or file name is part of the path and not the start of the query or fragment. Lives here because common.py imports only roles.py: ledger_check, cutover, seed and
+    tools/cutover_day.py can all import it with no cycle."""
+    return "file:" + urllib.parse.quote(os.path.abspath(path))
 
 # Folded 24-11 (Alan, Wanda M17922): old 5 "Reads passed" and old 6 "Merge ready" are ONE stage, id 5 "Ready to merge". Id 6 is retired, never reused;
 # Renumbered 24-11 (Human, via Wanda M18014): 0 Backlog, 1 Ready to build, 2 Building, 3 PR open, 4 In reads, 5 Ready to merge, 6 Merged, 7 Released: eight stages, no hole.

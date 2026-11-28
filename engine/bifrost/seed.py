@@ -25,6 +25,7 @@ import sys
 import time
 
 from . import dume
+from .common import ro_uri
 
 REAL_RELEASE = re.compile(r"^\d+(\.\d+)+$")
 IN_WORK = (2, 3, 4, 5, 6)          # old stage numbers
@@ -97,7 +98,7 @@ def plan(rows, have):
 def held(path):
     """{ticket: (stage, release, title, owner, hold reason)} of a shadow ledger that exists, read only; {} when there is no file."""
     try:
-        con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        con = sqlite3.connect(ro_uri(path) + "?mode=ro", uri=True)
     except sqlite3.Error:
         return {}
     try:

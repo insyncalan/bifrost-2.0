@@ -31,6 +31,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from bifrost.common import ro_uri  # noqa: E402
+
 ENGINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BACKUP = ".backup.jsonl"
 TIMEOUT = 300
@@ -166,7 +169,7 @@ def _list_count(path):
 
 
 def _row_count(path):
-    con = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
+    con = sqlite3.connect(ro_uri(path) + "?mode=ro", uri=True)
     try:
         return con.execute("SELECT count(*) FROM ticket_state").fetchone()[0]
     finally:
@@ -200,7 +203,7 @@ def b6_count_check(a):
         print(f"NOT CHECKED: {wal} holds uncommitted-to-file pages (a writer has the ledger open): this check does not read past it")
         return 2
     try:
-        con = sqlite3.connect("file:" + a.ledger + "?immutable=1", uri=True)      # immutable: no lock, no -wal/-shm made beside the file (mode=ro makes both)
+        con = sqlite3.connect(ro_uri(a.ledger) + "?immutable=1", uri=True)      # immutable: no lock, no -wal/-shm made beside the file (mode=ro makes both)
         try:
             want = con.execute("SELECT count(*) FROM ticket_state").fetchone()[0]
         finally:
@@ -364,7 +367,7 @@ def c4_check(a):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="P11 live steps B3, B5, C2-C3: dry by default, writes only under --work")
+    ap = argparse.ArgumentParser(description="P11 live steps B3, B5, B6 (b6-count-check: the page counts against the ledger, read-only), C1-C4: dry by default, writes only under --work")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("b6-count-check")
     p.set_defaults(fn=b6_count_check)

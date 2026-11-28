@@ -10,6 +10,7 @@ import sqlite3
 import tempfile
 
 from . import dume
+from .common import ro_uri
 
 NOT_CHECKED = 2
 
@@ -24,7 +25,7 @@ def _open_ro(path):
     if os.path.exists(wal) and os.path.getsize(wal) > 0:
         return None, f"{path} has a -wal file with content (frames not yet in the main file); immutable read would miss them. Close the writer or checkpoint, then run again (wal)"
     try:
-        con = sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro&immutable=1", uri=True, isolation_level=None)
+        con = sqlite3.connect(ro_uri(path) + "?mode=ro&immutable=1", uri=True, isolation_level=None)
         con.row_factory = sqlite3.Row
         have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     except sqlite3.Error as e:
