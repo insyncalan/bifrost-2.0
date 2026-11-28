@@ -2,7 +2,7 @@
 A board that differs is FIXED by an order for Dum-E (outbox, one key per ticket, field and day, so a retry never doubles); a GitHub event the ledger never took in is put in the inbox and
 alerted, never lost; the ledger is never overwritten. A read that failed (None) is "not checked", never a pass. This module reads the ledger tables (ticket_state, outbox, inbox, event_log) and writes only the outbox and the inbox, never event_log; it compares plain data, makes no GitHub call
 and reads no clock (the caller gives the day and the time). It sends no message: for each GitHub event it takes in it returns an alert target (ALERT_TO, the roles to tell) and Dum-E sends it.
-Only the Status field is compared; the board's Release field is NOT compared here. Bad data never raises: a board entry or event that cannot be read, or a ticket in a stage the list does not know, is listed under "not_checked" and the run goes on (nothing is written for it)."""
+The board's Status and Release fields are compared. The ledger's release of a ticket is the tag in its last RELEASE_CHECK_PASSED / RELEASE_PUBLISHED event (key `evidence`, else `release`, else `tag`; NOT CHECKED which key the release check writes); a ticket not yet Released has none (None). A leading 'v' is dropped on both sides before the compare ('v1' = '1'). A release that cannot be read is listed under not_checked, never clean. Bad data never raises: a board entry or event that cannot be read, or a ticket in a stage the list does not know, is listed under "not_checked" and the run goes on (nothing is written for it)."""
 import json
 from pathlib import Path
 
@@ -27,6 +27,50 @@ def ledger_status(con, bad=None):
     return out
 
 
+UNREAD = "unread"
+
+
+def norm_release(x):
+    """'v1.2' -> '1.2'; '' or None -> None; anything that is not text -> UNREAD (cannot be compared)."""
+    if x is None:
+        return None
+    if not isinstance(x, str):
+        return UNREAD
+    x = x.strip()
+    x = x[1:] if len(x) > 1 and x[0] in "vV" and x[1].isdigit() else x
+    return x or None
+
+
+def ledger_release(con, bad=None):
+    """{ticket: normalised release or None} for every ticket. A Released ticket (stage 6) whose tag cannot be read is left out and listed in `bad`."""
+    out = {}
+    for r in con.execute("SELECT ticket, stage FROM ticket_state ORDER BY ticket").fetchall():
+        if r["stage"] != 6:
+            out[r["ticket"]] = None
+            continue
+        tag = None
+        for e in con.execute("SELECT body FROM event_log WHERE ticket = ? AND kind IN ('RELEASE_CHECK_PASSED', 'RELEASE_PUBLISHED') ORDER BY seq DESC", (r["ticket"],)).fetchall():
+            try:
+                b = json.loads(e["body"])
+            except ValueError:
+                continue
+            tag = next((b[k] for k in ("evidence", "release", "tag") if isinstance(b, dict) and isinstance(b.get(k), str) and b[k].strip()), None)
+            if tag:
+                break
+        if tag is None:
+            if bad is not None:
+                bad.append({"ticket": r["ticket"], "why": "no release tag in the ticket's release events"})
+            continue
+        out[r["ticket"]] = norm_release(tag)
+    return out
+
+
+def compare_release(want, board):
+    """-> [{"ticket", "ledger", "board", "kind": "release_fix"}] for a ticket whose board Release (normalised) is not the ledger's. Entries without a readable release are the caller's not_checked."""
+    return [{"ticket": t, "ledger": r, "board": norm_release(board[t].get("release")), "kind": "release_fix"} for t, r in sorted(want.items())
+            if t in board and norm_release(board[t].get("release")) != r]
+
+
 def compare(want, board):
     """-> the differences, in ticket order: a ticket whose board Status is not the ledger's (board None = the card is not on the board), and board-only tickets (listed, never ordered).
     A board entry that is not {"status": text} is left out of the differences."""
@@ -49,18 +93,24 @@ def run_daily(con, board, github_events, day, now):
     if board is not None:
         bad = []
         want = ledger_status(con, bad)
-        out["not_checked"] += [{"item": b["ticket"], "why": b["why"]} for b in bad]
+        bad_rel = []
+        want_rel = ledger_release(con, bad_rel)
+        out["not_checked"] += [{"item": b["ticket"], "why": b["why"]} for b in bad + bad_rel]
         for t, b in sorted(board.items(), key=lambda kv: str(kv[0])):
             if not isinstance(b, dict) or not isinstance(b.get("status"), str):
                 out["not_checked"].append({"item": str(t), "why": "the board entry has no status text"})
+            elif "release" not in b or norm_release(b["release"]) == UNREAD:
+                out["not_checked"].append({"item": str(t), "why": "the board entry has no readable Release"})
         skip = {x["item"] for x in out["not_checked"]}      # a not-checked ticket gets no order and no listing as a difference
-        board = {t: b for t, b in board.items() if isinstance(b, dict) and isinstance(b.get("status"), str)}
+        board = {t: b for t, b in board.items() if isinstance(b, dict) and isinstance(b.get("status"), str) and t not in skip}
         out["board"], out["diffs"] = "checked", compare({t: v for t, v in want.items() if t not in skip}, board)
+        out["diffs"] += compare_release({t: v for t, v in want_rel.items() if t not in skip}, board)
         for d in out["diffs"]:
-            if d["kind"] == "fix":
-                key = f"BOARD_SET:{d['ticket']}:status:{day}"
+            if d["kind"] in ("fix", "release_fix"):
+                field = "status" if d["kind"] == "fix" else "release"
+                key = f"BOARD_SET:{d['ticket']}:{field}:{day}"
                 n = con.execute("SELECT COUNT(*) FROM outbox WHERE idem_key = ?", (key,)).fetchone()[0]
-                ledger.outbox_put(con, d["ticket"], "BOARD_SET", {"field": "status", "value": d["ledger"]}, key, now)
+                ledger.outbox_put(con, d["ticket"], "BOARD_SET", {"field": field, "value": d["ledger"]}, key, now)
                 out["orders"] += 1 - n
     if github_events is not None and not isinstance(github_events, list):
         out["not_checked"].append({"item": "github", "why": "the GitHub read is not a list"})

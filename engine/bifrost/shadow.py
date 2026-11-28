@@ -1,10 +1,10 @@
-"""W9-2: the Keeper shadow, the one allowed shadow. Each day the engine's side and the old Keeper's side are compared on three things: the stage of every ticket, the events by id,
+"""W9-2: the Keeper shadow, the one allowed shadow. Each day the engine's side and the old Keeper's side are compared on four things: the stage of every ticket, its release, the events by id,
 and the board writes each side made (the engine's are only WOULD-BE writes: it writes nothing to the board in shadow). A difference is EXPLAINED when the caller lists it with a non-empty reason
 (a ruled difference, not a guess: the table of reasons is written down BEFORE the run, and a new reason needs a dated line in comms first) and UNEXPLAINED otherwise. A day is clean when it has no unexplained difference; a side that could not be read (None) makes the day NOT CHECKED. One unexplained or
 not-checked day restarts the count; the shadow is done after N = 7 clean days in a row (clean = explained differences only) that contained the 4 drills: release cut, force-push, revert, hand merge
-(a drill that no real day produced is STAGED and marked so). RELEASE IS NOT COMPARED: the ledger holds no release (ticket_state has stage, sub_state, work_state only), so the engine side has none to give; same as #422 ("Release not compared"). A side or an item that cannot be read
+(a drill that no real day produced is STAGED and marked so). RELEASE: the engine side takes it from the ledger's release events (drift.ledger_release: the tag of the last RELEASE_CHECK_PASSED / RELEASE_PUBLISHED event of a Released ticket, None before), the Keeper side is the board's Release field; a leading 'v' is dropped on both sides before the compare; a wrong board Release is an UNEXPLAINED difference. A side or an item that cannot be read
 (None, a wrong type, a junk write, an event id that is not a string) makes the day NOT CHECKED, never clean and never an exception. Pure: no clock, no GitHub, no write; the caller keeps the list of day results. NOT CHECKED: the written W9-2 shadow spec was not on this box; the boxes here follow the summary of it (daily compare, explained or not, N = 7, 4 drills).
-A side is {"tickets": {ticket: {"stage": "..."}}, "events": [id strings], "writes": [{"ticket": str, "field": str, "value": str|number|None}]}."""
+A side is {"tickets": {ticket: {"stage": "...", "release": "..."|None}}, "events": [id strings], "writes": [{"ticket": str, "field": str, "value": str|number|None}]}."""
 from . import drift
 
 N_DAYS = 7
@@ -16,16 +16,18 @@ def engine_side(con, board):
     if not isinstance(board, dict):
         return None
     status = drift.ledger_status(con)
-    return {"tickets": {t: {"stage": s} for t, s in status.items()},
+    rel = drift.ledger_release(con, [])
+    return {"tickets": {t: {"stage": s, "release": rel.get(t, {"unread": "no release tag"})} for t, s in status.items()},
             "events": [r[0] for r in con.execute("SELECT event_id FROM event_log ORDER BY event_id")],
             "writes": [{"ticket": d["ticket"], "field": "status", "value": d["ledger"]} for d in drift.compare(status, board) if d["kind"] == "fix"]}
 
 
 def _valid(side):
-    """True only when EVERY item is readable: tickets {str: {"stage": str}}, events [str], writes [{ticket str, field str, value str|int|float|bool|None}]."""
+    """True only when EVERY item is readable: tickets {str: {"stage": str, "release": str|None}}, events [str], writes [{ticket str, field str, value str|int|float|bool|None}]."""
     if not (isinstance(side, dict) and isinstance(side.get("tickets"), dict) and isinstance(side.get("events"), list) and isinstance(side.get("writes"), list)):
         return False
-    if not all(isinstance(t, str) and isinstance(v, dict) and isinstance(v.get("stage"), str) for t, v in side["tickets"].items()):
+    if not all(isinstance(t, str) and isinstance(v, dict) and isinstance(v.get("stage"), str) and "release" in v and (v["release"] is None or isinstance(v["release"], str))
+               for t, v in side["tickets"].items()):
         return False
     if not all(isinstance(e, str) for e in side["events"]):
         return False
@@ -47,6 +49,9 @@ def compare_day(day, engine, keeper, explained=None):
         va, vb = (a or {}).get("stage"), (b or {}).get("stage")
         if va != vb:
             add("stage", t, va, vb)
+        ra, rb = drift.norm_release((a or {}).get("release")), drift.norm_release((b or {}).get("release"))
+        if ra != rb:
+            add("release", t, ra, rb)
     for i in sorted(set(engine["events"]) ^ set(keeper["events"])):
         add("event", i, i in engine["events"], i in keeper["events"])
     w = lambda side: {(x["ticket"], x["field"], str(x["value"])) for x in side["writes"]}
