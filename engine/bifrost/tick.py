@@ -19,6 +19,8 @@ The steps, in this order, each said in the one JSON line the tick prints ({"now"
   4d rework alerts  the Rework rows of ticket_state through rework.alerts; each new alert key is queued once 'to Jarvis' (bifrost.rework_alerts_step); nothing new: no step.
   4e rework submit  each REWORK_FIX_RECORDED of the ledger (failed head and PR files from the ticket's MERGE_FAILED) through rework.submit_on_head, recorded once per (ticket, fixed head)
                 as REWORK_SUBMITTED (bifrost.rework_submit_step); nothing to do: no step.
+  4f rework read    each PR_HEAD_CHANGED of the ledger (after the ticket's newest MERGE_FAILED) of a ticket in Rework gives one READ_FIX_DIFF order, built by rework.fix_read_order, recorded once per
+                (ticket, PR head) (bifrost.rework_read_step); files [] (the diff is not read yet); nothing to do: no step.
   5 retro feed  the feed of the day that closed at the latest 04:00 Dubai is written to <feeds>/retro-<date of that 04:00>.jsonl, when it is not there.
 Exit 0, or 2 when a step could not run (the step says why; the steps after it still run). A check that refuses a build (bifrost.build exit 1) is a result.
 
@@ -35,7 +37,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import build, dume, engine_gate, merge_path, qa, queue_again, queue_label, rework_alerts_step, rework_submit_step, sweep
+from . import build, dume, engine_gate, merge_path, qa, queue_again, queue_label, rework_alerts_step, rework_read_step, rework_submit_step, sweep
 
 USAGE = "usage: python3 -m bifrost.tick <ledger file> --repo CLONE --bundles FOLDER [--tests FILE] [--facts FOLDER [--pre-ci FOLDER]] [--orders FOLDER] [--feeds FOLDER] [--gh-repo OWNER/NAME] [--now SECONDS]"
 
@@ -201,6 +203,7 @@ def main(argv=None, gh=None):
     plan.append(("queue again", lambda: queue_again_step(ledger, now, gh, opts.get("--gh-repo"))))
     plan.append(("rework alerts", lambda: rework_alerts_step.rework_alerts_step(ledger, now)))
     plan.append(("rework submit", lambda: rework_submit_step.rework_submit_step(ledger, now)))
+    plan.append(("rework read", lambda: rework_read_step.rework_read_step(ledger, now)))
     plan.append(("queue label", lambda: queue_label.step(ledger, now, opts.get("--gh-repo"))))
     if "--orders" in opts:
         plan.append(("qa orders", lambda: qa_orders(ledger, now, opts["--orders"])))
