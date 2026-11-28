@@ -9,8 +9,8 @@
    "command": "cd engine && python3 -m unittest tests.test_p9b_drift -k test_1_the_board_is_fixed -k test_1b_a_card_with_no_real_release -k test_1c_the_board_release -k test_2_a_board_that_could_not -k test_3_a_github_fact -k test_4_a_shadow_difference && python3 -m unittest tests.test_p9b_drift_job tests.test_p9b_hourly",
    "expected": "each unittest run: OK, 0 failures, 0 errors, at least 1 test run",
    "passes": true,
-   "checked": {"head": "9012e0a", "at": "27-11-2026 19:33 Dubai", "output": "Ran 6 tests OK; Ran 21 tests OK"},
-   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+   "checked": {"head": "356998b2", "at": "28-11-2026 14:49 Dubai", "by": "a checker, not the builder, ran this command alone", "output": "Ran 6 tests OK; Ran 51 tests OK"},
+   "note": "builder wrote this item; a checker, not the builder (28-11-2026 14:49 Dubai)"
   },
   {
    "id": "P9b-03",
@@ -18,8 +18,8 @@
    "command": "cd engine && python3 -m unittest tests.test_p9b_shadow_sink",
    "expected": "Ran 5 tests, OK",
    "passes": true,
-   "checked": {"head": "9012e0a", "at": "27-11-2026 19:33 Dubai", "output": "Ran 5 tests, OK"},
-   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+   "checked": {"head": "356998b2", "at": "28-11-2026 14:49 Dubai", "by": "a checker, not the builder, ran this command alone", "output": "Ran 6 tests, OK"},
+   "note": "builder wrote this item; a checker, not the builder (28-11-2026 14:49 Dubai)"
   },
   {
    "id": "P9b-04",

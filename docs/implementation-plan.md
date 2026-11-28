@@ -240,16 +240,16 @@ Goal: merges only through the queue; Rework lane with limits.
 New:
 - [x] P7-02 `queue` label ordered by the engine, added by Dum-E.
 - [ ] P7-03 Mergify combined CI run = the full Ubuntu suite and the scan, once (Mac non-blocking).
-- [ ] P7-04 Mergify merges exactly the sha it tested.
+- [x] P7-04 Mergify merges exactly the sha it tested.
 - [x] P7-05 MERGE_FAILED → Rework.
 - [ ] P7-06 Rework touches only PR files, test-honesty again, CI on the fixed head, read of the fix diff only.
-- [ ] P7-07 FEATURE_CHANGE_NEEDED → hold until Wanda or Alan decides (back to build lead, or a new Backlog ticket).
-- [ ] P7-08 24 h → Jarvis.
-- [ ] P7-09 over 5 in Rework → Jarvis.
+- [x] P7-07 FEATURE_CHANGE_NEEDED → hold until Wanda or Alan decides (back to build lead, or a new Backlog ticket). LIMIT: decision half is D7, not tested here
+- [x] P7-08 24 h → Jarvis.
+- [x] P7-09 over 5 in Rework → Jarvis. LIMIT: only the 5 to 6 step is tested, no over-limit dedupe
 - [ ] P7-10 Mergify config in clark is a guarded file: Alan's go needed.
 Done boxes:
 - [x] P7-11 Done 1 (done.json D1): on a test repo: green PR merged by Mergify at the tested sha, MERGED recorded with the merge sha
-- [ ] P7-12 Done 2 (done.json D2): conflict → Rework
+- [x] P7-12 Done 2 (done.json D2): conflict → Rework
 - [x] P7-13 Done 3 (done.json D3): a fix touching a new file → refused.
 
 ## P8 Release automation and release check (CP) · M · Builder Parker · reader/tester Stark · needs: P7 (P9a for live)
@@ -281,13 +281,13 @@ On hold until Alan lifts it. While held: P5, P6, P8 and P10 use a recorded fixtu
 Goal: GitHub facts become engine events.
 - [ ] P9a-01 Reused: TOWER dume_keeper_poll.py (ETag polling), WIP y-p2sl / n-checks (untested).
 New:
-- [ ] P9a-02 collector for READY_FOR_QA, CI results per head (with run id and finish time), Mergify run results, pushes and force-pushes, merges, reverts linked to rows, tags.
-- [ ] P9a-03 hourly catch-up read.
-- [ ] P9a-04 every event keyed source + source id.
+- [x] P9a-02 collector for READY_FOR_QA, CI results per head (with run id and finish time), Mergify run results, pushes and force-pushes, merges, reverts linked to rows, tags.
+- [x] P9a-03 hourly catch-up read. LIMIT: catch-up logic tested, no hourly schedule test
+- [x] P9a-04 every event keyed source + source id.
 Done boxes:
 - [ ] P9a-05 Done 1: recorded GitHub fixture stream replayed twice → identical ledger
-- [ ] P9a-06 Done 2: a revert PR is linked to its row
-- [ ] P9a-07 Done 3: a force-push gives HEAD_CHANGED.
+- [x] P9a-06 Done 2: a revert PR is linked to its row
+- [x] P9a-07 Done 3: a force-push gives HEAD_CHANGED.
 - [ ] P9a-05b Follow-up to P9a-05 (owner Cap or Wanda): the rejected table grows 7 rows per replay pass (non-envelope lines refused each pass); stop recording them again. Pinned by tests.test_p9a_replay_ledger test_known_gap_refused_lines_are_recorded_again.
 - [ ] P9a-12 collector writes PR_HEAD_CHANGED from a pull_request synchronize; the hourly head read is NOT a source yet (limit) (ticket, pr, head_sha, previous_head, forced, Dubai time; key source + pr:<n>:head:<sha>); github_lines.envelope makes it a ledger record, not a move. Done (on #334, passes false until it merges): tests.test_p9a_12_pr_head_changed, 15 tests (one event per head, repeat dropped, previous_head never the new head, no ticket/bad sha gives none, envelope is a record not a move, ledger replay, neighbours unchanged). LIMITS: offline fixture and temp ledger; does not prove the live webhook delivers synchronize; issues no read order; push HEAD_CHANGED untouched.
 - [ ] P9a-13 hourly head read writes PR_HEAD_CHANGED: the hourly read of an open PR (live_reads.mergeable_items via collector.rest_pr_item, collector.py:308-315 on main: action is closed for a merged PR, else None, so no event) gives a PR_HEAD_CHANGED fact with the same key (pr:<n>:head:<sha>) and fields as P9a-12 when the head differs from the last head seen, so a head moved between two syncs is caught. DEPENDS ON P9a-12. LIMITS: offline fixtures; not run against a real PR read; no read order (P7-06c). Done: none yet (row only).
@@ -302,8 +302,8 @@ Open question P9a-Q1 | OPEN | owner of the ruling: the plan owner | open questio
 Goal: Dum-E replaces Keeper. The Dum-E switch from Keeper runs in shadow first (kept by the design).
 - [ ] P9b-01 Reused: TOWER ledger_guard.py pattern; Dropped: keeper*.py.
 New:
-- [ ] P9b-02 hourly drift check (board vs ledger, fix the board; alert on GitHub events never taken in).
-- [ ] P9b-03 shadow run beside Keeper.
+- [x] P9b-02 hourly drift check (board vs ledger, fix the board; alert on GitHub events never taken in).
+- [x] P9b-03 shadow run beside Keeper.
 Done boxes:
 - [ ] P9b-04 Done 1: 7 days of shadow with 0 unexplained diffs (drift log)
 - [ ] P9b-05 Done 2: Keeper cron removed by Jarvis (housekeeping), one line to Alan.
