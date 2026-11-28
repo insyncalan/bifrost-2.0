@@ -95,6 +95,16 @@ class Command(pw.Wired):
         self.assertEqual(self.outbox_rows(), 0)
         self.assertNotIn("BRANCH_ORDERED", [k for k, _ in self.take_in(T0)])
 
+    def test_the_outbox_rows_carry_the_now_of_the_flag_as_their_queued_time(self):
+        now = T0 + 12345
+        self.call(self.build.main, self.path, "entry", self.file("f.json", dict(self.facts(), now=5)), "--now", now, "--queue")
+        con = sqlite3.connect(self.path)
+        try:
+            rows = con.execute("SELECT created_ts, updated_ts FROM outbox ORDER BY id").fetchall()
+        finally:
+            con.close()
+        self.assertEqual(rows, [(now, now), (now, now)])
+
     def test_a_pass_with_queue_puts_both_in_the_outbox_and_the_ledger_after_replay(self):
         self.call(self.build.main, self.path, "entry", self.file("f.json", self.facts()), "--now", T0, "--queue")
         self.assertEqual(self.outbox_rows(), 2)
