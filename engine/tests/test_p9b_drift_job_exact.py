@@ -94,8 +94,9 @@ class Exact(unittest.TestCase):
 
     # FINDING: in drift_job.run_hour (drift_job.py:88-91) a board order is emitted only if its key is among the keys newly written to the drift log. For a card MISSING from the
     # board, board_vs_ledger gives the orders per-field keys (drift:T:status:... / drift:T:release:...) while the log line key is drift:T:card:not_on_board:..., so those orders are
-    # never emitted and fixed is 0. The plan row decides whether that is intended (drift.py header: "Dum-E must add the card, not built"). When the plan rules the orders
-    # should be emitted, remove this marker: the test then goes green. It asserts the DESIRED behaviour and does not pin today's.
+    # never emitted and fixed is 0. RULED 28-11 (option B, a ruling of 28-11): for a card missing from the board, Dum-E adds the card; this is not built; run_hour emits no
+    # BOARD_SET for it on purpose (a BOARD_SET on a card that does not exist cannot succeed); the add-card duty is a later row. The marker stays until that add-card row is built;
+    # then this test is rewritten for that row. Assertions below are unchanged.
     @unittest.expectedFailure
     def test_missing_card_orders_are_emitted_by_run_hour_expected_failure(self):
         key = "drift:1712:status:2 Build:2:%d" % H

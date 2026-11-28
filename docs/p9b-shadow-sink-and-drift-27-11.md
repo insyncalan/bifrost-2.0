@@ -25,6 +25,7 @@ Missing:
 - `shadow_compare` was called by nothing but its own test: no hourly compare line reached the drift log, so the 7-day count (unexplained diffs) could not include engine-vs-Keeper differences.
 - Real transport for the shadow stage maps (the two inputs), reasons table (`known`): run_hour sets explained False always (drift_job.py header).
 - The orders in the shadow file are never applied to a board in shadow (by design); the live board write is P9b live, needs a token (the owner): NOT CHECKED.
+- Ruled 28-11 (option B): for a card missing from the board, Dum-E adds the card; this is not built; run_hour emits no BOARD_SET for it on purpose (a BOARD_SET on a card that does not exist cannot succeed); the add-card duty is a later row.
 Smallest pure slice (DONE here): `drift_job.compare_hour(shadow, keeper, log_path, now, known)`: one drift-log line per difference with an hourly unique key, a NOT CHECKED line when either map is None, counted by `daily_count` as diffs/unexplained. Chosen because the plan's Done line counts "unexplained diffs (drift log)" and this was the only plan-asked piece that is pure data in/out. Not wired into `hourly.main`: that needs the two maps (live reads, the replay above).
 Next after it: wire the two maps in `hourly.main` behind a flag once the replay exists.
 
