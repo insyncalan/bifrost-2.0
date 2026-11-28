@@ -98,6 +98,14 @@
    "limit": "LIMIT: fakes only. The mapper's role QA is not a ledger role: the reader emits role Engine. A rules error in ci_checks is now said per line (exit 1), not exit 2",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "P6-01",
+   "what": "QA's side of the reused test-honesty and scope scripts: the checks are named test_honesty and scope, both block every ticket (qa.ALWAYS, rules blocking and ordered), the scope result key extra_files makes the read required (extra_files with no entries does not; a key named extra DOES, read like extra_files: engine/bifrost/qa.py:200 `if scope.get('extra_files') or scope.get('extra')`, pinned by the third case of test_the_scope_result_key_extra_files_is_what_makes_the_read_required in engine/tests/test_p6_01_reused_files.py:39), a result of 'not checked' (the scripts' exit 2) never passes and a fail is QA_FAILED naming it, and a CI result line keeps the collector's evidence. LIMIT / NOT CHECKED: the scripts themselves (dev/tools/honesty_check.py, scope_check.py, pre_ci.py) are in the CLARK repo, not in this repo, so their entry points and exit codes are NOT pinned here (read once on clark origin/main 36d9bbc1: both exit 0 pass, 1 fail, 2 not checked; scope_check --json prints the key 'extra', honesty_check --json keys ok, files, deleted, skips, asserts, errors; pre_ci names the check 'test honesty' with a space); the key 'extra' versus QA's 'extra_files' and the name 'test honesty' versus 'test_honesty' are mapped by engine/bifrost/qa_map.py on main (not pinned by this test): its docstring lines 4-5 say the scope script's key `extra` becomes `extra_files` and 'test honesty' is taken as the check test_honesty, and result() builds the QA_CHECK_RESULT with extra_files taken from facts['extra'] at qa_map.py:62 and :67 (scope exit 1 with extras is a pass that carries them, without extras a fail, :66). The WIP evidence pack wip/n-e87 (67f2419) is not in this clone or on main (NOT CHECKED): the only evidence this test pins is ci_result passing the collector's 'evidence' field through.",
+   "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p6_01_reused_files",
+   "expected": "OK, 0 failures, 0 errors, 6 tests run (Ran 6 tests ... OK)",
+   "passes": false,
+   "checked": null
   }
  ]
 }

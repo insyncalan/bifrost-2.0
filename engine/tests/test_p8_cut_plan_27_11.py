@@ -20,11 +20,17 @@ def merge(n, files=("src/clark/app.py",)):
     return {"row": "r%d" % n, "pr": n, "merge_sha": "m%d" % n, "files": list(files)}
 
 
+def both_ready(main):
+    """Two leads READY with evidence on every sha of main (the gate is tested in tests.test_p8_two_lead_ready)."""
+    return [{"lead": l, "sha": c["sha"], "evidence": "ran the suite on the sha", "ready": True} for c in main for l in ("lead-a", "lead-b")]
+
+
 def snap(n_visible, mac="ok", main=None):
     merges = [merge(i) for i in range(n_visible)] + [merge(90, ("docs/a.md",)), merge(91, ("src/clark/tests/test_a.py",))]
+    main = main or [{"sha": "s1", "mergify": "success"}]
     return {"last_release": {"tag": "v1.0.0", "sha": "old"}, "next_tag": "v1.0.1", "merges": merges,
-            "main": main or [{"sha": "s1", "mergify": "success"}],
-            "mac": {"runner": "on", "build": mac}}
+            "main": main,
+            "mac": {"runner": "on", "build": mac}, "ready": both_ready(main), "epics": []}
 
 
 class Cut(unittest.TestCase):

@@ -304,7 +304,24 @@ def keeper_known(shadow, path, now):
     return known
 
 
-def main(argv=None, http=urllib_http, env=None, now=time.time):
+def dume_pr_getter(transport, repos=None):
+    """dume_get(repo, n) for Transport: ONE Dum-E pr.get through transport(op, args) -> the flat pr detail (what collector.dume_pr_item reads). A repo that is not served, a transport
+    that raises or a reply that is not status done with a pr dict raises: the read is then NOT CHECKED (live_reads), never clean. Nothing is retried."""
+    from .gh_dume import REPOS
+    served = dict(REPOS if repos is None else repos)
+
+    def dume_get(repo, n):
+        if repo not in served:
+            raise ValueError("repo %r is not one the Dum-E read serves" % (repo,))
+        r = transport("pr.get", {"repo": served[repo], "target": str(n), "payload": {}})
+        pr = r.get("detail", {}).get("pr") if isinstance(r, dict) and r.get("status") in ("done", "noop") and isinstance(r.get("detail"), dict) else None
+        if not isinstance(pr, dict):
+            raise ValueError("pr.get: Dum-E gave no pr")
+        return pr
+    return dume_get
+
+
+def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transport=None):
     env = os.environ if env is None else env
     ap = argparse.ArgumentParser(prog="bifrost-hourly", description=__doc__.split("\n")[0])
     ap.add_argument("--ledger", required=True)
@@ -316,6 +333,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
     ap.add_argument("--project", type=int, default=3)
     ap.add_argument("--keeper-rows", default=None, help="`ledger.py list --json` output of the old ledger, refreshed hourly by the owner (older than 2 hours = NOT CHECKED); without it the shadow compare is NOT CHECKED")
     ap.add_argument("--feed", action="store_true", help="make the shadow ledger follow the --keeper-rows file (bifrost.feed): off by default")
+    ap.add_argument("--dume-conflicts", action="store_true", help="read the mergeable state of a queued PR through Dum-E (pr.get) instead of REST pulls/N: off by default")
     ap.add_argument("--after-outage", action="store_true", help="read GitHub from the beginning, once, with no saved ETags")
     try:
         a = ap.parse_args(argv)
@@ -334,7 +352,11 @@ def main(argv=None, http=urllib_http, env=None, now=time.time):
     project_token = env.get("BIFROST_PROJECT_TOKEN")
     if not project_token:
         print("NOT CHECKED: BIFROST_PROJECT_TOKEN is not set: the board is not read", file=sys.stderr)
-    tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now, project_token=project_token)
+    dume_get = None
+    if a.dume_conflicts:      # opt-in only: the real transport is the `dume` CLI (tick_cli.real_transport), built here and nowhere else
+        from . import tick_cli
+        dume_get = dume_pr_getter((make_dume_transport or (lambda: tick_cli.real_transport))())
+    tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now, project_token=project_token, **({"dume_get": dume_get} if dume_get else {}))
     with shadow_sink.Sink(a.shadow) as sh:
         emit = sh.emit
         gw = dume.Gateway(a.ledger, now=lambda: int(now()), alert=emit)

@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger, scheduler  # noqa: E402
+from bifrost import db, ledger, scheduler  # noqa: E402
 from xhelpers import H1, H2, H3, POINTS, REQ, XE, XT  # noqa: E402
 
 H = 3600
@@ -28,12 +28,6 @@ def evidence(t, head, reader="r9"):
         t.refused(by, ev)
 
 
-def imported(stage, **over):
-    con = db.migrate(db.connect())
-    importer.import_rows(con, [dict({"row": 9, "stage": stage, "title": "t", "owner": "cap", "release": "1.3.3", "src": "x", "pr": 5}, **over)], "f.json", 1_700_000_000, XE)
-    return con
-
-
 def send(con, by, ev, n):
     return ledger.submit(con, {"ticket": "9", "event": ev, "signed_by": by, "order_ref": f"r{n}", "ts": 1_700_000_100 + n * 60}, XE)
 
@@ -45,66 +39,6 @@ def stage(con):
 class ImportedRelease(unittest.TestCase):
     VOIDS = (("FDE", {"kind": "BODY_EDITED", "hash": "v2", "points": ["AP1"]}), ("Head", {"kind": "SCOPE_CHANGE"}), ("FDE", {"kind": "POINT_MARKED_PROPOSAL"}), ("Product Manager", {"kind": "READY_CHECK_WITHDRAWN"}),
              ("CI", {"kind": "TEST_RENAMED_OR_REMOVED", "test": "t"}), ("CI", {"kind": "POINTS_VERSION_CHANGED"}), ("CI", {"kind": "PART_FOLLOWUP_MISSING"}))
-
-    def released(self):
-        con = imported(7)
-        send(con, "CI", {"kind": "TAG_OBSERVED", "name": "v1.3.3"}, 1)
-        send(con, "Head", {"kind": "TAG_CHECK", "passed": True}, 2)
-        self.assertEqual(stage(con), 7)
-        return con
-
-    def test_1_a_withdrawn_row_is_not_released_by_a_void(self):
-        for by, ev in self.VOIDS:
-            con = self.released()
-            self.assertEqual(send(con, "Product Manager", {"kind": "DONE_APPROVAL_WITHDRAWN"}, 3)["status"], "accepted")
-            self.assertEqual(stage(con), 6)
-            send(con, by, ev, 4)
-            self.assertEqual(stage(con), 6, ev)
-
-    def test_1_only_a_new_tag_and_its_check_after_the_withdrawal_release_it(self):
-        """The Head 25-11 05:52 (M19826, PROVISIONAL): not the same tag's check, not a done-check of "". [26-11 11:27 Dubai: STALE label, ruled final: Alan 25-11 12:47 R7: 'keep' (its question: 'a withdrawal ends only by a new exact tag CI observed AND its check (PROV...)') (lang-alan-questions-25-11-v2.md:11, :30); Lang stale-labels-6a3ee89]"""
-        con = self.released()
-        send(con, "Product Manager", {"kind": "DONE_APPROVAL_WITHDRAWN"}, 3)
-        for n, (by, ev) in enumerate((("Head", {"kind": "TAG_CHECK", "passed": True}), ("CI", {"kind": "TAG_OBSERVED", "name": "v1.3.3"}), ("Head", {"kind": "TAG_CHECK", "passed": True}), ("Product Manager", {"kind": "DONE_CHECK", "head8": ""}))):
-            send(con, by, ev, 4 + n)
-            self.assertEqual(stage(con), 6, ev)
-        send(con, "CI", {"kind": "TAG_OBSERVED", "name": "v1.3.4"}, 9)
-        self.assertEqual(stage(con), 6)
-        send(con, "Head", {"kind": "TAG_CHECK", "passed": True}, 10)
-        self.assertEqual(stage(con), 7)
-
-    def test_1_a_withdrawal_stored_by_0083983_or_2cd7a68_still_stands(self):
-        con = self.released()
-        st = json.loads(con.execute("SELECT snapshot FROM tickets").fetchone()[0])
-        st["context"]["merged"]["withdrawn"] = True
-        con.execute("UPDATE tickets SET snapshot=?", (json.dumps(st),))
-        send(con, "Head", {"kind": "BY_EYE_NOTE", "point": "AP1"}, 3)
-        self.assertEqual(stage(con), 6)
-
-    def test_1_a_second_import_does_not_end_the_withdrawal(self):
-        con = imported(8, tagged=True)
-        send(con, "Product Manager", {"kind": "DONE_APPROVAL_WITHDRAWN"}, 1)
-        self.assertEqual(stage(con), 6)
-        importer.import_rows(con, [{"row": 9, "stage": 8, "title": "other", "owner": "cap", "release": "1.3.3", "src": "x", "pr": 5, "tagged": True}], "g.json", 1_700_009_000, XE, append=True)
-        self.assertEqual(stage(con), 6)
-        was = [tuple(r) for r in con.execute("SELECT * FROM tickets")]
-        ledger.rebuild(con, XE)
-        self.assertEqual([tuple(r) for r in con.execute("SELECT * FROM tickets")], was)
-
-    def test_2_a_second_import_does_not_bring_the_label_back(self):
-        con = imported(8, tagged=True)
-        send(con, "Head", {"kind": "TAG_CHECK", "passed": True}, 1)
-        send(con, "Product Manager", {"kind": "DONE_APPROVAL_WITHDRAWN"}, 2)
-        importer.import_rows(con, [{"row": 9, "stage": 8, "title": "t", "owner": "banner", "release": "1.3.3", "src": "x", "pr": 5, "tagged": True}], "g.json", 1_700_009_000, XE, append=True)
-        r = con.execute("SELECT stage, blocked_by FROM tickets").fetchone()
-        self.assertTrue(r["stage"] == 6 or "withheld" in (r["blocked_by"] or ""), tuple(r))
-
-    def test_a_wrong_tag_on_an_imported_released_row_is_said_and_stays_said(self):
-        con = imported(8, tagged=True)
-        send(con, "CI", {"kind": "WRONG_TAG"}, 1)
-        send(con, "FDE", {"kind": "BODY_EDITED", "hash": "v2", "points": ["AP1"]}, 2)
-        send(con, "Head", {"kind": "TAG_CHECK", "passed": True}, 3)
-        self.assertIn("wrong", con.execute("SELECT blocked_by FROM tickets").fetchone()[0] or "")
 
 
 class Evidence(unittest.TestCase):

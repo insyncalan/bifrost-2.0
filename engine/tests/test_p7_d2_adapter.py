@@ -62,7 +62,7 @@ class P7D2Adapter(unittest.TestCase):
 
     def test_1_pr_happy_path_gives_only_the_checked_fields(self):
         gh, t = self.gh(replies={"pr.get": pr_reply()})
-        self.assertEqual(gh.pr(REPO, 7), {"state": "open", "head": {"sha": H}, "merged": False, "mergeable": True})
+        self.assertEqual(gh.pr(REPO, 7), {"state": "open", "head": {"sha": H}, "merged": False, "mergeable": True, "mergeable_state": "clean"})
         self.assertEqual(t.calls, [("pr.get", {"repo": "code", "target": "7", "payload": {}})])
 
     def test_2_comments_happy_path_with_the_real_comment(self):
@@ -109,7 +109,17 @@ class P7D2Adapter(unittest.TestCase):
         gh, _ = self.gh(replies={"issue.comments.list": comments_reply([dict(crow(2, "a", "b"), reactions={})])})
         self.assertEqual(gh.comments_of(REPO, 7), [{"id": 2, "user": {"login": "a"}, "body": "b"}])
         gh, _ = self.gh(replies={"pr.get": pr_reply()})
-        self.assertEqual(set(gh.pr(REPO, 7)), {"state", "head", "merged", "mergeable"})
+        self.assertEqual(set(gh.pr(REPO, 7)), {"state", "head", "merged", "mergeable", "mergeable_state"})
+
+    def test_12_mergeable_state_is_passed_when_present(self):
+        for ms in ("clean", "dirty", "unknown"):
+            gh, _ = self.gh(replies={"pr.get": pr_reply(mergeable_state=ms)})
+            self.assertEqual(gh.pr(REPO, 7)["mergeable_state"], ms)
+
+    def test_12b_absent_when_the_reply_has_none(self):
+        gh, _ = self.gh(replies={"pr.get": done({"pr": {k: v for k, v in PRD.items() if k != "mergeable_state"}, "store": "s"})})
+        self.assertEqual(gh.pr(REPO, 7), {"state": "open", "head": {"sha": H}, "merged": False, "mergeable": True})
+        self.assertNotIn("mergeable_state", gh.pr(REPO, 7))
 
     def test_6b_a_short_list_with_the_mergify_comment_returns_what_last_holds(self):
         reply = comments_reply([crow(5, "someone", "hi"), crow()], count=9, ids=list(range(1, 8)) + [5, 7213662373])

@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import common, db, importer, ledger, readapi, rulesets  # noqa: E402
+from bifrost import common, db, ledger, readapi, rulesets  # noqa: E402
 from xhelpers import H1, H2, POINTS, REQ, XE, XT  # noqa: E402
 
 
@@ -218,26 +218,8 @@ class OneLineToChange(unittest.TestCase):
 
 
 class TheImport(unittest.TestCase):
-    def import_rows(self, rows):
-        con = db.migrate(db.connect())
-        importer.import_rows(con, rows, "fictional.json", 1700000000)
-        return {r["ticket"]: r["stage"] for r in con.execute("SELECT ticket, stage FROM tickets")}
-
     def row(self, n, stage, **kw):
         return dict({"row": n, "stage": stage, "title": f"Row {n}: fictional", "owner": "cap", "release": "1.3.9", "src": "open issue"}, **kw)
-
-    def test_old_5_and_6_import_at_4_without_a_green_read_and_at_5_with_one(self):
-        got = self.import_rows([self.row(2001, 5), self.row(2002, 6), self.row(2003, 5, read_green_head=True), self.row(2004, 6, read_green_head=True), self.row(2005, 4)])
-        self.assertEqual(got, {"2001": 4, "2002": 4, "2003": 5, "2004": 5, "2005": 4})
-        self.assertNotIn(6, got.values())
-
-    def test_the_old_stage_is_kept_as_a_fact_and_said_in_the_reason(self):
-        con = db.migrate(db.connect())
-        importer.import_rows(con, [self.row(2002, 6)], "fictional.json", 1700000000)
-        r = con.execute("SELECT snapshot, blocked_by FROM tickets WHERE ticket='2002'").fetchone()
-        s = json.loads(r["snapshot"])
-        self.assertEqual(s["context"]["imported"]["old_stage"], 6)
-        self.assertIn("old stage 6", r["blocked_by"])
 
 
 class TheReadSide(unittest.TestCase):

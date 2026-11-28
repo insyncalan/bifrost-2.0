@@ -52,6 +52,10 @@ class Issues(unittest.TestCase):
         self.assertEqual(got, [("RELEASE_PUBLISHED", "v1.4.0", "a" * 40, ["clark-1.4.0-mac.zip", "clark-1.4.0.zip"], False),
                                ("RELEASE_PUBLISHED", "v1.4.2", "a" * 40, ["clark-1.4.0-mac.zip", "clark-1.4.0.zip"], True)])      # a hand release is flagged
 
+    def test_a_draft_release_with_action_published_is_not_published(self):
+        self.c.ingest(release(action="published", rid=903, tag="v1.4.3", draft=True))
+        self.assertEqual(self.out, [])
+
 
 if __name__ == "__main__":
     unittest.main()

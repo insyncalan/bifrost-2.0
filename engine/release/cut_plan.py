@@ -31,6 +31,9 @@ import os
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cut_ready  # noqa: E402
+
 
 class GitError(RuntimeError):
     """git could not answer (exit other than 0 or 1: a bad repository, an unknown sha). That is NOT CHECKED, never "not an ancestor"."""
@@ -109,6 +112,10 @@ def make_plan(snapshot, now, cut_now, is_ancestor, main_ref=MAIN_REF):
     n = plan["user_visible"] = sum(1 for m in before if user_visible(m.get("files", [])))
     if n < MIN_VISIBLE and not cut_now:
         plan["reason"] = "%d user-visible merges at or before %s since %s, need %d%s: no cut" % (n, sha, snapshot["last_release"]["tag"], MIN_VISIBLE, off)
+        return plan
+    ready = plan["ready_gate"] = cut_ready.gate(snapshot, sha)      # two distinct leads READY on this sha, no open epic (P8-17, P8-18); "cut now" does not skip it
+    if not ready["ok"]:
+        plan["reason"] = "%s%s" % (ready["reason"], off)
         return plan
     plan.update(cut=True, sha=sha, reason="%d user-visible merges at or before %s, cut at %s%s" % (n, sha, sha, off))
     for m in merges:

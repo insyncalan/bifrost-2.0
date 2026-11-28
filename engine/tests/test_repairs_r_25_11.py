@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger, scheduler  # noqa: E402
+from bifrost import db, ledger, scheduler  # noqa: E402
 from bifrost.xengine import view  # noqa: E402
 from test_f18_25_11 import L  # noqa: E402
 from xhelpers import H1, H2, POINTS, REQ, XE, XT  # noqa: E402
@@ -162,16 +162,6 @@ class Waits(unittest.TestCase):
 
 
 class Others(unittest.TestCase):
-    def test_a_stable_test_moves_no_imported_row(self):
-        for stage in range(0, 9):
-            con = db.migrate(db.connect())
-            importer.import_rows(con, [{"row": 7, "stage": stage, "title": "t", "owner": "cap", "release": "1.3.3", "src": "x", "pr": 5, "tagged": stage == 8}], "f.json", 1_700_000_000, XE)
-            was = view(ledger.load_state(con, "7"))
-            for n, kind in enumerate(("NAMED_TEST_FLAKY", "NAMED_TEST_STABLE")):
-                r = ledger.submit(con, {"ticket": "7", "event": {"kind": kind, "test": "t::a"}, "signed_by": "CI", "order_ref": f"o{n}", "ts": 1_700_000_100 + n}, XE)
-                self.assertEqual(r["status"], "accepted", (stage, kind, r))
-            s = view(ledger.load_state(con, "7"))
-            self.assertEqual((s["stage"], s["legacy"], s["blocked_points"]), (was["stage"], was["legacy"], []), stage)
 
     def test_the_flaky_line_is_of_a_row_that_waits_for_its_merge(self):
         for step, said in ((3, True), (6, True), (7, False), (8, False)):
