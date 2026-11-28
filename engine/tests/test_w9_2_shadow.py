@@ -3,7 +3,7 @@ import unittest
 
 from bifrost import db, ledger, shadow
 
-SIDE = {"tickets": {"T1": {"stage": "1 Ready for Build", "release": None}}, "events": ["gh:1", "gh:2"], "writes": [{"ticket": "T1", "field": "status", "value": "1 Ready for Build"}]}
+SIDE = {"tickets": {"T1": {"stage": "1 Ready for Build"}}, "events": ["gh:1", "gh:2"], "writes": [{"ticket": "T1", "field": "status", "value": "1 Ready for Build"}]}
 
 
 def copy(side, **over):
@@ -19,9 +19,9 @@ class Shadow(unittest.TestCase):
         self.assertEqual((r["status"], r["diffs"]), ("clean", []))
 
     def test_every_kind_of_difference_is_found_and_an_unexplained_one_restarts_the_count(self):
-        k = copy(SIDE, tickets={"T1": {"stage": "2 Build", "release": "v1"}, "T2": {"stage": "0 Backlog", "release": None}}, events=["gh:1", "gh:3"], writes=[])
+        k = copy(SIDE, tickets={"T1": {"stage": "2 Build"}, "T2": {"stage": "0 Backlog"}}, events=["gh:1", "gh:3"], writes=[])
         r = self.day("d3", k)
-        self.assertEqual(sorted({d["kind"] for d in r["diffs"]}), ["event", "release", "stage", "write"])
+        self.assertEqual(sorted({d["kind"] for d in r["diffs"]}), ["event", "stage", "write"])
         self.assertEqual(r["status"], "unexplained")
         self.assertEqual(shadow.streak([self.day("d1"), self.day("d2"), r, self.day("d4")]), 1)
 
@@ -30,6 +30,27 @@ class Shadow(unittest.TestCase):
         r = self.day("d1", k, {("event", "gh:9"): "Keeper wrote a comment event the engine does not model (ruled 28-11)"})
         self.assertEqual((r["status"], len(r["diffs"])), ("clean", 1))
         self.assertEqual(shadow.streak([r, self.day("d2")]), 2)
+
+    def test_release_is_not_compared_so_v1_and_1_are_the_same_and_a_release_difference_is_no_difference(self):
+        e = copy(SIDE, tickets={"T1": {"stage": "1 Ready for Build", "release": "v1"}})
+        k = copy(SIDE, tickets={"T1": {"stage": "1 Ready for Build", "release": "1"}})
+        self.assertEqual(shadow.compare_day("d1", e, k)["status"], "clean")
+
+    def test_a_blank_or_non_text_reason_is_not_an_explanation(self):
+        k = copy(SIDE, events=["gh:1", "gh:2", "gh:9"])
+        for why in ("", "  ", None, 5):
+            self.assertEqual(self.day("d1", k, {("event", "gh:9"): why})["status"], "unexplained")
+
+    def test_junk_in_a_side_is_not_checked_and_never_raises(self):
+        for bad in (copy(SIDE, writes=[["x", None]]), copy(SIDE, events=[[1]]), copy(SIDE, events=[{"a": 1}]), copy(SIDE, tickets={"T1": "text"}),
+                    copy(SIDE, tickets={"T1": {"stage": 3}}), copy(SIDE, writes=[{"ticket": "T1", "field": "status", "value": ["x"]}]), copy(SIDE, writes=[None])):
+            for sides in ((SIDE, bad), (bad, SIDE)):
+                self.assertEqual(shadow.compare_day("d1", *sides)["status"], "not_checked", bad)
+
+    def test_a_board_that_was_not_read_gives_no_engine_side(self):
+        con = db.migrate(db.connect())
+        self.assertIsNone(shadow.engine_side(con, None))
+        self.assertEqual(shadow.compare_day("d1", shadow.engine_side(con, None), SIDE)["status"], "not_checked")
 
     def test_a_day_that_could_not_be_read_is_not_checked_and_restarts_the_count(self):
         for bad in (None, {"tickets": 3}):
