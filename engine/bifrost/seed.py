@@ -70,19 +70,35 @@ def read_rows(path):
     return data
 
 
+def usable_row(r):
+    """-> (row, ticket, stage, usable): the row's number as the ledger's ticket text, its new stage, and whether both are usable. The one check plan() and the P8 epic feed share."""
+    row = r.get("row") if isinstance(r, dict) else None
+    ticket = str(row).strip() if isinstance(row, (int, str)) and not isinstance(row, bool) and str(row).strip().isdigit() else None
+    stage = new_stage(r) if ticket else None
+    return row, ticket, stage, not (ticket is None or isinstance(stage, bool) or stage not in dume.STAGES)
+
+
+def release_ok(r):
+    """True when the row's release is a real release, or "none" on a row in work (the ledger does not track backlog rows)."""
+    return isinstance(r.get("release"), str) and bool(REAL_RELEASE.match(r["release"].strip()) or (r["release"].strip().lower() == "none" and r.get("stage") in IN_WORK))
+
+
+def takeable(r):
+    """True when plan() would take this row (its first time in a file): usable number and stage, and a release the ledger tracks."""
+    return usable_row(r)[3] and release_ok(r)
+
+
 def plan(rows, have):
     """-> (to_write [(ticket, stage, release, the row's time or None)], already_there [ticket], skipped [(row, why)]). have: {ticket: (stage, release)} already in the shadow ledger.
     release is None for a row in work whose release is "none"."""
     todo, same, skipped, seen = [], [], [], set()
     for r in rows:
-        row = r.get("row") if isinstance(r, dict) else None
-        ticket = str(row).strip() if isinstance(row, (int, str)) and not isinstance(row, bool) and str(row).strip().isdigit() else None
-        stage = new_stage(r) if ticket else None
-        if ticket is None or isinstance(stage, bool) or stage not in dume.STAGES:
+        row, ticket, stage, usable = usable_row(r)
+        if not usable:
             skipped.append((row, "no usable row number or stage"))
         elif ticket in seen:
             skipped.append((ticket, "the row number is in the file a second time: only the first is taken"))
-        elif not (isinstance(r.get("release"), str) and (REAL_RELEASE.match(r["release"].strip()) or (r["release"].strip().lower() == "none" and r.get("stage") in IN_WORK))):
+        elif not release_ok(r):
             skipped.append((ticket, "release %r is not a real release: the ledger does not track backlog rows (a row in work with release none is taken)" % (r.get("release"),)))
         else:
             seen.add(ticket)

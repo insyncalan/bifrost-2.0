@@ -67,7 +67,8 @@ def epic_events(gw, rows, hour, ts):
         t = _ticket(r)
         if t is not None and t in seen:                      # as seed.plan: a repeated row number, only the first is taken
             continue
-        seen.add(t)
+        if seed.takeable(r):                                 # as seed.plan: a number is seen only once a row of it is taken (usable stage, real release)
+            seen.add(t)
         sp = r.get("epic_split") if isinstance(r, dict) else None
         if sp is None:
             continue
