@@ -55,6 +55,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
+   "id": "P1-05-x1",
+   "what": "replay order and marks pinned: empty queues give all zero, the inbox is taken in before the outbox, an item's place is its arrival and not its event time, a refused order or unreadable fact is marked failed or rejected and the queue behind it still moves, a second replay takes in nothing and leaves every mark and attempt count as it was",
+   "command": "cd engine && python3 -m unittest tests.test_p1_05_gaps",
+   "expected": "Ran 6 tests, OK, 0 failures, 0 errors",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+  },
+  {
    "id": "P1-06",
    "what": "backup + checksum after each write",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_every_write_is_in_the_backup_with_a_checksum_that_chains -k test_a_backup_that_differs_from_the_ledger_is_reported -k test_the_ledger_can_be_made_again_from_the_backup_alone",
