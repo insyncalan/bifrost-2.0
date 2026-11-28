@@ -1,8 +1,6 @@
 """P1-04 gap tests: compare-and-append (an append whose expected seq is stale is refused). The first tests of the row are test_stale_* in test_p1_ledger_gateway.
 These pin what those leave open: the exact reason text, what a refused call does not touch (backup, decider, rejected table), the order of the checks, and the next try."""
-import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
