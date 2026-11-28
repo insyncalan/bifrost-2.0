@@ -37,10 +37,16 @@ class P301ReusedFiles(unittest.TestCase):
     def test_sweep_py_reads_the_one_rules_file_and_does_not_import_the_old_scheduler(self):
         src = (ENGINE / "bifrost" / "sweep.py").read_text(encoding="utf-8")
         self.assertIn('RULES = Path(__file__).resolve().parent.parent / "rules" / "sweep.json"', src)
-        imported = {n.module for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ImportFrom)}
-        imported |= {a.name for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import) for a in n.names}
-        self.assertNotIn("scheduler", imported)
-        self.assertNotIn("rulesets", imported)
+        names = set()
+        for n in ast.walk(ast.parse(src)):
+            if isinstance(n, ast.Import):
+                names |= {a.name for a in n.names}
+            elif isinstance(n, ast.ImportFrom):
+                names.add(n.module or "")
+                names |= {a.name for a in n.names}
+        parts = {part for name in names for part in name.split(".")}
+        self.assertNotIn("scheduler", parts)
+        self.assertNotIn("rulesets", parts)
 
     def test_scheduler_line_knows_every_scheduler_event_kind_by_name(self):
         """line() falls back to 'scheduler event <kind>' for a kind it does not know, so each name below must have its own sentence."""
@@ -50,7 +56,7 @@ class P301ReusedFiles(unittest.TestCase):
             self.assertNotIn("scheduler event", scheduler.line({"kind": k, "hours": 5, "stage": 3, "rows": [], "window_h": 1}, "T1"), k)
         self.assertEqual(scheduler.line({"kind": "NOT_A_KIND"}, "T1"), "ticket T1: scheduler event NOT_A_KIND")
 
-    def test_the_scheduler_escalation_line_names_wanda_and_holds_nothing(self):
+    def test_the_scheduler_escalation_line_names_the_head_and_holds_nothing(self):
         self.assertEqual(scheduler.line({"kind": "READY_ESCALATED", "hours": 4}, "T1"),
                          "ticket T1: 4 h in Ready to build with no builder and no activity: ESCALATE to wanda (nothing holds the row)")
         self.assertIn("SUPER ALERT to the Head", scheduler.line({"kind": "STUCK_ALERT", "hours": 13, "stage": 4, "level": "super"}, "T1"))
