@@ -2,7 +2,7 @@
 A fix may touch only files already in the PR; test-honesty, the named tests and the affected tests must each have passed on the FIXED head; a read approval of the fixed head
 is needed. REWORK_SUBMITTED then has result pass (row T22: back to the queue, stage 4) or fail (T21: stays in 4R). A feature change stops the specialist: the row is held
 (T23, work hold) and Wanda and Alan decide (T24, T25). Dropped from the old design: the Rework queue over 5 escalation, the 24 h decision timer and the fix-diff-only read
-(the reader reads the whole PR on the fixed head). LIMIT: the events are {type, ...}, not the ledger envelope (W3 wraps them); nothing here moves a ticket, the engine does."""
+(the reader reads the whole PR on the fixed head). LIMIT: a pass with empty fix_files is allowed (a rework that only reran the proofs); feature_change_needed does not validate the head or the ticket; the events are {type, ...}, not the ledger envelope (W3 wraps them); nothing here moves a ticket, the engine does."""
 import re
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -16,8 +16,12 @@ def _sha(x):
 def submit(ticket, failed_head, fixed_head, pr_files, fix_files, proofs, read_head):
     """-> the REWORK_SUBMITTED event. proofs: {"honesty", "named_tests", "affected_tests"} -> the full sha of the head each run PASSED on (missing or None = it did not pass)."""
     proofs = proofs if isinstance(proofs, dict) else {}
+    why = []
+    if not isinstance(pr_files, (list, tuple)) or not isinstance(fix_files, (list, tuple)):
+        why.append("the PR files or the fix files were not read as lists")
+        pr_files = fix_files = ()
     pr = set(pr_files)
-    why = [f"file not in the PR: {f}" for f in fix_files if f not in pr]
+    why += [f"file not in the PR: {f}" for f in fix_files if f not in pr]
     if not _sha(fixed_head) or not _sha(read_head) or not _sha(failed_head):
         why.append("head is not a full sha")
     elif fixed_head == failed_head:
