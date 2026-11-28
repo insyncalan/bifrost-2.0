@@ -76,23 +76,3 @@ def _already_there(con):
 def canon(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
-
-def append_event(con, ticket, event, signed_by, order_ref, ts, from_state=None, to_state=None, rulesets=None):
-    """One event and the ticket row it changes, in ONE transaction (the design: the log and the derived row never disagree)."""
-    from .replay import apply_to_row
-    con.execute("BEGIN IMMEDIATE")
-    try:
-        cur = con.execute(
-            "INSERT INTO events (ticket, event, signed_by, order_ref, ts, rulesets, from_state, to_state) VALUES (?,?,?,?,?,?,?,?)",
-            (ticket, canon(event), signed_by, order_ref, int(ts), canon(rulesets or {}), from_state, to_state))
-        seq = cur.lastrowid
-        row = con.execute("SELECT * FROM tickets WHERE ticket = ?", (ticket,)).fetchone()
-        new = apply_to_row(dict(row) if row else None, ticket, json.loads(canon(event)), int(ts), to_state)
-        con.execute(
-            "INSERT INTO tickets (ticket, snapshot, stage, flags, state_since, version, blocked_by) VALUES (:ticket,:snapshot,:stage,:flags,:state_since,:version,:blocked_by) "
-            "ON CONFLICT(ticket) DO UPDATE SET snapshot=:snapshot, stage=:stage, flags=:flags, state_since=:state_since, version=:version, blocked_by=:blocked_by", new)
-        con.execute("COMMIT")
-        return seq
-    except BaseException:      # an interrupt too: never a transaction left open
-        con.execute("ROLLBACK")
-        raise
