@@ -69,6 +69,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
+   "id": "P1-06-x1",
+   "what": "backup + checksum after each write, pinned write by write: one line per accepted write with the chain value so far, none for a duplicate, rejected or conflicting write, a replayed item backed up, verify and restore refuse a changed checksum",
+   "command": "cd engine && python3 -m unittest tests.test_p1_06_gaps",
+   "expected": "OK, 0 failures, 0 errors, Ran 7 tests",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+  },
+  {
    "id": "P1-07",
    "what": "hourly self-check (recompute and compare)",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_the_self_check_is_clean_on_a_ledger_nobody_touched -k test_a_ticket_row_with_no_events_and_events_with_no_row_are_both_found -k test_selfcheck_is_exit_0_when_clean",
