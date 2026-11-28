@@ -350,6 +350,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH)"
   },
   {
+   "id": "P6-02-x1",
+   "what": "gap tests of the risk flag: the path rule (extension vs token, separators, near words), the refusals of computed, entry, computed_from_git and load with their reason text, a declared risk alone, the entry envelope shape and order, the fork point of the measure",
+   "command": "cd engine && python3 -m unittest tests.test_p6_02_gaps",
+   "expected": "Ran 20 tests, OK, 0 failures, 0 errors",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; LIMIT: a file name with a non-ASCII letter comes out of git quoted and is not read for risk; no test pins that"
+  },
+  {
    "id": "P6-03",
    "what": "parallel starts on the done signal",
    "command": "cd engine && python3 -m unittest tests.test_p6_wire -k test_entry_measures_the_clone_and_queues_the_raise_and_the_starts && python3 -m unittest tests.test_p6_checks -k test_the_checks_an_entry_started_become_orders_once",
