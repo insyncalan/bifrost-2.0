@@ -29,7 +29,11 @@ def text(p):
 
 
 def run_lines(src):
-    return [m.group(1).strip() for m in re.finditer(r"^\s*run:\s*(.+)$", src, re.M)]
+    return [m.group(1).strip() for m in re.finditer(r"^\s*(?:-\s+)?run:\s*(.+)$", src, re.M)]
+
+
+def smoke_count(src):
+    return len(re.findall(r"^\s*(?:-\s+)?run: bash engine/smoke\.sh$", src, re.M))
 
 
 class P004WorkflowFacts(unittest.TestCase):
@@ -41,7 +45,7 @@ class P004WorkflowFacts(unittest.TestCase):
 
     def test_workflow_runs_the_suite_once_and_only_through_smoke_sh(self):
         src = text(WORKFLOW)
-        self.assertEqual(len(re.findall(r"^\s*run: bash engine/smoke\.sh$", src, re.M)), 1)
+        self.assertEqual(smoke_count(src), 1)
         self.assertNotIn("run_tests", src)
         self.assertNotIn("unittest", src)
 
@@ -61,6 +65,17 @@ class P004WorkflowFacts(unittest.TestCase):
 
     def test_smoke_sh_exists_at_the_path_the_workflow_runs(self):
         self.assertTrue((ROOT / "engine" / "smoke.sh").is_file())
+
+
+class P004ListFormSteps(unittest.TestCase):
+    def test_an_extra_list_form_run_step_changes_the_run_lines(self):
+        extra = text(WORKFLOW).rstrip("\n") + "\n      - run: echo hi\n"
+        self.assertNotEqual(run_lines(extra), RUN_LINES)
+        self.assertEqual(run_lines(extra), RUN_LINES + ["echo hi"])
+
+    def test_a_doubled_list_form_smoke_step_counts_twice(self):
+        doubled = text(WORKFLOW).rstrip("\n") + "\n      - run: bash engine/smoke.sh\n"
+        self.assertEqual(smoke_count(doubled), 2)
 
 
 class P004RuleText(unittest.TestCase):
