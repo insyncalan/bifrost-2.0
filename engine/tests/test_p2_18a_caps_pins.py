@@ -65,5 +65,28 @@ class TestCapsPins(unittest.TestCase):
             self.assertEqual(env["event"]["rounds"], 5)
 
 
+    def test_a_cap_of_1_is_valid_for_each_of_the_three_caps(self):
+        """'At least 1' means 1 is accepted: each cap alone at 1 is read back as 1."""
+        for k in ("build", "read", "merge_refusals"):
+            with tempfile.TemporaryDirectory() as d:
+                p = write(d, dict(QA, caps=dict(GOOD, **{k: 1})))
+                self.assertEqual(build.caps(p)[k], 1)
+                self.assertEqual(build.caps(p), dict(GOOD, **{k: 1}))
+
+    def test_a_cap_of_0_is_refused_for_each_of_the_three_caps(self):
+        for k in ("build", "read", "merge_refusals"):
+            with tempfile.TemporaryDirectory() as d:
+                p = write(d, dict(QA, caps=dict(GOOD, **{k: 0})))
+                with self.assertRaises(ValueError):
+                    build.caps(p)
+
+    def test_a_passing_pre_ci_does_not_count_as_a_build_round(self):
+        """Only a FAILED pre-CI is a round: two failed exit checks and a passing pre-CI stay under the cap of 3."""
+        passed = {"kind": "PRE_CI_RECORDED", "result": "pass"}
+        self.assertIsNone(build.round_limit("1712", [fail(), fail(), passed], build=T0, ts=T0))
+        failed = {"kind": "PRE_CI_RECORDED", "result": "fail"}
+        self.assertEqual(build.round_limit("1712", [fail(), fail(), failed], build=T0, ts=T0)["event"]["rounds"], 3)
+
+
 if __name__ == "__main__":
     unittest.main()
