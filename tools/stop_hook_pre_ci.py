@@ -3,13 +3,14 @@ name every failing step (all "FAIL " lines of the whole output); exit 1 with no 
 After 8 blocks in a row the stop is allowed with a note (the loop cap, DEV-RULES-13 R13; Claude Code ends the turn after 8 consecutive blocks too). A green run resets the count, and so does a stop that
 is not a continuation (stop_hook_active false): only consecutive blocks are counted.
     python3 tools/stop_hook_pre_ci.py [--cmd "<command>"] [--state DIR] [--timeout SECONDS]      hook JSON on stdin; prints {"decision": "block", "reason": ...} to block, else nothing
-In the command, {facts} becomes a facts.json the hook writes from git into a private temporary folder that is removed when the run ends (nothing of it stays in the state folder) (head = HEAD, base_sha = origin/main; not derivable = not checked) and {repo} the session folder. The command runs with that folder as its working directory, EVERY command does, not only one with placeholders, so a relative path in PRE_CI_CMD or --cmd resolves against the session folder. Write the placeholders bare, never inside quotes: each is shell-quoted by the hook (shlex), a quote around it would break it. The "FAIL <step>" line format is the 28-11 ruling, not read from pre_ci.py. The command is split with shlex and run without a shell: pipes and env settings in PRE_CI_CMD do not work.
+In the command, {facts} becomes a facts.json the hook writes from git into a private temporary folder that is removed when the run ends (nothing of it stays in the state folder) (head = HEAD, base_sha = origin/main, named_tests = every test_* in the test files changed in base..HEAD; not derivable = not checked) and {repo} the session folder. The command runs with that folder as its working directory, EVERY command does, not only one with placeholders, so a relative path in PRE_CI_CMD or --cmd resolves against the session folder. Write the placeholders bare, never inside quotes: each is shell-quoted by the hook (shlex), a quote around it would break it. GREEN THEREFORE MEANS: the tests changed on this branch pass, NOT the ticket's named tests (those are the PR flow, the W5-2 exit check). The "FAIL <step>" line format is the 28-11 ruling, not read from pre_ci.py. The command is split with shlex and run without a shell: pipes and env settings in PRE_CI_CMD do not work.
 After the 8th allow the count stays at 8 until a green run or a stop that is not a continuation resets it. Standard library only; in the state folder it writes only the counter file <state>/<session id>.count (atomic); the facts file is a private temporary one removed after each run.
 Hook format (relayed 28-11 from a read of code.claude.com/docs/en/hooks.md by a Sonnet agent, the last 1,722 characters unread; I did not read the page): stdin JSON has session_id, transcript_path, cwd,
 hook_event_name, stop_hook_active (true when Claude is already continuing from a stop hook) and last_assistant_message; block = exit 2 (stderr goes to Claude) or exit 0 with stdout {"decision": "block",
 "reason": text}; no output and exit 0 = allow. This script uses the JSON form. Register: settings.json hooks.Stop[].hooks[] = {type: command, command, timeout}, no matcher (hook-file edit: not in this PR).
 NOT CHECKED: pre_ci.py is plan row W5-7 and is not on main, so its real name, flags, exit codes and output are not known: the command comes from PRE_CI_CMD or --cmd (wire it when it lands), the 0 / 1 /
 other exit contract is the design's, and the failing names are its "FAIL " lines."""
+import ast
 import json
 import os
 import re
@@ -41,6 +42,32 @@ def _write(path, n):
         pass                                                       # an unwritable counter: the next run reads 0, the cap still ends a loop that does write
 
 
+def _changed_tests(repo, base, head):
+    """Every test_* function or method in the test files added or changed in BASE..HEAD, as "tests/<file>.py::<name>" (the pre-CI's format), sorted. [] when none or when git/ast cannot say."""
+    try:
+        q = subprocess.run(["git", "-C", repo, "diff", "--name-only", "--diff-filter=AM", f"{base}..{head}"], capture_output=True, text=True, timeout=30)
+        if q.returncode:
+            return []
+        out = []
+        for path in q.stdout.splitlines():
+            m = re.fullmatch(r"(?:.*/)?tests/(test_[A-Za-z0-9_]+)\.py", path)
+            if not m:
+                continue
+            src = subprocess.run(["git", "-C", repo, "show", f"{head}:{path}"], capture_output=True, text=True, timeout=30)
+            if src.returncode:
+                continue
+            try:
+                tree = ast.parse(src.stdout)
+            except (SyntaxError, ValueError):
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and re.fullmatch(r"test[A-Za-z0-9_]*", node.name):
+                    out.append(f"tests/{m.group(1)}.py::{node.name}")
+        return sorted(set(out))
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+
+
 def _facts(repo, tmp):
     """Write facts.json from git in REPO -> (path, None) or (None, why): head = HEAD, base_sha = origin/main, both full 40-hex. A field git cannot give is not checked, never a fail."""
     sha = {}
@@ -53,6 +80,9 @@ def _facts(repo, tmp):
         if q.returncode or not re.fullmatch(r"[0-9a-f]{40}", out):
             return None, f"{key} ({rev}) is not available in {repo}"
         sha[key] = out
+    named = _changed_tests(repo, sha["base_sha"], sha["head"])
+    if named:
+        sha["named_tests"] = named                                 # none changed: the field is left out, the pre-CI says not checked
     path = os.path.join(tmp, "facts.json")
     try:
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:

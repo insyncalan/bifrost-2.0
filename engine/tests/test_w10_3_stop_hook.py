@@ -148,6 +148,24 @@ class FactsFromGit(unittest.TestCase):
             reason, note = h.decide({"session_id": "c2", "cwd": d}, f"{sys.executable} show.py {{facts}} {{repo}}", st)
             self.assertIn("FAIL same", reason)
 
+    def test_named_tests_are_every_test_function_in_the_test_files_changed_on_the_branch(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as st:
+            self._repo(d)
+            Path(d, "engine", "tests").mkdir(parents=True)
+            Path(d, "engine", "tests", "test_zz.py").write_text("import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n\n    def helper(self):\n        pass\n\n\ndef test_b():\n    pass\n")
+            Path(d, "engine", "notes.py").write_text("def test_not_in_a_tests_folder():\n    pass\n")
+            subprocess.run(["git", "-C", d, "add", "-A"], check=True)
+            subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", "commit", "-q", "-m", "y"], check=True)
+            path, why = h._facts(d, st)
+            self.assertIsNone(why)
+            self.assertEqual(json.loads(Path(path).read_text())["named_tests"], ["tests/test_zz.py::test_a", "tests/test_zz.py::test_b"])
+
+    def test_no_changed_test_file_leaves_named_tests_out(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as st:
+            self._repo(d)
+            path, why = h._facts(d, st)
+            self.assertNotIn("named_tests", json.loads(Path(path).read_text()))
+
 
 class Install(unittest.TestCase):
     def test_the_hook_is_added_once_and_other_settings_are_kept(self):
