@@ -113,11 +113,18 @@ class Routing(unittest.TestCase):
         self.con.execute("DELETE FROM inbox")
         self.assertIsNone(feed.last_body_hash(self.con, "99"))      # no hash anywhere: body_route does not baseline silently
 
+    def test_a_ticket_closed_by_hand_in_build_keeps_its_stage_and_gets_a_flagged_event(self):
+        self.at_stage(2, body())
+        c = feed.run_once(self.con, Fake([issue_event(70, "closed", body(), "2026-11-28T12:00:00Z", closed_at="2026-11-28T12:00:00Z")]), PLAN, {"last_id": 0, "etag": None}, 5000)
+        self.assertEqual(c["accepted"], 1)
+        self.assertEqual([tuple(r) for r in self.con.execute("SELECT kind, stage, outside_pipeline FROM event_log ORDER BY seq DESC LIMIT 1")], [("ISSUE_CLOSED", 2, 1)])
+        self.assertEqual(self.con.execute("SELECT stage FROM ticket_state WHERE ticket = '7'").fetchone()[0], 2)
+
     def test_a_failed_refresh_is_counted_and_a_close_and_the_drops_show_in_the_run_counters(self):
         self.at_stage(1, body())
         c = feed.run_once(self.con, Fake([issue_event(60, "closed", body(), "2026-11-28T12:00:00Z", closed_at="2026-11-28T12:00:00Z"), issue_event(61, "labeled", body(), "2026-11-28T12:01:00Z"),
                                           issue_event(62, "edited", body("1. new | test: tests/a.py::test_a"), "2026-11-28T12:02:00Z")]), PLAN, {"last_id": 0, "etag": None}, 5000, refresh=lambda t, h: False)
-        self.assertEqual((c["fact"], c["dropped"], c["refresh"], c["accepted"]), ({"ISSUE_CLOSED": 1}, {"issues:labeled": 1}, {"failed": 1}, 1))
+        self.assertEqual((c["fact"], c["dropped"], c["refresh"], c["accepted"]), ({}, {"issues:labeled": 1}, {"failed": 1}, 2))
         self.assertIn("refresh=failed:1 dropped=issues:labeled:1", feed.line(c))
 
 
@@ -129,7 +136,10 @@ class Closed(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             con = db.migrate(db.connect(os.path.join(t, "l.db")))
             c = feed.run_once(con, Fake([issue_event(60, "closed", body(), "2026-11-28T12:00:00Z", closed_at="2026-11-28T12:00:00Z")]), PLAN, {"last_id": 0, "etag": None}, 5000)
-            self.assertEqual((c["fact"], c["accepted"], len(c["closed_by_hand"])), ({"ISSUE_CLOSED": 1}, 0, 1))
+            self.assertEqual((c["fact"], c["accepted"], len(c["closed_by_hand"])), ({}, 1, 1))
+            ev = con.execute("SELECT kind, ticket, actor, time_dubai, outside_pipeline, stage FROM event_log").fetchall()
+            self.assertEqual([tuple(r) for r in ev], [("ISSUE_CLOSED", "7", "lead", "28-11-2026 16:00", 1, None)])      # recorded with ticket, actor and time, outside the pipeline, and no stage moved
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM ticket_state").fetchone()[0], 0)
             row = c["closed_by_hand"][0]
             self.assertEqual((row["ticket"], row["actor"], row["time"], row["event_id"]), ("7", "lead", "2026-11-28T16:00:00+04:00", "github:issue:7:closed:2026-11-28T16:00:00+04:00"))
             path = os.path.join(t, "closed-by-hand.jsonl")

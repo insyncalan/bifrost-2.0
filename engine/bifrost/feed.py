@@ -5,7 +5,7 @@ A crash before (2) re-reads the same events and puts the same envelopes (ignored
 ENVELOPE: {ticket, source 'github', source_id, event {type = the collector name, result, head, evidence, github_fact true + the collector's extras}, actor = login, role, ts}. Role by login: mergify[bot] Mergify,
 github-actions[bot] CI, any other GitHub. `github_fact` makes the engine RECORD a fact that has no row (flagged outside the pipeline) instead of refusing it. Only names the engine list knows are sent (LIST, read from
 rules/transitions.json, so a name the list gains is picked up with no code change); CI_RESULT and TAG_CREATED are collector FACTS and are COUNTED as "fact"; READY_FOR_QA and PICKUP_REQUESTED are TRIGGERS (PM ruling A2: no row): COUNTED as "trigger" by name and kept in the run log (trigger_log: name, ticket, head, actor, time, evidence), never submitted or rejected; any other name the list lacks is COUNTED by name (not_in_list), and a collector event with no ticket is COUNTED by name (ticket_less): neither goes to the ledger or the rejected table.
-BODY EDITS (W9-4c): an edited plan issue with a five-item section gives BODY_CHANGED (evidence and body_hash = the section hash); body_route() compares it with the ledger's last hash for the ticket (same = body_same, nothing sent), then names it by stage: 1 BODY_CHANGED, 2-4 BODY_CHANGED_IN_FLIGHT, any other stage counted in body_ignored. Each new hash of a plan issue (opened or edited) calls `refresh(ticket, hash)` once: Dum-E issue.get, requester poller, key per hash, reason "refresh ISSUEBODY" (NOT CHECKED: that it rewrites ISSUEBODY). ISSUE_CLOSED is a fact (counted, not sent) and is RECORDED: c["closed_by_hand"] lists ticket, actor, time, event_id, and feed_events.py appends each new one to closed-by-hand.jsonl (ruling B, 28-11: no new state; drift and the sweep read the list). Labels, assignments, review decisions and mergeable_state are dropped by ruling and counted in `dropped`.
+BODY EDITS (W9-4c): an edited plan issue with a five-item section gives BODY_CHANGED (evidence and body_hash = the section hash); body_route() compares it with the ledger's last hash for the ticket (same = body_same, nothing sent), then names it by stage: 1 BODY_CHANGED, 2-4 BODY_CHANGED_IN_FLIGHT, any other stage counted in body_ignored. Each new hash of a plan issue (opened or edited) calls `refresh(ticket, hash)` once: Dum-E issue.get, requester poller, key per hash, reason "refresh ISSUEBODY" (NOT CHECKED: that it rewrites ISSUEBODY). ISSUE_CLOSED is SUBMITTED as a github_fact event (no row: recorded outside_pipeline, state unchanged) and is also LISTED: c["closed_by_hand"] lists ticket, actor, time, event_id, and feed_events.py appends each new one to closed-by-hand.jsonl (ruling B, 28-11: no new state; drift and the sweep read the list). Labels, assignments, review decisions and mergeable_state are dropped by ruling and counted in `dropped`.
 COUNTERS (one dict per run, the shadow day job reads them from the run log): poll (ok|unchanged|primed|gap|not_checked; a first run only PRIMES: no history is replayed), new, mapped, skipped (event types the poller does not map), other_repo (events of another repo, not handed on), collector_skipped, events, inbox (new envelopes), accepted, duplicate,
 rejected, fact {name: n}, trigger {name: n}, not_in_list {name: n}, ticket_less {name: n}, engine_error (an engine failure stopped the drain; the rest stay pending).
 LIMIT: a trigger stays a trigger even if the list gains its name (the ruling is no row)."""
@@ -18,7 +18,8 @@ from .collector import Collector
 from .decide import EngineError
 
 TRIGGERS = frozenset(("READY_FOR_QA", "PICKUP_REQUESTED"))      # triggers, no row (PM ruling A2, 28-11): counted as "trigger" and kept in the run log; not submitted, not rejected
-FACTS = frozenset(("CI_RESULT", "TAG_CREATED", "ISSUE_CLOSED"))      # collector FACTS, not engine list events (ruled by the reader, 28-11): counted as "fact"
+FACTS = frozenset(("CI_RESULT", "TAG_CREATED"))
+SUBMIT_FACTS = frozenset(("ISSUE_CLOSED",))      # rare, so unlike CI_RESULT it is SUBMITTED with github_fact: no row, the engine records it outside the pipeline and the state stays (ruling B + the Head, 28-11)      # collector FACTS, not engine list events (ruled by the reader, 28-11): counted as "fact"
 ROLE = {"mergify[bot]": "Mergify", "github-actions[bot]": "CI"}
 _RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rules", "transitions.json")
 LIST = frozenset(r["event"] for r in json.load(open(_RULES))["rows"])
@@ -97,7 +98,7 @@ def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, 
             if e["name"] in TRIGGERS:
                 _bump(c["trigger"], e["name"])
                 c["trigger_log"].append({k: e.get(k) for k in ("name", "ticket", "head_sha", "actor", "time", "evidence")})
-            elif e["name"] not in LIST:
+            elif e["name"] not in LIST and e["name"] not in SUBMIT_FACTS:
                 _bump(c["fact"] if e["name"] in FACTS else c["not_in_list"], e["name"])
             elif e.get("ticket") is None:
                 _bump(c["ticket_less"], e["name"])
