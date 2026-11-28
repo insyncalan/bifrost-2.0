@@ -3,7 +3,7 @@
     python3 tools/check_loop_stops.py [FILE]        FILE defaults to docs/loop-stop-conditions.md next to this tools folder
 
 It reads the jobs table of the rules file. Columns are found by their HEADER names (any order, extra columns allowed): "Job", "Iteration cap", "Budget cap", "Circuit breaker",
-"Stop signal" and one starting "State" (for example "State lives in"). EVERY data row under that header is checked (leading and trailing "|" allowed, a "---" line skipped, backticks
+"Stop signal" and "State" (for example "State lives in"); a header may carry more after the name, for example "Budget cap (recorded only)". EVERY data row under that header is checked (leading and trailing "|" allowed, a "---" line skipped, backticks
 kept as written). A row FAILS when one of its five cells is empty or only a placeholder ("-", "none", "n/a", "tbd", "?", "todo"), when its cell count differs from the header's, or when its
 job name appears twice (case ignored). A header that lacks one of the six columns FAILS as a table. The five jobs the rule names (Build check, Team nudge, QA watch, Half-hour report, Retro)
 are only a MUST-EXIST list: one with no row FAILS as missing; any other job in the table is checked like them.
@@ -31,12 +31,12 @@ def cells(line):
 
 
 def column_of(header):
-    """-> {key: index} for the six columns found in HEADER (a list of cell texts); the "state" key matches any header starting with "state"."""
+    """-> {key: index} for the six columns found in HEADER (a list of cell texts); a header matches when it STARTS with the column name."""
     found = {}
     for i, h in enumerate(header):
         h = h.lower().strip()
         for key, _ in COLUMNS:
-            if key not in found and (h == key or (key == "state" and h.startswith("state"))):
+            if key not in found and h.startswith(key):
                 found[key] = i
     return found
 

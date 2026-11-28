@@ -101,6 +101,15 @@ class LoopStops(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("FAIL table: no Circuit breaker column in the header", out)
 
+    def test_a_header_with_words_after_the_column_name_still_maps(self):
+        code, out, _ = run(GOOD.replace("Budget cap", "Budget cap (recorded only)"))
+        self.assertEqual(code, 0, out)
+
+    def test_the_rules_file_in_the_repo_passes_and_does_not_say_the_budget_cap_reports(self):
+        text = open(c.DEFAULT, encoding="utf-8").read()
+        self.assertEqual(c.check(text)[0], [])
+        self.assertNotIn("reports when the count reaches", text)
+
     def test_the_default_file_is_docs_loop_stop_conditions(self):
         self.assertTrue(c.DEFAULT.endswith(os.path.join("docs", "loop-stop-conditions.md")))
         self.assertEqual(os.path.dirname(os.path.dirname(c.DEFAULT)), str(Path(__file__).resolve().parents[2]))
