@@ -34,7 +34,6 @@ def main(argv=None, request=None, check=None):
     ap.add_argument("--requester", default="jarvis")
     ap.add_argument("--cut-now", action="store_true")
     ap.add_argument("--publish", action="store_true")
-    ap.add_argument("--live-epics", type=int, help="how many epics the LIVE ledger holds, as the caller read it; more than the shadow's = NOT CHECKED (exit 2); not given = not compared")
     ap.add_argument("--now")
     ap.add_argument("--out")
     ap.add_argument("--last-tag")
@@ -69,7 +68,7 @@ def main(argv=None, request=None, check=None):
             cut_snapshot.check_rehearsal_tag(a.rehearsal_tag)
         elif a.next_tag is not None:
             cut_snapshot.check_next_tag(a.next_tag, last["tag"])
-        snap = cut_snapshot.snapshot_from_ledger(a.ledger, last, a.repo, next_tag=a.rehearsal_tag or a.next_tag, now=now, live_epics=a.live_epics)
+        snap = cut_snapshot.snapshot_from_ledger(a.ledger, last, a.repo, next_tag=a.rehearsal_tag or a.next_tag, now=now)
         snap["sources"] += reads
     except (OSError, ValueError, cut_snapshot.SnapshotError) as e:
         print("cut not run, snapshot not built: %s: %s" % (type(e).__name__, e), file=sys.stderr)

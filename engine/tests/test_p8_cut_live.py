@@ -45,8 +45,7 @@ def snapshot(shas, late=None, mac=True):
     if late:
         merges.append({"row": "late", "pr": 9, "merge_sha": late, "files": ["src/clark/app.py"]})
     return {"last_release": {"tag": "v1.0.0", "sha": "old"}, "next_tag": "v1.0.1", "merges": merges,
-            "main": [{"sha": shas[1], "mergify": "success"}], "mac": {"runner": "on" if mac else "off", "build": "ok" if mac else "not_run"},
-            "ready": [{"lead": l, "sha": shas[1], "evidence": "ran the suite on the sha", "ready": True} for l in ("lead-a", "lead-b")], "epics": []}
+            "main": [{"sha": shas[1], "mergify": "success"}], "mac": {"runner": "on" if mac else "off", "build": "ok" if mac else "not_run"}}
 
 
 class Fake:

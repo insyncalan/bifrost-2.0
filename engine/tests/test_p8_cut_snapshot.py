@@ -183,9 +183,7 @@ class Snapshot(unittest.TestCase):
             self.assertEqual([c["sha"] for c in snap["main"]], [c3, c2, c1])             # newest first
             self.assertEqual([c["mergify"] for c in snap["main"]], [None, "success", "success"])
             self.assertEqual(snap["last_release"], {"tag": "v1.0.0", "sha": OLD, "date": "2026-11-26T20:00:00Z"})
-            self.assertEqual((snap["ready"], snap["resolutions"], snap["epics"]), (None, None, None))      # no ledger here: the gate would say NOT CHECKED
-            self.assertIn("NOT CHECKED", cut_plan.make_plan(snap, "2026-11-27T12:00:00+04:00", True, cut_plan.git_is_ancestor(d), main_ref="HEAD")["reason"])
-            snap.update(ready=[{"lead": l, "sha": c2, "evidence": "ran the suite on the sha", "ready": True} for l in ("lead-a", "lead-b")], resolutions=[], epics=[])
+            self.assertFalse({"ready", "resolutions", "epics"} & set(snap))      # the snapshot carries no gate input
             plan = cut_plan.make_plan(snap, "2026-11-27T12:00:00+04:00", True, cut_plan.git_is_ancestor(d), main_ref="HEAD")
             self.assertTrue(plan["cut"], plan["reason"])
             self.assertEqual(plan["sha"], c2)                      # c3 is newer but not green

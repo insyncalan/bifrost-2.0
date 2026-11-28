@@ -33,8 +33,7 @@ def snapshot(shas, green, late=None, mac_off=False):
     if late:
         merges.append({"row": "late", "pr": 9, "merge_sha": late, "files": ["src/clark/app.py"]})
     return {"last_release": {"tag": "v1.0.0", "sha": "old"}, "next_tag": "v1.0.1", "merges": merges,
-            "main": [{"sha": green, "mergify": "success"}], "mac": {"runner": "off" if mac_off else "on", "build": "not_run" if mac_off else "ok"},
-            "ready": [{"lead": l, "sha": green, "evidence": "ran the suite on the sha", "ready": True} for l in ("lead-a", "lead-b")], "epics": []}
+            "main": [{"sha": green, "mergify": "success"}], "mac": {"runner": "off" if mac_off else "on", "build": "not_run" if mac_off else "ok"}}
 
 
 def dry(d, snap, *extra):

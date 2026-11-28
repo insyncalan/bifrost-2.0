@@ -92,12 +92,6 @@ class Ledger(unittest.TestCase):
     def snap(self, *items, **kw):
         return S.snapshot_from_ledger(self.build(*items), kw.pop("last", LAST), REPO, now=NOW, **kw)
 
-    def snap_ready(self, *items):
-        """The snapshot with two leads READY on every sha and no epic: the gate is tested in tests.test_p8_two_lead_ready, here the pick of the sha is."""
-        s = self.snap(*items)
-        s["ready"] = [{"lead": l, "sha": c["sha"], "evidence": "ran the suite on the sha", "ready": True} for c in s["main"] for l in ("lead-a", "lead-b")]
-        return s
-
     def green(self, *items):
         return self.snap(*items)["main"]
 
@@ -108,8 +102,8 @@ class FromLedger(Ledger):
         self.assertEqual(s["main"], [{"sha": M, "mergify": "success", "why": "", "tested_sha": T, "draft_pr": 2505, "run": QUEUE["run_url"]}])
         self.assertEqual(s["merges"], [{"row": "1712", "pr": 2504, "merge_sha": M, "files": FILES, "stage": "5", "work": "active", "release": None,
                                         "merged_at": "2026-11-27T12:14:45+04:00", "merged_by": BOT, "ledger_known": True}])
-        self.assertEqual((s["last_release"], s["next_tag"], s["built_at"], s["sources"]), (LAST, "v1.0.1", NOW, ["ledger: bifrost.merged.rows", "ledger: CUT_READY and EPIC_SPLIT events"]))
-        self.assertEqual(set(s), {"last_release", "next_tag", "merges", "main", "mac", "built_at", "sources", "limits", "ready", "resolutions", "epics"})
+        self.assertEqual((s["last_release"], s["next_tag"], s["built_at"], s["sources"]), (LAST, "v1.0.1", NOW, ["ledger: bifrost.merged.rows"]))
+        self.assertEqual(set(s), {"last_release", "next_tag", "merges", "main", "mac", "built_at", "sources", "limits"})
 
     def test_2_a_merge_by_a_person_is_not_green(self):
         g = self.green(real(2502, "1710", HAND, "2026-11-27T05:40:21Z", "owner-account"))[0]
@@ -167,72 +161,6 @@ class FromLedger(Ledger):
         self.assertFalse(cut_plan.releasable(s["merges"][0]))
         self.assertTrue(any("2504" in x and "stage" in x for x in s["limits"]), s["limits"])
 
-    def test_the_snapshot_carries_the_leads_cut_ready_events_of_the_ledger_and_the_epics_it_is_given_none_is_not_checked(self):
-        s = self.snap(real(11, "1711", "a" * 40, "2026-11-27T08:00:00Z", BOT))
-        self.assertEqual((s["ready"], s["resolutions"], s["epics"]), ([], [], []))       # no statements: no cut; no epic events: no epic
-
-    def _epics_path(self, n):
-        path = self.build(real(11, "1711", "a" * 40, "2026-11-27T08:00:00Z", BOT))
-        self._events(path, [("EPIC_SPLIT", {"epic": str(i), "title": "Epic - 2 Features big", "parts": ["1711", "1999"]}) for i in range(1, n + 1)])
-        return path
-
-    def test_live_epics_the_shadow_lacks_are_not_checked_never_ok(self):
-        for live, shadow in ((3, 0), (3, 2)):
-            with self.assertRaises(S.SnapshotError) as e:
-                S.snapshot_from_ledger(self._epics_path(shadow), LAST, REPO, now=NOW, live_epics=live)
-            self.assertEqual(str(e.exception), "epics NOT CHECKED: live ledger has %d epics, the shadow has %d" % (live, shadow))
-        for live, shadow in ((2, 2), (0, 0)):
-            s = S.snapshot_from_ledger(self._epics_path(shadow), LAST, REPO, now=NOW, live_epics=live)
-            self.assertEqual(len(s["epics"]), shadow)
-            self.assertFalse(any("NOT compared" in x for x in s["limits"]), s["limits"])
-
-    def test_live_epics_not_given_the_snapshot_is_as_before_and_limits_says_not_compared(self):
-        s = S.snapshot_from_ledger(self._epics_path(2), LAST, REPO, now=NOW)
-        self.assertEqual(len(s["epics"]), 2)
-        self.assertEqual([x for x in s["limits"] if "epics" in x], ["epics: the live ledger's epics were NOT compared with the shadow's (live_epics not given)"])
-
-    def test_the_cli_flag_live_epics_reaches_the_snapshot(self):
-        path = self._epics_path(1)
-        out = os.path.join(self.dir.name, "o.json")
-        argv = ["--ledger", path, "--repo", REPO, "--last-tag", LAST["tag"], "--last-sha", LAST["sha"], "--last-date", LAST["date"], "--out", out]
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(S.main(argv + ["--live-epics", "4"]), 2)
-        self.assertIn("epics NOT CHECKED: live ledger has 4 epics, the shadow has 1", err.getvalue())
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(S.main(argv + ["--live-epics", "1"]), 0)
-
-    def _events(self, path, events):
-        gw = dume.Gateway(path, now=lambda: CLOCK)
-        try:
-            for i, (kind, body) in enumerate(events):                      # an EPIC_SPLIT is written on its epic's ticket, which is the epic's key
-                got = gw.append({"ticket": body["epic"] if kind == "EPIC_SPLIT" else "cut-x", "seq": i + 1 if kind != "EPIC_SPLIT" else 1, "source": "cut-ready", "source_id": "e%d" % i, "actor": "lead-a", "role": "Engine", "ts": CLOCK + i,
-                                 "outside_pipeline": True, "event": dict(body, kind=kind)})
-                self.assertEqual(got["status"], "accepted", got)
-        finally:
-            gw.close()
-
-    def test_the_snapshot_takes_the_resolutions_and_the_epics_from_the_ledger_and_a_part_is_merged_when_its_row_is_a_merged_row(self):
-        path = self.build(real(11, "1711", "a" * 40, "2026-11-27T08:00:00Z", BOT))
-        self._events(path, [("CUT_READY", {"lead": "lead-a", "sha": "a" * 40, "evidence": "ran", "ready": True}),
-                            ("CUT_READY_RESOLVED", {"sha": "a" * 40, "command": "make test", "exit": 0}),
-                            ("EPIC_SPLIT", {"epic": "E1", "title": "Epic - 2 Features big", "parts": ["1711", "1999"]})])
-        s = S.snapshot_from_ledger(path, LAST, REPO, now=NOW)
-        self.assertEqual([r["lead"] for r in s["ready"]], ["lead-a"])
-        self.assertEqual([(r["sha"], r["command"], r["exit"]) for r in s["resolutions"]], [("a" * 40, "make test", 0)])
-        self.assertEqual([(e["epic"], [(p["row"], p["merged"]) for p in e["parts"]]) for e in s["epics"]], [("E1", [("1711", True), ("1999", False)])])
-
-    def test_events_the_snapshot_cannot_read_are_a_snapshot_error_not_a_crash(self):
-        path = self.build(real(11, "1711", "a" * 40, "2026-11-27T08:00:00Z", BOT))
-        for exc in (sqlite3.OperationalError("no such table"), ValueError("bad json"), KeyError("x")):           # the table is gone / a body is not json
-            with mock.patch.object(S.cut_ready, "ready_from_ledger", side_effect=exc):
-                with self.assertRaises(S.SnapshotError) as e:
-                    S.snapshot_from_ledger(path, LAST, REPO, now=NOW)
-                self.assertIn("CUT_READY", str(e.exception))
-        with mock.patch.object(S.cut_ready, "epics_from_ledger", side_effect=ValueError("bad")):
-            with self.assertRaises(S.SnapshotError):
-                S.snapshot_from_ledger(path, LAST, REPO, now=NOW)
-
     def test_8_the_snapshot_feeds_make_plan_and_the_green_sha_is_picked(self):
         with tempfile.TemporaryDirectory() as d:
             def git(*a):
@@ -245,7 +173,7 @@ class FromLedger(Ledger):
                 git("commit", "-q", "-m", name)
                 shas.append(git("rev-parse", "HEAD"))
             c1, c2, c3 = shas
-            snap = self.snap_ready(real(11, "1711", c1, "2026-11-27T08:00:00Z", BOT), real(12, "1712", c2, "2026-11-27T08:10:00Z", BOT),
+            snap = self.snap(real(11, "1711", c1, "2026-11-27T08:00:00Z", BOT), real(12, "1712", c2, "2026-11-27T08:10:00Z", BOT),
                              real(13, "1713", c3, "2026-11-27T08:20:00Z", "owner-account"))
             self.assertEqual([c["mergify"] for c in snap["main"]], [None, "success", "success"])
             plan = cut_plan.make_plan(snap, NOW, True, cut_plan.git_is_ancestor(d), main_ref="HEAD")
@@ -274,7 +202,7 @@ class Command(Ledger):
         with mock.patch.dict(sys.modules, {"dume_steps": NoClient()}):
             self.assertEqual(self.run_main("--out", out, "--ledger", path, "--repo", REPO, *flags)[0], 0)
             snap = json.load(open(out))
-            self.assertEqual((snap["last_release"]["tag"], snap["main"][0]["mergify"], snap["sources"]), ("v1.0.0", "success", ["ledger: bifrost.merged.rows", "ledger: CUT_READY and EPIC_SPLIT events"]))
+            self.assertEqual((snap["last_release"]["tag"], snap["main"][0]["mergify"], snap["sources"]), ("v1.0.0", "success", ["ledger: bifrost.merged.rows"]))
             os.remove(out)
             rows = os.path.join(self.dir.name, "rows.json")
             Path(rows).write_text("{}")
