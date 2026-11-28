@@ -79,6 +79,9 @@ class Collector:
         if act == "closed":      # a hand act: a fact, not an engine event
             when = i.get("closed_at") or i["updated_at"]
             return [self._ev("issue:%d:closed:%s" % (n, dubai(when)), "ISSUE_CLOSED", who, when, ticket=str(n), result="pass", evidence=i.get("html_url"))]
+        if act == "reopened":      # a hand act, a fact like the close: it cancels the earlier close for the drift check
+            when = i.get("updated_at") or i["created_at"]
+            return [self._ev("issue:%d:reopened:%s" % (n, dubai(when)), "ISSUE_REOPENED", who, when, ticket=str(n), result="pass", evidence=i.get("html_url"))]
         self.dropped.append(("issues", act))      # labeled, unlabeled, assigned, ...: dropped by ruling
         return []
 
