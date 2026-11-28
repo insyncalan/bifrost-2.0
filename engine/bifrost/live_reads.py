@@ -40,7 +40,7 @@ def mergeable_items(poller, repo, prs, hour, state, dume_get=None):
         else:
             ms = body.get("mergeable_state")
         if ms == "dirty" and body is not None:
-            items.append(rest_pr_item(body))
+            items.append(rest_pr_item(body, hourly=True))
         if ms == "unknown":
             head = ((body or pr).get("head") or {}).get("sha")
             first = state.setdefault(n, {"since": hour, "head": head})

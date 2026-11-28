@@ -23,7 +23,12 @@ A, B, C = "a" * 40, "b" * 40, "c" * 40
 
 def read(head=B, n=7, ref="row-9", title="Row 9", state="open", merged=False, at="2026-11-27T09:30:00Z"):
     pr = {"number": n, "state": state, "merged": merged, "head": {"sha": head, "ref": ref}, "title": title, "updated_at": at, "html_url": "https://example.test/%s" % n}
-    return collector.rest_pr_item(pr)
+    return hourly(collector.rest_pr_item(pr))
+
+
+def hourly(item):
+    """the item as the hourly open-PR read hands it on (the marker live_reads.mergeable_items sets); a conflict read (P7-12) has none"""
+    return dict(item, hourly=True)
 
 
 def sync(head=B, before=A, n=7, ref="row-9", title="Row 9"):
@@ -79,8 +84,8 @@ class Hourly(unittest.TestCase):
 
     def test_7_a_read_that_failed_is_not_a_fact(self):
         self.assertEqual(collect([read(A), {"event": "pull_request", "delivery": "rest:7", "payload": {}}]), [])
-        self.assertEqual(collect([read(A), collector.dume_pr_item(None)]), [])
-        self.assertEqual(collect([read(A), collector.dume_pr_item({"number": 7, "head_sha": "zz", "labels": []})]), [])
+        self.assertEqual(collect([read(A), hourly(collector.dume_pr_item(None))]), [])
+        self.assertEqual(collect([read(A), hourly(collector.dume_pr_item({"number": 7, "head_sha": "zz", "labels": []}))]), [])
 
     def test_8_bad_sha_gives_none(self):
         self.assertEqual(collect([read(A), read("abc123"), read("B" * 40), read(None)]), [])
@@ -141,12 +146,12 @@ class Hourly(unittest.TestCase):
 
     def test_18_a_detail_with_no_state_or_a_state_that_is_not_open_gives_none(self):
         for state in (None, "OPEN", "Open", "opened", ""):
-            item = collector.dume_pr_item({"number": 7, "head_sha": B, "head_ref": "row-9", "title": "Row 9", "state": state, "labels": []})
-            first = collector.dume_pr_item({"number": 7, "head_sha": A, "head_ref": "row-9", "title": "Row 9", "state": "open", "labels": []})
+            item = hourly(collector.dume_pr_item({"number": 7, "head_sha": B, "head_ref": "row-9", "title": "Row 9", "state": state, "labels": []}))
+            first = hourly(collector.dume_pr_item({"number": 7, "head_sha": A, "head_ref": "row-9", "title": "Row 9", "state": "open", "labels": []}))
             self.assertEqual(collect([first, item]), [], state)
             self.assertEqual(collect([read(A), read(B, state=state)]), [], state)
-        no_key = collector.dume_pr_item({"number": 7, "head_sha": A, "head_ref": "row-9", "title": "Row 9", "labels": []})
-        no_key2 = collector.dume_pr_item({"number": 7, "head_sha": B, "head_ref": "row-9", "title": "Row 9", "labels": []})
+        no_key = hourly(collector.dume_pr_item({"number": 7, "head_sha": A, "head_ref": "row-9", "title": "Row 9", "labels": []}))
+        no_key2 = hourly(collector.dume_pr_item({"number": 7, "head_sha": B, "head_ref": "row-9", "title": "Row 9", "labels": []}))
         self.assertEqual(collect([no_key, no_key2]), [])
 
     def test_19_a_pr_number_that_is_not_an_int_gives_none(self):
@@ -176,6 +181,42 @@ class Hourly(unittest.TestCase):
             item = read(B)
             item["delivery"] = delivery
             self.assertEqual(collect([read(A), item]), [], delivery)
+
+
+class OnlyHourly(unittest.TestCase):
+    """the head read belongs to the hourly open-PR read alone: a conflict read (P7-12, collector.dume_pr_item / rest_pr_item with no hourly marker) gives no PR_HEAD_CHANGED"""
+
+    def conflict(self, head):
+        return collector.dume_pr_item({"number": 7, "head_sha": head, "head_ref": "row-9", "title": "Row 9", "state": "open", "mergeable": False, "mergeable_state": "dirty",
+                                       "labels": ["merge-queue"]})
+
+    def test_23_a_conflict_style_read_of_a_moved_head_gives_no_head_fact(self):
+        self.assertEqual(collect([self.conflict(A), self.conflict(B)]), [])
+        self.assertEqual(collect([collector.rest_pr_item(read(A)["payload"]["pull_request"]), collector.rest_pr_item(read(B)["payload"]["pull_request"])]), [])
+
+    def test_24_the_hourly_read_of_the_same_moved_head_gives_one_fact(self):
+        got = collect([hourly(self.conflict(A)), hourly(self.conflict(B))])
+        self.assertEqual([(g["head_sha"], g["previous_head"]) for g in got], [(B, A)])
+
+    def test_25_a_conflict_read_still_moves_the_seen_head_for_a_later_hourly_read(self):
+        got = collect([self.conflict(A), self.conflict(B), read(C)])
+        self.assertEqual([(g["head_sha"], g["previous_head"]) for g in got], [(C, B)])
+
+    def test_26_the_hourly_marker_is_set_by_rest_pr_item_only_when_asked(self):
+        pr = read(A)["payload"]["pull_request"]
+        self.assertNotIn("hourly", collector.rest_pr_item(pr))
+        self.assertIs(collector.rest_pr_item(pr, hourly=True)["hourly"], True)
+        self.assertIs(collector.rest_pr_item(pr, hourly=False).get("hourly"), None)
+
+    def test_27_the_items_live_reads_hands_on_carry_the_hourly_marker(self):
+        from bifrost import live_reads
+        pr = {"number": 7, "state": "open", "mergeable_state": "dirty", "head": {"sha": A, "ref": "row-9"}, "title": "Row 9", "labels": [{"name": collector.QUEUE_LABEL}]}
+
+        class Poller:
+            def get(self, path):
+                return dict(pr)
+        got = live_reads.mergeable_items(Poller(), "o/r", [pr], 10, {})
+        self.assertEqual([i.get("hourly") for i in got["items"]], [True])
 
 
 class Ledger(unittest.TestCase):

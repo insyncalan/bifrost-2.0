@@ -75,6 +75,7 @@ class Collector:
         self.fixes = set()         # (ticket, fixed head) already recorded as REWORK_FIX_RECORDED
         self.pr_head = {}          # PR number -> the newest head sha seen for it (a Mergify comment does not name the head)
         self.is_read = False       # the item being ingested is a REST read (delivery "rest:<n>")
+        self.is_hourly = False     # ... and it is the hourly open-PR read (rest_pr_item(hourly=True), set by live_reads.mergeable_items); a conflict read (P7-12) is not
 
     # ---- state for the store to keep ----
     def state(self):
@@ -94,6 +95,7 @@ class Collector:
     # ---- input ----
     def ingest(self, item):
         self.is_read = str(item.get("delivery") or "").startswith("rest:")      # a REST read (rest_pr_item), not a live event
+        self.is_hourly = self.is_read and item.get("hourly") is True
         h = {"pull_request": self._pr, "check_run": self._check, "push": self._push, "issues": self._issue, "release": self._release, "issue_comment": self._comment, "rework_fix": self._rework_fix}.get(item.get("event"))
         if h:
             h(item.get("payload") or {})
@@ -157,7 +159,7 @@ class Collector:
             if ticket:
                 self._put("pr:%s:head:%s" % (n, head), "PR_HEAD_CHANGED", ticket=ticket, head_sha=head, actor=sender, time=dubai(pr.get("updated_at")), evidence=pr.get("html_url"),
                           pr=n, previous_head=_fact(before, "sha"), forced=p.get("forced") is True)
-        if act is None and self.is_read and pr.get("state") == "open" and not pr.get("merged") and not draft and type(n) is int and n > 0 and _fact(head, "sha") and _fact(seen_head, "sha") and seen_head != head:
+        if act is None and self.is_hourly and pr.get("state") == "open" and not pr.get("merged") and not draft and type(n) is int and n > 0 and _fact(head, "sha") and _fact(seen_head, "sha") and seen_head != head:
             # P9a-13: the hourly read of an open PR shows a head other than the last one seen: the same fact and key as a synchronize (so one event for both). No earlier head: no fact (one head is not a change).
             ticket = self._row(n, branch, title)
             if ticket:
@@ -324,12 +326,15 @@ def shaped(tree, files, queue, merged_by):
             "merged_by": _fact(merged_by, str)}
 
 
-def rest_pr_item(pr):
-    """catch-up adapter: a REST PR read -> webhook-shaped item. A read says what the PR IS, not what just happened, so no action is invented:
+def rest_pr_item(pr, hourly=False):
+    """catch-up adapter: a REST PR read -> webhook-shaped item. hourly=True marks the hourly open-PR read (item["hourly"] = True; only live_reads.mergeable_items sets it): only that read can give PR_HEAD_CHANGED (P9a-13), a conflict read (P7-12) never. A read says what the PR IS, not what just happened, so no action is invented:
     a merged PR is `closed` (the merge fact is real: merged_at, merge sha); anything else gets action None and yields no event. Input is not modified."""
-    return {"event": "pull_request", "delivery": "rest:%s" % pr.get("number"),
+    item = {"event": "pull_request", "delivery": "rest:%s" % pr.get("number"),
             "payload": {"action": "closed" if pr.get("merged") or pr.get("merged_at") else None, "number": pr.get("number"),
                         "pull_request": dict(pr, merged=bool(pr.get("merged") or pr.get("merged_at"))), "sender": pr.get("merged_by") or pr.get("user")}}
+    if hourly:
+        item["hourly"] = True
+    return item
 
 
 def dume_pr_item(d):
