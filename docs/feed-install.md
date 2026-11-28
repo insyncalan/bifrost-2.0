@@ -1,0 +1,54 @@
+# Event feed: install and operate (W9-4e, W9-4c)
+
+The feed keeps the ledger current without Keeper: once a minute it polls the plan repo's events, turns them into ledger events and appends them. It is the ledger's one writer (Dum-E identity).
+
+## What runs
+
+    cd <bifrost checkout> && python3 tools/feed_events.py \
+      --repo insyncalan/clark-plan \
+      --db <LEDGER.db> \
+      --state-file <STATE_DIR>/feed.json \
+      --lock-file <STATE_DIR>/feed.lock \
+      --run-log <STATE_DIR>/feed-runs.jsonl
+
+Optional: `--plan-repo` (default insyncalan/clark-plan: the repo whose new issues are tickets), `--requester` (default `poller`).
+
+Cron, once a minute (the lock is taken inside the tool, so a slow run never overlaps the next):
+
+    * * * * * cd <bifrost checkout> && python3 tools/feed_events.py <the arguments above> >> <STATE_DIR>/feed.out 2>&1
+
+## Paths (decide once, keep as arguments)
+
+- `<LEDGER.db>`: the live Bifrost ledger file. NOT KNOWN yet (no live Bifrost 2.0 ledger existed on 28-11); the owner of the tower decides. The file must already exist and be migrated; the feed never creates it.
+- `<STATE_DIR>`: a folder the cron user can write, for example `~/wo/state/feed` next to `~/wo/state/shadow` (the tower dir permissions are the tower lead's).
+- Files there: `feed.json` (etag, last event id, the Collector's PR-to-row map), `feed.lock`, `feed-runs.jsonl` (one JSON line per run), `feed.out`.
+
+## Dum-E allow rules needed (requester `poller`)
+
+- `events.list` (READ, team-wide: allowed 28-11).
+- `issue.get` on the plan repo (refreshes the ISSUEBODY copy of a ticket when its five-item section changes): asked of the tower lead 28-11.
+- Request keys are `prefix:<sha1 16>[:ts]`: Dum-E refuses `/`, quotes and anything outside letters, digits, `- _ . :`.
+
+## First run
+
+1. Dry look: `python3 tools/poll_events.py --repo insyncalan/clark-plan --dry-run` prints what a poll would hand on and saves nothing.
+2. The first real run with no state file only PRIMES: it records the newest event id and hands nothing on (no history is replayed). To start from an older id, write `{"last_id": N}` into `feed.json` first.
+3. Then the cron line above.
+
+## Reading a run
+
+The last line of each run (also one JSON line in `feed-runs.jsonl`, with `ts`):
+
+    feed poll=<ok|unchanged|primed|gap|not_checked> new= mapped= other_repo= events= inbox= accepted= duplicate= rejected= fact=<name:n> trigger=<name:n> not_in_list=<name:n> ticket_less=<name:n> body_same= body_ignored= refresh=<ok:n,failed:n> dropped=<kind:n> engine_error=
+
+- `poll=gap`: more pages existed than the 10-page window (300 events); events may be missed, the daily drift check shows them. Exit 1.
+- `poll=not_checked` or `engine_error>0`: a read or the engine failed; nothing was lost (state moves only after the inbox holds the envelopes; the rest stays pending and is drained next run). Exit 2.
+- `fact` (CI_RESULT, TAG_CREATED, ISSUE_CLOSED) and `trigger` (READY_FOR_QA, PICKUP_REQUESTED) are counted and kept out of the ledger by ruling; `not_in_list` is any other name the engine list lacks; `ticket_less` is an event with no ticket (a release or tag); `dropped` is labels, assignments, review decisions, mergeable_state.
+- `rejected>0`: the engine refused an event; the reason is in the ledger's `rejected` table. Never silent.
+- `refresh=failed:n`: the ISSUEBODY refresh was not queued; the next new hash of that issue tries again.
+
+## Crash and restart
+
+Order of one run: drain what a crashed run left pending, poll, put each envelope in the inbox, save the state (atomic), append to the ledger. A crash before the save re-reads the same events; a crash in the append leaves the rest pending. Both end in the same ledger, because an event id seen twice with the same content is a duplicate and changes nothing. To stop the feed, remove the cron line: nothing else needs undoing.
+
+NOT CHECKED against the tower: the live ledger path, the `issue.get` allow rule, that `issue.get` rewrites the ISSUEBODY copy, the real shape of an "edited" IssuesEvent.
