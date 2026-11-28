@@ -3,7 +3,7 @@ name every failing step (all "FAIL " lines of the whole output); exit 1 with no 
 After 8 blocks in a row the stop is allowed with a note (the loop cap, DEV-RULES-13 R13; Claude Code ends the turn after 8 consecutive blocks too). A green run resets the count, and so does a stop that
 is not a continuation (stop_hook_active false): only consecutive blocks are counted.
     python3 tools/stop_hook_pre_ci.py [--cmd "<command>"] [--state DIR] [--timeout SECONDS]      hook JSON on stdin; prints {"decision": "block", "reason": ...} to block, else nothing
-In the command, {facts} becomes a facts.json the hook writes from git into a private temporary folder that is removed when the run ends (nothing of it stays in the state folder) (head = HEAD, base_sha = origin/main, named_tests = every test_* in the test files changed in base..HEAD; not derivable = not checked) and {repo} the session folder. The command runs with that folder as its working directory, EVERY command does, not only one with placeholders, so a relative path in PRE_CI_CMD or --cmd resolves against the session folder. Write the placeholders bare, never inside quotes: each is shell-quoted by the hook (shlex), a quote around it would break it. GREEN THEREFORE MEANS: the tests changed on this branch pass, NOT the ticket's named tests (those are the PR flow, the W5-2 exit check). The "FAIL <step>" line format is the 28-11 ruling, not read from pre_ci.py. The command is split with shlex and run without a shell: pipes and env settings in PRE_CI_CMD do not work.
+In the command, {facts} becomes a facts.json the hook writes from git into a private temporary folder that is removed when the run ends (nothing of it stays in the state folder) (head = HEAD, base_sha = origin/main, named_tests = the test functions added or changed under engine/tests since the merge base (the pre-CI's own rule); not derivable = not checked) and {repo} the session folder. The command runs with that folder as its working directory, EVERY command does, not only one with placeholders, so a relative path in PRE_CI_CMD or --cmd resolves against the session folder. Write the placeholders bare, never inside quotes: each is shell-quoted by the hook (shlex), a quote around it would break it. GREEN THEREFORE MEANS: the tests changed on this branch pass, NOT the ticket's named tests (those are the PR flow, the W5-2 exit check). The "FAIL <step>" line format is the 28-11 ruling, not read from pre_ci.py. The command is split with shlex and run without a shell: pipes and env settings in PRE_CI_CMD do not work.
 After the 8th allow the count stays at 8 until a green run or a stop that is not a continuation resets it. Standard library only; in the state folder it writes only the counter file <state>/<session id>.count (atomic); the facts file is a private temporary one removed after each run.
 Hook format (relayed 28-11 from a read of code.claude.com/docs/en/hooks.md by a Sonnet agent, the last 1,722 characters unread; I did not read the page): stdin JSON has session_id, transcript_path, cwd,
 hook_event_name, stop_hook_active (true when Claude is already continuing from a stop hook) and last_assistant_message; block = exit 2 (stderr goes to Claude) or exit 0 with stdout {"decision": "block",
@@ -42,28 +42,40 @@ def _write(path, n):
         pass                                                       # an unwritable counter: the next run reads 0, the cap still ends a loop that does write
 
 
-def _changed_tests(repo, base, head):
-    """Every test_* function or method in the test files added or changed in BASE..HEAD, as "tests/<file>.py::<name>" (the pre-CI's format), sorted. [] when none or when git/ast cannot say."""
+def _git(repo, *args):
+    q = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=30)
+    return q.returncode, q.stdout
+
+
+def _test_bodies(repo, ref, path):
+    """{name: source} of the test* functions of PATH at REF ({} when the file is not there or does not parse)."""
+    code, src = _git(repo, "show", f"{ref}:{path}")
+    if code or not src:
+        return {}
     try:
-        q = subprocess.run(["git", "-C", repo, "diff", "--name-only", "--diff-filter=AM", f"{base}..{head}"], capture_output=True, text=True, timeout=30)
-        if q.returncode:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError):
+        return {}
+    return {n.name: ast.get_source_segment(src, n) for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name.startswith("test")}
+
+
+def _changed_tests(repo, base, head):
+    """The test functions ADDED OR CHANGED under engine/tests between the merge base of BASE and HEAD and HEAD, as "tests/<file>.py::<name>" (the pre-CI's format), sorted: the
+    same rule as tools/pre_ci.py (exit_check.tests_changed), so every name is "in the change" for its honesty step. A test that is in a changed file but untouched is NOT listed. [] when none or when git cannot say."""
+    try:
+        code, mb = _git(repo, "merge-base", base, head)
+        if code:
             return []
-        out = []
-        for path in q.stdout.splitlines():
-            m = re.fullmatch(r"(?:.*/)?tests/(test_[A-Za-z0-9_]+)\.py", path)
-            if not m:
-                continue
-            src = subprocess.run(["git", "-C", repo, "show", f"{head}:{path}"], capture_output=True, text=True, timeout=30)
-            if src.returncode:
-                continue
-            try:
-                tree = ast.parse(src.stdout)
-            except (SyntaxError, ValueError):
-                continue
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and re.fullmatch(r"test[A-Za-z0-9_]*", node.name):
-                    out.append(f"tests/{m.group(1)}.py::{node.name}")
-        return sorted(set(out))
+        mb = mb.strip()
+        code, names = _git(repo, "diff", "--name-only", mb, head, "--", "engine/tests")
+        if code:
+            return []
+        out = set()
+        for path in names.splitlines():
+            if path.endswith(".py"):
+                before, after = _test_bodies(repo, mb, path), _test_bodies(repo, head, path)
+                out |= {f"{path[len('engine/'):]}::{n}" for n, body in after.items() if before.get(n) != body}
+        return sorted(out)
     except (OSError, subprocess.TimeoutExpired):
         return []
 

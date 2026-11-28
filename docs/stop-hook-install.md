@@ -21,8 +21,8 @@ python3 tools/stop_hook_install.py --settings .claude/settings.json --pre-ci "py
 # 2. if the print looks right: copies settings.json to settings.json.bak-<YYYYmmdd-HHMM> (the path is printed), then writes it
 python3 tools/stop_hook_install.py --settings .claude/settings.json --pre-ci "python3 tools/pre_ci.py {facts} --repo {repo} --no-gate" --apply
 ```
-Write `{facts}` and `{repo}` bare, never inside quotes. Running step 2 again changes nothing and writes no backup.
+The installed command carries absolute paths (the python and the script): re-run the install if the clone moves. Write `{facts}` and `{repo}` bare, never inside quotes. Running step 2 again changes nothing and writes no backup.
 
 Undo: copy the `.bak-<...>` file back over `settings.json`, or delete the `hooks.Stop` entry whose command names `stop_hook_pre_ci.py`.
 
-NOT CHECKED: that Claude Code accepts the hook shape (taken from its hooks documentation through a relay, the page was not read here); the load gate (`--no-gate` is on, the gate steps run in the PR flow).
+NOT CHECKED by anyone: that Claude Code accepts the hook shape (taken from its hooks documentation through a relay, the page was not read here). The owner's first real stop after the install is that check: if the stop is not blocked on a failing branch, undo as above; the load gate (`--no-gate` is on, the gate steps run in the PR flow).

@@ -160,6 +160,25 @@ class FactsFromGit(unittest.TestCase):
             self.assertIsNone(why)
             self.assertEqual(json.loads(Path(path).read_text())["named_tests"], ["tests/test_zz.py::test_a", "tests/test_zz.py::test_b"])
 
+    def test_an_untouched_test_in_a_changed_file_is_not_named_and_the_list_equals_the_pre_cis_own(self):
+        sys.path.insert(0, str(ROOT / "engine"))
+        from bifrost import exit_check
+        with tempfile.TemporaryDirectory() as d:
+            self._repo(d)
+            Path(d, "engine", "tests").mkdir(parents=True)
+            f = Path(d, "engine", "tests", "test_zz.py")
+            f.write_text("def test_old():\n    pass\n\n\ndef test_edit():\n    pass\n")
+            subprocess.run(["git", "-C", d, "add", "-A"], check=True)
+            subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", "commit", "-q", "-m", "a"], check=True)
+            subprocess.run(["git", "-C", d, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+            f.write_text("def test_old():\n    pass\n\n\ndef test_edit():\n    assert True\n\n\ndef test_new():\n    pass\n")
+            subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", "commit", "-q", "-am", "b"], check=True)
+            base = subprocess.run(["git", "-C", d, "rev-parse", "origin/main"], capture_output=True, text=True).stdout.strip()
+            head = subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            mine = h._changed_tests(d, base, head)
+            self.assertEqual(mine, ["tests/test_zz.py::test_edit", "tests/test_zz.py::test_new"])
+            self.assertEqual(mine, exit_check.tests_changed(d, base, head))
+
     def test_no_changed_test_file_leaves_named_tests_out(self):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as st:
             self._repo(d)
