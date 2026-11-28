@@ -56,6 +56,10 @@ class Starts(unittest.TestCase):
         self.assertEqual({(e["ts"], e["head"], e["ticket"], e["source"]) for e in starts}, {(T0, A, "1712", "qa")})
         self.assertEqual([e["source_id"] for e in starts], ["1712:start:%s:%s" % (c, A) for c in ("test_honesty", "scope", "ci", "read", "by_eye", "mac")])
 
+    def test_the_raise_has_its_own_source_id_of_the_ticket_and_the_head(self):
+        got, _ = self.starts({"size": "S", "risk": "none"}, {"size": "S", "lines": 1, "risk": ["visible UI"]})
+        self.assertEqual(got["envelopes"][0]["source_id"], "1712:risk:%s" % A)
+
     def test_a_declared_visible_ui_risk_raises_nothing_and_still_starts_the_read_and_the_by_eye(self):
         got, starts = self.starts({"size": "S", "risk": "visible UI"}, {"size": "S", "lines": 1, "risk": ["visible UI"]})
         self.assertEqual((got["raised"], ("read", True) in starts, ("by_eye", True) in starts), (False, True, True))      # not raised, yet visible UI in the risk needs both
@@ -102,7 +106,7 @@ class Wired(unittest.TestCase):
         Path(self.at(name)).write_text(json.dumps(content), encoding="utf-8")
         return self.at(name)
 
-    def put(self, kind, source="collector", stage=None, **body):
+    def put(self, kind, source="collector", stage=None, env_head=None, **body):
         self.now += 1
         gw = self.dume.Gateway(self.path, now=lambda: self.now)
         try:
@@ -110,6 +114,8 @@ class Wired(unittest.TestCase):
                    "actor": "dume-bot", "role": "Engine", "ts": self.now}
             if stage is not None:
                 env["stage"] = stage
+            if env_head is not None:
+                env["head"] = env_head
             got = gw.append(env)
         finally:
             gw.close()
@@ -206,6 +212,15 @@ class Wired(unittest.TestCase):
         self.put("HEAD_CHANGED", head="b" * 40, **{"from": self.head})
         self.assertEqual(self.run_qa("starts", "--orders", self.orders), (0, [], ""))
         self.assertEqual(self.files(), [])
+
+    def test_a_head_that_already_has_a_qa_passed_or_a_qa_failed_gets_no_orders(self):
+        for verdict in ("QA_PASSED", "QA_FAILED"):
+            with self.subTest(verdict=verdict):
+                self.setUp()
+                self.entered()
+                self.put(verdict, source="qa", env_head=self.head)
+                self.assertEqual(self.run_qa("starts", "--orders", self.orders), (0, [], ""))
+                self.assertEqual(self.files(), [])
 
     def test_starts_refuses_the_queue_flag_and_a_missing_orders_folder_name_and_writes_nothing(self):
         self.entered()
