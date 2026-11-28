@@ -100,8 +100,9 @@ class MacNeverBlocks(unittest.TestCase):
         self.assertEqual(got[A]["mac"]["evidence"], "new")
 
     def test_the_rules_for_a_blocking_list_without_a_listed_check_are_refused(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as cm:
             self.qa.verdict("1712", NEED, {}, A, ts=T0, rules=dict(self.qa.load(), blocking=["test_honesty", "scope", "ci", "read"]))
+        self.assertIn("blocking must list", str(cm.exception))
 
     def test_the_qa_passed_with_a_mac_fail_moves_the_engine_to_state_4(self):
         from bifrost import decider
