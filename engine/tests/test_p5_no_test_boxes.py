@@ -31,7 +31,7 @@ class NoCiAtBuildExit(unittest.TestCase):
         self.build = build
 
     def test_p5_10_the_exit_check_has_five_checks_and_none_is_ci(self):
-        got = self.build.exit_check(exit_facts(done_check=None, ready_for_qa=None, named_tests=[], pre_ci=None, scan=None, tests_in_change=[], base_run=None))
+        got = self.build.exit_check(exit_facts(done_check=None, ready_for_qa=None, named_tests=[], pre_ci=None, scan=None, tests_in_change=[]))
         self.assertEqual({x["check"] for x in got["failing"]}, FIVE)
         self.assertEqual(len(got["failing"]), 5)
 

@@ -239,6 +239,8 @@ def exit_check(f):
     elif not sig.get("pr") or str(sig.get("ticket")) != str(f["ticket"]):
         no("done_signal", "the PR is not linked to the ticket")
     named = f.get("named_tests") or []
+    if not isinstance(named, list):
+        named = []
     if not named:
         no("named_tests_in_change", NOT_CHECKED + "the ticket's named tests were not read")
     else:
@@ -246,7 +248,7 @@ def exit_check(f):
         if gone:
             no("named_tests_in_change", "not in the change: " + ", ".join(gone))
     changed = f.get("tests_changed")                                  # tests-first proof: the named tests are added or changed in the diff (no run on the base sha)
-    if not named or changed is None:
+    if not named or not isinstance(changed, list):
         no("tests_first", NOT_CHECKED + "the named tests or the tests changed in the diff were not read")
     else:
         missing = [t for t in named if t not in set(changed)]
@@ -270,8 +272,10 @@ def exit_check(f):
 
 
 def tests_changed(repo, base, head):
-    """The names of the test functions added or changed between the merge base and the head, in the touched files under engine/tests (read from git, nothing run):
-    a name is in the list when it is new in a file or its source differs from the base. A git that cannot answer raises: the caller records "not checked"."""
+    """The test functions added or changed between the merge base and the head, in the touched files under engine/tests (read from git, nothing run), as
+    "tests/<file>.py::<name>" (the path from engine/, the format of the ticket's named tests). In the list when new in a file or its source differs from the base.
+    A git that cannot answer raises: the caller records "not checked".
+    LIMIT: a test of the same name in another file is a different entry only by its path; async tests are not walked; a renamed file counts all its tests as new."""
     import ast
     base, head = _ref(base), _ref(head)
     mb = _git(repo, "merge-base", base, head)[1]
@@ -290,7 +294,7 @@ def tests_changed(repo, base, head):
                 return {}
             return {n.name: ast.get_source_segment(src, n) for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name.startswith("test")}
         before, after = funcs(mb), funcs(head)
-        out |= {n for n, body in after.items() if before.get(n) != body}
+        out |= {f"{line[len('engine/'):]}::{n}" for n, body in after.items() if before.get(n) != body}
     return sorted(out)
 
 
@@ -330,18 +334,19 @@ def _dume():
 
 
 def main(argv=None):
-    """python3 -m bifrost.build <ledger file> entry|exit <facts file> [--now SECONDS] [--pre-ci FOLDER] [--queue]: one check, from a JSON file of gathered facts
+    """python3 -m bifrost.build <ledger file> entry|exit <facts file> [--now SECONDS] [--pre-ci FOLDER] [--repo CLONE] [--queue]: one check, from a JSON file of gathered facts
     (the keys entry_check and exit_check read; entry also needs main_sha, the latest main). Prints the envelopes for Dum-E, one a line. Exit 0 = passed,
-    1 = refused (the envelope says why), 2 = it could not run. --pre-ci: the pre-CI record of exactly this head is read from that folder (exit only; it replaces a
+    1 = refused (the envelope says why), 2 = it could not run. --repo: tests_changed (named tests added or changed in the diff) is read from that clone with git, from
+    base_sha (in the facts) to head, and replaces a tests_changed in the file (exit only). --pre-ci: the pre-CI record of exactly this head is read from that folder (exit only; it replaces a
     pre_ci in the file). A refused exit that is the third failed round of this build adds BUILD_ROUND_LIMIT_HIT, once per build (rounds in the ledger and
     rounds still waiting in the outbox both count). --queue: each envelope is put in the outbox of the ledger file, where `python3 -m bifrost.dume <ledger file>
     replay` takes it in; without it nothing is written. An envelope the outbox refuses (the same check of the same second with other facts) is exit 2 and
     nothing after it is queued. The time is --now, or the clock: a `now` in the facts file is not used."""
     import time
     try:
-        plain, opts = _sweep.options(sys.argv[1:] if argv is None else argv, ("--now", "--pre-ci"))
-        if len(plain) != 3 or plain[1] not in ("entry", "exit") or ("--pre-ci" in opts and plain[1] != "exit"):
-            raise ValueError("usage: python3 -m bifrost.build <ledger file> entry|exit <facts file> [--now SECONDS] [--pre-ci FOLDER] [--queue]")
+        plain, opts = _sweep.options(sys.argv[1:] if argv is None else argv, ("--now", "--pre-ci", "--repo"))
+        if len(plain) != 3 or plain[1] not in ("entry", "exit") or (("--pre-ci" in opts or "--repo" in opts) and plain[1] != "exit"):
+            raise ValueError("usage: python3 -m bifrost.build <ledger file> entry|exit <facts file> [--now SECONDS] [--pre-ci FOLDER] [--repo CLONE] [--queue]")
         ledger, what = plain[0], plain[1]
         if not os.path.isfile(ledger):
             raise ValueError(f"the ledger file {ledger} is not there")
@@ -360,6 +365,8 @@ def main(argv=None):
                 raise ValueError("exit facts need ticket and head (the full sha the done signal names)")
             if "--pre-ci" in opts:
                 f = dict(f, pre_ci=pre_ci_record(opts["--pre-ci"], f["head"]))
+            if "--repo" in opts:                                          # the tests-first proof is read from git: base_sha...head in that clone
+                f = dict(f, tests_changed=tests_changed(opts["--repo"], f.get("base_sha"), f["head"]))
             check = exit_check(f)
             envs = [exit_envelope(f["ticket"], check, f["head"], now)]
             if check["result"] == "fail":
