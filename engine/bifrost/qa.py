@@ -196,7 +196,8 @@ def verdict(ticket, required, res, head, ts, rules=None):
         return None
     mine = res.get(head) or {}
     need = dict(required, **{c: True for c in ALWAYS})
-    if (mine.get("scope") or {}).get("extra_files"):
+    scope = mine.get("scope") or {}
+    if scope.get("extra_files") or scope.get("extra"):                 # `extra` is the scope script's own key: a line that kept it must not hide the extras
         need["read"] = True
     blocking = [c for c in rules["blocking"] if need.get(c)]
     failed = [c for c in blocking if (mine.get(c) or {}).get("result") == "fail"]
@@ -257,6 +258,41 @@ def ci_result(fact, rules=None):
     return _env(ticket, f"{ticket}:result:{check}:{run}", ts, body, head, role="CI")
 
 
+class LineRefused(ValueError):
+    """A ready-made result line the reader will not take in."""
+
+
+def ready_result(line, rules=None):
+    """One READY-MADE line (a QA_CHECK_RESULT envelope that bifrost.qa_checks wrote for a script check) -> the envelope, rebuilt from its own facts, or LineRefused.
+    Only the script checks may arrive this way (ALWAYS minus the rules' ci_checks: scope and test_honesty); a line can never claim ci, mac, read, by_eye or an
+    unknown check, so no pass of those can be forged. The ticket, head (full sha), run id and finish time must be there and the source_id must be exactly
+    <ticket>:result:<check>:<run_id>; a result that is not pass or fail is "not checked", as ci_result does."""
+    rules = rules or load()
+    script = sorted(set(ALWAYS) - set(rules.get("ci_checks") or {}))
+    if not isinstance(line, dict):
+        raise LineRefused("not queued: a result line must be a JSON object")
+    ev, ticket = line.get("event"), line.get("ticket")
+    if not isinstance(ev, dict) or ev.get("kind") != "QA_CHECK_RESULT":
+        raise LineRefused("not queued: the line's event is not a QA_CHECK_RESULT")
+    check, head, run = ev.get("check"), ev.get("head"), ev.get("run_id")
+    if check not in script:
+        raise LineRefused(f"not queued: a ready-made line may claim only {', '.join(script)}, not {str(check)[:40]!r}")
+    if not _build._sha(head) or line.get("head") != head:
+        raise LineRefused("not queued: the line's head is not a full sha, or the line and its event name different heads")
+    if not isinstance(ticket, (str, int)) or isinstance(ticket, bool) or not str(ticket).strip():
+        raise LineRefused("not queued: the line names no ticket")
+    if not isinstance(run, int) or isinstance(run, bool) or line.get("source_id") != f"{ticket}:result:{check}:{run}":
+        raise LineRefused("not queued: the source_id is not <ticket>:result:<check>:<run_id>")
+    try:
+        ts = int(datetime.fromisoformat(ev.get("finished_at")).timestamp())
+    except (TypeError, ValueError):
+        raise LineRefused("not queued: the line has no readable finished_at") from None
+    if ts <= 0:
+        raise LineRefused("not queued: the line has no readable finished_at")
+    body = dict(ev, result=ev.get("result") if ev.get("result") in DECIDED else "not checked")
+    return _env(str(ticket), line["source_id"], ts, body, head)       # role Engine, as every other qa envelope: the ledger has no role "QA"
+
+
 def orders(ledger, folder, now, rules=None):
     """The checks a QA entry started and a work order starts (rules "ordered": not ci, not mac) -> one order file each, <folder>/<check>/<ticket>-<head>.json,
     written once. Not ordered: a check that has its pass or fail on the head, a head that has its verdict or was replaced (HEAD_CHANGED), an order already there, and an order its runner
@@ -301,7 +337,10 @@ def main(argv=None):
        python3 -m bifrost.qa <ledger file> verdict <facts file> [--now SECONDS] [--queue]
        python3 -m bifrost.qa <ledger file> results <lines file> [--now SECONDS] [--queue]
        python3 -m bifrost.qa <ledger file> starts --orders FOLDER [--now SECONDS]
-    results: the file is a JSON list of the collector's lines; each CI line of a check the rules name becomes its QA_CHECK_RESULT (ci_result). Exit 0;
+    results: the file is a JSON list of lines: a collector line of a check the rules name becomes its QA_CHECK_RESULT (ci_result); a ready-made
+      QA_CHECK_RESULT envelope of a script check (scope, test_honesty) is taken in as it is (ready_result); a line that is not an object, or an envelope that claims
+      another kind or check (ci, mac, read, by_eye), has no full head, no ticket, a source_id other than <ticket>:result:<check>:<run_id> or no finish time is
+      refused like a line the outbox refuses (stderr, exit 1). Exit 0;
       1 = taken, but a line was not queued and is said on stderr (the outbox refused it: the same run given before with other content; or it finished
       more than 10 minutes after now: the ledger refuses an order dated ahead); the lines after it are still queued; 2 = it could not run.
     starts: writes the work orders of the started checks to the folder (orders), prints each order written, never writes the ledger. Exit 0, or 2.
@@ -339,8 +378,11 @@ def main(argv=None):
             if not isinstance(f, list):
                 raise ValueError("the lines file must hold a JSON list of the collector's lines")
             refused = 0
-            for env in [e for e in (ci_result(line) for line in f) if e]:
+            for line in f:
                 try:
+                    env = ready_result(line) if not isinstance(line, dict) or "event" in line else ci_result(line)
+                    if not env:
+                        continue
                     if env["ts"] > now + 600:
                         raise ValueError(f"not queued: {env['source_id'][:120]} finished after now")
                     if opts.get("--queue"):

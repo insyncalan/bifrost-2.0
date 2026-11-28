@@ -166,6 +166,8 @@ def rebuild(path, out=None):
     -> code 0 the old table equals the new one, 1 it differed (the new file is still right) or the log has a gap or a duplicate (no file is made), 2 not checked."""
     if out is not None and (os.path.lexists(out) or os.path.abspath(out) == os.path.abspath(path)):
         return _no(f"{out} is there already: a rebuild never writes over a file")
+    if out is not None and not os.path.isdir(os.path.dirname(os.path.abspath(out))):
+        return _no(f"the folder of {out} is not there: a rebuild makes no folder")
     con, why = _open_ro(path)
     if con is None:
         return _no(why)

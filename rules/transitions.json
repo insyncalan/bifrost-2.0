@@ -535,6 +535,20 @@
    "design": ""
   },
   {
+   "id": "T38",
+   "from": [
+    "6"
+   ],
+   "event": "MAC_NOT_RUN",
+   "when": {},
+   "ctx": {},
+   "to": "6",
+   "effect": {
+    "tech_debt_ticket": true
+   },
+   "design": "MAC_CHECK_FAILED or not run"
+  },
+  {
    "id": "T34",
    "from": [
     "6"

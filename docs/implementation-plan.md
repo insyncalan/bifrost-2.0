@@ -50,11 +50,11 @@ Critical path: **P0 → P1 → P2 → P3 → P5 → P6 → P7 → P8 → P11**. 
 Goal: the repo builds and tests the same way on every machine, with one Node version everywhere.
 - [ ] P0-01 Reused: engine/ as copied (OLD master 21c0664), run_tests.py, xstate lock.
 New:
-- [ ] P0-02 .gitignore (node_modules, __pycache__).
+- [x] P0-02 .gitignore (node_modules, __pycache__).
 - [x] P0-03 **Bifrost's own CI workflow** on Ubuntu (Python 3.x as pinned in the workflow, the pinned Node from .nvmrc, `npm ci --ignore-scripts`, run_tests.py; pinning an exact newest Python version is not done).
 - [ ] P0-04 the builder runs the full engine suite once before the PR; Bifrost CI runs it otherwise; no other hand-runs (agents run only named modules via loadgate -p 70). Ruling: the Specialist 28-11 07:05, on the reader's read: plan line 44 wins over the design text.
-- [ ] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
-- [ ] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
+- [x] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
+- [x] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
 **New task: choose and pin one Node version** (Wanda chooses, one line to Alan): recorded in `.nvmrc` and package.json `engines`; installed on the Mac, the tower and every lead box, and used by CI.
 Done boxes:
 - [x] P0-07 Done 1 (done.json D1): CI job on Ubuntu: `python3 run_tests.py` exit 0, 0 failed.
@@ -91,7 +91,7 @@ Done boxes:
 
 ## P2 State engine: the transition list, decide.mjs (CP) · L · Builder Cap · reader/tester Parker · needs: P1
 Goal: every arrow of the design, and nothing else, decided by XState 5.33.4 run as a script per decision.
-- [ ] P2-01 Reused (all exist): machine.mjs, generate.mjs, xengine.py, routes.mjs, diagram.mjs, common.py, cli.py (changes). Added: decide.mjs (replaces worker.mjs). The old files worker.mjs, core.mjs, rulesets/*.json (8 gate files) and the gate and parts tests are kept while they have users; dropping them is a later row (P2-18).
+- [x] P2-01 Reused (all exist): machine.mjs, generate.mjs, xengine.py, routes.mjs, diagram.mjs, common.py, cli.py (changes). Added: decide.mjs (replaces worker.mjs). The old files worker.mjs, core.mjs, rulesets/*.json (8 gate files) and the gate and parts tests are kept while they have users; dropping them is a later row (P2-18).
 New:
 - [ ] P2-02 **`decide.mjs`**: Python calls `node decide.mjs` with the stored state and the event on stdin, gets back the next state or a refusal.
 - [ ] P2-03 a batch mode takes many events in one call for replays.
@@ -243,12 +243,15 @@ New:
 - [ ] P8-09 Mac by-hand checks by Cap after publish, never block.
 - [ ] P8-10 Signing: not now (deferred).
 - [ ] P8-11 One release procedure written, the other three retired (Wanda, non-build item).
+- [ ] P8-17 Two-lead READY gate (Alan 27-11 ~23:45): every cut needs TWO distinct leads who each state READY with evidence on the SAME main sha (the sha the cut would tag). One lead, the same lead twice, evidence missing, or a READY on another sha is not enough: no cut, "cut now" included. A lead who says NOT READY on that sha is a disagreement: it is assessed against the code, a command run on the sha decides (its exit code and the sha recorded), the resolution is recorded in the plan, and with no recorded resolution there is no cut. The source is the LEDGER (Wanda 27-11 ~23:54: the ledger is the single truth, Dum-E the sole writer): each lead posts a CUT_READY event through Dum-E with {lead, sha, evidence, ready: true|false}; the gate's `ready[]` is built from those events (the last one per lead on the sha counts), no file written by hand. A resolution is a CUT_READY_RESOLVED event {sha, command, exit}. Epics (P8-18) come from EPIC_SPLIT ledger events {epic, title, parts: [row ids]} written at the split (the last event of an epic is its whole list); a part is merged when its row is a merged row of the ledger; the epic is named 'Epic - <x> Features <original ticket description>' with x = its number of sub-tickets (Features always) and has at least 2 sub-tickets, or the gate refuses. Built in the release plan (`engine/release/cut_plan.py`, the gate in `engine/release/cut_ready.py`), tested first. Done row: done.json D10 (tests named in P8-19).
+- [ ] P8-18 No partial epics (Alan 27-11 ~23:48): an epic merges only when all its parts are built and QA'd; the same gate refuses a cut while any epic has a sub-ticket that is not merged. A snapshot that does not say is "not checked", never a pass. `cut_snapshot.py` and `cut_scheduled.py` take `--live-epics N` (Jarvis passes the live ledger epic count): without it the limits say live epics NOT compared; with live epics above the shadow's the snapshot is NOT CHECKED. Done row: done.json D10 (tests named in P8-19); the source and the name rule are in P8-17.
 Done boxes:
 - [x] P8-12 Done 1 (done.json D1): dry run at both times on a fixture repo: 4 user-visible merges → no cut, 5 → cut
 - [x] P8-13 Done 2 (done.json D2): the cut picks the newest Mergify-green sha, never a sha without a Mergify run
 - [x] P8-14 Done 3 (done.json D3): a row merged after the tagged sha stays 5 and is listed
 - [x] P8-15 Done 4 (done.json D9): Mac job off, red or not finished → the tag is made, the draft WAITS for the zip (nothing drafted, nothing published), Tech Debt - Priority filed; a later run with the zip goes on. Ruling 27-11: the asset check asks every release for the zip, so there is no release without a download (this replaces "release published")
 - [x] P8-16 Done 5 (done.json D5): `check_release_assets.py` exit 0 on the drafted release.
+- [ ] P8-19 Done 10 (done.json D10, `tests.test_p8_two_lead_ready`, 43 tests): a cut with READY from two distinct leads on the same sha goes on; one lead, the same lead twice, no evidence, another sha, an unresolved NOT READY, or an epic with an unmerged sub-ticket gives no cut; a disagreement resolved by a command run on the sha (exit 0, sha recorded) goes on, one resolved by exit 1 does not. Test per case: two leads goes on = `test_two_distinct_leads_ready_with_evidence_on_the_same_sha_goes_on`; one lead / same lead twice = `test_one_lead_the_same_lead_twice_or_a_lead_spelled_two_ways_is_not_two`; no evidence = `test_no_evidence_blank_evidence_or_a_non_text_evidence_does_not_count`; another sha = `test_a_ready_on_another_sha_does_not_count_and_two_leads_on_two_shas_are_not_two`; unresolved NOT READY = `test_a_not_ready_on_the_sha_without_a_recorded_resolution_stops_the_cut`; resolved exit 0 = `test_a_disagreement_resolved_by_a_command_that_exited_0_on_the_sha_goes_on_and_is_recorded`; resolved exit 1 = `test_a_disagreement_resolved_by_a_failing_command_stops_the_cut`; unmerged sub-ticket = `test_an_epic_with_a_sub_ticket_that_is_not_merged_stops_the_cut_and_is_named`; epic name and 2+ parts = `test_an_epic_not_named_epic_x_features_description_or_with_under_2_sub_tickets_stops_the_cut_and_is_named`; not checked = `test_missing_or_malformed_data_is_not_checked_never_a_pass`; from the ledger = `test_what_the_ledger_holds_feeds_the_gate_end_to_end`; in the plan, cut now included = `test_a_plan_that_would_cut_does_not_cut_without_two_ready_leads_cut_now_included`.
 
 ## P9a Dum-E collector core · M · Builder Wanda · reader/tester Cap · needs: P1, P2 · **hold lifted (Alan 26-11 23:44)**
 On hold until Alan lifts it. While held: P5, P6, P8 and P10 use a recorded fixture stream; no phase goes live and P11 cannot start.
@@ -314,14 +317,14 @@ Open question P11-Q1 | OPEN | owner of the ruling: the coordination lead, then t
 - (d) "Old 5 and 6 both -> 4" has no written source (head-role read of #90, 16:36: bifrost-lite-proposal says 5 Ready to merge, 6 Merged). A source must be written before cutover.
 - NOT CHECKED: ~40 test files that pin importer values; cutover.py; live rows already imported with the 24-11 numbers.
 
-Open question P11-Q2 | OPEN | owner of the ruling: the plan owner | open question, not a build
+Open question P11-Q2 | ANSWERED | owner of the ruling: the plan owner | open question, not a build
 - Question: Active Sprint import starts every ticket at stage 0 although 7 of the 33 Active Sprint rows are old Merge ready / Merged / Released. Facts from the plan owner 27-11 17:15, NOT re-measured here: 7 of the 33 rows are old Merge ready, Merged or Released; the import (`bifrost.cutover`, docs/p11-cutover/steps.md B4) writes all of them at stage 0.
 - What the code does (read 27-11 on origin/main): `bifrost/cutover.py` is NOT on main (it is in PR 8, held; steps.md line 45), so what it does with the stage of an imported row is NOT CHECKED. The plan text says stage 0 (P11-01 "no old-stage mapping", P11-03 "every Active Sprint item starts at 0 Backlog"). For comparison, the code on main that does read the old stage: importer.py:50 `stage_now` (24-11 numbering, deleted by PR 8) and seed.py:34 `STAGE_MAP` (old 5,6 -> 4, 7 -> 5, 8 -> 6; shadow ledger only). By that map the 7 rows would land at 4, 5 or 6 by their old column.
 - (a) Keep all at stage 0 and let the stage-0 lint / ruling cycle run again for the 7.
 - (b) Import the old stage with the 24-11 numbering (new 4 Ready to Merge, 5 Merged, 6 Released), with a test first.
 - (c) Close or merge-check those 7 by hand before the import.
 - Recommendation (a recommendation, not a ruling): (c), then (a) for what remains, so no row restarts the cycle after it is already merged or released. NOT CHECKED: the 7 rows themselves; whether the 24-11 numbering equals the ledger's (see P11-Q1).
-- Owner: the plan owner. Ruling: none yet.
+- Owner: the plan owner. Ruling: the owner 28-11 ~11:00, on the question, reply "keep at stage 0 (recommended)" (relayed by the coordination lead, then the Head 13:12): the 7 old-merged Active Sprint rows stay at stage 0; P11-03 stands (option a; the recommendation above is superseded by this ruling).
 
 ## Cut from the plan (design, "Not in Bifrost 2.0")
 Engine shadow run and cutover rehearsal (the P8 D8 release-cut rehearsal with a non-v tag is the one exception, ruling 27-11: it writes a real `rehearsal-<n>` ref and a real draft release, only publish is blocked, no done.json tick by the builder); nightly mutation sweeps and oracle; hostile tests on every read; the Mac 10-times repeat job; done-checks by hand for split rows; a second release suite on the cut commit; Argos screenshots; Python 3.9 test shards; Tests on every push to main.
