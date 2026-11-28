@@ -73,16 +73,16 @@ class Edge(unittest.TestCase):
         self.assertEqual(self.sent(), [])
 
     def test_7_a_hold_without_a_time_does_not_stop_the_other_alerts(self):
-        self.put("11", hold_since=T0)
+        self.put("13", hold_since=T0)
         con = __import__("sqlite3").connect(self.path)
-        con.execute("UPDATE ticket_state SET state = replace(state, '\"since\": %d', '\"since\": null') WHERE ticket = '11' AND state LIKE '%%hold%%'" % T0)
+        con.execute("UPDATE ticket_state SET state = replace(state, '\"since\": %d', '\"since\": null') WHERE ticket = '13' AND state LIKE '%%hold%%'" % T0)
         con.commit()
         con.close()
         self.put("12", hold_since=T0)
-        # ticket 11's hold is now unreadable; the tick must not crash, 11 is named 'not checked' and ticket 12 is still alerted
+        # ticket 13's hold is now unreadable; the tick must not crash, 13 is named 'not checked' and ticket 12 is still alerted
         res = self.tick_at(T0 + 25 * H)
         self.assertEqual(res[0]["exit"], 0, res)
-        self.assertEqual(sorted(g["ticket"] for g in self.sent() if g["event"]["kind"] == "HOLD_TIME_NOT_CHECKED"), ["11"])
+        self.assertEqual(sorted(g["ticket"] for g in self.sent() if g["event"]["kind"] == "HOLD_TIME_NOT_CHECKED"), ["13"])
         self.assertEqual(sorted(g["ticket"] for g in self.sent() if g["event"]["kind"] == "DECISION_WAITING_24H"), ["12"], res)
 
 
