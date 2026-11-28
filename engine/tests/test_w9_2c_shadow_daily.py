@@ -26,7 +26,7 @@ class Daily(unittest.TestCase):
         t = self.tmp.name
         self.db, self.state = os.path.join(t, "ledger.db"), os.path.join(t, "shadow")
         con = db.migrate(db.connect(self.db))
-        ledger.submit(con, {"ticket": "7", "source": "gh", "source_id": "1", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1000})
+        ledger.submit(con, {"ticket": "7", "source": "github", "source_id": "issue:7:opened", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1795809600 + 1000})      # inside 2026-11-28 Dubai: only that day has an engine event
         self.ids = [r[0] for r in con.execute("SELECT event_id FROM event_log ORDER BY event_id")]
         con.close()
         self.board = os.path.join(t, "board.json")
@@ -40,6 +40,10 @@ class Daily(unittest.TestCase):
             json.dump(obj, f)
 
     def go(self, day="2026-11-28", keeper=True, extra=()):
+        k = json.load(open(self.keeper))
+        if isinstance(k.get("events"), list):      # the Keeper's ids of THAT day: the one event is on the 28th, every other day has none (W9-2d day filter)
+            k["events"] = self.ids if day == "2026-11-28" else []
+            self.put(self.keeper, k)
         argv = ["--db", self.db, "--day", day, "--board-json", self.board, "--state-dir", self.state] + (["--keeper-json", self.keeper] if keeper else []) + list(extra)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

@@ -10,7 +10,7 @@ Inputs
   board       --board-json FILE (a list of project items, the fixture or a saved copy) or, without it, the live read: Dum-E READ project.items.list {project: 3} (requester 'shadow', a fresh key per run,
               ok only on done/noop), then the full list from the ISSUEBODY copy `project.items.3` (python ~/wo/dume_store.py get project.items.3). Kept: type 'Issue' of repository insyncalan/clark-plan.
               board[str(number)] = {"status": the Status text, "release": the Release text or None}. The 'shadow' requester is not in the allow file until the tower lead adds it: NOT CHECKED live.
-  keeper side --keeper-json FILE {"tickets": {ticket: {"stage", "release"}}, "events": [ids] | null, "writes": [...] | null}. Nothing records Keeper's per-day events or writes today:
+  keeper side --keeper-json FILE {"tickets": {ticket: {"stage", "release"}}, "events": [ids] | null, "writes": [...] | null}. Events are compared by COUNT per day (github: ids only, ruled 28-11): the Keeper's ids are its own and need not equal the engine's. The engine side's events are those of the RUN DAY only (Dubai day of the event time, shadow.engine_side(..., day)), so the Keeper's ids must be that day's too. Nothing records Keeper's per-day events or writes today:
               null = NOT CHECKED, the day is not_checked (a made-up empty list would fake a clean day). No file = not_checked.
   state dir   --state-dir (default ~/wo/state/shadow): <day>.json = the compare_day result (+ "verdict"), reasons.json {"kind|key": reason} written BEFORE the run, drills.json [{"name","staged","day"}].
 A day is recorded ONCE: an UNEXPLAINED day file is final (exit 2 "day already recorded as unexplained"); a not_checked day file is replaced only by a clean same-day re-run, and the day file then says "replaced": "not_checked at <time>".
@@ -138,7 +138,7 @@ def run(args, now=None, read_board=None):
         board = board_from_items(load_json(args.board_json))
     else:
         board = (read_board or read_board_live)(now)
-    engine = shadow.engine_side(con, board) if con is not None and board is not None else None
+    engine = shadow.engine_side(con, board, day) if con is not None and board is not None else None
     keeper = keeper_side(args.keeper_json)
     reasons = load_json(os.path.join(args.state_dir, "reasons.json"), {})
     explained = {tuple(k.split("|", 1)): v for k, v in reasons.items() if isinstance(k, str) and "|" in k} if isinstance(reasons, dict) else {}
