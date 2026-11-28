@@ -63,6 +63,7 @@ def backup(path):
 def write(path, text):
     """Atomic write of PATH (already symlink-resolved), keeping its mode; a new file gets 0600. The temp file is removed on any failure."""
     mode = os.stat(path).st_mode & 0o7777 if os.path.exists(path) else 0o600
+    os.makedirs(os.path.dirname(path), exist_ok=True)      # --create in a folder that does not exist yet (a fresh .claude/)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:

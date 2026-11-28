@@ -266,6 +266,15 @@ class Install(unittest.TestCase):
             self.assertEqual(oct(os.stat(f).st_mode & 0o777), "0o600")
             self.assertIn("Stop", json.loads(Path(f).read_text())["hooks"])
 
+    def test_create_makes_the_missing_parent_folder_and_a_dry_run_makes_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, ".claude", "settings.json")
+            self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--create"], stdout=io.StringIO()), 0)
+            self.assertFalse(os.path.exists(os.path.dirname(f)))
+            self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--create", "--apply"], stdout=io.StringIO()), 0)
+            self.assertIn("Stop", json.loads(Path(f).read_text())["hooks"])
+            self.assertEqual(os.listdir(os.path.dirname(f)), ["settings.json"])
+
     def test_gap2_wrong_types_are_a_clean_refusal(self):
         with tempfile.TemporaryDirectory() as d:
             f = os.path.join(d, "settings.json")
