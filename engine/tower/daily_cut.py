@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Daily release cut (Alan 17-11: a release every day from midnight Dubai; skip days with no user-visible item).
 
-Reads GitHub AT CUT TIME through the Dum-E READ ops release.list, commit.get, commit.list, commit.checks, pr.list and pr.diff (Dum-E is the only GitHub caller; no Keeper snapshot, no 15-minute rule). Any read that fails, is incomplete or is truncated = NOT CHECKED, no cut. Dry run by default; --apply creates the branch release-vX.Y.N and the tag vX.Y.N-rc1
+Reads GitHub AT CUT TIME through the Dum-E READ ops release.list, commit.get, commit.list, run.list, pr.list and pr.diff (Dum-E is the only GitHub caller; no Keeper snapshot, no 15-minute rule). Any read that fails, is incomplete or is truncated = NOT CHECKED, no cut. Dry run by default; --apply creates the branch release-vX.Y.N and the tag vX.Y.N-rc1
 on the chosen commit. It never publishes: publishing stays Jarvis's step after the Ubuntu gate and the one macOS smoke run.
 
 Rule:
-  1. candidate = newest commit on main, committed at or before the cutoff (default: now), that is green: Tests and Scan
-     both succeeded on that exact head.
+  1. candidate = newest commit on main, committed at or before the cutoff (default: now), that is green: the Tests and Scan
+     WORKFLOW runs (run.list, branch main, event push) both succeeded on that exact head.
   2. items = merged pull requests between the last release tag and the candidate. User-visible = the PR changes at least
      one file under src/clark/ (not tests) or clark.command. Tests, docs, .github and dev only = not user-visible.
   3. no user-visible item -> skip. 00:00 and 12:00 runs cut with 1 or more; an hourly run between them (--min 5) cuts at once when
@@ -42,8 +42,8 @@ class ReadFailed(RuntimeError):
 
 
 class DumeReader:
-    """the live reader: one Dum-E READ op per call, asked as the cut's own requester; a fresh key each time (a read must not come from an old answer). Returns the reply's detail."""
-    requester = "jarvis"
+    """the live reader: one Dum-E READ op per call (release.list, commit.get, commit.list work for insyncalan/clark and are refused for the shield repos; the requester 'daily_cut' needs the allow rule for release.list, commit.get, commit.list, run.list, pr.list, pr.diff), asked as the cut's own requester; a fresh key each time (a read must not come from an old answer). Returns the reply's detail."""
+    requester = "daily_cut"
 
     def read(self, op, target, payload):
         if dume_client is None:
@@ -55,7 +55,7 @@ class DumeReader:
 
 
 def user_visible(files):
-    """a change is user-visible when it touches a file under src/clark/ (not in a tests folder, not a test_* file) or clark.command. NOT CHECKED against the Keeper's own rule (keeper_snap.py was not read)."""
+    """a change is user-visible when it touches a file under src/clark/ (not in a tests folder, not a test_* file) or clark.command. The words are the old script's own rule 2; the Keeper's code that set the old flag is a separate function: compare the two on a real cutoff (the dry-run diff)."""
     def one(path):
         parts = path.split("/")
         return path == "clark.command" or (path.startswith("src/clark/") and "tests" not in parts[:-1] and not parts[-1].startswith("test_"))
@@ -82,12 +82,32 @@ def tag_exists(reader, name):
         raise NotChecked("NOT CHECKED: could not tell whether tag %s exists (%s)" % (name, (err or str(e.res.get("status")))[:80]))
 
 
-def green(reader, sha):
-    """Tests and Scan both completed with success on that exact head (the check names of this repo); a head without them is not green"""
-    d = rd(reader, "commit.checks", sha, {"sha": sha})
-    got = {}
-    for r in d.get("check_runs") or []:
-        got.setdefault(r.get("name"), r.get("conclusion") if r.get("status") == "completed" else None)
+def main_runs(reader, since):
+    """The workflow runs of main pushes, read through run.list (the old script's 'Tests' and 'Scan' are WORKFLOW names, not check-run names: a main head has check_runs Argos + Scan and no 'Tests').
+    -> {head_sha: {workflow name: conclusion or None}}, the newest run of a name winning. Pages go back until a run older than `since` is seen or a page is short; ten full pages that never reach it is NOT CHECKED."""
+    per, got, seen_old = 100, {}, False
+    for page in range(1, 11):
+        d = rd(reader, "run.list", "", {"branch": "main", "event": "push", "per_page": per, "page": page})
+        runs = d.get("runs")
+        if not isinstance(runs, list):
+            raise NotChecked("NOT CHECKED: run.list gave no runs list: no cut")
+        for r in runs:
+            if not isinstance(r, dict) or not isinstance(r.get("head_sha"), str) or not isinstance(r.get("name"), str):
+                continue
+            cur = got.setdefault(r["head_sha"], {})
+            at = r.get("created_at") or ""
+            if r["name"] not in cur or at >= cur[r["name"]][0]:
+                cur[r["name"]] = (at, r.get("conclusion") if r.get("status") == "completed" else None)
+            if at and at < since:
+                seen_old = True
+        if len(runs) < per or seen_old:
+            return {h: {n: v[1] for n, v in names.items()} for h, names in got.items()}
+    raise NotChecked("NOT CHECKED: run.list main pushes did not reach back to %s in 10 pages: no cut" % since)
+
+
+def green(runs, sha):
+    """Tests and Scan workflow runs both completed with success on that exact head; a head without them is not green"""
+    got = runs.get(sha) or {}
     return got.get("Tests") == "success" and got.get("Scan") == "success"
 
 
@@ -131,7 +151,7 @@ def main(argv=None, reader=None):
     last_sha, since = cm.get("sha"), cm.get("committer_date") or cm.get("date")
     if not isinstance(last_sha, str) or not isinstance(since, str):
         raise NotChecked(f"NOT CHECKED: commit.get {ref} gave no sha or date: no cut")
-    out.append(f"last release {last} ({last_sha[:8]}); cutoff {cutoff}; read live from Dum-E at {time.strftime('%H:%M', time.gmtime(time.time() + 14400))} Dubai")
+    out.append(f"last release {last} ({last_sha[:8]}; base from {'state/last_cut.json, a cut not yet published' if override else 'release.list'}); cutoff {cutoff}; read live from Dum-E at {time.strftime('%H:%M', time.gmtime(time.time() + 14400))} Dubai")
     cl = rd(reader, "commit.list", "", {"ref": "main", "since": since, "until": cutoff, "n": 300, "max_pages": 10})
     if cl.get("truncated") or (cl.get("complete") is not True and (cl.get("rows_shown") or 0) < (cl.get("count") or 0)):
         raise NotChecked(f"NOT CHECKED: commit.list main since {since} is incomplete (count {cl.get('count')}, shown {cl.get('rows_shown')}): no cut")
@@ -141,8 +161,9 @@ def main(argv=None, reader=None):
         raise NotChecked(f"NOT CHECKED: the last release commit {last_sha[:8]} is not in commit.list main since {since}: no cut")
     commits = allc[:ids.index(last_sha)]   # newest first: the commits after the last release, at or before the cutoff
     cand = None
+    runs = {} if a.head_any else main_runs(reader, since)
     for c in commits[:60]:
-        if a.head_any or green(reader, c["sha"]):
+        if a.head_any or green(runs, c["sha"]):
             cand = c["sha"]
             break
     if not cand:

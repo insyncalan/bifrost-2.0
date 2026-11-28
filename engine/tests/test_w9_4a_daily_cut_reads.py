@@ -19,11 +19,13 @@ def ok(detail):
     return detail
 
 
-def checks(*pairs):
-    return {"sha": "x", "check_runs": [{"name": n, "status": "completed", "conclusion": c} for n, c in pairs], "all_completed": True}
+GREEN = [("Tests", "success"), ("Scan", "success"), ("Screenshots", "failure")]
 
 
-GREEN = checks(("Tests", "success"), ("Scan", "success"), ("Screenshots (Argos, advisory)", "failure"))
+def runs(table, per=100):
+    """a run.list reply: table {sha: [(workflow name, conclusion)]}, newest first, every run completed"""
+    return {"runs": [{"id": i, "name": n, "conclusion": c, "status": "completed", "head_sha": sha, "created_at": "2026-11-28T08:%02d:00Z" % (59 - i), "event": "push", "head_branch": "main"}
+                     for i, (sha, pairs) in enumerate(table.items()) for n, c in pairs], "status": "done", "total": 9}
 
 
 def pr(n, merge_sha, updated, merged="2026-11-28T09:00:00Z", title=None):
@@ -39,7 +41,7 @@ class Fake:
             ("commit.get", "v1.3.14"): {"ref": "v1.3.14", "sha": L, "date": SINCE, "committer_date": SINCE},
             ("commit.list", ""): {"commits": [{"sha": C3, "date": "2026-11-28T08:00:00Z"}, {"sha": C2, "date": "2026-11-28T07:00:00Z"}, {"sha": C1, "date": "2026-11-28T06:00:00Z"},
                                               {"sha": L, "date": SINCE}], "count": 4, "rows_shown": 4, "complete": True, "truncated": False, "ref": "main"},
-            ("commit.checks", C3): GREEN, ("commit.checks", C2): GREEN, ("commit.checks", C1): GREEN,
+            ("run.list", ""): runs({C3: GREEN, C2: GREEN, C1: GREEN}),
             ("pr.list", ""): {"complete": False, "count": 900, "rows_shown": 300, "prs": [pr(21, C3, "2026-11-28T08:30:00Z"), pr(20, C2, "2026-11-28T07:30:00Z"),
                                                                                        pr(5, "f" * 40, "2026-11-20T00:00:00Z", merged="2026-11-20T00:00:00Z")]},
             ("pr.diff", "21"): {"pr": 21, "truncated": False, "file_list": [{"filename": "src/clark/app.py", "status": "modified"}]},
@@ -50,7 +52,7 @@ class Fake:
     def read(self, op, target, payload):
         self.calls.append((op, target, payload))
         key = (op, target)
-        if op in ("commit.list", "pr.list", "release.list"):
+        if op in ("commit.list", "pr.list", "release.list", "run.list"):
             key = (op, "")
         v = self.t.get(key)
         if isinstance(v, Exception):
@@ -85,7 +87,7 @@ class Cut(unittest.TestCase):
         self.assertIn("would cut v1.3.15: branch release-v1.3.15 and tag v1.3.15-rc1 on %s" % C3[:8], out)
         self.assertIn("1 user-visible: #21", out)
         self.assertNotIn("keeper_snap", sys.modules)
-        self.assertEqual({op for op, _, _ in r.calls}, {"release.list", "commit.get", "commit.list", "commit.checks", "pr.list", "pr.diff"})
+        self.assertEqual({op for op, _, _ in r.calls}, {"release.list", "commit.get", "commit.list", "run.list", "pr.list", "pr.diff"})
 
     def test_a_stale_keeper_snapshot_file_is_neither_read_nor_needed(self):
         with tempfile.TemporaryDirectory() as home:
@@ -97,7 +99,7 @@ class Cut(unittest.TestCase):
             self.assertNotIn("keeper_snap", fh.read().split('"""')[2])      # no import or call of the snapshot reader in the code
 
     def test_a_failed_read_is_not_checked_and_nothing_is_cut(self):
-        for op_key in (("release.list", ""), ("commit.list", ""), ("pr.list", ""), ("pr.diff", "21"), ("commit.checks", C3)):
+        for op_key in (("release.list", ""), ("commit.list", ""), ("pr.list", ""), ("pr.diff", "21"), ("run.list", "")):
             r = Fake({op_key: dc.ReadFailed(op_key[0], {"status": "error"})})
             out = self.run_cut(r)
             self.assertIn("NOT CHECKED", out, op_key)
@@ -115,20 +117,45 @@ class Cut(unittest.TestCase):
         self.assertIn("would cut", self.run_cut(Fake({("pr.list", ""): {"complete": True, "count": 2, "rows_shown": 2, "prs": prs}})))
 
     def test_a_head_without_tests_and_scan_green_is_skipped_for_the_next_green_one(self):
-        r = Fake({("commit.checks", C3): checks(("Tests", "success")), ("commit.checks", C2): GREEN,
+        r = Fake({("run.list", ""): runs({C3: [("Tests", "success")], C2: GREEN, C1: GREEN}),
                   ("pr.diff", "20"): {"pr": 20, "truncated": False, "file_list": [{"filename": "clark.command"}]}})
         out = self.run_cut(r)
         self.assertIn("would cut v1.3.15: branch release-v1.3.15 and tag v1.3.15-rc1 on %s" % C2[:8], out)
 
+    def test_check_runs_are_not_the_source_a_head_with_only_scan_and_argos_check_runs_is_judged_on_its_workflow_runs(self):
+        r = Fake({("commit.checks", C3): {"check_runs": [{"name": "Scan", "status": "completed", "conclusion": "success"}]}})
+        out = self.run_cut(r)
+        self.assertIn("would cut", out)
+        self.assertFalse([c for c in r.calls if c[0] == "commit.checks"])
+
+    def test_the_run_list_must_reach_back_to_the_last_release_or_it_is_not_checked(self):
+        full = runs({C3: GREEN})
+        full["runs"] = (full["runs"] * 40)[:100]          # a full page, every run newer than the last release: older runs may be on the next page
+        self.assertIn("NOT CHECKED", self.run_cut(Fake({("run.list", ""): full})))
+        self.assertIn("NOT CHECKED", self.run_cut(Fake({("run.list", ""): {"status": "done"}})))
+
+    def test_a_rerun_counts_by_its_newest_attempt_and_an_unfinished_run_is_not_a_success(self):
+        old = runs({C3: GREEN, C2: GREEN})
+        for r in old["runs"]:
+            if r["head_sha"] == C3 and r["name"] == "Tests":
+                r["status"], r["conclusion"] = "in_progress", None
+        self.assertIn("on %s" % C2[:8], self.run_cut(Fake({("run.list", ""): old, ("pr.diff", "20"): {"pr": 20, "truncated": False, "file_list": [{"filename": "clark.command"}]}})))
+
+    def test_the_requester_is_not_a_person_name(self):
+        self.assertEqual(dc.DumeReader.requester, "daily_cut")
+
+    def test_the_base_line_names_its_source(self):
+        self.assertIn("base from release.list", self.run_cut(Fake()))
+
     def test_no_green_commit_means_no_cut_and_head_any_does_not_read_checks(self):
-        none = {("commit.checks", s): checks(("Tests", "failure"), ("Scan", "success")) for s in (C3, C2, C1)}
+        none = {("run.list", ""): runs({s: [("Tests", "failure"), ("Scan", "success")] for s in (C3, C2, C1)})}
         out = self.run_cut(Fake(none))
         self.assertIn("NO GREEN COMMIT", out)
         self.assertNotIn("would cut", out)
         r = Fake(none)
         out = self.run_cut(r, "--head-any")
         self.assertIn("would cut v1.3.15: branch cut-v1.3.15", out)
-        self.assertFalse([c for c in r.calls if c[0] == "commit.checks"])
+        self.assertFalse([c for c in r.calls if c[0] in ("run.list", "commit.checks")])
 
     def test_no_user_visible_item_or_below_the_minimum_is_no_cut(self):
         docs = {("pr.diff", "21"): {"pr": 21, "truncated": False, "file_list": [{"filename": "docs/b.md"}]}}
