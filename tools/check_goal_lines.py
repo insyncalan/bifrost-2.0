@@ -3,7 +3,7 @@ r"""W10-2, the builder-goal check: lists every goal line of docs/builder-goals.m
     python3 tools/check_goal_lines.py [FILE]        FILE defaults to docs/builder-goals.md next to this tools folder
 
 Columns are found by header name (any order, extra columns allowed; a header may carry more after the name): "Seat", "Claude Code", "Goal line", "Done when" and "Turn cap".
-A row FAILS when: the seat appears twice (case ignored); a cell is empty or a placeholder; the version is not like 2.1.325; the goal line, with its backticks removed, does not start with "/goal ",
+A row FAILS when: the seat appears twice (case ignored); a cell is empty or a placeholder; the version is not like 2.1.325 (or "any"); the goal line, with its backticks removed, does not start with "/goal ",
 is not one line of at most 300 characters, or does not say "stop after N turns" with N the same whole number as the Turn cap cell (1 to 200); the Done-when cell holds no command in backticks and no
 word "exits 0", "MERGED", "merged" or "passes" to name the end. The file must also say that the goal is TYPED in the session and that a relayed message does not set it.
 Output: one "goal <seat> (<version>): <goal line>" line per good row, then "FAIL <seat>: <what is wrong>" lines.
@@ -15,7 +15,7 @@ import sys
 
 COLUMNS = (("seat", "Seat"), ("claude code", "Claude Code"), ("goal line", "Goal line"), ("done when", "Done when"), ("turn cap", "Turn cap"))
 PLACEHOLDER = re.compile(r"(-+|none|n/a|na|tbd|\?+|todo)\Z", re.I)
-VERSION = re.compile(r"\d+\.\d+\.\d+\Z")
+VERSION = re.compile(r"(\d+\.\d+\.\d+|any)\Z")
 STOP = re.compile(r"stop after (\d+) turns?\b", re.I)
 END = re.compile(r"exits? 0|\bmerged\b|\bpasses\b", re.I)
 DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "builder-goals.md")
