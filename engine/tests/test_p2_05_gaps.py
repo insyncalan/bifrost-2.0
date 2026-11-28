@@ -24,6 +24,16 @@ class Gaps(unittest.TestCase):
         self.assertTrue(a["ok"], a)
         self.assertEqual(a["state"]["state"], "6")
         self.assertTrue(a["effects"].get("tech_debt_ticket"))
+        self.assertNotIn("p0_fix_ticket", a["effects"])
+        self.assertEqual(a["effects"], {"tech_debt_ticket": True})
+
+    def test_3b_mac_check_failed_on_released_files_a_tech_debt_ticket_and_no_fix_ticket(self):
+        a = decider.decide({"state": "6", "work": "active", "done_check_failed": False}, {"type": "MAC_CHECK_FAILED"})
+        self.assertTrue(a["ok"], a)
+        self.assertEqual(a["state"]["state"], "6")
+        self.assertEqual(a["row"], "T33")
+        self.assertNotIn("p0_fix_ticket", a["effects"])
+        self.assertEqual(a["effects"], {"tech_debt_ticket": True})
 
     def test_4_every_design_row_event_has_a_json_row(self):
         events = {r["event"] for r in RULES["rows"]}
