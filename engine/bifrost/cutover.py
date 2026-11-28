@@ -1,6 +1,6 @@
 """P11, the import of the cutover: the Active Sprint list becomes one TICKET_CREATED event per item, at 0 Backlog, written through Dum-E (bifrost/dume.py), the one
 writer. Nothing else of a row is read: not its stage, its release, its verdict or its pull request ("The ledger is rebuilt. All items from the Active Sprint release
-start as Backlog", the design). The list is checked whole first, against the ledger too (a ticket that has events of its own is refused): one bad or repeated row and nothing is written. The event id is cutover:<row>, so a second run adds
+start as Backlog", the design). The list is checked against the ledger too (a ticket that has events of its own is refused), and checked whole first: one bad or repeated row, or a title that cannot be stored, and nothing is written. After the checks each row is its own write (no outer transaction): a refusal by the gateway while writing is reported in rejected, the rows before it stay written and the rows after it are still written; a second run completes the list; no input is known to reach this after the checks (NOT CHECKED), it needs a concurrent writer or a decider refusal. Each refusal adds one row to the table rejected, and a rerun adds another one. The event id is cutover:<row>, so a second run adds
 nothing. Dry run unless --apply: it opens an EXISTING ledger read-only (mode=ro, not immutable: a live -wal is read, so the count is right), which in WAL mode may
 leave an empty ledger.db-wal and the ledger.db-shm index; it never changes the ledger bytes and writes no event (pinned in test_p11_cutover_fixes.py); with no ledger it makes none.
 
@@ -65,7 +65,7 @@ def _unstorable(title):
 
 
 def run(path, rows, ts, apply=True):
-    """-> {"rows", "created", "duplicate", "rejected", "in_ledger", "rebuild_equals_live"}. A list with a refused row writes nothing, and makes no ledger."""
+    """-> {"rows", "created", "duplicate", "rejected", "in_ledger", "rebuild_equals_live"}. Checked whole first: one bad or repeated row, or a title that cannot be stored, and nothing is written, and no ledger is made. A gateway refusal while writing is reported in rejected, the rows before it stay written, a second run completes the list (and adds one more row to the table rejected for a refusal that happens again)."""
     envs, bad = envelopes(rows, ts)
     bad += _taken(path, envs)
     got = {"rows": len(rows), "created": 0, "duplicate": 0, "rejected": bad, "in_ledger": None, "rebuild_equals_live": None}
