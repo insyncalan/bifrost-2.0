@@ -1,4 +1,4 @@
-"""P8 cut_snapshot pins: one test per mutant of engine/release/cut_snapshot.py that the own and sibling test modules let survive.
+"""P8 cut_snapshot pins: pins for the behaviour of engine/release/cut_snapshot.py: the green rules, the ledger snapshot, the GitHub-read mode and the command exit codes.
 Each test name says what is pinned. The ledger path is fed by patching bifrost.merged.rows and the cut_ready reads (the rows and the facts are plain dicts);
 the GitHub-read path is fed by a small fake request in the consumer's shapes.
 LIMIT: no network, no real Dum-E request, no real ledger file, no real Mergify run."""
