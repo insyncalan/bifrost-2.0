@@ -231,6 +231,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH); PARTIAL: second stop -> 0 is not asserted (only the label second; the engine routing to 0 is in bifrost/sweep.py, untested); only hour 4 is tested for +4, hour 8 stops in the P3 test"
   },
   {
+   "id": "P5-06-x1",
+   "what": "P5-06 gap: a second stop of a ticket goes to state 0 (first stop to 1), through the sweep and the engine; a stop at hour 6 behaves as at 4",
+   "command": "cd engine && python3 -m unittest tests.test_p5_p6_gaps -k SecondStop",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH)"
+  },
+  {
    "id": "P5-07",
    "what": "8 h hard stop",
    "command": "cd engine && python3 -m unittest tests.test_p5_build -k test_second_stop_of_a_ticket_and_the_8_hour_stop_are_named && python3 -m unittest tests.test_p3_sweep -k test_build_after_hour_4_measured_every_2_hours_and_a_hard_stop_at_8",
@@ -301,6 +310,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
+   "id": "P6-03-x1",
+   "what": "P6-03 gap: the starts of one QA entry are independent (all written in one run, a failed or late check holds back no other) and written only after the entry",
+   "command": "cd engine && python3 -m unittest tests.test_p5_p6_gaps -k Orders",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH)"
+  },
+  {
    "id": "P6-04",
    "what": "read only for M or L or risk not \"none\" (declared or computed), a fresh Sonnet reader that never reruns tests green CI already shows (only to reproduce a suspected defect), paperwork findings recorded as notes that never cost a round",
    "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_s_ticket_with_risk_none_gets_no_read -k test_computed_size_over_the_declared_one -k test_html_change_on_a_ticket_declared_none",
@@ -308,6 +326,15 @@
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: pins when the read is required; no test pins the fresh Sonnet reader, the never-rerun rule or paperwork notes (those are the reader's brief, not script); a declared risk other than none on an S ticket has no test"
+  },
+  {
+   "id": "P6-04-x1",
+   "what": "P6-04 gap: the read is required for a declared L ticket and for a declared risk other than none on an S ticket",
+   "command": "cd engine && python3 -m unittest tests.test_p5_p6_gaps -k ReadRequired",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; needs node v24.22.1 (fails with no node on PATH)"
   },
   {
    "id": "P6-07",
