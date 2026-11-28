@@ -47,6 +47,11 @@ class TestCapsPins(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         build.round_limit("1712", [fail()] * 3, build=T0, ts=T0, rules=p)
 
+    def test_check_qa_caps_block_is_required(self):
+        b = copy.deepcopy(QA)
+        del b["caps"]
+        self.assertEqual(rowcheck.check_qa(b, "qa.json"), ["qa.json: missing key caps"])
+
     def test_check_qa_build_is_required(self):
         b = copy.deepcopy(QA)
         del b["caps"]["build"]
