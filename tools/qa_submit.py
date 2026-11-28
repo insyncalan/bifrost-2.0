@@ -9,7 +9,7 @@ One line is one ledger submit (QA_CHECK_RESULT, role Dum-E, source_id <check>:<h
 results of the ticket on its current head and, when every required check passed, submits QA_PASSED; when a required one failed, QA_FAILED. Nothing is made while one is owed.
 
   python3 tools/qa_submit.py order.json --db ledger.sqlite [--apply]     (no --apply: dry run on a copy, the ledger file is not touched)
-Exit: 0 done (verdict or none), 1 a line was refused, 2 the order or the ledger could not be read."""
+Exit: 0 done (verdict or none), 1 a line was refused, 2 not checked: the order or the ledger could not be read, or the engine failed or another event came in (nothing half written: submit is one transaction)."""
 import argparse
 import json
 import os
@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import db, ledger, qa  # noqa: E402
+from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "qa_submit"
 
@@ -78,6 +79,9 @@ def run(path, order, apply=False, now=None):
     if not isinstance(order, dict) or not isinstance(order.get("ticket"), str) or not isinstance(order.get("need"), dict) or not isinstance(order.get("lines"), list) \
             or not all(isinstance(x, dict) for x in order["lines"]):
         raise ValueError("not checked: the order needs ticket, need (an object) and lines (a list of objects)")
+    need = order["need"]
+    if any(need.get(c) is not True for c in qa.ALWAYS) or any(not isinstance(need.get(c), bool) for c in ("read", "by_eye")):
+        raise ValueError("not checked: need must say true for %s and true or false for read and by_eye (the order file cannot lower what blocks every ticket)" % ", ".join(qa.ALWAYS))
     if apply:
         con = db.migrate(db.connect(path))
         try:
@@ -105,7 +109,7 @@ def main(argv=None):
     try:
         order = json.loads(Path(a.order).read_text())
         out = run(a.db, order, apply=a.apply)
-    except (OSError, ValueError, sqlite3.Error) as e:
+    except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
     print(json.dumps(out, indent=1, sort_keys=True))
