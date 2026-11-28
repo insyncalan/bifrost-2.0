@@ -1,6 +1,6 @@
 """P2-18a-2: the `actor` condition on the signer rows (old EVENT_SIGNERS and gate signed_by_roles, mapped to ledger roles) and the PICKUP_REQUESTED row.
 Run: cd engine && python3 -m unittest tests.test_p2_18a_actor
-Mapping (docs/p2-18-old-to-new-mapping.md, role vocabulary): Head -> delegate role (Jarvis), Human -> owner role (Alan).
+Mapping (docs/p2-18-old-to-new-mapping.md, role vocabulary): the old Head maps to the delegate role and the old Human to the owner role of the ledger.
 Mapped events: HOLD / SET_HOLD (HOLD_SET), RESUME / CLEAR_HOLD (HOLD_RELEASED), BUILDER_ASSIGNED / BUILDER_RELEASED (BUILD_REASSIGNED), pickup (PICKUP_REQUESTED).
 Not mapped: events the engine, the sweep, CI or the collector write themselves (QA_PASSED, BUILD_*_CHECKED, PR_REVERTED, MERGED ...): a refusal there would stop the live feed."""
 import json
