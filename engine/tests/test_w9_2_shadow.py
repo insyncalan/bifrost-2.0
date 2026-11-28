@@ -3,7 +3,7 @@ import unittest
 
 from bifrost import db, ledger, shadow
 
-SIDE = {"tickets": {"T1": {"stage": "1 Ready for Build"}}, "events": ["gh:1", "gh:2"], "writes": [{"ticket": "T1", "field": "status", "value": "1 Ready for Build"}]}
+SIDE = {"tickets": {"T1": {"stage": "1 Ready for Build", "release": None}}, "events": ["gh:1", "gh:2"], "writes": [{"ticket": "T1", "field": "status", "value": "1 Ready for Build"}]}
 
 
 def copy(side, **over):
@@ -19,9 +19,9 @@ class Shadow(unittest.TestCase):
         self.assertEqual((r["status"], r["diffs"]), ("clean", []))
 
     def test_every_kind_of_difference_is_found_and_an_unexplained_one_restarts_the_count(self):
-        k = copy(SIDE, tickets={"T1": {"stage": "2 Build"}, "T2": {"stage": "0 Backlog"}}, events=["gh:1", "gh:3"], writes=[])
+        k = copy(SIDE, tickets={"T1": {"stage": "2 Build", "release": "v1"}, "T2": {"stage": "0 Backlog", "release": None}}, events=["gh:1", "gh:3"], writes=[])
         r = self.day("d3", k)
-        self.assertEqual(sorted({d["kind"] for d in r["diffs"]}), ["event", "stage", "write"])
+        self.assertEqual(sorted({d["kind"] for d in r["diffs"]}), ["event", "release", "stage", "write"])
         self.assertEqual(r["status"], "unexplained")
         self.assertEqual(shadow.streak([self.day("d1"), self.day("d2"), r, self.day("d4")]), 1)
 
@@ -31,10 +31,36 @@ class Shadow(unittest.TestCase):
         self.assertEqual((r["status"], len(r["diffs"])), ("clean", 1))
         self.assertEqual(shadow.streak([r, self.day("d2")]), 2)
 
-    def test_release_is_not_compared_so_v1_and_1_are_the_same_and_a_release_difference_is_no_difference(self):
-        e = copy(SIDE, tickets={"T1": {"stage": "1 Ready for Build", "release": "v1"}})
-        k = copy(SIDE, tickets={"T1": {"stage": "1 Ready for Build", "release": "1"}})
-        self.assertEqual(shadow.compare_day("d1", e, k)["status"], "clean")
+    def two(self, er, kr, explained=None):
+        e = copy(SIDE, tickets={"T1": {"stage": "6 Released", "release": er}})
+        k = copy(SIDE, tickets={"T1": {"stage": "6 Released", "release": kr}})
+        return shadow.compare_day("d1", e, k, explained)
+
+    def test_release_a_matching_release_is_clean_and_a_wrong_board_release_is_unexplained(self):
+        self.assertEqual(self.two("1.2", "1.2")["status"], "clean")
+        r = self.two("1.2", "1.3")
+        self.assertEqual((r["status"], [(d["kind"], d["engine"], d["keeper"]) for d in r["diffs"]]), ("unexplained", [("release", "1.2", "1.3")]))
+        self.assertEqual(self.two("1.2", "1.3", {("release", "T1"): "board lagged one day (ruled)"})["status"], "clean")
+
+    def test_release_a_leading_v_is_dropped_on_both_sides(self):
+        self.assertEqual(self.two("v1.2", "1.2")["status"], "clean")
+        self.assertEqual(self.two("1.2", "V1.2")["status"], "clean")
+
+    def test_release_that_cannot_be_read_is_not_checked_never_clean_and_never_raises(self):
+        for bad in (5, ["1"], {"unread": "x"}):
+            self.assertEqual(self.two(bad, "1.2")["status"], "not_checked")
+            self.assertEqual(self.two("1.2", bad)["status"], "not_checked")
+        e = copy(SIDE, tickets={"T1": {"stage": "1 Ready for Build"}})      # no release key at all
+        self.assertEqual(shadow.compare_day("d1", e, SIDE)["status"], "not_checked")
+
+    def test_the_engine_side_reads_the_release_from_the_ledger_and_an_unreadable_one_is_not_checked(self):
+        con = db.migrate(db.connect())
+        ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": "1", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1})
+        con.execute("UPDATE ticket_state SET stage = 6 WHERE ticket = 'T1'")
+        side = shadow.engine_side(con, {})
+        self.assertEqual(shadow.compare_day("d1", side, SIDE)["status"], "not_checked")      # Released, but no release tag in its events
+        con.execute("INSERT INTO event_log (ticket, seq, event_id, source, source_id, kind, body, stage, actor, role, ts, time_dubai, outside_pipeline, content_sha, writer) VALUES ('T1', 2, 'gh:r', 'gh', 'r', 'RELEASE_CHECK_PASSED', ?, 6, 'a', 'Builder', 2, 'x', 0, 'x', 'Dum-E')", ('{"type":"RELEASE_CHECK_PASSED","evidence":"v1.2"}',))
+        self.assertEqual(shadow.engine_side(con, {})["tickets"]["T1"]["release"], "1.2")
 
     def test_a_blank_or_non_text_reason_is_not_an_explanation(self):
         k = copy(SIDE, events=["gh:1", "gh:2", "gh:9"])
