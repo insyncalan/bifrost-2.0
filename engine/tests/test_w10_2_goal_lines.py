@@ -11,7 +11,7 @@ import check_goal_lines as g  # noqa: E402
 
 GOOD = (Path(__file__).resolve().parent / "fixtures" / "goals" / "good.md").read_text(encoding="utf-8")
 REAL = (Path(__file__).resolve().parents[2] / "docs" / "builder-goals.md").read_text(encoding="utf-8")
-ROW = "| builder-1 | 2.1.325 | `/goal my open PR is merged and run_tests exits 0 on main, or stop after 60 turns` | `gh pr view <n> --json state` is MERGED and `cd engine && python3 run_tests.py` exits 0 on main | 60 |"
+ROW = "| builder-1 | 2.1.325 | `/goal my open PR is merged and run_tests exits 0 on main, or stop after 60 turns` | `gh pr view --json state` (run on the PR's branch) is MERGED and `cd engine && python3 run_tests.py` exits 0 on main | 60 |"
 
 
 def run(text):
@@ -30,7 +30,9 @@ class Goals(unittest.TestCase):
     def test_the_good_file_lists_one_line_per_builder_and_exits_0(self):
         code, out, _ = run(GOOD)
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.count("goal builder-"), 3)
+        self.assertEqual(out.count("goal builder-"), 4)
+        self.assertIn("goal builder-nomerge (any): /goal my PR has a read APPROVE on its head and CI green, or stop after 60 turns", out)
+        self.assertNotIn("<n>", GOOD.split("| builder-1")[1].split("\n")[0])
         self.assertIn("goal builder-3 (2.1.332): /goal my open PR is merged", out)
 
     def test_the_file_in_the_docs_folder_passes(self):
@@ -52,7 +54,7 @@ class Goals(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_a_done_when_with_no_command_or_no_end_fails(self):
-        code, out, _ = run(with_row(ROW.replace("`gh pr view <n> --json state` is MERGED and `cd engine && python3 run_tests.py` exits 0 on main", "when it feels done")))
+        code, out, _ = run(with_row(ROW.replace("`gh pr view --json state` (run on the PR's branch) is MERGED and `cd engine && python3 run_tests.py` exits 0 on main", "when it feels done")))
         self.assertTrue(code == 1 and "Done-when" in out)
 
     def test_an_empty_cell_a_placeholder_and_a_bad_version_fail(self):
