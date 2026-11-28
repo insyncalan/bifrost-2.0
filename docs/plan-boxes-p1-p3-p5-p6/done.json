@@ -273,6 +273,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
+   "id": "P5-09-x1",
+   "what": "exit check refusals pinned by check name and reason text: signal on another head or not linked to the ticket, named tests unread or missing from the change, base proof absent or on another sha, pre-CI absent, on another head or failed, scan absent, on another head or not clean, a short head not checked, the fail result and its envelope",
+   "command": "cd engine && python3 -m unittest tests.test_p5_09_gaps",
+   "expected": "Ran 9 tests, OK, 0 failures, 0 errors",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+  },
+  {
    "id": "P6-02",
    "what": "computed size (git diff --shortstat) and risk (paths) with RISK_RAISED",
    "command": "cd engine && python3 -m unittest tests.test_p6_qa -k test_html_change_on_a_ticket_declared_none -k test_computed_size_over_the_declared_one -k test_risk_is_read_from_path_tokens && python3 -m unittest tests.test_p6_wire -k test_entry_measures_the_clone",
