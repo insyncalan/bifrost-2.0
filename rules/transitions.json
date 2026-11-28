@@ -130,6 +130,7 @@
    "to": "2",
    "effect": {
     "new_lead": true,
+    "keep_branch": true,
     "keep_clock": true
    },
    "design": ""
@@ -167,7 +168,8 @@
    "ctx": {},
    "to": "1",
    "effect": {
-    "bundle": true
+    "bundle": true,
+    "delete_branch": true
    },
    "design": ""
   },
