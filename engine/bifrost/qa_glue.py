@@ -8,8 +8,8 @@
  The ci and scope failure order: a ci failure and a scope failure on one head are both QA_FAILED; the event does not name which came first (LIMIT).
  NOT MEASURED: the QA Server file formats are as relayed by the QA Lead (17:51), checked on fixture runs of #410 and #411 only by his report; scope, CI intake, the risk read,
  by-eye, Mac and the Dum-E hand-off are not run on the server."""
-import json
 import os
+from datetime import datetime, timezone
 
 from . import qa as _qa
 from . import qa_results as _res
@@ -26,11 +26,26 @@ def _text(path):
         return None
 
 
-def read_run(run_dir, ticket, head, run_id, finished_at):
-    """-> the test_honesty result line of one QA Server run, or None when the ticket, head, run id or time are bad."""
+def server_verdict(run_dir):
+    """-> (VERDICT word, [failing check names]) from verdict.txt, or (None, []) when it is missing or not a QA line. The PASS rest is free text and gives no names; the
+    QA_FAILED and NOT_CHECKED rest is space-separated names: test_honesty, tests:<module>, npm_ci."""
     v = _text(os.path.join(run_dir, "verdict.txt"))
     words = v.strip().splitlines()[-1].split() if v and v.strip() else []
-    code = CODES.get(words[3]) if len(words) >= 4 and words[0] == "QA" else None
+    if len(words) < 4 or words[0] != "QA" or words[3] not in CODES:
+        return None, []
+    return words[3], ([] if words[3] == "PASS" else words[4:])
+
+
+def run_stamp(run_dir):
+    """-> (run_id, finished_at): the file has neither, so both come from the mtime of verdict.txt (whole seconds; ISO time with its offset)."""
+    t = os.stat(os.path.join(run_dir, "verdict.txt")).st_mtime
+    return int(t), datetime.fromtimestamp(int(t), timezone.utc).isoformat()
+
+
+def read_run(run_dir, ticket, head, run_id, finished_at):
+    """-> the test_honesty result line of one QA Server run, or None when the ticket, head, run id or time are bad."""
+    word, _ = server_verdict(run_dir)
+    code = CODES.get(word)
     out = _text(os.path.join(run_dir, "test_honesty.json"))
     return _res.result("test_honesty", code, out, ticket, head, run_id, finished_at)
 
@@ -52,6 +67,7 @@ def ci_line(runs, ticket, head, run_id, finished_at):
     return {"check": "ci", "ticket": str(ticket), "head": head, "result": res, "run_id": run_id, "finished_at": finished_at}
 
 
-def verdict_event(need, lines, head, ticket):
-    v = _qa.verdict(need, _qa.latest(lines), head)
+def verdict_event(need, lines, head, ticket, server_failed=False):
+    """server_failed: the run's verdict is QA_FAILED for a reason the check lines do not carry (a changed test module or npm ci), which is QA_FAILED on its own."""
+    v = "QA_FAILED" if server_failed and isinstance(head, str) and _qa.SHA.match(head) else _qa.verdict(need, _qa.latest(lines), head)
     return None if v is None else {"type": v, "ticket": str(ticket), "head_sha": head}

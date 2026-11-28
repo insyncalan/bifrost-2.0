@@ -1,6 +1,7 @@
 """W5-5 glue: the QA Server run of the fixture pair (#410 PASS, #411 FAIL: a deleted test) -> the verdict -> the engine through decide.mjs. The run files are built in the
 format the QA Lead relayed (NOT MEASURED here), not read from the server."""
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -16,11 +17,17 @@ HON_OK = {"ok": True, "files": ["tests/test_x.py"], "deleted": [], "skips": [], 
 HON_BAD = dict(HON_OK, ok=False, deleted=["tests/test_x.py: T.test_b"])
 
 
-def run_dir(verdict, hon):
+PASS_TEXT = "honesty ok; tests: test_w5_5_qa_fixture ok; scope/read/by-eye/CI NOT RUN here"
+
+
+def run_dir(verdict, hon, rest=None):
+    """The real file shapes (checked with cat -A by the QA Lead): one line QA <pr> <head8> <VERDICT> <rest>; the checker's --json with 2-space indent; no run id, no time."""
     d = tempfile.mkdtemp()
-    Path(d, "verdict.txt").write_text(f"QA 410 {H[:8]} {verdict}\n")
+    rest = rest if rest is not None else (PASS_TEXT if verdict == "PASS" else "test_honesty")
+    Path(d, "verdict.txt").write_text(f"QA 410 {H[:8]} {verdict} {rest}\n")
     if hon is not None:
-        Path(d, "test_honesty.json").write_text(json.dumps(hon))
+        Path(d, "test_honesty.json").write_text(json.dumps(hon, indent=2) + "\n")
+    Path(d, "test_honesty.err").write_text("")
     return d
 
 
@@ -68,6 +75,18 @@ class Glue(unittest.TestCase):
             hon = g.read_run(d, "1712", H, 1, AT)
             self.assertEqual(hon["result"], "not checked", d)
             self.assertIsNone(g.verdict_event(NEED, lines(hon), H, "1712"))
+
+    def test_a_failing_test_module_or_npm_ci_is_qa_failed_with_honesty_ok(self):
+        d = run_dir("QA_FAILED", HON_OK, "tests:test_w5_5_qa_fixture npm_ci")
+        self.assertEqual(g.server_verdict(d), ("QA_FAILED", ["tests:test_w5_5_qa_fixture", "npm_ci"]))
+        hon = g.read_run(d, "1712", H, 1, AT)
+        self.assertIsNone(g.verdict_event(NEED, lines(hon), H, "1712"))                 # the lines alone owe a verdict: honesty is not the failure here
+        self.assertEqual(g.verdict_event(NEED, lines(hon), H, "1712", server_failed=True)["type"], "QA_FAILED")
+
+    def test_run_id_and_finish_time_come_from_the_file_mtime(self):
+        d = run_dir("PASS", HON_OK)
+        os.utime(os.path.join(d, "verdict.txt"), (1795971600, 1795971600))
+        self.assertEqual(g.run_stamp(d), (1795971600, "2026-11-29T17:00:00+00:00"))
 
     def test_ci_check_runs_are_mapped_and_mac_and_mergify_are_ignored(self):
         f = lambda rs: g.ci_line(rs, "1712", H, 1, AT)["result"]
