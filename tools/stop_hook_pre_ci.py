@@ -1,0 +1,88 @@
+"""W10-3, the Stop hook that runs pre-CI (spec: comms/parker/stop-hook-pre-ci-spec-28-11.md). When the agent tries to stop: run the pre-CI command; exit 0 = allow, exit 1 = BLOCK the stop and
+hand the agent the tail of pre-CI's output (the failing steps are in it); anything else (exit 2, a crash, a timeout, no command) = "not checked": allow and say so, never a pass and never a block on a guess.
+After 8 blocks in one session the stop is allowed with a note (the loop cap, DEV-RULES-13 R13); a green run resets the count.
+    python3 tools/stop_hook_pre_ci.py [--cmd "<command>"] [--state DIR] [--timeout SECONDS]      hook JSON on stdin; prints {"decision": "block", "reason": ...} to block, else nothing
+Standard library only; writes only the counter file <state>/<session id>.count (atomic).
+NOT CHECKED: pre_ci.py is Cap's W5-7 and is not on main, so its real name, flags, exit codes and output are not known: the default command is read from the environment variable
+PRE_CI_CMD and must be set by whoever registers the hook; the exit-code contract 0 / 1 / other is the design's (scripts, pass or fail), not read from the script. The hook JSON format
+(stdin: session_id; stdout: decision block + reason) is from memory of the hook protocol and is to be checked against the Claude Code hook documentation before the hook is registered."""
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+
+CAP = 8
+TIMEOUT = 300
+TAIL = 25
+
+
+def _count(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            n = int(fh.read().strip())
+        return n if n >= 0 else 0
+    except (OSError, ValueError):
+        return 0
+
+
+def _write(path, n):
+    try:
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(str(n))
+        os.replace(tmp, path)
+    except OSError:
+        pass                                                       # an unwritable counter: the next run reads 0, the cap still ends a loop that does write
+
+
+def decide(hook_in, cmd, state_dir, timeout=TIMEOUT):
+    """-> (block_reason or None, note or None). block_reason is None when the stop is allowed; note is for stderr."""
+    sid = hook_in.get("session_id") if isinstance(hook_in, dict) else None
+    if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", sid):
+        return None, "not checked: the hook input has no usable session id"
+    if not cmd:
+        return None, "not checked: no pre-CI command is set (PRE_CI_CMD or --cmd)"
+    counter = os.path.join(state_dir, f"{sid}.count")
+    try:
+        p = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=timeout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        return None, f"not checked: pre-CI did not run ({type(e).__name__})"
+    if p.returncode == 0:
+        _write(counter, 0)
+        return None, None
+    if p.returncode != 1:
+        return None, f"not checked: pre-CI exited {p.returncode}"
+    n = _count(counter)
+    tail = "\n".join(((p.stdout or "") + (p.stderr or "")).strip().splitlines()[-TAIL:])
+    if n >= CAP:
+        return None, f"stop allowed after {CAP} blocks, pre-CI still failing:\n{tail}"
+    _write(counter, n + 1)
+    return f"pre-CI failed (block {n + 1} of {CAP}). Fix the failing steps, then stop again:\n{tail}", None
+
+
+def main(argv, stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr):
+    args = {"--cmd": os.environ.get("PRE_CI_CMD", ""), "--state": os.path.join(tempfile.gettempdir(), "stop-hook-pre-ci"), "--timeout": str(TIMEOUT)}
+    it = iter(argv)
+    for a in it:
+        if a in args:
+            args[a] = next(it, args[a])
+    try:
+        hook_in = json.loads(stdin.read() or "{}")
+        timeout = int(args["--timeout"])
+        os.makedirs(args["--state"], exist_ok=True)
+    except (ValueError, OSError):
+        stderr.write("not checked: the hook input, the timeout or the state folder was not usable\n")
+        return 0
+    reason, note = decide(hook_in, args["--cmd"], args["--state"], timeout)
+    if note:
+        stderr.write(note + "\n")
+    if reason:
+        stdout.write(json.dumps({"decision": "block", "reason": reason}) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
