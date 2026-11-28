@@ -108,6 +108,14 @@ class Wiring(unittest.TestCase):
                 self.assertEqual(self.lines(head=chr(ord("a") + n) * 40)[0]["event"]["result"], "not checked")
                 self.assertEqual(got["event"]["result"], "not checked")
 
+    def test_a_none_line_from_the_mapper_is_refused_and_no_results_file_is_written(self):
+        from unittest import mock
+        with mock.patch.object(self.m._map, "result", return_value=None):
+            with self.assertRaises(ValueError):
+                self.go()
+        self.assertFalse(Path(self.facts, "qa-results", f"1712-{A}-scope.json").exists())
+        self.assertFalse(list(Path(self.facts).rglob("*")) and any(p.is_file() for p in Path(self.facts).rglob("*")))
+
     def test_a_head_that_is_not_a_full_sha_is_refused_and_nothing_runs(self):
         seen = []
         for head in ("abc123", "g" * 40, "A" * 40, "a" * 39):

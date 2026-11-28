@@ -103,6 +103,8 @@ def run_order(order_path, repo, base, ticket_spec, facts_dir, runner=subprocess_
     except Exception:                                                  # a runner that raised or timed out: not checked, never a pass
         code, out = None, ""
     line = _map.result(check, code, out, ticket=ticket, head=head, run_id=run_id, finished_at=datetime.fromtimestamp(now, timezone.utc).isoformat())
+    if line is None:
+        raise ValueError("the mapper gave no line: nothing is written")
     os.makedirs(os.path.dirname(target), exist_ok=True)
     part = f"{target}.{os.getpid()}{_PART}"
     with open(part, "w", encoding="utf-8") as fh:
