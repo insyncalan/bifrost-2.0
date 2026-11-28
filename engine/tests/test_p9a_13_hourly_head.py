@@ -139,6 +139,38 @@ class Hourly(unittest.TestCase):
         item["payload"]["action"] = "edited"
         self.assertEqual(collect([read(A), item]), [])
 
+    def test_18_a_detail_with_no_state_or_a_state_that_is_not_open_gives_none(self):
+        for state in (None, "OPEN", "Open", "opened", ""):
+            item = collector.dume_pr_item({"number": 7, "head_sha": B, "head_ref": "row-9", "title": "Row 9", "state": state, "labels": []})
+            first = collector.dume_pr_item({"number": 7, "head_sha": A, "head_ref": "row-9", "title": "Row 9", "state": "open", "labels": []})
+            self.assertEqual(collect([first, item]), [], state)
+            self.assertEqual(collect([read(A), read(B, state=state)]), [], state)
+        no_key = collector.dume_pr_item({"number": 7, "head_sha": A, "head_ref": "row-9", "title": "Row 9", "labels": []})
+        no_key2 = collector.dume_pr_item({"number": 7, "head_sha": B, "head_ref": "row-9", "title": "Row 9", "labels": []})
+        self.assertEqual(collect([no_key, no_key2]), [])
+
+    def test_19_a_pr_number_that_is_not_an_int_gives_none(self):
+        for n in (True, "7", None, 7.0):
+            self.assertEqual(collect([read(A, n=n), read(B, n=n)]), [], repr(n))
+
+    def test_20_the_read_fact_carries_result_actor_and_evidence(self):
+        def with_user(head):
+            item = read(head)
+            item["payload"]["sender"] = {"login": "author-x"}
+            return item
+        got = collect([with_user(A), with_user(B)])
+        self.assertEqual(len(got), 1)
+        e = got[0]
+        self.assertEqual(e["result"], "not checked")
+        self.assertEqual(e["actor"], "author-x")
+        self.assertEqual(e["evidence"], "https://example.test/7")
+
+    def test_21_a_delivery_that_is_not_rest_colon_is_not_a_read(self):
+        for delivery in ("rest", "restx", "rest-7", "restore"):
+            item = read(B)
+            item["delivery"] = delivery
+            self.assertEqual(collect([read(A), item]), [], delivery)
+
 
 class Ledger(unittest.TestCase):
     def setUp(self):
