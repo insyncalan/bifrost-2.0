@@ -4,11 +4,16 @@ import json
 import os
 import sys
 import tempfile
+import subprocess
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+import stop_hook_install as inst  # noqa: E402
 import stop_hook_pre_ci as h  # noqa: E402
+
+FX = Path(__file__).resolve().parent / "fixtures" / "pre_ci"
+TOOLS = Path(__file__).resolve().parents[2] / "tools"
 
 
 class StopHook(unittest.TestCase):
@@ -76,6 +81,52 @@ class StopHook(unittest.TestCase):
             out = io.StringIO()
             h.main(["--cmd", self.fake(1, "FAIL"), "--state", self.state], stdin=io.StringIO(bad), stdout=out, stderr=err)
             self.assertEqual((out.getvalue(), "not checked" in err.getvalue()), ("", True), bad)
+
+
+class EndToEnd(unittest.TestCase):
+    """The script as the hook runs it: a process, the hook JSON on stdin, a pre_ci.py fixture as the command."""
+
+    def hook(self, fixture, state, active=True):
+        cmd = f"{sys.executable} {FX / fixture}"
+        return subprocess.run([sys.executable, str(TOOLS / "stop_hook_pre_ci.py"), "--cmd", cmd, "--state", state], input=json.dumps({"session_id": "e2e", "hook_event_name": "Stop", "stop_hook_active": active}),
+                              capture_output=True, text=True, timeout=60)
+
+    def test_a_failing_fixture_blocks_naming_its_steps_and_a_green_one_passes(self):
+        with tempfile.TemporaryDirectory() as state:
+            bad = self.hook("failing_pre_ci.py", state)
+            self.assertEqual(bad.returncode, 0)
+            got = json.loads(bad.stdout)
+            self.assertEqual(got["decision"], "block")
+            self.assertIn("FAIL named_tests tests/test_x.py::test_a", got["reason"])
+            self.assertIn("FAIL compile_py39", got["reason"])
+            ok = self.hook("green_pre_ci.py", state)
+            self.assertEqual((ok.returncode, ok.stdout), (0, ""))
+
+
+class Install(unittest.TestCase):
+    def test_the_hook_is_added_once_and_other_settings_are_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "settings.json")
+            Path(f).write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"]}, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}}))
+            for _ in range(2):
+                out = io.StringIO()
+                self.assertEqual(inst.main(["--settings", f, "--pre-ci", "python3 pre_ci.py", "--apply"], stdout=out), 0)
+            cfg = json.loads(Path(f).read_text())
+            self.assertEqual(cfg["permissions"], {"allow": ["Bash(ls)"]})
+            cmds = [h["command"] for g in cfg["hooks"]["Stop"] for h in g["hooks"]]
+            self.assertEqual((len(cmds), cmds[0], "stop_hook_pre_ci.py" in cmds[1]), (2, "other", True))
+            self.assertEqual(cfg["hooks"]["Stop"][1]["hooks"][0]["type"], "command")
+
+    def test_a_dry_run_writes_nothing_and_a_bad_settings_file_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "settings.json")
+            out = io.StringIO()
+            self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x"], stdout=out), 0)
+            self.assertEqual((os.path.exists(f), "Stop" in out.getvalue()), (False, True))
+            Path(f).write_text("[1]")
+            err = io.StringIO()
+            self.assertEqual(inst.main(["--settings", f, "--pre-ci", "x", "--apply"], stderr=err), 2)
+            self.assertEqual(Path(f).read_text(), "[1]")
 
 
 if __name__ == "__main__":
