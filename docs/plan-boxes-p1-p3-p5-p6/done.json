@@ -23,7 +23,21 @@
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
    "passes": false,
    "checked": null,
-   "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: tests pin the UNIQUE event id and per-ticket seq at the database, append-only, the inbox table and the work-state sub-states; no test names the Reverted-after-release state or the new roles list; also not pinned: states 0-6 as a list; Reverted after release; new roles list (the only role list test pins the old seven roles)"
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked; PARTIAL: tests pin the UNIQUE event id and per-ticket seq at the database, append-only, the inbox table and the work-state sub-states; no test names the Reverted-after-release state or the new roles list; also not pinned: states 0-6 as a list; Reverted after release; new roles list (the only role list test pins the old seven roles); SUPERSEDED by P1-02a (PM ruling 28-11 16:10): passes stays false, the box text overreaches the 5 tests"
+  },
+  {
+   "id": "P1-02a",
+   "what": "migration 0008, the part the 5 tests pin: event id = source + source id UNIQUE and per-ticket seq at the database (a row written around the gateway is refused), append-only ledger at the database, the inbox table (a GitHub fact from the inbox is always recorded), the work-state sub-states beside the stage; two gateways on one file. LIMIT: not the states 0-6 list, not Reverted after release, not the new roles list (those stay under P1-02)",
+   "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_ir2_the_database_refuses_a_row_written_around_the_gateway -k test_ir2_the_ledger_is_append_only_at_the_database -k test_stale_two_gateways_on_one_file -k test_a_github_fact_from_the_inbox_is_always_recorded -k test_the_work_state_beside_the_stage_follows",
+   "expected": "OK, 0 failures, 0 errors, at least 1 test run",
+   "passes": true,
+   "checked": {
+    "head": "6bb343e6",
+    "at": "28-11-2026 16:08 Dubai",
+    "output": "Ran 5 tests in 0.321s OK; exit 0; run alone from the worktree root (engine/, loadgate -p 70) by a checker, not the builder",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says. NOT pinned by this command and still open under P1-02: states 0-6 as a list, the Reverted-after-release state, the new roles list (the only role list test pins the old seven roles)."
+   },
+   "note": "split from P1-02 by PM ruling 28-11 16:10 (the box text overreached the tests; no extra pins added)"
   },
   {
    "id": "P1-03",

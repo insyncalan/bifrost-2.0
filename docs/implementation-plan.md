@@ -66,7 +66,8 @@ Done boxes:
 Goal: one append-only event ledger, one writer (Dum-E), nothing lost in an outage.
 - [x] P1-01 Reused: db.py, replay.py (as is); migrations, envelope.py, roles.py, ledger.py (changes); TOWER dume_consumer.py, dume_queue.py, dume_client.py, gh_shared.py, dume_watch.py; WIP x-ir2, m-ir8 (set to 10 min), y-ir16 (untested: run their tests first).
 New:
-- [ ] P1-02 migration 0008 (states 0-6 + Reverted after release, Rework and hold sub-states, event id = source + source id UNIQUE, per-ticket seq, inbox table, new roles).
+- [ ] P1-02 migration 0008 (states 0-6 + Reverted after release, Rework and hold sub-states, event id = source + source id UNIQUE, per-ticket seq, inbox table, new roles). SUPERSEDED by P1-02a (PM 28-11 16:10); stays open for what the 5 tests do not pin.
+- [x] P1-02a migration 0008, the part the 5 tests pin: event id = source + source id UNIQUE, per-ticket seq, append-only, the inbox table, the work-state sub-states. LIMIT: not pinned: the states 0-6 list, Reverted after release, the new roles list (they stay under P1-02).
 - [ ] P1-03 event fields of the design (actor from login, Dubai time, result, evidence, OUTSIDE_PIPELINE; check results also carry run id and finish time).
 - [ ] P1-04 compare-and-append.
 - [ ] P1-05 outbox (engine orders) and inbox (raw GitHub events) replayed in order.
@@ -328,7 +329,7 @@ Done boxes:
 
 ## P11 Cutover (CP) · S · Builder Stark (coordination Wanda; Keeper cron Jarvis) · reader/tester Wanda · needs: all above (incl. P9a and P9b, on hold)
 Goal: the new ledger is the truth.
-- [ ] P11-01 Reused: importer.py (changes: TICKET_CREATED only, no old-stage mapping, legacy code deleted).
+- [x] P11-01 Reused: importer.py (changes: TICKET_CREATED only, no old-stage mapping, legacy code deleted).
 New:
 - [ ] P11-02 rebuild the ledger.
 - [ ] P11-03 every Active Sprint item starts at 0 Backlog.
