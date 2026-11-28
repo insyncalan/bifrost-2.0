@@ -91,7 +91,7 @@ Done boxes:
 
 ## P2 State engine: the transition list, decide.mjs (CP) · L · Builder Cap · reader/tester Parker · needs: P1
 Goal: every arrow of the design, and nothing else, decided by XState 5.33.4 run as a script per decision.
-- [ ] P2-01 Reused (all exist): machine.mjs, generate.mjs, xengine.py, routes.mjs, diagram.mjs, common.py, cli.py (changes). Added: decide.mjs (replaces worker.mjs). The old files worker.mjs, core.mjs, rulesets/*.json (8 gate files) and the gate and parts tests are kept while they have users; dropping them is a later row (P2-18).
+- [x] P2-01 Reused (all exist): machine.mjs, generate.mjs, xengine.py, routes.mjs, diagram.mjs, common.py, cli.py (changes). Added: decide.mjs (replaces worker.mjs). The old files worker.mjs, core.mjs, rulesets/*.json (8 gate files) and the gate and parts tests are kept while they have users; dropping them is a later row (P2-18).
 New:
 - [ ] P2-02 **`decide.mjs`**: Python calls `node decide.mjs` with the stored state and the event on stdin, gets back the next state or a refusal.
 - [ ] P2-03 a batch mode takes many events in one call for replays.
