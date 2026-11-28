@@ -2,7 +2,7 @@
 writer. Nothing else of a row is read: not its stage, its release, its verdict or its pull request ("The ledger is rebuilt. All items from the Active Sprint release
 start as Backlog", the design). The list is checked against the ledger too (a ticket that has events of its own is refused), and checked whole first: one bad or repeated row, or a title that cannot be stored, and nothing is written. After the checks each row is its own write (no outer transaction): a refusal by the gateway while writing is reported in rejected, the rows before it stay written and the rows after it are still written; a second run completes the list; no input is known to reach this after the checks (NOT CHECKED), it needs a concurrent writer or a decider refusal. Each refusal adds one row to the table rejected, and a rerun adds another one. The event id is cutover:<row>, so a second run adds
 nothing. Dry run unless --apply: it opens an EXISTING ledger read-only (mode=ro, not immutable: a live -wal is read, so the count is right), which in WAL mode may
-leave an empty ledger.db-wal and the ledger.db-shm index; it never changes the ledger bytes and writes no event (pinned in test_p11_cutover_fixes.py); with no ledger it makes none.
+leave an empty ledger.db-wal and the ledger.db-shm index (a refused --apply on an existing ledger opens it the same way and may leave the same two files); the dry run never changes the ledger bytes and writes no event (pinned in test_p11_cutover_fixes.py); with no ledger it makes none.
 
     python3 -m bifrost.cutover <ledger> <active-sprint.json> [--apply] [--now SECONDS] [--expect N]     exit 0 done, 1 the list is refused or the counts differ,
     2 cannot be run (or the list does not have the N rows that --expect says: nothing is written)
@@ -19,13 +19,39 @@ import urllib.parse
 from . import dume
 
 
+MAX_DEPTH = 100                                                            # a list of rows is 2 levels deep; the same cap as the rule files (readapi.MAX_DEPTH)
+
+
+def _too_deep(text):
+    """True when [ and { are open more than MAX_DEPTH deep at some point. A plain scan, no recursion: it stands before json.loads, so the answer does not depend on
+    the Python (3.12 raises RecursionError at about 100000 levels; 3.14 and 3.15 read 10000 levels and stop at a stack limit that differs from box to box)."""
+    depth, i, n = 0, 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif c == "[" or c == "{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                return True
+        elif c == "]" or c == "}":
+            depth -= 1
+        i += 1
+    return False
+
+
 def load(path):
-    """The rows of the list file, as written."""
+    """The rows of the list file, as written. Nested deeper than MAX_DEPTH: ValueError (exit 2), not a traceback and not a read that depends on the Python."""
     with open(path, encoding="utf-8") as f:
-        try:
-            data = json.load(f)
-        except RecursionError:                                     # a list nested deeper than the reader goes: cannot be run (exit 2), not a traceback
-            raise ValueError(f"NOT CHECKED: the list is nested too deep: {path}") from None
+        text = f.read()
+    try:
+        if _too_deep(text):
+            raise RecursionError
+        data = json.loads(text)
+    except RecursionError:                                         # the scan, or a reader that overflows first
+        raise ValueError(f"NOT CHECKED: the list is nested too deep: {path}") from None
     if isinstance(data, dict):
         data = [dict(v, row=v.get("row", k)) if isinstance(v, dict) else v for k, v in data.items()]
     if not isinstance(data, list):

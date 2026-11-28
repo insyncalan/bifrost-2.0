@@ -128,6 +128,14 @@ class CutoverDeepList(unittest.TestCase):
         code, text = self.run_cli('{"a":' * 10000 + "1" + "}" * 10000)
         self.assertEqual(code, 2, text)
 
+    def test_the_cap_is_100_levels_whatever_the_python(self):
+        code, text = self.run_cli("[" * 100 + "1" + "]" * 100)
+        self.assertEqual(code, 1, text)                                # read, then refused as a row: the scan does not stop it
+        code, text = self.run_cli("[" * 101 + "1" + "]" * 101)
+        self.assertEqual(code, 2, text)
+        code, text = self.run_cli('["' + "[" * 500 + '"]')            # brackets inside a string do not count
+        self.assertEqual(code, 1, text)
+
     def test_a_normal_list_is_read_and_a_shallow_nested_row_is_refused_as_before(self):
         self.assertEqual(self.run_cli(json.dumps([{"row": 1701, "title": "one"}]), "--apply", "--now", str(T0))[0], 0)
         code, text = self.run_cli(json.dumps([[[[1]]]]))
@@ -178,7 +186,7 @@ class CutoverDryRunLeavesBehind(unittest.TestCase):
             self.assertEqual(self.sha(), sha)
             self.assertEqual(self.events(), ev)                           # no event, no rejected row
         names = set(os.listdir(self.dir.name))
-        self.assertLessEqual(names, {"list.json", "ledger.db", "ledger.db-wal", "ledger.db-shm", "ledger.db.backup.jsonl"})
+        self.assertEqual(names - {"ledger.db-wal", "ledger.db-shm"}, {"list.json", "ledger.db", "ledger.db.backup.jsonl"})   # an extra file would show
         wal = os.path.join(self.dir.name, "ledger.db-wal")
         if os.path.exists(wal):
             self.assertEqual(os.path.getsize(wal), 0, "a -wal made by a dry run holds nothing")
