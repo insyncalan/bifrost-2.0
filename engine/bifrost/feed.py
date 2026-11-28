@@ -50,6 +50,36 @@ def _refusals(gw, targets, hour, notes):
     return lines, refused
 
 
+def _ticket(r):
+    row = r.get("row") if isinstance(r, dict) else None
+    return str(row).strip() if isinstance(row, (int, str)) and not isinstance(row, bool) and str(row).strip().isdigit() else None
+
+
+def epic_events(gw, rows, hour, ts):
+    """P8: the live row's epic_split {title, parts[, by]} -> a shadow EPIC_SPLIT event on the epic row's ticket, stage None (no stage change), whatever the stage plan did with the row.
+    Body {kind, epic, title, parts[, by]}. A row with no epic_split (or None) adds nothing; a split that fails dume.epic_split_ok (or a by that is not text) adds no event and the run gets ONE
+    NOT CHECKED line naming the rows. Idempotent: a split equal to the ticket's last EPIC_SPLIT event in the shadow queues nothing; a changed one is a new event (the reader takes the last, the fold keeps the first).
+    -> (events, drift lines)."""
+    out, bad = [], []
+    for r in rows:
+        sp = r.get("epic_split") if isinstance(r, dict) else None
+        if sp is None:
+            continue
+        t = _ticket(r)
+        ev = {"kind": "EPIC_SPLIT", "epic": t, "title": sp.get("title"), "parts": sp.get("parts")} if isinstance(sp, dict) else None
+        if t is None or ev is None or not dume.epic_split_ok({"ticket": t, "event": ev}) or ("by" in sp and not (isinstance(sp["by"], str) and sp["by"].strip())):
+            bad.append(str(r.get("row")) if isinstance(r, dict) else "?")
+            continue
+        if "by" in sp:
+            ev["by"] = sp["by"]
+        last = gw.con.execute("SELECT body FROM event_log WHERE ticket = ? AND kind = 'EPIC_SPLIT' ORDER BY seq DESC, rowid DESC LIMIT 1", (t,)).fetchone()
+        if last and [json.loads(last[0]).get("title"), json.loads(last[0]).get("parts")] == [ev["title"], ev["parts"]]:
+            continue
+        out.append(envelope(t, ev, None, gw.last_seq(t), [ev["title"], ev["parts"]], ts))
+    lines = [_line("not-checked:feed-epic:%s" % hour, hour, line="NOT CHECKED: epic_split of row(s) %s is not a whole split (title 'Epic - N Features ...', N distinct parts, at least 2), no EPIC_SPLIT event" % ", ".join(sorted(set(bad))))] if bad else []
+    return out, lines
+
+
 def run(gw, rows, log_path, now):
     """-> {"checked", "queued", "applied", "skipped", "refused": [(ticket, from, to, why)]}. rows: the Keeper's rows, or None when they could not be read."""
     hour = int(now) // HOUR
@@ -78,6 +108,11 @@ def run(gw, rows, log_path, now):
         ev = {"kind": "HOLD_SET", "actor": seed.ACTOR, "reason": hold} if hold else {"kind": "HOLD_RELEASED", "actor": seed.ACTOR}
         queued += gw.take_in(envelope(ticket, ev, None, gw.last_seq(ticket), content, ts)) == "queued"
     applied += gw.replay()["applied"] if holds else 0
+    epics, elines = epic_events(gw, rows, hour, int(now))
+    for env in epics:
+        queued += gw.take_in(env) == "queued"
+    applied += gw.replay()["applied"] if epics else 0
+    lines += elines
     if lines:
         drift_job._append(log_path, lines)
     return {"checked": True, "queued": queued, "applied": applied, "skipped": len(skipped), "refused": refused}
