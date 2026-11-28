@@ -9,7 +9,7 @@ from bifrost import decider
 RULES = json.loads((decider.ROOT / "rules" / "transitions.json").read_text())
 
 
-ACTIVE_IDS = ["T24", "T25", "T36"]
+ACTIVE_IDS = ["T24", "T25", "T36", "T39"]
 
 
 def active_rows():

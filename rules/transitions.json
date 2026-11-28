@@ -639,6 +639,31 @@
    "to": "1",
    "effect": {},
    "design": "pickup by the owner or a delegate relay quoting the owner; then BUILD_ENTRY_CHECKED"
+  },
+  {
+   "id": "T39",
+   "from": [
+    "2",
+    "3",
+    "4",
+    "4R"
+   ],
+   "event": "LOOP_RESOLVED",
+   "when": {
+    "actor": [
+     "Jarvis",
+     "Wanda",
+     "Alan"
+    ]
+   },
+   "ctx": {
+    "work": "escalated"
+   },
+   "to": "=",
+   "effect": {
+    "work": "active"
+   },
+   "design": "clears work: escalated (old LOOP_RESOLVED); the state stays"
   }
  ]
 }
