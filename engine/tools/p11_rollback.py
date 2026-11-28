@@ -5,7 +5,7 @@
 DIR holds the two files kept on the day (step B3): ledger.db's name, and its .backup.jsonl; SUM is the `dume checksum` written down then.
 C1 (stop the clock) and C4 (old ledger writable, Keeper's cron back) are LIVE steps of other owners: named, never run here.
 C2 (put back BOTH files) is done only with --apply; C3 (checksum equals SUM, selfcheck, verify-backup, rebuild exit 0) is then run on the result.
-Refused (exit 2, nothing changed): a ledger or kept path outside --root (symlinks and .. resolved), a kept ledger or backup file that is missing, --apply
+Refused (exit 2, nothing changed): a ledger or kept path outside --root (symlinks and .. resolved), a non-empty -wal or -shm beside the ledger (writer open), a kept ledger or backup file that is missing, --apply
 without --expect-checksum. Exit 1: the kept pair does not agree with itself or with SUM (checked on a scratch copy before any file is touched), or C3 fails.
 Exit 0 all well. Not run on a real box."""
 import argparse
@@ -81,6 +81,10 @@ def main(argv=None):
             raise Refused(f"the kept ledger file {kept_db} is missing")
         if not os.path.isfile(kept_bk):
             raise Refused(f"the kept backup file {kept_bk} is missing: with the ledger file alone verify-backup is exit 1")
+        for side in ("-wal", "-shm"):                                   # sidecars of an open writer: put back over them and the old frames replay onto the kept file
+            side_path = a.ledger + side
+            if os.path.exists(side_path) and os.path.getsize(side_path) > 0:
+                raise Refused(f"{side_path} has content: a writer has the ledger open (step C1, stop the clock, is not done)")
         if a.apply and not a.expect_checksum:
             raise Refused("--apply needs --expect-checksum (the dume checksum written down in step B3): no apply without the backup check")
     except Refused as e:
