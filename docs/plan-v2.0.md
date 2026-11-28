@@ -51,13 +51,14 @@ Order: W4-1, W4-2.
 Goal: pre-CI and QA decide one PR, with progress measured as named tests passing. build.py (363), qa.py (441), qa_checks.py, qa_map.py, rowcheck.py and the pre_ci.py work are read-only references. Old P12 (pre-CI) belongs inside this package.
 Rows:
 - [ ] W5-1 Decided 28-11: build progress = named tests passing only; stop at 4 h with no movement; no reassign and no 8-hour hard stop.
+- [x] W5-1b The ENTRY check producer (BUILD_ENTRY_CHECKED): there is none in main. Not yet built; owner to be named by Jarvis. Done = a test: the entry check emits BUILD_ENTRY_CHECKED with the same evidence fields. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w5_1b_entry_check Ran 13 OK + #461 follow-up
 - [ ] W5-2 Exit check: a script checks that the named tests are in the diff (no run on the base sha).
 - [ ] W5-3 QA: drop RISK_RAISED and the Mac row from the QA checks; Mac stays a release-stage note.
 - [ ] W5-4 Finish the P6 items still false by name from docs/p6-qa/done.json (mapper, wiring script, results reader); count not measured.
 - [ ] W5-5 QA runs on the dedicated QA Server under Hawkeye (build and operate); server details not measured here.
 - [ ] W5-6 A Bifrost copy of the test-honesty script that reads engine/tests/*.py (the clark script reads tests/*.py, so it passes vacuously on Bifrost PRs; found by QA on #396); one test that a deleted test is caught (added 28-11 17:2x, Wanda).
 Done: pre-CI and QA decide one fixture PR (one pass, one QA_FAILED regression), and the fixture PR's QA runs on the QA Server with one command (command: not measured here, written when W5-5 is built).
-Order: W5-1, W5-2, W5-3, W5-4, W5-6, W5-5.
+Order: W5-1, W5-1b, W5-2, W5-3, W5-4, W5-6, W5-5.
 
 ## W6 Merge and Rework (size S, critical path)
 Goal: merge through Mergify with batching of disjoint PRs, and a Rework lane with the trimmed rules. merge_path.py (127), rework.py (80), queue_again.py (82) and feature_change_cmd.py (75) are read-only references.
@@ -80,21 +81,41 @@ Order: W7-1, W7-2, W7-3.
 Goal: the ticket panel is the event list of the ticket. readapi.py (621), views_build (401), views_check (155), views_sidebyside (79) and facts_build (88) are read-only references.
 Rows:
 - [ ] W8-1 Panel = the event list of the ticket (event, head, result, time); do not rebuild the old sections; finish the open P10 items only if they are on that list.
+- [x] W8-2 Delete the old panel sections in views_build.py (SECTIONS, _sections, _lines, _moves, _work_changes, _event_lines, _res, _name and what only they use) once W8-1 is merged; list in the PR body (proposed by Stark, accepted 28-11 17:4x). TICKED 28-11 22:48 as MET (moot) on Hawkeye 22:45: main 89e073b has no views_build.py or old panel sections; panel is engine/bifrost/panel.py (W8-1 #413).
 Done: views_check on the new ledger prints no difference (exists).
-Order: W8-1.
+Order: W8-1, W8-2.
 
 ## W9 Switch (size S plus shadow, critical path)
 Goal: Dum-E replaces Keeper. drift.py (155), drift_job.py (119), cutover.py (119), cutover_day.py and the cutover steps are read-only references.
 Rows:
 - [ ] W9-1 Daily drift check (board against ledger), not hourly.
 - [ ] W9-2 Keeper shadow run (the one allowed shadow) until clean.
+- [x] W9-2b Release from the RELEASE_PUBLISHED/tag events into the shadow compare and drift (Romanoff PM = B, via Jarvis 18:45; small). Owner Cap, read Stark. Must be merged before day 1 of the 7 clean days: the clock does not start until W9-2b is merged and the daily job runs. Done = a test: ledger release from the tag events vs the board Release (leading v dropped); a wrong board Release shows as an unexplained diff; release not read = not_checked. TICKED 28-11 22:45 (code row only) on Hawkeye PASS main 89e073ba: test_w9_2_shadow release cases + test_w9_1_drift Ran 11 OK
+- [x] W9-2c The daily shadow runner (Jarvis 28-11 19:33): the tree has shadow.py and its test but no runner; a daily job reads the live board and the ledger and runs the shadow compare. Owner Cap, read Parker, QA Hawkeye (PR from Cap's bundle ee4a3503). Done = a test: the runner on fixtures (board and ledger) writes the daily result; a failed board read = not_checked, never clean. Needs requester 'shadow' on project.items.list in the Dum-E allow file (Wanda). TICKED 28-11 22:45 (code row only) on Hawkeye PASS main 89e073ba: test_w9_2c_shadow_daily Ran 8 OK, tool run on scratch inputs exit 2 NOT_CHECKED as designed; the shadow outcome is W9-2
 - [ ] W9-3 Cutover: Active Sprint rows become TICKET_CREATED at Backlog (the 7 old-merged rows stay at stage 0, ruled 28-11 ~11:00).
 - [ ] W9-4 Keeper off.
+- [x] W9-4a daily_cut.py cuts off the ledger snapshot, not keeper-snap-cut.json (today it refuses to cut when that file is older than 15 min). Owner Parker. Done = a test: daily_cut picks the green sha from the ledger with no Keeper file.
+- [x] W9-4b Event delivery into the Collector: a poller or a webhook feed (main has no poller; the Collector takes webhook-shaped items only). Owner Cap, after W9-2c. Done = a test: a PR/CI event from a fixture feed reaches the ledger. PR from Cap's bundle 12b1fe3e; needs requester 'poller' on events.list in the Dum-E allow file (installed by Jarvis 28-11 19:40).
+- [x] W9-4c Issue event intake (Romanoff PM rulings 28-11 19:35 via Jarvis, design line 232): take in issue body edits and the ISSUEBODY refresh; record an issue close as a hand act; DROP label events; DROP review decision and mergeable_state. Owner Cap. Done = a test per kept event and a test that dropped events are ignored. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w9_4c_issue_intake Ran 15 OK
+- [ ] W9-4d Retire or re-feed ledger_verify I18/I21 (they read Keeper's tables; I21 fails for good once Keeper is off). Tower step, owner Jarvis (retires ledger_verify I18/I21 on the tower). Done = a test: verify passes with no Keeper tables.
+- [x] W9-4e The event feed (Jarvis 28-11 19:41): no code in main turns a Collector event into a ledger envelope and appends it (the Collector emit has no caller); this is the live feed the shadow clock waits on. Owner Cap, after W9-4b. Done = a test: a fixture PR/CI event goes collector -> envelope -> append and shows in the ledger.
+- [x] W9-4f Reopen handling (ruling by Jarvis 28-11 22:16, Alan's delegate): the feed also submits ISSUE_REOPENED as a github_fact; closed_by_hand ignores a ticket whose last close/reopen event is a reopen. Owners: Cap (feed), Stark (drift). Follow-up PR after #451/#454. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w9_4c reopen + test_w9_1b_closed_by_hand Ran 15 OK
+- [x] W9-4g Wiring (ruling by Jarvis 28-11 22:16, Alan's delegate): the daily drift job calls run_daily with closed= taken from ledger events (closed-by-hand.jsonl as fallback); Stark names the caller; one wiring row. Jarvis installs the cron on the tower in W9-4d once it exists. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w9_4g_drift_daily Ran 6 OK (live run of drift_daily on the tower NOT CHECKED)
 Done: shadow clean for the days the owner sets; `cutover --apply` count equals the rows.
-Order: W9-1, W9-2, W9-3, W9-4.
+Order: W9-1, W9-2, W9-2b, W9-2c, W9-3, W9-4a, W9-4b, W9-4c, W9-4e, W9-4f, W9-4g, W9-4d, W9-4.
+
+## W10 Working practice (Alan 28-11 ~18:40: "introduce all the points"; size S, beside the critical path)
+Goal: the team works the way the Anthropic library says (S.H.I.E.L.D/learning/anthropic, delivery/rules/anthropic-development-principles.md): verified before done, loops that stop, goals not nudges, repeated work as skills.
+Rows:
+- [x] W10-1 Loop stop conditions: every recurring job (build check, team nudge, QA watch, report, retro crons) carries an iteration cap, a budget cap and a circuit breaker (principles line 59); one rules file S.H.I.E.L.D/delivery/rules/loop-stop-conditions.md and the cron prompts reference it. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): check_loop_stops.py exit 0, test_w10_1_loop_stops Ran 17 OK
+- [ ] W10-2 /goal for builders: each builder gets one goal line with a checkable end (e.g. "PR merged and run_tests exit 0 on main") instead of a 30-minute nudge where the builder's Claude Code supports /goal; Alan 28-11 ~18:50: "servers support goal" (his screenshot: /goal "Set a goal Claude checks before stopping"); builder versions 2.1.325 (Cap, Stark), 2.1.332 (Parker), 2.1.310 (Hawkeye). A /goal must be typed in the session, a relayed message does not set it (Jarvis read the binary text).
+- [ ] W10-3 Stop-hook verify: a Stop hook that runs `tools/pre_ci.py` (W5-7) before a builder session may stop with an open branch, and blocks with the failing step. Hook-file install on each builder box is Alan's alone; he asked for it 28-11 ~18:40, Wanda prepares the script and the one install command.
+- [ ] W10-4 Skills: SKILL.md folders in S.H.I.E.L.D/delivery/skills/ for the repeated jobs: bundle courier push, merge one PR on the exact head, read a PR delta, nudge round.
+Done: the four files exist, a dry run of each loop cap and the skills is recorded on a head or file md5, and the Stop-hook script blocks on a failing fixture and passes on a green one (functional, regression).
+Order: W10-1, W10-4, W10-2, W10-3 (needs W5-7).
 
 ## Order (critical path)
-W1, W2, W3, W5, W6, W7, W9, with W4 and W8 beside them.
+W1, W2, W3, W5, W6, W7, W9, with W4, W8 and W10 beside them.
 
 ## Not decided yet
 - The disposition of the 88 open PRs and of the old 212 rows (frozen; no mapping table wanted).
