@@ -93,6 +93,24 @@ class RecordedStream(unittest.TestCase):
             got = self.play([dict(STREAM[-1], pre_ci={A: result})])
             self.assertEqual((got[0][0], got[0][2]), (1, ["pre_ci_green"]), result)
 
+    def test_p5_11_a_record_file_that_is_not_an_object_is_no_record(self):
+        from bifrost import build
+        for text in ("[]", '["head"]', '"%s"' % A, "7", "null", "true", "{"):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, A + ".json").write_text(text)
+                self.assertIsNone(build.pre_ci_record(d, A), text)
+
+    def test_p5_11_a_scan_of_another_head_is_not_a_scan_of_this_head(self):
+        facts = {"ticket": "1712", "head": A, "base_sha": BASE, "ready_for_qa": {"head": A, "pr": 2500, "ticket": "1712"}, "named_tests": NAMED,
+                 "tests_in_change": NAMED, "base_run": {"sha": BASE, "results": {t: "fail" for t in NAMED}}, "pre_ci": {"head": A, "result": "pass"},
+                 "scan": {"head": A, "result": "clean"}}
+        self.assertEqual(self.build.exit_check(facts)["result"], "pass")
+        got = self.build.exit_check(dict(facts, scan={"head": B, "result": "clean"}))
+        self.assertEqual([x["check"] for x in got["failing"]], ["scan_clean"])
+        self.assertIn("no scan result for this head", got["failing"][0]["why"])
+        got = self.build.exit_check(dict(facts, scan={"result": "clean"}))
+        self.assertEqual([x["check"] for x in got["failing"]], ["scan_clean"])
+
 
 if __name__ == "__main__":
     unittest.main()

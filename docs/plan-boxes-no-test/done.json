@@ -37,7 +37,7 @@
    "id": "P5-11-x1",
    "what": "a fixed recorded stream (done signal, pre-CI records, scan) played through the real exit command gives the recorded answer at every step, two plays end in the same envelopes, a record of another head or a result other than pass never passes; no network, no clock, no sleep",
    "command": "cd engine && python3 -W ignore -m unittest tests.test_p5_11_gaps",
-   "expected": "OK, 0 failures, 0 errors, Ran 5 tests",
+   "expected": "OK, 0 failures, 0 errors, Ran 7 tests",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
