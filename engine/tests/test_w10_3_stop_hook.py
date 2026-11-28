@@ -148,6 +148,87 @@ class FactsFromGit(unittest.TestCase):
             reason, note = h.decide({"session_id": "c2", "cwd": d}, f"{sys.executable} show.py {{facts}} {{repo}}", st)
             self.assertIn("FAIL same", reason)
 
+    def test_named_tests_are_every_test_function_in_the_test_files_changed_on_the_branch(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as st:
+            self._repo(d)
+            Path(d, "engine", "tests").mkdir(parents=True)
+            Path(d, "engine", "tests", "test_zz.py").write_text("import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n\n    def helper(self):\n        pass\n\n\ndef test_b():\n    pass\n")
+            Path(d, "engine", "notes.py").write_text("def test_not_in_a_tests_folder():\n    pass\n")
+            subprocess.run(["git", "-C", d, "add", "-A"], check=True)
+            subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", "commit", "-q", "-m", "y"], check=True)
+            path, why = h._facts(d, st)
+            self.assertIsNone(why)
+            self.assertEqual(json.loads(Path(path).read_text())["named_tests"], ["tests/test_zz.py::test_a", "tests/test_zz.py::test_b"])
+
+    def test_an_untouched_test_in_a_changed_file_is_not_named_and_the_list_equals_the_pre_cis_own(self):
+        sys.path.insert(0, str(ROOT / "engine"))
+        from bifrost import exit_check
+        with tempfile.TemporaryDirectory() as d:
+            self._repo(d)
+            Path(d, "engine", "tests").mkdir(parents=True)
+            f = Path(d, "engine", "tests", "test_zz.py")
+            f.write_text("def test_old():\n    pass\n\n\ndef test_edit():\n    pass\n")
+            subprocess.run(["git", "-C", d, "add", "-A"], check=True)
+            subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", "commit", "-q", "-m", "a"], check=True)
+            subprocess.run(["git", "-C", d, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+            f.write_text("def test_old():\n    pass\n\n\ndef test_edit():\n    assert True\n\n\ndef test_new():\n    pass\n")
+            subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", "commit", "-q", "-am", "b"], check=True)
+            base = subprocess.run(["git", "-C", d, "rev-parse", "origin/main"], capture_output=True, text=True).stdout.strip()
+            head = subprocess.run(["git", "-C", d, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            mine = h._changed_tests(d, base, head)
+            self.assertEqual(mine, ["tests/test_zz.py::test_edit", "tests/test_zz.py::test_new"])
+            self.assertEqual(mine, exit_check.tests_changed(d, base, head))
+
+    def test_no_changed_test_file_leaves_named_tests_out(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as st:
+            self._repo(d)
+            path, why = h._facts(d, st)
+            self.assertNotIn("named_tests", json.loads(Path(path).read_text()))
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _clone_with_one_test(tmp, body):
+    """A fresh git repo holding this repo's tracked files as origin/main, plus ONE commit that adds engine/tests/test_zz_real.py with BODY -> its path. Needs engine/xstate/node_modules in this repo (npm ci): it is linked in, never copied."""
+    import shutil
+    names = subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True, check=True).stdout.splitlines()
+    for n in names:
+        if os.path.exists(ROOT / n):
+            os.makedirs(os.path.dirname(os.path.join(tmp, n)) or tmp, exist_ok=True)
+            shutil.copy2(ROOT / n, os.path.join(tmp, n))
+    git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com"]
+    subprocess.run(git + ["init", "-q", "-b", "main"], check=True)
+    subprocess.run(git + ["add", "-A"], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "base"], check=True)
+    subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+    nm = ROOT / "engine" / "xstate" / "node_modules"
+    assert nm.is_dir(), "engine/xstate/node_modules is missing: run npm ci in engine/xstate"
+    os.symlink(nm, os.path.join(tmp, "engine", "xstate", "node_modules"))
+    Path(tmp, "engine", "tests", "test_zz_real.py").write_text(body)
+    subprocess.run(git + ["add", "engine/tests/test_zz_real.py"], check=True)       # node_modules stays untracked (.gitignore)
+    subprocess.run(git + ["commit", "-q", "-m", "one test"], check=True)
+    return tmp
+
+
+REAL_CMD = f"{sys.executable} tools/pre_ci.py {{facts}} --repo {{repo}} --no-gate"
+
+
+class RealPreCi(unittest.TestCase):
+    """The hook with the REAL tools/pre_ci.py (not a stand-in) on a branch that adds one test: GREEN means the tests changed on this branch pass, not the ticket's named tests."""
+
+    def test_a_branch_whose_changed_test_passes_is_allowed_with_nothing_said(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as st:
+            _clone_with_one_test(tmp, "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1, 1)\n")
+            self.assertEqual(h.decide({"session_id": "real1", "cwd": tmp}, REAL_CMD, st, 600), (None, None))
+
+    def test_a_branch_whose_changed_test_fails_is_blocked_naming_the_named_step(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as st:
+            _clone_with_one_test(tmp, "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_bad(self):\n        self.assertEqual(1, 2)\n")
+            reason, note = h.decide({"session_id": "real2", "cwd": tmp}, REAL_CMD, st, 600)
+            self.assertIsNone(note)
+            self.assertIn("FAIL named", reason)
+
 
 class Install(unittest.TestCase):
     def test_the_hook_is_added_once_and_other_settings_are_kept(self):
