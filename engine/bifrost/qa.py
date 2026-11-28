@@ -176,7 +176,8 @@ def verdict(ticket, required, res, head, ts, rules=None):
         return None
     mine = res.get(head) or {}
     need = dict(required, **{c: True for c in ALWAYS})
-    if (mine.get("scope") or {}).get("extra_files"):
+    scope = mine.get("scope") or {}
+    if scope.get("extra_files") or scope.get("extra"):                 # `extra` is the scope script's own key: a line that kept it must not hide the extras
         need["read"] = True
     blocking = [c for c in rules["blocking"] if need.get(c)]
     failed = [c for c in blocking if (mine.get(c) or {}).get("result") == "fail"]
