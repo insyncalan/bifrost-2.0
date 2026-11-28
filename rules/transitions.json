@@ -521,6 +521,21 @@
     "outside_pipeline": true
    },
    "design": "hand tag"
+  },
+  {
+   "id": "T38",
+   "from": [
+    "2",
+    "3"
+   ],
+   "event": "QA_CHECK_RESULT",
+   "when": {},
+   "ctx": {},
+   "to": "=",
+   "effect": {
+    "record": true
+   },
+   "design": "QA log line: a check result on one head (design l.135, l.152; original design l.295)"
   }
  ]
 }
