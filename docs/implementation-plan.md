@@ -50,11 +50,11 @@ Critical path: **P0 → P1 → P2 → P3 → P5 → P6 → P7 → P8 → P11**. 
 Goal: the repo builds and tests the same way on every machine, with one Node version everywhere.
 - [ ] P0-01 Reused: engine/ as copied (OLD master 21c0664), run_tests.py, xstate lock.
 New:
-- [ ] P0-02 .gitignore (node_modules, __pycache__).
-- [ ] P0-03 **Bifrost's own CI workflow** on Ubuntu (Python 3.x as pinned in the workflow, the pinned Node from .nvmrc, `npm ci --ignore-scripts`, run_tests.py; pinning an exact newest Python version is not done).
-- [ ] P0-04 agents never hand-run the engine suite.
-- [ ] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
-- [ ] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
+- [x] P0-02 .gitignore (node_modules, __pycache__).
+- [x] P0-03 **Bifrost's own CI workflow** on Ubuntu (Python 3.x as pinned in the workflow, the pinned Node from .nvmrc, `npm ci --ignore-scripts`, run_tests.py; pinning an exact newest Python version is not done).
+- [ ] P0-04 the builder runs the full engine suite once before the PR; Bifrost CI runs it otherwise; no other hand-runs (agents run only named modules via loadgate -p 70). Ruling: the Specialist 28-11 07:05, on the reader's read: plan line 44 wins over the design text.
+- [x] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
+- [x] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
 **New task: choose and pin one Node version** (Wanda chooses, one line to Alan): recorded in `.nvmrc` and package.json `engines`; installed on the Mac, the tower and every lead box, and used by CI.
 Done boxes:
 - [x] P0-07 Done 1 (done.json D1): CI job on Ubuntu: `python3 run_tests.py` exit 0, 0 failed.
@@ -64,7 +64,7 @@ Done boxes:
 
 ## P1 Ledger, event store and the Dum-E gateway (CP) · L · Builder Stark · reader/tester Wanda · needs: P0
 Goal: one append-only event ledger, one writer (Dum-E), nothing lost in an outage.
-- [ ] P1-01 Reused: db.py, replay.py (as is); migrations, envelope.py, roles.py, ledger.py (changes); TOWER dume_consumer.py, dume_queue.py, dume_client.py, gh_shared.py, dume_watch.py; WIP x-ir2, m-ir8 (set to 10 min), y-ir16 (untested: run their tests first).
+- [x] P1-01 Reused: db.py, replay.py (as is); migrations, envelope.py, roles.py, ledger.py (changes); TOWER dume_consumer.py, dume_queue.py, dume_client.py, gh_shared.py, dume_watch.py; WIP x-ir2, m-ir8 (set to 10 min), y-ir16 (untested: run their tests first).
 New:
 - [ ] P1-02 migration 0008 (states 0-6 + Reverted after release, Rework and hold sub-states, event id = source + source id UNIQUE, per-ticket seq, inbox table, new roles).
 - [ ] P1-03 event fields of the design (actor from login, Dubai time, result, evidence, OUTSIDE_PIPELINE; check results also carry run id and finish time).
@@ -91,15 +91,15 @@ Done boxes:
 
 ## P2 State engine: the transition list, decide.mjs (CP) · L · Builder Cap · reader/tester Parker · needs: P1
 Goal: every arrow of the design, and nothing else, decided by XState 5.33.4 run as a script per decision.
-- [ ] P2-01 Reused (all exist): machine.mjs, generate.mjs, xengine.py, routes.mjs, diagram.mjs, common.py, cli.py (changes). Added: decide.mjs (replaces worker.mjs). The old files worker.mjs, core.mjs, rulesets/*.json (8 gate files) and the gate and parts tests are kept while they have users; dropping them is a later row (P2-18).
+- [x] P2-01 Reused (all exist): machine.mjs, generate.mjs, xengine.py, routes.mjs, diagram.mjs, common.py, cli.py (changes). Added: decide.mjs (replaces worker.mjs). The old files worker.mjs, core.mjs, rulesets/*.json (8 gate files) and the gate and parts tests are kept while they have users; dropping them is a later row (P2-18).
 New:
 - [ ] P2-02 **`decide.mjs`**: Python calls `node decide.mjs` with the stored state and the event on stdin, gets back the next state or a refusal.
 - [ ] P2-03 a batch mode takes many events in one call for replays.
 - [ ] P2-04 no long-lived process.
 - [ ] P2-05 rules/transitions.json (one row per line of the design's transition list, incl.: PR_REVERTED on Merged → 2 Build with the original build lead on a fresh branch from main; DECISION_RECORDED "other route" → 0 Backlog as a new ticket by Wanda or Alan; Reverted after release + new ticket).
 - [ ] P2-06 unlisted engine move refused and logged.
-- [ ] P2-07 GitHub fact recorded with OUTSIDE_PIPELINE.
-- [ ] P2-08 HEAD_CHANGED voids that head's results, with CI rerun on every new head, a delta read only on the new commits, and no new read when the engine computes the head is only a merge of main.
+- [x] P2-07 GitHub fact recorded with OUTSIDE_PIPELINE.
+- [x] P2-08 HEAD_CHANGED voids that head's results, with CI rerun on every new head, a delta read only on the new commits, and no new read when the engine computes the head is only a merge of main.
 - [ ] P2-09 work-state active/hold/escalated.
 - [ ] P2-10 cli `pickup`: argument gate only (owner event with no relay, or a logged relay quoting the owner; a row id and a stage 0 to 6). The move itself is BUILD_ENTRY_CHECKED (T05 to T07), not a PICKUP_REQUESTED row (ruling 27-11 19:54).
 Done boxes:
@@ -111,14 +111,37 @@ Done boxes:
 - [x] P2-16 Done 6 (done.json D6): a batch of N events gives the same states as N single calls, and no node process is left running after a call
 - [x] P2-17 Done 7 (done.json D7): xengine refuses to run on a Node version other than the pinned one.
 - [ ] P2-18 drop worker.mjs, core.mjs, the 8 gate rulesets and the gate and parts tests together with rulesets.py and engine_gate.py users, one PR, readers
+P2-18a rows (additive on the new engine, nothing deleted; mapping: docs/p2-18-old-to-new-mapping.md; table cites are "T1 S<n>" = Table 1 section n, with the old item name; P2-18b never merges before P2-18a-1..10 are done):
+- [ ] P2-18a-1 Build: row validator for rules/transitions.json, engine/rules/sweep.json and qa.json (strict keys and types, one-line refusal). Closes: T1 S4 `gate_files_why`, `rulesets.KEYS/validate`, `load_reached`; T1 S2 `validate_loop`. Needs: P2-17. Tests first: engine/tests/test_p2_18a_validator.py, class TestRowValidator (unknown key, wrong type, missing id each refused with one line; shipped files pass). DONE: `cd engine && python3 -m unittest tests.test_p2_18a_validator` is OK.
+- [ ] P2-18a-2 Build: `actor` condition (`when: {actor: [...]}`) on signer rows from the old EVENT_SIGNERS and gate `signed_by_roles` mapped to ledger roles; no PICKUP_REQUESTED row (the pickup move stays BUILD_ENTRY_CHECKED per P2-10, ruling 27-11 19:54; `engine/tests/test_p2_pickup_06_08.py:44` keeps asserting the refusal 'no row for state 1 and event PICKUP_REQUESTED'). Closes: T1 S5 `signed_by_roles`, `EVENT_SIGNERS`, pickup, hold/resume signers; T1 S7 signer labels. Needs: P2-18a-1. Tests first: engine/tests/test_p2_18a_actor.py, class TestActorRows (wrong role refused, right role accepted, one case per mapped event). DONE: `cd engine && python3 -m unittest tests.test_p2_18a_actor` is OK and `tests.test_p2_decide` still OK.
+- [ ] P2-18a-3 Build: row that clears `work: escalated` (old LOOP_RESOLVED; resolvers from `rulesets.py:25` LOOP_RESOLVERS). Closes: T1 S2 loop machinery (escalated state, `resolved_by`, LOOP_RESOLVED). Needs: P2-18a-2. Tests first: engine/tests/test_p2_18a_loop_resolved.py, class TestLoopResolved (resolver role clears, other role refused, state unchanged). DONE: `cd engine && python3 -m unittest tests.test_p2_18a_loop_resolved` is OK.
+- [ ] P2-18a-4 Build: QA_FAILED counts as a Build round (`build.py` ROUND_KINDS); caps (Build 3, READ 2, merge refusals 2) move into sweep.json/qa.json. Closes: T1 S2 `loop_cap(stage)`, Build round limit 3, READ loop, MERGE_ARGOS loop. Needs: P2-18a-3. Tests first: engine/tests/test_p2_18a_caps.py, class TestCapsInRules (third round escalates, QA fail counts, cap read from file, changing the file changes the cap). DONE: `cd engine && python3 -m unittest tests.test_p2_18a_caps` is OK.
+- [ ] P2-18a-5 Build: rows for events the old gates voided: PR closed unmerged, scope change, body change on Merged/Released (flag `done_void`, `engine/bifrost/common.py:60`), identical patch (no void), issue reopened, release pulled back. Closes: T1 S3 PR_CLOSED_UNMERGED, SCOPE_CHANGE, BODY_EDITED on Merged/Released, IDENTICAL_PATCH, tag voids ISSUE_REOPENED and release pulled back. Needs: P2-18a-4. Tests first: engine/tests/test_p2_18a_void_rows.py, class TestVoidRows (one case per event, expected state and flag). DONE: `cd engine && python3 -m unittest tests.test_p2_18a_void_rows tests.test_p2_decide` is OK. Not in this row: DRIFT_DETECTED reopen (drift.py design question, see ask list).
+- [ ] P2-18a-6 Build: close row and a closed state (superseded, duplicate, not planned, shipped) with late facts waiting. Closes: T1 S6 close, reopen, dispose. Needs: P2-18a-5. Tests first: engine/tests/test_p2_18a_close.py, class TestCloseRow (each reason closes, late fact is kept not applied, routes.mjs still reaches the end states). DONE: `cd engine && python3 -m unittest tests.test_p2_18a_close` is OK and `node engine/xstate/routes.mjs` exits 0.
+- [ ] P2-18a-7 Build: replay tolerance (`fold`): `rebuild` lets an already-accepted event through after a rule change, as ruled yes (Product Manager ruling 28-11 05:49, R-list WO-M27488). Closes: T1 S6 `fold=True`. Needs: P2-18a-6. Tests first: engine/tests/test_p2_18a_fold.py, class TestReplayTolerance (event accepted before a rule change replays to the same state). DONE: `cd engine && python3 -m unittest tests.test_p2_18a_fold` is OK, including the test that rebuild replays an already-accepted event after a rule change.
+- [ ] P2-18a-8 Build (the optional items, as ruled below (Product Manager ruling 28-11 05:49, R-list WO-M27488)). Closes: T1 S1 `circuit_breaker`, `cut_alert_after_h`; T1 S6 `.versions`, work-states. Where each lives today (main): cut-stuck alert = `CUT_ALERT` in `engine/bifrost/scheduler.py:407-409` (hours from `cut_alert_after_h`, `engine/bifrost/common.py:18`; `engine/rules/sweep.json` has no such key: NOT CHECKED whether the row moves it there); `waiting_on` = context field `engine/xstate/core.mjs:36` (ledger columns `waiting_on_target/since/set_by`, `engine/bifrost/ledger.py:30-38`); `.versions` = `XEngine.versions` (`engine/bifrost/xengine.py:46,139`, from `engine/xstate/worker.mjs:21-23`), stored per event at `engine/bifrost/ledger.py:276`. Needs: P2-18a-7. Rulings (Product Manager ruling 28-11 05:49, R-list WO-M27488): circuit breaker = no, stays OFF (deleting it is the owner's plan item 6, to be asked of the owner by the Head: not built here); cut-stuck alert after 6 h = yes, alert only, never stops a cut; `waiting_on` = yes; `stalled` and `done_pending_check` = stay as on main, nothing new built; rules version per event (`.versions`) = yes. Tests first: engine/tests/test_p2_18a_optional.py, class TestOptionalItems (one test per ruled-in item: cut-stuck alert, `waiting_on`, `.versions`; a ruled-out or unchanged item gets a doc line and no test). DONE: `cd engine && python3 -m unittest tests.test_p2_18a_optional` is OK and every item has a ruling line in docs/p2-18-old-to-new-mapping.md.
+- [ ] P2-18a-9 Build: port or retire the operator commands `correct, unpin, own, release, setpr, dispose, verdict, sizereason` (`cli.py:29`), then `cli.py` stops importing the old modules (today `cli.py:25` imports `xengine`; `engine/tower/views_build.py:32` imports only `dume`, `readapi` from bifrost, so it needs no change unless the list grows). Closes: T1 S5 command planners; the import list before P2-18b. Needs: P2-18a-8 (P2-18a-6 for dispose/release). Tests first: engine/tests/test_p2_18a_commands.py, class TestOperatorCommands (one case per command, ported or refused with a retire line) and class TestNoOldImports (grep: `engine/tower/views_build.py` and `engine/bifrost/cli.py` import none of xengine, rulesets, scheduler, bifrost.lint, bifrost.diagram). DONE: `cd engine && python3 -m unittest tests.test_p2_18a_commands` is OK. Flag: any command touching tokens, hook files or CLAUDE.md is marked needs the owner, not decided here. readapi.py and lint.py are kept whole (cut in P2-18b).
+- [ ] P2-18a-10 Build: cover (d) the DRIFT_DETECTED reopen and (e) the timer and snapshot rows the first rows left PARTIAL. (d) Closes: T1 S3 `DRIFT_DETECTED (to 2)` (mapping line 67, GAP) and Table 2 DONE `voided_by` DRIFT_DETECTED (line 249): a new row in `rules/transitions.json` reopens a wrong merge to Build on an event sent by `engine/bifrost/drift_job.py`/`drift.py` (today it only orders board fixes, `drift.py:67-133`); the event kind is added in `engine/xstate/transitions.mjs` only if the row needs a new effect. (e) Closes: T1 S1 `stage_hours["6"]` = [4,8,12] (line 22: Merged 4, 8 and 12 hour levels and the `stuck_level` flag), `return_again_after_h` = 24 (line 25: a row sent back once is not sent back by itself again within 24 h) and `stall_after_h` (line 24: the stall chase, STALLED and CHASE); Merged rungs go into `engine/rules/sweep.json` (stage 5, next to `:38-39`), the 24 h grace and the chase count into `engine/bifrost/sweep.py` (`:235-237`) reading hours from `sweep.json`; and T1 S6 `Stored snapshot` (line 104): the fields the old context held (pr, builder, merged, tag, body_hash, loops, flags, held, evidence times) get a place in the state in `engine/xstate/transitions.mjs` (`BLANK` `:23`, state `:52-70`) and `engine/bifrost/engine_gate.py:41-46`. Not in this row: `waiting_on`, `stalled` as work-states and the version per event (row 8, rulings). Needs: P2-18a-6 (the rulings asked for rows 7 and 8 do not block it). Tests first: engine/tests/test_p2_18a_timers_reopen.py, classes TestDriftReopen (a drifted merge reopens to Build, a clean one does not), TestMergedLevels (4, 8 and 12 hour rungs read from sweep.json, changing the file changes the hour), TestReturnGrace (a second stop inside 24 h goes to the delegate, after 24 h to Backlog), TestStallChase (a quiet Build row is chased once per quiet time, a held row is not), TestSnapshotFields (each listed field survives a decide and a replay). DONE: `cd engine && python3 -m unittest tests.test_p2_18a_timers_reopen` is OK and `tests.test_p3_sweep tests.test_p2_decide` still OK.
+P2-18b is blocked until P2-18a-1..10 are all done.
+Done boxes (P2-18a; the 10 items P2-18a-1..10 do not exist yet in `docs/p2-state/done.json`, which holds ids D1..D7 and P2-NN; the builder of each row adds its item there with that id, as a new item, never editing an old one; the Done lines below name the id to add):
+- [ ] P2-18a-1 Done (done.json P2-18a-1): validator refuses a bad row with one line; shipped rule files pass
+- [ ] P2-18a-2 Done (done.json P2-18a-2): a wrong-role event is refused, the right role is accepted
+- [ ] P2-18a-3 Done (done.json P2-18a-3): escalated work is cleared only by a resolver role
+- [ ] P2-18a-4 Done (done.json P2-18a-4): a QA fail counts as a Build round; caps come from the rules files
+- [ ] P2-18a-5 Done (done.json P2-18a-5): each voided event has a row with the expected state and flag
+- [ ] P2-18a-6 Done (done.json P2-18a-6): a ticket can be closed with a reason and late facts wait
+- [ ] P2-18a-7 Done (done.json P2-18a-7): replay after a rule change follows the recorded ruling
+- [ ] P2-18a-8 Done (done.json P2-18a-8): each optional item has a ruling and, if ruled in, a test
+- [ ] P2-18a-9 Done (done.json P2-18a-9): the eight operator commands are ported or retired; no old-module imports in views_build.py and cli.py
+- [ ] P2-18a-10 Done (done.json P2-18a-10): a wrong merge reopens; Merged 4/8/12 levels, the 24 h return grace and the stall chase run from the rules files; the snapshot keeps the listed fields
 
 ## P3 Rules file and the hourly sweep (CP) · M · Builder Stark · reader/tester Wanda · needs: P2
 Goal: one rules file drives every HOURLY_TICK; sweeps never write.
-- [ ] P3-01 Reused: scheduler.py, rulesets.py (changes); WIP m-b314 escalation events (untested).
+- [x] P3-01 Reused: scheduler.py, rulesets.py (changes); WIP m-b314 escalation events (untested).
 New:
 - [ ] P3-02 rules/sweep.json (stage, hour, gather, act, verify, action) for stages 0 (Active Sprint only), 2, 3, 4, 5.
-- [ ] P3-03 sweep output = envelopes handed to Dum-E.
-- [ ] P3-04 held rows get one daily "held N days" line.
+- [x] P3-03 sweep output = envelopes handed to Dum-E.
+- [x] P3-04 held rows get one daily "held N days" line.
 - [ ] P3-05 escalations to Wanda go to the retro feed by 04:00 (retro cut 05:00), Jarvis live only where the design says.
 Done boxes:
 - [x] P3-06 Done 1 (done.json D1): a rule changed in the file changes the tick with no code change (test)
@@ -131,11 +154,11 @@ Done boxes:
 Goal: the five-item section linted, hashed and locked.
 - [ ] P4-01 Reused: lint.py (hash `v<8 hex>`; legacy hash paths deleted), TOWER ticket_lint.py (rule source).
 New:
-- [ ] P4-02 lint of size S/M/L, no part sections, L has split note or links, 10-15 test cases each naming a test, risk from the fixed list.
-- [ ] P4-03 Sonnet assessment recorded as READY_ASSESSMENT_RESULT.
-- [ ] P4-04 failing items as a ticket comment via Dum-E.
-- [ ] P4-05 hash lock.
-- [ ] P4-06 body change in 1 → Backlog, in 2+ → BODY_CHANGED_IN_FLIGHT escalation.
+- [x] P4-02 lint of size S/M/L, no part sections, L has split note or links, 10-15 test cases each naming a test, risk from the fixed list.
+- [x] P4-03 Sonnet assessment recorded as READY_ASSESSMENT_RESULT.
+- [x] P4-04 failing items as a ticket comment via Dum-E.
+- [x] P4-05 hash lock.
+- [x] P4-06 body change in 1 → Backlog, in 2+ → BODY_CHANGED_IN_FLIGHT escalation.
 Done boxes:
 - [x] P4-07 Done 1: fixtures: 15 bodies (pass, each single failure) give the same result twice (deterministic)
 - [x] P4-08 Done 2: hash changes only when the five-item section changes
@@ -156,7 +179,7 @@ New:
 - [ ] P12-10 the load gate does not force starts outside a release.
 - [ ] P12-11 PR size logged, never blocks.
 - [ ] P12-12 **CI:** on each PR push only the named tests (fast job first) and the affected tests, on the newest Python plus the 3.9 compile check (no 3.9 shards).
-- [ ] P12-13 the full Ubuntu suite only in Mergify's combined run.
+- [ ] P12-13 the full Ubuntu suite runs in Mergify's combined run (the merge queue) and in the nightly, on release lines, on guarded files and on request; an ordinary pull request runs the cheap path (as built).
 - [ ] P12-14 **no Tests run on push to main**.
 - [ ] P12-15 the nightly in its own concurrency group (never cancelled) refreshes shard_times.txt.
 - [ ] P12-16 a named test that flakes twice is quarantined and filed as Tech Debt - Priority.
@@ -199,8 +222,8 @@ Goal: independent, script-decided QA on one head.
 New:
 - [ ] P6-02 computed size (`git diff --shortstat`) and risk (paths) with RISK_RAISED.
 - [ ] P6-03 parallel starts on the done signal.
-- [ ] P6-04 read only for M or L or risk not "none" (declared or computed), a fresh Sonnet reader that never reruns tests green CI already shows (only to reproduce a suspected defect), paperwork findings recorded as notes that never cost a round.
-- [ ] P6-05 delta read on new commits.
+- [ ] P6-04 PARTIAL (tests pin only when the read is required): read only for M or L or risk not "none" (declared or computed), a fresh Sonnet reader that never reruns tests green CI already shows (only to reproduce a suspected defect), paperwork findings recorded as notes that never cost a round.
+- [x] P6-05 delta read on new commits.
 - [ ] P6-06 by-eye by a fresh agent with screenshots at 1400 and 900 only (no Argos).
 - [ ] P6-07 CI result lines from the collector with run id and finish time, newest per head wins.
 - [ ] P6-08 Mac result never blocks (Tech Debt - Priority, ledger release none).
@@ -215,10 +238,10 @@ Done boxes:
 Goal: merges only through the queue; Rework lane with limits.
 - [ ] P7-01 Reused: Mergify (approved 24-11), TOWER dume_consumer label ops.
 New:
-- [ ] P7-02 `queue` label ordered by the engine, added by Dum-E.
+- [x] P7-02 `queue` label ordered by the engine, added by Dum-E.
 - [ ] P7-03 Mergify combined CI run = the full Ubuntu suite and the scan, once (Mac non-blocking).
 - [ ] P7-04 Mergify merges exactly the sha it tested.
-- [ ] P7-05 MERGE_FAILED → Rework.
+- [x] P7-05 MERGE_FAILED → Rework.
 - [ ] P7-06 Rework touches only PR files, test-honesty again, CI on the fixed head, read of the fix diff only.
 - [ ] P7-07 FEATURE_CHANGE_NEEDED → hold until Wanda or Alan decides (back to build lead, or a new Backlog ticket).
 - [ ] P7-08 24 h → Jarvis.
@@ -243,12 +266,15 @@ New:
 - [ ] P8-09 Mac by-hand checks by Cap after publish, never block.
 - [ ] P8-10 Signing: not now (deferred).
 - [ ] P8-11 One release procedure written, the other three retired (Wanda, non-build item).
+- [ ] P8-17 Two-lead READY gate (Alan 27-11 ~23:45): every cut needs TWO distinct leads who each state READY with evidence on the SAME main sha (the sha the cut would tag). One lead, the same lead twice, evidence missing, or a READY on another sha is not enough: no cut, "cut now" included. A lead who says NOT READY on that sha is a disagreement: it is assessed against the code, a command run on the sha decides (its exit code and the sha recorded), the resolution is recorded in the plan, and with no recorded resolution there is no cut. The source is the LEDGER (Wanda 27-11 ~23:54: the ledger is the single truth, Dum-E the sole writer): each lead posts a CUT_READY event through Dum-E with {lead, sha, evidence, ready: true|false}; the gate's `ready[]` is built from those events (the last one per lead on the sha counts), no file written by hand. A resolution is a CUT_READY_RESOLVED event {sha, command, exit}. Epics (P8-18) come from EPIC_SPLIT ledger events {epic, title, parts: [row ids]} written at the split (the last event of an epic is its whole list); a part is merged when its row is a merged row of the ledger; the epic is named 'Epic - <x> Features <original ticket description>' with x = its number of sub-tickets (Features always) and has at least 2 sub-tickets, or the gate refuses. Built in the release plan (`engine/release/cut_plan.py`, the gate in `engine/release/cut_ready.py`), tested first. Done row: done.json D10 (tests named in P8-19).
+- [ ] P8-18 No partial epics (Alan 27-11 ~23:48): an epic merges only when all its parts are built and QA'd; the same gate refuses a cut while any epic has a sub-ticket that is not merged. A snapshot that does not say is "not checked", never a pass. `cut_snapshot.py` and `cut_scheduled.py` take `--live-epics N` (Jarvis passes the live ledger epic count): without it the limits say live epics NOT compared; with live epics above the shadow's the snapshot is NOT CHECKED. Done row: done.json D10 (tests named in P8-19); the source and the name rule are in P8-17.
 Done boxes:
 - [x] P8-12 Done 1 (done.json D1): dry run at both times on a fixture repo: 4 user-visible merges → no cut, 5 → cut
 - [x] P8-13 Done 2 (done.json D2): the cut picks the newest Mergify-green sha, never a sha without a Mergify run
 - [x] P8-14 Done 3 (done.json D3): a row merged after the tagged sha stays 5 and is listed
 - [x] P8-15 Done 4 (done.json D9): Mac job off, red or not finished → the tag is made, the draft WAITS for the zip (nothing drafted, nothing published), Tech Debt - Priority filed; a later run with the zip goes on. Ruling 27-11: the asset check asks every release for the zip, so there is no release without a download (this replaces "release published")
 - [x] P8-16 Done 5 (done.json D5): `check_release_assets.py` exit 0 on the drafted release.
+- [ ] P8-19 Done 10 (done.json D10, `tests.test_p8_two_lead_ready`, 55 tests): a cut with READY from two distinct leads on the same sha goes on; one lead, the same lead twice, no evidence, another sha, an unresolved NOT READY, or an epic with an unmerged sub-ticket gives no cut; a disagreement resolved by a command run on the sha (exit 0, sha recorded) goes on, one resolved by exit 1 does not. Test per case: two leads goes on = `test_two_distinct_leads_ready_with_evidence_on_the_same_sha_goes_on`; one lead / same lead twice = `test_one_lead_the_same_lead_twice_or_a_lead_spelled_two_ways_is_not_two`; no evidence = `test_no_evidence_blank_evidence_or_a_non_text_evidence_does_not_count`; another sha = `test_a_ready_on_another_sha_does_not_count_and_two_leads_on_two_shas_are_not_two`; unresolved NOT READY = `test_a_not_ready_on_the_sha_without_a_recorded_resolution_stops_the_cut`; resolved exit 0 = `test_a_disagreement_resolved_by_a_command_that_exited_0_on_the_sha_goes_on_and_is_recorded`; resolved exit 1 = `test_a_disagreement_resolved_by_a_failing_command_stops_the_cut`; unmerged sub-ticket = `test_an_epic_with_a_sub_ticket_that_is_not_merged_stops_the_cut_and_is_named`; epic name and 2+ parts = `test_an_epic_not_named_epic_x_features_description_or_with_under_2_sub_tickets_stops_the_cut_and_is_named`; not checked = `test_missing_or_malformed_data_is_not_checked_never_a_pass`; from the ledger = `test_what_the_ledger_holds_feeds_the_gate_end_to_end`; in the plan, cut now included = `test_a_plan_that_would_cut_does_not_cut_without_two_ready_leads_cut_now_included`.
 
 ## P9a Dum-E collector core · M · Builder Wanda · reader/tester Cap · needs: P1, P2 · **hold lifted (Alan 26-11 23:44)**
 On hold until Alan lifts it. While held: P5, P6, P8 and P10 use a recorded fixture stream; no phase goes live and P11 cannot start.
@@ -263,6 +289,9 @@ Done boxes:
 - [ ] P9a-06 Done 2: a revert PR is linked to its row
 - [ ] P9a-07 Done 3: a force-push gives HEAD_CHANGED.
 - [ ] P9a-05b Follow-up to P9a-05 (owner Cap or Wanda): the rejected table grows 7 rows per replay pass (non-envelope lines refused each pass); stop recording them again. Pinned by tests.test_p9a_replay_ledger test_known_gap_refused_lines_are_recorded_again.
+- [ ] P9a-12 collector writes PR_HEAD_CHANGED from a pull_request synchronize; the hourly head read is NOT a source yet (limit) (ticket, pr, head_sha, previous_head, forced, Dubai time; key source + pr:<n>:head:<sha>); github_lines.envelope makes it a ledger record, not a move. Done (on #334, passes false until it merges): tests.test_p9a_12_pr_head_changed, 15 tests (one event per head, repeat dropped, previous_head never the new head, no ticket/bad sha gives none, envelope is a record not a move, ledger replay, neighbours unchanged). LIMITS: offline fixture and temp ledger; does not prove the live webhook delivers synchronize; issues no read order; push HEAD_CHANGED untouched.
+- [ ] P9a-13 hourly head read writes PR_HEAD_CHANGED: the hourly read of an open PR (live_reads.mergeable_items via collector.rest_pr_item, collector.py:308-315 on main: action is closed for a merged PR, else None, so no event) gives a PR_HEAD_CHANGED fact with the same key (pr:<n>:head:<sha>) and fields as P9a-12 when the head differs from the last head seen, so a head moved between two syncs is caught. DEPENDS ON P9a-12. LIMITS: offline fixtures; not run against a real PR read; no read order (P7-06c). Done: none yet (row only).
+- [ ] P9a-14 new live_reads.head_items(c, repo, prs, saved) feeds the hourly open-PR list (already read, 0 extra calls: hourly.py _open_prs) to the collector as rest_pr_item, before mergeable_items, and saves the last head per open PR in the state file (state heads), behind --head-feed, default OFF; a failed list read is NOT CHECKED, no fact; same key pr:<n>:head:<sha> as P9a-12. DEPENDS ON P9a-12, P9a-13. Done: none (row only, not built; false until its PR merges): tests.test_p9a_14_hourly_feed, 14 tests planned. LIMITS: offline fixtures; no real pulls read; hourly not installed on the tower; mergeable_items pins unchanged; an old state file without the heads map loads without error (first run: no fact) and a file with the map still loads in the current reader (test_14_state_file_compat planned); NOT CHECKED lines of the head feed are not logged (hourly.py:252-255 drops them today).
 
 Open question P9a-Q1 | OPEN | owner of the ruling: the plan owner | open question, not a build
 - Question: owner and release on a LIVE new ticket. The live collector's TICKET_CREATED carries no owner and no release (collector.py:221 gives ticket, actor, evidence, title, body, labels, time only); the seed path does carry them (seed.py: release kept in the state, owner in the event body). So a ticket created live has neither in the ledger until something writes them.
@@ -278,6 +307,9 @@ New:
 Done boxes:
 - [ ] P9b-04 Done 1: 7 days of shadow with 0 unexplained diffs (drift log)
 - [ ] P9b-05 Done 2: Keeper cron removed by Jarvis (housekeeping), one line to Alan.
+- [ ] P9b-06 known-reasons table: engine/rules/known_reasons.json (id, cause, scope shadow or board, tickets, reason, proof, added, expires) gives `known` to compare_hour and `causes` to board_vs_ledger; every entry expires (life capped by MAX_LIFE_DAYS), an expired one is unexplained again and logs one line per Dubai day; the keeper_known rules win; the alias map stays in code. Done (built locally, not on any PR yet; passes false until its PR merges): tests.test_p9b_known_reasons, 14 tests, plus neighbours green. LIMITS: offline; the table decides no cause (entries come with a proof ticket, one change each); status/release board diffs stay unexplained; no replay; not run on the live box.
+- [ ] P9b-07 size cap and rotation: the shadow file and the drift log rotate by Dubai day (<name>.<date>), a file is removed only when its newest record is older than RETAIN_DAYS (at least 7), a file over MAX_BYTES rotates with a suffix, and over the total cap with nothing old enough only a NOT CHECKED line is written (never delete); readers (drift_job._log_keys, clean_days_check) take all retained files. Done (planned, not on any PR yet; passes false until its PR merges): tests.test_p9b_log_rotation, 15 tests, shadow_sink LIMIT line replaced. LIMITS: offline, temp dirs, fixed clocks; no live disk, cron or flock proof; record contents unchanged; no archive off the box; run.log outside this row. Re-measure after the first 7 clean days: logrotate.py RETAIN_DAYS 14, MAX_BYTES 50 MB, MAX_TOTAL_BYTES 10 x MAX_BYTES are guesses, not measured; read real bytes/day, adjust one constant per PR.
+- [ ] P9b-08 shadow replay: shadow_replay.stages(ledger) folds the shadow ledger's events through engine_gate.decide into a scratch copy and returns {ticket: stage} for compare_hour, replacing the seeded-row map; seed-only tickets are left out of the map with a stated reason (DECIDED, ruled by the delegate 28-11): one explained 'seed only, no engine history' line each, plus a count line; no Node or unreadable ledger is NOT CHECKED, never an empty map. Done (planned, not on any PR yet; passes false until its PR merges): tests.test_p9b_shadow_replay, 11 checks (shadow ledger never written, deterministic, refused events listed). LIMITS: offline fixture ledger; does not prove the live collector writes the events, nor that engine stages match Keeper's; no rules, seed, feed or sink format change; Node run time on the full log not measured.
 Status 27-11 04:1x: slices 1 (PR 14), 2 (PR 15, hourly job) and 3 (PR 16, collector issues and release) merged, fixtures only. LIMIT of slice 3 (Jarvis read 03:46): a prerelease also gives RELEASE_PUBLISHED with prerelease True, so the engine rows for duty 9 must read that flag; an opened issue with no created_at gives TICKET_CREATED with time None; closed, reopened, transferred and label-only issue changes are not collected. Still open: the real board and GitHub transport, the shadow sink, the 7 days.
 
 ## P10 Board and panel views unchanged · M · Builder Parker · reader/tester Stark · needs: P2 (P9a for live)
@@ -314,14 +346,14 @@ Open question P11-Q1 | OPEN | owner of the ruling: the coordination lead, then t
 - (d) "Old 5 and 6 both -> 4" has no written source (head-role read of #90, 16:36: bifrost-lite-proposal says 5 Ready to merge, 6 Merged). A source must be written before cutover.
 - NOT CHECKED: ~40 test files that pin importer values; cutover.py; live rows already imported with the 24-11 numbers.
 
-Open question P11-Q2 | OPEN | owner of the ruling: the plan owner | open question, not a build
+Open question P11-Q2 | ANSWERED | owner of the ruling: the plan owner | open question, not a build
 - Question: Active Sprint import starts every ticket at stage 0 although 7 of the 33 Active Sprint rows are old Merge ready / Merged / Released. Facts from the plan owner 27-11 17:15, NOT re-measured here: 7 of the 33 rows are old Merge ready, Merged or Released; the import (`bifrost.cutover`, docs/p11-cutover/steps.md B4) writes all of them at stage 0.
 - What the code does (read 27-11 on origin/main): `bifrost/cutover.py` is NOT on main (it is in PR 8, held; steps.md line 45), so what it does with the stage of an imported row is NOT CHECKED. The plan text says stage 0 (P11-01 "no old-stage mapping", P11-03 "every Active Sprint item starts at 0 Backlog"). For comparison, the code on main that does read the old stage: importer.py:50 `stage_now` (24-11 numbering, deleted by PR 8) and seed.py:34 `STAGE_MAP` (old 5,6 -> 4, 7 -> 5, 8 -> 6; shadow ledger only). By that map the 7 rows would land at 4, 5 or 6 by their old column.
 - (a) Keep all at stage 0 and let the stage-0 lint / ruling cycle run again for the 7.
 - (b) Import the old stage with the 24-11 numbering (new 4 Ready to Merge, 5 Merged, 6 Released), with a test first.
 - (c) Close or merge-check those 7 by hand before the import.
 - Recommendation (a recommendation, not a ruling): (c), then (a) for what remains, so no row restarts the cycle after it is already merged or released. NOT CHECKED: the 7 rows themselves; whether the 24-11 numbering equals the ledger's (see P11-Q1).
-- Owner: the plan owner. Ruling: none yet.
+- Owner: the plan owner. Ruling: the owner 28-11 ~11:00, on the question, reply "keep at stage 0 (recommended)" (relayed by the coordination lead, then the Head 13:12): the 7 old-merged Active Sprint rows stay at stage 0; P11-03 stands (option a; the recommendation above is superseded by this ruling).
 
 ## Cut from the plan (design, "Not in Bifrost 2.0")
 Engine shadow run and cutover rehearsal (the P8 D8 release-cut rehearsal with a non-v tag is the one exception, ruling 27-11: it writes a real `rehearsal-<n>` ref and a real draft release, only publish is blocked, no done.json tick by the builder); nightly mutation sweeps and oracle; hostile tests on every read; the Mac 10-times repeat job; done-checks by hand for split rows; a second release suite on the cut commit; Argos screenshots; Python 3.9 test shards; Tests on every push to main.

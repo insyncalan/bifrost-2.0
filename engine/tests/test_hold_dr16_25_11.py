@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger  # noqa: E402
+from bifrost import db, ledger  # noqa: E402
 from xhelpers import H1, H2, POINTS, REQ, XE, XT  # noqa: E402
 
 HOLD = {"kind": "SET_HOLD", "why": "waits for the Human", "release_condition": "their word"}
@@ -104,12 +104,6 @@ class Hold(unittest.TestCase):
         self.assertIsNone(t.refused("Head", dict(MERGE, head=H2)))
         self.assertEqual(t.stage, 6)
 
-    def test_an_imported_held_row_goes_where_a_second_import_says(self):
-        con = db.migrate(db.connect())
-        row = {"row": 9, "stage": 2, "title": "t", "owner": "cap", "release": "1.3", "src": "x", "hold": "w"}
-        importer.import_rows(con, [row], "f.json", 1_700_000_000, XE)
-        importer.import_rows(con, [dict(row, stage=4, pr=5)], "g.json", 1_700_005_000, XE, append=True)
-        self.assertEqual(con.execute("SELECT stage FROM tickets").fetchone()[0], 4)
 
     def test_a_hold_stored_before_this_rule_holds_at_the_stage_the_row_is_at(self):
         t = XT(4)

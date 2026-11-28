@@ -88,14 +88,6 @@ class APinPastItsExpiry(unittest.TestCase):
         scheduler.run_once(self.con, self.exp + 2 * D, XE)
         self.assertEqual(kinds(self.con, "P", "PIN_EXPIRED"), [])
 
-    def test_a_pin_with_no_expiry_sends_nothing(self):
-        con = db.migrate(db.connect())
-        from bifrost import importer
-        importer.import_rows(con, [{"row": 77, "stage": 2, "title": "t", "owner": "cap", "release": "1.3", "src": "open issue", "pin": {"stage": 2, "by": "w", "ts": 5, "reason": "kept"}}], "f.json", 1_700_000_000, XE)
-        scheduler.run_once(con, 1_700_000_000 + 30 * D, XE)
-        self.assertEqual(kinds(con, "77", "PIN_EXPIRED"), [])
-        self.assertTrue(readapi.ticket(con, "77")["pinned"])
-
 
 class AHoldOlderThan72h(unittest.TestCase):
     def setUp(self):

@@ -102,6 +102,13 @@ class Seed(unittest.TestCase):
         self.assertEqual(run([self.src, "--ledger", self.db, "--apply"])[0], 0)
         self.assertEqual({t: r["stage"] for t, r in self.tickets().items()}, {"2001": "1", "2002": "4", "2003": "4", "2004": "5", "2005": "6"})
 
+    def test_a_release_with_no_dot_is_not_a_real_release(self):
+        rows = [{"row": 2001, "stage": 2, "release": "1"}, {"row": 2002, "stage": 2, "release": "13"}, {"row": 2003, "stage": 2, "release": "1.3"}]
+        todo, same, skipped = seed.plan(rows, {})
+        self.assertEqual([t[0] for t in todo], ["2003"])
+        self.assertEqual([s[0] for s in skipped], ["2001", "2002"])
+        self.assertIn("release '1' is not a real release", skipped[0][1])
+
     def test_4d_an_event_the_gateway_refuses_is_listed_and_the_exit_is_1(self):
         out = io.StringIO()
         code = seed.main([self.src, "--ledger", self.db, "--apply"], out=lambda x: out.write(x + "\n"), now=lambda: 0)      # ts 0 is not a valid event time: every event is refused

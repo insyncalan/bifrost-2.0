@@ -53,6 +53,17 @@ class K4(Seeded):
         self.assertEqual([(h["event"], h["actor"], h["time"]) for h in got],
                          [("MERGE_DEQUEUED", "mergify[bot]", "2026-11-27 01:59:20 +04:00"), ("MERGE_INTERRUPTED", "dume-bot", "2026-11-27 01:59:30 +04:00")])
 
+    def test_d9_a_hold_set_beside_the_merge_events_is_in_the_same_history(self):
+        self.event("1", "MERGE_DEQUEUED", "mergify[bot]", NOW + 60, pr=5, dequeue_code="X")
+        self.event("1", "HOLD_SET", "Wanda", NOW + 65, reason="w")
+        self.event("1", "MERGE_INTERRUPTED", "dume-bot", NOW + 70, pr=5)
+        got = [h for h in self.hist() if h["event"] in ("MERGE_DEQUEUED", "HOLD_SET", "MERGE_INTERRUPTED")]
+        self.assertEqual([(h["event"], h["actor"], h["time"]) for h in got],
+                         [("MERGE_DEQUEUED", "mergify[bot]", "2026-11-27 01:59:20 +04:00"),
+                          ("HOLD_SET", "Wanda", "2026-11-27 01:59:25 +04:00"),
+                          ("MERGE_INTERRUPTED", "dume-bot", "2026-11-27 01:59:30 +04:00")])
+        self.assertEqual((got[1]["from"], got[1]["to"]), ("active", "hold"))
+
     def test_d10_every_hold_entry_of_several_tickets_carries_actor_time_from_and_to(self):
         for t in ("2", "3"):
             self.ticket(t)

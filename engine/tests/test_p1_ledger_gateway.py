@@ -324,6 +324,15 @@ class D8Outbox(Case):
         self.assertEqual(len(self.gw.watch()), 1)
         self.assertEqual(len(self.alerts), 2)
 
+    def test_outbox_an_item_waiting_exactly_15_minutes_does_not_alert_and_one_second_more_does(self):
+        self.queued(15 * MIN)
+        self.assertEqual(self.gw.watch(), [])
+        self.assertEqual(self.alerts, [])
+        self.queued(15 * MIN + 1)
+        lines = self.gw.watch()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertRegex(lines[0], r"outbox: 1 of 2 waiting more than 15 min")
+
     def test_outbox_the_inbox_is_watched_the_same_way(self):
         e = env(sid="in-1", source="github")
         del e["seq"]

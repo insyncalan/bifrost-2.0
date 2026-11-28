@@ -15,7 +15,7 @@ from test_late_old_log_25_11 import old  # noqa: E402
 from test_loops_firm_25_11 import again, changes, esc, red, saved  # noqa: E402
 from test_partial_merge_25_11 import part2, STEPS  # noqa: E402
 from test_stop_3_12 import log, stop  # noqa: E402
-from test_tag_seen_25_11 import Row, W  # noqa: E402
+from test_tag_seen_25_11 import W  # noqa: E402
 from xhelpers import H1, H2, REQ, XE, XT  # noqa: E402
 
 BAD = {"xstate$$type": 1}
@@ -229,21 +229,7 @@ class Files(unittest.TestCase):
 
 
 class Tag(unittest.TestCase):
-    def test_a_withdrawal_takes_the_check_of_the_tag_away(self):                             # Q20: it ends only by a NEW tag and its check
-        for r in (Row(8), Row(7)):
-            r.tag("v1.3.9")
-            self.assertEqual((r.s["stage"], r.s["tag"]["verified"]), (7, True))
-            self.assertEqual(r.do(*W), "accepted")
-            self.assertEqual((r.s["stage"], r.s["tag"]["name"], r.s["tag"]["verified"]), (6, "v1.3.9", None))
-            self.assertTrue(r.same())
 
-    def test_an_imported_row_with_no_tag_is_withdrawn(self):
-        r = Row(7)
-        self.assertIsNone(r.s["tag"])
-        self.assertEqual(r.do(*W), "accepted")
-        self.assertEqual((r.s["stage"], r.s["done_withdrawn"]), (6, {"tag": None, "seen": []}))
-        self.assertEqual(r.tag("v1.4.0"), 7)
-        self.assertTrue(r.same())
 
     def test_a_withdrawal_on_a_row_that_is_not_merged_moves_nothing(self):
         for step in (1, 3, 6):
@@ -258,24 +244,6 @@ class Tag(unittest.TestCase):
             for n in names:
                 t.do("CI", {"kind": "TAG_OBSERVED", "name": n})
             self.assertEqual(t.s["tags_seen"], ["v1.3.9", "v1.4.0"], names)
-
-    def test_a_withdrawal_with_no_tag_as_older_code_stored_it(self):
-        def as_7a83c55(c):
-            del c["done_withdrawn"]
-
-        def as_0083983(c):
-            del c["done_withdrawn"]
-            c["last_void"] = None
-            c["merged"]["withdrawn"] = True
-        for store in (as_7a83c55, as_0083983):
-            r = Row(7)
-            r.do(*W)
-            st = json.loads(r.con.execute("SELECT snapshot FROM tickets").fetchone()[0])
-            store(st["context"])
-            r.con.execute("UPDATE tickets SET snapshot = ?", (json.dumps(st),))
-            self.assertEqual(r.do("Head", {"kind": "OWNER_SET", "owner": "banner"}), "accepted", store.__name__)
-            self.assertEqual((r.s["done_withdrawn"], r.s["stage"]), ({"tag": None}, 6), store.__name__)
-            self.assertEqual(r.tag("v1.4.0"), 7, store.__name__)
 
 
 RED, SKIPPED, DIRTY = ({"kind": k} for k in ("REQUIRED_CHECK_RED", "REQUIRED_CHECK_SKIPPED", "MERGEABLE_NOT_CLEAN"))

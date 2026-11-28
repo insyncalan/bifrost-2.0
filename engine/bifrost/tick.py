@@ -35,7 +35,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import build, dume, merge_path, qa, queue_again, queue_label, rework_alerts_step, rework_submit_step, sweep
+from . import build, dume, engine_gate, merge_path, qa, queue_again, queue_label, rework_alerts_step, rework_submit_step, sweep
 
 USAGE = "usage: python3 -m bifrost.tick <ledger file> --repo CLONE --bundles FOLDER [--tests FILE] [--facts FOLDER [--pre-ci FOLDER]] [--orders FOLDER] [--feeds FOLDER] [--gh-repo OWNER/NAME] [--now SECONDS]"
 
@@ -53,7 +53,7 @@ def _quiet(fn, args):
 
 
 def take_in(ledger, now):
-    gw = dume.Gateway(ledger, now=lambda: now)
+    gw = dume.Gateway(ledger, now=lambda: now, decide=engine_gate.decide)
     try:
         res = gw.replay()
     finally:

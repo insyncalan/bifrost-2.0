@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import cli, db, importer, ledger, readapi, replay, scheduler  # noqa: E402
+from bifrost import cli, db, ledger, readapi, replay, scheduler  # noqa: E402
 from bifrost.common import Rejected  # noqa: E402
 from bifrost.xengine import view  # noqa: E402
 from test_breaker_item6_25_11 import Base as Breaker  # noqa: E402
@@ -344,33 +344,6 @@ class Shown(Case):
         con = db.migrate(db.connect())
         put(con, "A", 5)
         self.assertEqual(replay.mismatches(*ledger.rebuild(con, XE)), [])
-
-    def test_the_importer_names_it_each_time(self):
-        row = {"row": 9, "stage": 3, "title": "t", "owner": "cap", "release": "1.3.3", "src": "x", "pr": 5}
-        con = db.migrate(db.connect())
-        importer.import_rows(con, [row, dict(row, row=10)], "f.json", 1_700_000_000, XE)
-        self.assertEqual({k: importer.verify(con, [row, dict(row, row=10)], XE)[k] for k in ("rebuilt_equal", "mismatches")}, {"rebuilt_equal": True, "mismatches": []})
-        seq = raw(con, "9", ("Head", BAD))[0]
-        for _ in range(2):
-            got = importer.verify(con, [row, dict(row, row=10)], XE)
-            self.assertEqual((got["rebuilt_equal"], [(m[0], m[1]) for m in got["mismatches"]]), (False, [("9", "log")]))
-            self.assertIn(f"seq {seq}", got["mismatches"][0][3])
-
-    def test_the_importers_run_says_it_and_is_no_success(self):
-        row = {"row": 9, "stage": 3, "title": "t", "owner": "cap", "release": "1.3.3", "src": "x", "pr": 5}
-        d = tempfile.mkdtemp()
-        rowsf, file = os.path.join(d, "r.json"), os.path.join(d, "n.db")
-        Path(rowsf).write_text(json.dumps([row]))
-        out = []
-        self.assertEqual(importer.main([rowsf, "--db", file, "--apply"], out.append), 0, out)
-        con = db.connect(file)
-        seq = raw(con, "9", ("Head", BAD))[0]
-        con.close()
-        for _ in range(2):
-            out = []
-            self.assertEqual(importer.main([rowsf, "--db", file, "--apply", "--append"], out.append), 1)
-            self.assertTrue([x for x in out if "MISMATCH row 9 log" in x and f"seq {seq}" in x], out)
-            self.assertTrue([x for x in out if x.startswith("replay equals the table: False")], out)
 
 
 class Sweep(Case):

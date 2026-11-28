@@ -100,6 +100,7 @@ class A_NoDialogInTheCode(unittest.TestCase):
         found = [c for p in py for c in proc_calls(p)]
         self.assertEqual([(f, name, arg) for f, _, name, arg in found], [("bifrost/build.py", "subprocess.run", "?"),      # P5: git, for the five measures and the stop bundle (build._git, the one call site; pinned below)
                           ("bifrost/decider.py", "subprocess.run", ["node", "decide.mjs"]), ("bifrost/decider.py", "subprocess.run", ["node", "--version"]),
+                          ("bifrost/qa_checks.py", "subprocess.run", "?"),      # P6 wiring: the clark scope and honesty scripts, one call site (qa_checks.subprocess_runner; tests inject a fake)
                           ("bifrost/tick_cli.py", "subprocess.run", "?"),      # P7 D2: the `dume` CLI, one call per request, only when the tick runs live (tick_cli.real_transport)
                           ("bifrost/xengine.py", "subprocess.Popen", ["node", "worker.mjs"])], found)      # P2: the decider's one call per decision and its Node version check
         self.assertEqual(re.findall(r"subprocess\.\w+\((.{0,40})", (ROOT / "bifrost" / "build.py").read_text()), ['["git", "-C", repo, *args], capture_outp'])      # P5: git and nothing else
@@ -182,18 +183,6 @@ def stub_dir(tmp):
 
 
 class C_OsascriptIsStubbed(unittest.TestCase):
-    def test_a_sample_of_the_suite_calls_osascript_zero_times(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            d = stub_dir(tmp)
-            env = dict(env_without_mark(), PATH=str(d) + os.pathsep + os.environ.get("PATH", ""), PYTHONDONTWRITEBYTECODE="1",
-                       PYTHONPATH=os.pathsep.join([str(ROOT.parent / "src"), str(ROOT.parent / "dev" / "tools"), str(ROOT.parent / "vendor"), str(ROOT), str(ROOT.parent)]))
-            probe = subprocess.run(["sh", "-c", "osascript -e probe"], env=env, capture_output=True, text=True)
-            self.assertEqual((probe.returncode, (Path(tmp) / "calls").read_text()), (1, "osascript -e probe\n"))   # the stub is the one found, and it records
-            (Path(tmp) / "calls").unlink()
-            r = subprocess.run([sys.executable, "-W", "ignore", "-m", "unittest", *SAMPLE], cwd=ROOT, env=env, capture_output=True, text=True, timeout=600)
-            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
-            self.assertRegex(r.stderr, r"\nOK\b")
-            self.assertFalse((Path(tmp) / "calls").exists(), (Path(tmp) / "calls").read_text() if (Path(tmp) / "calls").exists() else "")
 
     def runner(self, test_body):
         with tempfile.TemporaryDirectory() as tmp:

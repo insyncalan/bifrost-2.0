@@ -71,24 +71,28 @@ class Collector:
         self.drafts = {}           # (PR, head) -> times converted back to draft
         self.checks = {}           # head sha -> check name -> newest result (dict)
         self.draft_of = {}         # draft PR number (Mergify merge queue) -> the PR number it tests
+        self.pr_files = {}         # PR number -> the PR's file list, when a read gave it (pull_request.pr_files); the MERGE_FAILED body carries it
+        self.fixes = set()         # (ticket, fixed head) already recorded as REWORK_FIX_RECORDED
         self.pr_head = {}          # PR number -> the newest head sha seen for it (a Mergify comment does not name the head)
 
     # ---- state for the store to keep ----
     def state(self):
-        return {"seen": sorted(self.seen), "pr_row": dict(self.pr_row), "branch_row": dict(self.branch_row), "checks": self.checks, "drafts": [[n, h, c] for (n, h), c in sorted(self.drafts.items())], "pr_head": dict(self.pr_head), "draft_of": dict(self.draft_of)}
+        return {"seen": sorted(self.seen), "pr_row": dict(self.pr_row), "branch_row": dict(self.branch_row), "checks": self.checks, "drafts": [[n, h, c] for (n, h), c in sorted(self.drafts.items())], "pr_head": dict(self.pr_head), "draft_of": dict(self.draft_of), "pr_files": dict(self.pr_files), "fixes": sorted(self.fixes)}
 
     def load_state(self, s):
         self.seen, self.pr_row, self.branch_row, self.checks = set(s["seen"]), dict(s["pr_row"]), dict(s["branch_row"]), s["checks"]
         self.drafts = {(n, h): c for n, h, c in s.get("drafts", [])}
         self.pr_head = {int(k): v for k, v in s.get("pr_head", {}).items()}      # a saved json has text keys
         self.draft_of = {int(k): v for k, v in s.get("draft_of", {}).items()}
+        self.pr_files = {int(k): v for k, v in s.get("pr_files", {}).items()}
+        self.fixes = {tuple(x) for x in s.get("fixes", [])}
 
     def current_checks(self, head):
         return dict(self.checks.get(head, {}))
 
     # ---- input ----
     def ingest(self, item):
-        h = {"pull_request": self._pr, "check_run": self._check, "push": self._push, "issues": self._issue, "release": self._release, "issue_comment": self._comment}.get(item.get("event"))
+        h = {"pull_request": self._pr, "check_run": self._check, "push": self._push, "issues": self._issue, "release": self._release, "issue_comment": self._comment, "rework_fix": self._rework_fix}.get(item.get("event"))
         if h:
             h(item.get("payload") or {})
 
@@ -112,6 +116,12 @@ class Collector:
         t = self.pr_row.get(pr_number) or self.branch_row.get(branch) or _row_from(branch, *texts)
         return t
 
+    def _files_of(self, n):
+        """The PR's files for a line that can become a MERGE_FAILED: pr_files (None = not read) and, when not read, files_request: the recorded request for the read to add (pulls/N/files, given
+        back as pull_request.pr_files). A request on the line, never a live call."""
+        f = self.pr_files.get(n)
+        return {"pr_files": f} if f is not None else {"pr_files": None, "files_request": "pulls/%s/files" % n}
+
     # ---- pull requests: ready, merge, revert ----
     def _pr(self, p):
         pr, act = p.get("pull_request") or {}, p.get("action")
@@ -123,16 +133,28 @@ class Collector:
             self.pr_row[n] = own
             self.branch_row[branch] = own
         draft = _DRAFT_TITLE.match(title or "") if (branch or "").startswith("mergify/merge-queue/") else None
+        seen_head = self.pr_head.get(n)      # the head before this event moves it (the fallback for previous_head)
         if draft and n:
             self.draft_of[n] = int(draft.group(1))      # a draft is not a ticket PR: its head says nothing about the PR it tests
         elif n and head:
             self.pr_head[n] = head
         sender = (p.get("sender") or {}).get("login")
+        files = shaped(None, pr.get("pr_files"), None, None)["files"]
+        if n and files is not None:
+            self.pr_files[n] = files      # a read that gave the PR's files; a later read without them leaves them as they were
         if (pr.get("state") == "open" and pr.get("mergeable_state") == "dirty" and not pr.get("merged")
                 and any(l.get("name") == QUEUE_LABEL for l in pr.get("labels") or [])):
             # a queued PR that no longer merges cleanly: one fact per PR + head (a later read of the same head adds nothing)
             self._put("pr:%s:conflict:%s" % (n, head), "MERGE_CONFLICT", ticket=self._row(n, branch, title), head_sha=head, actor=sender,
-                      time=dubai(pr.get("updated_at")), result="fail", evidence=pr.get("html_url"), pr=n)
+                      time=dubai(pr.get("updated_at")), result="fail", evidence=pr.get("html_url"), pr=n, **self._files_of(n))
+        if act == "synchronize" and not draft and type(n) is int and n > 0 and _fact(head, "sha"):
+            # P9a-12: the PR's head moved. One fact per (PR, new head), so the live event and the catch-up read are one event. No row, no fact. previous_head: the payload's
+            # `before`, else the head seen before this event (never the new head itself), else None. forced: only when the payload says so (a synchronize has no such field: false).
+            ticket = self._row(n, branch, title)
+            before = _fact(p.get("before"), "sha") or (seen_head if seen_head != head else None)
+            if ticket:
+                self._put("pr:%s:head:%s" % (n, head), "PR_HEAD_CHANGED", ticket=ticket, head_sha=head, actor=sender, time=dubai(pr.get("updated_at")), evidence=pr.get("html_url"),
+                          pr=n, previous_head=_fact(before, "sha"), forced=p.get("forced") is True)
         if act == "ready_for_review":
             # key on the fact: PR + head + the ready time when named (timeline event), else PR + head + how many times it went back to draft (never updated_at,
             # which a later read of the same PR moves)
@@ -184,9 +206,11 @@ class Collector:
         fin = c.get("completed_at")
         cur = self.checks.setdefault(head, {}).get(name)
         stale = bool(cur) and (cur["finished_utc"], cur["run_id"]) > (fin, run)
+        res = _result(c.get("conclusion"))
         e = self._put("check_run:%s" % run, "MERGIFY_RESULT" if mergify else "CI_RESULT", ticket=self._row(n, branch), head_sha=head,
-                      actor=(p.get("sender") or {}).get("login"), time=dubai(fin), result=_result(c.get("conclusion")), evidence=c.get("html_url"),
-                      run_id=run, check=name, finished_at=dubai(fin), finished_utc=fin, stale=stale, pr=n, queue_pr=self.draft_of.get(n))
+                      actor=(p.get("sender") or {}).get("login"), time=dubai(fin), result=res, evidence=c.get("html_url"),
+                      run_id=run, check=name, finished_at=dubai(fin), finished_utc=fin, stale=stale, pr=n, queue_pr=self.draft_of.get(n),
+                      **(self._files_of(n) if n and res == "fail" else {}))      # a red run can become MERGE_FAILED: it carries the PR's files like the conflict and dequeue lines
         if e and not stale and e["result"] != "not checked":   # a cancelled or skipped run (superseded, rule 21) never replaces an earlier result
             self.checks[head][name] = dict(run_id=run, result=e["result"], finished_at=e["finished_at"], finished_utc=fin)
 
@@ -209,7 +233,18 @@ class Collector:
             why = pay.get("dequeue_reason") if isinstance(pay.get("dequeue_reason"), dict) else {}
             self._put("pr:%s:dequeued:%s:%s" % (n, pay.get("queued_at"), pay["left_at"]), "MERGE_DEQUEUED", ticket=self._row(n, None, i.get("title")), head_sha=self.pr_head.get(n),
                       actor=MERGIFY_BOT, time=dubai(pay["left_at"]), evidence=c.get("html_url"), pr=n, queued_at=pay.get("queued_at"), left_at=pay["left_at"],
-                      dequeue_code=why.get("code"), dequeue_checks=why.get("checks"))
+                      dequeue_code=why.get("code"), dequeue_checks=why.get("checks"), **self._files_of(n))
+
+    # ---- a recorded fix in Rework (P7-06): the facts the ledger's REWORK_FIX_RECORDED event is made of ----
+    def _rework_fix(self, p):
+        """payload: ticket, pr, fixed_head, fix_files, proofs, read_head, recorded_at. One fact per (ticket, fixed head): a repeat is dropped. A record without a whole read_head is not emitted and takes no key (P7-06b ruling 27-11), so a later whole record of the same fix is kept; github_lines.envelope refuses a line that is not whole too.
+        Whether the ticket is in Rework is not known here: the rework submit step needs the ticket's MERGE_FAILED and records NOT CHECKED without one."""
+        t, head, read = p.get("ticket"), _fact(p.get("fixed_head"), "sha"), _fact(p.get("read_head"), "sha")
+        if type(t) not in (str, int) or not str(t).strip() or not head or not read or (str(t).strip(), head) in self.fixes:
+            return
+        self.fixes.add((str(t).strip(), head))
+        self._put("rework-fix:%s:%s" % (str(t).strip(), head), "REWORK_FIX_RECORDED", ticket=str(t).strip(), head_sha=head, actor=p.get("actor") or "dume-bot", time=dubai(p.get("recorded_at")) if p.get("recorded_at") else None,
+                  result="pass", pr=p.get("pr"), fixed_head=head, fix_files=p.get("fix_files"), proofs=p.get("proofs"), read_head=read)
 
     # ---- plan issues (Keeper duty 5) and releases (duty 9) ----
     def _issue(self, p):
@@ -292,13 +327,14 @@ def rest_pr_item(pr):
 def dume_pr_item(d):
     """The Dum-E pr.get detail (flat: head_sha, head_ref, labels as names, mergeable bool|None, mergeable_state) -> a webhook-shaped PR item (rest_pr_item). The state is "dirty" only
     for a read that says so itself: mergeable False (GitHub: conflicts) with mergeable_state "dirty" or not given. mergeable None (GitHub still computing), a contradicting pair or a
-    detail that is not this shape is "unknown": no conflict fact (nothing guessed). Input is not modified."""
+    detail that is not this shape is "unknown": no conflict fact (nothing guessed). A read that says mergeable True with mergeable_state "clean" is "clean" (not a wait). Input is not modified."""
     d = d if isinstance(d, dict) else {}
     sha, labels = d.get("head_sha"), d.get("labels")
     ok = isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) and isinstance(labels, list) and all(isinstance(x, str) for x in labels)
     dirty = ok and d.get("mergeable") is False and d.get("mergeable_state") in ("dirty", None)
+    clean = ok and d.get("mergeable") is True and d.get("mergeable_state") == "clean"
     return rest_pr_item({"number": d.get("number"), "title": d.get("title"), "state": d.get("state"), "merged": d.get("merged") is True, "merged_at": d.get("merged_at"),
-                         "mergeable_state": "dirty" if dirty else "unknown", "updated_at": d.get("updated_at"), "html_url": d.get("html_url"),
+                         "mergeable_state": "dirty" if dirty else "clean" if clean else "unknown", "updated_at": d.get("updated_at"), "html_url": d.get("html_url"),
                          "head": {"sha": sha if ok else None, "ref": d.get("head_ref")}, "labels": [{"name": x} for x in labels] if ok else []})
 
 

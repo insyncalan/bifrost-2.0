@@ -57,6 +57,11 @@ class Feed(Base):
         self.feed([row(1001, 2)])
         self.assertEqual(self.stages(), {"1001": "2"})
 
+    def test_35_a_row_time_ahead_of_now_is_dated_now_and_one_at_now_is_kept(self):
+        self.feed([row(1, 2, ts=T0 + 1), row(2, 2, ts=T0), row(3, 2, ts=T0 - 5)], at=T0)
+        got = dict(self.gw.con.execute("SELECT ticket, ts FROM event_log"))
+        self.assertEqual(got, {"1": T0, "2": T0, "3": T0 - 5})
+
     def test_02_a_stage_change_in_the_keeper_moves_the_shadow(self):
         self.feed([row(1001, 2)])
         self.feed([row(1001, 4)], at=T0 + 3600)

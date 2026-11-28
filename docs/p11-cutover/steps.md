@@ -26,14 +26,14 @@ A1, the files: DRIFT.jsonl is the drift log of the hourly script (`docs/p9b-hour
 | B3 | Copy kept: the new ledger file AND its `.backup.jsonl`, with `dume checksum` written down; the old NATS ledger set read-only | Jarvis / Wanda |
 | B4 | Import: `python3 -m bifrost.cutover LEDGER.db active-sprint.json --apply` | builder, on the word of Wanda |
 | B5 | Checks: row count equals the list (plan Done 1); `dume rebuild` exit 0 (plan Done 2); `selfcheck`, `verify-backup` exit 0 | reader |
-| B6 | Alan's tower dashboards and the Bifrost pipeline view on the tower dashboard updated to read the new ledger (order of 27-11 15:2x, Wanda's relay of Alan); each looked at once and the count it shows checked against the ledger's own count (which page and which count: the one who names the runner writes them here before the day) | Jarvis names the runner, Wanda verifies |
+| B6 | Alan's tower dashboards and the Bifrost pipeline view on the tower dashboard updated to read the new ledger (order of 27-11 15:2x, Wanda's relay of Alan); each looked at once and the count it shows checked against the ledger's own count (which page and which count: the one who names the runner writes them here before the day); the count compare exists: `python3 engine/tools/cutover_day.py b6-count-check LEDGER.db --panel panel.json --release release.json` (dry, read-only: what each file of `views_build.py` shows against the ledger's ticket count), the look by eye at the live pages stays | Jarvis names the runner, Wanda verifies |
 | B7 | Alan signs the cutover record (plan Done 3) | Alan |
 
 ## C. Rollback (before B7; LIVE on the day, drilled in A3)
-1. Stop the clock (`bifrost.tick`, `bifrost.hourly`) so nothing writes.
+1. Stop the clock (`bifrost.tick`, `bifrost.hourly`) so nothing writes. Dry read check on a crontab saved as text and/or a pause flag file (never the real crontab): `python3 engine/tools/cutover_day.py c1-check --cron-text CRON.txt [--flag FLAG]`, exit 0 stopped, 1 still active, 2 bad argument or missing file.
 2. Put back BOTH kept files: `LEDGER.db` and `LEDGER.db.backup.jsonl`. With the ledger file alone, `verify-backup` is exit 1 ("the ledger holds N event(s), the backup M"): measured in A3.
 3. `dume checksum` equals the one written down in B3; `selfcheck`, `verify-backup`, `rebuild` exit 0.
-4. The old ledger is made writable again and Keeper's cron restored: Jarvis.
+4. The old ledger is made writable again and Keeper's cron restored: Jarvis. Dry read check: `python3 engine/tools/cutover_day.py c4-check LEDGER.db --cron-text CRON.txt --keeper-pattern TEXT` (the docs name no Keeper cron line, so the text is an argument), exit 0 writable and line active, 1 not, 2 bad argument or missing file.
 After B7 there is no rollback in this file: the new ledger is the truth and a fault is fixed forward.
 
 ## LIMIT
