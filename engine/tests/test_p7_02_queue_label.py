@@ -148,6 +148,14 @@ class P702(unittest.TestCase):
         o = self.orders()
         self.assertEqual((o[0]["head_sha"], o[0]["order_key"].endswith(H)), (H, True), o)
 
+    def test_9_the_pr_is_the_one_of_the_newest_event_by_id(self):
+        self.ready(pr=7)
+        self.put("PR_REPLACED", 4, head=H, pr=8)        # the newest event by id carries another PR: it must win
+        got = self.step()
+        self.assertEqual((got["exit"], got["orders"]), (0, 1), got)
+        o = self.orders()
+        self.assertEqual((o[0]["pr"], o[0]["request"]["target"]), (8, "8"), o)
+
 
 if __name__ == "__main__":
     unittest.main()
