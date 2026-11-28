@@ -21,7 +21,7 @@ Cron, once a minute (the lock is taken inside the tool, so a slow run never over
 
 - `<LEDGER.db>`: the live Bifrost ledger file. NOT KNOWN yet (no live Bifrost 2.0 ledger existed on 28-11); the owner of the tower decides. The file must already exist and be migrated; the feed never creates it.
 - `<STATE_DIR>`: a folder the cron user can write, for example `~/wo/state/feed` next to `~/wo/state/shadow` (the tower dir permissions are the tower lead's).
-- Files there: `feed.json` (etag, last event id, the Collector's PR-to-row map), `feed.lock`, `feed-runs.jsonl` (one JSON line per run), `feed.out`.
+- Files there: `feed.json` (etag, last event id, the Collector's PR-to-row map), `feed.lock`, `feed-runs.jsonl` (one JSON line per run), `feed.out`, `closed-by-hand.jsonl` (one line per plan issue closed by hand: ticket, actor, time, event_id, seen_ts; once each; `--closed-log` moves it; the drift check and the sweep read it daily; ruling B 28-11: no ledger state for it).
 
 ## Dum-E allow rules needed (requester `poller`)
 
