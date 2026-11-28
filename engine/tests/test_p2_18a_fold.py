@@ -1,6 +1,6 @@
 """P2-18a-7 (tests first): replay tolerance. Ruled yes (ruling of 28-11 05:49, WO-M27488): `rebuild` lets an already-accepted event through after a rule change.
 Old engine: XEngine.decide(..., fold=True), ledger.py _apply. New engine: Dum-E's Gateway.rebuild with engine_gate.decide on rules/transitions.json.
-Ruling (28-11 15:44): EVERY logged event the new rules refuse is let through on rebuild (the new engine has no door layer, engine_gate.py:17-18). The tolerated event is
+PM 16:07 28-11, reading of the 05:49 fold ruling (plan row 7 says it; also derived from engine_gate.py:17-18 and migrations/0008_ledger_gateway.sql:6-30): EVERY logged event the new rules refuse is let through on rebuild (the new engine has no door layer, engine_gate.py:17-18). The tolerated event is
 RECORDED (it stays in event_log) and the ticket KEEPS THE STATE IT HAD BEFORE it (event_log has no state column, migrations/0008_ledger_gateway.sql:6-30).
 Run: cd engine && python3 -m unittest tests.test_p2_18a_fold"""
 import json

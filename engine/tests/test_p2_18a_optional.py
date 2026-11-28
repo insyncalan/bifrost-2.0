@@ -91,6 +91,13 @@ class TestOptionalItems(unittest.TestCase):
         self.assertEqual(got["stage"], 5, "an alert must leave the row where it is")
         self.assertEqual(self.alerts(rules, T0 + 8 * H), [], "a second sweep must give no second alert for the same cut")
 
+    def test_a_released_row_gets_no_cut_alert(self):
+        """PM final 28-11 16:07: the cut alert fires at stage 5 (Merged) only, for rows not yet Released (the old trigger, scheduler.py:408, says stage >= 6)."""
+        gw, rules = self.merged_ticket_in_a_cut(), self.rules_with_cut_alert()
+        self.assertEqual(self.put(gw, "1800", "RELEASE_CHECK_PASSED", ts=T0 + 100)["status"], "accepted")
+        self.assertEqual(gw.state("1800")["stage"], 6)
+        self.assertEqual(self.alerts(rules, T0 + 6 * H), [], "a Released row must get no CUT_ALERT")
+
     def test_a_held_period_is_not_counted_toward_the_6h_of_a_cut(self):
         """PROPOSAL (the docs say only 'after 6 h'); PINS the old clock, which does take held time off the cut clock.
         Old engine, bifrost/scheduler.py:407-409 on main:
