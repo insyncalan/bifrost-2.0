@@ -38,7 +38,7 @@ class P1101ReusedImporter(unittest.TestCase):
         self.assertIn('[*] --> S0: TICKET_CREATED', diagram)
         self.assertEqual(github_lines.MOVES["TICKET_CREATED"], "TICKET_CREATED")
 
-    def test_an_imported_row_at_old_stage_0_is_one_created_event_then_the_import_event_and_sits_at_stage_0(self):
+    def test_an_imported_row_at_old_stage_0_gets_exactly_one_creation_event_first_and_sits_at_stage_0(self):
         code, con = import_copy([{"row": 5001, "stage": 0, "title": "a", "owner": "x", "release": "1.3.5"}])
         self.assertEqual(code, 0)
         kinds = [json.loads(r["event"])["kind"] for r in con.execute("SELECT event FROM events WHERE ticket='5001' ORDER BY seq")]
