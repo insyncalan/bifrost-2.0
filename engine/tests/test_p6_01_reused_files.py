@@ -57,6 +57,16 @@ class P601ReusedScripts(unittest.TestCase):
         self.assertEqual((env["event"]["check"], env["event"]["evidence"], env["event"]["run_id"]), ("ci", {"url": "https://example.invalid/run/7"}, 7))
         self.assertEqual(json.loads(json.dumps(env))["event"]["evidence"], fact["evidence"])
 
+    def test_the_ci_envelope_is_the_qa_check_result_of_the_ci_role(self):
+        """The role is the one field ci_result changes from the QA default ("Engine"): the CI line is the CI's word, not the engine's."""
+        from datetime import datetime
+        fact = {"name": "CI_RESULT", "ticket": "1712", "head_sha": A, "check": "Tests passed", "run_id": 7, "result": "pass", "finished_at": "2026-11-27T02:00:00+04:00"}
+        env = self.qa.ci_result(fact)
+        self.assertEqual({k: env[k] for k in ("ticket", "source", "source_id", "head", "actor", "role")},
+                         {"ticket": "1712", "source": "qa", "source_id": "1712:result:ci:7", "head": A, "actor": "engine", "role": "CI"})
+        self.assertEqual(env["ts"], int(datetime.fromisoformat(fact["finished_at"]).timestamp()))
+        self.assertEqual((env["event"]["kind"], env["event"]["head"]), ("QA_CHECK_RESULT", A))
+
 
 if __name__ == "__main__":
     unittest.main()
