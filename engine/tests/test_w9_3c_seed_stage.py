@@ -77,6 +77,15 @@ class SeedStage(unittest.TestCase):
             self.assertIn("old_merged", kept["109"])
             self.assertEqual(rep["moves"], 5)
 
+    def test_a_skipped_ticket_stays_at_backlog_and_is_listed(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = fixture(d)
+            code, rep = cli(d, "--skip", "101, 103", "--apply")
+            kept = dict(map(tuple, rep["kept"]))
+            self.assertIn("skipped", kept["101"] + kept["103"])
+            got, _ = stages(path)
+            self.assertEqual((got["101"], got["103"], got["102"], rep["moves"]), (0, 0, 5, 4))
+
     def test_a_ticket_that_is_not_at_backlog_is_refused_and_a_second_apply_writes_nothing(self):
         with tempfile.TemporaryDirectory() as d:
             path = fixture(d)

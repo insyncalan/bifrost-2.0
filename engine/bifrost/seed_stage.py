@@ -6,7 +6,7 @@ The true stage is the board Status of the stored project read (Dum-E: dume body 
   6 Merge ready -> 4 Ready to Merge.   7 Merged -> 5 Merged.   8 Released -> 6 Released.   The rows the old ledger had merged (old_merged in their TICKET_CREATED) stay at 0 Backlog (ruled 28-11).
 Anything that cannot be proved from a fact stays at 0 Backlog and is LISTED with its reason. A ticket whose stage is not 0 Backlog is refused. Dry run is the default: the moves are tried on a COPY of the
 ledger and counted, nothing is written; `--apply` writes, and only if the whole dry run was accepted.
-Usage: python3 -m bifrost.seed_stage --db ledger.sqlite --items items.json --ts N [--prs prs.json] [--bodies bodies.json] [--apply].
+Usage: python3 -m bifrost.seed_stage --db ledger.sqlite --items items.json --ts N [--prs prs.json] [--bodies bodies.json] [--skip T1,T2] [--apply].
 items.json = the stored project read (a list of items, or the Dum-E file whose "body" holds that list); prs.json = {"<ticket>": {"draft": true|false}}; bodies.json = {"<ticket>": "<issue body>"}.
 Exit 0 = ok, 1 = a move was refused by the engine (nothing written), 2 = bad input or nothing written."""
 import argparse
@@ -65,7 +65,7 @@ def target(ticket, status, prs, bodies):
     return None, f"board status {status!r} has no stage"
 
 
-def plan(con, items, prs, bodies):
+def plan(con, items, prs, bodies, skip=()):
     """-> (moves, kept, refused): moves = [(ticket, stage, status)], kept = [(ticket, reason)] stays at Backlog, refused = [(ticket, reason)] not at Backlog."""
     moves, kept, refused = [], [], []
     old_merged = set()
@@ -77,6 +77,8 @@ def plan(con, items, prs, bodies):
         stage = ledger.stage_of(st)[0] if st else None
         if stage != 0:
             refused.append((t, f"the ticket is at stage {stage}, not 0 Backlog"))
+        elif t in skip:
+            kept.append((t, "skipped by --skip: stays at Backlog"))
         elif t in old_merged:
             kept.append((t, "old_merged: stays at Backlog (ruled 28-11)"))
         elif t not in items:
@@ -129,6 +131,7 @@ def main(argv=None):
     a.add_argument("--ts", type=int, required=True)
     a.add_argument("--prs")
     a.add_argument("--bodies")
+    a.add_argument("--skip", default="", help="tickets to leave at Backlog, comma separated")
     a.add_argument("--apply", action="store_true")
     n = a.parse_args(argv)
     try:
@@ -136,7 +139,7 @@ def main(argv=None):
         prs = json.load(open(n.prs)) if n.prs else {}
         bodies = json.load(open(n.bodies)) if n.bodies else {}
         look = _copy(n.db)
-        moves, kept, refused = plan(look, items, prs, bodies)
+        moves, kept, refused = plan(look, items, prs, bodies, {x.strip() for x in n.skip.split(",") if x.strip()})
         dry = run(look, moves, n.ts)
     except (OSError, ValueError, sqlite3.Error) as e:
         print(json.dumps({"applied": False, "problems": [f"input: {type(e).__name__}: {e}"]}))
