@@ -134,6 +134,24 @@ def _board_result(state, env):
     return st
 
 
+_EPIC_TITLE = re.compile(r"Epic - ([1-9][0-9]*) Features (\S(?:.*\S)?)")
+
+
+def epic_split_ok(env):
+    """EPIC_SPLIT (the Dum-E op ledger.epic_split): the same checks as that op. title 'Epic - N Features <description>' (one line, max 256), parts = N distinct sub-ticket numbers
+    (positive whole numbers, at least 2), the epic row itself (the ticket) not one of them. True when the event is whole; fold writes the key only then."""
+    ev = env["event"]
+    title, parts = ev.get("title"), ev.get("parts")
+    if not isinstance(title, str) or len(title) > 256 or re.search(r"[\x00-\x1f]", title):
+        return False
+    m = _EPIC_TITLE.fullmatch(title)
+    if not m or not isinstance(parts, list) or len(parts) < 2:
+        return False
+    if not all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in parts) or len(set(parts)) != len(parts):
+        return False
+    return int(m.group(1)) == len(parts) and str(env.get("ticket")) not in {str(x) for x in parts}
+
+
 def fold(state, env):
     """The state after one event (P1's stand-in for the engine of P2): the stage the event names, the head it names, and the work-state beside the stage."""
     if env["event"].get("kind") == "BOARD_MIRRORED":
@@ -154,6 +172,8 @@ def fold(state, env):
         st["release"] = ev["release"]                           # null too: a row in work that lost its release keeps no old one
     if ev["kind"] == "SEEDED_FROM_OLD_LEDGER":
         st["seed"] = {"title": ev.get("title") or "", "owner": ev.get("owner") or "", **({"pr": ev["pr"]} if "pr" in ev else {})}      # pr only when the event names it (null too): a ledger seeded before the pr was copied has no pr key
+    if ev["kind"] == "EPIC_SPLIT" and "epic_split" not in st and epic_split_ok(env):
+        st["epic_split"] = {"title": ev["title"], "parts": list(ev["parts"]), **({"by": ev["by"]} if "by" in ev else {})}      # the first split of a row stays (the op never overwrites it)
     if "seed" in st or "engine" in st:                          # a seeded ticket: the shape of the state engine's own state (engine_gate refuses a state without it), computed again at every event
         st["engine"] = {"state": str(st["stage"]), "work": "hold" if st["work_state"] == "hold" else "active", "done_check_failed": False}
     return st

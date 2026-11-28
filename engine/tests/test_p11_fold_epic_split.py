@@ -108,6 +108,9 @@ class Fold(unittest.TestCase):
             "title with N zero": dict(title="Epic - 0 Features x", parts=[]),
             "title with N leading zero": dict(title="Epic - 03 Features x"),
             "title with a double space": dict(title="Epic -  3 Features x"),
+            "title with a trailing space": dict(title=TITLE + " "),
+            "title with a leading space": dict(title=" " + TITLE),
+            "title with a trailing newline": dict(title=TITLE + "\n"),
             "title with a tab": dict(title="Epic - 3 Features a\tb"),
             "title over 256 characters": dict(title=long_title),
             "title not text": dict(title=7),
@@ -141,6 +144,11 @@ class Fold(unittest.TestCase):
     def test_a_non_numeric_ticket_is_not_an_epic_row_for_the_parts_check(self):
         e = split(ticket="abc", parts=[1, 2, 3])
         self.assertEqual(replay([created("abc"), e])["epic_split"]["parts"], [1, 2, 3])
+        self.assertTrue(dume.epic_split_ok(e))
+
+    def test_two_parts_is_the_smallest_whole_split(self):
+        e = split(title="Epic - 2 Features two parts", parts=[1801, 1802])
+        self.assertEqual(replay([created(), e])["epic_split"], {"title": "Epic - 2 Features two parts", "parts": [1801, 1802]})
         self.assertTrue(dume.epic_split_ok(e))
 
     def test_the_helper_accepts_the_good_one_and_a_title_of_exactly_256(self):
