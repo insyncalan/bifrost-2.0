@@ -167,6 +167,50 @@ class FactsFromGit(unittest.TestCase):
             self.assertNotIn("named_tests", json.loads(Path(path).read_text()))
 
 
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _clone_with_one_test(tmp, body):
+    """A fresh git repo holding this repo's tracked files as origin/main, plus ONE commit that adds engine/tests/test_zz_real.py with BODY -> its path. Needs engine/xstate/node_modules in this repo (npm ci): it is linked in, never copied."""
+    import shutil
+    names = subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True, check=True).stdout.splitlines()
+    for n in names:
+        if os.path.exists(ROOT / n):
+            os.makedirs(os.path.dirname(os.path.join(tmp, n)) or tmp, exist_ok=True)
+            shutil.copy2(ROOT / n, os.path.join(tmp, n))
+    git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com"]
+    subprocess.run(git + ["init", "-q", "-b", "main"], check=True)
+    subprocess.run(git + ["add", "-A"], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "base"], check=True)
+    subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+    nm = ROOT / "engine" / "xstate" / "node_modules"
+    assert nm.is_dir(), "engine/xstate/node_modules is missing: run npm ci in engine/xstate"
+    os.symlink(nm, os.path.join(tmp, "engine", "xstate", "node_modules"))
+    Path(tmp, "engine", "tests", "test_zz_real.py").write_text(body)
+    subprocess.run(git + ["add", "engine/tests/test_zz_real.py"], check=True)       # node_modules stays untracked (.gitignore)
+    subprocess.run(git + ["commit", "-q", "-m", "one test"], check=True)
+    return tmp
+
+
+REAL_CMD = f"{sys.executable} tools/pre_ci.py {{facts}} --repo {{repo}} --no-gate"
+
+
+class RealPreCi(unittest.TestCase):
+    """The hook with the REAL tools/pre_ci.py (not a stand-in) on a branch that adds one test: GREEN means the tests changed on this branch pass, not the ticket's named tests."""
+
+    def test_a_branch_whose_changed_test_passes_is_allowed_with_nothing_said(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as st:
+            _clone_with_one_test(tmp, "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1, 1)\n")
+            self.assertEqual(h.decide({"session_id": "real1", "cwd": tmp}, REAL_CMD, st, 600), (None, None))
+
+    def test_a_branch_whose_changed_test_fails_is_blocked_naming_the_named_step(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as st:
+            _clone_with_one_test(tmp, "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_bad(self):\n        self.assertEqual(1, 2)\n")
+            reason, note = h.decide({"session_id": "real2", "cwd": tmp}, REAL_CMD, st, 600)
+            self.assertIsNone(note)
+            self.assertIn("FAIL named", reason)
+
+
 class Install(unittest.TestCase):
     def test_the_hook_is_added_once_and_other_settings_are_kept(self):
         with tempfile.TemporaryDirectory() as d:
