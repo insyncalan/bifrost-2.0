@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# QA on the QA Server, ONE command (W5-5).
+#   qa_run.sh <pr-number>                          fresh clone of the PR head, QA checks, one verdict line
+#   qa_run.sh --repo DIR --head SHA --base SHA     the same on a clone you already have (fixtures)
+# Checks (each alone, never from the PR's own copy of the checker: the script is taken from the BASE):
+#   test_honesty  tools/honesty_check.py at the base (HONESTY=path overrides), exit 0 pass, 1 fail, 2 not checked
+#   named tests   the changed engine/tests/test_*.py modules, one at a time (unittest discover, the clean base layout) through the QA Server's loadgate.sh -p 70
+# ci: PR runs read the Actions jobs of the head (ci_runs.json, ci.txt): fail = QA_FAILED ci, not finished = NOT_CHECKED ci. scope (needs a ticket spec), the read and by-eye are not run here: printed as NOT RUN, never as a pass.
+# Output: one line  QA <ref> <head8> PASS|QA_FAILED|NOT_CHECKED <failing checks>   exit 0 / 1 / 2; the result lines go to $FACTS.
+set -u
+REPO_SLUG=${BIFROST_REPO:-insyncalan/bifrost-2.0}
+RUNS=${QA_RUNS:-/home/creaite/bifrost2/qa-runs}
+FACTS=${FACTS:-$RUNS/facts}
+PR="" DIR="" HEAD="" BASE=""
+while [ $# -gt 0 ]; do case "$1" in
+  --repo) DIR=$2; shift 2;; --head) HEAD=$2; shift 2;; --base) BASE=$2; shift 2;;
+  [0-9]*) PR=$1; shift;; *) echo "usage: qa_run.sh <pr> | --repo DIR --head SHA --base SHA" >&2; exit 2;; esac; done
+if [ -n "$PR" ]; then
+  DIR=$RUNS/pr-$PR; rm -rf "$DIR"; mkdir -p "$RUNS"
+  gh repo clone "$REPO_SLUG" "$DIR" -- -q >/dev/null 2>&1 || { echo "QA $PR NOT_CHECKED clone failed"; exit 2; }
+  ( cd "$DIR" && gh pr checkout "$PR" >/dev/null 2>&1 ) || { echo "QA $PR NOT_CHECKED pr checkout failed"; exit 2; }
+  HEAD=$(git -C "$DIR" rev-parse HEAD); BASE=$(git -C "$DIR" rev-parse origin/main); REF=$PR
+else
+  [ -n "$DIR" ] && [ -n "$HEAD" ] && [ -n "$BASE" ] || { echo "usage: qa_run.sh <pr> | --repo DIR --head SHA --base SHA" >&2; exit 2; }
+  HEAD=$(git -C "$DIR" rev-parse "$HEAD") && BASE=$(git -C "$DIR" rev-parse "$BASE") || { echo "QA local NOT_CHECKED bad sha"; exit 2; }
+  REF=local
+fi
+H8=${HEAD:0:8}; mkdir -p "$FACTS"; OUT=$FACTS/$REF-$H8; mkdir -p "$OUT"
+TOOL=${HONESTY:-$OUT/honesty_check.py}
+if [ -z "${HONESTY:-}" ]; then git -C "$DIR" show "$BASE:tools/honesty_check.py" > "$TOOL" 2>/dev/null || { echo "QA $REF $H8 NOT_CHECKED no tools/honesty_check.py at the base (W5-6 not on main: set HONESTY=path)"; exit 2; }; fi
+GATE=${QA_LOADGATE:-$(cd "$(dirname "$0")" && pwd)/loadgate.sh}
+FAILED=() NOTCHK=()
+python3 "$TOOL" --repo "$DIR" --base "$BASE" --head "$HEAD" --json > "$OUT/test_honesty.json" 2>"$OUT/test_honesty.err"; c=$?
+case $c in 0) ;; 1) FAILED+=(test_honesty);; *) NOTCHK+=(test_honesty);; esac
+MODS=$(git -C "$DIR" diff --name-only --diff-filter=AM "$(git -C "$DIR" merge-base "$BASE" "$HEAD")" "$HEAD" -- 'engine/tests/test_*.py' | sed 's#engine/tests/##; s#\.py$##')
+git -C "$DIR" checkout -q "$HEAD" 2>/dev/null
+if [ -f "$DIR/engine/xstate/package-lock.json" ] && [ ! -d "$DIR/engine/xstate/node_modules" ]; then
+  ( cd "$DIR/engine/xstate" && npm ci --ignore-scripts --no-audit --no-fund ) > "$OUT/npm.log" 2>&1 || NOTCHK+=(npm_ci)
+fi
+for m in $MODS; do
+  ( cd "$DIR/engine" && bash "$GATE" -p 70 env PYTHONPATH=. python3 -m unittest discover -s tests -t tests -p "$m.py" ) > "$OUT/$m.log" 2>&1; rc=$?
+  if [ $rc -eq 75 ]; then NOTCHK+=("tests:$m"); elif [ $rc -ne 0 ]; then FAILED+=("tests:$m"); fi      # 75 = the load gate did not start it (over the gate): not checked, never a pass and never a test failure
+done
+# CI intake (PR runs only): the Actions API jobs of the newest run on this exact head -> $OUT/ci_runs.json [{name,status,conclusion}] and $OUT/ci.txt pass|fail|not_checked.
+# (the checks API is 403 for this token; the Actions API answers). Mac and mergify jobs are ignored, skipped jobs count for nothing, a job not finished = not checked.
+CI=none
+if [ -n "$PR" ]; then
+  RID=$(gh api "repos/$REPO_SLUG/actions/runs?head_sha=$HEAD" --jq '.workflow_runs[0].id' 2>/dev/null)
+  if [ -n "$RID" ] && [ "$RID" != null ] && gh api "repos/$REPO_SLUG/actions/runs/$RID/jobs" --jq '[.jobs[]|{name,status,conclusion}]' > "$OUT/ci_runs.json" 2>/dev/null; then
+    CI=$(python3 -I - "$OUT/ci_runs.json" <<'PY'
+import json, sys
+seen = []
+for r in json.load(open(sys.argv[1])):
+    n = str(r.get("name", "")).lower()
+    if "mac" in n or "mergify" in n or r.get("conclusion") == "skipped":
+        continue
+    seen.append(r.get("conclusion") if r.get("status") == "completed" else None)
+print("fail" if any(c in ("failure", "timed_out") for c in seen) else "pass" if seen and all(c == "success" for c in seen) else "not_checked")
+PY
+)
+  else CI=not_checked; fi
+  echo "$CI" > "$OUT/ci.txt"
+  case $CI in fail) FAILED+=(ci);; not_checked) NOTCHK+=(ci);; esac
+fi
+if [ ${#FAILED[@]} -gt 0 ]; then V=QA_FAILED; X=1; WHAT=${FAILED[*]}
+elif printf '%s\n' "${NOTCHK[@]:-}" | grep -qv '^note:\|^$'; then V=NOT_CHECKED; X=2; WHAT=${NOTCHK[*]}
+else V=PASS; X=0; if [ "$CI" = pass ]; then CIW="ci pass"; else CIW="CI not run (local)"; fi; WHAT="honesty ok; tests: ${MODS:-none changed} ok; $CIW; scope/read/by-eye NOT RUN here"; fi
+echo "QA $REF $H8 $V $WHAT" | tee "$OUT/verdict.txt"
+exit $X
