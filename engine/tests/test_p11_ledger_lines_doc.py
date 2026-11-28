@@ -22,6 +22,7 @@ class LedgerLines(unittest.TestCase):
             self.assertIn("NEW EMPTY Bifrost ledger file", r)
             self.assertIn("never the snapshot copy", r)
             self.assertIn("never the tower's live ledger", r)
+        self.assertIn("`cd engine && python3 -m bifrost.cutover LEDGER.db active-sprint.json --apply`", row(STEPS, "B4"))
 
     def test_b5_runs_on_a_copy_of_the_b4_file_in_both_docs(self):
         for lines in (STEPS, RUNBOOK):
@@ -54,7 +55,8 @@ class LedgerLines(unittest.TestCase):
         c7 = hit[0]
         self.assertIn("python3 -m bifrost.cutover SCRATCH.db active-sprint.json", c7)
         self.assertNotIn("LEDGER.db", c7)
-        self.assertIn("The dry run never opens the ledger", c7)
+        self.assertIn("The dry run opens the ledger read-only, never writes", c7)
+        self.assertNotIn("never opens the ledger", c7)
 
 
 if __name__ == "__main__":
