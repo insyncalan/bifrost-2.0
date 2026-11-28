@@ -147,6 +147,35 @@ class Watch(Base):
         self.assertEqual(len(calls), 2, calls)
         self.assertEqual(len(self.alerts("queue alert")), 1)
 
+    def alerts_at_age(self, age):
+        """Queue one item that has waited `age` seconds at T0, run the hourly checks with the real watch; -> the queue alert lines it sent."""
+        from bifrost import hourly_checks
+        e = env(sid=f"q-age-{age}")
+        del e["seq"]
+        dume.queue_out(self.ledger, e, T0 - age)
+        sent = []
+        gw = dume.Gateway(self.ledger, now=lambda: T0, alert=sent.append)
+        try:
+            with mock.patch.object(dume.Gateway, "replay", lambda self: None):
+                hourly_checks.run(gw, self.ledger, {}, T0, lambda o: None, say=lambda x: None)
+        finally:
+            gw.close()
+        return [x for x in sent if "queue alert" in x]
+
+    def test_h_the_rule_is_above_900_s_age_899_gives_no_alert(self):
+        self.assertEqual(self.alerts_at_age(899), [])
+
+    def test_i_exactly_900_s_gives_no_alert(self):
+        self.assertEqual(self.alerts_at_age(900), [])
+
+    def test_j_901_s_gives_the_alert(self):
+        got = self.alerts_at_age(901)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("waiting more than 15 min", got[0])
+
+    def test_k_the_threshold_constant_is_900(self):
+        self.assertEqual(dume.QUEUE_ALERT_AGE, 900)
+
 
 if __name__ == "__main__":
     unittest.main()
