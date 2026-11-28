@@ -52,7 +52,7 @@ Goal: the repo builds and tests the same way on every machine, with one Node ver
 New:
 - [ ] P0-02 .gitignore (node_modules, __pycache__).
 - [ ] P0-03 **Bifrost's own CI workflow** on Ubuntu (Python 3.x as pinned in the workflow, the pinned Node from .nvmrc, `npm ci --ignore-scripts`, run_tests.py; pinning an exact newest Python version is not done).
-- [ ] P0-04 agents never hand-run the engine suite.
+- [ ] P0-04 the builder runs the full engine suite once before the PR; Bifrost CI runs it otherwise; no other hand-runs (agents run only named modules via loadgate -p 70). Ruling: the Specialist 28-11 07:05, on the reader's read: plan line 44 wins over the design text.
 - [ ] P0-05 smoke.sh reads load on Linux and macOS and no longer names CHECKLIST.md.
 - [ ] P0-06 the 2 archive asserts and test_smoke_14 point at this repo's files.
 **New task: choose and pin one Node version** (Wanda chooses, one line to Alan): recorded in `.nvmrc` and package.json `engines`; installed on the Mac, the tower and every lead box, and used by CI.
@@ -156,7 +156,7 @@ New:
 - [ ] P12-10 the load gate does not force starts outside a release.
 - [ ] P12-11 PR size logged, never blocks.
 - [ ] P12-12 **CI:** on each PR push only the named tests (fast job first) and the affected tests, on the newest Python plus the 3.9 compile check (no 3.9 shards).
-- [ ] P12-13 the full Ubuntu suite only in Mergify's combined run.
+- [ ] P12-13 the full Ubuntu suite runs in Mergify's combined run (the merge queue) and in the nightly, on release lines, on guarded files and on request; an ordinary pull request runs the cheap path (as built).
 - [ ] P12-14 **no Tests run on push to main**.
 - [ ] P12-15 the nightly in its own concurrency group (never cancelled) refreshes shard_times.txt.
 - [ ] P12-16 a named test that flakes twice is quarantined and filed as Tech Debt - Priority.
@@ -215,10 +215,10 @@ Done boxes:
 Goal: merges only through the queue; Rework lane with limits.
 - [ ] P7-01 Reused: Mergify (approved 24-11), TOWER dume_consumer label ops.
 New:
-- [ ] P7-02 `queue` label ordered by the engine, added by Dum-E.
+- [x] P7-02 `queue` label ordered by the engine, added by Dum-E.
 - [ ] P7-03 Mergify combined CI run = the full Ubuntu suite and the scan, once (Mac non-blocking).
 - [ ] P7-04 Mergify merges exactly the sha it tested.
-- [ ] P7-05 MERGE_FAILED → Rework.
+- [x] P7-05 MERGE_FAILED → Rework.
 - [ ] P7-06 Rework touches only PR files, test-honesty again, CI on the fixed head, read of the fix diff only.
 - [ ] P7-07 FEATURE_CHANGE_NEEDED → hold until Wanda or Alan decides (back to build lead, or a new Backlog ticket).
 - [ ] P7-08 24 h → Jarvis.

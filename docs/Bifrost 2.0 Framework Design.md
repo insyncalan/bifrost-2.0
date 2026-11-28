@@ -367,7 +367,7 @@ The ledger is rebuilt. All items from the Active Sprint release start as Backlog
 ## CI housekeeping (Alan 26-11)
 - **Pre-CI** runs once per push. No `--repeat` or `--stress` loops, except on a PR that fixes a flaky test. The load gate does not force starts outside a release.
 - **The nightly** runs in its own concurrency group, so it is never cancelled, and it refreshes `shard_times.txt` so shards stay balanced.
-- **Bifrost itself** has its own CI workflow; agents never hand-run the engine suite. Code for old engine log versions is deleted (the ledger is rebuilt).
+- **Bifrost itself** has its own CI workflow; the builder runs the full engine suite once before the PR and CI runs it otherwise; no other hand-runs of the engine suite. Code for old engine log versions is deleted (the ledger is rebuilt).
 
 ## Not in Bifrost 2.0 (cut as bloat, Alan 26-11)
 Engine shadow run and cutover rehearsal (the Dum-E switch from Keeper still runs in shadow first); nightly mutation sweeps and oracle; hostile tests on every read; the Mac 10-times repeat job; done-checks by hand for split rows; a second release suite on the cut commit; Argos screenshots.
