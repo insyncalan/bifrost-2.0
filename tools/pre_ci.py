@@ -11,7 +11,7 @@ Steps (each alone; one failing never hides another):
   5 py39      every changed .py file compiles on Python 3.9 (python3.9 if the box has one, else the 3.9 grammar of the running Python; the step says which)
   6 smoke     one engine decision through decide.mjs (a new ticket goes to stage 0) and the transitions file parses
 Output: one JSON line {"head", "base", "result": "pass"|"fail"|"not_checked", "steps": {name: {"result", "why"}}, "pr_size"} (pr_size is information, never a failure).
-Exit 0 pass, 1 a step failed, 2 a step could not run (not checked is never a pass; a load gate that does not start a run, rc 75, is not checked).
+Exit 0 pass; 1 ONLY when a step failed, then a `FAIL <step>` line per failed step is printed last; 2 on any internal error or unreadable input (a traceback exits 2, never 1) or a step not checked (never a pass; a load gate that does not start a run, rc 75, is not checked). Each step prints its result line as it lands.
 LIMIT: the tools run are the ones next to this file, so run it from the BASE checkout; the scan is the small port, not the clark scan; "affected" is by file name, not by import."""
 import ast
 import json
@@ -44,7 +44,7 @@ def git(repo, *a):
 
 def tested(gate, repo, args):
     """Run a unittest command in CLONE/engine through the gate -> (rc, output); 75 = the gate did not start it."""
-    cmd = ["bash", gate, "-p", "70", "-w", "600", "--"] if gate else []
+    cmd = ["bash", gate, "-p", "70", "-w", os.environ.get("PRE_CI_WAIT", "600"), "--"] if gate else []
     env = dict(os.environ, PYTHONPATH=".")
     return run(cmd + [sys.executable, "-m", "unittest", *args], cwd=os.path.join(repo, "engine"), env=env)
 
@@ -58,9 +58,16 @@ def test_step(gate, repo, args, label):
     return step("fail", f"{label}: " + (out.splitlines() or [""])[-1])
 
 
+class Steps(dict):
+    """the results, each printed as it lands: `<step> <result> <why>`"""
+    def __setitem__(self, k, v):
+        super().__setitem__(k, v)
+        print(f"{k} {v['result']} {v['why']}".rstrip(), flush=True)
+
+
 def steps(facts, repo, gate):
     head, base = facts["head"], facts["base_sha"]
-    s = {}
+    s = Steps()
     mb = git(repo, "merge-base", base, head)
     changed = [f for f in git(repo, "diff", "--name-only", "--diff-filter=AMR", mb, head).splitlines() if f]
     # 1 scan
@@ -136,7 +143,17 @@ def _fold(parts):
 
 
 def main(argv=None):
-    argv = list(sys.argv[1:] if argv is None else argv)
+    """Exit 0 all six pass; 1 ONLY when a step failed (then a `FAIL <step>` line per failed step, LAST on stdout); 2 on any internal error, unreadable input or a step not checked."""
+    try:
+        return _main(list(sys.argv[1:] if argv is None else argv))
+    except Exception as e:      # a traceback must never read as a failed step
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        print(f"{type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+
+
+def _main(argv):
     gate, repo = os.path.join(HERE, "qa_server", "loadgate.sh"), None
     try:
         if "--repo" in argv:
@@ -161,7 +178,10 @@ def main(argv=None):
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         return 2
     res = "fail" if any(v["result"] == "fail" for v in s.values()) else "not_checked" if any(v["result"] == "not_checked" for v in s.values()) else "pass"
-    print(json.dumps({"head": facts["head"], "base": facts["base_sha"], "result": res, "steps": s, "pr_size": size}, sort_keys=True))
+    print(json.dumps({"head": facts["head"], "base": facts["base_sha"], "result": res, "steps": dict(s), "pr_size": size}, sort_keys=True))
+    for k, v in s.items():
+        if v["result"] == "fail":
+            print(f"FAIL {k}")
     return {"pass": 0, "fail": 1}.get(res, 2)
 
 
