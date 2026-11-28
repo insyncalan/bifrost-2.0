@@ -214,8 +214,13 @@
    "what": "sweep envelopes: exact key set, every source_id text, why text, waiting, made-up and stop bodies, held line clock and wording, the not-checked envelope, ticket order, the command's refusal texts",
    "command": "cd engine && python3 -m unittest tests.test_p3_03_gaps",
    "expected": "Ran 28 tests, OK, 0 failures, 0 errors",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "356998b2",
+    "at": "28-11-2026 14:46 Dubai",
+    "output": "Ran 28 tests: OK; exit 0; run alone from the worktree root by Parker (checker, not the builder)",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
@@ -422,8 +427,13 @@
    "what": "delta read on new commits: read_scope(prior_read_head, new_head, is_ancestor, base=) -> None (same head, no read), (prior, new) when the prior read is an ancestor, else (base, new) the full range",
    "command": "cd engine && python3 -m unittest tests.test_p6_05_read_scope",
    "expected": "OK, 0 failures, 0 errors, at least 1 test run",
-   "passes": false,
-   "checked": null,
+   "passes": true,
+   "checked": {
+    "head": "356998b2",
+    "at": "28-11-2026 14:46 Dubai",
+    "output": "Ran 8 tests: OK; exit 0; run alone from the worktree root by Parker (checker, not the builder)",
+    "reason": "LIMIT: this shows the named tests pass on main; it proves no more than the item's expected text says"
+   },
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
   },
   {
