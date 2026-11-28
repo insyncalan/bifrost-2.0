@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest import mock
 
-from bifrost import dume, drift_job, hourly
+from bifrost import drift, dume, drift_job, hourly
 
 try:
     from bifrost import known_reasons
@@ -150,7 +150,8 @@ class Wiring(Base):
         drift_job.run_hour(Transport({}, []), self.gw, self.log, T0, self.out.append, causes=got["board"])
         nb = [l for l in self.lines() if l.get("kind") == "not_on_board"]
         self.assertEqual([(l["ticket"], l["explained"], l["reason"]) for l in nb], [("1712", True, "not on board: lag")])
-        self.assertEqual([(o["ticket"], o["value"]) for o in self.out if o["kind"] == "BOARD_SET"], [("1712", "2 Build")])
+        direct = drift.board_vs_ledger({}, drift_job.ledger_rows(self.gw), T0, causes=got["board"])      # the order is still made (run_hour hands on none for a card with no row: its log key differs, drift_job_exact)
+        self.assertEqual([(o["ticket"], o["value"]) for o in direct["fixes"]], [("1712", "2 Build")])
 
     def test_11_run_hour_with_no_table_is_byte_for_byte_the_present_log(self):
         outs = []

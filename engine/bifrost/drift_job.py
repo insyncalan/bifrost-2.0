@@ -64,9 +64,10 @@ def summary_line(kinds):
     return "drift kinds: " + ("; ".join(f"{k} {'explained' if e else 'unexplained'} {c}" for k, e, c in kinds) or "none")
 
 
-def run_hour(transport, gw, log_path, now, emit, after_outage=False):
+def run_hour(transport, gw, log_path, now, emit, after_outage=False, causes=None):
     """One hourly check. emit(order_or_alert) takes what Dum-E must do. -> {"checked": board read ok, "github_checked", "fixed": n, "taken_in": n}.
-    after_outage: read GitHub from the beginning (the audit after any outage, once); else only the last hour."""
+    after_outage: read GitHub from the beginning (the audit after any outage, once); else only the last hour.
+    causes: {ticket: text} the proven board causes (bifrost.known_reasons), passed on to drift.board_vs_ledger."""
     hour = int(now) // HOUR
     board = transport.board()
     rows = ledger_rows(gw)
@@ -74,7 +75,7 @@ def run_hour(transport, gw, log_path, now, emit, after_outage=False):
     if board is not None and hasattr(transport, "issue_states"):
         asked = sorted(t for t in rows if t not in board)      # only the tickets with no card: a closed issue leaves the board
         states = transport.issue_states(asked) if asked else {}
-    got = drift.board_vs_ledger(board, rows, now, issue_states=states or None)
+    got = drift.board_vs_ledger(board, rows, now, causes=causes, issue_states=states or None)
     lines = [dict(l, key=l.get("key") or f"not-checked:board:{hour}", hour=hour) for l in got["log"]]
     unread = len(asked) if states is None else len([t for t in asked if t not in states])
     if unread:

@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import dume, drift_job, feed, github_lines, live_reads, merged, seed, shadow_sink
+from . import dume, drift_job, feed, github_lines, known_reasons, live_reads, merged, seed, shadow_sink
 from .collector import _DRAFT_TITLE, MAX_FILES, MERGIFY_BOT, Collector, EtagPoller, rest_pr_item
 from .merge_path import COMBINED
 
@@ -332,6 +332,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transpo
     ap.add_argument("--owner", default="insyncalan")
     ap.add_argument("--project", type=int, default=3)
     ap.add_argument("--keeper-rows", default=None, help="`ledger.py list --json` output of the old ledger, refreshed hourly by the owner (older than 2 hours = NOT CHECKED); without it the shadow compare is NOT CHECKED")
+    ap.add_argument("--known-reasons", default=None, help="the known-reasons table (default: engine/rules/known_reasons.json when it exists)")
     ap.add_argument("--feed", action="store_true", help="make the shadow ledger follow the --keeper-rows file (bifrost.feed): off by default")
     ap.add_argument("--dume-conflicts", action="store_true", help="read the mergeable state of a queued PR through Dum-E (pr.get) instead of REST pulls/N: off by default")
     ap.add_argument("--after-outage", action="store_true", help="read GitHub from the beginning, once, with no saved ETags")
@@ -361,12 +362,13 @@ def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transpo
         emit = sh.emit
         gw = dume.Gateway(a.ledger, now=lambda: int(now()), alert=emit)
         try:
-            res = drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage)
+            table = known_reasons.for_hour(a.known_reasons, a.drift_log, now())      # read once per run
+            res = drift_job.run_hour(tr, gw, a.drift_log, now(), emit, after_outage=a.after_outage, causes=table["board"])
             keeper = read_keeper_rows(a.keeper_rows, now())
             if a.feed:      # the Keeper rows file is read once more as rows; unread (None) is a NOT CHECKED line and no event
                 feed.run(gw, seed.read_rows(a.keeper_rows) if keeper is not None else None, a.drift_log, now())
             shadow = {t: r["stage"] for t, r in drift_job.ledger_rows(gw).items()}
-            known = keeper_known(shadow, a.keeper_rows, now())
+            known = dict(table["shadow"], **keeper_known(shadow, a.keeper_rows, now()))      # the Keeper-proven reasons win
             drift_job.compare_hour(shadow, keeper, a.drift_log, now(), known=known, note=SHADOW_NOTE)
             hour = int(now()) // drift_job.HOUR
             mine = [l for l in (json.loads(x) for x in open(a.drift_log, encoding="utf-8") if x.strip()) if l.get("kind") == "shadow" and l.get("hour") == hour]
