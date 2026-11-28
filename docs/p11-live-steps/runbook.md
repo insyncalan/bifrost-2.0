@@ -23,7 +23,7 @@ Source: `docs/p11-cutover/steps.md` sections B and C. Script: `engine/tools/cuto
 | B7 | The owner signs the cutover record | owner | LIVE, not scripted | nothing |
 | C2-C3 | Rollback (before B7): put back both kept files, checksum equals B3, checks exit 0 | head of delivery | `rollback-put-back` on a scratch ledger only | four lines: checksum, selfcheck, verify-backup, rebuild |
 
-Rollback order, as in steps.md section C: C1 stop the clock; C2 put back both kept files; C3 checksum equal to B3 and the checks exit 0; C4 old ledger writable and Keeper cron back. C1 and C4 are LIVE and belong to the owners of those boxes; C2 and C3 are the scripted drill.
+Rollback order, as in steps.md section C: C1 stop the clock; C2 put back both kept files; C3 checksum equal to B3 and the checks exit 0; C4 old ledger writable and Keeper cron back. C1 and C4 are LIVE and belong to the owners of those boxes; C2 and C3 are the scripted drill. Dry read checks only, on a crontab saved as text: `cutover_day.py c1-check` (tick and hourly stopped) and `cutover_day.py c4-check` (old ledger writable, Keeper cron line active); they change nothing.
 
 ## Commands (copy and paste; replace the capitals)
 ```
