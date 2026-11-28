@@ -97,6 +97,32 @@ class Submit(unittest.TestCase):
         self.assertEqual(hashlib.md5(Path(self.path).read_bytes()).hexdigest(), before)
 
 
+class FailClosed(Submit):
+    """A verdict made from nothing is never a pass: an empty or short need gives no verdict (qa.verdict) and no order (qa_submit)."""
+
+    def test_verdict_of_an_empty_or_short_need_is_none(self):
+        from bifrost import qa
+        by = {HEAD: {"ci": "pass", "scope": "pass", "test_honesty": "pass"}}
+        self.assertIsNone(qa.verdict({}, {}, HEAD))
+        self.assertIsNone(qa.verdict({}, by, HEAD))
+        for short in ({"test_honesty": True, "scope": True}, {"test_honesty": True, "scope": True, "ci": False}, {"scope": True, "ci": True}):
+            with self.subTest(need=short):
+                self.assertIsNone(qa.verdict(short, by, HEAD))
+        self.assertEqual(qa.verdict(NEED, by, HEAD), "QA_PASSED")
+
+    def test_an_order_with_no_need_or_a_short_or_non_boolean_need_is_refused_and_nothing_is_written(self):
+        n = self.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0]
+        bad = [{}, {"ci": True}, dict(NEED, ci=False), dict(NEED, scope="yes"), dict(NEED, read="no"), dict(NEED, by_eye=None), {k: v for k, v in NEED.items() if k != "scope"}]
+        for need in bad:
+            with self.subTest(need=need):
+                with self.assertRaises(ValueError):
+                    self.run_q([line("test_honesty"), line("scope"), line("ci")], need=need)
+        with self.assertRaises(ValueError):
+            self.run_q([], need={})
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0], n)
+        self.assertEqual(self.stage(), 3)
+
+
 class Command(unittest.TestCase):
     def main(self, order, *extra):
         with tempfile.TemporaryDirectory() as d:
@@ -110,6 +136,14 @@ class Command(unittest.TestCase):
                 code = q.main([op, "--db", path, *extra])
             return code, out.getvalue()
 
+    def test_an_engine_failure_or_a_conflict_is_exit_2_not_checked_never_a_traceback(self):
+        import unittest.mock
+        from bifrost.decide import EngineError
+        good = {"ticket": "T1", "need": NEED, "lines": [line("ci")]}
+        for exc in (EngineError("boom"), ledger.Conflict("another event came in")):
+            with self.subTest(exc=type(exc).__name__), unittest.mock.patch.object(q, "run", side_effect=exc):
+                self.assertEqual(self.main(good, "--apply")[0], 2)
+
     def test_exit_codes(self):
         good = {"ticket": "T1", "need": NEED, "lines": [line("test_honesty"), line("scope"), line("ci")]}
         self.assertEqual(self.main(good, "--apply")[0], 0)
@@ -118,6 +152,7 @@ class Command(unittest.TestCase):
         self.assertEqual(self.main("not json")[0], 2)
         self.assertEqual(self.main(None)[0], 2)
         self.assertEqual(self.main(dict(good, need=None), "--apply")[0], 2)
+        self.assertEqual(self.main(dict(good, need={}, lines=[]), "--apply")[0], 2)
 
 
 if __name__ == "__main__":
