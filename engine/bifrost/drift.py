@@ -65,6 +65,38 @@ def ledger_release(con, bad=None):
     return out
 
 
+def closed_by_hand(con, records=()):
+    """{ticket: {"actor", "time", "evidence"}} of the plan issues closed by hand that are still open in the ledger (stage below 5, so a ticket merged or released later is not here). Two sources:
+    ISSUE_CLOSED events in event_log (the feed submits them as a github_fact: recorded, no state change), and `records` (the feed's closed-by-hand.jsonl lines {ticket, actor, time, evidence}).
+    A record that is not a dict with a ticket the ledger knows is left out. This is THE list the 4 h sweep must skip (engine/rules/sweep.json "skip") and drift only explains."""
+    known = {r["ticket"]: r["stage"] for r in con.execute("SELECT ticket, stage FROM ticket_state")}
+    out = {}
+    for r in con.execute("SELECT ticket, actor, time_dubai, evidence FROM event_log WHERE kind = 'ISSUE_CLOSED' ORDER BY seq"):
+        out[r["ticket"]] = {"actor": r["actor"], "time": r["time_dubai"], "evidence": r["evidence"]}
+    for rec in records or ():
+        if isinstance(rec, dict) and isinstance(rec.get("ticket"), str) and rec["ticket"] not in out:
+            out[rec["ticket"]] = {"actor": rec.get("actor"), "time": rec.get("time"), "evidence": rec.get("evidence")}
+    return {t: v for t, v in sorted(out.items()) if t in known and known[t] < 5}
+
+
+def read_closed_log(path):
+    """The feed's closed-by-hand.jsonl -> a list of its readable lines (a line that is not a JSON object is skipped), or None when the file cannot be read: None is 'not read', never 'no closes'."""
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    out = []
+    for ln in lines:
+        try:
+            rec = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
+
+
 def compare_release(want, board):
     """-> [{"ticket", "ledger", "board", "kind": "release_fix"}] for a ticket whose board Release (normalised) is not the ledger's. Entries without a readable release are the caller's not_checked."""
     return [{"ticket": t, "ledger": r, "board": norm_release(board[t].get("release")), "kind": "release_fix"} for t, r in sorted(want.items())
@@ -82,8 +114,8 @@ def compare(want, board):
     return out
 
 
-def run_daily(con, board, github_events, day, now):
-    """One run a day. board: {ticket: {"status": text}} or None; github_events: the envelopes GitHub holds (list) or None; day: 'YYYY-MM-DD' (Dubai).
+def run_daily(con, board, github_events, day, now, closed=None):
+    """One run a day. closed: the feed's closed-by-hand lines (list) or None. board: {ticket: {"status": text}} or None; github_events: the envelopes GitHub holds (list) or None; day: 'YYYY-MM-DD' (Dubai).
     -> {"board": "checked"|"not checked", "diffs": [...], "orders": n, "github": "checked"|"not checked", "taken_in": [event ids], "alerts": [{"to": [roles], "event_id"}], "not_checked": [{"item", "why"}]}.
     The same day twice orders and takes in nothing twice."""
     out = {"board": "not checked", "diffs": [], "orders": 0, "github": "not checked", "taken_in": [], "alerts": [], "not_checked": []}
@@ -103,8 +135,11 @@ def run_daily(con, board, github_events, day, now):
                 out["not_checked"].append({"item": str(t), "why": "the board entry has no readable Release"})
         skip = {x["item"] for x in out["not_checked"]}      # a not-checked ticket gets no order and no listing as a difference
         board = {t: b for t, b in board.items() if isinstance(b, dict) and isinstance(b.get("status"), str) and t not in skip}
-        out["board"], out["diffs"] = "checked", compare({t: v for t, v in want.items() if t not in skip}, board)
-        out["diffs"] += compare_release({t: v for t, v in want_rel.items() if t not in skip}, board)
+        hand = {t: v for t, v in closed_by_hand(con, closed).items() if t not in skip}      # closed by hand: explained, never ordered
+        board_c = {t: b for t, b in board.items() if t not in hand}
+        out["board"], out["diffs"] = "checked", compare({t: v for t, v in want.items() if t not in skip and t not in hand}, board_c)
+        out["diffs"] += compare_release({t: v for t, v in want_rel.items() if t not in skip and t not in hand}, board_c)
+        out["diffs"] += [{"ticket": t, "ledger": want.get(t), "board": (board.get(t) or {}).get("status"), "kind": "closed_by_hand", **v} for t, v in hand.items()]
         for d in out["diffs"]:
             if d["kind"] in ("fix", "release_fix"):
                 field = "status" if d["kind"] == "fix" else "release"
