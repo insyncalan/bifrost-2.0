@@ -249,7 +249,7 @@ New:
 - [ ] P7-10 Mergify config in clark is a guarded file: Alan's go needed.
 Done boxes:
 - [x] P7-11 Done 1 (done.json D1): on a test repo: green PR merged by Mergify at the tested sha, MERGED recorded with the merge sha
-- [ ] P7-12 Done 2 (done.json D2): conflict → Rework
+- [x] P7-12 Done 2 (done.json D2): conflict → Rework
 - [x] P7-13 Done 3 (done.json D3): a fix touching a new file → refused.
 
 ## P8 Release automation and release check (CP) · M · Builder Parker · reader/tester Stark · needs: P7 (P9a for live)
