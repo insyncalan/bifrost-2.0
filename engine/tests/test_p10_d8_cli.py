@@ -133,6 +133,74 @@ class P10D8Cli(unittest.TestCase):
         self.assertIn("older than 600 s", first)
         self.assertEqual(p.stdout.splitlines()[1].split()[:2], ["panel", "OK"])
 
+    def side(self, *extra):
+        self.build()
+        old = os.path.join(self.tmp.name, "old_release.json")
+        with open(os.path.join(self.out, "release.json")) as f:
+            doc = f.read()
+        with open(old, "w") as f:
+            f.write(doc)
+        return self.run_script(BUILD, "--db", self.db, "--out", self.out, "--side-by-side", old, *extra)
+
+    def test_build_required_option_lands_in_panel_json(self):
+        p = self.run_script(BUILD, "--db", self.db, "--out", self.out, "--required", "nocards,Tests passed")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        with open(os.path.join(self.out, "panel.json")) as f:
+            self.assertEqual(json.load(f)["required"], ["nocards", "Tests passed"])
+
+    def test_build_without_required_leaves_panel_required_empty(self):
+        self.build()
+        with open(os.path.join(self.out, "panel.json")) as f:
+            self.assertEqual(json.load(f)["required"], [])
+
+    def test_build_side_by_side_prints_one_same_line_per_row_and_the_by_design_header(self):
+        p = self.side()
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        lines = p.stdout.splitlines()
+        self.assertEqual(lines[0], "views_build: %d rows written to %s" % (self.rows(), self.out))
+        rows = [l for l in lines[1:] if l.split()[1:2] == ["same"]]
+        self.assertGreater(len(rows), 0)
+        self.assertEqual([l.split()[0] for l in rows], sorted((l.split()[0] for l in rows), key=int))
+        self.assertTrue(lines[-1].endswith(":"), p.stdout)
+        self.assertEqual(len(lines), 1 + len(rows) + 1)
+
+    def test_build_without_side_by_side_prints_only_the_rows_written_line(self):
+        p = self.build()
+        self.assertEqual(len(p.stdout.splitlines()), 1)
+
+    def test_build_side_by_side_default_rows_prints_all_six_ledger_tickets(self):
+        p = self.side()
+        self.assertEqual(len([l for l in p.stdout.splitlines() if " same" in l]), 6, p.stdout)
+
+    def test_build_side_by_side_rows_option_limits_the_lines(self):
+        p = self.side("--rows", "2")
+        self.assertEqual(len([l for l in p.stdout.splitlines() if " same" in l]), 2, p.stdout)
+
+    def test_check_without_db_or_views_prints_usage_and_exits_1(self):
+        p = self.run_script(CHECK, "--db", self.db)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(p.stdout, "usage: views_check.py --db LEDGER.db --views DIR\n")
+
+    def test_check_exits_1_and_prints_fail_missing_for_an_absent_view_file(self):
+        self.build()
+        os.remove(os.path.join(self.out, "panel.json"))
+        p = self.check()
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        line = next(l for l in p.stdout.splitlines() if l.startswith("panel "))
+        self.assertEqual(line.split()[:2], ["panel", "FAIL"])
+        self.assertIn("missing or unreadable", line)
+        self.assertEqual(p.stdout.splitlines()[0].split()[:2], ["release", "OK"])
+
+    def test_check_against_an_empty_ledger_prints_not_checked_and_exits_1(self):
+        self.build()
+        empty = os.path.join(self.tmp.name, "empty.db")
+        make_ledger(empty, 0)
+        p = self.run_script(CHECK, "--db", empty, "--views", self.out)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        line = next(l for l in p.stdout.splitlines() if l.startswith("ledger_tickets"))
+        self.assertEqual(line.split()[1], "NOT_CHECKED")
+        self.assertIn("the ledger holds no ticket", line)
+
 
 if __name__ == "__main__":
     unittest.main()
