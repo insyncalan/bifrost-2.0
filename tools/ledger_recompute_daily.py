@@ -6,7 +6,7 @@
 Line: `recompute <day> tickets=N differences=N ok|ALERT`; with differences the first 5 follow (one per line) and "N more not shown" says how many were cut.
 It writes NOTHING: no outbox order, no message, no ledger change (the file is opened mode=ro). The only clock is the injected one.
 Exit 0 = ran (ok or ALERT), 2 = NOT CHECKED (no ledger, not a ledger, recompute raised): never a pass.
-LIMIT: the live ledger path and the cron are NOT CHECKED / Jarvis's; the tests use fixtures."""
+LIMIT: the live ledger path and the cron are not checked here; the tests use fixtures."""
 import argparse
 import datetime
 import os

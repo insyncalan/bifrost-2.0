@@ -79,7 +79,7 @@ def main(argv=None, client=None, clock=None):
     for k, e in out["errors"]:
         print("  %s: %s" % (k, e), file=sys.stderr)
     print("board_apply %s sent=%d failed=%d pending=%d not_checked=%d %s" % (day, out["sent"], out["failed"], out["pending"], out["not_checked"], "applied" if a.apply else "dry-run"))
-    return 2 if out["not_checked"] or out["failed"] else 0      # exit 2: a rejected row or an API-error row is not a clean run (Stark read, #470)
+    return 2 if out["not_checked"] or out["failed"] else 0      # exit 2: a rejected row or an API-error row is not a clean run
 
 
 if __name__ == "__main__":
