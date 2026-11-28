@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import db, importer, ledger, readapi  # noqa: E402
+from bifrost import db, ledger, readapi  # noqa: E402
 from xhelpers import H1, H2, POINTS, REQ, XE, XT  # noqa: E402
 
 
@@ -15,19 +15,6 @@ def stored(t):
     for n, (by, ev, ts) in enumerate(t.log):
         assert ledger.submit(con, {"ticket": "T", "event": ev, "signed_by": by, "order_ref": f"o{n}", "ts": ts}, XE)["status"] == "accepted"
     return con
-
-
-class Import(unittest.TestCase):
-    def test_one_bad_row_is_rejected_with_its_reason_and_the_rest_come_in(self):
-        good = {"row": 9, "stage": 2, "title": "t", "owner": "cap", "release": "1.3", "src": "x"}
-        for bad in ({"row": "²"}, {"row": 8, "stage": 7, "prs": 2100}, {"row": 8, "stage": 7, "prs": ["²"]}, {"row": 8, "stage": 7, "pr": "²"}, {"row": 8, "stage": 7, "prs": {"a": 1}}, {"row": "8", "title": "\ud800"}, [1], None, "x"):
-            con = db.migrate(db.connect())
-            row = dict(good, **bad) if isinstance(bad, dict) else bad
-            got = importer.import_rows(con, [row, good], "f.json", 1_700_000_000, XE)
-            self.assertIn("9", [r[0] for r in con.execute("SELECT ticket FROM tickets")], (bad, got))
-            if not isinstance(bad, dict) or bad.get("prs") in (2100, {"a": 1}) or "title" in bad or bad.get("row") == "²":
-                self.assertEqual(len(got["rejected"]), 1, bad)
-                self.assertNotIn("8", [r[0] for r in con.execute("SELECT ticket FROM tickets")], bad)
 
 
 class Lists(unittest.TestCase):

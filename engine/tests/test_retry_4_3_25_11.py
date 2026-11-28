@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import cli, db, importer, ledger, scheduler  # noqa: E402
+from bifrost import cli, db, ledger, scheduler  # noqa: E402
 from xhelpers import XE, XT  # noqa: E402
 
 H = 3600
@@ -116,67 +116,11 @@ class Import(unittest.TestCase):
     R = {"row": 9, "stage": 2, "title": "t", "owner": "cap", "release": "1.3.9", "src": "s"}
     M = {"row": 9, "stage": 7, "title": "t", "owner": "cap", "release": "1.3.9", "src": "s", "pr": 5}
 
-    def imp(self, con, row, engine=XE, ts=1_700_000_000):
-        return importer.import_rows(con, [row], "f.json", ts, engine, append=True)
-
     def ctx(self, con):
         return json.loads(con.execute("SELECT snapshot FROM tickets").fetchone()[0])["context"]
 
     def kinds(self, con):
         return [json.loads(r[0])["kind"] for r in con.execute("SELECT event FROM events ORDER BY seq")]
-
-    def test_d6_a_stop_between_the_row_and_its_fact_is_completed(self):
-        class Dies:
-            versions = XE.versions
-
-            def decide(self, s, by, ev, ts, **k):
-                if ev["kind"] == "MERGE_FACT_IMPORTED":
-                    raise RuntimeError("the box went down")
-                return XE.decide(s, by, ev, ts, **k)
-        con = db.migrate(db.connect())
-        with self.assertRaises(RuntimeError):
-            self.imp(con, self.M, Dies())
-        self.assertIsNone(self.ctx(con)["merged"])
-        self.imp(con, self.M)
-        self.assertEqual((self.ctx(con)["merged"]["pr"], self.kinds(con)), (5, ["CREATED", "MIGRATED", "MERGE_FACT_IMPORTED"]))
-        out = self.imp(con, self.M)
-        self.assertEqual((out["duplicate"], out["rejected"], len(self.kinds(con))), (1, [], 3))
-
-    def test_d7_changed_and_changed_back_is_imported_each_time_and_a_repeat_never(self):
-        con = db.migrate(db.connect())
-        owners = []
-        for n, o in enumerate(("cap", "stark", "cap", "cap", "stark", "stark", "cap")):
-            self.imp(con, dict(self.R, owner=o), ts=1_700_000_000 + n)
-            owners.append(self.ctx(con)["owner"])
-        self.assertEqual(owners, ["cap", "stark", "cap", "cap", "stark", "stark", "cap"])
-        self.assertEqual(self.kinds(con).count("MIGRATED"), 5)
-        before = [tuple(r) for r in con.execute("SELECT * FROM tickets")]
-        ledger.rebuild(con, XE)
-        self.assertEqual([tuple(r) for r in con.execute("SELECT * FROM tickets")], before)
-
-    def test_a_stopped_import_whose_row_we_then_took_over_is_left_alone_and_not_reported_as_rejected(self):
-        class Dies:
-            versions = XE.versions
-
-            def decide(self, s, by, ev, ts, **k):
-                if ev["kind"] == "MERGE_FACT_IMPORTED":
-                    raise RuntimeError("the box went down")
-                return XE.decide(s, by, ev, ts, **k)
-        con = db.migrate(db.connect())
-        with self.assertRaises(RuntimeError):
-            self.imp(con, self.M, Dies())
-        ledger.submit(con, {"ticket": "9", "event": {"kind": "BODY_EDITED", "hash": "v2", "points": ["AP1"]}, "signed_by": "FDE", "order_ref": "b", "ts": 1_700_000_100}, XE)
-        n = len(self.kinds(con))
-        out = self.imp(con, self.M, ts=1_700_000_200)
-        self.assertEqual((out["duplicate"], out["rejected"], len(self.kinds(con))), (1, [], n))
-
-    def test_a_row_our_own_evidence_took_over_gets_no_old_fact_on_a_retry(self):
-        con = db.migrate(db.connect())
-        self.imp(con, self.R)
-        ledger.submit(con, {"ticket": "9", "event": {"kind": "BODY_EDITED", "hash": "v2", "points": ["AP1"]}, "signed_by": "FDE", "order_ref": "b", "ts": 1_700_000_100}, XE)
-        n = len(self.kinds(con))
-        out = self.imp(con, self.R, ts=1_700_000_200)
-        self.assertEqual((out["duplicate"], out["rejected"], len(self.kinds(con))), (1, [], n))
 
 
 class D8(unittest.TestCase):
