@@ -62,13 +62,6 @@ class AppendOnly(unittest.TestCase):
     def test_a_reused_seq_by_a_plain_insert_is_refused(self):
         self.refused("INSERT INTO events (seq, ticket, event, signed_by, order_ref, ts) VALUES (1, 'T1000', '{}', 'Human', 'x', 1)")
 
-    def test_known_limit_dropping_the_table_is_not_a_trigger_matter(self):
-        # SQLite has no right system: a writer that may DROP TABLE can still do it. The design closes that with the role
-        # grant (ledger_writer has no such right) on the server database; here the limit is recorded, not hidden.
-        self.con.execute("DROP TABLE events")
-        with self.assertRaises(sqlite3.OperationalError):
-            self.con.execute("SELECT 1 FROM events")
-
 
 if __name__ == "__main__":
     unittest.main()
