@@ -47,6 +47,7 @@ class Pins(unittest.TestCase):
         held = drift_job.held_ids(self.gw)
         self.assertIn("engine:1712-1", held)      # in the ledger only
         self.assertIn("github:pr-merged:5", held)      # in the inbox only
+        self.assertEqual(held, {"engine:1712-1", "github:pr-merged:5"})      # exactly these two ids
         self.assertEqual(len(held), 2)
 
     def test_5_ledger_rows_read_stage_and_release_and_seq_from_the_ticket_state(self):
@@ -75,6 +76,45 @@ class Pins(unittest.TestCase):
         with open(log, encoding="utf-8") as f:
             lines = [json.loads(x) for x in f]
         self.assertEqual(sorted(l["key"] for l in lines if l["line"].startswith("NOT CHECKED: GitHub")), [f"not-checked:github:{T0 // HOUR}", f"not-checked:github:{T0 // HOUR + 1}"])
+
+    def test_7_the_hour_is_cut_not_rounded(self):
+        h = 1_794_999_600 // HOUR      # an odd hour number; at 3599.6 s in, a round() instead of int() would give the NEXT hour
+        self.assertEqual(h % 2, 1)
+        now = h * HOUR + 3599.6
+        self.assertEqual(round(now) // HOUR, h + 1)      # the wrong reading would differ
+        self.assertEqual(drift._hour(now), h)
+        board, ledger = {"1": {"status": "1 Ready for Build", "release": None}}, {"1": {"stage": "2", "release": None, "seq": 4}}
+        self.assertEqual(drift.board_vs_ledger(board, ledger, now)["fixes"][0]["key"], f"drift:1:status:2 Build:4:{h}")
+
+    def test_8_one_unexplained_diff_in_a_day_restarts_the_clean_count(self):
+        every = set(drift.DRILLS)
+        days = [(f"d{i}", 1 if i == 3 else 0, every) for i in range(7)]      # exactly ONE unexplained diff on day 3, seven days in all
+        self.assertEqual(drift.shadow_verdict(days), {"pass": False, "clean_days": 3, "missing_drills": []})
+        self.assertEqual(drift.shadow_verdict([(f"d{i}", 0, every) for i in range(7)])["pass"], True)      # the same days with no diff pass
+
+    def test_9_a_sub_state_that_names_a_board_status_is_the_ledger_stage(self):
+        self.gw.append(env("1712", 1, "TICKET_CREATED", 0))
+        self.gw.append(env("1712", 2, "BRANCH_CREATED", 4))
+        self.assertEqual(drift_job.ledger_rows(self.gw)["1712"]["stage"], "4")      # no sub_state: the stage number
+        self.gw.con.execute("UPDATE ticket_state SET sub_state = '4R' WHERE ticket = '1712'")
+        self.assertIn("4R", drift.STATUS)
+        self.assertEqual(drift_job.ledger_rows(self.gw)["1712"]["stage"], "4R")      # sub_state is a STATUS key: it is the stage
+        self.gw.con.execute("UPDATE ticket_state SET sub_state = 'something else' WHERE ticket = '1712'")
+        self.assertEqual(drift_job.ledger_rows(self.gw)["1712"]["stage"], "4")      # not a STATUS key: the stage number again
+
+    def test_10_a_transport_without_issue_states_is_not_asked(self):
+        class T:
+            def board(self):
+                return {}
+
+            def github_facts(self, since):
+                return []
+        self.gw.append(env("1712", 1, "TICKET_CREATED", 0))
+        d = tempfile.TemporaryDirectory(prefix="p9b-pin10-")
+        self.addCleanup(d.cleanup)
+        got = drift_job.run_hour(T(), self.gw, os.path.join(d.name, "d.jsonl"), T0, lambda o: None)      # the ticket has no card: an issue_states call would fail on this transport
+        self.assertTrue(got["checked"])
+        self.assertEqual(got["kinds"], [("not_on_board", False, 1)])      # no "NOT CHECKED: issues" line either
 
 
 if __name__ == "__main__":
