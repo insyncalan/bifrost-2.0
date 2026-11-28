@@ -73,9 +73,9 @@ class Daily(unittest.TestCase):
         self.assertEqual([(x["kind"], x["key"], x["engine"], x["keeper"]) for x in d["diffs"]], [("stage", "7", "0 Backlog", "2 Build")])
         os.makedirs(self.state, exist_ok=True)
         self.put(os.path.join(self.state, "reasons.json"), {"stage|7": "Keeper lags one cycle (ruled)"})
-        rc, line = self.go()
+        rc, line = self.go("2026-11-29")      # the reasons were listed BEFORE this run; the 28th stays recorded as it was
         self.assertEqual(rc, 0, line)
-        self.assertIn("CLEAN diffs=1 unexplained=0 streak=2/7", line)
+        self.assertIn("CLEAN diffs=1 unexplained=0 streak=1/7", line)
 
     def test_an_unreadable_side_exits_2_not_clean_and_restarts_the_count(self):
         self.assertEqual(self.go("2026-11-27")[0], 0)
@@ -85,15 +85,32 @@ class Daily(unittest.TestCase):
         self.assertIn("not_read=keeper side", line)
         self.assertIn("streak=0/7", line)
         self.put(self.keeper, {"tickets": {"7": {"stage": "0 Backlog", "release": None}}, "events": None, "writes": None})      # nothing records the events and writes: null, not an empty list
-        self.assertEqual(self.go()[0], 2)
+        self.assertEqual(self.go("2026-11-29")[0], 2)
         self.put(self.board, {"not": "a list"})      # the board unreadable
-        rc, line = self.go()
+        rc, line = self.go("2026-11-30")
         self.assertEqual(rc, 2)
         self.assertIn("not_read=board", line)
         os.rename(self.db, self.db + ".gone")      # the ledger missing
-        rc, line = self.go()
+        rc, line = self.go("2026-12-01")
         self.assertEqual(rc, 2)
         self.assertIn("ledger", line)
+
+    def test_a_day_is_recorded_once_a_bad_day_is_not_overwritten_and_an_identical_rerun_is_allowed(self):
+        self.put(self.keeper, {"tickets": {"7": {"stage": "2 Build", "release": None}}, "events": self.ids, "writes": []})
+        self.assertEqual(self.go()[0], 1)
+        first = open(os.path.join(self.state, "2026-11-28.json")).read()
+        self.assertEqual(self.go()[0], 1)      # identical re-run: allowed
+        os.makedirs(self.state, exist_ok=True)
+        self.put(os.path.join(self.state, "reasons.json"), {"stage|7": "ruled later"})
+        rc, line = self.go()      # a different result for a day already recorded as unexplained
+        self.assertEqual((rc, line), (2, "shadow 2026-11-28 NOT_RECORDED day already recorded as unexplained"))
+        self.assertEqual(open(os.path.join(self.state, "2026-11-28.json")).read(), first)
+
+    def test_a_day_with_no_file_restarts_the_streak(self):
+        for d in ("2026-11-20", "2026-11-21", "2026-11-25", "2026-11-26"):
+            self.assertEqual(self.go(d)[0], 0)
+        rc, line = self.go("2026-11-27")
+        self.assertIn("CLEAN diffs=0 unexplained=0 streak=3/7", line)      # 25, 26, 27: the 22nd to 24th are missing, not clean
 
     def test_the_board_items_keep_only_plan_issues_with_string_keys_and_a_bad_item_is_unreadable(self):
         b = shadow_daily.board_from_items([item(7, "0 Backlog", "v1"), item(8, "2 Build", kind="PullRequest"), {"status": "x", "type": None, "content": {}}])

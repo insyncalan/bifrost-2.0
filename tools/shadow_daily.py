@@ -107,6 +107,23 @@ def history(state_dir, day):
         r = load_json(os.path.join(state_dir, n))
         if isinstance(r, dict) and r.get("status") in ("clean", "unexplained", "not_checked") and isinstance(r.get("day"), str):
             out.append(r)
+    return fill_gaps(out, day)
+
+
+def fill_gaps(results, day):
+    """A day with no file is a day not checked: one not_checked entry per missing date between the day files and up to `day`, so the streak counts consecutive dates only."""
+    out, one = [], datetime.timedelta(days=1)
+    try:
+        for r in results:
+            d = datetime.date.fromisoformat(r["day"])
+            while out and datetime.date.fromisoformat(out[-1]["day"]) + one < d:
+                out.append({"day": (datetime.date.fromisoformat(out[-1]["day"]) + one).isoformat(), "status": "not_checked", "diffs": [], "missing": True})
+            out.append(r)
+        end = datetime.date.fromisoformat(day)
+        while out and datetime.date.fromisoformat(out[-1]["day"]) + one < end:
+            out.append({"day": (datetime.date.fromisoformat(out[-1]["day"]) + one).isoformat(), "status": "not_checked", "diffs": [], "missing": True})
+    except ValueError:
+        return results      # a day name that is not a date: keep the files as they are
     return out
 
 
@@ -136,6 +153,10 @@ def run(args, now=None, read_board=None):
         (" not_read=" + ",".join(why)) if why else "", (" unknown_status=" + "|".join(odd)) if odd else "")
     result = dict(result, verdict=line, status_of_shadow=st)
     os.makedirs(args.state_dir, exist_ok=True)
+    old = load_json(os.path.join(args.state_dir, day + ".json"))
+    if isinstance(old, dict) and old.get("status") in ("unexplained", "not_checked") and (old.get("status"), old.get("diffs")) != (result["status"], result["diffs"]):
+        print("shadow %s NOT_RECORDED day already recorded as %s" % (day, old["status"]))      # a day is recorded ONCE: a bad day is not overwritten (an identical re-run and a clean day are allowed)
+        return 2
     tmp = os.path.join(args.state_dir, day + ".json.tmp")
     with open(tmp, "w") as f:
         json.dump(result, f, indent=1, sort_keys=True)
