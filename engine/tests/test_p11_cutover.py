@@ -49,11 +49,9 @@ class Cutover(unittest.TestCase):
 
     def test_no_kept_test_file_refers_to_the_deleted_importer_module(self):
         import ast
-        # one door left on purpose: a dry-run test that is skipped on a box with no 24-11 copy; it waits for a ruling (its helper is the only reference)
-        waiting = {"test_cli_importer_25_11.py"}
         found = []
         for path in sorted((ENGINE / "tests").glob("*.py")):
-            if path.name == Path(__file__).name or path.name in waiting:
+            if path.name == Path(__file__).name:
                 continue
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(node, ast.Name) and node.id == "importer":

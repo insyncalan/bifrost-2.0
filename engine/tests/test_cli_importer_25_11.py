@@ -286,39 +286,11 @@ class Command(Tmp):
         os.chdir(self.dir)                                                                     # a file made by mistake lands here, and is found
         self.addCleanup(os.chdir, self.cwd)
 
-    def main(self, *argv):
-        lines = []
-        try:
-            return importer.main(list(argv), out=lines.append), lines
-        except Exception as e:  # noqa: BLE001
-            self.fail(f"a traceback, not an answer: {e!r}")
-
     def copy(self, *rows):
         return self.file("c.json", json.dumps(list(rows)))
 
     def there(self):
         return sorted(p.name for p in self.dir.iterdir())
-
-
-    def report(self, lines):
-        return [x.replace("IMPORTED ", "DRY RUN ", 1) if x.startswith("IMPORTED ") else x for x in lines if not x.startswith("Nothing written")]
-
-    def same(self, c, *argv):
-        """The dry run says what --apply then says, and leaves every byte of the file. -> (exit, the dry run's lines)."""
-        f = Path(self.db)
-        was = hashlib.sha256(f.read_bytes()).hexdigest() if f.exists() else None
-        dry = self.main(c, "--db", self.db, *argv)
-        self.assertEqual(hashlib.sha256(f.read_bytes()).hexdigest() if f.exists() else None, was, "a dry run writes nothing")
-        done = self.main(c, "--db", self.db, "--apply", *argv)
-        self.assertEqual((dry[0], self.report(dry[1])), (done[0], self.report(done[1])))
-        return dry
-
-
-    @unittest.skipUnless(OLD_FILE.exists() and COPY.exists(), "the import of 24-11 is not on this box")
-    def test_a_dry_run_on_the_import_of_24_11_as_it_is_stored(self):
-        shutil.copy(OLD_FILE, self.db)
-        rc, lines = self.same(str(COPY), "--append")
-        self.assertIn("253 rows read: 0 imported, 253 duplicate, 0 rejected", lines[0])
 
     def stored(self, f=None):
         with contextlib.closing(db.connect(f or self.db)) as con:
