@@ -1,6 +1,6 @@
 """P2-18a-2: the `actor` condition on the signer rows (old EVENT_SIGNERS and gate signed_by_roles, mapped to ledger roles) and the PICKUP_REQUESTED row.
 Run: cd engine && python3 -m unittest tests.test_p2_18a_actor
-Mapping (docs/p2-18-old-to-new-mapping.md, role vocabulary): the old Head maps to the delegate role and the old Human to the owner role of the ledger.
+Mapping (docs/p2-18-old-to-new-mapping.md, role vocabulary): the old delegate word maps to the delegate role and the old owner word to the owner role of the ledger.
 Mapped events: HOLD / SET_HOLD (HOLD_SET), RESUME / CLEAR_HOLD (HOLD_RELEASED), BUILDER_ASSIGNED / BUILDER_RELEASED (BUILD_REASSIGNED), pickup (PICKUP_REQUESTED).
 Not mapped: events the engine, the sweep, CI or the collector write themselves (QA_PASSED, BUILD_*_CHECKED, PR_REVERTED, MERGED ...): a refusal there would stop the live feed."""
 import json
@@ -12,7 +12,7 @@ from bifrost import cli, decider, rowcheck
 REPO = Path(__file__).resolve().parents[2]
 RULES = json.loads((REPO / "rules" / "transitions.json").read_text())
 ROWS = {r["id"]: r for r in RULES["rows"]}
-HEAD_OR_HUMAN = ["Jarvis", "Alan"]
+DELEGATE_OR_OWNER = ["Jarvis", "Alan"]
 WRONG = ("Builder", "Reader", "Engine", "Dum-E", "CI", "Sweep", "")
 
 
@@ -38,7 +38,7 @@ class TestActorRows(unittest.TestCase):
         self.assertFalse(decider.decide(at("2"), {"type": "HOLD_SET"})["ok"])      # no actor at all
 
     def test_hold_set_right_role_accepted(self):
-        for who in HEAD_OR_HUMAN:
+        for who in DELEGATE_OR_OWNER:
             with self.subTest(who=who):
                 got = decider.decide(at("2"), {"type": "HOLD_SET", "actor": who})
                 self.assertEqual((got["ok"], got["row"], got["state"]["state"], got["state"]["work"]), (True, "T35", "2", "hold"))
@@ -49,7 +49,7 @@ class TestActorRows(unittest.TestCase):
                 self.refused(at("2", "hold"), {"type": "HOLD_RELEASED"}, who)
 
     def test_hold_released_right_role_accepted(self):
-        for who in HEAD_OR_HUMAN:
+        for who in DELEGATE_OR_OWNER:
             with self.subTest(who=who):
                 got = decider.decide(at("2", "hold"), {"type": "HOLD_RELEASED", "actor": who})
                 self.assertEqual((got["ok"], got["row"], got["state"]["work"]), (True, "T36", "active"))
@@ -71,7 +71,7 @@ class TestActorRows(unittest.TestCase):
 
     def test_pickup_requested_moves_the_ticket_as_the_design_says(self):
         """Design Stage 1: the pickup starts the entry check; the ticket stays in 1 until BUILD_ENTRY_CHECKED passes, then it is in 2."""
-        for who in HEAD_OR_HUMAN:
+        for who in DELEGATE_OR_OWNER:
             with self.subTest(who=who):
                 got = decider.decide(at("1"), {"type": "PICKUP_REQUESTED", "actor": who})
                 self.assertEqual((got["ok"], got["row"], got["state"]["state"]), (True, "T38", "1"))
@@ -85,7 +85,7 @@ class TestActorRows(unittest.TestCase):
 
     def test_pickup_row_is_one_row_with_both_signers(self):
         rows = [r for r in RULES["rows"] if r["event"] == "PICKUP_REQUESTED"]
-        self.assertEqual([(r["id"], r["from"], r["when"]) for r in rows], [("T38", ["1"], {"actor": HEAD_OR_HUMAN})])
+        self.assertEqual([(r["id"], r["from"], r["when"]) for r in rows], [("T38", ["1"], {"actor": DELEGATE_OR_OWNER})])
 
     def test_cli_pickup_reaches_the_row_with_the_ledger_role(self):
         for argv, role in ((("--by", "owner"), "Alan"), (("--by", "delegate", "--quote", "the owner 23:40: go"), "Jarvis")):
@@ -105,7 +105,7 @@ class TestActorRows(unittest.TestCase):
                 self.assertNotIn("actor", ROWS[rid]["when"])
 
     def test_every_mapped_event_has_its_actor_list(self):
-        want = {"T08": ["Jarvis"], "T35": HEAD_OR_HUMAN, "T36": HEAD_OR_HUMAN, "T38": HEAD_OR_HUMAN}
+        want = {"T08": ["Jarvis"], "T35": DELEGATE_OR_OWNER, "T36": DELEGATE_OR_OWNER, "T38": DELEGATE_OR_OWNER}
         for rid, who in want.items():
             with self.subTest(row=rid):
                 self.assertEqual(ROWS[rid]["when"].get("actor"), who)
