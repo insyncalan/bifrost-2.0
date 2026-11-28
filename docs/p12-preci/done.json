@@ -74,6 +74,14 @@
    "expected": "a ticket on the board with Release Tech Debt - Priority, ledger release none, for a quarantined file, with its id",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "D8",
+   "what": "P12-08 'Runs once per push'. NOT DONE (ruling 28-11 05:33: stays open, no rewording to fit). Limit, measured on clark ece39f7b9: nothing enforces one run per push. dev/tools/pre_ci.py records each run by head sha (<git-common-dir>/pre-ci/<sha>.json plus one line per run in log.jsonl), but a re-run overwrites the json and appends another log line; CI never reads the record; the record is local to the builder box. Pinned today: the record and one log line per run (tests/test_pre_ci.py GreenTest), uncommitted work refused (exit 2), a bad ticket and an unknown base. Not pinned: once per push",
+   "command": "none: no test or job proves it runs once per push",
+   "expected": "a rule that a push runs pre-CI once (a record per head sha that a re-run does not overwrite, or CI reading the record), with a test that fails if it runs twice",
+   "passes": false,
+   "checked": null
   }
  ]
 }
