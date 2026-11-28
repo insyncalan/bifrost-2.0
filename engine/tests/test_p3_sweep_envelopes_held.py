@@ -148,6 +148,17 @@ class P304OneLinePerDay(Held):
         self.assertEqual(self.sweep_at(since + 2 * DAY - 1, write=False)[0]["event"]["days"], 1)
         self.assertEqual(self.sweep_at(since + 2 * DAY, write=False)[0]["event"]["line"], "held 2 days: waiting for a decision")
 
+    def test_a_held_row_with_no_reason_gives_the_no_reason_given_line_and_a_blank_reason_does_too_but_a_space_does_not(self):
+        for ticket, body, tail in (("1800", {}, "no reason given"), ("1801", {"reason": ""}, "no reason given"), ("1802", {"reason": None}, "no reason given"), ("1803", {"reason": "  "}, "  ")):
+            self.build(ticket)
+            self.put(ticket, "HOLD_SET", T0 + H, 2, actor="x", **body)
+            since = T0 + H
+            self.assertEqual(self.sweep_at(since + DAY - 1, ticket, write=False), [])
+            out = self.sweep_at(since + DAY, ticket, write=False)
+            self.assertEqual([e["event"]["line"] for e in out], [f"held 1 day: {tail}"], ticket)
+            out = self.sweep_at(since + 2 * DAY, ticket, write=False)
+            self.assertEqual([e["event"]["line"] for e in out], [f"held 2 days: {tail}"], ticket)
+
     def test_a_sweep_that_crosses_midnight_dubai_inside_the_first_24_hours_gives_no_line(self):
         """The rule is 24 hours elapsed since the hold, not a calendar day: midnight Dubai passing does not make a day."""
         self.build()

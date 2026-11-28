@@ -169,7 +169,7 @@
    "id": "P3-04-x1",
    "what": "exactly one held line per held row per day in the ledger; the 24 hour boundary; no line when a sweep crosses midnight Dubai inside the first 24 hours; one line for the days then after an outage",
    "command": "cd engine && python3 -m unittest tests.test_p3_sweep_envelopes_held -k P304",
-   "expected": "Ran 5 tests, OK, 0 failures, 0 errors",
+   "expected": "Ran 6 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; sibling of P3-04; pins the code's 24 hours elapsed rule; the design says one daily line and does not say 24 hours or calendar day"
