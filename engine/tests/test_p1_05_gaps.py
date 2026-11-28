@@ -163,6 +163,18 @@ class Replay(p1.Case):
         self.assertEqual(self.marks("inbox"), [("done", T0 + 7), ("pending", T0 - 400)])
         self.assertEqual(self.marks("outbox"), [("sent", T0 + 7), ("failed", T0 + 7)])
 
+    def test_a_queued_item_whose_event_is_already_in_the_ledger_with_the_same_content_is_marked_done_or_sent_and_counted_duplicate(self):
+        for queue, source, ok in (("inbox", "github", "done"), ("outbox", "engine", "sent")):
+            with self.subTest(queue=queue):
+                e = env(ticket="3001" if queue == "inbox" else "3002", seq=1, sid=f"dup-{queue}", source=source)
+                self.assertEqual(self.gw.append(e)["status"], "accepted")      # the ledger holds it already (written another way)
+                self.put(queue, dict(e))                                       # the same envelope, same content, queued after
+                res = self.replay()
+                self.assertEqual((res["applied"], res["duplicate"], res["rejected"], res["conflict"]), (0, 1, 0, 0), res)
+                self.assertEqual([s for s, _ in self.marks(queue)], [ok])
+                self.assertEqual(self.n(queue, "status = 'pending'"), 0)
+                self.assertEqual(self.n("event_log", f"source_id = 'dup-{queue}'"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
