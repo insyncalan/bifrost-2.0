@@ -1,0 +1,165 @@
+"""W9-3c: put the cutover tickets at their TRUE stage. The cutover (W9-3) wrote every Active Sprint row at 0 Backlog and refuses a second --apply, so this is a separate command that adds events to
+those existing tickets. Each step is an event the transitions list allows (rules/transitions.json), sent through ledger.submit, so the engine decides every move and refuses an illegal one.
+The true stage is the board Status of the stored project read (Dum-E: dume body project.items.3), mapped old -> new:
+  0 Ticket review -> stays 0 Backlog.   1 Not started -> 1 Ready for Build ONLY if the ticket body passes the ready lint (ready.py), else stays 0 Backlog.
+  3 PR open -> 2 Build when the PR is a draft, 3 QA when it is open and not a draft (the PR state comes from --prs; no PR fact = stays 0 Backlog).
+  6 Merge ready -> 4 Ready to Merge.   7 Merged -> 5 Merged.   8 Released -> 6 Released.   The rows the old ledger had merged (old_merged in their TICKET_CREATED) stay at 0 Backlog (ruled 28-11).
+Anything that cannot be proved from a fact stays at 0 Backlog and is LISTED with its reason. A ticket whose stage is not 0 Backlog is refused. Dry run is the default: the moves are tried on a COPY of the
+ledger and counted, nothing is written; `--apply` writes, and only if the whole dry run was accepted.
+Usage: python3 -m bifrost.seed_stage --db ledger.sqlite --items items.json --ts N [--prs prs.json] [--bodies bodies.json] [--skip T1,T2] [--apply].
+items.json = the stored project read (a list of items, or the Dum-E file whose "body" holds that list); prs.json = {"<ticket>": {"draft": true|false}}; bodies.json = {"<ticket>": "<issue body>"}.
+Exit 0 = ok, 1 = a move was refused by the engine (nothing written), 2 = bad input or nothing written."""
+import argparse
+import json
+import sqlite3
+import sys
+
+from . import db, ledger, ready
+
+PLAN_REPO = "insyncalan/clark-plan"      # the same filter as tools/shadow_daily.py: only an Issue of the plan repo is a ticket
+
+CHAIN = {                  # the events that walk a ticket from 0 Backlog up to a stage; each is a row of rules/transitions.json
+    1: ("READY_CHECK_PASSED",),
+    2: ("READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED"),
+    3: ("READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED"),
+    4: ("READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED", "QA_PASSED"),
+    5: ("READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED", "QA_PASSED", "MERGED"),
+    6: ("READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED", "QA_PASSED", "MERGED", "RELEASE_CHECK_PASSED"),
+}
+PASSES = ("BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED")      # these two rows are taken only with result pass
+
+
+def load_items(raw):
+    """-> {ticket: item} from the stored read (a list, or the Dum-E file whose body is that list as text); only Issues of the plan repo."""
+    if isinstance(raw, dict) and isinstance(raw.get("body"), str):
+        raw = json.loads(raw["body"])
+    if not isinstance(raw, list):
+        raise ValueError("the items are not a list")
+    out = {}
+    for it in raw:
+        c = it.get("content") if isinstance(it, dict) and isinstance(it.get("content"), dict) else {}
+        if it.get("type") != "Issue" or c.get("repository") != PLAN_REPO:      # a PR or an issue of another repo can carry a plan row's number: never a ticket here
+            continue
+        n = c.get("number")
+        if isinstance(n, int) and not isinstance(n, bool):
+            out[str(n)] = it
+    return out
+
+
+def target(ticket, status, prs, bodies):
+    """-> (stage, why). stage None = it stays at 0 Backlog and `why` says what is missing."""
+    if status == "0 Ticket review":
+        return None, "board status 0 Ticket review: stays in Backlog"
+    if status == "1 Not started":
+        body = bodies.get(ticket)
+        if not isinstance(body, str):
+            return None, "1 Not started: no ticket body given, the ready lint was not run"
+        ok, _cases, codes = ready.ready_lint(body)
+        return (1, "") if ok else (None, "1 Not started: the ready lint fails (" + ", ".join(codes) + ")")
+    if status == "3 PR open":
+        pr = prs.get(ticket)
+        if not isinstance(pr, dict) or not isinstance(pr.get("draft"), bool):
+            return None, "3 PR open: no PR state (draft or not) given"
+        return (2, "") if pr["draft"] else (3, "")
+    if status == "6 Merge ready":
+        return 4, ""
+    if status == "7 Merged":
+        return 5, ""
+    if status == "8 Released":
+        return 6, ""
+    return None, f"board status {status!r} has no stage"
+
+
+def plan(con, items, prs, bodies, skip=()):
+    """-> (moves, kept, refused): moves = [(ticket, stage, status)], kept = [(ticket, reason)] stays at Backlog, refused = [(ticket, reason)] not at Backlog."""
+    moves, kept, refused = [], [], []
+    old_merged = set()
+    for r in con.execute("SELECT ticket, body FROM event_log WHERE kind = 'TICKET_CREATED'"):
+        if json.loads(r["body"]).get("old_merged"):
+            old_merged.add(r["ticket"])
+    for (t,) in con.execute("SELECT DISTINCT ticket FROM event_log ORDER BY ticket").fetchall():
+        st = ledger.load_state(con, t)
+        stage = ledger.stage_of(st)[0] if st else None
+        if stage != 0:
+            refused.append((t, f"the ticket is at stage {stage}, not 0 Backlog"))
+        elif t in skip:
+            kept.append((t, "skipped by --skip: stays at Backlog"))
+        elif t in old_merged:
+            kept.append((t, "old_merged: stays at Backlog (ruled 28-11)"))
+        elif t not in items:
+            kept.append((t, "no row on the board read"))
+        else:
+            status = items[t].get("status") or ""
+            to, why = target(t, status, prs, bodies)
+            (moves.append((t, to, status)) if to else kept.append((t, why)))
+    return moves, kept, refused
+
+
+def _envelope(ticket, step, stage, status, ts):
+    ev = {"type": step, "evidence": {"seed": f"board status {status} -> stage {stage}", "ts": ts}}
+    if step in PASSES:
+        ev["result"] = "pass"
+    return {"ticket": ticket, "source": "seed-stage", "source_id": f"{ticket}:{step}", "actor": "seed-stage", "role": "Dum-E", "ts": ts, "event": ev}
+
+
+def run(con, moves, ts):
+    """Send every step of every move. -> {"moved", "steps", "refused", "stages"} (refused = [(ticket, step, reason)])."""
+    out = {"moved": 0, "steps": 0, "refused": [], "stages": {}}
+    for t, stage, status in moves:
+        ok = True
+        for step in CHAIN[stage]:
+            o = ledger.submit(con, _envelope(t, step, stage, status, ts), ts)
+            if o["status"] == "accepted":
+                out["steps"] += 1
+            elif o["status"] != "duplicate":
+                out["refused"].append((t, step, o["reason"]))
+                ok = False
+                break
+        out["moved"] += ok
+    for s, n in con.execute("SELECT stage, COUNT(*) FROM ticket_state GROUP BY stage ORDER BY stage"):
+        out["stages"][str(s)] = n
+    return out
+
+
+def _copy(path):
+    src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    mem = db.connect()
+    src.backup(mem)
+    src.close()
+    return mem
+
+
+def main(argv=None):
+    a = argparse.ArgumentParser()
+    a.add_argument("--db", required=True)
+    a.add_argument("--items", required=True)
+    a.add_argument("--ts", type=int, required=True)
+    a.add_argument("--prs")
+    a.add_argument("--bodies")
+    a.add_argument("--skip", default="", help="tickets to leave at Backlog, comma separated")
+    a.add_argument("--apply", action="store_true")
+    n = a.parse_args(argv)
+    try:
+        items = load_items(json.load(open(n.items)))
+        prs = json.load(open(n.prs)) if n.prs else {}
+        bodies = json.load(open(n.bodies)) if n.bodies else {}
+        look = _copy(n.db)
+        moves, kept, refused = plan(look, items, prs, bodies, {x.strip() for x in n.skip.split(",") if x.strip()})
+        dry = run(look, moves, n.ts)
+    except (OSError, ValueError, sqlite3.Error) as e:
+        print(json.dumps({"applied": False, "problems": [f"input: {type(e).__name__}: {e}"]}))
+        return 2
+    report = {"moves": len(moves), "kept": kept, "not_at_backlog": refused, "dry_run": dry}
+    if dry["refused"]:
+        print(json.dumps(dict(report, applied=False, problems=["the engine refused a step: nothing written"]), sort_keys=True))
+        return 1
+    if not n.apply:
+        print(json.dumps(dict(report, applied=False), sort_keys=True))
+        return 0
+    out = run(db.migrate(db.connect(n.db)), moves, n.ts)
+    print(json.dumps(dict(report, applied=True, written=out), sort_keys=True))
+    return 0 if not out["refused"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
