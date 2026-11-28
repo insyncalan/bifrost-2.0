@@ -67,14 +67,15 @@ def ledger_release(con, bad=None):
 
 def closed_by_hand(con, records=()):
     """{ticket: {"actor", "time", "evidence"}} of the plan issues closed by hand that are still open in the ledger (stage below 5, so a ticket merged or released later is not here). Two sources:
-    ISSUE_CLOSED events in event_log (the feed submits them as a github_fact: recorded, no state change), and `records` (the feed's closed-by-hand.jsonl lines {ticket, actor, time, evidence}).
+    ISSUE_CLOSED / ISSUE_REOPENED events in event_log (the last one of a ticket decides) (the feed submits them as a github_fact: recorded, no state change), and `records` (the feed's closed-by-hand.jsonl lines {ticket, actor, time, evidence}).
     A record that is not a dict with a ticket the ledger knows is left out. This is THE list the 4 h sweep must skip (engine/rules/sweep.json "skip") and drift only explains."""
     known = {r["ticket"]: r["stage"] for r in con.execute("SELECT ticket, stage FROM ticket_state")}
-    out = {}
-    for r in con.execute("SELECT ticket, actor, time_dubai, evidence FROM event_log WHERE kind = 'ISSUE_CLOSED' ORDER BY seq"):
-        out[r["ticket"]] = {"actor": r["actor"], "time": r["time_dubai"], "evidence": r["evidence"]}
+    last = {}      # the LAST close-or-reopen of a ticket decides: a reopen takes it off the list, a later close puts it back
+    for r in con.execute("SELECT ticket, kind, actor, time_dubai, evidence FROM event_log WHERE kind IN ('ISSUE_CLOSED', 'ISSUE_REOPENED') ORDER BY seq"):
+        last[r["ticket"]] = {"actor": r["actor"], "time": r["time_dubai"], "evidence": r["evidence"]} if r["kind"] == "ISSUE_CLOSED" else None
+    out = {t: v for t, v in last.items() if v is not None}
     for rec in records or ():
-        if isinstance(rec, dict) and isinstance(rec.get("ticket"), str) and rec["ticket"] not in out:
+        if isinstance(rec, dict) and isinstance(rec.get("ticket"), str) and rec["ticket"] not in last:      # the feed record only speaks for a ticket the ledger has no close/reopen for
             out[rec["ticket"]] = {"actor": rec.get("actor"), "time": rec.get("time"), "evidence": rec.get("evidence")}
     return {t: v for t, v in sorted(out.items()) if t in known and known[t] < 5}
 

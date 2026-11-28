@@ -66,6 +66,31 @@ class ClosedByHand(unittest.TestCase):
         self.assertEqual(drift.run_daily(self.con, board, [], "2026-11-28", 5000)["diffs"][0]["kind"], "fix")
 
 
+def reopened(sid="r1", ts=200):
+    return env({"type": "ISSUE_REOPENED", "result": "pass", "evidence": "https://example.test/issues/1", "github_fact": True}, sid, ts)
+
+
+class Reopen(ClosedByHand):
+    """W9-4f: the last close-or-reopen of a ticket decides."""
+
+    def test_a_reopen_takes_the_ticket_off_the_list_and_a_second_close_puts_it_back(self):
+        self.assertEqual(ledger.submit(self.con, closed())["status"], "accepted")
+        self.assertEqual(ledger.submit(self.con, reopened())["status"], "accepted")      # taken as a fact too: state unchanged
+        self.assertEqual(self.stage(), 1)
+        self.assertEqual(drift.closed_by_hand(self.con), {})
+        ledger.submit(self.con, closed("c2", 300))
+        self.assertEqual(list(drift.closed_by_hand(self.con)), ["T1"])
+
+    def test_a_reopen_is_listed_nowhere_and_the_old_feed_record_of_that_ticket_no_longer_counts(self):
+        ledger.submit(self.con, closed())
+        ledger.submit(self.con, reopened())
+        rec = [{"ticket": "T1", "actor": "a", "time": "t", "evidence": "u"}, {"ticket": "T2", "actor": "a", "time": "t", "evidence": "u"}]
+        self.assertEqual(list(drift.closed_by_hand(self.con, rec)), ["T2"])
+        board = {"T1": {"status": "0 Backlog", "release": None}, "T2": {"status": "1 Ready for Build", "release": None}}
+        out = drift.run_daily(self.con, board, [], "2026-11-28", 5000, closed=rec)
+        self.assertEqual(sorted((d["ticket"], d["kind"]) for d in out["diffs"]), [("T1", "fix"), ("T2", "closed_by_hand")])      # T1 is an ordinary ticket again: its board gets fixed
+
+
 class Log(unittest.TestCase):
     def test_the_feed_record_file_is_read_line_by_line_and_a_bad_line_or_missing_file_is_not_a_close(self):
         import json
