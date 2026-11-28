@@ -51,7 +51,8 @@ def _select_name(v):
 
 
 class Transport:
-    def __init__(self, http, token, repos, owner, project, state, plan_repo=None, now=time.time, project_token=None):
+    def __init__(self, http, token, repos, owner, project, state, plan_repo=None, now=time.time, project_token=None, dume_get=None):
+        self.dume_get = dume_get      # opt-in: dume_get(repo, n) -> the Dum-E pr.get detail, read in place of REST pulls/N for the mergeable state
         self.http, self.repos, self.owner, self.project, self.state, self.now = http, repos, owner, project, state, now      # now: the clock of the retry of an owed merge
         self.plan_repo = plan_repo or owner + "/clark-plan"      # a ledger row N is clark-plan #N: an issue of another repo has no row (Parker 27-11)
         self.h = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}      # the lead-read token: every repo read
@@ -248,7 +249,7 @@ class Transport:
             prs = self._open_prs(repo)
             if prs is None:
                 return None      # the open-PR list could not be read in full: the whole GitHub read is NOT CHECKED this hour
-            got = live_reads.mergeable_items(self.poller, repo, prs, hour, un.setdefault(repo, {}))
+            got = live_reads.mergeable_items(self.poller, repo, prs, hour, un.setdefault(repo, {}), dume_get=self.dume_get)
             c = Collector(facts.append)
             for item in got["items"]:
                 c.ingest(item)

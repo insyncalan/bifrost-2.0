@@ -2,7 +2,7 @@
 EtagPoller / the two board readers. An unread answer is never 'nothing new': it is None or a NOT CHECKED line."""
 from datetime import datetime, timezone
 
-from .collector import QUEUE_LABEL, Collector, NotChecked, rest_pr_item
+from .collector import QUEUE_LABEL, Collector, NotChecked, dume_pr_item, rest_pr_item
 
 UNKNOWN_HOURS = 3        # mergeable_state still "unknown" after this many hours: a NOT CHECKED line, never "clean"
 _KINDS = {"PullRequestEvent": "pull_request", "IssuesEvent": "issues", "ReleaseEvent": "release"}
@@ -12,17 +12,24 @@ def _queued(pr):
     return pr.get("state") == "open" and any(l.get("name") == QUEUE_LABEL for l in pr.get("labels") or [])
 
 
-def mergeable_items(poller, repo, prs, hour, state):
+def mergeable_items(poller, repo, prs, hour, state, dume_get=None):
     """S4. prs: the open PRs from the list read (they do not carry mergeable_state); each queued one gets ONE pulls/N read. state: {pr number: {"since": hour, "head"}} of PRs
-    still unknown, kept by the caller between hours. -> {"items": webhook-shaped PR items for the collector (dirty ones become MERGE_CONFLICT there), "lines": drift-log lines}."""
+    still unknown, kept by the caller between hours. -> {"items": webhook-shaped PR items for the collector (dirty ones become MERGE_CONFLICT there), "lines": drift-log lines}.
+    dume_get(repo, n) -> the flat Dum-E pr.get detail (raises or gives None when not read): opt-in source in place of the REST read, read through collector.dume_pr_item; same results."""
     items, lines = [], []
     for pr in prs:
         if not _queued(pr):
             continue
         n = pr.get("number")
         try:
-            body = poller.get("/repos/%s/pulls/%s" % (repo, n))
-        except NotChecked as e:
+            if dume_get is None:
+                body = poller.get("/repos/%s/pulls/%s" % (repo, n))
+            else:
+                detail = dume_get(repo, n)
+                if not isinstance(detail, dict):
+                    raise NotChecked("no pr detail")
+                body = dume_pr_item(detail)["payload"]["pull_request"]
+        except (NotChecked, OSError, ValueError, KeyError) as e:
             lines.append({"key": "not-checked:read:%s:%s" % (n, hour), "line": "NOT CHECKED: PR %s could not be read (%s), no conflict check this hour" % (n, e)})
             continue
         if body is None:                       # 304: the PR is as it was; a PR that was unknown is still unknown
