@@ -287,5 +287,22 @@ class TestRowValidator(unittest.TestCase):
         self.assertTrue(any(l.endswith('effect: unknown key "\u00e9"') for l in out), out)
 
 
+    def test_effect_allow_list_is_a_closed_set(self):
+        expected = {
+            "split", "new_ticket", "branch", "pr_draft", "read_required", "keep_clock", "work", "round", "to",
+            "no_reset", "void_results", "log", "clear", "lead", "new_ticket_state", "new_window_h",
+            "by_eye_required", "bundle", "lock", "retro_feed", "done_check_failed", "new_lead", "p0_fix_ticket",
+            "outside_pipeline", "start_clock", "listed", "tech_debt_ticket", "comment", "rerun_checks",
+        }
+        self.assertEqual(len(rowcheck.TRANS_EFFECT), len(set(rowcheck.TRANS_EFFECT)))
+        self.assertEqual(set(rowcheck.TRANS_EFFECT), expected)
+        used = {k for r in TRANS["rows"] for k in r["effect"]}
+        self.assertEqual(used - expected, set())
+        self.assertEqual(expected - used, set())
+        b = copy.deepcopy(TRANS)
+        b["rows"][0]["effect"]["zap"] = 1
+        self.assertEqual(rowcheck.check_transitions(b, "t.json"), [f't.json: row {b["rows"][0]["id"]}: effect: unknown key "zap"'])
+
+
 if __name__ == "__main__":
     unittest.main()
