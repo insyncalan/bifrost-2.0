@@ -156,8 +156,8 @@
    "what": "the reused files exist (machine.mjs, generate.mjs, routes.mjs, diagram.mjs, xengine.py, common.py, cli.py), decide.mjs exists, and the old files the plan keeps until row P2-18 (worker.mjs, core.mjs, the 8 gate rulesets) are still there. LIMIT: file presence only; it does not prove the reused files are changed as the plan says (only cli.py is named as changed), and 'the gate and parts tests are kept' is not pinned.",
    "command": "cd engine && ~/wo/loadgate.sh -p 70 python3 -m unittest tests.test_p2_01_reused_files",
    "expected": "OK, 0 failures, 0 errors, 3 tests run",
-   "passes": false,
-   "checked": null
+   "passes": true,
+   "checked": "28-11-2026 10:59 Dubai on main f756d34 (a checker, not the builder, ran this command alone: Ran 3 tests, OK, exit 0; file presence only: the 7 reused files, decide.mjs, worker.mjs, core.mjs and the 8 gate rulesets exist; does not prove the reused files are changed as the plan says)"
   },
   {
    "id": "P2-05",
