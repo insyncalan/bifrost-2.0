@@ -78,6 +78,15 @@
    "note": "builder wrote this item; a checker runs the command and sets passes and checked; tests.test_p1_07_08_hourly test_a to test_e pin the hourly run, the OK line, the alert once, NOT CHECKED and the read-only check"
   },
   {
+   "id": "P1-07-x1",
+   "what": "hourly self-check gaps: alert fields and key, joined problem lines, hour edges, not-checked keeps the told marker, watch still runs without a ledger path",
+   "command": "cd engine && python3 -m unittest tests.test_p1_07_gaps",
+   "expected": "Ran 1 test, OK",
+   "passes": false,
+   "checked": null,
+   "note": "builder wrote this item; a checker runs the command and sets passes and checked"
+  },
+  {
    "id": "P1-08",
    "what": "queue older than 15 min alerts the head of delivery",
    "command": "cd engine && python3 -m unittest tests.test_p1_ledger_gateway -k test_outbox_",
