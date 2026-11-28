@@ -177,6 +177,29 @@ class Rollback(unittest.TestCase):
         applied = self.run_tool("--apply")[1].splitlines()
         self.assertEqual((applied[0], applied[-1]), ("APPLY", "C3 ok"))
 
+    def test_a_one_byte_wal_is_still_a_writer(self):
+        Path(self.path + "-wal").write_bytes(b"x")
+        self.assertEqual(self.run_tool("--apply")[0], 2)
+
+    def test_a_bad_argument_is_exit_2_and_help_is_exit_0(self):
+        self.assertEqual(self.run_tool("--no-such-flag")[0], 2)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.tool.main(["--help"]), 0)
+
+    def test_c3_failing_after_the_put_back_is_exit_1_and_says_failed(self):
+        real, n = self.tool.check_pair, []
+
+        def second_fails(*a, **k):
+            n.append(1)
+            return [] if len(n) == 1 else ["forced"]
+        self.tool.check_pair = second_fails
+        try:
+            code, out, err = self.run_tool("--apply")
+        finally:
+            self.tool.check_pair = real
+        self.assertEqual((code, out.splitlines()[-1]), (1, "C3 FAILED"))
+        self.assertIn("after put back: forced", err)
+
 
 if __name__ == "__main__":
     unittest.main()
