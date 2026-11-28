@@ -183,7 +183,7 @@ class Wiring(unittest.TestCase):
 
     def test_round_trip_order_to_qa_results_to_tick_reader_to_verdict(self):
         """qa.orders writes the order, run_order (fake scope: exit 1 + extras) writes the file, qa.main results (the code tick runs on <facts>/qa-results) reads it.
-        FACT recorded here: that reader takes only collector CI_RESULT lines (qa.ci_result), so it prints nothing for these lines; the verdict, fed what it
+        The reader takes these lines in (it used to drop them: qa.ready_result, test_p6_results_reader); the verdict, fed what it
         read, is no QA_PASSED."""
         from bifrost import dume, qa, sweep
         ledger = self.at("ledger.db")
@@ -211,7 +211,7 @@ class Wiring(unittest.TestCase):
                 code = qa.main([ledger, "results", str(f), "--now", str(T0 + 30)])
             taken += [json.loads(x) for x in out.getvalue().splitlines() if x.strip()]
             self.assertEqual(code, 0)
-        self.assertEqual(taken, [])                                                           # the tick's reader drops them: see the module docstring, OPEN 1
+        self.assertEqual(sorted(e["source_id"] for e in taken), ["1712:result:scope:5", "1712:result:test_honesty:6"])      # the reader now takes them in (test_p6_results_reader)
         files = [json.loads(f.read_text())[0] for f in sorted(Path(self.facts, "qa-results").glob("*.json"))]
         res = qa.results([e["event"] for e in files])
         need = {"test_honesty": True, "scope": True, "ci": True, "read": False, "by_eye": False}

@@ -89,6 +89,15 @@
    "limit": "LIMIT: fakes only, no real clark script was run. OPEN decisions (module docstring of bifrost/qa_checks.py): 1 the tick's qa-results reader (qa.ci_result) takes only collector CI_RESULT lines, so these QA_CHECK_RESULT lines are not yet taken in by the tick; 2 where base comes from; 3 where the ticket spec comes from; 4 which clone is at the head; 5 run id and clock",
    "passes": false,
    "checked": null
+  },
+  {
+   "id": "D8",
+   "what": "the results reader takes in the ready-made QA_CHECK_RESULT envelopes of the script checks (scope, test_honesty) and refuses any other line (kind, check ci or mac or read or by_eye or unknown, head, ticket, result, finish time after now+600, source_id, not an object): QA_PASSED cannot be forged",
+   "command": "cd engine/tests && python3 -m unittest test_p6_results_reader",
+   "expected": "OK, 0 failures, 0 errors, at least 6 tests run",
+   "limit": "LIMIT: fakes only. The mapper's role QA is not a ledger role: the reader emits role Engine. A rules error in ci_checks is now said per line (exit 1), not exit 2",
+   "passes": false,
+   "checked": null
   }
  ]
 }
