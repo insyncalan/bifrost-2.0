@@ -10,7 +10,7 @@ import datetime
 import json
 import os
 
-from . import drift
+from . import drift, logrotate
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 HOUR = 3600
@@ -31,10 +31,9 @@ def held_ids(gw):
 
 
 def _log_keys(path):
-    if not os.path.exists(path):
+    if not logrotate.retained(path):
         return set()
-    with open(path, encoding="utf-8") as f:
-        return {json.loads(x)["key"] for x in f if x.strip()}
+    return {json.loads(x)["key"] for x in logrotate.read_lines(path)}      # the current file and every rotated one (P9b-07)
 
 
 def _append(path, lines):

@@ -19,14 +19,13 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from bifrost import drift_job  # noqa: E402
+from bifrost import drift_job, logrotate  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 
 
 def _lines(path):
-    with open(path, encoding="utf-8") as fh:
-        got = [json.loads(x) for x in fh if x.strip()]
+    got = [json.loads(x) for x in logrotate.read_lines(path)]      # the current file and every rotated one (P9b-07)
     if any(not isinstance(x, dict) for x in got):
         raise ValueError(f"{path}: a line is not a JSON object")
     return got

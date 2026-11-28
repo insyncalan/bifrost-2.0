@@ -1,7 +1,7 @@
 """P9b shadow sink: the shadow file of the hourly script. It holds what the drift check WOULD have done (board fix orders, alerts) as JSON lines, one per line, sorted keys,
 and one run record {"kind": "RUN", "now", "exit"} per run, so a day's runs can be counted. Append only; nothing here reads or writes the board or GitHub.
 A last line torn by a crash (no newline) is closed with a newline before the next append, so it stays one unreadable line and never swallows a new one.
-LIMIT: no size cap (the design note names one; its size and what happens at the cap are not decided: see the report)."""
+Rotation and the size cap: bifrost.logrotate (by Dubai day, MAX_BYTES with a suffix, kept RETAIN_DAYS, NOT CHECKED when the total cap is passed; nothing is ever cut), once per run before the sink opens."""
 import json
 
 

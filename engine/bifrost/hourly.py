@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import dume, drift_job, feed, github_lines, known_reasons, live_reads, merged, seed, shadow_sink
+from . import dume, drift_job, feed, github_lines, known_reasons, live_reads, logrotate, merged, seed, shadow_sink
 from .collector import _DRAFT_TITLE, MAX_FILES, MERGIFY_BOT, Collector, EtagPoller, rest_pr_item
 from .merge_path import COMBINED
 
@@ -358,6 +358,7 @@ def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transpo
         from . import tick_cli
         dume_get = dume_pr_getter((make_dume_transport or (lambda: tick_cli.real_transport))())
     tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now, project_token=project_token, **({"dume_get": dume_get} if dume_get else {}))
+    logrotate.run(a.drift_log, a.shadow, now())      # P9b-07: once per run, before anything is written
     with shadow_sink.Sink(a.shadow) as sh:
         emit = sh.emit
         gw = dume.Gateway(a.ledger, now=lambda: int(now()), alert=emit)
