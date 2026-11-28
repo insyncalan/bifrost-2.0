@@ -38,7 +38,17 @@ class TestRowChecks(unittest.TestCase):
     def test_reach_skips_a_row_whose_to_is_no_string(self):
         b = copy.deepcopy(TRANS)
         b["rows"][1]["to"] = ["0"]
-        self.assertIsInstance(rowcheck.check_reached(b, "t.json"), list)
+        self.assertEqual(rowcheck.check_reached(b, "t.json"), [])
+
+    def test_missing_states_gives_no_to_lines(self):
+        b = copy.deepcopy(TRANS)
+        del b["states"]
+        self.assertEqual(rowcheck.check_transitions(b, "t.json"), ["t.json: missing key states"])
+
+    def test_states_a_list_gives_no_to_lines(self):
+        b = copy.deepcopy(TRANS)
+        b["states"] = []
+        self.assertEqual(rowcheck.check_transitions(b, "t.json"), ["t.json: states must be an object"])
 
     def test_equals_sign_is_allowed(self):
         self.assertTrue(any(r["to"] == "=" for r in TRANS["rows"]))
@@ -71,7 +81,7 @@ class TestRowChecks(unittest.TestCase):
         b = copy.deepcopy(TRANS)
         b["states"]["ORPHAN"] = "Orphan"
         b["rows"].append({"id": "X1", "from": ["ORPHAN"], "event": "E", "when": {}, "ctx": {}, "to": "=", "effect": {}, "design": ""})
-        one_line(self, rowcheck.check_reached(b, "transitions.json"), "state ORPHAN")
+        self.assertEqual(rowcheck.check_reached(b, "t.json"), ["t.json: state ORPHAN is not reached from none"])
 
     def test_check_file_runs_the_reach_check(self):
         b = copy.deepcopy(TRANS)
