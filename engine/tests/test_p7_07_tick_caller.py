@@ -63,7 +63,6 @@ class TickCaller(base.FeatureChange):
         n = self.gw.con.execute("SELECT count(*) FROM event_log WHERE ticket = '1712' AND body LIKE '%FEATURE_CHANGE_NEEDED%'").fetchone()[0]
         self.assertEqual(n, 1)
 
-    @unittest.expectedFailure     # FINDING: tick.take_in builds dume.Gateway without the engine decider (engine_gate.decide), so the tick takes the report in (applied 1) but the row stays active, not held. Remove this line when the tick holds the row.
     def test_2_the_tick_door_takes_the_queued_report_in_and_holds_the_row(self):
         self.to_rework()
         self.assertEqual(self.via_cli("1712", "--by", "Merge specialist", "--reason", "needs a new setting", "--db", self.path, "--head", H, "--apply")[0], 0)
