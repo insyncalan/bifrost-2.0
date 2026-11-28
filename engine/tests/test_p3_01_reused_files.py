@@ -31,7 +31,7 @@ class P301ReusedFiles(unittest.TestCase):
     def test_the_two_reused_files_are_there_and_the_sweep_files_that_take_over_beside_them(self):
         for p in ("bifrost/scheduler.py", "bifrost/rulesets.py", "bifrost/sweep.py", "rules/sweep.json"):
             self.assertTrue((ENGINE / p).is_file(), p)
-        self.assertEqual(sorted(p.name for p in (ENGINE / "rules").glob("*.json")), ["qa.json", "sweep.json"])
+        self.assertEqual(sorted(p.name for p in (ENGINE / "rules").glob("*.json")), ["known_reasons.json", "qa.json", "sweep.json"])
         self.assertTrue((ROOT / "rules" / "transitions.json").is_file())
 
     def test_sweep_py_reads_the_one_rules_file_and_does_not_import_the_old_scheduler(self):
