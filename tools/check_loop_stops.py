@@ -1,15 +1,15 @@
-"""W10-1, the loop-stop-conditions check: every recurring job in the rules file states all five things: iteration cap, budget cap, circuit breaker, stop signal, state place.
+r"""W10-1, the loop-stop-conditions check: every recurring job in the rules file states all five things: iteration cap, budget cap, circuit breaker, stop signal, state place.
 
     python3 tools/check_loop_stops.py [FILE]        FILE defaults to docs/loop-stop-conditions.md next to this tools folder
 
 It reads the jobs table of the rules file. Columns are found by their HEADER names (any order, extra columns allowed): "Job", "Iteration cap", "Budget cap", "Circuit breaker",
 "Stop signal" and "State" (for example "State lives in"); a header may carry more after the name, for example "Budget cap (recorded only)". EVERY data row under that header is checked (leading and trailing "|" allowed, a "---" line skipped, backticks
-kept as written). A row FAILS when one of its five cells is empty or only a placeholder ("-", "none", "n/a", "tbd", "?", "todo"), when its cell count differs from the header's, or when its
+kept as written; an escaped "\|" inside a cell is NOT understood: it splits the cell, so the row has one cell too many and FAILS on the cell count). A row FAILS when one of its five cells is empty or only a placeholder ("-", "none", "n/a", "tbd", "?", "todo"), when its cell count differs from the header's, or when its
 job name appears twice (case ignored). A header that lacks one of the six columns FAILS as a table. The five jobs the rule names (Build check, Team nudge, QA watch, Half-hour report, Retro)
 are only a MUST-EXIST list: one with no row FAILS as missing; any other job in the table is checked like them.
 Exit 0: all rows complete. Exit 1: at least one FAIL, a "FAIL <job>: <what is wrong>" line for each, printed last. Exit 2: the file cannot be read or holds no jobs table (not checked is never a pass).
 The budget cap is a RECORDED field only: this script checks it is written down, nothing here stops or alerts a job on it (the budget cap rule, DEV-RULES-13 R7, is parked: not binding,
-not enforced or reported until it is lifted; whether it has been lifted: NOT CHECKED). The values are proposals: this script does not judge them.
+never enforced or reported). The values are proposals: this script does not judge them.
 LIMIT: it checks the rules file only. That a cron prompt references the file, and that a stop signal or state place names a real row or file, are NOT checked (only that the cell is filled)."""
 import os
 import re
@@ -31,12 +31,12 @@ def cells(line):
 
 
 def column_of(header):
-    """-> {key: index} for the six columns found in HEADER (a list of cell texts); a header matches when it STARTS with the column name."""
+    """-> {key: index} for the six columns found in HEADER (a list of cell texts); a header matches when it STARTS with the column name as a whole word ("Budget capital" is not "Budget cap")."""
     found = {}
     for i, h in enumerate(header):
         h = h.lower().strip()
         for key, _ in COLUMNS:
-            if key not in found and h.startswith(key):
+            if key not in found and re.match(re.escape(key) + r"\b", h):
                 found[key] = i
     return found
 
