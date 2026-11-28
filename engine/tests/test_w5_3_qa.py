@@ -25,7 +25,8 @@ class Entry(unittest.TestCase):
         self.assertTrue(need["read"] and need["by_eye"])
 
     def test_a_bigger_size_than_declared_requires_read_and_a_data_path_needs_no_by_eye(self):
-        self.assertTrue(qa.required(S_NONE, qa.computed(401, ["a.py"]))["read"])
+        big = qa.required(S_NONE, qa.computed(401, ["a.py"]))
+        self.assertEqual((big["read"], big["by_eye"]), (True, True))                 # a raised size requires both (qa.py: raised)
         need = qa.required({"size": "S", "risk": "data"}, qa.computed(10, ["engine/ledger.py"]))
         self.assertEqual((need["read"], need["by_eye"]), (True, False))
 
@@ -47,6 +48,7 @@ class Entry(unittest.TestCase):
 
 
 class Verdict(unittest.TestCase):
+    # LIMIT: two lines of one check with the same finish time and run id are not told apart (the first one read stays).
     need = qa.required(S_NONE, qa.computed(10, ["web/page.html"]))
 
     def test_passes_only_when_every_required_check_passed_on_the_head(self):
@@ -71,7 +73,8 @@ class Verdict(unittest.TestCase):
 
     def test_a_head_that_is_not_a_full_sha_gets_no_verdict(self):
         for bad in ("", "short", "a" * 39, "g" * 40, None):
-            self.assertIsNone(qa.verdict(self.need, {bad: {}}, bad))
+            full = {bad: {c: "pass" for c in ("test_honesty", "scope", "ci", "read", "by_eye")}}      # every check passed on it: only the sha check can refuse
+            self.assertIsNone(qa.verdict(self.need, full, bad), repr(bad))
 
 
 if __name__ == "__main__":
