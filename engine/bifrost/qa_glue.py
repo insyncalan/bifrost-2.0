@@ -6,6 +6,8 @@
    not finished as not checked, skipped as nothing. Mac checks and Mergify's own checks are ignored (a Mac shard never blocks, Alan 23-11). No counted run = not checked.
  - verdict_event(need, lines, head, ticket): qa.latest + qa.verdict -> the engine event {"type": "QA_PASSED"|"QA_FAILED", ...} or None while a check is owed.
  The ci and scope failure order: a ci failure and a scope failure on one head are both QA_FAILED; the event does not name which came first (LIMIT).
+ LIMIT: run_id and finished_at come from the mtime of verdict.txt, valid for in-place runs (qa_run.sh writes in place); a copied folder gets the copy time, and two runs can share a run_id (whole seconds).
+ Run live by the QA Lead on his real facts folders (9ff38c6b): #410 gives a test_honesty pass and #411 a fail; the scope and CI paths and these unit tests were not run there.
  NOT MEASURED: the QA Server file formats are as relayed by the QA Lead (17:51), checked on fixture runs of #410 and #411 only by his report; scope, CI intake, the risk read,
  by-eye, Mac and the Dum-E hand-off are not run on the server."""
 import os
