@@ -262,6 +262,35 @@ class ReworkReadStep(unittest.TestCase):
         self.assertEqual((line["exit"], line["ordered"]), (0, 0))
         self.assertEqual(line["said"], "NOT CHECKED: ticket 9 has no MERGE_FAILED with a head: fix-diff read not ordered")
 
+    def _no_head_tickets(self, n):
+        for k in range(n):
+            t = str(100 + k)
+            self.put("TICKET_CREATED", 0, ticket=t)
+            con = sqlite3.connect(self.path)
+            try:
+                r = con.execute("SELECT state FROM ticket_state WHERE ticket = ?", (t,)).fetchone()
+                st = dict(json.loads(r[0]), stage=4, sub_state="rework", work_state="active")
+                con.execute("UPDATE ticket_state SET stage = 4, sub_state = 'rework', work_state = 'active', state = ? WHERE ticket = ?", (json.dumps(st), t))
+                con.commit()
+            finally:
+                con.close()
+            self.put("MERGE_FAILED", 4, ticket=t, reason="red", pr_files=["a.py"])
+            self.put("PR_HEAD_CHANGED", 4, ticket=t, pr=7, head_sha=H2, previous_head=H, forced=False)
+        return ["NOT CHECKED: ticket %s has no MERGE_FAILED with a head: fix-diff read not ordered" % (100 + k) for k in range(n)]
+
+    def test_21_the_said_line_is_cut_at_exactly_500_characters(self):
+        parts = self._no_head_tickets(8)
+        joined = "; ".join(parts)
+        self.assertGreater(len(joined), 500)
+        said = self.lines(self.tick_once())[0]["said"]
+        self.assertEqual(len(said), 500)
+        self.assertEqual(said, joined[:500])
+
+    def test_22_two_said_lines_are_joined_with_semicolon_space(self):
+        parts = self._no_head_tickets(2)
+        said = self.lines(self.tick_once())[0]["said"]
+        self.assertEqual(said, "; ".join(parts))
+
 
 if __name__ == "__main__":
     unittest.main()
