@@ -478,6 +478,22 @@
     "limit": "Proves a manifest that lists only the ledger.db (backup removed from the list) makes rollback-put-back --run exit 2 with the scratch target unchanged. Temp folder and a ledger made with bifrost.dume Gateway only (3 events); the reverse (only the backup listed) is not tried. NOT run against the real shadow ledger.db, the live tower or a Mac; the tool is called in-process (main(argv)), so the exit code as its own process is not pinned.",
     "by": "So P11-live S1-S34 run, Sonnet (checker agent of the AI lead; not the builder, who is the second lead)"
    }
+  },
+  {
+   "id": "S46",
+   "what": "c1-check: the C1 step check (cutover_day.py c1-check) has its tests, 18 in class C1 of test_p11_c1_c4_checks; crontab text and a scratch ledger only; the live C1 and C4 steps are not run on a real box",
+   "command": "cd engine && python3 -m unittest tests.test_p11_c1_c4_checks.C1",
+   "expected": "Ran 18 tests, OK, 0 failures, 0 errors",
+   "passes": false,
+   "checked": null
+  },
+  {
+   "id": "S47",
+   "what": "c4-check: the C4 step check (cutover_day.py c4-check) has its tests, 11 in class C4 and 1 in class C4ReadOnly of test_p11_c1_c4_checks; crontab text and a scratch ledger only; the live C1 and C4 steps are not run on a real box",
+   "command": "cd engine && python3 -m unittest tests.test_p11_c1_c4_checks.C4 tests.test_p11_c1_c4_checks.C4ReadOnly",
+   "expected": "Ran 12 tests, OK, 0 failures, 0 errors",
+   "passes": false,
+   "checked": null
   }
  ]
 }
