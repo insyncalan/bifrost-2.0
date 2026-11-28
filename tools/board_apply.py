@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """W9-4i: sends the pending BOARD_SET orders (put in the outbox by drift_daily --apply) to the board through Dum-E project.field.set. Prints ONE line: board_apply DAY sent=N failed=N pending=N not_checked=N (applied|dry-run).
 
-    python3 tools/board_apply.py --db LEDGER --board-json ITEMS.json --status-field ID --release-field ID [--apply]
+    python3 tools/board_apply.py --db LEDGER --board-json ITEMS.json --status-field ID --release-field ID [--options FILE] [--apply]
 
-Without --apply it runs on a COPY of the ledger, calls Dum-E not at all and the file is not touched. --board-json is the project items list (each item's "id" is the item id). Exit 0 = ran, 2 = NOT CHECKED (no ledger, board file unreadable, a rejected order).
+Without --apply it runs on a COPY of the ledger, calls Dum-E not at all and the file is not touched. --board-json is the project items list (each item's "id" is the item id). --options is JSON {"status": {"<text>": "<option id>"}, "release": {...}}: Dum-E takes the option id as value, never the text; a text with no mapping is a failed row, pending, no call. Exit 0 = ran, 2 = NOT CHECKED (no ledger, board file unreadable, a rejected order, --apply with a missing/unreadable --options file: nothing sent).
+LIMIT: the field ids may be stale; none is hard-coded.
 LIMIT: live Dum-E, the live board and the real field ids are NOT CHECKED; the tests use a fake client."""
 import argparse
 import datetime
@@ -43,6 +44,7 @@ def main(argv=None, client=None, clock=None):
     ap.add_argument("--board-json", required=True)
     ap.add_argument("--status-field", type=int, required=True)
     ap.add_argument("--release-field", type=int, required=True)
+    ap.add_argument("--options", help="JSON file {\"status\": {text: option id}, \"release\": {...}}")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
     now = clock() if clock else datetime.datetime.now(DUBAI)
@@ -50,6 +52,14 @@ def main(argv=None, client=None, clock=None):
     items = shadow_daily.load_json(a.board_json) if os.path.isfile(a.board_json) else None
     if not os.path.isfile(a.db) or not isinstance(items, list):
         print("board_apply %s not_checked (the ledger file or the board items are not there)" % day)
+        return 2
+    options = {}
+    if a.options:
+        loaded = shadow_daily.load_json(a.options) if os.path.isfile(a.options) else None
+        if isinstance(loaded, dict):
+            options = loaded
+    if a.apply and not (options and a.options):
+        print("board_apply %s not_checked (the --options file is missing or unreadable; nothing sent)" % day)
         return 2
     with tempfile.TemporaryDirectory() as d:
         path = a.db
@@ -60,7 +70,7 @@ def main(argv=None, client=None, clock=None):
             con = db.migrate(db.connect(path))
             try:
                 out = board_writer.send_pending(con, int(now.timestamp()), client or live_client, item_ids(items),
-                                                {"status": a.status_field, "release": a.release_field}, dry=not a.apply)
+                                                {"status": a.status_field, "release": a.release_field}, dry=not a.apply, options=options)
             finally:
                 con.close()
         except sqlite3.Error as e:

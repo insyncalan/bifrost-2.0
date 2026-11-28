@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import board_apply as ba  # noqa: E402
 from bifrost import db, ledger  # noqa: E402
 
+OPTS = {"status": {"1 Ready for Build": "opt_ready", "0 Backlog": "opt_backlog"}, "release": {"v1.2": "opt_12", "1.2": "opt_12b"}}
 NOW = datetime.datetime(2026, 11, 28, 12, 0, tzinfo=ba.DUBAI)
 
 
@@ -35,6 +36,8 @@ class Writer(unittest.TestCase):
         self.addCleanup(d.cleanup)
         self.db = os.path.join(d.name, "l.db")
         self.con = db.migrate(db.connect(self.db))
+        self.opts = os.path.join(d.name, "o.json")
+        Path(self.opts).write_text(json.dumps(OPTS))
         self.board = os.path.join(d.name, "b.json")
         Path(self.board).write_text(json.dumps([{"id": "PVTI_%d" % n, "type": "Issue", "status": "0 Backlog", "content": {"repository": "insyncalan/clark-plan", "number": n}} for n in (1, 2)]))
 
@@ -46,7 +49,7 @@ class Writer(unittest.TestCase):
         self.con.commit()
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = ba.main(["--db", self.db, "--board-json", self.board, "--status-field", "11", "--release-field", "12"] + list(extra), client=client, clock=lambda: NOW)
+            code = ba.main(["--db", self.db, "--board-json", self.board, "--status-field", "11", "--release-field", "12", "--options", self.opts] + list(extra), client=client, clock=lambda: NOW)
         return code, out.getvalue().strip()
 
     def rows(self):
@@ -61,7 +64,7 @@ class Writer(unittest.TestCase):
         code, line = self.go(f, "--apply")
         self.assertEqual((code, line.count("\n")), (0, 0))
         self.assertIn("sent=1 failed=0 pending=0", line)
-        self.assertEqual(f.calls, [("project.field.set", {"project": 3, "item_id": "PVTI_1", "field_id": 11, "value": "1 Ready for Build"}, "K:1:status")])
+        self.assertEqual(f.calls, [("project.field.set", {"project": 3, "item_id": "PVTI_1", "field_id": 11, "value": "opt_ready"}, "K:1:status")])
         self.assertEqual(self.rows(), [("K:1:status", "sent", 1)])
 
     def test_failure_stays_pending_and_the_retry_sends_with_the_same_key(self):
@@ -81,6 +84,63 @@ class Writer(unittest.TestCase):
         self.go(f, "--apply")
         self.assertEqual(f.calls, [])
         self.assertEqual(len(self.rows()), 1)
+
+    def test_the_option_id_is_sent_never_the_text(self):
+        self.order("1", "release", "1.2")
+        f = Fake()
+        self.go(f, "--apply")
+        self.assertEqual(f.calls[0][1]["value"], "opt_12b")
+        self.assertNotIn("1.2", [c[1]["value"] for c in f.calls])
+
+    def test_unmapped_text_is_a_failed_pending_row_with_no_call_and_is_reported(self):
+        self.order("1", "status", "3 QA")
+        self.order("2", "release", "v9.9")
+        f = Fake()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            ba.main(["--db", self.db, "--board-json", self.board, "--status-field", "11", "--release-field", "12", "--options", self.opts, "--apply"], client=f, clock=lambda: NOW)
+        self.assertEqual(f.calls, [])
+        self.assertIn("sent=0 failed=2 pending=2", out.getvalue())
+        self.assertIn("no option id for status 3 QA", err.getvalue())
+        self.assertIn("no option id for release v9.9", err.getvalue())
+        self.assertEqual([r[1] for r in self.rows()], ["pending", "pending"])
+
+    def test_bad_item_ids_make_no_call(self):
+        from bifrost import board_writer as bw
+        for bad in ("", "abc", None, "{item}", "PVTI_", " 12", True, "1 2"):
+            con = db.migrate(db.connect(":memory:"))
+            ledger.outbox_put(con, "1", "BOARD_SET", {"field": "status", "value": "0 Backlog"}, "K", 1)
+            f = Fake()
+            out = bw.send_pending(con, 5, f, {"1": bad}, {"status": 11}, options=OPTS)
+            self.assertEqual((f.calls, out["failed"], out["pending"]), ([], 1, 1), repr(bad))
+            self.assertTrue(out["errors"][0][1].startswith(("bad item id", "no item id")))
+        for ok in ("PVTI_x", "123", 123):
+            con = db.migrate(db.connect(":memory:"))
+            ledger.outbox_put(con, "1", "BOARD_SET", {"field": "status", "value": "0 Backlog"}, "K", 1)
+            f = Fake()
+            out = bw.send_pending(con, 5, f, {"1": ok}, {"status": 11}, options=OPTS)
+            self.assertEqual((len(f.calls), out["sent"]), (1, 1), repr(ok))
+
+    def test_unexpanded_item_id_on_the_board_file_makes_no_call(self):
+        Path(self.board).write_text(json.dumps([{"id": "{item}", "type": "Issue", "content": {"repository": "insyncalan/clark-plan", "number": 1}}]))
+        self.order("1", "status", "0 Backlog")
+        f = Fake()
+        _, line = self.go(f, "--apply")
+        self.assertEqual(f.calls, [])
+        self.assertIn("failed=1 pending=1", line)
+
+    def test_apply_with_a_missing_or_unreadable_options_file_is_not_checked(self):
+        self.order("1", "status", "0 Backlog")
+        for content in (None, "not json"):
+            if content is None:
+                os.remove(self.opts) if os.path.exists(self.opts) else None
+            else:
+                Path(self.opts).write_text(content)
+            f = Fake()
+            code, line = self.go(f, "--apply")
+            self.assertEqual((code, f.calls), (2, []), line)
+            self.assertIn("not_checked", line)
+            self.assertEqual(self.rows(), [("K:1:status", "pending", 0)])
 
     def test_unknown_field_or_value_is_rejected_and_not_checked(self):
         self.order("1", "color", "red")
