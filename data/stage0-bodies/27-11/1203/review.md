@@ -1,8 +1,0 @@
-Review 1203 (stage 0, 27-11). Read only; body and 15 comments read; spec and ready.py read.
-1 DoD box: OK. DoD-1..12 each name a test; "Each test fails when its change is reverted", Tests passed and Scan green, by-eye check at 1400 and 900, PM writes APPROVE-DONECHECK are observable. All 12 tests are NEW and absent on origin/main (checked 27-11).
-2 Scope in/out: OK. Consistent with the Human 15-11 quote and the PM ruling 23-11 (State list out to child row B). Original text still lists State icons as a change: covered by Scope out.
-3 No release number: OK. No "v1.x"/"1.x" in the body (the release moves are only in comments).
-4 Five items: FIXED. There was no "## Five items" section (the lint needs it). Added: Size L; Split note (3-way proposal, awaiting the Head); Risk visible UI; 12 test cases, each "statement | test: name" (lint range 10-15). ready_lint was not run (the script is a library, no CLI used); the format was written to ready.py's regexes.
-5 Names and guessed facts: FIXED. Person names (the Human, Head, PM, AI lead, Wanda/Jarvis/Romanoff/Alan) replaced by roles. Line cites were read on 8e5b753d; origin/main has moved, so cites are marked not re-checked. Mock-up numbers (radius, letter spacing) NOT CHECKED (file not on this box).
-6 Epic/child: NOT CHECKED / open. Child row B (State list) is named but no issue number exists in the plan repo search; Open question 3 stays open.
-Ready for stage 1: NO. Open: the Head's split ruling (L ticket, Q1), child row B not filed (Q3), mock-up numbers for AP1/AP6 (Q2), several words marked NEEDS HEAD. The Sonnet assessment is still to run on the new five-item section.
