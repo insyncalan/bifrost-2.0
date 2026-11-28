@@ -12,6 +12,7 @@ from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ENGINE))
+from tests import _tick_seed  # noqa: E402
 T0 = 1795000000                                                       # 27-11... the facts below finish before it
 BLOCKING = ("test_honesty", "scope", "ci", "read", "by_eye")
 
@@ -41,7 +42,9 @@ class Checks(unittest.TestCase):
         git(self.repo, "commit", "-q", "-m", "page")
         self.head = git(self.repo, "rev-parse", "HEAD")
         self.path, self.now = self.at("ledger.db"), T0
-        self.put("TICKET_CREATED", source="engine", stage=0)
+        self.put("TICKET_CREATED", source="engine")
+        for kind, body in _tick_seed.TO_STAGE_3:                                  # QA: the engine's own moves, as the tick now decides with the real engine
+            self.put(kind, source="engine", **body)
         self.entry_facts = {"ticket": "1712", "head": self.head, "base_sha": self.base, "declared": {"size": "S", "risk": "none"}}
 
     def at(self, *parts):
@@ -54,7 +57,7 @@ class Checks(unittest.TestCase):
 
     def put(self, kind, source="collector", stage=None, **body):
         self.now += 1
-        gw = self.dume.Gateway(self.path, now=lambda: self.now)
+        gw = _tick_seed.gateway(self.path, lambda: self.now)
         try:
             env = {"ticket": "1712", "seq": gw.last_seq("1712") + 1, "source": source, "source_id": "1712-%d" % self.now, "event": dict(body, kind=kind),
                    "actor": "dume-bot", "role": "Engine", "ts": self.now}
@@ -83,7 +86,7 @@ class Checks(unittest.TestCase):
         return code, [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
 
     def take_in(self):
-        gw = self.dume.Gateway(self.path, now=lambda: self.now + 2)
+        gw = _tick_seed.gateway(self.path, lambda: self.now + 2)
         try:
             return gw.replay()
         finally:
