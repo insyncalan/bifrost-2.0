@@ -110,32 +110,24 @@
    "what": "plan row P8-01 inventory: the reused files check_release_assets.py, daily_cut.py and done_check.py exist on main at their paths, and the four WIP branches n-q77, n-h3, y-rt14, m-ir4 are listed in docs/reuse-map.md as CHANGES (untested), none claimed as on main",
    "command": "cd engine && python3 -m unittest tests.test_p8_01_reused_inventory",
    "expected": "Ran 4 tests ... OK, 0 failures, 0 errors, 0 skipped. LIMIT: an inventory check only (files exist and are not empty, the WIP branches are labelled untested, the plan row text is pinned); it does not prove the content of the WIP branches",
-   "passes": true,
-   "checked": "28-11-2026 14:20 on main 04554154908a: Ran 4 tests in 0.004s, OK"
+   "passes": false,
+   "checked": null
   },
   {
    "id": "P8-03",
-   "what": "no freeze (plan row P8-03): a cut never pauses or locks merges, and merges that arrive after the tagged sha do not change the plan (reading of the plan text: the row has no Done criteria of its own)",
+   "what": "no freeze (plan row P8-03): a cut never pauses or locks merges, and merges that arrive after the tagged sha do not change the plan (reading of the plan text: the row has no Done criteria of its own; the design says it at docs/Bifrost 2.0 Framework Design.md line 232: \"**No freeze.** No Tests run on every push to main (Alan 26-11). The cut picks the newest main sha that went green in a **Mergify combined run** (Mergify merges exactly the sha it tested). That run is the release run: no cut branch, no second run, no candidate tags.\")",
    "command": "cd engine && python3 -m unittest tests.test_p8_no_freeze",
-   "expected": "Ran 8 tests ... OK, 0 failures, 0 errors, 0 skipped (exact count: fewer or more than 8 means the file changed and this line is re-stated). LIMIT: the meaning of no freeze is a reading of the plan text; unit tests on plain-data snapshots and a recording stub request, not a live cut; cut_plan and cut_live have no merge-pause hook, so the tests prove only that the plan keys, the operations sent and the source words contain nothing of the kind",
-   "passes": true,
-   "checked": {
-    "head": "0455415 (bifrost-2.0 main) plus this commit's two files",
-    "at": "28-11-2026 Dubai",
-    "output": "cd engine && python3 -m unittest tests.test_p8_no_freeze -> Ran 8 tests in 0.054s | OK. Whole-tree scanners with the file in place (test_p5_no_test_boxes test_p6_no_test_boxes test_p9a_no_test_boxes test_state_names_x11 test_9_4_26_11 test_facts_9_5_26_11 test_n4_every_match_26_11 test_import_rules_25_11 test_doors_25_11 test_validator_doors_25_11 test_p1_wire + this file): Ran 133 tests OK. The 19 other modules that read a done.json or run P8 cut tests: Ran 262 tests OK (skipped=1). Each test was red against a mutant of cut_plan.py or cut_live.py and restored by git checkout."
-   }
+   "expected": "Ran 8 tests ... OK, 0 failures, 0 errors, 0 skipped (exact count: fewer or more than 8 means the file changed and this line is re-stated). LIMIT: the meaning of no freeze is a reading of the plan text; unit tests on plain-data snapshots and a recording stub request, not a live cut; cut_plan and cut_live have no merge-pause hook, so the tests prove only that the plan keys, the operations sent and the source words contain nothing of the kind; test_8 is a wording guard (it greps engine/release for freeze, frozen and lock words and pins wording, not behaviour; the behaviour is pinned by tests 1, 5 and 6)",
+   "passes": false,
+   "checked": null
   },
   {
    "id": "P8-04",
    "what": "the cut makes no cut branch, no candidate or rc tag and no second run: the plan's key set and steps are fixed, cut_live sends exactly one final tag and the exact op list, a main sha whose mergify is not exactly 'success' is skipped and never re-run, the newest 'success' sha is the one tagged, and no engine/release source has the words 'candidate' or 'cut branch' (plan row P8-04)",
    "command": "cd engine && python3 -m unittest tests.test_p8_no_cut_branch",
    "expected": "Ran 7 tests ... OK, 0 failures, 0 errors, 0 skipped (exact count: fewer or more than 7 means the file changed and this line is re-stated). LIMIT: unit tests on plain-data snapshots and a recording stub of request; not a live cut; no real Mergify run, Dum-E request or GitHub call; 'no second run' is pinned as no run-starting or re-run op in the plan or in cut_live (its run ops are the reads run.list and run.artifact.download), not as a fact about the Mergify queue",
-   "passes": true,
-   "checked": {
-    "head": "0455415 plus this commit (bifrost-2.0 main 0455415)",
-    "at": "28-11-2026 14:18 Dubai",
-    "output": "Ran 7 tests in 0.072s | OK (python3 -W ignore -m unittest tests.test_p8_no_cut_branch, run in engine/ in the worktree)"
-   }
+   "passes": false,
+   "checked": null
   }
  ]
 }

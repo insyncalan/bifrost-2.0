@@ -1,9 +1,12 @@
 """P8-03 'no freeze', 28-11. Plan text: docs/implementation-plan.md P8-03 is "no freeze." There is no Done criterion on the row, so the meaning pinned here
 is a reading of that text: a cut never pauses or locks merges, and merges that arrive after the tagged sha do not change the plan.
+The design says it at docs/Bifrost 2.0 Framework Design.md:232: "**No freeze.** No Tests run on every push to main (Alan 26-11). The cut picks the newest main sha that went green in a
+**Mergify combined run** (Mergify merges exactly the sha it tested). That run is the release run: no cut branch, no second run, no candidate tags." (Design:232)
   1. cut_plan.make_plan: the plan's key set is exact (no freeze/lock/hold-merges key or step), and merges or newer main shas that arrive after the
      tagged sha leave the plan as it was (the only difference is that a late merge row is listed in stays_5, as the plan already does for it).
   2. cut_live.live_cut sends only operations of an explicit allow list (a recording stub sees every call); none is a merge-pause or freeze operation.
   3. no file under engine/release contains the word freeze, frozen or lock (word boundary; block, blocked, blocks, frozenset are not matches).
+test_8 is a WORDING GUARD: it greps the release source for the words freeze, frozen and lock, so it pins wording, not behaviour; the behaviour is pinned by tests 1, 5 and 6.
 LIMIT: this is my reading of the plan text; unit tests on plain-data snapshots and a recording stub request; not a live cut. cut_plan and cut_live have no
 hook for pausing merges, so nothing here calls one: the tests only prove nothing in the cut sends or names such an operation.
 Run: cd engine && python3 -m unittest tests.test_p8_no_freeze"""
@@ -137,6 +140,7 @@ class SourceNoFreeze(unittest.TestCase):
             self.assertIsNone(FORBIDDEN.search(miss), miss)
 
     def test_8_no_file_under_engine_release_has_the_word_freeze_frozen_or_lock(self):
+        """A wording guard: pins the words in the release source, not what the code does."""
         files = sorted(p for p in (ROOT / "release").rglob("*") if p.is_file() and "__pycache__" not in p.parts)
         self.assertEqual(sorted(p.name for p in files), ["check_release_assets.py", "cut_dry_run.py", "cut_live.py", "cut_plan.py", "cut_ready.py", "cut_run.py",
                                                          "cut_scheduled.py", "cut_snapshot.py", "dume_steps.py", "nightly_handover.py", "test_release_assets.py"])
