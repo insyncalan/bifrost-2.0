@@ -96,6 +96,57 @@ class Replay(p1.Case):
         self.assertEqual((self.written(), self.marks("inbox"), self.marks("outbox"), self.counts()), (rows, inbox, outbox, counts))
         self.assertEqual(self.n("outbox", "attempts = 1"), 2)
 
+    def test_a_fact_dated_ahead_is_counted_as_waiting_stays_pending_and_is_taken_in_when_it_is_due(self):
+        self.put("inbox", self.item("g1", source="github"), T0)
+        self.put("inbox", self.item("g2", source="github", ts=T0 + 100_000), T0 + 1)
+        self.put("inbox", self.item("g3", source="github"), T0 + 2)
+        res = self.gw.replay()
+        self.assertEqual(res, {"applied": 2, "duplicate": 0, "rejected": 0, "conflict": 0, "waiting": 1})
+        self.assertEqual(self.written(), [("g1", 1), ("g3", 2)])
+        self.assertEqual(self.marks("inbox"), [("done", T0), ("pending", T0 + 1), ("done", T0)])
+        self.assertEqual((self.n("rejected"), self.n("inbox", "note IS NOT NULL")), (0, 0))
+        later = self.open(now=lambda: T0 + 200_000)
+        self.assertEqual(later.replay(), {"applied": 1, "duplicate": 0, "rejected": 0, "conflict": 0, "waiting": 0})
+        self.assertEqual(self.written(), [("g1", 1), ("g3", 2), ("g2", 3)])
+        self.assertEqual(self.marks("inbox"), [("done", T0), ("done", T0 + 200_000), ("done", T0)])
+
+    def test_an_item_whose_number_is_not_the_next_is_a_conflict_marked_rejected_or_failed_and_listed(self):
+        self.put("inbox", dict(self.item("g1", source="github"), seq=5), T0 - 100)
+        self.put("outbox", dict(self.item("o1"), seq=7), T0 - 100)
+        self.put("outbox", self.item("o2"), T0 - 99)
+        res = self.gw.replay()
+        self.assertEqual(res, {"applied": 1, "duplicate": 0, "rejected": 0, "conflict": 2, "waiting": 0})
+        self.assertEqual(self.written(), [("o2", 1)])
+        self.assertEqual(self.marks("inbox"), [("rejected", T0)])
+        self.assertEqual(self.marks("outbox"), [("failed", T0), ("sent", T0)])
+        self.assertEqual(self.n("outbox", "attempts = 1"), 2)
+        self.assertEqual(self.n("rejected", "reason LIKE '%seq 5 is not the next one, the last event is 0%'"), 1)
+        self.assertEqual(self.n("rejected", "reason LIKE '%seq 7 is not the next one%'"), 1)
+        self.assertEqual(self.n("inbox", "note LIKE '%seq 5 is not the next one%'"), 1)
+
+    def test_a_replay_by_a_writer_that_is_not_dume_answers_refused_with_zero_counts_and_touches_no_mark(self):
+        self.put("inbox", self.item("g1", source="github"), T0 - 100)
+        self.put("outbox", self.item("o1"), T0 - 100)
+        before = (self.marks("inbox"), self.marks("outbox"), self.counts(), self.n("outbox", "attempts = 0"))
+        res = self.open(writer="Wanda").replay()
+        self.assertEqual({k: v for k, v in res.items() if k != "refused"}, {"applied": 0, "duplicate": 0, "rejected": 0, "conflict": 0, "waiting": 0})
+        self.assertIn("IR-2", res["refused"])
+        self.assertIn("'Wanda'", res["refused"])
+        self.assertEqual((self.marks("inbox"), self.marks("outbox"), self.counts(), self.n("outbox", "attempts = 0")), before)
+        self.assertEqual(self.marks("inbox") + self.marks("outbox"), [("pending", T0 - 100)] * 2)
+        self.assertNotIn("refused", self.gw.replay())
+
+    def test_updated_ts_is_the_replay_time_for_rows_that_are_marked_and_is_left_alone_for_rows_that_wait(self):
+        self.put("inbox", self.item("g1", source="github"), T0 - 500)
+        self.put("inbox", self.item("g2", source="github", ts=T0 + 100_000), T0 - 400)
+        self.put("outbox", self.item("o1"), T0 - 300)
+        self.put("outbox", self.item("o2", ts=T0 + 100_000), T0 - 200)
+        self.assertEqual(self.marks("inbox") + self.marks("outbox"), [("pending", T0 - 500), ("pending", T0 - 400), ("pending", T0 - 300), ("pending", T0 - 200)])
+        res = self.open(now=lambda: T0 + 7).replay()
+        self.assertEqual((res["applied"], res["rejected"], res["waiting"]), (2, 1, 1), res)
+        self.assertEqual(self.marks("inbox"), [("done", T0 + 7), ("pending", T0 - 400)])
+        self.assertEqual(self.marks("outbox"), [("sent", T0 + 7), ("failed", T0 + 7)])
+
 
 if __name__ == "__main__":
     unittest.main()

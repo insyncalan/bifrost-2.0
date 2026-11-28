@@ -58,7 +58,7 @@
    "id": "P1-05-x1",
    "what": "replay order and marks pinned: empty queues give all zero, the inbox is taken in before the outbox, an item's place is its arrival and not its event time, a refused order or unreadable fact is marked failed or rejected and the queue behind it still moves, a second replay takes in nothing and leaves every mark and attempt count as it was",
    "command": "cd engine && python3 -m unittest tests.test_p1_05_gaps",
-   "expected": "Ran 6 tests, OK, 0 failures, 0 errors",
+   "expected": "Ran 10 tests, OK, 0 failures, 0 errors",
    "passes": false,
    "checked": null,
    "note": "builder wrote this item; a checker runs the command and sets passes and checked"
