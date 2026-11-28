@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# QA on the QA Server, ONE command (W5-5 prototype, Hawkeye, local, not a PR).
+# QA on the QA Server, ONE command (W5-5).
 #   qa_run.sh <pr-number>                          fresh clone of the PR head, QA checks, one verdict line
 #   qa_run.sh --repo DIR --head SHA --base SHA     the same on a clone you already have (fixtures)
 # Checks (each alone, never from the PR's own copy of the checker: the script is taken from the BASE):

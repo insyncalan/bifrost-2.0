@@ -1,7 +1,7 @@
 #!/bin/bash
-# loadgate.sh (repo copy, P12-10): run a heavy command only when the box load is under the limit.
+# loadgate.sh: run a heavy command only when the box load is under the limit.
 # Usage: bash loadgate.sh [-p PERCENT] [-w MAXWAIT_SECONDS] -- command args...
-# Same flags and log format as the tower script. ONE difference: at MAXWAIT only a release start
+# ONE rule: at MAXWAIT only a release start
 # (env LOADGATE_RELEASE=1 exactly) is forced; any other start logs NOT STARTED and exits 75.
 # Test hooks: LOADGATE_LOADAVG (file read instead of /proc/loadavg), LOADGATE_CORES, LOADGATE_LOG, LOADGATE_SLEEP.
 P=80; W=1800
