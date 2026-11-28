@@ -4,9 +4,14 @@
   python3 engine/tools/cutover_day.py b5-check LEDGER.db --count-file FILE --work DIR [--run]
   python3 engine/tools/cutover_day.py b6-count-check LEDGER.db [--panel panel.json] [--release release.json]
   python3 engine/tools/cutover_day.py rollback-put-back --kept DIR --target SCRATCH.db --work DIR [--ledger LIVE.db] [--run]
+  python3 engine/tools/cutover_day.py b1-export-count EXPORT.json [--expect N] [--report DIR]
+  python3 engine/tools/cutover_day.py b2-no-writer LEDGER.db [--report DIR]
+  python3 engine/tools/cutover_day.py b3-readonly FILE [FILE...] [--report DIR]
   python3 engine/tools/cutover_day.py c1-check [--flag PAUSE_FLAG_FILE] [--cron-text CRONTAB_TEXT_FILE]
   python3 engine/tools/cutover_day.py c4-check LEDGER.db --cron-text CRONTAB_TEXT_FILE --keeper-pattern TEXT
 
+b1-export-count, b2-no-writer, b3-readonly (steps B1 export, B2, B3 old ledger read-only; P11 S4 dry): dry only, no --run, never open a ledger as a database; the only thing written is one NAME-report.txt in --report
+(refused when inside an input's folder). Exit 0 ok, 1 differs, 2 NOT CHECKED.
 c1-check and c4-check (steps C1 and C4) are READ-ONLY and take no --work and no --run: they read the files named (a crontab saved as text; the real crontab is never
 read) and write nothing. c1-check: stopped (exit 0) when the flag file is there, or the text has no active (not commented) line for bifrost.tick and bifrost.hourly;
 exit 1 when either is still active or the flag is absent and no text is given. c4-check: the ledger file is writable (os.access W_OK) and an active line holding
@@ -363,6 +368,124 @@ def c4_check(a):
     return 0
 
 
+DRY_NOTE = "dry run: ledger not opened, nothing written"
+
+
+def _report_dir(a, guards):
+    """-> the real report folder, or None when --report is not given; Refused when it is, or is inside, the folder of any input file"""
+    if not a.report:
+        return None
+    rep = os.path.realpath(a.report)
+    for g in guards:
+        if _inside(rep, os.path.dirname(os.path.realpath(g))):
+            raise Refused(f"the report folder {rep} is the folder of {g} or inside it: it must be a scratch folder")
+    return rep
+
+
+def _finish(rep, name, lines, code):
+    """print the lines; with a report folder write the same text there as the one file NAME-report.txt"""
+    text = "".join(l + "\n" for l in lines)
+    sys.stdout.write(text)
+    if rep:
+        os.makedirs(rep, exist_ok=True)
+        with open(os.path.join(rep, f"{name}-report.txt"), "w", encoding="utf-8") as f:
+            f.write(text)
+    return code
+
+
+def b1_export_count(a):
+    rep = _report_dir(a, [a.export])
+    name = "b1-export-count"
+
+    def stop(msg):
+        return _finish(rep, name, [f"NOT CHECKED {name}: {msg}"], 2)
+    if not os.path.isfile(a.export):
+        return stop(f"{a.export} is not there")
+    try:
+        with open(a.export, encoding="utf-8") as f:
+            got = json.load(f)
+    except (ValueError, UnicodeError):
+        return stop(f"{a.export} is not JSON")
+    if not isinstance(got, list):
+        return stop(f"{a.export} is not a JSON list")
+    for i, item in enumerate(got, 1):
+        if not isinstance(item, dict):
+            return stop(f"item {i} of {a.export} is not an object")
+    if not got:
+        return stop(f"{a.export} holds 0 rows")
+    seen = {}
+    for item in got:
+        if "row" in item:
+            seen[json.dumps(item["row"])] = seen.get(json.dumps(item["row"]), 0) + 1
+    twice = [(k, n) for k, n in seen.items() if n > 1]
+    if twice:
+        return _finish(rep, name, [f"FAIL {name}: row {twice[0][0]} is in the export {twice[0][1]} times"], 1)
+    if a.expect is not None and a.expect != len(got):
+        return _finish(rep, name, [f"FAIL {name}: the export holds {len(got)} row(s), expected {a.expect}"], 1)
+    return _finish(rep, name, [f"OK {name}: {len(got)} row(s) in {a.export}", DRY_NOTE], 0)
+
+
+def _holders(paths):
+    """-> {pid: path} of the processes with one of paths open (/proc/PID/fd); OSError when /proc cannot be listed. A process that ends or is not ours to read is skipped."""
+    want = {os.path.realpath(p): p for p in paths}
+    found = {}
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            fds = os.listdir(f"/proc/{pid}/fd")
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(f"/proc/{pid}/fd/{fd}")
+            except OSError:
+                continue
+            if target in want:
+                found.setdefault(int(pid), want[target])
+    return found
+
+
+def b2_no_writer(a):
+    rep = _report_dir(a, [a.ledger])
+    name = "b2-no-writer"
+    if not os.path.isfile(a.ledger):
+        return _finish(rep, name, [f"NOT CHECKED {name}: {a.ledger} is not there"], 2)
+    sides = [a.ledger + "-wal", a.ledger + "-shm"]
+    for side in sides:
+        if os.path.isfile(side) and os.path.getsize(side):
+            return _finish(rep, name, [f"FAIL {name}: {side} holds {os.path.getsize(side)} byte(s)"], 1)
+    try:
+        found = _holders([a.ledger] + sides)
+    except OSError:
+        return _finish(rep, name, [f"NOT CHECKED {name}: /proc cannot be read, so no process can be ruled out"], 2)
+    if found:
+        pid = min(found)
+        return _finish(rep, name, [f"FAIL {name}: process {pid} holds {found[pid]} open"], 1)
+    return _finish(rep, name, [f"OK {name}: no -wal or -shm with content and no process holds {a.ledger}", DRY_NOTE,
+                               "LIMIT: a process of another user whose /proc/PID/fd cannot be read is not seen"], 0)
+
+
+def b3_readonly(a):
+    rep = _report_dir(a, a.files)
+    name = "b3-readonly"
+    lines, results = [], []
+    for path in a.files:
+        if not os.path.isfile(path):
+            results.append("NOT CHECKED")
+            lines.append(f"NOT CHECKED {name}: {path} is not there")
+            continue
+        mode = os.stat(path).st_mode & 0o7777
+        if mode & 0o222:
+            results.append("FAIL")
+            lines.append(f"FAIL {name}: {path} is writable, mode {mode:04o}")
+        else:
+            results.append("OK")
+            lines.append(f"OK {name}: {path} mode {mode:04o}")
+    lines.append(DRY_NOTE)
+    return _finish(rep, name, lines, 1 if "FAIL" in results else 2 if "NOT CHECKED" in results else 0)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="P11 live steps B3, B5, C2-C3: dry by default, writes only under --work")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -385,6 +508,19 @@ def main(argv=None):
         p.add_argument("--work", required=True, help="scratch folder: the only place written")
         p.add_argument("--run", action="store_true", help="do it (into --work); without it, print the plan only")
         p.add_argument("--python", default=sys.executable, help="interpreter for the dume commands")
+    p = sub.add_parser("b1-export-count")
+    p.set_defaults(fn=b1_export_count)
+    p.add_argument("export", help="the Active Sprint export saved as a JSON list")
+    p.add_argument("--expect", type=int, help="the count the list must have")
+    p.add_argument("--report", help="scratch folder for the one report file")
+    p = sub.add_parser("b2-no-writer")
+    p.set_defaults(fn=b2_no_writer)
+    p.add_argument("ledger", help="the ledger file (never opened as a database)")
+    p.add_argument("--report", help="scratch folder for the one report file")
+    p = sub.add_parser("b3-readonly")
+    p.set_defaults(fn=b3_readonly)
+    p.add_argument("files", nargs="+", help="the old ledger set: each file must have no write bit")
+    p.add_argument("--report", help="scratch folder for the one report file")
     p = sub.add_parser("c1-check")
     p.set_defaults(fn=c1_check)
     p.add_argument("--flag", help="the pause flag file: stopped when it is there")
