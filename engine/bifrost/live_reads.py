@@ -26,11 +26,13 @@ def mergeable_items(poller, repo, prs, hour, state, dume_get=None):
                 body = poller.get("/repos/%s/pulls/%s" % (repo, n))
             else:
                 try:
+                    if not (isinstance(n, int) and not isinstance(n, bool) and n >= 1):
+                        raise NotChecked("no PR number")
                     detail = dume_get(repo, n)
-                    if not isinstance(detail, dict):
-                        raise NotChecked("no pr detail")
+                    if not isinstance(detail, dict) or detail.get("number") != n:
+                        raise NotChecked("no pr detail for this PR")
                     body = dume_pr_item(detail)["payload"]["pull_request"]
-                except (OSError, ValueError, KeyError) as e:      # the Dum-E path only; the REST path catches NotChecked alone, as on main
+                except Exception as e:      # the Dum-E path only, any failure of the read (a pass is never the answer); the REST path catches NotChecked alone, as on main
                     raise NotChecked(e)
         except NotChecked as e:
             lines.append({"key": "not-checked:read:%s:%s" % (n, hour), "line": "NOT CHECKED: PR %s could not be read (%s), no conflict check this hour" % (n, e)})

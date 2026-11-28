@@ -313,10 +313,14 @@ def dume_pr_getter(transport, repos=None):
     def dume_get(repo, n):
         if repo not in served:
             raise ValueError("repo %r is not one the Dum-E read serves" % (repo,))
+        if not (isinstance(n, int) and not isinstance(n, bool) and n >= 1):
+            raise ValueError("PR number %r is not a whole number from 1" % (n,))
         r = transport("pr.get", {"repo": served[repo], "target": str(n), "payload": {}})
         pr = r.get("detail", {}).get("pr") if isinstance(r, dict) and r.get("status") in ("done", "noop") and isinstance(r.get("detail"), dict) else None
         if not isinstance(pr, dict):
             raise ValueError("pr.get: Dum-E gave no pr")
+        if pr.get("number") != n:
+            raise ValueError("pr.get: Dum-E answered for PR %r, asked for %s" % (pr.get("number"), n))
         return pr
     return dume_get
 
@@ -355,7 +359,14 @@ def main(argv=None, http=urllib_http, env=None, now=time.time, make_dume_transpo
     dume_get = None
     if a.dume_conflicts:      # opt-in only: the real transport is the `dume` CLI (tick_cli.real_transport), built here and nowhere else
         from . import tick_cli
-        dume_get = dume_pr_getter((make_dume_transport or (lambda: tick_cli.real_transport))())
+        try:
+            transport = (make_dume_transport or (lambda: tick_cli.real_transport))()
+            if not callable(transport):
+                raise TypeError("not a transport")
+        except Exception as e:
+            print("NOT CHECKED: the Dum-E transport could not be made (%s): nothing read, nothing written" % e, file=sys.stderr)
+            return 2
+        dume_get = dume_pr_getter(transport)
     tr = Transport(http, token, a.repos.split(","), a.owner, a.project, state, now=now, project_token=project_token, **({"dume_get": dume_get} if dume_get else {}))
     with shadow_sink.Sink(a.shadow) as sh:
         emit = sh.emit
