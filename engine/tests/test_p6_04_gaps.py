@@ -65,6 +65,15 @@ class ReadRequired(unittest.TestCase):
         self.assertEqual((starts["read"]["head"], starts["read"]["source_id"]), (A, "1712:start:read:" + A))
         self.assertNotIn("by_eye", starts)
 
+    def test_the_risk_raised_envelope_is_exactly_this_with_the_source_id_the_size_and_the_declared_fields(self):
+        edge = self.qa.load()["size"]["S"]
+        got = self.entry("S", "data", lines=edge + 1, paths=("src/auth/login.py",))
+        self.assertEqual(len(got["envelopes"]) > 0 and got["envelopes"][0], {
+            "ticket": "1712", "source": "qa", "source_id": "1712:risk:" + A, "head": A, "actor": "engine", "role": "Engine", "ts": T0,
+            "event": {"kind": "RISK_RAISED", "declared": {"size": "S", "risk": "data"}, "computed": {"size": "M", "lines": edge + 1, "risk": ["security"]},
+                      "size": "M", "risk": ["data", "security"]}})
+        self.assertEqual(got["envelopes"][0]["source_id"], "1712:risk:" + "a" * 40)
+
     def test_the_refusals_name_the_declared_size_and_risk_and_the_head(self):
         with self.assertRaises(ValueError) as c:
             self.entry("S", "legal")
