@@ -3,8 +3,8 @@
 When an agent tries to stop, the hook runs `tools/pre_ci.py` on the session's repo. A failing step blocks the stop and names the step. Registering it is a hook-file edit: the owner of the settings file runs it, nobody else runs `--apply`.
 
 What the hook does, in order:
-1. It writes a `facts.json` from git into a private temporary folder: `head` = HEAD, `base_sha` = origin/main, `named_tests` = every `test_*` function in the test files changed between them (none changed: the field is left out). The folder is removed after the run.
-2. It runs the command in the session's folder. Exit 0 = allow. Exit 1 with `FAIL <step>` lines = block and name every step (after 8 blocks in a row the stop is allowed with a note). Exit 2, a crash or a timeout = "not checked", allow.
+1. It writes a `facts.json` from git into a private temporary folder: `head` = HEAD, `base_sha` = origin/main, `named_tests` = the test functions ADDED OR CHANGED under `engine/tests` since the merge base (the same rule as `pre_ci.py`, `exit_check.tests_changed`; a deleted test is not named, and the honesty step then blocks; none added or changed: the field is left out and the pre-CI says not checked). The folder is removed after the run.
+2. It runs the command in the session's folder. Exit 0 = allow. Exit 1 with `FAIL <step>` lines = block and name every step (after 8 blocks in a row the stop is allowed with a note). Exit 2, a crash or a timeout = "not checked", allow. The timeout is `--timeout` seconds, default 330 (give `--timeout N` to the install command to change it).
 3. GREEN means the tests changed on this branch pass. It does NOT mean the ticket's named tests pass: those belong to the PR flow (the exit check).
 
 Needs, once, in the clone the session runs in: `cd engine/xstate && npm ci` (without it the smoke step is "not checked" and a green run exits 2). The session's folder must be a clone of this repo, with `tools/pre_ci.py` in it.
