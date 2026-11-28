@@ -46,7 +46,7 @@ class TheChain(unittest.TestCase):
     def test_1_a_queue_merge_read_by_the_hourly_script_is_green_in_the_snapshot_built_from_the_ledger(self):
         code, snap, err = self.snapshot(SameTree())
         self.assertEqual(code, 0, err)
-        self.assertEqual(snap["sources"], ["ledger: bifrost.merged.rows"])
+        self.assertEqual(snap["sources"], ["ledger: bifrost.merged.rows", "ledger: CUT_READY and EPIC_SPLIT events"])
         m, c = snap["merges"][0], snap["main"][0]
         self.assertEqual((m["row"], m["pr"], m["merge_sha"], m["files"], m["merged_by"], m["ledger_known"]), ("12", 7, W.M, ["engine/a.py", "docs/b.md"], W.BOT, True))
         self.assertEqual((c["sha"], c["mergify"], c["tested_sha"], c["draft_pr"]), (W.M, "success", W.T, 9001))
