@@ -1,0 +1,24 @@
+queue_rules:
+  - name: main
+    batch_size: 5
+    batch_max_wait_time: 10 min
+    queue_conditions:
+      - base = main
+      - -draft
+      - check-success = engine
+      - label = queue
+    merge_conditions:
+      - check-success = engine
+    merge_method: squash
+
+pull_request_rules:
+  - name: Queue PRs with the queue label
+    conditions:
+      - base = main
+      - -draft
+      - -closed
+      - check-success = engine
+      - label = queue
+    actions:
+      queue:
+        name: main
