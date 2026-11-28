@@ -1,10 +1,12 @@
 """W3-2 collector: GitHub facts -> engine events. It RETURNS the events (and hands each to `emit` when given); it writes no ledger and calls no network.
 Input: webhook-shaped items {"event": <github event>, "delivery": <id>, "payload": {...}}.
-Events: TICKET_CREATED, READY_FOR_QA, CI_RESULT, MERGED, PR_REVERTED, HEAD_CHANGED, TAG_CREATED, RELEASE_PUBLISHED.
+Events: TICKET_CREATED (+ body_hash), BODY_CHANGED (an edit of a plan issue that has a five-item section; evidence = its hash), ISSUE_CLOSED, READY_FOR_QA, CI_RESULT, MERGED, PR_REVERTED, HEAD_CHANGED, TAG_CREATED, RELEASE_PUBLISHED.
 Event id = "github:" + an id taken from the fact (never the delivery id), so the same fact twice is one event. The actor is the login, never typed.
 outside_pipeline: a merge, release, tag or force-push by a login that is not a pipeline actor. A malformed item is listed in `skipped` and the stream goes on."""
 import re
 from datetime import datetime, timedelta, timezone
+
+from .ready import five_items_hash  # noqa: E402
 
 PIPELINE_ACTORS = ("mergify[bot]", "github-actions[bot]")
 DUBAI = timezone(timedelta(hours=4))
@@ -38,6 +40,7 @@ class Collector:
         self.emit, self.plan_repo = emit, plan_repo      # plan_repo: the "owner/name" whose new issues are tickets
         self.seen, self.pr_row = set(), {}      # event ids already produced; PR number -> row
         self.skipped = []                       # (event, delivery, error type) of every item that was not a readable fact
+        self.dropped = []                       # (event, action) of every readable item that is NOT a fact by ruling (labels, assignments, review decisions, edits with no five-item section)
 
     def ingest(self, item):
         """-> the new events this item gives (a list, often empty); never raises."""
@@ -61,11 +64,23 @@ class Collector:
                     time=dubai(when), result=result, evidence=evidence, outside_pipeline=outside, **more)
 
     def _issue(self, p):
-        i = p["issue"]
-        if p["action"] != "opened" or p["repository"]["full_name"] != self.plan_repo or "pull_request" in i:
+        i, act = p["issue"], p["action"]
+        if p["repository"]["full_name"] != self.plan_repo or "pull_request" in i:
             return []
-        n = need(i["number"], int)
-        return [self._ev("issue:%d:opened" % n, "TICKET_CREATED", p["sender"]["login"], i["created_at"], ticket=str(n), result="pass", evidence=i.get("html_url"))]
+        n, who = need(i["number"], int), p["sender"]["login"]
+        if act == "opened":
+            return [self._ev("issue:%d:opened" % n, "TICKET_CREATED", who, i["created_at"], ticket=str(n), result="pass", evidence=i.get("html_url"), body_hash=five_items_hash(i.get("body") or ""))]
+        if act == "edited":      # the five-item section is the only part that counts; whether it CHANGED is the feed's call (it holds the ledger's last hash)
+            h = five_items_hash(i.get("body") or "")
+            if h is None:
+                self.dropped.append(("issues", "edited without a five-item section"))
+                return []
+            return [self._ev("issue:%d:body:%s:%s" % (n, h[:12], dubai(i["updated_at"])), "BODY_CHANGED", who, i["updated_at"], ticket=str(n), evidence=h, body_hash=h)]
+        if act == "closed":      # a hand act: a fact, not an engine event
+            when = i.get("closed_at") or i["updated_at"]
+            return [self._ev("issue:%d:closed:%s" % (n, dubai(when)), "ISSUE_CLOSED", who, when, ticket=str(n), result="pass", evidence=i.get("html_url"))]
+        self.dropped.append(("issues", act))      # labeled, unlabeled, assigned, ...: dropped by ruling
+        return []
 
     def _pr(self, p):
         pr, act = p["pull_request"], p["action"]
@@ -77,6 +92,7 @@ class Collector:
             return [self._ev("pr:%d:ready:%s:%s" % (n, head, dubai(pr["updated_at"])), "READY_FOR_QA", p["sender"]["login"], pr["updated_at"], ticket=self.pr_row.get(n),
                              head=head, evidence=pr.get("html_url"))]
         if act != "closed" or pr.get("merged") is not True:
+            self.dropped.append(("pull_request", act))      # labels, review decisions, mergeable_state: dropped by ruling
             return []
         by, sha, sid = pr["merged_by"]["login"], need(pr["merge_commit_sha"], str), "pr:%d:merged:%s" % (n, pr["merge_commit_sha"])
         out = dict(head=head, result="pass", outside=by not in PIPELINE_ACTORS)

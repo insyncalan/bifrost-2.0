@@ -161,7 +161,7 @@ class Feed(unittest.TestCase):
         lines = []
         self.put_state(a[7], S0)
         self.assertEqual(feed_events.main(a, Fake(EVENTS), lines.append, lambda: 5000), 0)
-        self.assertTrue(lines[-1].startswith("feed poll=ok new=5 mapped=5 other_repo=0 events=5 inbox=3 accepted=3 duplicate=0 rejected=0 fact=TAG_CREATED:1 trigger=READY_FOR_QA:1 not_in_list=none ticket_less=none engine_error=0"), lines[-1])
+        self.assertTrue(lines[-1].startswith("feed poll=ok new=5 mapped=5 other_repo=0 events=5 inbox=3 accepted=3 duplicate=0 rejected=0 fact=TAG_CREATED:1 trigger=READY_FOR_QA:1 not_in_list=none ticket_less=none body_same=0 body_ignored=none refresh=none dropped=none engine_error=0"), lines[-1])
         run = json.loads(open(a[-1]).read().splitlines()[-1])
         self.assertEqual((run["ts"], run["accepted"], run["fact"], run["trigger"]), (5000, 3, {"TAG_CREATED": 1}, {"READY_FOR_QA": 1}))
         self.assertEqual(feed_events.main(a, Fake(EVENTS), lines.append, lambda: 5060), 0)      # the saved etag: 304
