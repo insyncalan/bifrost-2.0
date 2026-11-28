@@ -4,6 +4,7 @@
 changes no output; no test can tell the two apart, so this file pins the behaviour at the _rework_fix layer (one row however often, and however spelled, the same fix arrives).
 (2) read_head is required: a record without a whole read_head is not emitted and takes no dedupe key (ruling 27-11), so a later whole record of the same fix is kept; github_lines.envelope also refuses it.
 Offline. Run: cd engine && python3 -m unittest tests.test_p7_06b_followups"""
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -191,6 +192,99 @@ class FilesRealSequences(unittest.TestCase):
         self.assertIsNotNone(github_lines.envelope(out[0]))
         for bad in (None, "7", 0, -1, True):
             self.assertIsNone(github_lines.envelope(dict(out[0], pr=bad)), bad)
+
+
+H3 = "d" * 40
+
+
+class StateRoundTrip(unittest.TestCase):
+    """One assert per surviving mutant of Collector.state / load_state."""
+
+    @staticmethod
+    def _filled():
+        c, _ = feed([pr_item(FILES, dirty=False), fix_item()])
+        c.pr_head[7] = H
+        c.draft_of[8] = 7
+        return c
+
+    def test_22_state_keeps_the_pr_files_and_the_recorded_fixes(self):
+        # kills: state() without "fixes"; state() "pr_files" -> {}
+        st = self._filled().state()
+        self.assertEqual(st["pr_files"], {7: FILES})
+        self.assertEqual(st["fixes"], [("9", H2)])
+
+    def test_23_load_state_restores_pr_files_and_fixes_from_a_saved_json(self):
+        # kills: load_state without the pr_files restore; without the fixes restore; int(k) -> k (a saved json has text keys)
+        saved = json.loads(json.dumps(self._filled().state()))
+        self.assertEqual(saved["pr_files"], {"7": FILES})
+        c2, _ = collector_with_out()
+        c2.load_state(saved)
+        self.assertEqual(c2.pr_files, {7: FILES})
+        self.assertEqual(c2.fixes, {("9", H2)})
+        self.assertEqual(c2.pr_head, {7: H})
+        self.assertEqual(c2.draft_of, {8: 7})
+        self.assertEqual(c2.state()["fixes"], [("9", H2)])
+
+    def test_24a_state_lists_the_fixes_in_order_and_copies_pr_files(self):
+        c = self._filled()
+        for t in ("10", "2", "3", "4", "5", "6", "7", "8"):
+            c._rework_fix(payload(ticket=t))
+        self.assertEqual(c.state()["fixes"], [(t, H2) for t in ("10", "2", "3", "4", "5", "6", "7", "8", "9")])
+        self.assertIsNot(c.state()["pr_files"], c.pr_files)
+
+    def test_24_a_restored_collector_takes_a_conflict_with_the_files_it_was_given(self):
+        saved = json.loads(json.dumps(self._filled().state()))
+        c2, out = collector_with_out()
+        c2.load_state(saved)
+        c2.ingest(pr_item(None, head=H3))
+        self.assertEqual([e["pr_files"] for e in out if e["name"] == "MERGE_CONFLICT"], [FILES])
+
+
+class ReworkFixRefusals(unittest.TestCase):
+    """One assert per surviving mutant of Collector._rework_fix and github_lines.envelope (REWORK_FIX_RECORDED)."""
+
+    def test_25_a_fixed_head_that_is_not_a_sha_is_not_emitted_and_takes_no_key(self):
+        # kills: _rework_fix without "not head"
+        for bad in (None, "", "abc", 123, "z" * 40):
+            c, out = collector_with_out()
+            c._rework_fix(payload(fixed_head=bad))
+            self.assertEqual((out, c.fixes), ([], set()), bad)
+
+    def test_26_a_ticket_that_is_empty_or_blank_or_not_text_is_not_emitted(self):
+        # kills: _rework_fix without the ticket-empty check (not str(t).strip()); type(t) guard
+        for bad in ("", " ", "  \t", None, 1.5, ["9"], True):
+            c, out = collector_with_out()
+            c._rework_fix(payload(ticket=bad))
+            self.assertEqual((out, c.fixes), ([], set()), bad)
+
+    def test_27_the_ticket_is_stripped_in_the_key_the_line_and_the_id(self):
+        # kills: the ticket .strip() (key, ticket field or source_id)
+        c, out = collector_with_out()
+        c._rework_fix(payload(ticket=" 9 "))
+        self.assertEqual(c.fixes, {("9", H2)})
+        self.assertEqual((out[0]["ticket"], out[0]["source_id"]), ("9", "rework-fix:9:" + H2))
+        c._rework_fix(payload(ticket="9"))
+        self.assertEqual(len(out), 1)
+
+    def test_28_envelope_read_head_is_the_read_head_not_the_fixed_head(self):
+        # kills: github_lines envelope read_head=read -> head
+        c, out = collector_with_out()
+        c._rework_fix(payload(read_head=H3))
+        ev = github_lines.envelope(out[0])["event"]
+        self.assertEqual((ev["fixed_head"], ev["read_head"]), (H2, H3))
+        self.assertEqual(ev, {"kind": "REWORK_FIX_RECORDED", "pr": 7, "fixed_head": H2, "fix_files": ["a.py"], "proofs": dict(PROOFS), "read_head": H3})
+
+    def test_29_envelope_refuses_a_fixed_head_that_is_not_a_sha(self):
+        # kills: github_lines envelope guard without "not head"; without "not read"; proofs / fix_files guards
+        c, out = collector_with_out()
+        c._rework_fix(payload())
+        line = out[0]
+        self.assertIsNotNone(github_lines.envelope(line))
+        for bad in (None, "", "abc", 123, "z" * 40):
+            self.assertIsNone(github_lines.envelope(dict(line, fixed_head=bad)), bad)
+            self.assertIsNone(github_lines.envelope(dict(line, read_head=bad)), bad)
+        self.assertIsNone(github_lines.envelope(dict(line, proofs=None)))
+        self.assertIsNone(github_lines.envelope(dict(line, fix_files=None)))
 
 
 if __name__ == "__main__":
