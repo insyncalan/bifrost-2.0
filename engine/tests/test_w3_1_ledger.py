@@ -110,6 +110,10 @@ class Ledger(unittest.TestCase):
         bad = json.dumps({"state": "2", "work": "active", "done_check_failed": False})
         self.con.execute("UPDATE ticket_state SET state = ? WHERE ticket = 'T1'", (bad,))
         self.assertEqual(len(ledger.recompute(self.con)), 1)
+        self.con.execute("UPDATE ticket_state SET state = ? WHERE ticket = 'T1'", (json.dumps(ledger.load_state(self.con, "T1") | {"state": "3"}),))
+        self.assertEqual(ledger.recompute(self.con), [])
+        self.con.execute("UPDATE ticket_state SET work_state = 'hold', seq = 9 WHERE ticket = 'T1'")      # a column that no longer matches the log is a difference too
+        self.assertEqual(len(ledger.recompute(self.con)), 1)
 
     def test_a_wrong_node_version_is_an_engine_error(self):
         with tempfile.TemporaryDirectory() as d:
