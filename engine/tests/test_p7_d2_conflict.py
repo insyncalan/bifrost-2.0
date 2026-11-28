@@ -97,6 +97,17 @@ STATE4 = {"stage": 4, "sub_state": None, "work_state": "active", "head": None, "
 
 
 class ConflictPins(unittest.TestCase):
+    def after_head(self, items):
+        """The facts the items AFTER the first one give. items[0] is the set-up (pr_seen: it names the PR's head, and since P9a-12 it is itself one PR_HEAD_CHANGED fact):
+        it is ingested with a silent emit, so a pin counts only what the comment (the rest) gives."""
+        out = []
+        c = Collector(lambda e: None)
+        c.ingest(items[0])
+        c.emit = out.append
+        for i in items[1:]:
+            c.ingest(i)
+        return out
+
     def ledger_states(self, events):
         """The engine events (merge_path.engine_events) as the gateway's decide (engine_gate.decide) takes them: the ticket's state after each one."""
         from bifrost import engine_gate
@@ -119,38 +130,38 @@ class ConflictPins(unittest.TestCase):
     def test_p7_d2_mergify_refusal_comment_ignored_for_conflict(self):
         # INVENTED fixture: no real refusal text of Mergify for a conflicting PR is known here. It copies the shape of the bot comments of test_p7_dequeue (comment(): a mergify[bot]
         # issue_comment on the PR) with a plain body (no hidden payload block) and a made-up sentence; nothing in the code reads the sentence.
-        from tests.test_p7_dequeue import FIRST, body, comment, collect, pr_seen
+        from tests.test_p7_dequeue import FIRST, body, comment, pr_seen
         refused = body(dict(FIRST, state="refused", dequeue_reason={"code": "PR_CONFLICT", "label": "conflict", "message": "invented"}))      # invented state and code, the real payload frame
         for text in (refused, "The pull request cannot be queued: it has merge conflicts that must be resolved first.", "**Merge conflict**: this pull request conflicts with main."):
             for action in ("created", "edited"):
                 conflict = [{"name": "MERGE_CONFLICT", "head_sha": H, "ticket": "1712", "pr": 7}]
                 base = merge_path.engine_events(conflict)
-                got = collect([pr_seen(H), comment(text, action=action)])
+                got = self.after_head([pr_seen(H), comment(text, action=action)])
                 self.assertEqual(got, [], (text, action))      # the comment alone gives no collector fact
                 self.assertEqual(merge_path.engine_events(got + conflict), base, (text, action))
                 self.assertEqual([e["type"] for e in base], ["MERGE_FAILED"])      # one event, no MERGE_INTERRUPTED, so no order to queue again either
 
     def test_p7_d2_comment_of_a_non_bot_login_gives_no_fact(self):
-        from tests.test_p7_dequeue import FIRST, body, comment, collect, pr_seen
-        self.assertEqual([e["name"] for e in collect([pr_seen(H), comment(body(FIRST))])], ["MERGE_DEQUEUED"])      # control: the same comment from the bot is one fact
+        from tests.test_p7_dequeue import FIRST, body, comment, pr_seen
+        self.assertEqual([e["name"] for e in self.after_head([pr_seen(H), comment(body(FIRST))])], ["MERGE_DEQUEUED"])      # control: the same comment from the bot is one fact
         for login in ("octocat", "mergify", "mergify-bot", "github-actions[bot]"):
-            self.assertEqual(collect([pr_seen(H), comment(body(FIRST), user=login)]), [], login)
+            self.assertEqual(self.after_head([pr_seen(H), comment(body(FIRST), user=login)]), [], login)
 
     def test_p7_d2_comment_action_deleted_gives_no_fact(self):
-        from tests.test_p7_dequeue import FIRST, body, comment, collect, pr_seen
+        from tests.test_p7_dequeue import FIRST, body, comment, pr_seen
         for action in ("created", "edited"):
-            self.assertEqual([e["name"] for e in collect([pr_seen(H), comment(body(FIRST), action=action)])], ["MERGE_DEQUEUED"], action)      # control
+            self.assertEqual([e["name"] for e in self.after_head([pr_seen(H), comment(body(FIRST), action=action)])], ["MERGE_DEQUEUED"], action)      # control
         for action in ("deleted", None, ""):
-            self.assertEqual(collect([pr_seen(H), comment(body(FIRST), action=action)]), [], action)
+            self.assertEqual(self.after_head([pr_seen(H), comment(body(FIRST), action=action)]), [], action)
 
     def test_p7_d2_dequeued_state_without_left_at_gives_no_dequeued_payload(self):
-        from tests.test_p7_dequeue import FIRST, body, comment, collect, pr_seen
-        self.assertEqual(len(collect([pr_seen(H), comment(body(FIRST))])), 1)      # control: with left_at it is one fact
+        from tests.test_p7_dequeue import FIRST, body, comment, pr_seen
+        self.assertEqual(len(self.after_head([pr_seen(H), comment(body(FIRST))])), 1)      # control: with left_at it is one fact
         for left in ("missing", None, ""):
             pay = {k: v for k, v in FIRST.items() if k != "left_at"}
             if left != "missing":
                 pay["left_at"] = left
-            self.assertEqual(collect([pr_seen(H), comment(body(pay))]), [], left)
+            self.assertEqual(self.after_head([pr_seen(H), comment(body(pay))]), [], left)
 
     def test_p7_d2_dequeued_with_a_conflict_code_gives_no_interruption_and_leaves_the_conflict_alone(self):
         self.assertNotIn("PR_CONFLICT", merge_path.INTERRUPTED_CODES)
