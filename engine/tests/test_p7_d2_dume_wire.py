@@ -90,6 +90,17 @@ class DumeSource(unittest.TestCase):
             self.assertTrue(got["lines"][0]["line"].startswith("NOT CHECKED: PR 2500 could not be read"), got)
             self.assertEqual(got["lines"][0]["key"], "not-checked:read:2500:10")
 
+    def test_6b_dume_value_error_and_key_error_give_not_checked(self):
+        for exc, text in ((ValueError("bad json"), "bad json"), (KeyError("sha"), "'sha'")):
+            got = step(Dume({2500: [exc]}), 10, {})
+            self.assertEqual(got, {"items": [], "lines": [{"key": "not-checked:read:2500:10",
+                             "line": "NOT CHECKED: PR 2500 could not be read (%s), no conflict check this hour" % text}]}, exc)
+
+    def test_6c_rest_read_value_error_or_key_error_is_not_checked_as_on_main(self):
+        for exc in (ValueError("bad json"), KeyError("sha")):      # EtagPoller.get turns any transport error into NotChecked: same on main
+            got = live_reads.mergeable_items(EtagPoller(Net({"/repos/o/r/pulls/2500": [exc]})), "o/r", QUEUED, 10, {})
+            self.assertEqual(got, {"items": [], "lines": [{"key": "not-checked:read:2500:10", "line": "NOT CHECKED: PR 2500 could not be read (/repos/o/r/pulls/2500: %s), no conflict check this hour" % type(exc).__name__}]})
+
     def test_7_only_queued_open_prs_are_read(self):
         d = Dume({2500: [detail()]})
         got = step(d, 10, {}, prs=[pull("dirty", n=7, labels=("v1.4",)), pull("dirty", n=2500)])
