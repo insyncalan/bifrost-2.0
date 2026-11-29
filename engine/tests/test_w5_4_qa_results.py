@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 
+from bifrost import qa
 from bifrost import qa_results as q
 
 H = "a" * 40
@@ -96,6 +97,39 @@ class Reader(unittest.TestCase):
         for bad in (dict(self.good, check="ci"), dict(self.good, check="read"), dict(self.good, check="mac"), dict(self.good, head="short"), dict(self.good, ticket=""),
                     dict(self.good, result="ok"), dict(self.good, run_id=True), dict(self.good, finished_at="2099-01-01T00:00:00+00:00"), dict(self.good, finished_at=None), "line", None):
             self.assertFalse(q.take_in(bad, NOW)[0], bad)
+
+
+class Extras(unittest.TestCase):
+    """D6: QA_PASSED is impossible with extra files and no read."""
+    need = {"test_honesty": True, "scope": True, "ci": True, "read": False, "by_eye": False}
+
+    def by_head(self, scope_line, read=None):
+        rows = [dict(scope_line, check="scope"), res("test_honesty", 0, OK_HON), dict(res("scope", 0, OK_SCOPE), check="ci")]
+        rows[2]["check"] = "ci"
+        if read:
+            rows.append({"check": "read", "head": H, "result": "pass", "run_id": 1, "finished_at": AT})
+        return qa.latest(rows)
+
+    def test_extras_with_no_read_is_no_pass_and_with_a_read_pass_is(self):
+        line = res("scope", 1, EXTRA_SCOPE)
+        need = q.need_with_extras(self.need, [line])
+        self.assertTrue(need["read"])
+        self.assertIsNone(qa.verdict(need, self.by_head(line), H))
+        self.assertEqual(qa.verdict(need, self.by_head(line, read=True), H), "QA_PASSED")
+
+    def test_no_extras_leave_the_need_alone_and_the_input_is_not_changed(self):
+        line = res("scope", 0, OK_SCOPE)
+        self.assertEqual(q.need_with_extras(self.need, [line]), self.need)
+        q.need_with_extras(self.need, [res("scope", 1, EXTRA_SCOPE)])
+        self.assertFalse(self.need["read"])
+
+    def test_a_fail_or_not_checked_scope_line_is_not_hidden_by_this(self):
+        for line in (res("scope", 2, None), res("scope", 1, dict(EXTRA_SCOPE, extra=[]))):
+            self.assertEqual(q.need_with_extras(self.need, [line]), self.need)
+
+    def test_a_need_that_is_not_a_dict_is_refused(self):
+        with self.assertRaises(ValueError):
+            q.need_with_extras(None, [])
 
 
 if __name__ == "__main__":
