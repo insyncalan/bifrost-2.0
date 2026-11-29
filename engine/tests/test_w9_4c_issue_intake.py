@@ -75,7 +75,7 @@ class Routing(unittest.TestCase):
 
     def at_stage(self, stage, hash_body):
         """Ticket 7 created with the given body, then moved to `stage` by real engine events."""
-        steps = [("TICKET_CREATED", {"body_hash": five_items_hash(hash_body)}), ("READY_CHECK_PASSED", {}), ("BUILD_ENTRY_CHECKED", {"result": "pass"})]
+        steps = [("TICKET_CREATED", {"body_hash": five_items_hash(hash_body)}), ("READY_CHECK_PASSED", {"body_hash": five_items_hash(hash_body)}), ("BUILD_ENTRY_CHECKED", {"result": "pass"})]
         for n, (typ, more) in enumerate(steps[:stage + 1 if stage < 2 else 3]):
             out = ledger.submit(self.con, {"ticket": "7", "source": "t", "source_id": str(n), "event": dict({"type": typ}, **more), "actor": "a", "role": "Builder", "ts": 1000 + n}, 1)
             self.assertEqual(out["status"], "accepted", out)
@@ -138,7 +138,7 @@ class Routing(unittest.TestCase):
         con = db.migrate(db.connect(os.path.join(self.tmp.name, "s.db")))
         steps = [issue_event(90, "opened", body(), "2026-11-28T09:00:00Z"), issue_event(92, "edited", body("1. x | test: tests/a.py::test_a"), "2026-11-28T09:05:00Z")]
         ledger.submit(con, {"ticket": "7", "source": "t", "source_id": "pre", "event": {"type": "TICKET_CREATED", "body_hash": five_items_hash(body())}, "actor": "a", "role": "Builder", "ts": 5})
-        ledger.submit(con, {"ticket": "7", "source": "t", "source_id": "rdy", "event": {"type": "READY_CHECK_PASSED"}, "actor": "a", "role": "Builder", "ts": 6})
+        ledger.submit(con, {"ticket": "7", "source": "t", "source_id": "rdy", "event": {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, "actor": "a", "role": "Builder", "ts": 6})
         # the edit arrives in a poll that ALSO carries an in-flight ledger append: the inbox holds the edit first, the drain reads the stage then
         feed.ledger.inbox_put(con, "github:early", {"ticket": "7", "source": "github", "source_id": "early", "event": {"type": "BODY_CHANGED", "body_hash": "h" * 64, "github_fact": True}, "actor": "a", "role": "GitHub", "ts": 7}, 7)
         c = dict(poll="ok", new=0, mapped=0, skipped=0, other_repo=0, collector_skipped=0, events=0, inbox=0, accepted=0, duplicate=0, rejected=0, fact={}, trigger={}, trigger_log=[], closed_by_hand=[], body_same=0, body_ignored={}, refresh={}, dropped={}, not_in_list={}, ticket_less={}, engine_error=0)

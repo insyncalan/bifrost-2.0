@@ -37,8 +37,8 @@ class Facts(unittest.TestCase):
         con = db.migrate(db.connect(self.db))
         n = 0
         for t, evs in (("1233", [{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": ready.five_items_hash(BODY)}]),
-                       ("7", [{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}]),
-                       ("9", [{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}])):
+                       ("7", [{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}]),
+                       ("9", [{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}])):
             for e in evs:
                 n += 1
                 self.assertEqual(ledger.submit(con, env(e, "s%d" % n, n, t))["status"], "accepted")

@@ -45,7 +45,7 @@ class AssessmentOptional(unittest.TestCase):
 
     def test_no_transition_row_waits_for_an_assessment(self):
         rows = [r for r in RULES["rows"] if r["event"] == "READY_CHECK_PASSED"]
-        self.assertEqual([r["from"] for r in rows], [["0"]])
+        self.assertEqual([r["from"] for r in rows], [["0"], ["1"]])      # T03, and T39 (the stage-1 re-derive)
         self.assertEqual(rows[0]["when"], {})
         self.assertEqual(rows[0]["ctx"], {})
         self.assertFalse([r for r in RULES["rows"] if "ASSESS" in r["event"]])

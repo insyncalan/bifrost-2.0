@@ -16,7 +16,7 @@ class ClosedByHand(unittest.TestCase):
     def setUp(self):
         self.con = db.migrate(db.connect())
         for t in ("T1", "T2"):
-            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}), 1):
+            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}), 1):
                 self.assertEqual(ledger.submit(self.con, env(e, "%s-%d" % (t, i), i, ticket=t))["status"], "accepted")
 
     def stage(self, t="T1"):

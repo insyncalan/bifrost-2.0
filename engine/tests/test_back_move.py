@@ -14,7 +14,7 @@ from bifrost import db, ledger
 TS = 1_800_000_000
 UP = {   # the events that bring a new ticket to each state, in order
     "0": [{"type": "TICKET_CREATED"}],
-    "1": [{"type": "READY_CHECK_PASSED"}],
+    "1": [{"type": "READY_CHECK_PASSED", "body_hash": "h0"}],
     "2": [{"type": "BUILD_ENTRY_CHECKED", "result": "pass"}],
     "3": [{"type": "BUILD_EXIT_CHECKED", "result": "pass"}],
     "4": [{"type": "QA_PASSED"}],

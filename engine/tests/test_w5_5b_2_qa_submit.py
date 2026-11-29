@@ -30,7 +30,7 @@ def env(ev, sid, ts, ticket="T1"):
 def qa_ticket(path, head=HEAD):
     """A ledger file with ticket T1 in state 3 (QA) on `head`."""
     con = db.migrate(db.connect(path))
-    for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"},
+    for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"},
                            {"type": "BUILD_EXIT_CHECKED", "result": "pass", "head": head}), 1):
         assert ledger.submit(con, env(e, "s%d" % i, i))["status"] == "accepted"
     return con

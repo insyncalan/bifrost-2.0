@@ -1,0 +1,118 @@
+"""Intake integrity check, read-only, for every reconcile. Flags per ticket:
+  (a) a READY_CHECK_PASSED event with no body_hash (the ledger itself);
+  (b) the five-item hash of the LIVE issue body differs from the ledger's last ready hash (the last READY_CHECK_PASSED with a hash); at stage 2+ this is only reported, no event is made;
+  (c) the ledger stage differs from the board Status, or the issue is closed while the ledger says stage 0 to 4.
+  python3 -m bifrost.intake_check --db ledger.sqlite [--bodies FILE] [--board-json FILE] [--json]      (from engine/)
+--db is opened mode=ro; --bodies = {ticket: live issue body}; --board-json = {"tickets": {t: {"project_fields": {"Status": {"raw": "2 Build"}}, "issue_state": "open"}}}. No network, no gh, nothing is written.
+A missing input or a ticket missing from it is listed as 'not checked: reason', never as clean. Board Status -> ledger stage comes from the stage list of rules/transitions.json plus the old names seed_stage knows; '3 PR open' (draft or not decides) and unknown names are not compared.
+Exit 0 = no flag, 1 = at least one flag, 2 = bad usage or the db/an input file cannot be read. Standard library only."""
+import argparse
+import json
+import os
+import sqlite3
+import sys
+
+from . import ready, seed_stage
+
+STAGE_NAMES = {"0 Backlog": 0, "1 Ready for Build": 1, "2 Build": 2, "3 QA": 3, "4 Ready to Merge": 4, "4 Rework": 4, "5 Merged": 5, "6 Released": 6,      # rules/transitions.json "states"
+               "0 Ticket review": 0, **{n: 1 for n in seed_stage.READY_NAMES}, **seed_stage.DIRECT}      # the old board names of seed_stage (6 Merge ready -> 4, 7 Merged -> 5, 8 Released -> 6)
+
+
+def board_stage(raw):
+    """-> the ledger stage a board Status stands for, or None (not comparable)."""
+    return STAGE_NAMES.get(raw) if isinstance(raw, str) else None
+
+
+def _hash_of(body):
+    try:
+        h = json.loads(body).get("body_hash")
+    except (ValueError, AttributeError):
+        return None
+    return h if isinstance(h, str) and h.strip() else None
+
+
+def check(con, bodies=None, board=None):
+    """-> (flags, not_checked). con is read only."""
+    flags, nc = [], []
+    if bodies is None:
+        nc.append("not checked: no --bodies file, so (b) the live five-item hash is not compared")
+    if board is None:
+        nc.append("not checked: no --board-json file, so (c) the stage is not compared with the board")
+    tickets = [r[0] for r in con.execute("SELECT DISTINCT ticket FROM event_log WHERE kind = 'READY_CHECK_PASSED' OR ticket IN (SELECT ticket FROM ticket_state) ORDER BY ticket")]
+    for t in tickets:
+        r = con.execute("SELECT stage FROM ticket_state WHERE ticket = ?", (t,)).fetchone()
+        stage = r[0] if r else None
+        hashes = [(eid, _hash_of(b)) for eid, b in con.execute("SELECT event_id, body FROM event_log WHERE ticket = ? AND kind = 'READY_CHECK_PASSED' ORDER BY seq", (t,))]
+        for eid, h in hashes:
+            if h is None:
+                flags.append({"ticket": t, "flag": "a", "stage": stage, "event_id": eid, "why": "READY_CHECK_PASSED has no body_hash"})
+        last = next((h for _, h in reversed(hashes) if h), None)
+        if bodies is not None and last is not None:
+            body = bodies.get(t)
+            if not isinstance(body, str):
+                nc.append("not checked: %s has no live body in --bodies (b)" % t)
+            else:
+                live = ready.five_items_hash(body)
+                if live != last:
+                    flags.append({"ticket": t, "flag": "b", "stage": stage, "ledger_ready_hash": last, "live_hash": live,
+                                  "why": "the live five-item hash differs from the last ready hash" + (" (live body has no five-item section)" if live is None else "") + ("; stage 2+: reported only" if stage and stage >= 2 else "")})
+        if board is not None:
+            item = (board.get("tickets") or {}).get(t) if isinstance(board, dict) else None
+            if not isinstance(item, dict):
+                nc.append("not checked: %s is not in --board-json (c)" % t)
+                continue
+            raw = ((item.get("project_fields") or {}).get("Status") or {}).get("raw")
+            bs = board_stage(raw)
+            if bs is None:
+                nc.append("not checked: %s board Status %r has no single ledger stage (c)" % (t, raw))
+            elif stage is not None and bs != stage:
+                flags.append({"ticket": t, "flag": "c", "ledger_stage": stage, "board_stage": bs, "board_status": raw, "why": "ledger stage %s, board Status %r (stage %s)" % (stage, raw, bs)})
+            if str(item.get("issue_state", "")).lower() == "closed" and stage is not None and stage <= 4:
+                flags.append({"ticket": t, "flag": "c", "ledger_stage": stage, "issue_state": "closed", "why": "the issue is closed, the ledger says stage %s" % stage})
+    return flags, nc
+
+
+def _load(path, what):
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError("%s is not a JSON object" % what)
+    return data
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--db", required=True)
+    ap.add_argument("--bodies")
+    ap.add_argument("--board-json")
+    ap.add_argument("--json", action="store_true")
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return 2
+    try:
+        if not os.path.isfile(a.db):
+            raise OSError("--db %s is not a file" % a.db)
+        bodies = _load(a.bodies, "--bodies") if a.bodies else None
+        board = _load(a.board_json, "--board-json") if a.board_json else None
+        con = sqlite3.connect("file:%s?mode=ro" % a.db, uri=True)
+        try:
+            flags, nc = check(con, bodies, board)
+        finally:
+            con.close()
+    except (OSError, ValueError, sqlite3.Error) as e:
+        print("not checked: %s" % e, file=sys.stderr)
+        return 2
+    if a.json:
+        print(json.dumps({"flags": flags, "not_checked": nc}, sort_keys=True))
+    else:
+        for f in flags:
+            print("%s (%s) %s" % (f["ticket"], f["flag"], json.dumps({k: v for k, v in f.items() if k not in ("ticket", "flag")}, sort_keys=True)))
+        for x in nc:
+            print(x)
+        print("%d flags, %d not checked" % (len(flags), len(nc)))
+    return 1 if flags else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

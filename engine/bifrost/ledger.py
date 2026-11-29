@@ -47,6 +47,10 @@ def _problem(env):
         return f"result {ev.get('result')!r} is not pass, fail or not checked"
     if ev["type"] == "QA_CHECK_RESULT":
         return _qa_problem(env, ev)
+    if ev["type"] == "READY_CHECK_PASSED":
+        h = ev.get("body_hash")
+        if not isinstance(h, str) or not h.strip():
+            return "READY_CHECK_PASSED needs a body_hash (the five-item hash of the stored body): not checked, no body, no hash"      # the one writer door: seed, back-move, forward-move, the inbox all pass here
     return None
 
 

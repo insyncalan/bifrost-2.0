@@ -15,7 +15,7 @@ def script(n):
     """The 100 events of ticket n: created, ready, build entry, then rounds of build exit fail (stays in Build), build exit pass (to QA), QA failed (back to Build).
     A third of the tickets end in QA, a third in Ready to Merge (QA passed last), the rest in Build, so the live table holds more than one stage."""
     fail, ok = {"type": "BUILD_EXIT_CHECKED", "result": "fail"}, {"type": "BUILD_EXIT_CHECKED", "result": "pass"}
-    evs, in_qa = [{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}], False
+    evs, in_qa = [{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}], False
     keep = PER_TICKET - 2 if n % 3 == 2 else PER_TICKET
     while len(evs) < keep:
         if in_qa:

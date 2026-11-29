@@ -9,7 +9,8 @@ whose body fails bifrost.ready.ready_lint, stays refused exactly as without --bo
 --skip-ready-lint (opt-in, off by default; only for tickets already merged under the old ledger; needs --bodies and --done-check, else exit 2): the lint verdict is not required, but the body must still be in FILE and have a five-item section, because body_hash is
 bifrost.ready.five_items_hash of it (the same call ready_passed_event makes). The ready event's evidence then adds ready_lint_skipped: [the lint codes the body fails] (no key when it passes). A body with no `## Five items` section (five_items_hash is None)
 takes body_hash = whole_body_hash(body), the sha256 hexdigest of the WHOLE stored body (utf-8), and its evidence adds hash_basis "no five-item section; whole-body hash" (coordinator ruling (a), 29-11 18:11); a body with a section has no hash_basis key.
-Each step is one ledger.submit: source "back-move" (backward rows) or "forward-move" (MERGED), source_id <ticket>:<STEP>:<ts>, so a repeat is a duplicate. Default: a dry run on a COPY. --apply first replays the plan on a copy and writes only if the copy ends at the target.
+Each step is one ledger.submit: source "back-move" (backward rows) or "forward-move" (MERGED), source_id <ticket>:<STEP>:<ts>, so a repeat is a duplicate. A back step given --done-check TEXT writes it in its evidence too ({back_move, done_check}); without it the evidence is {back_move} as before.
+Default: a dry run on a COPY. --apply first replays the plan on a copy and writes only if the copy ends at the target.
   python3 -m bifrost.back_move --db ledger.sqlite --ts SECONDS --ticket ID --to 0|1|2|3|4|4R|5|6 [--done-check TEXT] [--bodies FILE [--skip-ready-lint]] [--apply]      (from engine/)
 Exit: 0 done or nothing to do, 1 refused (no legal path, a step not accepted, or the copy does not end at the target), 2 bad input or not checked (no ticket, no db, no --done-check for a forward target, engine failure). Standard library only."""
 import argparse
@@ -133,6 +134,8 @@ def _replay(con, ticket, steps, ts, done_check=None, body=None, skip_lint=False)
         sid = "%s:%s:%d" % (ticket, ev, ts)
         fwd = ev in FORWARD_EVENTS or ev == "READY_CHECK_PASSED"
         evidence = {"forward_move": sid, "done_check": done_check} if fwd else {"back_move": sid}
+        if not fwd and isinstance(done_check, str) and done_check.strip():
+            evidence["done_check"] = done_check      # a back step records the done-check it was given too: {back_move, done_check}
         if ev == "READY_CHECK_PASSED" and skip_lint:
             codes = ready.ready_lint(body)[2]
             if codes:

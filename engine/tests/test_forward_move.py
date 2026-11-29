@@ -204,7 +204,7 @@ class Many(BackMove):
         from bifrost import ledger
         con = db.migrate(db.connect(self.path))
         for t in ("A1", "A2"):
-            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}), 1):
+            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}), 1):
                 self.assertEqual(ledger.submit(con, {"ticket": t, "source": "gh", "source_id": "%s-%d" % (t, i), "event": e, "actor": "dume", "role": "Dum-E", "ts": i})["status"], "accepted")
         con.close()
         code, out, _ = self.cli("--db", self.path, "--ts", str(TS), "--ticket", "A1,A2", "--to", "5", "--done-check", DC, "--apply")
