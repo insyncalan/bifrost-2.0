@@ -32,9 +32,10 @@ class Rec:
 
 class Walk(unittest.TestCase):
     def test_every_ticket_is_visited_once(self):
-        rep = sweep_runner.run({"1": tk(), "2": tk(3), "3": tk(2, 1, "QA_FAILED")}, NOW, got)
-        self.assertEqual(sorted(rep["visits"]), ["1", "2", "3"])
+        rep = sweep_runner.run({"1": tk(), "2": tk(3), "3": tk(2, 1, "QA_FAILED"), "4": tk(2, 2, closed_by_hand=True)}, NOW, got)
+        self.assertEqual(sorted(rep["visits"]), ["1", "2", "3"])      # "4" is closed by hand: not visited
         self.assertEqual(len(rep["visits"]), 3)
+        self.assertEqual(len(set(rep["visits"])), 3)                    # each once
 
     def test_a_skipped_ticket_gets_no_rung(self):
         for stage, ev in ((2, "BRANCH_CREATED"), (3, "BUILD_EXIT_CHECKED"), (4, "QA_PASSED"), (5, "MERGED")):
@@ -70,8 +71,34 @@ class Rungs(unittest.TestCase):
         b = sweep_runner.run({"1": tk(2, 1)}, NOW, got, sweep=SW)
         self.assertEqual(a["items"][0]["rung"]["act"], "measure")
         self.assertEqual(b["items"][0]["log"], "waiting")
-        src = Path(sweep_runner.__file__).read_text()
-        self.assertNotIn('"hour": 5', src)
+        # a second variant: moving the stage 2 rung from hour 5 to hour 3 moves the would-fail with it
+        sw2 = copy.deepcopy(SW)
+        for r in sw2["rungs"]:
+            if r["stage"] == 2 and r["hour"] == 5:
+                r["hour"] = 3
+        nv = lambda n, t, d: False
+        self.assertEqual(sweep_runner.run({"1": tk(2, 3)}, NOW, got, nv, sweep=SW)["items"][0]["log"], "waiting")
+        moved = sweep_runner.run({"1": tk(2, 3)}, NOW, got, nv, sweep=sw2)
+        self.assertEqual(moved["items"][0]["result"], "fail")
+        self.assertEqual(sweep_runner.run({"1": tk(2, 5)}, NOW, got, nv, sweep=sw2)["items"][0]["log"], "waiting")
+
+    def test_a_failing_verify_gives_the_fail_entry_at_stage_2_hour_5(self):
+        rep = sweep_runner.run({"1": tk(2, 5)}, NOW, got, lambda n, t, d: False)
+        it = rep["items"][0]
+        self.assertEqual((it["hour"], it["result"]), (5, "fail"))
+        fail = {"event": "BUILD_STOPPED", "escalate": ["Jarvis", "Wanda"], "ends": True}
+        self.assertIn({"fail": fail}, it["would"])
+        self.assertIn({"ticket": "1", "fail": fail}, rep["writes"])
+        ok = sweep_runner.run({"1": tk(2, 5)}, NOW, got, lambda n, t, d: True)["items"][0]
+        self.assertEqual(ok["result"], "pass")
+        self.assertFalse([w for w in ok["would"] if "fail" in w])
+
+    def test_an_every_from_rung_applies_at_stages_0_1_and_5(self):
+        for stage, ev, hours in ((0, None, (0, 1, 7)), (1, "READY_CHECK_PASSED", (0, 3)), (5, "MERGED", (1, 2, 9))):
+            for h in hours:
+                t = {"stage": stage, "events": [{"event": ev, "ts": NOW - h * H}] if ev else [], "entered": NOW - h * H}
+                it = sweep_runner.run({"1": t}, NOW, got, lambda n, tk_, d: True)["items"][0]
+                self.assertEqual((stage, it["hour"], it["log"] != "waiting"), (stage, h, True))
 
 
 class Clock(unittest.TestCase):
