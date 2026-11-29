@@ -48,6 +48,7 @@ class Facts(unittest.TestCase):
                      "--bodies", bodies, "--stamps", stamps])
         facts = json.load(open(os.path.join(self.out, "1803", "facts.json")))
         got = entry_check.entry_check(facts)
+        self.got = got
         return {x["check"]: x["why"] for x in got["failing"]}
 
     def test_missing_named_tests_fail_entry_with_their_own_reason(self):
@@ -66,6 +67,21 @@ class Facts(unittest.TestCase):
     def test_files_already_on_main_fail_entry_with_their_own_reason(self):
         self.assertEqual(self.check(body(test=OLD_TEST + "::T::t")).get("files_on_main"), "already on main: " + OLD_TEST)
         self.assertNotIn("files_on_main", self.check(body()))
+
+    def test_digest_line_for_each_blocking_fact_is_exact(self):
+        want = "ENTRY BLOCKED 1803: %s not checked or failed"
+        self.check(body(test="no name given"))
+        self.assertEqual(entry_check.digest_lines("1803", self.got), [want % "named tests"])
+        self.check(body(size="XXL"))
+        self.assertEqual(entry_check.digest_lines("1803", self.got), [want % "lint"])
+        self.check(body(), stamp="0" * 64)
+        self.assertEqual(entry_check.digest_lines("1803", self.got), [want % "stamp on exact hash"])
+        self.check(body(test=OLD_TEST + "::T::t"))
+        self.assertEqual(entry_check.digest_lines("1803", self.got), [want % "files on main"])
+
+    def test_a_passing_entry_yields_no_digest_line(self):
+        self.check(body())
+        self.assertEqual(entry_check.digest_lines("1803", self.got), [])
 
 
 if __name__ == "__main__":
