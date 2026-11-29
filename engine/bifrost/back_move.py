@@ -3,8 +3,11 @@ The plan is the shortest chain of PR_REVERTED, QA_FAILED, BUILD_STOPPED and BODY
 from the ticket's current state to the target; only rows that need nothing but the event type count (no `when`, no `ctx`), so no fact is invented. No path = refused, with the reason.
 Forward targets (--to 2|3|4|4R|5|6) also allow the one forward row that needs nothing but its type, MERGED (T27, from 1, 2 or 3 to 5), and need --done-check TEXT (the done-check comment id or time): that step is source "forward-move",
 evidence {forward_move: <source_id>, done_check: TEXT}. A forward step whose row has a `when` or `ctx` guard (a result, a head, a pr) or is a verdict/fact row (QA_PASSED, READY_CHECK_PASSED, ...) is never emitted and nothing is invented: the move is refused (exit 1) and the guard is named with file:line.
+With --bodies FILE (the same file as bifrost.seed_stage: JSON {"<ticket>": "<issue body>"}, the stored body of each ticket) a ticket at stage 0 may also take T03 READY_CHECK_PASSED (0 to 1), the one verdict row this tool emits: the event is
+bifrost.ready.ready_passed_event(body), the same call seed_stage makes, so its body_hash is the five-item hash of the stored body and never made up; the step is source "forward-move" with the same evidence as MERGED. A ticket with no body in FILE, or
+whose body fails bifrost.ready.ready_lint, stays refused exactly as without --bodies (exit 1, the row named with file:line, the reason, nothing written). T07, T13, T17 stay refused. Without --bodies nothing changes.
 Each step is one ledger.submit: source "back-move" (backward rows) or "forward-move" (MERGED), source_id <ticket>:<STEP>:<ts>, so a repeat is a duplicate. Default: a dry run on a COPY. --apply first replays the plan on a copy and writes only if the copy ends at the target.
-  python3 -m bifrost.back_move --db ledger.sqlite --ts SECONDS --ticket ID --to 0|1|2|3|4|4R|5|6 [--done-check TEXT] [--apply]      (from engine/)
+  python3 -m bifrost.back_move --db ledger.sqlite --ts SECONDS --ticket ID --to 0|1|2|3|4|4R|5|6 [--done-check TEXT] [--bodies FILE] [--apply]      (from engine/)
 Exit: 0 done or nothing to do, 1 refused (no legal path, a step not accepted, or the copy does not end at the target), 2 bad input or not checked (no ticket, no db, no --done-check for a forward target, engine failure). Standard library only."""
 import argparse
 import json
@@ -16,7 +19,7 @@ import tempfile
 from collections import deque
 from pathlib import Path
 
-from . import db, ledger
+from . import db, ledger, ready
 from .decide import EngineError
 
 BACK_EVENTS = ("PR_REVERTED", "QA_FAILED", "BUILD_STOPPED", "BODY_CHANGED")
@@ -35,11 +38,13 @@ def load_rules(path=None):
     return json.loads(Path(path or os.environ.get("BIFROST_TRANSITIONS") or RULES).read_text(encoding="utf-8"))
 
 
-def plan(rules, frm, to):
+def plan(rules, frm, to, ready_ok=False):
     """-> [(state before, event, state after)] shortest chain, [] when already there, None when the table has no emittable path."""
     if frm == to:
         return []
     events = BACK_EVENTS + FORWARD_EVENTS if to == "5" else BACK_EVENTS      # MERGED only to reach 5: never as a detour (a merge that did not happen is not recorded to get to 2)
+    if ready_ok and frm == "0":      # --bodies: T03 only as the first step out of stage 0
+        events = events + ("READY_CHECK_PASSED",)
     edges = {}
     for r in rules["rows"]:
         if r["event"] in events and not r["when"] and not r["ctx"] and r["to"] != "=":
@@ -111,14 +116,15 @@ def blockers(rules, frm, to):
     return out
 
 
-def _replay(con, ticket, steps, ts, done_check=None):
+def _replay(con, ticket, steps, ts, done_check=None, body=None):
     """Submit each step. -> (lines, ok). Stops at the first step that is not accepted."""
     lines = []
     for before, ev, after in steps:
         sid = "%s:%s:%d" % (ticket, ev, ts)
-        fwd = ev in FORWARD_EVENTS
+        fwd = ev in FORWARD_EVENTS or ev == "READY_CHECK_PASSED"
         evidence = {"forward_move": sid, "done_check": done_check} if fwd else {"back_move": sid}
-        env = {"ticket": ticket, "source": FWD_SOURCE if fwd else SOURCE, "source_id": sid, "event": {"type": ev, "evidence": evidence}, "actor": ACTOR, "role": ROLE, "ts": ts}
+        event = ready.ready_passed_event(body, evidence=evidence) if ev == "READY_CHECK_PASSED" else {"type": ev, "evidence": evidence}      # the seed_stage call: body_hash from the stored body
+        env = {"ticket": ticket, "source": FWD_SOURCE if fwd else SOURCE, "source_id": sid, "event": event, "actor": ACTOR, "role": ROLE, "ts": ts}
         got = ledger.submit(con, env, now=ts)
         now = (ledger.load_state(con, ticket) or {}).get("state")
         lines.append("%s: %s -[%s]-> %s (%s%s)" % (ticket, before, ev, now, got["status"], ", " + got["reason"] if got.get("reason") else ""))
@@ -133,7 +139,7 @@ def _copy_open(path, d):
     return db.migrate(db.connect(copy))
 
 
-def run(path, ts, ticket, to, apply=False, done_check=None):
+def run(path, ts, ticket, to, apply=False, done_check=None, bodies=None):
     """-> (exit code, output lines)."""
     if to in FWD_TARGETS and not (isinstance(done_check, str) and done_check.strip()):
         return 2, ["not checked: a forward target (--to %s) needs --done-check TEXT (the done-check comment id or time)" % to]
@@ -147,12 +153,25 @@ def run(path, ts, ticket, to, apply=False, done_check=None):
                 if st is None:
                     return 2, ["not checked: ticket %s is not in the ledger" % ticket]
                 rules = load_rules()
-                steps = plan(rules, st["state"], to)
+                steps = plan(rules, st["state"], to, ready_ok=bodies is not None)
+                body = (bodies or {}).get(ticket)
+                if steps and any(e == "READY_CHECK_PASSED" for _, e, _ in steps):
+                    why = None
+                    if not isinstance(body, str):
+                        why = "no stored body for %s in --bodies, so no body_hash: the ready check is not made up" % ticket
+                    else:
+                        ok_lint, _n, codes = ready.ready_lint(body)
+                        if not ok_lint:
+                            why = "the stored body of %s fails the ready lint (%s)" % (ticket, ", ".join(codes))
+                    if why:
+                        return 1, blockers(rules, st["state"], to) + ["refused: %s (the ticket was not touched)" % why]
+                    if not (isinstance(done_check, str) and done_check.strip()):
+                        return 2, ["not checked: the ready step needs --done-check TEXT"]
                 if steps is None:
                     return 1, blockers(rules, st["state"], to) + ["refused: no legal path from %s to %s with %s in the transition table (the ticket was not touched)" % (st["state"], to, ", ".join(BACK_EVENTS + FORWARD_EVENTS))]
                 if not steps:
                     return 0, ["%s already at %s: nothing to do" % (ticket, to)]
-                lines, ok = _replay(con, ticket, steps, ts, done_check)
+                lines, ok = _replay(con, ticket, steps, ts, done_check, body)
                 end = (ledger.load_state(con, ticket) or {}).get("state")
             finally:
                 con.close()
@@ -162,7 +181,7 @@ def run(path, ts, ticket, to, apply=False, done_check=None):
             return 0, lines + ["dry run %s: %d step(s), the copy ends at %s; the db was not touched (add --apply)" % (ticket, len(steps), to)]
         con = db.migrate(db.connect(path))
         try:
-            lines, ok = _replay(con, ticket, steps, ts, done_check)
+            lines, ok = _replay(con, ticket, steps, ts, done_check, body)
             end = (ledger.load_state(con, ticket) or {}).get("state")
         finally:
             con.close()
@@ -180,15 +199,26 @@ def main(argv=None):
     ap.add_argument("--ticket", required=True)
     ap.add_argument("--to", required=True)
     ap.add_argument("--done-check", default=None, help="forward targets only: the done-check reference (comment id or time) written into the evidence")
+    ap.add_argument("--bodies", default=None, help="JSON {ticket: issue body}, the seed_stage bodies file: lets a ticket at stage 0 take READY_CHECK_PASSED from its stored body")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
     try:
         ts = int(a.ts)
     except ValueError:
         ts = 0
+    bodies = None
+    if a.bodies:
+        try:
+            with open(a.bodies, encoding="utf-8") as f:
+                bodies = json.load(f)
+            if not isinstance(bodies, dict):
+                raise ValueError("the bodies file is not a JSON object {ticket: body}")
+        except (OSError, ValueError) as e:
+            print("not checked: --bodies: %s" % e, file=sys.stderr)
+            return 2
     worst = 0
     for t in [x.strip() for x in a.ticket.split(",") if x.strip()] or [a.ticket]:      # --ticket 1485,1534: one run per ticket, each on its own copy; the exit code is the worst (2 over 1 over 0)
-        code, lines = run(a.db, ts, t, a.to, apply=a.apply, done_check=a.done_check)
+        code, lines = run(a.db, ts, t, a.to, apply=a.apply, done_check=a.done_check, bodies=bodies)
         for ln in lines:
             print(ln, file=sys.stderr if code == 2 else sys.stdout)
         worst = max(worst, code)
