@@ -325,7 +325,7 @@ class Fix1792Reader(Base):
                     raise RuntimeError("disk")
                 return real.execute(q, *a)
         notifier.notify(Con(), FLAG, NOW, Sender(), deadline=DL)
-        real.execute("UPDATE outbox SET status = 'sent' WHERE kind = 'NOTIFY'")   # the pending original is later settled; only the marker may remain
+        self.assertEqual(real.execute("SELECT status FROM outbox WHERE kind = 'NOTIFY'").fetchone()[0], 'pending')   # real state: the original stays pending, the marker says it was sent
         self.assertEqual(ledger.queue_alerts(real, NOW + 3600), [])
         self.assertEqual(real.execute("SELECT COUNT(*) FROM outbox WHERE kind = 'NOTIFY_SENT_MARK'").fetchone()[0], 1)   # the marker is there, and raises nothing
 
