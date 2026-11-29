@@ -27,19 +27,27 @@ def passing(named, results):
     return sum(1 for t in set(named) if results.get(t) == "pass")
 
 
-def step(hour, history, count):
+def step(hour, history, count, total=None):
     """One sweep of a build. hour: whole hours since the clock started (the branch cut, or the QA fail). history: the counts logged in this window, oldest first.
-    count: the count now. -> {"action": "baseline" | "keep" | "stop" | "not checked", "moved": bool | None, "count", "last"}. "stop" is BUILD_STOPPED."""
+    count: the count now. total (P2 R3, ticket 1810): the number of named tests, a whole number above 0, or None. At hour 0 with count == total every named test already passes: "already_done" (see already_done_note).
+    -> {"action": "baseline" | "already_done" | "keep" | "stop" | "not checked", "moved": bool | None, "count", "last"}. "stop" is BUILD_STOPPED."""
     if not isinstance(hour, int) or isinstance(hour, bool) or hour < 0:
         raise ValueError("hour must be whole hours, 0 or more")
     if count is None:
         return {"action": "not checked", "moved": None, "count": None, "last": history[-1] if history else None}
     last = history[-1] if history else None
+    if hour == 0 and isinstance(total, int) and not isinstance(total, bool) and total > 0 and count == total:
+        return {"action": "already_done", "moved": None, "count": count, "last": last}
     if hour == 0 or last is None:
         return {"action": "baseline", "moved": None, "count": count, "last": last}
     moved = count > last
     stop = hour >= stop_hour() and not moved
     return {"action": "stop" if stop else "keep", "moved": moved, "count": count, "last": last}
+
+
+def already_done_note(ticket):
+    """P2 R3 (ticket 1810): the note for an "already_done" step. Text exactly "already done: check main", one receiver, Jarvis. Pure: nothing is written, the ticket is not moved or stopped (Romanoff 30-11 03:20)."""
+    return {"ticket": ticket, "text": "already done: check main", "to": ["Jarvis"]}
 
 
 RED_HOUR = 5      # P0 (ticket 1796): a ticket sent back (BUILD_STOPPED) at exactly this build hour is red. The hour-5 rule itself is the sweep row, not here.
