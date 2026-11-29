@@ -132,5 +132,42 @@ class Extras(unittest.TestCase):
             q.need_with_extras(None, [])
 
 
+class Wired(unittest.TestCase):
+    """D6 on the real verdict paths: qa_glue.verdict_event and tools/qa_submit.py (the two callers of qa.verdict). Extra files and no read never give QA_PASSED."""
+    NEED = {"test_honesty": True, "scope": True, "ci": True, "read": False, "by_eye": False}
+
+    def rows(self, scope_out, scope_code, read=False):
+        rows = [res("scope", scope_code, scope_out), res("test_honesty", 0, OK_HON), dict(res("scope", 0, OK_SCOPE), check="ci")]
+        if read:
+            rows.append({"check": "read", "head": H, "result": "pass", "run_id": 1, "finished_at": AT})
+        return rows
+
+    def test_the_glue_verdict_waits_for_the_read_when_a_scope_line_has_extra_files(self):
+        from bifrost import qa_glue
+        self.assertIsNone(qa_glue.verdict_event(self.NEED, self.rows(EXTRA_SCOPE, 1), H, "1712"))
+        self.assertEqual(qa_glue.verdict_event(self.NEED, self.rows(EXTRA_SCOPE, 1, read=True), H, "1712")["type"], "QA_PASSED")
+        self.assertEqual(qa_glue.verdict_event(self.NEED, self.rows(OK_SCOPE, 0), H, "1712")["type"], "QA_PASSED")
+
+    def test_the_ledger_step_waits_for_the_read_when_a_scope_line_has_extra_files(self):
+        import shutil
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+        import qa_submit
+        from bifrost import db, ledger
+        for out, code, read, want in ((EXTRA_SCOPE, 1, False, None), (EXTRA_SCOPE, 1, True, "QA_PASSED"), (OK_SCOPE, 0, False, "QA_PASSED")):
+            d = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, d)
+            path = os.path.join(d, "l.db")
+            con = db.migrate(db.connect(path))
+            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"},
+                                   {"type": "BUILD_EXIT_CHECKED", "result": "pass", "head": H}), 1):
+                self.assertEqual(ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": "s%d" % i, "event": e, "actor": "dume", "role": "Dum-E", "ts": i})["status"], "accepted")
+            con.close()
+            lines = [dict(r, finished_at=1700000100) for r in self.rows(out, code, read)]
+            got = qa_submit.run(path, {"ticket": "T1", "need": self.NEED, "lines": lines}, apply=True, now=2000)
+            self.assertEqual((got["verdict"], got["refused"]), (want, []), (out, read))
+
+
 if __name__ == "__main__":
     unittest.main()
