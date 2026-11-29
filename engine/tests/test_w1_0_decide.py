@@ -1,6 +1,7 @@
 """W1-0: the one door to the state engine (decide.mjs). One functional test per behaviour, plus the bad inputs."""
 import os
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from bifrost import decide as d
@@ -47,6 +48,34 @@ class Decide(unittest.TestCase):
             run.return_value.stdout, run.return_value.returncode = '{"ok":true}', 0
             d.decide(None, {"type": "TICKET_CREATED"})
         self.assertNotIn("SECRET_TOKEN", run.call_args.kwargs["env"])
+
+    def test_one_decision_is_one_node_call(self):
+        with mock.patch("subprocess.run", wraps=__import__("subprocess").run) as run:
+            d.decide(None, {"type": "TICKET_CREATED"})
+        self.assertEqual(run.call_count, 1)
+
+    def test_a_replay_batch_is_one_node_call_not_one_per_event(self):
+        with mock.patch("subprocess.run", wraps=__import__("subprocess").run) as run:
+            d.decide_batch(None, STREAM)
+        self.assertEqual(run.call_count, 1)
+
+
+class OldDoorGone(unittest.TestCase):
+    """The old door (xengine.py, and the ledger that built it) is gone: decide.py is the only caller of node."""
+    BIF = Path(__file__).resolve().parent.parent / "bifrost"
+
+    def test_the_old_xengine_file_does_not_exist(self):
+        self.assertFalse((self.BIF / ("x" + "engine.py")).exists())
+
+    def test_no_bifrost_file_names_the_old_engine_class_or_starts_node_but_decide(self):
+        hits = []
+        for p in sorted(self.BIF.glob("*.py")):
+            t = p.read_text()
+            if ("XE" + "ngine") in t or ("x" + "engine") in t:
+                hits.append(f"{p.name}: old engine name")
+            if p.name != "decide.py" and ('"node"' in t or "'node'" in t):
+                hits.append(f"{p.name}: starts node itself")
+        self.assertEqual(hits, [])
 
 
 if __name__ == "__main__":
