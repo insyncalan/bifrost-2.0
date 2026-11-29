@@ -110,12 +110,12 @@ class QaRunGaps(unittest.TestCase):
         self.assertEqual((rc, out), (2, "QA local %s NOT_CHECKED tests:test_a" % head[:8]))
 
     # D8 changed module counts
-    def test_d8_no_changed_module_says_none_changed(self):
+    def test_d8_no_changed_module_says_none_changed(self):      # W5-5h: the name is kept (honesty_check reads a renamed test as a deleted one); it used to expect 'tests: none changed ok' and a PASS, it now expects NOT_CHECKED, rc 2: a head with no changed test gives the QA nothing to run
         repo, base, head = self.fixture({"engine/tests/test_a.py": PASSING}, {"README.txt": "x\n"})
         gate = self.gate()
         rc, out, _ = self.run_qa(repo, base, head, gate=gate)
-        self.assertEqual(rc, 0, out)
-        self.assertIn("tests: none changed ok", out)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(out, "QA local %s NOT_CHECKED no changed tests (nothing to run: a change with no test is not QA-passed)" % head[:8])
         self.assertFalse(os.path.exists(gate + ".argv"))
 
     def test_d8_two_changed_modules_both_run(self):
