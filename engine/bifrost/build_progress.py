@@ -50,3 +50,41 @@ def red_flag(hour, got):
     if not isinstance(got, dict) or got.get("action") != "stop" or hour != RED_HOUR or isinstance(hour, bool):
         return None
     return {"hour": hour, "reason": "no movement: count %s, last %s" % (got.get("count"), got.get("last"))}
+
+
+PROGRESS_CLASSES = ("fresh", "stale", "no_branch", "duplicate_branch", "changes_requested", "not_checked")
+
+
+def build_progress_data(rows, previous=None):
+    """P2 R7 (ticket 1807): class every Build ticket from the Build data row. rows: one dict per ticket {"ticket", "branch", "pr", "build_started", "plus", "minus", "files", "last_commit", "status", "review"}, handed in by the caller.
+    previous: {ticket: lines written at the previous Build rung} (sweep.json rungs 0, 2, 4, 5), or None. Lines written = plus + minus. -> {ticket: class}, one class per ticket; None when rows was not read.
+    Order: a row with no branch key (not read) = not_checked, a row that is not a dict is skipped; no branch = no_branch; a branch named by 2 or more tickets = duplicate_branch; review CHANGES_REQUESTED = changes_requested;
+    lines equal to the previous rung's (or none written) = stale (Romanoff 30-11 02:55: no other threshold; last_commit is never an input); else fresh.
+    Pure: nothing here reads git, a clock or the ledger, and nothing is written."""
+    if not isinstance(rows, list):
+        return None
+    branches = {}
+    for r in rows:
+        if isinstance(r, dict) and r.get("branch"):
+            branches.setdefault(r["branch"], set()).add(r.get("ticket"))
+    out = {}
+    for r in rows:
+        if not isinstance(r, dict) or r.get("ticket") is None:
+            continue
+        t = r["ticket"]
+        plus, minus = r.get("plus"), r.get("minus")
+        if "branch" not in r:
+            out[t] = "not_checked"
+        elif not r.get("branch"):
+            out[t] = "no_branch"
+        elif len(branches[r["branch"]]) > 1:
+            out[t] = "duplicate_branch"
+        elif r.get("review") == "CHANGES_REQUESTED":
+            out[t] = "changes_requested"
+        elif not isinstance(plus, int) or not isinstance(minus, int):
+            out[t] = "not_checked"
+        else:
+            lines = plus + minus
+            last = (previous or {}).get(t)
+            out[t] = "stale" if lines == 0 or lines == last else "fresh"
+    return out
