@@ -1,10 +1,12 @@
 """The entry-check fact gatherer: one facts.json per ticket, the input of `bifrost.entry_check`. Read-only: it opens the ledger with mode=ro, runs only `git rev-parse` and `git show` on origin/main, never calls gh or the network,
 never writes the ledger and reads no clock (the caller gives --ts). A fact it did not read is the string "not checked: <reason>", never a guess, never "no change".
 The board is read ONLY from --board-json, a file someone else made: {"queue_top": "<ticket>", "tickets": {"<ticket>": {..., "claim": {"owners": [..]}}}}; without it the board facts are not checked.
+--stamps is a JSON file {"<ticket>": "<five-items hash the REVIEW APPROVE stamp names>"}: the stamp is current only when it names the exact hash of the body (ready.five_items_hash), stale when it names another, none when the ticket has no entry; without the file the stamp is not checked.
 --bodies is a JSON file {"<ticket>": "<ticket body>"}; without it the facts that come from the body (files, depends_on, busy, five_hash.now) are not checked.
-facts.json keys (PROPOSED shape, the entry check's own keys plus evidence): ticket, ts, head, pickup, queue_top, depends_on, files, busy, claim, five_hash{now,ready}, files_on_main{path: sha256}, board, ledger{state, last_events, body_hash}, summary.
+facts.json keys (PROPOSED shape, the entry check's own keys plus evidence): ticket, ts, head, pickup, queue_top, depends_on, files, busy, claim, five_hash{now,ready}, files_on_main{path: sha256}, lint{pass,codes}, stamp, tests, already_on_main, board, ledger{state, last_events, body_hash}, summary.
+tests, lint and already_on_main come from the body: the names after `| test:` in the Five items, ready.ready_lint, and the test files of the cases marked (NEW) that already exist on origin/main.
 
-    python3 -m bifrost.entry_facts --repo <git dir or worktree> --ledger <db> [--board-json FILE] [--bodies FILE] --ticket 1233,1252 --out DIR --ts "29-11-2026 18:30"
+    python3 -m bifrost.entry_facts --repo <git dir or worktree> --ledger <db> [--board-json FILE] [--bodies FILE] [--stamps FILE] --ticket 1233,1252 --out DIR --ts "29-11-2026 18:30"
     exit 0 every fact read, 1 some not checked, 2 usage"""
 import argparse
 import hashlib
@@ -20,6 +22,8 @@ from . import ready
 NC = "not checked: "
 MAIN = "origin/main"
 FILE = re.compile(r"`([\w.\-]+(?:/[\w.\-]+)+\.\w+)`")
+TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
+NEW_TEST = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)", re.I)
 DEPS = re.compile(r"(?im)^\s*depends on:?\s*(.+)$")
 
 
@@ -65,7 +69,7 @@ def body_dict(row):
     return v if isinstance(v, dict) else {}
 
 
-def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board):
+def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamps=None, why_stamps=None):
     f = {"ticket": t, "ts": ts}
     ok, out = git(repo, "rev-parse", "--verify", MAIN + "^{commit}")
     f["head"] = out.decode().strip() if ok and re.fullmatch(r"[0-9a-f]{40}", out.decode().strip()) else NC + ("%s did not give a sha" % MAIN if ok else out)
@@ -109,6 +113,24 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board):
         f["files_on_main"] = {p: (hashlib.sha256(o).hexdigest() if ok_ else NC + o) for p in files for ok_, o in [_show(repo, p)]}
         deps = sorted({d for m in DEPS.findall(body) for d in re.findall(r"\d+", m)})
         f["depends_on"] = [{"ticket": d, "merged": _merged(con, d, why_db)} for d in deps]
+    # the ticket's own facts: lint, named tests, the stamp on the exact hash, new files already on main
+    nbs = NC + (why_bodies or "no body for ticket %s in the bodies file" % t)
+    if isinstance(body, str):
+        ok_, _n, codes = ready.ready_lint(body)
+        f["lint"] = {"pass": ok_, "codes": codes}
+        f["tests"] = [m.group(1) for m in (TESTNAME.search(ln) for ln in (ready.section_lines(body) or [])) if m]
+        adds = sorted({m.group(1) for ln in (ready.section_lines(body) or []) for m in [NEW_TEST.search(ln)] if m})
+        f["already_on_main"] = [p for p in adds if _show(repo, p)[0]] if f["head"] and not isnc(f["head"]) else NC + "main was not read"
+    else:
+        f["lint"] = f["tests"] = f["already_on_main"] = nbs
+    if not isinstance(stamps, dict):
+        f["stamp"] = NC + (why_stamps or "no stamps file given")
+    elif isnc(now):
+        f["stamp"] = now
+    elif stamps.get(t) is None:
+        f["stamp"] = "none"
+    else:
+        f["stamp"] = "current" if stamps[t] == now else "stale"
     # busy: tickets in stages 2-4 and the files their bodies name
     if con is None:
         f["busy"] = NC + why_db
@@ -168,6 +190,7 @@ def main(argv=None):
         ap.add_argument("--" + a, required=True)
     ap.add_argument("--board-json")
     ap.add_argument("--bodies")
+    ap.add_argument("--stamps")
     try:
         a = ap.parse_args(sys.argv[1:] if argv is None else argv)
     except SystemExit:
@@ -187,10 +210,11 @@ def main(argv=None):
             con, why_db = None, "ledger not read (%s)" % type(e).__name__
     bodies, why_bodies = read_json(a.bodies, "bodies")
     board, why_board = read_json(a.board_json, "board")
+    stamps, why_stamps = read_json(a.stamps, "stamps")
     some = False
     try:
         for t in sorted(set(tickets)):
-            f = gather(t, a.ts, a.repo, con, why_db, bodies, why_bodies, board, why_board)
+            f = gather(t, a.ts, a.repo, con, why_db, bodies, why_bodies, board, why_board, stamps, why_stamps)
             some = some or bool(f["summary"]["not_checked"])
             d = os.path.join(a.out, t)
             os.makedirs(d, exist_ok=True)
