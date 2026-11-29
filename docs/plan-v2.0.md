@@ -46,7 +46,7 @@ Order: W3-1, W3-2, W3-3, W3-3b, W3-3c.
 Goal: the Ready lint holds the 5 to 10 case rule. lint.py (section hash and lock, 303 lines) and ticket_lint.py (468, tower) are read-only references.
 Rows:
 - [x] W4-1 Decided 28-11: the test-case count rule is 5 to 10 (Alan 28-11; was 10 to 15), each case names its test.
-- [ ] W4-2 The Ready assessment is optional; the lint stays.
+- [x] W4-2 The Ready assessment is optional; the lint stays. TICKED 29-11, to merge AFTER #494 (engine/tests/test_w4_2_assessment_optional.py, 6 tests, head afe6202e): Done run by Parker on main 640da671 with #494 merged in (trial merge, clean): test_w4_2_assessment_optional 6 OK + test_w4_ready_lint 8 OK (the lint accepts 5 and 10 cases, refuses 4 and 11 with CASES_COUNT; the Ready check passes on the five items alone, no transition row waits for an assessment, an assessment event is refused in Backlog and Ready). Red when I broke it on a copy: READY_CHECK_PASSED given a `when` (2 failures) and MAX_CASES 10 -> 11 (1 failure). LIMIT: the 'same answer twice' test is a weak pin (builder says so); ready.py is not changed by W4-2.
 Done: the lint accepts a 5-case and a 10-case ticket and refuses 4 and 11 (functional, regression).
 Order: W4-1, W4-2.
 
