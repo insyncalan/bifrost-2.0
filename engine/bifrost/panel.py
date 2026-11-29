@@ -75,3 +75,16 @@ def pipeline_rows(path, jobs=None):
         at = cfg.get("at") if isinstance(cfg, dict) and cfg.get("tz") == "UTC" else None
         rows.append(dict(job=job, last_ran=ran, last_result=b["result"] if b else NC, scheduled_dubai=dubai_hhmm(at) if at else NC))
     return rows
+
+RED_CHIP = "Red"      # the word is decided (Parker, ticket 1796)
+
+
+def chips(source):
+    """{ticket: RED_CHIP} for every red ticket of the ledger (read only). `source` is a connection."""
+    from . import red_marker
+    return {t: RED_CHIP for t in red_marker.red_tickets(source)}
+
+
+def chip(source, ticket):
+    """The Pipeline chip of one ticket: RED_CHIP when it is red, else None."""
+    return chips(source).get(str(ticket))

@@ -40,3 +40,13 @@ def step(hour, history, count):
     moved = count > last
     stop = hour >= stop_hour() and not moved
     return {"action": "stop" if stop else "keep", "moved": moved, "count": count, "last": last}
+
+
+RED_HOUR = 5      # P0 (ticket 1796): a ticket sent back (BUILD_STOPPED) at exactly this build hour is red. The hour-5 rule itself is the sweep row, not here.
+
+
+def red_flag(hour, got):
+    """The red flag for a send-back: {"hour", "reason"} when `got` (the result of step()) is a stop and the hour is RED_HOUR, else None. A stop at any other hour, or any other action, is not red."""
+    if not isinstance(got, dict) or got.get("action") != "stop" or hour != RED_HOUR or isinstance(hour, bool):
+        return None
+    return {"hour": hour, "reason": "no movement: count %s, last %s" % (got.get("count"), got.get("last"))}

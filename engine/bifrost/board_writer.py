@@ -1,5 +1,5 @@
 """W9-4i: sends the pending BOARD_SET orders of the ledger outbox to the project #3 board through Dum-E.
-Verb: Dum-E `project.field.set`, payload {project, item_id, field_id, value} (built in ONE place: payload()). The order carries {field: 'status'|'release', value: text}; the item id comes from the board items list (caller passes {ticket: item_id}), the field ids from the caller ({'status': N, 'release': N}) and the option ids from the caller ({'status': {text: option_id}, 'release': {text: option_id}}).
+Verb: Dum-E `project.field.set`, payload {project, item_id, field_id, value} (built in ONE place: payload()). The order carries {field: 'status'|'release'|'marker', value: text}; the item id comes from the board items list (caller passes {ticket: item_id}), the field ids from the caller ({'status': N, 'release': N}) and the option ids from the caller ({'status': {text: option_id}, 'release': {text: option_id}}).
 Dum-E takes the OPTION ID as `value`, never the option text: the text of the order is mapped to its option id before the call. A text with no mapping is a failed row (stays pending, NO client call, error 'no option id for <field> <text>'): the text is never sent and an id is never guessed. The item id must be a non-empty all-digits string/int or start with PVTI_ (Dum-E refuses an empty or unexpanded one such as '{item}'); else the row is failed, pending, no client call.
 Field ids seen in old files, NOT trusted and possibly STALE: status 434047101 (old board file), release 434047224 (rest id from a 25-11 file). They are not in the code; pass them with --status-field / --release-field.
 A row is marked 'sent' only when the client answers done/noop. A failed or raising client leaves the row 'pending' (attempts + 1) so a retry sends it again; the Dum-E key is the row's idem_key, so a retry is one request, and a 'sent' row is never sent again.
@@ -9,6 +9,7 @@ import re
 
 from . import drift
 
+MARKER_VALUES = ("red", "clear")
 RELEASE_RE = re.compile(r"v?\d+(\.\d+){0,3}")
 
 
@@ -21,6 +22,8 @@ def check(order):
         return None if isinstance(v, str) and v.strip() else "unknown team value %r" % (v,)
     if f == "release":
         return None if isinstance(v, str) and RELEASE_RE.fullmatch(v) else "unknown release value %r" % (v,)
+    if f == "marker":      # P0 1796: red on a ticket sent back at hour 5; "clear" when it re-enters Build. NOT CHECKED: which real board field holds it (Q1, Wanda adds it if none fits)
+        return None if v in MARKER_VALUES else "unknown marker value %r" % (v,)
     return "unknown field %r" % (f,)
 
 
