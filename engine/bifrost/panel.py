@@ -88,3 +88,11 @@ def chips(source):
 def chip(source, ticket):
     """The Pipeline chip of one ticket: RED_CHIP when it is red, else None."""
     return chips(source).get(str(ticket))
+
+
+def pickup_digest(got):
+    """P1 (C4, AP3): one digest line per lead that stays below 10 in Build, from pickup.plan(): "<lead>: <n> below 10 in Build, nothing enterable". The wording is NEEDS JARVIS."""
+    out = []
+    for lead, n in sorted(got.get("shortfall", {}).items()):
+        out.append("%s: not checked (Build count not read)" % lead if n == NC else "%s: %d below 10 in Build, nothing enterable" % (lead, n))
+    return out
