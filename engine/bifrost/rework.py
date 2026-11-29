@@ -36,3 +36,11 @@ def feature_change_needed(ticket, head_sha, why):
     """-> (the event, the notice): the row is held and Wanda and Alan are told; nothing moves until they decide."""
     return ({"type": "FEATURE_CHANGE_NEEDED", "ticket": ticket, "head_sha": head_sha, "why": why},
             {"to": ["Wanda", "Alan"], "event": "FEATURE_CHANGE_NEEDED", "ticket": ticket, "why": why})
+
+
+def send_feature_change(con, ticket, head_sha, why, now, sender):
+    """feature_change_needed, then the notice is sent through the notifier, one message to each named person. -> {"event", "sent": {name: status}}."""
+    from . import notifier
+    event, notice = feature_change_needed(ticket, head_sha, why)
+    sent = {to: notifier.notify(con, {"ticket": ticket, "reason": why, "lead": to}, now, sender)["status"] for to in notice["to"]}
+    return {"event": event, "sent": sent}

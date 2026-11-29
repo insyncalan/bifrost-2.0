@@ -241,8 +241,8 @@ def report(out, cut, quiet=False, nosend=False):
 def cli(argv=None, reader=None):
     try:
         main(argv, reader)
-    except NotChecked as e:   # nothing readable: say so, write nothing, no message to Jarvis
-        report(["last release unknown", str(e)], False, quiet=True, nosend="--no-send" in (sys.argv[1:] if argv is None else argv))
+    except NotChecked as e:   # nothing readable: say so; 1792 AP5: one message to Jarvis (not quiet)
+        report(["last release unknown", str(e)], False, quiet=False, nosend="--no-send" in (sys.argv[1:] if argv is None else argv))
 
 
 if __name__ == "__main__":
