@@ -1,4 +1,4 @@
-"""W2-2: engine/rules/sweep.json is one 4-hour rule per stage. One test per row, generated from the file, plus what must not be in it."""
+"""W2-2: engine/rules/sweep.json is hourly rungs per stage (hours table of G11 R6). One test per row, generated from the file, plus what must not be in it."""
 import json
 import unittest
 from pathlib import Path
@@ -24,14 +24,14 @@ class Sweep(unittest.TestCase):
                         self.assertTrue(out["event"] is None or out["event"] in EVENTS, out)
                         self.assertTrue(set(out["escalate"]) <= ROLES)
 
-    def test_each_working_stage_has_its_4_hour_rule(self):
-        for stage in (0, 2, 3, 4):
+    def test_each_stage_with_a_4_hour_rule_has_exactly_one(self):     # QA ends at 3 (G11 R6): no hour-4 rung
+        for stage in (2, 4):
             with self.subTest(stage=stage):
                 self.assertEqual(sum(1 for r in SWEEP["rungs"] if r["stage"] == stage and r["hour"] == 4), 1)
 
-    def test_a_stuck_build_stops_at_4_hours_with_no_reassign_and_no_8_hour_stop(self):
+    def test_a_stuck_build_stops_at_5_hours_with_no_reassign_and_no_8_hour_stop(self):
         build = [r for r in SWEEP["rungs"] if r["stage"] == 2]
-        self.assertEqual(next(r for r in build if r["hour"] == 4)["action"]["fail"]["event"], "BUILD_STOPPED")
+        self.assertEqual(next(r for r in build if r["hour"] == 5)["action"]["fail"]["event"], "BUILD_STOPPED")
         text = json.dumps(SWEEP)
         for gone in ("BUILD_REASSIGNED", "hard_8h", "QA_CHECK_RERUN_DUE", "QA_CHECK_START_DUE", "ready_work"):
             self.assertNotIn(gone, text)
@@ -43,8 +43,8 @@ class Sweep(unittest.TestCase):
         from bifrost import drift
         self.assertEqual(list(inspect.signature(drift.closed_by_hand).parameters)[:2], ["con", "records"])
 
-    def test_row_count_is_about_eight(self):
-        self.assertLessEqual(len(SWEEP["rungs"]), 8)
+    def test_row_count_is_the_table(self):                              # was <= 8; the 29-11 table has 16 rungs
+        self.assertEqual(len(SWEEP["rungs"]), 17)
 
 
 if __name__ == "__main__":
