@@ -109,20 +109,21 @@ def plan(con, items, prs, bodies, skip=(), lint=None):
     return moves, kept, refused
 
 
-def _envelope(ticket, step, stage, status, ts):
-    ev = {"type": step, "evidence": {"seed": f"board status {status} -> stage {stage}", "ts": ts}}
+def _envelope(ticket, step, stage, status, ts, body=None):
+    evidence = {"seed": f"board status {status} -> stage {stage}", "ts": ts}
+    ev = ready.ready_passed_event(body, evidence=evidence) if step == "READY_CHECK_PASSED" and isinstance(body, str) else {"type": step, "evidence": evidence}
     if step in PASSES:
         ev["result"] = "pass"
     return {"ticket": ticket, "source": "seed-stage", "source_id": f"{ticket}:{step}", "actor": "seed-stage", "role": "Dum-E", "ts": ts, "event": ev}
 
 
-def run(con, moves, ts):
+def run(con, moves, ts, bodies=None):
     """Send every step of every move. -> {"moved", "steps", "refused", "stages"} (refused = [(ticket, step, reason)])."""
     out = {"moved": 0, "steps": 0, "refused": [], "stages": {}}
     for t, stage, status in moves:
         ok = True
         for step in CHAIN[stage]:
-            o = ledger.submit(con, _envelope(t, step, stage, status, ts), ts)
+            o = ledger.submit(con, _envelope(t, step, stage, status, ts, (bodies or {}).get(t)), ts)
             if o["status"] == "accepted":
                 out["steps"] += 1
             elif o["status"] != "duplicate":
@@ -161,7 +162,7 @@ def main(argv=None):
         lint = json.load(open(n.lint)) if n.lint else {}
         look = _copy(n.db)
         moves, kept, refused = plan(look, items, prs, bodies, {x.strip() for x in n.skip.split(",") if x.strip()}, lint)
-        dry = run(look, moves, n.ts)
+        dry = run(look, moves, n.ts, bodies)
     except (OSError, ValueError, sqlite3.Error) as e:
         print(json.dumps({"applied": False, "problems": [f"input: {type(e).__name__}: {e}"]}))
         return 2
@@ -172,7 +173,7 @@ def main(argv=None):
     if not n.apply:
         print(json.dumps(dict(report, applied=False), sort_keys=True))
         return 0
-    out = run(db.migrate(db.connect(n.db)), moves, n.ts)
+    out = run(db.migrate(db.connect(n.db)), moves, n.ts, bodies)
     print(json.dumps(dict(report, applied=True, written=out), sort_keys=True))
     return 0 if not out["refused"] else 1
 
