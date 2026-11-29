@@ -169,5 +169,53 @@ class StageOneNeedsLintAndStamp(unittest.TestCase):
             self.assertIn("no board lint verdict given", dict(map(tuple, rep["kept"]))["106"])
 
 
+class LiveBoardNames(unittest.TestCase):
+    """The live board spells its Status values as the stage list of rules/transitions.json ('1 Ready for Build', '3 QA', '5 Merged'); the old plain names still work."""
+    LIVE = {"2 Build": 2, "3 QA": 3, "4 Ready to Merge": 4, "5 Merged": 5, "6 Released": 6}
+    OLD = {"3 PR open": None, "6 Merge ready": 4, "7 Merged": 5, "8 Released": 6}
+    OK = {"pass": True, "codes": [], "stamp": "current"}
+
+    def test_each_live_name_maps_to_its_stage(self):
+        for name, stage in self.LIVE.items():
+            self.assertEqual(seed_stage.target("1", name, {}, {}), (stage, ""), name)      # red first
+
+    def test_1_ready_for_build_needs_the_same_proof_as_1_not_started(self):
+        self.assertEqual(seed_stage.target("1", "1 Ready for Build", {}, {"1": GOOD}, {"1": self.OK}), (1, ""))      # red first
+        self.assertEqual(seed_stage.target("1", "1 Not started", {}, {"1": GOOD}, {"1": self.OK}), (1, ""))      # regression pin
+        for body, lint in ((None, {"1": self.OK}), (BAD, {"1": self.OK}), (GOOD, {}), (GOOD, {"1": dict(self.OK, stamp="stale")}), (GOOD, {"1": dict(self.OK, stamp="none")}), (GOOD, {"1": dict(self.OK, **{"pass": False})})):
+            bodies = {} if body is None else {"1": body}
+            stage, why = seed_stage.target("1", "1 Ready for Build", {}, bodies, lint)
+            self.assertIsNone(stage)
+            self.assertTrue(why.startswith("1 Ready for Build: "), why)      # red first
+
+    def test_0_backlog_stays_at_backlog_and_is_listed(self):
+        stage, why = seed_stage.target("1", "0 Backlog", {}, {})
+        self.assertIsNone(stage)
+        self.assertIn("0 Backlog", why)      # regression pin (also true before)
+
+    def test_the_old_names_still_work(self):      # regression pin
+        for name, stage in self.OLD.items():
+            if stage:
+                self.assertEqual(seed_stage.target("1", name, {}, {}), (stage, ""), name)
+        self.assertEqual(seed_stage.target("1", "3 PR open", {"1": {"draft": True}}, {}), (2, ""))
+        self.assertEqual(seed_stage.target("1", "3 PR open", {"1": {"draft": False}}, {}), (3, ""))
+        self.assertIsNone(seed_stage.target("1", "0 Ticket review", {}, {})[0])
+
+    def test_an_unknown_or_malformed_name_has_no_stage(self):      # regression pin: the existing message
+        for name in ("4 Rework", "9 Done", "Merged", "5", "", "7 Released", "5 merged", "3 qa", "5  Merged", " 5 Merged", "5 Merged ", "5 Merged\n", "Ready for Build", "1 Ready For Build"):
+            self.assertEqual(seed_stage.target("1", name, {}, {}), (None, f"board status {name!r} has no stage"), name)
+
+    def test_cli_moves_live_named_rows_and_lists_an_unknown_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = fixture(d)
+            live = {"101": "6 Released", "102": "5 Merged", "103": "4 Ready to Merge", "104": "2 Build", "105": "3 QA", "106": "1 Ready for Build", "107": "1 Ready for Build", "108": "4 Rework", "109": "0 Backlog"}
+            items = [dict(i, status=live[str(i["content"]["number"])]) for i in ITEMS]
+            json.dump(items, open(os.path.join(d, "items.json"), "w"))
+            code, rep = cli(d, "--apply")
+            got, _ = stages(path)
+            self.assertEqual((code, {t: got[t] for t in WANT}), (0, WANT))      # red first
+            self.assertIn("board status '4 Rework' has no stage", dict(map(tuple, rep["kept"]))["108"])
+
+
 if __name__ == "__main__":
     unittest.main()

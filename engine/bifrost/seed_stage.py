@@ -3,7 +3,9 @@ those existing tickets. Each step is an event the transitions list allows (rules
 The true stage is the board Status of the stored project read (Dum-E: dume body project.items.3), mapped old -> new:
   0 Ticket review -> stays 0 Backlog.   1 Not started -> 1 Ready for Build ONLY if the ticket body passes the ready lint (ready.py) AND the board lint verdict (--lint, L7+L8) passes AND its REVIEW stamp is current, else stays 0 Backlog.
   3 PR open -> 2 Build when the PR is a draft, 3 QA when it is open and not a draft (the PR state comes from --prs; no PR fact = stays 0 Backlog).
-  6 Merge ready -> 4 Ready to Merge.   7 Merged -> 5 Merged.   8 Released -> 6 Released.   The rows the old ledger had merged (old_merged in their TICKET_CREATED) stay at 0 Backlog (ruled 28-11).
+  6 Merge ready -> 4 Ready to Merge.   7 Merged -> 5 Merged.   8 Released -> 6 Released.
+The live board names (the stage list of rules/transitions.json, exact "digit space name") are taken too: 1 Ready for Build (same proof as 1 Not started), 2 Build, 3 QA, 4 Ready to Merge, 5 Merged, 6 Released each -> that stage; 0 Backlog stays. Case, spacing and any other name: no stage, listed.
+The rows the old ledger had merged (old_merged in their TICKET_CREATED) stay at 0 Backlog (ruled 28-11).   The rows the old ledger had merged (old_merged in their TICKET_CREATED) stay at 0 Backlog (ruled 28-11).
 Anything that cannot be proved from a fact stays at 0 Backlog and is LISTED with its reason. A ticket whose stage is not 0 Backlog is refused. Dry run is the default: the moves are tried on a COPY of the
 ledger and counted, nothing is written; `--apply` writes, and only if the whole dry run was accepted.
 Usage: python3 -m bifrost.seed_stage --db ledger.sqlite --items items.json --ts N [--prs prs.json] [--bodies bodies.json] [--lint lint.json] [--skip T1,T2] [--apply].
@@ -27,6 +29,9 @@ CHAIN = {                  # the events that walk a ticket from 0 Backlog up to 
     5: ("READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED", "QA_PASSED", "MERGED"),
     6: ("READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED", "QA_PASSED", "MERGED", "RELEASE_CHECK_PASSED"),
 }
+READY_NAMES = ("1 Not started", "1 Ready for Build")      # the old board name and the live one (rules/transitions.json); both need the same proof
+DIRECT = {"6 Merge ready": 4, "7 Merged": 5, "8 Released": 6,      # the old board names
+          "2 Build": 2, "3 QA": 3, "4 Ready to Merge": 4, "5 Merged": 5, "6 Released": 6}      # the live names = the stage list of rules/transitions.json
 STAMPS = ("current", "stale", "none")
 PASSES = ("BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED")      # these two rows are taken only with result pass
 
@@ -52,35 +57,31 @@ def target(ticket, status, prs, bodies, lint=None):
     """-> (stage, why). stage None = it stays at 0 Backlog and `why` says what is missing."""
     if status == "0 Ticket review":
         return None, "board status 0 Ticket review: stays in Backlog"
-    if status == "1 Not started":
+    if status in READY_NAMES:
         body = bodies.get(ticket)
         if not isinstance(body, str):
-            return None, "1 Not started: no ticket body given, the ready lint was not run"
+            return None, status + ": no ticket body given, the ready lint was not run"
         ok, _cases, codes = ready.ready_lint(body)
         if not ok:
-            return None, "1 Not started: the ready lint fails (" + ", ".join(codes) + ")"
+            return None, status + ": the ready lint fails (" + ", ".join(codes) + ")"
         v = (lint or {}).get(ticket)
         if not isinstance(v, dict) or not isinstance(v.get("pass"), bool) or v.get("stamp") not in STAMPS:
-            return None, "1 Not started: no board lint verdict given (or it is malformed)"
+            return None, status + ": no board lint verdict given (or it is malformed)"
         if not v["pass"]:
             c = v.get("codes")
-            return None, "1 Not started: the board lint fails (" + ", ".join(str(x) for x in c if isinstance(x, str)) + ")" if isinstance(c, list) else "1 Not started: the board lint fails"
+            return None, status + ": the board lint fails (" + ", ".join(str(x) for x in c if isinstance(x, str)) + ")" if isinstance(c, list) else status + ": the board lint fails"
         if v["stamp"] == "none":
-            return None, "1 Not started: no REVIEW stamp"
+            return None, status + ": no REVIEW stamp"
         if v["stamp"] == "stale":
-            return None, "1 Not started: the REVIEW stamp is stale (the body changed after it)"
+            return None, status + ": the REVIEW stamp is stale (the body changed after it)"
         return 1, ""
     if status == "3 PR open":
         pr = prs.get(ticket)
         if not isinstance(pr, dict) or not isinstance(pr.get("draft"), bool):
             return None, "3 PR open: no PR state (draft or not) given"
         return (2, "") if pr["draft"] else (3, "")
-    if status == "6 Merge ready":
-        return 4, ""
-    if status == "7 Merged":
-        return 5, ""
-    if status == "8 Released":
-        return 6, ""
+    if status in DIRECT:
+        return DIRECT[status], ""
     return None, f"board status {status!r} has no stage"
 
 
