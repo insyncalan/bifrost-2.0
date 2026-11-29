@@ -25,7 +25,7 @@ Order: W1-0, then W1-1, W1-2, W1-3.
 ## W2 Engine on the one transition list (size S, critical path)
 Goal: one transition table drives the engine, and one 4-hour sweep rule per stage. New code inside the size guide; xstate/transitions.mjs (72 lines) and sweep.py with sweep.json are read-only references. rules/transitions.json is on main (#404; the table now has 33 rows, see rules/transitions.json).
 Rows:
-- [x] W2-1 Create rules/transitions.json (generate.mjs reads it) equal to the trimmed transition list (27 rows; the 26-11 design list had 40); remove BUILD_REASSIGNED, QA_CHECK_RERUN, RISK_RAISED, READY_ASSESSMENT_RESULT as required, REWORK_QUEUE_OVER_LIMIT, the Released-done-check-failed and Reverted-after-release states, and the second-stop rule.
+- [x] W2-1 Create rules/transitions.json (generate.mjs reads it) equal to the trimmed transition list (33 rows now: 31 at #404, +1 at #425, +1 at #448; the 26-11 design list had 40); remove BUILD_REASSIGNED, QA_CHECK_RERUN, RISK_RAISED, READY_ASSESSMENT_RESULT as required, REWORK_QUEUE_OVER_LIMIT, the Released-done-check-failed and Reverted-after-release states, and the second-stop rule.
 - [x] W2-2 sweep.json: one 4 h rule per stage (about 8 rows; 17 rung rows today).
 Done: `node engine/xstate/routes.mjs` exits 0 and one test per list row, generated from the file, passes.
 Order: W2-1, W2-2.
