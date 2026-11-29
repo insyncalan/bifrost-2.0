@@ -1,6 +1,6 @@
 """1792 P0 C3 piece 1: the one send path for a rule flag.
 notify() sends one message to the ticket's lead, writes one ledger note (an outbox row) and dedupes by ticket, lead, reason and Dubai day.
-A failed send is escalated to Jarvis and Wanda; the original note stays 'pending'. A flag with no lead sends nothing (the digest is piece 2).
+A failed send is escalated to Jarvis and Wanda (text marked 'send failed'); the original note stays 'pending' and the next call tries it again. A flag with no lead sends nothing (the digest is piece 2).
 The sender is injected: sender(to, text, key) raises on failure. Message text = the reason and the ticket id (+ the caller's deadline text, no fixed words here).
 piece 2: digest() sends Jarvis one message a day with the last day's escalations and the no-lead flags. LIMIT: a live sender is NOT CHECKED."""
 import datetime
@@ -18,10 +18,10 @@ def _day(now):
 
 
 def _put(con, ticket, kind, payload, key, now):
-    """-> True when the row is new."""
-    n = con.execute("SELECT COUNT(*) FROM outbox WHERE idem_key = ?", (key,)).fetchone()[0]
+    """-> 'new' for a new row, else the status of the row that is there ('pending' or 'sent')."""
+    r = con.execute("SELECT status FROM outbox WHERE idem_key = ?", (key,)).fetchone()
     ledger.outbox_put(con, ticket, kind, payload, key, now)
-    return n == 0
+    return "new" if r is None else r[0]
 
 
 def _text(ticket, reason, deadline=None):
@@ -29,32 +29,68 @@ def _text(ticket, reason, deadline=None):
 
 
 def _send(con, sender, to, text, key, now):
+    """One attempt: attempts counts every try; the row turns 'sent' only when the sender did not raise. A ledger failure after a good send does not undo it."""
+    ok = True
     try:
         sender(to, text, key)
     except Exception:      # any sender failure leaves the row pending
-        return False
-    con.execute("UPDATE outbox SET status = 'sent', attempts = attempts + 1, updated_ts = ? WHERE idem_key = ?", (now, key))
-    return True
+        ok = False
+    try:
+        con.execute("UPDATE outbox SET status = ?, attempts = attempts + 1, updated_ts = ? WHERE idem_key = ?", ("sent" if ok else "pending", now, key))
+    except Exception:
+        pass
+    return ok
+
+
+def _escalate(con, sender, ticket, key, text, now, why, lead=None, reason=None):
+    """Both ESCALATE_TO get the text with a failure marker; a ledger error never stops the send. -> (sent to, failed to)."""
+    done, bad = [], []
+    for to in ESCALATE_TO:
+        ekey = f"{key}:ESC:{to}"
+        try:
+            st = _put(con, ticket, "NOTIFY_ESCALATION", {"to": to, "lead": lead, "reason": reason if reason is not None else why}, ekey, now)
+        except Exception:
+            st = "new"
+        if st == "sent":
+            done.append(to)
+            continue
+        (done if _send(con, sender, to, f"send failed ({why}): {text}", ekey, now) else bad).append(to)
+    return done, bad
+
+
+def _blank(x):
+    return x is None or not str(x).strip()
 
 
 def notify(con, flag, now, sender, deadline=None):
-    """flag = {ticket, reason, lead}. -> {status: sent|duplicate|failed|no_lead}."""
-    ticket, reason, lead = str(flag["ticket"]), flag["reason"], flag.get("lead")
+    """flag = {ticket, reason, lead}; deadline is required. -> {status: sent|duplicate|failed|no_lead|invalid}. A pending row (an earlier failed send) is tried again; a sent row is a duplicate."""
+    ticket, reason, lead = str(flag.get("ticket")), flag.get("reason"), flag.get("lead")
+    day = _day(now)
+    if _blank(flag.get("ticket")) or _blank(reason) or _blank(deadline):
+        h = hashlib.sha256(repr((ticket, reason, deadline)).encode()).hexdigest()[:12]
+        done, bad = _escalate(con, sender, ticket, f"INVALID:{ticket}:{h}:{day}", f"{ticket} {reason or ''} {deadline or ''}".strip(), now, "flag without ticket, reason or deadline")
+        return {"status": "invalid", "escalated": done, "escalation_failed": bad}
     h = hashlib.sha256(str(reason).encode()).hexdigest()[:12]
-    if not lead:   # Q1: no owner -> no message to a lead; the daily digest to Jarvis lists it
-        _put(con, ticket, "NOTIFY_NOLEAD", {"reason": reason}, f"NOLEAD:{ticket}:{h}:{_day(now)}", now)
+    if _blank(lead):   # Q1: no owner -> no message to a lead; the daily digest to Jarvis lists it
+        try:
+            _put(con, ticket, "NOTIFY_NOLEAD", {"reason": reason}, f"NOLEAD:{ticket}:{h}:{day}", now)
+        except Exception:
+            pass
         return {"status": "no_lead"}
-    key = f"NOTIFY:{ticket}:{lead}:{h}:{_day(now)}"
-    if not _put(con, ticket, "NOTIFY", {"lead": lead, "reason": reason, "deadline": deadline}, key, now):
-        return {"status": "duplicate"}
+    lead = str(lead).strip()
+    key = f"NOTIFY:{ticket}:{lead}:{h}:{day}"
     text = _text(ticket, reason, deadline)
+    try:
+        st = _put(con, ticket, "NOTIFY", {"lead": lead, "reason": reason, "deadline": deadline}, key, now)
+    except Exception:      # ledger write failed: nothing was sent to the lead; the flag is escalated, not lost
+        done, bad = _escalate(con, sender, ticket, key, text, now, f"{lead}, ledger write failed", lead, reason)
+        return {"status": "failed", "escalated": done, "escalation_failed": bad}
+    if st == "sent":
+        return {"status": "duplicate"}
     if _send(con, sender, lead, text, key, now):
         return {"status": "sent"}
-    for to in ESCALATE_TO:
-        ekey = f"{key}:ESC:{to}"
-        _put(con, ticket, "NOTIFY_ESCALATION", {"to": to, "lead": lead, "reason": reason}, ekey, now)
-        _send(con, sender, to, text, ekey, now)
-    return {"status": "failed"}
+    done, bad = _escalate(con, sender, ticket, key, text, now, lead, lead, reason)
+    return {"status": "failed", "escalated": done, "escalation_failed": bad}
 
 
 def digest(con, now, sender):
@@ -70,6 +106,23 @@ def digest(con, now, sender):
     if not lines:
         return {"status": "empty"}
     key = f"DIGEST:{_day(now)}"
-    if not _put(con, "digest", "NOTIFY_DIGEST", {"lines": lines}, key, now):
+    text = "\n".join(lines)
+    try:
+        st = _put(con, "digest", "NOTIFY_DIGEST", {"lines": lines}, key, now)
+    except Exception:
+        st = "new"
+    if st == "sent":
         return {"status": "duplicate"}
-    return {"status": "sent" if _send(con, sender, "Jarvis", "\n".join(lines), key, now) else "failed"}
+    if _send(con, sender, "Jarvis", text, key, now):
+        return {"status": "sent"}
+    # a failed digest stays pending (tried again by the next call) and goes to Wanda with the failure marker
+    ok = _send(con, sender, "Wanda", f"send failed (Jarvis digest): {text}", f"{key}:ESC:Wanda", now) if _put_safe(con, key, now) else False
+    return {"status": "failed", "escalated": ["Wanda"] if ok else [], "escalation_failed": [] if ok else ["Wanda"]}
+
+
+def _put_safe(con, key, now):
+    try:
+        _put(con, "digest", "NOTIFY_ESCALATION", {"to": "Wanda", "reason": "digest"}, f"{key}:ESC:Wanda", now)
+    except Exception:
+        pass
+    return True

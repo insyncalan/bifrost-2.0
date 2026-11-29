@@ -229,7 +229,8 @@ def report(out, cut, quiet=False, nosend=False):
     if nosend:
         return
     os.makedirs(STATE, exist_ok=True)
-    open(os.path.join(STATE, "daily_cut.log"), "a").write(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).isoformat() + " " + txt + "\n")
+    with open(os.path.join(STATE, "daily_cut.log"), "a") as fh:
+        fh.write(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).isoformat() + " " + txt + "\n")
     wo = os.path.expanduser("~/wo/pipeline/wo.py")
     if quiet:   # the hourly between-run says nothing when it does not cut
         return
@@ -238,11 +239,40 @@ def report(out, cut, quiet=False, nosend=False):
                        cwd=os.path.dirname(wo), capture_output=True, timeout=60)
 
 
+def alert_jarvis(reason, now=None):
+    """1792 AP5: the failed daily cut goes to Jarvis through the notifier: one ledger note, one message a day (the hourly run does not repeat it),
+    a failed send (non-zero return, timeout, no wo.py) stays pending, is escalated and is tried again by the next run. -> the notifier result."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    from bifrost import db, notifier
+    wo = os.path.expanduser("~/wo/pipeline/wo.py")
+
+    def sender(to, text, key):
+        if not os.path.exists(wo):
+            raise RuntimeError("wo.py missing")
+        r = subprocess.run(["python3", wo, "send", "--from", "wanda", "--lead", to.lower(), "--no-gh", text[:900]],
+                           cwd=os.path.dirname(wo), capture_output=True, timeout=60)
+        if r.returncode != 0:
+            raise RuntimeError("send returned %s" % r.returncode)
+    os.makedirs(STATE, exist_ok=True)
+    con = db.migrate(db.connect(os.path.join(STATE, "notifier.db")))
+    try:
+        return notifier.notify(con, {"ticket": "daily-cut", "reason": reason[:600], "lead": "Jarvis"}, int(now if now is not None else time.time()), sender,
+                               deadline="before the next cut")
+    finally:
+        con.close()
+
+
 def cli(argv=None, reader=None):
     try:
         main(argv, reader)
-    except NotChecked as e:   # nothing readable: say so; 1792 AP5: one message to Jarvis (not quiet)
-        report(["last release unknown", str(e)], False, quiet=False, nosend="--no-send" in (sys.argv[1:] if argv is None else argv))
+    except NotChecked as e:   # nothing readable: say so; 1792 AP5: one message a day to Jarvis through the notifier
+        nosend = "--no-send" in (sys.argv[1:] if argv is None else argv)
+        report(["last release unknown", str(e)], False, quiet=True, nosend=nosend)
+        if not nosend:
+            try:
+                alert_jarvis(str(e))
+            except Exception as x:
+                print("DAILY CUT alert not sent: %s" % x)
 
 
 if __name__ == "__main__":
