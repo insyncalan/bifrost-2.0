@@ -195,7 +195,7 @@ class Tool(unittest.TestCase):
 
 
 class ReadyFromLedger(unittest.TestCase):
-    """five_hash.ready = the ledger's last body_hash as it stood at READY_CHECK_PASSED; --ready-hash overrides; none = not checked."""
+    """five_hash.ready = the body_hash on the last READY_CHECK_PASSED, else the ledger's last body_hash before it; --ready-hash overrides; none = not checked."""
     def setUp(self):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d)
@@ -249,6 +249,52 @@ class ReadyFromLedger(unittest.TestCase):
         self.ev("7", {"type": "TICKET_CREATED", "body_hash": "h1"})
         self.ev("7", {"type": "READY_CHECK_PASSED"})
         self.assertEqual(len(self.five("7")), 1)
+
+    # The Ready check (PR #487) records the hash on READY_CHECK_PASSED itself. ready.ready_passed_event is not on this branch, so the event is built by hand in the same shape:
+    # {"type": "READY_CHECK_PASSED", "body_hash": five_items_hash(body)}.
+    def passed(self, body=BODY):
+        return {"type": "READY_CHECK_PASSED", "body_hash": pp.five_items_hash(body)}
+
+    def test_the_hash_on_ready_check_passed_wins_over_an_earlier_one(self):
+        self.ev("7", {"type": "TICKET_CREATED", "body_hash": "h0"})
+        self.ev("7", {"type": "READY_CHECK_PASSED", "body_hash": "h1"})
+        self.assertEqual(self.ready("7")["ready"], "h1")
+
+    def test_the_hash_on_ready_check_passed_wins_when_no_earlier_hash(self):
+        self.ev("7", {"type": "TICKET_CREATED"})
+        self.ev("7", {"type": "READY_CHECK_PASSED", "body_hash": "h1"})
+        self.assertEqual(self.ready("7")["ready"], "h1")
+
+    def test_ready_check_without_a_hash_falls_back_to_the_earlier_hash(self):
+        self.ev("7", {"type": "TICKET_CREATED", "body_hash": "h0"})
+        self.ev("7", {"type": "READY_CHECK_PASSED"})
+        self.assertEqual(self.ready("7")["ready"], "h0")
+
+    def test_a_later_body_change_is_ignored_with_a_recorded_hash(self):
+        self.ev("7", {"type": "TICKET_CREATED", "body_hash": "h0"})
+        self.ev("7", {"type": "READY_CHECK_PASSED", "body_hash": "h1"})
+        self.ev("7", {"type": "BODY_CHANGED", "body_hash": "h2"})
+        self.assertEqual(self.ready("7")["ready"], "h1")
+
+    def test_the_last_ready_check_passed_is_the_one_read(self):
+        self.ev("7", {"type": "TICKET_CREATED"})
+        self.ev("7", {"type": "READY_CHECK_PASSED", "body_hash": "h1"})
+        self.ev("7", {"type": "BODY_CHANGED", "body_hash": "h2"})
+        self.ev("7", {"type": "READY_CHECK_PASSED", "body_hash": "h3"})
+        self.assertEqual(self.ready("7")["ready"], "h3")
+
+    def test_seeded_the_487_way_the_entry_check_passes_the_hash(self):
+        self.ev("7", {"type": "TICKET_CREATED"})
+        self.ev("7", self.passed())
+        self.assertEqual(self.five("7"), [])
+        self.ev("7", {"type": "BODY_CHANGED", "body_hash": "h2"})
+        self.assertEqual(self.five("7"), [])
+
+    def test_seeded_the_487_way_a_full_run_passes_hash_matches(self):
+        self.ev("7", {"type": "TICKET_CREATED"})
+        self.ev("7", self.passed())
+        f = pp.gather(self.con, "7", HEAD, {}, {"bodies": {"7": BODY}})
+        self.assertEqual(f["five_hash"], {"now": self.h_now, "ready": self.h_now})
 
 
 if __name__ == "__main__":

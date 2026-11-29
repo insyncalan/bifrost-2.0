@@ -7,7 +7,7 @@ done/noop, record BRANCH_CREATED. A failing check keeps the ticket in Ready for 
 
 Input files (JSON; a file that is not given leaves its facts "not checked", which fails the check): --queue ["1388", ...] ranked list, top first (a ticket that the ledger shows past stage 1 is skipped);
 --claims {ticket: [owners]}; --deps {ticket: [{ticket, merged}]}; --files {ticket: [paths]} (the files each ticket names plus the real diff files of its open PRs; used for the ticket and for the tickets in
-stages 2-4); --bodies {ticket: body text}; --ready-hash {ticket: hash} is an explicit OVERRIDE of five_hash.ready. Without it, five_hash.ready = the ledger's last body_hash (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT) as it stood at the ticket's READY_CHECK_PASSED event (body_hash events after it are ignored; until the Ready check records the hash itself). No READY_CHECK_PASSED and no override: not checked (None). five_hash.now = bifrost.ready.five_items_hash(body), the one function for the now side.
+stages 2-4); --bodies {ticket: body text}; --ready-hash {ticket: hash} is an explicit OVERRIDE of five_hash.ready. Without it, five_hash.ready = the body_hash the Ready check records on the ticket's last READY_CHECK_PASSED event; only when that event has none, the ledger's last body_hash (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT) before it (body_hash events after it are ignored). No READY_CHECK_PASSED and no override: not checked (None). five_hash.now = bifrost.ready.five_items_hash(body), the one function for the now side.
 
   python3 tools/pickup_path.py 1388 1389 --db ledger.sqlite --quote "<the pickup words and time>" --queue q.json ... [--submit]
 Dry run is the DEFAULT: the same steps run on a temporary copy of the ledger, nothing is written, no Dum-E call is made; the facts and the entry-check result are printed. --submit writes.
@@ -52,10 +52,14 @@ def stage_of(con, t):
 
 
 def ledger_ready_hash(con, ticket):
-    """The ledger's last body_hash for the ticket as it stood at its (last) READY_CHECK_PASSED, or None (not checked)."""
-    r = con.execute("SELECT MAX(seq) FROM event_log WHERE ticket = ? AND kind = 'READY_CHECK_PASSED'", (str(ticket),)).fetchone()
-    if not r or r[0] is None:
+    """The Five items hash the ticket was Ready with, or None (not checked): the body_hash the Ready check records on the ticket's LAST READY_CHECK_PASSED event; only when that event has none,
+    the last body_hash (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT) before it. Events after it are ignored. No READY_CHECK_PASSED: None."""
+    r = con.execute("SELECT seq, body FROM event_log WHERE ticket = ? AND kind = 'READY_CHECK_PASSED' ORDER BY seq DESC LIMIT 1", (str(ticket),)).fetchone()
+    if not r:
         return None
+    h = json.loads(r[1]).get("body_hash")
+    if h:
+        return h
     for (b,) in con.execute("SELECT body FROM event_log WHERE ticket = ? AND seq < ? AND kind IN ('TICKET_CREATED', 'BODY_CHANGED', 'BODY_CHANGED_IN_FLIGHT') ORDER BY seq DESC", (str(ticket), r[0])):
         h = json.loads(b).get("body_hash")
         if h:
