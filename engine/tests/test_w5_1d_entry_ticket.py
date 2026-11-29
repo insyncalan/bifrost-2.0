@@ -2,7 +2,7 @@
 import unittest
 
 from bifrost import entry_check as e
-from test_w5_1b_entry_check import facts, why
+from tests.test_w5_1b_entry_check import facts, why
 
 
 class Ticket(unittest.TestCase):
