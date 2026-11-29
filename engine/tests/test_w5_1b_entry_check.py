@@ -12,7 +12,8 @@ HEAD = "a" * 40
 def facts(**more):
     f = {"ticket": "1712", "head": HEAD, "pickup": {"by": "Alan", "actor": "alan", "time": "28-11-2026 22:50", "pr": None}, "queue_top": "1712",
          "depends_on": [{"ticket": "1700", "merged": True}], "files": ["engine/bifrost/a.py"], "busy": [{"ticket": "1650", "stage": 2, "files": ["engine/bifrost/b.py"]}],
-         "claim": {"owners": ["cap"]}, "five_hash": {"now": "h1", "ready": "h1"}}
+         "claim": {"owners": ["cap"]}, "five_hash": {"now": "h1", "ready": "h1"},
+         "lint": {"pass": True, "codes": []}, "stamp": "current", "tests": ["test_a"], "already_on_main": []}
     return dict(f, **more)
 
 

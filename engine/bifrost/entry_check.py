@@ -1,7 +1,7 @@
 """W5-1b, Ready for Build -> Build entry check (design v2.0, "Stage 1 Ready for Build -> 2 Build"). Scripts only: nothing here asks a model, reads git or the board, or writes the ledger.
 The caller (Dum-E) gathers the facts after PICKUP_REQUESTED and hands them in; the check decides and `build_event` makes the BUILD_ENTRY_CHECKED body for ledger.submit.
 Checks: (1) the pickup came from Alan or from a logged Jarvis relay that quotes Alan, (2) queue order: the ticket is the top of the queue, (3) every ticket it depends on has merged,
-(4) file clash: no ticket in stages 2-4 touches a file this ticket names, (5) the claim names exactly one owner, (6) the five-item hash equals the one recorded at the Ready check.
+(4) file clash: no ticket in stages 2-4 touches a file this ticket names, (5) the claim names exactly one owner, (6) the five-item hash equals the one recorded at the Ready check, (7) the ready lint passed, (8) the REVIEW stamp is current, (9) the ticket names tests, (10) no file it adds is already on main (the last four give reason blocked).
 A fact that was not gathered fails its check as "not checked": never a pass. A failing check (2)(3)(4)(5)(6) gives reason "blocked", a clash (4) gives "clash" (the two reasons row T05 takes; clash wins).
 
     python3 -m bifrost.entry_check <facts.json>      exit 0 pass, 1 fail, 2 could not run; prints {"result", "reason", "failing", ...} as JSON"""
@@ -15,7 +15,7 @@ NC = "not checked: "
 
 def entry_check(f):
     """f: ticket, head (the main sha the branch is cut from), pickup {by: "Alan"|"Jarvis", quote, actor, time, pr?}, queue_top, depends_on [{ticket, merged}], files [paths],
-    busy [{ticket, stage, files}], claim {owners: [..]}, five_hash {now, ready}.
+    busy [{ticket, stage, files}], claim {owners: [..]}, five_hash {now, ready}, lint {pass, codes}, stamp current|stale|none, tests [names], already_on_main [paths].
     -> {"result": "pass"|"fail", "reason": None|"blocked"|"clash", "failing": [{"check", "why"}], "head", "pr", "actor", "time"}: the last four echo the pickup, the same fields the exit
     check echoes; one that was not given is "not checked: ...", never invented. `pr` is "none yet" when the pickup says there is no PR (key present, value None)."""
     head, bad = f.get("head"), []
@@ -68,6 +68,29 @@ def entry_check(f):
         no("hash_matches", NC + "a five-item hash was not read")
     elif h["now"] != h["ready"]:
         no("hash_matches", "the five-item section changed since the Ready check")
+
+    lint = f.get("lint")
+    if not (isinstance(lint, dict) and isinstance(lint.get("pass"), bool)):
+        no("lint", NC + "the ready lint verdict was not read")
+    elif not lint["pass"]:
+        no("lint", "the ready lint failed: " + ", ".join(str(c) for c in (lint.get("codes") or [])))
+    stamp = f.get("stamp")
+    if stamp not in ("current", "stale", "none"):
+        no("review_stamp", NC + "the REVIEW stamp was not read")
+    elif stamp == "none":
+        no("review_stamp", "no REVIEW stamp")
+    elif stamp == "stale":
+        no("review_stamp", "the REVIEW stamp is stale (the body changed after it)")
+    tests = f.get("tests")
+    if not isinstance(tests, list):
+        no("named_tests", NC + "the ticket's named tests were not read")
+    elif not [t for t in tests if isinstance(t, str) and t.strip()]:
+        no("named_tests", "the ticket names no tests")
+    onmain = f.get("already_on_main")
+    if not isinstance(onmain, list):
+        no("files_on_main", NC + "the files the ticket adds were not compared with main")
+    elif onmain:
+        no("files_on_main", "already on main: " + ", ".join(str(x) for x in onmain))
 
     def echo(v, what):
         return v if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip() else NC + what + " not given"
