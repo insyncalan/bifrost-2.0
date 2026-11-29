@@ -118,9 +118,10 @@ class Shadow(unittest.TestCase):
     def test_the_engine_side_is_read_from_the_ledger_and_the_would_be_write_is_listed(self):
         con = db.migrate(db.connect())
         ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": "1", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1})
+        before = con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0]      # the move itself queued its own board order (P0); the shadow read adds none
         side = shadow.engine_side(con, {"T1": {"status": "2 Build"}})
         self.assertEqual((side["tickets"]["T1"]["stage"], side["events"], side["writes"]), ("0 Backlog", ["gh:1"], [{"ticket": "T1", "field": "status", "value": "0 Backlog"}]))
-        self.assertEqual(con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], 0)      # shadow: nothing is written
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], before)      # shadow: nothing is written
 
     def test_a_day_keeps_only_the_event_ids_of_that_dubai_day(self):
         con = db.migrate(db.connect())

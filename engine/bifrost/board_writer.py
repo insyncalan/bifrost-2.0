@@ -17,6 +17,8 @@ def check(order):
     f, v = order.get("field"), order.get("value")
     if f == "status":
         return None if v in drift.STATUS.values() else "unknown status value %r" % (v,)
+    if f == "team":
+        return None if isinstance(v, str) and v.strip() else "unknown team value %r" % (v,)
     if f == "release":
         return None if isinstance(v, str) and RELEASE_RE.fullmatch(v) else "unknown release value %r" % (v,)
     return "unknown field %r" % (f,)
@@ -35,8 +37,9 @@ def valid_item_id(item):
     return isinstance(item, str) and item.isascii() and (item.isdigit() or (item.startswith("PVTI_") and len(item) > 5 and all(c.isalnum() or c in "_-" for c in item[5:])))
 
 
-def send_pending(con, now, client, item_ids, field_ids, dry=False, options=None):
-    """client(op, payload, key) -> result dict with 'status'. -> {sent, failed, pending, not_checked, errors}. dry: nothing is called or written; the rows that would go stay counted as pending."""
+def send_pending(con, now, client, item_ids, field_ids, dry=False, options=None, notifier=None):
+    """client(op, payload, key) -> result dict with 'status'. -> {sent, failed, pending, not_checked, errors}. dry: nothing is called or written; the rows that would go stay counted as pending.
+    notifier(ticket, reason): told once per refused row (no item id, no field id, no option id, bad id, client failure); a notifier that raises never stops the run."""
     import json
     sent = failed = 0
     bad, errors = [], []
@@ -76,6 +79,11 @@ def send_pending(con, now, client, item_ids, field_ids, dry=False, options=None)
         if err:
             failed += 1
             errors.append((r["idem_key"], err))
+            if notifier is not None:
+                try:
+                    notifier(r["ticket"], err)
+                except Exception:      # noqa: BLE001  (a broken notifier must not stop the sending)
+                    pass
             con.execute("UPDATE outbox SET attempts = attempts + 1, updated_ts = ? WHERE id = ?", (now, r["id"]))
         else:
             sent += 1

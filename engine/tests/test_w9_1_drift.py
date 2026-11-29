@@ -15,7 +15,7 @@ class Drift(unittest.TestCase):
             ledger.submit(self.con, e)
 
     def orders(self):
-        return self.con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0]
+        return self.con.execute("SELECT COUNT(*) FROM outbox WHERE idem_key NOT LIKE '%:seq%'").fetchone()[0]
 
     def test_a_board_that_matches_has_no_difference(self):
         out = drift.run_daily(self.con, {"T1": {"status": "1 Ready for Build", "release": None}}, [], "2026-11-28", 5000)
@@ -70,7 +70,7 @@ class Drift(unittest.TestCase):
         self.assertEqual((ok["diffs"], ok["not_checked"], self.orders()), ([], [], 0))
         bad = drift.run_daily(self.con, {"T1": {"status": "6 Released", "release": "v1.3"}}, [], "2026-11-28", 5000)
         self.assertEqual([(d["kind"], d["ledger"], d["board"]) for d in bad["diffs"]], [("release_fix", "1.2", "1.3")])
-        self.assertEqual(self.con.execute("SELECT payload FROM outbox").fetchone()[0], '{"field":"release","value":"1.2"}')
+        self.assertEqual(self.con.execute("SELECT payload FROM outbox WHERE idem_key NOT LIKE '%:seq%'").fetchone()[0], '{"field":"release","value":"1.2"}')
 
     def test_release_a_leading_v_is_dropped_on_both_sides(self):
         self.release("1.2", key="tag")

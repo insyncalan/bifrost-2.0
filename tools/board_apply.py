@@ -38,12 +38,18 @@ def item_ids(items):
     return out
 
 
-def main(argv=None, client=None, clock=None):
+def stderr_notifier(ticket, reason):
+    """Default notifier: one line to stderr. The real message goes through the caller's notifier (injected); tests pass a fake."""
+    print("  refused %s: %s" % (ticket, reason), file=sys.stderr)
+
+
+def main(argv=None, client=None, clock=None, notifier=None):
     ap = argparse.ArgumentParser(description="W9-4i: send the pending board orders")
     ap.add_argument("--db", required=True)
     ap.add_argument("--board-json", required=True)
     ap.add_argument("--status-field", type=int, required=True)
     ap.add_argument("--release-field", type=int, required=True)
+    ap.add_argument("--team-field", type=int, help="the Team field id (NOT CHECKED, none hard-coded); without it a Team order is refused with its reason")
     ap.add_argument("--options", help="JSON file {\"status\": {text: option id}, \"release\": {...}}")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
@@ -61,6 +67,9 @@ def main(argv=None, client=None, clock=None):
     if a.apply and not (options and a.options):
         print("board_apply %s not_checked (the --options file is missing or unreadable; nothing sent)" % day)
         return 2
+    field_ids = {"status": a.status_field, "release": a.release_field}
+    if a.team_field is not None:
+        field_ids["team"] = a.team_field
     with tempfile.TemporaryDirectory() as d:
         path = a.db
         if not a.apply:
@@ -70,7 +79,7 @@ def main(argv=None, client=None, clock=None):
             con = db.migrate(db.connect(path))
             try:
                 out = board_writer.send_pending(con, int(now.timestamp()), client or live_client, item_ids(items),
-                                                {"status": a.status_field, "release": a.release_field}, dry=not a.apply, options=options)
+                                                field_ids, dry=not a.apply, options=options, notifier=notifier or stderr_notifier)
             finally:
                 con.close()
         except sqlite3.Error as e:
