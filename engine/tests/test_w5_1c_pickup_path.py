@@ -1,0 +1,153 @@
+"""W5-1c: the pick-up path (design v2.0, Stage 1 -> 2). The ledger takes PICKUP_REQUESTED in stage 1 (stays 1) and BRANCH_CREATED in stage 2 (stays 2);
+tools/pickup_path.py gathers the facts of a row, records the pickup, runs the entry check and, on a pass, orders the branch through Dum-E and records BRANCH_CREATED.
+Dry run is the default and writes nothing."""
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+import pickup_path as pp  # noqa: E402
+from bifrost import db, decide, ledger  # noqa: E402
+
+HEAD = "c" * 40
+QUOTE = "finish the build of Bifrost ... start development on all of the items in Active Sprint"
+BODY = "## Five items\nSize: S\n"
+
+
+def st(state):
+    return {"state": state, "work": "active", "done_check_failed": False}
+
+
+class Rows(unittest.TestCase):
+    def test_pickup_is_taken_in_stage_1_and_stays_there(self):
+        got = decide.decide(st("1"), {"type": "PICKUP_REQUESTED"})
+        self.assertEqual((got["ok"], got["state"]["state"]), (True, "1"), got)
+
+    def test_pickup_is_refused_outside_stage_1(self):
+        for s in ("0", "2", "3", "4", "5"):
+            self.assertFalse(decide.decide(st(s), {"type": "PICKUP_REQUESTED"})["ok"], s)
+
+    def test_branch_created_is_taken_in_stage_2_and_stays_there(self):
+        got = decide.decide(st("2"), {"type": "BRANCH_CREATED"})
+        self.assertEqual((got["ok"], got["state"]["state"]), (True, "2"), got)
+
+    def test_branch_created_is_refused_outside_stage_2(self):
+        for s in ("0", "1", "3", "4", "5"):
+            self.assertFalse(decide.decide(st(s), {"type": "BRANCH_CREATED"})["ok"], s)
+
+
+def facts_files(d, **kw):
+    """Input files for ticket 1388: queue, claims, deps, files, bodies, ready hashes."""
+    h = hashlib.sha256(b"Size: S").hexdigest()
+    data = {"queue": ["1388", "1389"], "claims": {"1388": ["cap"], "1389": ["cap"]}, "deps": {"1388": [{"ticket": "1300", "merged": True}], "1389": []},
+            "files": {"1388": ["a.py"], "1389": ["b.py"], "1500": ["z.py"]}, "bodies": {"1388": BODY, "1389": BODY}, "ready_hash": {"1388": h, "1389": h}}
+    data.update(kw)
+    out = {}
+    for k, v in data.items():
+        p = os.path.join(d, k + ".json")
+        if v is not None:
+            with open(p, "w") as fh:
+                json.dump(v, fh)
+            out[k] = p
+    return out
+
+
+class Tool(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.path = os.path.join(self.d, "l.db")
+        con = db.migrate(db.connect(self.path))
+        for t in ("1388", "1389", "1500"):
+            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}), 1):
+                assert ledger.submit(con, {"ticket": t, "source": "gh", "source_id": "%s-%d" % (t, i), "event": e, "actor": "dume", "role": "Dum-E", "ts": i})["status"] == "accepted"
+        ledger.submit(con, {"ticket": "1500", "source": "gh", "source_id": "1500-3", "event": {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}, "actor": "dume", "role": "Dum-E", "ts": 3})
+        con.close()
+        self.sent = []
+
+    def client(self, op, payload, key):
+        self.sent.append((op, payload, key))
+        return {"status": "done"}
+
+    def run_tool(self, tickets=("1388",), submit=False, client=True, **kw):
+        files = facts_files(self.d, **kw)
+        return pp.run(self.path, list(tickets), head=HEAD, quote=QUOTE, inputs=files, submit=submit, now=1700000000, client=self.client if client else None)
+
+    def kinds(self, t):
+        con = db.connect(self.path)
+        try:
+            return [r[0] for r in con.execute("SELECT kind FROM event_log WHERE ticket = ? ORDER BY seq", (t,))]
+        finally:
+            con.close()
+
+    def test_facts_have_the_entry_check_schema_and_the_pickup_record(self):
+        out = self.run_tool()
+        f = out["rows"][0]["facts"]
+        self.assertEqual(sorted(f), ["busy", "claim", "depends_on", "files", "five_hash", "head", "pickup", "queue_top", "ticket"])
+        self.assertEqual((f["head"], f["queue_top"], f["claim"], f["busy"]), (HEAD, "1388", {"owners": ["cap"]}, [{"ticket": "1500", "stage": 2, "files": ["z.py"]}]))
+        self.assertEqual((f["pickup"]["by"], f["pickup"]["quote"], f["pickup"]["pr"]), ("Jarvis", QUOTE, None))
+        self.assertEqual(f["five_hash"]["now"], f["five_hash"]["ready"])
+        self.assertEqual(out["rows"][0]["check"]["result"], "pass")
+
+    def test_dry_run_is_the_default_and_writes_nothing(self):
+        before = Path(self.path).read_bytes()
+        out = self.run_tool()
+        self.assertEqual((out["submitted"], self.sent, Path(self.path).read_bytes()), (False, [], before))
+
+    def test_submit_records_pickup_check_and_branch_in_order(self):
+        out = self.run_tool(submit=True)
+        self.assertEqual(self.kinds("1388"), ["TICKET_CREATED", "READY_CHECK_PASSED", "PICKUP_REQUESTED", "BUILD_ENTRY_CHECKED", "BRANCH_CREATED"])
+        self.assertEqual(self.sent, [("git.ref.create", {"ref": "refs/heads/row-1388", "sha": HEAD}, "pickup:row-1388:" + HEAD[:12])])
+        self.assertEqual(out["rows"][0]["stage"], 2)
+
+    def test_a_failed_check_records_pickup_and_the_fail_but_no_branch(self):
+        out = self.run_tool(("1389",), submit=True)      # 1389 is not the top of the queue
+        self.assertEqual(self.kinds("1389")[-2:], ["PICKUP_REQUESTED", "BUILD_ENTRY_CHECKED"])
+        self.assertEqual((self.sent, out["rows"][0]["check"]["reason"], out["rows"][0]["stage"]), ([], "blocked", 1))
+
+    def test_dum_e_refusal_means_no_branch_event(self):
+        self.client = lambda op, payload, key: {"status": "error"}
+        out = self.run_tool(submit=True)
+        self.assertNotIn("BRANCH_CREATED", self.kinds("1388"))
+        self.assertIn("NOT DONE", out["rows"][0]["note"])
+
+    def test_no_dume_client_means_no_branch_event(self):
+        out = self.run_tool(submit=True, client=False)
+        self.assertNotIn("BRANCH_CREATED", self.kinds("1388"))
+        self.assertIn("NOT DONE", out["rows"][0]["note"])
+
+    def test_a_missing_input_is_not_checked_and_fails_the_check(self):
+        out = self.run_tool(claims=None, submit=True)
+        c = out["rows"][0]["check"]
+        self.assertEqual(c["result"], "fail")
+        self.assertTrue(any(x["check"] == "claim" and x["why"].startswith("not checked") for x in c["failing"]))
+        self.assertEqual(self.sent, [])
+
+    def test_ready_hash_is_a_required_input_never_guessed(self):
+        out = self.run_tool(ready_hash=None)
+        self.assertIsNone(out["rows"][0]["facts"]["five_hash"]["ready"])
+        self.assertEqual(out["rows"][0]["check"]["result"], "fail")
+
+    def test_a_ticket_not_in_stage_1_is_skipped_and_nothing_is_written(self):
+        out = self.run_tool(("1500",), submit=True)
+        self.assertEqual((out["rows"][0]["skipped"], self.kinds("1500")[-1]), ("stage 2, not 1", "BUILD_ENTRY_CHECKED"))
+
+    def test_the_second_ticket_of_a_run_sees_the_first_in_build(self):
+        out = self.run_tool(("1388", "1389"), submit=True, queue=["1388", "1389"], files={"1388": ["a.py"], "1389": ["a.py"], "1500": ["z.py"]})
+        self.assertEqual(out["rows"][0]["stage"], 2)
+        self.assertEqual([x["check"] for x in out["rows"][1]["check"]["failing"]], ["file_clash"])
+
+    def test_main_dry_run_prints_json_and_exit_code(self):
+        files = facts_files(self.d)
+        args = ["1388", "--db", self.path, "--head", HEAD, "--quote", QUOTE] + sum([["--" + k.replace("_", "-"), v] for k, v in files.items()], [])
+        self.assertEqual(pp.main(args), 0)
+        self.assertEqual(pp.main(["1388", "--db", self.path, "--head", HEAD]), 2)      # no quote: could not run
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""W5-1c: the pick-up path (design v2.0, "Stage 1 Ready for Build -> 2 Build"), one command.
+For each ticket, in the order given: (1) gather the facts of the row (queue, claims, dependencies, files, bodies, ready-check hashes come ONLY from input files; the ticket's stage and the
+tickets in stages 2-4 come from the ledger; the head is the main sha, `git rev-parse origin/main` unless --head is given); (2) record PICKUP_REQUESTED (by the relay role, quoting the pickup words; --quote is required);
+(3) run the entry check (bifrost.entry_check) and record BUILD_ENTRY_CHECKED; (4) on a pass, order the branch `row-<ticket>` from the head through Dum-E (git.ref.create) and, only when Dum-E answers
+done/noop, record BRANCH_CREATED. A failing check keeps the ticket in Ready for Build with the reason logged; no branch is ordered.
+
+Input files (JSON; a file that is not given leaves its facts "not checked", which fails the check): --queue ["1388", ...] ranked list, top first (a ticket that the ledger shows past stage 1 is skipped);
+--claims {ticket: [owners]}; --deps {ticket: [{ticket, merged}]}; --files {ticket: [paths]} (the files each ticket names plus the real diff files of its open PRs; used for the ticket and for the tickets in
+stages 2-4); --bodies {ticket: body text}; --ready-hash {ticket: the five-item hash recorded at the Ready check}. The design does not say where that hash is stored, so it is a required input, never guessed.
+
+  python3 tools/pickup_path.py 1388 1389 --db ledger.sqlite --quote "<the pickup words and time>" --queue q.json ... [--submit]
+Dry run is the DEFAULT: the same steps run on a temporary copy of the ledger, nothing is written, no Dum-E call is made; the facts and the entry-check result are printed. --submit writes.
+Exit: 0 every ticket passed, 1 a ticket failed or was skipped, 2 not checked: an input or the ledger could not be read, or the engine failed."""
+import argparse
+import datetime
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+from bifrost import db, entry_check, ledger  # noqa: E402
+from bifrost.decide import EngineError  # noqa: E402
+from bifrost.ready import five_items_hash  # noqa: E402
+
+ACTOR, DUME_ACTOR, SOURCE = "relay", "dume", "pickup_path"
+DUBAI = datetime.timezone(datetime.timedelta(hours=4))
+INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash")
+
+
+def _load(inputs, key):
+    p = (inputs or {}).get(key)
+    if not p:
+        return None
+    with open(p, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _get(m, t):
+    return m.get(str(t)) if isinstance(m, dict) else None
+
+
+def stage_of(con, t):
+    r = con.execute("SELECT stage FROM ticket_state WHERE ticket = ?", (t,)).fetchone()
+    return r[0] if r else None
+
+
+def gather(con, ticket, head, pickup, data):
+    """The facts.json of one row. A fact whose input was not given is None: the entry check then fails it as 'not checked'."""
+    q, files = data.get("queue"), data.get("files")
+    top = None
+    if isinstance(q, list):
+        top = next((str(x) for x in q if stage_of(con, str(x)) in (None, 1)), None)
+    claims, deps, bodies, ready = data.get("claims"), data.get("deps"), data.get("bodies"), data.get("ready_hash")
+    own = _get(claims, ticket)
+    body = _get(bodies, ticket)
+    busy = None
+    if isinstance(files, dict):
+        busy = []
+        for r in con.execute("SELECT ticket, stage FROM ticket_state WHERE stage IN (2,3,4) AND ticket != ? ORDER BY ticket", (ticket,)):
+            f = _get(files, r[0])
+            if f is None:
+                busy = None      # a ticket in stages 2-4 whose files are unknown: the clash check cannot be done
+                break
+            busy.append({"ticket": r[0], "stage": r[1], "files": f})
+    return {"ticket": ticket, "head": head, "pickup": pickup, "queue_top": top, "depends_on": _get(deps, ticket), "files": _get(files, ticket), "busy": busy,
+            "claim": {"owners": own} if own is not None else None,
+            "five_hash": {"now": five_items_hash(body) if isinstance(body, str) else None, "ready": _get(ready, ticket)}}
+
+
+def _env(ticket, sid, ev, actor, role, ts):
+    return {"ticket": ticket, "source": SOURCE, "source_id": "%s:%s" % (ev["type"], sid), "event": ev, "actor": actor, "role": role, "ts": ts}
+
+
+def _sub(con, env, now):
+    got = ledger.submit(con, env, now=now)
+    if got["status"] == "rejected":
+        raise ValueError("the ledger rejected %s: %s" % (env["event"]["type"], got["reason"]))
+    return got
+
+
+def one(con, ticket, head, pickup, data, ts, apply, client):
+    """One row through the path on `con`. apply False: no Dum-E call (the branch event is recorded on the copy only)."""
+    row = {"ticket": ticket}
+    s = stage_of(con, ticket)
+    if s != 1:
+        row.update(skipped="stage %s, not 1" % (s,), stage=s)
+        return row
+    facts = gather(con, ticket, head, pickup, data)
+    row["facts"] = facts
+    sid = "%s:%s:%s" % (ticket, head[:8], ts)
+    pk_ev = {"type": "PICKUP_REQUESTED", "by": pickup["by"], "quote": pickup["quote"], "actor": pickup["actor"], "time": pickup["time"], "pr": pickup["pr"],
+             "evidence": {"by": pickup["by"], "quote": pickup["quote"], "actor": pickup["actor"], "time": pickup["time"]}}
+    _sub(con, _env(ticket, sid, pk_ev, ACTOR, "Jarvis", ts), ts)
+    got = entry_check.entry_check(facts)
+    row["check"] = got
+    _sub(con, _env(ticket, sid, entry_check.build_event(got), DUME_ACTOR, "Dum-E", ts + 1), ts + 1)
+    row["stage"] = stage_of(con, ticket)
+    if got["result"] != "pass":
+        return row
+    branch = "row-%s" % ticket
+    row["branch"] = branch
+    if not apply:
+        row["note"] = "dry run: would order git.ref.create refs/heads/%s on %s" % (branch, head[:8])
+    else:
+        res = None
+        if client is not None:
+            res = client("git.ref.create", {"ref": "refs/heads/" + branch, "sha": head}, "pickup:%s:%s" % (branch, head[:12]))
+        if (res or {}).get("status") not in ("done", "noop"):
+            row["note"] = "NOT DONE: Dum-E %s for %s; BRANCH_CREATED not recorded, the ticket stays at stage 2 until the branch exists (re-run is safe: same key)" % (
+                "is not wired" if client is None else "answered %r" % (res or {}).get("status"), branch)
+            return row
+    _sub(con, _env(ticket, sid, {"type": "BRANCH_CREATED", "branch": branch, "head": head, "evidence": {"branch": branch, "head": head}}, DUME_ACTOR, "Dum-E", ts + 2), ts + 2)
+    return row
+
+
+def _dume_client():
+    """The Dum-E write side (engine/tower/dume_client.py), only when its switch 'pickup_path' is on; else None (nothing is created, no direct gh)."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine" / "tower"))
+        import dume_client
+        if not dume_client.switch_on("pickup_path"):
+            return None
+        return lambda op, payload, key: dume_client.send(op, "code", "", payload, "pickup_path", key, reason="pickup", wait=60)
+    except Exception:
+        return None
+
+
+def run(path, tickets, head, quote, inputs, submit=False, now=None, client=None, actor="relay", when=None, pr=None):
+    now = int(time.time()) if now is None else now
+    if not (isinstance(quote, str) and quote.strip()):
+        raise ValueError("not checked: --quote is required (the pickup words and time, as relayed)")
+    pickup = {"by": "Jarvis", "quote": quote, "actor": actor, "time": when or datetime.datetime.fromtimestamp(now, DUBAI).strftime("%d-%m-%Y %H:%M"), "pr": pr}
+    data = {k: _load(inputs, k) for k in INPUTS}
+
+    def go(p, apply):
+        con = db.migrate(db.connect(p))
+        try:
+            return [one(con, t, head, pickup, data, now + 10 * i, apply, client) for i, t in enumerate(tickets)]
+        finally:
+            con.close()
+    if submit:
+        rows = go(path, True)
+    else:
+        with tempfile.TemporaryDirectory() as d:
+            copy = os.path.join(d, "copy.db")
+            shutil.copyfile(path, copy)
+            rows = go(copy, False)
+    return {"head": head, "submitted": bool(submit), "rows": rows}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("tickets", nargs="+")
+    ap.add_argument("--db", required=True)
+    ap.add_argument("--repo", default=".", help="the checkout whose origin/main is the head")
+    ap.add_argument("--head", help="full main sha; default git rev-parse origin/main in --repo")
+    ap.add_argument("--quote", help="the pickup words and time as relayed (required)")
+    ap.add_argument("--actor", default="relay")
+    ap.add_argument("--time", dest="when")
+    ap.add_argument("--submit", action="store_true", help="write to the ledger and order the branch (default: dry run)")
+    for k in INPUTS:
+        ap.add_argument("--" + k.replace("_", "-"), dest=k)
+    a = ap.parse_args(argv)
+    try:
+        head = a.head or subprocess.run(["git", "-C", a.repo, "rev-parse", "origin/main"], capture_output=True, text=True, check=True).stdout.strip()
+        out = run(a.db, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, submit=a.submit, client=_dume_client() if a.submit else None, actor=a.actor, when=a.when)
+    except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict, subprocess.CalledProcessError) as e:
+        print("not checked: %s" % e, file=sys.stderr)
+        return 2
+    print(json.dumps(out, indent=1, sort_keys=True))
+    return 0 if all(r.get("check", {}).get("result") == "pass" for r in out["rows"]) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
