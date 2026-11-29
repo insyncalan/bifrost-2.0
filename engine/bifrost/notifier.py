@@ -2,7 +2,8 @@
 notify() sends one message to the ticket's lead, writes one ledger note (an outbox row) and dedupes by ticket, lead, reason and Dubai day.
 A failed send is escalated to Jarvis and Wanda (text marked 'send failed'); the original note stays 'pending' and the next call tries it again. A flag with no lead sends nothing (the digest is piece 2).
 The sender is injected: sender(to, text, key) raises on failure. Message text = the reason and the ticket id (+ the caller's deadline text, no fixed words here).
-piece 2: digest() sends Jarvis one message a day with the last day's escalations and the no-lead flags. LIMIT: a live sender is NOT CHECKED."""
+piece 2: digest() sends Jarvis one message a day with the last day's escalations and the no-lead flags. LIMIT: a live sender is NOT CHECKED.
+LIMIT: if the ledger is down for both the status UPDATE and the sent-marker row after a good send, nothing records the send and the lead gets the same message again on the next call."""
 import datetime
 import hashlib
 import json
@@ -70,8 +71,8 @@ def _blank(x):
     return x is None or not str(x).strip()
 
 
-def notify(con, flag, now, sender, deadline=None):
-    """flag = {ticket, reason, lead}; deadline is required. -> {status: sent|duplicate|failed|no_lead|invalid}. A pending row (an earlier failed send) is tried again; a sent row is a duplicate."""
+def notify(con, flag, now, sender, deadline=None, key=None):
+    """flag = {ticket, reason, lead}; deadline is required; key (optional) replaces the reason hash in the dedupe key, so one ticket and day sends once whatever the reason text. -> {status: sent|duplicate|failed|no_lead|invalid}. A pending row (an earlier failed send) is tried again; a sent row is a duplicate."""
     ticket, reason, lead = str(flag.get("ticket")), flag.get("reason"), flag.get("lead")
     day = _day(now)
     if _blank(flag.get("ticket")) or _blank(reason) or _blank(deadline):
@@ -86,7 +87,7 @@ def notify(con, flag, now, sender, deadline=None):
             pass
         return {"status": "no_lead"}
     lead = str(lead).strip()
-    key = f"NOTIFY:{ticket}:{lead}:{h}:{day}"
+    key = f"NOTIFY:{ticket}:{lead}:{key or h}:{day}"
     text = _text(ticket, reason, deadline)
     try:
         st = _put(con, ticket, "NOTIFY", {"lead": lead, "reason": reason, "deadline": deadline}, key, now)

@@ -315,6 +315,81 @@ class ReadFindings(Base):
             rework.send_feature_change(self.con, "1792", "a" * 40, "WHY-Y", NOW, Sender())
 
 
+class Fix1792Reader(Base):
+    def test_queue_alerts_raises_nothing_after_good_send_with_ledger_update_down(self):
+        from bifrost import ledger
+        real = self.con
+        class Con:
+            def execute(self, q, *a):
+                if q.startswith("UPDATE outbox"):
+                    raise RuntimeError("disk")
+                return real.execute(q, *a)
+        notifier.notify(Con(), FLAG, NOW, Sender(), deadline=DL)
+        real.execute("UPDATE outbox SET status = 'sent' WHERE kind = 'NOTIFY'")   # the pending original is later settled; only the marker may remain
+        self.assertEqual(ledger.queue_alerts(real, NOW + 3600), [])
+        self.assertEqual(real.execute("SELECT COUNT(*) FROM outbox WHERE kind = 'NOTIFY_SENT_MARK'").fetchone()[0], 1)   # the marker is there, and raises nothing
+
+    def test_ledger_down_lead_gets_the_message_again(self):
+        """Stated limit: if the ledger is down for the update and the marker, the next call sends again."""
+        class Dead:
+            def execute(self, q, *a):
+                if q.startswith("UPDATE outbox") or "NOTIFY_SENT_MARK" in str(a):
+                    raise RuntimeError("disk")
+                return real.execute(q, *a)
+        real = self.con
+        orig = notifier.ledger.outbox_put
+        def put(con, ticket, kind, *a):
+            if kind == "NOTIFY_SENT_MARK":
+                raise RuntimeError("disk")
+            return orig(con, ticket, kind, *a)
+        s = Sender()
+        with mock.patch.object(notifier.ledger, "outbox_put", side_effect=put):
+            self.assertEqual(notifier.notify(Dead(), FLAG, NOW, s, deadline=DL)["status"], "sent")
+            self.assertEqual(notifier.notify(Dead(), FLAG, NOW + 60, s, deadline=DL)["status"], "sent")
+        self.assertEqual(len(s.sent), 2)
+        self.assertIn("ledger is down", notifier.__doc__)
+
+    def test_explicit_key_dedupes_different_reasons(self):
+        s = Sender()
+        a = notifier.notify(self.con, dict(FLAG, reason="E-ONE"), NOW, s, deadline=DL, key="stable")
+        b = notifier.notify(self.con, dict(FLAG, reason="E-TWO"), NOW + 60, s, deadline=DL, key="stable")
+        self.assertEqual((a["status"], b["status"]), ("sent", "duplicate"))
+        self.assertEqual(len(s.sent), 1)
+        c = notifier.notify(self.con, dict(FLAG, reason="E-TWO"), NOW + 90000, s, deadline=DL, key="stable")
+        self.assertEqual(c["status"], "sent")
+
+    def test_default_key_unchanged(self):
+        s = Sender()
+        notifier.notify(self.con, dict(FLAG, reason="E-ONE"), NOW, s, deadline=DL)
+        self.assertEqual(notifier.notify(self.con, dict(FLAG, reason="E-TWO"), NOW + 60, s, deadline=DL)["status"], "sent")
+
+    def _alert(self, d, rc, *texts):
+        calls = []
+        def run(argv, **k):
+            calls.append(argv)
+            return mock.Mock(returncode=rc)
+        with mock.patch.object(dc, "STATE", d), mock.patch.object(dc.os.path, "exists", return_value=True), mock.patch.object(dc.subprocess, "run", side_effect=run):
+            for i, t in enumerate(texts):
+                dc.alert_jarvis(t, NOW + 3600 * i)
+        return calls
+
+    def test_cut_alert_two_texts_one_message(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls = self._alert(d, 0, "ERR-ONE", "ERR-TWO different")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("ERR-ONE", calls[0][-1])
+
+    def test_cut_alert_digest_shows_the_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._alert(d, 1, "ERR-ONE")
+            con = db.migrate(db.connect(os.path.join(d, "notifier.db")))
+            ds = Sender()
+            notifier.digest(con, NOW + 7200, ds)
+            con.close()
+        self.assertTrue(ds.sent and "ERR-ONE" in ds.sent[0][1])
+        self.assertNotIn("last release unknown", ds.sent[0][1])
+
+
 class CutAlert(Base):
     def _run(self, rc=0, exc=None, exists=True):
         calls = []
