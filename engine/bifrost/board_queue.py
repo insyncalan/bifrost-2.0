@@ -1,0 +1,19 @@
+"""P0 (C11): a ledger move queues its board order in the SAME step (the same transaction as the event). Piece 1.
+queue_move() is called by ledger.submit inside its transaction after the ticket_state row is written. It puts ONE BOARD_SET order {field: 'status', value: <board text>} in the outbox when the board Status text of the ticket changed.
+The idempotency key is BOARD_SET:<ticket>:status:seq<N> (N = the ledger sequence of the move), so the same move twice (a duplicate event, a replay) is one order. Nothing is sent here: board_writer.send_pending sends, behind its injected client (shadow first: a dry run calls nothing).
+The daily drift check stays as the check that alerts and repairs (its own key per day). No clock: the caller gives `now`."""
+from . import drift, ledger
+
+
+def status_text(stage, sub_state):
+    return drift.STATUS["4R"] if sub_state == "Rework" else drift.STATUS.get(str(stage))
+
+
+def queue_move(con, ticket, seq, prev_text, stage, sub_state, now):
+    """-> True when an order was put (a new one), False when the Status text did not change, is unknown, or the order is already there."""
+    text = status_text(stage, sub_state)
+    if text is None or text == prev_text:
+        return False
+    before = con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0]
+    ledger.outbox_put(con, ticket, "BOARD_SET", {"field": "status", "value": text}, "BOARD_SET:%s:status:seq%d" % (ticket, seq), now)
+    return con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] > before

@@ -46,7 +46,7 @@ class Job(unittest.TestCase):
 
     def orders(self):
         con = db.connect(self.db)
-        n = con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0]
+        n = con.execute("SELECT COUNT(*) FROM outbox WHERE idem_key NOT LIKE '%:seq%'").fetchone()[0]
         con.close()
         return n
 
