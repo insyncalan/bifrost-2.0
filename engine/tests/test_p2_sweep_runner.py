@@ -11,7 +11,7 @@ H = 3600
 SW = sweep_runner.load()
 
 
-def tk(stage=2, hours_ago=0, event="BRANCH_CREATED", **kw):
+def tk(stage=2, hours_ago=0, event="BUILD_ENTRY_CHECKED", **kw):
     return {"stage": stage, "events": [{"event": event, "ts": 1000000 - hours_ago * H}], "entered": None, **kw}
 
 
@@ -52,9 +52,16 @@ class Rungs(unittest.TestCase):
         self.assertIn({"ticket": "1", "log": "BUILD_PROGRESS_MEASURED"}, rep["writes"])
 
     def test_an_hour_with_no_rung_is_logged_waiting(self):
-        rep = sweep_runner.run({"1": tk(2, 1)}, NOW, got)
-        self.assertEqual([(i["log"], i["rung"]) for i in rep["items"]], [("waiting", None)])
+        rep = sweep_runner.run({"1": tk(2, 3)}, NOW, got)
+        self.assertEqual([(i["log"], i["rung"]) for i in rep["items"]], [("waiting", None)])      # stage 2 has rungs at hours 0, 1, 2, 4, 5 (1809 added hour 1)
         self.assertEqual(rep["writes"], [])
+
+    def test_stage_2_hour_1_checks_the_branch_and_sends_the_lead_a_job_on_failure(self):
+        """Row 1809 added the hour-1 rung (branch_exists); stage 2 now has rungs at 0, 1, 2, 4, 5."""
+        self.assertEqual(sorted(r["hour"] for r in SW["rungs"] if r["stage"] == 2), [0, 1, 2, 4, 5])
+        it = sweep_runner.run({"1": tk(2, 1)}, NOW, got, lambda n, t, d: False)["items"][0]
+        self.assertEqual((it["hour"], it["rung"]["gather"], it["result"]), (1, "branch_exists", "fail"))
+        self.assertIn({"fail": {"event": None, "escalate": [], "job": "lead"}}, it["would"])
 
     def test_an_unread_gather_is_not_checked_never_a_pass(self):
         rep = sweep_runner.run({"1": tk(2, 2)}, NOW, lambda n, t: None)
@@ -66,9 +73,9 @@ class Rungs(unittest.TestCase):
         sw = copy.deepcopy(SW)
         for r in sw["rungs"]:
             if r["stage"] == 2 and r["hour"] == 2:
-                r["hour"] = 1
-        a = sweep_runner.run({"1": tk(2, 1)}, NOW, got, sweep=sw)
-        b = sweep_runner.run({"1": tk(2, 1)}, NOW, got, sweep=SW)
+                r["hour"] = 3
+        a = sweep_runner.run({"1": tk(2, 3)}, NOW, got, sweep=sw)
+        b = sweep_runner.run({"1": tk(2, 3)}, NOW, got, sweep=SW)
         self.assertEqual(a["items"][0]["rung"]["act"], "measure")
         self.assertEqual(b["items"][0]["log"], "waiting")
         # a second variant: moving the stage 2 rung from hour 5 to hour 3 moves the would-fail with it
