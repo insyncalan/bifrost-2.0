@@ -58,8 +58,8 @@ def drain(con, now, c):
 
 
 def last_body_hash(con, ticket):
-    """The five-item hash the ledger last saw for the ticket (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT body_hash), or None."""
-    for (b,) in con.execute("SELECT body FROM event_log WHERE ticket = ? AND kind IN ('TICKET_CREATED', 'BODY_CHANGED', 'BODY_CHANGED_IN_FLIGHT') ORDER BY seq DESC", (str(ticket),)):
+    """The five-item hash the ledger last saw for the ticket (TICKET_CREATED / READY_CHECK_PASSED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT body_hash), or None."""
+    for (b,) in con.execute("SELECT body FROM event_log WHERE ticket = ? AND kind IN ('TICKET_CREATED', 'READY_CHECK_PASSED', 'BODY_CHANGED', 'BODY_CHANGED_IN_FLIGHT') ORDER BY seq DESC", (str(ticket),)):
         h = json.loads(b).get("body_hash")
         if h:
             return h
