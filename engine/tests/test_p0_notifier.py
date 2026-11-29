@@ -266,6 +266,16 @@ class DigestRetry(Base):
         self.assertEqual(len(d.sent), 1)
         self.assertNotIn("LeadA", [t for t, _, _ in d.sent])
 
+    def test_digest_leaves_out_a_flag_that_was_sent_ok(self):
+        """Parker READ 535 (DoD-7): a flag sent to its lead is not a digest line; only the failed one is."""
+        notifier.notify(self.con, {"ticket": "1801", "reason": "REASON-OK", "lead": "LeadB"}, NOW, Sender(), deadline=DL)
+        self._seed()
+        d = Sender()
+        notifier.digest(self.con, NOW + 3600, d)
+        self.assertEqual(len(d.sent), 1)
+        self.assertNotIn("REASON-OK", d.sent[0][1])
+        self.assertNotIn("1801", d.sent[0][1])
+
 
 class ReadFindings(Base):
     def _seed(self):
@@ -329,6 +339,14 @@ class Fix1792Reader(Base):
         self.assertEqual(ledger.queue_alerts(real, NOW + 3600), [])
         self.assertEqual(real.execute("SELECT COUNT(*) FROM outbox WHERE kind = 'NOTIFY_SENT_MARK'").fetchone()[0], 1)   # the marker is there, and raises nothing
 
+    def test_no_lead_row_raises_no_stale_outbox_alert(self):
+        """Romanoff READ on #535: a flag without a lead writes a NOTIFY_NOLEAD record that stays pending for the digest; it is not work waiting, so queue_alerts 20 minutes later is empty."""
+        from bifrost import ledger
+        out = notifier.notify(self.con, {"ticket": "1792", "reason": "R", "lead": ""}, NOW, Sender(), deadline=DL)
+        self.assertEqual(out["status"], "no_lead")
+        self.assertEqual(self.con.execute("SELECT status FROM outbox WHERE kind = 'NOTIFY_NOLEAD'").fetchone()[0], "pending")
+        self.assertEqual(ledger.queue_alerts(self.con, NOW + 1200), [])
+
     def test_ledger_down_lead_gets_the_message_again(self):
         """Stated limit: if the ledger is down for the update and the marker, the next call sends again."""
         class Dead:
@@ -391,7 +409,7 @@ class Fix1792Reader(Base):
 
 
 class CutAlert(Base):
-    def _run(self, rc=0, exc=None, exists=True):
+    def _run(self, rc=0, exc=None):
         calls = []
         def run(argv, **k):
             calls.append(argv)
