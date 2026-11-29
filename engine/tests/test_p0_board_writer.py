@@ -2,7 +2,8 @@
 import unittest
 
 from bifrost import board_writer, drift
-from tests.p0_helpers import FIELDS, ITEMS, OPTS, Fake, Notifier, env, mem, move, orders
+from bifrost.board_queue import queue_move
+from tests.p0_helpers import FIELDS, ITEMS, OPTS, Fake, Notifier, mem, move, orders
 
 
 class PerMove(unittest.TestCase):
@@ -53,8 +54,36 @@ class Idem(unittest.TestCase):
         move(con, "T1", 0)
         self.assertEqual(move(con, "T1", 0)["status"], "duplicate")
         self.assertEqual(len(orders(con)), 1)
-        e = env("T1", 0, "TICKET_CREATED")
-        self.assertEqual(len(orders(con)), 1, e)
+
+    def test_the_same_move_twice_is_one_order(self):
+        con = mem()
+        move(con, "T1", 0)
+        move(con, "T1", 1)
+        seq = con.execute("SELECT MAX(seq) FROM event_log WHERE ticket = 'T1'").fetchone()[0]
+        self.assertEqual([k for _, _, k in orders(con)][-1], "BOARD_SET:T1:status:seq%d" % seq, "the key names the ticket, the field and the ledger seq of the move")
+        for _ in range(2):      # the same move replayed straight into the hook: the key is already there
+            self.assertFalse(queue_move(con, "T1", seq, "0 Backlog", 1, None, 1000))
+        self.assertEqual([(o["value"], k) for _, o, k in orders(con)][-1], ("1 Ready for Build", "BOARD_SET:T1:status:seq%d" % seq))
+        self.assertEqual(len(orders(con)), 2)
+
+    def test_the_same_status_with_a_new_seq_is_no_order(self):
+        con = mem()
+        move(con, "T1", 0)
+        move(con, "T1", 1)
+        seq = con.execute("SELECT MAX(seq) FROM event_log WHERE ticket = 'T1'").fetchone()[0]
+        before = orders(con)
+        self.assertFalse(queue_move(con, "T1", seq + 1, "1 Ready for Build", 1, None, 1000))
+        self.assertEqual(orders(con), before)
+        self.assertEqual(before[-1][2], "BOARD_SET:T1:status:seq%d" % seq, "the earlier order keeps the seq of its own move")
+
+    def test_a_changed_status_is_one_order(self):
+        con = mem()
+        move(con, "T1", 0)
+        move(con, "T1", 1)
+        seq = con.execute("SELECT MAX(seq) FROM event_log WHERE ticket = 'T1'").fetchone()[0]
+        self.assertTrue(queue_move(con, "T1", seq + 1, "1 Ready for Build", 2, None, 1000))
+        self.assertEqual([(o["value"], k) for _, o, k in orders(con)][-1], ("2 Build", "BOARD_SET:T1:status:seq%d" % (seq + 1)))
+        self.assertEqual(len(orders(con)), 3)
 
 
 if __name__ == "__main__":
