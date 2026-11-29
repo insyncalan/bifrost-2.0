@@ -35,6 +35,11 @@ def five_items_hash(body):
     return None if lines is None else hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
+def ready_passed_event(body, **more):
+    """The READY_CHECK_PASSED event of a body that passed the Ready check: it records the five-item hash (design l.42), the same body_hash key TICKET_CREATED and BODY_CHANGED carry."""
+    return {"type": "READY_CHECK_PASSED", "body_hash": five_items_hash(body), **more}
+
+
 def ready_lint(body):
     """-> (ok, case_count, failing_codes): NO_SECTION, SIZE, PART_SECTION, SPLIT_L, CASES_COUNT, CASE_TEST, RISK."""
     lines = section_lines(body)
