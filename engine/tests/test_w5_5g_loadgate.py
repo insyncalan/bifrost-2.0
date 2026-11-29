@@ -10,6 +10,25 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 GATE = os.environ.get("W5_5G_GATE", os.path.join(REPO, "tools", "qa_server", "loadgate.sh"))
 
 
+SHIM = """#!/usr/bin/env python3
+import os, subprocess, sys, time
+a = sys.argv[1:]
+if a and a[0].startswith("+%%s"):
+    st = %r
+    if not os.path.exists(st):
+        off = 0.99 - (time.time() %% 1)
+        open(st, "w").write(repr(off))
+    off = float(open(st).read())
+    t = time.time() + off
+    if a[0] == "+%%s":
+        print(int(t))
+    else:
+        print("%%d.%%09d" %% (int(t), int((t %% 1) * 1e9)))
+    sys.exit(0)
+os.execv("/bin/date", ["date"] + a)
+"""
+
+
 class LoadgateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -101,6 +120,23 @@ class LoadgateTest(unittest.TestCase):
         self.assertGreaterEqual(time.time() - t0, 1)
         self.assertFalse(os.path.exists(self.marker))
         self.assertRegex(self.logtext(), r"NOT STARTED after [1-9]\d*s at 75% \(limit 70\)")
+
+    def test_a_second_boundary_at_start_does_not_end_the_wait_early(self):
+        # fake clock: shifted so the first read sits at x.99 s, i.e. the whole second rolls over 10 ms later
+        shim_dir = os.path.join(self.tmp, "bin")
+        os.makedirs(shim_dir)
+        shim = os.path.join(shim_dir, "date")
+        state = os.path.join(self.tmp, "clock_offset")
+        with open(shim, "w") as fh:
+            fh.write(SHIM % (state,))
+        os.chmod(shim, 0o755)
+        self.load("3.00")
+        t0 = time.time()
+        p = self.run_gate("-p", "70", "-w", "1", *self.cmd(), LOADGATE_SLEEP="0.05",
+                          PATH=shim_dir + os.pathsep + os.environ["PATH"])
+        self.assertEqual(p.returncode, 75)
+        self.assertGreaterEqual(time.time() - t0, 1.0)
+        self.assertFalse(os.path.exists(self.marker))
 
     def test_wait_then_load_drops_runs_and_logs_waited(self):
         self.load("3.00")
