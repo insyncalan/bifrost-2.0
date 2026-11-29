@@ -1,9 +1,14 @@
-"""Back-moves: put a ticket back to stage 0 or 1 through the real engine events, never by editing the ledger.
+"""Back-moves and forward-moves: put a ticket at any stage (0, 1, 2, 3, 4, 4R, 5, 6) from any stage through the real engine events, never by editing the ledger.
 The plan is the shortest chain of PR_REVERTED, QA_FAILED, BUILD_STOPPED and BODY_CHANGED rows of rules/transitions.json (the file the engine reads: BIFROST_TRANSITIONS or <repo>/rules/transitions.json)
 from the ticket's current state to the target; only rows that need nothing but the event type count (no `when`, no `ctx`), so no fact is invented. No path = refused, with the reason.
-Each step is one ledger.submit: source "back-move", source_id <ticket>:<STEP>:<ts>, so a repeat is a duplicate. Default: a dry run on a COPY. --apply first replays the plan on a copy and writes only if the copy ends at the target.
-  python3 -m bifrost.back_move --db ledger.sqlite --ts SECONDS --ticket ID --to 0|1 [--apply]      (from engine/)
-Exit: 0 done or nothing to do, 1 refused (no legal path, a step not accepted, or the copy does not end at the target), 2 bad input or not checked (no ticket, no db, engine failure). Standard library only."""
+Forward targets (--to 2|3|4|4R|5|6) also allow the one forward row that needs nothing but its type, MERGED (T27, from 1, 2 or 3 to 5), and need --done-check TEXT (the done-check comment id or time): that step is source "forward-move",
+evidence {forward_move: <source_id>, done_check: TEXT}. A forward step whose row has a `when` or `ctx` guard (a result, a head, a pr) or is a verdict/fact row (QA_PASSED, READY_CHECK_PASSED, ...) is never emitted and nothing is invented: the move is refused (exit 1) and the guard is named with file:line.
+With --bodies FILE (the same file as bifrost.seed_stage: JSON {"<ticket>": "<issue body>"}, the stored body of each ticket) a ticket at stage 0 may also take T03 READY_CHECK_PASSED (0 to 1), the one verdict row this tool emits: the event is
+bifrost.ready.ready_passed_event(body), the same call seed_stage makes, so its body_hash is the five-item hash of the stored body and never made up; the step is source "forward-move" with the same evidence as MERGED. A ticket with no body in FILE, or
+whose body fails bifrost.ready.ready_lint, stays refused exactly as without --bodies (exit 1, the row named with file:line, the reason, nothing written). T07, T13, T17 stay refused. Without --bodies nothing changes.
+Each step is one ledger.submit: source "back-move" (backward rows) or "forward-move" (MERGED), source_id <ticket>:<STEP>:<ts>, so a repeat is a duplicate. Default: a dry run on a COPY. --apply first replays the plan on a copy and writes only if the copy ends at the target.
+  python3 -m bifrost.back_move --db ledger.sqlite --ts SECONDS --ticket ID --to 0|1|2|3|4|4R|5|6 [--done-check TEXT] [--bodies FILE] [--apply]      (from engine/)
+Exit: 0 done or nothing to do, 1 refused (no legal path, a step not accepted, or the copy does not end at the target), 2 bad input or not checked (no ticket, no db, no --done-check for a forward target, engine failure). Standard library only."""
 import argparse
 import json
 import os
@@ -14,10 +19,17 @@ import tempfile
 from collections import deque
 from pathlib import Path
 
-from . import db, ledger
+from . import db, ledger, ready
 from .decide import EngineError
 
 BACK_EVENTS = ("PR_REVERTED", "QA_FAILED", "BUILD_STOPPED", "BODY_CHANGED")
+FORWARD_EVENTS = ("MERGED",)         # the only forward row with no `when`/`ctx` that is a fact of the ticket's own done-check, not a verdict (T27)
+VERDICTS = {                         # rows with no guard in the table that still carry a fact this tool lacks: never typed in by this tool
+    "QA_PASSED": "a QA verdict",
+    "READY_CHECK_PASSED": "a ready-check verdict: the event must carry body_hash (bifrost/ready.py:42, effect lock five_item_hash)",
+}
+FWD_SOURCE = "forward-move"
+FWD_TARGETS = ("2", "3", "4", "4R", "5", "6")     # every target but 0 and 1 needs --done-check; one the table cannot reach from here is refused with the blocking row
 SOURCE, ACTOR, ROLE = "back-move", "back-move", "Dum-E"      # Dum-E is the one ledger writer (ledger.QA_RESULT_ROLES); the actor names this tool
 RULES = Path(__file__).resolve().parent.parent.parent / "rules" / "transitions.json"
 
@@ -26,13 +38,16 @@ def load_rules(path=None):
     return json.loads(Path(path or os.environ.get("BIFROST_TRANSITIONS") or RULES).read_text(encoding="utf-8"))
 
 
-def plan(rules, frm, to):
-    """-> [(state before, event, state after)] shortest chain, [] when already there, None when the table has no legal path."""
+def plan(rules, frm, to, ready_ok=False):
+    """-> [(state before, event, state after)] shortest chain, [] when already there, None when the table has no emittable path."""
     if frm == to:
         return []
+    events = BACK_EVENTS + FORWARD_EVENTS if to == "5" else BACK_EVENTS      # MERGED only to reach 5: never as a detour (a merge that did not happen is not recorded to get to 2)
+    if ready_ok and frm == "0":      # --bodies: T03 only as the first step out of stage 0
+        events = events + ("READY_CHECK_PASSED",)
     edges = {}
     for r in rules["rows"]:
-        if r["event"] in BACK_EVENTS and not r["when"] and not r["ctx"] and r["to"] != "=":
+        if r["event"] in events and not r["when"] and not r["ctx"] and r["to"] != "=":
             for s in r["from"]:
                 if s != r["to"]:
                     edges.setdefault(s, []).append((r["event"], r["to"]))
@@ -53,12 +68,63 @@ def plan(rules, frm, to):
     return None
 
 
-def _replay(con, ticket, steps, ts):
+def _guard_line(row, key):
+    """The line of rules/transitions.json where this row's `when`/`ctx` (key) is written; 0 when not found."""
+    src = Path(os.environ.get("BIFROST_TRANSITIONS") or RULES).read_text(encoding="utf-8").split("\n")
+    start = next((i for i, ln in enumerate(src) if ln.strip() == '"id": "%s",' % row["id"]), None)
+    if start is None:
+        return 0
+    for i in range(start, len(src)):
+        if src[i].strip().startswith('"%s"' % key):
+            return i + 1
+    return 0
+
+
+def blockers(rules, frm, to):
+    """Why there is no emittable path: the shortest chain over ALL rows (guards ignored), each step that this tool must not emit named with its guard. -> list of lines (one 'no path' line when even that chain is absent)."""
+    edges = {}
+    for r in rules["rows"]:
+        if r["to"] != "=":
+            for s in r["from"]:
+                if s != r["to"]:
+                    edges.setdefault(s, []).append((r, r["to"]))
+    seen, q = {frm: None}, deque([frm])
+    while q:
+        s = q.popleft()
+        for r, nxt in edges.get(s, []):
+            if nxt not in seen:
+                seen[nxt] = (s, r)
+                q.append(nxt)
+    if to not in seen:
+        return ["no row of rules/transitions.json leads from %s to %s" % (frm, to)]
+    chain, n = [], to
+    while seen[n]:
+        p, r = seen[n]
+        chain.append((p, r, n))
+        n = p
+    out = []
+    for p, r, n in chain[::-1]:
+        what = "%s %s (%s -> %s)" % (r["id"], r["event"], p, n)
+        if r["when"] or r["ctx"]:
+            key = "when" if r["when"] else "ctx"
+            need = {k: v if isinstance(v, list) else [v] if not isinstance(v, bool) else v for k, v in (r[key]).items()}
+            out.append("blocked at %s: the event needs %s %s (rules/transitions.json:%d; engine guard engine/xstate/transitions.mjs:19-21): a fact this tool does not have, so it is not invented" % (what, key, need, _guard_line(r, key)))
+        elif r["event"] in VERDICTS:
+            out.append("blocked at %s: %s, never typed in by this tool (rules/transitions.json:%d)" % (what, VERDICTS[r["event"]], _guard_line(r, "from")))
+        elif r["event"] not in BACK_EVENTS + FORWARD_EVENTS:
+            out.append("blocked at %s: this tool does not emit %s events (rules/transitions.json:%d)" % (what, r["event"], _guard_line(r, "from")))
+    return out
+
+
+def _replay(con, ticket, steps, ts, done_check=None, body=None):
     """Submit each step. -> (lines, ok). Stops at the first step that is not accepted."""
     lines = []
     for before, ev, after in steps:
         sid = "%s:%s:%d" % (ticket, ev, ts)
-        env = {"ticket": ticket, "source": SOURCE, "source_id": sid, "event": {"type": ev, "evidence": {"back_move": sid}}, "actor": ACTOR, "role": ROLE, "ts": ts}
+        fwd = ev in FORWARD_EVENTS or ev == "READY_CHECK_PASSED"
+        evidence = {"forward_move": sid, "done_check": done_check} if fwd else {"back_move": sid}
+        event = ready.ready_passed_event(body, evidence=evidence) if ev == "READY_CHECK_PASSED" else {"type": ev, "evidence": evidence}      # the seed_stage call: body_hash from the stored body
+        env = {"ticket": ticket, "source": FWD_SOURCE if fwd else SOURCE, "source_id": sid, "event": event, "actor": ACTOR, "role": ROLE, "ts": ts}
         got = ledger.submit(con, env, now=ts)
         now = (ledger.load_state(con, ticket) or {}).get("state")
         lines.append("%s: %s -[%s]-> %s (%s%s)" % (ticket, before, ev, now, got["status"], ", " + got["reason"] if got.get("reason") else ""))
@@ -73,10 +139,12 @@ def _copy_open(path, d):
     return db.migrate(db.connect(copy))
 
 
-def run(path, ts, ticket, to, apply=False):
+def run(path, ts, ticket, to, apply=False, done_check=None, bodies=None):
     """-> (exit code, output lines)."""
-    if to not in ("0", "1") or isinstance(ts, bool) or not isinstance(ts, int) or ts <= 0 or not ticket or not os.path.isfile(path):
-        return 2, ["not checked: needs an existing --db, --ts whole seconds above 0, a ticket and --to 0 or 1"]
+    if to in FWD_TARGETS and not (isinstance(done_check, str) and done_check.strip()):
+        return 2, ["not checked: a forward target (--to %s) needs --done-check TEXT (the done-check comment id or time)" % to]
+    if to not in ("0", "1") + FWD_TARGETS or isinstance(ts, bool) or not isinstance(ts, int) or ts <= 0 or not ticket or not os.path.isfile(path):
+        return 2, ["not checked: needs an existing --db, --ts whole seconds above 0, a ticket and --to 0, 1, 2, 3, 4, 4R, 5 or 6"]
     try:
         with tempfile.TemporaryDirectory() as d:
             con = _copy_open(path, d)
@@ -84,12 +152,26 @@ def run(path, ts, ticket, to, apply=False):
                 st = ledger.load_state(con, ticket)
                 if st is None:
                     return 2, ["not checked: ticket %s is not in the ledger" % ticket]
-                steps = plan(load_rules(), st["state"], to)
+                rules = load_rules()
+                steps = plan(rules, st["state"], to, ready_ok=bodies is not None)
+                body = (bodies or {}).get(ticket)
+                if steps and any(e == "READY_CHECK_PASSED" for _, e, _ in steps):
+                    why = None
+                    if not isinstance(body, str):
+                        why = "no stored body for %s in --bodies, so no body_hash: the ready check is not made up" % ticket
+                    else:
+                        ok_lint, _n, codes = ready.ready_lint(body)
+                        if not ok_lint:
+                            why = "the stored body of %s fails the ready lint (%s)" % (ticket, ", ".join(codes))
+                    if why:
+                        return 1, blockers(rules, st["state"], to) + ["refused: %s (the ticket was not touched)" % why]
+                    if not (isinstance(done_check, str) and done_check.strip()):
+                        return 2, ["not checked: the ready step needs --done-check TEXT"]
                 if steps is None:
-                    return 1, ["refused: no legal path from %s to %s with %s in the transition table (the ticket was not touched)" % (st["state"], to, ", ".join(BACK_EVENTS))]
+                    return 1, blockers(rules, st["state"], to) + ["refused: no legal path from %s to %s with %s in the transition table (the ticket was not touched)" % (st["state"], to, ", ".join(BACK_EVENTS + FORWARD_EVENTS))]
                 if not steps:
                     return 0, ["%s already at %s: nothing to do" % (ticket, to)]
-                lines, ok = _replay(con, ticket, steps, ts)
+                lines, ok = _replay(con, ticket, steps, ts, done_check, body)
                 end = (ledger.load_state(con, ticket) or {}).get("state")
             finally:
                 con.close()
@@ -99,7 +181,7 @@ def run(path, ts, ticket, to, apply=False):
             return 0, lines + ["dry run %s: %d step(s), the copy ends at %s; the db was not touched (add --apply)" % (ticket, len(steps), to)]
         con = db.migrate(db.connect(path))
         try:
-            lines, ok = _replay(con, ticket, steps, ts)
+            lines, ok = _replay(con, ticket, steps, ts, done_check, body)
             end = (ledger.load_state(con, ticket) or {}).get("state")
         finally:
             con.close()
@@ -116,16 +198,31 @@ def main(argv=None):
     ap.add_argument("--ts", required=True)
     ap.add_argument("--ticket", required=True)
     ap.add_argument("--to", required=True)
+    ap.add_argument("--done-check", default=None, help="forward targets only: the done-check reference (comment id or time) written into the evidence")
+    ap.add_argument("--bodies", default=None, help="JSON {ticket: issue body}, the seed_stage bodies file: lets a ticket at stage 0 take READY_CHECK_PASSED from its stored body")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
     try:
         ts = int(a.ts)
     except ValueError:
         ts = 0
-    code, lines = run(a.db, ts, a.ticket, a.to, apply=a.apply)
-    for ln in lines:
-        print(ln, file=sys.stderr if code == 2 else sys.stdout)
-    return code
+    bodies = None
+    if a.bodies:
+        try:
+            with open(a.bodies, encoding="utf-8") as f:
+                bodies = json.load(f)
+            if not isinstance(bodies, dict):
+                raise ValueError("the bodies file is not a JSON object {ticket: body}")
+        except (OSError, ValueError) as e:
+            print("not checked: --bodies: %s" % e, file=sys.stderr)
+            return 2
+    worst = 0
+    for t in [x.strip() for x in a.ticket.split(",") if x.strip()] or [a.ticket]:      # --ticket 1485,1534: one run per ticket, each on its own copy; the exit code is the worst (2 over 1 over 0)
+        code, lines = run(a.db, ts, t, a.to, apply=a.apply, done_check=a.done_check, bodies=bodies)
+        for ln in lines:
+            print(ln, file=sys.stderr if code == 2 else sys.stdout)
+        worst = max(worst, code)
+    return worst
 
 
 if __name__ == "__main__":
