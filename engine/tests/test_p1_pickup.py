@@ -51,6 +51,20 @@ class Digest(unittest.TestCase):
         self.assertEqual(got["shortfall"], [("Stark", 8, 1, "no enterable ticket in the queue")])
 
 
+class Partial(unittest.TestCase):
+    def test_a_lead_that_gets_one_entry_and_stays_short_reads_of_ten(self):
+        got = pickup_plan({"Stark": 7}, ["Stark"], ["1", "2", "3"], 10, only({"2": "claim", "3": "claim"}))
+        self.assertEqual(got["entries"], [("Stark", "1")])
+        self.assertEqual(digest_lines(got), ["Stark: 8 of 10 in Build, short by 2 (no enterable ticket in the queue)"])
+
+    def test_the_line_reads_of_the_limit_whatever_the_fill(self):
+        for entered in range(0, 4):
+            queue = [str(i) for i in range(entered)] + ["x"]
+            got = pickup_plan({"Stark": 5}, ["Stark"], queue, 10, only({"x": "claim"}))
+            self.assertEqual(len(got["entries"]), entered)
+            self.assertEqual(digest_lines(got), ["Stark: %d of 10 in Build, short by %d (no enterable ticket in the queue)" % (5 + entered, 5 - entered)] if entered < 5 else [])
+
+
 class Skip(unittest.TestCase):
     def test_a_failing_ticket_is_skipped(self):
         got = pickup_plan({"Stark": 9}, ["Stark"], ["T1", "T2"], 10, only({"T1": "file_clash"}))

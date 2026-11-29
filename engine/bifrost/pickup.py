@@ -53,5 +53,6 @@ def digest_lines(plan):
         if have is None:
             out.append("%s: %s" % (lead, why))
         else:
-            out.append("%s: %d of %d in Build, short by %d (%s)" % (lead, have, have + short, short, why))
+            now = have + sum(1 for l, _ in plan["entries"] if l == lead)      # the entries of this sweep count: "of" is the limit, not have + short
+            out.append("%s: %d of %d in Build, short by %d (%s)" % (lead, now, now + short, short, why))
     return out
