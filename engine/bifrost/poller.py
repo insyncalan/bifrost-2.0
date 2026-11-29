@@ -5,6 +5,7 @@ re-read, never lost. DELIVERY IS AT-LEAST-ONCE: the caller hands the events on F
 Result of poll_once: {"status": "ok"|"unchanged"|"primed"|"gap"|"not_checked", "new", "mapped", "skipped": [(type, id)], "why"}. not_checked = the read failed or a page was not readable: state unchanged, never "no change".
 gap = more pages existed than MAX_PAGES and the last event seen was not reached: events may be missed (a list that ENDS without it is ok: all that exists was read; a 200 with no items is unchanged) (the daily drift check catches them); the items read are still handed on.
 MAPPED (PullRequestEvent, IssuesEvent, ReleaseEvent, PushEvent): the sender is the event's actor, the repository its repo name, created_at stands in for pushed_at. NOT MAPPED, listed in `skipped`: any other type. An event whose repo is not the repo argument is counted in `other_repo` and not handed on.
+413: a reply dict with status 413 (page over 600000 bytes) is asked again at per_page 10, then 5, then 1 (fetch gets per_page as a 4th argument ONLY after a 413); restart page (N-1)*old/new+1; a 413 at per_page 1 = not_checked, nothing handed on.
 Real reply seen 28-11 (first real run, tower): detail {status 200, etag, poll_interval 60, items: 30 raw events, next_page 2}; events.list returns 30 per page, a page over 600000 bytes is a failed read (not_checked). Still NOT CHECKED against a real reply (tests use fixtures written from the documented Events API shapes; the first real events.list call is the check): (1) check_run is not an Events API type, so CI_RESULT does not come from here
 (commit.checks per open head is the other read); (2) a PushEvent has no `forced` flag, so a force-push is not seen as one; (3) a tag created without a release is a CreateEvent (ref_type tag, no sha): not mapped;
 (4) the pull_request object of a PullRequestEvent may lack merged_by / merge_commit_sha: the Collector then lists the item in its own `skipped` and NO MERGED event is made: that merge is LOST from the feed (the daily drift check shows it); a test pins this."""
@@ -12,6 +13,8 @@ import hashlib
 import re
 
 MAX_PAGES = 10      # 10 pages of 30 events = the Events API window of 300
+PAGE_SIZE = 30      # the events.list default per_page; a poll that never gets a 413 never sends per_page
+LADDER = (30, 10, 5, 1)      # after a 413 (page over 600000 bytes) the same events are asked again at the next size down
 KEY_OK = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")      # what Dum-E accepts in a request key (letters, digits, - _ . :)
 
 
@@ -53,8 +56,18 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True):
     if last is not None and not isinstance(last, int):
         return _res("not_checked", why="the saved last_id is not a number")
     page, got, first_etag, reached, truncated = 1, [], None, False, False
-    while page and page <= max_pages:
-        r = fetch(repo, etag if page == 1 else None, page)
+    per = PAGE_SIZE      # the size in use; it only goes down, and only after a 413, for the rest of the poll
+    while page and page <= max_pages * PAGE_SIZE // per:      # the window is max_pages x 30 EVENTS, so a smaller page size gets more pages
+        if per == PAGE_SIZE:
+            r = fetch(repo, etag if page == 1 else None, page)
+        else:
+            r = fetch(repo, etag if page == 1 else None, page, per)
+        if isinstance(r, dict) and r.get("status") == 413:
+            if per == 1:
+                return _res("not_checked", why="events.list read failed (page %s): page too large at per_page 1" % page)
+            smaller = LADDER[LADDER.index(per) + 1]
+            page, per = (page - 1) * per // smaller + 1, smaller      # the same events, at the new size
+            continue
         if not isinstance(r, dict) or r.get("status") not in (200, 304):
             return _res("not_checked", why="events.list read failed (page %s)" % page)
         if r["status"] == 304:
@@ -72,7 +85,7 @@ def poll_once(fetch, repo, state, ingest, max_pages=MAX_PAGES, prime=True):
             break
         nxt = r.get("next_page")
         page = nxt if isinstance(nxt, int) and not isinstance(nxt, bool) and nxt > page else 0
-        truncated = bool(page) and page > max_pages
+        truncated = bool(page) and page > max_pages * PAGE_SIZE // per
     if last is None and prime:
         ids = [_num(i["id"]) for i in got]
         state["etag"] = first_etag
