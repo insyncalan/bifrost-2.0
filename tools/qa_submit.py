@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import db, ledger, qa  # noqa: E402
+from bifrost import db, ledger, qa, qa_results  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "qa_submit"
@@ -32,6 +32,8 @@ def _line_env(ticket, ln, ts):
     sid = "%s:%s:%s" % (ln.get("check"), head[:8], ln.get("run_id"))
     ev = {k: ln.get(k) for k in ("check", "head", "result", "run_id", "finished_at")}
     ev["type"] = "QA_CHECK_RESULT"
+    if ln.get("extra_files"):
+        ev["extra_files"] = ln["extra_files"]                    # the ledger keeps it: the read is then required (qa_results.need_with_extras)
     return {"ticket": ticket, "source": SOURCE, "source_id": sid, "event": ev, "actor": ACTOR, "role": ROLE, "ts": ts}
 
 
@@ -62,7 +64,7 @@ def _apply(con, order, now):
     if st is None or st.get("state") != "3" or head is None:
         return out
     got = ledger_results(con, ticket, head)
-    v = qa.verdict(need, qa.latest([b for _, b in got]), head)
+    v = qa.verdict(qa_results.need_with_extras(need, [b for _, b in got]), qa.latest([b for _, b in got]), head)
     if v is not None:
         ev = {"type": v, "head": head, "evidence": {"results": [eid for eid, _ in got]}}
         sub = ledger.submit(con, {"ticket": ticket, "source": SOURCE, "source_id": "%s:%s:%s" % (v, head[:8], len(got)), "event": ev, "actor": ACTOR, "role": ROLE,
