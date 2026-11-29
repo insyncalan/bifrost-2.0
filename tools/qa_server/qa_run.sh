@@ -86,6 +86,6 @@ PY
 fi
 if [ ${#FAILED[@]} -gt 0 ]; then V=QA_FAILED; X=1; WHAT=${FAILED[*]}
 elif printf '%s\n' "${NOTCHK[@]:-}" | grep -qv '^note:\|^$'; then V=NOT_CHECKED; X=2; WHAT=${NOTCHK[*]}
-else V=PASS; X=0; if [ "$CI" = pass ]; then CIW="ci pass"; else CIW="CI not run (local)"; fi; if [ "$PRE" = pass ]; then PW="pre-CI pass"; else PW="pre-CI NOT RUN"; fi; WHAT="honesty ok; tests: ${MODS:-none changed} ok; $PW; $CIW; scope/read/by-eye NOT RUN here"; fi
+else V=PASS; X=0; if [ "$CI" = pass ]; then CIW="ci pass"; else CIW="CI not run (local)"; fi; if [ "$PRE" = pass ]; then PW="pre-CI pass"; else PW="pre-CI NOT RUN"; fi; LIST=$(printf '%s\n' "$MODS" | paste -sd, - | sed 's/,/, /g'); WHAT="honesty ok; tests: ${LIST:-none changed} ok; $PW; $CIW; scope/read/by-eye NOT RUN here"; fi
 echo "QA $REF $H8 $V $WHAT" | tee "$OUT/verdict.txt"
 exit $X

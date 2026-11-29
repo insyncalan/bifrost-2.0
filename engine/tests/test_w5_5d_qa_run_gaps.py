@@ -123,12 +123,21 @@ class QaRunGaps(unittest.TestCase):
         repo, base, head = self.fixture({"engine/tests/test_a.py": PASSING}, {"engine/tests/test_a.py": PASSING + "\n", "engine/tests/test_b.py": PASSING})
         rc, out, _ = self.run_qa(repo, base, head, gate=gate)
         self.assertEqual(rc, 0, out)
-        self.assertIn("tests: test_a\ntest_b ok", out)     # the script prints the module list one per line
+        self.assertIn("tests: test_a, test_b ok", out)     # the module list stays on the one verdict line
+        self.assertEqual(len(out.splitlines()), 1, out)
         with open(gate + ".argv") as fh:
             lines = fh.read().splitlines()
         self.assertEqual(len(lines), 2, lines)
         self.assertTrue(any("-p test_a.py" in l for l in lines) and any("-p test_b.py" in l for l in lines), lines)
         self.assertTrue(os.path.isfile(os.path.join(self.tmp.name, "runs", "facts", "local-" + head[:8], "test_b.log")))
+
+    def test_d8_verdict_is_one_line_and_in_verdict_file(self):
+        repo, base, head = self.fixture({"engine/tests/test_a.py": PASSING}, {"engine/tests/test_a.py": PASSING + "\n", "engine/tests/test_b.py": PASSING, "engine/tests/test_c.py": PASSING})
+        rc, out, _ = self.run_qa(repo, base, head)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out, "QA local %s PASS honesty ok; tests: test_a, test_b, test_c ok; pre-CI NOT RUN; CI not run (local); scope/read/by-eye NOT RUN here" % head[:8])
+        with open(os.path.join(self.tmp.name, "runs", "facts", "local-" + head[:8], "verdict.txt")) as fh:
+            self.assertEqual(len(fh.read().splitlines()), 1)
 
     def test_d8_two_changed_modules_one_failing(self):
         repo, base, head = self.fixture({"engine/tests/test_a.py": PASSING}, {"engine/tests/test_a.py": PASSING + "\n", "engine/tests/test_b.py": FAILING})
