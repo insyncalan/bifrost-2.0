@@ -76,6 +76,13 @@ def read_required(line):
     return bool(line.get("check") == "scope" and line.get("extra_files"))
 
 
+def need_with_extras(need, lines):
+    """-> a copy of qa.required()'s `need` with read True when any scope line carries extra files, so QA_PASSED waits for the read."""
+    if not isinstance(need, dict):
+        raise ValueError("need is not a dict")
+    return dict(need, read=True) if any(read_required(x) for x in lines if isinstance(x, dict)) else dict(need)
+
+
 def run_checks(orders, runner, out_dir, run_id, finished_at):
     """orders: [{"ticket", "head", "check"}]. runner(order) -> (exit code, parsed output). -> the paths written (an existing file is kept, so a rerun is idempotent)."""
     for o in orders:

@@ -102,5 +102,5 @@ def verdict_event(need, lines, head, ticket):
     if not isinstance(lines, list) or not all(isinstance(x, dict) for x in lines):
         return None
     server_failed = _qa.latest(lines).get(head, {}).get("server") == "fail"
-    v = "QA_FAILED" if server_failed and isinstance(head, str) and _qa.SHA.match(head) else _qa.verdict(need, _qa.latest(lines), head)
+    v = "QA_FAILED" if server_failed and isinstance(head, str) and _qa.SHA.match(head) else _qa.verdict(_res.need_with_extras(need, lines) if isinstance(need, dict) else need, _qa.latest(lines), head)
     return None if v is None else {"type": v, "ticket": str(ticket), "head_sha": head}
