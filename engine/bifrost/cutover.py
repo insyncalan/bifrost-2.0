@@ -1,8 +1,9 @@
 """W9-3: the cutover. Every Active Sprint row becomes a TICKET_CREATED event at 0 Backlog in the new ledger (the 7 rows the old ledger had merged start at Backlog too, stage 0: ruled 28-11).
 The WHOLE list is checked first and nothing is written if any row is bad. A dry run checks and counts only (an existing --db is opened read-only); `--apply` writes, and only into a ledger that is new
 or holds only cutover events, and never twice for a ticket. One event per row, id = cutover + the row id. rows.json: [{"ticket": "1234", "title": "...", "old_merged": true|false}].
-Usage: python3 -m bifrost.cutover rows.json --ts N [--expect N] [--db ledger.sqlite [--apply]]. Exit 0 = ok, 1 = rows refused or the created count is not --expect, 2 = nothing written (bad list, wrong count, bad ledger).
-The count check (plan W9: count equals the rows) is run with --apply on an EMPTY scratch ledger; --apply on the live ledger is a hand step for Alan, never a test."""
+`--add` (needs --db) puts new rows into a LIVE ledger that already holds non-cutover events (seed-stage, back-to-backlog): it skips only the "not cutover events" refusal; a ticket that has any event is still refused. A hand step on the live ledger.
+Usage: python3 -m bifrost.cutover rows.json --ts N [--expect N] [--db ledger.sqlite [--add] [--apply]]. Exit 0 = ok, 1 = rows refused or the created count is not --expect, 2 = nothing written (bad list, wrong count, bad ledger).
+The count check (plan W9: count equals the rows) is run with --apply on an EMPTY scratch ledger; --apply on the live ledger is a hand step for the owner, never a test."""
 import argparse
 import json
 import os
@@ -17,7 +18,7 @@ def _envelope(row, ts):
             "event": {"type": "TICKET_CREATED", "title": row.get("title"), "old_merged": bool(row.get("old_merged"))}}
 
 
-def check(con, rows, expect=None):
+def check(con, rows, expect=None, add=False):
     """-> the problems of the whole list against ledger `con` (read only). Empty = fine."""
     if not isinstance(rows, list) or not rows:
         return ["the list is empty or not a list"]
@@ -36,7 +37,7 @@ def check(con, rows, expect=None):
         have = {r[0] for r in con.execute("SELECT DISTINCT ticket FROM event_log")}
         bad += [f"ticket {t} already has events in the ledger" for t in sorted(seen & have)]
         other = con.execute("SELECT COUNT(*) FROM event_log WHERE source != 'cutover'").fetchone()[0]
-        if other:
+        if other and not add:
             bad.append(f"the ledger holds {other} events that are not cutover events")
     return bad
 
@@ -67,12 +68,15 @@ def main(argv=None):
     a = argparse.ArgumentParser()
     a.add_argument("rows")
     a.add_argument("--apply", action="store_true")
+    a.add_argument("--add", action="store_true")
     a.add_argument("--db")
     a.add_argument("--ts", type=int, required=True)
     a.add_argument("--expect", type=int)
     n = a.parse_args(argv)
     if n.apply and not n.db:
         sys.exit("--apply needs --db")
+    if n.add and not n.db:
+        sys.exit("--add needs --db")
     try:
         with open(n.rows) as f:
             rows = json.load(f)
@@ -82,7 +86,7 @@ def main(argv=None):
     exists = bool(n.db) and os.path.exists(n.db)
     try:
         look = _read_only(n.db) if exists else db.migrate(db.connect())
-        problems = check(look, rows, n.expect)
+        problems = check(look, rows, n.expect, n.add)
         look.close()
     except sqlite3.Error as e:
         problems = [f"ledger: {e}"]
