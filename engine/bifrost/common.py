@@ -1,26 +1,11 @@
-"""What every module shares and the engine used to hold: the refusal, the stage names, the gate order and the fallback numbers.
-The engine itself is the XState machine (xstate/), generated from the nine ruleset files; the old Python engine.py is in archive/engine-py-24-11/ (kept, not deleted).
-The numbers below are only the fallback for a name a gate file does not carry (the gate files win: scheduler.file_timers, xstate/generate.mjs)."""
+"""What every module shares: the refusal, the stage names and the report texts. The engine itself is xstate/decide.mjs."""
 import json
 from pathlib import Path
 
-from .roles import ROLES  # noqa: F401  (re-exported: the roles are Wanda's roles.py)
-
 # The stage names are read from rules/transitions.json (the one list, design v2.0), never typed here again: 0 Backlog, 1 Ready for Build, 2 Build, 3 QA,
 # 4 Ready to Merge (4R Rework is stage 4, not an id of its own), 5 Merged, 6 Released. A stage that file does not carry shows as "no such stage".
-# The old ledger's ids (0 to 8, with 5 and 6 apart, 7 Merged, 8 Released) are kept on the IMPORT side only (importer.py, the MIGRATED event): see OLD_STAGE_NAMES.
 _STATES = json.loads((Path(__file__).resolve().parent.parent.parent / "rules" / "transitions.json").read_text())["states"]
 STAGE_NAMES = {int(k): v.split(" ", 1)[1] for k, v in _STATES.items() if k.isdigit()}
-OLD_STAGE_NAMES = {0: "Ticket review", 1: "Not started", 2: "Building", 3: "PR open", 4: "In reads", 5: "Reads passed", 6: "Merge ready", 7: "Merged", 8: "Released"}
-RETIRED_STAGES = ()
-GATE_ORDER = ("LINT", "BUILDER", "CI_SCAN", "PT_MAP_CI", "READ", "MERGE_ARGOS", "DONE", "TAG")
-CONFIG = {
-    "required_checks": ["Tests passed", "bifrost-point-map", "bifrost-closes-guard", "bifrost-test-exists", "nocards"],
-    "required_at_merge": ["Scan"],
-    "size_band": {"normal_under": 400, "split_over": 800},
-    "timers": {"stage0_assign_after_h": 4, "check_every_h": 4, "alert_after_h": 8, "super_alert_after_h": 12, "balance_every_h": 4,
-               "deep_dive_every_h": 6, "release_builder_after_idle_h": 2, "cut_alert_after_h": 6, "stage1_escalate_after_h": 4},
-}
 
 
 def view(state):
@@ -76,7 +61,7 @@ JS_SPACE = "\t\n\x0b\x0c\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\
 
 
 def kept_text(text):
-    """A reason as the machine keeps it (core.mjs: trim, then the first 500 characters)."""
+    """A reason as the machine keeps it (trimmed, then the first 500 characters)."""
     return str(text).strip(JS_SPACE)[:500]
 
 

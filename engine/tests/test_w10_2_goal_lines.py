@@ -30,7 +30,7 @@ class Goals(unittest.TestCase):
     def test_the_good_file_lists_one_line_per_builder_and_exits_0(self):
         code, out, _ = run(GOOD)
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.count("goal builder-"), 4)
+        self.assertEqual(out.count("goal builder-"), 5)
         self.assertIn("goal builder-nomerge (any): /goal my PR has a read APPROVE on its head and CI green, or stop after 60 turns", out)
         self.assertNotIn("<n>", GOOD.split("| builder-1")[1].split("\n")[0])
         self.assertIn("goal builder-3 (2.1.332): /goal my open PR is merged", out)
@@ -77,6 +77,62 @@ class Goals(unittest.TestCase):
         self.assertEqual(g.main([os.path.join(tempfile.gettempdir(), "no-such-goals.md")], io.StringIO(), io.StringIO()), 2)
         self.assertEqual(run("no table here\n")[0], 2)
         self.assertEqual(run("| Seat | Claude Code |\n|---|---|\n")[0], 2)
+
+
+PLAN = (Path(__file__).resolve().parents[2] / "docs" / "plan-v2.0.md").read_text(encoding="utf-8")
+KIND_LABELS = (("Build row", "build"), ("Reader", "reader"), ("Main fix", "main-fix"), ("Plan or docs row", "plan-docs"))
+
+
+def seat_rows(text):
+    """seat -> (version, goal line, done when) of every table row"""
+    out = {}
+    for line in text.splitlines():
+        c = g.cells(line)
+        if len(c) == 5 and c[0] != "Seat" and not c[0].startswith("-"):
+            out[c[0]] = (c[1], c[2].replace("`", ""), c[3])
+    return out
+
+
+def plan_kinds():
+    """kind -> the goal line of docs/plan-v2.0.md (lines 123 to 126), by the label that starts the bullet"""
+    found = {}
+    for label, kind in KIND_LABELS:
+        line = [l for l in PLAN.splitlines() if l.startswith("  - " + label)]
+        assert len(line) == 1, label
+        found[kind] = line[0].split("`")[1]
+    return found
+
+
+def kind_of(seat):
+    return "build" if seat.startswith("builder-") else seat
+
+
+class Kinds(unittest.TestCase):
+    def test_the_file_lists_a_reader_goal_and_a_main_fix_goal_and_a_plan_docs_goal(self):
+        rows = seat_rows(REAL)
+        for seat in ("reader", "main-fix", "plan-docs"):
+            self.assertIn(seat, rows)
+            self.assertTrue(rows[seat][1].startswith("/goal Done when "), rows[seat][1])
+            self.assertTrue(rows[seat][1].endswith(", or stop after 60 turns"), rows[seat][1])
+        self.assertIn("2.1.310", [v for v, _, _ in rows.values()])
+
+    def test_each_done_when_names_the_command_of_plan_lines_123_to_126(self):
+        rows, kinds = seat_rows(REAL), plan_kinds()
+        needle = {"build": "run_tests.py", "reader": "~/wo/queue.md", "main-fix": "python3 dev/tools/core_select.py --check", "plan-docs": "gh pr view --json state"}
+        for kind, goal in kinds.items():
+            row = rows[kind if kind != "build" else "builder-1"]
+            self.assertIn(needle[kind], row[2], kind)
+            if kind != "build":  # the goal text is the plan's, word for word, with only the turn cap added
+                self.assertEqual(row[1], goal.replace("`", "") + ", or stop after 60 turns", kind)
+
+    def test_a_done_when_naming_a_missing_tool_path_fails(self):
+        code, out, _ = run(with_row(ROW.replace("`cd engine && python3 run_tests.py`", "`python3 tools/no_such_tool.py`")))
+        self.assertTrue(code == 1 and "tools/no_such_tool.py" in out and "does not exist" in out, out)
+        self.assertEqual(run(with_row(ROW.replace("`cd engine && python3 run_tests.py`", "`python3 tools/check_goal_lines.py`")))[0], 0)
+
+    def test_the_plan_kinds_and_the_seats_table_do_not_differ(self):
+        self.assertEqual({kind_of(s) for s in seat_rows(REAL)}, set(plan_kinds()))
+        self.assertEqual({kind_of(s) for s in seat_rows(GOOD)}, set(plan_kinds()))
 
 
 if __name__ == "__main__":
