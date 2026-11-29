@@ -15,8 +15,14 @@ def rungs(stage):
 
 
 class Hours(g.Table):
-    def test_build_has_rungs_at_0_2_4_and_5(self):
-        self.assertEqual(g.hours("2"), [0, 2, 4, 5])
+    def test_the_build_clock_starts_at_build_entry_checked(self):
+        self.assertEqual(SWEEP["clocks"]["2"], ["BUILD_ENTRY_CHECKED", "QA_FAILED"])
+
+    def test_a_branch_cut_does_not_start_the_build_clock(self):
+        self.assertNotIn("BRANCH_CREATED", SWEEP["clocks"]["2"])
+
+    def test_build_has_rungs_at_0_1_2_4_and_5(self):
+        self.assertEqual(g.hours("2"), [0, 1, 2, 4, 5])
         self.test_build_hour_5_is_the_stop_and_only_it()
         # send-back: the hour-5 rung's fail event moves 2 -> 1 in rules/transitions.json (the table the engine reads)
         fail = next(r for r in rungs("2") if r["hour"] == 5)["action"]["fail"]

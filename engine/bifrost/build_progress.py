@@ -88,3 +88,23 @@ def build_progress_data(rows, previous=None):
             last = (previous or {}).get(t)
             out[t] = "stale" if lines == 0 or lines == last else "fresh"
     return out
+
+
+BRANCH_HOUR = 1    # P2 R2 (ticket 1809): the one Build hour that asks whether a branch exists (the stage 2 rung with gather branch_exists in sweep.json)
+
+
+def branch_job(facts):
+    """P2 R2 (ticket 1809): is the hour-1 branch job due? facts: {"hour": whole hours since BUILD_ENTRY_CHECKED, "branch_exists": bool}.
+    -> {"due", "jobs", "action"}: due only at hour 1; jobs = one job to the lead when branch_exists is False, none when True; action "not_checked" (never a job, never a pass)
+    when the fact was not read. Hours 0, 2, 4, 5 are never due. No escalation, no stop. Pure: nothing is read or written (the sweep runner sends the job)."""
+    hour = facts.get("hour") if isinstance(facts, dict) else None
+    exists = facts.get("branch_exists") if isinstance(facts, dict) else None
+    if isinstance(hour, bool) or not isinstance(hour, int):
+        return {"due": False, "jobs": [], "action": "not_checked"}
+    if hour != BRANCH_HOUR:
+        return {"due": False, "jobs": [], "action": "none"}
+    if not isinstance(exists, bool):
+        return {"due": True, "jobs": [], "action": "not_checked"}
+    if exists:
+        return {"due": True, "jobs": [], "action": "pass"}
+    return {"due": True, "jobs": [{"to": "lead", "job": "branch_missing"}], "action": "job"}

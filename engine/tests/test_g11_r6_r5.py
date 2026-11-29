@@ -28,8 +28,8 @@ class Table(unittest.TestCase):
                 self.assertTrue(hours(s))
                 self.assertIn(s, SWEEP["clocks"])
 
-    def test_build_0_2_4_5(self):
-        self.assertEqual(hours("2"), [0, 2, 4, 5])
+    def test_build_0_1_2_4_5(self):
+        self.assertEqual(hours("2"), [0, 1, 2, 4, 5])
 
     def test_build_hour_5_is_the_stop_and_only_it(self):
         build = {r["hour"]: r for r in SWEEP["rungs"] if r["stage"] == 2}

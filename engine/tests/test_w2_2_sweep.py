@@ -43,8 +43,8 @@ class Sweep(unittest.TestCase):
         from bifrost import drift
         self.assertEqual(list(inspect.signature(drift.closed_by_hand).parameters)[:2], ["con", "records"])
 
-    def test_row_count_is_the_table(self):                              # was <= 8; the 29-11 table has 16 rungs
-        self.assertEqual(len(SWEEP["rungs"]), 17)
+    def test_row_count_is_the_table(self):                              # was <= 8; the 29-11 table has 16 rungs; +1 for the hour-1 Build rung (1809)
+        self.assertEqual(len(SWEEP["rungs"]), 18)
 
 
 if __name__ == "__main__":
