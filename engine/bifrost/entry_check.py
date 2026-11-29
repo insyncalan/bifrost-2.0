@@ -99,6 +99,16 @@ def entry_check(f):
             "head": head if known else NC + "no head", "pr": pr, "actor": echo(pk.get("actor"), "the actor"), "time": echo(pk.get("time"), "the time")}
 
 
+FACT_NAMES = {"lint": "lint", "named_tests": "named tests", "review_stamp": "stamp on exact hash", "files_on_main": "files on main"}
+
+
+def digest_lines(ticket, got):
+    """The digest lines for a refused entry (text approved by Jarvis, ticket 1803): one 'ENTRY BLOCKED <ticket>: <fact> not checked or failed' per failing fact, the fact being
+    lint | named tests | stamp on exact hash | files on main. Other failing checks give no line here; a passing entry gives none."""
+    seen = {x.get("check") for x in got.get("failing") or [] if isinstance(x, dict)}
+    return ["ENTRY BLOCKED %s: %s not checked or failed" % (ticket, name) for check, name in FACT_NAMES.items() if check in seen]
+
+
 def build_event(got):
     """The BUILD_ENTRY_CHECKED event body for ledger.submit, pass and fail alike: the PR, head, actor and time of the pickup go in `evidence`, as in BUILD_EXIT_CHECKED.
     A fail carries `reason` (blocked | clash) so row T05 takes it and the ticket stays in Ready for Build."""

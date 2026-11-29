@@ -71,7 +71,7 @@ class Facts(unittest.TestCase):
     def test_digest_line_for_each_blocking_fact_is_exact(self):
         want = "ENTRY BLOCKED 1803: %s not checked or failed"
         self.check(body(test="no name given"))
-        self.assertEqual(entry_check.digest_lines("1803", self.got), [want % "named tests"])
+        self.assertEqual(entry_check.digest_lines("1803", self.got), [want % "lint", want % "named tests"])    # the ready lint also fails a case with no test name
         self.check(body(size="XXL"))
         self.assertEqual(entry_check.digest_lines("1803", self.got), [want % "lint"])
         self.check(body(), stamp="0" * 64)
