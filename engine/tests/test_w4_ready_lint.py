@@ -47,6 +47,34 @@ class ReadyLint(unittest.TestCase):
         self.assertEqual(ready.five_items_hash(b), ready.five_items_hash(b.replace("in: the box", "in: something else").replace("the spec", "a new source")))
         self.assertNotEqual(ready.five_items_hash(b), ready.five_items_hash(b.replace("Size: M", "Size: S")))
 
+    def _with(self, extra, where="in"):
+        b = body("pass_ten.md")
+        if where == "in":
+            return b.replace("Risk: none", "Risk: none\n" + extra)
+        return b.replace("in: the box", "in: the box " + extra)
+
+    def test_hold_words_in_the_five_items_fail_ready(self):
+        self.assertEqual(ready.ready_lint(self._with("Note: this ticket is on hold")), (False, 10, ["HOLD_TEXT"]))
+
+    def test_each_hold_phrase_is_found_case_insensitively(self):
+        for phrase in ("on hold", "ON  HOLD", "On Hold", "hold until X", "Hold  Until the spec", "blocked until the spec lands", "BLOCKED  UNTIL x", "NO BUILD", "no build", "No Build"):
+            self.assertEqual(ready.ready_lint(self._with("Note: " + phrase))[2], ["HOLD_TEXT"], phrase)
+
+    def test_a_bare_hold_or_a_word_that_contains_hold_does_not_fail(self):
+        for word in ("hold", "hold the line", "hold on a second", "holder", "threshold", "withhold", "upholds", "no builder"):
+            self.assertEqual(ready.ready_lint(self._with("Note: " + word)), (True, 10, []), word)
+
+    def test_hold_text_outside_the_five_items_is_ignored(self):
+        self.assertEqual(ready.ready_lint(self._with("on hold, NO BUILD", "out")), (True, 10, []))
+
+    def test_the_existing_seven_codes_are_unchanged_and_the_new_one_is_listed(self):
+        self.assertEqual(ready.ready_lint("just text"), (False, 0, ["NO_SECTION"]))
+        self.assertEqual(ready.ready_lint(body("fail_no_size_no_risk.md")), (False, 5, ["SIZE", "RISK"]))
+        self.assertEqual(ready.HOLD_TEXT, "HOLD_TEXT")
+        self.assertIn("HOLD_TEXT", ready.ready_lint.__doc__)
+        for c in ("NO_SECTION", "SIZE", "PART_SECTION", "SPLIT_L", "CASES_COUNT", "CASE_TEST", "RISK"):
+            self.assertIn(c, ready.ready_lint.__doc__)
+
 
 if __name__ == "__main__":
     unittest.main()
