@@ -26,6 +26,9 @@ else
   REF=local
 fi
 H8=${HEAD:0:8}; mkdir -p "$FACTS"; OUT=$FACTS/$REF-$H8; mkdir -p "$OUT"
+# This script and honesty_check.py read engine/tests only. A test file changed anywhere else (clark keeps its tests in tests/) is not read: NOT_CHECKED, never "none changed" and a PASS.
+OUTSIDE=$(git -C "$DIR" diff --name-only "$BASE" "$HEAD" 2>/dev/null | grep -E '(^|/)test_[^/]*\.py$' | grep -v '^engine/tests/' | head -1)
+if [ -n "$OUTSIDE" ]; then echo "QA $REF $H8 NOT_CHECKED tests changed outside engine/tests (not this repo's layout): $OUTSIDE"; exit 2; fi
 TOOL=${HONESTY:-$OUT/honesty_check.py}
 if [ -z "${HONESTY:-}" ]; then git -C "$DIR" show "$BASE:tools/honesty_check.py" > "$TOOL" 2>/dev/null || { echo "QA $REF $H8 NOT_CHECKED no tools/honesty_check.py at the base (W5-6 not on main: set HONESTY=path)"; exit 2; }; fi
 GATE=${QA_LOADGATE:-$(cd "$(dirname "$0")" && pwd)/loadgate.sh}
