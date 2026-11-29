@@ -126,11 +126,10 @@ class LoadgateTest(unittest.TestCase):
 
     def test_release_does_not_skip_the_wait(self):
         self.load("3.00")
-        t0 = time.time()
         p = self.run_gate("-p", "70", "-w", "2", *self.cmd(), LOADGATE_RELEASE="1", LOADGATE_SLEEP="1")
         self.assertEqual(p.returncode, 0)
-        self.assertGreaterEqual(time.time() - t0, 2)
-        self.assertIn("FORCED after 2s", self.logtext())
+        # the script counts whole seconds of `date +%s`: it can log 2s after about one real second, or 3s on a slow box; the pin is "it waited, then forced", not the wall clock
+        self.assertRegex(self.logtext(), r"FORCED after [2-9]s")
 
     def test_no_arguments_is_usage_error_2(self):
         self.load("1.00")
