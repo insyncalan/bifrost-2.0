@@ -11,12 +11,16 @@ CORES=${LOADGATE_CORES:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 LA=${LOADGATE_LOADAVG:-/proc/loadavg}
 pct() { awk -v c="$CORES" '{printf "%d", $1*100/c}' "$LA" 2>/dev/null || uptime | awk -v c="$CORES" '{gsub(",","",$(NF-2)); printf "%d", $(NF-2)*100/c}'; }
 LOG=${LOADGATE_LOG:-$HOME/wo/state/loadgate.log}; mkdir -p "$(dirname "$LOG")"
-T0=$(date +%s); WAITED=0
+# Real elapsed time, not the difference of two whole-second reads (a second rollover right after the start
+# made -w 1 end after ~0.02 s). Without fractional seconds (macOS date) one whole second of margin is added.
+now() { local t; t=$(date +%s.%N 2>/dev/null); case "$t" in *[!0-9.]*|"") t=$(date +%s); esac; echo "$t"; }
+elapsed_ge() { awk -v a="$T0" -v b="$1" -v w="$2" 'BEGIN{ if (a !~ /\./ && w > 0) w += 1; exit !(b - a >= w) }'; }
+T0=$(now); WAITED=0
 while :; do
   N=$(pct)
   if [ "$N" -lt "$P" ]; then sleep "${LOADGATE_SLEEP:-$((RANDOM % 6))}"; [ "$(pct)" -lt "$P" ] && break; fi
-  NOW=$(date +%s); WAITED=$((NOW-T0))
-  if [ "$WAITED" -ge "$W" ]; then
+  NOW=$(now); WAITED=$(awk -v a="$T0" -v b="$NOW" 'BEGIN{printf "%d", b - a}')
+  if elapsed_ge "$NOW" "$W"; then
     if [ "${LOADGATE_RELEASE:-}" = "1" ]; then
       echo "$(date '+%F %T') FORCED after ${WAITED}s at ${N}% (limit $P): release: $*" >> "$LOG"; break
     fi
