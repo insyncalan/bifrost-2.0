@@ -69,6 +69,7 @@ Order: W5-1, W5-1b, W5-2, W5-3, W5-4, W5-6, W5-5.
 Goal: merge through Mergify with batching of disjoint PRs, and a Rework lane with the trimmed rules. merge_path.py (127), rework.py (80), queue_again.py (82) and feature_change_cmd.py (75) are read-only references.
 Rows:
 - [ ] W6-0 Mergify batching (decided 28-11): the queue batches ready PRs into one combined Mergify CI run and merges each PR on that run's green; a red batch is split so the failing PR goes to Rework and the rest still merge. Fixture: 3 PRs, one red, gives 2 MERGED events and 1 MERGE_FAILED (functional); a batch of 1 behaves as a single PR (regression). NOT CHECKED: the Mergify app on bifrost-2.0, the plan tier, the engine check name and the exact config keys (.mergify.yml is in the clark repo, guarded).
+  Open items that belong to W6-0: P7-01 (Mergify queue rule and label op), P7-03 (combined run, scan on the draft) and P7-10 (the .mergify.yml in clark: guarded by the owner, no edit).
 - [ ] W6-1 Drop the queue-over-5 escalation, the 24 h decision timer and the fix-diff-only read; finish the open items by name from docs/p7-merge/done.json (count not measured).
 Done: a conflict goes to Rework and back to the queue (functional); a feature change holds (regression).
 Order: W6-0, W6-1.
