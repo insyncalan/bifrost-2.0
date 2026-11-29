@@ -74,4 +74,6 @@ def main(argv=None, read_board=None, clock=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "engine"))
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("drift_daily", main, os.environ.get("BIFROST_HEARTBEATS")))
