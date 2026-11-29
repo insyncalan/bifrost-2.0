@@ -13,6 +13,8 @@ HEAD = re.compile(r"^#{1,6}\s")
 FIELD = re.compile(r"^\s*(?:[-*]\s*)?[*_]*(size|split|risk)[*_]*\s*:\s*[*_]*\s*(.*?)\s*$", re.I)
 PART = re.compile(r"^\s*(?:#{1,6}\s*|\*\*\s*)part\b", re.I)
 CASE = re.compile(r"^\s*\d+[.)]\s+(.*\S)\s*$")
+HOLD_TEXT = "HOLD_TEXT"
+HOLD_WORDS = re.compile(r"\b(?:on\s+hold|hold\s+until|blocked\s+until|no\s+build)\b", re.I)
 NAMED = re.compile(r"\|\s*test\s*:\s*[\w./:#\[\]-]+\s*$", re.I)
 
 
@@ -41,7 +43,7 @@ def ready_passed_event(body, **more):
 
 
 def ready_lint(body):
-    """-> (ok, case_count, failing_codes): NO_SECTION, SIZE, PART_SECTION, SPLIT_L, CASES_COUNT, CASE_TEST, RISK."""
+    """-> (ok, case_count, failing_codes): NO_SECTION, SIZE, PART_SECTION, SPLIT_L, CASES_COUNT, CASE_TEST, RISK, HOLD_TEXT (hold words in the five items: on hold, hold until, blocked until, no build)."""
     lines = section_lines(body)
     if lines is None:
         return False, 0, ["NO_SECTION"]
@@ -66,4 +68,6 @@ def ready_lint(body):
         codes.append("CASE_TEST")
     if len(f["risk"]) != 1 or f["risk"][0].lower() not in [r.lower() for r in RISKS]:
         codes.append("RISK")
+    if any(HOLD_WORDS.search(ln) for ln in lines):
+        codes.append(HOLD_TEXT)
     return not codes, len(cases), codes
