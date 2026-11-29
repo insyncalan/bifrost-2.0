@@ -1,0 +1,57 @@
+"""P1 (plan C4, AP1-AP5): pickup under the standing order fills each lead to the limit (10) in Build. Shadow only: a pure function that returns what it would do; nothing is sent, read or written here, the caller applies it.
+
+    pickup_plan(ledger_state, leads, queue, limit, entry_ok) -> {"entries": [(lead, ticket)], "shortfall": [(lead, have, need, reason)], "skipped": [(ticket, [failing check names])]}
+
+ledger_state: {lead: tickets in Build}; a lead missing from it is "not checked", never counted as 0. queue: ticket ids in queue order. entry_ok(ticket, lead) -> an entry_check result
+({"result": "pass"|"fail", "failing": [{"check", ...}]}); a ticket that fails, or whose check raises, is skipped (listed with its codes), never forced.
+A ticket enters once per sweep, for one lead only. A lead at or over the limit gets nothing; below it, one entry per free slot while enterable tickets remain."""
+
+NC = "not checked"
+
+
+def pickup_plan(ledger_state, leads, queue, limit=10, entry_ok=None):
+    entries, shortfall, skipped, used = [], [], [], set()
+    seen_skip = set()
+    state = ledger_state if isinstance(ledger_state, dict) else {}
+    for lead in leads:
+        have = state.get(lead)
+        if not isinstance(have, int) or isinstance(have, bool):
+            shortfall.append((lead, None, None, NC + ": the Build count of this lead was not read"))
+            continue
+        need = limit - have
+        if need <= 0:
+            continue
+        got = 0
+        for t in queue:
+            if got >= need:
+                break
+            if t in used:
+                continue
+            try:
+                r = entry_ok(t, lead)
+                passed = r is True or (isinstance(r, dict) and r.get("result") == "pass")
+                codes = [] if passed else [str(f.get("check")) for f in (r.get("failing") or []) if isinstance(f, dict)] if isinstance(r, dict) else []
+            except Exception as e:     # a check that could not run is a skip, never an entry
+                passed, codes = False, [NC + ": " + type(e).__name__]
+            if not passed:
+                if t not in seen_skip:
+                    seen_skip.add(t)
+                    skipped.append((t, codes))
+                continue
+            used.add(t)
+            entries.append((lead, t))
+            got += 1
+        if got < need:
+            shortfall.append((lead, have, need - got, "no enterable ticket in the queue" if queue else "the queue is empty"))
+    return {"entries": entries, "shortfall": shortfall, "skipped": skipped}
+
+
+def digest_lines(plan):
+    """One line per lead that stays below the limit, e.g. "Stark: 7 of 10 in Build, short by 3 (the queue is empty)". A lead whose count was not read: "Stark: not checked (...)"."""
+    out = []
+    for lead, have, short, why in plan["shortfall"]:
+        if have is None:
+            out.append("%s: %s" % (lead, why))
+        else:
+            out.append("%s: %d of %d in Build, short by %d (%s)" % (lead, have, have + short, short, why))
+    return out
