@@ -16,6 +16,7 @@ STATUS = {"101": "8 Released", "102": "7 Merged", "103": "6 Merge ready", "104":
 ITEMS = [{"type": "Issue", "content": {"number": int(t), "type": "Issue", "repository": "insyncalan/clark-plan"}, "status": s} for t, s in STATUS.items()]
 PRS = {"104": {"draft": True}, "105": {"draft": False}}
 BODIES = {"106": GOOD, "107": BAD}
+LINT = {"106": {"pass": True, "codes": [], "stamp": "current"}, "107": {"pass": True, "codes": [], "stamp": "current"}}      # the board lint verdict file (made on the tower, not here)
 WANT = {"101": 6, "102": 5, "103": 4, "104": 2, "105": 3, "106": 1, "107": 0, "108": 0, "109": 0}
 
 
@@ -24,13 +25,13 @@ def fixture(d, prs=PRS):
     con = db.migrate(db.connect(path))
     cutover.run(con, ROWS, 1000)
     con.close()
-    for name, data in (("items.json", ITEMS), ("prs.json", prs), ("bodies.json", BODIES)):
+    for name, data in (("items.json", ITEMS), ("prs.json", prs), ("bodies.json", BODIES), ("lint.json", LINT)):
         json.dump(data, open(os.path.join(d, name), "w"))
     return path
 
 
 def cli(d, *extra):
-    args = ["--db", os.path.join(d, "l.sqlite"), "--items", os.path.join(d, "items.json"), "--prs", os.path.join(d, "prs.json"), "--bodies", os.path.join(d, "bodies.json"), "--ts", "2000", *extra]
+    args = ["--db", os.path.join(d, "l.sqlite"), "--items", os.path.join(d, "items.json"), "--prs", os.path.join(d, "prs.json"), "--bodies", os.path.join(d, "bodies.json"), "--lint", os.path.join(d, "lint.json"), "--ts", "2000", *extra]
     with contextlib.redirect_stdout(io.StringIO()) as out:
         code = seed_stage.main(args)
     return code, json.loads(out.getvalue())
@@ -85,7 +86,7 @@ class SeedStage(unittest.TestCase):
             kept = dict(map(tuple, rep["kept"]))
             self.assertEqual(sorted(kept), ["105", "107", "108", "109"])
             self.assertIn("no PR state", kept["105"])
-            self.assertIn("ready lint fails", kept["107"])
+            self.assertIn("the ready lint fails", kept["107"])
             self.assertIn("old_merged", kept["109"])
             self.assertEqual(rep["moves"], 5)
 
@@ -116,6 +117,56 @@ class SeedStage(unittest.TestCase):
             open(os.path.join(d, "items.json"), "w").write("{not json")
             code, rep = cli(d, "--apply")
             self.assertEqual((code, rep["applied"], stages(path)), (2, False, before))
+
+
+class StageOneNeedsLintAndStamp(unittest.TestCase):
+    """A ticket at '1 Not started' goes to stage 1 only if the ready lint passes AND the board lint verdict passes AND the REVIEW stamp is current."""
+
+    def go(self, verdict, body=GOOD, lint=True):
+        return seed_stage.target("1460", "1 Not started", {}, {"1460": body}, {"1460": verdict} if lint else {})
+
+    def test_lint_passes_and_stamp_current_gives_stage_1(self):
+        self.assertEqual(self.go({"pass": True, "codes": [], "stamp": "current"}), (1, ""))
+
+    def test_1460_case_lint_fails_L8_and_no_stamp_stays_at_backlog(self):
+        stage, why = self.go({"pass": False, "codes": ["L8"], "stamp": "none"})
+        self.assertIsNone(stage)
+        self.assertIn("the board lint fails (L8)", why)
+
+    def test_lint_passes_but_no_stamp_stays_at_backlog(self):
+        stage, why = self.go({"pass": True, "codes": [], "stamp": "none"})
+        self.assertIsNone(stage)
+        self.assertIn("no REVIEW stamp", why)
+
+    def test_lint_passes_but_stamp_is_for_an_old_body_stays_at_backlog(self):
+        stage, why = self.go({"pass": True, "codes": [], "stamp": "stale"})
+        self.assertIsNone(stage)
+        self.assertIn("the REVIEW stamp is stale (the body changed after it)", why)
+
+    def test_a_missing_verdict_stays_at_backlog(self):
+        stage, why = self.go(None, lint=False)
+        self.assertIsNone(stage)
+        self.assertIn("no board lint verdict given", why)
+
+    def test_bad_types_stay_at_backlog(self):
+        for v in ({"pass": "true", "codes": [], "stamp": "current"}, {"pass": 1, "codes": [], "stamp": "current"},
+                  {"pass": True, "codes": [], "stamp": "fresh"}, {"pass": True, "codes": [], "stamp": None}, {"pass": True, "codes": []}, "ok", None):
+            self.assertIsNone(self.go(v)[0], v)
+
+    def test_the_ready_lint_still_has_to_pass(self):
+        self.assertIsNone(self.go({"pass": True, "codes": [], "stamp": "current"}, body=BAD)[0])
+
+    def test_cli_without_a_lint_file_keeps_stage_1_tickets_at_backlog(self):
+        with tempfile.TemporaryDirectory() as d:
+            fixture(d)
+            code, rep = cli(d)
+            self.assertEqual(rep["moves"], 6)
+            args = ["--db", os.path.join(d, "l.sqlite"), "--items", os.path.join(d, "items.json"), "--prs", os.path.join(d, "prs.json"), "--bodies", os.path.join(d, "bodies.json"), "--ts", "2000"]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                seed_stage.main(args)
+            rep = json.loads(out.getvalue())
+            self.assertEqual(rep["moves"], 5)
+            self.assertIn("no board lint verdict given", dict(map(tuple, rep["kept"]))["106"])
 
 
 if __name__ == "__main__":
