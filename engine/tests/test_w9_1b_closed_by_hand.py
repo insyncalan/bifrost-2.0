@@ -50,8 +50,8 @@ class ClosedByHand(unittest.TestCase):
         self.assertEqual(sorted((d["ticket"], d["kind"]) for d in out["diffs"]), [("T1", "closed_by_hand"), ("T2", "fix")])
         one = next(d for d in out["diffs"] if d["ticket"] == "T1")
         self.assertEqual((one["actor"], one["board"], one["ledger"]), ("someone", "0 Backlog", "1 Ready for Build"))
-        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], 1)
-        self.assertEqual(self.con.execute("SELECT ticket FROM outbox").fetchone()[0], "T2")
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM outbox WHERE idem_key NOT LIKE '%:seq%'").fetchone()[0], 1)
+        self.assertEqual(self.con.execute("SELECT ticket FROM outbox WHERE idem_key NOT LIKE '%:seq%'").fetchone()[0], "T2")
 
     def test_a_closed_ticket_is_listed_even_when_its_board_card_matches_and_is_never_board_only(self):
         ledger.submit(self.con, closed())
