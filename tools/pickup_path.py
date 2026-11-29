@@ -7,7 +7,7 @@ done/noop, record BRANCH_CREATED. A failing check keeps the ticket in Ready for 
 
 Input files (JSON; a file that is not given leaves its facts "not checked", which fails the check): --queue ["1388", ...] ranked list, top first (a ticket that the ledger shows past stage 1 is skipped);
 --claims {ticket: [owners]}; --deps {ticket: [{ticket, merged}]}; --files {ticket: [paths]} (the files each ticket names plus the real diff files of its open PRs; used for the ticket and for the tickets in
-stages 2-4); --bodies {ticket: body text}; --ready-hash {ticket: the hash in the ticket body's REVIEW stamp}, a required input (the stamp is made by the board lint on the tower, not in this repo; the lint.json shape here carries no stamp hash, so it is not read from there). five_hash.now = bifrost.ready.five_items_hash(body), the function the Ready lint uses.
+stages 2-4); --bodies {ticket: body text}; --ready-hash {ticket: hash} is an explicit OVERRIDE of five_hash.ready. Without it, five_hash.ready = the ledger's last body_hash (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT) as it stood at the ticket's READY_CHECK_PASSED event (body_hash events after it are ignored; until the Ready check records the hash itself). No READY_CHECK_PASSED and no override: not checked (None). five_hash.now = bifrost.ready.five_items_hash(body), the one function for the now side.
 
   python3 tools/pickup_path.py 1388 1389 --db ledger.sqlite --quote "<the pickup words and time>" --queue q.json ... [--submit]
 Dry run is the DEFAULT: the same steps run on a temporary copy of the ledger, nothing is written, no Dum-E call is made; the facts and the entry-check result are printed. --submit writes.
@@ -51,6 +51,18 @@ def stage_of(con, t):
     return r[0] if r else None
 
 
+def ledger_ready_hash(con, ticket):
+    """The ledger's last body_hash for the ticket as it stood at its (last) READY_CHECK_PASSED, or None (not checked)."""
+    r = con.execute("SELECT MAX(seq) FROM event_log WHERE ticket = ? AND kind = 'READY_CHECK_PASSED'", (str(ticket),)).fetchone()
+    if not r or r[0] is None:
+        return None
+    for (b,) in con.execute("SELECT body FROM event_log WHERE ticket = ? AND seq < ? AND kind IN ('TICKET_CREATED', 'BODY_CHANGED', 'BODY_CHANGED_IN_FLIGHT') ORDER BY seq DESC", (str(ticket), r[0])):
+        h = json.loads(b).get("body_hash")
+        if h:
+            return h
+    return None
+
+
 def gather(con, ticket, head, pickup, data):
     """The facts.json of one row. A fact whose input was not given is None: the entry check then fails it as 'not checked'."""
     q, files = data.get("queue"), data.get("files")
@@ -71,7 +83,7 @@ def gather(con, ticket, head, pickup, data):
             busy.append({"ticket": r[0], "stage": r[1], "files": f})
     return {"ticket": ticket, "head": head, "pickup": pickup, "queue_top": top, "depends_on": _get(deps, ticket), "files": _get(files, ticket), "busy": busy,
             "claim": {"owners": own} if own is not None else None,
-            "five_hash": {"now": five_items_hash(body) if isinstance(body, str) else None, "ready": _get(ready, ticket)}}
+            "five_hash": {"now": five_items_hash(body) if isinstance(body, str) else None, "ready": _get(ready, ticket) or ledger_ready_hash(con, ticket)}}
 
 
 def _env(ticket, sid, ev, actor, role, ts):

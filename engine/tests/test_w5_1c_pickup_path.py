@@ -173,7 +173,7 @@ class Tool(unittest.TestCase):
         self.assertTrue(any(x["check"] == "claim" and x["why"].startswith("not checked") for x in c["failing"]))
         self.assertEqual(self.sent, [])
 
-    def test_ready_hash_is_a_required_input_never_guessed(self):
+    def test_no_override_and_no_ready_check_is_not_checked(self):
         out = self.run_tool(ready_hash=None)
         self.assertIsNone(out["rows"][0]["facts"]["five_hash"]["ready"])
         self.assertEqual(out["rows"][0]["check"]["result"], "fail")
@@ -192,6 +192,63 @@ class Tool(unittest.TestCase):
         args = ["1388", "--db", self.path, "--head", HEAD, "--quote", QUOTE] + sum([["--" + k.replace("_", "-"), v] for k, v in files.items()], [])
         self.assertEqual(pp.main(args), 0)
         self.assertEqual(pp.main(["1388", "--db", self.path, "--head", HEAD]), 2)      # no quote: could not run
+
+
+class ReadyFromLedger(unittest.TestCase):
+    """five_hash.ready = the ledger's last body_hash as it stood at READY_CHECK_PASSED; --ready-hash overrides; none = not checked."""
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.path = os.path.join(self.d, "l.db")
+        self.con = db.migrate(db.connect(self.path))
+        self.addCleanup(self.con.close)
+        self.n = 0
+        self.h_now = pp.five_items_hash(BODY)
+
+    def ev(self, t, e):
+        self.n += 1
+        got = ledger.submit(self.con, {"ticket": t, "source": "gh", "source_id": "%s-%d" % (t, self.n), "event": e, "actor": "dume", "role": "Dum-E", "ts": self.n})
+        self.assertEqual(got["status"], "accepted", got)
+
+    def ready(self, t, override=None):
+        data = {"bodies": {t: BODY}, "ready_hash": override}
+        return pp.gather(self.con, t, HEAD, {}, data)["five_hash"]
+
+    def test_ready_is_the_last_hash_before_ready_check_passed(self):
+        self.ev("7", {"type": "TICKET_CREATED", "body_hash": "h1"})
+        self.ev("7", {"type": "READY_CHECK_PASSED"})
+        self.ev("7", {"type": "BODY_CHANGED", "body_hash": "h2"})
+        self.assertEqual(self.ready("7"), {"now": self.h_now, "ready": "h1"})
+
+    def test_override_wins(self):
+        self.ev("7", {"type": "TICKET_CREATED", "body_hash": "h1"})
+        self.ev("7", {"type": "READY_CHECK_PASSED"})
+        self.assertEqual(self.ready("7", {"7": "zz"})["ready"], "zz")
+
+    def test_no_ready_check_and_no_override_is_not_checked(self):
+        self.ev("7", {"type": "TICKET_CREATED", "body_hash": "h1"})
+        self.assertIsNone(self.ready("7")["ready"])
+        self.assertIsNone(self.ready("8")["ready"])
+
+    def test_ready_check_without_any_hash_is_not_checked(self):
+        self.ev("7", {"type": "TICKET_CREATED"})
+        self.ev("7", {"type": "READY_CHECK_PASSED"})
+        self.assertIsNone(self.ready("7")["ready"])
+
+    def five(self, t):
+        from bifrost import entry_check
+        f = {"ticket": t, "head": HEAD, "pickup": {}, "queue_top": t, "depends_on": [], "files": ["a.py"], "busy": [], "claim": {"owners": ["cap"]}, "five_hash": self.ready(t)}
+        return [x for x in entry_check.entry_check(f).get("failing", []) if x["check"] == "hash_matches"]
+
+    def test_body_unchanged_since_ready_passes_on_the_hash(self):
+        self.ev("7", {"type": "TICKET_CREATED", "body_hash": self.h_now})
+        self.ev("7", {"type": "READY_CHECK_PASSED"})
+        self.assertEqual(self.five("7"), [])
+
+    def test_body_changed_after_ready_is_a_mismatch(self):
+        self.ev("7", {"type": "TICKET_CREATED", "body_hash": "h1"})
+        self.ev("7", {"type": "READY_CHECK_PASSED"})
+        self.assertEqual(len(self.five("7")), 1)
 
 
 if __name__ == "__main__":
