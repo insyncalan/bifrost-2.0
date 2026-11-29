@@ -20,6 +20,14 @@ from .decide import EngineError
 TRIGGERS = frozenset(("READY_FOR_QA", "PICKUP_REQUESTED"))      # triggers, no row (PM ruling A2, 28-11): counted as "trigger" and kept in the run log; not submitted, not rejected
 FACTS = frozenset(("CI_RESULT", "TAG_CREATED"))
 SUBMIT_FACTS = frozenset(("ISSUE_CLOSED", "ISSUE_REOPENED"))      # rare, so unlike CI_RESULT it is SUBMITTED with github_fact: no row, the engine records it outside the pipeline and the state stays (ruling B + the Head, 28-11)      # collector FACTS, not engine list events (ruled by the reader, 28-11): counted as "fact"
+# AP1: who writes each event type of transitions.json. "feed" = the Collector makes it from a GitHub fact (or the feed names it from one: BODY_CHANGED_IN_FLIGHT); "engine" = another bifrost module or tool
+# builds it (a driver; those that have no code yet are built in P3 and later); "human" = a hand act, never automatic. A type of the list with no entry here fails test_p0_intake.
+WRITER = dict(
+    {n: "feed" for n in ("TICKET_CREATED", "BODY_CHANGED", "BODY_CHANGED_IN_FLIGHT", "HEAD_CHANGED", "MERGE_QUEUED", "MERGE_FAILED", "MERGED", "PR_REVERTED", "RELEASE_PUBLISHED",
+                         "RELEASE_CHECK_PASSED", "RELEASE_CHECK_FAILED")},
+    **{n: "engine" for n in ("READY_CHECK_PASSED", "READY_CHECK_FAILED", "PICKUP_REQUESTED", "BUILD_ENTRY_CHECKED", "BRANCH_CREATED", "BUILD_ROUND_LIMIT_HIT", "BUILD_STOPPED", "BUILD_EXIT_CHECKED",
+                             "QA_FAILED", "QA_PASSED", "QA_CHECK_RESULT", "REWORK_SUBMITTED", "FEATURE_CHANGE_NEEDED", "MERGE_DONE_CHECK_FAILED")},
+    **{n: "human" for n in ("DECISION_RECORDED", "HOLD_SET", "HOLD_RELEASED", "MAC_CHECK_FAILED")})
 ROLE = {"mergify[bot]": "Mergify", "github-actions[bot]": "CI"}
 _RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rules", "transitions.json")
 LIST = frozenset(r["event"] for r in json.load(open(_RULES))["rows"])
@@ -84,7 +92,7 @@ def body_route(con, e, c):      # called by drain() for each BODY_CHANGED envelo
 
 def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, refresh=None):
     """One feed run. `state` {etag, last_id, pr_row} is changed in place and handed to `save` after the inbox holds every new envelope and before the ledger append. -> the counters."""
-    c = dict(poll="not_checked", new=0, mapped=0, skipped=0, other_repo=0, collector_skipped=0, events=0, inbox=0, accepted=0, duplicate=0, rejected=0, fact={}, trigger={}, trigger_log=[], closed_by_hand=[], body_same=0, body_ignored={}, refresh={}, dropped={}, not_in_list={}, ticket_less={}, engine_error=0)
+    c = dict(poll="not_checked", new=0, mapped=0, skipped=0, other_repo=0, collector_skipped=0, events=0, inbox=0, accepted=0, duplicate=0, rejected=0, fact={}, trigger={}, trigger_log=[], unplaced=0, unplaced_log=[], closed_by_hand=[], body_same=0, body_ignored={}, refresh={}, dropped={}, not_in_list={}, ticket_less={}, engine_error=0)
     drain(con, now, c)
     pend = state.setdefault("refresh_pending", {})      # {ticket: hash} of ISSUEBODY refreshes that failed: tried again every run until one works
     for t_, h_ in list(pend.items()):
@@ -116,6 +124,8 @@ def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, 
                 _bump(c["fact"] if e["name"] in FACTS else c["not_in_list"], e["name"])
             elif e.get("ticket") is None:
                 _bump(c["ticket_less"], e["name"])
+                c["unplaced"] += 1      # AP6: no ticket, so it cannot be sent: counted, and kept in the run log with what it is
+                c["unplaced_log"].append({k: e.get(k) for k in ("name", "event_id", "head_sha", "actor", "time", "evidence")})
             else:
                 env, before = envelope(e), con.total_changes
                 ledger.inbox_put(con, env["source"] + ":" + env["source_id"], env, now)
@@ -133,5 +143,5 @@ def run_once(con, fetch, repo, state, now, save=lambda s: None, plan_repo=None, 
 
 def line(c):
     f = lambda d: ",".join("%s:%d" % kv for kv in sorted(d.items())) or "none"
-    return "feed poll=%s new=%d mapped=%d other_repo=%d events=%d inbox=%d accepted=%d duplicate=%d rejected=%d fact=%s trigger=%s not_in_list=%s ticket_less=%s body_same=%d body_ignored=%s refresh=%s dropped=%s engine_error=%d" % (
-        c["poll"], c["new"], c["mapped"], c["other_repo"], c["events"], c["inbox"], c["accepted"], c["duplicate"], c["rejected"], f(c["fact"]), f(c["trigger"]), f(c["not_in_list"]), f(c["ticket_less"]), c["body_same"], f(c["body_ignored"]), f(c["refresh"]), f(c["dropped"]), c["engine_error"])
+    return "feed poll=%s new=%d mapped=%d other_repo=%d events=%d inbox=%d accepted=%d duplicate=%d rejected=%d fact=%s trigger=%s not_in_list=%s ticket_less=%s body_same=%d body_ignored=%s refresh=%s dropped=%s engine_error=%d unplaced=%d" % (
+        c["poll"], c["new"], c["mapped"], c["other_repo"], c["events"], c["inbox"], c["accepted"], c["duplicate"], c["rejected"], f(c["fact"]), f(c["trigger"]), f(c["not_in_list"]), f(c["ticket_less"]), c["body_same"], f(c["body_ignored"]), f(c["refresh"]), f(c["dropped"]), c["engine_error"], c["unplaced"])

@@ -1,6 +1,6 @@
 """W3-2 collector: GitHub facts -> engine events. It RETURNS the events (and hands each to `emit` when given); it writes no ledger and calls no network.
 Input: webhook-shaped items {"event": <github event>, "delivery": <id>, "payload": {...}}.
-Events: TICKET_CREATED (+ body_hash), BODY_CHANGED (an edit of a plan issue that has a five-item section; evidence = its hash), ISSUE_CLOSED, READY_FOR_QA, CI_RESULT, MERGED, PR_REVERTED, HEAD_CHANGED, TAG_CREATED, RELEASE_PUBLISHED.
+Events: MERGE_QUEUED (the queue label), MERGE_FAILED (Mergify's queue check red), RELEASE_CHECK_PASSED / RELEASE_CHECK_FAILED (a release_check item), TICKET_CREATED (+ body_hash), BODY_CHANGED (an edit of a plan issue that has a five-item section; evidence = its hash), ISSUE_CLOSED, READY_FOR_QA, CI_RESULT, MERGED, PR_REVERTED, HEAD_CHANGED, TAG_CREATED, RELEASE_PUBLISHED.
 Event id = "github:" + an id taken from the fact (never the delivery id), so the same fact twice is one event. The actor is the login, never typed.
 outside_pipeline: a merge, release, tag or force-push by a login that is not a pipeline actor. A malformed item is listed in `skipped` and the stream goes on."""
 import re
@@ -8,7 +8,9 @@ from datetime import datetime, timedelta, timezone
 
 from .ready import five_items_hash  # noqa: E402
 
-PIPELINE_ACTORS = ("mergify[bot]", "github-actions[bot]")
+MERGIFY = "mergify[bot]"
+PIPELINE_ACTORS = (MERGIFY, "github-actions[bot]")
+QUEUE_LABEL = "queue"
 DUBAI = timezone(timedelta(hours=4))
 _ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*(\d+)", re.I)
 _REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#(\d+)", re.I)
@@ -31,6 +33,14 @@ def need(v, kind):
     return v
 
 
+def link_of(plan_repo, text):
+    """The plan issue number a text links to ("org/plan#42" or "github.com/org/plan/issues/42"), else None. A bare #N is a PR, another repo is not the plan: never taken."""
+    if not plan_repo or not text:
+        return None
+    m = re.search(r"(?<![\w./-])(?:https?://github\.com/)?%s(?:#|/issues/)(\d+)\b" % re.escape(plan_repo), text)
+    return m.group(1) if m else None
+
+
 def row_of(*texts):
     return next((m.group(1) for m in (_ROW.search(t or "") for t in texts) if m), None)
 
@@ -45,7 +55,7 @@ class Collector:
     def ingest(self, item):
         """-> the new events this item gives (a list, often empty); never raises."""
         try:
-            h = {"pull_request": self._pr, "check_run": self._check, "push": self._push, "issues": self._issue, "release": self._release}.get(item["event"])
+            h = {"pull_request": self._pr, "check_run": self._check, "push": self._push, "issues": self._issue, "release": self._release, "release_check": self._release_check}.get(item["event"])
             events = h(item["payload"]) if h else []
         except Exception as e:      # noqa: BLE001  (the item is listed, the stream goes on)
             ok = isinstance(item, dict)
@@ -89,8 +99,11 @@ class Collector:
         pr, act = p["pull_request"], p["action"]
         n, head, branch = need(pr["number"], int), need(pr["head"]["sha"], str), pr["head"]["ref"]
         title, rev = pr.get("title"), bool(_REVERT_BRANCH.match(branch or "")) or (pr.get("title") or "").startswith("Revert ")
-        if not rev and row_of(branch, title):
-            self.pr_row[n] = row_of(branch, title)
+        own = row_of(branch, title) or (None if rev else self._body_ticket(pr.get("body")))      # the branch and title first; then the PR link or the row named in the body (no PR payload has a ticket field: ticket 1795 Q1)
+        if not rev and own:
+            self.pr_row[n] = own
+        if act == "labeled" and self._label(p, pr) == QUEUE_LABEL:      # the queue label is the fact that the PR is queued (design Stage 4 step 1)
+            return [self._ev("pr:%d:queued:%s" % (n, head), "MERGE_QUEUED", p["sender"]["login"], pr["updated_at"], ticket=self.pr_row.get(n), head=head, result="pass", evidence=pr.get("html_url"), pr=n)]
         if act == "ready_for_review":
             return [self._ev("pr:%d:ready:%s:%s" % (n, head, dubai(pr["updated_at"])), "READY_FOR_QA", p["sender"]["login"], pr["updated_at"], ticket=self.pr_row.get(n),
                              head=head, evidence=pr.get("html_url"))]
@@ -100,11 +113,22 @@ class Collector:
         by, sha, sid = pr["merged_by"]["login"], need(pr["merge_commit_sha"], str), "pr:%d:merged:%s" % (n, pr["merge_commit_sha"])
         out = dict(head=head, result="pass", outside=by not in PIPELINE_ACTORS)
         if not rev:
-            return [self._ev(sid, "MERGED", by, pr["merged_at"], ticket=self.pr_row.get(n) or row_of(branch, title), evidence=sha, pr=n, **out)]
+            return [self._ev(sid, "MERGED", by, pr["merged_at"], ticket=self.pr_row.get(n) or own, evidence=sha, pr=n, **out)]
         m = _REVERTS.search(pr.get("body") or "") or _REVERT_BRANCH.match(branch or "")      # the revert names the PR it undoes; its row is that PR's row
         orig = int(m.group(1)) if m else None
         return [self._ev(sid, "PR_REVERTED", by, pr["merged_at"], ticket=self.pr_row.get(orig) or row_of(branch, title, pr.get("body")), evidence=pr.get("html_url"),
                          revert_pr=n, reverted_pr=orig, **out)]
+
+    def _body_ticket(self, body):
+        return link_of(self.plan_repo, body) or row_of(body)
+
+    @staticmethod
+    def _label(p, pr):
+        """The label this `labeled` event is about: the payload's own label, else the only label the PR has."""
+        if isinstance(p.get("label"), dict):
+            return p["label"].get("name")
+        names = [x.get("name") for x in pr.get("labels") or []]
+        return names[0] if len(names) == 1 else None
 
     def _check(self, p):
         c = p["check_run"]
@@ -112,6 +136,10 @@ class Collector:
             return []
         run, head, prs = need(c["id"], int), need(c["head_sha"], str), c.get("pull_requests") or []
         res = "pass" if c["conclusion"] in _PASS else "fail" if c["conclusion"] in _FAIL else "not checked"
+        if res == "fail" and p["sender"]["login"] == MERGIFY and "queue" in c["name"].lower():      # Mergify's own queue check red: the merge failed (NOT CHECKED: the real check name)
+            return [self._ev("mergefail:%d" % run, "MERGE_FAILED", MERGIFY, c["completed_at"], ticket=self.pr_row.get(pr["number"]), head=head, result="fail",
+                             evidence=c.get("html_url"), pr=pr["number"], check=need(c["name"], str), run_id=run) for pr in prs] or [
+                self._ev("mergefail:%d" % run, "MERGE_FAILED", MERGIFY, c["completed_at"], head=head, result="fail", evidence=c.get("html_url"), check=need(c["name"], str), run_id=run)]
         return [self._ev("check_run:%d" % run, "CI_RESULT", p["sender"]["login"], c["completed_at"], ticket=self.pr_row.get(prs[0]["number"]) if prs else None, head=head,
                          result=res, evidence=c.get("html_url"), check=need(c["name"], str), run_id=run)]
 
@@ -135,3 +163,20 @@ class Collector:
         who, tag = p["sender"]["login"], need(r["tag_name"], str)
         return [self._ev("release:%s:%s" % (tag, r["id"]), "RELEASE_PUBLISHED", who, r["published_at"], head=r.get("target_commitish"), result="pass", evidence=tag,
                          outside=who not in PIPELINE_ACTORS)]
+
+    def _release_check(self, p):
+        """A release check result {tag, ticket, result 'pass'|'fail', sender, checked_at} (what check_tag found for one row) -> RELEASE_CHECK_PASSED / RELEASE_CHECK_FAILED. Any other result is dropped and counted."""
+        tag, ticket, res = need(p["tag"], str), need(p["ticket"], str), p.get("result")
+        name = {"pass": "RELEASE_CHECK_PASSED", "fail": "RELEASE_CHECK_FAILED"}.get(res)
+        if name is None:
+            self.dropped.append(("release_check", "not checked"))
+            return []
+        who = p["sender"]["login"]
+        return [self._ev("release_check:%s:%s:%s" % (tag, ticket, res), name, who, p["checked_at"], ticket=ticket, result=res, evidence=tag, tag=tag, outside=who not in PIPELINE_ACTORS)]
+
+
+def release_items(check, tag, actor, when):
+    """The output of release.in_tag.check_tag -> the release_check items the Collector takes: released rows pass, not_in_tag rows fail, not_checked rows are 'not checked' (counted as dropped)."""
+    def one(ticket, res):
+        return {"event": "release_check", "delivery": "%s:%s" % (tag, ticket), "payload": {"tag": tag, "ticket": str(ticket), "result": res, "sender": {"login": actor}, "checked_at": when}}
+    return ([one(t, "pass") for t in check.get("released", [])] + [one(r["ticket"], "fail") for r in check.get("not_in_tag", [])] + [one(r["ticket"], "not checked") for r in check.get("not_checked", [])])
