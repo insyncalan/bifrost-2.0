@@ -68,6 +68,13 @@ class Facts(unittest.TestCase):
         self.assertEqual(self.check(body(test=OLD_TEST + "::T::t")).get("files_on_main"), "already on main: " + OLD_TEST)
         self.assertNotIn("files_on_main", self.check(body()))
 
+    def test_a_ticket_with_all_four_facts_good_passes_entry(self):
+        """The four facts of 1803 (lint, named tests, stamp on the exact hash, files not on main) are all good: none of them is in the failing list. The other checks of the entry (pickup, claim, queue, clash) need facts this gatherer does not read here, so they stay failing and are not part of this test."""
+        failing = self.check(body())
+        for fact in ("lint", "named_tests", "review_stamp", "files_on_main"):
+            self.assertNotIn(fact, failing)
+        self.assertEqual(entry_check.digest_lines("1803", self.got), [])
+
     def test_digest_line_for_each_blocking_fact_is_exact(self):
         want = "ENTRY BLOCKED 1803: %s not checked or failed"
         self.check(body(test="no name given"))
