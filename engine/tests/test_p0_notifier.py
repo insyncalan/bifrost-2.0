@@ -267,6 +267,54 @@ class DigestRetry(Base):
         self.assertNotIn("LeadA", [t for t, _, _ in d.sent])
 
 
+class ReadFindings(Base):
+    def _seed(self):
+        notifier.notify(self.con, FLAG, NOW, Sender(fail={"LeadA"}), deadline=DL)
+
+    def test_a_failed_digest_does_not_resend_wanda_on_retry(self):
+        self._seed()
+        bad = Sender(fail={"Jarvis"})
+        notifier.digest(self.con, NOW + 3600, bad)
+        notifier.digest(self.con, NOW + 7200, bad)
+        self.assertEqual([t for t, _, _ in bad.sent], ["Wanda"])
+
+    def test_digest_escalation_row_is_not_a_line_next_day(self):
+        self._seed()
+        notifier.digest(self.con, NOW + 3600, Sender(fail={"Jarvis"}))
+        nxt = Sender()
+        notifier.digest(self.con, NOW + 86400 + 100, nxt)
+        for _, text, _ in nxt.sent:
+            self.assertNotIn("digest digest", text)
+
+    def test_ledger_update_failure_after_send_does_not_resend(self):
+        real = self.con
+        class Con:
+            def execute(self, q, *a):
+                if q.startswith("UPDATE outbox"):
+                    raise RuntimeError("disk")
+                return real.execute(q, *a)
+        s = Sender()
+        con = Con()
+        self.assertEqual(notifier.notify(con, FLAG, NOW, s, deadline=DL)["status"], "sent")
+        self.assertEqual(notifier.notify(con, FLAG, NOW + 60, s, deadline=DL)["status"], "duplicate")
+        self.assertEqual(len(s.sent), 1)
+
+    def test_cut_alert_with_varied_text_sends_once_a_day(self):
+        calls = []
+        def run(argv, **k):
+            calls.append(argv)
+            return mock.Mock(returncode=0)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(dc, "STATE", d), \
+                mock.patch.object(dc.os.path, "exists", return_value=True), mock.patch.object(dc.subprocess, "run", side_effect=run):
+            dc.alert_jarvis("TEXT-ONE", NOW)
+            dc.alert_jarvis("TEXT-TWO different", NOW + 3600)
+        self.assertEqual(len(calls), 1)
+
+    def test_rework_deadline_is_required(self):
+        with self.assertRaises(TypeError):
+            rework.send_feature_change(self.con, "1792", "a" * 40, "WHY-Y", NOW, Sender())
+
+
 class CutAlert(Base):
     def _run(self, rc=0, exc=None, exists=True):
         calls = []

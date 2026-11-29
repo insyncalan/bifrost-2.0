@@ -21,7 +21,11 @@ def _put(con, ticket, kind, payload, key, now):
     """-> 'new' for a new row, else the status of the row that is there ('pending' or 'sent')."""
     r = con.execute("SELECT status FROM outbox WHERE idem_key = ?", (key,)).fetchone()
     ledger.outbox_put(con, ticket, kind, payload, key, now)
-    return "new" if r is None else r[0]
+    if r is None:
+        return "new"
+    if r[0] == "pending" and con.execute("SELECT 1 FROM outbox WHERE idem_key = ?", (key + ":SENT",)).fetchone():
+        return "sent"      # the send went out, only the status update failed: never send it again
+    return r[0]
 
 
 def _text(ticket, reason, deadline=None):
@@ -38,7 +42,11 @@ def _send(con, sender, to, text, key, now):
     try:
         con.execute("UPDATE outbox SET status = ?, attempts = attempts + 1, updated_ts = ? WHERE idem_key = ?", ("sent" if ok else "pending", now, key))
     except Exception:
-        pass
+        if ok:   # record the good send in its own row so the pending row is treated as sent
+            try:
+                ledger.outbox_put(con, "ledger", "NOTIFY_SENT_MARK", {"key": key}, key + ":SENT", now)
+            except Exception:
+                pass
     return ok
 
 
@@ -115,14 +123,13 @@ def digest(con, now, sender):
         return {"status": "duplicate"}
     if _send(con, sender, "Jarvis", text, key, now):
         return {"status": "sent"}
-    # a failed digest stays pending (tried again by the next call) and goes to Wanda with the failure marker
-    ok = _send(con, sender, "Wanda", f"send failed (Jarvis digest): {text}", f"{key}:ESC:Wanda", now) if _put_safe(con, key, now) else False
-    return {"status": "failed", "escalated": ["Wanda"] if ok else [], "escalation_failed": [] if ok else ["Wanda"]}
-
-
-def _put_safe(con, key, now):
+    # a failed digest stays pending (tried again by the next call); Wanda gets one escalation, kept under its own kind so no digest line is made of it
+    ekey = f"{key}:ESC:Wanda"
     try:
-        _put(con, "digest", "NOTIFY_ESCALATION", {"to": "Wanda", "reason": "digest"}, f"{key}:ESC:Wanda", now)
+        est = _put(con, "digest", "NOTIFY_DIGEST_ESC", {"to": "Wanda", "reason": "digest"}, ekey, now)
     except Exception:
-        pass
-    return True
+        est = "new"
+    if est == "sent":
+        return {"status": "failed", "escalated": ["Wanda"], "escalation_failed": []}
+    ok = _send(con, sender, "Wanda", f"send failed (Jarvis digest): {text}", ekey, now)
+    return {"status": "failed", "escalated": ["Wanda"] if ok else [], "escalation_failed": [] if ok else ["Wanda"]}

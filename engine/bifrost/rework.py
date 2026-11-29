@@ -38,7 +38,7 @@ def feature_change_needed(ticket, head_sha, why):
             {"to": ["Wanda", "Alan"], "event": "FEATURE_CHANGE_NEEDED", "ticket": ticket, "why": why})
 
 
-def send_feature_change(con, ticket, head_sha, why, now, sender, deadline=None):
+def send_feature_change(con, ticket, head_sha, why, now, sender, deadline):
     """feature_change_needed, then the notice is sent through the notifier, one message to each named person. -> {"event", "sent": {name: status}}."""
     from . import notifier
     event, notice = feature_change_needed(ticket, head_sha, why)
