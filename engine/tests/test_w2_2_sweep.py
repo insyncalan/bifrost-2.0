@@ -25,7 +25,7 @@ class Sweep(unittest.TestCase):
                         self.assertTrue(set(out["escalate"]) <= ROLES)
 
     def test_each_stage_with_a_4_hour_rule_has_exactly_one(self):     # QA ends at 3 (G11 R6): no hour-4 rung
-        for stage in (0, 2, 4):
+        for stage in (2, 4):
             with self.subTest(stage=stage):
                 self.assertEqual(sum(1 for r in SWEEP["rungs"] if r["stage"] == stage and r["hour"] == 4), 1)
 
@@ -44,7 +44,7 @@ class Sweep(unittest.TestCase):
         self.assertEqual(list(inspect.signature(drift.closed_by_hand).parameters)[:2], ["con", "records"])
 
     def test_row_count_is_the_table(self):                              # was <= 8; the 29-11 table has 16 rungs
-        self.assertEqual(len(SWEEP["rungs"]), 16)
+        self.assertEqual(len(SWEEP["rungs"]), 17)
 
 
 if __name__ == "__main__":

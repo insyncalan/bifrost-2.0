@@ -9,7 +9,7 @@ from bifrost import build_progress as bp
 ROOT = Path(__file__).resolve().parents[2]
 PATH = ROOT / "engine" / "rules" / "sweep.json"
 SWEEP = json.loads(PATH.read_text())
-STAGES = ("0", "2", "3", "4", "4R", "5")
+STAGES = ("0", "1", "2", "3", "4", "4R", "5")
 
 
 def hours(stage, sweep=SWEEP):
