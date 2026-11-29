@@ -6,10 +6,14 @@ evidence {forward_move: <source_id>, done_check: TEXT}. A forward step whose row
 With --bodies FILE (the same file as bifrost.seed_stage: JSON {"<ticket>": "<issue body>"}, the stored body of each ticket) a ticket at stage 0 may also take T03 READY_CHECK_PASSED (0 to 1), the one verdict row this tool emits: the event is
 bifrost.ready.ready_passed_event(body), the same call seed_stage makes, so its body_hash is the five-item hash of the stored body and never made up; the step is source "forward-move" with the same evidence as MERGED. A ticket with no body in FILE, or
 whose body fails bifrost.ready.ready_lint, stays refused exactly as without --bodies (exit 1, the row named with file:line, the reason, nothing written). T07, T13, T17 stay refused. Without --bodies nothing changes.
+--skip-ready-lint (opt-in, off by default; only for tickets already merged under the old ledger; needs --bodies and --done-check, else exit 2): the lint verdict is not required, but the body must still be in FILE and have a five-item section, because body_hash is
+bifrost.ready.five_items_hash of it (the same call ready_passed_event makes). The ready event's evidence then adds ready_lint_skipped: [the lint codes the body fails] (no key when it passes). A body with no `## Five items` section (five_items_hash is None)
+takes body_hash = whole_body_hash(body), the sha256 hexdigest of the WHOLE stored body (utf-8), and its evidence adds hash_basis "no five-item section; whole-body hash" (coordinator ruling (a), 29-11 18:11); a body with a section has no hash_basis key.
 Each step is one ledger.submit: source "back-move" (backward rows) or "forward-move" (MERGED), source_id <ticket>:<STEP>:<ts>, so a repeat is a duplicate. Default: a dry run on a COPY. --apply first replays the plan on a copy and writes only if the copy ends at the target.
-  python3 -m bifrost.back_move --db ledger.sqlite --ts SECONDS --ticket ID --to 0|1|2|3|4|4R|5|6 [--done-check TEXT] [--bodies FILE] [--apply]      (from engine/)
+  python3 -m bifrost.back_move --db ledger.sqlite --ts SECONDS --ticket ID --to 0|1|2|3|4|4R|5|6 [--done-check TEXT] [--bodies FILE [--skip-ready-lint]] [--apply]      (from engine/)
 Exit: 0 done or nothing to do, 1 refused (no legal path, a step not accepted, or the copy does not end at the target), 2 bad input or not checked (no ticket, no db, no --done-check for a forward target, engine failure). Standard library only."""
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -29,6 +33,7 @@ VERDICTS = {                         # rows with no guard in the table that stil
     "READY_CHECK_PASSED": "a ready-check verdict: the event must carry body_hash (bifrost/ready.py:42, effect lock five_item_hash)",
 }
 FWD_SOURCE = "forward-move"
+WHOLE_BODY_BASIS = "no five-item section; whole-body hash"
 FWD_TARGETS = ("2", "3", "4", "4R", "5", "6")     # every target but 0 and 1 needs --done-check; one the table cannot reach from here is refused with the blocking row
 SOURCE, ACTOR, ROLE = "back-move", "back-move", "Dum-E"      # Dum-E is the one ledger writer (ledger.QA_RESULT_ROLES); the actor names this tool
 RULES = Path(__file__).resolve().parent.parent.parent / "rules" / "transitions.json"
@@ -116,14 +121,28 @@ def blockers(rules, frm, to):
     return out
 
 
-def _replay(con, ticket, steps, ts, done_check=None, body=None):
+def whole_body_hash(body):
+    """sha256 hexdigest (utf-8) of the whole stored body: the body_hash of a body with no five-item section (same family and encoding as ready.five_items_hash, which stays unchanged)."""
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def _replay(con, ticket, steps, ts, done_check=None, body=None, skip_lint=False):
     """Submit each step. -> (lines, ok). Stops at the first step that is not accepted."""
     lines = []
     for before, ev, after in steps:
         sid = "%s:%s:%d" % (ticket, ev, ts)
         fwd = ev in FORWARD_EVENTS or ev == "READY_CHECK_PASSED"
         evidence = {"forward_move": sid, "done_check": done_check} if fwd else {"back_move": sid}
-        event = ready.ready_passed_event(body, evidence=evidence) if ev == "READY_CHECK_PASSED" else {"type": ev, "evidence": evidence}      # the seed_stage call: body_hash from the stored body
+        if ev == "READY_CHECK_PASSED" and skip_lint:
+            codes = ready.ready_lint(body)[2]
+            if codes:
+                evidence = {**evidence, "ready_lint_skipped": codes}      # the skip is visible in the ledger; a passing body carries no such key
+        if ev == "READY_CHECK_PASSED" and skip_lint and ready.five_items_hash(body) is None:
+            evidence = {**evidence, "hash_basis": WHOLE_BODY_BASIS}
+            event = ready.ready_passed_event(body, evidence=evidence)
+            event["body_hash"] = whole_body_hash(body)      # no section: the hash of the whole stored body, said so in the evidence
+        else:
+            event = ready.ready_passed_event(body, evidence=evidence) if ev == "READY_CHECK_PASSED" else {"type": ev, "evidence": evidence}      # the seed_stage call: body_hash from the stored body
         env = {"ticket": ticket, "source": FWD_SOURCE if fwd else SOURCE, "source_id": sid, "event": event, "actor": ACTOR, "role": ROLE, "ts": ts}
         got = ledger.submit(con, env, now=ts)
         now = (ledger.load_state(con, ticket) or {}).get("state")
@@ -139,12 +158,14 @@ def _copy_open(path, d):
     return db.migrate(db.connect(copy))
 
 
-def run(path, ts, ticket, to, apply=False, done_check=None, bodies=None):
+def run(path, ts, ticket, to, apply=False, done_check=None, bodies=None, skip_lint=False):
     """-> (exit code, output lines)."""
     if to in FWD_TARGETS and not (isinstance(done_check, str) and done_check.strip()):
         return 2, ["not checked: a forward target (--to %s) needs --done-check TEXT (the done-check comment id or time)" % to]
     if to not in ("0", "1") + FWD_TARGETS or isinstance(ts, bool) or not isinstance(ts, int) or ts <= 0 or not ticket or not os.path.isfile(path):
         return 2, ["not checked: needs an existing --db, --ts whole seconds above 0, a ticket and --to 0, 1, 2, 3, 4, 4R, 5 or 6"]
+    if skip_lint and (bodies is None or not (isinstance(done_check, str) and done_check.strip())):
+        return 2, ["not checked: --skip-ready-lint needs --bodies FILE and --done-check TEXT"]
     try:
         with tempfile.TemporaryDirectory() as d:
             con = _copy_open(path, d)
@@ -161,7 +182,7 @@ def run(path, ts, ticket, to, apply=False, done_check=None, bodies=None):
                         why = "no stored body for %s in --bodies, so no body_hash: the ready check is not made up" % ticket
                     else:
                         ok_lint, _n, codes = ready.ready_lint(body)
-                        if not ok_lint:
+                        if not ok_lint and not skip_lint:
                             why = "the stored body of %s fails the ready lint (%s)" % (ticket, ", ".join(codes))
                     if why:
                         return 1, blockers(rules, st["state"], to) + ["refused: %s (the ticket was not touched)" % why]
@@ -171,7 +192,7 @@ def run(path, ts, ticket, to, apply=False, done_check=None, bodies=None):
                     return 1, blockers(rules, st["state"], to) + ["refused: no legal path from %s to %s with %s in the transition table (the ticket was not touched)" % (st["state"], to, ", ".join(BACK_EVENTS + FORWARD_EVENTS))]
                 if not steps:
                     return 0, ["%s already at %s: nothing to do" % (ticket, to)]
-                lines, ok = _replay(con, ticket, steps, ts, done_check, body)
+                lines, ok = _replay(con, ticket, steps, ts, done_check, body, skip_lint)
                 end = (ledger.load_state(con, ticket) or {}).get("state")
             finally:
                 con.close()
@@ -181,7 +202,7 @@ def run(path, ts, ticket, to, apply=False, done_check=None, bodies=None):
             return 0, lines + ["dry run %s: %d step(s), the copy ends at %s; the db was not touched (add --apply)" % (ticket, len(steps), to)]
         con = db.migrate(db.connect(path))
         try:
-            lines, ok = _replay(con, ticket, steps, ts, done_check, body)
+            lines, ok = _replay(con, ticket, steps, ts, done_check, body, skip_lint)
             end = (ledger.load_state(con, ticket) or {}).get("state")
         finally:
             con.close()
@@ -200,6 +221,7 @@ def main(argv=None):
     ap.add_argument("--to", required=True)
     ap.add_argument("--done-check", default=None, help="forward targets only: the done-check reference (comment id or time) written into the evidence")
     ap.add_argument("--bodies", default=None, help="JSON {ticket: issue body}, the seed_stage bodies file: lets a ticket at stage 0 take READY_CHECK_PASSED from its stored body")
+    ap.add_argument("--skip-ready-lint", action="store_true", help="only for tickets already merged under the old ledger; needs --bodies and --done-check. The lint verdict is not required; body_hash is the five-item hash of the stored body, or, when it has no five-item section, the sha256 of the WHOLE stored body with evidence hash_basis 'no five-item section; whole-body hash'")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
     try:
@@ -218,7 +240,7 @@ def main(argv=None):
             return 2
     worst = 0
     for t in [x.strip() for x in a.ticket.split(",") if x.strip()] or [a.ticket]:      # --ticket 1485,1534: one run per ticket, each on its own copy; the exit code is the worst (2 over 1 over 0)
-        code, lines = run(a.db, ts, t, a.to, apply=a.apply, done_check=a.done_check, bodies=bodies)
+        code, lines = run(a.db, ts, t, a.to, apply=a.apply, done_check=a.done_check, bodies=bodies, skip_lint=a.skip_ready_lint)
         for ln in lines:
             print(ln, file=sys.stderr if code == 2 else sys.stdout)
         worst = max(worst, code)
