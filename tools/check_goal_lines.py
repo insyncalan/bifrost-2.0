@@ -5,7 +5,7 @@ r"""W10-2, the builder-goal check: lists every goal line of docs/builder-goals.m
 Columns are found by header name (any order, extra columns allowed; a header may carry more after the name): "Seat", "Claude Code", "Goal line", "Done when" and "Turn cap".
 A row FAILS when: the seat appears twice (case ignored); a cell is empty or a placeholder; the version is not like 2.1.325 (or "any"); the goal line, with its backticks removed, does not start with "/goal ",
 is not one line of at most 300 characters, or does not say "stop after N turns" with N the same whole number as the Turn cap cell (1 to 200); the Done-when cell holds no command in backticks and no
-word "exits 0", "MERGED", "merged" or "passes" to name the end. The file must also say that the goal is TYPED in the session and that a relayed message does not set it.
+word "exits 0", "MERGED", "merged" or "passes" to name the end. A path in a backticked Done-when command like tools/x.py must exist when its first folder is one of this repository's folders (paths into other repositories, such as dev/..., are NOT checked here). The file must also say that the goal is TYPED in the session and that a relayed message does not set it.
 Output: one "goal <seat> (<version>): <goal line>" line per good row, then "FAIL <seat>: <what is wrong>" lines.
 Exit 0: all rows good. Exit 1: at least one FAIL. Exit 2: the file cannot be read or holds no goals table (not checked is never a pass).
 LIMIT: it checks the written lines only. That /goal exists on a given Claude Code version, and that a line was typed into the session, are NOT checked."""
@@ -20,6 +20,8 @@ STOP = re.compile(r"stop after (\d+) turns?\b", re.I)
 END = re.compile(r"exits? 0|\bmerged\b|\bpasses\b", re.I)
 DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "builder-goals.md")
 MAX_LINE = 300
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOL_PATH = re.compile(r"(?<![\w/.~-])((?:[\w.-]+/)+[\w.-]+\.(?:py|mjs|sh))\b")
 
 
 def cells(line):
@@ -38,6 +40,16 @@ def column_of(header):
             if key not in found and re.match(re.escape(key) + r"\b", h):
                 found[key] = i
     return found
+
+
+def missing_paths(done, root=ROOT):
+    """tool paths in the backticked commands of a Done-when cell whose first folder is in this repository but whose file is not"""
+    out = []
+    for cmd in re.findall(r"`([^`]*)`", done):
+        for path in TOOL_PATH.findall(cmd):
+            if os.path.isdir(os.path.join(root, path.split("/")[0])) and not os.path.isfile(os.path.join(root, path)):
+                out.append(path)
+    return out
 
 
 def check(text):
@@ -90,6 +102,8 @@ def check(text):
             done = c[col["done when"]]
             if "`" not in done or not END.search(done):
                 errs.append("the Done-when cell names no command in backticks and no end (exits 0, merged, passes)")
+        if "done when" in col:
+            errs += ["the Done-when command path %s does not exist" % p for p in missing_paths(c[col["done when"]])]
         if errs:
             bad += ["%s: %s" % (name, e) for e in errs]
         else:
