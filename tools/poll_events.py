@@ -19,15 +19,20 @@ from bifrost.collector import Collector  # noqa: E402
 
 
 def dume_fetch(requester):
-    """fetch(repo, etag, page) -> the events.list detail dict, or None when the op did not finish ok."""
+    """fetch(repo, etag, page[, per_page]) -> the events.list detail dict, or None when the op did not finish ok. per_page (1-100, the op default is 30) is sent only when given. The real client never raises: an
+    over-size page comes back as status 'failed' with 'page too large' in detail.error; that is handed on as {"status": 413, ...} so the poller steps down. The real op's per_page field is NOT live yet (NOT CHECKED)."""
     sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
     import dume_client
 
-    def fetch(repo, etag, page):
+    def fetch(repo, etag, page, per_page=None):
         payload = {"repo": repo, "page": page}
+        if per_page is not None:
+            payload["per_page"] = per_page
         if etag:
             payload["etag"] = etag
-        res = dume_client.send("events.list", repo, "", payload, requester, poller.dume_key("poll", repo, etag or "-", page) + ":%d" % int(time.time()))
+        res = dume_client.send("events.list", repo, "", payload, requester, poller.dume_key("poll", repo, etag or "-", page, *(() if per_page is None else (per_page,))) + ":%d" % int(time.time()))
+        if poller.too_large(res):
+            return {"status": 413, "detail": res.get("detail")}
         return res.get("detail") if dume_client.ok(res) and isinstance(res.get("detail"), dict) else None
     return fetch
 
