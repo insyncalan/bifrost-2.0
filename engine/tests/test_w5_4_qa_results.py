@@ -160,7 +160,7 @@ class Wired(unittest.TestCase):
             self.addCleanup(shutil.rmtree, d)
             path = os.path.join(d, "l.db")
             con = db.migrate(db.connect(path))
-            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"},
+            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"},
                                    {"type": "BUILD_EXIT_CHECKED", "result": "pass", "head": H}), 1):
                 self.assertEqual(ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": "s%d" % i, "event": e, "actor": "dume", "role": "Dum-E", "ts": i})["status"], "accepted")
             con.close()

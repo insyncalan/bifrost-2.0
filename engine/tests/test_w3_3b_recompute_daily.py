@@ -19,6 +19,8 @@ BAD = json.dumps({"state": "2", "work": "active", "done_check_failed": False})
 
 
 def env(t, sid, typ, ts=1000, **extra):
+    if typ == "READY_CHECK_PASSED":
+        extra.setdefault("body_hash", "h0")      # the writer refuses a ready event with no hash
     return {"ticket": t, "source": "gh", "source_id": sid, "event": {"type": typ, **extra}, "actor": "builder-login", "role": "Builder", "ts": ts}
 
 

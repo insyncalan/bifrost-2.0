@@ -75,7 +75,7 @@ class RunToVerdict(unittest.TestCase):
     def ledger(self, head):
         path = os.path.join(self.tmp, "ledger.db")
         con = db.migrate(db.connect(path))
-        for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"},
+        for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"},
                                {"type": "BUILD_EXIT_CHECKED", "result": "pass", "head": head}), 1):
             env = {"ticket": TICKET, "source": "gh", "source_id": "s%d" % i, "event": e, "actor": "dume", "role": "Dum-E", "ts": i}
             self.assertEqual(ledger.submit(con, env)["status"], "accepted")

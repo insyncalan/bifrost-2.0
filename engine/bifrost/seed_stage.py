@@ -11,7 +11,7 @@ ledger and counted, nothing is written; `--apply` writes, and only if the whole 
 Usage: python3 -m bifrost.seed_stage --db ledger.sqlite --items items.json --ts N [--prs prs.json] [--bodies bodies.json] [--lint lint.json] [--skip T1,T2] [--apply].
 items.json = the stored project read (a list of items, or the Dum-E file whose "body" holds that list); prs.json = {"<ticket>": {"draft": true|false}}; bodies.json = {"<ticket>": "<issue body>"}.
 lint.json = {"<ticket>": {"pass": true|false, "codes": ["L8"], "stamp": "current"|"stale"|"none"}}: the board lint verdict, made on the tower by gates/ticket_lint.py (pass = L7+L8 pass; stamp current = the last REVIEW APPROVE stamp, in the body or a comment, matches the current hash). L7/L8 are not in this repo; a missing or malformed verdict keeps the ticket at 0 Backlog.
-Exit 0 = ok, 1 = a move was refused by the engine (nothing written), 2 = bad input or nothing written."""
+Exit 0 = ok, 1 = a move was refused by the engine (nothing written), or a ticket was 'not checked: no body, no hash' (listed in not_checked; the other tickets are still moved), 2 = bad input or nothing written."""
 import argparse
 import json
 import sqlite3
@@ -32,6 +32,7 @@ CHAIN = {                  # the events that walk a ticket from 0 Backlog up to 
 READY_NAMES = ("1 Not started", "1 Ready for Build")      # the old board name and the live one (rules/transitions.json); both need the same proof
 DIRECT = {"6 Merge ready": 4, "7 Merged": 5, "8 Released": 6,      # the old board names
           "2 Build": 2, "3 QA": 3, "4 Ready to Merge": 4, "5 Merged": 5, "6 Released": 6}      # the live names = the stage list of rules/transitions.json
+NO_HASH = "not checked: no body, no hash"      # a ticket whose chain has a READY_CHECK_PASSED step needs a stored body with a five-item section: the event carries its hash, never none (ledger.py refuses a hashless one)
 STAMPS = ("current", "stale", "none")
 PASSES = ("BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED")      # these two rows are taken only with result pass
 
@@ -106,6 +107,9 @@ def plan(con, items, prs, bodies, skip=(), lint=None):
         else:
             status = items[t].get("status") or ""
             to, why = target(t, status, prs, bodies, lint)
+            b = bodies.get(t)
+            if to and not (isinstance(b, str) and ready.five_items_hash(b)):
+                to, why = None, NO_HASH + " (%s: every step chain starts with READY_CHECK_PASSED, which records the five-item hash of the stored body)" % status
             (moves.append((t, to, status)) if to else kept.append((t, why)))
     return moves, kept, refused
 
@@ -167,16 +171,17 @@ def main(argv=None):
     except (OSError, ValueError, sqlite3.Error) as e:
         print(json.dumps({"applied": False, "problems": [f"input: {type(e).__name__}: {e}"]}))
         return 2
-    report = {"moves": len(moves), "kept": kept, "not_at_backlog": refused, "dry_run": dry}
+    not_checked = [(t, why) for t, why in kept if why.startswith(NO_HASH)]
+    report = {"moves": len(moves), "kept": kept, "not_checked": not_checked, "not_at_backlog": refused, "dry_run": dry}
     if dry["refused"]:
         print(json.dumps(dict(report, applied=False, problems=["the engine refused a step: nothing written"]), sort_keys=True))
         return 1
     if not n.apply:
         print(json.dumps(dict(report, applied=False), sort_keys=True))
-        return 0
+        return 1 if not_checked else 0
     out = run(db.migrate(db.connect(n.db)), moves, n.ts, bodies)
     print(json.dumps(dict(report, applied=True, written=out), sort_keys=True))
-    return 0 if not out["refused"] else 1
+    return 0 if not out["refused"] and not not_checked else 1
 
 
 if __name__ == "__main__":

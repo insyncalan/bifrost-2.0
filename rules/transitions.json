@@ -560,6 +560,20 @@
     "record": true
    },
    "design": "QA log line: a check result on one head (design l.135, l.152; original design l.295)"
+  },
+  {
+   "id": "T39",
+   "from": [
+    "1"
+   ],
+   "event": "READY_CHECK_PASSED",
+   "when": {},
+   "ctx": {},
+   "to": "=",
+   "effect": {
+    "lock": "five_item_hash"
+   },
+   "design": "Stage-1 re-derive: a second ready event that records the real five-item hash of a ticket whose ready event had none; the state stays 1 (not BODY_CHANGED)"
   }
  ]
 }

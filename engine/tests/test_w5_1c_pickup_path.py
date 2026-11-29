@@ -64,7 +64,7 @@ class Tool(unittest.TestCase):
         self.path = os.path.join(self.d, "l.db")
         con = db.migrate(db.connect(self.path))
         for t in ("1388", "1389", "1500"):
-            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}), 1):
+            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}), 1):
                 assert ledger.submit(con, {"ticket": t, "source": "gh", "source_id": "%s-%d" % (t, i), "event": e, "actor": "dume", "role": "Dum-E", "ts": i})["status"] == "accepted"
         ledger.submit(con, {"ticket": "1500", "source": "gh", "source_id": "1500-3", "event": {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}, "actor": "dume", "role": "Dum-E", "ts": 3})
         con.close()
@@ -173,9 +173,9 @@ class Tool(unittest.TestCase):
         self.assertTrue(any(x["check"] == "claim" and x["why"].startswith("not checked") for x in c["failing"]))
         self.assertEqual(self.sent, [])
 
-    def test_no_override_and_no_ready_check_is_not_checked(self):
+    def test_no_override_takes_the_hash_the_ledger_recorded_and_a_mismatch_fails(self):      # the setUp ready event carries "h0" (a hashless one is refused by the writer)
         out = self.run_tool(ready_hash=None)
-        self.assertIsNone(out["rows"][0]["facts"]["five_hash"]["ready"])
+        self.assertEqual(out["rows"][0]["facts"]["five_hash"]["ready"], "h0")
         self.assertEqual(out["rows"][0]["check"]["result"], "fail")
 
     def test_a_ticket_not_in_stage_1_is_skipped_and_nothing_is_written(self):
@@ -207,6 +207,12 @@ class ReadyFromLedger(unittest.TestCase):
 
     def ev(self, t, e):
         self.n += 1
+        if e["type"] == "READY_CHECK_PASSED" and not e.get("body_hash"):      # a LEGACY row (the seed wrote 39 such): the writer refuses it now, so it is put in the log by hand, only to test the readers
+            seq = ledger.last_seq(self.con, t) + 1
+            self.con.execute("INSERT INTO event_log (ticket, seq, event_id, source, source_id, kind, body, actor, role, ts, time_dubai, content_sha, writer) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                             (t, seq, "legacy:%s-%d" % (t, self.n), "legacy", "%s-%d" % (t, self.n), "READY_CHECK_PASSED", json.dumps(e), "dume", "Dum-E", self.n, "x", "x", "Dum-E"))
+            self.con.execute("INSERT OR REPLACE INTO ticket_state (ticket, seq, stage, sub_state, work_state, state, since) VALUES (?,?,1,NULL,'active',?,?)", (t, seq, json.dumps({"state": "1", "work": "active", "done_check_failed": False}), self.n))      # the ticket is at stage 1 as the seed left it
+            return
         got = ledger.submit(self.con, {"ticket": t, "source": "gh", "source_id": "%s-%d" % (t, self.n), "event": e, "actor": "dume", "role": "Dum-E", "ts": self.n})
         self.assertEqual(got["status"], "accepted", got)
 

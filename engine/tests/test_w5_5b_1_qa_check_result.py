@@ -23,7 +23,7 @@ def env(ev, sid, ts, role="Dum-E", ticket="T1"):
 class QaCheckResult(unittest.TestCase):
     def ticket_in(self, stage_events):
         con = db.migrate(db.connect())
-        evs = [{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}] + stage_events
+        evs = [{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}] + stage_events
         for i, e in enumerate(evs, 1):
             self.assertEqual(ledger.submit(con, env(e, "s%d" % i, i))["status"], "accepted")
         return con

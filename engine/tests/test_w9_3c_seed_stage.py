@@ -15,7 +15,7 @@ ROWS = [{"ticket": str(t), "title": f"row {t}", "old_merged": t == 109} for t in
 STATUS = {"101": "8 Released", "102": "7 Merged", "103": "6 Merge ready", "104": "3 PR open", "105": "3 PR open", "106": "1 Not started", "107": "1 Not started", "108": "0 Ticket review", "109": "7 Merged"}
 ITEMS = [{"type": "Issue", "content": {"number": int(t), "type": "Issue", "repository": "insyncalan/clark-plan"}, "status": s} for t, s in STATUS.items()]
 PRS = {"104": {"draft": True}, "105": {"draft": False}}
-BODIES = {"106": GOOD, "107": BAD}
+BODIES = {"101": GOOD, "102": GOOD, "103": GOOD, "104": GOOD, "105": GOOD, "106": GOOD, "107": BAD}      # every ticket that takes a ready step needs its stored body: the ready event carries its hash (no body = not checked)
 LINT = {"106": {"pass": True, "codes": [], "stamp": "current"}, "107": {"pass": True, "codes": [], "stamp": "current"}}      # the board lint verdict file (made on the tower, not here)
 WANT = {"101": 6, "102": 5, "103": 4, "104": 2, "105": 3, "106": 1, "107": 0, "108": 0, "109": 0}
 

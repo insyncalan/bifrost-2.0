@@ -5,7 +5,7 @@ import unittest
 from bifrost import db, drift, ledger
 
 STREAM = [{"ticket": "T1", "source": "gh", "source_id": str(i), "event": {"type": t, **x}, "actor": "login", "role": "Builder", "ts": 1000 + i}
-          for i, (t, x) in enumerate([("TICKET_CREATED", {}), ("READY_CHECK_PASSED", {})], 1)]
+          for i, (t, x) in enumerate([("TICKET_CREATED", {}), ("READY_CHECK_PASSED", {"body_hash": "h0"})], 1)]
 
 
 class Drift(unittest.TestCase):

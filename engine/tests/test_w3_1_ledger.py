@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def env(t, sid, typ, ts=1000, **extra):
+    if typ == "READY_CHECK_PASSED":
+        extra.setdefault("body_hash", "h0")      # the writer refuses a ready event with no hash
     ev = {"type": typ, **extra}
     return {"ticket": t, "source": "gh", "source_id": sid, "event": ev, "actor": "builder-login", "role": "Builder", "ts": ts}
 

@@ -26,7 +26,7 @@ class Job(unittest.TestCase):
         self.db = os.path.join(self.d.name, "l.db")
         con = db.migrate(db.connect(self.db))
         for t in ("1", "2", "3"):
-            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}), 1):
+            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}), 1):
                 ledger.submit(con, env(e, "%s-%d" % (t, i), i, t))
         con.close()
         self.board = os.path.join(self.d.name, "board.json")

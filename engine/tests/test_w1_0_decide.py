@@ -6,7 +6,7 @@ from unittest import mock
 
 from bifrost import decide as d
 
-STREAM = [{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}, {"type": "NOPE"}, {"type": "HOLD_SET", "actor": "x", "reason": "r"}]
+STREAM = [{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, {"type": "NOPE"}, {"type": "HOLD_SET", "actor": "x", "reason": "r"}]
 
 
 class Decide(unittest.TestCase):

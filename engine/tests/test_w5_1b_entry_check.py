@@ -68,7 +68,7 @@ class Checks(unittest.TestCase):
 class Event(unittest.TestCase):
     def submit_all(self, ev):
         con = db.migrate(db.connect())
-        for i, x in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED"}, ev), 1):
+        for i, x in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, ev), 1):
             out = ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": str(i), "event": x, "actor": "dume", "role": "Engine", "ts": i})
             self.assertEqual(out["status"], "accepted", out)
         return con
