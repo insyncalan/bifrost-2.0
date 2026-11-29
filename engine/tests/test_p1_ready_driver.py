@@ -73,7 +73,7 @@ class Jobs(unittest.TestCase):
         self.assertEqual(rep["moves"], [])
         self.assertEqual(sorted(x["ticket"] for x in rep["not_checked"]), ["10", "9"])
 
-    def test_other_stages_are_not_looked_at(self):
+    def test_a_ticket_past_stage_1_gets_no_job(self):
         rep = ready_driver.drive({"11": t(2, BAD), "12": t(3, BAD)}, now=0, live=False)
         self.assertEqual((rep["jobs"], rep["moves"], rep["not_checked"]), ([], [], []))
 
