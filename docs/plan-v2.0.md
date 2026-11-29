@@ -56,7 +56,7 @@ Rows:
 - [x] W5-1b The ENTRY check producer (BUILD_ENTRY_CHECKED): there is none in main. Not yet built; owner to be named by Jarvis. Done = a test: the entry check emits BUILD_ENTRY_CHECKED with the same evidence fields. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w5_1b_entry_check Ran 13 OK + #461 follow-up
 - [x] W5-2 Exit check: a script checks that the named tests are in the diff (no run on the base sha).
 - [x] W5-3 QA: drop RISK_RAISED and the Mac row from the QA checks; Mac stays a release-stage note.
-- [ ] W5-4 Finish the P6 items still false by name from docs/p6-qa/done.json (mapper, wiring script, results reader); count not measured.
+- [x] W5-4 Finish the P6 items still false by name from docs/p6-qa/done.json (mapper, wiring script, results reader); count not measured. TICKED 29-11 on main 6682f4a4: mapper, wiring and results reader are on main (engine/bifrost/qa_results.py, qa_glue.py, tools/qa_submit.py; #480 made QA_PASSED wait for the read in both callers of qa.verdict); engine/tests/test_w5_4_qa_results.py 10 OK, whole engine suite 434 OK on the #480 head (run by Parker, xstate 5.33.4). The old P6 done.json names tests (test_p6_qa) that are not on main and was not used.
 - [ ] W5-5 QA runs on the dedicated QA Server under Hawkeye (build and operate); server details not measured here.
 - [x] W5-6 A Bifrost copy of the test-honesty script that reads engine/tests/*.py (the clark script reads tests/*.py, so it passes vacuously on Bifrost PRs; found by QA on #396); one test that a deleted test is caught (added 28-11 17:2x, Wanda).
 Done: pre-CI and QA decide one fixture PR (one pass, one QA_FAILED regression), and the fixture PR's QA runs on the QA Server with one command (command: not measured here, written when W5-5 is built).
@@ -82,7 +82,7 @@ Order: W7-1, W7-2, W7-3.
 ## W8 Board and panel (size S, beside the critical path)
 Goal: the ticket panel is the event list of the ticket. readapi.py (621), views_build (401), views_check (155), views_sidebyside (79) and facts_build (88) are read-only references.
 Rows:
-- [ ] W8-1 Panel = the event list of the ticket (event, head, result, time); do not rebuild the old sections; finish the open P10 items only if they are on that list.
+- [x] W8-1 Panel = the event list of the ticket (event, head, result, time); do not rebuild the old sections; finish the open P10 items only if they are on that list. TICKED 29-11 on main 6682f4a4: engine/tests/test_w8_1_panel_events.py 3 OK (a four-event ticket shows exactly those four rows in order, each with event, head, result and time; no events, same time and a malformed event; a path is read-only). The P10 open-items list was not given, so none is claimed.
 - [x] W8-2 Delete the old panel sections in views_build.py (SECTIONS, _sections, _lines, _moves, _work_changes, _event_lines, _res, _name and what only they use) once W8-1 is merged; list in the PR body (proposed by Stark, accepted 28-11 17:4x). TICKED 28-11 22:48 as MET (moot) on Hawkeye 22:45: main 89e073b has no views_build.py or old panel sections; panel is engine/bifrost/panel.py (W8-1 #413).
 Done: views_check on the new ledger prints no difference (exists).
 Order: W8-1, W8-2.
