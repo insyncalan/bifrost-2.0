@@ -1,13 +1,14 @@
 """W9-3c: put the cutover tickets at their TRUE stage. The cutover (W9-3) wrote every Active Sprint row at 0 Backlog and refuses a second --apply, so this is a separate command that adds events to
 those existing tickets. Each step is an event the transitions list allows (rules/transitions.json), sent through ledger.submit, so the engine decides every move and refuses an illegal one.
 The true stage is the board Status of the stored project read (Dum-E: dume body project.items.3), mapped old -> new:
-  0 Ticket review -> stays 0 Backlog.   1 Not started -> 1 Ready for Build ONLY if the ticket body passes the ready lint (ready.py), else stays 0 Backlog.
+  0 Ticket review -> stays 0 Backlog.   1 Not started -> 1 Ready for Build ONLY if the ticket body passes the ready lint (ready.py) AND the board lint verdict (--lint, L7+L8) passes AND its REVIEW stamp is current, else stays 0 Backlog.
   3 PR open -> 2 Build when the PR is a draft, 3 QA when it is open and not a draft (the PR state comes from --prs; no PR fact = stays 0 Backlog).
   6 Merge ready -> 4 Ready to Merge.   7 Merged -> 5 Merged.   8 Released -> 6 Released.   The rows the old ledger had merged (old_merged in their TICKET_CREATED) stay at 0 Backlog (ruled 28-11).
 Anything that cannot be proved from a fact stays at 0 Backlog and is LISTED with its reason. A ticket whose stage is not 0 Backlog is refused. Dry run is the default: the moves are tried on a COPY of the
 ledger and counted, nothing is written; `--apply` writes, and only if the whole dry run was accepted.
-Usage: python3 -m bifrost.seed_stage --db ledger.sqlite --items items.json --ts N [--prs prs.json] [--bodies bodies.json] [--skip T1,T2] [--apply].
+Usage: python3 -m bifrost.seed_stage --db ledger.sqlite --items items.json --ts N [--prs prs.json] [--bodies bodies.json] [--lint lint.json] [--skip T1,T2] [--apply].
 items.json = the stored project read (a list of items, or the Dum-E file whose "body" holds that list); prs.json = {"<ticket>": {"draft": true|false}}; bodies.json = {"<ticket>": "<issue body>"}.
+lint.json = {"<ticket>": {"pass": true|false, "codes": ["L8"], "stamp": "current"|"stale"|"none"}}: the board lint verdict, made on the tower by gates/ticket_lint.py (pass = L7+L8 pass; stamp current = the last REVIEW APPROVE stamp, in the body or a comment, matches the current hash). L7/L8 are not in this repo; a missing or malformed verdict keeps the ticket at 0 Backlog.
 Exit 0 = ok, 1 = a move was refused by the engine (nothing written), 2 = bad input or nothing written."""
 import argparse
 import json
@@ -26,6 +27,7 @@ CHAIN = {                  # the events that walk a ticket from 0 Backlog up to 
     5: ("READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED", "QA_PASSED", "MERGED"),
     6: ("READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED", "QA_PASSED", "MERGED", "RELEASE_CHECK_PASSED"),
 }
+STAMPS = ("current", "stale", "none")
 PASSES = ("BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED")      # these two rows are taken only with result pass
 
 
@@ -46,7 +48,7 @@ def load_items(raw):
     return out
 
 
-def target(ticket, status, prs, bodies):
+def target(ticket, status, prs, bodies, lint=None):
     """-> (stage, why). stage None = it stays at 0 Backlog and `why` says what is missing."""
     if status == "0 Ticket review":
         return None, "board status 0 Ticket review: stays in Backlog"
@@ -55,7 +57,19 @@ def target(ticket, status, prs, bodies):
         if not isinstance(body, str):
             return None, "1 Not started: no ticket body given, the ready lint was not run"
         ok, _cases, codes = ready.ready_lint(body)
-        return (1, "") if ok else (None, "1 Not started: the ready lint fails (" + ", ".join(codes) + ")")
+        if not ok:
+            return None, "1 Not started: the ready lint fails (" + ", ".join(codes) + ")"
+        v = (lint or {}).get(ticket)
+        if not isinstance(v, dict) or not isinstance(v.get("pass"), bool) or v.get("stamp") not in STAMPS:
+            return None, "1 Not started: no board lint verdict given (or it is malformed)"
+        if not v["pass"]:
+            c = v.get("codes")
+            return None, "1 Not started: the board lint fails (" + ", ".join(str(x) for x in c if isinstance(x, str)) + ")" if isinstance(c, list) else "1 Not started: the board lint fails"
+        if v["stamp"] == "none":
+            return None, "1 Not started: no REVIEW stamp"
+        if v["stamp"] == "stale":
+            return None, "1 Not started: the REVIEW stamp is stale (the body changed after it)"
+        return 1, ""
     if status == "3 PR open":
         pr = prs.get(ticket)
         if not isinstance(pr, dict) or not isinstance(pr.get("draft"), bool):
@@ -70,7 +84,7 @@ def target(ticket, status, prs, bodies):
     return None, f"board status {status!r} has no stage"
 
 
-def plan(con, items, prs, bodies, skip=()):
+def plan(con, items, prs, bodies, skip=(), lint=None):
     """-> (moves, kept, refused): moves = [(ticket, stage, status)], kept = [(ticket, reason)] stays at Backlog, refused = [(ticket, reason)] not at Backlog."""
     moves, kept, refused = [], [], []
     old_merged = set()
@@ -90,7 +104,7 @@ def plan(con, items, prs, bodies, skip=()):
             kept.append((t, "no row on the board read"))
         else:
             status = items[t].get("status") or ""
-            to, why = target(t, status, prs, bodies)
+            to, why = target(t, status, prs, bodies, lint)
             (moves.append((t, to, status)) if to else kept.append((t, why)))
     return moves, kept, refused
 
@@ -136,6 +150,7 @@ def main(argv=None):
     a.add_argument("--ts", type=int, required=True)
     a.add_argument("--prs")
     a.add_argument("--bodies")
+    a.add_argument("--lint", help="board lint verdicts {ticket: {pass, codes, stamp}} made on the tower")
     a.add_argument("--skip", default="", help="tickets to leave at Backlog, comma separated")
     a.add_argument("--apply", action="store_true")
     n = a.parse_args(argv)
@@ -143,8 +158,9 @@ def main(argv=None):
         items = load_items(json.load(open(n.items)))
         prs = json.load(open(n.prs)) if n.prs else {}
         bodies = json.load(open(n.bodies)) if n.bodies else {}
+        lint = json.load(open(n.lint)) if n.lint else {}
         look = _copy(n.db)
-        moves, kept, refused = plan(look, items, prs, bodies, {x.strip() for x in n.skip.split(",") if x.strip()})
+        moves, kept, refused = plan(look, items, prs, bodies, {x.strip() for x in n.skip.split(",") if x.strip()}, lint)
         dry = run(look, moves, n.ts)
     except (OSError, ValueError, sqlite3.Error) as e:
         print(json.dumps({"applied": False, "problems": [f"input: {type(e).__name__}: {e}"]}))
