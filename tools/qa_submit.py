@@ -18,6 +18,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
@@ -32,6 +33,11 @@ def _line_env(ticket, ln, ts):
     sid = "%s:%s:%s" % (ln.get("check"), head[:8], ln.get("run_id"))
     ev = {k: ln.get(k) for k in ("check", "head", "result", "run_id", "finished_at")}
     ev["type"] = "QA_CHECK_RESULT"
+    if isinstance(ev.get("finished_at"), str):                   # qa_glue lines carry an ISO time, the ledger wants whole seconds (W5-5f); a bad string stays as it is and is refused
+        try:
+            ev["finished_at"] = int(datetime.fromisoformat(ev["finished_at"]).timestamp())
+        except ValueError:
+            pass
     if ln.get("extra_files"):
         ev["extra_files"] = ln["extra_files"]                    # the ledger keeps it: the read is then required (qa_results.need_with_extras)
     return {"ticket": ticket, "source": SOURCE, "source_id": sid, "event": ev, "actor": ACTOR, "role": ROLE, "ts": ts}
