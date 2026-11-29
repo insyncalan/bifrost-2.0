@@ -19,7 +19,7 @@ Rows:
 - [ ] W1-1 Delete worker.mjs, core.mjs, rulesets/, rulesets.py, scheduler.py and the gate/parts tests that use them, in ONE PR, after `grep -rn "rulesets\|scheduler\|core.mjs\|worker.mjs" engine` shows no kept file imports them.
 - [ ] W1-2 Delete the code for old engine log versions (old P1-09).
 - [ ] W1-3 Keep the 7 pins already ruled for the cutover steps (old P11-06/07); add nothing new.
-Done: `cd engine && python3 run_tests.py` exits 0 and the grep above prints nothing. Regression: the rebuild of 10,000 events equals the live table (exists).
+Done: `cd engine && python3 run_tests.py` exits 0 and `grep -rn "import .*\(rulesets\|scheduler\)\|core\.mjs\|worker\.mjs" engine` prints nothing (the rulesets column in the events schema stays). Regression: the rebuild of 10,000 events equals the live table (exists).
 Order: W1-0, then W1-1, W1-2, W1-3.
 
 ## W2 Engine on the one transition list (size S, critical path)
