@@ -87,6 +87,18 @@
    "design": ""
   },
   {
+   "id": "T06",
+   "from": [
+    "1"
+   ],
+   "event": "PICKUP_REQUESTED",
+   "when": {},
+   "ctx": {},
+   "to": "1",
+   "effect": {},
+   "design": "a pickup is triggered; the event records who (the human, or a logged relay that quotes him)"
+  },
+  {
    "id": "T07",
    "from": [
     "1"
@@ -101,6 +113,18 @@
     "start_clock": true
    },
    "design": "then BRANCH_CREATED"
+  },
+  {
+   "id": "T08",
+   "from": [
+    "2"
+   ],
+   "event": "BRANCH_CREATED",
+   "when": {},
+   "ctx": {},
+   "to": "2",
+   "effect": {},
+   "design": "Dum-E cuts the branch on GitHub and records BRANCH_CREATED"
   },
   {
    "id": "T09",
