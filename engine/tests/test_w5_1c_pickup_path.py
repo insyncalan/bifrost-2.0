@@ -13,10 +13,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import pickup_path as pp  # noqa: E402
 from bifrost import db, decide, ledger  # noqa: E402
+from bifrost.ready import five_items_hash  # noqa: E402
 
 HEAD = "c" * 40
 QUOTE = "finish the build of Bifrost ... start development on all of the items in Active Sprint"
-BODY = "## Five items\nSize: S\n"
+BODY = "## Five items\nSize: S\nSplit: none\nRisk: none\nTest cases:\n" + "".join("%d. case %d | test: test_c%d\n" % (i, i, i) for i in range(1, 6))
 
 
 def st(state):
@@ -43,9 +44,10 @@ class Rows(unittest.TestCase):
 
 def facts_files(d, **kw):
     """Input files for ticket 1388: queue, claims, deps, files, bodies, ready hashes."""
-    h = hashlib.sha256(b"Size: S").hexdigest()
+    h = five_items_hash(BODY)
     data = {"queue": ["1388", "1389"], "claims": {"1388": ["cap"], "1389": ["cap"]}, "deps": {"1388": [{"ticket": "1300", "merged": True}], "1389": []},
-            "files": {"1388": ["a.py"], "1389": ["b.py"], "1500": ["z.py"]}, "bodies": {"1388": BODY, "1389": BODY}, "ready_hash": {"1388": h, "1389": h}}
+            "files": {"1388": ["a.py"], "1389": ["b.py"], "1500": ["z.py"]}, "bodies": {"1388": BODY, "1389": BODY}, "ready_hash": {"1388": h, "1389": h},
+            "stamps": {"1388": "current", "1389": "current"}, "adds": {"1388": ["new.py"], "1389": ["new2.py"]}, "on_main": ["old.py"]}
     data.update(kw)
     out = {}
     for k, v in data.items():
@@ -88,11 +90,23 @@ class Tool(unittest.TestCase):
     def test_facts_have_the_entry_check_schema_and_the_pickup_record(self):
         out = self.run_tool()
         f = out["rows"][0]["facts"]
-        self.assertEqual(sorted(f), ["busy", "claim", "depends_on", "files", "five_hash", "head", "pickup", "queue_top", "ticket"])
+        self.assertEqual(sorted(f), ["already_on_main", "busy", "claim", "depends_on", "files", "five_hash", "head", "lint", "pickup", "queue_top", "stamp", "tests", "ticket"])
         self.assertEqual((f["head"], f["queue_top"], f["claim"], f["busy"]), (HEAD, "1388", {"owners": ["cap"]}, [{"ticket": "1500", "stage": 2, "files": ["z.py"]}]))
         self.assertEqual((f["pickup"]["by"], f["pickup"]["quote"], f["pickup"]["pr"]), ("Jarvis", QUOTE, None))
         self.assertEqual(f["five_hash"]["now"], f["five_hash"]["ready"])
         self.assertEqual(out["rows"][0]["check"]["result"], "pass")
+
+    def failing(self, out):
+        return [x["check"] for x in out["rows"][0]["check"]["failing"]]
+
+    def test_the_entry_check_refuses_a_stale_stamp_a_lint_fail_no_tests_and_a_file_already_on_main(self):
+        self.assertEqual(self.failing(self.run_tool(stamps={"1388": "stale"})), ["review_stamp"])
+        self.assertEqual(self.failing(self.run_tool(adds={"1388": ["old.py"]})), ["files_on_main"])
+        self.assertEqual(self.failing(self.run_tool(bodies={"1388": "## Five items\nSize: S\n"}, ready_hash={"1388": five_items_hash("## Five items\nSize: S\n")})), ["lint", "named_tests"])
+
+    def test_an_input_not_given_is_not_checked_and_the_ticket_does_not_pass(self):
+        for k, check in (("stamps", "review_stamp"), ("adds", "files_on_main"), ("on_main", "files_on_main")):
+            self.assertEqual(self.failing(self.run_tool(**{k: None})), [check], k)
 
     def test_dry_run_is_the_default_and_writes_nothing(self):
         before = Path(self.path).read_bytes()
