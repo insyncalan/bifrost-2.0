@@ -1,0 +1,94 @@
+"""P0 (C14): a heartbeat per engine job run, and the check that raises ONE escalation when a job has none for two of its intervals.
+A heartbeat is one JSON line {job, ts, result} appended to the heartbeat file (result ok|fail). A failed run is a heartbeat, so it is never "missing".
+An escalation is a line {kind: escalation, job, since} in the same file, written once per missed stretch; a newer heartbeat of the job re-arms it.
+The module reads no clock unless the caller omits one (run() takes clock=time.time); the notifier is injected: notify(["Jarvis", "Wanda"], text). Nothing here sends.
+JOBS: the jobs of tools/*.py and the schedules as constants. NOT CHECKED against the tower crontab (the box runs UTC). `at` is the box time of a daily job, None = NOT CHECKED."""
+import json
+import time
+
+RECIPIENTS = ("Jarvis", "Wanda")
+LATE_AFTER = 2          # Q1 ruling: late after two of the job's own intervals
+
+JOBS = {
+    "feed_events": dict(interval=60, at=None, tz="UTC", schedule="every minute"),
+    "shadow_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
+    "drift_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
+    "ledger_recompute_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
+    "board_apply": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
+}
+
+
+def intervals(jobs=None):
+    """{job: seconds}; jobs may already be that map (numbers) or the JOBS table."""
+    return {k: (v["interval"] if isinstance(v, dict) else v) for k, v in (JOBS if jobs is None else jobs).items()}
+
+
+def write(path, job, ts, result):
+    with open(path, "a") as f:
+        f.write(json.dumps({"job": job, "ts": ts, "result": result}, sort_keys=True) + "\n")
+
+
+def _lines(path):
+    try:
+        with open(path) as f:
+            out = []
+            for x in f:
+                try:
+                    r = json.loads(x)
+                except ValueError:
+                    continue
+                if isinstance(r, dict):
+                    out.append(r)
+            return out
+    except OSError:
+        return []
+
+
+def read(path):
+    """The heartbeats in file order (escalation lines left out)."""
+    return [r for r in _lines(path) if r.get("kind") != "escalation"]
+
+
+def last(path):
+    """{job: its newest heartbeat}."""
+    out = {}
+    for r in read(path):
+        if r.get("job") and (r["job"] not in out or r["ts"] >= out[r["job"]]["ts"]):
+            out[r["job"]] = r
+    return out
+
+
+def run(job, fn, path, clock=time.time):
+    """Run fn() (returns an exit code, None = 0) and write one heartbeat: ok for 0, fail for any other code or a raise (which is re-raised). path None writes nothing (NOT CHECKED: the heartbeat file is not set)."""
+    try:
+        code = fn()
+    except BaseException:
+        if path:
+            write(path, job, int(clock()), "fail")
+        raise
+    if path:
+        write(path, job, int(clock()), "ok" if code in (None, 0) else "fail")
+    return code
+
+
+def check(path, now, jobs, notify, record=True):
+    """-> the jobs missing now (last heartbeat older than two intervals), and ONE escalation each to Jarvis and Wanda via notify(recipients, text) the first time. A job with no heartbeat at all is not checked here: see never_seen."""
+    beats, lines = last(path), _lines(path)
+    missing = []
+    for job, iv in intervals(jobs).items():
+        b = beats.get(job)
+        if b is None or now - b["ts"] <= LATE_AFTER * iv:
+            continue
+        missing.append(job)
+        if any(r.get("kind") == "escalation" and r.get("job") == job and r.get("since") == b["ts"] for r in lines):
+            continue
+        notify(list(RECIPIENTS), "heartbeat missing: %s last ran at ts %d, no heartbeat for %d s (limit %d s)" % (job, b["ts"], now - b["ts"], LATE_AFTER * iv))
+        if record:
+            with open(path, "a") as f:
+                f.write(json.dumps({"kind": "escalation", "job": job, "since": b["ts"], "ts": now}, sort_keys=True) + "\n")
+    return missing
+
+
+def never_seen(path, jobs):
+    have = last(path)
+    return [j for j in intervals(jobs) if j not in have]
