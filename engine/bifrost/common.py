@@ -61,7 +61,7 @@ JS_SPACE = "\t\n\x0b\x0c\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\
 
 
 def kept_text(text):
-    """A reason as the machine keeps it (core.mjs: trim, then the first 500 characters)."""
+    """A reason as the machine keeps it (trimmed, then the first 500 characters)."""
     return str(text).strip(JS_SPACE)[:500]
 
 

@@ -15,11 +15,11 @@
 ## W1 Delete the old machine (size M, critical path)
 Goal: one engine in the repo. Today ledger.py line 55 builds XEngine, which starts worker.mjs, so the ledger must move onto the decide.mjs path FIRST, and only then is the old machine deleted. Features the old machine kept alive (circuit breaker, LOOP_RESOLVED, void rows, close reasons, fold tolerance, stall chase, snapshot fields, return grace) are not in the v2.0 design and get no rows.
 Rows:
-- [x] W1-0 Move the ledger onto the decide.mjs path (xengine.py and ledger.py line 55 call `node decide.mjs`, not worker.mjs); this row comes before every delete row.
+- [x] W1-0 One door to decide.mjs (engine/bifrost/decide.py: one call per decision, batch for replays; the Node pin is checked). On the clean base xengine.py and the old ledger.py are gone, so this row is the door only; the ledger uses it in W3 (decided 28-11 17:4x).
 - [ ] W1-1 Delete worker.mjs, core.mjs, rulesets/, rulesets.py, scheduler.py and the gate/parts tests that use them, in ONE PR, after `grep -rn "rulesets\|scheduler\|core.mjs\|worker.mjs" engine` shows no kept file imports them.
 - [ ] W1-2 Delete the code for old engine log versions (old P1-09).
-- [ ] W1-3 Keep the 7 pins already ruled for the cutover steps (old P11-06/07); add nothing new.
-Done: `cd engine && python3 run_tests.py` exits 0 and the grep above prints nothing. Regression: the rebuild of 10,000 events equals the live table (exists).
+- [ ] W1-3 (dropped, Romanoff PM (b), 28-11 17:22: the 7-pins list is not findable) Keep the 7 pins already ruled for the cutover steps (old P11-06/07); add nothing new.
+Done: `cd engine && python3 run_tests.py` exits 0 and `grep -rn "import .*\(rulesets\|scheduler\)\|core\.mjs\|worker\.mjs" engine` prints nothing (the rulesets column in the events schema stays). Regression: the rebuild of 10,000 events equals the live table (exists).
 Order: W1-0, then W1-1, W1-2, W1-3.
 
 ## W2 Engine on the one transition list (size S, critical path)
@@ -27,6 +27,7 @@ Goal: one transition table drives the engine, and one 4-hour sweep rule per stag
 Rows:
 - [x] W2-1 Create rules/transitions.json (generate.mjs reads it) equal to the trimmed transition list (33 rows now: 31 at #404, +1 at #425, +1 at #448; the 26-11 design list had 40); remove BUILD_REASSIGNED, QA_CHECK_RERUN, RISK_RAISED, READY_ASSESSMENT_RESULT as required, REWORK_QUEUE_OVER_LIMIT, the Released-done-check-failed and Reverted-after-release states, and the second-stop rule.
 - [x] W2-2 sweep.json: one 4 h rule per stage (about 8 rows; 17 rung rows today).
+- [ ] W2-3 WITHDRAWN (Romanoff A2 28-11 19:46 via Jarvis): READY_FOR_QA and PICKUP_REQUESTED are triggers (feed log), no transitions row; the requirement moved to W5-2b.
 Done: `node engine/xstate/routes.mjs` exits 0 and one test per list row, generated from the file, passes.
 Order: W2-1, W2-2.
 
@@ -55,10 +56,12 @@ Rows:
 - [x] W5-1 Decided 28-11: build progress = named tests passing only; stop at 4 h with no movement; no reassign and no 8-hour hard stop.
 - [x] W5-1b The ENTRY check producer (BUILD_ENTRY_CHECKED): there is none in main. Not yet built; owner to be named by Jarvis. Done = a test: the entry check emits BUILD_ENTRY_CHECKED with the same evidence fields. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w5_1b_entry_check Ran 13 OK + #461 follow-up
 - [x] W5-2 Exit check: a script checks that the named tests are in the diff (no run on the base sha).
+- [x] W5-2b The exit check names the done signal (Jarvis 28-11 19:47, Romanoff A2): exit_check output and the BUILD_EXIT_CHECKED evidence carry PR, head, actor, time. Done = a test: the event body holds pr, head, actor, time; not given = "not checked", never invented. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w5_2b_exit_event Ran 4 OK
 - [x] W5-3 QA: drop RISK_RAISED and the Mac row from the QA checks; Mac stays a release-stage note.
-- [ ] W5-4 Finish the P6 items still false by name from docs/p6-qa/done.json (mapper, wiring script, results reader); count not measured.
+- [x] W5-4 Finish the P6 items still false by name from docs/p6-qa/done.json (mapper, wiring script, results reader); count not measured. TICKED 29-11 on main 6682f4a4: mapper, wiring and results reader are on main (engine/bifrost/qa_results.py, qa_glue.py, tools/qa_submit.py; #480 made QA_PASSED wait for the read in both callers of qa.verdict); engine/tests/test_w5_4_qa_results.py 16 OK on main 1de2eab7 (10 + 4 Extras + 2 Wired), whole engine suite 434 OK on the #480 head (run by Parker, xstate 5.33.4). The old P6 done.json names tests (test_p6_qa) that are not on main and was not used.
 - [ ] W5-5 QA runs on the dedicated QA Server under Hawkeye (build and operate); server details not measured here.
 - [x] W5-6 A Bifrost copy of the test-honesty script that reads engine/tests/*.py (the clark script reads tests/*.py, so it passes vacuously on Bifrost PRs; found by QA on #396); one test that a deleted test is caught (added 28-11 17:2x, Wanda).
+- [x] W5-7 Local CI (Alan 28-11 ~18:40 "build the local CI"): one command `tools/pre_ci.py <facts.json> --repo CLONE`, run under `loadgate.sh -p 70`, under 5 minutes, same tools as CI so local green means CI green: (1) ci_scan (names and secrets scan, ported small from clark dev/tools/ci_scan.py), (2) the test-honesty script (#399) and the exit check (#409), (3) the ticket's named tests, (4) the affected tests (test files for the changed files), (5) a Python 3.9 compile check, (6) the smoke suite (a short smoke.sh: run_tests.py plus decide.mjs on one fixture). One JSON line out, exit 0/1/2 (2 = not checked); the scope step prints NOT RUN (needs a ticket spec). Dum-E records the result with the head sha. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w5_7_pre_ci Ran 10 OK + qa_run.sh PASS/FAIL/SYNTAX/TOKEN fixtures
 Done: pre-CI and QA decide one fixture PR (one pass, one QA_FAILED regression), and the fixture PR's QA runs on the QA Server with one command (command: not measured here, written when W5-5 is built).
 Order: W5-1, W5-1b, W5-2, W5-3, W5-4, W5-6, W5-5.
 
@@ -66,6 +69,7 @@ Order: W5-1, W5-1b, W5-2, W5-3, W5-4, W5-6, W5-5.
 Goal: merge through Mergify with batching of disjoint PRs, and a Rework lane with the trimmed rules. merge_path.py (127), rework.py (80), queue_again.py (82) and feature_change_cmd.py (75) are read-only references.
 Rows:
 - [ ] W6-0 Mergify batching (decided 28-11): the queue batches ready PRs into one combined Mergify CI run and merges each PR on that run's green; a red batch is split so the failing PR goes to Rework and the rest still merge. Fixture: 3 PRs, one red, gives 2 MERGED events and 1 MERGE_FAILED (functional); a batch of 1 behaves as a single PR (regression). NOT CHECKED: the Mergify app on bifrost-2.0, the plan tier, the engine check name and the exact config keys (.mergify.yml is in the clark repo, guarded).
+  Open items that belong to W6-0: P7-01 (Mergify queue rule and label op), P7-03 (combined run, scan on the draft) and P7-10 (the .mergify.yml in clark: guarded by the owner, no edit).
 - [ ] W6-1 Drop the queue-over-5 escalation, the 24 h decision timer and the fix-diff-only read; finish the open items by name from docs/p7-merge/done.json (count not measured).
 Done: a conflict goes to Rework and back to the queue (functional); a feature change holds (regression).
 Order: W6-0, W6-1.
@@ -74,7 +78,7 @@ Order: W6-0, W6-1.
 Goal: the release check by `git merge-base --is-ancestor`, with no extra release states. The six reused files include done_check.py, daily_cut.py and check_release_assets.py; the cut_*.py files are read-only references.
 Rows:
 - [ ] W7-1 Finish the open release items by name from docs/p8-release/done.json (count not measured).
-- [ ] W7-2 The rehearsal row stays only as already ruled 27-11.
+- [x] W7-2 The rehearsal row stays only as already ruled 27-11. Ticked 28-11 ~19:22 on Alan's word: "rehearsal is cut, nothing to build;" (answer to Wanda's question). Nothing to build.
 - [x] W7-3 No extra release states: a row whose merge done-check failed stays Released with a listed note and a P0 fix ticket; a revert of a Released row makes a new Backlog ticket, no new state. TICKED 29-11 on main fb0cbc08 (engine CI green): decide.py ticket requests (#425) and engine/tests/test_w7_3_release_states.py, 4 tests: a revert of a Released row asks for one new Backlog ticket, a failed done-check asks for one P0 ticket at Backlog, same event same request id, no event id raises (checked by reading the tests and the green CI; the tests need the xstate package and were not run on the reader's box).
 Done: the `git merge-base --is-ancestor` check on a fixture tag: an in-tag row is Released, a not-in-tag row stays Merged.
 Order: W7-1, W7-2, W7-3.
@@ -82,7 +86,7 @@ Order: W7-1, W7-2, W7-3.
 ## W8 Board and panel (size S, beside the critical path)
 Goal: the ticket panel is the event list of the ticket. readapi.py (621), views_build (401), views_check (155), views_sidebyside (79) and facts_build (88) are read-only references.
 Rows:
-- [ ] W8-1 Panel = the event list of the ticket (event, head, result, time); do not rebuild the old sections; finish the open P10 items only if they are on that list.
+- [x] W8-1 Panel = the event list of the ticket (event, head, result, time); do not rebuild the old sections; finish the open P10 items only if they are on that list. TICKED 29-11 on main 6682f4a4: engine/tests/test_w8_1_panel_events.py 3 OK (a four-event ticket shows exactly those four rows in order, each with event, head, result and time; no events, same time and a malformed event; a path is read-only). The P10 open-items list was not given, so none is claimed.
 - [x] W8-2 Delete the old panel sections in views_build.py (SECTIONS, _sections, _lines, _moves, _work_changes, _event_lines, _res, _name and what only they use) once W8-1 is merged; list in the PR body (proposed by Stark, accepted 28-11 17:4x). TICKED 28-11 22:48 as MET (moot) on Hawkeye 22:45: main 89e073b has no views_build.py or old panel sections; panel is engine/bifrost/panel.py (W8-1 #413).
 Done: views_check on the new ledger prints no difference (exists).
 Order: W8-1, W8-2.
@@ -114,15 +118,15 @@ Order: W9-1, W9-2, W9-2b, W9-2c, W9-2d, W9-2e, W9-3, W9-3c, W9-4a, W9-4b, W9-4c,
 Goal: the team works the way the Anthropic library says (S.H.I.E.L.D/learning/anthropic, delivery/rules/anthropic-development-principles.md): verified before done, loops that stop, goals not nudges, repeated work as skills.
 Rows:
 - [x] W10-1 Loop stop conditions: every recurring job (build check, team nudge, QA watch, report, retro crons) carries an iteration cap, a budget cap and a circuit breaker (principles line 59); one rules file S.H.I.E.L.D/delivery/rules/loop-stop-conditions.md and the cron prompts reference it. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): check_loop_stops.py exit 0, test_w10_1_loop_stops Ran 17 OK
-- [ ] W10-2 /goal for builders: each builder gets one goal line with a checkable end (e.g. "PR merged and run_tests exit 0 on main") instead of a 30-minute nudge where the builder's Claude Code supports /goal; Alan 28-11 ~18:50: "servers support goal" (his screenshot: /goal "Set a goal Claude checks before stopping"); builder versions 2.1.325 (Cap, Stark), 2.1.332 (Parker), 2.1.310 (Hawkeye). A /goal must be typed in the session, a relayed message does not set it (Jarvis read the binary text).
+- [ ] W10-2 /goal for builders: each builder gets one goal line with a checkable end (e.g. "PR merged and run_tests exit 0 on main") instead of a 30-minute nudge where the builder's Claude Code supports /goal; Alan 28-11 ~18:50: "servers support goal" (his screenshot: /goal "Set a goal Claude checks before stopping"); builder versions 2.1.325 (Cap, Stark), 2.1.332 (Parker), 2.1.310 (Hawkeye). A /goal must be typed in the session, a relayed message does not set it (Jarvis read the binary text). DONE note 28-11: Hawkeye Done-run seq 63816 PASS on 4332c41 (the tick waits for every builder session to show its goal).
   - Goal lines (one per kind of builder; the end is a command exit or a GitHub state that anyone can check, never "looks done"). Each is typed once in that builder's own session; a relayed message does not set it:
   - Build row: `/goal Done when PR <n> for row <id> is merged on main and python3 dev/run_tests.py <the row's test names> exits 0 on main`
   - Reader: `/goal Done when every PR listed in ~/wo/queue.md has a READ line sent on its exact head sha and queue.md has no open [ ] row`
   - Main fix (manifest, red main): `/goal Done when the fix PR is merged and python3 dev/tools/core_select.py --check exits 0 on origin/main`
   - Plan or docs row: `/goal Done when the docs PR is merged and the plan row is ticked on main with its evidence line (file and test, or a run id)`
   - A goal that has no checkable end ("keep going", "until done") is not accepted: the PR that sets the lines names the command for each. Tick W10-2 only when every builder session shows its goal set (the session shows the goal text), not when this text merges.
-- [ ] W10-3 Stop-hook verify: a Stop hook that runs `tools/pre_ci.py` (W5-7) before a builder session may stop with an open branch, and blocks with the failing step. Hook-file install on each builder box is Alan's alone; he asked for it 28-11 ~18:40, Wanda prepares the script and the one install command.
-- [ ] W10-4 Skills: SKILL.md folders in S.H.I.E.L.D/delivery/skills/ for the repeated jobs: bundle courier push, merge one PR on the exact head, read a PR delta, nudge round.
+- [ ] W10-3 Stop-hook verify: a Stop hook that runs `tools/pre_ci.py` (W5-7) before a builder session may stop with an open branch, and blocks with the failing step. Hook-file install on each builder box is Alan's alone; he asked for it 28-11 ~18:40, Wanda prepares the script and the one install command. DONE note 28-11: Hawkeye real test seq 63814 (green released, failing blocked, claude -p 2.1.310) + Done-run seq 63816; the repeat on a builder box is still open, so the box stays [ ].
+- [ ] W10-4 Skills: SKILL.md folders in S.H.I.E.L.D/delivery/skills/ for the repeated jobs: bundle courier push, merge one PR on the exact head, read a PR delta, nudge round. DONE note 28-11: Hawkeye Done-run seq 63816 PASS (the skills folder itself is not on a box I can check, so the box stays [ ]).
 Done: the four files exist, a dry run of each loop cap and the skills is recorded on a head or file md5, and the Stop-hook script blocks on a failing fixture and passes on a green one (functional, regression).
 Order: W10-1, W10-4, W10-2, W10-3 (needs W5-7).
 
