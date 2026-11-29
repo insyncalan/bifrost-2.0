@@ -5,12 +5,17 @@ A gather that was not read (None), a verdict that was not given, or a ticket wit
 
 tickets: {ticket: {"stage": int|"4R", "events": [{"event": str, "ts": int}], "entered": int|None (stage 0 has no clock event), "closed_by_hand": bool}}
 gather(name, ticket) -> data or None (not read); verify(name, ticket, data) -> True|False|None; writer.write(item) is called only when live is True.
+A live run with no writer is refused (DriverError); a write that raises is listed in not_checked and the other writes still happen.
 -> {"shadow", "visits": [ticket], "items": [{ticket, stage, hour, rung|None, log, result, would}], "writes": [...], "not_checked": [{ticket, why}]}"""
 import json
 from pathlib import Path
 
 SWEEP_PATH = Path(__file__).resolve().parent.parent / "rules" / "sweep.json"
 HOUR = 3600
+class DriverError(RuntimeError):
+    pass
+
+
 NO_DATA = ("none",)          # a gather named "none" needs no data and counts as read
 
 
@@ -43,6 +48,8 @@ def rungs_for(sweep, stage, hour):
 def run(tickets, now, gather, verify=None, sweep=None, writer=None, live=False):
     sweep = sweep if sweep is not None else load()
     live = live is True
+    if live and not callable(getattr(writer, "write", None)):
+        raise DriverError("live needs a writer with write(item)")      # never a report that says shadow=False and wrote nothing
     rep = {"shadow": not live, "visits": [], "items": [], "writes": [], "not_checked": []}
     skip = set(sweep.get("skip", []))
     for ticket in sorted(tickets):
@@ -76,7 +83,10 @@ def run(tickets, now, gather, verify=None, sweep=None, writer=None, live=False):
             rep["items"].append(item)
             for w in item["would"]:
                 rep["writes"].append({"ticket": ticket, **w})
-    if live and writer is not None:
+    if live:
         for w in rep["writes"]:
-            writer.write(w)
+            try:
+                writer.write(w)
+            except Exception as e:                                       # one failed write is listed, the rest are still written
+                rep["not_checked"].append({"ticket": w.get("ticket"), "why": "write %s failed: %s" % (sorted(k for k in w if k != "ticket"), e)})
     return rep

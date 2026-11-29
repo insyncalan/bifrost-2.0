@@ -126,5 +126,30 @@ class Shadow(unittest.TestCase):
         self.assertEqual(rec3.w, [])
 
 
+class Live(unittest.TestCase):
+    def test_live_with_no_writer_is_refused(self):
+        """READ 544 (Romanoff, Jarvis 03:25): live=True with no writer is an error, never a report that says shadow=False and wrote nothing (same as ready_driver.drive)."""
+        with self.assertRaises(sweep_runner.DriverError):
+            sweep_runner.run({"1": tk(2, 2)}, NOW, got, live=True)
+        with self.assertRaises(sweep_runner.DriverError):
+            sweep_runner.run({"1": tk(2, 2)}, NOW, got, writer=object(), live=True)     # no write method
+
+    def test_a_raising_write_is_not_checked_and_the_rest_is_written(self):
+        class Flaky(Rec):
+            def write(self, x):
+                if not self.w and not getattr(self, "tried", False):
+                    self.tried = True
+                    raise RuntimeError("disk")
+                self.w.append(x)
+        rec = Flaky()
+        rep = sweep_runner.run({"1": tk(2, 2)}, NOW, got, writer=rec, live=True)
+        self.assertEqual(len(rep["writes"]), 2)
+        self.assertEqual(len(rec.w), 1)                                              # the second write still happened
+        failed = [n for n in rep["not_checked"] if "write" in n["why"]]
+        self.assertEqual(len(failed), 1)                                             # the first write is listed, not lost
+        self.assertEqual(failed[0]["ticket"], "1")
+        self.assertIn("disk", failed[0]["why"])
+
+
 if __name__ == "__main__":
     unittest.main()
