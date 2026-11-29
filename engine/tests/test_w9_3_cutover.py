@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-from bifrost import cutover, db, ledger
+from bifrost import cutover, db, ledger, seed_stage
 
 ROWS = [{"ticket": str(1000 + i), "title": f"row {i}", "old_merged": i < 7} for i in range(12)]
 
@@ -59,6 +59,57 @@ class Cutover(unittest.TestCase):
             self.assertEqual(db.connect(path).execute("SELECT COUNT(*) FROM ticket_state").fetchone()[0], len(ROWS))
             self.assertEqual(cutover.main([rows, "--db", path, "--ts", "1000", "--apply"]), 2)
             self.assertEqual(db.connect(path).execute("SELECT COUNT(*) FROM event_log").fetchone()[0], len(ROWS))
+
+
+def live_ledger(d):
+    """A ledger with 3 cutover tickets and one seed-stage event on another ticket. -> (path, rows file path)."""
+    path, rows = os.path.join(d, "l.sqlite"), os.path.join(d, "r.json")
+    con = db.migrate(db.connect(path))
+    cutover.run(con, ROWS[:3], 1000)
+    o = ledger.submit(con, seed_stage._envelope("2000", "TICKET_CREATED", 0, "Backlog", 5), 5)
+    assert o["status"] == "accepted", o
+    con.close()
+    return path, rows
+
+
+def dump(path):
+    return db.connect(path).execute("SELECT * FROM event_log ORDER BY 1").fetchall()
+
+
+class CutoverAdd(unittest.TestCase):
+    NEW = [{"ticket": str(3000 + i), "title": f"new {i}"} for i in range(4)]
+
+    def test_add_puts_new_rows_into_a_ledger_with_other_events_and_leaves_old_events_alone(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            path, rows = live_ledger(d)
+            json.dump(self.NEW, open(rows, "w"))
+            before = dump(path)
+            self.assertEqual(cutover.main([rows, "--db", path, "--ts", "2000", "--apply"]), 2)
+            self.assertEqual(cutover.main([rows, "--db", path, "--ts", "2000", "--add", "--apply", "--expect", "4"]), 0)
+            after = dump(path)
+            self.assertEqual(after[:len(before)], before)
+            self.assertEqual(len(after), len(before) + 4)
+            st = dict(db.connect(path).execute("SELECT ticket, stage FROM ticket_state").fetchall())
+            self.assertEqual([st[r["ticket"]] for r in self.NEW], [0, 0, 0, 0])
+
+    def test_add_still_refuses_a_ticket_that_has_events_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            path, rows = live_ledger(d)
+            before = dump(path)
+            for old in ("1001", "2000"):
+                json.dump(self.NEW + [{"ticket": old, "title": "again"}], open(rows, "w"))
+                self.assertEqual(cutover.main([rows, "--db", path, "--ts", "2000", "--add", "--apply"]), 2)
+                self.assertEqual(dump(path), before)
+
+    def test_add_dry_run_writes_nothing_and_add_needs_db(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            path, rows = live_ledger(d)
+            json.dump(self.NEW, open(rows, "w"))
+            before = dump(path)
+            self.assertEqual(cutover.main([rows, "--db", path, "--ts", "2000", "--add"]), 0)
+            self.assertEqual(dump(path), before)
+            with self.assertRaises(SystemExit):
+                cutover.main([rows, "--ts", "2000", "--add"])
 
 
 if __name__ == "__main__":
