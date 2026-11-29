@@ -1,6 +1,6 @@
 """What every module shares and the engine used to hold: the refusal, the stage names, the gate order and the fallback numbers.
 The engine itself is the XState machine (xstate/), generated from the nine ruleset files; the old Python engine.py is in archive/engine-py-24-11/ (kept, not deleted).
-The numbers below are only the fallback for a name a gate file does not carry (the gate files win: scheduler.file_timers, xstate/generate.mjs)."""
+The numbers below are only the fallback for a name a gate file does not carry (the gate files win: the timers in the gate files, xstate/generate.mjs)."""
 import json
 from pathlib import Path
 
@@ -76,7 +76,7 @@ JS_SPACE = "\t\n\x0b\x0c\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\
 
 
 def kept_text(text):
-    """A reason as the machine keeps it (core.mjs: trim, then the first 500 characters)."""
+    """A reason as the machine keeps it (trimmed, then the first 500 characters)."""
     return str(text).strip(JS_SPACE)[:500]
 
 
