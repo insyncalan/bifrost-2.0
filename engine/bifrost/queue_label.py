@@ -1,5 +1,6 @@
 """W6-2: the queue label by Dum-E. should_label is pure; label_queue_if_ready reads the PR and its checks through Dum-E and adds the label, never removes one.
-Reply shapes of pr.get and commit.checks are NOT CHECKED on the real executor: parsing is tolerant (check runs under 'check_runs' or a bare list, head under 'head.sha' or 'head_sha', all inside 'detail' or at the top)."""
+LIMITS: reads are passed in as data; the source of READ lines is not wired here. Reply shapes of pr.get and commit.checks are NOT CHECKED on the real executor: parsing is tolerant (check runs under 'check_runs' or a bare list, head under 'head.sha' or 'head_sha', all inside 'detail' or at the top). No live label write was made. The check name is a parameter (default "Tests passed"), not wired per repo.
+Fail closed: the newest run of the check on the head decides; a queued or in-progress newest run is not green. No PR author known = not_checked."""
 import re
 
 DEFAULT_LABEL = "queue"
@@ -7,13 +8,18 @@ _PASS = ("success",)  # as collector.py _PASS; every other conclusion is not gre
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 
 
-def _newest_completed(check_runs, name, head):
-    best = None
+def _newest_run(check_runs, name, head):
+    """Newest run of this check name on this head, any status. A run not yet completed counts as newest unless it carries a started_at/created_at older than a completed run."""
+    best, best_k = None, None
     for c in check_runs or []:
-        if not isinstance(c, dict) or c.get("name") != name or c.get("head_sha") != head or c.get("status") != "completed":
+        if not isinstance(c, dict) or c.get("name") != name or c.get("head_sha") != head:
             continue
-        if best is None or (c.get("completed_at") or "") >= (best.get("completed_at") or ""):
-            best = c
+        if c.get("status") == "completed":
+            k = c.get("completed_at") or ""
+        else:
+            k = c.get("started_at") or c.get("created_at") or "\uffff"
+        if best is None or k >= best_k:
+            best, best_k = c, k
     return best
 
 
@@ -33,9 +39,11 @@ def should_label(reads, check_runs, head_sha, check_name="Tests passed", author=
         return False, "no read APPROVE on head %s by a reader other than the author" % sha8
     if any(r.get("verdict") == "CHANGES" for r in on_head[approve + 1:]):
         return False, "a later read CHANGES on head %s" % sha8
-    c = _newest_completed(check_runs, check_name, head_sha)
+    c = _newest_run(check_runs, check_name, head_sha)
     if c is None:
-        return False, "check %r has no completed run on head %s" % (check_name, sha8)
+        return False, "check %r has no run on head %s" % (check_name, sha8)
+    if c.get("status") != "completed":
+        return False, "check %r newest run is %s (not completed) on head %s" % (check_name, c.get("status"), sha8)
     if c.get("conclusion") not in _PASS:
         return False, "check %r is %s on head %s" % (check_name, c.get("conclusion"), sha8)
     return True, "APPROVE on head %s and check %r success" % (sha8, check_name)
@@ -64,6 +72,8 @@ def label_queue_if_ready(pr, reads, send=None, requester="queue_label", check_na
         return out("not_ready", "PR is a draft or not open", head)
     user = p.get("user")
     author = user.get("login") if isinstance(user, dict) else p.get("author")
+    if not isinstance(author, str) or not author:
+        return out("not_checked", "pr.get gave no PR author: the non-author rule cannot be proven", head)
     r = send("commit.checks", "code", pr, {"sha": head}, requester, "queue-checks:%s:%s" % (pr, head[:8]))
     c = _body(r)
     runs = c.get("check_runs") if isinstance(c, dict) else c

@@ -10,7 +10,7 @@ HEAD = "a" * 8 + "b" * 32
 OTHER = "c" * 40
 
 
-def rd(verdict="APPROVE", sha8=HEAD[:8], reader="hawkeye", pr=7):
+def rd(verdict="APPROVE", sha8=HEAD[:8], reader="reader-a", pr=7):
     return {"pr": pr, "sha8": sha8, "verdict": verdict, "reader": reader}
 
 
@@ -40,11 +40,11 @@ class ShouldLabel(unittest.TestCase):
         self.assertFalse(self.go([rd(sha8=OTHER[:8])], [run()])[0])
 
     def test_5_reader_is_author(self):
-        self.assertFalse(self.go([rd(reader="clark")], [run()], author="clark")[0])
+        self.assertFalse(self.go([rd(reader="author-x")], [run()], author="author-x")[0])
 
     def test_6_later_changes_on_same_head(self):
-        self.assertFalse(self.go([rd(), rd("CHANGES", reader="x")], [run()])[0])
-        self.assertTrue(self.go([rd("CHANGES", reader="x"), rd()], [run()])[0])
+        self.assertFalse(self.go([rd(), rd("CHANGES", reader="reader-b")], [run()])[0])
+        self.assertTrue(self.go([rd("CHANGES", reader="reader-b"), rd()], [run()])[0])
         self.assertTrue(self.go([rd(), rd("CHANGES", sha8=OTHER[:8])], [run()])[0])
 
     def test_7_success_on_other_head(self):
@@ -64,6 +64,15 @@ class ShouldLabel(unittest.TestCase):
         runs = [run("failure", at="2026-11-29T10:00:00Z"), run("success", at="2026-11-29T11:00:00Z")]
         self.assertTrue(self.go([rd()], runs)[0])
 
+    def test_8c_pending_rerun_after_success_fails_closed(self):
+        for st in ("in_progress", "queued"):
+            runs = [run("success", at="2026-11-29T10:00:00Z"), run(None, status=st)]
+            ok, why = self.go([rd()], runs)
+            self.assertFalse(ok, st)
+            self.assertIn(st, why)
+        runs = [run("success", at="2026-11-29T10:00:00Z"), dict(run(None, status="queued"), created_at="2026-11-29T11:00:00Z")]
+        self.assertFalse(self.go([rd()], runs)[0])
+
     def test_9_wrong_check_name(self):
         self.assertFalse(self.go([rd()], [run(name="Scan")])[0])
         self.assertTrue(self.go([rd()], [run(name="Scan")], check_name="Scan")[0])
@@ -76,7 +85,7 @@ class ShouldLabel(unittest.TestCase):
 class Op(unittest.TestCase):
     def fake(self, pr_reply=None, checks_reply=None, label_reply=None):
         sent = []
-        pr_reply = pr_reply or {"status": "done", "detail": {"head": {"sha": HEAD}, "draft": False, "state": "open", "user": {"login": "clark"}}}
+        pr_reply = pr_reply or {"status": "done", "detail": {"head": {"sha": HEAD}, "draft": False, "state": "open", "user": {"login": "author-x"}}}
         checks_reply = checks_reply or {"status": "done", "detail": {"check_runs": [run()]}}
         label_reply = label_reply or {"status": "done", "detail": {}}
 
@@ -100,9 +109,31 @@ class Op(unittest.TestCase):
         self.assertEqual(cc[3], {"sha": HEAD})
 
     def test_11b_tolerant_shapes(self):
-        send, sent = self.fake(pr_reply={"status": "done", "detail": {"head_sha": HEAD, "draft": False, "author": "clark"}},
+        send, sent = self.fake(pr_reply={"status": "done", "detail": {"head_sha": HEAD, "draft": False, "author": "author-x"}},
                                checks_reply={"status": "done", "detail": [run()]})
         self.assertTrue(ql.label_queue_if_ready(7, [rd()], send=send)["labeled"])
+
+    def test_11c_no_author_is_not_checked(self):
+        send, sent = self.fake(pr_reply={"status": "done", "detail": {"head": {"sha": HEAD}, "draft": False, "state": "open"}})
+        r = ql.label_queue_if_ready(7, [rd()], send=send)
+        self.assertEqual((r["status"], r["labeled"]), ("not_checked", False))
+        self.assertIn("author", r["reason"])
+        self.assertEqual(self.labels(sent), [])
+
+    def test_11d_same_call_twice_same_key(self):
+        send, sent = self.fake()
+        ql.label_queue_if_ready(7, [rd()], send=send)
+        ql.label_queue_if_ready(7, [rd()], send=send)
+        self.assertEqual([s[5] for s in sent[:3]], [s[5] for s in sent[3:]])
+        self.assertEqual(len({s[5] for s in self.labels(sent)}), 1)
+
+    def test_11e_stale_head_through_op(self):
+        new = "d" * 40
+        send, sent = self.fake(pr_reply={"status": "done", "detail": {"head": {"sha": new}, "draft": False, "state": "open", "user": {"login": "author-x"}}},
+                               checks_reply={"status": "done", "detail": {"check_runs": [run(sha=new)]}})
+        r = ql.label_queue_if_ready(7, [rd()], send=send)
+        self.assertEqual((r["status"], r["labeled"], r["head"]), ("not_ready", False, new))
+        self.assertEqual(self.labels(sent), [])
 
     def test_12_not_ready_no_label(self):
         send, sent = self.fake()
@@ -126,7 +157,7 @@ class Op(unittest.TestCase):
 
     def test_15_draft_or_closed_no_label(self):
         for extra in ({"draft": True, "state": "open"}, {"draft": False, "state": "closed"}):
-            d = {"head": {"sha": HEAD}, "user": {"login": "clark"}}
+            d = {"head": {"sha": HEAD}, "user": {"login": "author-x"}}
             d.update(extra)
             send, sent = self.fake(pr_reply={"status": "done", "detail": d})
             r = ql.label_queue_if_ready(7, [rd()], send=send)
