@@ -115,7 +115,8 @@ Rows:
 - [x] W9-4g Wiring (ruling by Jarvis 28-11 22:16, Alan's delegate): the daily drift job calls run_daily with closed= taken from ledger events (closed-by-hand.jsonl as fallback); Stark names the caller; one wiring row. Jarvis installs the cron on the tower in W9-4d once it exists. TICKED 28-11 23:10 on Hawkeye PASS main 02842364 (346 tests OK): test_w9_4g_drift_daily Ran 6 OK (live run of drift_daily on the tower NOT CHECKED)
 - [x] W9-4i Board writer (project.field.set) for after Keeper stops: the option id is sent, never the text; a failed row stays pending and retries on the same key. Proof: engine/tests/test_w9_4i_board_writer.py (#470).
 Done: shadow clean for the days the owner sets; `cutover --apply` count equals the rows.
-Order: W9-1, W9-2, W9-2b, W9-2c, W9-2d, W9-2e, W9-3, W9-3c, W9-4a, W9-4b, W9-4c, W9-4e, W9-4f, W9-4g, W9-4i, W9-4d, W9-4.
+- [ ] W9-5 audit_ready skips a hashless READY_CHECK_PASSED that a later ready event of the same ticket replaced with a hash (the re-derive), so the audit count is the real gaps (asked by the Head, M33509). Done = engine/tests/test_w9_5_audit_replaced.py (3 tests; red first: 2 failed before the code).
+Order: W9-1, W9-2, W9-2b, W9-2c, W9-2d, W9-2e, W9-3, W9-3c, W9-4a, W9-4b, W9-4c, W9-4e, W9-4f, W9-4g, W9-4i, W9-4d, W9-4, W9-5.
 
 ## W10 Working practice (Alan 28-11 ~18:40: "introduce all the points"; size S, beside the critical path)
 Goal: the team works the way the Anthropic library says (S.H.I.E.L.D/learning/anthropic, delivery/rules/anthropic-development-principles.md): verified before done, loops that stop, goals not nudges, repeated work as skills.
