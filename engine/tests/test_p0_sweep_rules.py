@@ -3,6 +3,7 @@ import json
 import unittest
 from pathlib import Path
 
+from bifrost import decide as d
 from tests import test_g11_r6_r5 as g
 
 SWEEP = g.SWEEP
@@ -17,6 +18,13 @@ class Hours(g.Table):
     def test_build_has_rungs_at_0_2_4_and_5(self):
         self.assertEqual(g.hours("2"), [0, 2, 4, 5])
         self.test_build_hour_5_is_the_stop_and_only_it()
+        # send-back: the hour-5 rung's fail event moves 2 -> 1 in rules/transitions.json (the table the engine reads)
+        fail = next(r for r in rungs("2") if r["hour"] == 5)["action"]["fail"]
+        got = d.decide({"state": "2", "work": "active", "done_check_failed": False}, {"type": fail["event"]})
+        self.assertEqual((got["ok"], got["state"]["state"]), (True, "1"))
+        # escalate: to Wanda and Jarvis, and the rung ends the build
+        self.assertEqual(sorted(fail["escalate"]), ["Jarvis", "Wanda"])
+        self.assertIs(fail.get("ends"), True)
 
     def test_qa_and_ready_to_merge_rungs_match_the_table(self):
         self.test_qa_0_2_3()
