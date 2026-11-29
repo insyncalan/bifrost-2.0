@@ -164,7 +164,9 @@ def queue_alerts(con, now):
     """The queues whose oldest pending item is older than 15 minutes and that were not told yet (the alert is told once; an empty queue clears it). -> list of queue names."""
     told, out = {r[0] for r in con.execute("SELECT queue FROM watch_state")}, []
     for q, col in (("inbox", "received_ts"), ("outbox", "created_ts")):
-        old = con.execute(f"SELECT MIN({col}) FROM {q} WHERE status = 'pending'").fetchone()[0]
+        # 1792: the sent-marker row and the no-lead row (kept pending for the digest) are records, not work waiting; a pending NOTIFY row whose key+":SENT" marker exists was sent (only its status update failed)
+        skip = (" AND kind NOT IN ('NOTIFY_SENT_MARK', 'NOTIFY_NOLEAD') AND NOT (kind LIKE 'NOTIFY%' AND EXISTS (SELECT 1 FROM outbox m WHERE m.idem_key = outbox.idem_key || ':SENT'))") if q == "outbox" else ""
+        old = con.execute(f"SELECT MIN({col}) FROM {q} WHERE status = 'pending'{skip}").fetchone()[0]
         if old is None:
             con.execute("DELETE FROM watch_state WHERE queue = ?", (q,))
         elif now - old > ALERT_AFTER and q not in told:
