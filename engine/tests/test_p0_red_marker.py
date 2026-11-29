@@ -42,7 +42,7 @@ class Base(unittest.TestCase):
         return bw.send_pending(self.con, 9000, client, ITEMS, FIELDS, options=OPTS)
 
     def orders(self):
-        return [json.loads(r["payload"]) for r in self.con.execute("SELECT payload FROM outbox WHERE kind = 'BOARD_SET' ORDER BY id")]
+        return [o for o in (json.loads(r["payload"]) for r in self.con.execute("SELECT payload FROM outbox WHERE kind = 'BOARD_SET' ORDER BY id")) if o.get("field") == "marker"]      # the per-move status orders of #530 are not the marker's
 
     def crash_then_retry(self, fn):
         """fn() once with the outbox write failing (a crash after the ledger commit), then again."""
@@ -70,11 +70,11 @@ class Ledger(Base):
 class Board(Base):
     def test_a_red_ticket_is_red_on_the_board(self):
         self.stop(5)
-        rows = [json.loads(r["payload"]) for r in self.con.execute("SELECT payload FROM outbox WHERE kind = 'BOARD_SET'")]
+        rows = self.orders()
         self.assertEqual(rows, [{"field": "marker", "value": "red"}])
         c = Client()
         out = self.board(c)
-        self.assertEqual((out["sent"], out["failed"]), (1, 0))
+        self.assertEqual(out["sent"], 1)      # the marker order; the per-move status orders of #530 have no option ids in this fake and stay pending
         self.assertEqual([(f, v) for f, v, _ in c.sent], [(21, "opt_red")])
 
     def test_the_board_accepts_the_marker_field_and_refuses_other_values(self):
@@ -162,7 +162,7 @@ class Only(Base):
         self.assertFalse(red_marker.is_red(self.con, "1796"))
         self.assertNotIn("red", self.stop_body()[0])
         self.assertIsNone(panel.chip(self.con, "1796"))
-        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM outbox WHERE kind = 'BOARD_SET'").fetchone()[0], 0)
+        self.assertEqual(self.orders(), [])
 
     def test_a_step_that_does_not_stop_is_not_red_at_hour_5(self):
         self.assertIsNone(red_marker.send_back(self.con, "1796", 5, {"action": "keep"}, 2000, now=2000))
