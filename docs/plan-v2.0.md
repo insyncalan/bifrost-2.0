@@ -75,7 +75,7 @@ Goal: the release check by `git merge-base --is-ancestor`, with no extra release
 Rows:
 - [ ] W7-1 Finish the open release items by name from docs/p8-release/done.json (count not measured).
 - [ ] W7-2 The rehearsal row stays only as already ruled 27-11.
-- [ ] W7-3 No extra release states: a row whose merge done-check failed stays Released with a listed note and a P0 fix ticket; a revert of a Released row makes a new Backlog ticket, no new state.
+- [x] W7-3 No extra release states: a row whose merge done-check failed stays Released with a listed note and a P0 fix ticket; a revert of a Released row makes a new Backlog ticket, no new state. TICKED 29-11 on main fb0cbc08 (engine CI green): decide.py ticket requests (#425) and engine/tests/test_w7_3_release_states.py, 4 tests: a revert of a Released row asks for one new Backlog ticket, a failed done-check asks for one P0 ticket at Backlog, same event same request id, no event id raises (checked by reading the tests and the green CI; the tests need the xstate package and were not run on the reader's box).
 Done: the `git merge-base --is-ancestor` check on a fixture tag: an in-tag row is Released, a not-in-tag row stays Merged.
 Order: W7-1, W7-2, W7-3.
 
