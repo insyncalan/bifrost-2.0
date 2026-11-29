@@ -3,6 +3,7 @@ Red clears when the ticket re-enters Build with a passing entry check. No other 
 LIMIT: the board client is a fake; the real board field and option ids, and the chip word, are NOT CHECKED (the word needs Jarvis)."""
 import json
 import unittest
+from unittest import mock
 
 from bifrost import board_writer as bw, build_progress as bp, db, ledger, panel, red_marker
 
@@ -40,6 +41,16 @@ class Base(unittest.TestCase):
     def board(self, client):
         return bw.send_pending(self.con, 9000, client, ITEMS, FIELDS, options=OPTS)
 
+    def orders(self):
+        return [json.loads(r["payload"]) for r in self.con.execute("SELECT payload FROM outbox WHERE kind = 'BOARD_SET' ORDER BY id")]
+
+    def crash_then_retry(self, fn):
+        """fn() once with the outbox write failing (a crash after the ledger commit), then again."""
+        with mock.patch.object(ledger, "outbox_put", side_effect=RuntimeError("crash")):
+            with self.assertRaises(RuntimeError):
+                fn()
+        return fn()
+
     def stop_body(self):
         r = self.con.execute("SELECT body FROM event_log WHERE ticket = '1796' AND kind = 'BUILD_STOPPED'").fetchall()
         return [json.loads(x[0]) for x in r]
@@ -75,6 +86,7 @@ class Board(Base):
 class Page(Base):
     def test_a_red_ticket_has_a_red_chip(self):
         self.stop(5)
+        self.assertEqual(panel.RED_CHIP, "Red")
         self.assertEqual(panel.chip(self.con, "1796"), panel.RED_CHIP)
         self.assertEqual(panel.chips(self.con), {"1796": panel.RED_CHIP})
         self.assertIsNone(panel.chip(self.con, "9999"))
@@ -95,7 +107,8 @@ class Clear(Base):
 
     def test_a_failed_entry_check_does_not_clear(self):
         self.stop(5)
-        self.reenter(result="fail")
+        self.assertEqual(self.reenter(result="fail")["status"], "accepted")
+        self.assertEqual(self.orders(), [{"field": "marker", "value": "red"}])      # no clear order
         self.assertTrue(red_marker.is_red(self.con, "1796"))
         self.assertEqual(panel.chip(self.con, "1796"), panel.RED_CHIP)
 
@@ -105,6 +118,34 @@ class Clear(Base):
         self.assertFalse(red_marker.is_red(self.con, "1796"))
         self.stop(5, ts=4000)
         self.assertTrue(red_marker.is_red(self.con, "1796"))
+
+
+class Replay(Base):
+    def test_a_crash_between_the_ledger_and_the_outbox_still_gives_one_red_order(self):
+        self.crash_then_retry(lambda: self.stop(5))
+        self.assertEqual(self.orders(), [{"field": "marker", "value": "red"}])
+        self.assertEqual(len(self.stop_body()), 1)
+        self.stop(5)      # a third try changes nothing
+        self.assertEqual(self.orders(), [{"field": "marker", "value": "red"}])
+
+    def test_a_crash_between_the_ledger_and_the_outbox_still_gives_one_clear_order(self):
+        self.stop(5)
+        self.crash_then_retry(lambda: self.reenter())
+        self.assertEqual(self.orders(), [{"field": "marker", "value": "red"}, {"field": "marker", "value": "clear"}])
+        self.reenter()
+        self.assertEqual(len(self.orders()), 2)
+        self.assertFalse(red_marker.is_red(self.con, "1796"))
+
+    def test_re_entry_without_a_prior_red_queues_no_order(self):
+        for sid, typ, ts, extra in (("a", "TICKET_CREATED", 1000, {}), ("b", "READY_CHECK_PASSED", 1100, {"body_hash": "h0"})):
+            e = env(sid, typ, ts, **extra)
+            e["ticket"] = "1797"
+            self.assertEqual(ledger.submit(self.con, e)["status"], "accepted")
+        self.assertEqual(red_marker.enter_build(self.con, "1797", 3000, now=3000)["status"], "accepted")      # a ticket that was never red
+        self.assertEqual(self.orders(), [])
+        self.assertEqual(self.stop(4)["status"], "accepted")
+        self.assertEqual(self.reenter(ts=3500)["status"], "accepted")
+        self.assertEqual(self.orders(), [])
 
 
 class Only(Base):
