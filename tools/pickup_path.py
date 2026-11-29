@@ -7,7 +7,7 @@ done/noop, record BRANCH_CREATED. A failing check keeps the ticket in Ready for 
 
 Input files (JSON; a file that is not given leaves its facts "not checked", which fails the check): --queue ["1388", ...] ranked list, top first (a ticket that the ledger shows past stage 1 is skipped);
 --claims {ticket: [owners]}; --deps {ticket: [{ticket, merged}]}; --files {ticket: [paths]} (the files each ticket names plus the real diff files of its open PRs; used for the ticket and for the tickets in
-stages 2-4); --bodies {ticket: body text}; --ready-hash {ticket: the five-item hash recorded at the Ready check}. The design does not say where that hash is stored, so it is a required input, never guessed.
+stages 2-4); --bodies {ticket: body text}; --ready-hash {ticket: the hash in the ticket body's REVIEW stamp}, a required input (the stamp is made by the board lint on the tower, not in this repo; the lint.json shape here carries no stamp hash, so it is not read from there). five_hash.now = bifrost.ready.five_items_hash(body), the function the Ready lint uses.
 
   python3 tools/pickup_path.py 1388 1389 --db ledger.sqlite --quote "<the pickup words and time>" --queue q.json ... [--submit]
 Dry run is the DEFAULT: the same steps run on a temporary copy of the ledger, nothing is written, no Dum-E call is made; the facts and the entry-check result are printed. --submit writes.
@@ -89,6 +89,17 @@ def one(con, ticket, head, pickup, data, ts, apply, client):
     """One row through the path on `con`. apply False: no Dum-E call (the branch event is recorded on the copy only)."""
     row = {"ticket": ticket}
     s = stage_of(con, ticket)
+    if s == 2:
+        kinds = _kinds(con, ticket)
+        if "BRANCH_CREATED" in kinds:
+            row.update(skipped="done", stage=2)
+            return row
+        r = con.execute("SELECT head FROM event_log WHERE ticket = ? AND kind = 'BUILD_ENTRY_CHECKED' ORDER BY seq DESC LIMIT 1", (ticket,)).fetchone()
+        if not r or not r[0]:
+            row.update(skipped="stage 2, no passed entry check with a head: not checked", stage=2)
+            return row
+        row["resumed"] = "branch order only: the pickup and the entry check are already recorded"
+        return order_branch(con, ticket, r[0], apply, client, ts, "%s:%s:%s" % (ticket, r[0][:8], ts), row)
     if s != 1:
         row.update(skipped="stage %s, not 1" % (s,), stage=s)
         return row
@@ -104,6 +115,11 @@ def one(con, ticket, head, pickup, data, ts, apply, client):
     row["stage"] = stage_of(con, ticket)
     if got["result"] != "pass":
         return row
+    return order_branch(con, ticket, head, apply, client, ts + 2, sid, row)
+
+
+def order_branch(con, ticket, head, apply, client, ts, sid, row):
+    """Order the branch row-<ticket> from `head` through Dum-E and record BRANCH_CREATED only when Dum-E answers done or noop. The key is fixed by branch and head, so a repeat is one request."""
     branch = "row-%s" % ticket
     row["branch"] = branch
     if not apply:
@@ -113,20 +129,23 @@ def one(con, ticket, head, pickup, data, ts, apply, client):
         if client is not None:
             res = client("git.ref.create", {"ref": "refs/heads/" + branch, "sha": head}, "pickup:%s:%s" % (branch, head[:12]))
         if (res or {}).get("status") not in ("done", "noop"):
-            row["note"] = "NOT DONE: Dum-E %s for %s; BRANCH_CREATED not recorded, the ticket stays at stage 2 until the branch exists (re-run is safe: same key)" % (
+            row["note"] = "NOT DONE: Dum-E %s for %s; BRANCH_CREATED not recorded, the ticket stays at stage 2; a re-run orders the branch only (same key)" % (
                 "is not wired" if client is None else "answered %r" % (res or {}).get("status"), branch)
             return row
-    _sub(con, _env(ticket, sid, {"type": "BRANCH_CREATED", "branch": branch, "head": head, "evidence": {"branch": branch, "head": head}}, DUME_ACTOR, "Dum-E", ts + 2), ts + 2)
+    _sub(con, _env(ticket, sid, {"type": "BRANCH_CREATED", "branch": branch, "head": head, "evidence": {"branch": branch, "head": head}}, DUME_ACTOR, "Dum-E", ts), ts)
+    row["stage"] = stage_of(con, ticket)
     return row
 
 
+def _kinds(con, ticket):
+    return [r[0] for r in con.execute("SELECT kind FROM event_log WHERE ticket = ? ORDER BY seq", (ticket,))]
+
+
 def _dume_client():
-    """The Dum-E write side (engine/tower/dume_client.py), only when its switch 'pickup_path' is on; else None (nothing is created, no direct gh)."""
+    """The Dum-E write side (engine/tower/dume_client.py). No switch gate: the branch order runs on a pass under --submit. None only when the client cannot be imported (NOT DONE, no direct gh)."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine" / "tower"))
         import dume_client
-        if not dume_client.switch_on("pickup_path"):
-            return None
         return lambda op, payload, key: dume_client.send(op, "code", "", payload, "pickup_path", key, reason="pickup", wait=60)
     except Exception:
         return None
@@ -175,7 +194,7 @@ def main(argv=None):
         print("not checked: %s" % e, file=sys.stderr)
         return 2
     print(json.dumps(out, indent=1, sort_keys=True))
-    return 0 if all(r.get("check", {}).get("result") == "pass" for r in out["rows"]) else 1
+    return 0 if all((r.get("check", {}).get("result") == "pass" or "resumed" in r or r.get("skipped") == "done") and "NOT DONE" not in r.get("note", "") for r in out["rows"]) else 1
 
 
 if __name__ == "__main__":

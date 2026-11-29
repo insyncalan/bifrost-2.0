@@ -121,6 +121,51 @@ class Tool(unittest.TestCase):
         self.assertNotIn("BRANCH_CREATED", self.kinds("1388"))
         self.assertIn("NOT DONE", out["rows"][0]["note"])
 
+    def test_rerun_after_a_refusal_orders_only_the_branch_then_skips(self):
+        self.client = lambda op, payload, key: {"status": "error"}
+        r1 = self.run_tool(submit=True)["rows"][0]
+        self.assertIn("re-run orders the branch only", r1["note"])
+        self.assertEqual(self.kinds("1388")[-2:], ["PICKUP_REQUESTED", "BUILD_ENTRY_CHECKED"])
+        self.assertNotIn("BRANCH_CREATED", self.kinds("1388"))
+        self.client = self.ok_client
+        r2 = self.run_tool(submit=True)["rows"][0]
+        k = self.kinds("1388")
+        self.assertEqual((k.count("PICKUP_REQUESTED"), k.count("BUILD_ENTRY_CHECKED"), k[-1]), (1, 1, "BRANCH_CREATED"))
+        self.assertEqual(self.sent, [("git.ref.create", {"ref": "refs/heads/row-1388", "sha": HEAD}, "pickup:row-1388:" + HEAD[:12])])
+        self.assertNotIn("skipped", r2)
+        r3 = self.run_tool(submit=True)["rows"][0]
+        self.assertEqual((r3["skipped"], len(self.sent), self.kinds("1388").count("BRANCH_CREATED")), ("done", 1, 1))
+
+    def ok_client(self, op, payload, key):
+        self.sent.append((op, payload, key))
+        return {"status": "done"}
+
+    def test_rerun_uses_the_head_of_the_passed_check_not_the_new_main(self):
+        self.client = lambda op, payload, key: {"status": "error"}
+        self.run_tool(submit=True)
+        self.client = self.ok_client
+        pp.run(self.path, ["1388"], head="d" * 40, quote=QUOTE, inputs=facts_files(self.d), submit=True, now=1700000100, client=self.client)
+        self.assertEqual(self.sent[-1][1]["sha"], HEAD)
+
+    def test_the_dume_client_has_no_switch_gate(self):
+        import types
+        calls = []
+        fake = types.ModuleType("dume_client")
+        fake.switch_on = lambda name: False      # a switch file with no pickup key must change nothing
+        fake.send = lambda op, repo, target, payload, by, key, **kw: calls.append((op, repo, payload, key)) or {"status": "done"}
+        old = sys.modules.get("dume_client")
+        sys.modules["dume_client"] = fake
+        try:
+            c = pp._dume_client()
+            self.assertIsNotNone(c)
+            self.assertEqual(c("git.ref.create", {"ref": "refs/heads/row-1", "sha": HEAD}, "k"), {"status": "done"})
+        finally:
+            if old is None:
+                del sys.modules["dume_client"]
+            else:
+                sys.modules["dume_client"] = old
+        self.assertEqual(calls, [("git.ref.create", "code", {"ref": "refs/heads/row-1", "sha": HEAD}, "k")])
+
     def test_a_missing_input_is_not_checked_and_fails_the_check(self):
         out = self.run_tool(claims=None, submit=True)
         c = out["rows"][0]["check"]
@@ -135,7 +180,7 @@ class Tool(unittest.TestCase):
 
     def test_a_ticket_not_in_stage_1_is_skipped_and_nothing_is_written(self):
         out = self.run_tool(("1500",), submit=True)
-        self.assertEqual((out["rows"][0]["skipped"], self.kinds("1500")[-1]), ("stage 2, not 1", "BUILD_ENTRY_CHECKED"))
+        self.assertEqual((out["rows"][0]["skipped"], self.kinds("1500")[-1]), ("stage 2, no passed entry check with a head: not checked", "BUILD_ENTRY_CHECKED"))
 
     def test_the_second_ticket_of_a_run_sees_the_first_in_build(self):
         out = self.run_tool(("1388", "1389"), submit=True, queue=["1388", "1389"], files={"1388": ["a.py"], "1389": ["a.py"], "1500": ["z.py"]})
