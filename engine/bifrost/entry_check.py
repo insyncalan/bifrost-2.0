@@ -14,20 +14,23 @@ NC = "not checked: "
 
 
 def queue_top(rows, ticket):
-    """(top, not_checked_why): walk `rows` (the facts of every queue row, in queue order) and return the first row that passes all its OTHER gates (every gate but queue_order).
+    """(top, not_checked_why, skipped): walk `rows` (the facts of every queue row, in queue order) and return the first row that passes all its OTHER gates (every gate but queue_order).
     A row that truly FAILS one of them is skipped (it still reports its own failure for itself). The row of `ticket` itself, when reached, is the top: its own failures are reported by their own gates.
-    A row with no failure but an unread gate ("not checked") is NOT skipped and NOT a pass: the top is undecided -> (None, why). No row passing -> (None, None)."""
+    A row with no failure but an unread gate ("not checked") is NOT skipped and NOT a pass: the top is undecided -> (None, why). No row passing -> (None, None).
+    `skipped` is [{ticket, failing}] for each row actually skipped before the top (or the ticket's own row) was reached, in queue order, `failing` being that row's own failing gates ({check, why}); a not-checked row is never in it."""
+    skipped = []
     for r in rows:
         if not isinstance(r, dict):
-            return None, "a queue row's facts are not a record"
+            return None, "a queue row's facts are not a record", skipped
         if str(r.get("ticket")) == str(ticket):
-            return str(ticket), None
+            return str(ticket), None, skipped
         bad = entry_check(r, _queue_gate=False)["failing"]
         if not bad:
-            return str(r.get("ticket")), None
+            return str(r.get("ticket")), None, skipped
         if all(str(x.get("why", "")).startswith(NC) for x in bad):
-            return None, "the top of the queue is undecided: queue row %s has gates that were not read (%s)" % (r.get("ticket"), ", ".join(str(x["check"]) for x in bad))
-    return None, None
+            return None, "the top of the queue is undecided: queue row %s has gates that were not read (%s)" % (r.get("ticket"), ", ".join(str(x["check"]) for x in bad)), skipped
+        skipped.append({"ticket": str(r.get("ticket")), "failing": bad})
+    return None, None, skipped
 
 
 def collect_queue_rows(queue, ticket, own, build, skip=lambda t: False):
@@ -55,9 +58,9 @@ def collect_queue_rows(queue, ticket, own, build, skip=lambda t: False):
 def entry_check(f, _queue_gate=True):
     """f: ticket, head (the main sha the branch is cut from), pickup {by: "Alan"|"Jarvis", quote, actor, time, pr?}, queue_top, depends_on [{ticket, merged}], files [paths],
     busy [{ticket, stage, files}], open_pr_files (optional) {other row: {pr, files}}, claim {owners: [..]}, five_hash {now, ready}, lint {pass, codes}, stamp current|stale|none, tests [names], already_on_main [paths].
-    -> {"result": "pass"|"fail", "reason": None|"blocked"|"clash", "failing": [{"check", "why"}], "head", "pr", "actor", "time"}: the last four echo the pickup, the same fields the exit
+    -> {"result": "pass"|"fail", "reason": None|"blocked"|"clash", "failing": [{"check", "why"}], "skipped": [{"ticket", "failing"}], "head", "pr", "actor", "time"}: the last four echo the pickup, the same fields the exit
     check echoes; one that was not given is "not checked: ...", never invented. `pr` is "none yet" when the pickup says there is no PR (key present, value None)."""
-    head, bad = f.get("head"), []
+    head, bad, skipped = f.get("head"), [], []
     known = isinstance(head, str) and bool(SHA.match(head))
 
     def no(check, why):
@@ -77,7 +80,7 @@ def entry_check(f, _queue_gate=True):
     if _queue_gate:
         top = f.get("queue_top")
         if isinstance(f.get("queue_rows"), list):      # the facts of every queue row: the top is the first row that passes its OTHER gates
-            top, nc_why = queue_top(f["queue_rows"], f.get("ticket"))
+            top, nc_why, skipped = queue_top(f["queue_rows"], f.get("ticket"))
             if nc_why:
                 no("queue_order", NC + nc_why)
             elif top is None:
@@ -146,7 +149,7 @@ def entry_check(f, _queue_gate=True):
     def echo(v, what):
         return v if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip() else NC + what + " not given"
     pr = "none yet" if "pr" in pk and pk["pr"] is None else echo(pk.get("pr"), "the PR")
-    return {"result": "fail" if bad else "pass", "reason": None if not bad else ("clash" if clash else "blocked"), "failing": bad,
+    return {"result": "fail" if bad else "pass", "reason": None if not bad else ("clash" if clash else "blocked"), "failing": bad, "skipped": skipped,
             "head": head if known else NC + "no head", "pr": pr, "actor": echo(pk.get("actor"), "the actor"), "time": echo(pk.get("time"), "the time")}
 
 
@@ -166,6 +169,7 @@ def build_event(got):
     ev = {"type": "BUILD_ENTRY_CHECKED", "result": got["result"], "head": got["head"], "evidence": {"pr": got["pr"], "actor": got["actor"], "time": got["time"]}}
     if got["result"] == "fail":
         ev["reason"] = got["reason"]
+    ev["skipped"] = got.get("skipped") or []      # always present: queue rows skipped for failing their own gate, with the reasons ([] when none)
     return ev
 
 
