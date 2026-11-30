@@ -574,6 +574,20 @@
     "lock": "five_item_hash"
    },
    "design": "Stage-1 re-derive: a second ready event that records the real five-item hash of a ticket whose ready event had none; the state stays 1 (not BODY_CHANGED)"
+  },
+  {
+   "id": "T40",
+   "from": [
+    "5"
+   ],
+   "event": "RELEASE_PUBLISHED",
+   "when": {
+    "hand_tag": false
+   },
+   "ctx": {},
+   "to": "5",
+   "effect": {},
+   "design": "pipeline publish"
   }
  ]
 }
