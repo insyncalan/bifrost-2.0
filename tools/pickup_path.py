@@ -7,7 +7,7 @@ done/noop, record BRANCH_CREATED. A failing check keeps the ticket in Ready for 
 
 Input files (JSON; a file that is not given leaves its facts "not checked", which fails the check): --queue ["1388", ...] ranked list, top first (a ticket that the ledger shows past stage 1 is skipped);
 --claims {ticket: [owners]}; --deps {ticket: [{ticket, merged}]}; --files {ticket: [paths]} (the files each ticket names plus the real diff files of its open PRs; used for the ticket and for the tickets in
-stages 2-4); --bodies {ticket: body text}; --stamps {ticket: current|stale|none} (the REVIEW stamp, read on the tower), --adds {ticket: [files the ticket adds]} with --on-main [paths on origin/main] (a file in both is refused); the ready lint and the named tests come from the body; --ready-hash {ticket: hash} is an explicit OVERRIDE of five_hash.ready. Without it, five_hash.ready = the body_hash the Ready check records on the ticket's last READY_CHECK_PASSED event; only when that event has none, the ledger's last body_hash (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT) before it (body_hash events after it are ignored). No READY_CHECK_PASSED and no override: not checked (None). five_hash.now = bifrost.ready.five_items_hash(body), the one function for the now side.
+stages 2-4); --open-prs {row: {"pr": N, "files": [paths]}} (the open pull requests of every row, made by the caller from GitHub; the tool never calls GitHub; file_clash also compares with these, any stage; absent: stages 2-4 only, and the row says NOT CHECKED); --bodies {ticket: body text}; --stamps {ticket: current|stale|none} (the REVIEW stamp, read on the tower), --adds {ticket: [files the ticket adds]} with --on-main [paths on origin/main] (a file in both is refused); the ready lint and the named tests come from the body; --ready-hash {ticket: hash} is an explicit OVERRIDE of five_hash.ready. Without it, five_hash.ready = the body_hash the Ready check records on the ticket's last READY_CHECK_PASSED event; only when that event has none, the ledger's last body_hash (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT) before it (body_hash events after it are ignored). No READY_CHECK_PASSED and no override: not checked (None). five_hash.now = bifrost.ready.five_items_hash(body), the one function for the now side.
 
   python3 tools/pickup_path.py 1388 1389 --db ledger.sqlite --quote "<the pickup words and time>" --queue q.json ... [--submit]
 Dry run is the DEFAULT: the same steps run on a temporary copy of the ledger, nothing is written, no Dum-E call is made; the facts and the entry-check result are printed. --submit writes.
@@ -35,7 +35,7 @@ from bifrost.ready import five_items_hash, ready_lint, section_lines  # noqa: E4
 
 ACTOR, DUME_ACTOR, SOURCE = "relay", "dume", "pickup_path"
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
-INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main")
+INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs")
 TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
 
 
@@ -72,6 +72,7 @@ def ledger_ready_hash(con, ticket):
     return None
 
 
+NC_OPEN_PRS = "NOT CHECKED: open pull requests not read: file_clash covers stages 2-4 only"
 KV_NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # kept for the older tests
 
 
@@ -98,6 +99,9 @@ def gather(con, ticket, head, pickup, data, kv=None):
                 busy = None      # a ticket in stages 2-4 whose files are unknown: the clash check cannot be done
                 break
             busy.append({"ticket": r[0], "stage": r[1], "files": f})
+    extra = {}      # --open-prs not given: no key, the clash check covers stages 2-4 only
+    if isinstance(data.get("open_prs"), dict):
+        extra["open_pr_files"] = {str(k): v for k, v in data["open_prs"].items() if str(k) != str(ticket) and isinstance(v, dict)}
     stamp, adds, on_main = _get(data.get("stamps"), ticket), _get(data.get("adds"), ticket), data.get("on_main")
     lint = tests = None
     if isinstance(body, str):
@@ -105,21 +109,22 @@ def gather(con, ticket, head, pickup, data, kv=None):
         lint = {"pass": ok, "codes": codes}
         tests = [m.group(1) for m in (TESTNAME.search(ln) for ln in (section_lines(body) or [])) if m]
     already = sorted(set(adds) & set(on_main)) if isinstance(adds, list) and isinstance(on_main, list) else None
-    return {"lint": lint, "stamp": stamp, "tests": tests, "already_on_main": already,
+    return {**extra, "lint": lint, "stamp": stamp, "tests": tests, "already_on_main": already,
             "ticket": ticket, "head": head, "pickup": pickup, "queue_top": top, "depends_on": _get(deps, ticket), "files": _get(files, ticket), "busy": busy,
             "claim": {"owners": own} if own is not None else None,
             "five_hash": {"now": five_items_hash(body) if isinstance(body, str) else None,
                           "ready": _get(ready, ticket) or (kv_plan.row_field(kv["rows"].get(ticket), "ready_hash") if kv else ledger_ready_hash(con, ticket))}}
 
 
-def one_kv(rows, ticket, head, pickup, data, passed=()):
+def one_kv(rows, ticket, head, pickup, data, passed=(), failed=()):
     """One row of the KV snapshot `rows`: read only. -> the row with the stage, the facts, the entry check and the plan action; nothing is recorded, no branch is ordered."""
     row = {"ticket": ticket}
     r = rows.get(ticket)
     s = kv_plan.row_stage(r)[0]
     check = None
     if s == 1:
-        kv = {"rows": rows, "top": kv_plan.queue_top(rows, data.get("queue"), passed)}
+        kv = {"rows": rows, "top": kv_plan.queue_top(rows, data.get("queue"), passed, failed)}
+        qnote = kv_plan.queue_top_note(rows, data.get("queue"), passed, failed)
         facts = gather(None, ticket, head, pickup, data, kv=kv)
         row["facts"] = facts
         check = row["check"] = entry_check.entry_check(facts)
@@ -128,6 +133,10 @@ def one_kv(rows, ticket, head, pickup, data, passed=()):
     for k in ("provisional", "not_checked"):
         if k in p:
             row[k] = p[k]
+    if s == 1 and not isinstance(data.get("open_prs"), dict):
+        row["not_checked"] = list(row.get("not_checked") or []) + [NC_OPEN_PRS]
+    if s == 1 and qnote:
+        row["not_checked"] = list(row.get("not_checked") or []) + [qnote]
     if p["action"] == "skip":
         row["skipped"] = p["reason"]
     elif p["action"] == "resume":
@@ -153,12 +162,12 @@ def kv_pickup(quote, actor="relay", when=None, pr=None, now=None):
     return {"by": "Jarvis", "quote": quote, "actor": actor, "time": when or datetime.datetime.fromtimestamp(now, DUBAI).strftime("%d-%m-%Y %H:%M"), "pr": pr}
 
 
-def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stopped=()):
+def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stopped=(), failed=()):
     """PURE (plain dicts in, plain dicts out; no store, no write): rows = {ticket: KV row dict}, data = the loaded input files. -> one result row per ticket in queue order
     (stage, facts, check, action pick/resume/skip, skipped, resumed, head, and the dry-run note when apply is False). A failed, skipped or not checked ticket never blocks the next."""
     out_rows, passed, npick = [], [], 0
     for t in kv_plan.order(tickets, data.get("queue"), stopped):
-        row = one_kv(rows, t, head, pickup, data, tuple(passed))
+        row = one_kv(rows, t, head, pickup, data, tuple(passed), frozenset(str(x) for x in failed))
         passed.append(t)
         if row["action"] == "pick" and kv_plan.over_limit(npick, limit):
             row["action"], row["skipped"] = "skip", "not picked: no free slot (limit %s)" % limit
@@ -177,16 +186,16 @@ def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None,
     rows = kvl.rows()
     if mover is None:
         mover = lambda t, step, cmd, reason: kvl.move(t, step, cmd=cmd, reason=reason, apply=True)      # noqa: E731
-    return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit)
+    return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()))
 
 
-def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None):
+def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, failed=()):
     """The --kv path. mover(ticket, engine step, cmd, reason) does the one guarded move (default: KVLedger.move with apply=True); tests pass a recording one. rows = {ticket: row} as read; the decision is kv_decide (pure). apply False (default): nothing is written. apply True: for a ticket that passes the entry check, ONE guarded stage move 1 -> 2 (KVLedger.move, the one thing the
     sqlite mode records as events: PICKUP_REQUESTED + BUILD_ENTRY_CHECKED), then the branch order through `client` (as in the sqlite mode; None = NOT DONE). A ticket at stage 2 with an entry_head in its row
     gets the branch order only. A failed, skipped or not checked ticket is listed with its reason and the next one goes on."""
     pickup = kv_pickup(quote, actor, when, pr, now)
     data = {k: _load(inputs, k) for k in INPUTS}
-    out_rows = kv_decide(rows, tickets, head, pickup, data, apply, limit)
+    out_rows = kv_decide(rows, tickets, head, pickup, data, apply, limit, failed=failed)
     for r in out_rows:
         if r["action"] == "skip" and r.get("skipped"):
             log.warning("skipped %s: %s", r["ticket"], r["skipped"])

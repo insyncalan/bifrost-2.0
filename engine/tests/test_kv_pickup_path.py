@@ -25,6 +25,50 @@ def go(r, tickets, **data):
 
 
 class KvPickup(unittest.TestCase):
+    def test_failed_queue_head_makes_the_entry_check_not_checked(self):
+        r = rows({"2": 1})      # the key of ticket 1 failed to read: not in rows
+        q = dict(queue=["1", "2"], claims={"2": ["x"]}, deps={"2": []}, files={"2": ["a.py"]})
+        bad = pickup_path.kv_decide(r, ["2"], HEAD_SHA, PICKUP, q, failed=["1"])[0]
+        self.assertIsNone(bad["facts"]["queue_top"])
+        self.assertIn("NOT CHECKED: queue top: read of ticket 1 failed", bad["not_checked"])
+        self.assertTrue(any(x["check"] == "queue_order" and x["why"].lower().startswith("not checked") for x in bad["check"]["failing"]))
+        ok = pickup_path.kv_decide(r, ["2"], HEAD_SHA, PICKUP, q)[0]      # no failed: as before, 2 follows the missing 1
+        self.assertEqual(ok["facts"]["queue_top"], "1")
+        late = pickup_path.kv_decide(rows({"1": 1, "2": 1}), ["1"], HEAD_SHA, PICKUP, q, failed=["2"])[0]
+        self.assertEqual(late["facts"]["queue_top"], "1")
+        self.assertNotIn("not_checked", {k: v for k, v in late.items() if "queue top" in str(v)})
+
+    def test_open_pr_of_a_stage_1_row_clashes_and_the_next_row_is_taken(self):
+        r = rows({"1189": 1, "1582": 1, "1600": 1})
+        q = dict(queue=["1582", "1600"], claims={"1582": ["x"], "1600": ["x"]}, deps={"1582": [], "1600": []}, files={"1582": ["a.py", "b.py"], "1600": ["z.py"]},
+                 open_prs={"1189": {"pr": 2679, "files": ["b.py", "c.py"]}})
+        out = pickup_path.kv_decide(r, ["1582", "1600"], HEAD_SHA, PICKUP, q)
+        bad = out[0]
+        self.assertEqual(bad["action"], "skip")
+        self.assertEqual(bad["facts"]["open_pr_files"], {"1189": {"pr": 2679, "files": ["b.py", "c.py"]}})
+        why = [x["why"] for x in bad["check"]["failing"] if x["check"] == "file_clash"][0]
+        for s in ("1189", "#2679", "b.py"):
+            self.assertIn(s, why)
+        self.assertIn("file_clash", bad["skipped"])
+        self.assertNotIn("NOT CHECKED: open pull requests not read: file_clash covers stages 2-4 only", bad.get("not_checked") or [])
+        nxt = out[1]
+        self.assertEqual(nxt["facts"]["open_pr_files"], {"1189": {"pr": 2679, "files": ["b.py", "c.py"]}})
+        self.assertEqual([x for x in nxt["check"]["failing"] if x["check"] == "file_clash"], [])
+
+    def test_own_open_pr_is_left_out_of_the_facts(self):
+        r = rows({"1582": 1})
+        q = dict(queue=["1582"], files={"1582": ["a.py"]}, open_prs={"1582": {"pr": 5, "files": ["a.py"]}})
+        row = pickup_path.kv_decide(r, ["1582"], HEAD_SHA, PICKUP, q)[0]
+        self.assertEqual(row["facts"]["open_pr_files"], {})
+
+    def test_absent_open_prs_keeps_the_check_and_says_not_checked(self):
+        r = rows({"1582": 1})
+        q = dict(queue=["1582"], files={"1582": ["a.py"]})
+        row = pickup_path.kv_decide(r, ["1582"], HEAD_SHA, PICKUP, q)[0]
+        self.assertNotIn("open_pr_files", row["facts"])
+        self.assertEqual([x for x in row["check"]["failing"] if x["check"] == "file_clash"], [])
+        self.assertIn("NOT CHECKED: open pull requests not read: file_clash covers stages 2-4 only", row["not_checked"])
+
     def test_stage_one_ticket_gets_the_check_and_the_ready_hash_is_not_checked(self):
         out = go(rows({"1": 1}), ["1"], queue=["1"], claims={"1": ["x"]}, deps={"1": []}, files={"1": ["a.py"]}, bodies={"1": "body"}, stamps={"1": "current"}, adds={"1": []}, on_main=[])
         row = out["rows"][0]
@@ -106,6 +150,36 @@ class KvPickup(unittest.TestCase):
         self.assertIn("NOT CHECKED: live KV not reachable", out.getvalue() + err.getvalue())
 
 
+class RunKvFailedKeys(unittest.TestCase):
+    """run_kv hands kvl.failed on to the decision: the stand-in below is a stub with the three members run_kv reads (rows(), failed, failed_lines()), not a bucket."""
+
+    def make(self, failed):
+        import json
+        import tempfile
+        from types import SimpleNamespace
+        d = tempfile.mkdtemp()
+        q = os.path.join(d, "queue.json")
+        with open(q, "w") as f:
+            json.dump(["1", "2"], f)
+        r = rows({"2": 1})      # ticket 1 is not in the rows: its read failed (or it has no row)
+        kvl = SimpleNamespace(rows=lambda: r, failed=failed,
+                              failed_lines=lambda: ["NOT CHECKED: read of ticket %s failed: %s" % (k, v) for k, v in sorted(failed.items())])
+        return kvl, {"queue": q}
+
+    def test_a_key_in_kvl_failed_makes_the_queue_top_not_checked_through_run_kv(self):
+        kvl, inputs = self.make({"1": "TimeoutError"})
+        out = pickup_path.run_kv(kvl, ["2"], HEAD_SHA, QUOTE, inputs)
+        row = next(x for x in out["rows"] if x["ticket"] == "2")
+        self.assertIsNone(row["facts"]["queue_top"])
+        self.assertIn("NOT CHECKED: queue top: read of ticket 1 failed", row["not_checked"])
+
+    def test_without_a_failed_key_the_missing_head_is_the_queue_top_as_before(self):
+        kvl, inputs = self.make({})
+        out = pickup_path.run_kv(kvl, ["2"], HEAD_SHA, QUOTE, inputs)
+        row = next(x for x in out["rows"] if x["ticket"] == "2")
+        self.assertEqual(row["facts"]["queue_top"], "1")
+
+
 class Apply(unittest.TestCase):
     """run_kv's apply path through kv_run (plain rows in) with a recording mover: no bucket, no store."""
 
@@ -125,7 +199,7 @@ class Apply(unittest.TestCase):
     def run_it(self, apply, mover, decide_pass=("1", "2", "3")):
         real = pickup_path.kv_decide
 
-        def decide(rows, tickets, head, pickup, data, apply=False, limit=None, stopped=()):
+        def decide(rows, tickets, head, pickup, data, apply=False, limit=None, stopped=(), failed=()):
             out = []
             for t in tickets:
                 x = {"ticket": t, "stage": 1, "action": "pick" if t in decide_pass else "skip", "check": {"result": "pass"}}
