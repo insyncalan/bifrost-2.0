@@ -46,6 +46,14 @@ def pickup_plan(ledger_state, leads, queue, limit=10, entry_ok=None):
     return {"entries": entries, "shortfall": shortfall, "skipped": skipped}
 
 
+def reentry_queue(stopped, queue):
+    """Row 1812 (plan C12): the pickup queue with the stopped tickets of one lead first, oldest stop first, then the Ready queue (a ticket in both appears once, at its stopped place).
+    stopped: [(ticket, time of BUILD_STOPPED)] as red_marker.stopped_tickets gives it. Pure; pickup_plan then enters each one whose own entry check passes and skips the rest with their
+    failing check names, so a stopped ticket is never forced and back_move stays for operator repair only. The limit and the entry facts are not touched here."""
+    first = [t for t, _ in sorted(stopped, key=lambda kv: (kv[1], kv[0]))]
+    return first + [t for t in queue if t not in set(first)]
+
+
 def digest_lines(plan):
     """One line per lead that stays below the limit, e.g. "Stark: 7 of 10 in Build, short by 3 (the queue is empty)". A lead whose count was not read: "Stark: not checked (...)"."""
     out = []
