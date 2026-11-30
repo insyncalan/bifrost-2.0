@@ -9,8 +9,8 @@ ROOT = Path(__file__).resolve().parents[2]
 FILE = ROOT / "rules" / "transitions.json"
 RULES = json.loads(FILE.read_text())
 
-# 31 at #404, +1 at #425, +1 at #448, +2 at #485 (PICKUP_REQUESTED, BRANCH_CREATED), +1 T39 (READY_CHECK_PASSED at stage 1, the re-derive)
-ROWS_NOW = 36
+# 31 at #404, +1 at #425, +1 at #448, +2 at #485 (PICKUP_REQUESTED, BRANCH_CREATED), +1 T39 (READY_CHECK_PASSED at stage 1, the re-derive), +1 T40 (QA_TIMEOUT, 3 to 1)
+ROWS_NOW = 37
 
 
 class FileShape(unittest.TestCase):
