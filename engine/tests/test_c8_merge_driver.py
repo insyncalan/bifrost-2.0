@@ -1,0 +1,263 @@
+"""P4 (row 1819, plan C8): the merge driver. Pure, shadow first: MERGE_QUEUED + the queue label for a QA_PASSED ticket, MERGE_FAILED to rework, the halving fed by the real combined result. Ledger envelopes (ruling 30-11 15:47)."""
+import ast
+import inspect
+import unittest
+
+from bifrost import ledger, merge_driver as m
+
+H = "a" * 40
+H2 = "b" * 40
+TS = 1796000000
+
+
+def facts(ticket="1819", pr=77, head=H, stage="QA_PASSED", **more):
+    d = {"ticket": ticket, "pr": pr, "head": head, "stage": stage, "ts": TS}
+    d.update(more)
+    return d
+
+
+def table(d):
+    return lambda t: d.get(t)
+
+
+class Rec:
+    def __init__(self, boom=()):
+        self.calls, self.boom = [], set(boom)
+
+    def write(self, env):
+        if env["ticket"] in self.boom:
+            raise RuntimeError("ledger down")
+        self.calls.append(("write", env))
+
+    def label(self, pr, name):
+        self.calls.append(("label", pr, name))
+
+
+class MergeQueued(unittest.TestCase):
+    def test_nothing_is_written_unless_live_is_exactly_true_and_a_raise_is_listed(self):
+        f = table({"1": facts("1", 11), "2": facts("2", 12), "3": facts("3", 13), "4": facts("4", 14, stage="3"), "5": None})
+        for live in (False, None, "true", 1, "yes", 0):
+            r = Rec()
+            rep = m.drive_merge(["1", "2"], f, live=live, write=r.write, label=r.label)
+            self.assertEqual((r.calls, rep["shadow"], rep["written"]), ([], True, []), live)
+        with self.assertRaises(m.DriverError):
+            m.drive_merge(["1"], f, live=True)
+        r = Rec(boom=["2"])
+        rep = m.drive_merge(["1", "2", "3", "4", "5"], f, live=True, write=r.write, label=r.label)
+        self.assertFalse(rep["shadow"])
+        self.assertEqual(rep["written"], ["1", "3"])
+        nc = {x["ticket"] for x in rep["not_checked"]}
+        self.assertEqual(nc, {"2", "4", "5"})
+        self.assertEqual([c[1]["ticket"] for c in r.calls if c[0] == "write"], ["1", "3"])
+
+
+class TicketField(unittest.TestCase):
+    def test_the_ticket_field_wins_over_the_branch_and_no_field_is_not_checked(self):
+        f = table({"x": facts("1819", 5, branch="team-x-1111-foo", title="Row 1111: other (#5)"), "y": {"pr": 6, "head": H, "stage": "QA_PASSED", "ts": TS, "branch": "team-x-1111-foo"}})
+        r = Rec()
+        rep = m.drive_merge(["x", "y"], f, live=True, write=r.write, label=r.label)
+        envs = [c[1] for c in r.calls if c[0] == "write"]
+        self.assertEqual([e["ticket"] for e in envs], ["1819"])
+        self.assertEqual([x["ticket"] for x in rep["not_checked"]], ["y"])
+
+    def test_the_ticket_is_parsed_from_a_squash_title(self):
+        self.assertEqual(m.ticket_of_title("Row 1819: merge driver (#2301)"), "1819")
+        for bad in ("merge driver (#2301)", "Row x: a (#1)", "", None, 5):
+            self.assertIsNone(m.ticket_of_title(bad), bad)
+
+
+class QueueLabel(unittest.TestCase):
+    def test_the_label_is_written_after_the_event_and_never_in_shadow(self):
+        f = table({"1": facts("1", 11), "2": facts("2", 12)})
+        r = Rec()
+        m.drive_merge(["1"], f, live=False, write=r.write, label=r.label)
+        self.assertEqual(r.calls, [])
+        r = Rec()
+        rep = m.drive_merge(["1"], f, live=True, write=r.write, label=r.label)
+        self.assertEqual([c[0] for c in r.calls], ["write", "label"])
+        self.assertEqual(r.calls[1], ("label", 11, "queue"))
+        self.assertEqual(rep["labeled"], [11])
+        r = Rec(boom=["2"])
+        rep = m.drive_merge(["2"], f, live=True, write=r.write, label=r.label)
+        self.assertEqual(r.calls, [])
+        self.assertEqual(rep["labeled"], [])
+        with self.assertRaises(m.DriverError):
+            m.drive_merge(["1"], f, live=True, write=r.write)           # live needs the label function too
+
+
+class MergeFailed(unittest.TestCase):
+    def ev(self, ticket="1819", head=H, run_id=900):
+        return {"type": "MERGE_FAILED", "ticket": ticket, "head": head, "run_id": run_id}
+
+    def test_a_merge_failed_goes_to_rework_once_and_no_ticket_is_not_checked(self):
+        got = []
+        rw = lambda t, h: got.append((t, h))
+        f = table({"1819": facts(), "7": facts("7")})
+        evs = [self.ev(), self.ev(ticket=None, run_id=901), self.ev(ticket="8", run_id=902), self.ev(ticket="7", head=H2, run_id=903), {"type": "MERGED", "ticket": "7", "head": H, "run_id": 1}]
+        rep = m.drive_merge_failed(evs, f, live=False, rework=rw)
+        self.assertEqual((got, rep["shadow"]), ([], True))
+        with self.assertRaises(m.DriverError):
+            m.drive_merge_failed(evs, f, live=True)
+        rep = m.drive_merge_failed(evs, f, live=True, rework=rw)
+        self.assertEqual(got, [("1819", H), ("7", H2)])
+        self.assertEqual(len(rep["not_checked"]), 2)                     # no ticket, and ticket 8 with no facts
+        again = m.drive_merge_failed(evs, f, live=True, rework=rw, done=rep["done"])
+        self.assertEqual((len(got), again["skipped"]), (2, ["1819", "7"]))
+        bad = m.drive_merge_failed([self.ev()], f, live=True, rework=lambda t, h: 1 / 0)
+        self.assertEqual((len(bad["not_checked"]), bad["done"]), (1, []))
+
+
+class Halving(unittest.TestCase):
+    def prs(self):
+        return {n: facts(str(n * 10), n, head=chr(96 + n) * 40) for n in (1, 2, 3)}
+
+    def test_the_halving_uses_the_real_combined_result_and_an_unknown_run_settles_nothing(self):
+        pf = self.prs()
+        ok = {"status": "completed", "conclusion": "success", "run_id": 50}
+        red = {"status": "completed", "conclusion": "failure", "run_id": 51}
+        runs = {(1, 2, 3): red, (1,): ok, (2, 3): red, (2,): red, (3,): ok}
+        rep = m.drive_halving([1, 2, 3], lambda g: runs.get(tuple(g)), lambda n: pf[n])
+        self.assertEqual([(e["event"]["type"], e["ticket"]) for e in rep["events"]], [("MERGED", "10"), ("MERGE_FAILED", "20"), ("MERGED", "30")])
+        self.assertTrue(rep["settled"])
+        self.assertEqual(rep["shadow"], True)
+        for unknown in (None, {"status": "in_progress", "conclusion": None, "run_id": 52}, {"status": "completed", "conclusion": "cancelled", "run_id": 53}):
+            runs2 = dict(runs)
+            runs2[(2,)] = unknown
+            rep = m.drive_halving([1, 2, 3], lambda g: runs2.get(tuple(g)), lambda n: pf[n])
+            self.assertEqual(rep["events"], [], unknown)
+            self.assertFalse(rep["settled"])
+            self.assertTrue(rep["not_checked"])
+        self.assertEqual(m.drive_halving([], lambda g: None, lambda n: None)["events"], [])
+
+    def test_live_halving_writes_only_a_settled_batch(self):
+        pf = self.prs()
+        runs = {(1, 2): {"status": "completed", "conclusion": "failure", "run_id": 60}, (1,): {"status": "completed", "conclusion": "success", "run_id": 61}, (2,): {"status": "completed", "conclusion": "failure", "run_id": 62}}
+        got = []
+        with self.assertRaises(m.DriverError):
+            m.drive_halving([1, 2], lambda g: runs.get(tuple(g)), lambda n: pf[n], live=True)
+        rep = m.drive_halving([1, 2], lambda g: runs.get(tuple(g)), lambda n: pf[n], live=True, write=got.append)
+        self.assertEqual([e["event"]["type"] for e in got], ["MERGED", "MERGE_FAILED"])
+        self.assertEqual(rep["written"], ["10", "20"])
+        got2 = []
+        m.drive_halving([1, 2], lambda g: runs.get(tuple(g)) if tuple(g) != (1,) else None, lambda n: pf[n], live=True, write=got2.append)
+        self.assertEqual(got2, [])
+
+
+class Keys(unittest.TestCase):
+    def test_the_same_sweep_twice_writes_once_and_a_failed_write_is_retried(self):
+        f = table({"1": facts("1", 11), "2": facts("2", 12)})
+        r = Rec(boom=["2"])
+        rep = m.drive_merge(["1", "2"], f, live=True, write=r.write, label=r.label)
+        self.assertEqual(rep["written"], ["1"])
+        self.assertEqual(len(rep["done"]), 1)
+        r.boom.clear()
+        r.calls.clear()
+        rep2 = m.drive_merge(["1", "2"], f, live=True, write=r.write, label=r.label, done=rep["done"])
+        self.assertEqual((rep2["written"], rep2["skipped"]), (["2"], ["1"]))
+        self.assertEqual([c[1]["ticket"] for c in r.calls if c[0] == "write"], ["2"])
+        r.calls.clear()
+        rep3 = m.drive_merge(["1", "2"], f, live=True, write=r.write, label=r.label, done=rep2["done"])
+        self.assertEqual((r.calls, rep3["written"], rep3["skipped"]), ([], [], ["1", "2"]))
+        f2 = table({"1": facts("1", 11, head=H2)})                      # a new head is a new key
+        rep4 = m.drive_merge(["1"], f2, live=True, write=r.write, label=r.label, done=rep3["done"])
+        self.assertEqual(rep4["written"], ["1"])
+
+
+class Envelope(unittest.TestCase):
+    def test_the_events_are_ledger_envelopes_with_the_ids_of_ap6_and_the_module_is_pure(self):
+        r = Rec()
+        m.drive_merge(["1819"], table({"1819": facts()}), live=True, write=r.write, label=r.label)
+        env = r.calls[0][1]
+        self.assertIsNone(ledger._problem(env))
+        self.assertEqual((env["ticket"], env["source"], env["source_id"], env["ts"]), ("1819", "github", "pr:77:queued:%s" % H, TS))
+        self.assertEqual((env["event"]["type"], env["event"]["result"], env["event"]["head"]), ("MERGE_QUEUED", "pass", H))
+        self.assertIn(env["role"], ledger.LEDGER_ROLES)
+        self.assertTrue(env["actor"])
+        got = []
+        pf = {1: facts("10", 1)}
+        run = {"status": "completed", "conclusion": "failure", "run_id": 900}
+        m.drive_halving([1], lambda g: run, lambda n: pf[n], live=True, write=got.append)
+        e = got[0]
+        self.assertIsNone(ledger._problem(e))
+        self.assertEqual((e["event"]["type"], e["event"]["result"], e["source_id"], e["event"]["head"]), ("MERGE_FAILED", "fail", "mergefail:900", H))
+        src = inspect.getsource(m)
+        mods = {n.module if isinstance(n, ast.ImportFrom) else a.name for n in ast.walk(ast.parse(src)) if isinstance(n, (ast.Import, ast.ImportFrom)) for a in getattr(n, "names", [None])}
+        for bad in ("tower", "tower.dume_client", "subprocess", "urllib", "requests", "time", "datetime", "sqlite3"):
+            self.assertNotIn(bad, mods)
+        self.assertNotIn("dume_client", src)
+        self.assertIn("LIMIT", m.__doc__)
+        self.assertEqual(inspect.signature(m.drive_merge).parameters["live"].default, False)
+
+
+class ReviewRound2(unittest.TestCase):
+    def test_a_label_that_raised_after_a_good_write_is_retried_next_sweep(self):
+        f = table({"1": facts("1", 11)})
+        r = Rec()
+        calls = []
+
+        def bad_label(pr, name):
+            calls.append(pr)
+            raise RuntimeError("github down")
+        rep = m.drive_merge(["1"], f, live=True, write=r.write, label=bad_label)
+        self.assertEqual((rep["written"], rep["labeled"], len(rep["not_checked"])), (["1"], [], 1))
+        r2 = Rec()
+        rep2 = m.drive_merge(["1"], f, live=True, write=r2.write, label=r2.label, done=rep["done"])
+        self.assertIn(("label", 11, "queue"), r2.calls)                  # label retried, not skipped
+        self.assertEqual(rep2["labeled"], [11])
+        r3 = Rec()
+        rep3 = m.drive_merge(["1"], f, live=True, write=r3.write, label=r3.label, done=rep2["done"])
+        self.assertEqual((r3.calls, rep3["skipped"]), ([], ["1"]))       # both done: nothing more
+
+    def test_two_merge_failed_for_one_ticket_and_head_with_different_run_ids_are_two_keys(self):
+        got = []
+        f = table({"1819": facts()})
+        evs = [{"type": "MERGE_FAILED", "ticket": "1819", "head": H, "run_id": 900}, {"type": "MERGE_FAILED", "ticket": "1819", "head": H, "run_id": 901}]
+        rep = m.drive_merge_failed(evs, f, live=True, rework=lambda t, h: got.append((t, h)))
+        self.assertEqual(len(got), 2)
+        self.assertEqual(len(set(rep["done"])), 2)
+        again = m.drive_merge_failed(evs, f, live=True, rework=lambda t, h: got.append((t, h)), done=rep["done"])
+        self.assertEqual((len(got), again["skipped"]), (2, ["1819", "1819"]))
+
+    def test_halving_in_progress_with_conclusion_success_is_unknown(self):
+        pf = {1: facts("10", 1)}
+        run = {"status": "in_progress", "conclusion": "success", "run_id": 70}
+        rep = m.drive_halving([1], lambda g: run, lambda n: pf[n])
+        self.assertEqual(rep["events"], [])
+        self.assertFalse(rep["settled"])
+        self.assertTrue(rep["not_checked"])
+
+    def test_halving_a_short_or_missing_head_is_not_checked(self):
+        run = {"status": "completed", "conclusion": "success", "run_id": 71}
+        for head in ("abc123", None, ""):
+            pf = {1: facts("10", 1, head=head)}
+            rep = m.drive_halving([1], lambda g: run, lambda n: pf[n])
+            self.assertEqual(rep["events"], [], head)
+            self.assertFalse(rep["settled"], head)
+            self.assertTrue(rep["not_checked"], head)
+
+    def test_live_halving_with_an_unsettled_batch_writes_nothing_even_with_some_pr_facts(self):
+        pf = {1: facts("10", 1)}                                         # PR 2 has no facts
+        runs = {(1, 2): {"status": "completed", "conclusion": "failure", "run_id": 72}, (1,): {"status": "completed", "conclusion": "success", "run_id": 73}, (2,): {"status": "completed", "conclusion": "failure", "run_id": 74}}
+        got = []
+        rep = m.drive_halving([1, 2], lambda g: runs.get(tuple(g)), lambda n: pf.get(n), live=True, write=got.append)
+        self.assertEqual((got, rep["written"], rep["settled"]), ([], [], False))
+        self.assertTrue(rep["not_checked"])
+
+    def test_halving_a_missing_run_id_is_not_checked_and_no_none_ids(self):
+        pf = {1: facts("10", 1), 2: facts("20", 2)}
+        runs = {(1, 2): {"status": "completed", "conclusion": "failure"}, (1,): {"status": "completed", "conclusion": "success", "run_id": 75}, (2,): {"status": "completed", "conclusion": "failure"}}
+        got = []
+        rep = m.drive_halving([1, 2], lambda g: runs.get(tuple(g)), lambda n: pf[n], live=True, write=got.append)
+        for e in rep["events"]:
+            self.assertNotIn("None", e["source_id"])
+        self.assertFalse(rep["settled"])
+        self.assertEqual(got, [])
+        self.assertTrue(rep["not_checked"])
+
+    def test_the_docstring_says_halving_has_no_done_set(self):
+        doc = m.__doc__
+        self.assertTrue(any("LIMIT" in ln and "halving" in ln and "done" in ln for ln in doc.splitlines()))
+
+
+if __name__ == "__main__":
+    unittest.main()
