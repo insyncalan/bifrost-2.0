@@ -21,24 +21,33 @@ def row(**kw):
 
 
 def rd(**kw):
-    return dict(dict(pr=12, sha8=H8, verdict="APPROVE", by="Hawkeye", at=100, pr_author="Builder"), **kw)
+    return dict(dict(pr=12, sha8=H8, verdict="APPROVE", by="Reader", at=100, pr_author="Builder"), **kw)
 
 
 class Parse(unittest.TestCase):
     def test_reader_name_and_fields(self):
-        self.assertEqual(r.parse_read_line("READ 12 aaaaaaaa APPROVE (Hawkeye, 30-11 02:00) all good"), dict(pr="12", sha8=H8, verdict="APPROVE", by="Hawkeye"))
-        self.assertEqual(r.parse_read_line("READ 12 aaaaaaaa CHANGES (Hawkeye; x)")["by"], "Hawkeye")
+        self.assertEqual(r.parse_read_line("READ 12 aaaaaaaa APPROVE (Reader, 30-11 02:00) all good"), dict(pr="12", sha8=H8, verdict="APPROVE", by="Reader"))
+        self.assertEqual(r.parse_read_line("READ 12 aaaaaaaa CHANGES (Reader; x)")["by"], "Reader")
 
     def test_repost_is_the_reader_repost(self):
-        self.assertEqual(r.parse_read_line("READ 12 aaaaaaaa APPROVE (repost, Hawkeye, 30-11)")["by"], "repost")
+        self.assertEqual(r.parse_read_line("READ 12 aaaaaaaa APPROVE (repost, Reader, 30-11)")["by"], "repost")
 
     def test_no_name_is_none(self):
         self.assertIsNone(r.parse_read_line("READ 12 aaaaaaaa APPROVE")["by"])
-        self.assertIsNone(r.parse_read_line("READ 12 aaaaaaaa APPROVE looks fine (Hawkeye)")["by"])
+        self.assertIsNone(r.parse_read_line("READ 12 aaaaaaaa APPROVE looks fine (Reader)")["by"])
         self.assertIsNone(r.parse_read_line("READ 12 aaaaaaaa APPROVE ()")["by"])
 
-    def test_prefix_like_the_gate_and_not_a_read_line(self):
-        self.assertEqual(r.parse_read_line("Hawkeye: READ 12 aaaaaaaa APPROVE (Hawkeye, x)")["pr"], "12")
+    def test_anchored_at_line_start_no_prefix_quote_or_embedded(self):
+        # was test_prefix_like_the_gate...: pinned "Reader: READ ..." as accepted; wrong by design now (review of #601: anchored, no match inside quoted or embedded text)
+        for t in ("Reader: READ 12 aaaaaaaa APPROVE (Reader, x)", "> READ 12 aaaaaaaa APPROVE (Reader, x)", "Re: READ 12 aaaaaaaa APPROVE (Reader)",
+                  "I think READ 12 aaaaaaaa APPROVE (Reader)", "ok\nREAD 12 aaaaaaaa APPROVE (Reader)", "> READ 12 aaaaaaaa APPROVE (A)\nREAD 12 aaaaaaaa APPROVE (B)"):
+            self.assertIsNone(r.parse_read_line(t), t)
+
+    def test_anchored_line_one_only_and_leading_blank_space_ok(self):
+        self.assertEqual(r.parse_read_line("  \nREAD 12 aaaaaaaa APPROVE (Reader, x)\n> READ 99 bbbbbbbb CHANGES (Evil)")["pr"], "12")
+        self.assertEqual(r.parse_read_line("READ 12 aaaaaaaa APPROVE (Reader)\nREAD 12 aaaaaaaa CHANGES (Evil)")["verdict"], "APPROVE")
+
+    def test_not_a_read_line(self):
         for t in ("hello", "READ 12 aaaa APPROVE (X)", "READ 12 aaaaaaaa MAYBE (X)", "READ 12 AAAAAAAA APPROVE (X)", "READ 12 aaaaaaaa APPROVEX (X)", None, 5, ""):
             self.assertIsNone(r.parse_read_line(t), t)
 
@@ -46,7 +55,7 @@ class Parse(unittest.TestCase):
 class Patch(unittest.TestCase):
     def test_accepts_and_stores_the_four_fields(self):
         new, notes = r.read_record_patch(row(), rd())
-        self.assertEqual((new, notes), (dict(sha8=H8, verdict="APPROVE", by="Hawkeye", at=100), []))
+        self.assertEqual((new, notes), (dict(sha8=H8, verdict="APPROVE", by="Reader", at=100), []))
 
     def test_changes_verdict_accepted(self):
         self.assertEqual(r.read_record_patch(row(), rd(verdict="CHANGES"))[0]["verdict"], "CHANGES")
@@ -121,7 +130,7 @@ class Patch(unittest.TestCase):
         self.assertEqual(r.read_record_patch(row(read_record=old), rd(at=100))[0]["verdict"], "APPROVE")
 
     def test_identical_record_is_no_change(self):
-        new, notes = r.read_record_patch(row(read_record=dict(sha8=H8, verdict="APPROVE", by="Hawkeye", at=100)), rd())
+        new, notes = r.read_record_patch(row(read_record=dict(sha8=H8, verdict="APPROVE", by="Reader", at=100)), rd())
         self.assertIsNone(new)
         self.assertTrue(notes)
 
@@ -170,7 +179,7 @@ class Helper(unittest.TestCase):
         b, key, new, kw = k.guard.write.calls[0]
         self.assertEqual((b, key), ("BUCKET", "1"))
         self.assertEqual((kw["last"], kw["mode"], kw["by"], kw["cmd"], kw["reason"], kw["log_path"], kw["old"]), (7, "update", "read-record-write", "read-record-write", "why", "LOG", base))
-        self.assertEqual(new["read_record"], dict(sha8=H8, verdict="APPROVE", by="Hawkeye", at=100))
+        self.assertEqual(new["read_record"], dict(sha8=H8, verdict="APPROVE", by="Reader", at=100))
         self.assertEqual({a: v for a, v in new.items() if a != "read_record"}, base)
         self.assertEqual(new["stage"], 4)
         self.assertEqual((res["applied"], res["rev"]), (True, 42))
@@ -182,7 +191,7 @@ class Helper(unittest.TestCase):
         self.assertEqual((res["changed"], res["applied"]), (True, False))
 
     def test_refused_and_no_row_never_write(self):
-        ks = [Kvl(row()), Kvl(row(owner="Hawkeye")), Kvl(None)]
+        ks = [Kvl(row()), Kvl(row(owner="Reader")), Kvl(None)]
         res = [r.write_read_record(k, "1", rd(), by="b", cmd="c", reason="r", apply=True) for k in ks]
         self.assertEqual([len(k.guard.write.calls) for k in ks], [1, 0, 0])
         self.assertTrue(res[1]["refused"] and res[2]["refused"])
@@ -213,7 +222,7 @@ class Cli(unittest.TestCase):
             self.closed = True
 
     def entry(self, **kw):
-        return dict(dict(ticket="1", pr=12, line="READ 12 aaaaaaaa APPROVE (Hawkeye, 30-11)", at=100, pr_author="Builder"), **kw)
+        return dict(dict(ticket="1", pr=12, line="READ 12 aaaaaaaa APPROVE (Reader, 30-11)", at=100, pr_author="Builder"), **kw)
 
     def test_no_kv_is_a_usage_error(self):
         rc, _, _ = self.run_main(["--reads", "x"], opener=lambda by: self.fail("opened"))
@@ -240,9 +249,9 @@ class Cli(unittest.TestCase):
         self.assertIn("1: written (rev 42)", out)
 
     def test_a_repost_line_never_enters_the_reads_file_nothing_is_written(self):
-        # CHANGED (my own unmerged test; Wanda 01:56 + Jarvis 02:05): it pinned the trap '(repost, Hawkeye' = reader 'repost' being WRITTEN; a repost line must never become a read
+        # CHANGED (my own unmerged test; Wanda 01:56 + Jarvis 02:05): it pinned the trap '(repost, Reader' = reader 'repost' being WRITTEN; a repost line must never become a read
         k = self.K(row())
-        rc, out, _ = self.run_main(["--kv", "--apply", "--reads", self.reads_file([self.entry(line="READ 12 aaaaaaaa APPROVE (repost, Hawkeye)")])], kvl=k)
+        rc, out, _ = self.run_main(["--kv", "--apply", "--reads", self.reads_file([self.entry(line="READ 12 aaaaaaaa APPROVE (repost, Reader)")])], kvl=k)
         self.assertEqual(rc, 1)
         self.assertIn("never enters the reads file", out)
         self.assertEqual(k.guard.write.calls, [])
@@ -287,23 +296,23 @@ class Cli(unittest.TestCase):
 
 
 class Repost(unittest.TestCase):
-    """A repost line '(repost, Hawkeye' reads as reader 'repost' (the name right after the paren): it must NEVER become a read."""
+    """A repost line '(repost, Reader' reads as reader 'repost' (the name right after the paren): it must NEVER become a read."""
 
     def test_the_repost_line_parses_as_reader_repost(self):
-        self.assertEqual(r.parse_read_line("READ 7 %s APPROVE (repost, Hawkeye, 02:00)" % H8)["by"], "repost")
+        self.assertEqual(r.parse_read_line("READ 7 %s APPROVE (repost, Reader, 02:00)" % H8)["by"], "repost")
 
     def test_a_repost_or_correction_marker_is_refused_not_a_read(self):
         for marker in ("repost", "Repost", "correction", "re-read"):
-            line = "READ 7 %s APPROVE (%s, Hawkeye, 02:00; x)" % (H8, marker)
+            line = "READ 7 %s APPROVE (%s, Reader, 02:00; x)" % (H8, marker)
             p = r.parse_read_line(line)
             new, notes = r.read_record_patch(row(), dict(rd(), by=p["by"]))
             self.assertIsNone(new, marker)
             self.assertTrue(notes[0].startswith("REFUSED") and "never enters the reads file" in notes[0], (marker, notes))
 
     def test_a_real_reader_name_is_still_accepted(self):
-        p = r.parse_read_line("READ 7 %s APPROVE (Hawkeye, 02:00; ok)" % H8)
+        p = r.parse_read_line("READ 7 %s APPROVE (Reader, 02:00; ok)" % H8)
         new, notes = r.read_record_patch(row(), dict(rd(), by=p["by"]))
-        self.assertEqual(new["by"], "Hawkeye")
+        self.assertEqual(new["by"], "Reader")
 
 
 if __name__ == "__main__":

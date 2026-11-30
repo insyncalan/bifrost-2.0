@@ -6,8 +6,8 @@ import math
 import re
 from datetime import datetime, timezone
 
-# anchored like ledger_guard.WORX, with the rest of the line kept for the name
-READ = re.compile(r"^(?:[^\n]{0,40}?\s)?READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)\b(.*)$", re.S)
+# ANCHORED at the start of the FIRST line (POLICY: `READ <PR> <sha8> APPROVE|CHANGES <one line>`): no prefix, no quote marker, no match inside embedded text or on a later line; the rest of that one line is kept for the name
+READ = re.compile(r"^READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)(?:[ \t]+([^\n]*))?$")
 NAME = re.compile(r"^\s*\(\s*([^,;)\n]+)")
 VERDICTS = ("APPROVE", "CHANGES")
 NC, REF = "NOT CHECKED: ", "REFUSED: "
@@ -18,10 +18,10 @@ NOT_READERS = ("repost", "reposted", "correction", "re-read", "reread", "repeat"
 
 def parse_read_line(text):
     """PURE. {pr, sha8, verdict, by} from one READ line, or None when the text is not a READ line. by = the name right after '(' up to the first comma/semicolon, or None when there is no name."""
-    m = READ.match((text or "").strip()) if isinstance(text, str) else None
+    m = READ.match(text.strip().split("\n", 1)[0].rstrip()) if isinstance(text, str) else None
     if not m:
         return None
-    n = NAME.match(m.group(4))
+    n = NAME.match(m.group(4) or "")
     by = n.group(1).strip() if n else None
     return dict(pr=m.group(1), sha8=m.group(2), verdict=m.group(3), by=by or None)
 
