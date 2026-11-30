@@ -6,6 +6,7 @@
 Line: `recompute <day> tickets=N differences=N ok|ALERT`; with differences the first 5 follow (one per line) and "N more not shown" says how many were cut.
 It writes NOTHING: no outbox order, no message, no ledger change (the file is opened mode=ro). The only clock is the injected one.
 Exit 0 = ran (ok or ALERT), 2 = NOT CHECKED (no ledger, not a ledger, recompute raised): never a pass.
+--kv: the live KV (bucket ITEMS, kv_ledger.cli_open('ledger-recompute-daily'); tower python) instead of --db, READ ONLY. The recompute REPLAYS the event log against ticket_state; the KV holds no event log (a row is the state, there is nothing to replay), so in --kv the recompute is NOT CHECKED and the line says so, exit 2: never ok, never ALERT. What the rows allow is one consistency check: every row's stage is an int in 0..8 and its (stage, sub_state) pair is inside the rules (kv_ledger.engine_stages_split); the rows outside are listed, and a stage 3..6 row with no sub_state is counted as provisional. A key whose read failed is NOT CHECKED too. --kv with --db is REFUSED (exit 2); a KV that cannot be reached: one line on stderr, exit 2, no fallback to --db.
 LIMIT: the live ledger path and the cron are not checked here; the tests use fixtures."""
 import argparse
 import datetime
@@ -15,19 +16,65 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
-from bifrost import ledger  # noqa: E402
+from bifrost import kv_ledger, ledger  # noqa: E402
 import shadow_daily  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 CAP = 5
 
 
+NO_LOG = "NOT CHECKED: the KV holds no event log to recompute from"
+
+
+def kv_check(rows):
+    """PURE. rows = {ticket: KV row dict} -> {"tickets": rows that are dicts, "outside": [NOT CHECKED line] for a stage outside 0..8 or a pair outside the rules, "provisional": [ticket] of stage 3..6 rows with no sub_state}. Reads only; the input is not changed."""
+    _stages, outside = kv_ledger.engine_stages_split(rows)
+    prov = sorted((t for t, r in rows.items() if isinstance(r, dict) and t not in outside and kv_ledger.engine_view(r)[1]), key=lambda x: (len(str(x)), str(x)))
+    return {"tickets": sum(1 for r in rows.values() if isinstance(r, dict)), "outside": kv_ledger.outside_lines(outside), "provisional": prov}
+
+
+def run_kv(kvl):
+    """I/O wrapper: the one read is kvl.rows(); keys it could not read come back in out["failed"]. Writes nothing."""
+    out = kv_check(kvl.rows())
+    out["failed"] = kvl.failed_lines()
+    return out
+
+
+def kv_lines(day, out, failed):
+    head = "recompute %s kv tickets=%d outside=%d provisional=%d failed_reads=%d %s (ledger.recompute replays event_log against ticket_state; the KV row has no event_log)" % (
+        day, out["tickets"], len(out["outside"]), len(out["provisional"]), len(failed), NO_LOG)
+    return [head] + failed + out["outside"]
+
+
+def main_kv(day):
+    kvl = kv_ledger.cli_open("ledger-recompute-daily")
+    if kvl is None:
+        return 2
+    try:
+        out = run_kv(kvl)
+    except kv_ledger.NotChecked as e:
+        print(str(e))
+        return 2
+    finally:
+        kvl.close()
+    print("\n".join(kv_lines(day, out, out["failed"])))
+    return 2
+
+
 def main(argv=None, clock=None):
     ap = argparse.ArgumentParser(description="W3-3b: the daily ledger recompute")
-    ap.add_argument("--db", required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; read only; the recompute is NOT CHECKED there; tower python only")
     ap.add_argument("--day")
     a = ap.parse_args(argv)
+    rc = kv_ledger.refuse_cli(a.kv, a.db)
+    if rc is not None:
+        return rc
+    if not a.kv and not a.db:
+        ap.error("--db is required (or --kv)")
     day = a.day or (clock() if clock else datetime.datetime.now(DUBAI)).strftime("%Y-%m-%d")
+    if a.kv:
+        return main_kv(day)
     con = shadow_daily.open_ledger(a.db)
     if con is None:
         print("recompute %s not_checked (the ledger is not there or not a ledger)" % day)
