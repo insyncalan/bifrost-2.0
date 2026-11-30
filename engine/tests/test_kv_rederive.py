@@ -1,51 +1,32 @@
 """rederive --kv: the KV row has no event log, so there is nothing to re-derive: NOT CHECKED, exit 2, the KV untouched."""
-import asyncio
 import contextlib
 import io
-import json
 import os
 import sys
 import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "..", "tower-ref"))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
-import fake_kv  # noqa: E402
-import ledger_guard  # noqa: E402
 from bifrost import kv_ledger  # noqa: E402
 from bifrost import rederive as MOD  # noqa: E402
 
 WANT = "NOT CHECKED: the KV ledger holds no events (no READY_CHECK_PASSED body / QA_CHECK_RESULT per head): nothing to re-derive"
 
 
-def make():
-    b = fake_kv.FakeKV()
-    loop = asyncio.new_event_loop()
-    for k, v in {"1233": {"row": 1233, "stage": 1}, "1234": {"row": 1234, "stage": 4}}.items():
-        loop.run_until_complete(b.put(k, json.dumps(v).encode()))
-    loop.close()
-    return b
-
-
 class Kv(unittest.TestCase):
-    def setUp(self):
-        self.b = make()
-        self.kvl = kv_ledger.KVLedger(self.b, ledger_guard, by="t")
-
-    def tearDown(self):
-        self.kvl.close()
+    """run_kv of this tool reads nothing and writes nothing: the lines are built from the ticket list alone, so no store is passed."""
 
     def test_one_line_per_ticket_and_exit_2(self):
-        code, lines = MOD.run_kv(self.kvl, ["1233", "1234"], apply=False)
+        code, lines = MOD.run_kv(None, ["1233", "1234"], apply=False)
         self.assertEqual(code, 2)
         self.assertEqual(lines, ["1233: " + WANT, "1234: " + WANT])
 
-    def test_apply_writes_nothing(self):
-        before = (self.b._rev, {k: [e.revision for e in v] for k, v in self.b._h.items()})
-        code, _ = MOD.run_kv(self.kvl, ["1233", "1234"], apply=True)
-        self.assertEqual(code, 2)
-        self.assertEqual((self.b._rev, {k: [e.revision for e in v] for k, v in self.b._h.items()}), before)
+    def test_apply_changes_nothing_the_answer_is_the_same(self):
+        self.assertEqual(MOD.run_kv(None, ["1233", "1234"], apply=True), MOD.run_kv(None, ["1233", "1234"], apply=False))      # no store is passed, so nothing can be written
+
+    def test_no_ticket_no_line(self):
+        self.assertEqual(MOD.run_kv(None, []), (2, []))
 
     def test_main_kv_flag(self):
         err = io.StringIO()

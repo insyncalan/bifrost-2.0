@@ -13,7 +13,7 @@ import os
 import sqlite3
 import sys
 
-from . import kv_ledger, ready, seed_stage
+from . import kv_ledger, kv_pickup_plan as kv_plan, ready, seed_stage
 
 STAGE_NAMES = {"0 Backlog": 0, "1 Ready for Build": 1, "2 Build": 2, "3 QA": 3, "4 Ready to Merge": 4, "4 Rework": 4, "5 Merged": 5, "6 Released": 6,      # rules/transitions.json "states"
                "0 Ticket review": 0, **{n: 1 for n in seed_stage.READY_NAMES}, **seed_stage.DIRECT}      # the old board names of seed_stage (6 Merge ready -> 4, 7 Merged -> 5, 8 Released -> 6)
@@ -77,16 +77,21 @@ KV_NC = "NOT CHECKED: the KV holds no event bodies"
 
 
 def run_kv(kvl, bodies=None, board=None, tickets=None):
-    """Same flags as check() with the stage from kvl (a KVLedger, only read). -> (flags, not_checked, {ticket: (engine stage, provisional)}). (a)/(b) need event bodies: not checked for every ticket."""
+    """The one read is kvl.rows(); the decision is kv_decide."""
+    return kv_decide(kvl.rows(), bodies, board, tickets)
+
+
+def kv_decide(rows, bodies=None, board=None, tickets=None):
+    """PURE: rows = {ticket: KV row dict}. Same flags as check() with the stage by name from the rows. -> (flags, not_checked, {ticket: (engine stage, provisional)}). (a)/(b) need event bodies: not checked for every ticket."""
     flags, nc, stages = [], [], {}
     if bodies is None:
         nc.append("not checked: no --bodies file, so (b) the live five-item hash is not compared")
     if board is None:
         nc.append("not checked: no --board-json file, so (c) the stage is not compared with the board")
-    for t in (sorted(kvl.rows(), key=int) if tickets is None else [str(x) for x in tickets]):
-        stage, prov = kvl.engine_stage(t)
+    for t in (sorted(rows, key=int) if tickets is None else [str(x) for x in tickets]):
+        stage, prov, why = kv_plan.row_stage(rows.get(t))
         if stage is None:
-            nc.append("not checked: %s has no row in the KV" % t)
+            nc.append("not checked: %s has no row in the KV" % t if rows.get(t) is None else "not checked: %s %s" % (t, why[len("not checked: "):]))
             continue
         stages[t] = (stage, prov)
         pv = " (provisional)" if prov else ""
