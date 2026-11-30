@@ -7,7 +7,7 @@ drive_apply(tickets, facts_of, live=False, apply=None, done=()) -> {"shadow", "i
   3. apply(ticket, order, event) is called when the order is ready, or when there is a QA_FAILED event (a failure is final; the lines present go with it). A waiting order with no event is not applied, its owed checks are listed.
   4. The same ticket, head and lines (check and run id of each) with the same event are applied once: the key goes to "done", the caller hands "done" back next sweep; a new run of a check is a new key.
   Live with no apply function is refused (DriverError); an apply that raises is listed in not_checked and the other tickets are still applied.
-LIMIT: whether the ledger accepts a QA_FAILED event from this caller outside qa_submit is NOT CHECKED here; `apply` is expected to call qa_submit, which does.
+LIMIT: qa_submit._apply (tools/qa_submit.py:57-82) submits only the order lines and then makes its OWN verdict from the ledger results, so a server fail (no server line in the ledger) never becomes QA_FAILED through it: `apply` must submit the QA_FAILED event itself (ledger.submit, role Dum-E, the same envelope as qa_submit.py:75-80). That is the live row's job. Whether the ledger accepts the event from this caller is NOT CHECKED here (no live apply was run).
 LIMIT: a key is marked done only after apply returned without raising; whether the ledger took every line is the caller's report from qa_submit, not read here."""
 from bifrost import qa_glue, qa_order
 
