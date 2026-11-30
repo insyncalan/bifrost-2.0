@@ -3,6 +3,7 @@ The event is READY_CHECK_PASSED (row T39 of rules/transitions.json: from 1, to "
 (that would send the ticket back to 0). The body comes from --bodies (the seed_stage bodies file, {ticket: issue body}) and must pass bifrost.ready.ready_lint and have a five-item section, else refused (exit 1, nothing written).
 A ticket whose last ready event already has a hash: nothing to do. A ticket not at stage 1: refused. Dry run on a COPY by default; --apply replays on the copy first and writes only if the copy ends at stage 1 with the hash.
   python3 -m bifrost.rederive --db ledger.sqlite --ts SECONDS --ticket ID[,ID] --bodies FILE [--apply]      (from engine/)
+  --kv (with --ticket only): the KV row holds no events, so it prints NOT CHECKED per ticket, exit 2, reads and writes nothing.
 Exit: 0 done or nothing to do, 1 refused, 2 bad input or not checked. Never run it on a ledger by hand-editing; it only appends through ledger.submit."""
 import argparse
 import json
@@ -81,14 +82,30 @@ def run(path, ts, ticket, bodies, apply=False):
         return 2, ["not checked: %s" % e]
 
 
+KV_LINE = "NOT CHECKED: the KV ledger holds no events (no READY_CHECK_PASSED body / QA_CHECK_RESULT per head): nothing to re-derive"
+
+
+def run_kv(kvl, tickets, apply=False):
+    """--kv: the one ledger is the KV and its row has no event log, so there is nothing to re-derive. Reads nothing, writes nothing (apply changes nothing). -> (2, one line per ticket)."""
+    return 2, ["%s: %s" % (t, KV_LINE) for t in tickets]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--db", required=True)
-    ap.add_argument("--ts", required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--ts")
     ap.add_argument("--ticket", required=True)
-    ap.add_argument("--bodies", required=True, help="JSON {ticket: issue body}, the seed_stage bodies file")
+    ap.add_argument("--bodies", help="JSON {ticket: issue body}, the seed_stage bodies file")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--kv", action="store_true", help="the ledger is the KV: prints NOT CHECKED per ticket (no events there), exit 2, reads and writes nothing")
     a = ap.parse_args(argv)
+    if a.kv:
+        code, lines = run_kv(None, [x.strip() for x in a.ticket.split(",") if x.strip()], apply=a.apply)
+        for ln in lines:
+            print(ln, file=sys.stderr)
+        return code
+    if not (a.db and a.ts and a.bodies):
+        ap.error("--db, --ts and --bodies are required without --kv")
     try:
         ts = int(a.ts)
         with open(a.bodies, encoding="utf-8") as f:
