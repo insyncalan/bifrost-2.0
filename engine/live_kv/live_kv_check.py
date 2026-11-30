@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""live_kv_check: read-only checks of the LIVE KV (bucket ITEMS), run on the tower with the tower python (~/wo/venv/bin/python). NOT a test file.
-It never writes, never prints a credential, and says NOT CHECKED (exit 2) when the KV cannot be reached. Written without NATS access: this path has not been run by its author.
+"""live_kv_check: the ONE entry point the owner runs on the tower (tower python ~/wo/venv/bin/python) for the live reads of the KV bucket ITEMS. NOT a test file.
+This script itself is READ ONLY: it never writes the KV (the only writer in the whole run is live_kv.check_moves, and only on the reserved key _test/step1),
+never prints a credential, and says NOT CHECKED (exit 2, one line) when the KV cannot be reached. Written without NATS access: the live path has not been run by its author.
 
+  ~/wo/venv/bin/python engine/live_kv/live_kv_check.py [all]      rows count, KV stage -> engine view table, rows outside the stage rules, rows missing ready_hash / entry_head, then live_kv.check_moves.run and live_kv.check_reads.run
   ~/wo/venv/bin/python engine/live_kv/live_kv_check.py pickup 1388 1389 --quote "<pickup words>" [--queue q.json ... the pickup_path input files]
+Exit 0 all ok, 1 a check failed, 2 NOT CHECKED.
 """
 import argparse
+import importlib
 import json
 import os
 import subprocess
@@ -27,21 +31,79 @@ def check_pickup(kvl, tickets, quote="live_kv_check", head=None, inputs=None):
     return out
 
 
+def stage_table(rows):
+    """Pure. {ticket: row} -> sorted list of (KV stage, engine stage or None, provisional, count) over the rows with an int stage."""
+    c = {}
+    for r in rows.values():
+        s = r.get("stage") if isinstance(r, dict) else None
+        if not isinstance(s, int) or isinstance(s, bool):
+            continue
+        e, prov = kv_ledger.engine_view(r)
+        c[(s, e, prov)] = c.get((s, e, prov), 0) + 1
+    return [(s, e, p, n) for (s, e, p), n in sorted(c.items(), key=lambda x: (x[0][0], -1 if x[0][1] is None else x[0][1], x[0][2]))]
+
+
+def outside_rules(rows):
+    """Pure. [(ticket, stage, sub_state)] of the rows whose (stage, sub_state) pair is outside the stage rules (NOT CHECKED), sorted by ticket number."""
+    out = [(t, r.get("stage") if isinstance(r, dict) else None, r.get("sub_state") if isinstance(r, dict) else None) for t, r in rows.items()
+           if kv_ledger.engine_view(r)[0] is None]
+    return sorted(out, key=lambda x: (int(x[0]) if str(x[0]).isdigit() else 1 << 60, str(x[0])))
+
+
+def missing_r2(rows):
+    """Pure. -> {"ready_hash": n, "entry_head": n}: rows without the field (absent, None or empty)."""
+    return {f: sum(1 for r in rows.values() if not (isinstance(r, dict) and r.get(f))) for f in ("ready_hash", "entry_head")}
+
+
+def summary_lines(rows):
+    """Pure. The printed summary of the rows."""
+    L = ["rows: %d" % len(rows), "KV stage -> engine view (engine stage, provisional):"]
+    for s, e, p, n in stage_table(rows):
+        L.append("  KV %d (%s) -> %s%s: %d" % (s, kv_ledger.STAGE_NAMES_KV.get(s, "?"), "NOT CHECKED (outside the rules)" if e is None else "engine %d" % e, " provisional" if p else "", n))
+    bad = outside_rules(rows)
+    L.append("rows outside the stage rules (NOT CHECKED): %d" % len(bad))
+    L += ["  %s: stage %r sub_state %r" % b for b in bad]
+    m = missing_r2(rows)
+    L.append("rows missing ready_hash: %d, missing entry_head: %d (of %d)" % (m["ready_hash"], m["entry_head"], len(rows)))
+    return L
+
+
+def run_all(kvl, out=print):
+    """Print the summary, then the live checks of live_kv.check_moves and live_kv.check_reads (each returns [(name, ok, detail)]; a missing module is said, not skipped silently). -> exit code 0 or 1."""
+    for line in summary_lines(kvl.rows()):
+        out(line)
+    failed = False
+    for mod in ("check_moves", "check_reads"):
+        try:
+            m = importlib.import_module("live_kv." + mod)
+        except ImportError:
+            out("%s: NOT CHECKED (module not present)" % mod)
+            continue
+        for name, ok, detail in m.run(kvl):
+            out("%s %s %s: %s" % (mod, "ok  " if ok else "FAIL", name, detail))
+            failed = failed or not ok
+    return 1 if failed else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("what", choices=["pickup"])
-    ap.add_argument("tickets", nargs="+")
+    ap.add_argument("what", nargs="?", choices=["all", "pickup"], default="all")
+    ap.add_argument("tickets", nargs="*")
     ap.add_argument("--quote", default="live_kv_check")
     ap.add_argument("--head")
     for k in pickup_path.INPUTS:
         ap.add_argument("--" + k.replace("_", "-"), dest=k)
     a = ap.parse_args(argv)
+    if a.what == "pickup" and not a.tickets:
+        ap.error("pickup needs tickets")
     try:
         kvl = kv_ledger.open_live(by="live-kv-check")
     except kv_ledger.NotChecked as e:
         print(str(e))
         return 2
     try:
+        if a.what == "all":
+            return run_all(kvl)
         out = check_pickup(kvl, a.tickets, a.quote, a.head, {k: getattr(a, k) for k in pickup_path.INPUTS})
     finally:
         kvl.close()
