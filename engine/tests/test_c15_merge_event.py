@@ -295,6 +295,14 @@ class External(Base):
         r = self.run_one("10", real)
         self.assertEqual((r["writes"], r["not_checked"], me.ledger_stage_of(self.con)("10")), (1, [], "5"))
         self.assertEqual(r["events"][0]["event"]["type"], "MERGED_EXTERNAL")
+
+    # name kept from the old test (honesty_check): since T42 the real table HAS the external row; this test now pins stage 0 and stage 3 reaching 5 through it
+    def test_the_real_table_has_no_external_row_so_stages_1_to_4_use_merged_and_stage_0_is_the_named_gap(self):
+        real = back_move.load_rules()
+        put(self.con, "10", "0")
+        r = self.run_one("10", real)
+        self.assertEqual((r["writes"], r["not_checked"], me.ledger_stage_of(self.con)("10")), (1, [], "5"))
+        self.assertEqual(r["events"][0]["event"]["type"], "MERGED_EXTERNAL")
         put(self.con, "12", "3")                                  # kept from the old test: a stage 3 ticket still reaches 5 with one write
         r3 = me.drive_external_merges([dict(merge(pr=8), ticket="12")], lambda r: {"approvals": {}}, me.ledger_stage_of(self.con), live=True, write=me.ledger_writer(self.con, 5), rules=real)   # another PR: the same PR and sha would be a duplicate event
         self.assertEqual((r3["writes"], r3["not_checked"], me.ledger_stage_of(self.con)("12")), (1, [], "5"))

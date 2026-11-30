@@ -158,6 +158,15 @@ class Widened(BackMove):
         raw = self.raw()
         code, lines = bm.run(self.path, TS, "T1", "5", apply=True, done_check=DC)
         self.assertEqual(code, 1)
+        self.assertIn("T42 MERGED_EXTERNAL", "\n".join(lines))
+        self.assertEqual(self.raw(), raw)
+
+    # name kept from the old test (honesty_check): since T42 the refusal names the external row, not T03
+    def test_zero_to_five_is_refused_at_the_ready_check_row(self):
+        self.ticket_at("0")
+        raw = self.raw()
+        code, lines = bm.run(self.path, TS, "T1", "5", apply=True, done_check=DC)
+        self.assertEqual(code, 1)
         text = "\n".join(lines)
         self.assertIn("T42 MERGED_EXTERNAL", text)      # T42 makes 0 -> 5 one row; this tool does not emit that event (was: refused at T03, which needs body_hash)
         self.assertIn("does not emit MERGED_EXTERNAL", text)
