@@ -141,16 +141,16 @@ def run(con, moves, ts, bodies=None):
     return out
 
 
-def plan_kv(kvl, items, prs, bodies, skip=(), lint=None, old_merged=()):
-    """--kv plan: as plan(), the ticket's stage read from the KV row (KV stage 0 = at Backlog). -> (moves, kept, refused, missing); missing = board tickets with no KV row.
+def plan_kv(rows, items, prs, bodies, skip=(), lint=None, old_merged=()):
+    """PURE --kv plan over {ticket: row dict}: as plan(), the ticket's stage read from the KV row (KV stage 0 = at Backlog). -> (moves, kept, refused, missing); missing = board tickets with no KV row.
     old_merged is an event field, NOT in the KV: only the set the caller passes is honoured. The READY_CHECK_PASSED body hash is not written to the KV, so NO_HASH does not apply."""
     moves, kept, refused, missing = [], [], [], []
-    rows = kvl.rows()
     for t in sorted(set(rows) | set(items)):
         if t not in rows:
             missing.append(t)
             continue
-        stage = kvl.kv_stage(t)
+        s = rows[t].get("stage") if isinstance(rows[t], dict) else None
+        stage = s if isinstance(s, int) and 0 <= s <= 8 else None
         if stage != 0:
             refused.append((t, "the ticket is at KV stage %s, not 0 Backlog" % stage))
         elif t in skip:
@@ -166,31 +166,56 @@ def plan_kv(kvl, items, prs, bodies, skip=(), lint=None, old_merged=()):
     return moves, kept, refused, missing
 
 
-def run_kv(kvl, items, prs=None, bodies=None, skip=(), lint=None, apply=False, old_merged=()):
-    """--kv: put the tickets at their true stage on a kv_ledger.KVLedger through KVLedger.move only. -> (exit code, report dict).
-    Dry by default (apply False writes nothing): moves = [{ticket, from, to}] as described. Engine stages 3, 4 have no KV stage: listed in not_checked, nothing written for that ticket. A guard refusal is listed in refused and never bypassed.
-    Not in the KV, so NOT CHECKED and not written: READY_CHECK_PASSED bodies and hashes, old_merged (unless the caller passes it), the step events."""
+def decide_kv(rows, items, prs=None, bodies=None, skip=(), lint=None, old_merged=(), apply=False):
+    """PURE: the whole decision of --kv over {ticket: row dict}. -> (exit code, report dict, todo); todo = [(ticket, stage, reason)] the I/O part writes when apply.
+    Engine stages 3 and 4 move to KV 3 / 6 with a sub_state; a move the stage rules do not allow, or a board ticket with no KV row, is in not_checked and never written. The report is as for a dry run (applied False on every move)."""
     prs, bodies = prs or {}, bodies or {}
-    moves, kept, not_at_backlog, missing = plan_kv(kvl, items, prs, bodies, set(skip), lint, set(old_merged))
+    moves, kept, not_at_backlog, missing = plan_kv(rows, items, prs, bodies, set(skip), lint, set(old_merged))
     out = {"moves": [], "kept": kept, "not_at_backlog": not_at_backlog, "no_kv_row": missing, "not_checked": [], "refused": [], "applied": bool(apply),
            "note": "NOT CHECKED: READY_CHECK_PASSED bodies, hashes and old_merged are events, not in the KV"}
     for t in missing:
         out["not_checked"].append((t, "ticket has no row in the KV"))
+    todo = []
     for t, stage, status in moves:
         try:
-            m = kvl.move(t, stage, "seed_stage", "seed stage: board status %s -> stage %s" % (status, stage), apply=apply)
+            m = kv_ledger.plan_move(rows[t], t, stage)
         except kv_ledger.NotChecked as e:
             out["not_checked"].append((t, str(e)))
             continue
+        out["moves"].append({"ticket": t, "from": m["frm"], "to": m["to"], "applied": False})
+        todo.append((t, stage, "seed stage: board status %s -> stage %s" % (status, stage)))
+    return exit_kv(out), out, todo
+
+
+def exit_kv(out):
+    """PURE exit code of a --kv report: 1 when anything is refused or not checked, else 0."""
+    return 1 if out["refused"] or out["not_checked"] else 0
+
+
+def run_kv(kvl, items, prs=None, bodies=None, skip=(), lint=None, apply=False, old_merged=()):
+    """--kv, thin I/O: read the rows, decide with decide_kv, write each planned move through KVLedger.move only when apply. -> (exit code, report dict).
+    A guard refusal is listed in refused and never bypassed."""
+    code, out, todo = decide_kv(kvl.rows(), items, prs, bodies, skip, lint, old_merged, apply)
+    if not apply:
+        return code, out
+    by_t = {m["ticket"]: m for m in out["moves"]}
+    for t, stage, reason in todo:
+        try:
+            m = kvl.move(t, stage, "seed_stage", reason, apply=True)
+        except kv_ledger.NotChecked as e:
+            out["moves"].remove(by_t[t])
+            out["not_checked"].append((t, str(e)))
+            continue
         except Exception as e:
+            out["moves"].remove(by_t[t])
             guard_refusal = getattr(kvl.guard, "DirectWriteRefused", ())
             if guard_refusal and isinstance(e, guard_refusal):
                 out["refused"].append((t, str(e)))
             else:
                 out["not_checked"].append((t, "the write failed: %s: %s" % (type(e).__name__, e)))
             continue
-        out["moves"].append({"ticket": t, "from": m["frm"], "to": m["to"], "applied": m["applied"]})
-    return (1 if out["refused"] or out["not_checked"] else 0), out
+        by_t[t]["applied"] = m["applied"]
+    return exit_kv(out), out
 
 
 def _copy(path):

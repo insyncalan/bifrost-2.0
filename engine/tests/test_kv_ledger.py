@@ -1,26 +1,11 @@
-"""kv_ledger: the stage map, the read side and the guarded move, on the in-memory FakeKV (no NATS, no tower file)."""
-import asyncio
-import json
+"""kv_ledger: the stage map, the read side over row dicts and the move plan: PURE functions only (no store, no NATS). The store paths are in engine/live_kv/check_moves.py."""
 import os
-import sys
 import tempfile
 import unittest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-REF = os.path.join(HERE, "..", "..", "tower-ref")
-sys.path.insert(0, REF)
-import fake_kv  # noqa: E402
-import ledger_guard  # noqa: E402
-from bifrost import kv_ledger  # noqa: E402
+from bifrost import kv_ledger
 
-
-def make(rows):
-    b = fake_kv.FakeKV()
-    loop = asyncio.new_event_loop()
-    for k, v in rows.items():
-        loop.run_until_complete(b.put(k, json.dumps(v).encode()))
-    loop.close()
-    return b
+K = kv_ledger.KVLedger
 
 
 class Map(unittest.TestCase):
@@ -66,135 +51,100 @@ class Map(unittest.TestCase):
 
 
 class Reads(unittest.TestCase):
-    def setUp(self):
-        self.k = kv_ledger.KVLedger(make({"1233": {"row": 1233, "stage": 7}, "1234": {"row": 1234, "stage": 4}, "_keeper_prs": {"x": 1}, "bad": {}}), ledger_guard, by="t")
-
-    def test_rows_are_the_item_keys_only(self):
-        self.assertEqual(sorted(self.k.rows()), ["1233", "1234"])
+    ROWS = {"1233": {"row": 1233, "stage": 7}, "1234": {"row": 1234, "stage": 4}}
 
     def test_engine_stage_by_name_and_provisional_flag(self):
-        self.assertEqual(self.k.engine_stage("1233"), (5, False))
-        self.assertEqual(self.k.engine_stage("1234"), (3, True))
-        self.assertEqual(self.k.engine_stage("9"), (None, False))
+        self.assertEqual(kv_ledger.row_engine_stage(self.ROWS["1233"]), (5, False))
+        self.assertEqual(kv_ledger.row_engine_stage(self.ROWS["1234"]), (3, True))
+        self.assertEqual(kv_ledger.row_engine_stage(None), (None, False))      # no row
+        self.assertEqual(kv_ledger.row_engine_stage({"stage": 99}), (None, False))
 
     def test_engine_stages(self):
-        self.assertEqual(self.k.engine_stages(), {"1233": 5, "1234": 3})
+        self.assertEqual(kv_ledger.engine_stages_of(self.ROWS), {"1233": 5, "1234": 3})
+        self.assertEqual(kv_ledger.engine_stages_of({"1": {"stage": 2, "sub_state": "qa"}, "2": {}}), {})
 
     def test_sub_state_refines_the_read(self):
-        k = kv_ledger.KVLedger(make({"1": {"stage": 4, "sub_state": "qa"}, "2": {"stage": 3, "sub_state": "ready_to_merge"}, "3": {"stage": 5, "sub_state": "rework"},
-                                      "4": {"stage": 6}, "5": {"stage": 6, "sub_state": "qa"}, "6": {"stage": 2, "sub_state": "qa"}}), ledger_guard, by="t")
-        self.assertEqual([k.engine_stage(t) for t in "1234"], [(3, False), (4, False), (4, False), (4, True)])
+        rows = {"1": {"stage": 4, "sub_state": "qa"}, "2": {"stage": 3, "sub_state": "ready_to_merge"}, "3": {"stage": 5, "sub_state": "rework"},
+                "4": {"stage": 6}, "5": {"stage": 6, "sub_state": "qa"}, "6": {"stage": 2, "sub_state": "qa"}}
+        self.assertEqual([kv_ledger.row_engine_stage(rows[t]) for t in "1234"], [(3, False), (4, False), (4, False), (4, True)])
         for t in "56":
             with self.assertRaises(kv_ledger.NotChecked):
-                k.engine_stage(t)
-        self.assertEqual(k.engine_stages(), {"1": 3, "2": 4, "3": 4, "4": 4})
+                kv_ledger.row_engine_stage(rows[t], t)
+        self.assertEqual(kv_ledger.engine_stages_of(rows), {"1": 3, "2": 4, "3": 4, "4": 4})
 
     def test_accessors_return_the_value_or_none(self):
         qa = {"abcd1234": [{"verdict": "PASS"}]}
-        k = kv_ledger.KVLedger(make({"1": {"stage": 3, "ready_hash": "h1", "entry_head": "e1", "qa": qa, "builder": "b1", "sub_state": "qa"}, "2": {"stage": 3}}), ledger_guard, by="t")
-        self.assertEqual((k.ready_hash("1"), k.entry_head("1"), k.builder("1"), k.sub_state("1")), ("h1", "e1", "b1", "qa"))
-        self.assertEqual(k.qa_results("1", "abcd1234"), [{"verdict": "PASS"}])
-        self.assertIsNone(k.qa_results("1", "ffffffff"))
-        for f in (k.ready_hash, k.entry_head, k.builder, k.sub_state):
-            self.assertIsNone(f("2"))
-            self.assertIsNone(f("99"))
-        self.assertIsNone(k.qa_results("2", "abcd1234"))
-        self.assertIsNone(k.qa_results("99", "abcd1234"))
+        r1 = {"stage": 3, "ready_hash": "h1", "entry_head": "e1", "qa": qa, "builder": "b1", "sub_state": "qa"}
+        r2 = {"stage": 3}
+        f = kv_ledger.field_of
+        self.assertEqual((f(r1, "ready_hash"), f(r1, "entry_head"), f(r1, "builder"), f(r1, "sub_state")), ("h1", "e1", "b1", "qa"))
+        self.assertEqual(kv_ledger.qa_results_of(r1, "abcd1234"), [{"verdict": "PASS"}])
+        self.assertIsNone(kv_ledger.qa_results_of(r1, "ffffffff"))
+        for n in ("ready_hash", "entry_head", "builder", "sub_state"):
+            self.assertIsNone(f(r2, n))
+            self.assertIsNone(f(None, n))      # a ticket with no row
+        self.assertIsNone(kv_ledger.qa_results_of(r2, "abcd1234"))
+        self.assertIsNone(kv_ledger.qa_results_of(None, "abcd1234"))
 
 
 class Moves(unittest.TestCase):
-    def setUp(self):
-        self.log = os.path.join(tempfile.mkdtemp(), "fixes.log")
-        self.k = kv_ledger.KVLedger(make({"1": {"row": 1, "stage": 2, "title": "t"}}), ledger_guard, by="back-move", log_path=self.log)
+    """plan_move: what a move would write, decided on a row dict. Nothing is written here."""
 
-    def test_dry_changes_nothing_and_writes_no_log(self):
-        r = self.k.move("1", 1, "back_move", "test")
-        self.assertEqual((r["frm"], r["to"], r["applied"]), (2, 1, False))
-        self.assertEqual(self.k.kv_stage("1"), 2)
-        self.assertFalse(os.path.exists(self.log))
+    def row(self, **kw):
+        return dict({"row": 1, "stage": 2, "title": "t"}, **kw)
 
-    def test_apply_writes_through_the_guard_and_logs_one_line(self):
-        r = self.k.move("1", 1, "back_move", "test", apply=True)
-        self.assertTrue(r["applied"])
-        self.assertEqual(self.k.kv_stage("1"), 1)
-        self.assertEqual(self.k.get("1")[0]["title"], "t")
-        with open(self.log) as f:
-            lines = f.read().strip().splitlines()
-        self.assertEqual(len(lines), 1)
-        self.assertIn("by back-move", lines[0])
-        self.assertIn("stage 2 -> 1", lines[0])
+    def test_dry_plans_the_move_and_leaves_the_row_untouched(self):
+        row = self.row()
+        r = kv_ledger.plan_move(row, "1", 1)
+        self.assertEqual((r["frm"], r["to"], r["changed"]), (2, 1, True))
+        self.assertEqual(row, self.row())      # the input is not mutated
 
-    def test_unmapped_stage_and_missing_row_are_not_checked_and_write_nothing(self):
+    def test_apply_plans_the_new_row_with_the_other_fields_kept(self):
+        r = kv_ledger.plan_move(self.row(), "1", 1)
+        self.assertEqual(r["new"], {"row": 1, "stage": 1, "title": "t"})
+
+    def test_unmapped_stage_and_missing_row_are_not_checked_and_plan_nothing(self):
         with self.assertRaises(kv_ledger.NotChecked):
-            self.k.move("1", "4R", "back_move", "t", apply=True)      # the row is at KV 2: 4R has no stage 3..6 to keep
+            kv_ledger.plan_move(self.row(), "1", "4R")      # the row is at KV 2: 4R has no stage 3..6 to keep
         with self.assertRaises(kv_ledger.NotChecked):
-            self.k.move("1", 9, "back_move", "t", apply=True)
-        with self.assertRaises(kv_ledger.NotChecked):
-            self.k.move("99", 1, "back_move", "t", apply=True)
-        self.assertEqual(self.k.kv_stage("1"), 2)
-
-    def lines(self):
-        with open(self.log) as f:
-            return f.read().strip().splitlines()
+            kv_ledger.plan_move(self.row(), "1", 9)
+        with self.assertRaises(kv_ledger.NotChecked) as c:
+            kv_ledger.plan_move(None, "99", 1)
+        self.assertIn("no row", str(c.exception))
 
     def test_engine_3_goes_to_kv_3_with_sub_state_qa(self):
-        r = self.k.move("1", 3, "m", "t", apply=True)
-        self.assertEqual((r["to"], r["sub"], r["applied"]), (3, "qa", True))
-        row = self.k.get("1")[0]
-        self.assertEqual((row["stage"], row["sub_state"], row["title"]), (3, "qa", "t"))
-        self.assertEqual(len(self.lines()), 1)
-        self.assertIn("sub_state null -> qa", self.lines()[0])
+        r = kv_ledger.plan_move(self.row(), "1", 3)
+        self.assertEqual((r["to"], r["sub"], r["changed"]), (3, "qa", True))
+        self.assertEqual((r["new"]["stage"], r["new"]["sub_state"], r["new"]["title"]), (3, "qa", "t"))
 
     def test_engine_4_goes_to_kv_6_with_ready_to_merge_and_5_clears_it(self):
-        self.k.move("1", 4, "m", "t", apply=True)
-        self.assertEqual(self.k.engine_stage("1"), (4, False))
-        self.assertEqual((self.k.kv_stage("1"), self.k.sub_state("1")), (6, "ready_to_merge"))
-        self.k.move("1", 5, "m", "t", apply=True)
-        self.assertEqual((self.k.kv_stage("1"), "sub_state" in self.k.get("1")[0]), (7, False))
-        self.assertEqual(len(self.lines()), 2)
+        r = kv_ledger.plan_move(self.row(), "1", 4)
+        self.assertEqual(kv_ledger.row_engine_stage(r["new"]), (4, False))
+        self.assertEqual((r["new"]["stage"], r["new"]["sub_state"]), (6, "ready_to_merge"))
+        r = kv_ledger.plan_move(r["new"], "1", 5)
+        self.assertEqual((r["new"]["stage"], "sub_state" in r["new"]), (7, False))
 
     def test_4R_keeps_the_stage_and_sets_rework_and_going_back_clears_it(self):
-        self.k.move("1", 3, "m", "t", apply=True)
-        r = self.k.move("1", "4R", "m", "t", apply=True)
+        row = kv_ledger.plan_move(self.row(), "1", 3)["new"]
+        r = kv_ledger.plan_move(row, "1", "4R")
         self.assertEqual((r["frm"], r["to"], r["sub"]), (3, 3, "rework"))
-        self.assertEqual((self.k.kv_stage("1"), self.k.sub_state("1"), self.k.engine_stage("1")), (3, "rework", (4, False)))
-        self.k.move("1", 2, "m", "t", apply=True)
-        self.assertEqual((self.k.kv_stage("1"), self.k.sub_state("1")), (2, None))
-        self.assertEqual(len(self.lines()), 3)
+        row = r["new"]
+        self.assertEqual((row["stage"], row["sub_state"], kv_ledger.row_engine_stage(row)), (3, "rework", (4, False)))
+        row = kv_ledger.plan_move(row, "1", 2)["new"]
+        self.assertEqual((row["stage"], row.get("sub_state")), (2, None))
 
-    def test_same_stage_and_sub_state_is_a_no_op_and_dry_writes_nothing(self):
-        self.k.move("1", 3, "m", "t", apply=True)
-        r = self.k.move("1", 3, "m", "t", apply=True)
-        self.assertEqual((r["applied"], len(self.lines())), (False, 1))
-        r = self.k.move("1", 4, "m", "t")
-        self.assertEqual((r["to"], r["applied"], self.k.kv_stage("1"), len(self.lines())), (6, False, 3, 1))
+    def test_same_stage_and_sub_state_is_a_no_op(self):
+        row = kv_ledger.plan_move(self.row(), "1", 3)["new"]
+        r = kv_ledger.plan_move(row, "1", 3)
+        self.assertEqual((r["changed"], r["new"]), (False, None))
+        r = kv_ledger.plan_move(row, "1", 4)      # a different step still plans a change from the same row
+        self.assertEqual((r["to"], r["changed"], row["stage"]), (6, True, 3))
 
     def test_an_explicit_sub_state_must_match_the_step(self):
-        self.k.move("1", 3, "m", "t", apply=True, sub_state="qa")
+        self.assertTrue(kv_ledger.plan_move(self.row(), "1", 3, sub_state="qa")["changed"])
         for step, sub in ((3, "rework"), (5, "qa"), (2, "ready_to_merge")):
             with self.assertRaises(kv_ledger.NotChecked):
-                self.k.move("1", step, "m", "t", apply=True, sub_state=sub)
-        self.assertEqual((self.k.kv_stage("1"), len(self.lines())), (3, 1))
-
-    def test_a_move_to_3_with_no_name_is_refused_and_writes_nothing(self):
-        k = kv_ledger.KVLedger(make({"1": {"row": 1, "stage": 2}}), ledger_guard, by=" ", log_path=self.log)
-        with self.assertRaises(ledger_guard.DirectWriteRefused):
-            k.move("1", 3, "m", "t", apply=True)
-        self.assertEqual((k.kv_stage("1"), os.path.exists(self.log)), (2, False))
-
-    def test_a_writer_without_a_name_is_refused_by_the_guard(self):
-        k = kv_ledger.KVLedger(make({"1": {"row": 1, "stage": 2}}), ledger_guard, by="", log_path=self.log)
-        with self.assertRaises(ledger_guard.DirectWriteRefused):
-            k.move("1", 1, "back_move", "t", apply=True)
-
-    def test_a_guarded_bucket_refuses_a_direct_write(self):
-        g = ledger_guard.GuardedKV(make({"1": {"row": 1, "stage": 2}}))
-        with self.assertRaises(ledger_guard.DirectWriteRefused):
-            asyncio.new_event_loop().run_until_complete(g.put("1", b"{}"))
-
-
-if __name__ == "__main__":
-    unittest.main()
+                kv_ledger.plan_move(self.row(), "1", step, sub_state=sub)
 
 
 class OpenLive(unittest.TestCase):
@@ -213,3 +163,7 @@ class OpenLive(unittest.TestCase):
         with self.assertRaises(kv_ledger.NotChecked) as c:
             kv_ledger.open_live("back-move", wo_dir=d)
         self.assertIn("did not import", str(c.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()
