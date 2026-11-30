@@ -18,7 +18,7 @@ def row_stage(row):
         return None, False, "not checked: no row in the KV"
     s, prov = kv_ledger.engine_view(row)
     if s is None:
-        return None, False, "not checked: KV stage %r with sub_state %r is not in the stage rules" % (row.get("stage"), row.get("sub_state"))
+        return None, False, "not checked: KV stage %r with sub_state %r is not in the stage rules" % (row.get("stage"), row.get("sub_state"))      # also a stage outside 0..8
     return s, prov, None
 
 
@@ -47,14 +47,32 @@ def skip_lines(skipped):
     return ["skipped %s: %s" % (s["ticket"], s["reason"]) for s in skipped]
 
 
-def queue_top(rows, queue, passed=()):
-    """The first ticket of the queue that is in stage 1 (or has no row), leaving out the tickets in `passed` (already planned: picked or skipped). None without a queue."""
+def queue_top_note(rows, queue, passed=(), failed=()):
+    """PURE. 'NOT CHECKED: queue top: read of ticket T failed' when, walking the queue in order past the `passed` tickets, the first ticket in `failed` comes before any eligible entry; else None."""
     if not isinstance(queue, list):
         return None
     for x in queue:
         x = str(x)
         if x in passed:
             continue
+        if x in failed:
+            return "NOT CHECKED: queue top: read of ticket %s failed" % x
+        if row_stage(rows.get(x))[0] in (None, 1):
+            return None
+    return None
+
+
+def queue_top(rows, queue, passed=(), failed=()):
+    """The first ticket of the queue that is in stage 1 (or has no row), leaving out the tickets in `passed` (already planned: picked or skipped). None without a queue.
+    A ticket in `failed` (its key could not be read) met before an eligible one makes the top NOT CHECKED: None (queue_top_note says why). A failed key after the first eligible entry does not matter."""
+    if not isinstance(queue, list):
+        return None
+    for x in queue:
+        x = str(x)
+        if x in passed:
+            continue
+        if x in failed:
+            return None
         s = row_stage(rows.get(x))[0]
         if s in (None, 1):
             return x

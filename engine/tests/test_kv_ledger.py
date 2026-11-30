@@ -57,7 +57,12 @@ class Reads(unittest.TestCase):
         self.assertEqual(kv_ledger.row_engine_stage(self.ROWS["1233"]), (5, False))
         self.assertEqual(kv_ledger.row_engine_stage(self.ROWS["1234"]), (3, True))
         self.assertEqual(kv_ledger.row_engine_stage(None), (None, False))      # no row
-        self.assertEqual(kv_ledger.row_engine_stage({"stage": 99}), (None, False))
+        with self.assertRaises(kv_ledger.NotChecked) as cm:      # was (None, False): a row that exists with a stage outside 0..8 must not look like no row
+            kv_ledger.row_engine_stage({"stage": 99}, "7")
+        self.assertEqual(str(cm.exception), "ticket 7: KV stage 99 is not in 0..8")
+        for bad in ({"stage": "3"}, {"stage": True}, {"stage": -1}, {}):
+            with self.assertRaises(kv_ledger.NotChecked):
+                kv_ledger.row_engine_stage(bad)
 
     def test_engine_stages(self):
         self.assertEqual(kv_ledger.engine_stages_of(self.ROWS), {"1233": 5, "1234": 3})
@@ -187,6 +192,26 @@ class FailedVsMissing(unittest.TestCase):
         self.assertEqual(kv_ledger.failed_lines({"12": "TimeoutError", "9": "ValueError"}),
                          ["NOT CHECKED: read of ticket 9 failed: ValueError", "NOT CHECKED: read of ticket 12 failed: TimeoutError"])
         self.assertEqual(kv_ledger.failed_lines(None), [])
+
+
+class Outside(unittest.TestCase):
+    ROWS = {"1": {"stage": 7}, "2": {"stage": 99}, "10": {"stage": "x"}, "3": {"stage": 2, "sub_state": "qa"}, "4": {"stage": 4}, "5": None}
+
+    def test_split_lists_every_row_outside(self):
+        stages, outside = kv_ledger.engine_stages_split(self.ROWS)
+        self.assertEqual(stages, {"1": 5, "4": 3})
+        self.assertEqual(sorted(outside), ["10", "2", "3"])
+        self.assertEqual(outside["2"], "ticket 2: KV stage 99 is not in 0..8")
+        self.assertIn("is not in 0..8", outside["10"])
+        self.assertIn("sub_state 'qa' is not in the stage rules", outside["3"])
+        self.assertEqual(kv_ledger.engine_stages_of(self.ROWS), stages)
+
+    def test_outside_lines_sorted_like_failed_lines(self):
+        _s, outside = kv_ledger.engine_stages_split(self.ROWS)
+        got = kv_ledger.outside_lines(outside)
+        self.assertEqual([x.split(":")[1].strip() for x in got], ["ticket 2", "ticket 3", "ticket 10"])
+        self.assertTrue(all(x.startswith("NOT CHECKED: ticket ") for x in got))
+        self.assertEqual(kv_ledger.outside_lines(None), [])
 
 
 if __name__ == "__main__":

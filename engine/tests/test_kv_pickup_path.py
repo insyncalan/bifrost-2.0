@@ -25,6 +25,19 @@ def go(r, tickets, **data):
 
 
 class KvPickup(unittest.TestCase):
+    def test_failed_queue_head_makes_the_entry_check_not_checked(self):
+        r = rows({"2": 1})      # the key of ticket 1 failed to read: not in rows
+        q = dict(queue=["1", "2"], claims={"2": ["x"]}, deps={"2": []}, files={"2": ["a.py"]})
+        bad = pickup_path.kv_decide(r, ["2"], HEAD_SHA, PICKUP, q, failed=["1"])[0]
+        self.assertIsNone(bad["facts"]["queue_top"])
+        self.assertIn("NOT CHECKED: queue top: read of ticket 1 failed", bad["not_checked"])
+        self.assertTrue(any(x["check"] == "queue_order" and x["why"].lower().startswith("not checked") for x in bad["check"]["failing"]))
+        ok = pickup_path.kv_decide(r, ["2"], HEAD_SHA, PICKUP, q)[0]      # no failed: as before, 2 follows the missing 1
+        self.assertEqual(ok["facts"]["queue_top"], "1")
+        late = pickup_path.kv_decide(rows({"1": 1, "2": 1}), ["1"], HEAD_SHA, PICKUP, q, failed=["2"])[0]
+        self.assertEqual(late["facts"]["queue_top"], "1")
+        self.assertNotIn("not_checked", {k: v for k, v in late.items() if "queue top" in str(v)})
+
     def test_stage_one_ticket_gets_the_check_and_the_ready_hash_is_not_checked(self):
         out = go(rows({"1": 1}), ["1"], queue=["1"], claims={"1": ["x"]}, deps={"1": []}, files={"1": ["a.py"]}, bodies={"1": "body"}, stamps={"1": "current"}, adds={"1": []}, on_main=[])
         row = out["rows"][0]
@@ -125,7 +138,7 @@ class Apply(unittest.TestCase):
     def run_it(self, apply, mover, decide_pass=("1", "2", "3")):
         real = pickup_path.kv_decide
 
-        def decide(rows, tickets, head, pickup, data, apply=False, limit=None, stopped=()):
+        def decide(rows, tickets, head, pickup, data, apply=False, limit=None, stopped=(), failed=()):
             out = []
             for t in tickets:
                 x = {"ticket": t, "stage": 1, "action": "pick" if t in decide_pass else "skip", "check": {"result": "pass"}}

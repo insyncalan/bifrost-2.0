@@ -117,5 +117,41 @@ class OrderLimitReport(unittest.TestCase):
         self.assertEqual(len(got["skipped_lines"]), 4)
 
 
+class QueueTop(unittest.TestCase):
+    ROWS = {"1": row(1), "2": row(1), "3": row(1)}
+
+    def test_no_failed_as_before(self):
+        self.assertEqual(kp.queue_top(self.ROWS, ["1", "2"]), "1")
+        self.assertEqual(kp.queue_top(self.ROWS, ["1", "2"], ["1"]), "2")
+        self.assertEqual(kp.queue_top(self.ROWS, ["9", "2"]), "9")      # no row, not failed: still the top
+        self.assertIsNone(kp.queue_top_note(self.ROWS, ["1", "2"], (), ()))
+
+    def test_failed_head_gives_no_top_and_a_note(self):
+        rows = {"2": row(1)}      # key 1 failed to read: not in rows
+        self.assertIsNone(kp.queue_top(rows, ["1", "2"], (), ("1",)))
+        self.assertEqual(kp.queue_top_note(rows, ["1", "2"], (), ("1",)), "NOT CHECKED: queue top: read of ticket 1 failed")
+
+    def test_failed_after_the_first_eligible_entry_does_not_matter(self):
+        rows = {"1": row(1)}
+        self.assertEqual(kp.queue_top(rows, ["1", "2"], (), ("2",)), "1")
+        self.assertIsNone(kp.queue_top_note(rows, ["1", "2"], (), ("2",)))
+        rows = {"1": row(3), "2": row(1)}      # 1 is past stage 1, so 2 is the first eligible; 3 failed after it
+        self.assertEqual(kp.queue_top(rows, ["1", "2", "3"], (), ("3",)), "2")
+
+    def test_passed_tickets_are_skipped_before_the_failed_check(self):
+        rows = {"2": row(1)}
+        self.assertEqual(kp.queue_top(rows, ["1", "2"], ("1",), ("1",)), "2")
+        self.assertIsNone(kp.queue_top_note(rows, ["1", "2"], ("1",), ("1",)))
+
+    def test_failed_after_ineligible_entries_still_blocks(self):
+        rows = {"1": row(3), "2": row(1)}
+        self.assertIsNone(kp.queue_top(rows, ["1", "3", "2"], (), ("3",)))
+
+    def test_out_of_range_stage_says_not_in_the_stage_rules(self):
+        s, _p, why = kp.row_stage({"stage": 99})
+        self.assertIsNone(s)
+        self.assertIn("is not in the stage rules", why)
+
+
 if __name__ == "__main__":
     unittest.main()
