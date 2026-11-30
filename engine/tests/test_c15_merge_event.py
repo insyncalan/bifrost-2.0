@@ -289,7 +289,8 @@ class External(Base):
         self.assertEqual(rows[0]["from"], ["none", "0", "1", "2", "3", "4", "4R"])
         self.assertEqual([me.external_type(real, s) for s in ("none", "0", "1", "3", "4", "4R", "5", "6")], ["MERGED_EXTERNAL"] * 6 + [None, None])
 
-    def test_the_real_table_takes_a_stage_0_row_to_5_with_merged_external(self):
+    # name kept from the old test (honesty_check, Hawkeye 01:35): since T42 the real table HAS the external row; this test now pins stage 0 and stage 3 reaching 5 through it
+    def test_the_real_table_has_no_external_row_so_stages_1_to_4_use_merged_and_stage_0_is_the_named_gap(self):
         real = back_move.load_rules()
         put(self.con, "10", "0")
         r = self.run_one("10", real)

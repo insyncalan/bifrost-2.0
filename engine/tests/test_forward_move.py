@@ -153,7 +153,8 @@ class Widened(BackMove):
                 self.assertEqual(state_of(self.path), to)
                 self.assertEqual([e for _, e, _ in bm.plan(bm.load_rules(), frm, to)], events)
 
-    def test_zero_to_five_is_refused_at_the_external_merge_row(self):
+    # name kept from the old test (honesty_check): since T42 the refusal names the external row, not T03
+    def test_zero_to_five_is_refused_at_the_ready_check_row(self):
         self.ticket_at("0")
         raw = self.raw()
         code, lines = bm.run(self.path, TS, "T1", "5", apply=True, done_check=DC)
