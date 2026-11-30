@@ -4,6 +4,8 @@
     python3 tools/board_apply.py --db LEDGER --board-json ITEMS.json --status-field ID --release-field ID [--options FILE] [--apply]
 
 Without --apply it runs on a COPY of the ledger, calls Dum-E not at all and the file is not touched. --board-json is the project items list (each item's "id" is the item id). --options is JSON {"status": {"<text>": "<option id>"}, "release": {...}}: Dum-E takes the option id as value, never the text; a text with no mapping is a failed row, pending, no call. Exit 0 = ran, 2 = NOT CHECKED (no ledger, board file unreadable, a rejected order, --apply with a missing/unreadable --options file: nothing sent).
+--kv (tower python only): the plan only, from the live KV rows (bucket ITEMS) and --board-json; no --db, no --apply (NOT CHECKED: --apply is not built for --kv), no Dum-E call, nothing written. Prints "board_apply DAY kv would_set=N same=N not_on_board=N not_checked=N dry-run" and one "would set" line per card whose board Status is not the KV row's. Exit 2 when anything is NOT CHECKED.
+LIMIT: --kv has no outbox (the BOARD_SET orders live in the sqlite ledger): the plan is the Status each KV row implies, by name; the Release field is NOT planned.
 LIMIT: the field ids may be stale; none is hard-coded.
 LIMIT: live Dum-E, the live board and the real field ids are NOT CHECKED; the tests use a fake client."""
 import argparse
@@ -17,7 +19,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
-from bifrost import board_writer, db  # noqa: E402
+from bifrost import board_writer, db, drift, kv_ledger  # noqa: E402
 import shadow_daily  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
@@ -38,6 +40,76 @@ def item_ids(items):
     return out
 
 
+KV_RELEASE_NOTE = "NOT CHECKED: --kv plans the Status field only; the release field is not planned"
+
+
+def kv_plan(rows, board, item_by_ticket):
+    """PURE. The Status orders that would bring the board to the KV rows. rows = {ticket: KV row dict}, board = {ticket: {"status", ...}} (shadow_daily.board_from_items), item_by_ticket = {ticket: project item id} (item_ids).
+    -> {"orders": [{ticket, field, frm, to, item}], "same": n, "not_on_board": [tickets], "not_checked": [text]}. Never raises, writes nothing. A row outside the stage rules, a card with no status text or no item id, a ticket not on the board: NOT CHECKED, no order. Board-only cards get no order."""
+    out = {"orders": [], "same": 0, "not_on_board": [], "not_checked": []}
+    for t, r in sorted(rows.items(), key=lambda kv: (len(str(kv[0])), str(kv[0]))):
+        try:
+            st, _prov = kv_ledger.row_engine_stage(r, t)
+        except kv_ledger.NotChecked as e:
+            out["not_checked"].append("NOT CHECKED: %s" % e)
+            continue
+        if st is None:
+            continue      # not a row
+        want = drift.STATUS["4R"] if r.get("sub_state") == "rework" else drift.STATUS[str(st)]
+        b = board.get(t) if isinstance(board, dict) else None
+        if b is None:
+            out["not_on_board"].append(t)
+            out["not_checked"].append("NOT CHECKED: ticket %s is not on the board (no order)" % t)
+            continue
+        if not isinstance(b, dict) or not isinstance(b.get("status"), str):
+            out["not_checked"].append("NOT CHECKED: ticket %s: the board entry has no status text" % t)
+            continue
+        if b["status"] == want:
+            out["same"] += 1
+            continue
+        if not item_by_ticket.get(t):
+            out["not_checked"].append("NOT CHECKED: ticket %s: no project item id on the board file (no order)" % t)
+            continue
+        out["orders"].append({"ticket": t, "field": "status", "frm": b["status"], "to": want, "item": item_by_ticket[t]})
+    return out
+
+
+def run_kv(kvl, board, item_by_ticket):
+    """I/O wrapper: the one read is kvl.rows(); keys it could not read come first as NOT CHECKED lines. Writes nothing."""
+    rows = kvl.rows()
+    out = kv_plan(rows, board, item_by_ticket)
+    out["not_checked"] = kvl.failed_lines() + out["not_checked"]
+    return out
+
+
+def main_kv(a, day):
+    if a.apply:
+        print("NOT CHECKED: --apply is not built for --kv")
+        return 2
+    items = shadow_daily.load_json(a.board_json) if a.board_json and os.path.isfile(a.board_json) else None
+    board = shadow_daily.board_from_items(items)
+    if board is None:
+        print("NOT CHECKED: board_apply %s kv: the --board-json items are not there or not readable" % day)
+        return 2
+    kvl = kv_ledger.cli_open("board-apply")
+    if kvl is None:
+        return 2
+    try:
+        out = run_kv(kvl, board, item_ids(items))
+    except kv_ledger.NotChecked as e:
+        print(str(e))
+        return 2
+    finally:
+        kvl.close()
+    print("board_apply %s kv would_set=%d same=%d not_on_board=%d not_checked=%d dry-run" % (day, len(out["orders"]), out["same"], len(out["not_on_board"]), len(out["not_checked"])))
+    for o in out["orders"]:
+        print("  would set ticket %s %s '%s' -> '%s' (item %s)" % (o["ticket"], o["field"], o["frm"], o["to"], o["item"]))
+    for x in out["not_checked"]:
+        print(x)
+    print(KV_RELEASE_NOTE)
+    return 2 if out["not_checked"] else 0
+
+
 def stderr_notifier(ticket, reason):
     """Default notifier: one line to stderr. The real message goes through the caller's notifier (injected); tests pass a fake."""
     print("  refused %s: %s" % (ticket, reason), file=sys.stderr)
@@ -45,16 +117,24 @@ def stderr_notifier(ticket, reason):
 
 def main(argv=None, client=None, clock=None, notifier=None):
     ap = argparse.ArgumentParser(description="W9-4i: send the pending board orders")
-    ap.add_argument("--db", required=True)
-    ap.add_argument("--board-json", required=True)
-    ap.add_argument("--status-field", type=int, required=True)
-    ap.add_argument("--release-field", type=int, required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; plan only, dry; tower python only")
+    ap.add_argument("--board-json")
+    ap.add_argument("--status-field", type=int)
+    ap.add_argument("--release-field", type=int)
     ap.add_argument("--team-field", type=int, help="the Team field id (NOT CHECKED, none hard-coded); without it a Team order is refused with its reason")
     ap.add_argument("--options", help="JSON file {\"status\": {text: option id}, \"release\": {...}}")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
+    rc = kv_ledger.refuse_cli(a.kv, a.db)
+    if rc is not None:
+        return rc
+    if not a.kv and (not a.db or not a.board_json or a.status_field is None or a.release_field is None):
+        ap.error("--db, --board-json, --status-field and --release-field are required (or --kv with --board-json)")
     now = clock() if clock else datetime.datetime.now(DUBAI)
     day = now.strftime("%Y-%m-%d")
+    if a.kv:
+        return main_kv(a, day)
     items = shadow_daily.load_json(a.board_json) if os.path.isfile(a.board_json) else None
     if not os.path.isfile(a.db) or not isinstance(items, list):
         print("board_apply %s not_checked (the ledger file or the board items are not there)" % day)
