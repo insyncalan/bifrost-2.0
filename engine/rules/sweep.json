@@ -21,7 +21,7 @@
   {"stage": 2, "hour": 5, "gather": "build_progress", "act": "measure", "verify": "movement", "action": {"log": "BUILD_PROGRESS_MEASURED", "fail": {"event": "BUILD_STOPPED", "escalate": ["Jarvis", "Wanda"], "ends": true}}},
   {"stage": 3, "hour": 0, "gather": "checks", "act": "none", "verify": "always", "action": {}},
   {"stage": 3, "hour": 2, "gather": "checks", "act": "none", "verify": "blocking_checks_have_result", "action": {"fail": {"event": null, "escalate": ["Jarvis"]}}},
-  {"stage": 3, "hour": 3, "gather": "checks", "act": "none", "verify": "blocking_checks_have_result", "action": {"fail": {"event": null, "escalate": ["Jarvis", "Wanda"]}}},
+  {"stage": 3, "hour": 3, "gather": "checks", "act": "none", "verify": "blocking_checks_have_result", "action": {"fail": {"event": "QA_TIMEOUT", "escalate": ["Jarvis", "Wanda"]}}},
   {"stage": 4, "hour": 0, "gather": "merge_queue", "act": "none", "verify": "always", "action": {}},
   {"stage": 4, "hour": 2, "gather": "merge_queue", "act": "none", "verify": "left_stage", "action": {"fail": {"event": null, "escalate": ["Jarvis"]}}},
   {"stage": 4, "hour": 4, "gather": "merge_queue", "act": "none", "verify": "left_stage", "action": {"fail": {"event": null, "escalate": ["Jarvis", "Wanda"]}}},
