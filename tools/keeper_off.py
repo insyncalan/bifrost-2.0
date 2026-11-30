@@ -1,0 +1,244 @@
+"""P6 (plan C13, goal G11, row 1825): Keeper off and cutover as one command, runbook steps A to I of docs/keeper-off-runbook.md, a recorded result per step
+(status, seen value, time in Dubai, command). DRY by default: with no flag it prints steps A to I and touches nothing.
+Every outside action (tower crontab, state/dume-keeper-inside.json, the tower verifier, git log, the cutover, ps, the drift check) goes through the injected `env`; the tests pass a fake.
+Order of Alan's word: `--run` does steps A to D (read, one save file under the state folder, the cutover dry run). Nothing past step D (E to H) runs without `--go "<text of Alan's word>"`. Step I is `--rollback --go "<text>"`.
+A step that errors is recorded "not_checked" and the run stops there; a re-run starts at the first step whose status is not "ok". Step F runs the cutover --apply once: a refusal ("already has events") is recorded as "already_applied", never retried.
+`main` has NO real adapters wired (the tower is Alan's step): every flag but none prints the plan or exits 2 "not checked". Wiring them is the go step, not this row.
+Env functions: now, git_log, crontab, feed_last_line(which), exists, read_file, write_file, cutover(args)->(exit, text), ps_keeper, keeper_state_mtimes->(m1, m2 a minute apart), retire_invariants(ids), run_verifier->{exit, failing},
+drift_check->{not_checked}, shadow_daily->{exit}, move_test_ticket->{from, to}, restore_cron_line(text), stop_board_writes, load_record, save_record."""
+import argparse
+import hashlib
+import json
+import sys
+
+STEPS = {
+    "A": "Blockers W9-4a, W9-4b, W9-4c, W9-4i are on origin/main (git log origin/main --oneline)",
+    "B": "Keeper cron lines saved under the state folder with their md5 beside them (never overwritten)",
+    "C": "Both feed cron lines present (clark-plan run-feed.sh, clark run-feed-clark.sh), each last log line exit 0",
+    "D": "Cutover dry run against rows.json (no --apply): exit 0 and the printed count equals --expect",
+    "E": "Keeper off: state/dume-keeper-inside.json enabled false (old file saved), no keeper.py in ps, keeper-state.json mtime stopped",
+    "F": "Cutover --apply, once: exit 0, created = rows; a second run is refused and recorded",
+    "G": "Tower ledger_verify.py: I18 and I21 retired, then run; a failing invariant is named",
+    "H": "First checks: drift check with not_checked empty, one shadow_daily, one test ticket moved one stage",
+    "I": "ROLLBACK: put the saved Keeper cron line back, stop the engine board writes, cutover events stay in the ledger",
+}
+BLOCKERS = ["W9-4a", "W9-4b", "W9-4c", "W9-4i"]
+FEEDS = [("clark-plan", "run-feed.sh"), ("clark", "run-feed-clark.sh")]
+RETIRE = ["I18", "I21"]
+
+
+def plan_text():
+    return "\n".join(["keeper_off: DRY plan (no flag writes anything). Steps:"] + [f" {s}. {t}" for s, t in STEPS.items()] +
+                     ["Nothing past step D runs without --go with the text of Alan's word."])
+
+
+def _md5(t):
+    return hashlib.md5(t.encode()).hexdigest()
+
+
+def _json(t):
+    try:
+        v = json.loads(t)
+        return v if isinstance(v, dict) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _live(text, needle):
+    return [ln for ln in text.splitlines() if needle in ln and not ln.lstrip().startswith("#")]
+
+
+def _r(status, seen, command, **extra):
+    return dict(extra, status=status, seen=seen, command=command)
+
+
+def _a(env, c):
+    log = env.git_log()
+    miss = [b for b in BLOCKERS if b.lower() not in log.lower()]
+    cmd = "git log origin/main --oneline"
+    return _r("refused", "not on origin/main: " + ", ".join(miss), cmd) if miss else _r("ok", "all four on origin/main: " + ", ".join(BLOCKERS), cmd)
+
+
+def _b(env, c):
+    cmd, base = "crontab -l (tower), keeper.py lines", c["state_dir"] + "/keeper-cron-saved"
+    lines = [ln for ln in env.crontab().splitlines() if "keeper.py" in ln]
+    if not lines:
+        return _r("not_checked", "no keeper.py line in the crontab", cmd)
+    body = "\n".join(lines)
+    path, mdp = base + ".txt", base + ".txt.md5"
+    if env.exists(path):  # never overwrite a saved copy
+        have = env.read_file(path)
+        old = env.read_file(mdp) if env.exists(mdp) else ""
+        if _md5(have) not in old:
+            return _r("not_checked", f"saved file {path} no longer matches its md5", cmd, path=path)
+        return _r("ok", f"already saved: path {path} md5 {_md5(have)}", cmd, path=path, md5=_md5(have))
+    env.write_file(path, body)
+    env.write_file(mdp, f"{_md5(body)}  {path}\n")
+    return _r("ok", f"path {path} md5 {_md5(body)}", cmd, path=path, md5=_md5(body))
+
+
+def _c(env, c):
+    cron, cmd, miss = env.crontab(), "crontab -l (tower), feed lines and last feed log line", []
+    for repo, sh in FEEDS:
+        if not _live(cron, sh + " ") and not _live(cron, sh + ">"):
+            miss.append(f"{sh} ({repo})")
+    if miss:
+        return _r("not_checked", "feed line missing: " + ", ".join(miss), cmd)
+    for repo, sh in FEEDS:
+        last = env.feed_last_line(repo)
+        if "exit 0" not in (last or ""):
+            return _r("not_checked", f"{repo} last log line: {last!r}", cmd)
+    return _r("ok", "both feed lines present, both last log lines exit 0", cmd)
+
+
+def _cut_args(c):
+    return [c["rows"], "--ts", str(c["ts"]), "--expect", str(c["expect"]), "--db", c["db"]]
+
+
+def _d(env, c):
+    args = _cut_args(c)
+    cmd = "python3 -m bifrost.cutover " + " ".join(args)
+    code, out = env.cutover(args)
+    j = _json(out)
+    if code != 0 or j is None or j.get("rows") != c["expect"]:
+        return _r("not_checked", f"exit {code}, output {out!r}, expect {c['expect']}", cmd)
+    return _r("ok", f"exit 0, count {j['rows']} = expect {c['expect']}", cmd)
+
+
+def _e(env, c):
+    cmd, inside = "set enabled false in state/dume-keeper-inside.json", c["state_dir"] + "/dume-keeper-inside.json"
+    old = env.read_file(inside)
+    j = _json(old)
+    if j is None:
+        return _r("not_checked", "inside file unreadable", cmd)
+    saved = f"{c['state_dir']}/dume-keeper-inside.saved-{env.now().replace(' ', '_').replace(':', '')}.json"
+    if env.exists(saved):
+        return _r("not_checked", f"{saved} exists, not overwritten", cmd)
+    env.write_file(saved, old)
+    env.write_file(saved + ".md5", f"{_md5(old)}  {saved}\n")
+    j["enabled"] = False
+    env.write_file(inside, json.dumps(j))
+    now = _json(env.read_file(inside))
+    ps, (m1, m2) = env.ps_keeper(), env.keeper_state_mtimes()
+    seen = f"old file {old!r} saved to {saved} md5 {_md5(old)}; enabled {now and now.get('enabled')}; ps {ps!r}; keeper-state mtimes {m1}, {m2}"
+    ok = now is not None and now.get("enabled") is False and "keeper.py" not in ps and m1 == m2
+    return _r("ok" if ok else "not_checked", seen, cmd, old_file=old, saved=saved, mtimes=[m1, m2])
+
+
+def _f(env, c):
+    args = _cut_args(c) + ["--apply"]
+    cmd = "python3 -m bifrost.cutover " + " ".join(args)
+    code, out = env.cutover(args)  # once; never retried
+    j = _json(out) or {}
+    if code == 0 and j.get("created") == c["expect"]:
+        return _r("ok", f"exit 0, created {j['created']} = rows", cmd)
+    if "already has events" in out:
+        return _r("already_applied", f"refused by the cutover, exit {code}: {out}", cmd)
+    return _r("not_checked", f"exit {code}, output {out!r}", cmd)
+
+
+def _g(env, c):
+    cmd = "ledger_verify.py without " + ",".join(RETIRE)
+    env.retire_invariants(list(RETIRE))
+    v = env.run_verifier()
+    if v.get("exit") != 0 or v.get("failing"):
+        return _r("not_checked", f"verifier exit {v.get('exit')}, failing: {', '.join(v.get('failing') or []) or 'unnamed'}", cmd)
+    return _r("ok", f"retired {','.join(RETIRE)}, verifier ran clean", cmd)
+
+
+def _h(env, c):
+    cmd = "drift check; shadow_daily; test ticket moved one stage"
+    d, s, t = env.drift_check(), env.shadow_daily(), env.move_test_ticket()
+    checks = {"drift": {"not_checked": d.get("not_checked"), "ok": not d.get("not_checked")}, "shadow_daily": {"exit": s.get("exit")},
+              "test_ticket": {"from": t.get("from"), "to": t.get("to"), "ok": isinstance(t.get("from"), int) and t.get("to") == t["from"] + 1}}
+    ok = checks["drift"]["ok"] and checks["test_ticket"]["ok"]  # shadow_daily is informational now (runbook)
+    return _r("ok" if ok else "not_checked", json.dumps(checks, sort_keys=True), cmd, checks=checks)
+
+
+FUNCS = {"A": _a, "B": _b, "C": _c, "D": _d, "E": _e, "F": _f, "G": _g, "H": _h}
+
+
+def _context(state_dir, expect, ts, rows="rows.json", db="ledger.sqlite"):
+    return {"state_dir": state_dir, "expect": expect, "ts": ts, "rows": rows, "db": db}
+
+
+def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite"):
+    """Run one step, record its result (time in Dubai) and return it. An error is recorded not_checked."""
+    rec = env.load_record()
+    if step in "EFGH":
+        if not (go or "").strip():
+            res = _r("refused", "needs --go with the text of Alan's word", STEPS[step])
+        elif any(rec.get(s, {}).get("status") != "ok" for s in "ABCD"):
+            res = _r("refused", "steps A to D are not all recorded ok", STEPS[step])
+        else:
+            res = None
+    else:
+        res = None
+    if res is None:
+        try:
+            res = FUNCS[step](env, _context(state_dir, expect, ts, rows, db))
+        except Exception as e:  # noqa: BLE001 - any failure is "not checked", never "no change"
+            res = _r("not_checked", f"{type(e).__name__}: {e}", STEPS[step])
+    res["time"] = env.now()
+    rec[step] = res
+    env.save_record(rec)
+    return res
+
+
+def run(env, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite"):
+    """Steps A to H in order. Skips steps already recorded ok. Stops at the first step that is not ok, and before E without the go text."""
+    for step in "ABCDEFGH":
+        st = env.load_record().get(step, {}).get("status")
+        if st == "ok":
+            continue
+        if st == "already_applied":
+            return {"stopped_at": step, "record": env.load_record()}
+        if step in "EFGH" and not (go or "").strip():
+            return {"stopped_at": step, "record": env.load_record(), "why": "no --go text: nothing past step D"}
+        if run_step(env, step, state_dir, expect, ts, go, rows, db)["status"] != "ok":
+            return {"stopped_at": step, "record": env.load_record()}
+    return {"stopped_at": None, "record": env.load_record()}
+
+
+def rollback(env, state_dir, go=None):
+    """Step I: the saved Keeper cron line back (only if its md5 still matches), engine board writes stopped, cutover events stay in the ledger."""
+    rec, cmd = env.load_record(), STEPS["I"]
+    try:
+        if not (go or "").strip():
+            res = _r("refused", "needs --go with the text of Alan's word", cmd)
+        else:
+            path = rec.get("B", {}).get("path") or state_dir + "/keeper-cron-saved.txt"
+            body = env.read_file(path)
+            md = env.read_file(path + ".md5") if env.exists(path + ".md5") else ""
+            if _md5(body) not in md:
+                res = _r("not_checked", f"saved file {path} does not match its md5: nothing put back", cmd)
+            else:
+                env.restore_cron_line(body)
+                env.stop_board_writes()
+                res = _r("ok", f"put back {path} (md5 {_md5(body)}); board writes stopped; cutover events stay in the ledger (not removed)", cmd)
+    except Exception as e:  # noqa: BLE001
+        res = _r("not_checked", f"{type(e).__name__}: {e}", cmd)
+    res["time"] = env.now()
+    rec["I"] = res
+    env.save_record(rec)
+    return res
+
+
+def main(argv=None):
+    a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    a.add_argument("--run", action="store_true", help="steps A to D")
+    a.add_argument("--go", help="the text of Alan's word: steps E to H")
+    a.add_argument("--rollback", action="store_true", help="step I (needs --go)")
+    a.add_argument("--expect", type=int)
+    a.add_argument("--ts", type=int)
+    a.add_argument("--state-dir", default="~/wo/state")
+    n = a.parse_args(argv)
+    if not (n.run or n.go or n.rollback):
+        print(plan_text())
+        return 0
+    print("keeper_off: NOT CHECKED: the real adapters (tower crontab, state file, verifier) are not wired; nothing was run.")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
