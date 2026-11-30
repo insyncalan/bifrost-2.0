@@ -18,6 +18,7 @@ import os
 import sys
 
 ENGINE_TO_KV = {0: 0, 1: 1, 2: 2, 5: 7, 6: 8}
+MERGE_NAMES = {"merged": 7, "released": 8}
 NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # the CLI --kv message of the tools that take a KVLedger from a function parameter only
 SUB_STATES = ("qa", "ready_to_merge", "rework")
 STEP_SUB = {"3": "qa", "4": "ready_to_merge", "4R": "rework"}      # engine steps that live in KV 3..6 as a sub_state
@@ -264,6 +265,10 @@ class KVLedger:
             raise NotChecked("engine stage 4R needs the row at KV stage 3..6 (now %r), nothing written" % (cur,))
         if k.isdigit() and int(k) in ENGINE_TO_KV:
             return ENGINE_TO_KV[int(k)], None
+        if k.lower() in MERGE_NAMES:        # by NAME (R1): Merged = KV 7 (engine 5), Released = KV 8 (engine 6)
+            return MERGE_NAMES[k.lower()], None
+        if k in ("7", "8"):                 # the engine numbers 0..6: 7 and 8 can only be the KV numbers of Merged and Released (the collector writes them)
+            return int(k), None
         raise NotChecked("engine stage %r is not in the stage map" % (step,))
 
     @classmethod
