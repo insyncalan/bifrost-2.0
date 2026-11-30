@@ -6,6 +6,9 @@ A write that fails is NOT CHECKED and listed; the ticket is still 4R, so the nex
 
   python3 tools/rework_tick.py --db ledger.sqlite --prs prs.json [--apply]     (no --apply: dry, nothing is written)
 --prs: {"<ticket>": {"lead": str|null, "failed_head", "fixed_head", "pr_files": [..], "fix_files": [..], "proofs": {"honesty","named_tests","affected_tests": sha}, "read_head", "open_job": bool}}
+--kv (instead of --db; dry only): the tickets at 4R are the KV rows with sub_state 'rework' (kv_ledger.engine_view gives engine 4), read once from the live KV (kv_ledger.cli_open('rework_tick')); the rework facts still come from --prs.
+  A row with a `stopped` field or work == 'hold' is held (not chased); the KV holds no other work state. --kv with --db is REFUSED (exit 2); --kv with --apply: 'NOT CHECKED: --apply is not built for --kv' (exit 2: the PASS write 4R -> 4 would be a guarded KVLedger.move with a sub_state change, not built).
+  A key whose read failed, a stage outside 0..8 and a (stage, sub_state) pair outside the rules are NOT CHECKED (exit 2).
 Exit: 0 done (or nothing to do), 1 the ledger refused a write, 2 not checked: the input or ledger could not be read, a ticket had no facts, or a write failed (taken again next run).
 Cron (every 10 minutes, dry until the shadow check is read): */10 * * * * cd <repo> && python3 tools/rework_tick.py --db <ledger.sqlite> --prs <prs.json> >> <rework_tick.log> 2>&1"""
 import argparse
@@ -17,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import db, feed, ledger, rework, rework_driver  # noqa: E402
+from bifrost import db, feed, kv_ledger, ledger, rework, rework_driver  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "rework_tick"
@@ -90,12 +93,85 @@ def run(path, prs, apply=False, now=None, submit=None):
     return rep
 
 
+NO_APPLY_KV = "NOT CHECKED: --apply is not built for --kv"
+
+
+def kv_tickets(rows, prs):
+    """PURE. ({ticket: {stage, work, lead}} of the rows at 4R, [NOT CHECKED lines]) over rows = {ticket: KV row dict}. 4R = a row whose sub_state is 'rework' (engine_view gives 4);
+    a row outside the stage rules is NOT CHECKED. work is 'hold' for a row with `stopped` or work == 'hold', else 'active'; lead comes from prs."""
+    out, nc = {}, []
+    stages, outside = kv_ledger.engine_stages_split(rows)
+    nc.extend(kv_ledger.outside_lines(outside))
+    for t in sorted(stages, key=lambda x: (len(str(x)), str(x))):
+        r = rows[t]
+        if stages[t] != 4 or r.get("sub_state") != "rework":
+            continue
+        held = r.get("stopped") is not None or r.get("work") == "hold"
+        f = prs.get(str(t)) if isinstance(prs.get(str(t)), dict) else {}
+        out[str(t)] = {"stage": rework_driver.STAGE, "work": "hold" if held else "active", "lead": f.get("lead")}
+    return out, nc
+
+
+def run_kv(kvl, prs, now=None):
+    """I/O wrapper: the one read is kvl.rows(); dry only (nothing is written anywhere)."""
+    if not isinstance(prs, dict) or not all(isinstance(v, dict) for v in prs.values()):
+        raise ValueError("not checked: the rework file must be an object of ticket -> facts (an object)")
+    rows = kvl.rows()
+    tickets, nc = kv_tickets(rows, prs)
+    events = {}
+
+    def rework_of(t):
+        f = prs.get(t)
+        if not isinstance(f, dict) or any(k not in f for k in KEYS):
+            return None
+        events[t] = rework.submit(t, f["failed_head"], f["fixed_head"], f["pr_files"], f["fix_files"], f["proofs"], f["read_head"])
+        return events[t]
+
+    open_jobs = {t for t, v in prs.items() if v.get("open_job") is True}
+    rep = rework_driver.drive_rework(tickets, rework_of, live=False, open_jobs=open_jobs)
+    rep["not_checked"] = [{"ticket": None, "why": x} for x in kvl.failed_lines() + nc] + rep["not_checked"]
+    rep["refused"] = []
+    rep["applied"] = False
+    return rep
+
+
+def main_kv(a):
+    if a.apply:
+        print(NO_APPLY_KV, file=sys.stderr)
+        return 2
+    try:
+        prs = json.loads(Path(a.prs).read_text())
+    except (OSError, ValueError) as e:
+        print("not checked: %s" % e, file=sys.stderr)
+        return 2
+    kvl = kv_ledger.cli_open("rework_tick")
+    if kvl is None:
+        return 2
+    try:
+        out = run_kv(kvl, prs)
+    except (ValueError, EngineError, rework_driver.DriverError, kv_ledger.NotChecked) as e:
+        print("not checked: %s" % e, file=sys.stderr)
+        return 2
+    finally:
+        kvl.close()
+    print(json.dumps(out, indent=1, sort_keys=True))
+    return 2 if out["not_checked"] else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--db", required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; dry only; tower python only")
     ap.add_argument("--prs", required=True)
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
+    rc = kv_ledger.refuse_cli(a.kv, a.db)
+    if rc is not None:
+        return rc
+    if a.kv:
+        return main_kv(a)
+    if not a.db:
+        ap.error("--db is required (or --kv)")
     try:
         prs = json.loads(Path(a.prs).read_text())
         out = run(a.db, prs, apply=a.apply)
