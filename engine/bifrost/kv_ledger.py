@@ -240,3 +240,22 @@ def open_live(by, wo_dir=None):
     k = KVLedger(bucket, ledger_guard, by=by, loop=loop)
     k.nc = nc
     return k
+
+
+def stopped_of(row):
+    """PURE. The `stopped` field of a row dict ({at, reason, by}) when it is a well-formed stop, else None. A stop that is present but malformed is None here and listed by stopped_rows as NOT CHECKED."""
+    s = field_of(row, "stopped")
+    return s if isinstance(s, dict) and set(s) >= {"at", "reason", "by"} and all(s.get(k) not in (None, "") for k in ("at", "reason", "by")) else None
+
+
+def stopped_rows(rows):
+    """PURE. ({ticket: stop dict} for the rows that carry a well-formed `stopped`, [tickets whose `stopped` is present but malformed: NOT CHECKED]). The stop list of the re-entry queue reads this instead of the event log (BUILD_STOPPED is not in the KV)."""
+    stops, bad = {}, []
+    for t, r in sorted(rows.items(), key=lambda kv: str(kv[0])):
+        if isinstance(r, dict) and r.get("stopped") is not None:
+            s = stopped_of(r)
+            if s is None:
+                bad.append(str(t))
+            else:
+                stops[str(t)] = s
+    return stops, bad
