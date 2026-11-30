@@ -6,7 +6,7 @@ The board is read ONLY from --board-json, a file someone else made: {"queue_top"
 facts.json keys (PROPOSED shape, the entry check's own keys plus evidence): ticket, ts, head, pickup, queue_top, depends_on, files, busy, claim, five_hash{now,ready}, files_on_main{path: sha256}, lint{pass,codes}, stamp, tests, already_on_main, board, ledger{state, last_events, body_hash}, summary.
 tests, lint and already_on_main come from the body: the names after `| test:` in the Five items, ready.ready_lint, and the test files of the cases marked (NEW) that already exist on origin/main.
 
-    python3 -m bifrost.entry_facts --repo <git dir or worktree> --ledger <db> [--board-json FILE] [--bodies FILE] [--stamps FILE] --ticket 1233,1252 --out DIR --ts "29-11-2026 18:30"
+    python3 -m bifrost.entry_facts --repo <git dir or worktree> (--ledger <db> | --kv) [--board-json FILE] [--bodies FILE] [--stamps FILE] --ticket 1233,1252 --out DIR --ts "29-11-2026 18:30"
     exit 0 every fact read, 1 some not checked, 2 usage"""
 import argparse
 import hashlib
@@ -17,7 +17,7 @@ import sqlite3
 import subprocess
 import sys
 
-from . import ready
+from . import kv_ledger, ready
 
 NC = "not checked: "
 MAIN = "origin/main"
@@ -61,6 +61,38 @@ def stage_of_state(con, t):
     return None if r is None else r[0]
 
 
+def kv_ledger_facts(rows, t):
+    """PURE. (ledger dict, pickup, ready hash) of ticket t from rows = {ticket: row dict} of the KV: the stage by name and the row's ready_hash; the event facts (last events, body hash, who asked for the pick-up) are not in a KV row: not checked, never guessed."""
+    row = rows.get(t)
+    if not isinstance(row, dict):
+        w = NC + "no row for the ticket in the KV"
+        return {"state": w, "last_events": w, "body_hash": w}, w, w
+    nev = NC + "the KV row holds no event log"
+    state = kv_ledger.STAGE_NAMES_KV[row["stage"]] + (" (%s)" % row["sub_state"] if row.get("sub_state") else "")
+    rh = row.get("ready_hash")
+    return {"state": state, "last_events": nev, "body_hash": nev}, nev, rh if rh not in (None, "") else NC + "the KV row has no ready_hash"
+
+
+def kv_merged(rows, dep):
+    """PURE. True when the dependency's engine stage is 5 or more, False below; not checked without a row."""
+    if not isinstance(rows.get(dep), dict):
+        return NC + "ticket %s is not in the KV" % dep
+    return kv_ledger.row_engine_stage(rows[dep], dep)[0] >= 5
+
+
+def kv_busy(rows, t):
+    """PURE. [(ticket, engine stage)] of the tickets in engine stages 2-4 other than t, in ticket (text) order."""
+    st = kv_ledger.engine_stages_of(rows)
+    return [(o, st[o]) for o in sorted(st) if o != t and 2 <= st[o] <= 4]
+
+
+def kv_read(kvl):
+    """I/O wrapper: the one read is kvl.rows(). -> (rows, NOT CHECKED lines): keys whose read failed and rows outside the stage rules."""
+    rows = kvl.rows()
+    outside = kv_ledger.engine_stages_split(rows)[1]
+    return rows, kvl.failed_lines() + kv_ledger.outside_lines(outside)
+
+
 def body_dict(row):
     try:
         v = json.loads(row[6])
@@ -69,7 +101,8 @@ def body_dict(row):
     return v if isinstance(v, dict) else {}
 
 
-def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamps=None, why_stamps=None):
+def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamps=None, why_stamps=None, kv=None):
+    """kv: rows = {ticket: row dict} of the KV instead of con (the ledger facts then come from kv_ledger_facts, kv_merged, kv_busy)."""
     f = {"ticket": t, "ts": ts}
     ok, out = git(repo, "rev-parse", "--verify", MAIN + "^{commit}")
     f["head"] = out.decode().strip() if ok and re.fullmatch(r"[0-9a-f]{40}", out.decode().strip()) else NC + ("%s did not give a sha" % MAIN if ok else out)
@@ -78,7 +111,9 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
     f["pickup"] = f["five_hash"] = None
     pk = NC + (why_db or "no PICKUP_REQUESTED with a by field in the ledger")
     ready_hash = NC + (why_db or "no READY_CHECK_PASSED with a body_hash in the ledger")
-    if con is not None:
+    if kv is not None:
+        led, pk, ready_hash = kv_ledger_facts(kv, t)
+    elif con is not None:
         rows = ledger_rows(con, t)
         st = con.execute("SELECT state FROM ticket_state WHERE ticket = ?", (t,)).fetchone()
         if rows and st:
@@ -112,7 +147,7 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
         f["files"] = files
         f["files_on_main"] = {p: (hashlib.sha256(o).hexdigest() if ok_ else NC + o) for p in files for ok_, o in [_show(repo, p)]}
         deps = sorted({d for m in DEPS.findall(body) for d in re.findall(r"\d+", m)})
-        f["depends_on"] = [{"ticket": d, "merged": _merged(con, d, why_db)} for d in deps]
+        f["depends_on"] = [{"ticket": d, "merged": kv_merged(kv, d) if kv is not None else _merged(con, d, why_db)} for d in deps]
     # the ticket's own facts: lint, named tests, the stamp on the exact hash, new files already on main
     nbs = NC + (why_bodies or "no body for ticket %s in the bodies file" % t)
     if isinstance(body, str):
@@ -132,13 +167,13 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
     else:
         f["stamp"] = "current" if stamps[t] == now else "stale"
     # busy: tickets in stages 2-4 and the files their bodies name
-    if con is None:
+    if con is None and kv is None:
         f["busy"] = NC + why_db
     elif not isinstance(bodies, dict):
         f["busy"] = NC + why_bodies
     else:
         busy, miss = [], []
-        for (o, st) in con.execute("SELECT ticket, stage FROM ticket_state WHERE stage BETWEEN 2 AND 4 ORDER BY ticket").fetchall():
+        for (o, st) in (kv_busy(kv, t) if kv is not None else con.execute("SELECT ticket, stage FROM ticket_state WHERE stage BETWEEN 2 AND 4 ORDER BY ticket").fetchall()):
             if o == t:
                 continue
             if isinstance(bodies.get(o), str):
@@ -186,8 +221,10 @@ def _merged(con, dep, why_db):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="entry_facts")
-    for a in ("repo", "ledger", "ticket", "out", "ts"):
+    for a in ("repo", "ticket", "out", "ts"):
         ap.add_argument("--" + a, required=True)
+    ap.add_argument("--ledger")
+    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS, kv_ledger.cli_open('entry-facts'); tower python) instead of --ledger; read only")
     ap.add_argument("--board-json")
     ap.add_argument("--bodies")
     ap.add_argument("--stamps")
@@ -195,12 +232,29 @@ def main(argv=None):
         a = ap.parse_args(sys.argv[1:] if argv is None else argv)
     except SystemExit:
         return 2
+    rc = kv_ledger.refuse_cli(a.kv, a.ledger)
+    if rc:
+        return rc
+    if not a.kv and not a.ledger:
+        print("usage: --ledger is required (or --kv)", file=sys.stderr)
+        return 2
     tickets = a.ticket.split(",")
     if not all(re.fullmatch(r"\d+", t) for t in tickets) or not a.ts.strip():
         print("usage: --ticket takes comma separated ticket numbers", file=sys.stderr)
         return 2
-    con, why_db = None, None
-    if not os.path.isfile(a.ledger):
+    con, why_db, kv, kvl = None, None, None, None
+    if a.kv:
+        kvl = kv_ledger.cli_open("entry-facts")
+        if kvl is None:
+            return 2
+        try:
+            kv, lines = kv_read(kvl)
+        finally:
+            kvl.close()
+        if lines:
+            print("\n".join(lines), file=sys.stderr)
+            return 2
+    elif not os.path.isfile(a.ledger):
         why_db = "ledger file not found"
     else:
         try:
@@ -214,7 +268,7 @@ def main(argv=None):
     some = False
     try:
         for t in sorted(set(tickets)):
-            f = gather(t, a.ts, a.repo, con, why_db, bodies, why_bodies, board, why_board, stamps, why_stamps)
+            f = gather(t, a.ts, a.repo, con, why_db, bodies, why_bodies, board, why_board, stamps, why_stamps, kv=kv)
             some = some or bool(f["summary"]["not_checked"])
             d = os.path.join(a.out, t)
             os.makedirs(d, exist_ok=True)
