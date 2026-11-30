@@ -2,13 +2,13 @@
 """C12 (design v2.0, BUILD_STOPPED -> 1 Ready for Build): the DRY caller for the re-entry queue. It puts the stopped tickets first in the Ready queue (pickup.reentry_queue: oldest stop first,
 no duplicates) and runs pickup.pickup_plan on that queue, each ticket on its own entry check. It prints the plan as JSON: who enters, who is skipped and why. It WRITES NOTHING: there is no
 --apply and no writer, no event is recorded, no branch is ordered, and there is NO second copy of the ledger (no sqlite, json or snapshot): the one ledger is the KV bucket ITEMS, read live
-through kv_ledger.KVLedger (rows(), engine_stage()), read only (a re-pickup cuts a fresh branch from main with a new clock; that is the pickup path, not this tool).
+through kv_ledger.KVLedger (rows()), read only (a re-pickup cuts a fresh branch from main with a new clock; that is the pickup path, not this tool).
 
   python3 tools/reentry_tick.py --kv --stopped s.json [--queue q.json] [--facts f.json] [--lead Stark] [--have 0] [--limit 10]
 
 --queue ["1388", ...] the Ready queue, top first. --facts {ticket: entry_check facts} (see bifrost.entry_check); a ticket without facts is skipped as "not checked". --have is the Build count of --lead.
---stopped [["7", 2000], ...] the tickets whose last BUILD_STOPPED has no later passing entry check, with the stop time: the KV row has no event log, so this is an input, never read from a store here.
-Without it the stopped tickets are NOT CHECKED (listed in "not_checked"), never an empty list. A ticket the KV holds at an engine stage other than 1 (Ready for Build), or not at all, is skipped.
+The stopped tickets are read from the KV rows themselves: the optional `stopped` field {at, reason, by} (kv_ledger.stopped_rows), oldest "at" first. A malformed `stopped` field is NOT CHECKED (listed in "not_checked").
+--stopped [["7", 2000], ...] is an OVERRIDE only: it replaces the KV stops (ticket, stop time) when given. A ticket the KV holds at an engine stage other than 1 (Ready for Build), or not at all, is skipped.
 Exit: 0 the plan was printed with nothing not checked; 2 not checked: the KV or an input could not be read, or a fact is NOT CHECKED."""
 import argparse
 import json
@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import entry_check, kv_ledger, pickup  # noqa: E402
 
-STOPPED_NC = "the stopped tickets (BUILD_STOPPED) are not in the KV row: pass --stopped"
+BAD_STOP = "ticket %s: the `stopped` field of its KV row is malformed (needs at, reason, by)"
 
 
 def _load(p):
@@ -36,15 +36,29 @@ def _stopped(raw):
         raise ValueError("--stopped must be a list of [ticket, time] pairs")
 
 
-def plan(kvl, queue, facts, lead, have, limit, stopped=None):
-    """The dry plan. kvl: a KVLedger (live, or over FakeKV in tests); only rows() / engine_stage() are called, nothing is put. stopped None = NOT CHECKED."""
-    st = stopped or []
+def stops_of_rows(rows):
+    """PURE. ([(ticket, stop time)], [not checked lines]) from the `stopped` field of the KV rows (kv_ledger.stopped_rows): a well-formed stop is read, a malformed one is NOT CHECKED."""
+    stops, bad = kv_ledger.stopped_rows(rows)
+    out = []
+    for t, s in stops.items():
+        try:
+            out.append((t, int(s["at"])))
+        except (TypeError, ValueError):
+            bad.append(t)
+    return out, [BAD_STOP % t for t in sorted(set(bad), key=str)]
+
+
+def plan(rows, queue, facts, lead, have, limit, stopped=None):
+    """PURE (rows = {ticket: KV row dict}; nothing is read or put here). stopped None = read the `stopped` field of the rows; a list = the override input."""
+    nc = []
+    if stopped is None:
+        stopped, nc = stops_of_rows(rows)
+    st = stopped
     q = pickup.reentry_queue(st, [str(t) for t in queue])
-    rows = kvl.rows()
     not_ready = {}
     for t in q:
         try:
-            es = kvl.engine_stage(t) if t in rows else (None, False)
+            es = kv_ledger.row_engine_stage(rows[t], t) if t in rows else (None, False)
         except kv_ledger.NotChecked as e:
             not_ready[t] = ["not checked: %s" % e]
             continue
@@ -59,17 +73,16 @@ def plan(kvl, queue, facts, lead, have, limit, stopped=None):
             raise LookupError("no entry facts")
         return entry_check.entry_check(f)
     got = pickup.pickup_plan({lead: have}, [lead], q, limit, ok)
-    out = {"dry": True, "lead": lead, "stopped": [t for t, _ in st], "queue": q,
-           "enter": [{"lead": l, "ticket": t, "re_entry": t in {s for s, _ in st}} for l, t in got["entries"]],
-           "skipped": [{"ticket": t, "why": c or ["entry check failed"]} for t, c in got["skipped"]],
-           "shortfall": [{"lead": l, "have": h, "short": s, "why": w} for l, h, s, w in got["shortfall"]],
-           "not_checked": [] if stopped is not None else [STOPPED_NC]}
-    return out
+    return {"dry": True, "lead": lead, "stopped": [t for t, _ in st], "queue": q,
+            "enter": [{"lead": l, "ticket": t, "re_entry": t in {s for s, _ in st}} for l, t in got["entries"]],
+            "skipped": [{"ticket": t, "why": c or ["entry check failed"]} for t, c in got["skipped"]],
+            "shortfall": [{"lead": l, "have": h, "short": s, "why": w} for l, h, s, w in got["shortfall"]],
+            "not_checked": nc}
 
 
 def run_kv(kvl, queue, facts=None, lead="lead", have=0, limit=10, stopped=None):
-    """-> (exit code, plan). 2 when anything is not checked, else 0."""
-    out = plan(kvl, queue, facts, lead, have, limit, stopped)
+    """-> (exit code, plan). The one read is kvl.rows(); 2 when anything is not checked, else 0."""
+    out = plan(kvl.rows(), queue, facts, lead, have, limit, stopped)
     return (2 if out["not_checked"] else 0), out
 
 
