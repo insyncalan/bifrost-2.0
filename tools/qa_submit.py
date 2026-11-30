@@ -9,6 +9,7 @@ One line is one ledger submit (QA_CHECK_RESULT, role Dum-E, source_id <check>:<h
 results of the ticket on its current head and, when every required check passed, submits QA_PASSED; when a required one failed, QA_FAILED. Nothing is made while one is owed.
 
   python3 tools/qa_submit.py order.json --db ledger.sqlite [--apply]     (no --apply: dry run on a copy, the ledger file is not touched)
+  --kv: the KV row holds no events, so it prints NOT CHECKED per ticket, exit 2, reads and writes nothing.
 Exit: 0 done (verdict or none), 1 a line was refused, 2 not checked: the order or the ledger could not be read, or the engine failed or another event came in (nothing half written: submit is one transaction)."""
 import argparse
 import json
@@ -22,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import db, ledger, qa, qa_results  # noqa: E402
+from bifrost import db, kv_ledger, ledger, qa, qa_results  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "qa_submit"
@@ -108,12 +109,47 @@ def run(path, order, apply=False, now=None):
     return out
 
 
+KV_LINE = "NOT CHECKED: the KV ledger holds no events (no READY_CHECK_PASSED body / QA_CHECK_RESULT per head): nothing to submit"
+
+
+def run_kv(kvl, tickets, apply=False):
+    """--kv: the one ledger is the KV and its row has no event log, so there is nothing to submit. Reads nothing, writes nothing (apply changes nothing). -> (2, one line per ticket)."""
+    return 2, ["%s: %s" % (t, KV_LINE) for t in tickets]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("order")
-    ap.add_argument("--db", required=True)
+    ap.add_argument("order", nargs="?")
+    ap.add_argument("--db")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--kv", action="store_true", help="the ledger is the KV: prints NOT CHECKED per ticket (no events there), exit 2, reads and writes nothing")
+    ap.add_argument("--ticket", help="with --kv: ticket id(s), comma separated")
     a = ap.parse_args(argv)
+    rc = kv_ledger.refuse_cli(a.kv, a.db)
+    if rc is not None:
+        return rc
+    if a.kv:
+        ts = [x.strip() for x in (a.ticket or "").split(",") if x.strip()]
+        if not ts and a.order:
+            try:
+                ts = [str(json.loads(Path(a.order).read_text())["ticket"])]
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                print("not checked: %s" % e, file=sys.stderr)
+                return 2
+        if not ts:
+            ap.error("--kv needs --ticket or an order file")
+        kvl = kv_ledger.cli_open("qa-submit")
+        if kvl is None:
+            return 2
+        try:
+            code, lines = run_kv(kvl, ts, apply=a.apply)
+        finally:
+            kvl.close()
+        for ln in lines:
+            print(ln, file=sys.stderr)
+        return code
+    if not (a.order and a.db):
+        ap.error("order and --db are required without --kv")
     try:
         order = json.loads(Path(a.order).read_text())
         out = run(a.db, order, apply=a.apply)

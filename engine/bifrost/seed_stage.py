@@ -17,7 +17,7 @@ import json
 import sqlite3
 import sys
 
-from . import db, ledger, ready
+from . import db, kv_ledger, ledger, ready
 
 PLAN_REPO = "insyncalan/clark-plan"      # the same filter as tools/shadow_daily.py: only an Issue of the plan repo is a ticket
 
@@ -141,6 +141,83 @@ def run(con, moves, ts, bodies=None):
     return out
 
 
+def plan_kv(rows, items, prs, bodies, skip=(), lint=None, old_merged=()):
+    """PURE --kv plan over {ticket: row dict}: as plan(), the ticket's stage read from the KV row (KV stage 0 = at Backlog). -> (moves, kept, refused, missing); missing = board tickets with no KV row.
+    old_merged is an event field, NOT in the KV: only the set the caller passes is honoured. The READY_CHECK_PASSED body hash is not written to the KV, so NO_HASH does not apply."""
+    moves, kept, refused, missing = [], [], [], []
+    for t in sorted(set(rows) | set(items)):
+        if t not in rows:
+            missing.append(t)
+            continue
+        s = rows[t].get("stage") if isinstance(rows[t], dict) else None
+        stage = s if isinstance(s, int) and 0 <= s <= 8 else None
+        if stage != 0:
+            refused.append((t, "the ticket is at KV stage %s, not 0 Backlog" % stage))
+        elif t in skip:
+            kept.append((t, "skipped by --skip: stays at Backlog"))
+        elif t in old_merged:
+            kept.append((t, "old_merged: stays at Backlog (ruled 28-11)"))
+        elif t not in items:
+            kept.append((t, "no row on the board read"))
+        else:
+            status = items[t].get("status") or ""
+            to, why = target(t, status, prs, bodies, lint)
+            (moves.append((t, to, status)) if to else kept.append((t, why)))
+    return moves, kept, refused, missing
+
+
+def decide_kv(rows, items, prs=None, bodies=None, skip=(), lint=None, old_merged=(), apply=False):
+    """PURE: the whole decision of --kv over {ticket: row dict}. -> (exit code, report dict, todo); todo = [(ticket, stage, reason)] the I/O part writes when apply.
+    Engine stages 3 and 4 move to KV 3 / 6 with a sub_state; a move the stage rules do not allow, or a board ticket with no KV row, is in not_checked and never written. The report is as for a dry run (applied False on every move)."""
+    prs, bodies = prs or {}, bodies or {}
+    moves, kept, not_at_backlog, missing = plan_kv(rows, items, prs, bodies, set(skip), lint, set(old_merged))
+    out = {"moves": [], "kept": kept, "not_at_backlog": not_at_backlog, "no_kv_row": missing, "not_checked": [], "refused": [], "applied": bool(apply),
+           "note": "NOT CHECKED: READY_CHECK_PASSED bodies, hashes and old_merged are events, not in the KV"}
+    for t in missing:
+        out["not_checked"].append((t, "ticket has no row in the KV"))
+    todo = []
+    for t, stage, status in moves:
+        try:
+            m = kv_ledger.plan_move(rows[t], t, stage)
+        except kv_ledger.NotChecked as e:
+            out["not_checked"].append((t, str(e)))
+            continue
+        out["moves"].append({"ticket": t, "from": m["frm"], "to": m["to"], "applied": False})
+        todo.append((t, stage, "seed stage: board status %s -> stage %s" % (status, stage)))
+    return exit_kv(out), out, todo
+
+
+def exit_kv(out):
+    """PURE exit code of a --kv report: 1 when anything is refused or not checked, else 0."""
+    return 1 if out["refused"] or out["not_checked"] else 0
+
+
+def run_kv(kvl, items, prs=None, bodies=None, skip=(), lint=None, apply=False, old_merged=()):
+    """--kv, thin I/O: read the rows, decide with decide_kv, write each planned move through KVLedger.move only when apply. -> (exit code, report dict).
+    A guard refusal is listed in refused and never bypassed."""
+    code, out, todo = decide_kv(kvl.rows(), items, prs, bodies, skip, lint, old_merged, apply)
+    if not apply:
+        return code, out
+    by_t = {m["ticket"]: m for m in out["moves"]}
+    for t, stage, reason in todo:
+        try:
+            m = kvl.move(t, stage, "seed_stage", reason, apply=True)
+        except kv_ledger.NotChecked as e:
+            out["moves"].remove(by_t[t])
+            out["not_checked"].append((t, str(e)))
+            continue
+        except Exception as e:
+            out["moves"].remove(by_t[t])
+            guard_refusal = getattr(kvl.guard, "DirectWriteRefused", ())
+            if guard_refusal and isinstance(e, guard_refusal):
+                out["refused"].append((t, str(e)))
+            else:
+                out["not_checked"].append((t, "the write failed: %s: %s" % (type(e).__name__, e)))
+            continue
+        by_t[t]["applied"] = m["applied"]
+    return exit_kv(out), out
+
+
 def _copy(path):
     src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     mem = db.connect()
@@ -151,15 +228,38 @@ def _copy(path):
 
 def main(argv=None):
     a = argparse.ArgumentParser()
-    a.add_argument("--db", required=True)
+    a.add_argument("--db")
     a.add_argument("--items", required=True)
-    a.add_argument("--ts", type=int, required=True)
+    a.add_argument("--ts", type=int)
     a.add_argument("--prs")
     a.add_argument("--bodies")
     a.add_argument("--lint", help="board lint verdicts {ticket: {pass, codes, stamp}} made on the tower")
     a.add_argument("--skip", default="", help="tickets to leave at Backlog, comma separated")
     a.add_argument("--apply", action="store_true")
+    a.add_argument("--kv", action="store_true", help="the stage moves on the live KV ledger (the NATS bucket ITEMS; dry unless --apply); NOT CHECKED, exit 2, when it cannot be reached; no --db is opened")
     n = a.parse_args(argv)
+    rc = kv_ledger.refuse_cli(n.kv, n.db)
+    if rc is not None:
+        return rc
+    if n.kv:
+        kvl = kv_ledger.cli_open("seed-stage")
+        if kvl is None:
+            return 2
+        try:
+            items = load_items(json.load(open(n.items)))
+            prs = json.load(open(n.prs)) if n.prs else {}
+            bodies = json.load(open(n.bodies)) if n.bodies else {}
+            lint = json.load(open(n.lint)) if n.lint else {}
+            code, out = run_kv(kvl, items, prs, bodies, {x.strip() for x in n.skip.split(",") if x.strip()}, lint, apply=n.apply)
+        except (OSError, ValueError) as e:
+            print(json.dumps({"applied": False, "problems": [f"input: {type(e).__name__}: {e}"]}))
+            return 2
+        finally:
+            kvl.close()
+        print(json.dumps(out, sort_keys=True, default=str))
+        return code
+    if not (n.db and n.ts is not None):
+        a.error("--db and --ts are required without --kv")
     try:
         items = load_items(json.load(open(n.items)))
         prs = json.load(open(n.prs)) if n.prs else {}
