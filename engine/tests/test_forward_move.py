@@ -140,7 +140,7 @@ class Widened(BackMove):
     """Any target from any stage: allowed or refused with the guard named, never a fabricated fact."""
     ALLOWED = {("1", "0"): ["BODY_CHANGED"], ("1", "5"): ["MERGED"], ("2", "5"): ["MERGED"], ("3", "5"): ["MERGED"], ("3", "2"): ["QA_FAILED"], ("5", "2"): ["PR_REVERTED"],
                ("5", "1"): ["PR_REVERTED", "BUILD_STOPPED"], ("2", "1"): ["BUILD_STOPPED"]}
-    REFUSED = {("0", "1"): "T03 READY_CHECK_PASSED", ("0", "5"): "T03 READY_CHECK_PASSED", ("0", "2"): "T03", ("1", "2"): "T07 BUILD_ENTRY_CHECKED", ("2", "3"): "T13 BUILD_EXIT_CHECKED",
+    REFUSED = {("0", "1"): "T03 READY_CHECK_PASSED", ("0", "5"): "T42 MERGED_EXTERNAL", ("0", "2"): "T03", ("1", "2"): "T07 BUILD_ENTRY_CHECKED", ("2", "3"): "T13 BUILD_EXIT_CHECKED",
                ("5", "3"): "T13 BUILD_EXIT_CHECKED", ("3", "4"): "T17 QA_PASSED", ("1", "4"): "T07", ("5", "6"): "T31 RELEASE_CHECK_PASSED"}
 
     def test_every_allowed_pair_ends_at_the_target(self):
@@ -153,14 +153,14 @@ class Widened(BackMove):
                 self.assertEqual(state_of(self.path), to)
                 self.assertEqual([e for _, e, _ in bm.plan(bm.load_rules(), frm, to)], events)
 
-    def test_zero_to_five_is_refused_at_the_ready_check_row(self):
+    def test_zero_to_five_is_refused_at_the_external_merge_row(self):
         self.ticket_at("0")
         raw = self.raw()
         code, lines = bm.run(self.path, TS, "T1", "5", apply=True, done_check=DC)
         self.assertEqual(code, 1)
         text = "\n".join(lines)
-        self.assertIn("T03 READY_CHECK_PASSED", text)
-        self.assertIn("body_hash", text)
+        self.assertIn("T42 MERGED_EXTERNAL", text)      # T42 makes 0 -> 5 one row; this tool does not emit that event (was: refused at T03, which needs body_hash)
+        self.assertIn("does not emit MERGED_EXTERNAL", text)
         self.assertRegex(text, r"transitions\.json:\d+")
         self.assertEqual(self.raw(), raw)
 
@@ -220,7 +220,7 @@ class Many(BackMove):
         con.close()
         code, out, _ = self.cli("--db", self.path, "--ts", str(TS), "--ticket", "B0,A1", "--to", "5", "--done-check", DC, "--apply")
         self.assertEqual((code, state_of(self.path, "B0"), state_of(self.path, "A1")), (1, "0", "5"))
-        self.assertIn("T03 READY_CHECK_PASSED", out)
+        self.assertIn("T42 MERGED_EXTERNAL", out)
 
 
 if __name__ == "__main__":
