@@ -239,10 +239,13 @@ class Cli(unittest.TestCase):
         self.assertEqual((rc, len(k.guard.write.calls)), (0, 1))
         self.assertIn("1: written (rev 42)", out)
 
-    def test_repost_line_reader_is_repost(self):
+    def test_a_repost_line_never_enters_the_reads_file_nothing_is_written(self):
+        # CHANGED (my own unmerged test; Wanda 01:56 + Jarvis 02:05): it pinned the trap '(repost, Hawkeye' = reader 'repost' being WRITTEN; a repost line must never become a read
         k = self.K(row())
         rc, out, _ = self.run_main(["--kv", "--apply", "--reads", self.reads_file([self.entry(line="READ 12 aaaaaaaa APPROVE (repost, Hawkeye)")])], kvl=k)
-        self.assertEqual(k.guard.write.calls[0][2]["read_record"]["by"], "repost")
+        self.assertEqual(rc, 1)
+        self.assertIn("never enters the reads file", out)
+        self.assertEqual(k.guard.write.calls, [])
 
     def test_no_name_and_not_a_line_not_checked(self):
         k = self.K(row())
@@ -281,6 +284,26 @@ class Cli(unittest.TestCase):
         self.assertEqual(rc, 2)
         rc, _, _ = self.run_main(["--kv"], kvl=k)
         self.assertEqual(rc, 2)
+
+
+class Repost(unittest.TestCase):
+    """A repost line '(repost, Hawkeye' reads as reader 'repost' (the name right after the paren): it must NEVER become a read."""
+
+    def test_the_repost_line_parses_as_reader_repost(self):
+        self.assertEqual(r.parse_read_line("READ 7 %s APPROVE (repost, Hawkeye, 02:00)" % H8)["by"], "repost")
+
+    def test_a_repost_or_correction_marker_is_refused_not_a_read(self):
+        for marker in ("repost", "Repost", "correction", "re-read"):
+            line = "READ 7 %s APPROVE (%s, Hawkeye, 02:00; x)" % (H8, marker)
+            p = r.parse_read_line(line)
+            new, notes = r.read_record_patch(row(), dict(rd(), by=p["by"]))
+            self.assertIsNone(new, marker)
+            self.assertTrue(notes[0].startswith("REFUSED") and "never enters the reads file" in notes[0], (marker, notes))
+
+    def test_a_real_reader_name_is_still_accepted(self):
+        p = r.parse_read_line("READ 7 %s APPROVE (Hawkeye, 02:00; ok)" % H8)
+        new, notes = r.read_record_patch(row(), dict(rd(), by=p["by"]))
+        self.assertEqual(new["by"], "Hawkeye")
 
 
 if __name__ == "__main__":

@@ -13,6 +13,9 @@ VERDICTS = ("APPROVE", "CHANGES")
 NC, REF = "NOT CHECKED: ", "REFUSED: "
 
 
+NOT_READERS = ("repost", "reposted", "correction", "re-read", "reread", "repeat", "copy")      # a marker after the paren is NOT a person: such a line is a repost of someone's read
+
+
 def parse_read_line(text):
     """PURE. {pr, sha8, verdict, by} from one READ line, or None when the text is not a READ line. by = the name right after '(' up to the first comma/semicolon, or None when there is no name."""
     m = READ.match((text or "").strip()) if isinstance(text, str) else None
@@ -64,6 +67,8 @@ def read_record_patch(row, read):
     if not isinstance(by, str) or not by.strip():
         return None, [NC + "the reader's name is not in the READ line"]
     by = by.strip()
+    if by.lower() in NOT_READERS:
+        return None, [REF + "'%s' is a repost/correction marker, not a reader: a repost line never enters the reads file" % by]
     owner = row.get("owner")
     if owner in (None, "") or not isinstance(owner, str):
         return None, [NC + "the row has no owner: the reader cannot be compared with it"]
