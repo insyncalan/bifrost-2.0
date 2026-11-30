@@ -4,7 +4,12 @@ Not covered: the READ APPROVE on the exact head (Keeper reads / WO READ lines) l
 import copy
 import datetime
 import math
+import re
 
+from .merge_event import DriverError
+
+_SHA40 = re.compile(r"\A[0-9a-f]{40}\Z")
+REQUIRED_CHECKS = ("Tests passed", "Scan")
 FACT_KEYS = ("merged_at", "head_sha", "merge_sha", "checks")
 
 
@@ -82,11 +87,18 @@ def gh_state_patch(row, facts):
     else:
         notes.append("merged_at not given: pr_state and merged_at %s" % left)
     for k in ("head_sha", "merge_sha"):
-        if _present(facts.get(k)):
-            g[k] = facts[k]
+        v = facts.get(k)
+        if isinstance(v, str) and _SHA40.match(v):
+            g[k] = v
+        elif _present(v):
+            notes.append("%s is not 40 lowercase hex characters: left as it is" % k)
         else:
             notes.append("%s not given: %s" % (k, left))
     runs, why = _ordered_checks(facts.get("checks"))
+    if runs is not None:
+        absent = [n for n in REQUIRED_CHECKS if not any(r[0] == n for r in runs)]
+        if absent:
+            runs, why = None, "no %s run, the stage 7 gate needs Tests passed and Scan" % " or ".join("'%s'" % n for n in absent)
     if runs is not None:
         g["checks"] = {"runs": runs}
     else:
@@ -134,11 +146,14 @@ def missing_for_stage7(row):
 
 def write_gh_state(kvl, ticket, facts, by, cmd, reason, apply=False):
     """I/O: read the row and its revision, plan, and (apply only) write through kvl.guard.write, compare-and-set on that revision, logged. -> dict(ticket, changed, applied, rev, notes). Dry by default."""
+    live = apply is True      # only exactly True writes ("true", 1, "yes" are shadow, as in merge_event)
+    if live and not callable(getattr(getattr(kvl, "guard", None), "write", None)):
+        raise DriverError("apply needs a writer (kvl.guard.write)")
     got = kvl.get(ticket)
     old, rev = got if got else (None, None)
     p = plan(old, facts)
     res = dict(ticket=str(ticket), changed=p["changed"], applied=False, rev=None, notes=p["notes"], new=p["new"], refused=p["refused"])
-    if p["changed"] and apply:
+    if p["changed"] and live:
         res["rev"] = kvl._run(kvl.guard.write(kvl.b, str(ticket), p["new"], by=by, cmd=cmd, mode="update", last=rev, old=old, reason=reason, log_path=kvl.log_path))
         res["applied"] = True
     return res

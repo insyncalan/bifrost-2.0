@@ -55,22 +55,22 @@ class Patch(unittest.TestCase):
 
     def test_checks_order_kept(self):
         # CHANGED assert (my own #596 test, name kept so the honesty check sees no deletion): it pinned ["b","a"] (as given); the gate takes runs[-1], so the order is now chronological by ts: ["a","b"]
-        g, _ = w.gh_state_patch(row(), dict(FACTS, checks=[["b", "success", 2], ["a", "failure", 1]]))
-        self.assertEqual([r[0] for r in g["checks"]["runs"]], ["a", "b"])
+        g, _ = w.gh_state_patch(row(), dict(FACTS, checks=[["Tests passed", "success", 2], ["Scan", "failure", 1]]))
+        self.assertEqual([r[0] for r in g["checks"]["runs"]], ["Scan", "Tests passed"])
 
     def test_last_tests_run_by_ts_wins_whatever_the_given_order(self):
-        ck = [["Tests passed", "success", 9], ["Tests passed", "failure", 3]]
+        ck = [["Scan", "success", 1], ["Tests passed", "success", 9], ["Tests passed", "failure", 3]]
         g, notes = w.gh_state_patch(row(), dict(FACTS, checks=ck))
         self.assertEqual(notes, [])
         self.assertEqual(g["checks"]["runs"][-1], ["Tests passed", "success", 9])
         self.assertEqual(w.missing_for_stage7(dict(row(), gh_state=g)), [])
-        ck2 = [["Tests passed", "failure", 9], ["Tests passed", "success", 3]]
+        ck2 = [["Scan", "success", 1], ["Tests passed", "failure", 9], ["Tests passed", "success", 3]]
         g2, _ = w.gh_state_patch(row(), dict(FACTS, checks=ck2))
         self.assertEqual(len(w.missing_for_stage7(dict(row(), gh_state=g2))), 1)
 
     def test_equal_ts_keeps_given_order(self):
-        g, _ = w.gh_state_patch(row(), dict(FACTS, checks=[["x", "success", 1], ["a", "success", 1]]))
-        self.assertEqual([r[0] for r in g["checks"]["runs"]], ["x", "a"])
+        g, _ = w.gh_state_patch(row(), dict(FACTS, checks=[["Scan", "success", 1], ["Tests passed", "success", 1]]))
+        self.assertEqual([r[0] for r in g["checks"]["runs"]], ["Scan", "Tests passed"])
 
     def test_no_readable_ts_for_a_repeated_name_is_not_checked(self):
         old = {"checks": {"runs": [["Tests passed", "success", 1]]}}
@@ -89,7 +89,7 @@ class Patch(unittest.TestCase):
         self.assertEqual(g["checks"]["runs"][-1][0], "Tests passed")
 
     def test_iso_ts_is_readable(self):
-        ck = [["Tests passed", "success", "2026-12-01T10:05:00Z"], ["Tests passed", "failure", "2026-12-01T10:00:00Z"]]
+        ck = [["Scan", "success", "2026-12-01T09:00:00Z"], ["Tests passed", "success", "2026-12-01T10:05:00Z"], ["Tests passed", "failure", "2026-12-01T10:00:00Z"]]
         g, notes = w.gh_state_patch(row(), dict(FACTS, checks=ck))
         self.assertEqual(notes, [])
         self.assertEqual(g["checks"]["runs"][-1][1], "success")
@@ -117,6 +117,88 @@ class Patch(unittest.TestCase):
 
     def test_not_a_row_is_not_checked(self):
         self.assertTrue(w.plan(None, FACTS)["notes"])
+
+
+class Review596(unittest.TestCase):
+    """Review of #596, points 1, 2 and 3 (new pins)."""
+    OLD = {"pr": 2700, "head_sha": SHA, "merge_sha": "oldm", "checks": {"runs": [["x", "success", 1]]}}
+
+    def test_bad_sha_is_not_checked_and_key_left(self):
+        for k in ("head_sha", "merge_sha"):
+            for bad in ("abc1234", "A" * 40, "a" * 39, "a" * 41, "g" * 40, 123, ["a" * 40]):
+                g, notes = w.gh_state_patch(row(gh_state=dict(self.OLD)), dict(FACTS, **{k: bad}))
+                self.assertEqual(g[k], self.OLD[k], (k, bad))
+                self.assertTrue(any(k in n and "40" in n for n in notes), (k, bad))
+
+    def test_good_sha_written(self):
+        g, notes = w.gh_state_patch(row(), FACTS)
+        self.assertEqual((g["head_sha"], g["merge_sha"], notes), (SHA, MSHA, []))
+
+    def test_checks_without_scan_not_checked_and_left(self):
+        g, notes = w.gh_state_patch(row(gh_state=dict(self.OLD)), dict(FACTS, checks=[["Tests passed", "success", 1], ["Other", "success", 2]]))
+        self.assertEqual(g["checks"], self.OLD["checks"])
+        self.assertTrue(any("Scan" in n for n in notes))
+
+    def test_checks_without_tests_passed_not_checked_and_left(self):
+        g, notes = w.gh_state_patch(row(gh_state=dict(self.OLD)), dict(FACTS, checks=[["Scan", "success", 1]]))
+        self.assertEqual(g["checks"], self.OLD["checks"])
+        self.assertTrue(any("Tests passed" in n for n in notes))
+
+    def test_scan_failure_still_recorded_when_both_present(self):
+        ck = [["Tests passed", "success", 1], ["Scan", "failure", 2]]
+        g, notes = w.gh_state_patch(row(), dict(FACTS, checks=ck))
+        self.assertEqual((g["checks"], notes), ({"runs": ck}, []))
+
+    def test_apply_must_be_exactly_true(self):
+        for a in ("true", 1, "yes", [1], None, False):
+            k = Kvl(row())
+            res = w.write_gh_state(k, "1", FACTS, by="b", cmd="c", reason="r", apply=a)
+            self.assertEqual(k.guard.write.calls, [], a)
+            self.assertFalse(res["applied"], a)
+        k = Kvl(row())
+        self.assertTrue(w.write_gh_state(k, "1", FACTS, by="b", cmd="c", reason="r", apply=True)["applied"])
+
+    def test_apply_true_with_no_writer_refused_like_merge_event(self):
+        k = Kvl(row())
+        k.guard.write = None
+        with self.assertRaises(w.DriverError):
+            w.write_gh_state(k, "1", FACTS, by="b", cmd="c", reason="r", apply=True)
+        k.guard = None
+        with self.assertRaises(w.DriverError):
+            w.write_gh_state(k, "1", FACTS, by="b", cmd="c", reason="r", apply=True)
+        k2 = Kvl(row())
+        k2.guard.write = None
+        w.write_gh_state(k2, "1", FACTS, by="b", cmd="c", reason="r", apply="true")  # shadow: no raise
+
+
+class C15MappingEndToEnd(unittest.TestCase):
+    """Point 4: the collector event's gh_state_facts feed the writer unchanged."""
+    HEAD, MERGE = "e" * 40, "f" * 40
+
+    def cols(self):
+        base = dict(source="github", ticket="1819", head_sha=self.HEAD, actor="bot", result="pass", outside_pipeline=False)
+        ci = lambda n, t, i: dict(base, event_id="c%d" % i, source_id="check_run:%d" % i, name="CI_RESULT", check=n, evidence="u", run_id=i, time=t)
+        merged = dict(base, event_id="m", source_id="pr:2700:merged:" + self.MERGE, name="MERGED", evidence=self.MERGE, actor="mergify[bot]", time="2026-12-01T10:00:00+00:00", pr=2700)
+        return [ci("Scan", "2026-12-01T09:50:00+00:00", 1), ci("Tests passed", "2026-12-01T09:55:00+00:00", 2), merged]
+
+    def test_event_facts_straight_into_writer(self):
+        from bifrost import merge_event
+        ev = merge_event.drive_collector_merges(self.cols())["events"][0]
+        facts = ev["event"]["gh_state_facts"]
+        self.assertEqual(set(facts), {"pr", "merged_at", "head_sha", "merge_sha", "checks"})
+        g, notes = w.gh_state_patch(row(), facts)
+        self.assertEqual(notes, [])
+        self.assertEqual((g["pr"], g["pr_state"], g["merged_at"], g["head_sha"], g["merge_sha"]), (2700, "merged", "2026-12-01T10:00:00Z", self.HEAD, self.MERGE))
+        self.assertEqual([r[:2] for r in g["checks"]["runs"]], [["Scan", "success"], ["Tests passed", "success"]])
+        self.assertEqual(w.missing_for_stage7(dict(row(), gh_state=g)), [])
+
+    def test_event_without_scan_run_is_not_checked_end_to_end(self):
+        from bifrost import merge_event
+        cols = [c for c in self.cols() if c.get("check") != "Scan"]
+        facts = merge_event.drive_collector_merges(cols)["events"][0]["event"]["gh_state_facts"]
+        g, notes = w.gh_state_patch(row(), facts)
+        self.assertNotIn("checks", g)
+        self.assertTrue(any("Scan" in n for n in notes))
 
 
 class OldPr(unittest.TestCase):
@@ -192,9 +274,9 @@ class NewHead(unittest.TestCase):
 
     def test_a_new_head_with_all_new_facts_replaces_everything(self):
         new_head, new_merge = "c" * 40, "d" * 40
-        facts = dict(FACTS, head_sha=new_head, merge_sha=new_merge, checks=[["Tests passed", "success", 99]])
+        facts = dict(FACTS, head_sha=new_head, merge_sha=new_merge, checks=[["Scan", "success", 98], ["Tests passed", "success", 99]])
         g, notes = w.gh_state_patch(self.old_row(), facts)
-        self.assertEqual((g["head_sha"], g["merge_sha"], g["checks"]["runs"]), (new_head, new_merge, [["Tests passed", "success", 99]]))
+        self.assertEqual((g["head_sha"], g["merge_sha"], g["checks"]["runs"]), (new_head, new_merge, [["Scan", "success", 98], ["Tests passed", "success", 99]]))
         self.assertEqual(notes, [])
         self.assertEqual(w.missing_for_stage7(dict(row(), gh_state=g)), [])
 
@@ -380,6 +462,12 @@ class Cli(unittest.TestCase):
         rc, out, _ = self.run_main(["--kv", "--facts", self.facts_file({"1": dict(FACTS, pr=3)})], kvl=k)
         self.assertEqual(rc, 2)
         self.assertIn("1: NOT CHECKED: PR 3 does not name this row", out)
+
+    def test_bad_sha_exit_2(self):
+        k = self.K(row())
+        rc, out, _ = self.run_main(["--kv", "--facts", self.facts_file({"1": dict(FACTS, head_sha="abc1234")})], kvl=k)
+        self.assertEqual(rc, 2)
+        self.assertIn("1: NOT CHECKED: head_sha", out)
 
     def test_stale_write_is_per_ticket_not_checked_and_batch_goes_on(self):
         class Boom(Exception):
