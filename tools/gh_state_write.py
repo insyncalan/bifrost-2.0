@@ -21,6 +21,13 @@ def lines(kvl, facts, apply=False):
             out.append("%s: %s" % (t, e))
             rc = 2
             continue
+        except Exception as e:
+            if any(c.__name__ == "DirectWriteRefused" for c in type(e).__mro__):   # the guard's refusals (StageGateRefused is a subclass); the guard module is the tower's, not importable here
+                out.append("%s: REFUSED: %s" % (t, e))
+            else:   # a stale revision (nats wrong last sequence) or any failed write: this ticket only
+                out.append("%s: NOT CHECKED: the row changed while writing (%s), not written" % (t, type(e).__name__))
+            rc = 2
+            continue
         if r["refused"]:
             out.append("%s: NOT CHECKED: %s" % (t, "; ".join(r["notes"])))
             rc = 2

@@ -57,7 +57,7 @@ def ci(name="Tests passed", result="pass", head=HEAD, time="2026-11-30T21:40:00+
 
 
 class GhStateFacts(unittest.TestCase):
-    """Hawkeye 01:34: per merged ticket {pr, merged_at, head_sha, merge_sha, checks} for the gh_state writer (bifrost #596). Nothing guessed."""
+    """Review 01:34: per merged ticket {pr, merged_at, head_sha, merge_sha, checks} for the gh_state writer (bifrost #596). Nothing guessed."""
     KEYS = ("pr", "merged_at", "head_sha", "merge_sha", "checks")
 
     def facts(self, cols):

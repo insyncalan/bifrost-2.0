@@ -2,6 +2,8 @@
 facts = {pr, merged_at, head_sha, merge_sha, checks: [[name, conclusion, ts], ...]}: caller-supplied (the collector MERGED event and the PR's check runs); nothing here calls GitHub.
 Not covered: the READ APPROVE on the exact head (Keeper reads / WO READ lines) lives outside the row. A fact that is absent is a NOT CHECKED note and its key stays as it was, never guessed."""
 import copy
+import datetime
+import math
 import re
 
 from .merge_event import DriverError
@@ -9,6 +11,43 @@ from .merge_event import DriverError
 _SHA40 = re.compile(r"\A[0-9a-f]{40}\Z")
 REQUIRED_CHECKS = ("Tests passed", "Scan")
 FACT_KEYS = ("merged_at", "head_sha", "merge_sha", "checks")
+
+
+NON_PR_KEYS = ("issue_state", "tag")   # about the issue / release, not the PR; every other gh_state key (pr, pr_state, merged_at, head_sha, merge_sha, checks, unknown) is dropped when the PR changes
+
+
+def _ts(x):
+    """epoch seconds from a number or an ISO text; None when not readable (never guessed)."""
+    if isinstance(x, bool):
+        return None
+    if isinstance(x, (int, float)):
+        return float(x) if math.isfinite(x) else None      # nan / inf order nothing: not readable
+    if isinstance(x, str) and x.strip():
+        try:
+            f = float(x)
+            return f if math.isfinite(f) else None
+        except ValueError:
+            pass
+        try:
+            d = datetime.datetime.fromisoformat(x.strip().replace("Z", "+00:00"))
+            return (d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def _ordered_checks(ck):
+    """-> (runs ordered by ts ascending, stable; None, why). The gate takes the LAST 'Tests passed' run, so the order must be chronological. A repeated name with an unreadable ts = not usable."""
+    if not (isinstance(ck, (list, tuple)) and ck and all(isinstance(r, (list, tuple)) and len(r) >= 2 for r in ck)):
+        return None, "a list of [name, conclusion, ts] is needed"
+    rs = [list(r) for r in ck]
+    ts = [_ts(r[2]) if len(r) > 2 else None for r in rs]
+    names = [r[0] for r in rs]
+    for i, t in enumerate(ts):
+        if t is None and names.count(names[i]) > 1:
+            return None, "run %r has no readable ts, order not known" % (names[i],)
+    order = sorted(range(len(rs)), key=lambda i: float("-inf") if ts[i] is None else ts[i])
+    return [rs[i] for i in order], ""
 
 
 def _present(x):
@@ -26,14 +65,27 @@ def gh_state_patch(row, facts):
         return None, ["the row has no pr"]
     if str(facts.get("pr")) != str(rpr):
         return None, ["PR %s does not name this row" % facts.get("pr")]
-    g = copy.deepcopy(row.get("gh_state")) if isinstance(row.get("gh_state"), dict) else {}
+    old = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
+    same = _present(old.get("pr")) and str(old["pr"]) == str(rpr)
+    if same:
+        g = copy.deepcopy(old)
+        left = "left as it is"
+    else:
+        # an earlier PR's gh_state (or one with no pr): only the keys that are not about a PR survive; every PR key starts absent
+        g = {k: copy.deepcopy(v) for k, v in old.items() if k in NON_PR_KEYS}
+        left = "not recorded for PR %s" % rpr
     notes = []
+    if same and _present(facts.get("head_sha")) and _present(g.get("head_sha")) and str(facts["head_sha"]) != str(g["head_sha"]):
+        # the SAME PR with a NEW head: what was recorded for the old head (checks, merge sha, merge time and state) is not about this head: drop it, the facts must bring it again
+        for k in ("checks", "merge_sha", "merged_at", "pr_state"):
+            g.pop(k, None)
+        left = "not recorded for the new head %s" % str(facts["head_sha"])[:8]
     g["pr"] = rpr
     if _present(facts.get("merged_at")):
         g["merged_at"] = facts["merged_at"]
         g["pr_state"] = "merged"
     else:
-        notes.append("merged_at not given: pr_state and merged_at left as they are")
+        notes.append("merged_at not given: pr_state and merged_at %s" % left)
     for k in ("head_sha", "merge_sha"):
         v = facts.get(k)
         if isinstance(v, str) and _SHA40.match(v):
@@ -41,16 +93,16 @@ def gh_state_patch(row, facts):
         elif _present(v):
             notes.append("%s is not 40 lowercase hex characters: left as it is" % k)
         else:
-            notes.append("%s not given: left as it is" % k)
-    ck = facts.get("checks")
-    if isinstance(ck, (list, tuple)) and ck and all(isinstance(r, (list, tuple)) and len(r) >= 2 for r in ck):
-        absent = [n for n in REQUIRED_CHECKS if not any(r[0] == n for r in ck)]
+            notes.append("%s not given: %s" % (k, left))
+    runs, why = _ordered_checks(facts.get("checks"))
+    if runs is not None:
+        absent = [n for n in REQUIRED_CHECKS if not any(r[0] == n for r in runs)]
         if absent:
-            notes.append("checks has no %s run (the stage 7 gate needs Tests passed and Scan): left as it is" % " or ".join("'%s'" % n for n in absent))
-        else:
-            g["checks"] = {"runs": [list(r) for r in ck]}
+            runs, why = None, "no %s run, the stage 7 gate needs Tests passed and Scan" % " or ".join("'%s'" % n for n in absent)
+    if runs is not None:
+        g["checks"] = {"runs": runs}
     else:
-        notes.append("checks not given (a list of [name, conclusion, ts]): left as it is")
+        notes.append("checks not given or not usable (%s): %s" % (why, left))
     return g, notes
 
 
