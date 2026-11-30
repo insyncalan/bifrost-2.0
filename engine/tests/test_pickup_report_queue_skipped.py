@@ -1,0 +1,76 @@
+"""Hawkeye: the queue rows skipped while finding the top, with their reasons, are on the pickup REPORT ROW (`queue_skipped`, never the string key `skipped`) and in one report line.
+Queue 1,2,3; row 1 fails its own gate (file clash with the stage 3 ticket 9); 2 and 3 pass. The --kv path (kv_decide, kv_run) and the sqlite path."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+import pickup_path  # noqa: E402
+from tests.test_entry_facts_queue_rows import data, kvrows, HEAD  # noqa: E402
+
+
+class Report(unittest.TestCase):
+    PICKUP = pickup_path.kv_pickup("go", now=0)
+
+    def setUp(self):
+        self.r = kvrows({"1": 1, "2": 1, "3": 1, "9": 3})
+        self.d = data(["1", "2", "3"], {"1": ["a.py"], "2": ["z.py"], "3": ["y.py"], "9": ["a.py"]})
+
+    def decide(self, tickets, r=None, d=None, **kw):
+        return pickup_path.kv_decide(r or self.r, tickets, HEAD, self.PICKUP, d or self.d, **kw)
+
+    def test_the_row_of_ticket_3_names_the_skipped_row_1_with_its_why(self):
+        row = self.decide(["3"])[0]
+        qs = row["queue_skipped"]
+        self.assertEqual([x["ticket"] for x in qs], ["1"])
+        self.assertEqual([x["check"] for x in qs[0]["failing"]], ["file_clash"])
+        self.assertTrue(all(x["why"] for x in qs[0]["failing"]))
+        self.assertEqual(row["check"]["skipped"], qs)
+        self.assertEqual(row["facts"]["queue_top"], "1")      # the old fact stays
+        self.assertIn("the top of the queue is 2, not this ticket", [x["why"] for x in row["check"]["failing"]])
+        self.assertNotIsInstance(row.get("skipped"), list)      # the string key is not reused
+
+    def test_the_row_of_ticket_1_has_an_empty_list_and_still_fails_with_its_reason(self):
+        row = self.decide(["1"])[0]
+        self.assertEqual(row["queue_skipped"], [])
+        self.assertEqual(row["action"], "skip")
+        self.assertIn("file_clash", row["skipped"])
+        self.assertIsInstance(row["skipped"], str)
+
+    def test_the_passing_ticket_2_has_the_key_with_row_1_in_it(self):
+        row = self.decide(["2"])[0]
+        self.assertEqual((row["action"], [x["ticket"] for x in row["queue_skipped"]]), ("pick", ["1"]))
+
+    def test_a_row_whose_kv_key_failed_to_read_is_never_in_queue_skipped_and_the_top_is_undecided(self):
+        r = kvrows({"2": 1, "9": 3})      # the key of ticket 1 failed to read
+        row = self.decide(["2"], r=r, failed=["1"])[0]
+        self.assertEqual(row["queue_skipped"], [])
+        why = [x["why"] for x in row["check"]["failing"] if x["check"] == "queue_order"]
+        self.assertTrue(why and why[0].lower().startswith("not checked"), why)
+
+    def test_a_row_planned_earlier_in_the_run_is_left_out_of_the_walk_so_not_in_queue_skipped(self):
+        out = self.decide(["1", "3"])      # row 1 is planned (and fails) first: its failure is on its own row
+        self.assertEqual((out[0]["queue_skipped"], out[1]["queue_skipped"]), ([], []))
+
+    def test_a_row_with_no_entry_check_result_has_no_queue_skipped_key(self):
+        row = self.decide(["9"])[0]      # stage 3: no entry check
+        self.assertNotIn("queue_skipped", row)
+
+    def test_the_report_line_and_the_kv_run_report(self):
+        with tempfile.TemporaryDirectory() as d:
+            inputs = {}
+            for k, v in self.d.items():
+                inputs[k] = os.path.join(d, k + ".json")
+                json.dump(v, open(inputs[k], "w"))
+            out = pickup_path.kv_run(self.r, [], ["3"], HEAD, "go", inputs, now=0)
+        self.assertEqual(out["rows"][0]["queue_skipped"][0]["ticket"], "1")
+        self.assertEqual(len(out["queue_lines"]), 1)
+        self.assertTrue(out["queue_lines"][0].startswith("3: queue: skipped 1 (file_clash: "), out["queue_lines"])
+        self.assertIsNone(pickup_path.queue_line([]))
+
+
+if __name__ == "__main__":
+    unittest.main()
