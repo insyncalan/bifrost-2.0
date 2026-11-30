@@ -246,10 +246,10 @@ def main(argv=None, env_factory=None):
         print(plan_text())
         return 0
     if not n.run or n.go is not None or n.rollback:
-        print("keeper_off: NOT CHECKED: --go and --rollback (steps E to I) are Alan's go and are not built; nothing was run.")
+        print("keeper_off: NOT CHECKED: the real adapters for --go and --rollback (steps E to I) are Alan's go and are not built; nothing was run.")
         return 2
     if n.expect is None or n.ts is None:
-        print("keeper_off: NOT CHECKED: --run needs --expect N and --ts N; nothing was run.")
+        print("keeper_off: NOT CHECKED: the real adapters need --run with --expect N and --ts N; nothing was run.")
         return 2
     try:
         env = (env_factory or real_env_factory)(n)
