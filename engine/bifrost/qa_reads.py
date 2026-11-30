@@ -24,6 +24,11 @@ class DriverError(RuntimeError):
     pass
 
 
+def same_name(reader, owner):
+    """True when the owner's name is a whole word of the reader's name, case-insensitive ("parker" is "Parker", "Parkerson" is not)."""
+    return isinstance(reader, str) and isinstance(owner, str) and bool(owner.strip()) and re.search(r"(?<!\w)" + re.escape(owner.strip()) + r"(?!\w)", reader, re.I) is not None
+
+
 def _whole(x):
     return isinstance(x, int) and not isinstance(x, bool)
 
@@ -34,8 +39,8 @@ def _good(r, verdicts):
         return "no id"
     if not _whole(r.get("ts")) or r["ts"] <= 0:
         return "no time in whole seconds above 0"
-    if not isinstance(r.get("reader"), str) or not r["reader"].strip():
-        return "no reader"
+    if (not isinstance(r.get("reader"), str) or not r["reader"].strip()) and r.get("verdict") != "CHANGES":      # a nameless CHANGES still fails (the safe side)
+        return "no name in the READ line: not checked, never a pass"
     if verdicts and r.get("verdict") not in verdicts:
         return "verdict is not APPROVE or CHANGES"
     return None
@@ -67,22 +72,27 @@ def _line(check, ticket, head, result, rec):
 
 def read_line(ticket, head, reads, author):
     good, listed = _split(head, reads, ("APPROVE", "CHANGES"), author)
-    approve = [i for i, r in enumerate(good) if r["verdict"] == "APPROVE" and r["reader"] != author]
+    approve = [i for i, r in enumerate(good) if r["verdict"] == "APPROVE" and not same_name(r["reader"], author)]
     changes = [i for i, r in enumerate(good) if r["verdict"] == "CHANGES"]
     if approve and (not changes or changes[-1] < approve[-1]):
         line = _line("read", ticket, head, "pass", good[approve[-1]])
     elif changes:
         line = _line("read", ticket, head, "fail", good[changes[-1]])
     elif good:
-        line = _line("read", ticket, head, NC, good[-1])              # only the author's own APPROVE
+        line = _line("read", ticket, head, NC, good[-1])              # only the owner's own APPROVE
     else:
         line = None
-    return {"line": line, "listed": listed}
+    why = ""
+    if line and line["result"] == NC:
+        why = "only the owner's own APPROVE (the reader's name equals the owner): not a non-author read"
+    elif line is None and any(x["why"].startswith("no name") for x in listed):
+        why = "no name in the READ line: not checked"
+    return {"line": line, "listed": listed, "reason": why}
 
 
 def by_eye_line(ticket, head, oks, author):
     good, listed = _split(head, oks, None, author)
-    other = [r for r in good if r["reader"] != author]
+    other = [r for r in good if not same_name(r["reader"], author)]
     if other:
         line = _line("by_eye", ticket, head, "pass", other[-1])
     elif good:

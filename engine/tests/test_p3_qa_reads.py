@@ -72,6 +72,35 @@ class Read(unittest.TestCase):
             qa_reads.read_line("1", "abc", [], "Cap")
 
 
+class Name(unittest.TestCase):
+    """Row 1824 (Jarvis 16:04): the reader is a name, compared case-insensitive and whole-word with the owner; no name is not checked."""
+
+    def test_a_different_name_is_a_pass(self):
+        self.assertEqual(qa_reads.read_line("1", HEAD, [rd("APPROVE", "Hawkeye", 501, 2000)], "Parker")["line"]["result"], "pass")
+
+    def test_the_owner_name_is_not_a_pass_and_says_why(self):
+        r = qa_reads.read_line("1", HEAD, [rd("APPROVE", "PARKER", 501, 2000)], "parker")
+        self.assertEqual(r["line"]["result"], "not checked")
+        self.assertIn("equals the owner", r["reason"])
+
+    def test_no_name_is_not_checked_with_the_reason(self):
+        r = qa_reads.read_line("1", HEAD, [rd("APPROVE", None, 501, 2000)], "Parker")
+        self.assertIsNone(r["line"])
+        self.assertIn("no name", r["reason"])
+        self.assertEqual(len(r["listed"]), 1)
+
+    def test_whole_word_only(self):
+        self.assertEqual(qa_reads.read_line("1", HEAD, [rd("APPROVE", "Parkerson", 501, 2000)], "Parker")["line"]["result"], "pass")
+        self.assertTrue(qa_reads.same_name("Parker", "parker"))
+        self.assertFalse(qa_reads.same_name("Parkerson", "Parker"))
+
+    def test_changes_without_a_name_still_fails(self):
+        self.assertEqual(qa_reads.read_line("1", HEAD, [rd("CHANGES", None, 501, 2000)], "Parker")["line"]["result"], "fail")
+
+    def test_by_eye_owner_case_insensitive(self):
+        self.assertEqual(qa_reads.by_eye_line("1", HEAD, [ok("PARKER", 71, 3000)], "parker")["line"]["result"], "not checked")
+
+
 class ByEye(unittest.TestCase):
     def test_a_by_eye_ok_on_the_head_is_a_pass_and_none_gives_no_line(self):
         r = qa_reads.by_eye_line("1", HEAD, [ok("Banner", 71, 3000)], "Cap")
