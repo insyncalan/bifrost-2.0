@@ -238,6 +238,9 @@ def main(argv=None):
     a.add_argument("--apply", action="store_true")
     a.add_argument("--kv", action="store_true", help="the stage moves on the live KV ledger (the NATS bucket ITEMS; dry unless --apply); NOT CHECKED, exit 2, when it cannot be reached; no --db is opened")
     n = a.parse_args(argv)
+    rc = kv_ledger.refuse_cli(n.kv, n.db)
+    if rc is not None:
+        return rc
     if n.kv:
         kvl = kv_ledger.cli_open("seed-stage")
         if kvl is None:

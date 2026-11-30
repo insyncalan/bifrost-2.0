@@ -96,6 +96,23 @@ def plan_move(row, ticket, step, sub_state=None):
     return res
 
 
+REFUSAL = "REFUSED: --kv reads the live KV; --db is not used with it"
+
+
+def refuse_db_with_kv(kv, db):
+    """The one refusal for --kv together with --db: the line to print (stderr, exit 2) or None. Called before anything is opened."""
+    return REFUSAL if kv and db else None
+
+
+def refuse_cli(kv, db):
+    """Print the refusal line to stderr and give the exit code 2 (as tools/pickup_path.py), or None when there is nothing to refuse."""
+    m = refuse_db_with_kv(kv, db)
+    if m is None:
+        return None
+    print(m, file=sys.stderr)
+    return 2
+
+
 def cli_open(by):
     """The --kv CLIs' one way in: open_live(by=by); a NotChecked prints its one line to stderr and gives None (the tool then exits 2: no fallback to another store)."""
     try:

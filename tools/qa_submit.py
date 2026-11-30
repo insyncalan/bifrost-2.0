@@ -125,6 +125,9 @@ def main(argv=None):
     ap.add_argument("--kv", action="store_true", help="the ledger is the KV: prints NOT CHECKED per ticket (no events there), exit 2, reads and writes nothing")
     ap.add_argument("--ticket", help="with --kv: ticket id(s), comma separated")
     a = ap.parse_args(argv)
+    rc = kv_ledger.refuse_cli(a.kv, a.db)
+    if rc is not None:
+        return rc
     if a.kv:
         ts = [x.strip() for x in (a.ticket or "").split(",") if x.strip()]
         if not ts and a.order:

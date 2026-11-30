@@ -284,6 +284,9 @@ def main(argv=None):
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--kv", action="store_true", help="move on the live KV ledger (the NATS bucket ITEMS; dry unless --apply); NOT CHECKED, exit 2, when it cannot be reached; no --db is opened")
     a = ap.parse_args(argv)
+    rc = kv_ledger.refuse_cli(a.kv, a.db)
+    if rc is not None:
+        return rc
     if a.kv:
         kvl = kv_ledger.cli_open("back-move")
         if kvl is None:
