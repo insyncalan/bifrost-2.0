@@ -15,7 +15,7 @@ NC = "not checked: "
 
 def entry_check(f):
     """f: ticket, head (the main sha the branch is cut from), pickup {by: "Alan"|"Jarvis", quote, actor, time, pr?}, queue_top, depends_on [{ticket, merged}], files [paths],
-    busy [{ticket, stage, files}], claim {owners: [..]}, five_hash {now, ready}, lint {pass, codes}, stamp current|stale|none, tests [names], already_on_main [paths].
+    busy [{ticket, stage, files}], open_pr_files (optional) {other row: {pr, files}}, claim {owners: [..]}, five_hash {now, ready}, lint {pass, codes}, stamp current|stale|none, tests [names], already_on_main [paths].
     -> {"result": "pass"|"fail", "reason": None|"blocked"|"clash", "failing": [{"check", "why"}], "head", "pr", "actor", "time"}: the last four echo the pickup, the same fields the exit
     check echoes; one that was not given is "not checked: ...", never invented. `pr` is "none yet" when the pickup says there is no PR (key present, value None)."""
     head, bad = f.get("head"), []
@@ -56,6 +56,11 @@ def entry_check(f):
         for b in busy:
             if isinstance(b, dict) and str(b.get("ticket")) != str(f.get("ticket")) and mine & set(b.get("files") or []):
                 clash.append("%s (%s)" % (b.get("ticket"), ", ".join(sorted(mine & set(b["files"])))))
+        opr = f.get("open_pr_files")
+        if isinstance(opr, dict):      # open pull requests of other rows, whatever their stage; the ticket's own is not compared with itself
+            for row_, o in sorted(opr.items(), key=lambda kv: str(kv[0])):
+                if str(row_) != str(f.get("ticket")) and isinstance(o, dict) and mine & set(o.get("files") or []):
+                    clash.append("%s open pull request #%s (%s)" % (row_, o.get("pr"), ", ".join(sorted(mine & set(o["files"]))[:3])))
         if clash:
             no("file_clash", "same files as: " + "; ".join(clash))
     owners = (f.get("claim") or {}).get("owners") if isinstance(f.get("claim"), dict) else None

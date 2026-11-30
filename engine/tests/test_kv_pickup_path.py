@@ -38,6 +38,37 @@ class KvPickup(unittest.TestCase):
         self.assertEqual(late["facts"]["queue_top"], "1")
         self.assertNotIn("not_checked", {k: v for k, v in late.items() if "queue top" in str(v)})
 
+    def test_open_pr_of_a_stage_1_row_clashes_and_the_next_row_is_taken(self):
+        r = rows({"1189": 1, "1582": 1, "1600": 1})
+        q = dict(queue=["1582", "1600"], claims={"1582": ["x"], "1600": ["x"]}, deps={"1582": [], "1600": []}, files={"1582": ["a.py", "b.py"], "1600": ["z.py"]},
+                 open_prs={"1189": {"pr": 2679, "files": ["b.py", "c.py"]}})
+        out = pickup_path.kv_decide(r, ["1582", "1600"], HEAD_SHA, PICKUP, q)
+        bad = out[0]
+        self.assertEqual(bad["action"], "skip")
+        self.assertEqual(bad["facts"]["open_pr_files"], {"1189": {"pr": 2679, "files": ["b.py", "c.py"]}})
+        why = [x["why"] for x in bad["check"]["failing"] if x["check"] == "file_clash"][0]
+        for s in ("1189", "#2679", "b.py"):
+            self.assertIn(s, why)
+        self.assertIn("file_clash", bad["skipped"])
+        self.assertNotIn("NOT CHECKED: open pull requests not read: file_clash covers stages 2-4 only", bad.get("not_checked") or [])
+        nxt = out[1]
+        self.assertEqual(nxt["facts"]["open_pr_files"], {"1189": {"pr": 2679, "files": ["b.py", "c.py"]}})
+        self.assertEqual([x for x in nxt["check"]["failing"] if x["check"] == "file_clash"], [])
+
+    def test_own_open_pr_is_left_out_of_the_facts(self):
+        r = rows({"1582": 1})
+        q = dict(queue=["1582"], files={"1582": ["a.py"]}, open_prs={"1582": {"pr": 5, "files": ["a.py"]}})
+        row = pickup_path.kv_decide(r, ["1582"], HEAD_SHA, PICKUP, q)[0]
+        self.assertEqual(row["facts"]["open_pr_files"], {})
+
+    def test_absent_open_prs_keeps_the_check_and_says_not_checked(self):
+        r = rows({"1582": 1})
+        q = dict(queue=["1582"], files={"1582": ["a.py"]})
+        row = pickup_path.kv_decide(r, ["1582"], HEAD_SHA, PICKUP, q)[0]
+        self.assertNotIn("open_pr_files", row["facts"])
+        self.assertEqual([x for x in row["check"]["failing"] if x["check"] == "file_clash"], [])
+        self.assertIn("NOT CHECKED: open pull requests not read: file_clash covers stages 2-4 only", row["not_checked"])
+
     def test_stage_one_ticket_gets_the_check_and_the_ready_hash_is_not_checked(self):
         out = go(rows({"1": 1}), ["1"], queue=["1"], claims={"1": ["x"]}, deps={"1": []}, files={"1": ["a.py"]}, bodies={"1": "body"}, stamps={"1": "current"}, adds={"1": []}, on_main=[])
         row = out["rows"][0]

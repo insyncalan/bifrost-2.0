@@ -17,6 +17,15 @@ def row(stage, **kw):
 
 
 class Plan(unittest.TestCase):
+    def test_file_clash_with_an_open_pr_skips_the_row_with_its_reason_and_the_next_is_taken(self):
+        clash = {"result": "fail", "reason": "clash", "failing": [{"check": "file_clash", "why": "same files as: 1189 PR #2679 (b.py)"}]}
+        rows = {"1582": row(1), "1600": row(1), "1189": row(1)}
+        out = kp.plan(rows, ["1582", "1600"], {"1582": clash, "1600": PASS}, queue=["1582", "1600"])
+        self.assertEqual(out["picked"], ["1600"])
+        self.assertEqual([x["ticket"] for x in out["skipped"]], ["1582"])
+        for s in ("file_clash", "1189", "#2679", "b.py"):
+            self.assertIn(s, out["skipped"][0]["reason"])
+
     def test_failed_row_is_skipped_and_the_passing_rows_are_picked(self):
         rows = {"1": row(1), "2": row(1), "3": row(1)}
         got = kp.plan(rows, ["1", "2", "3"], {"1": FAIL, "2": PASS, "3": PASS}, queue=["1", "2", "3"])
