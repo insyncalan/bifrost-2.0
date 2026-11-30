@@ -57,6 +57,8 @@ def _facts_ok(f):
 def _gate(f):
     if f.get("ci") != "success":
         return "Tests passed is not green (ci %r)" % (f.get("ci"),)
+    if "hold" not in f:
+        return "hold was not read"
     if f.get("hold"):
         return "held: %s" % (str(f["hold"])[:60] if f["hold"] is not True else "hold is set")
     r = f.get("read")

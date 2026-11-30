@@ -218,6 +218,22 @@ class TheGate(unittest.TestCase):
         self.refused("held", hold=True)
         self.refused("held: waiting for a decision", hold="waiting for a decision")
 
+    def test_a_missing_hold_is_not_checked(self):
+        for key in ("hold", "read", "ci"):
+            d = facts("1", 11)
+            del d[key]
+            for live in (False, True):
+                r = Rec()
+                rep = m.drive_merge(["1"], table({"1": d}), live=live, write=r.write, label=r.label)
+                self.assertEqual(r.calls, [])
+                self.assertEqual((rep["written"], rep["labeled"]), ([], []))
+                self.assertEqual(len(rep["not_checked"]), 1)
+                if key == "hold":
+                    self.assertIn("hold", rep["not_checked"][0]["why"])
+        for falsy in (None, False, ""):
+            (rs, _), (rl, _) = self.run_both(hold=falsy)
+            self.assertEqual([c[0] for c in rl.calls], ["write", "label"])
+
     def test_no_read_approve_is_not_checked(self):
         self.refused("no READ APPROVE", read=None)
         self.refused("no READ APPROVE", read={"sha8": H[:8], "verdict": "CHANGES"})
