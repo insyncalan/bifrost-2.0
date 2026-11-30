@@ -173,6 +173,37 @@ class Cli(unittest.TestCase):
             rc, out, err = self.run_main(["--kv", "--board-json", bd, "--old-merged", om, "--closed-log", log, "--day", DAY])
         self.assertEqual((rc, err), (0, ""), out)
 
+    def test_a_keys_failure_is_one_line_exit_2_and_no_traceback(self):
+        line = "NOT CHECKED: read of the ticket keys failed: TimeoutError"
+
+        class KeysFail:
+            closed = False
+            failed = {}
+
+            def rows(self):
+                raise kv_ledger.NotChecked(line)
+
+            def failed_lines(self):
+                return []
+
+            def close(self):
+                KeysFail.closed = True
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: KeysFail()), mock.patch.object(sqlite3, "connect", boom):
+            rc, out, err = self.run_main(["--kv", "--board-json", self.board, "--day", DAY])
+        self.assertEqual(rc, 2)
+        self.assertEqual(out.strip().splitlines(), [line])
+        self.assertNotIn("Traceback", out + err)
+        self.assertTrue(KeysFail.closed)
+
+    def test_a_board_that_could_not_be_read_is_not_checked_exit_2_and_the_kv_is_not_opened(self):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(kv_ledger, "open_live", boom), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = dd.main(["--kv", "--day", DAY], read_board=lambda now: None)
+        self.assertEqual(rc, 2)
+        self.assertIn("not_checked", out.getvalue())
+        self.assertIn("the board could not be read", out.getvalue())
+        self.assertNotIn("Traceback", out.getvalue() + err.getvalue())
+
     def test_neither_db_nor_kv_is_a_usage_error(self):
         with self.assertRaises(SystemExit):
             self.run_main([])
