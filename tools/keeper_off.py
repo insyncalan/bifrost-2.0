@@ -3,7 +3,7 @@
 Every outside action (tower crontab, state/dume-keeper-inside.json, the tower verifier, git log, the cutover, ps, the drift check) goes through the injected `env`; the tests pass a fake.
 Order of Alan's word: `--run` does steps A to D (read, one save file under the state folder, the cutover dry run). Nothing past step D (E to H) runs without `--go "<text of Alan's word>"`. Step I is `--rollback --go "<text>"`.
 A step that errors is recorded "not_checked" and the run stops there; a re-run starts at the first step whose status is not "ok". Step F runs the cutover --apply once: a refusal ("already has events") is recorded as "already_applied", never retried.
-`main` has NO real adapters wired (the tower is Alan's step): every flag but none prints the plan or exits 2 "not checked". Wiring them is the go step, not this row.
+`main --run` runs A to D with the real adapters of tools/keeper_off_env.py (exit 0 all ok, 1 a step refused, 2 not checked). `--go` and `--rollback` (steps E to I) are NOT built: exit 2 "not checked".
 Env functions: now, git_log, crontab, feed_last_line(which), exists, read_file, write_file, cutover(args)->(exit, text), ps_keeper, keeper_state_mtimes->(m1, m2 a minute apart), retire_invariants(ids), run_verifier->{exit, failing},
 drift_check->{not_checked}, shadow_daily->{exit}, move_test_ticket->{from, to}, restore_cron_line(text), stop_board_writes, load_record, save_record."""
 import argparse
@@ -60,7 +60,7 @@ def _a(env, c):
 
 
 def _b(env, c):
-    cmd, base = "crontab -l (tower), keeper.py lines", c["state_dir"] + "/keeper-cron-saved"
+    cmd, base = "crontab -l (tower), keeper.py lines", c["state_dir"] + "/" + c.get("cron_base", "keeper-cron-saved")
     lines = [ln for ln in env.crontab().splitlines() if "keeper.py" in ln]
     if not lines:
         return _r("not_checked", "no keeper.py line in the crontab", cmd)
@@ -158,11 +158,11 @@ def _h(env, c):
 FUNCS = {"A": _a, "B": _b, "C": _c, "D": _d, "E": _e, "F": _f, "G": _g, "H": _h}
 
 
-def _context(state_dir, expect, ts, rows="rows.json", db="ledger.sqlite"):
-    return {"state_dir": state_dir, "expect": expect, "ts": ts, "rows": rows, "db": db}
+def _context(state_dir, expect, ts, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-saved"):
+    return {"state_dir": state_dir, "expect": expect, "ts": ts, "rows": rows, "db": db, "cron_base": cron_base}
 
 
-def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite"):
+def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-saved"):
     """Run one step, record its result (time in Dubai) and return it. An error is recorded not_checked."""
     rec = env.load_record()
     if step in "EFGH":
@@ -176,7 +176,7 @@ def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="le
         res = None
     if res is None:
         try:
-            res = FUNCS[step](env, _context(state_dir, expect, ts, rows, db))
+            res = FUNCS[step](env, _context(state_dir, expect, ts, rows, db, cron_base))
         except Exception as e:  # noqa: BLE001 - any failure is "not checked", never "no change"
             res = _r("not_checked", f"{type(e).__name__}: {e}", STEPS[step])
     res["time"] = env.now()
@@ -185,7 +185,7 @@ def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="le
     return res
 
 
-def run(env, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite"):
+def run(env, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-saved"):
     """Steps A to H in order. Skips steps already recorded ok. Stops at the first step that is not ok, and before E without the go text."""
     for step in "ABCDEFGH":
         st = env.load_record().get(step, {}).get("status")
@@ -195,7 +195,7 @@ def run(env, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite
             return {"stopped_at": step, "record": env.load_record()}
         if step in "EFGH" and not (go or "").strip():
             return {"stopped_at": step, "record": env.load_record(), "why": "no --go text: nothing past step D"}
-        if run_step(env, step, state_dir, expect, ts, go, rows, db)["status"] != "ok":
+        if run_step(env, step, state_dir, expect, ts, go, rows, db, cron_base)["status"] != "ok":
             return {"stopped_at": step, "record": env.load_record()}
     return {"stopped_at": None, "record": env.load_record()}
 
@@ -224,20 +224,45 @@ def rollback(env, state_dir, go=None):
     return res
 
 
-def main(argv=None):
+def real_env_factory(n):
+    import keeper_off_env
+    return keeper_off_env.RealEnv(n.state_dir, n.repo, n.engine_dir)
+
+
+def main(argv=None, env_factory=None):
     a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    a.add_argument("--run", action="store_true", help="steps A to D")
-    a.add_argument("--go", help="the text of Alan's word: steps E to H")
-    a.add_argument("--rollback", action="store_true", help="step I (needs --go)")
+    a.add_argument("--run", action="store_true", help="steps A to D, read only except step B's save")
+    a.add_argument("--go", help="the text of Alan's word: steps E to H (NOT built)")
+    a.add_argument("--rollback", action="store_true", help="step I (NOT built)")
     a.add_argument("--expect", type=int)
     a.add_argument("--ts", type=int)
     a.add_argument("--state-dir", default="~/wo/state")
+    a.add_argument("--rows", default="rows.json")
+    a.add_argument("--db", default="ledger.sqlite")
+    a.add_argument("--repo", default=".", help="git repo for step A")
+    a.add_argument("--engine-dir", default="engine", help="cwd for the cutover dry run (step D)")
     n = a.parse_args(argv)
     if not (n.run or n.go is not None or n.rollback or n.expect is not None or n.ts is not None):
         print(plan_text())
         return 0
-    print("keeper_off: NOT CHECKED: the real adapters (tower crontab, state file, verifier) are not wired; nothing was run.")
-    return 2
+    if not n.run or n.go is not None or n.rollback:
+        print("keeper_off: NOT CHECKED: the real adapters for --go and --rollback (steps E to I) are Alan's go and are not built; nothing was run.")
+        return 2
+    if n.expect is None or n.ts is None:
+        print("keeper_off: NOT CHECKED: the real adapters need --run with --expect N and --ts N; nothing was run.")
+        return 2
+    try:
+        env = (env_factory or real_env_factory)(n)
+        res = run(env, n.state_dir, n.expect, n.ts, rows=n.rows, db=n.db, cron_base=f"keeper-cron-{n.ts}")
+    except Exception as e:  # noqa: BLE001
+        print(f"keeper_off: NOT CHECKED: {type(e).__name__}: {e}")
+        return 2
+    for s, r in res["record"].items():
+        print(f"{s}: {r['status']} | {r['seen']} | {r['command']} | {r.get('time')}")
+    if res["stopped_at"] is None or res["stopped_at"] == "E":
+        return 0 if all(res["record"].get(s, {}).get("status") == "ok" for s in "ABCD") else 2
+    st = res["record"][res["stopped_at"]]["status"]
+    return 1 if st == "refused" else 2
 
 
 if __name__ == "__main__":

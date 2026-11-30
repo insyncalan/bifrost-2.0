@@ -115,6 +115,7 @@ def main(argv=None, reader=None):
     reader = reader or DumeReader()
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--version", help="X.Y.Z: cut exactly this version (Alan 30-11: 1.5.0); default newest published patch + 1")
     ap.add_argument("--cutoff", help="ISO UTC time; default now")
     ap.add_argument("--head-any", action="store_true", help="option D (Alan 18-11): cut the newest main head even if main Tests are not green; the gate then runs on the branch cut-vX.Y.N")
     ap.add_argument("--no-send", action="store_true", help="print only: no message to Jarvis, no line in state/daily_cut.log")
@@ -171,7 +172,7 @@ def main(argv=None, reader=None):
         return report(out, False, nosend=a.no_send)
     out.append(f"candidate {cand[:8]} (" + ("newest commit before the cutoff, main green NOT required: the gate runs on the cut branch" if a.head_any else "newest commit before the cutoff with Tests and Scan green on that head") + ")")
     shas = {c["sha"] for c in commits[[c["sha"] for c in commits].index(cand):]}   # the commits after the last release up to the candidate
-    pl = rd(reader, "pr.list", "", {"state": "closed", "n": 300, "max_pages": 10})
+    pl = rd(reader, "pr.list", "", {"state": "closed", "since": since, "max_pages": 10})   # 30-11: Dum-E pr.list takes since; pages back to it, complete=true
     prs_all = pl.get("prs") or []
     ups = [p.get("updated_at") for p in prs_all]
     if pl.get("complete") is not True and not (ups and all(isinstance(u, str) for u in ups) and ups == sorted(ups, reverse=True) and ups[-1] < since):
@@ -197,7 +198,7 @@ def main(argv=None, reader=None):
         return report(out, True, nosend=a.no_send)
     with open(tj) as fh:
         t = json.load(fh)
-    ver = "%d.%d.%d" % (base_ver[0], base_ver[1], base_ver[2] + 1)   # newest published patch + 1 (train.json no longer sets the patch)
+    ver = a.version or "%d.%d.%d" % (base_ver[0], base_ver[1], base_ver[2] + 1)   # newest published patch + 1 (train.json no longer sets the patch)
     branch = f"cut-v{ver}" if a.head_any else f"release-v{ver}"
     rc = 1   # first free rc name: an earlier hand cut may already hold v{ver}-rc1 (18-11)
     while f"v{ver}-rc{rc}" in names or tag_exists(reader, f"v{ver}-rc{rc}"):   # a tag that exists (commit.get done) is taken; 422 = free; anything else NOT CHECKED
