@@ -55,6 +55,8 @@ def build_envelope(ev, facts, ticket, etype="MERGED"):
     body = {"type": etype, "result": "pass", "head": None, "evidence": {"pr": ev["pr"], "sha": ev["sha"]}, "pr": ev["pr"], "sha": ev["sha"], "approvals": approvals_of(facts)}
     if hand:
         body["hand_merge"] = True
+    if "merge_sha" in ev:      # a collector event: the gh_state facts (bifrost #596), None = not checked
+        body["gh_state_facts"] = {k: ev.get(k) for k in ("pr", "merged_at", "head_sha", "merge_sha", "checks")}
     return {"ticket": ticket, "source": "github", "source_id": "pr:%d:merged:%s" % (ev["pr"], ev["sha"]), "event": body, "actor": ev["merged_by"], "role": "GitHub", "ts": ev["ts"]}
 
 
@@ -209,21 +211,51 @@ def ledger_stage_of(con):
 
 # ---- stage 2: read the collector's MERGED event (collector._ev shape), then drive_merge_events
 
-def event_of_collector(c):
-    """A collector MERGED event -> the drive_merge_events input. A time that cannot be read gives ts None (NOT CHECKED, nothing guessed); the title is not in the collector event."""
+_SHA40 = re.compile(r"\A[0-9a-f]{40}\Z")
+_CONCLUSION = {"pass": "success"}      # the collector keeps only pass / fail / not checked; "pass" is exactly conclusion "success"; the other words are passed on as they are, never turned into a conclusion we do not have
+
+
+def _sha40(x):
+    return x if isinstance(x, str) and _SHA40.match(x) else None
+
+
+def _epoch(t):
     try:
-        ts = int(datetime.datetime.fromisoformat(c["time"]).timestamp())
+        return int(datetime.datetime.fromisoformat(t).timestamp())
     except Exception:
-        ts = None
-    return {"pr": c.get("pr"), "sha": c.get("evidence"), "merged_by": c.get("actor"), "ts": ts, "outside_pipeline": c.get("outside_pipeline") is True, "title": None, "ticket": c.get("ticket")}
+        return None
+
+
+def event_of_collector(c, checks=None):
+    """A collector MERGED event -> the drive_merge_events input. A time that cannot be read gives ts None (NOT CHECKED, nothing guessed); the title is not in the collector event.
+    Also carries the gh_state facts (bifrost #596): merged_at (ISO UTC from ts), head_sha (the event's head_sha, 40 hex or None), merge_sha (its evidence, 40 hex or None), checks (the list given, or None = not checked)."""
+    ts = _epoch(c.get("time"))
+    merged_at = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).isoformat().replace("+00:00", "Z") if ts is not None else None
+    return {"pr": c.get("pr"), "sha": c.get("evidence"), "merged_by": c.get("actor"), "ts": ts, "outside_pipeline": c.get("outside_pipeline") is True, "title": None, "ticket": c.get("ticket"),
+            "merged_at": merged_at, "head_sha": _sha40(c.get("head_sha")), "merge_sha": _sha40(c.get("evidence")), "checks": checks}
+
+
+def checks_of_collector(col_events, head):
+    """The CI_RESULT events (github) for this head -> [[name, conclusion, ts]] in time order, or None when there is none (NOT CHECKED, not an empty list)."""
+    if head is None:
+        return None
+    rows = []
+    for c in col_events:
+        if isinstance(c, dict) and c.get("name") == "CI_RESULT" and c.get("source") == "github" and c.get("head_sha") == head and isinstance(c.get("check"), str):
+            t = _epoch(c.get("time"))
+            if t is not None:
+                rows.append([c["check"], _CONCLUSION.get(c.get("result"), c.get("result")), t])
+    return sorted(rows, key=lambda r: r[2]) or None
 
 
 def drive_collector_merges(col_events, live=False, write=None, done=(), facts_of=None):
-    """col_events: collector events; only name 'MERGED' from source 'github' is read, the rest are counted in "ignored". The ticket is the event's own ticket field (facts_of(ev) may give fuller approvals). Report of drive_merge_events plus "ignored"."""
+    """col_events: collector events; only name 'MERGED' from source 'github' is read, the rest are counted in "ignored" (CI_RESULT events are read for the checks of a merge by head sha). The ticket is the event's own ticket field (facts_of(ev) may give fuller approvals). Report of drive_merge_events plus "ignored".
+    Each written envelope's event carries "gh_state_facts": {pr, merged_at, head_sha, merge_sha, checks}."""
     evs, ignored = [], 0
+    col_events = list(col_events)
     for c in col_events:
         if isinstance(c, dict) and c.get("name") == "MERGED" and c.get("source") == "github":
-            evs.append(event_of_collector(c))
+            evs.append(event_of_collector(c, checks_of_collector(col_events, _sha40(c.get("head_sha")))))
         else:
             ignored += 1
     rep = drive_merge_events(evs, facts_of or (lambda ev: {"ticket": ev.get("ticket")}), live, write, done)
