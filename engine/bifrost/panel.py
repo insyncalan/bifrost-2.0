@@ -88,3 +88,8 @@ def chips(source):
 def chip(source, ticket):
     """The Pipeline chip of one ticket: RED_CHIP when it is red, else None."""
     return chips(source).get(str(ticket))
+
+
+def pipeline_page(path, con, jobs=None):
+    """R8: the Pipeline page: {jobs: pipeline_rows, red: [{ticket, chip}] for every red ticket, sorted}. Reads only."""
+    return dict(jobs=pipeline_rows(path, jobs), red=[dict(ticket=t, chip=c) for t, c in sorted(chips(con).items())])
