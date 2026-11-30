@@ -1,24 +1,26 @@
-"""C7: tools/qa_tick.py, the caller of bifrost.qa_tick. Dry by default (a copy of the ledger, the file is byte-identical after); a ticket in QA is handled as in test_p3_qa_tick;
-a bad db or facts file exits 2; --apply writes only through qa_tick (apply step -> qa_submit)."""
+"""C7: tools/qa_tick.py, the caller of bifrost.qa_tick, on the live KV ledger (KVLedger; FakeKV in tests). No second ledger copy, no sqlite. Dry by default = plan only from the recording callbacks:
+zero puts on the KV. --apply is NOT CHECKED (the KV row holds no event log, as qa_submit --kv): exit 2, zero puts. Only tickets at engine stage 3 are looked at."""
 import contextlib
 import io
 import json
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tower-ref"))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import qa_tick as cli  # noqa: E402
-from bifrost import db, ledger  # noqa: E402
+from kvfix import make  # noqa: E402
+from bifrost import kv_ledger  # noqa: E402
 
 H, B = "a" * 40, "b" * 40
 NEED = {"test_honesty": True, "scope": True, "ci": True, "read": False, "by_eye": False}
 BODY = "DoD-1 | x | engine/tests/test_p3_x.py::A::test_one\n"
 AT = "2026-11-30T01:00:00+00:00"
 LINES = [{"check": c, "ticket": "T1", "head": H, "result": "pass", "run_id": 1, "finished_at": AT} for c in ("test_honesty", "scope", "ci")]
+ROWS = {"1": {"row": 1, "stage": 3, "sub_state": "qa"}, "2": {"row": 2, "stage": 2}, "3": {"row": 3, "stage": 6, "sub_state": "ready_to_merge"}}
 
 
 def facts():
@@ -29,87 +31,73 @@ def facts():
             "apply": {"head": H, "need": NEED, "lines": LINES}}
 
 
-def env(ev, sid, ts):
-    return {"ticket": "T1", "source": "gh", "source_id": sid, "event": ev, "actor": "dume", "role": "Dum-E", "ts": ts}
+def state(b):
+    return (b._rev, {k: [(e.revision, e.value) for e in v] for k, v in b._h.items()})
 
 
 class Cli(unittest.TestCase):
     def setUp(self):
-        self.d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.d)
-        self.path = os.path.join(self.d, "l.db")
-        con = db.migrate(db.connect(self.path))
-        evs = ({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"},
-               {"type": "BUILD_EXIT_CHECKED", "result": "pass", "head": H})
-        for i, e in enumerate(evs, 1):
-            self.assertEqual(ledger.submit(con, env(e, "s%d" % i, i))["status"], "accepted")
-        con.close()
-        self.fp = os.path.join(self.d, "f.json")
+        self.kvl, self.log = make(ROWS)
+        self.addCleanup(self.kvl.close)
+        self.b = self.kvl.b
 
-    def stage(self):
-        con = db.connect(self.path)
-        try:
-            return json.loads(con.execute("SELECT state FROM ticket_state WHERE ticket = 'T1'").fetchone()[0])["state"]
-        finally:
-            con.close()
-
-    def main(self, *args):
+    def main(self, facts_obj, *args):
+        fp = os.path.join(os.path.dirname(self.log), "f.json")
+        Path(fp).write_text(facts_obj if isinstance(facts_obj, str) else json.dumps(facts_obj))
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = cli.main(["--db", self.path, "--facts", self.fp, *args])
+            code = cli.main(["--kv", "--facts", fp, *args], kvl=self.kvl)
         return code, out.getvalue()
 
-    def test_dry_run_leaves_the_db_byte_identical_and_prints_the_line_and_plan(self):
-        self.assertEqual(self.stage(), "3")
-        Path(self.fp).write_text(json.dumps({"T1": facts()}))
-        before = Path(self.path).read_bytes()
-        code, out = self.main()
+    def test_dry_run_makes_zero_puts_on_the_kv_and_prints_the_line_and_plan(self):
+        before = state(self.b)
+        code, out = self.main({"1": facts()})
         self.assertEqual(code, 0)
-        self.assertEqual(Path(self.path).read_bytes(), before)
+        self.assertEqual(state(self.b), before)                       # zero puts, no revision moved
+        self.assertFalse(os.path.exists(self.log))
         self.assertTrue(out.startswith("QA tick (shadow): seen 1, started 0, applied 0, not checked 0"))
         rep = json.loads(out.split("\n", 1)[1])
         self.assertEqual((rep["applied"], rep["shadow"]), (False, True))
         self.assertTrue(rep["would"].startswith("QA tick (live): seen 1, started 1, applied 1"))
+        self.assertEqual(rep["plan"]["apply"][0]["verdict"], None)    # a plan only: nothing is submitted, no verdict is made up
         self.assertEqual(len(rep["plan"]["apply"]), 1)
-        self.assertEqual(rep["plan"]["apply"][0]["verdict"], "QA_PASSED")
         self.assertEqual(len(rep["plan"]["start"]), 1)
 
+    def test_only_the_tickets_at_engine_stage_3_are_seen(self):
+        code, out = self.main({"1": facts(), "2": facts(), "3": facts()})
+        rep = json.loads(out.split("\n", 1)[1])
+        self.assertEqual([i["ticket"] for i in rep["items"]], ["1"])
+
     def test_a_ticket_in_qa_goes_through_the_five_steps(self):
-        Path(self.fp).write_text(json.dumps({"T1": facts()}))
-        code, out = self.main()
+        code, out = self.main({"1": facts()})
         rep = json.loads(out.split("\n", 1)[1])
         self.assertEqual([r["step"] for r in rep["items"][0]["results"]], ["start", "named", "reads", "order", "apply"])
         self.assertEqual([r["result"] for r in rep["items"][0]["results"]], ["ok"] * 5)
         self.assertEqual(rep["not_checked"], [])
 
     def test_missing_facts_is_not_checked_not_a_pass(self):
-        Path(self.fp).write_text("{}")
-        code, out = self.main("--apply")
+        code, out = self.main({})
         rep = json.loads(out.split("\n", 1)[1])
         self.assertEqual((code, len(rep["not_checked"])), (0, 3))
-        self.assertEqual(self.stage(), "3")
 
-    def test_bad_input_exits_2(self):
-        for text in ("not json", "[1]", json.dumps({"T1": "x"})):
-            Path(self.fp).write_text(text)
-            self.assertEqual(self.main()[0], 2, text)
-        Path(self.fp).write_text("{}")
-        bad = os.path.join(self.d, "none.db")
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(cli.main(["--db", bad, "--facts", self.fp]), 2)
-        Path(bad).write_text("garbage")
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(cli.main(["--db", bad, "--facts", self.fp]), 2)
+    def test_bad_facts_exit_2(self):
+        for text in ("not json", "[1]", json.dumps({"1": "x"})):
+            self.assertEqual(self.main(text)[0], 2, text)
 
-    def test_apply_writes_through_qa_tick_and_a_rerun_adds_nothing(self):
-        Path(self.fp).write_text(json.dumps({"T1": facts()}))
-        code, out = self.main("--apply")
-        self.assertEqual(code, 0)
-        self.assertTrue(out.startswith("QA tick (live): seen 1, started 1, applied 1"))
-        self.assertEqual(self.stage(), "4")
-        n = Path(self.path).read_bytes()
-        self.assertEqual(self.main("--apply")[0], 0)                  # T1 is no longer in QA
-        self.assertEqual(Path(self.path).read_bytes(), n)
+    def test_apply_is_not_checked_exit_2_and_writes_nothing(self):
+        before = state(self.b)
+        code, out = self.main({"1": facts()}, "--apply")
+        self.assertEqual(code, 2)
+        self.assertEqual(state(self.b), before)
+        self.assertEqual(out.strip(), "1: " + cli.KV_LINE)
+
+    def test_cli_without_a_live_bucket_is_not_wired(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = cli.main(["--kv", "--facts", "x.json"])
+        self.assertEqual((code, err.getvalue().strip()), (2, kv_ledger.NOT_WIRED))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli.main(["--facts", "x.json"])                           # the sqlite mode is gone: --kv is required
 
 
 if __name__ == "__main__":

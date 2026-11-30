@@ -1,111 +1,83 @@
 #!/usr/bin/env python3
-"""C7: the caller of bifrost.qa_tick.qa_tick. It reads the tickets at stage 3 (QA) from the ledger and the facts of each from a json file (nothing is read from GitHub or the QA server), runs the
-five QA steps (start, named, reads, order, apply) in one pass and prints the tick line and the report as json. Dry by default: the pass runs on a COPY of the ledger, the real file is not touched.
-Only with --apply does the apply step write to the real ledger, through qa_submit.run (QA_CHECK_RESULT lines and the verdict) and, for a server fail, one QA_FAILED event. The start, named, reads and order
-steps never write: the start commands that are due and the lines/orders made are only listed in the output (starting the QA server is not done here).
+"""C7: the caller of bifrost.qa_tick.qa_tick, on the one ledger, the NATS KV (KVLedger, Alan 30-11 00:00: never a second ledger copy: no sqlite, json or snapshot copy). It reads the tickets at engine
+stage 3 (QA) from the KV (kvl.engine_stages()) and the facts of each from a json file (nothing is read from GitHub or the QA server), runs the five QA steps (start, named, reads, order, apply) in one pass
+and prints the tick line and the report as json. Dry by default and always plan only: the steps run with RECORDING callbacks (they only list what they would do; the KV is never written, so the dry mode
+needs no copy of anything). --apply is NOT CHECKED: the apply step submits QA_CHECK_RESULT events and the KV row holds no event log (the same as qa_submit --kv), so nothing can be written; exit 2, zero puts.
 
-  python3 tools/qa_tick.py --db ledger.sqlite --facts facts.json [--apply]
+  python3 tools/qa_tick.py --kv --facts facts.json [--apply]       (the CLI has no live bucket: run_kv(kvl, facts) takes the KVLedger as a parameter; the CLI prints NOT_WIRED, exit 2)
 --facts: {"<ticket>": {"start": {...}, "named": {...}, "reads": {...}, "order": {...}, "apply": {...}}}, each the facts dict of that driver (see engine/bifrost/qa_tick.py); a missing one is NOT CHECKED.
-Exit: 0 done (or nothing to do), 1 the ledger refused a line or event, 2 bad input (facts or ledger unreadable)."""
+Exit: 0 done (or nothing to do), 2 not checked (bad facts, --apply, no live KV)."""
 import argparse
 import json
-import os
-import shutil
-import sqlite3
 import sys
-import tempfile
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import qa_submit  # noqa: E402
-from bifrost import db, ledger, qa_tick  # noqa: E402
-from bifrost.decide import EngineError  # noqa: E402
+from bifrost import kv_ledger, qa_tick  # noqa: E402
 
 STEPS = qa_tick.STEPS
+KV_LINE = "NOT CHECKED: the KV ledger holds no events (no QA_CHECK_RESULT per head): the apply step has nothing to write to, nothing written"
 
 
-def _tickets(path):
-    """{ticket: {stage: int}} of every ticket at state 3 (QA), read from the ledger file read-only."""
-    con = sqlite3.connect("file:%s?mode=ro" % Path(path).resolve(), uri=True)
-    try:
-        rows = con.execute("SELECT ticket, state FROM ticket_state").fetchall()
-    finally:
-        con.close()
-    out = {}
-    for t, s in rows:
-        if json.loads(s).get("state") == "3":
-            out[t] = {"stage": 3}
-    return out
+def _tickets(kvl):
+    """{ticket: {stage: 3}} of every ticket at engine stage 3 (QA), read from the live KV (kvl.engine_stages)."""
+    return {t: {"stage": 3} for t, st in kvl.engine_stages().items() if st == 3}
 
 
-def _tick(path, tickets, facts, live, now):
-    """One qa_tick pass; with live the apply step writes to `path`, the other steps only record what they would do."""
+def _plan(tickets, facts):
+    """One qa_tick pass with recording callbacks only: nothing is written anywhere."""
     plan = {s: [] for s in STEPS}
-    refused = []
 
     def rec(step):
-        return lambda *a: plan[step].append(a[-1] if step == "start" else {"ticket": a[0], "data": a[1] if step != "apply" else a[1]})
+        return lambda *a: plan[step].append(a[-1] if step == "start" else {"ticket": a[0], "data": a[1]})
 
     def apply(ticket, order, event):
-        got = qa_submit.run(path, order, apply=True, now=now)
-        refused.extend(got["refused"])
-        plan["apply"].append({"ticket": ticket, "submitted": got["submitted"], "duplicates": got["duplicates"], "verdict": got["verdict"], "event": event})
-        if event and event.get("type") == "QA_FAILED":
-            con = db.migrate(db.connect(path))
-            try:
-                head = event["head_sha"]
-                sub = ledger.submit(con, {"ticket": ticket, "source": "qa_tick", "source_id": "QA_FAILED:%s:server" % head[:8], "event": {"type": "QA_FAILED", "head": head},
-                                          "actor": qa_submit.ACTOR, "role": qa_submit.ROLE, "ts": now + len(order["lines"]) + 2}, now=now)
-            finally:
-                con.close()
-            if sub["status"] == "rejected":
-                refused.append({"line": event, "reason": sub.get("reason")})
+        plan["apply"].append({"ticket": ticket, "order": order, "event": event, "verdict": None})
 
     steps = {s: rec(s) for s in STEPS}
     steps["apply"] = apply
-    rep = qa_tick.qa_tick(tickets, lambda t: facts.get(t), live=live, steps=steps)
+    rep = qa_tick.qa_tick(tickets, lambda t: facts.get(t), live=True, steps=steps)
     rep["plan"] = plan
-    rep["refused"] = refused
+    rep["refused"] = []
     return rep
 
 
-def run(path, facts, apply=False, now=None):
-    now = int(time.time()) if now is None else now
+def run_kv(kvl, facts, apply=False):
+    """-> (exit code, report dict or None, lines). Reads the KV (never writes it). Without apply: the shadow tick plus the would-do plan. With apply: NOT CHECKED per ticket in QA, exit 2."""
     if not isinstance(facts, dict) or not all(isinstance(v, dict) for v in facts.values()):
         raise ValueError("not checked: the facts file must be an object of ticket -> facts (an object)")
-    tickets = _tickets(path)
+    tickets = _tickets(kvl)
     if apply:
-        rep = _tick(path, tickets, facts, True, now)
-    else:
-        shadow = qa_tick.qa_tick(tickets, lambda t: facts.get(t), live=False)
-        with tempfile.TemporaryDirectory() as d:
-            copy = os.path.join(d, "copy.db")
-            shutil.copyfile(path, copy)
-            rep = _tick(copy, tickets, facts, True, now)             # a would-do preview on the copy
-        rep["shadow"], rep["state"] = True, shadow["state"]
-        rep["would"] = qa_tick.tick_line({**rep, "shadow": False})
-    rep["line"] = qa_tick.tick_line(rep if apply else shadow)
-    rep["applied"] = bool(apply)
-    return rep
+        return 2, None, ["%s: %s" % (t, KV_LINE) for t in sorted(tickets)] or ["nothing at stage 3 (QA): nothing to apply"]
+    shadow = qa_tick.qa_tick(tickets, lambda t: facts.get(t), live=False)
+    rep = _plan(tickets, facts)
+    rep["shadow"], rep["state"] = True, shadow["state"]
+    rep["would"] = qa_tick.tick_line({**rep, "shadow": False})
+    rep["line"] = qa_tick.tick_line(shadow)
+    rep["applied"] = False
+    return 0, rep, []
 
 
-def main(argv=None):
+def main(argv=None, kvl=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--db", required=True)
+    ap.add_argument("--kv", action="store_true", required=True, help="the ledger is the KV (the only ledger)")
     ap.add_argument("--facts", required=True)
-    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--apply", action="store_true", help="NOT CHECKED on the KV (no event log): exit 2, nothing written")
     a = ap.parse_args(argv)
+    if kvl is None:
+        print(kv_ledger.NOT_WIRED, file=sys.stderr)
+        return 2
     try:
-        facts = json.loads(Path(a.facts).read_text())
-        out = run(a.db, facts, apply=a.apply)
-    except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict, qa_tick.DriverError) as e:
+        code, rep, lines = run_kv(kvl, json.loads(Path(a.facts).read_text()), apply=a.apply)
+    except (OSError, ValueError, kv_ledger.NotChecked, qa_tick.DriverError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
-    print(out["line"])
-    print(json.dumps(out, indent=1, sort_keys=True, default=str))
-    return 1 if out["refused"] else 0
+    if rep is None:
+        print("\n".join(lines))
+        return code
+    print(rep["line"])
+    print(json.dumps(rep, indent=1, sort_keys=True, default=str))
+    return code
 
 
 if __name__ == "__main__":
