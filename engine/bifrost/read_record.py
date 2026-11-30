@@ -1,4 +1,4 @@
-"""read_record: the READ APPROVE the stage 7 gate needs (tower-ref/ledger_guard.py stage7_check), kept IN the KV row as the optional field `read_record` = {sha8, verdict, by, at}.
+"""read_record: the READ APPROVE the stage 7 gate needs (tower-ref/ledger_guard.py stage7_check), kept IN the KV row as the optional field `read_record` = {sha8, verdict, by, commenter, at} (commenter = the account that POSTED the READ comment; the gate counts the record only when commenter equals by).
 parse_read_line / read_record_patch are PURE; write_read_record is the guarded write helper (dry by default; the row's stage and every other field stay as they are). Nothing here calls GitHub: the caller supplies the READ line text, its time and the PR author.
 The reader is the name in the line text right after the paren ('READ 12 abcd1234 APPROVE (Name, ...'); a line with no name = NOT CHECKED."""
 import copy
@@ -43,7 +43,7 @@ def at_value(at):
 
 def read_record_patch(row, read):
     """PURE. (new read_record dict or None, [notes]); every note starts 'REFUSED: ' (a rule says no) or 'NOT CHECKED: ' (an input is missing). None with no note of those kinds = no change.
-    read = {pr, sha8, verdict, by, at, pr_author}."""
+    read = {pr, sha8, verdict, by, commenter, at, pr_author}; commenter missing = NOT CHECKED (never defaulted to by)."""
     if not isinstance(row, dict):
         return None, [NC + "the ticket has no row"]
     if not isinstance(read, dict):
@@ -79,10 +79,14 @@ def read_record_patch(row, read):
         return None, [NC + "the PR author is not given: the reader cannot be compared with it"]
     if by.lower() == author.strip().lower():
         return None, [REF + "reader %s is the PR's author" % by]
+    commenter = read.get("commenter")
+    if not isinstance(commenter, str) or not commenter.strip():
+        return None, [NC + "the commenter (who posted the READ comment) is not given"]
+    commenter = commenter.strip()
     at = at_value(read.get("at"))
     if at is None:
         return None, [NC + "at is not readable (a number or ISO time)"]
-    new = dict(sha8=sha8, verdict=verdict, by=by, at=int(at) if at == int(at) else at)      # stored as a NUMBER (epoch seconds): the gate orders reads by a numeric ts (rank 1, like the WO reads)
+    new = dict(sha8=sha8, verdict=verdict, by=by, commenter=commenter, at=int(at) if at == int(at) else at)      # stored as a NUMBER (epoch seconds): the gate orders reads by a numeric ts (rank 1, like the WO reads)
     old = row.get("read_record")
     if isinstance(old, dict) and old.get("sha8") == sha8:
         oat = at_value(old.get("at"))

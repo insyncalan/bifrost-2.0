@@ -21,7 +21,7 @@ def row(**kw):
 
 
 def rd(**kw):
-    return dict(dict(pr=12, sha8=H8, verdict="APPROVE", by="Reader", at=100, pr_author="Builder"), **kw)
+    return dict(dict(pr=12, sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100, pr_author="Builder"), **kw)
 
 
 class Parse(unittest.TestCase):
@@ -53,9 +53,28 @@ class Parse(unittest.TestCase):
 
 
 class Patch(unittest.TestCase):
-    def test_accepts_and_stores_the_four_fields(self):
+    def test_accepts_and_stores_the_five_fields(self):      # CHANGED by design (was test_accepts_and_stores_the_four_fields {sha8, verdict, by, at}): the record also stores `commenter`, the poster of the READ comment, which the gate compares with `by`
         new, notes = r.read_record_patch(row(), rd())
-        self.assertEqual((new, notes), (dict(sha8=H8, verdict="APPROVE", by="Reader", at=100), []))
+        self.assertEqual((new, notes), (dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100), []))
+
+    def test_commenter_missing_is_not_checked_and_never_defaults_to_by(self):
+        for c in (None, "", "  ", 5, ["Reader"]):
+            new, notes = r.read_record_patch(row(), rd(commenter=c))
+            self.assertIsNone(new, c)
+            self.assertTrue(notes[0].startswith("NOT CHECKED") and "commenter" in notes[0], (c, notes))
+        x = rd()
+        x.pop("commenter")
+        new, notes = r.read_record_patch(row(), x)
+        self.assertIsNone(new)
+        self.assertTrue(notes[0].startswith("NOT CHECKED"))
+
+    def test_commenter_is_stored_trimmed_and_as_posted_even_when_it_differs_from_by(self):
+        self.assertEqual(r.read_record_patch(row(), rd(commenter="  Poster "))[0]["commenter"], "Poster")      # the writer does not judge: the gate counts the record only when commenter == by
+
+    def test_an_old_four_field_record_is_rewritten_with_the_commenter(self):
+        old = dict(sha8=H8, verdict="APPROVE", by="Reader", at=100)
+        new, notes = r.read_record_patch(row(read_record=old), rd())
+        self.assertEqual(new, dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100))
 
     def test_changes_verdict_accepted(self):
         self.assertEqual(r.read_record_patch(row(), rd(verdict="CHANGES"))[0]["verdict"], "CHANGES")
@@ -130,7 +149,7 @@ class Patch(unittest.TestCase):
         self.assertEqual(r.read_record_patch(row(read_record=old), rd(at=100))[0]["verdict"], "APPROVE")
 
     def test_identical_record_is_no_change(self):
-        new, notes = r.read_record_patch(row(read_record=dict(sha8=H8, verdict="APPROVE", by="Reader", at=100)), rd())
+        new, notes = r.read_record_patch(row(read_record=dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100)), rd())
         self.assertIsNone(new)
         self.assertTrue(notes)
 
@@ -179,7 +198,7 @@ class Helper(unittest.TestCase):
         b, key, new, kw = k.guard.write.calls[0]
         self.assertEqual((b, key), ("BUCKET", "1"))
         self.assertEqual((kw["last"], kw["mode"], kw["by"], kw["cmd"], kw["reason"], kw["log_path"], kw["old"]), (7, "update", "read-record-write", "read-record-write", "why", "LOG", base))
-        self.assertEqual(new["read_record"], dict(sha8=H8, verdict="APPROVE", by="Reader", at=100))
+        self.assertEqual(new["read_record"], dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100))
         self.assertEqual({a: v for a, v in new.items() if a != "read_record"}, base)
         self.assertEqual(new["stage"], 4)
         self.assertEqual((res["applied"], res["rev"]), (True, 42))
@@ -222,7 +241,7 @@ class Cli(unittest.TestCase):
             self.closed = True
 
     def entry(self, **kw):
-        return dict(dict(ticket="1", pr=12, line="READ 12 aaaaaaaa APPROVE (Reader, 30-11)", at=100, pr_author="Builder"), **kw)
+        return dict(dict(ticket="1", pr=12, line="READ 12 aaaaaaaa APPROVE (Reader, 30-11)", commenter="Reader", at=100, pr_author="Builder"), **kw)
 
     def test_no_kv_is_a_usage_error(self):
         rc, _, _ = self.run_main(["--reads", "x"], opener=lambda by: self.fail("opened"))
@@ -247,6 +266,22 @@ class Cli(unittest.TestCase):
         rc, out, _ = self.run_main(["--kv", "--apply", "--reads", self.reads_file([self.entry()])], kvl=k)
         self.assertEqual((rc, len(k.guard.write.calls)), (0, 1))
         self.assertIn("1: written (rev 42)", out)
+
+    def test_missing_commenter_is_not_checked_and_nothing_is_written(self):
+        k = self.K(row())
+        e = self.entry()
+        e.pop("commenter")
+        rc, out, _ = self.run_main(["--kv", "--apply", "--reads", self.reads_file([e, self.entry(ticket="2", commenter="")])], kvl=k)
+        self.assertEqual(rc, 2)
+        self.assertIn("1: NOT CHECKED", out)
+        self.assertIn("commenter", out)
+        self.assertEqual(k.guard.write.calls, [])
+
+    def test_the_commenter_of_the_entry_reaches_the_written_record(self):
+        k = self.K(row())
+        rc, _, _ = self.run_main(["--kv", "--apply", "--reads", self.reads_file([self.entry(commenter="Poster")])], kvl=k)
+        self.assertEqual(rc, 0)
+        self.assertEqual(k.guard.write.calls[0][2]["read_record"]["commenter"], "Poster")
 
     def test_a_repost_line_never_enters_the_reads_file_nothing_is_written(self):
         # CHANGED (my own unmerged test; Wanda 01:56 + Jarvis 02:05): it pinned the trap '(repost, Reader' = reader 'repost' being WRITTEN; a repost line must never become a read

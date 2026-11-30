@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""read_record_write --kv --reads FILE [--apply]: store the READ line's verdict on the KV row as read_record, from a caller-made list [{ticket, pr, line, at, pr_author}] (the READ line text, its time and the PR author, taken from the GitHub comments). Dry by default; KV only; never calls GitHub; never moves a stage.
+"""read_record_write --kv --reads FILE [--apply]: store the READ line's verdict on the KV row as read_record, from a caller-made list [{ticket, pr, line, commenter, at, pr_author}] (the READ line text, the login that posted the comment, its time and the PR author, taken from the GitHub comments). Dry by default; KV only; never calls GitHub; never moves a stage.
 Exit 0 = every line done or unchanged, 1 = a rule refused a read (REFUSED), 2 = anything NOT CHECKED."""
 import argparse
 import json
@@ -24,7 +24,7 @@ def one(kvl, e, apply):
         return "%s: NOT CHECKED: the reader's name is not in the READ line" % t, 2
     if e.get("pr") not in (None, "") and str(e["pr"]) != p["pr"]:
         return "%s: REFUSED: entry pr %s differs from the line's PR %s" % (t, e["pr"], p["pr"]), 1
-    rd = dict(p, at=e.get("at"), pr_author=e.get("pr_author"))
+    rd = dict(p, commenter=e.get("commenter"), at=e.get("at"), pr_author=e.get("pr_author"))
     try:
         r = read_record.write_read_record(kvl, t, rd, by=NAME, cmd=NAME, reason="read_record from the READ line of %s" % p["by"], apply=apply)
     except kv_ledger.NotChecked as ex:
@@ -69,7 +69,7 @@ def main(argv=None):
     try:
         entries = json.load(open(a.reads))
         if not isinstance(entries, list):
-            raise ValueError("reads must be a list of {ticket, pr, line, at, pr_author}")
+            raise ValueError("reads must be a list of {ticket, pr, line, commenter, at, pr_author}")
     except (OSError, ValueError) as e:
         print("NOT CHECKED: reads file: %s" % e, file=sys.stderr)
         return 2
