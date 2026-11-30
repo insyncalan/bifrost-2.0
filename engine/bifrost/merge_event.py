@@ -1,0 +1,241 @@
+"""P0 / C15 (row 1824): the merge-event writer. A merge on GitHub reaches the ledger (stage 5) and, through ledger.submit's own board_queue call, the board, in one step. SHADOW first:
+unless live is exactly True nothing is written ("true", 1, "yes" are shadow); live with no writer raises DriverError; a fact that was not gathered (None) or a write that raises is NOT CHECKED, listed, never a pass, and the rest go on.
+Pure: no clock, no GitHub, no Dum-E client; the caller gathers facts and hands in the writer. Nothing here is wired to a live caller.
+
+events: [{pr, sha, merged_by, ts, outside_pipeline, title|None}] (the shape collector.py:113-116 reads from the payload); facts_of(event) -> {"ticket", "approvals": {...}} or None (not gathered).
+The ticket is the ticket FIELD of the facts; a hand merge with no field reads it from the squash title "Row N: ..." (ruling 15:46); the branch name is never read.
+done: {(ticket, sha)} already written. The write item is the ledger envelope (source "github", source_id "pr:N:merged:<sha>", the collector's id, so a queued and a hand path of one PR are one event).
+-> {"shadow", "writes", "events": [envelope], "checked": [(ticket, sha)], "skipped": [{ticket, why}], "not_checked": [{ticket, why}], "hand_not_checked": n}"""
+import json
+import re
+from pathlib import Path
+
+from . import back_move, ledger
+
+SWEEP = Path(__file__).resolve().parent.parent / "rules" / "sweep.json"
+APPROVAL_PARTS = ("pr", "sha", "lint_hash", "review_hash", "tests", "read_approve_head", "scan", "point_map", "argos", "done_check")
+NOT_CHECKED = "not checked"
+_ROW = re.compile(r"\ARow (\d+)\b")
+ALERT_STAGES = ("2", "4", "4R")
+EXTERNAL = "MERGED_EXTERNAL"
+FALLBACK = "MERGED"
+
+
+class DriverError(RuntimeError):
+    pass
+
+
+def _text(x):
+    return isinstance(x, str) and bool(x.strip())
+
+
+def _int(x):
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def approvals_of(facts):
+    """AP8: every part, as read; a part not read is the text 'not checked', never a pass and never left out."""
+    got = facts.get("approvals") if isinstance(facts, dict) else None
+    got = got if isinstance(got, dict) else {}
+    return {p: got[p] if got.get(p) not in (None, "") else NOT_CHECKED for p in APPROVAL_PARTS}
+
+
+def ticket_of(ev, facts):
+    """AP3: the ticket field; for a hand merge only, the squash title 'Row N: ...'. None = not checked."""
+    t = facts.get("ticket") if isinstance(facts, dict) else None
+    if _text(t):
+        return t.strip()
+    m = _ROW.match(ev.get("title") or "") if ev.get("outside_pipeline") is True and isinstance(ev.get("title"), str) else None
+    return m.group(1) if m else None
+
+
+def build_envelope(ev, facts, ticket, etype="MERGED"):
+    hand = ev.get("outside_pipeline") is True
+    body = {"type": etype, "result": "pass", "head": None, "evidence": {"pr": ev["pr"], "sha": ev["sha"]}, "pr": ev["pr"], "sha": ev["sha"], "approvals": approvals_of(facts)}
+    if hand:
+        body["hand_merge"] = True
+    return {"ticket": ticket, "source": "github", "source_id": "pr:%d:merged:%s" % (ev["pr"], ev["sha"]), "event": body, "actor": ev["merged_by"], "role": "GitHub", "ts": ev["ts"]}
+
+
+def _ev_problem(ev):
+    if not isinstance(ev, dict):
+        return "the event is not an object"
+    if not _int(ev.get("pr")):
+        return "no pr number"
+    if not _text(ev.get("sha")):
+        return "no merge_commit_sha"
+    if not _text(ev.get("merged_by")):
+        return "no merged_by"
+    if not _int(ev.get("ts")) or ev["ts"] <= 0:
+        return "no merge time (whole seconds above 0)"
+    return None
+
+
+def _drive(items, live, write, done):
+    """items: [(ev, ticket|None, why|None, envelope|None)] already built; shared by the merge, external and backfill drivers."""
+    if live is True and not callable(write):
+        raise DriverError("live needs a writer (write)")
+    rep = {"shadow": live is not True, "writes": 0, "events": [], "checked": [], "skipped": [], "not_checked": [], "hand_not_checked": 0}
+    seen = set(done)
+    for ev, ticket, why, env in items:
+        if why:
+            rep["not_checked"].append({"ticket": ticket, "why": why})
+            if isinstance(ev, dict) and ev.get("outside_pipeline") is True:
+                rep["hand_not_checked"] += 1
+            continue
+        key = (ticket, ev["sha"])
+        if key in seen:
+            continue                                                  # written already: 0 writes
+        if live is True:
+            try:
+                write(env)
+            except Exception as e:                                    # not added to done: the next sweep takes it again
+                rep["not_checked"].append({"ticket": ticket, "why": "the event was not written: %s: %s" % (type(e).__name__, e)})
+                continue
+            rep["writes"] += 1
+        seen.add(key)
+        rep["events"].append(env)
+        rep["checked"].append(key)
+    return rep
+
+
+def drive_merge_events(events, facts_of, live=False, write=None, done=()):
+    """AP1, AP2, AP3, AP7, AP8."""
+    items = []
+    for ev in events:
+        bad = _ev_problem(ev)
+        if bad:
+            items.append((ev, None, "not checked: %s, nothing is guessed" % bad, None))
+            continue
+        try:
+            facts = facts_of(ev)
+        except Exception as e:
+            facts = None
+        if not isinstance(facts, dict):
+            items.append((ev, None, "the facts were not gathered, the merge was not written", None))
+            continue
+        t = ticket_of(ev, facts)
+        if t is None:
+            items.append((ev, None, "no ticket field in the facts (and no 'Row N:' title on a hand merge); the branch name is never read", None))
+            continue
+        items.append((ev, t, None, build_envelope(ev, facts, t)))
+    return _drive(items, live, write, done)
+
+
+def ledger_has_merged(con, ticket):
+    return con.execute("SELECT 1 FROM event_log WHERE ticket = ? AND kind IN ('MERGED', 'MERGED_EXTERNAL') LIMIT 1", (str(ticket),)).fetchone() is not None
+
+
+def backfill_merged(rows, facts_of, live=False, write=None, done=()):
+    """AP9: rows [{ticket, merged, has_merged, pr, sha, merged_by, ts, title}]; only a row GitHub shows as merged (merged is True) with a ticket and no MERGED in the ledger (has_merged False) gets the AP1 event. Others are untouched (listed in skipped)."""
+    pick, rep_skip = [], []
+    for r in rows:
+        t = r.get("ticket") if isinstance(r, dict) else None
+        if not isinstance(r, dict) or r.get("merged") is not True or r.get("has_merged") is not False:
+            rep_skip.append({"ticket": t, "why": "not shown as merged by GitHub, or the ledger has a MERGED (or that was not read): not touched"})
+            continue
+        pick.append(dict(r, outside_pipeline=r.get("outside_pipeline") is True))
+    rep = drive_merge_events(pick, lambda ev: facts_of(ev), live, write, done)
+    rep["skipped"] += rep_skip
+    return rep
+
+
+# ---- MERGED_EXTERNAL: a merged PR row straight to stage 5, no body_hash (tech debt and rows merged before a ledger row exists)
+
+def external_type(rules, stage):
+    """Which event takes a ticket at `stage` to 5 from the transition table: MERGED_EXTERNAL when the table has that row, else the plain MERGED row (T26/T27) when it has one, else None (the gap)."""
+    for name in (EXTERNAL, FALLBACK):
+        for r in rules["rows"]:
+            if r["event"] == name and r["to"] == "5" and stage in r["from"] and not r["when"] and not r["ctx"]:
+                return name
+    return None
+
+
+def drive_external_merges(rows, facts_of, stage_of, live=False, write=None, done=(), rules=None):
+    """rows: [{ticket, pr, sha, merged_by, ts}] merged PRs; stage_of(ticket) -> "none"|"0".."6"|"4R" or None (not read = not checked).
+    A row already at stage 5 or 6 is a no-op (skipped, 0 writes). No body_hash is read or required. A stage the table cannot take to 5 is NOT CHECKED with the gap named (the row is a rules/transitions.json change, outside this row's scope)."""
+    rules = rules if rules is not None else back_move.load_rules()
+    items, skipped = [], []
+    for r in rows:
+        bad = _ev_problem(r)
+        t = r.get("ticket") if isinstance(r, dict) else None
+        if bad or not _text(t):
+            items.append((r, t if _text(t) else None, "not checked: %s" % (bad or "no ticket"), None))
+            continue
+        try:
+            st = stage_of(t)
+        except Exception:
+            st = None
+        if st is None:
+            items.append((r, t, "the stage was not read, nothing written", None))
+            continue
+        if st in ("5", "6"):
+            skipped.append({"ticket": t, "why": "already at stage %s: no-op" % st})
+            continue
+        et = external_type(rules, st)
+        if et is None:
+            items.append((r, t, "the transition table has no %s (or MERGED) row from stage %s to 5" % (EXTERNAL, st), None))
+            continue
+        try:
+            facts = facts_of(r)
+        except Exception:
+            facts = None
+        env = build_envelope(dict(r, outside_pipeline=True), facts if isinstance(facts, dict) else {}, t, et)
+        env["event"]["merged_external"] = True
+        env["event"]["target_stage"] = "5"
+        items.append((r, t, None, env))
+    rep = _drive(items, live, write, done)
+    rep["skipped"] += skipped
+    return rep
+
+
+def ledger_writer(con, now=1):
+    """The live writer: one ledger.submit; a rejected envelope raises, so it is listed as not checked and retried (not in done)."""
+    def write(env):
+        out = ledger.submit(con, env, now)
+        if out["status"] == "rejected":
+            raise DriverError("the ledger refused it: %s" % out["reason"])
+        return out
+    return write
+
+
+def ledger_stage_of(con):
+    def stage(ticket):
+        r = con.execute("SELECT stage, sub_state FROM ticket_state WHERE ticket = ?", (str(ticket),)).fetchone()
+        return "none" if r is None else "4R" if r["sub_state"] == "Rework" else str(r["stage"])
+    return stage
+
+
+# ---- AP4, AP5: a merged ticket still at stage 2 or 4 after the threshold
+
+def load_sweep(path=None):
+    return json.loads(Path(path or SWEEP).read_text(encoding="utf-8"))
+
+
+def alert_stale_merges(con, now, merges, rules):
+    """merges: [{ticket, sha, merge_ts, lead}]; rules: the parsed sweep.json. -> {"flags": [{ticket, reason, lead, key}], "not_checked": [{ticket, why}]}.
+    A flag per ticket whose ledger stage is 2, 4 or 4R and now - merge_ts is MORE than rules["merge_alert_minutes"] minutes (exactly the threshold gives none). A missing or non-integer threshold is NOT CHECKED: no flag from a guessed default."""
+    out = {"flags": [], "not_checked": []}
+    mins = rules.get("merge_alert_minutes") if isinstance(rules, dict) else None
+    if not _int(mins) or mins <= 0:
+        out["not_checked"].append({"ticket": None, "why": "merge_alert_minutes is missing or not a whole number in sweep.json, no alert from a default"})
+        return out
+    stage = ledger_stage_of(con)
+    for m in merges:
+        t, ts = str(m.get("ticket")), m.get("merge_ts")
+        if not _int(ts) or not _text(m.get("sha")):
+            out["not_checked"].append({"ticket": t, "why": "no merge time or sha"})
+            continue
+        st = stage(t)
+        if st == "none":
+            out["not_checked"].append({"ticket": t, "why": "no ledger row"})
+        elif st in ALERT_STAGES and now - ts > mins * 60:
+            out["flags"].append({"ticket": t, "lead": m.get("lead"), "key": "merge_stale:%s:%s" % (t, m["sha"]),
+                                 "reason": "merged on GitHub, still at stage %s more than %d minutes after the merge" % (st, mins)})
+    return out
+
+
+def send_stale_alerts(con, now, flags, sender, deadline):
+    """Each flag through notifier.notify with its key (a second sweep sends nothing new). -> {ticket: status}."""
+    from . import notifier
+    return {f["ticket"]: notifier.notify(con, {"ticket": f["ticket"], "reason": f["reason"], "lead": f["lead"]}, now, sender, deadline=deadline, key=f["key"])["status"] for f in flags}

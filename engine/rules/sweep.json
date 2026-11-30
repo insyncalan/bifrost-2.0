@@ -10,6 +10,7 @@
   "5": ["MERGED"]
  },
  "live": ["Jarvis"],
+ "merge_alert_minutes": 15,
  "skip": ["closed_by_hand"],
  "rungs": [
  {"stage": 0, "hour": {"every": 1, "from": 0}, "gather": "intake_check", "act": "none", "verify": "intake_clean", "action": {"fail": {"event": null, "escalate": [], "job": "make_it_compliant"}}},
