@@ -14,6 +14,8 @@ refuse off the tower); with a plain bucket (FakeKV, dry runs) it does not, and l
 """
 import asyncio
 import json
+import os
+import sys
 
 ENGINE_TO_KV = {0: 0, 1: 1, 2: 2, 5: 7, 6: 8}
 NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # the CLI --kv message of the tools that take a KVLedger from a function parameter only
@@ -52,6 +54,12 @@ class KVLedger:
         return self.loop.run_until_complete(coro)
 
     def close(self):
+        nc = getattr(self, "nc", None)
+        if nc is not None:
+            try:
+                self.loop.run_until_complete(nc.drain())
+            except Exception:
+                pass
         self.loop.close()
 
     def rows(self):
@@ -170,3 +178,29 @@ class KVLedger:
             res["rev"] = self._run(self.guard.write(self.b, str(ticket), new, by=self.by, cmd=cmd, mode="update", last=rev, old=old, reason=reason, log_path=self.log_path))
             res["applied"] = True
         return res
+
+
+def open_live(by, wo_dir=None):
+    """The live KV: the NATS bucket ITEMS, opened through the tower's own ledger.kv() (NATS_URL and the cred file are read by THAT module at run time, never here and never printed).
+    Run the --kv CLIs with the tower python that has nats-py (~/wo/venv/bin/python). `by` names the writer (the guard refuses an empty one). Returns the KVLedger over the guarded bucket (reads pass, a direct write is refused: writes go through ledger_guard.write only).
+    Raises NotChecked, with the reason in one line, when the tower modules or the bucket cannot be reached: the caller prints it and exits 2, never falls back to another store.
+    The tower modules ledger.py and ledger_guard.py are NOT in this repo (tower-ref/ is a read-only copy): wo_dir (env BIFROST_WO, default ~/wo) is where they are."""
+    wo = wo_dir or os.environ.get("BIFROST_WO") or os.path.expanduser("~/wo")
+    if not (os.path.isfile(os.path.join(wo, "ledger.py")) and os.path.isfile(os.path.join(wo, "ledger_guard.py"))):
+        raise NotChecked("NOT CHECKED: live KV not reachable: ledger.py / ledger_guard.py not found in %s" % wo)
+    if wo not in sys.path:
+        sys.path.insert(0, wo)
+    try:
+        import ledger
+        import ledger_guard
+    except Exception as e:      # an import of a tower module failed
+        raise NotChecked("NOT CHECKED: live KV not reachable: tower modules did not import (%s)" % type(e).__name__)
+    loop = asyncio.new_event_loop()
+    try:
+        nc, bucket = loop.run_until_complete(ledger.kv())
+    except BaseException as e:
+        loop.close()
+        raise NotChecked("NOT CHECKED: live KV not reachable: %s" % (str(e)[:120] or type(e).__name__))
+    k = KVLedger(bucket, ledger_guard, by=by, loop=loop)
+    k.nc = nc
+    return k

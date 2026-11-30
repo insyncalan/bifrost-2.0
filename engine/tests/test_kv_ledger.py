@@ -195,3 +195,21 @@ class Moves(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenLive(unittest.TestCase):
+    def test_a_missing_tower_folder_is_not_checked_and_names_the_folder(self):
+        d = tempfile.mkdtemp()
+        with self.assertRaises(kv_ledger.NotChecked) as c:
+            kv_ledger.open_live("back-move", wo_dir=d)
+        self.assertIn("NOT CHECKED: live KV not reachable", str(c.exception))
+        self.assertIn(d, str(c.exception))
+
+    def test_a_tower_module_that_does_not_import_is_not_checked_without_a_fallback(self):
+        d = tempfile.mkdtemp()
+        for n in ("ledger.py", "ledger_guard.py"):
+            with open(os.path.join(d, n), "w") as f:
+                f.write("raise RuntimeError('x')\n")
+        with self.assertRaises(kv_ledger.NotChecked) as c:
+            kv_ledger.open_live("back-move", wo_dir=d)
+        self.assertIn("did not import", str(c.exception))
