@@ -1,0 +1,126 @@
+"""kv_pickup_plan: the PURE planning of the pick-up path on KV rows. Plain dicts in, plain dicts out: no store, no file, no clock, no network.
+
+rows   {ticket text: KV row dict} (the ITEMS bucket as read; fields stage, sub_state, ready_hash, entry_head, ...)
+queue  ["1388", ...] ranked list, top first (or None)
+checks {ticket: entry check result dict {"result": "pass"|"fail", "failing": [...]}} (or missing: not checked)
+
+A ticket that fails, is skipped or is not checked is SKIPPED with its reason and the plan goes on with the next one: one bad row never blocks the queue.
+"""
+from bifrost import kv_ledger, pickup
+
+NC_READY = "NOT CHECKED: the KV row has no ready_hash"
+NC_HEAD = "NOT CHECKED: the KV row has no entry_head"
+
+
+def row_stage(row):
+    """(engine stage, provisional, reason): reason is None when the stage is known, else why it is not checked. A missing row is (None, False, reason)."""
+    if not isinstance(row, dict):
+        return None, False, "not checked: no row in the KV"
+    s, prov = kv_ledger.engine_view(row)
+    if s is None:
+        return None, False, "not checked: KV stage %r with sub_state %r is not in the stage rules" % (row.get("stage"), row.get("sub_state"))
+    return s, prov, None
+
+
+def row_field(row, name):
+    """A row field, or None when the row or the field is missing or empty."""
+    v = row.get(name) if isinstance(row, dict) else None
+    return v if v not in (None, "") else None
+
+
+def order(tickets, queue, stopped=()):
+    """The tickets in the order of pickup.reentry_queue(stopped, queue) (stopped tickets first, then the queue; the one order of the pickup); a ticket outside it goes after, in the order given."""
+    ts = list(dict.fromkeys(str(t) for t in tickets))
+    full = pickup.reentry_queue([(str(t), w) for t, w in stopped], [str(q) for q in (queue or [])])
+    want = set(ts)
+    ranked = [t for t in dict.fromkeys(full) if t in want]
+    return ranked + [t for t in ts if t not in set(ranked)]
+
+
+def over_limit(picked, limit):
+    """True when `picked` already fills the free slots (limit None = no limit). A skipped row never used a slot."""
+    return limit is not None and picked >= limit
+
+
+def skip_lines(skipped):
+    """One line per skipped row: 'skipped <ticket>: <reason>'."""
+    return ["skipped %s: %s" % (s["ticket"], s["reason"]) for s in skipped]
+
+
+def queue_top(rows, queue, passed=()):
+    """The first ticket of the queue that is in stage 1 (or has no row), leaving out the tickets in `passed` (already planned: picked or skipped). None without a queue."""
+    if not isinstance(queue, list):
+        return None
+    for x in queue:
+        x = str(x)
+        if x in passed:
+            continue
+        s = row_stage(rows.get(x))[0]
+        if s in (None, 1):
+            return x
+    return None
+
+
+def hash_state(row, override, now):
+    """'match' | 'mismatch' | 'not checked: <why>' for the ready hash against the hash of the body now. `override` (explicit hash from the inputs) wins over the row's ready_hash."""
+    ready = override if override else row_field(row, "ready_hash")
+    if ready is None:
+        return "not checked: " + NC_READY
+    if now is None:
+        return "not checked: no body for the ticket"
+    return "match" if ready == now else "mismatch"
+
+
+def plan_row(ticket, row, check, hashes_ok_note=None):
+    """The plan of one ticket: {ticket, stage, action, reason?, not_checked?}. action: 'pick' (stage 1 and the entry check passed), 'resume' (stage 2 with an entry_head: branch order only), 'skip'."""
+    out = {"ticket": ticket}
+    s, prov, why = row_stage(row)
+    if s is None:
+        out.update(stage=None, action="skip", reason=why)
+        return out
+    pv = " (provisional)" if prov else ""
+    out.update(stage=s, provisional=prov)
+    if s == 2:
+        head = row_field(row, "entry_head")
+        if head is None:
+            out.update(action="skip", reason="stage 2, the entry check head: " + NC_HEAD, not_checked=[NC_HEAD])
+        else:
+            out.update(action="resume", head=head, reason="branch order only: the pickup and the entry check are already recorded")
+        return out
+    if s != 1:
+        out.update(action="skip", reason="stage %s%s, not 1" % (s, pv))
+        return out
+    nc = []
+    if row_field(row, "ready_hash") is None and not hashes_ok_note:
+        nc.append(NC_READY)
+    if nc:
+        out["not_checked"] = nc
+    if not isinstance(check, dict) or "result" not in check:
+        out.update(action="skip", reason="not checked: no entry check result")
+    elif check["result"] == "pass":
+        out["action"] = "pick"
+    else:
+        f = "; ".join("%s: %s" % (x.get("check"), x.get("why")) for x in check.get("failing") or [] if isinstance(x, dict))
+        out.update(action="skip", reason="entry check failed (%s)%s" % (check.get("reason"), (": " + f) if f else ""))
+    return out
+
+
+def plan(rows, tickets, checks, queue=None, overrides=None, limit=None, stopped=()):
+    """-> {"order": [tickets in queue order], "picked": [...], "resumed": [...], "skipped": [{ticket, reason}], "rows": [plan_row...]}.
+    overrides: {ticket: hash} explicit ready hashes from the inputs (they count as the ready hash of the row for the 'not checked' note)."""
+    overrides = overrides or {}
+    out = {"order": order(tickets, queue, stopped), "picked": [], "resumed": [], "skipped": [], "rows": []}
+    for t in out["order"]:
+        r = plan_row(t, rows.get(t), (checks or {}).get(t), hashes_ok_note=overrides.get(t))
+        if r["action"] == "pick" and over_limit(len(out["picked"]), limit):
+            r.update(action="skip", reason="not picked: no free slot (limit %s)" % limit)
+        out["rows"].append(r)
+        if r["action"] == "pick":
+            out["picked"].append(t)
+        elif r["action"] == "resume":
+            out["resumed"].append(t)
+        else:
+            out["skipped"].append({"ticket": t, "reason": r["reason"]})
+    out["skipped_lines"] = skip_lines(out["skipped"])
+    out["exit"] = 2 if out["rows"] and not (out["picked"] or out["resumed"]) else 0
+    return out
