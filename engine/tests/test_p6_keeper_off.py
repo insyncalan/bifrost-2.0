@@ -253,7 +253,7 @@ class KeeperOff(unittest.TestCase):
         saved_argv = sys.argv
         try:
             sys.argv = ["keeper_off"]  # main must read the argv it is given, not sys.argv
-            rc, text = main_out(["--run", "--expect", "5", "--ts", "1", "--state-dir", "/x"])
+            rc, text = main_out(["--go", "Alan: go", "--expect", "5", "--ts", "1", "--state-dir", "/x"])  # --run is wired now (test_p6_keeper_off_adapters); --go is not
         finally:
             sys.argv = saved_argv
         self.assertEqual(rc, 2)
