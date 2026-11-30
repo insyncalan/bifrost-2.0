@@ -4,7 +4,7 @@ stage 3 (QA) from the KV (kvl.engine_stages()) and the facts of each from a json
 and prints the tick line and the report as json. Dry by default and always plan only: the steps run with RECORDING callbacks (they only list what they would do; the KV is never written, so the dry mode
 needs no copy of anything). --apply is NOT CHECKED: the apply step submits QA_CHECK_RESULT events and the KV row holds no event log (the same as qa_submit --kv), so nothing can be written; exit 2, zero puts.
 
-  python3 tools/qa_tick.py --kv --facts facts.json [--apply]       (the CLI has no live bucket: run_kv(kvl, facts) takes the KVLedger as a parameter; the CLI prints NOT_WIRED, exit 2)
+  python3 tools/qa_tick.py --kv --facts facts.json [--apply]       (opens kv_ledger.cli_open('qa-tick'); a KV that cannot be reached prints its one NOT CHECKED line, exit 2)
 --facts: {"<ticket>": {"start": {...}, "named": {...}, "reads": {...}, "order": {...}, "apply": {...}}}, each the facts dict of that driver (see engine/bifrost/qa_tick.py); a missing one is NOT CHECKED.
 Exit: 0 done (or nothing to do), 2 not checked (bad facts, --apply, no live KV)."""
 import argparse
@@ -19,9 +19,9 @@ STEPS = qa_tick.STEPS
 KV_LINE = "NOT CHECKED: the KV ledger holds no events (no QA_CHECK_RESULT per head): the apply step has nothing to write to, nothing written"
 
 
-def _tickets(kvl):
-    """{ticket: {stage: 3}} of every ticket at engine stage 3 (QA), read from the live KV (kvl.engine_stages)."""
-    return {t: {"stage": 3} for t, st in kvl.engine_stages().items() if st == 3}
+def _tickets(rows):
+    """PURE. {ticket: {stage: 3}} of every ticket at engine stage 3 (QA) over {ticket: KV row dict} (kv_ledger.engine_stages_of)."""
+    return {t: {"stage": 3} for t, st in kv_ledger.engine_stages_of(rows).items() if st == 3}
 
 
 def _plan(tickets, facts):
@@ -43,10 +43,15 @@ def _plan(tickets, facts):
 
 
 def run_kv(kvl, facts, apply=False):
-    """-> (exit code, report dict or None, lines). Reads the KV (never writes it). Without apply: the shadow tick plus the would-do plan. With apply: NOT CHECKED per ticket in QA, exit 2."""
+    """I/O wrapper: the one read is kvl.rows(), then kv_run. Never writes the KV."""
+    return kv_run(kvl.rows(), facts, apply)
+
+
+def kv_run(rows, facts, apply=False):
+    """PURE over rows = {ticket: KV row dict}. -> (exit code, report dict or None, lines). Without apply: the shadow tick plus the would-do plan. With apply: NOT CHECKED per ticket in QA, exit 2."""
     if not isinstance(facts, dict) or not all(isinstance(v, dict) for v in facts.values()):
         raise ValueError("not checked: the facts file must be an object of ticket -> facts (an object)")
-    tickets = _tickets(kvl)
+    tickets = _tickets(rows)
     if apply:
         return 2, None, ["%s: %s" % (t, KV_LINE) for t in sorted(tickets)] or ["nothing at stage 3 (QA): nothing to apply"]
     shadow = qa_tick.qa_tick(tickets, lambda t: facts.get(t), live=False)
@@ -58,20 +63,30 @@ def run_kv(kvl, facts, apply=False):
     return 0, rep, []
 
 
-def main(argv=None, kvl=None):
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true", required=True, help="the ledger is the KV (the only ledger)")
     ap.add_argument("--facts", required=True)
     ap.add_argument("--apply", action="store_true", help="NOT CHECKED on the KV (no event log): exit 2, nothing written")
     a = ap.parse_args(argv)
-    if kvl is None:
-        print(kv_ledger.NOT_WIRED, file=sys.stderr)
-        return 2
+    rc = kv_ledger.refuse_cli(a.kv, None)
+    if rc is not None:
+        return rc
     try:
-        code, rep, lines = run_kv(kvl, json.loads(Path(a.facts).read_text()), apply=a.apply)
-    except (OSError, ValueError, kv_ledger.NotChecked, qa_tick.DriverError) as e:
+        facts = json.loads(Path(a.facts).read_text())
+    except (OSError, ValueError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
+    kvl = kv_ledger.cli_open("qa-tick")
+    if kvl is None:
+        return 2
+    try:
+        code, rep, lines = run_kv(kvl, facts, apply=a.apply)
+    except (ValueError, kv_ledger.NotChecked, qa_tick.DriverError) as e:
+        print("not checked: %s" % e, file=sys.stderr)
+        return 2
+    finally:
+        kvl.close()
     if rep is None:
         print("\n".join(lines))
         return code

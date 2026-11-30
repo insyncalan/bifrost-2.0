@@ -1,18 +1,18 @@
-"""C7: tools/qa_tick.py, the caller of bifrost.qa_tick, on the live KV ledger (KVLedger; FakeKV in tests). No second ledger copy, no sqlite. Dry by default = plan only from the recording callbacks:
+"""C7: tools/qa_tick.py, the caller of bifrost.qa_tick, on the live KV ledger (KVLedger; the tests pass plain row dicts, no fake KV). No second ledger copy, no sqlite. Dry by default = plan only from the recording callbacks:
 zero puts on the KV. --apply is NOT CHECKED (the KV row holds no event log, as qa_submit --kv): exit 2, zero puts. Only tickets at engine stage 3 are looked at."""
 import contextlib
 import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "..", "tower-ref"))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import qa_tick as cli  # noqa: E402
-from kvfix import make  # noqa: E402
 from bifrost import kv_ledger  # noqa: E402
 
 H, B = "a" * 40, "b" * 40
@@ -31,30 +31,37 @@ def facts():
             "apply": {"head": H, "need": NEED, "lines": LINES}}
 
 
-def state(b):
-    return (b._rev, {k: [(e.revision, e.value) for e in v] for k, v in b._h.items()})
+class Handle:
+    """What open_live gives the CLI: rows() and close() only; every write method is absent, so a put would raise."""
+    def __init__(self, rows):
+        self._rows, self.closed = rows, False
+
+    def rows(self):
+        return dict(self._rows)
+
+    def close(self):
+        self.closed = True
 
 
 class Cli(unittest.TestCase):
     def setUp(self):
-        self.kvl, self.log = make(ROWS)
-        self.addCleanup(self.kvl.close)
-        self.b = self.kvl.b
+        self.h = Handle(ROWS)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
 
     def main(self, facts_obj, *args):
-        fp = os.path.join(os.path.dirname(self.log), "f.json")
+        fp = os.path.join(self.tmp.name, "f.json")
         Path(fp).write_text(facts_obj if isinstance(facts_obj, str) else json.dumps(facts_obj))
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = cli.main(["--kv", "--facts", fp, *args], kvl=self.kvl)
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: self.h), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = cli.main(["--kv", "--facts", fp, *args])
         return code, out.getvalue()
 
     def test_dry_run_makes_zero_puts_on_the_kv_and_prints_the_line_and_plan(self):
-        before = state(self.b)
         code, out = self.main({"1": facts()})
         self.assertEqual(code, 0)
-        self.assertEqual(state(self.b), before)                       # zero puts, no revision moved
-        self.assertFalse(os.path.exists(self.log))
+        self.assertEqual(self.h._rows, ROWS)                          # zero puts: the handle has no write method and the rows are unchanged
+        self.assertTrue(self.h.closed)
         self.assertTrue(out.startswith("QA tick (shadow): seen 1, started 0, applied 0, not checked 0"))
         rep = json.loads(out.split("\n", 1)[1])
         self.assertEqual((rep["applied"], rep["shadow"]), (False, True))
@@ -85,17 +92,20 @@ class Cli(unittest.TestCase):
             self.assertEqual(self.main(text)[0], 2, text)
 
     def test_apply_is_not_checked_exit_2_and_writes_nothing(self):
-        before = state(self.b)
         code, out = self.main({"1": facts()}, "--apply")
         self.assertEqual(code, 2)
-        self.assertEqual(state(self.b), before)
+        self.assertEqual(self.h._rows, ROWS)
         self.assertEqual(out.strip(), "1: " + cli.KV_LINE)
 
-    def test_cli_without_a_live_bucket_is_not_wired(self):
+    def test_kv_not_reachable_exits_2_with_its_one_line(self):
+        def boom(by, wo_dir=None):
+            raise kv_ledger.NotChecked("NOT CHECKED: live KV not reachable: x")
+        fp = os.path.join(self.tmp.name, "f.json")
+        Path(fp).write_text("{}")
         err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            code = cli.main(["--kv", "--facts", "x.json"])
-        self.assertEqual((code, err.getvalue().strip()), (2, kv_ledger.NOT_WIRED))
+        with mock.patch.object(kv_ledger, "open_live", boom), contextlib.redirect_stderr(err):
+            code = cli.main(["--kv", "--facts", fp])
+        self.assertEqual((code, err.getvalue().strip()), (2, "NOT CHECKED: live KV not reachable: x"))
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli.main(["--facts", "x.json"])                           # the sqlite mode is gone: --kv is required
 
