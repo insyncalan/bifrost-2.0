@@ -11,7 +11,7 @@ H = 3600
 SW = sweep_runner.load()
 
 
-def tk(stage=2, hours_ago=0, event="BRANCH_CREATED", **kw):
+def tk(stage=2, hours_ago=0, event="BUILD_ENTRY_CHECKED", **kw):
     return {"stage": stage, "events": [{"event": event, "ts": 1000000 - hours_ago * H}], "entered": None, **kw}
 
 
@@ -38,7 +38,7 @@ class Walk(unittest.TestCase):
         self.assertEqual(len(set(rep["visits"])), 3)                    # each once
 
     def test_a_skipped_ticket_gets_no_rung(self):
-        for stage, ev in ((2, "BRANCH_CREATED"), (3, "BUILD_EXIT_CHECKED"), (4, "QA_PASSED"), (5, "MERGED")):
+        for stage, ev in ((2, "BUILD_ENTRY_CHECKED"), (3, "BUILD_EXIT_CHECKED"), (4, "QA_PASSED"), (5, "MERGED")):
             rep = sweep_runner.run({"9": tk(stage, 2, ev, closed_by_hand=True)}, NOW, got)
             self.assertEqual((rep["visits"], rep["items"], rep["writes"]), ([], [], []))
 
@@ -52,7 +52,7 @@ class Rungs(unittest.TestCase):
         self.assertIn({"ticket": "1", "log": "BUILD_PROGRESS_MEASURED"}, rep["writes"])
 
     def test_an_hour_with_no_rung_is_logged_waiting(self):
-        rep = sweep_runner.run({"1": tk(2, 1)}, NOW, got)
+        rep = sweep_runner.run({"1": tk(2, 3)}, NOW, got)
         self.assertEqual([(i["log"], i["rung"]) for i in rep["items"]], [("waiting", None)])
         self.assertEqual(rep["writes"], [])
 
@@ -66,9 +66,9 @@ class Rungs(unittest.TestCase):
         sw = copy.deepcopy(SW)
         for r in sw["rungs"]:
             if r["stage"] == 2 and r["hour"] == 2:
-                r["hour"] = 1
-        a = sweep_runner.run({"1": tk(2, 1)}, NOW, got, sweep=sw)
-        b = sweep_runner.run({"1": tk(2, 1)}, NOW, got, sweep=SW)
+                r["hour"] = 3
+        a = sweep_runner.run({"1": tk(2, 3)}, NOW, got, sweep=sw)
+        b = sweep_runner.run({"1": tk(2, 3)}, NOW, got, sweep=SW)
         self.assertEqual(a["items"][0]["rung"]["act"], "measure")
         self.assertEqual(b["items"][0]["log"], "waiting")
         # a second variant: moving the stage 2 rung from hour 5 to hour 3 moves the would-fail with it

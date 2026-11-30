@@ -1,9 +1,9 @@
 {
- "about": "Bifrost 2.0 sweep: hourly rungs per stage (Alan 29-11 table: Build 0/2/4/5, QA 0/2/3, Ready to Merge 0/2/4/6 with Rework '4R' at 2 and 4, Merged unchanged); the Build rung with ends=true is the stop hour build_progress reads. Hours count from the stage clock. An hour with no row is logged 'waiting'. A ticket on a skip list (drift.closed_by_hand: a plan issue closed by hand) gets no rung at any stage. Change behaviour here, not in code.",
+ "about": "Bifrost 2.0 sweep: hourly rungs per stage (Alan 29-11 table: Build 0/1/2/4/5, QA 0/2/3, Ready to Merge 0/2/4/6 with Rework '4R' at 2 and 4, Merged unchanged); the Build rung with ends=true is the stop hour build_progress reads. Hours count from the stage clock. An hour with no row is logged 'waiting'. A ticket on a skip list (drift.closed_by_hand: a plan issue closed by hand) gets no rung at any stage. Change behaviour here, not in code.",
  "clocks": {
   "0": [],
  "1": ["READY_CHECK_PASSED", "BUILD_STOPPED"],
-  "2": ["BRANCH_CREATED", "QA_FAILED"],
+  "2": ["BUILD_ENTRY_CHECKED", "QA_FAILED"],
   "3": ["BUILD_EXIT_CHECKED"],
   "4": ["QA_PASSED"],
   "4R": ["MERGE_FAILED"],
@@ -15,6 +15,7 @@
  {"stage": 0, "hour": {"every": 1, "from": 0}, "gather": "checks", "act": "none", "verify": "blocking_checks_have_result", "action": {"fail": {"event": null, "escalate": [], "job": "make_it_compliant"}}},
  {"stage": 1, "hour": {"every": 1, "from": 0}, "gather": "checks", "act": "none", "verify": "blocking_checks_have_result", "action": {"fail": {"event": null, "escalate": [], "job": "make_it_compliant"}}},
   {"stage": 2, "hour": 0, "gather": "build_progress", "act": "baseline", "verify": "always", "action": {"log": "BUILD_PROGRESS_MEASURED"}},
+  {"stage": 2, "hour": 1, "gather": "branch_exists", "act": "none", "verify": "branch_exists", "action": {"fail": {"event": null, "escalate": [], "job": "lead"}}},
   {"stage": 2, "hour": 2, "gather": "build_progress", "act": "measure", "verify": "always", "action": {"log": "BUILD_PROGRESS_MEASURED"}},
   {"stage": 2, "hour": 4, "gather": "build_progress", "act": "measure", "verify": "always", "action": {"log": "BUILD_PROGRESS_MEASURED"}},
   {"stage": 2, "hour": 5, "gather": "build_progress", "act": "measure", "verify": "movement", "action": {"log": "BUILD_PROGRESS_MEASURED", "fail": {"event": "BUILD_STOPPED", "escalate": ["Jarvis", "Wanda"], "ends": true}}},
