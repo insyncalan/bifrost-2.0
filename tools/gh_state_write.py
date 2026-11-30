@@ -17,7 +17,7 @@ def lines(kvl, facts, apply=False):
     for t in sorted(facts, key=lambda x: (len(x), x)):
         try:
             r = gh_state_writer.write_gh_state(kvl, t, facts[t], by=NAME, cmd=NAME, reason="gh_state from the collector facts", apply=apply)
-        except kv_ledger.NotChecked as e:
+        except (kv_ledger.NotChecked, gh_state_writer.DriverError) as e:
             out.append("%s: %s" % (t, e))
             rc = 2
             continue
