@@ -34,15 +34,16 @@ class KvSeedStage(unittest.TestCase):
         k, log = ledger()
         code, out = seed_stage.run_kv(k, ITEMS, apply=True)
         self.assertEqual((k.kv_stage("1"), k.kv_stage("2"), k.kv_stage("5")), (2, 7, 0))
-        self.assertEqual(len(kvfix.log_lines(log)), 2)
-        self.assertEqual(len(out["moves"]), 2)
+        self.assertEqual(len(kvfix.log_lines(log)), 4)
+        self.assertEqual(len(out["moves"]), 4)
 
-    def test_engine_3_and_4_are_not_checked_and_write_nothing(self):
+    def test_engine_3_and_4_are_not_checked_and_write_nothing(self):      # name kept; ruling R1: 3 and 4 now move to KV 3 and 6 with a sub_state
         k, log = ledger()
         code, out = seed_stage.run_kv(k, ITEMS, apply=True)
-        self.assertEqual(code, 1)
-        self.assertEqual(sorted(t for t, _ in out["not_checked"] if t in "34"), ["3", "4"])
-        self.assertEqual((k.kv_stage("3"), k.kv_stage("4")), (0, 0))
+        self.assertEqual([t for t, _ in out["not_checked"] if t in "34"], [])
+        self.assertEqual((k.kv_stage("3"), k.sub_state("3"), k.kv_stage("4"), k.sub_state("4")), (3, "qa", 6, "ready_to_merge"))
+        self.assertEqual(code, 1)      # ticket 6 has no KV row
+        self.assertEqual(out["not_checked"], [("6", "ticket has no row in the KV")])
 
     def test_a_board_ticket_with_no_kv_row_is_not_checked(self):
         k, log = ledger()
@@ -56,14 +57,14 @@ class KvSeedStage(unittest.TestCase):
         code, out = seed_stage.run_kv(k, ITEMS, skip=["2"], old_merged=["5"], apply=True)
         self.assertEqual([t for t, _ in out["not_at_backlog"]], ["1"])
         self.assertEqual(k.kv_stage("2"), 0)
-        self.assertEqual(kvfix.log_lines(log), [])
+        self.assertEqual(len(kvfix.log_lines(log)), 2)      # only 3 and 4 move now (engine 3, 4 have a KV stage)
 
     def test_a_refusal_of_the_guard_is_not_bypassed(self):
         k, log = ledger(by="")
         code, out = seed_stage.run_kv(k, ITEMS, apply=True)
         self.assertEqual(code, 1)
-        self.assertEqual(sorted(t for t, _ in out["refused"]), ["1", "2"])
-        self.assertEqual((k.kv_stage("1"), k.kv_stage("2")), (0, 0))
+        self.assertEqual(sorted(t for t, _ in out["refused"]), ["1", "2", "3", "4"])
+        self.assertEqual((k.kv_stage("1"), k.kv_stage("2"), k.kv_stage("3"), k.kv_stage("4")), (0, 0, 0, 0))
 
     def test_the_cli_with_kv_is_not_wired(self):
         err = io.StringIO()

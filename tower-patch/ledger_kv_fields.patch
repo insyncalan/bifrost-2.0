@@ -1,0 +1,25 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -10,12 +10,22 @@
+ Usage: ledger.py init | seed | sync | get <row> | list [stage|--json] | set <row> <stage> [--by NAME] | hold <row> <lead|clear> | drift | publish [--apply] | measure | verify [--scope v13|all] [--json] [--rows N,N] [--ignore-file F] [--no-strict] | fixes (dry run) | correct <row> <stage> --reason T --by N [--pin] [--apply] | unpin <row> --reason T --by N [--apply] | dispose <row> <kind> --ref R --reason T --by N [--apply] | verdict <row> DONE|PARTIAL --ref F --by N [--apply] | own <row> <lead> --by N [--apply] | release <row> <rel> --by N [--apply]
+ Fix commands (ledger_cmds.py): compare-and-set on one row, DRY RUN unless --apply, who/when/reason in the row's fix_log; `sync` skips a pinned row and `set` refuses one.
+ Optional row fields (21-11, absent = default, never required): parent None, children [], lint None (pass|fail|legacy), ap_count None, dod None, pin None ({stage,by,ts,reason}), disposition None ({kind,ref,reason,by,ts}), verdict None ({value,by,ref,ts}), hold_reason None, fix_log [].
++Optional KV row fields for the engine tools (30-11, absent = default, never required; written only through ledger_guard.write): sub_state None ("qa"|"ready_to_merge"|"rework", refines stages 3..6: KV 3/4/5 with qa or none = engine 3 QA, KV 6 or ready_to_merge = engine 4 Ready to Merge, rework = engine 4R Rework at its KV stage), ready_hash None (hash of the body that passed READY_CHECK), entry_head None (head sha of BUILD_ENTRY_CHECKED), qa None ({head sha8: [result dicts]}), builder None. Stage numbers are never renumbered (Merged stays 7); engine_view(row) gives (engine stage, provisional).
+ Needs nats-py and ~/wo/nats.cred (user:password). Never raises into callers: set/get exit non-zero with one line."""
+ import asyncio, json, os, re, sys, time
+ import ledger_guard
+ URL = os.environ.get("NATS_URL", "nats://100.65.54.105:4222"); NAMES = ["Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"]
+ STAGE0 = "Ticket review"   # stage 0 (22-11): below Not started; NAMES stays 1-based (NAMES[stage-1]) for old readers, use nm(stage) for any stage 0..8
+ def nm(s): return STAGE0 if s == 0 else NAMES[s - 1]
++STAGE_NAMES_KV = {0: "Ticket review", 1: "Not started", 2: "Building", 3: "PR open", 4: "In reads", 5: "Reads passed", 6: "Merge ready", 7: "Merged", 8: "Released"}
++def engine_view(row):
++    """(engine stage, provisional) of a row dict (read only, no write path): 0,1,2 -> 0,1,2; 7 -> 5; 8 -> 6; 3/4/5 with sub_state qa or none -> 3; 6 or sub_state ready_to_merge -> 4; sub_state rework -> 4. provisional = stage 3..6 with no sub_state. A pair outside these rules -> (None, False)."""
++    s = row.get("stage") if isinstance(row, dict) else None; sub = row.get("sub_state") if isinstance(row, dict) else None
++    if not isinstance(s, int) or isinstance(s, bool) or not 0 <= s <= 8 or sub not in (None, "qa", "ready_to_merge", "rework"): return None, False
++    if s in (0, 1, 2, 7, 8): return ({0: 0, 1: 1, 2: 2, 7: 5, 8: 6}[s], False) if sub is None else (None, False)
++    if sub == "qa": return (3, False) if s in (3, 4, 5) else (None, False)
++    if sub in ("ready_to_merge", "rework"): return 4, False
++    return (4 if s == 6 else 3), True
+ H = os.path.expanduser("~"); REL = H + "/wo/web/data/release.json"
+ def creds():
+     u, _, w = open(H + "/wo/nats.cred").read().strip().partition(":"); return dict(user=u, password=w)

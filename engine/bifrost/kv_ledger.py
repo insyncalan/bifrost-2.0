@@ -3,8 +3,11 @@
 KV row (key = plan issue number): stage 0..8 (0 Ticket review, 1 Not started, 2 Building, 3 PR open, 4 In reads, 5 Reads passed, 6 Merge ready, 7 Merged, 8 Released), release, title, owner, pr, hold, src, by, ts and optional fields.
 There is NO event log in the row: what the tools read from events (READY_CHECK_PASSED body and hash, BUILD_ENTRY_CHECKED head, QA_CHECK_RESULT per head) is NOT CHECKED here (NotChecked), never invented.
 
-Stage map by the names (Jarvis 30-11 23:49): engine 0 Backlog = KV 0, engine 1 Ready for Build = KV 1, engine 2 Build = KV 2, engine 5 Merged = KV 7, engine 6 Released = KV 8.
-Engine 3 QA, engine 4 Ready to Merge and 4R Rework wait for Wanda's ruling (PROVISIONAL below): READING maps KV 3..5 to engine 3 and KV 6 to engine 4 (a read, flagged provisional); WRITING engine 3, 4 or 4R raises NotChecked, nothing is written.
+Stage map by the names (Jarvis 30-11 23:49; rulings R1/R2 of Alan): engine 0 Backlog = KV 0, 1 Ready for Build = KV 1, 2 Build = KV 2, 5 Merged = KV 7, 6 Released = KV 8 (no sub_state).
+Engine 3 QA, 4 Ready to Merge and 4R Rework refine KV stages 3..6 by the OPTIONAL row field sub_state in {"qa", "ready_to_merge", "rework"} (absent = default, never required):
+KV 3/4/5 with sub_state qa or none = engine 3; KV 6 or sub_state ready_to_merge = engine 4; sub_state rework = engine 4R (reads as 4, the stage stays at its KV number). A stage 3..6 row WITHOUT sub_state is read as provisional (inferred from the stage number alone).
+A (stage, sub_state) pair outside these rules is NotChecked. Writing: engine 3 -> KV 3 + qa, 4 -> KV 6 + ready_to_merge, 4R -> the row's stage if 3..6 + rework, else NotChecked; engine 0,1,2,5,6 -> KV 0,1,2,7,8 with sub_state removed.
+Other optional row fields, read by accessors (a missing field is None here; saying NOT CHECKED is for the caller): ready_hash (hash of the body that passed READY_CHECK), entry_head (head sha of BUILD_ENTRY_CHECKED), qa ({head sha8: [result dicts]}), builder, pr.
 
 The guard is the tower's ledger_guard.py (NOT in this repo): `guard` is that module, passed in. Writes: guard.write(raw_bucket, key, new, by=, cmd=, mode="update", last=rev, old=, reason=, log_path=). With a GuardedKV bucket the guard also runs the tower stage gates (they read tower files and
 refuse off the tower); with a plain bucket (FakeKV, dry runs) it does not, and log_path says where the one line goes. `apply` is False by default: a move is checked and described, nothing is written.
@@ -14,9 +17,26 @@ import json
 
 ENGINE_TO_KV = {0: 0, 1: 1, 2: 2, 5: 7, 6: 8}
 NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # the CLI --kv message of the tools that take a KVLedger from a function parameter only
-PENDING_RULING = ("3", "4", "4R")                 # engine stages with no KV stage yet (Wanda)
-KV_TO_ENGINE = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 3, 6: 4, 7: 5, 8: 6}      # 3, 4, 5 -> 3 and 6 -> 4 are PROVISIONAL
-PROVISIONAL_KV = (3, 4, 5, 6)
+SUB_STATES = ("qa", "ready_to_merge", "rework")
+STEP_SUB = {"3": "qa", "4": "ready_to_merge", "4R": "rework"}      # engine steps that live in KV 3..6 as a sub_state
+STAGE_NAMES_KV = {0: "Ticket review", 1: "Not started", 2: "Building", 3: "PR open", 4: "In reads", 5: "Reads passed", 6: "Merge ready", 7: "Merged", 8: "Released"}
+
+
+def engine_view(row):
+    """(engine stage, provisional) of a KV row dict by the rules above (same rules as engine_view in the tower's ledger.py patch); (None, False) for a stage not in 0..8 or a (stage, sub_state) pair outside the rules."""
+    s = row.get("stage") if isinstance(row, dict) else None
+    sub = row.get("sub_state") if isinstance(row, dict) else None
+    if not isinstance(s, int) or isinstance(s, bool) or not 0 <= s <= 8:
+        return None, False
+    if sub is not None and sub not in SUB_STATES:
+        return None, False
+    if s in (0, 1, 2, 7, 8):
+        return ({0: 0, 1: 1, 2: 2, 7: 5, 8: 6}[s], False) if sub is None else (None, False)
+    if sub == "qa":
+        return (3, False) if s in (3, 4, 5) else (None, False)
+    if sub in ("ready_to_merge", "rework"):
+        return 4, False
+    return (4 if s == 6 else 3), True
 
 
 class NotChecked(Exception):
@@ -67,34 +87,85 @@ class KVLedger:
         return s if isinstance(s, int) and 0 <= s <= 8 else None
 
     def engine_stage(self, ticket):
-        """(engine stage, provisional?) or (None, False) when the ticket has no row."""
-        s = self.kv_stage(ticket)
-        return (None, False) if s is None else (KV_TO_ENGINE[s], s in PROVISIONAL_KV)
+        """(engine stage, provisional?) or (None, False) when the ticket has no row. A (stage, sub_state) pair outside the rules raises NotChecked."""
+        got = self.get(ticket)
+        if got is None or self.kv_stage(ticket) is None:
+            return None, False
+        v = engine_view(got[0])
+        if v[0] is None:
+            raise NotChecked("ticket %s: KV stage %r with sub_state %r is not in the stage rules" % (ticket, got[0].get("stage"), got[0].get("sub_state")))
+        return v
 
     def engine_stages(self):
-        return {t: KV_TO_ENGINE[r["stage"]] for t, r in self.rows().items() if isinstance(r.get("stage"), int) and 0 <= r["stage"] <= 8}
+        out = {}
+        for t, r in self.rows().items():
+            st = engine_view(r)[0]
+            if st is not None:
+                out[t] = st
+        return out
+
+    def _field(self, ticket, name):
+        got = self.get(ticket)
+        return got[0].get(name) if got else None
+
+    def ready_hash(self, ticket):
+        return self._field(ticket, "ready_hash")
+
+    def entry_head(self, ticket):
+        return self._field(ticket, "entry_head")
+
+    def builder(self, ticket):
+        return self._field(ticket, "builder")
+
+    def sub_state(self, ticket):
+        return self._field(ticket, "sub_state")
+
+    def qa_results(self, ticket, head8):
+        """The list of result dicts under qa[head8], or None when the row, the qa field or that head is missing."""
+        qa = self._field(ticket, "qa")
+        r = qa.get(str(head8)) if isinstance(qa, dict) else None
+        return r if r is not None else None
 
     @staticmethod
-    def to_kv(step):
-        """KV stage for an engine step ('0','1','2','5','6' or int); NotChecked for 3, 4, 4R (no ruling) and anything unknown."""
+    def plan(step, cur=None):
+        """(KV stage, sub_state or None) for an engine step ('0','1','2','3','4','4R','5','6' or int). 4R needs the row's current KV stage `cur` (kept if 3..6). NotChecked for anything else."""
         k = str(step)
-        if k in PENDING_RULING:
-            raise NotChecked("engine stage %s has no KV stage yet (Wanda's ruling)" % k)
+        if k == "4r":
+            k = "4R"
+        if k == "3":
+            return 3, "qa"
+        if k == "4":
+            return 6, "ready_to_merge"
+        if k == "4R":
+            if isinstance(cur, int) and not isinstance(cur, bool) and 3 <= cur <= 6:
+                return cur, "rework"
+            raise NotChecked("engine stage 4R needs the row at KV stage 3..6 (now %r), nothing written" % (cur,))
         if k.isdigit() and int(k) in ENGINE_TO_KV:
-            return ENGINE_TO_KV[int(k)]
+            return ENGINE_TO_KV[int(k)], None
         raise NotChecked("engine stage %r is not in the stage map" % (step,))
 
-    def move(self, ticket, step, cmd, reason, apply=False):
-        """Move the row to the KV stage of engine `step` through guard.write. -> dict(ticket, from, to, applied, rev). A ticket with no row, an unmapped stage or a refusal of the guard is NotChecked / the guard's own exception."""
-        to = self.to_kv(step)
+    @classmethod
+    def to_kv(cls, step, cur=None):
+        """KV stage for an engine step (see plan); 4R needs `cur`."""
+        return cls.plan(step, cur)[0]
+
+    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None):
+        """Move the row to the KV stage and sub_state of engine `step` through guard.write. -> dict(ticket, frm, to, sub, applied, rev). sub_state, when given, must be the one the step implies (a step with none must get None); sub_state is set, or removed from the row, with the stage. A ticket with no row, an unmapped step or a refusal of the guard is NotChecked / the guard's own exception."""
         got = self.get(ticket)
         if got is None:
             raise NotChecked("ticket %s has no row in the KV" % ticket)
         old, rev = got
-        res = dict(ticket=str(ticket), frm=old.get("stage"), to=to, applied=False, rev=None)
-        if old.get("stage") == to:
+        to, sub = self.plan(step, old.get("stage"))
+        if sub_state is not None and sub_state != sub:
+            raise NotChecked("engine stage %s implies sub_state %r, not %r" % (step, sub, sub_state))
+        res = dict(ticket=str(ticket), frm=old.get("stage"), to=to, sub=sub, applied=False, rev=None)
+        if old.get("stage") == to and old.get("sub_state") == sub:
             return res
         new = dict(old, stage=to)
+        if sub is None:
+            new.pop("sub_state", None)
+        else:
+            new["sub_state"] = sub
         if apply:
             res["rev"] = self._run(self.guard.write(self.b, str(ticket), new, by=self.by, cmd=cmd, mode="update", last=rev, old=old, reason=reason, log_path=self.log_path))
             res["applied"] = True

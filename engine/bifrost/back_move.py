@@ -227,17 +227,17 @@ def _kv_refusal(kvl, e):
 
 def run_kv(kvl, ticket, to, apply=False, done_check=None):
     """--kv: move `ticket` to engine stage `to` on the KV ledger (kv_ledger.KVLedger) through KVLedger.move only. -> (exit code, lines).
-    Dry by default: the move is described (ticket, from KV stage, to KV stage), nothing is written. Engine 3, 4, 4R have no KV stage: NOT CHECKED, nothing written.
+    Dry by default: the move is described (ticket, from KV stage, to KV stage), nothing is written. Engine 3, 4 and 4R are KV 3, 6 and the row's stage 3..6 with a sub_state (4R from any other stage: NOT CHECKED, nothing written).
     A forward move (to a higher KV stage) needs done_check, as in the sqlite mode; it goes into the guard's reason, the KV row holds no event. The events the sqlite mode writes (evidence, READY_CHECK_PASSED, hashes) are NOT in the KV."""
     to = str(to)
-    try:
-        want = kvl.to_kv(to)
-    except kv_ledger.NotChecked as e:
-        return 2, ["NOT CHECKED: %s: %s, nothing written" % (ticket, e)]
     got = kvl.get(ticket)
     if got is None:
         return 2, ["NOT CHECKED: %s: ticket has no row in the KV, nothing written" % ticket]
     cur = got[0].get("stage")
+    try:
+        want = kvl.to_kv(to, cur)
+    except kv_ledger.NotChecked as e:
+        return 2, ["NOT CHECKED: %s: %s, nothing written" % (ticket, e)]
     if isinstance(cur, int) and cur < want and not (isinstance(done_check, str) and done_check.strip()):
         return 2, ["NOT CHECKED: %s: a forward move (KV %s -> %s) needs --done-check TEXT, nothing written" % (ticket, cur, want)]
     reason = "back_move to %s" % to + (" done_check %s" % done_check if isinstance(done_check, str) and done_check.strip() else "")
@@ -248,7 +248,7 @@ def run_kv(kvl, ticket, to, apply=False, done_check=None):
     except Exception as e:
         code, msg = _kv_refusal(kvl, e)
         return code, ["%s: %s (nothing written)" % (ticket, msg)]
-    if r["frm"] == r["to"]:
+    if r["frm"] == r["to"] and not r["applied"] and r["sub"] == got[0].get("sub_state"):
         return 0, ["%s already at KV stage %s: nothing to do" % (ticket, r["to"])]
     if r["applied"]:
         return 0, ["applied %s: KV stage %s -> %s" % (ticket, r["frm"], r["to"])]

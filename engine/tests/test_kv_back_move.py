@@ -36,13 +36,21 @@ class KvBackMove(unittest.TestCase):
         self.assertEqual((code, self.k.kv_stage("2")), (0, 7))
         self.assertIn("c1", kvfix.log_lines(self.log)[0])
 
-    def test_engine_3_4_4R_are_not_checked_and_write_nothing(self):
-        for to in ("3", "4", "4R"):
-            code, lines = bm.run_kv(self.k, "1", to, apply=True, done_check="c")
-            self.assertEqual(code, 2)
-            self.assertIn("NOT CHECKED", lines[0])
+    def test_engine_3_4_4R_are_not_checked_and_write_nothing(self):      # name kept; ruling R1: only 4R from a row outside KV 3..6 is NOT CHECKED now
+        code, lines = bm.run_kv(self.k, "1", "4R", apply=True, done_check="c")
+        self.assertEqual(code, 2)
+        self.assertIn("NOT CHECKED", lines[0])
         self.assertEqual(self.k.kv_stage("1"), 7)
         self.assertEqual(kvfix.log_lines(self.log), [])
+
+    def test_engine_3_4_4R_move_with_a_sub_state(self):
+        code, _ = bm.run_kv(self.k, "1", "3", apply=True)
+        self.assertEqual((code, self.k.kv_stage("1"), self.k.sub_state("1")), (0, 3, "qa"))
+        code, _ = bm.run_kv(self.k, "1", "4R", apply=True, done_check="c")
+        self.assertEqual((code, self.k.kv_stage("1"), self.k.sub_state("1")), (0, 3, "rework"))
+        code, _ = bm.run_kv(self.k, "1", "4", apply=True, done_check="c")
+        self.assertEqual((code, self.k.kv_stage("1"), self.k.sub_state("1")), (0, 6, "ready_to_merge"))
+        self.assertEqual(len(kvfix.log_lines(self.log)), 3)
 
     def test_a_missing_row_is_not_checked_and_writes_nothing(self):
         code, lines = bm.run_kv(self.k, "99", "1", apply=True)
