@@ -66,7 +66,7 @@ class Apply(unittest.TestCase):
         again = ALL[:2] + [ln("ci", run_id=2, at="2026-11-30T03:00:00+00:00")]
         r3 = q.drive_apply(["T1"], facts(again), live=True, apply=ap, done=r2["done"])
         self.assertEqual((len(got), r3["applied"]), (2, ["T1"]))
-        r4 = q.drive_apply(["T1"], facts(ALL, head=OLD), live=True, apply=ap, done=r3["done"])     # another head is another key
+        r4 = q.drive_apply(["T1"], facts([ln(c, head=OLD) for c in ("test_honesty", "scope", "ci")], head=OLD), live=True, apply=ap, done=r3["done"])     # another head is another key
         self.assertEqual(len(got), 3)
 
 
