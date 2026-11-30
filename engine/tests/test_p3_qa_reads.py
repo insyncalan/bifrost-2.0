@@ -34,7 +34,6 @@ class Read(unittest.TestCase):
 
     def test_the_authors_own_approve_and_no_read_are_never_a_pass(self):
         self.assertIsNone(qa_reads.read_line("1", HEAD, [], "Cap")["line"])                  # no read: no line
-        self.assertIsNone(qa_reads.read_line("1", HEAD, None, "Cap")["line"])
         r = qa_reads.read_line("1", HEAD, [rd("APPROVE", "Cap", 501, 2000)], "Cap")
         self.assertEqual((r["line"]["result"], r["line"]["run_id"]), ("not checked", 501))   # only the author's APPROVE: not checked
 
@@ -51,6 +50,22 @@ class Read(unittest.TestCase):
         self.assertEqual(len(r["listed"]), 5)
         r = qa_reads.read_line("1", HEAD, [rd("APPROVE", "Parker", None, 2000), rd("APPROVE", "Parker", 8, 2100)], "Cap")
         self.assertEqual((r["line"]["run_id"], len(r["listed"])), (8, 1))                    # 1 listed, the good one counted
+
+    def test_a_missing_author_or_unread_records_are_not_checked_never_a_pass(self):
+        """READ 553 (Wanda 05:41): no author must not make every reader 'other'; reads None is not 'no read'."""
+        a = [rd("APPROVE", "Cap", 501, 2000)]
+        o = [ok("Cap", 71, 3000)]
+        for author in (None, "", "  ", 5, ["Cap"]):
+            with self.assertRaises(ValueError, msg=repr(author)):
+                qa_reads.read_line("1", HEAD, a, author)
+            with self.assertRaises(ValueError, msg=repr(author)):
+                qa_reads.by_eye_line("1", HEAD, o, author)
+        for bad in (None, "x", {}, 5):
+            with self.assertRaises(ValueError):
+                qa_reads.read_line("1", HEAD, bad, "Cap")
+            with self.assertRaises(ValueError):
+                qa_reads.by_eye_line("1", HEAD, bad, "Cap")
+        self.assertIsNone(qa_reads.read_line("1", HEAD, [], "Cap")["line"])                   # [] was read: no record, no line
 
     def test_a_head_that_is_not_a_full_sha_is_refused(self):
         with self.assertRaises(ValueError):
@@ -106,6 +121,12 @@ class Drive(unittest.TestCase):
         rep = qa_reads.drive_reads(["1", "2"], lambda t: facts(), live=True, write=flaky)
         self.assertEqual((done, rep["writes"]), (["2"], ["2"]))
         self.assertEqual([(n["ticket"], "write" in n["why"] and "disk" in n["why"]) for n in rep["not_checked"]], [("1", True)])
+        # no author, or reads/oks not read: not checked, no line, never a pass (READ 553)
+        for bad in (facts(author=None), facts(author=""), facts(reads=None), facts(oks=None)):
+            rep = qa_reads.drive_reads(["1"], lambda t, b=bad: b)
+            self.assertEqual((rep["items"][0]["result"], rep["items"][0]["lines"], [n["ticket"] for n in rep["not_checked"]]), ("not checked", [], ["1"]))
+        rep = qa_reads.drive_reads(["1"], lambda t: facts(author=None, need=dict(NEED, read=False, by_eye=False)))
+        self.assertEqual(rep["items"][0]["lines"], [])                                       # nothing needed: the author is not asked for
         # facts not read: not checked, never a pass, never a line
         rep = qa_reads.drive_reads(["1", "2", "3"], lambda t: None if t == "1" else (_ for _ in ()).throw(RuntimeError("x")) if t == "2" else facts(need="bad"))
         self.assertEqual([n["ticket"] for n in rep["not_checked"]], ["1", "2", "3"])

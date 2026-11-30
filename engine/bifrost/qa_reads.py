@@ -9,6 +9,7 @@ A READ record is {sha8, verdict (APPROVE|CHANGES), reader, id, ts} (the data que
 The reader's rule is should_label's: an APPROVE on the exact head (sha8 of head) by a reader other than the author, with no later CHANGES on that head, is a pass. A CHANGES after the
 last such APPROVE (or with none) is a fail. Only the author's own APPROVE is "not checked", never a pass. No record on the head: no line. Records of another head are ignored; a record on
 the head with no id, no time in whole seconds above 0, no reader or an unknown verdict is listed and not counted. Records are ordered by ts (a tie keeps the order given).
+A head that is no full sha, an author that is missing, empty or not text, or records that are not a list (None) raise ValueError "not checked": never a pass, never "no line" (drive_reads lists it as not checked). [] is a read with no record: no line.
 drive_reads: facts_of(ticket) -> {"head", "need", "reads", "oks", "author"} or None (not read: "not checked", no line). A line is made only for a check the ticket needs (need["read"] / need["by_eye"] is True).
 A line is written (write(ticket, lines)) only live; live with no writer is refused (DriverError); a write that raises is listed in not_checked and the other tickets are still written.
 LIMIT: qa_results.take_in stays closed to read and by_eye lines (Romanoff 30-11): the lines reach the ledger as Dum-E, from this module's caller. How the READ comments reach the engine as records
@@ -40,11 +41,15 @@ def _good(r, verdicts):
     return None
 
 
-def _split(head, records, verdicts):
+def _split(head, records, verdicts, author):
     if not isinstance(head, str) or not _SHA.match(head):
         raise ValueError("not checked: head is not a full sha")
+    if not isinstance(author, str) or not author.strip():
+        raise ValueError("not checked: the author is missing, so no reader can be told from the author")      # never every reader "other"
+    if not isinstance(records, list):
+        raise ValueError("not checked: the records were not read (None is not an empty list)")
     good, listed = [], []
-    for r in records if isinstance(records, list) else []:
+    for r in records:
         if not isinstance(r, dict) or r.get("sha8") != head[:8]:
             continue                                                  # another head, or not a record: ignored
         why = _good(r, verdicts)
@@ -61,7 +66,7 @@ def _line(check, ticket, head, result, rec):
 
 
 def read_line(ticket, head, reads, author):
-    good, listed = _split(head, reads, ("APPROVE", "CHANGES"))
+    good, listed = _split(head, reads, ("APPROVE", "CHANGES"), author)
     approve = [i for i, r in enumerate(good) if r["verdict"] == "APPROVE" and r["reader"] != author]
     changes = [i for i, r in enumerate(good) if r["verdict"] == "CHANGES"]
     if approve and (not changes or changes[-1] < approve[-1]):
@@ -76,7 +81,7 @@ def read_line(ticket, head, reads, author):
 
 
 def by_eye_line(ticket, head, oks, author):
-    good, listed = _split(head, oks, None)
+    good, listed = _split(head, oks, None, author)
     other = [r for r in good if r["reader"] != author]
     if other:
         line = _line("by_eye", ticket, head, "pass", other[-1])
