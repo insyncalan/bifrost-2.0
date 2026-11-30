@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Backfill WP (C14/C15): the stage-5 tickets were put there by seed_stage.py with only seed events, so every gate reads "not checked" and no PR or head is on the Pipeline ticket view.
+This tool writes the missing gate events from GitHub facts, one ledger.submit each (the one door), source "backfill", source_id from the fact, so a second run adds nothing (same id and same content = duplicate;
+a fact that changed under the same id is refused and listed, never overwritten). For each ticket at stage 5 it takes the ONE merged PR whose ticket field names the row (else the row in its branch, title or body, as the collector reads it):
+  MERGED           pr, head (the PR head at merge), evidence = merge commit sha, result pass; actor = the merger; time = merged_at.
+  QA_CHECK_RESULT  check read, from a PR comment line `READ <pr> <sha8> APPROVE|CHANGES` on that head (qa_reads.read_line: the author's own APPROVE is never a pass); run_id = comment id, time = comment time.
+  CI_RESULT        the latest completed run named Tests on that head (success pass, failure/timed_out/action_required/startup_failure fail, any other conclusion "not checked"); run_id = run id, time = completed_at.
+A fact GitHub does not give writes no event and is listed as "not checked": no merged PR ("PR none found"), more than one merged PR, no READ line on the head, only the author's APPROVE, no completed Tests run on the head. Nothing passes by default.
+The engine has no row for these events at stage 5, so each carries github_fact: true (transitions.mjs: recorded, flagged outside_pipeline, the stage stays 5). The ticket's stage never changes here.
+Input (--github-json, no network): {"prs": [{number, ticket?, title, body?, head: {sha, ref}, user: {login}, merged, merged_by: {login}, merge_commit_sha, merged_at, comments: [{id, user: {login}, body, created_at}],
+check_runs: [{id, name, head_sha, status, conclusion, completed_at, html_url}]}]}. Getting those facts from GitHub is the caller's (gh api); this tool does not call the network.
+Dry run is the default (the events are tried on a COPY of the ledger and counted); --apply writes. Exit 0 ok, 1 an event was refused, 2 bad input or the engine failed (not checked).
+Usage: python3 tools/backfill_gates.py --db ledger.sqlite --github-json gh.json [--skip T1,T2] [--apply]"""
+import argparse
+import json
+import re
+import sqlite3
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+from bifrost import db, ledger, qa_reads  # noqa: E402
+from bifrost.collector import _FAIL, _PASS, row_of  # noqa: E402
+from bifrost.decide import EngineError  # noqa: E402
+
+SOURCE, ACTOR, ROLE, CI_NAME, NC = "backfill", "dume", "Dum-E", "Tests", "not checked"
+_SHA = re.compile(r"[0-9a-f]{40}\Z")
+_READ = re.compile(r"^READ\s+(\d+)\s+([0-9a-f]{8})\s+(APPROVE|CHANGES)\b", re.M)
+_REVERT = re.compile(r"^revert-\d+")
+
+
+def _ts(s):
+    """GitHub stamp -> whole epoch seconds; anything else raises ValueError."""
+    if not isinstance(s, str):
+        raise ValueError("time")
+    d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return int((d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp())
+
+
+def _login(o):
+    v = o.get("login") if isinstance(o, dict) else None
+    if not isinstance(v, str) or not v.strip():
+        raise ValueError("login")
+    return v
+
+
+def facts_of(p):
+    """One PR of the fixture -> {ticket, number, head, merge, merged_at, merger, author, reads, runs} or None when it is not a merged PR of a row. Raises ValueError/KeyError/TypeError when malformed."""
+    if p.get("merged") is not True:
+        return None
+    n, head, ref = p["number"], p["head"]["sha"], p["head"].get("ref") or ""
+    if type(n) is not int or n <= 0 or not isinstance(head, str) or not _SHA.match(head) or not isinstance(p.get("merge_commit_sha"), str) or not _SHA.match(p["merge_commit_sha"]):
+        raise ValueError("number, head sha or merge commit sha is missing")
+    if _REVERT.match(ref) or (p.get("title") or "").startswith("Revert "):
+        return None                                                    # a revert is no row's merged PR
+    t = p.get("ticket")
+    t = str(t) if isinstance(t, (str, int)) and not isinstance(t, bool) and str(t).strip() else row_of(ref, p.get("title"), p.get("body"))
+    if not t:
+        return None
+    reads = []
+    for c in p.get("comments") or []:
+        who, at = _login(c.get("user")), _ts(c["created_at"])
+        for m in _READ.finditer(c.get("body") or ""):
+            if int(m.group(1)) == n:
+                reads.append({"sha8": m.group(2), "verdict": m.group(3), "reader": who, "id": c["id"], "ts": at})
+    return {"ticket": t, "number": n, "head": head, "merge": p["merge_commit_sha"], "merged_at": _ts(p["merged_at"]), "merger": _login(p["merged_by"]), "author": _login(p["user"]),
+            "reads": reads, "runs": p.get("check_runs") or []}
+
+
+def _ci(f):
+    runs = [r for r in f["runs"] if r.get("name") == CI_NAME and r.get("head_sha") == f["head"] and r.get("status") == "completed"]
+    if not runs:
+        return None
+    r = max(runs, key=lambda r: (_ts(r["completed_at"]), r["id"]))
+    c = r.get("conclusion")
+    return r, ("pass" if c in _PASS else "fail" if c in _FAIL else NC)
+
+
+def events_of(t, f):
+    """-> (envelopes, not_checked) for one ticket's merged PR. Order: MERGED, read, CI."""
+    n, head, out, nc = f["number"], f["head"], [], []
+
+    def env(sid, ev, who, ts):
+        out.append({"ticket": t, "source": SOURCE, "source_id": sid, "actor": who, "role": ROLE, "ts": ts, "event": dict(ev, github_fact=True, pr=n)})
+    env("pr:%d:merged:%s" % (n, f["merge"]), {"type": "MERGED", "head": head, "result": "pass", "evidence": f["merge"]}, f["merger"], f["merged_at"])
+    got = qa_reads.read_line(t, head, f["reads"], f["author"])
+    ln = got["line"]
+    if ln is None:
+        nc.append("read: not checked (no READ line on head %s)" % head[:8])
+    elif ln["result"] == NC:
+        nc.append("read: not checked (only the author's own APPROVE on head %s)" % head[:8])
+    else:
+        env("pr:%d:read:%s:%s" % (n, head[:8], ln["run_id"]), {"type": "QA_CHECK_RESULT", "check": "read", "head": head, "result": ln["result"], "run_id": ln["run_id"], "finished_at": ln["finished_at"]},
+            ACTOR, ln["finished_at"])
+    nc += ["read: line left out, %s (comment %s)" % (x["why"], x["id"]) for x in got["listed"]]
+    ci = _ci(f)
+    if ci is None:
+        nc.append("ci: not checked (no completed %s run on head %s)" % (CI_NAME, head[:8]))
+    else:
+        r, res = ci
+        env("pr:%d:ci:%s" % (n, r["id"]), {"type": "CI_RESULT", "head": head, "result": res, "check": CI_NAME, "run_id": r["id"], "evidence": r.get("html_url")}, ACTOR, _ts(r["completed_at"]))
+    return out, nc
+
+
+def plan(con, prs, skip=()):
+    """-> (jobs, report). jobs = [(ticket, [envelopes])]. Only tickets at stage 5 are touched."""
+    rep = {"tickets": {}, "not_at_stage_5": [], "bad_prs": []}
+    by = {}
+    for i, p in enumerate(prs):
+        try:
+            f = facts_of(p)
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
+            rep["bad_prs"].append({"index": i, "number": p.get("number") if isinstance(p, dict) else None, "why": "%s: %s" % (type(e).__name__, e)})
+            continue
+        if f:
+            by.setdefault(f["ticket"], []).append(f)
+    jobs = []
+    stage5 = [r[0] for r in con.execute("SELECT ticket FROM ticket_state WHERE stage = 5 ORDER BY ticket")]
+    for t in stage5:
+        if t in skip:
+            rep["tickets"][t] = {"pr": None, "events": [], "not_checked": ["skipped by --skip"]}
+            continue
+        fs = by.get(t, [])
+        if not fs:
+            rep["tickets"][t] = {"pr": None, "events": [], "not_checked": ["PR none found: no merged PR names row %s in the facts given; every gate stays not checked" % t]}
+        elif len(fs) > 1:
+            rep["tickets"][t] = {"pr": None, "events": [], "not_checked": ["more than one merged PR names row %s (%s): not guessed, every gate stays not checked" % (t, ", ".join(str(f["number"]) for f in fs))]}
+        else:
+            envs, nc = events_of(t, fs[0])
+            jobs.append((t, envs))
+            rep["tickets"][t] = {"pr": fs[0]["number"], "events": [e["event"]["type"] for e in envs], "not_checked": nc}
+    rep["not_at_stage_5"] = sorted(t for t in by if t not in stage5)
+    return jobs, rep
+
+
+def run(con, jobs):
+    out = {"accepted": 0, "duplicate": 0, "rejected": 0, "refusals": []}
+    for t, envs in jobs:
+        for e in envs:
+            o = ledger.submit(con, e, now=e["ts"])
+            out[o["status"]] += 1
+            if o["status"] == "rejected":
+                out["refusals"].append({"ticket": t, "source_id": e["source_id"], "reason": o["reason"]})
+    return out
+
+
+def _copy(path):
+    src = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+    mem = db.connect()
+    src.backup(mem)
+    src.close()
+    return mem
+
+
+def main(argv=None):
+    a = argparse.ArgumentParser()
+    a.add_argument("--db", required=True)
+    a.add_argument("--github-json", required=True, help="the GitHub facts as a JSON file (no network)")
+    a.add_argument("--skip", default="", help="tickets to leave alone, comma separated")
+    g = a.add_mutually_exclusive_group()
+    g.add_argument("--dry-run", action="store_true", help="the default: try on a copy, write nothing")
+    g.add_argument("--apply", action="store_true")
+    n = a.parse_args(argv)
+    try:
+        with open(n.github_json) as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict) or not isinstance(data.get("prs"), list):
+            raise ValueError('the facts need {"prs": [...]}')
+        look = _copy(n.db)
+        jobs, rep = plan(look, data["prs"], {x.strip() for x in n.skip.split(",") if x.strip()})
+        dry = run(look, jobs)
+        if n.apply and not dry["rejected"]:
+            out = run(db.migrate(db.connect(n.db)), jobs)
+            rep.update(applied=True, written=out)
+            print(json.dumps(rep, sort_keys=True))
+            return 1 if out["rejected"] else 0
+    except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict) as e:
+        print(json.dumps({"applied": False, "problems": ["input: %s: %s" % (type(e).__name__, e)]}))
+        return 2
+    rep.update(applied=False, would_write=dry["accepted"], dry_run=dry)
+    if dry["rejected"]:
+        rep["problems"] = ["the ledger refused an event: nothing written"]
+    print(json.dumps(rep, sort_keys=True))
+    return 1 if dry["rejected"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
