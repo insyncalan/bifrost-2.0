@@ -12,8 +12,8 @@
  "live": ["Jarvis"],
  "skip": ["closed_by_hand"],
  "rungs": [
- {"stage": 0, "hour": {"every": 1, "from": 0}, "gather": "checks", "act": "none", "verify": "blocking_checks_have_result", "action": {"fail": {"event": null, "escalate": [], "job": "make_it_compliant"}}},
- {"stage": 1, "hour": {"every": 1, "from": 0}, "gather": "checks", "act": "none", "verify": "blocking_checks_have_result", "action": {"fail": {"event": null, "escalate": [], "job": "make_it_compliant"}}},
+ {"stage": 0, "hour": {"every": 1, "from": 0}, "gather": "intake_check", "act": "none", "verify": "intake_clean", "action": {"fail": {"event": null, "escalate": [], "job": "make_it_compliant"}}},
+ {"stage": 1, "hour": {"every": 1, "from": 0}, "gather": "intake_check", "act": "none", "verify": "intake_clean", "action": {"fail": {"event": null, "escalate": [], "job": "make_it_compliant"}}},
   {"stage": 2, "hour": 0, "gather": "build_progress", "act": "baseline", "verify": "always", "action": {"log": "BUILD_PROGRESS_MEASURED"}},
   {"stage": 2, "hour": 1, "gather": "branch_exists", "act": "none", "verify": "branch_exists", "action": {"fail": {"event": null, "escalate": [], "job": "lead"}}},
   {"stage": 2, "hour": 2, "gather": "build_progress", "act": "measure", "verify": "always", "action": {"log": "BUILD_PROGRESS_MEASURED"}},

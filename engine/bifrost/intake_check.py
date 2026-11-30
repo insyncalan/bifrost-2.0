@@ -72,6 +72,25 @@ def check(con, bodies=None, board=None):
     return flags, nc
 
 
+def gather(con, ticket, bodies=None, board=None):
+    """The sweep gather "intake_check" (plan R1, stages 0 and 1): this one ticket's flags and not-checked facts, same rules as check(). -> {"flags": [...], "not_checked": [...]} or None (the ticket is not in the ledger: not read)."""
+    t = str(ticket)
+    if con.execute("SELECT 1 FROM ticket_state WHERE ticket = ?", (t,)).fetchone() is None and con.execute("SELECT 1 FROM event_log WHERE ticket = ? LIMIT 1", (t,)).fetchone() is None:
+        return None
+    flags, nc = check(con, bodies, board)
+    mine = [x for x in nc if " no --" in x[:30] or (" %s " % t) in x]
+    return {"flags": [f for f in flags if f["ticket"] == t], "not_checked": mine}
+
+
+def clean(data):
+    """The sweep verify "intake_clean": True = read and no flag, False = a flag, None = not read or something not checked (never a pass)."""
+    if not isinstance(data, dict):
+        return None
+    if data.get("flags"):
+        return False
+    return None if data.get("not_checked") else True
+
+
 def _load(path, what):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
