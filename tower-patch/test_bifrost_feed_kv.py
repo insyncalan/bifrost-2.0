@@ -1,10 +1,5 @@
 import ast, asyncio, datetime, json, os, shutil, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__)); REF = os.path.join(HERE, "..", "tower-ref")
-sys.path.insert(0, REF); from fake_kv import FakeKV
-class _Created:
-    def __init__(s, t): s.t = t
-    def timestamp(s): return s.t
-def run(c): return asyncio.run(c)
 def row(stage, title="t", **k): return json.dumps(dict(stage=stage, release="2.0", title=title, owner="o", pr=None, hold=None, src="x", by="b", ts=1000 + stage, **k)).encode()
 class T(unittest.TestCase):
     @classmethod
@@ -13,7 +8,7 @@ class T(unittest.TestCase):
         subprocess.run(["patch", "-s", c.f, os.path.join(HERE, "bifrost_feed_kv.patch")], check=True)
         c.src = open(c.f).read(); tree = ast.parse(c.src); keep = []
         for n in tree.body:
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and (n.name.startswith("_kv") or n.name in ("kv_rows", "kv_moves", "source_label")): keep.append(n)
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and (n.name.startswith("_kv") or n.name in ("fetch_rows", "rows_from", "moves_from", "source_label")): keep.append(n)
             if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in ("KV_MAP", "KV_PROV", "B2_STAGES"): keep.append(n)
             if isinstance(n, ast.Try) and "Bifrost 2.0 ledger read failed" in ast.get_source_segment(c.src, n): c.tr = n
         c.keep = ast.Module(keep, [])
@@ -23,12 +18,11 @@ class T(unittest.TestCase):
     def ns(s):
         ns = dict(asyncio=asyncio, json=json, os=os, datetime=datetime, H="/nonexistent", NC="not checked", DUBAI=datetime.timezone(datetime.timedelta(hours=4)))
         exec(compile(s.keep, "k", "exec"), ns); return ns
-    def kv(s):
-        b = FakeKV()
-        for k, st in enumerate([0, 1, 2, 3, 6, 7, 8]): run(b.put(str(100 + k), row(st, "title %d" % st)))
-        run(b.put("_keeper_prs", b'{"open":[]}')); return b
+    def raw(s):
+        d = {str(100 + k): row(st, "title %d" % st) for k, st in enumerate([0, 1, 2, 3, 6, 7, 8])}
+        d["_keeper_prs"] = b'{"open":[]}'; return d
     def test_rows_and_mapping(s):
-        n = s.ns(); r = n["kv_rows"](s.kv())
+        n = s.ns(); r = n["rows_from"](s.raw())
         s.assertEqual(sorted(r), ["100", "101", "102", "103", "104", "105", "106"]); s.assertNotIn("_keeper_prs", r)
         s.assertEqual([n["KV_MAP"][r[k]["stage"]] for k in sorted(r)], [0, 1, 2, 3, 4, 5, 6])
         s.assertEqual([x[1] for x in n["B2_STAGES"]], ["Backlog", "Ready for Build", "Build", "QA", "Ready to Merge/Rework", "Merged", "Released"])
@@ -38,26 +32,20 @@ class T(unittest.TestCase):
         s.assertIn("PROVISIONAL", s.src); s.assertIn("PROVISIONAL mapping", s.src)
         s.assertNotIn(0, n["KV_PROV"]); s.assertNotIn(7, n["KV_PROV"])
     def test_moves_time(s):
-        n = s.ns(); b = FakeKV(); run(b.put("7", row(2, "x"))); run(b.put("7", row(3, "x"))); run(b.put("7", row(4, "x"))); run(b.put("7", row(6, "x")))
-        e = run(b.history("7")); e[-1].created = _Created(1700000000)
-        b.history = lambda k: _co(e)
-        m = n["kv_moves"]({"7": {"title": "x"}}, b)
+        n = s.ns(); h = {"7": [(row(2, "x"), 1, None), (row(3, "x"), 2, None), (row(4, "x"), 3, None), (row(6, "x"), 4, 1700000000)]}
+        m = n["moves_from"]({"7": {"title": "x"}}, h)
         s.assertEqual([(x["from"], x["to"]) for x in m], [(2, 3), (3, 4)])   # KV 3 to 4 is the same display stage: no move
         s.assertEqual(m[0]["dt"], "not checked"); s.assertEqual(m[0]["t"], 0); s.assertNotEqual(m[1]["dt"], "not checked")
         s.assertIn("last 10 revisions per key", s.src)
     def test_history_cap(s):
-        b = FakeKV()
-        for i in range(15): run(b.put("1", row(i % 2)))
-        s.assertEqual(len(s.ns()["kv_moves"]({"1": {}}, b)), 9)
+        h = {"1": [(row(i % 2), i, None) for i in range(10)]}   # the KV keeps 10 revisions per key: 10 alternating stages give 9 moves
+        s.assertEqual(len(s.ns()["moves_from"]({"1": {}}, h)), 9)
     def test_kv_error_keeps_old_feed(s):
-        class Bad:
-            async def keys(self): raise RuntimeError("down")
-        n = s.ns()
-        with s.assertRaises(RuntimeError): n["kv_rows"](Bad())
         def boom(*a): raise RuntimeError("down")
-        g = dict(feed=dict(items=[], not_checked=["old"]), kv_rows=boom, H="/x"); exec(compile(ast.Module([s.tr], []), "t", "exec"), g)
+        g = dict(feed=dict(items=[], not_checked=["old"]), fetch_rows=boom, H="/x"); exec(compile(ast.Module([s.tr], []), "t", "exec"), g)
         s.assertEqual(g["feed"]["items"], []); s.assertIn("Bifrost 2.0 ledger read failed", g["feed"]["not_checked"][-1]); s.assertEqual(g["feed"]["not_checked"][0], "old")
-    def test_empty_bucket_ok(s): s.assertEqual(s.ns()["kv_rows"](FakeKV()), {})
+    def test_empty_ok(s):
+        n = s.ns(); s.assertEqual(n["rows_from"]({}), {}); s.assertEqual(n["moves_from"]({}, {}), [])
     def test_no_sqlite_and_label(s):
         s.assertNotIn("sqlite3", s.sections); s.assertNotIn("ledger.sqlite", s.sections); s.assertNotIn("import sqlite3", s.src)
         s.assertEqual(s.ns()["source_label"](), "NATS KV ITEMS (read-only)"); s.assertIn("source_label():", s.src)
