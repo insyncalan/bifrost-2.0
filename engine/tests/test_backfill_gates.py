@@ -145,10 +145,10 @@ class NotChecked(Base):
         code, rep = self.go([pr(merged=False, merge_commit_sha=None)], apply=True)
         self.assertEqual(len(self.kinds()), 6)
 
-    def test_two_merged_prs_for_one_row_are_listed_not_guessed(self):
+    def test_two_merged_prs_for_one_row_both_get_their_events(self):          # was: listed, not guessed ("more than one merged PR"); Wanda 30-11 20:56
         code, rep = self.go([pr(n=101), pr(n=102)], apply=True)
-        self.assertEqual(len(self.kinds()), 6)
-        self.assertIn("more than one", rep["tickets"]["1500"]["not_checked"][0])
+        self.assertEqual(self.kinds()[6:], ["MERGED", "MERGED"])
+        self.assertEqual(rep["tickets"]["1500"]["prs"], [101, 102])
 
     def test_a_pr_with_no_ticket_field_is_found_by_its_branch_row(self):
         p = pr(ticket=None)
@@ -226,6 +226,113 @@ class Name(Base):
                 self.read(body, owner="Parker")
                 r = json.loads(self.con.execute("SELECT body FROM event_log WHERE kind='QA_CHECK_RESULT'").fetchone()[0])
                 self.assertEqual(r["result"], "fail")
+
+HA, HB = "a" * 40, "d" * 40
+
+
+def two(**kw):
+    """PR 101 (head HA, merged 10:00) and PR 102 (head HB, merged 11:00) for row 1500."""
+    a = pr(n=101, head=HA, comments=[cm(7, "READ 101 aaaaaaaa APPROVE (Hawkeye)")], checks=[run_(9, head=HA)], merge_commit_sha="1" * 40, merged_at="2026-11-20T10:00:00Z")
+    b2 = pr(n=102, head=HB, comments=[cm(8, "READ 102 dddddddd APPROVE (Hawkeye)")], checks=[run_(10, head=HB)], merge_commit_sha="2" * 40, merged_at="2026-11-20T11:00:00Z")
+    a.update(kw.get("a", {}))
+    b2.update(kw.get("b", {}))
+    return [a, b2]
+
+
+class MultiPr(Base):
+    """Wanda 30-11 20:56: a row with several merged PRs gets one event set (MERGED, read, CI) per PR, source_ids carry the PR number."""
+
+    def sids(self):
+        return [r[0] for r in self.con.execute("SELECT source_id FROM event_log WHERE source='backfill' ORDER BY seq")]
+
+    def test_both_merged_events_with_distinct_source_ids_naming_each_pr(self):
+        code, rep = self.go(two(), apply=True)
+        self.assertEqual(code, 0, rep)
+        m = [x for x in self.sids() if ":merged:" in x]
+        self.assertEqual(len(set(m)), 2)
+        self.assertTrue(any(x.startswith("pr:101:") for x in m) and any(x.startswith("pr:102:") for x in m))
+        self.assertEqual(self.kinds()[6:].count("MERGED"), 2)
+
+    def test_each_pr_has_its_own_read_and_ci_from_its_own_head(self):
+        self.go(two(), apply=True)
+        rows = [json.loads(r[0]) for r in self.con.execute("SELECT body FROM event_log WHERE kind IN ('QA_CHECK_RESULT','CI_RESULT') ORDER BY seq")]
+        got = sorted((r["pr"], r["event"] if "event" in r else r.get("check"), r["head"], r["run_id"]) for r in rows)
+        self.assertEqual(got, [(101, "Tests", HA, 9), (101, "read", HA, 7), (102, "Tests", HB, 10), (102, "read", HB, 8)])
+
+    def test_a_read_on_pr_a_does_not_count_for_pr_b(self):
+        a, b2 = two()
+        a["comments"] = [cm(7, "READ 101 aaaaaaaa APPROVE (Hawkeye)")]
+        b2["comments"] = [cm(8, "READ 101 aaaaaaaa APPROVE (Hawkeye)")]            # PR 102 holds only a READ for PR 101's head
+        code, rep = self.go([a, b2], apply=True)
+        reads = [json.loads(r[0]) for r in self.con.execute("SELECT body FROM event_log WHERE kind='QA_CHECK_RESULT'")]
+        self.assertEqual([(r["pr"], r["head"]) for r in reads], [(101, HA)])
+        self.assertTrue(any(x.startswith("PR 102: read: not checked") for x in rep["tickets"]["1500"]["not_checked"]), rep["tickets"]["1500"]["not_checked"])
+
+    def test_events_are_in_merged_at_order_whatever_the_input_order(self):
+        a, b2 = two()
+        self.go([b2, a], apply=True)
+        self.assertEqual([x for x in self.sids() if ":merged:" in x][0][:7], "pr:101:")
+        self.assertEqual(self.kinds()[6:], ["MERGED", "QA_CHECK_RESULT", "CI_RESULT", "MERGED", "QA_CHECK_RESULT", "CI_RESULT"])
+
+    def test_same_merged_at_is_ordered_by_number(self):
+        a, b2 = two(b={"merged_at": "2026-11-20T10:00:00Z"})
+        code, rep = self.go([b2, a])
+        self.assertEqual(rep["tickets"]["1500"]["prs"], [101, 102])
+
+    def test_a_second_run_is_all_duplicate(self):
+        self.go(two(), apply=True)
+        n = len(self.kinds())
+        code, rep = self.go(two(), apply=True)
+        self.assertEqual((code, len(self.kinds()), rep["written"]["accepted"], rep["written"]["duplicate"]), (0, n, 0, 6))
+
+    def test_one_pr_without_a_read_line_is_listed_with_its_number_the_other_still_writes_its_read(self):
+        a, b2 = two()
+        b2["comments"] = []
+        code, rep = self.go([a, b2], apply=True)
+        nc = rep["tickets"]["1500"]["not_checked"]
+        self.assertTrue(any(x.startswith("PR 102: read: not checked") for x in nc), nc)
+        self.assertFalse(any(x.startswith("PR 101: read") for x in nc), nc)
+        reads = [json.loads(r[0])["pr"] for r in self.con.execute("SELECT body FROM event_log WHERE kind='QA_CHECK_RESULT'")]
+        self.assertEqual(reads, [101])
+
+    def test_every_not_checked_line_is_prefixed_with_its_pr(self):
+        a, b2 = two(a={"comments": [], "check_runs": []})
+        code, rep = self.go([a, b2])
+        nc = rep["tickets"]["1500"]["not_checked"]
+        self.assertTrue(nc and all(x.startswith(("PR 101: ", "PR 102: ")) for x in nc), nc)
+
+    def test_report_keys_for_two_prs(self):
+        code, rep = self.go(two())
+        t = rep["tickets"]["1500"]
+        self.assertEqual((t["pr"], t["prs"], t["events"]), (None, [101, 102], ["MERGED", "QA_CHECK_RESULT", "CI_RESULT"] * 2))
+
+    def test_a_single_pr_row_is_unchanged(self):
+        code, rep = self.go([FULL()])
+        t = rep["tickets"]["1500"]
+        self.assertEqual((t["pr"], t["prs"], t["events"], t["not_checked"]), (101, [101], ["MERGED", "QA_CHECK_RESULT", "CI_RESULT"], []))
+
+    def test_a_no_pr_row_is_unchanged(self):
+        code, rep = self.go([])
+        t = rep["tickets"]["1500"]
+        self.assertEqual((t["pr"], t["prs"], t["events"]), (None, [], []))
+        self.assertIn("PR none found", t["not_checked"][0])
+
+    def test_dry_run_counts_both_prs_and_writes_nothing(self):
+        code, rep = self.go(two())
+        self.assertEqual((code, rep["would_write"], rep["dry_run"]["accepted"]), (0, 6, 6))
+        self.assertEqual(len(self.kinds()), 6)
+
+    def test_the_stage_stays_5_and_events_stay_github_facts_outside_the_pipeline(self):
+        self.go(two(), apply=True)
+        self.assertEqual(ledger.load_state(self.con, "1500")["state"], "5")
+        n = self.con.execute("SELECT COUNT(*) FROM event_log WHERE source='backfill' AND outside_pipeline=1").fetchone()[0]
+        self.assertEqual(n, 6)
+
+    def test_three_prs_for_one_row_are_all_written(self):
+        three = two() + [pr(n=103, head="e" * 40, merge_commit_sha="3" * 40, merged_at="2026-11-20T12:00:00Z")]
+        code, rep = self.go(three, apply=True)
+        self.assertEqual(rep["tickets"]["1500"]["prs"], [101, 102, 103])
+        self.assertEqual(self.kinds()[6:].count("MERGED"), 3)
 
 
 class Door(Base):
