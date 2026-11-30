@@ -233,7 +233,7 @@ def main(argv=None):
     a.add_argument("--ts", type=int)
     a.add_argument("--state-dir", default="~/wo/state")
     n = a.parse_args(argv)
-    if not (n.run or n.go or n.rollback):
+    if not (n.run or n.go is not None or n.rollback):
         print(plan_text())
         return 0
     print("keeper_off: NOT CHECKED: the real adapters (tower crontab, state file, verifier) are not wired; nothing was run.")
