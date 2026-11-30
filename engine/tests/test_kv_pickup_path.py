@@ -54,7 +54,7 @@ class KvPickup(unittest.TestCase):
         self.assertIsNone(row["facts"]["five_hash"]["ready"])
         self.assertEqual(row["check"]["result"], "fail")
         self.assertTrue(any(x["check"] == "five_hash" or "hash" in x["check"] for x in row["check"]["failing"]))
-        self.assertIn("NOT CHECKED: the KV holds no event bodies", json.dumps(row))
+        self.assertIn("NOT CHECKED: the KV row has no ready_hash", json.dumps(row))
         self.assertNotIn("branch", row)
 
     def test_ready_hash_override_file_is_the_inputs_not_the_kv(self):
@@ -80,7 +80,7 @@ class KvPickup(unittest.TestCase):
 
     def test_stage_two_cannot_resume_the_head_is_not_checked(self):
         out = go(make_kvl({"1": 2}), ["1"])
-        self.assertIn("NOT CHECKED: the KV holds no event bodies", out["rows"][0]["skipped"])
+        self.assertIn("NOT CHECKED: the KV row has no entry_head", out["rows"][0]["skipped"])
 
     def test_busy_tickets_are_the_engine_stage_2_to_4_rows_of_the_kv(self):
         kvl = make_kvl({"1": 1, "2": 2, "3": 5, "4": 7})      # KV 5 -> engine 3 (provisional), KV 7 -> engine 5
@@ -100,11 +100,17 @@ class KvPickup(unittest.TestCase):
         self.assertEqual(pickup_path.kv_exit(out), 2)
 
     def test_cli_kv_says_live_kv_not_wired_and_exits_2(self):
-        out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            rc = pickup_path.main(["1", "--kv"])
+        def refuse(by, wo_dir=None):
+            raise kv_ledger.NotChecked("NOT CHECKED: live KV not reachable: test")
+        saved, kv_ledger.open_live = kv_ledger.open_live, refuse
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = pickup_path.main(["1", "--kv", "--quote", "q"])
+        finally:
+            kv_ledger.open_live = saved
         self.assertEqual(rc, 2)
-        self.assertIn("NOT CHECKED: live KV not wired in this tool, run by the owner", out.getvalue() + err.getvalue())
+        self.assertIn("NOT CHECKED: live KV not reachable", out.getvalue() + err.getvalue())
 
 
 if __name__ == "__main__":
