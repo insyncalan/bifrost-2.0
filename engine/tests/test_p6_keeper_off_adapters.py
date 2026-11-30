@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -149,6 +150,16 @@ class Adapters(unittest.TestCase):
             self.assertEqual(r.calls, [])
             self.assertEqual(f.writes, [])
         self.assertEqual(cli(["--run"])[0], 2)  # no --expect/--ts
+
+    def test_real_fs_write_new_never_overwrites_an_existing_file(self):
+        # Romanoff 01:08 (open(path, "x") changed to "w" passed all tests): the real RealFs, a real temp dir, no fake.
+        with tempfile.TemporaryDirectory() as d:
+            fs = ke.RealFs(d)
+            path = d + "/keeper-cron-1.txt"
+            fs.write_new(path, "first")
+            with self.assertRaises(FileExistsError):
+                fs.write_new(path, "second")
+            self.assertEqual(Path(path).read_text(), "first")
 
     def test_no_write_outside_state_dir_and_no_apply(self):
         env, r, f = make()

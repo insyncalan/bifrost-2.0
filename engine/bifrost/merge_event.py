@@ -6,6 +6,7 @@ events: [{pr, sha, merged_by, ts, outside_pipeline, title|None}] (the shape coll
 The ticket is the ticket FIELD of the facts; a hand merge with no field reads it from the squash title "Row N: ..." (ruling 15:46); the branch name is never read.
 done: {(ticket, sha)} already written. The write item is the ledger envelope (source "github", source_id "pr:N:merged:<sha>", the collector's id, so a queued and a hand path of one PR are one event).
 -> {"shadow", "writes", "events": [envelope], "checked": [(ticket, sha)], "skipped": [{ticket, why}], "not_checked": [{ticket, why}], "hand_not_checked": n}"""
+import datetime
 import json
 import re
 from pathlib import Path
@@ -204,6 +205,30 @@ def ledger_stage_of(con):
         r = con.execute("SELECT stage, sub_state FROM ticket_state WHERE ticket = ?", (str(ticket),)).fetchone()
         return "none" if r is None else "4R" if r["sub_state"] == "Rework" else str(r["stage"])
     return stage
+
+
+# ---- stage 2: read the collector's MERGED event (collector._ev shape), then drive_merge_events
+
+def event_of_collector(c):
+    """A collector MERGED event -> the drive_merge_events input. A time that cannot be read gives ts None (NOT CHECKED, nothing guessed); the title is not in the collector event."""
+    try:
+        ts = int(datetime.datetime.fromisoformat(c["time"]).timestamp())
+    except Exception:
+        ts = None
+    return {"pr": c.get("pr"), "sha": c.get("evidence"), "merged_by": c.get("actor"), "ts": ts, "outside_pipeline": c.get("outside_pipeline") is True, "title": None, "ticket": c.get("ticket")}
+
+
+def drive_collector_merges(col_events, live=False, write=None, done=(), facts_of=None):
+    """col_events: collector events; only name 'MERGED' from source 'github' is read, the rest are counted in "ignored". The ticket is the event's own ticket field (facts_of(ev) may give fuller approvals). Report of drive_merge_events plus "ignored"."""
+    evs, ignored = [], 0
+    for c in col_events:
+        if isinstance(c, dict) and c.get("name") == "MERGED" and c.get("source") == "github":
+            evs.append(event_of_collector(c))
+        else:
+            ignored += 1
+    rep = drive_merge_events(evs, facts_of or (lambda ev: {"ticket": ev.get("ticket")}), live, write, done)
+    rep["ignored"] = ignored
+    return rep
 
 
 # ---- AP4, AP5: a merged ticket still at stage 2 or 4 after the threshold
