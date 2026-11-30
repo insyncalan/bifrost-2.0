@@ -6,7 +6,7 @@ A fact that was not gathered fails its check as "not checked": never a pass. Nam
     python3 -m bifrost.exit_check <facts.json> [--repo CLONE]      exit 0 pass, 1 fail, 2 could not run; prints {"result", "failing"} as JSON
 
 --repo reads tests_changed from git (merge base of facts.base_sha and head, to head) and replaces a tests_changed in the file.
-LIMIT: two classes holding one test name in a file collapse to one entry; async tests are not walked; a renamed file counts all its tests as new; the same test name in another file is told apart by its path only."""
+LIMIT: two classes holding one test name in a file collapse to one entry (and a method moved between classes unchanged is not named); a change only in a helper, a base class or a module constant names nothing; the same test name in another file is told apart by its path only."""
 import ast
 import json
 import re
@@ -31,26 +31,30 @@ def _ref(x):
     return x
 
 
-def tests_changed(repo, base, head):
-    """Test functions added or changed under engine/tests between the merge base and the head -> sorted ["tests/<file>.py::<name>"]."""
+def tests_changed(repo, base, head, roots=("engine/tests", "tests")):
+    """Test functions added or changed under a tests folder between the merge base and the head -> sorted ["tests/<file>.py::<name>"].
+    roots: bifrost keeps its tests in engine/tests, clark in tests/ (flat). A renamed file is compared with its old path (git -M); async tests and tests in a class count."""
     base, head = _ref(base), _ref(head)
     mb = _git(repo, "merge-base", base, head)[1]
     out = set()
-    for line in _git(repo, "diff", "--name-only", mb, head, "--", "engine/tests")[1].splitlines():
-        if not line.endswith(".py"):
+    for row in _git(repo, "diff", "--name-status", "-M", mb, head, "--", *roots)[1].splitlines():
+        parts = row.split("\t")
+        line, was = parts[-1], parts[1]
+        if not line.endswith(".py") or parts[0][0] not in "AMR":
             continue
 
-        def funcs(ref):
-            code, src = _git(repo, "show", f"{ref}:{line}", ok=(0, 128))
+        def funcs(ref, path):
+            code, src = _git(repo, "show", f"{ref}:{path}", ok=(0, 128))
             if code or not src:
                 return {}
             try:
                 tree = ast.parse(src)
             except SyntaxError:
                 return {}
-            return {n.name: ast.get_source_segment(src, n) for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name.startswith("test")}
-        before, after = funcs(mb), funcs(head)
-        out |= {f"{line[len('engine/'):]}::{n}" for n, body in after.items() if before.get(n) != body}
+            return {n.name: ast.get_source_segment(src, n) for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test")}
+        before, after = funcs(mb, was), funcs(head, line)
+        pre = line[len("engine/"):] if line.startswith("engine/") else line
+        out |= {f"{pre}::{n}" for n, body in after.items() if before.get(n) != body}
     return sorted(out)
 
 
