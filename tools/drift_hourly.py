@@ -51,7 +51,7 @@ def main(argv=None, read_board=None, clock=None):
     print("drift_hourly %s board=%s diffs=%d stale=%d alerts=%d not_checked=%d" % (stamp, out["board"].replace(" ", "_"), len(out["diffs"]), len(out["stale"]), len(out["alerts"]), len(out["not_checked"])))
     for al in out["alerts"]:
         print("ALERT to=%s %s" % (",".join(al["to"]), al["why"]))
-    return 1 if out["alerts"] else 0
+    return 1 if out["alerts"] else 2 if out["board"] != "checked" else 0      # a board that was not checked is never exit 0
 
 
 if __name__ == "__main__":

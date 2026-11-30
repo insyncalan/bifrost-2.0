@@ -307,6 +307,10 @@ class HourlyToolSurvivors(unittest.TestCase):
         code, text = self.run_main(["--db", self.db], read_board=lambda t: [], clock=lambda: 100)
         self.assertEqual(text, "drift_hourly %s board=not_checked diffs=0 stale=0 alerts=0 not_checked=2\n" % self.stamp(100))
 
+    def test_a_board_that_is_not_a_dict_exits_2_not_checked_never_0(self):
+        code, text = self.run_main(["--db", self.db], read_board=lambda t: [], clock=lambda: 100)
+        self.assertEqual(code, 2)
+
     def test_a_clean_run_prints_one_line_only(self):
         self.write_board()
         code, text = self.run_main(["--db", self.db, "--board-json", self.board], clock=lambda: 100)
