@@ -76,9 +76,31 @@ NC_OPEN_PRS = "NOT CHECKED: open pull requests not read: file_clash covers stage
 KV_NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # kept for the older tests
 
 
-def gather(con, ticket, head, pickup, data, kv=None):
+def queue_rows(con, ticket, head, pickup, data, own, kv=None):
+    """The `queue_rows` fact (None, the old `queue_top` alone, without a queue list or when the ticket is not in it): the facts of the queue rows ahead of `ticket`, each built by gather() itself and given the ticket's pickup and head.
+    A row past stage 1 (or already planned in this run, --kv) is left out. A row whose KV key failed to read is a bare {ticket}: every gate of it is NOT CHECKED, so the top is undecided, never a pass and never skipped.
+    COST: no GitHub and no network (the tool never calls it); a built row is in-memory work on the input files and the one KV/ledger read (sqlite: a stage read and one busy query per row); the walk is bounded by the rows AHEAD of
+    the ticket and stops at the first row that passes its other gates or cannot be read (later rows are never built)."""
+    done, failed = (kv.get("passed", ()), kv.get("failed", ())) if kv else ((), ())
+
+    def gone(x):
+        if x in done:
+            return True
+        if x in failed:
+            return False
+        return (kv_plan.row_stage(kv["rows"].get(x))[0] if kv else stage_of(con, x)) not in (None, 1)
+
+    def build(x):
+        if x in failed:
+            return {"ticket": x, "head": head, "pickup": pickup}
+        return gather(con, x, head, pickup, data, kv=kv, _row=True)
+    return entry_check.collect_queue_rows(data.get("queue"), ticket, own, build, gone)
+
+
+def gather(con, ticket, head, pickup, data, kv=None, _row=False):
     """The facts.json of one row. A fact whose input was not given is None: the entry check then fails it as 'not checked'.
-    kv (the --kv path) = {"rows": {ticket: KV row}, "top": queue top}: the stages, the busy tickets and the Ready hash come from the rows, no sqlite."""
+    kv (the --kv path) = {"rows": {ticket: KV row}, "top": queue top, "passed": [...], "failed": [...]}: the stages, the busy tickets and the Ready hash come from the rows, no sqlite.
+    _row: a queue row ahead of the ticket (queue_rows does not nest)."""
     q, files = data.get("queue"), data.get("files")
     top = None
     if kv:
@@ -109,11 +131,15 @@ def gather(con, ticket, head, pickup, data, kv=None):
         lint = {"pass": ok, "codes": codes}
         tests = [m.group(1) for m in (TESTNAME.search(ln) for ln in (section_lines(body) or [])) if m]
     already = sorted(set(adds) & set(on_main)) if isinstance(adds, list) and isinstance(on_main, list) else None
-    return {**extra, "lint": lint, "stamp": stamp, "tests": tests, "already_on_main": already,
+    facts = {**extra, "lint": lint, "stamp": stamp, "tests": tests, "already_on_main": already,
             "ticket": ticket, "head": head, "pickup": pickup, "queue_top": top, "depends_on": _get(deps, ticket), "files": _get(files, ticket), "busy": busy,
             "claim": {"owners": own} if own is not None else None,
             "five_hash": {"now": five_items_hash(body) if isinstance(body, str) else None,
                           "ready": _get(ready, ticket) or (kv_plan.row_field(kv["rows"].get(ticket), "ready_hash") if kv else ledger_ready_hash(con, ticket))}}
+    rows = None if _row else queue_rows(con, ticket, head, pickup, data, dict(facts), kv)
+    if rows is not None:
+        facts["queue_rows"] = rows
+    return facts
 
 
 def one_kv(rows, ticket, head, pickup, data, passed=(), failed=()):
@@ -123,7 +149,7 @@ def one_kv(rows, ticket, head, pickup, data, passed=(), failed=()):
     s = kv_plan.row_stage(r)[0]
     check = None
     if s == 1:
-        kv = {"rows": rows, "top": kv_plan.queue_top(rows, data.get("queue"), passed, failed)}
+        kv = {"rows": rows, "top": kv_plan.queue_top(rows, data.get("queue"), passed, failed), "passed": frozenset(passed), "failed": frozenset(failed)}
         qnote = kv_plan.queue_top_note(rows, data.get("queue"), passed, failed)
         facts = gather(None, ticket, head, pickup, data, kv=kv)
         row["facts"] = facts
