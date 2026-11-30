@@ -6,6 +6,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 from bifrost import kv_pickup_plan as kp  # noqa: E402
+from bifrost.pickup import reentry_queue  # noqa: E402
 
 PASS = {"result": "pass", "reason": None, "failing": []}
 FAIL = {"result": "fail", "reason": "blocked", "failing": [{"check": "five_hash", "why": "changed since Ready"}]}
@@ -81,6 +82,39 @@ class Plan(unittest.TestCase):
         self.assertEqual(kp.queue_top(rows, ["3", "1", "2"]), "1")      # 3 is in stage 2
         self.assertEqual(kp.queue_top(rows, ["3", "1", "2"], passed=("1",)), "2")      # row 1 was planned: it does not hold the top
         self.assertIsNone(kp.queue_top(rows, None))
+
+
+class OrderLimitReport(unittest.TestCase):
+    def test_order_equals_pickup_reentry_queue(self):
+        stopped, queue = [("S2", 300), ("S1", 100)], ["R1", "S2", "R2", "S1"]
+        want = reentry_queue(stopped, queue)
+        self.assertEqual(kp.order(list(want), queue, stopped), want)
+        self.assertEqual(kp.order(["R2", "S1", "R1", "S2"], queue, stopped), want)      # the input order does not matter for queued tickets
+        self.assertEqual(kp.order(["9", "R2", "R1"], queue, []), ["R1", "R2", "9"])      # not in the queue: after, as given
+        self.assertEqual(kp.plan({}, want, {}, queue=queue, stopped=stopped)["order"], want)
+
+    def test_failed_row_one_then_rows_two_and_three_in_queue_order(self):
+        rows = {t: row(1) for t in "123"}
+        got = kp.plan(rows, ["3", "2", "1"], {"1": FAIL, "2": PASS, "3": PASS}, queue=["1", "2", "3"])
+        self.assertEqual(got["picked"], ["2", "3"])
+        self.assertEqual([s["ticket"] for s in got["skipped"]], ["1"])
+        self.assertEqual(got["skipped_lines"], ["skipped 1: " + got["skipped"][0]["reason"]])
+        self.assertEqual(got["exit"], 0)
+
+    def test_limit_a_failed_row_does_not_use_a_slot(self):
+        rows = {t: row(1) for t in "1234"}
+        checks = {"1": FAIL, "2": PASS, "3": PASS, "4": PASS}
+        got = kp.plan(rows, list("1234"), checks, queue=list("1234"), limit=2)
+        self.assertEqual(got["picked"], ["2", "3"])
+        self.assertEqual([s["ticket"] for s in got["skipped"]], ["1", "4"])
+        self.assertIn("no free slot", got["skipped"][1]["reason"])
+
+    def test_every_row_failing_picks_nothing_lists_every_reason_and_exits_2(self):
+        rows = {"1": row(1), "2": {"stage": 1}, "3": row(1, ready_hash="")}
+        got = kp.plan(rows, ["1", "2", "3", "4"], {"1": FAIL, "2": FAIL}, queue=list("1234"))
+        self.assertEqual((got["picked"], got["resumed"], got["exit"]), ([], [], 2))
+        self.assertEqual([s["ticket"] for s in got["skipped"]], ["1", "2", "3", "4"])
+        self.assertEqual(len(got["skipped_lines"]), 4)
 
 
 if __name__ == "__main__":

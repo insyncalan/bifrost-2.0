@@ -165,5 +165,29 @@ class OpenLive(unittest.TestCase):
         self.assertIn("did not import", str(c.exception))
 
 
+class FailedVsMissing(unittest.TestCase):
+    def test_classify_read_error(self):
+        class KeyNotFoundError(Exception):
+            pass
+
+        class KeyDeletedError(KeyNotFoundError):
+            pass
+
+        class NoKeysError(Exception):
+            pass
+
+        class BucketNotFound(Exception):
+            pass
+        for e in (KeyNotFoundError(), KeyDeletedError(), NoKeysError(), BucketNotFound()):
+            self.assertEqual(kv_ledger.classify_read_error(e), "missing", type(e).__name__)
+        for e in (TimeoutError(), ConnectionError("x"), ValueError("bad json"), RuntimeError()):
+            self.assertEqual(kv_ledger.classify_read_error(e), "failed", type(e).__name__)
+
+    def test_failed_lines(self):
+        self.assertEqual(kv_ledger.failed_lines({"12": "TimeoutError", "9": "ValueError"}),
+                         ["NOT CHECKED: read of ticket 9 failed: ValueError", "NOT CHECKED: read of ticket 12 failed: TimeoutError"])
+        self.assertEqual(kv_ledger.failed_lines(None), [])
+
+
 if __name__ == "__main__":
     unittest.main()

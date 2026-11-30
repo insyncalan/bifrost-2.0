@@ -6,7 +6,7 @@ checks {ticket: entry check result dict {"result": "pass"|"fail", "failing": [..
 
 A ticket that fails, is skipped or is not checked is SKIPPED with its reason and the plan goes on with the next one: one bad row never blocks the queue.
 """
-from bifrost import kv_ledger
+from bifrost import kv_ledger, pickup
 
 NC_READY = "NOT CHECKED: the KV row has no ready_hash"
 NC_HEAD = "NOT CHECKED: the KV row has no entry_head"
@@ -28,11 +28,23 @@ def row_field(row, name):
     return v if v not in (None, "") else None
 
 
-def order(tickets, queue):
-    """The tickets in queue order (rank in `queue`); a ticket not in the queue goes after, in the order given."""
-    rank = {str(t): i for i, t in enumerate(queue or [])}
-    ts = [str(t) for t in tickets]
-    return sorted(ts, key=lambda t: (rank.get(t, len(rank)), ts.index(t)))
+def order(tickets, queue, stopped=()):
+    """The tickets in the order of pickup.reentry_queue(stopped, queue) (stopped tickets first, then the queue; the one order of the pickup); a ticket outside it goes after, in the order given."""
+    ts = list(dict.fromkeys(str(t) for t in tickets))
+    full = pickup.reentry_queue([(str(t), w) for t, w in stopped], [str(q) for q in (queue or [])])
+    want = set(ts)
+    ranked = [t for t in dict.fromkeys(full) if t in want]
+    return ranked + [t for t in ts if t not in set(ranked)]
+
+
+def over_limit(picked, limit):
+    """True when `picked` already fills the free slots (limit None = no limit). A skipped row never used a slot."""
+    return limit is not None and picked >= limit
+
+
+def skip_lines(skipped):
+    """One line per skipped row: 'skipped <ticket>: <reason>'."""
+    return ["skipped %s: %s" % (s["ticket"], s["reason"]) for s in skipped]
 
 
 def queue_top(rows, queue, passed=()):
@@ -93,13 +105,15 @@ def plan_row(ticket, row, check, hashes_ok_note=None):
     return out
 
 
-def plan(rows, tickets, checks, queue=None, overrides=None):
+def plan(rows, tickets, checks, queue=None, overrides=None, limit=None, stopped=()):
     """-> {"order": [tickets in queue order], "picked": [...], "resumed": [...], "skipped": [{ticket, reason}], "rows": [plan_row...]}.
     overrides: {ticket: hash} explicit ready hashes from the inputs (they count as the ready hash of the row for the 'not checked' note)."""
     overrides = overrides or {}
-    out = {"order": order(tickets, queue), "picked": [], "resumed": [], "skipped": [], "rows": []}
+    out = {"order": order(tickets, queue, stopped), "picked": [], "resumed": [], "skipped": [], "rows": []}
     for t in out["order"]:
         r = plan_row(t, rows.get(t), (checks or {}).get(t), hashes_ok_note=overrides.get(t))
+        if r["action"] == "pick" and over_limit(len(out["picked"]), limit):
+            r.update(action="skip", reason="not picked: no free slot (limit %s)" % limit)
         out["rows"].append(r)
         if r["action"] == "pick":
             out["picked"].append(t)
@@ -107,4 +121,6 @@ def plan(rows, tickets, checks, queue=None, overrides=None):
             out["resumed"].append(t)
         else:
             out["skipped"].append({"ticket": t, "reason": r["reason"]})
+    out["skipped_lines"] = skip_lines(out["skipped"])
+    out["exit"] = 2 if out["rows"] and not (out["picked"] or out["resumed"]) else 0
     return out
