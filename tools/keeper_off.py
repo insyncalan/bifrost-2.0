@@ -9,8 +9,14 @@ drift_check->{not_checked}, shadow_daily->{exit}, move_test_ticket->{from, to}, 
 import argparse
 import hashlib
 import json
+import re
 import sys
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+from bifrost import kv_ledger  # noqa: E402
+
+REFUSAL_KV_DB = kv_ledger.REFUSAL
 STEPS = {
     "A": "Blockers W9-4a, W9-4b, W9-4c, W9-4i are on origin/main (git log origin/main --oneline)",
     "B": "Keeper cron lines saved under the state folder with their md5 beside them (never overwritten)",
@@ -95,7 +101,30 @@ def _cut_args(c):
     return [c["rows"], "--ts", str(c["ts"]), "--expect", str(c["expect"]), "--db", c["db"]]
 
 
+def _kv_args(c):
+    return [c["rows"], "--ts", str(c["ts"]), "--expect", str(c["expect"]), "--kv"]
+
+
+def _d_kv(env, c):
+    """Step D on the KV ledger: bifrost.cutover --kv, dry. Exit 0 = ok, 1 = a ticket refused, 2 = not checked; the count is read from its last line."""
+    args = _kv_args(c)
+    cmd = "python3 -m bifrost.cutover " + " ".join(args)
+    code, out = env.cutover_kv(args)
+    last = [ln for ln in out.splitlines() if ln.strip()][-1:] or [""]
+    m = re.match(r"dry run: (\d+) moved, (\d+) already at 0, (\d+) not checked, (\d+) refused$", last[0])
+    if code == 1:
+        return _r("refused", f"exit 1, output {out!r}", cmd)
+    if code != 0 or not m:
+        return _r("not_checked", f"exit {code}, output {out!r}, expect {c['expect']}", cmd)
+    n = int(m.group(1)) + int(m.group(2))
+    if n != c["expect"] or int(m.group(3)) or int(m.group(4)):
+        return _r("not_checked", f"exit 0, output {out!r}, expect {c['expect']}", cmd)
+    return _r("ok", f"exit 0, count {n} = expect {c['expect']}", cmd)
+
+
 def _d(env, c):
+    if c.get("kv"):
+        return _d_kv(env, c)
     args = _cut_args(c)
     cmd = "python3 -m bifrost.cutover " + " ".join(args)
     code, out = env.cutover(args)
@@ -158,11 +187,11 @@ def _h(env, c):
 FUNCS = {"A": _a, "B": _b, "C": _c, "D": _d, "E": _e, "F": _f, "G": _g, "H": _h}
 
 
-def _context(state_dir, expect, ts, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-saved"):
-    return {"state_dir": state_dir, "expect": expect, "ts": ts, "rows": rows, "db": db, "cron_base": cron_base}
+def _context(state_dir, expect, ts, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-saved", kv=False):
+    return {"kv": kv, "state_dir": state_dir, "expect": expect, "ts": ts, "rows": rows, "db": db, "cron_base": cron_base}
 
 
-def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-saved"):
+def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-saved", kv=False):
     """Run one step, record its result (time in Dubai) and return it. An error is recorded not_checked."""
     rec = env.load_record()
     if step in "EFGH":
@@ -176,7 +205,7 @@ def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="le
         res = None
     if res is None:
         try:
-            res = FUNCS[step](env, _context(state_dir, expect, ts, rows, db, cron_base))
+            res = FUNCS[step](env, _context(state_dir, expect, ts, rows, db, cron_base, kv))
         except Exception as e:  # noqa: BLE001 - any failure is "not checked", never "no change"
             res = _r("not_checked", f"{type(e).__name__}: {e}", STEPS[step])
     res["time"] = env.now()
@@ -185,7 +214,7 @@ def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="le
     return res
 
 
-def run(env, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-saved"):
+def run(env, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-saved", kv=False):
     """Steps A to H in order. Skips steps already recorded ok. Stops at the first step that is not ok, and before E without the go text."""
     for step in "ABCDEFGH":
         st = env.load_record().get(step, {}).get("status")
@@ -195,7 +224,7 @@ def run(env, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite
             return {"stopped_at": step, "record": env.load_record()}
         if step in "EFGH" and not (go or "").strip():
             return {"stopped_at": step, "record": env.load_record(), "why": "no --go text: nothing past step D"}
-        if run_step(env, step, state_dir, expect, ts, go, rows, db, cron_base)["status"] != "ok":
+        if run_step(env, step, state_dir, expect, ts, go, rows, db, cron_base, kv)["status"] != "ok":
             return {"stopped_at": step, "record": env.load_record()}
     return {"stopped_at": None, "record": env.load_record()}
 
@@ -238,10 +267,14 @@ def main(argv=None, env_factory=None):
     a.add_argument("--ts", type=int)
     a.add_argument("--state-dir", default="~/wo/state")
     a.add_argument("--rows", default="rows.json")
-    a.add_argument("--db", default="ledger.sqlite")
+    a.add_argument("--db", default=None, help="the sqlite ledger for step D (default ledger.sqlite); refused with --kv")
+    a.add_argument("--kv", action="store_true", help="step D checks the KV ledger (bifrost.cutover --kv, dry) instead of the sqlite file")
     a.add_argument("--repo", default=".", help="git repo for step A")
     a.add_argument("--engine-dir", default="engine", help="cwd for the cutover dry run (step D)")
     n = a.parse_args(argv)
+    if n.kv and n.db:
+        print(REFUSAL_KV_DB, file=sys.stderr)
+        return 2
     if not (n.run or n.go is not None or n.rollback or n.expect is not None or n.ts is not None):
         print(plan_text())
         return 0
@@ -253,7 +286,7 @@ def main(argv=None, env_factory=None):
         return 2
     try:
         env = (env_factory or real_env_factory)(n)
-        res = run(env, n.state_dir, n.expect, n.ts, rows=n.rows, db=n.db, cron_base=f"keeper-cron-{n.ts}")
+        res = run(env, n.state_dir, n.expect, n.ts, rows=n.rows, db=n.db or "ledger.sqlite", kv=n.kv, cron_base=f"keeper-cron-{n.ts}")
     except Exception as e:  # noqa: BLE001
         print(f"keeper_off: NOT CHECKED: {type(e).__name__}: {e}")
         return 2
