@@ -86,6 +86,29 @@ class Shadow(unittest.TestCase):
             out = s.drive_start(TK, fo, live=True, start=got.append)
             self.assertEqual((out["starts"], got, len(out["not_checked"])), (0, [], 1))
 
+    def test_a_missing_verdict_heads_is_not_checked_never_a_default(self):
+        for bad in (None, "x", 0, {"a": 1}):
+            f = facts(verdict_heads=bad)
+            out = s.drive_start(TK, lambda t, f=f: f)
+            self.assertEqual((len(out["items"]), len(out["not_checked"])), (0, 1), bad)
+        f = facts()
+        del f["verdict_heads"]
+        out = s.drive_start(TK, lambda t: f)
+        self.assertEqual((len(out["items"]), len(out["not_checked"])), (0, 1))
+        for ok in ([], (), {H2}, frozenset()):
+            self.assertEqual(len(s.drive_start(TK, lambda t, ok=ok: facts(verdict_heads=ok))["items"]), 1, ok)
+
+    def test_a_missing_facts_verdict_is_not_checked_never_a_default(self):
+        for bad in (None, "yes", 1, 0, []):
+            f = facts(facts_verdict=bad)
+            out = s.drive_start(TK, lambda t, f=f: f)
+            self.assertEqual((len(out["items"]), len(out["not_checked"])), (0, 1), bad)
+        f = facts()
+        del f["facts_verdict"]
+        out = s.drive_start(TK, lambda t: f)
+        self.assertEqual((len(out["items"]), len(out["not_checked"])), (0, 1))
+        self.assertEqual(s.drive_start(TK, lambda t: facts(facts_verdict=True))["items"][0]["clear"], ["facts/local-" + H1[:8]])
+
 
 if __name__ == "__main__":
     unittest.main()

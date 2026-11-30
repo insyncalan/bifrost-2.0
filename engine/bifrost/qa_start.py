@@ -51,12 +51,18 @@ def drive_start(tickets, facts_of, live=False, start=None, done=()):
             nc(tk, "the head or base is not a full sha, no start")
             continue
         verdicts = f.get("verdict_heads")
-        if head in (verdicts if isinstance(verdicts, (list, tuple, set, frozenset)) else ()):
+        if not isinstance(verdicts, (list, tuple, set, frozenset)):
+            nc(tk, "verdict_heads was not read, no start decided")
+            continue
+        if not isinstance(f.get("facts_verdict"), bool):
+            nc(tk, "facts_verdict was not read, no start decided")
+            continue
+        if head in verdicts:
             continue                                                 # this head has its verdict
         if (tk, head) in seen:
             continue                                                 # this head was started already
         seen.add((tk, head))
-        clear = ["facts/local-" + head[:8]] if f.get("facts_verdict") is True else []
+        clear = ["facts/local-" + head[:8]] if f["facts_verdict"] else []
         item = {"ticket": tk, "repo": repo, "head": head, "base": base, "clear": clear,
                 "command": [SCRIPT, "--repo", repo, "--head", head, "--base", base]}
         if live:
