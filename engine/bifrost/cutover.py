@@ -10,7 +10,7 @@ import os
 import sqlite3
 import sys
 
-from . import db, ledger
+from . import db, kv_ledger, ledger
 
 
 def _envelope(row, ts):
@@ -58,6 +58,42 @@ def run(con, rows, ts):
     return out
 
 
+def run_kv(kvl, rows, ts=None, apply=False, expect=None):
+    """--kv: the cutover's one stage move, a ticket at 0 Backlog (KV stage 0), on a kv_ledger.KVLedger through KVLedger.move only. -> (exit code, lines).
+    The list is checked first (check(None, ...)); nothing is written if it is bad. Dry by default: each move is described (ticket, from KV stage, to KV stage).
+    A ticket with no KV row is NOT CHECKED (this tool creates no rows). TICKET_CREATED title and old_merged are events, NOT in the KV: not written, not invented."""
+    bad = check(None, rows, expect)
+    if bad:
+        return 2, ["problem: %s" % b for b in bad]
+    lines, moved, same, nc, refused = [], 0, 0, 0, 0
+    for r in rows:
+        t = str(r["ticket"]).strip()
+        try:
+            m = kvl.move(t, 0, "cutover", "cutover to 0 Backlog", apply=apply)
+        except kv_ledger.NotChecked as e:
+            nc += 1
+            lines.append("NOT CHECKED: %s: %s, nothing written" % (t, e))
+            continue
+        except Exception as e:
+            guard_refusal = getattr(kvl.guard, "DirectWriteRefused", ())
+            if guard_refusal and isinstance(e, guard_refusal):
+                refused += 1
+                lines.append("%s: REFUSED by the guard: %s (nothing written)" % (t, e))
+            else:
+                nc += 1
+                lines.append("NOT CHECKED: %s: the write failed: %s: %s" % (t, type(e).__name__, e))
+            continue
+        if m["frm"] == m["to"]:
+            same += 1
+            lines.append("%s already at KV stage %s: nothing to do" % (t, m["to"]))
+        else:
+            moved += 1
+            lines.append("%s %s: KV stage %s -> %s" % ("applied" if m["applied"] else "would move", t, m["frm"], m["to"]))
+    lines.append("NOT CHECKED: title and old_merged are events, not in the KV; no row is created by this tool")
+    lines.append("%s: %d moved, %d already at 0, %d not checked, %d refused" % ("applied" if apply else "dry run", moved, same, nc, refused))
+    return (1 if refused or nc else 0), lines
+
+
 def _read_only(path):
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
@@ -72,6 +108,10 @@ def main(argv=None):
     a.add_argument("--db")
     a.add_argument("--ts", type=int, required=True)
     a.add_argument("--expect", type=int)
+    a.add_argument("--kv", action="store_true", help="the stage move on the KV ledger: not wired to the live bucket in this tool (NOT CHECKED, exit 2); run_kv(kvl, ...) takes the ledger as a parameter")
+    if "--kv" in (sys.argv[1:] if argv is None else argv):
+        print(kv_ledger.NOT_WIRED, file=sys.stderr)
+        return 2
     n = a.parse_args(argv)
     if n.apply and not n.db:
         sys.exit("--apply needs --db")

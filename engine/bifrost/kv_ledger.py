@@ -13,6 +13,7 @@ import asyncio
 import json
 
 ENGINE_TO_KV = {0: 0, 1: 1, 2: 2, 5: 7, 6: 8}
+NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # the CLI --kv message of the tools that take a KVLedger from a function parameter only
 PENDING_RULING = ("3", "4", "4R")                 # engine stages with no KV stage yet (Wanda)
 KV_TO_ENGINE = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 3, 6: 4, 7: 5, 8: 6}      # 3, 4, 5 -> 3 and 6 -> 4 are PROVISIONAL
 PROVISIONAL_KV = (3, 4, 5, 6)

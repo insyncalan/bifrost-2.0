@@ -17,7 +17,7 @@ import json
 import sqlite3
 import sys
 
-from . import db, ledger, ready
+from . import db, kv_ledger, ledger, ready
 
 PLAN_REPO = "insyncalan/clark-plan"      # the same filter as tools/shadow_daily.py: only an Issue of the plan repo is a ticket
 
@@ -141,6 +141,58 @@ def run(con, moves, ts, bodies=None):
     return out
 
 
+def plan_kv(kvl, items, prs, bodies, skip=(), lint=None, old_merged=()):
+    """--kv plan: as plan(), the ticket's stage read from the KV row (KV stage 0 = at Backlog). -> (moves, kept, refused, missing); missing = board tickets with no KV row.
+    old_merged is an event field, NOT in the KV: only the set the caller passes is honoured. The READY_CHECK_PASSED body hash is not written to the KV, so NO_HASH does not apply."""
+    moves, kept, refused, missing = [], [], [], []
+    rows = kvl.rows()
+    for t in sorted(set(rows) | set(items)):
+        if t not in rows:
+            missing.append(t)
+            continue
+        stage = kvl.kv_stage(t)
+        if stage != 0:
+            refused.append((t, "the ticket is at KV stage %s, not 0 Backlog" % stage))
+        elif t in skip:
+            kept.append((t, "skipped by --skip: stays at Backlog"))
+        elif t in old_merged:
+            kept.append((t, "old_merged: stays at Backlog (ruled 28-11)"))
+        elif t not in items:
+            kept.append((t, "no row on the board read"))
+        else:
+            status = items[t].get("status") or ""
+            to, why = target(t, status, prs, bodies, lint)
+            (moves.append((t, to, status)) if to else kept.append((t, why)))
+    return moves, kept, refused, missing
+
+
+def run_kv(kvl, items, prs=None, bodies=None, skip=(), lint=None, apply=False, old_merged=()):
+    """--kv: put the tickets at their true stage on a kv_ledger.KVLedger through KVLedger.move only. -> (exit code, report dict).
+    Dry by default (apply False writes nothing): moves = [{ticket, from, to}] as described. Engine stages 3, 4 have no KV stage: listed in not_checked, nothing written for that ticket. A guard refusal is listed in refused and never bypassed.
+    Not in the KV, so NOT CHECKED and not written: READY_CHECK_PASSED bodies and hashes, old_merged (unless the caller passes it), the step events."""
+    prs, bodies = prs or {}, bodies or {}
+    moves, kept, not_at_backlog, missing = plan_kv(kvl, items, prs, bodies, set(skip), lint, set(old_merged))
+    out = {"moves": [], "kept": kept, "not_at_backlog": not_at_backlog, "no_kv_row": missing, "not_checked": [], "refused": [], "applied": bool(apply),
+           "note": "NOT CHECKED: READY_CHECK_PASSED bodies, hashes and old_merged are events, not in the KV"}
+    for t in missing:
+        out["not_checked"].append((t, "ticket has no row in the KV"))
+    for t, stage, status in moves:
+        try:
+            m = kvl.move(t, stage, "seed_stage", "seed stage: board status %s -> stage %s" % (status, stage), apply=apply)
+        except kv_ledger.NotChecked as e:
+            out["not_checked"].append((t, str(e)))
+            continue
+        except Exception as e:
+            guard_refusal = getattr(kvl.guard, "DirectWriteRefused", ())
+            if guard_refusal and isinstance(e, guard_refusal):
+                out["refused"].append((t, str(e)))
+            else:
+                out["not_checked"].append((t, "the write failed: %s: %s" % (type(e).__name__, e)))
+            continue
+        out["moves"].append({"ticket": t, "from": m["frm"], "to": m["to"], "applied": m["applied"]})
+    return (1 if out["refused"] or out["not_checked"] else 0), out
+
+
 def _copy(path):
     src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     mem = db.connect()
@@ -159,6 +211,10 @@ def main(argv=None):
     a.add_argument("--lint", help="board lint verdicts {ticket: {pass, codes, stamp}} made on the tower")
     a.add_argument("--skip", default="", help="tickets to leave at Backlog, comma separated")
     a.add_argument("--apply", action="store_true")
+    a.add_argument("--kv", action="store_true", help="the stage moves on the KV ledger: not wired to the live bucket in this tool (NOT CHECKED, exit 2); run_kv(kvl, ...) takes the ledger as a parameter")
+    if "--kv" in (sys.argv[1:] if argv is None else argv):
+        print(kv_ledger.NOT_WIRED, file=sys.stderr)
+        return 2
     n = a.parse_args(argv)
     try:
         items = load_items(json.load(open(n.items)))

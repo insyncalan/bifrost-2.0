@@ -1,0 +1,86 @@
+"""back_move --kv: run_kv moves one ticket on a KVLedger (FakeKV) through KVLedger.move only."""
+import contextlib
+import io
+import unittest
+
+from bifrost import back_move as bm
+from bifrost import kv_ledger
+import kvfix
+
+
+class KvBackMove(unittest.TestCase):
+    def setUp(self):
+        self.k, self.log = kvfix.make({"1": {"row": 1, "stage": 7, "title": "t"}, "2": {"row": 2, "stage": 3}}, by="back-move")
+
+    def test_dry_describes_the_move_and_writes_nothing(self):
+        code, lines = bm.run_kv(self.k, "1", "2")
+        self.assertEqual(code, 0)
+        self.assertIn("1", lines[0])
+        self.assertIn("KV stage 7 -> 2", lines[0])
+        self.assertEqual(self.k.kv_stage("1"), 7)
+        self.assertEqual(kvfix.log_lines(self.log), [])
+
+    def test_apply_moves_and_writes_one_log_line(self):
+        code, lines = bm.run_kv(self.k, "1", "1", apply=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.k.kv_stage("1"), 1)
+        self.assertEqual(self.k.get("1")[0]["title"], "t")
+        self.assertEqual(len(kvfix.log_lines(self.log)), 1)
+
+    def test_a_forward_move_needs_done_check_and_then_goes_through(self):
+        code, lines = bm.run_kv(self.k, "2", "5", apply=True)
+        self.assertEqual(code, 2)
+        self.assertIn("NOT CHECKED", lines[0])
+        self.assertEqual(self.k.kv_stage("2"), 3)
+        code, _ = bm.run_kv(self.k, "2", "5", apply=True, done_check="c1")
+        self.assertEqual((code, self.k.kv_stage("2")), (0, 7))
+        self.assertIn("c1", kvfix.log_lines(self.log)[0])
+
+    def test_engine_3_4_4R_are_not_checked_and_write_nothing(self):
+        for to in ("3", "4", "4R"):
+            code, lines = bm.run_kv(self.k, "1", to, apply=True, done_check="c")
+            self.assertEqual(code, 2)
+            self.assertIn("NOT CHECKED", lines[0])
+        self.assertEqual(self.k.kv_stage("1"), 7)
+        self.assertEqual(kvfix.log_lines(self.log), [])
+
+    def test_a_missing_row_is_not_checked_and_writes_nothing(self):
+        code, lines = bm.run_kv(self.k, "99", "1", apply=True)
+        self.assertEqual(code, 2)
+        self.assertIn("NOT CHECKED", lines[0])
+        self.assertIn("no row", lines[0])
+        self.assertEqual(kvfix.log_lines(self.log), [])
+
+    def test_already_there_writes_nothing(self):
+        code, lines = bm.run_kv(self.k, "1", "5", apply=True, done_check="c")
+        self.assertEqual((code, kvfix.log_lines(self.log)), (0, []))
+        self.assertIn("nothing to do", lines[0])
+
+    def test_a_refusal_of_the_guard_is_not_bypassed(self):
+        k, log = kvfix.make({"1": {"row": 1, "stage": 7}}, by="")
+        code, lines = bm.run_kv(k, "1", "1", apply=True)
+        self.assertEqual(code, 1)
+        self.assertIn("REFUSED", lines[0])
+        self.assertEqual(k.kv_stage("1"), 7)
+
+    def test_the_cli_with_kv_is_not_wired(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = bm.main(["--kv", "--ticket", "1", "--to", "1", "--ts", "5"])
+        self.assertEqual(code, 2)
+        self.assertEqual(err.getvalue().strip(), kv_ledger.NOT_WIRED)
+        self.assertEqual(kv_ledger.NOT_WIRED, "NOT CHECKED: live KV not wired in this tool, run by the owner")
+
+
+class SqliteUnchanged(unittest.TestCase):
+    def test_without_kv_the_db_is_still_required(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as c:
+            bm.main(["--ticket", "1", "--to", "1", "--ts", "5"])
+        self.assertEqual(c.exception.code, 2)
+
+    def test_without_kv_a_missing_db_is_not_checked(self):
+        self.assertEqual(bm.run("/nonexistent.db", 5, "1", "1")[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
