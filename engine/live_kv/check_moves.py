@@ -3,13 +3,13 @@
 Run on the tower with the tower python, as the owner:   ~/wo/venv/bin/python engine/live_kv/check_moves.py
 
 run(kvl) -> [(name, ok, detail)]; ok is True, False, or None (= NOT CHECKED / NOT DONE: said, never guessed).
-Reads only, except ONE write check on the reserved key _test/step1 (not an item key: item keys are digits and are never touched here): created through ledger_guard.write(..., mode='create'), moved once through back_move.run_kv, then removed.
-If the guard refuses the delete the key is left and the result says: NOT DONE: test key _test/step1 left, the owner removes it.
+Reads only, except ONE write check on the reserved key _test/step1 (not an item key: item keys are digits and are never touched here): created through ledger_guard.write(..., mode='create') or, when an earlier run left it (title 'check_moves test key'), reset to stage 2 by write(mode='update'); moved once through back_move.run_kv, then removed with ledger_guard.remove_test_key when the module has it (tower-patch/ledger_guard_test_cleanup.patch), else NOT DONE and the key stays. A key with another title is never touched.
 The guard's log line for a non-item key goes to guard.KEYLOG (ledger-keys.log), which this reads to count lines.
 Written without NATS access: the author could not run it. Never prints a credential.
 """
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,6 +18,27 @@ from bifrost import back_move, kv_ledger  # noqa: E402
 
 KEY = "_test/step1"
 NOT_DONE_LEFT = "NOT DONE: test key %s left, the owner removes it" % KEY
+
+
+TITLE = "check_moves test key"
+NOT_DONE_NO_CLEANUP = "NOT DONE: no guarded cleanup on this ledger_guard: apply tower-patch/ledger_guard_test_cleanup.patch"
+
+
+def expected_log_fields(key, by, cmd, fields=()):
+    """The parts a guard log line must carry, as text: the cmd, the row label ('row N' for an item key, 'key K' otherwise), 'by NAME', and the changed field names. Pure."""
+    label = ("row %s" if str(key).isdigit() else "key %s") % key
+    return [cmd, label, "by %s" % by] + list(fields)
+
+
+def log_line_ok(line, key, by, cmd, fields=()):
+    """True when one guard log line (ledger_guard.line(): dubai time, cmd, label, by, desc, reason, APPLIED, rev N, tab separated) has the right cmd, row label, by, a description naming every changed field, 'APPLIED' and a numeric rev. Pure."""
+    p = (line or "").split("\t")
+    if len(p) < 8:
+        return False
+    time_, c, label, who, desc = p[0], p[1], p[2], p[3], p[4]
+    want = expected_log_fields(key, by, cmd, fields)
+    return (c == want[0] and label == want[1] and who == want[2] and p[5].startswith("reason:")
+            and all(f in desc for f in fields) and p[-2] == "APPLIED" and re.fullmatch(r"rev \d+", p[-1]) is not None)
 
 
 def _log_lines(path):
@@ -75,21 +96,32 @@ def run(kvl):
     except Exception as e:
         add("an empty by is refused", None, "NOT CHECKED: %s" % type(e).__name__)
 
-    if kvl.get(KEY) is not None:
-        add("test key is absent at the start", None, "NOT DONE: %s exists already, the owner removes it; the write checks were not run" % KEY)
-        return out
+    me = kvl.by or "check-moves"
+    have = kvl.get(KEY)
+    create = have is None
+    if have is not None:
+        if not isinstance(have[0], dict) or have[0].get("title") != TITLE:
+            add("test key is ours", None, "NOT DONE: %s exists and is not the check_moves test key (title differs), left alone; the write checks were not run" % KEY)
+            return out
+        try:
+            kvl._run(g.write(kvl.b, KEY, {"row": 0, "stage": 2, "title": TITLE}, by=me, cmd="check_moves reset", mode="update", last=have[1], reason="live check reset"))
+        except Exception as e:
+            add("the test key is reset to stage 2", False, "%s: %s" % (type(e).__name__, str(e)[:160]))
+            return out
+        add("the test key is reset to stage 2", True, "left by an earlier run")
 
     # the write check on the reserved key
     log = getattr(g, "KEYLOG", None)
     n0 = _log_lines(log) if log else None
-    try:
-        rev0 = kvl._run(g.write(kvl.b, KEY, {"row": 0, "stage": 2, "title": "check_moves test key"}, by=kvl.by or "check-moves", cmd="check_moves", mode="create", reason="live check create"))
-    except Exception as e:
-        add("a create through ledger_guard.write", False, "%s: %s" % (type(e).__name__, str(e)[:160]))
-        return out
-    n1 = _log_lines(log) if log else None
-    add("a create through ledger_guard.write writes one log line", None if n0 is None or n1 is None else (len(n1) - len(n0) == 1 and KEY in n1[-1]),
-        "NOT CHECKED: log %s not readable" % log if n0 is None or n1 is None else n1[-1][:160])
+    if create:
+        try:
+            rev0 = kvl._run(g.write(kvl.b, KEY, {"row": 0, "stage": 2, "title": TITLE}, by=me, cmd="check_moves", mode="create", reason="live check create"))
+        except Exception as e:
+            add("a create through ledger_guard.write", False, "%s: %s" % (type(e).__name__, str(e)[:160]))
+            return out
+        n1 = _log_lines(log) if log else None
+        add("a create through ledger_guard.write writes one log line", None if n0 is None or n1 is None else (len(n1) - len(n0) == 1 and log_line_ok(n1[-1], KEY, me, "check_moves", ("row", "stage", "title"))),
+            "NOT CHECKED: log %s not readable" % log if n0 is None or n1 is None else n1[-1][:160])
     try:
         got = kvl.get(KEY)
         add("the created row is read back", got is not None and got[0].get("stage") == 2, "rev %s" % (got[1] if got else None))
@@ -118,19 +150,23 @@ def run(kvl):
         row = kvl.get(KEY)
         na = _log_lines(log) if log else None
         add("run_kv apply moves the row through the guard", code == 0 and row is not None and row[0].get("stage") == 1 and row[0].get("title") == "check_moves test key" and row[1] != before[1], "; ".join(lines))
-        add("a move writes one log line through ledger_guard.write", None if nb is None or na is None else (len(na) - len(nb) == 1 and "stage 2 -> 1" in na[-1]),
+        add("a move writes one log line through ledger_guard.write", None if nb is None or na is None else (len(na) - len(nb) == 1 and log_line_ok(na[-1], KEY, me, "back_move", ("stage",))),
             "NOT CHECKED: log %s not readable" % log if nb is None or na is None else na[-1][:160])
     except Exception as e:
         add("the write checks ran to the end", False, "%s: %s" % (type(e).__name__, str(e)[:160]))
     finally:
-        try:
-            kvl._run(kvl.b.delete(KEY))
-            gone = kvl.get(KEY) is None
-            add("test key removed", gone, "" if gone else NOT_DONE_LEFT)
-        except g.DirectWriteRefused:
-            add("test key removed", None, NOT_DONE_LEFT)
-        except Exception as e:
-            add("test key removed", None, "%s (%s)" % (NOT_DONE_LEFT, type(e).__name__))
+        rm = getattr(g, "remove_test_key", None)
+        if rm is None:
+            add("test key removed", None, NOT_DONE_NO_CLEANUP)
+        else:
+            try:
+                kvl._run(rm(kvl.b, KEY, by=me, reason="check_moves cleanup"))
+                gone = kvl.get(KEY) is None
+                add("test key removed", gone, "" if gone else NOT_DONE_LEFT)
+            except g.DirectWriteRefused as e:
+                add("test key removed", None, "NOT DONE: %s" % str(e)[:160])
+            except Exception as e:
+                add("test key removed", None, "%s (%s)" % (NOT_DONE_LEFT, type(e).__name__))
     return out
 
 

@@ -1,6 +1,6 @@
 """check_reads: READ-ONLY checks of the tools' --kv paths against the LIVE KV (bucket ITEMS). NOT a test file (no test_* name, no unittest registration).
 Run on the tower with the tower python:  ~/wo/venv/bin/python engine/live_kv/check_reads.py
-run(kvl) -> [(name, ok, detail)]; ok is True / False, or None = NOT CHECKED. Nothing here writes: only kvl.rows() / kvl.get() are called, apply is never passed.
+run(kvl) -> [(name, ok, detail)]; ok is True / False, or None = NOT CHECKED. The KVLedger used by every run_kv sits over ReadOnlyBucket: any write raises AssertionError('write attempted: <name>').
 Written without NATS access: this path has not been run by its author."""
 import os
 import sys
@@ -14,9 +14,29 @@ NC = "NOT CHECKED: live KV not reachable"
 HEAD = "a" * 40
 
 
-def _snap(kvl):
-    """{ticket: (row dict, revision)} by get(), the revision shows a write that left the value as it was."""
-    return {t: kvl.get(t) for t in kvl.rows()}
+class ReadOnlyBucket:
+    """Wraps the live bucket: get/keys/history are forwarded, every write method raises AssertionError('write attempted: <name>') and is counted in .attempts. Other writers (the running ledger) change rows during a run, so 'nothing written' is checked here, not by comparing rows."""
+    WRITES = ("put", "update", "create", "delete", "purge")
+
+    def __init__(self, bucket):
+        self._b = bucket
+        self.attempts = []
+
+    def __getattr__(self, name):
+        if name in self.WRITES:
+            def refuse(*a, **k):
+                self.attempts.append(name)
+                raise AssertionError("write attempted: %s" % name)
+            return refuse
+        if name in ("get", "keys", "history"):
+            return getattr(self._b, name)
+        raise AttributeError(name)
+
+
+def _readonly_kvl(kvl):
+    """A KVLedger over the read-only proxy (same guard, by, loop); -> (kvl2, proxy)."""
+    proxy = ReadOnlyBucket(kvl.b)
+    return kv_ledger.KVLedger(proxy, kvl.guard, by=kvl.by, loop=kvl.loop), proxy
 
 
 def run(kvl):
@@ -33,7 +53,7 @@ def run(kvl):
     if not rows:
         return [("read rows", None, "NOT CHECKED: the bucket gave no item rows")]
     add("read rows", True, "%d item rows" % len(rows))
-    before = _snap(kvl)
+    kvl, proxy = _readonly_kvl(kvl)   # every run_kv below runs over the read-only proxy
     # 1 the tools' run_kv over the real rows, end to end
     try:
         flags, nc, stages = intake_check.run_kv(kvl)
@@ -61,9 +81,8 @@ def run(kvl):
         add("qa_submit / rederive run_kv with apply: exit 2 and one line per ticket", a[0] == b[0] == 2 and len(a[1]) == len(b[1]) == len(ts), "")
     except Exception as e:
         add("qa_submit / rederive run_kv", False, "%s: %s" % (type(e).__name__, str(e)[:120]))
-    # 2 the tools never wrote: every row and every revision as before
-    after = _snap(kvl)
-    add("rows and revisions byte-identical after the runs (nothing written)", after == before, "%d rows compared" % len(before))
+    # 2 the tools never wrote: no write method of the proxy was called (a write would also have raised)
+    add("no write attempted by any run (read-only bucket guard)", not proxy.attempts, "no write attempted" if not proxy.attempts else "write attempted: %s" % ", ".join(proxy.attempts))
     return out
 
 

@@ -60,24 +60,41 @@ def failed_lines(failed):
 
 
 def row_engine_stage(row, ticket="?"):
-    """PURE. (engine stage, provisional) of one row dict; (None, False) for no row or a KV stage not in 0..8; NotChecked when the (stage, sub_state) pair is outside the rules."""
-    s = row.get("stage") if isinstance(row, dict) else None
-    if not isinstance(s, int) or isinstance(s, bool) or not 0 <= s <= 8:
+    """PURE. (engine stage, provisional) of one row dict; (None, False) ONLY for no row (not a dict); NotChecked when a row exists with a KV stage that is not an int in 0..8, or a (stage, sub_state) pair outside the rules."""
+    if not isinstance(row, dict):
         return None, False
+    s = row.get("stage")
+    if not isinstance(s, int) or isinstance(s, bool) or not 0 <= s <= 8:
+        raise NotChecked("ticket %s: KV stage %r is not in 0..8" % (ticket, s))
     v = engine_view(row)
     if v[0] is None:
         raise NotChecked("ticket %s: KV stage %r with sub_state %r is not in the stage rules" % (ticket, row.get("stage"), row.get("sub_state")))
     return v
 
 
-def engine_stages_of(rows):
-    """PURE. {ticket: engine stage} over {ticket: row dict}; a row outside the rules is left out."""
-    out = {}
+def engine_stages_split(rows):
+    """PURE. ({ticket: engine stage}, {ticket: reason text}) over {ticket: row dict}: the second lists every row whose KV stage is not an int in 0..8 or whose (stage, sub_state) pair is outside the rules; a non-dict row is no row and in neither."""
+    out, outside = {}, {}
     for t, r in rows.items():
-        st = engine_view(r)[0]
-        if st is not None:
-            out[t] = st
-    return out
+        if not isinstance(r, dict):
+            continue
+        try:
+            st = row_engine_stage(r, t)[0]
+        except NotChecked as e:
+            outside[t] = str(e)
+            continue
+        out[t] = st
+    return out, outside
+
+
+def engine_stages_of(rows):
+    """PURE. {ticket: engine stage} over {ticket: row dict}; a row outside the rules is left out (engine_stages_split lists it)."""
+    return engine_stages_split(rows)[0]
+
+
+def outside_lines(outside):
+    """PURE. {ticket: reason} -> ['NOT CHECKED: <reason>', ...] in ticket order (as failed_lines)."""
+    return ["NOT CHECKED: %s" % outside[k] for k in sorted(outside or {}, key=lambda x: (len(x), x))]
 
 
 def field_of(row, name):
@@ -203,7 +220,13 @@ class KVLedger:
         return row_engine_stage(got[0] if got else None, ticket)
 
     def engine_stages(self):
-        return engine_stages_of(self.rows())
+        """{ticket: engine stage}; the rows outside the rules are left out here and kept in self.outside (see outside_lines)."""
+        stages, self.outside = engine_stages_split(self.rows())
+        return stages
+
+    def outside_lines(self):
+        """One 'NOT CHECKED: ticket T: <reason>' line per row the last engine_stages() could not place."""
+        return outside_lines(getattr(self, "outside", None))
 
     def _field(self, ticket, name):
         got = self.get(ticket)
