@@ -8,4 +8,4 @@ Copies of ~/wo/ledger_guard.py, ~/wo/ledger.py, ~/wo/web/bifrost_feed.py (tower,
 - Connect: env `NATS_URL`, default `nats://100.65.54.105:4222`; user/password from tower `~/wo/nats.cred` (`user:password`), NOT included; ask Jarvis. `nats.connect(URL, user=, password=)`, `js.key_value("ITEMS")`.
 - Bucket is created by `python3 ledger.py init`.
 - bifrost_feed.py reads ledger.sqlite (read-only) at lines 321, 349 and 392.
-- `fake_kv.py`: in-memory FakeKV (get/keys/history/put/update/create/delete) for dry runs: `ledger_guard.GuardedKV(FakeKV())`; pass `log_path=` to `write` to avoid tower paths.
+
