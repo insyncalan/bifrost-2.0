@@ -5,7 +5,7 @@
   python3 -m bifrost.intake_check --db ledger.sqlite [--bodies FILE] [--board-json FILE] [--json]      (from engine/)
 --db is opened mode=ro; --bodies = {ticket: live issue body}; --board-json = {"tickets": {t: {"project_fields": {"Status": {"raw": "2 Build"}}, "issue_state": "open"}}}. No network, no gh, nothing is written.
 A missing input or a ticket missing from it is listed as 'not checked: reason', never as clean. Board Status -> ledger stage comes from the stage list of rules/transitions.json plus the old names seed_stage knows; '3 PR open' (draft or not decides) and unknown names are not compared.
---kv (stage reads from the KV ledger, kv_ledger.KVLedger; run_kv(kvl, ...) is the function the tests call): the CLI says 'NOT CHECKED: live KV not wired in this tool, run by the owner' and exits 2. In KV mode (a) and (b) read event bodies, which the KV does not hold: each ticket says NOT CHECKED, never a pass. A provisional stage is named so.
+--kv (stage reads from the KV ledger, kv_ledger.KVLedger; run_kv(kvl, ...) is the function the tests call): the CLI opens the live KV (kv_ledger.open_live; NOT CHECKED, exit 2, when it cannot be reached). In KV mode (a) and (b) read event bodies, which the KV does not hold: each ticket says NOT CHECKED, never a pass. A provisional stage is named so.
 Exit 0 = no flag, 1 = at least one flag, 2 = bad usage or the db/an input file cannot be read. Standard library only."""
 import argparse
 import json
@@ -13,7 +13,7 @@ import os
 import sqlite3
 import sys
 
-from . import ready, seed_stage
+from . import kv_ledger, ready, seed_stage
 
 STAGE_NAMES = {"0 Backlog": 0, "1 Ready for Build": 1, "2 Build": 2, "3 QA": 3, "4 Ready to Merge": 4, "4 Rework": 4, "5 Merged": 5, "6 Released": 6,      # rules/transitions.json "states"
                "0 Ticket review": 0, **{n: 1 for n in seed_stage.READY_NAMES}, **seed_stage.DIRECT}      # the old board names of seed_stage (6 Merge ready -> 4, 7 Merged -> 5, 8 Released -> 6)
@@ -74,7 +74,6 @@ def check(con, bodies=None, board=None):
 
 
 KV_NC = "NOT CHECKED: the KV holds no event bodies"
-KV_NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"
 
 
 def run_kv(kvl, bodies=None, board=None, tickets=None):
@@ -147,7 +146,7 @@ def _load(path, what):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db")
-    ap.add_argument("--kv", action="store_true", help="stage reads from the KV ledger (not wired here)")
+    ap.add_argument("--kv", action="store_true", help="stage reads from the live KV ledger (the NATS bucket ITEMS, read only); NOT CHECKED, exit 2, when it cannot be reached")
     ap.add_argument("--bodies")
     ap.add_argument("--board-json")
     ap.add_argument("--json", action="store_true")
@@ -156,8 +155,27 @@ def main(argv=None):
     except SystemExit:
         return 2
     if a.kv:
-        print(KV_NOT_WIRED)
-        return 2
+        kvl = kv_ledger.cli_open("intake-check")
+        if kvl is None:
+            return 2
+        try:
+            bodies = _load(a.bodies, "--bodies") if a.bodies else None
+            board = _load(a.board_json, "--board-json") if a.board_json else None
+            flags, nc, stages = run_kv(kvl, bodies, board)
+        except (OSError, ValueError) as e:
+            print("not checked: %s" % e, file=sys.stderr)
+            return 2
+        finally:
+            kvl.close()
+        if a.json:
+            print(json.dumps({"flags": flags, "not_checked": nc}, sort_keys=True))
+        else:
+            for f in flags:
+                print("%s (%s) %s" % (f["ticket"], f["flag"], json.dumps({k: v for k, v in f.items() if k not in ("ticket", "flag")}, sort_keys=True)))
+            for x in nc:
+                print(x)
+            print("%d flags, %d not checked" % (len(flags), len(nc)))
+        return 1 if flags else (2 if nc else 0)
     if not a.db:
         print("not checked: --db is required", file=sys.stderr)
         return 2

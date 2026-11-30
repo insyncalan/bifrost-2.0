@@ -2,6 +2,7 @@
 import contextlib
 import io
 import unittest
+from unittest import mock
 
 from bifrost import back_move as bm
 from bifrost import kv_ledger
@@ -71,13 +72,14 @@ class KvBackMove(unittest.TestCase):
         self.assertIn("REFUSED", lines[0])
         self.assertEqual(k.kv_stage("1"), 7)
 
-    def test_the_cli_with_kv_is_not_wired(self):
+    def test_the_cli_with_kv_says_not_reachable_and_exits_2(self):
+        def boom(by, wo_dir=None):
+            raise kv_ledger.NotChecked("NOT CHECKED: live KV not reachable: x")
         err = io.StringIO()
-        with contextlib.redirect_stderr(err):
+        with mock.patch.object(kv_ledger, "open_live", boom), contextlib.redirect_stderr(err):
             code = bm.main(["--kv", "--ticket", "1", "--to", "1", "--ts", "5"])
         self.assertEqual(code, 2)
-        self.assertEqual(err.getvalue().strip(), kv_ledger.NOT_WIRED)
-        self.assertEqual(kv_ledger.NOT_WIRED, "NOT CHECKED: live KV not wired in this tool, run by the owner")
+        self.assertEqual(err.getvalue().strip(), "NOT CHECKED: live KV not reachable: x")
 
 
 class SqliteUnchanged(unittest.TestCase):

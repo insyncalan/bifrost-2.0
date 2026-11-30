@@ -12,7 +12,7 @@ takes body_hash = whole_body_hash(body), the sha256 hexdigest of the WHOLE store
 Each step is one ledger.submit: source "back-move" (backward rows) or "forward-move" (MERGED), source_id <ticket>:<STEP>:<ts>, so a repeat is a duplicate. A back step given --done-check TEXT writes it in its evidence too ({back_move, done_check}); without it the evidence is {back_move} as before.
 Default: a dry run on a COPY. --apply first replays the plan on a copy and writes only if the copy ends at the target.
   python3 -m bifrost.back_move --db ledger.sqlite --ts SECONDS --ticket ID --to 0|1|2|3|4|4R|5|6 [--done-check TEXT] [--bodies FILE [--skip-ready-lint]] [--apply]      (from engine/)
---kv: the stage move runs against a kv_ledger.KVLedger (run_kv(kvl, ticket, to, apply, done_check)); the CLI has no live bucket and prints NOT CHECKED, exit 2. Engine 3, 4, 4R: NOT CHECKED, nothing written.
+--kv: the stage move runs against a kv_ledger.KVLedger (run_kv(kvl, ticket, to, apply, done_check)); the CLI opens the live bucket (kv_ledger.open_live) and prints NOT CHECKED, exit 2, when it cannot be reached. Engine 3, 4, 4R: NOT CHECKED, nothing written.
 Exit: 0 done or nothing to do, 1 refused (no legal path, a step not accepted, or the copy does not end at the target), 2 bad input or not checked (no ticket, no db, no --done-check for a forward target, engine failure). Standard library only."""
 import argparse
 import hashlib
@@ -256,20 +256,33 @@ def run_kv(kvl, ticket, to, apply=False, done_check=None):
 
 
 def main(argv=None):
-    if "--kv" in (sys.argv[1:] if argv is None else argv):
-        print(kv_ledger.NOT_WIRED, file=sys.stderr)
-        return 2
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--db", required=True)
-    ap.add_argument("--ts", required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--ts")
     ap.add_argument("--ticket", required=True)
     ap.add_argument("--to", required=True)
     ap.add_argument("--done-check", default=None, help="forward targets only: the done-check reference (comment id or time) written into the evidence")
     ap.add_argument("--bodies", default=None, help="JSON {ticket: issue body}, the seed_stage bodies file: lets a ticket at stage 0 take READY_CHECK_PASSED from its stored body")
     ap.add_argument("--skip-ready-lint", action="store_true", help="only for tickets already merged under the old ledger; needs --bodies and --done-check. The lint verdict is not required; body_hash is the five-item hash of the stored body, or, when it has no five-item section, the sha256 of the WHOLE stored body with evidence hash_basis 'no five-item section; whole-body hash'")
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--kv", action="store_true", help="move on the KV ledger: not wired to the live bucket in this tool (NOT CHECKED, exit 2); run_kv(kvl, ...) takes the ledger as a parameter")
+    ap.add_argument("--kv", action="store_true", help="move on the live KV ledger (the NATS bucket ITEMS; dry unless --apply); NOT CHECKED, exit 2, when it cannot be reached; no --db is opened")
     a = ap.parse_args(argv)
+    if a.kv:
+        kvl = kv_ledger.cli_open("back-move")
+        if kvl is None:
+            return 2
+        worst = 0
+        try:
+            for t in [x.strip() for x in a.ticket.split(",") if x.strip()] or [a.ticket]:
+                code, lines = run_kv(kvl, t, a.to, apply=a.apply, done_check=a.done_check)
+                for ln in lines:
+                    print(ln, file=sys.stderr if code == 2 else sys.stdout)
+                worst = max(worst, code)
+        finally:
+            kvl.close()
+        return worst
+    if not (a.db and a.ts):
+        ap.error("--db and --ts are required without --kv")
     try:
         ts = int(a.ts)
     except ValueError:

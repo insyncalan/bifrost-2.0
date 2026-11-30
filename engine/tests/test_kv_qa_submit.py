@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tower-ref"))
@@ -48,10 +49,23 @@ class Kv(unittest.TestCase):
 
     def test_main_kv_flag(self):
         err = io.StringIO()
-        with contextlib.redirect_stderr(err):
+        opened = []
+
+        class Handle:      # not a store: run_kv of this tool reads nothing from it, the CLI only has to open and close it
+            def close(self):
+                opened.append("closed")
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: Handle()), contextlib.redirect_stderr(err):
             code = MOD.main(["--kv", "--ticket", "1233", "--apply"])
         self.assertEqual(code, 2)
         self.assertEqual(err.getvalue().splitlines(), ["1233: " + WANT])
+
+    def test_main_kv_flag_not_reachable_exits_2(self):
+        def boom(by, wo_dir=None):
+            raise kv_ledger.NotChecked("NOT CHECKED: live KV not reachable: x")
+        err = io.StringIO()
+        with mock.patch.object(kv_ledger, "open_live", boom), contextlib.redirect_stderr(err):
+            code = MOD.main(["--kv", "--ticket", "1233"])
+        self.assertEqual((code, err.getvalue().strip()), (2, "NOT CHECKED: live KV not reachable: x"))
 
     def test_main_without_kv_still_needs_its_arguments(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

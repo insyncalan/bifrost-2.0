@@ -45,6 +45,15 @@ class NotChecked(Exception):
     """A fact the KV does not hold, or a stage with no ruling yet: said as NOT CHECKED, never guessed."""
 
 
+def cli_open(by):
+    """The --kv CLIs' one way in: open_live(by=by); a NotChecked prints its one line to stderr and gives None (the tool then exits 2: no fallback to another store)."""
+    try:
+        return open_live(by=by)
+    except NotChecked as e:
+        print(str(e), file=sys.stderr)
+        return None
+
+
 class KVLedger:
     def __init__(self, bucket, guard, by, log_path=None, loop=None):
         self.b, self.guard, self.by, self.log_path = bucket, guard, by, log_path
