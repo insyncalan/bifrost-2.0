@@ -30,6 +30,28 @@ def queue_top(rows, ticket):
     return None, None
 
 
+def collect_queue_rows(queue, ticket, own, build, skip=lambda t: False):
+    """The `queue_rows` fact, the ONE walk both fact gatherers use. queue: the ranked tickets, top first. own: the facts of `ticket` itself (the row where the walk ends). build(t): the facts of another queue row,
+    made by the same code that builds the ticket's own facts. skip(t): True for a row that is not waiting any more (already picked, past stage 1). -> the facts in queue order up to the first row that decides the top
+    (passes its other gates, or has only unread gates: undecided) or up to `ticket`; later rows do not matter and are never built. None when `queue` is not a list or the ticket is not in it
+    (the caller then keeps the old `queue_top` fact)."""
+    if not isinstance(queue, list) or str(ticket) not in [str(x) for x in queue]:
+        return None
+    rows = []
+    for x in (str(x) for x in queue):
+        if x == str(ticket):
+            rows.append(own)
+            return rows
+        if skip(x):
+            continue
+        r = build(x)
+        rows.append(r)
+        top, why = queue_top([r], ticket)
+        if top is not None or why:
+            return rows
+    return rows
+
+
 def entry_check(f, _queue_gate=True):
     """f: ticket, head (the main sha the branch is cut from), pickup {by: "Alan"|"Jarvis", quote, actor, time, pr?}, queue_top, depends_on [{ticket, merged}], files [paths],
     busy [{ticket, stage, files}], open_pr_files (optional) {other row: {pr, files}}, claim {owners: [..]}, five_hash {now, ready}, lint {pass, codes}, stamp current|stale|none, tests [names], already_on_main [paths].
@@ -93,7 +115,7 @@ def entry_check(f, _queue_gate=True):
     elif len(set(owners)) != 1:
         no("claim", "the claim names %d owners, it must name one" % len(set(owners)))
     h = f.get("five_hash") if isinstance(f.get("five_hash"), dict) else {}
-    if not h.get("now") or not h.get("ready"):
+    if not h.get("now") or not h.get("ready") or any(isinstance(h[k], str) and h[k].startswith(NC) for k in ("now", "ready")):      # entry_facts writes an unread hash as "not checked: ...": never a changed hash
         no("hash_matches", NC + "a five-item hash was not read")
     elif h["now"] != h["ready"]:
         no("hash_matches", "the five-item section changed since the Ready check")

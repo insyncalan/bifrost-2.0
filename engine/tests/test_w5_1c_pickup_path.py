@@ -90,7 +90,7 @@ class Tool(unittest.TestCase):
     def test_facts_have_the_entry_check_schema_and_the_pickup_record(self):
         out = self.run_tool()
         f = out["rows"][0]["facts"]
-        self.assertEqual(sorted(f), ["already_on_main", "busy", "claim", "depends_on", "files", "five_hash", "head", "lint", "pickup", "queue_top", "stamp", "tests", "ticket"])
+        self.assertEqual(sorted(f), ["already_on_main", "busy", "claim", "depends_on", "files", "five_hash", "head", "lint", "pickup", "queue_rows", "queue_top", "stamp", "tests", "ticket"])
         self.assertEqual((f["head"], f["queue_top"], f["claim"], f["busy"]), (HEAD, "1388", {"owners": ["cap"]}, [{"ticket": "1500", "stage": 2, "files": ["z.py"]}]))
         self.assertEqual((f["pickup"]["by"], f["pickup"]["quote"], f["pickup"]["pr"]), ("Jarvis", QUOTE, None))
         self.assertEqual(f["five_hash"]["now"], f["five_hash"]["ready"])
