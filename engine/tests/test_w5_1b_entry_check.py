@@ -76,7 +76,7 @@ class Event(unittest.TestCase):
 
     def test_the_event_carries_the_same_evidence_fields_as_the_exit_check(self):
         ev = e.build_event(e.entry_check(facts(pickup={"by": "Alan", "actor": "alan", "time": "t", "pr": 9})))
-        self.assertEqual(ev, {"type": "BUILD_ENTRY_CHECKED", "result": "pass", "head": HEAD, "evidence": {"pr": 9, "actor": "alan", "time": "t"}})
+        self.assertEqual(ev, {"type": "BUILD_ENTRY_CHECKED", "result": "pass", "head": HEAD, "evidence": {"pr": 9, "actor": "alan", "time": "t"}, "skipped": []})
         exit_ev = exit_check.build_event({"result": "pass", "head": HEAD, "pr": 9, "actor": "alan", "time": "t"})
         self.assertEqual(sorted(ev["evidence"]), sorted(exit_ev["evidence"]))
         con = self.submit_all(ev)
