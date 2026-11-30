@@ -242,7 +242,7 @@ class Backfill(Base):
 
 
 class External(Base):
-    """MERGED_EXTERNAL: a merged PR row to stage 5, no body_hash. The row is NOT in rules/transitions.json (outside this row's scope): tests run it on a table with the row added."""
+    """MERGED_EXTERNAL: a merged PR row to stage 5, no body_hash. These tests run it on a table with a temporary row added; the real table has the row too (T42)."""
 
     def table(self, extra=True):
         rules = back_move.load_rules()
@@ -282,14 +282,22 @@ class External(Base):
         nc = me.drive_external_merges([dict(merge(), ticket="10")], lambda r: {}, lambda t: None, rules=rules)
         self.assertEqual((nc["events"], len(nc["not_checked"])), ([], 1))
 
-    def test_the_real_table_has_no_external_row_so_stages_1_to_4_use_merged_and_stage_0_is_the_named_gap(self):
+    def test_the_real_table_has_the_merged_external_row(self):
         real = back_move.load_rules()
-        self.assertEqual([me.external_type(real, s) for s in ("0", "1", "3", "4", "4R", "none")], [None, "MERGED", "MERGED", "MERGED", None, None])
+        rows = [r for r in real["rows"] if r["event"] == "MERGED_EXTERNAL"]
+        self.assertEqual([(r["to"], r["when"], r["ctx"], r["effect"]) for r in rows], [("5", {}, {}, {})])
+        self.assertEqual(rows[0]["from"], ["none", "0", "1", "2", "3", "4", "4R"])
+        self.assertEqual([me.external_type(real, s) for s in ("none", "0", "1", "3", "4", "4R", "5", "6")], ["MERGED_EXTERNAL"] * 6 + [None, None])
+
+    def test_the_real_table_takes_a_stage_0_row_to_5_with_merged_external(self):
+        real = back_move.load_rules()
         put(self.con, "10", "0")
         r = self.run_one("10", real)
-        self.assertEqual((r["writes"], len(r["not_checked"]), "no MERGED_EXTERNAL" in r["not_checked"][0]["why"].replace("has no ", "no ")), (0, 1, True))
-        put(self.con, "12", "3")
-        self.assertEqual((self.run_one("12", real)["writes"], me.ledger_stage_of(self.con)("12")), (1, "5"))
+        self.assertEqual((r["writes"], r["not_checked"], me.ledger_stage_of(self.con)("10")), (1, [], "5"))
+        self.assertEqual(r["events"][0]["event"]["type"], "MERGED_EXTERNAL")
+        put(self.con, "12", "3")                                  # kept from the old test: a stage 3 ticket still reaches 5 with one write
+        r3 = me.drive_external_merges([dict(merge(pr=8), ticket="12")], lambda r: {"approvals": {}}, me.ledger_stage_of(self.con), live=True, write=me.ledger_writer(self.con, 5), rules=real)   # another PR: the same PR and sha would be a duplicate event
+        self.assertEqual((r3["writes"], r3["not_checked"], me.ledger_stage_of(self.con)("12")), (1, [], "5"))
 
 
 if __name__ == "__main__":

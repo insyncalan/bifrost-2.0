@@ -600,6 +600,24 @@
    "to": "5",
    "effect": {},
    "design": "pipeline publish"
+  },
+  {
+   "id": "T42",
+   "from": [
+    "none",
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "4R"
+   ],
+   "event": "MERGED_EXTERNAL",
+   "when": {},
+   "ctx": {},
+   "to": "5",
+   "effect": {},
+   "design": "merged PR row to stage 5, no body_hash"
   }
  ]
 }

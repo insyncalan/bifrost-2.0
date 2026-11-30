@@ -55,7 +55,7 @@ class Bodies(BackMove):
         code, lines = self.go({"T9": GOOD})
         text = "\n".join(lines)
         self.assertEqual(code, 1, lines)
-        self.assertIn("T03 READY_CHECK_PASSED", text)
+        self.assertIn("T42 MERGED_EXTERNAL", text)
         self.assertIn("no stored body for T1", text)
         self.assertEqual(self.raw(), raw)
 
@@ -66,7 +66,7 @@ class Bodies(BackMove):
         text = "\n".join(lines)
         self.assertEqual(code, 1, lines)
         self.assertIn("fails the ready lint", text)
-        self.assertIn("T03 READY_CHECK_PASSED", text)
+        self.assertIn("T42 MERGED_EXTERNAL", text)
         self.assertEqual(self.raw(), raw)
         self.assertEqual(self.go({"T1": 5})[0], 1)      # not text: no body
 
@@ -96,7 +96,7 @@ class Bodies(BackMove):
         raw = self.raw()
         code, lines = bm.run(self.path, TS, "T1", "5", apply=True, done_check=DC)
         self.assertEqual(code, 1)
-        self.assertIn("T03 READY_CHECK_PASSED", "\n".join(lines))
+        self.assertIn("T42 MERGED_EXTERNAL", "\n".join(lines))
         self.assertNotIn("no stored body", "\n".join(lines))
         self.assertEqual(self.raw(), raw)
         self.assertIsNone(bm.plan(bm.load_rules(), "0", "5"))
