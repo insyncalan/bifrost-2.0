@@ -102,7 +102,7 @@ class Patch(unittest.TestCase):
     def test_at_must_be_readable(self):
         for a in (None, "", "x", float("nan"), float("inf"), True):
             self.assertTrue(r.read_record_patch(row(), rd(at=a))[1][0].startswith("NOT CHECKED"), a)
-        self.assertEqual(r.read_record_patch(row(), rd(at="2026-12-01T01:00:00Z"))[0]["at"], "2026-12-01T01:00:00Z")
+        self.assertEqual(r.read_record_patch(row(), rd(at="2026-12-01T01:00:00Z"))[0]["at"], 1796086800)      # an ISO input is STORED as epoch seconds (a number): the gate orders reads by a numeric ts
 
     def test_older_at_does_not_overwrite_same_head(self):
         old = dict(sha8=H8, verdict="APPROVE", by="Other", at=200)

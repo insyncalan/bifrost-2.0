@@ -77,7 +77,7 @@ def read_record_patch(row, read):
     at = at_value(read.get("at"))
     if at is None:
         return None, [NC + "at is not readable (a number or ISO time)"]
-    new = dict(sha8=sha8, verdict=verdict, by=by, at=read.get("at"))
+    new = dict(sha8=sha8, verdict=verdict, by=by, at=int(at) if at == int(at) else at)      # stored as a NUMBER (epoch seconds): the gate orders reads by a numeric ts (rank 1, like the WO reads)
     old = row.get("read_record")
     if isinstance(old, dict) and old.get("sha8") == sha8:
         oat = at_value(old.get("at"))

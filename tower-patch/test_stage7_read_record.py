@@ -24,8 +24,17 @@ class T(unittest.TestCase):
         self.assertEqual(subprocess.run(["patch", "--dry-run", "-p1", f, "-i", PATCH], capture_output=True).returncode, 0)
     def test_approve_on_exact_head_passes(self):
         rec, miss = self.gate(row(read_record=rr())); self.assertEqual(miss, []); self.assertEqual(rec["read"], "APPROVE")
-    def test_iso_at_passes(self):
-        self.assertEqual(self.gate(row(read_record=rr(at="2026-12-01T01:00:00Z")))[1], [])
+    def test_iso_at_is_not_counted_the_writer_stores_a_number(self):
+        _, miss = self.gate(row(read_record=rr(at="2026-12-01T01:00:00Z"))); self.assertTrue(any("none recorded" in m for m in miss), miss)
+    def test_a_later_wo_changes_beats_an_older_record_approve(self):
+        _, miss = self.gate(row(read_record=rr(at=100)), wo=[(200, H8, "CHANGES", "Wanda")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), miss)
+    def test_a_later_record_approve_beats_an_older_wo_changes(self):
+        rec, miss = self.gate(row(read_record=rr(at=300)), wo=[(200, H8, "CHANGES", "Wanda")]); self.assertEqual(miss, []); self.assertEqual(rec["read"], "APPROVE")
+    def test_a_later_wo_approve_beats_an_older_record_changes(self):
+        rec, miss = self.gate(row(read_record=rr(verdict="CHANGES", at=100)), wo=[(200, H8, "APPROVE", "Wanda")]); self.assertEqual(miss, [])
+    def test_a_keeper_read_never_beats_a_record_or_a_wo_read_on_the_same_head(self):
+        ks = {"reads": {"by_cid": {"5": [[7, H8, "CHANGES"]]}}, "closed_prs": {}}
+        rec, miss = self.gate(row(read_record=rr(at=100)), ks=ks); self.assertEqual(miss, [])
     def test_changes_refused(self):
         _, miss = self.gate(row(read_record=rr(verdict="CHANGES"))); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), miss)
     def test_other_head_refused(self):

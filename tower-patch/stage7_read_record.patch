@@ -4,8 +4,8 @@
                  if isinstance(l, (list, tuple)) and len(l) >= 3 and str(l[0]) == str(pr): rs.append((0, int(cid) if str(cid).isdigit() else 0, str(l[1])[:8], l[2]))
          for ts, s8, v, who in (wo if wo is not None else ([] if ks_given else wo_reads(pr))):   # 23-11: reads posted as WO lines count like Keeper reads; the row owner never reads his own PR
              if who.lower() != owner: rs.append((1, ts, s8, v))
-+        rr = nd.get("read_record") or old.get("read_record")   # 30-11: the READ APPROVE kept IN the row (engine/bifrost/read_record.py); same rules as a WO read: the row owner never reads his own PR
-+        if isinstance(rr, dict) and isinstance(rr.get("sha8"), str) and len(rr["sha8"]) == 8 and rr.get("verdict") in ("APPROVE", "CHANGES") and isinstance(rr.get("by"), str) and rr["by"].strip() and rr["by"].strip().lower() != owner and (isinstance(rr.get("at"), (int, float)) and not isinstance(rr.get("at"), bool) and rr["at"] == rr["at"] and abs(rr["at"]) != float("inf") or isinstance(rr.get("at"), str) and rr["at"].strip()): rs.append((2, rr["at"], rr["sha8"], rr["verdict"]))
++        rr = nd.get("read_record") or old.get("read_record")   # 30-11: the READ APPROVE kept IN the row (engine/bifrost/read_record.py); same rank as a WO read (1) and ordered by the numeric `at` like their ts: a later CHANGES by any channel beats an older APPROVE; same rules: the row owner never reads his own PR
++        if isinstance(rr, dict) and isinstance(rr.get("sha8"), str) and len(rr["sha8"]) == 8 and rr.get("verdict") in ("APPROVE", "CHANGES") and isinstance(rr.get("by"), str) and rr["by"].strip() and rr["by"].strip().lower() != owner and (isinstance(rr.get("at"), (int, float)) and not isinstance(rr.get("at"), bool) and rr["at"] == rr["at"] and abs(rr["at"]) != float("inf")): rs.append((1, rr["at"], rr["sha8"], rr["verdict"]))
          last = lambda s8: (sorted(r for r in rs if r[2] == s8) or [None])[-1]
          lh = last(hs) if hs else None; rule20 = None
          if lh is not None:
