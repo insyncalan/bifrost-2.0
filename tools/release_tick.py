@@ -9,7 +9,10 @@ DRY is the default: nothing is written, the state file is not touched, the ledge
 the "board" and "issue_close" steps go to the injected board= / close= callables. No --board-cmd exists in the tree, so by default they raise "not wired: NOT CHECKED": the ledger event lands, the ticket is listed as moved, board and close are NOT CHECKED.
 --state: json {"done": [[ticket, tag]], "moved": [[ticket, tag]]}, rewritten after an --apply so a second run repeats nothing. A missing file is empty; an unreadable one is exit 2.
 One line is printed (with --json the report json first). Exit 0 ran (also a no-op), 1 something is NOT CHECKED or failed (git unreadable, a write failed, board/close not wired, a ticket not in the tag), 2 the ledger or state could not be read, or a crash.
-LIMIT: the live board, the issue close and the real git tag are NOT CHECKED here (tests stub them). The moved tickets leave stage 5, so release_tick does not redrive their board/close: the daily drift's release_fix covers the board."""
+--kv: the live KV (bucket ITEMS, kv_ledger.cli_open('release-tick'); tower python) instead of --db, DRY ONLY: --kv with --db is REFUSED (exit 2, nothing opened), --kv with --apply is "NOT CHECKED: --apply is not built for --kv" (exit 2). Tickets and their engine stage come from the KV rows by name (kv_ledger.row_engine_stage: engine 5 Merged = KV 7); only engine 5 is wired.
+The merge sha is NOT in the KV row: it is read as a plain dict field row["gh_state"]["merge_sha"] when the row has one, else the ticket is "NOT CHECKED: no merge sha" (release_wire says it). The published tag is NOT in the KV: --published FILE (json {tag, actor, when}, made by the caller; the tool never calls GitHub), absent or unreadable = NOT CHECKED, exit 2.
+--state is optional with --kv (read for done/moved, never written); without it done/moved are taken as empty and the line says so. A key whose read failed and a row with a stage outside 0..8 or a pair outside the rules are NOT CHECKED (listed, exit 2). The tag-in-git check (--repo) is unchanged.
+LIMIT: the live KV path is NOT CHECKED here (no NATS access in the build); the live board, the issue close and the real git tag are NOT CHECKED here (tests stub them). The moved tickets leave stage 5, so release_tick does not redrive their board/close: the daily drift's release_fix covers the board."""
 import argparse
 import datetime
 import fcntl
@@ -22,7 +25,7 @@ import sys
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import db, feed, ledger, release_trigger  # noqa: E402
+from bifrost import db, feed, kv_ledger, ledger, release_trigger  # noqa: E402
 from bifrost.collector import Collector  # noqa: E402
 from release import in_tag  # noqa: E402
 
@@ -60,6 +63,84 @@ def read_inputs(path):
     return ([{"type": "RELEASE_PUBLISHED", "evidence": p[2], "actor": p[3], "when": p[4]}], tickets, {"tag": p[2], "published": True, "actor": p[3], "when": p[4]})
 
 
+def kv_tickets(rows):
+    """PURE. rows = {ticket: KV row dict} -> ({ticket: {"stage": engine stage, "events": [MERGED event when gh_state.merge_sha is there]}}, [NOT CHECKED line]).
+    A row outside the stage rules is NOT CHECKED and left out; a non-dict row is no row. A row without gh_state.merge_sha has no MERGED event (release_wire then says "no merge sha")."""
+    tickets, nc = {}, []
+    split, outside = kv_ledger.engine_stages_split(rows)
+    nc.extend(kv_ledger.outside_lines(outside))
+    for t in sorted(split, key=lambda x: (len(str(x)), str(x))):
+        gh = kv_ledger.field_of(rows[t], "gh_state")
+        sha = gh.get("merge_sha") if isinstance(gh, dict) else None
+        tickets[str(t)] = {"stage": split[t], "events": [{"kind": "MERGED", "evidence": sha}] if isinstance(sha, str) and sha else []}
+    return tickets, nc
+
+
+def kv_published(pub):
+    """PURE. The caller's published-tag json {tag, actor, when} -> (events, newest_tag_fact, NOT CHECKED line or None). None or a bad shape is NOT CHECKED."""
+    if pub is None:
+        return [], None, "NOT CHECKED: no --published file: the published tag is not in the KV"
+    if not isinstance(pub, dict) or not isinstance(pub.get("tag"), str) or not pub["tag"]:
+        return [], None, "NOT CHECKED: the --published file has no tag"
+    when = pub.get("when")
+    return ([{"type": "RELEASE_PUBLISHED", "evidence": pub["tag"], "actor": pub.get("actor"), "when": when}],
+            {"tag": pub["tag"], "published": True, "actor": pub.get("actor"), "when": when}, None)
+
+
+def run_kv(kvl, pub, done, checked_for):
+    """I/O wrapper: the one read is kvl.rows(). DRY: live is never True and no writer exists. -> (report, [NOT CHECKED line of the read])."""
+    rows = kvl.rows()
+    tickets, nc = kv_tickets(rows)
+    events, fact, why = kv_published(pub)
+    nc = kvl.failed_lines() + nc + ([why] if why else [])
+    rep = release_trigger.release_tick(events, tickets, fact, done, checked_for, live=False)
+    return rep, nc
+
+
+def main_kv(a, out, git):
+    if a.apply:
+        print("NOT CHECKED: --apply is not built for --kv", file=sys.stderr)
+        return 2
+    done = moved = set()
+    pub = None
+    try:
+        if a.state and os.path.isfile(a.state):
+            with open(a.state) as f:
+                st = json.load(f)
+            if not isinstance(st, dict):
+                raise ValueError("state")
+            done, moved = {tuple(x) for x in st.get("done", [])}, {tuple(x) for x in st.get("moved", [])}
+    except (OSError, ValueError, TypeError):
+        out("release_tick not_checked (the state file is not readable)")
+        return 2
+    if a.published:
+        try:
+            with open(a.published) as f:
+                pub = json.load(f)
+        except (OSError, ValueError):
+            pub = {}
+    kvl = kv_ledger.cli_open("release-tick")
+    if kvl is None:
+        return 2
+    try:
+        rep, nc = run_kv(kvl, pub, done, lambda tag, rows: in_tag.check_tag(rows, tag, a.repo, run=git))
+    except kv_ledger.NotChecked as e:
+        out(str(e))
+        return 2
+    finally:
+        kvl.close()
+    if not a.state:
+        nc.append("NOT CHECKED: --state not given: done/moved taken as empty")
+    if a.json:
+        out(json.dumps(rep, sort_keys=True, default=list))
+    for x in nc:
+        out(x)
+    for n in rep["not_checked"]:
+        out("not_checked: %s %s" % (n.get("ticket"), n.get("why")))
+    out(line(rep, False).replace("dry-run", "kv dry-run") + " kv_not_checked=%d" % len(nc))
+    return 2 if nc else (1 if rep["not_checked"] or rep["failed"] else 0)
+
+
 def ledger_writer(path, board, close):
     state = {}
 
@@ -90,13 +171,22 @@ def line(rep, applied):
 
 def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired):
     ap = argparse.ArgumentParser(description="G13 F4: one release tick")
-    ap.add_argument("--db", required=True)
-    ap.add_argument("--state", required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--state")
+    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; dry only; tower python only")
+    ap.add_argument("--published", help="with --kv: json {tag, actor, when} of the published release, made by the caller")
     ap.add_argument("--repo", default=os.path.join(HERE, ".."))
     ap.add_argument("--lock-file")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+    rc = kv_ledger.refuse_cli(a.kv, a.db)
+    if rc is not None:
+        return rc
+    if not a.kv and not (a.db and a.state):
+        ap.error("--db and --state are required (or --kv)")
+    if a.published and not a.kv:
+        ap.error("--published is for --kv")
     lock = open(a.lock_file, "a") if a.lock_file else None
     try:
         if lock:
@@ -105,6 +195,8 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
             except OSError:
                 out("release_tick skipped: another run holds the lock")
                 return 0
+        if a.kv:
+            return main_kv(a, out, git)
         if not os.path.isfile(a.db):
             out("release_tick not_checked (the ledger file is not there)")
             return 2
