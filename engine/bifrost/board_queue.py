@@ -10,9 +10,13 @@ def status_text(stage, sub_state):
 
 
 def queue_move(con, ticket, seq, prev_text, stage, sub_state, now):
-    """-> True when an order was put (a new one), False when the Status text did not change, is unknown, or the order is already there."""
+    """-> True when an order was put (a new one), False when the Status text did not change or the order is already there, "alert" when the stage has NO Status text (unknown or missing): never silent, a BOARD_ALERT record is put (key BOARD_ALERT:<ticket>:status:seq<N>, once) and the hourly check tells it.
+    The ledger move itself stands (the ledger decides); prev_text None = the first move of a new ticket, its Status order is queued in the same transaction."""
     text = status_text(stage, sub_state)
-    if text is None or text == prev_text:
+    if text is None:
+        ledger.outbox_put(con, ticket, "BOARD_ALERT", {"field": "status", "why": "no board Status text for stage %r sub_state %r" % (stage, sub_state), "seq": seq}, "BOARD_ALERT:%s:status:seq%d" % (ticket, seq), now)
+        return "alert"
+    if text == prev_text:
         return False
     before = con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0]
     ledger.outbox_put(con, ticket, "BOARD_SET", {"field": "status", "value": text}, "BOARD_SET:%s:status:seq%d" % (ticket, seq), now)
