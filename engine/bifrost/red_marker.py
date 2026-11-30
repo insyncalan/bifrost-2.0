@@ -67,3 +67,18 @@ def red_tickets(con, before=None):
 
 def is_red(con, ticket):
     return str(ticket) in red_tickets(con)
+
+
+def stopped_tickets(con):
+    """Row 1812 (plan C12, read only): the tickets whose last BUILD_STOPPED has no later passing BUILD_ENTRY_CHECKED, as [(ticket, time of that stop)], oldest stop first (ties by ticket).
+    A failed entry check does not re-enter a ticket, so it stays listed. A ledger that could not be read gives "not checked", never an empty list (an empty list means: read, nothing stopped)."""
+    try:
+        state = {}
+        for r in con.execute("SELECT ticket, kind, ts, result FROM event_log WHERE kind IN ('BUILD_STOPPED', 'BUILD_ENTRY_CHECKED') ORDER BY ticket, seq"):
+            if r["kind"] == "BUILD_STOPPED":
+                state[r["ticket"]] = r["ts"]
+            elif r["result"] == "pass":
+                state.pop(r["ticket"], None)
+        return sorted(state.items(), key=lambda kv: (kv[1], kv[0]))
+    except Exception:
+        return "not checked"
