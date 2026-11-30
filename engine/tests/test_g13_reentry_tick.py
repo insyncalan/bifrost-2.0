@@ -77,11 +77,32 @@ class Tick(unittest.TestCase):
         _, got = reentry_tick.run_kv(FakeLedger(r), ["3"])
         self.assertEqual(got["queue"], ["8", "7", "3"])
 
-    def test_the_stopped_override_replaces_the_kv_stops(self):
-        r = rows({"7": 1, "8": 1, "3": 1}, {"7": 3000})
-        _, got = reentry_tick.run_kv(FakeLedger(r), ["3"], stopped=[("8", 1)])
-        self.assertEqual(got["stopped"], ["8"])
-        self.assertEqual(got["queue"], ["8", "3"])
+    def test_failed_read_keys_are_not_checked_exit_2(self):
+        k = FakeLedger(rows({"3": 1}))
+        k.failed_lines = lambda: ["NOT CHECKED: read of ticket 9 failed: Boom"]
+        code, got = reentry_tick.run_kv(k, ["3"])
+        self.assertEqual(code, 2)
+        self.assertEqual(got["not_checked"], ["NOT CHECKED: read of ticket 9 failed: Boom"])
+
+    def test_a_kv_stage_outside_0_8_is_not_checked_exit_2(self):
+        r = rows({"3": 1, "4": 9})
+        code, got = reentry_tick.run_kv(FakeLedger(r), ["3", "4"])
+        self.assertEqual(code, 2)
+        self.assertEqual(len(got["not_checked"]), 1)
+        self.assertIn("ticket 4", got["not_checked"][0])
+        self.assertIn("NOT CHECKED", got["not_checked"][0])
+
+    def test_a_row_outside_the_stage_rules_is_not_checked_exit_2(self):
+        r = rows({"3": 1, "4": 3})
+        r["4"]["sub_state"] = "zzz"
+        code, got = reentry_tick.run_kv(FakeLedger(r), ["4"])
+        self.assertEqual(code, 2)
+        self.assertIn("ticket 4", got["not_checked"][0])
+
+    def test_there_is_no_stopped_override(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            reentry_tick.main(["--kv", "--stopped", "x.json"])
+        self.assertNotIn("stopped=", Path(reentry_tick.__file__).read_text().split("def run_kv")[1].split("\n")[0])
 
     def test_it_reads_the_rows_once_and_changes_nothing(self):
         r = rows({"7": 1, "8": 1}, {"7": 1, "8": 2})
@@ -100,9 +121,9 @@ class Tick(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()) as out:
             code = reentry_tick.main(["--kv", "--queue", os.path.join(d, "missing.json")])
-            bad = os.path.join(d, "s.json")
-            Path(bad).write_text(json.dumps("x"))
-            code2 = reentry_tick.main(["--kv", "--stopped", bad])
+            bad = os.path.join(d, "q.json")
+            Path(bad).write_text("{not json")
+            code2 = reentry_tick.main(["--kv", "--queue", bad])
         self.assertEqual((code, code2), (2, 2))
         self.assertEqual(out.getvalue(), "")
         self.assertIn("not checked", err.getvalue())
