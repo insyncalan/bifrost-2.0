@@ -34,9 +34,6 @@ class T(unittest.TestCase):
         rec, miss = self.gate(row(read_record=rr(at=300)), wo=[(200, H8, "CHANGES", "Wanda")]); self.assertEqual(miss, []); self.assertEqual(rec["read"], "APPROVE")
     def test_a_later_wo_approve_beats_an_older_record_changes(self):
         rec, miss = self.gate(row(read_record=rr(verdict="CHANGES", at=100)), wo=[(200, H8, "APPROVE", "Wanda")]); self.assertEqual(miss, [])
-    def test_a_keeper_read_never_beats_a_record_or_a_wo_read_on_the_same_head(self):
-        ks = {"reads": {"by_cid": {"5": [[7, H8, "CHANGES"]]}}, "closed_prs": {}}
-        rec, miss = self.gate(row(read_record=rr(at=100)), ks=ks); self.assertEqual(miss, [])
     def test_changes_refused(self):
         _, miss = self.gate(row(read_record=rr(verdict="CHANGES"))); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), miss)
     def test_other_head_refused(self):
@@ -99,11 +96,28 @@ class T(unittest.TestCase):
     def test_KEEPER_RULE_later_or_equal_changes_by_a_second_reader_beats_the_record_approve(self):
         for at, ok in ((299, True), (300, False), (301, False)):      # WO/record reads carry an `at`: the latest decides, equal at CHANGES wins
             _, miss = self.gate(row(read_record=rr(at=300)), wo=[(at, H8, "CHANGES", "Wanda")]); self.assertEqual(miss == [], ok, (at, miss))
-    def test_KEEPER_RULE_a_keeper_state_changes_has_no_at_and_does_not_block_a_record_approve(self):
-        ks = {"reads": {"by_cid": {"5": [[7, H8, "CHANGES"]]}}, "closed_prs": {}}      # NOT CHECKED in the patch: Keeper reads are rank 0 (no time); documented, not invented
-        self.assertEqual(self.gate(row(read_record=rr(at=1)), ks=ks)[1], [])
+    # --- Jarvis 02:42 ruling (a): ANY Keeper-state CHANGES on the final head blocks a record APPROVE, whatever the record's `at`. Replaces the two pins "Keeper reads never beat a rank-1 read":
+    #     test_a_keeper_read_never_beats_a_record_or_a_wo_read_on_the_same_head and test_KEEPER_RULE_a_keeper_state_changes_has_no_at_and_does_not_block_a_record_approve ---
+    KCH = lambda self, sha8=H8, pr=7: {"reads": {"by_cid": {"5": [[pr, sha8, "CHANGES"]]}}, "closed_prs": {}}
+    def test_RULING_a_keeper_changes_blocks_a_later_record_approve(self):
+        for at in (1, 100, 10 ** 6):
+            _, miss = self.gate(row(read_record=rr(at=at)), ks=self.KCH(), now=10 ** 7); self.assertTrue(any("Keeper CHANGES" in m and "ruling (a)" in m for m in miss), (at, miss))
+    def test_RULING_a_keeper_changes_on_another_head_does_not_block(self):
+        self.assertEqual(self.gate(row(read_record=rr()), ks=self.KCH(sha8="c" * 8))[1], [])
+        self.assertEqual(self.gate(row(read_record=rr()), ks=self.KCH(pr=8))[1], [])
+    def test_RULING_a_keeper_approve_alone_is_unchanged(self):
+        ks = KS(); ks["reads"]["by_cid"] = {"3": [[7, H8, "APPROVE"]]}; self.assertEqual(self.gate(row(), ks=ks)[1], [])
+        self.assertEqual(self.gate(row(read_record=rr()), ks=ks)[1], [])
+    def test_RULING_a_keeper_approve_counts_for_nothing_newer_than_a_rank1_changes(self):
+        ks = KS(); ks["reads"]["by_cid"] = {"3": [[7, H8, "APPROVE"]]}
+        self.assertTrue(self.gate(row(read_record=rr(verdict="CHANGES", at=1)), ks=ks)[1])
+        self.assertTrue(self.gate(row(), ks=ks, wo=[(1, H8, "CHANGES", "Second")])[1])
+    def test_RULING_no_keeper_read_is_unchanged(self):
+        self.assertEqual(self.gate(row(read_record=rr()))[1], []); self.assertTrue(self.gate(row())[1])
+    def test_RULING_a_keeper_changes_does_not_block_a_wo_approve_path(self):
+        _, miss = self.gate(row(), ks=self.KCH(), wo=[(5, H8, "APPROVE", "Reader")]); self.assertEqual(miss, [])
     def test_patch_changes_only_the_read_source(self):
         a = open(os.path.join(REF, "ledger_guard.py")).read().splitlines(); b = open(self.f).read().splitlines()
-        self.assertFalse([x for x in a if x not in b]); self.assertEqual(len([x for x in b if x not in a]), 13)      # nothing of the gate removed; added: the two helper defs rr_name and rr_counts (with docstrings, 11 lines) + the 2 read_record lines (comment + append)
+        self.assertFalse([x for x in a if x not in b]); self.assertEqual(len([x for x in b if x not in a]), 15)      # nothing of the gate removed; added: the two helper defs rr_name and rr_counts (with docstrings, 11 lines) + 4 gate lines (read_record comment, rrt, append, the ruling (a) elif)
         self.assertTrue(any("read_record" in x for x in b if x not in a))
 if __name__ == "__main__": unittest.main()

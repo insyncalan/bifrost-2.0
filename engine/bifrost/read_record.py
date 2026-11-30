@@ -86,7 +86,7 @@ def at_value(at):
 def read_record_patch(row, read, now=None):
     """PURE. (new read_record dict or None, [notes]); every note starts 'REFUSED: ' (a rule says no) or 'NOT CHECKED: ' (an input is missing). None with no note of those kinds = no change.
     read = {pr, sha8, verdict, by, commenter, at, pr_author}; commenter missing = NOT CHECKED (never defaulted to by). Names go through clean_name/norm_name (NFKC, no format characters, ASCII login only; anything else = NOT CHECKED).
-    at must be a finite number > 0 and <= now (like the gate): else REFUSED. Which read is kept on the same head (the stage 7 gate, Keeper CHANGES rule among reads that carry an `at`: the latest `at` decides, on EQUAL at CHANGES wins): a newer at replaces the stored record; an older at never; an equal at replaces it only when the new one is CHANGES and the stored one is APPROVE. So an APPROVE counts only while no CHANGES (any reader) has at >= its at."""
+    at must be a finite number > 0 and <= now (like the gate): else REFUSED. Which read is kept on the same head (the stage 7 gate, Keeper CHANGES rule among reads that carry an `at`: the latest `at` decides, on EQUAL at CHANGES wins): a newer at replaces the stored record; an older at never; an equal at replaces it only when the new one is CHANGES and the stored one is APPROVE. So an APPROVE counts only while no CHANGES (any reader) has at >= its at. Not decided here but by the gate (Jarvis 02:42 ruling (a)): a Keeper-state CHANGES (rank 0, no `at`) on the same final head blocks a record APPROVE whatever its `at`; this writer does not see Keeper state and still stores the record."""
     if not isinstance(row, dict):
         return None, [NC + "the ticket has no row"]
     if not isinstance(read, dict):

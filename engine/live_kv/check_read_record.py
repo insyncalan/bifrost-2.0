@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """check_read_record: READ ONLY. For the given rows prints gh_state.head_sha[:8], the row's read_record and whether the gate (tower-patch/stage7_read_record.patch) would count it. No write.
 Run on the tower with the tower python:   ~/wo/venv/bin/python engine/live_kv/check_read_record.py [rows...]
-The pure rules (latest, report) are tested in engine/tests/test_check_read_record.py without NATS; main() is not (it needs the KV). It sees the row's own record only: WO reads on the same head are not read here (others=())."""
+The pure rules (latest, report, keeper_changes_on_head) are tested in engine/tests/test_check_read_record.py without NATS; main() is not (it needs the KV). It sees the row's own record only: WO reads on the same head are not read here (others=())."""
+import json
 import math
 import os
 import sys
@@ -17,8 +18,19 @@ def latest(reads):
     return (sorted(reads) or [(None, None)])[-1][1]
 
 
-def report(row, now=None, others=()):
-    """PURE. (head8, read_record, counts: bool, why) for one row dict, the OLD row as it stands (never a row being written). counts follows the gate patch: record on the row's exact head (sha8 of 8 chars), verdict APPROVE|CHANGES, `by` present and not the owner, `by` and `commenter` valid logins after read_record.norm_name (NFKC, format characters stripped, casefold, ASCII only; else NOT CHECKED, not counted) and equal, `at` a finite number (not bool, not text) > 0 and <= now, and the record is the deciding read: the later `at` wins, equal `at` CHANGES wins. others = [(at, verdict)] of other reads on the same head (WO reads), default none."""
+def keeper_changes_on_head(ks, pr, head8):
+    """PURE. True when the Keeper state ks ({"reads": {"by_cid": {cid: [[pr, sha8, verdict], ...]}}}) holds a CHANGES for PR pr on exactly head8 (Jarvis 02:42 ruling (a)). Same scan as the gate patch's rank-0 reads; not readable = False (the caller says NOT CHECKED)."""
+    if not isinstance(ks, dict) or not head8:
+        return False
+    for ls in ((ks.get("reads") or {}).get("by_cid") or {}).values():
+        for l in ls or []:
+            if isinstance(l, (list, tuple)) and len(l) >= 3 and str(l[0]) == str(pr) and str(l[1])[:8] == head8 and l[2] == "CHANGES":
+                return True
+    return False
+
+
+def report(row, now=None, others=(), keeper_changes=False):
+    """PURE. (head8, read_record, counts: bool, why) for one row dict, the OLD row as it stands (never a row being written). counts follows the gate patch: record on the row's exact head (sha8 of 8 chars), verdict APPROVE|CHANGES, `by` present and not the owner, `by` and `commenter` valid logins after read_record.norm_name (NFKC, format characters stripped, casefold, ASCII only; else NOT CHECKED, not counted) and equal, `at` a finite number (not bool, not text) > 0 and <= now, and the record is the deciding read: the later `at` wins, equal `at` CHANGES wins. others = [(at, verdict)] of other reads on the same head (WO reads), default none. Jarvis 02:42 ruling (a): keeper_changes=True (a Keeper-state CHANGES, rank 0, on the row's final head) blocks a record APPROVE whatever its `at` (safe side, no time needed); a record CHANGES is not blocked by it; a Keeper APPROVE counts for nothing newer than a rank-1 CHANGES (the `at` rule above stays for rank 1)."""
     now = time.time() if now is None else now
     g = (row or {}).get("gh_state") if isinstance(row, dict) else None
     head = ((g or {}).get("head_sha") or "")[:8] or None if isinstance(g, dict) else None
@@ -45,6 +57,8 @@ def report(row, now=None, others=()):
         return head, rr, False, "record is on head %s, the row's head is %s" % (rr["sha8"], head)
     if latest([(at, rr["verdict"])] + list(others)) != rr["verdict"]:
         return head, rr, False, "a later read (or an equal-time CHANGES) decides instead"
+    if keeper_changes and rr["verdict"] == "APPROVE":
+        return head, rr, False, "a Keeper CHANGES on the same head blocks a record APPROVE (Jarvis 02:42 ruling (a))"
     return head, rr, True, "counts as a %s read on the exact head" % rr["verdict"]
 
 
@@ -53,6 +67,13 @@ def main(argv=None):
     if not tickets:
         print("usage: check_read_record.py ROW [ROW...]", file=sys.stderr)
         return 2
+    ks = None
+    if os.environ.get("KEEPER_STATE"):
+        try:
+            with open(os.environ["KEEPER_STATE"]) as f:
+                ks = json.load(f)
+        except (OSError, ValueError):
+            ks = None
     kvl = kv_ledger.cli_open("check-read-record")
     if kvl is None:
         return 2
@@ -69,7 +90,13 @@ def main(argv=None):
                 print("%s: NOT CHECKED: no row" % t)
                 rc = 2
                 continue
-            head, rr, counts, why = report(got[0])
+            row = got[0]
+            g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
+            head8 = (g.get("head_sha") or "")[:8]
+            kc = keeper_changes_on_head(ks, row.get("pr"), head8) if ks is not None else False
+            head, rr, counts, why = report(row, keeper_changes=kc)
+            if ks is None:
+                why += "; Keeper CHANGES NOT CHECKED (set KEEPER_STATE to the keeper-state.json path)"
             print("%s: stage %s; head %s; read_record %s; %s: %s" % (t, got[0].get("stage"), head, rr, "COUNTS" if counts else "does not count", why))
         return rc
     finally:

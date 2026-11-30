@@ -21,8 +21,8 @@ def row(rec=None, **kw):
     return dict(d, **kw)
 
 
-def counts(r, now=1000, others=()):
-    return c.report(r, now=now, others=others)[2]
+def counts(r, now=1000, others=(), keeper_changes=False):
+    return c.report(r, now=now, others=others, keeper_changes=keeper_changes)[2]
 
 
 ZW = "\u200b"
@@ -109,6 +109,23 @@ class Latest(unittest.TestCase):
         self.assertTrue(counts(row(rr(at=300)), others=[(299, "CHANGES")]))
         self.assertTrue(counts(row(rr(verdict="CHANGES", at=200)), others=[(200, "APPROVE")]))      # CHANGES wins the tie: the record is the deciding read
         self.assertFalse(counts(row(rr(verdict="CHANGES", at=100)), others=[(200, "APPROVE")]))      # a later APPROVE decides, not the record
+
+    # Jarvis 02:42 ruling (a): a Keeper-state CHANGES on the final head (same sha8) blocks a record APPROVE whatever its `at` (the gate patch's rank-0 rule); keeper_changes = True means "a Keeper CHANGES on the row's head exists"
+    def test_RULING_a_keeper_changes_blocks_a_record_approve_whatever_the_at(self):
+        for at in (1, 500, 999):
+            self.assertFalse(counts(row(rr(at=at)), keeper_changes=True), at)
+        self.assertIn("Keeper CHANGES", c.report(row(rr()), now=1000, keeper_changes=True)[3])
+
+    def test_RULING_no_keeper_changes_is_unchanged(self):
+        self.assertTrue(counts(row(rr()), keeper_changes=False)); self.assertTrue(counts(row(rr())))
+
+    def test_RULING_a_keeper_changes_does_not_make_a_record_changes_stop_counting_as_itself(self):
+        self.assertTrue(counts(row(rr(verdict="CHANGES")), keeper_changes=True))
+
+    def test_RULING_a_keeper_changes_blocks_only_on_the_rows_head(self):
+        self.assertEqual(c.keeper_changes_on_head({"reads": {"by_cid": {"5": [[7, "aaaaaaaa", "CHANGES"], [7, "bbbbbbbb", "APPROVE"]]}}}, 7, "aaaaaaaa"), True)
+        self.assertFalse(c.keeper_changes_on_head({"reads": {"by_cid": {"5": [[7, "bbbbbbbb", "CHANGES"], [8, "aaaaaaaa", "CHANGES"], [7, "aaaaaaaa", "APPROVE"]]}}}, 7, "aaaaaaaa"))
+        self.assertFalse(c.keeper_changes_on_head(None, 7, "aaaaaaaa"))
 
 
 if __name__ == "__main__":
