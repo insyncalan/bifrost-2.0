@@ -10,6 +10,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import pickup_path  # noqa: E402
 from tests.test_entry_facts_queue_rows import data, kvrows, HEAD  # noqa: E402
+from tests.test_w5_1c_pickup_path import BODY, QUOTE, facts_files  # noqa: E402
+from bifrost import db, ledger  # noqa: E402
+from bifrost.ready import five_items_hash  # noqa: E402
 
 
 class Report(unittest.TestCase):
@@ -70,6 +73,43 @@ class Report(unittest.TestCase):
         self.assertEqual(len(out["queue_lines"]), 1)
         self.assertTrue(out["queue_lines"][0].startswith("3: queue: skipped 1 (file_clash: "), out["queue_lines"])
         self.assertIsNone(pickup_path.queue_line([]))
+
+
+class SqliteReport(unittest.TestCase):
+    """The sqlite path (pickup_path.run / one, not kv_run): queue 1,2,3; ticket 9 is in stage 2 and holds a.py, so row 1 (a.py) fails its own gate."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.d)
+        self.path = os.path.join(self.d, "l.db")
+        con = db.migrate(db.connect(self.path))
+        for t in ("1", "2", "3", "9"):
+            for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}), 1):
+                self.assertEqual(ledger.submit(con, {"ticket": t, "source": "gh", "source_id": "%s-%d" % (t, i), "event": e, "actor": "dume", "role": "Dum-E", "ts": i})["status"], "accepted")
+        self.assertEqual(ledger.submit(con, {"ticket": "9", "source": "gh", "source_id": "9-3", "event": {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}, "actor": "dume", "role": "Dum-E", "ts": 3})["status"], "accepted")
+        con.close()
+
+    def run_tool(self, tickets):
+        h = five_items_hash(BODY)
+        ts = ("1", "2", "3")
+        files = facts_files(self.d, queue=list(ts), claims={t: ["cap"] for t in ts}, deps={t: [] for t in ts},
+                            files={"1": ["a.py"], "2": ["z.py"], "3": ["y.py"], "9": ["a.py"]}, bodies={t: BODY for t in ts}, ready_hash={t: h for t in ts},
+                            stamps={t: "current" for t in ts}, adds={t: ["new%s.py" % t] for t in ts})
+        return pickup_path.run(self.path, tickets, head=HEAD, quote=QUOTE, inputs=files, submit=False, now=1700000000)
+
+    def test_the_sqlite_row_of_ticket_3_names_skipped_row_1_and_the_report_has_the_line(self):
+        out = self.run_tool(["3"])
+        qs = out["rows"][0]["queue_skipped"]
+        self.assertEqual([x["ticket"] for x in qs], ["1"])
+        self.assertEqual([x["check"] for x in qs[0]["failing"]], ["file_clash"])
+        self.assertTrue(all(x["why"] for x in qs[0]["failing"]))
+        self.assertEqual(len(out["queue_lines"]), 1)
+        self.assertTrue(out["queue_lines"][0].startswith("3: queue: skipped 1 (file_clash: "), out["queue_lines"])
+
+    def test_the_sqlite_row_of_ticket_1_has_an_empty_queue_skipped(self):
+        out = self.run_tool(["1"])
+        self.assertEqual(out["rows"][0]["queue_skipped"], [])
+        self.assertEqual(out["queue_lines"], [])
 
 
 if __name__ == "__main__":
