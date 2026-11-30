@@ -25,7 +25,6 @@ STEPS = {
 BLOCKERS = ["W9-4a", "W9-4b", "W9-4c", "W9-4i"]
 FEEDS = [("clark-plan", "run-feed.sh"), ("clark", "run-feed-clark.sh")]
 RETIRE = ["I18", "I21"]
-DONE = ("ok", "already_applied")
 
 
 def plan_text():
@@ -101,7 +100,7 @@ def _d(env, c):
     cmd = "python3 -m bifrost.cutover " + " ".join(args)
     code, out = env.cutover(args)
     j = _json(out)
-    if code != 0 or not out or j is None or j.get("rows") != c["expect"]:
+    if code != 0 or j is None or j.get("rows") != c["expect"]:
         return _r("not_checked", f"exit {code}, output {out!r}, expect {c['expect']}", cmd)
     return _r("ok", f"exit 0, count {j['rows']} = expect {c['expect']}", cmd)
 
