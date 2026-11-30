@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bifrost import heartbeat, panel
+from bifrost import db, heartbeat, ledger, panel, red_marker
 
 # 2026-11-30 03:57:00 UTC
 T = 1796011020
@@ -43,6 +43,31 @@ class Page(unittest.TestCase):
         before = self.path.read_text()
         panel.pipeline_rows(self.path, JOBS)
         self.assertEqual(self.path.read_text(), before)
+
+
+class RedChipOnThePage(unittest.TestCase):
+    """R8: a ticket sent back at hour 5 shows a red chip on the Pipeline page itself, not only in the panel.chip helper."""
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.path = Path(d.name) / "hb.jsonl"
+        heartbeat.write(self.path, "feed_events", T, "ok")
+        self.con = db.migrate(db.connect())
+        for sid, typ, ts, extra in (("1", "TICKET_CREATED", 1000, {}), ("2", "READY_CHECK_PASSED", 1100, {"body_hash": "h0"}), ("3", "BUILD_ENTRY_CHECKED", 1200, {"result": "pass"})):
+            env = {"ticket": "1796", "source": "gh", "source_id": sid, "event": {"type": typ, **extra}, "actor": "builder-login", "role": "Builder", "ts": ts}
+            self.assertEqual(ledger.submit(self.con, env)["status"], "accepted")
+
+    def test_a_red_ticket_shows_on_the_page_and_a_clear_page_shows_none(self):
+        self.assertEqual(panel.pipeline_page(self.path, self.con, JOBS)["red"], [])
+        red_marker.send_back(self.con, "1796", 5, {"action": "stop", "moved": False, "count": 3, "last": 3}, 2000, now=2000)
+        page = panel.pipeline_page(self.path, self.con, JOBS)
+        self.assertEqual(page["red"], [{"ticket": "1796", "chip": panel.RED_CHIP}])
+        self.assertEqual(page["jobs"], panel.pipeline_rows(self.path, JOBS))
+
+    def test_re_entry_clears_the_chip_on_the_page(self):
+        red_marker.send_back(self.con, "1796", 5, {"action": "stop", "moved": False, "count": 3, "last": 3}, 2000, now=2000)
+        red_marker.enter_build(self.con, "1796", 3000, now=3000, result="pass")
+        self.assertEqual(panel.pipeline_page(self.path, self.con, JOBS)["red"], [])
 
 
 if __name__ == "__main__":
