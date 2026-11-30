@@ -9,7 +9,7 @@ import os
 import sqlite3
 import sys
 
-from . import kv_ledger
+from . import kv_ledger, kv_pickup_plan as kv_plan
 
 
 def _hash(body):
@@ -43,12 +43,17 @@ KV_NC = "NOT CHECKED: the KV holds no event bodies"
 
 
 def run_kv(kvl, tickets=None):
-    """-> (lines, not_checked count, exit code). kvl is only read. No ready event can be read from the KV: each ticket is not checked, so the exit is 2 (also with no ticket read)."""
+    """The one read is kvl.rows(); the decision is kv_decide."""
+    return kv_decide(kvl.rows(), tickets)
+
+
+def kv_decide(rows, tickets=None):
+    """PURE: rows = {ticket: KV row dict}. -> (lines, not checked count, exit code). No ready event can be read from the KV: each ticket is not checked, so the exit is 2 (also with no ticket read)."""
     lines = []
-    for t in (sorted(kvl.rows(), key=int) if tickets is None else [str(x) for x in tickets]):
-        stage, prov = kvl.engine_stage(t)
+    for t in (sorted(rows, key=int) if tickets is None else [str(x) for x in tickets]):
+        stage, prov, why = kv_plan.row_stage(rows.get(t))
         if stage is None:
-            lines.append("%s no row in the KV: %s" % (t, KV_NC))
+            lines.append("%s no row in the KV: %s" % (t, KV_NC) if rows.get(t) is None else "%s %s: %s" % (t, why, KV_NC))
         else:
             lines.append("%s now at stage %s%s: %s" % (t, stage, " (provisional)" if prov else "", KV_NC))
     n = len(lines)

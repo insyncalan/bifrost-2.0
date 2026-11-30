@@ -135,44 +135,57 @@ def one_kv(rows, ticket, head, pickup, data, passed=()):
     return row
 
 
-def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None):
-    """The --kv path. apply False (default): read only, nothing is written. apply True: for a ticket that passes the entry check, ONE guarded stage move 1 -> 2 (KVLedger.move, the one thing the
-    sqlite mode records as events: PICKUP_REQUESTED + BUILD_ENTRY_CHECKED), then the branch order through `client` (as in the sqlite mode; None = NOT DONE). A ticket at stage 2 with an entry_head in its row
-    gets the branch order only. A failed, skipped or not checked ticket is listed with its reason and the next one goes on."""
+def kv_pickup(quote, actor="relay", when=None, pr=None, now=None):
+    """PURE: the pickup record of the --kv path. A blank quote is refused (ValueError)."""
     now = int(time.time()) if now is None else now
     if not (isinstance(quote, str) and quote.strip()):
         raise ValueError("not checked: --quote is required (the pickup words and time, as relayed)")
-    pickup = {"by": "Jarvis", "quote": quote, "actor": actor, "time": when or datetime.datetime.fromtimestamp(now, DUBAI).strftime("%d-%m-%Y %H:%M"), "pr": pr}
-    data = {k: _load(inputs, k) for k in INPUTS}
-    rows = kvl.rows()
+    return {"by": "Jarvis", "quote": quote, "actor": actor, "time": when or datetime.datetime.fromtimestamp(now, DUBAI).strftime("%d-%m-%Y %H:%M"), "pr": pr}
+
+
+def kv_decide(rows, tickets, head, pickup, data, apply=False):
+    """PURE (plain dicts in, plain dicts out; no store, no write): rows = {ticket: KV row dict}, data = the loaded input files. -> one result row per ticket in queue order
+    (stage, facts, check, action pick/resume/skip, skipped, resumed, head, and the dry-run note when apply is False). A failed, skipped or not checked ticket never blocks the next."""
     out_rows, passed = [], []
     for t in kv_plan.order(tickets, data.get("queue")):
         row = one_kv(rows, t, head, pickup, data, tuple(passed))
         passed.append(t)
-        branch = "row-%s" % t
-        if row["action"] in ("pick", "resume"):
-            if row["action"] == "pick" and not apply:
-                row["note"] = "dry run: would move KV stage 1 -> 2 and order git.ref.create refs/heads/%s on %s" % (branch, head[:8])
-            elif row["action"] == "resume" and not apply:
-                row["note"] = "dry run: would order git.ref.create refs/heads/%s on %s" % (branch, row["head"][:8])
-            elif apply:
-                try:
-                    if row["action"] == "pick":
-                        mv = kvl.move(t, 2, cmd="pickup-path", reason=quote, apply=True)
-                        row["moved"] = {"from": mv["frm"], "to": mv["to"], "applied": mv["applied"], "rev": mv["rev"]}
-                        bh = head
-                    else:
-                        bh = row["head"]
-                    res = client("git.ref.create", {"ref": "refs/heads/" + branch, "sha": bh}, "pickup:%s:%s" % (branch, bh[:12])) if client else None
-                    if (res or {}).get("status") in ("done", "noop"):
-                        row["branch"] = branch
-                    else:
-                        row["note"] = "NOT DONE: Dum-E %s for %s; the ticket stays at stage 2; a re-run orders the branch only (same key)" % (
-                            "is not wired" if client is None else "answered %r" % (res or {}).get("status"), branch)
-                except Exception as e:      # NotChecked or a refusal of the guard: this ticket only
-                    row["action"] = "skip"
-                    row["skipped"] = "NOT CHECKED: the move was not written: %s" % str(e)[:200]
+        if not apply and row["action"] == "pick":
+            row["note"] = "dry run: would move KV stage 1 -> 2 and order git.ref.create refs/heads/row-%s on %s" % (t, head[:8])
+        elif not apply and row["action"] == "resume":
+            row["note"] = "dry run: would order git.ref.create refs/heads/row-%s on %s" % (t, row["head"][:8])
         out_rows.append(row)
+    return out_rows
+
+
+def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None):
+    """The --kv path. The one read is kvl.rows(); the decision is kv_decide (pure). apply False (default): nothing is written. apply True: for a ticket that passes the entry check, ONE guarded stage move 1 -> 2 (KVLedger.move, the one thing the
+    sqlite mode records as events: PICKUP_REQUESTED + BUILD_ENTRY_CHECKED), then the branch order through `client` (as in the sqlite mode; None = NOT DONE). A ticket at stage 2 with an entry_head in its row
+    gets the branch order only. A failed, skipped or not checked ticket is listed with its reason and the next one goes on."""
+    pickup = kv_pickup(quote, actor, when, pr, now)
+    data = {k: _load(inputs, k) for k in INPUTS}
+    out_rows = kv_decide(kvl.rows(), tickets, head, pickup, data, apply)
+    if apply:
+        for row in out_rows:
+            t, branch = row["ticket"], "row-%s" % row["ticket"]
+            if row["action"] not in ("pick", "resume"):
+                continue
+            try:
+                if row["action"] == "pick":
+                    mv = kvl.move(t, 2, cmd="pickup-path", reason=quote, apply=True)
+                    row["moved"] = {"from": mv["frm"], "to": mv["to"], "applied": mv["applied"], "rev": mv["rev"]}
+                    bh = head
+                else:
+                    bh = row["head"]
+                res = client("git.ref.create", {"ref": "refs/heads/" + branch, "sha": bh}, "pickup:%s:%s" % (branch, bh[:12])) if client else None
+                if (res or {}).get("status") in ("done", "noop"):
+                    row["branch"] = branch
+                else:
+                    row["note"] = "NOT DONE: Dum-E %s for %s; the ticket stays at stage 2; a re-run orders the branch only (same key)" % (
+                        "is not wired" if client is None else "answered %r" % (res or {}).get("status"), branch)
+            except Exception as e:      # NotChecked or a refusal of the guard: this ticket only
+                row["action"] = "skip"
+                row["skipped"] = "NOT CHECKED: the move was not written: %s" % str(e)[:200]
     return {"head": head, "submitted": bool(apply), "applied": bool(apply), "rows": out_rows}
 
 
