@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Backfill WP (C14/C15): the stage-5 tickets were put there by seed_stage.py with only seed events, so every gate reads "not checked" and no PR or head is on the Pipeline ticket view.
 This tool writes the missing gate events from GitHub facts, one ledger.submit each (the one door), source "backfill", source_id from the fact, so a second run adds nothing (same id and same content = duplicate;
-a fact that changed under the same id is refused and listed, never overwritten). For each ticket at stage 5 it takes the ONE merged PR whose ticket field names the row (else the row in its branch, title or body, as the collector reads it):
+a fact that changed under the same id is refused and listed, never overwritten). For each ticket at stage 5 it takes EVERY merged PR whose ticket field names the row (one event set per PR, by merged_at then number; a row with several PRs lists "pr": null and "prs": [...]) (else the row in its branch, title or body, as the collector reads it):
   MERGED           pr, head (the PR head at merge), evidence = merge commit sha, result pass; actor = the merger; time = merged_at.
   QA_CHECK_RESULT  check read, from a PR comment line `READ <pr> <sha8> APPROVE|CHANGES` on that head (qa_reads.read_line: the owner's own APPROVE is never a pass).
   The reader is the NAME IN THE READ LINE (all READs post under one login): `READ n sha8 APPROVE (Hawkeye, ...)` or a `Signed X` line in the same comment; owner = the PR's `owner` field, else the lead before the first hyphen of the branch (not `row-`), else the PR login. No name = not checked; name equal to the owner (case-insensitive, whole word) = not a non-author read, not a pass; run_id = comment id, time = comment time.
   CI_RESULT        the latest completed run named Tests on that head (success pass, failure/timed_out/action_required/startup_failure fail, any other conclusion "not checked"); run_id = run id, time = completed_at.
-A fact GitHub does not give writes no event and is listed as "not checked": no merged PR ("PR none found"), more than one merged PR, no READ line on the head, only the author's APPROVE, no completed Tests run on the head. Nothing passes by default.
+A fact GitHub does not give writes no event and is listed as "not checked": no merged PR ("PR none found"), no READ line on the head (per PR, listed as "PR <n>: ..." on a multi-PR row), only the author's APPROVE, no completed Tests run on the head. Nothing passes by default.
 The engine has no row for these events at stage 5, so each carries github_fact: true (transitions.mjs: recorded, flagged outside_pipeline, the stage stays 5). The ticket's stage never changes here.
 Input (--github-json, no network): {"prs": [{number, ticket?, title, body?, head: {sha, ref}, user: {login}, merged, merged_by: {login}, merge_commit_sha, merged_at, comments: [{id, user: {login}, body, created_at}],
 check_runs: [{id, name, head_sha, status, conclusion, completed_at, html_url}]}]}. Getting those facts from GitHub is the caller's (gh api); this tool does not call the network.
@@ -127,17 +127,19 @@ def plan(con, prs, skip=()):
     stage5 = [r[0] for r in con.execute("SELECT ticket FROM ticket_state WHERE stage = 5 ORDER BY ticket")]
     for t in stage5:
         if t in skip:
-            rep["tickets"][t] = {"pr": None, "events": [], "not_checked": ["skipped by --skip"]}
+            rep["tickets"][t] = {"pr": None, "prs": [], "events": [], "not_checked": ["skipped by --skip"]}
             continue
-        fs = by.get(t, [])
+        fs = sorted(by.get(t, []), key=lambda f: (f["merged_at"], f["number"]))
         if not fs:
-            rep["tickets"][t] = {"pr": None, "events": [], "not_checked": ["PR none found: no merged PR names row %s in the facts given; every gate stays not checked" % t]}
-        elif len(fs) > 1:
-            rep["tickets"][t] = {"pr": None, "events": [], "not_checked": ["more than one merged PR names row %s (%s): not guessed, every gate stays not checked" % (t, ", ".join(str(f["number"]) for f in fs))]}
-        else:
-            envs, nc = events_of(t, fs[0])
-            jobs.append((t, envs))
-            rep["tickets"][t] = {"pr": fs[0]["number"], "events": [e["event"]["type"] for e in envs], "not_checked": nc}
+            rep["tickets"][t] = {"pr": None, "prs": [], "events": [], "not_checked": ["PR none found: no merged PR names row %s in the facts given; every gate stays not checked" % t]}
+            continue
+        envs, nc = [], []
+        for f in fs:                                                       # one event set (MERGED, read, CI) per merged PR
+            e, n = events_of(t, f)
+            envs += e
+            nc += ["PR %d: %s" % (f["number"], x) for x in n] if len(fs) > 1 else n
+        jobs.append((t, envs))
+        rep["tickets"][t] = {"pr": fs[0]["number"] if len(fs) == 1 else None, "prs": [f["number"] for f in fs], "events": [e["event"]["type"] for e in envs], "not_checked": nc}
     rep["not_at_stage_5"] = sorted(t for t in by if t not in stage5)
     return jobs, rep
 

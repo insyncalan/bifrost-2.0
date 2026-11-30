@@ -26,7 +26,7 @@ WRITER = dict(
     {n: "feed" for n in ("TICKET_CREATED", "BODY_CHANGED", "BODY_CHANGED_IN_FLIGHT", "HEAD_CHANGED", "MERGE_QUEUED", "MERGE_FAILED", "MERGED", "PR_REVERTED", "RELEASE_PUBLISHED",
                          "RELEASE_CHECK_PASSED", "RELEASE_CHECK_FAILED")},
     **{n: "engine" for n in ("READY_CHECK_PASSED", "READY_CHECK_FAILED", "PICKUP_REQUESTED", "BUILD_ENTRY_CHECKED", "BRANCH_CREATED", "BUILD_ROUND_LIMIT_HIT", "BUILD_STOPPED", "BUILD_EXIT_CHECKED",
-                             "QA_FAILED", "QA_PASSED", "QA_CHECK_RESULT", "REWORK_SUBMITTED", "FEATURE_CHANGE_NEEDED", "MERGE_DONE_CHECK_FAILED")},
+                             "QA_FAILED", "QA_PASSED", "QA_TIMEOUT", "QA_CHECK_RESULT", "REWORK_SUBMITTED", "FEATURE_CHANGE_NEEDED", "MERGE_DONE_CHECK_FAILED")},
     **{n: "human" for n in ("DECISION_RECORDED", "HOLD_SET", "HOLD_RELEASED", "MAC_CHECK_FAILED")})
 ROLE = {"mergify[bot]": "Mergify", "github-actions[bot]": "CI"}
 _RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rules", "transitions.json")
