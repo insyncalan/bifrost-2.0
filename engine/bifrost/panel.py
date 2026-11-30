@@ -11,8 +11,29 @@ from . import db, heartbeat
 NC = "not checked"
 
 
+def _body(r):
+    """The event body of a ledger row as a dict, or {} when it is missing or not JSON (never raises)."""
+    try:
+        b = json.loads(r["body"]) if isinstance(r["body"], str) else r["body"]
+    except (TypeError, KeyError, ValueError, IndexError):
+        return {}
+    return b if isinstance(b, dict) else {}
+
+
+def _pr(b):
+    """The PR number of the body: a positive int, else None (a bool, a string or a missing value is not a number)."""
+    n = b.get("pr")
+    return n if type(n) is int and n > 0 else None
+
+
+def _merge_sha(kind, b):
+    """The merge commit sha: only a MERGED event carries it, as its evidence (the collector and the backfill both write it there); a 40-hex string, else None."""
+    e = b.get("evidence")
+    return e if kind == "MERGED" and isinstance(e, str) and len(e) == 40 and all(c in "0123456789abcdef" for c in e) else None
+
+
 def build_events(rows):
-    """[{event, head, result, time}] for rows in ledger order, or "no events". A row that is not a record, or has no event name, shows event and result "not checked"; this never raises."""
+    """[{event, head, result, time, pr, merge_sha}] for rows in ledger order, or "no events". A row that is not a record, or has no event name, shows event and result "not checked"; this never raises."""
     out = []
     for r in rows:
         try:
@@ -20,12 +41,12 @@ def build_events(rows):
             if not isinstance(kind, str) or not kind:
                 raise ValueError
             res = r["result"]
+            body = _body(r)
             if res is None:
-                body = json.loads(r["body"]) if isinstance(r["body"], str) else r["body"]
-                res = body.get("result") if isinstance(body, dict) else None
-            out.append(dict(event=kind, head=r["head"], result=res or None, time=r["time_dubai"]))
+                res = body.get("result")
+            out.append(dict(event=kind, head=r["head"], result=res or None, time=r["time_dubai"], pr=_pr(body), merge_sha=_merge_sha(kind, body)))
         except (TypeError, KeyError, ValueError, IndexError):
-            out.append(dict(event=NC, head=None, result=NC, time=None))
+            out.append(dict(event=NC, head=None, result=NC, time=None))      # unchanged: the "not checked" row has no pr or merge_sha key (read it with .get)
     return out or "no events"
 
 
