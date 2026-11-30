@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -69,12 +70,15 @@ class KvAudit(unittest.TestCase):
         audit_ready.run_kv(self.kvl)
         self.assertEqual(snapshot(self.kvl), before)
 
-    def test_cli_kv_says_live_kv_not_wired_and_exits_2(self):
+    def test_cli_kv_says_live_kv_not_reachable_and_exits_2(self):
+        def boom(by, wo_dir=None):
+            raise kv_ledger.NotChecked("NOT CHECKED: live KV not reachable: x")
         out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
+        with mock.patch.object(kv_ledger, "open_live", boom), redirect_stdout(out), redirect_stderr(err):
             rc = audit_ready.main(["--kv"])
         self.assertEqual(rc, 2)
-        self.assertIn("NOT CHECKED: live KV not wired in this tool, run by the owner", out.getvalue() + err.getvalue())
+        self.assertEqual(err.getvalue().strip(), "NOT CHECKED: live KV not reachable: x")
+        self.assertEqual(out.getvalue(), "")
 
     def test_sqlite_mode_still_needs_db(self):
         self.assertEqual(audit_ready.main([]), 2)

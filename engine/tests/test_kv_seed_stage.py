@@ -2,6 +2,7 @@
 import contextlib
 import io
 import unittest
+from unittest import mock
 
 from bifrost import kv_ledger, seed_stage
 
@@ -66,11 +67,13 @@ class KvSeedStage(unittest.TestCase):
         self.assertEqual(sorted(t for t, _ in out["refused"]), ["1", "2", "3", "4"])
         self.assertEqual((k.kv_stage("1"), k.kv_stage("2"), k.kv_stage("3"), k.kv_stage("4")), (0, 0, 0, 0))
 
-    def test_the_cli_with_kv_is_not_wired(self):
+    def test_the_cli_with_kv_says_not_reachable_and_exits_2(self):
+        def boom(by, wo_dir=None):
+            raise kv_ledger.NotChecked("NOT CHECKED: live KV not reachable: x")
         err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            code = seed_stage.main(["--kv", "--db", "x", "--items", "y", "--ts", "1"])
-        self.assertEqual((code, err.getvalue().strip()), (2, kv_ledger.NOT_WIRED))
+        with mock.patch.object(kv_ledger, "open_live", boom), contextlib.redirect_stderr(err):
+            code = seed_stage.main(["--kv", "--items", "y"])
+        self.assertEqual((code, err.getvalue().strip()), (2, "NOT CHECKED: live KV not reachable: x"))
 
 
 class SqliteUnchanged(unittest.TestCase):

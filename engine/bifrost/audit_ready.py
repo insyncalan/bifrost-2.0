@@ -1,13 +1,15 @@
 """Read-only audit: every READY_CHECK_PASSED event of the ledger that has no body_hash (missing, null or empty in its stored body), except one that a later ready event of the same ticket replaced with a hash.
   python3 -m bifrost.audit_ready --db ledger.sqlite      (from engine/)
 The file is opened with mode=ro: nothing is written, not even a journal. One line per event (ALL of them, never a sample): ticket, source, writer, time, event id, stage now; then a count line.
---kv (stage from the KV ledger, kv_ledger.KVLedger; run_kv(kvl) is what the tests call): the CLI says 'NOT CHECKED: live KV not wired in this tool, run by the owner' and exits 2. The KV holds no event bodies, so every ticket is 'NOT CHECKED' (with its stage, 'provisional' where the KV gives it so), exit 2.
+--kv (stage from the KV ledger, kv_ledger.KVLedger; run_kv(kvl) is what the tests call): the CLI opens the live KV (kv_ledger.open_live; NOT CHECKED, exit 2, when it cannot be reached). The KV holds no event bodies, so every ticket is 'NOT CHECKED' (with its stage, 'provisional' where the KV gives it so), exit 2.
 Exit 0 = none without a hash, 1 = some, 2 = bad usage or the db cannot be read (not checked). Standard library only."""
 import argparse
 import json
 import os
 import sqlite3
 import sys
+
+from . import kv_ledger
 
 
 def _hash(body):
@@ -38,7 +40,6 @@ def find(path):
 
 
 KV_NC = "NOT CHECKED: the KV holds no event bodies"
-KV_NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"
 
 
 def run_kv(kvl, tickets=None):
@@ -60,14 +61,22 @@ def run_kv(kvl, tickets=None):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db")
-    ap.add_argument("--kv", action="store_true", help="stage reads from the KV ledger (not wired here)")
+    ap.add_argument("--kv", action="store_true", help="stage reads from the live KV ledger (the NATS bucket ITEMS, read only); NOT CHECKED, exit 2, when it cannot be reached")
     try:
         a = ap.parse_args(argv)
     except SystemExit:
         return 2
     if a.kv:
-        print(KV_NOT_WIRED)
-        return 2
+        kvl = kv_ledger.cli_open("audit-ready")
+        if kvl is None:
+            return 2
+        try:
+            lines, _n, code = run_kv(kvl)
+        finally:
+            kvl.close()
+        for ln in lines:
+            print(ln)
+        return code
     if not a.db:
         print("not checked: --db is required", file=sys.stderr)
         return 2

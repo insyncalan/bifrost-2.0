@@ -203,19 +203,35 @@ def _copy(path):
 
 def main(argv=None):
     a = argparse.ArgumentParser()
-    a.add_argument("--db", required=True)
+    a.add_argument("--db")
     a.add_argument("--items", required=True)
-    a.add_argument("--ts", type=int, required=True)
+    a.add_argument("--ts", type=int)
     a.add_argument("--prs")
     a.add_argument("--bodies")
     a.add_argument("--lint", help="board lint verdicts {ticket: {pass, codes, stamp}} made on the tower")
     a.add_argument("--skip", default="", help="tickets to leave at Backlog, comma separated")
     a.add_argument("--apply", action="store_true")
-    a.add_argument("--kv", action="store_true", help="the stage moves on the KV ledger: not wired to the live bucket in this tool (NOT CHECKED, exit 2); run_kv(kvl, ...) takes the ledger as a parameter")
-    if "--kv" in (sys.argv[1:] if argv is None else argv):
-        print(kv_ledger.NOT_WIRED, file=sys.stderr)
-        return 2
+    a.add_argument("--kv", action="store_true", help="the stage moves on the live KV ledger (the NATS bucket ITEMS; dry unless --apply); NOT CHECKED, exit 2, when it cannot be reached; no --db is opened")
     n = a.parse_args(argv)
+    if n.kv:
+        kvl = kv_ledger.cli_open("seed-stage")
+        if kvl is None:
+            return 2
+        try:
+            items = load_items(json.load(open(n.items)))
+            prs = json.load(open(n.prs)) if n.prs else {}
+            bodies = json.load(open(n.bodies)) if n.bodies else {}
+            lint = json.load(open(n.lint)) if n.lint else {}
+            code, out = run_kv(kvl, items, prs, bodies, {x.strip() for x in n.skip.split(",") if x.strip()}, lint, apply=n.apply)
+        except (OSError, ValueError) as e:
+            print(json.dumps({"applied": False, "problems": [f"input: {type(e).__name__}: {e}"]}))
+            return 2
+        finally:
+            kvl.close()
+        print(json.dumps(out, sort_keys=True, default=str))
+        return code
+    if not (n.db and n.ts is not None):
+        a.error("--db and --ts are required without --kv")
     try:
         items = load_items(json.load(open(n.items)))
         prs = json.load(open(n.prs)) if n.prs else {}

@@ -13,7 +13,7 @@ import sqlite3
 import sys
 import tempfile
 
-from . import db, ledger, ready
+from . import db, kv_ledger, ledger, ready
 from .decide import EngineError
 
 SOURCE, ACTOR, ROLE = "rederive", "rederive", "Dum-E"
@@ -100,7 +100,13 @@ def main(argv=None):
     ap.add_argument("--kv", action="store_true", help="the ledger is the KV: prints NOT CHECKED per ticket (no events there), exit 2, reads and writes nothing")
     a = ap.parse_args(argv)
     if a.kv:
-        code, lines = run_kv(None, [x.strip() for x in a.ticket.split(",") if x.strip()], apply=a.apply)
+        kvl = kv_ledger.cli_open("rederive")
+        if kvl is None:
+            return 2
+        try:
+            code, lines = run_kv(kvl, [x.strip() for x in a.ticket.split(",") if x.strip()], apply=a.apply)
+        finally:
+            kvl.close()
         for ln in lines:
             print(ln, file=sys.stderr)
         return code

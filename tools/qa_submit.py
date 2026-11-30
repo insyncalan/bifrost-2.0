@@ -23,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import db, ledger, qa, qa_results  # noqa: E402
+from bifrost import db, kv_ledger, ledger, qa, qa_results  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "qa_submit"
@@ -135,7 +135,13 @@ def main(argv=None):
                 return 2
         if not ts:
             ap.error("--kv needs --ticket or an order file")
-        code, lines = run_kv(None, ts, apply=a.apply)
+        kvl = kv_ledger.cli_open("qa-submit")
+        if kvl is None:
+            return 2
+        try:
+            code, lines = run_kv(kvl, ts, apply=a.apply)
+        finally:
+            kvl.close()
         for ln in lines:
             print(ln, file=sys.stderr)
         return code

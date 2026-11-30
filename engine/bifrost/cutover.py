@@ -106,13 +106,30 @@ def main(argv=None):
     a.add_argument("--apply", action="store_true")
     a.add_argument("--add", action="store_true")
     a.add_argument("--db")
-    a.add_argument("--ts", type=int, required=True)
+    a.add_argument("--ts", type=int)
     a.add_argument("--expect", type=int)
-    a.add_argument("--kv", action="store_true", help="the stage move on the KV ledger: not wired to the live bucket in this tool (NOT CHECKED, exit 2); run_kv(kvl, ...) takes the ledger as a parameter")
-    if "--kv" in (sys.argv[1:] if argv is None else argv):
-        print(kv_ledger.NOT_WIRED, file=sys.stderr)
-        return 2
+    a.add_argument("--kv", action="store_true", help="the stage move on the live KV ledger (the NATS bucket ITEMS; dry unless --apply); NOT CHECKED, exit 2, when it cannot be reached; no --db is opened")
     n = a.parse_args(argv)
+    if n.kv:
+        kvl = kv_ledger.cli_open("cutover")
+        if kvl is None:
+            return 2
+        try:
+            with open(n.rows) as f:
+                rows = json.load(f)
+        except (OSError, ValueError) as e:
+            kvl.close()
+            print(json.dumps({"applied": False, "problems": [f"rows file: {type(e).__name__}"]}))
+            return 2
+        try:
+            code, lines = run_kv(kvl, rows, n.ts, apply=n.apply, expect=n.expect)
+        finally:
+            kvl.close()
+        for ln in lines:
+            print(ln, file=sys.stderr if code == 2 else sys.stdout)
+        return code
+    if n.ts is None:
+        a.error("--ts is required without --kv")
     if n.apply and not n.db:
         sys.exit("--apply needs --db")
     if n.add and not n.db:
