@@ -3,7 +3,8 @@
 This tool writes the missing gate events from GitHub facts, one ledger.submit each (the one door), source "backfill", source_id from the fact, so a second run adds nothing (same id and same content = duplicate;
 a fact that changed under the same id is refused and listed, never overwritten). For each ticket at stage 5 it takes the ONE merged PR whose ticket field names the row (else the row in its branch, title or body, as the collector reads it):
   MERGED           pr, head (the PR head at merge), evidence = merge commit sha, result pass; actor = the merger; time = merged_at.
-  QA_CHECK_RESULT  check read, from a PR comment line `READ <pr> <sha8> APPROVE|CHANGES` on that head (qa_reads.read_line: the author's own APPROVE is never a pass); run_id = comment id, time = comment time.
+  QA_CHECK_RESULT  check read, from a PR comment line `READ <pr> <sha8> APPROVE|CHANGES` on that head (qa_reads.read_line: the owner's own APPROVE is never a pass).
+  The reader is the NAME IN THE READ LINE (all READs post under one login): `READ n sha8 APPROVE (Hawkeye, ...)` or a `Signed X` line in the same comment; owner = the PR's `owner` field, else the lead before the first hyphen of the branch (not `row-`), else the PR login. No name = not checked; name equal to the owner (case-insensitive, whole word) = not a non-author read, not a pass; run_id = comment id, time = comment time.
   CI_RESULT        the latest completed run named Tests on that head (success pass, failure/timed_out/action_required/startup_failure fail, any other conclusion "not checked"); run_id = run id, time = completed_at.
 A fact GitHub does not give writes no event and is listed as "not checked": no merged PR ("PR none found"), more than one merged PR, no READ line on the head, only the author's APPROVE, no completed Tests run on the head. Nothing passes by default.
 The engine has no row for these events at stage 5, so each carries github_fact: true (transitions.mjs: recorded, flagged outside_pipeline, the stage stays 5). The ticket's stage never changes here.
@@ -27,6 +28,8 @@ from bifrost.decide import EngineError  # noqa: E402
 SOURCE, ACTOR, ROLE, CI_NAME, NC = "backfill", "dume", "Dum-E", "Tests", "not checked"
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
 _READ = re.compile(r"^READ\s+(\d+)\s+([0-9a-f]{8})\s+(APPROVE|CHANGES)\b", re.M)
+_NAME = re.compile(r"\s*\(\s*([A-Za-z][\w'-]*)")                      # READ 12 abcdef12 APPROVE (Hawkeye, ...)
+_SIGNED = re.compile(r"^\s*Signed(?:\s+by)?\s*:?\s+([A-Za-z][\w'-]*)", re.M | re.I)       # a "Signed X" line in the same comment
 _REVERT = re.compile(r"^revert-\d+")
 
 
@@ -58,13 +61,18 @@ def facts_of(p):
     t = str(t) if isinstance(t, (str, int)) and not isinstance(t, bool) and str(t).strip() else row_of(ref, p.get("title"), p.get("body"))
     if not t:
         return None
+    owner = p.get("owner") if isinstance(p.get("owner"), str) and p["owner"].strip() else (ref.split("-")[0] if re.match(r"(?!row-)[A-Za-z]+-", ref) else None)
     reads = []
     for c in p.get("comments") or []:
-        who, at = _login(c.get("user")), _ts(c["created_at"])
-        for m in _READ.finditer(c.get("body") or ""):
+        _login(c.get("user"))                                              # a malformed comment is still a bad PR
+        at, body = _ts(c["created_at"]), c.get("body") or ""
+        sg = _SIGNED.search(body)
+        for m in _READ.finditer(body):
             if int(m.group(1)) == n:
+                nm = _NAME.match(body, m.end())
+                who = nm.group(1) if nm else sg.group(1) if sg else ""     # the reader is the name in the text, never the GitHub login
                 reads.append({"sha8": m.group(2), "verdict": m.group(3), "reader": who, "id": c["id"], "ts": at})
-    return {"ticket": t, "number": n, "head": head, "merge": p["merge_commit_sha"], "merged_at": _ts(p["merged_at"]), "merger": _login(p["merged_by"]), "author": _login(p["user"]),
+    return {"ticket": t, "number": n, "head": head, "merge": p["merge_commit_sha"], "merged_at": _ts(p["merged_at"]), "merger": _login(p["merged_by"]), "author": owner or _login(p["user"]), "owner": owner,
             "reads": reads, "runs": p.get("check_runs") or []}
 
 
@@ -89,7 +97,7 @@ def events_of(t, f):
     if ln is None:
         nc.append("read: not checked (no READ line on head %s)" % head[:8])
     elif ln["result"] == NC:
-        nc.append("read: not checked (only the author's own APPROVE on head %s)" % head[:8])
+        nc.append("read: not checked (%s, head %s)" % (got["reason"], head[:8]))
     else:
         env("pr:%d:read:%s:%s" % (n, head[:8], ln["run_id"]), {"type": "QA_CHECK_RESULT", "check": "read", "head": head, "result": ln["result"], "run_id": ln["run_id"], "finished_at": ln["finished_at"]},
             ACTOR, ln["finished_at"])

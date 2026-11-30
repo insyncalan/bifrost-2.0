@@ -63,7 +63,7 @@ class Base(unittest.TestCase):
         return code, json.loads(out.getvalue())
 
 
-FULL = lambda: pr(comments=[cm(7, "READ 101 aaaaaaaa APPROVE")], checks=[run_(9)])      # noqa: E731
+FULL = lambda: pr(comments=[cm(7, "READ 101 aaaaaaaa APPROVE (Hawkeye)")], checks=[run_(9)])      # noqa: E731
 
 
 class Plan(Base):
@@ -107,16 +107,16 @@ class NotChecked(Base):
         self.assertEqual(self.kinds()[6:], ["MERGED", "CI_RESULT"])
 
     def test_approve_on_another_head_is_not_this_heads_approve(self):
-        self.go([pr(comments=[cm(7, "READ 101 bbbbbbbb APPROVE")])], apply=True)
+        self.go([pr(comments=[cm(7, "READ 101 bbbbbbbb APPROVE (Hawkeye)")])], apply=True)
         self.assertNotIn("QA_CHECK_RESULT", self.kinds())
 
     def test_the_authors_own_approve_is_never_a_pass(self):
-        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa APPROVE", who="author")])], apply=True)
+        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa APPROVE (Parker)", who="author")], owner="Parker")], apply=True)
         self.assertNotIn("QA_CHECK_RESULT", self.kinds())
         self.assertIn("read: not checked", json.dumps(rep["tickets"]["1500"]["not_checked"]))
 
     def test_changes_after_approve_is_a_fail(self):
-        self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa APPROVE", at="2026-11-20T09:00:00Z"), cm(8, "READ 101 aaaaaaaa CHANGES", at="2026-11-20T09:10:00Z")])], apply=True)
+        self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa APPROVE (Hawkeye)", at="2026-11-20T09:00:00Z"), cm(8, "READ 101 aaaaaaaa CHANGES", at="2026-11-20T09:10:00Z")])], apply=True)
         r = json.loads(self.con.execute("SELECT body FROM event_log WHERE kind='QA_CHECK_RESULT'").fetchone()[0])
         self.assertEqual(r["result"], "fail")
 
@@ -167,10 +167,71 @@ class NotChecked(Base):
         self.assertTrue(rep["bad_prs"])
 
 
+class Name(Base):
+    """Jarvis 16:04 (row 1824): all READs post under one login, so the reader is the name in the READ line text."""
+
+    def read(self, body, **kw):
+        code, rep = self.go([pr(comments=[cm(7, body)], **kw)], apply=True)
+        return rep["tickets"]["1500"]["not_checked"], self.kinds()
+
+    def read_ref(self, body):
+        p = pr(comments=[cm(7, body)])
+        p["head"]["ref"] = "parker-c14-x"
+        code, rep = self.go([p], apply=True)
+        return rep["tickets"]["1500"]["not_checked"], self.kinds()
+
+    def test_a_name_different_from_the_owner_is_a_pass(self):
+        nc, k = self.read("READ 101 aaaaaaaa APPROVE (Hawkeye, 3 checks)", owner="Parker")
+        self.assertIn("QA_CHECK_RESULT", k)
+        r = json.loads(self.con.execute("SELECT body FROM event_log WHERE kind='QA_CHECK_RESULT'").fetchone()[0])
+        self.assertEqual(r["result"], "pass")
+
+    def test_no_name_is_not_checked_never_a_pass(self):
+        nc, k = self.read("READ 101 aaaaaaaa APPROVE", owner="Parker")
+        self.assertNotIn("QA_CHECK_RESULT", k)
+        self.assertIn("no name", json.dumps(nc))
+
+    def test_the_login_is_not_the_name(self):
+        nc, k = self.read("READ 101 aaaaaaaa APPROVE", owner="Parker")           # comment login is "reader": not used
+        self.assertNotIn("QA_CHECK_RESULT", k)
+
+    def test_the_owner_name_is_not_a_non_author_read_with_the_reason(self):
+        nc, k = self.read("READ 101 aaaaaaaa APPROVE (Parker)", owner="Parker")
+        self.assertNotIn("QA_CHECK_RESULT", k)
+        self.assertIn("equals the owner", json.dumps(nc))
+
+    def test_the_owner_comes_from_the_branch_when_no_owner_field(self):
+        nc, k = self.read_ref("READ 101 aaaaaaaa APPROVE (parker)")
+        self.assertNotIn("QA_CHECK_RESULT", k)
+        self.assertIn("equals the owner", json.dumps(nc))
+
+    def test_signed_form_works(self):
+        nc, k = self.read("READ 101 aaaaaaaa APPROVE\nall good\nSigned Hawkeye", owner="Parker")
+        self.assertIn("QA_CHECK_RESULT", k)
+
+    def test_signed_owner_is_not_a_pass(self):
+        nc, k = self.read("READ 101 aaaaaaaa APPROVE\nSigned: PARKER", owner="Parker")
+        self.assertNotIn("QA_CHECK_RESULT", k)
+
+    def test_name_match_is_case_insensitive_and_whole_word(self):
+        nc, k = self.read("READ 101 aaaaaaaa APPROVE (PARKER)", owner="parker")
+        self.assertNotIn("QA_CHECK_RESULT", k)
+        nc, k = self.read("READ 101 aaaaaaaa APPROVE (Parkerson)", owner="Parker")      # not the same word
+        self.assertIn("QA_CHECK_RESULT", k)
+
+    def test_changes_lines_are_unchanged_with_or_without_a_name(self):
+        for body in ("READ 101 aaaaaaaa CHANGES", "READ 101 aaaaaaaa CHANGES (Parker)", "READ 101 aaaaaaaa CHANGES (Hawkeye)"):
+            with self.subTest(body=body):
+                self.setUp()
+                self.read(body, owner="Parker")
+                r = json.loads(self.con.execute("SELECT body FROM event_log WHERE kind='QA_CHECK_RESULT'").fetchone()[0])
+                self.assertEqual(r["result"], "fail")
+
+
 class Door(Base):
     def test_a_changed_fact_with_the_same_source_id_is_refused_not_overwritten(self):
         self.go([FULL()], apply=True)
-        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES")], checks=[run_(9)])], apply=True)
+        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Hawkeye)")], checks=[run_(9)])], apply=True)
         self.assertEqual(code, 1)
         self.assertEqual((rep["applied"], rep["dry_run"]["rejected"]), (False, 1))
         r = json.loads(self.con.execute("SELECT body FROM event_log WHERE kind='QA_CHECK_RESULT'").fetchone()[0])
