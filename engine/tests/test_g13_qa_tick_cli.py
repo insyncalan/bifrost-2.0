@@ -39,6 +39,9 @@ class Handle:
     def rows(self):
         return dict(self._rows)
 
+    def failed_lines(self):
+        return list(getattr(self, "failed", []))
+
     def close(self):
         self.closed = True
 
@@ -85,7 +88,23 @@ class Cli(unittest.TestCase):
     def test_missing_facts_is_not_checked_not_a_pass(self):
         code, out = self.main({})
         rep = json.loads(out.split("\n", 1)[1])
-        self.assertEqual((code, len(rep["not_checked"])), (0, 3))
+        self.assertEqual((code, len(rep["not_checked"])), (2, 3))     # any NOT CHECKED exits 2, as the other tools
+
+    def test_a_failed_read_key_is_not_checked_exit_2(self):
+        self.h.failed = ["NOT CHECKED: read of ticket 9 failed: TimeoutError"]
+        code, out = self.main({"1": facts()})
+        rep = json.loads(out.split("\n", 1)[1])
+        self.assertEqual(code, 2)
+        self.assertIn("NOT CHECKED: read of ticket 9 failed: TimeoutError", rep["not_checked"])
+
+    def test_a_row_outside_the_rules_or_stage_range_is_not_checked_exit_2(self):
+        for bad in ({"row": 7, "stage": 3, "sub_state": "bogus"}, {"row": 7, "stage": 99}, {"row": 7, "stage": 0, "sub_state": "qa"}):
+            self.h = Handle({**ROWS, "7": bad})
+            code, out = self.main({"1": facts()})
+            rep = json.loads(out.split("\n", 1)[1])
+            self.assertEqual(code, 2, bad)
+            self.assertEqual([i["ticket"] for i in rep["items"]], ["1"], bad)   # the good ticket is still done
+            self.assertTrue(any(isinstance(n, str) and "ticket 7" in n and n.startswith("NOT CHECKED") for n in rep["not_checked"]), bad)
 
     def test_bad_facts_exit_2(self):
         for text in ("not json", "[1]", json.dumps({"1": "x"})):

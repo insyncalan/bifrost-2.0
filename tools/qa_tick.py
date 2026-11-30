@@ -6,7 +6,7 @@ needs no copy of anything). --apply is NOT CHECKED: the apply step submits QA_CH
 
   python3 tools/qa_tick.py --kv --facts facts.json [--apply]       (opens kv_ledger.cli_open('qa-tick'); a KV that cannot be reached prints its one NOT CHECKED line, exit 2)
 --facts: {"<ticket>": {"start": {...}, "named": {...}, "reads": {...}, "order": {...}, "apply": {...}}}, each the facts dict of that driver (see engine/bifrost/qa_tick.py); a missing one is NOT CHECKED.
-Exit: 0 done (or nothing to do), 2 not checked (bad facts, --apply, no live KV)."""
+Exit: 0 done (or nothing to do), 2 any NOT CHECKED (bad facts, --apply, no live KV, a failed-read key, a row outside the stage rules, missing facts for a ticket)."""
 import argparse
 import json
 import sys
@@ -20,8 +20,20 @@ KV_LINE = "NOT CHECKED: the KV ledger holds no events (no QA_CHECK_RESULT per he
 
 
 def _tickets(rows):
-    """PURE. {ticket: {stage: 3}} of every ticket at engine stage 3 (QA) over {ticket: KV row dict} (kv_ledger.engine_stages_of)."""
-    return {t: {"stage": 3} for t, st in kv_ledger.engine_stages_of(rows).items() if st == 3}
+    """PURE. ({ticket: {stage: 3}} of every ticket at engine stage 3 (QA), [NOT CHECKED line per row whose stage is outside 0..8 or whose (stage, sub_state) is outside the rules]) over {ticket: KV row dict}.
+    Per row via kv_ledger.row_engine_stage: a bad row never hides the others and is never silently dropped."""
+    out, nc = {}, []
+    for t in sorted(rows, key=lambda x: (len(str(x)), str(x))):
+        try:
+            st = kv_ledger.row_engine_stage(rows[t], t)[0]
+        except kv_ledger.NotChecked as e:
+            nc.append("NOT CHECKED: %s" % str(e).replace("NOT CHECKED: ", "", 1))
+            continue
+        if st is None:
+            nc.append("NOT CHECKED: ticket %s: KV stage %r is not in 0..8" % (t, rows[t].get("stage") if isinstance(rows[t], dict) else None))
+        elif st == 3:
+            out[t] = {"stage": 3}
+    return out, nc
 
 
 def _plan(tickets, facts):
@@ -44,23 +56,28 @@ def _plan(tickets, facts):
 
 def run_kv(kvl, facts, apply=False):
     """I/O wrapper: the one read is kvl.rows(), then kv_run. Never writes the KV."""
-    return kv_run(kvl.rows(), facts, apply)
+    rows = kvl.rows()
+    f = getattr(kvl, "failed_lines", None)
+    return kv_run(rows, facts, apply, failed=list(f()) if callable(f) else [])
 
 
-def kv_run(rows, facts, apply=False):
-    """PURE over rows = {ticket: KV row dict}. -> (exit code, report dict or None, lines). Without apply: the shadow tick plus the would-do plan. With apply: NOT CHECKED per ticket in QA, exit 2."""
+def kv_run(rows, facts, apply=False, failed=()):
+    """PURE over rows = {ticket: KV row dict}. -> (exit code, report dict or None, lines). Without apply: the shadow tick plus the would-do plan. With apply: NOT CHECKED per ticket in QA, exit 2.
+    failed = the NOT CHECKED lines of keys the read could not get. Any NOT CHECKED (failed read, bad row, missing facts, a step) is exit 2, as qa_submit and pickup_path; the report is still printed."""
     if not isinstance(facts, dict) or not all(isinstance(v, dict) for v in facts.values()):
         raise ValueError("not checked: the facts file must be an object of ticket -> facts (an object)")
-    tickets = _tickets(rows)
+    tickets, nc = _tickets(rows)
+    nc = list(failed) + nc
     if apply:
-        return 2, None, ["%s: %s" % (t, KV_LINE) for t in sorted(tickets)] or ["nothing at stage 3 (QA): nothing to apply"]
+        return 2, None, ["%s: %s" % (t, KV_LINE) for t in sorted(tickets)] + nc or ["nothing at stage 3 (QA): nothing to apply"]
     shadow = qa_tick.qa_tick(tickets, lambda t: facts.get(t), live=False)
     rep = _plan(tickets, facts)
     rep["shadow"], rep["state"] = True, shadow["state"]
     rep["would"] = qa_tick.tick_line({**rep, "shadow": False})
     rep["line"] = qa_tick.tick_line(shadow)
     rep["applied"] = False
-    return 0, rep, []
+    rep["not_checked"] = rep["not_checked"] + nc
+    return (2 if rep["not_checked"] else 0), rep, []
 
 
 def main(argv=None):
