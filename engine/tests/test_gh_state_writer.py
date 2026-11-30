@@ -45,8 +45,8 @@ class Patch(unittest.TestCase):
         self.assertTrue(any("merged_at" in n for n in notes))
 
     def test_each_missing_fact_is_a_note_and_key_untouched(self):
-        # CHANGED setup (my own #596 test): old gh_state now carries pr=2700 (same PR); with no pr it is fresh since the stale-PR fix
-        old = {"pr": 2700, "head_sha": "old", "merge_sha": "oldm", "checks": {"runs": [["x", "success", 1]]}}
+        # CHANGED setup (my own #596 test): old gh_state now carries pr=2700 (same PR; with no pr it is fresh since the stale-PR fix) AND the same head_sha as the facts (a NEW head drops the old checks/merge_sha since the new-head fix); the asserts are unchanged
+        old = {"pr": 2700, "head_sha": SHA, "merge_sha": "oldm", "checks": {"runs": [["x", "success", 1]]}}
         for k, key in (("head_sha", "head_sha"), ("merge_sha", "merge_sha"), ("checks", "checks")):
             f = {a: b for a, b in FACTS.items() if a != k}
             g, notes = w.gh_state_patch(row(gh_state=old), f)
@@ -171,6 +171,60 @@ class OldPr(unittest.TestCase):
         p = w.plan(r, dict(pr=200, merged_at="t"))
         self.assertTrue(p["changed"])
         self.assertNotIn("head_sha", p["new"]["gh_state"])
+
+
+class NewHead(unittest.TestCase):
+    """The SAME PR with a NEW head_sha (Stark on #598): what was recorded for the old head must not pass the gate for the new one."""
+
+    def old_row(self):
+        g, _ = w.gh_state_patch(row(), FACTS)
+        return row(gh_state=g)
+
+    def test_a_new_head_without_new_checks_drops_the_old_tests_passed_and_the_merge_sha(self):
+        new_head = "c" * 40
+        g, notes = w.gh_state_patch(self.old_row(), dict(pr=2700, head_sha=new_head))
+        self.assertEqual(g["head_sha"], new_head)
+        for k in ("checks", "merge_sha", "merged_at", "pr_state"):
+            self.assertNotIn(k, g, k)
+        self.assertTrue(any("checks" in n and "new head" in n for n in notes), notes)
+        missing = w.missing_for_stage7(dict(row(), gh_state=g))
+        self.assertTrue(missing)        # the gate would refuse: the old head's 'Tests passed' no longer counts
+
+    def test_a_new_head_with_all_new_facts_replaces_everything(self):
+        new_head, new_merge = "c" * 40, "d" * 40
+        facts = dict(FACTS, head_sha=new_head, merge_sha=new_merge, checks=[["Tests passed", "success", 99]])
+        g, notes = w.gh_state_patch(self.old_row(), facts)
+        self.assertEqual((g["head_sha"], g["merge_sha"], g["checks"]["runs"]), (new_head, new_merge, [["Tests passed", "success", 99]]))
+        self.assertEqual(notes, [])
+        self.assertEqual(w.missing_for_stage7(dict(row(), gh_state=g)), [])
+
+    def test_the_same_head_keeps_the_recorded_facts(self):
+        g, notes = w.gh_state_patch(self.old_row(), dict(pr=2700, head_sha=SHA))
+        self.assertEqual(g["checks"]["runs"][-1], ["Tests passed", "success", 7])
+        self.assertEqual(g["merge_sha"], MSHA)
+
+    def test_no_head_in_the_facts_changes_nothing_about_the_head(self):
+        g, _ = w.gh_state_patch(self.old_row(), dict(pr=2700, merge_sha="e" * 40))
+        self.assertEqual((g["head_sha"], g["merge_sha"]), (SHA, "e" * 40))
+
+    def test_the_input_row_is_not_changed(self):
+        r = self.old_row()
+        before = repr(r)
+        w.gh_state_patch(r, dict(pr=2700, head_sha="c" * 40))
+        self.assertEqual(repr(r), before)
+
+
+class NanTs(unittest.TestCase):
+    def test_nan_and_inf_are_not_a_readable_ts(self):
+        for bad in (float("nan"), float("inf"), "nan", "inf", "-Infinity"):
+            self.assertIsNone(w._ts(bad), bad)
+        self.assertEqual(w._ts(5), 5.0)
+
+    def test_a_repeated_name_with_a_nan_ts_makes_checks_not_checked(self):
+        ck = [["Tests passed", "success", float("nan")], ["Tests passed", "failure", 3]]
+        g, notes = w.gh_state_patch(row(), dict(FACTS, checks=ck))
+        self.assertNotIn("checks", g)
+        self.assertTrue(any("checks" in n for n in notes), notes)
 
 
 class Missing(unittest.TestCase):

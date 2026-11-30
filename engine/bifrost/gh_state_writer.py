@@ -3,6 +3,7 @@ facts = {pr, merged_at, head_sha, merge_sha, checks: [[name, conclusion, ts], ..
 Not covered: the READ APPROVE on the exact head (Keeper reads / WO READ lines) lives outside the row. A fact that is absent is a NOT CHECKED note and its key stays as it was, never guessed."""
 import copy
 import datetime
+import math
 
 FACT_KEYS = ("merged_at", "head_sha", "merge_sha", "checks")
 
@@ -15,10 +16,11 @@ def _ts(x):
     if isinstance(x, bool):
         return None
     if isinstance(x, (int, float)):
-        return float(x)
+        return float(x) if math.isfinite(x) else None      # nan / inf order nothing: not readable
     if isinstance(x, str) and x.strip():
         try:
-            return float(x)
+            f = float(x)
+            return f if math.isfinite(f) else None
         except ValueError:
             pass
         try:
@@ -68,6 +70,11 @@ def gh_state_patch(row, facts):
         g = {k: copy.deepcopy(v) for k, v in old.items() if k in NON_PR_KEYS}
         left = "not recorded for PR %s" % rpr
     notes = []
+    if same and _present(facts.get("head_sha")) and _present(g.get("head_sha")) and str(facts["head_sha"]) != str(g["head_sha"]):
+        # the SAME PR with a NEW head: what was recorded for the old head (checks, merge sha, merge time and state) is not about this head: drop it, the facts must bring it again
+        for k in ("checks", "merge_sha", "merged_at", "pr_state"):
+            g.pop(k, None)
+        left = "not recorded for the new head %s" % str(facts["head_sha"])[:8]
     g["pr"] = rpr
     if _present(facts.get("merged_at")):
         g["merged_at"] = facts["merged_at"]
