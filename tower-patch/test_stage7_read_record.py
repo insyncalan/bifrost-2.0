@@ -79,7 +79,31 @@ class T(unittest.TestCase):
     def test_equal_at_two_approves_pass_and_an_older_changes_never_overrides(self):
         self.assertEqual(self.gate(row(read_record=rr(at=200)), wo=[(200, H8, "APPROVE", "Wanda")])[1], [])
         self.assertEqual(self.gate(row(read_record=rr(at=300)), wo=[(299, H8, "CHANGES", "Wanda")])[1], [])
+    # --- Stark READ #604 CHANGES: normalised names (same rules as engine/bifrost/read_record.py), Keeper CHANGES rule ---
+    ZW = "\u200b"; CYR = "R\u0435ader"
+    def test_name_function_is_the_engine_one(self):
+        sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+        try:
+            from bifrost import read_record as e
+            for t in ("Reader", " reader ", "Rea" + self.ZW + "der", "\uff32eader", self.CYR, "\u212aeeper", "a" * 39, "a" * 40, "", None, 5, "-x", "x\n", "r\u00e9", "Re\u00adader"):
+                self.assertEqual(self.m.rr_name(t), e.norm_name(t), repr(t))
+        finally: sys.path.remove(os.path.join(HERE, "..", "engine"))
+    def test_zero_width_in_by_or_commenter_is_the_same_name(self):
+        self.assertEqual(self.gate(row(read_record=rr(by="Rea" + self.ZW + "der", commenter="reader")))[1], [])
+        self.assertEqual(self.gate(row(read_record=rr(commenter="Reader\ufeff")))[1], [])
+    def test_confusable_or_overlong_name_is_not_counted(self):
+        for kw in (dict(by=self.CYR, commenter=self.CYR), dict(commenter=self.CYR), dict(by="a" * 40, commenter="a" * 40)):
+            _, miss = self.gate(row(read_record=rr(**kw))); self.assertTrue(any("none recorded" in m for m in miss), kw)
+    def test_zero_width_owner_lookalike_is_the_owner(self):
+        _, miss = self.gate(row(read_record=rr(by="C" + self.ZW + "ap", commenter="Cap"))); self.assertTrue(any("none recorded" in m for m in miss), miss)
+    def test_KEEPER_RULE_later_or_equal_changes_by_a_second_reader_beats_the_record_approve(self):
+        for at, ok in ((299, True), (300, False), (301, False)):      # WO/record reads carry an `at`: the latest decides, equal at CHANGES wins
+            _, miss = self.gate(row(read_record=rr(at=300)), wo=[(at, H8, "CHANGES", "Wanda")]); self.assertEqual(miss == [], ok, (at, miss))
+    def test_KEEPER_RULE_a_keeper_state_changes_has_no_at_and_does_not_block_a_record_approve(self):
+        ks = {"reads": {"by_cid": {"5": [[7, H8, "CHANGES"]]}}, "closed_prs": {}}      # NOT CHECKED in the patch: Keeper reads are rank 0 (no time); documented, not invented
+        self.assertEqual(self.gate(row(read_record=rr(at=1)), ks=ks)[1], [])
     def test_patch_changes_only_the_read_source(self):
         a = open(os.path.join(REF, "ledger_guard.py")).read().splitlines(); b = open(self.f).read().splitlines()
-        self.assertFalse([x for x in a if x not in b]); self.assertEqual(len([x for x in b if x not in a]), 2)
+        self.assertFalse([x for x in a if x not in b]); self.assertEqual(len([x for x in b if x not in a]), 13)      # nothing of the gate removed; added: the two helper defs rr_name and rr_counts (with docstrings, 11 lines) + the 2 read_record lines (comment + append)
+        self.assertTrue(any("read_record" in x for x in b if x not in a))
 if __name__ == "__main__": unittest.main()

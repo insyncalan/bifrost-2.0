@@ -4,16 +4,58 @@ The reader is the name in the line text right after the paren ('READ 12 abcd1234
 import copy
 import math
 import re
+import time
+import unicodedata
 from datetime import datetime, timezone
 
 # ANCHORED at the start of the FIRST line (POLICY: `READ <PR> <sha8> APPROVE|CHANGES <one line>`): no prefix, no quote marker, no match inside embedded text or on a later line; the rest of that one line is kept for the name
 READ = re.compile(r"^READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)(?:[ \t]+([^\n]*))?$")
 NAME = re.compile(r"^\s*\(\s*([^,;)\n]+)")
 VERDICTS = ("APPROVE", "CHANGES")
+LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")      # a GitHub login: ASCII letters, digits and hyphen, at most 39
 NC, REF = "NOT CHECKED: ", "REFUSED: "
 
 
 NOT_READERS = ("repost", "reposted", "correction", "re-read", "reread", "repeat", "copy")      # a marker after the paren is NOT a person: such a line is a repost of someone's read
+
+
+def clean_name(s):
+    """PURE. The name as stored: NFKC, every format character (category Cf: ZWSP U+200B, ZWNJ, ZWJ, BOM, word joiner, soft hyphen ...) removed, trimmed; None unless the result is ASCII and matches a GitHub login (so a mixed-script or confusable name is refused, never folded). The gate patch (rr_name in tower-patch/stage7_read_record.patch) and live_kv/check_read_record.py use the same rule."""
+    if not isinstance(s, str):
+        return None
+    t = unicodedata.normalize("NFKC", "".join(c for c in s if unicodedata.category(c) != "Cf"))
+    t = "".join(c for c in t if unicodedata.category(c) != "Cf").strip()
+    return t if t.isascii() and LOGIN.fullmatch(t) else None
+
+
+def norm_name(s):
+    """PURE. clean_name, casefolded: the form two names are compared in. None = not a valid login (NOT CHECKED, never counted)."""
+    t = clean_name(s)
+    return t.casefold() if t is not None else None
+
+
+def entry_fields(e):
+    """PURE. (fields, None) or (None, note) for one reads-file entry: {line, commenter, at} taken from the entry's GitHub comment object `comment` = {id, user: {login}, body, created_at}, the shape the GitHub issue-comments API returns. The commenter is the comment's author LOGIN, never a free file field: no comment object, no id or no valid login = NOT CHECKED; a file field `commenter`, `line` or `at` that disagrees with the comment = REFUSED. Nothing here calls GitHub: that the object is a real comment is not checked."""
+    c = e.get("comment") if isinstance(e, dict) else None
+    if not isinstance(c, dict):
+        return None, NC + "the entry has no GitHub comment object: a commenter field alone is not tied to a login"
+    cid = c.get("id")
+    if isinstance(cid, bool) or not isinstance(cid, int):
+        return None, NC + "the comment object has no id"
+    u = c.get("user")
+    login = clean_name(u.get("login")) if isinstance(u, dict) else None
+    if login is None:
+        return None, NC + "the comment object has no valid author login"
+    body = c.get("body")
+    if not isinstance(body, str):
+        return None, NC + "the comment object has no body"
+    if "commenter" in e and norm_name(e["commenter"]) != login.casefold():
+        return None, REF + "entry commenter %r differs from the comment's author login %s" % (e["commenter"], login)
+    if "line" in e and e["line"] != body:
+        return None, REF + "entry line differs from the comment body"
+    if "at" in e and (at_value(e["at"]) is None or at_value(e["at"]) != at_value(c.get("created_at"))):
+        return None, REF + "entry at differs from the comment's created_at"
+    return dict(line=body, commenter=login, at=c.get("created_at")), None
 
 
 def parse_read_line(text):
@@ -41,9 +83,10 @@ def at_value(at):
     return None
 
 
-def read_record_patch(row, read):
+def read_record_patch(row, read, now=None):
     """PURE. (new read_record dict or None, [notes]); every note starts 'REFUSED: ' (a rule says no) or 'NOT CHECKED: ' (an input is missing). None with no note of those kinds = no change.
-    read = {pr, sha8, verdict, by, commenter, at, pr_author}; commenter missing = NOT CHECKED (never defaulted to by)."""
+    read = {pr, sha8, verdict, by, commenter, at, pr_author}; commenter missing = NOT CHECKED (never defaulted to by). Names go through clean_name/norm_name (NFKC, no format characters, ASCII login only; anything else = NOT CHECKED).
+    at must be a finite number > 0 and <= now (like the gate): else REFUSED. Which read is kept on the same head (the stage 7 gate, Keeper CHANGES rule among reads that carry an `at`: the latest `at` decides, on EQUAL at CHANGES wins): a newer at replaces the stored record; an older at never; an equal at replaces it only when the new one is CHANGES and the stored one is APPROVE. So an APPROVE counts only while no CHANGES (any reader) has at >= its at."""
     if not isinstance(row, dict):
         return None, [NC + "the ticket has no row"]
     if not isinstance(read, dict):
@@ -66,32 +109,39 @@ def read_record_patch(row, read):
     by = read.get("by")
     if not isinstance(by, str) or not by.strip():
         return None, [NC + "the reader's name is not in the READ line"]
-    by = by.strip()
+    by = clean_name(by)
+    if by is None:
+        return None, [NC + "the reader's name is not a plain GitHub login (format characters, mixed scripts or confusables are not folded)"]
     if by.lower() in NOT_READERS:
         return None, [REF + "'%s' is a repost/correction marker, not a reader: a repost line never enters the reads file" % by]
     owner = row.get("owner")
     if owner in (None, "") or not isinstance(owner, str):
         return None, [NC + "the row has no owner: the reader cannot be compared with it"]
-    if by.lower() == owner.lower():
+    if by.casefold() == (norm_name(owner) or owner.strip().casefold()):
         return None, [REF + "reader %s is the row's owner" % by]
     author = read.get("pr_author")
     if not isinstance(author, str) or not author.strip():
         return None, [NC + "the PR author is not given: the reader cannot be compared with it"]
-    if by.lower() == author.strip().lower():
+    if by.casefold() == (norm_name(author) or author.strip().casefold()):
         return None, [REF + "reader %s is the PR's author" % by]
     commenter = read.get("commenter")
     if not isinstance(commenter, str) or not commenter.strip():
         return None, [NC + "the commenter (who posted the READ comment) is not given"]
-    commenter = commenter.strip()
+    commenter = clean_name(commenter)
+    if commenter is None:
+        return None, [NC + "the commenter is not a plain GitHub login (format characters, mixed scripts or confusables are not folded)"]
     at = at_value(read.get("at"))
     if at is None:
         return None, [NC + "at is not readable (a number or ISO time)"]
+    if not 0 < at <= (time.time() if now is None else now):
+        return None, [REF + "at %s is not a time above 0 and not after now" % at]
     new = dict(sha8=sha8, verdict=verdict, by=by, commenter=commenter, at=int(at) if at == int(at) else at)      # stored as a NUMBER (epoch seconds): the gate orders reads by a numeric ts (rank 1, like the WO reads)
     old = row.get("read_record")
     if isinstance(old, dict) and old.get("sha8") == sha8:
         oat = at_value(old.get("at"))
-        if oat is not None and at < oat:
-            return None, ["a newer read is already recorded on head %s: no change" % sha8]
+        completes = at == oat and verdict == old.get("verdict") and norm_name(old.get("by")) == norm_name(by) and norm_name(old.get("commenter")) is None      # an old four-field record (no commenter, so the gate does not count it) is completed by the same read
+        if oat is not None and (at < oat or (at == oat and not completes and not (verdict == "CHANGES" and old.get("verdict") == "APPROVE"))):
+            return None, ["an equal or newer read is already recorded on head %s (equal at: only a CHANGES replaces an APPROVE): no change" % sha8]
         if old == new:
             return None, ["already recorded: no change"]
     return new, []

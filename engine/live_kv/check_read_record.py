@@ -18,7 +18,7 @@ def latest(reads):
 
 
 def report(row, now=None, others=()):
-    """PURE. (head8, read_record, counts: bool, why) for one row dict, the OLD row as it stands (never a row being written). counts follows the gate patch: record on the row's exact head (sha8 of 8 chars), verdict APPROVE|CHANGES, `by` present and not the owner, `commenter` equal to `by` (trimmed, case-insensitive), `at` a finite number (not bool, not text) > 0 and <= now, and the record is the deciding read: the later `at` wins, equal `at` CHANGES wins. others = [(at, verdict)] of other reads on the same head (WO reads), default none."""
+    """PURE. (head8, read_record, counts: bool, why) for one row dict, the OLD row as it stands (never a row being written). counts follows the gate patch: record on the row's exact head (sha8 of 8 chars), verdict APPROVE|CHANGES, `by` present and not the owner, `by` and `commenter` valid logins after read_record.norm_name (NFKC, format characters stripped, casefold, ASCII only; else NOT CHECKED, not counted) and equal, `at` a finite number (not bool, not text) > 0 and <= now, and the record is the deciding read: the later `at` wins, equal `at` CHANGES wins. others = [(at, verdict)] of other reads on the same head (WO reads), default none."""
     now = time.time() if now is None else now
     g = (row or {}).get("gh_state") if isinstance(row, dict) else None
     head = ((g or {}).get("head_sha") or "")[:8] or None if isinstance(g, dict) else None
@@ -33,9 +33,13 @@ def report(row, now=None, others=()):
         return head, rr, False, "record is not well-formed"
     if at > now:
         return head, rr, False, "at is in the future"
-    if not isinstance(rr.get("commenter"), str) or rr["commenter"].strip().lower() != rr["by"].strip().lower():
+    by_n, com_n = read_record.norm_name(rr["by"]), read_record.norm_name(rr.get("commenter"))
+    if by_n is None or com_n is None:
+        return head, rr, False, "by or commenter is missing or is not a plain GitHub login (NFKC, format characters stripped, ASCII only)"
+    if com_n != by_n:
         return head, rr, False, "commenter is missing or is not the reader (by)"
-    if rr["by"].strip().lower() == str(row.get("owner") or "").strip().lower():
+    owner = str(row.get("owner") or "")
+    if by_n == (read_record.norm_name(owner) or owner.strip().casefold()):
         return head, rr, False, "reader is the row's owner"
     if head is None or rr["sha8"] != head:
         return head, rr, False, "record is on head %s, the row's head is %s" % (rr["sha8"], head)

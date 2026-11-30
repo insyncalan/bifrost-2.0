@@ -25,6 +25,25 @@ def counts(r, now=1000, others=()):
     return c.report(r, now=now, others=others)[2]
 
 
+ZW = "\u200b"
+CYR_E = "R\u0435ader"
+
+
+class Names(unittest.TestCase):
+    """the same name function as the writer and the gate patch: NFKC, format characters stripped, ASCII login only."""
+    def test_zero_width_in_by_or_commenter_still_matches(self):
+        self.assertTrue(counts(row(rr(by="Rea" + ZW + "der", commenter="reader"))))
+        self.assertTrue(counts(row(rr(commenter="Reader\ufeff"))))
+
+    def test_confusable_by_or_commenter_does_not_count(self):
+        self.assertFalse(counts(row(rr(by=CYR_E, commenter=CYR_E))))
+        self.assertFalse(counts(row(rr(commenter=CYR_E))))
+        self.assertFalse(counts(row(rr(by="a" * 40, commenter="a" * 40))))
+
+    def test_a_zero_width_owner_lookalike_is_the_owner(self):
+        self.assertFalse(counts(row(rr(by="Build" + ZW + "er", commenter="Builder"))))
+
+
 class Report(unittest.TestCase):
     def test_a_good_record_counts(self):
         head, rec, ok, why = c.report(row(rr()), now=1000)

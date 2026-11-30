@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""read_record_write --kv --reads FILE [--apply]: store the READ line's verdict on the KV row as read_record, from a caller-made list [{ticket, pr, line, commenter, at, pr_author}] (the READ line text, the login that posted the comment, its time and the PR author, taken from the GitHub comments). Dry by default; KV only; never calls GitHub; never moves a stage.
+"""read_record_write --kv --reads FILE [--apply]: store the READ line's verdict on the KV row as read_record, from a caller-made list [{ticket, pr, comment, pr_author}] where comment is the GitHub issue-comment object {id, user: {login}, body, created_at}: the READ line is its body, the commenter is its author LOGIN and at is its created_at (a `commenter`, `line` or `at` field beside it must agree or the entry is REFUSED; a commenter without the comment object is NOT CHECKED). pr_author is caller-supplied. Dry by default; KV only; never calls GitHub; never moves a stage.
 Exit 0 = every line done or unchanged, 1 = a rule refused a read (REFUSED), 2 = anything NOT CHECKED."""
 import argparse
 import json
@@ -17,14 +17,17 @@ def one(kvl, e, apply):
     t = str(e.get("ticket")) if isinstance(e, dict) else "?"
     if not isinstance(e, dict) or e.get("ticket") in (None, ""):
         return "?: NOT CHECKED: entry has no ticket", 2
-    p = read_record.parse_read_line(e.get("line"))
+    f0, note0 = read_record.entry_fields(e)      # the commenter is the login of the GitHub comment object, never a file field
+    if f0 is None:
+        return "%s: %s" % (t, note0), (1 if note0.startswith(read_record.REF) else 2)
+    p = read_record.parse_read_line(f0["line"])
     if p is None:
         return "%s: NOT CHECKED: not a READ line" % t, 2
     if p["by"] is None:
         return "%s: NOT CHECKED: the reader's name is not in the READ line" % t, 2
     if e.get("pr") not in (None, "") and str(e["pr"]) != p["pr"]:
         return "%s: REFUSED: entry pr %s differs from the line's PR %s" % (t, e["pr"], p["pr"]), 1
-    rd = dict(p, commenter=e.get("commenter"), at=e.get("at"), pr_author=e.get("pr_author"))
+    rd = dict(p, commenter=f0["commenter"], at=f0["at"], pr_author=e.get("pr_author"))
     try:
         r = read_record.write_read_record(kvl, t, rd, by=NAME, cmd=NAME, reason="read_record from the READ line of %s" % p["by"], apply=apply)
     except kv_ledger.NotChecked as ex:
@@ -69,7 +72,7 @@ def main(argv=None):
     try:
         entries = json.load(open(a.reads))
         if not isinstance(entries, list):
-            raise ValueError("reads must be a list of {ticket, pr, line, commenter, at, pr_author}")
+            raise ValueError("reads must be a list of {ticket, pr, comment, pr_author}")
     except (OSError, ValueError) as e:
         print("NOT CHECKED: reads file: %s" % e, file=sys.stderr)
         return 2
