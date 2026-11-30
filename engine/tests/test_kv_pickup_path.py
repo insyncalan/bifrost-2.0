@@ -106,5 +106,63 @@ class KvPickup(unittest.TestCase):
         self.assertIn("NOT CHECKED: live KV not reachable", out.getvalue() + err.getvalue())
 
 
+class Apply(unittest.TestCase):
+    """run_kv's apply path through kv_run (plain rows in) with a recording mover: no bucket, no store."""
+
+    def setUp(self):
+        self.calls = []
+        self.r = {t: {"stage": 1, "ready_hash": "h"} for t in "123"}
+        self.data = {"queue": "123"}
+
+    def mover(self, fail=()):
+        def mv(t, step, cmd, reason):
+            self.calls.append((t, step, cmd, reason))
+            if t in fail:
+                raise fail[t]
+            return {"frm": 1, "to": 2, "applied": True, "rev": 7}
+        return mv
+
+    def run_it(self, apply, mover, decide_pass=("1", "2", "3")):
+        real = pickup_path.kv_decide
+
+        def decide(rows, tickets, head, pickup, data, apply=False, limit=None, stopped=()):
+            out = []
+            for t in tickets:
+                x = {"ticket": t, "stage": 1, "action": "pick" if t in decide_pass else "skip", "check": {"result": "pass"}}
+                if t not in decide_pass:
+                    x["skipped"] = "entry check failed"
+                out.append(x)
+            return out
+        pickup_path.kv_decide = decide
+        try:
+            return pickup_path.kv_run(self.r, [], ["1", "2", "3"], HEAD_SHA, QUOTE, {}, apply=apply, mover=mover)
+        finally:
+            pickup_path.kv_decide = real
+
+    def test_dry_run_never_calls_the_mover(self):
+        self.run_it(False, self.mover())
+        self.assertEqual(self.calls, [])
+
+    def test_apply_calls_the_mover_once_per_picked_row_not_for_skipped(self):
+        out = self.run_it(True, self.mover(), decide_pass=("1", "3"))
+        self.assertEqual(self.calls, [("1", 2, "pickup-path", QUOTE), ("3", 2, "pickup-path", QUOTE)])
+        self.assertEqual([r["ticket"] for r in out["rows"] if "moved" in r], ["1", "3"])
+        self.assertEqual(out["skipped"], ["skipped 2: entry check failed"])
+
+    def test_a_not_checked_or_refused_move_marks_the_row_and_the_run_goes_on(self):
+        mv = self.mover({"1": kv_ledger.NotChecked("engine stage x"), "2": RuntimeError("guard refused")})
+        out = self.run_it(True, mv)
+        self.assertEqual([c[0] for c in self.calls], ["1", "2", "3"])
+        by = {r["ticket"]: r for r in out["rows"]}
+        self.assertTrue(by["1"]["skipped"].startswith("NOT CHECKED"))
+        self.assertTrue(by["2"]["skipped"].startswith("REFUSED"))
+        self.assertIn("moved", by["3"])
+        self.assertEqual(pickup_path.kv_exit(out), 2)
+
+    def test_exit_is_2_when_every_row_was_skipped_and_when_a_read_failed(self):
+        self.assertEqual(pickup_path.kv_exit({"rows": [{"action": "skip", "skipped": "x", "check": {"result": "fail"}}]}), 2)
+        self.assertEqual(pickup_path.kv_exit({"rows": [{"action": "pick", "check": {"result": "pass"}}], "not_checked_reads": ["NOT CHECKED: read of ticket 5 failed: X"]}), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

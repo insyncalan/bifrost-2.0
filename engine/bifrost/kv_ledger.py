@@ -45,6 +45,20 @@ class NotChecked(Exception):
     """A fact the KV does not hold, or a stage with no ruling yet: said as NOT CHECKED, never guessed."""
 
 
+def classify_read_error(exc):
+    """PURE. 'missing' for a key that is not there (a class in the exception's MRO named KeyNotFound*, or with NotFound in its name, or NoKeys* for an empty bucket), else 'failed'."""
+    for c in type(exc).__mro__:
+        n = c.__name__
+        if "NotFound" in n or n in ("KeyNotFound", "KeyNotFoundError") or n.startswith("NoKeys"):
+            return "missing"
+    return "failed"
+
+
+def failed_lines(failed):
+    """PURE. {key: exception class name} -> ['NOT CHECKED: read of ticket K failed: Class', ...] in key order."""
+    return ["NOT CHECKED: read of ticket %s failed: %s" % (k, failed[k]) for k in sorted(failed or {}, key=lambda x: (len(x), x))]
+
+
 def row_engine_stage(row, ticket="?"):
     """PURE. (engine stage, provisional) of one row dict; (None, False) for no row or a KV stage not in 0..8; NotChecked when the (stage, sub_state) pair is outside the rules."""
     s = row.get("stage") if isinstance(row, dict) else None
@@ -123,30 +137,42 @@ class KVLedger:
         self.loop.close()
 
     def rows(self):
-        """{ticket text: row dict} for every item key (non-item keys start with _ and are left out)."""
+        """{ticket text: row dict} for every item key (non-item keys start with _ and are left out). A single key whose read fails is left out and recorded in self.failed {key: exception class name}
+        (callers print it as NOT CHECKED, see failed_lines); a keys() that fails for any reason but a missing/empty bucket is NotChecked."""
+        self.failed = {}
+
         async def go():
             out = {}
             try:
                 keys = await self.b.keys()
-            except Exception:
-                return out
+            except Exception as e:
+                if classify_read_error(e) == "missing":
+                    return out
+                raise NotChecked("NOT CHECKED: read of the ticket keys failed: %s" % type(e).__name__)
             for k in keys:
                 if str(k).isdigit():
                     try:
                         out[str(k)] = json.loads((await self.b.get(k)).value)
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        if classify_read_error(e) != "missing":
+                            self.failed[str(k)] = type(e).__name__
             return out
         return self._run(go())
 
+    def failed_lines(self):
+        """One 'NOT CHECKED: read of ticket T failed: Class' line per key the last rows() could not read."""
+        return failed_lines(getattr(self, "failed", None))
+
     def get(self, ticket):
-        """(row dict, revision) or None."""
+        """(row dict, revision), or None when the key is missing. Any other failed read is NotChecked (class name only): a failed read is never 'no row'."""
         async def go():
             try:
                 e = await self.b.get(str(ticket))
                 return json.loads(e.value), e.revision
-            except Exception:
-                return None
+            except Exception as e:
+                if classify_read_error(e) == "missing":
+                    return None
+                raise NotChecked("NOT CHECKED: read of ticket %s failed: %s" % (ticket, type(e).__name__))
         return self._run(go())
 
     def kv_stage(self, ticket):

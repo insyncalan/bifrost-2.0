@@ -44,7 +44,11 @@ KV_NC = "NOT CHECKED: the KV holds no event bodies"
 
 def run_kv(kvl, tickets=None):
     """The one read is kvl.rows(); the decision is kv_decide."""
-    return kv_decide(kvl.rows(), tickets)
+    rows = kvl.rows()
+    lines, n, code = kv_decide(rows, tickets)
+    f = getattr(kvl, "failed_lines", None)
+    bad = list(f()) if callable(f) else []
+    return lines[:-1] + bad + ["%d tickets NOT CHECKED" % (n + len(bad))], n + len(bad), 2
 
 
 def kv_decide(rows, tickets=None):
