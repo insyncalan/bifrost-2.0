@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """C11: the hourly board=ledger check. One run = one check: it opens a COPY of the ledger (the file is never touched), reads the board, calls drift.run_hourly and prints ONE summary line plus one ALERT line per alert.
 
-    python3 tools/drift_hourly.py --db LEDGER [--board-json FILE]
+    python3 tools/drift_hourly.py (--db LEDGER | --kv) [--board-json FILE]
 
 It orders nothing (the daily tools/drift_daily.py repairs). Alerts: the board differs from the ledger (Status or Release), a BOARD_SET order pending over an hour, a BOARD_ALERT (a stage with no board Status text). Exit 0 = checked, clean; 1 = checked, ALERT printed (loud); 2 = NOT CHECKED (no ledger, no board, a failed read).
-Dum-E sends the alert (the line is what the cron mail shows). LIMIT: the live board read and the cron line are NOT CHECKED against the tower; the tests use fixtures."""
+Dum-E sends the alert (the line is what the cron mail shows). --kv: the live KV (bucket ITEMS, kv_ledger.cli_open('drift-hourly'); tower python) instead of --db, READ ONLY. --kv with --db is REFUSED (exit 2, nothing opened). The status of a ticket is its engine stage by name (kv_ledger.engine_view), the release is the row's `release` of a Released ticket. A key whose read failed, a stage outside 0..8 and a (stage, sub_state) pair outside the rules are NOT CHECKED (exit 2). The KV holds no outbox: the stale BOARD_SET and the pending BOARD_ALERT checks are NOT CHECKED (stale=not_checked, one line), so a --kv run with no alert is exit 2, never 0; an alert (a board difference) with every read good is exit 1. A KV that cannot be reached: one line on stderr, exit 2, no fallback to --db.
+LIMIT: the live board read and the cron line are NOT CHECKED against the tower; the tests use fixtures."""
 import argparse
 import datetime
 import os
@@ -16,19 +17,118 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
-from bifrost import db, drift  # noqa: E402
+from bifrost import db, drift, kv_ledger  # noqa: E402
 import shadow_daily  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 
 
+def kv_row_status(row, ticket):
+    """PURE. (board Status text, engine stage) of a KV row by name; NotChecked for a stage outside 0..8 or a pair outside the rules. (Own copy of the drift_daily --kv rule: that branch is not on main.)"""
+    st, _prov = kv_ledger.row_engine_stage(row, ticket)
+    if st is None:
+        raise kv_ledger.NotChecked("ticket %s: KV stage %r is not in 0..8" % (ticket, row.get("stage") if isinstance(row, dict) else None))
+    return (drift.STATUS["4R"] if row.get("sub_state") == "rework" else drift.STATUS[str(st)]), st
+
+
+NC_OUTBOX = "NOT CHECKED: BOARD_SET and BOARD_ALERT orders are not in the KV"
+
+
+def kv_hourly(rows, board):
+    """PURE. The hourly check over rows = {ticket: KV row dict}, board = {ticket: {"status", "release"}} or None (not read).
+    -> {"board", "diffs", "stale": "not checked", "alerts": [{"to", "why"}], "not_checked": [text], "read_failed": 0}. Nothing is written; every NOT CHECKED is a line of out["not_checked"]."""
+    out = {"board": "not checked", "diffs": [], "stale": "not checked", "alerts": [], "not_checked": [], "read_failed": 0}
+    want, want_rel, skip = {}, {}, set()
+    for t, r in sorted(rows.items(), key=lambda kv: (len(str(kv[0])), str(kv[0]))):
+        try:
+            want[t], stage = kv_row_status(r, t)
+        except kv_ledger.NotChecked as e:
+            out["not_checked"].append("NOT CHECKED: %s" % e)
+            out["read_failed"] += 1
+            skip.add(t)
+            continue
+        if stage == 6:
+            rel = drift.norm_release(r.get("release"))
+            if rel is None or rel == drift.UNREAD:
+                out["not_checked"].append("NOT CHECKED: ticket %s: no readable release in its KV row" % t)
+                skip.add(t)
+                continue
+            want_rel[t] = rel
+        else:
+            want_rel[t] = None
+    if board is not None and not isinstance(board, dict):
+        out["not_checked"].append("NOT CHECKED: the board read is not a dict")
+        board = None
+    if board is None:
+        out["not_checked"].append("NOT CHECKED: the board could not be read")
+    else:
+        for t, b in sorted(board.items(), key=lambda kv: str(kv[0])):
+            if not isinstance(b, dict) or not isinstance(b.get("status"), str):
+                out["not_checked"].append("NOT CHECKED: ticket %s: the board entry has no status text" % t)
+                skip.add(str(t))
+            elif "release" not in b or drift.norm_release(b["release"]) == drift.UNREAD:
+                out["not_checked"].append("NOT CHECKED: ticket %s: the board entry has no readable Release" % t)
+                skip.add(str(t))
+        board = {t: b for t, b in board.items() if str(t) not in skip}
+        out["board"] = "checked"
+        out["diffs"] = drift.compare({t: v for t, v in want.items() if t not in skip}, board) + drift.compare_release({t: v for t, v in want_rel.items() if t not in skip}, board)
+        for d in out["diffs"]:
+            if d["kind"] == "board_only":
+                continue      # on the board, not in the KV: listed, not a Status difference of a ledger ticket
+            field = "Release" if d["kind"] == "release_fix" else "Status"
+            out["alerts"].append({"to": list(drift.ALERT_TO), "why": "board differs from ledger: ticket %s %s board %r ledger %r" % (d["ticket"], field, d["board"], d["ledger"])})
+    out["not_checked"].append(NC_OUTBOX)
+    return out
+
+
+def run_kv(kvl, board):
+    """I/O wrapper: the one read is kvl.rows(); keys it could not read come back as NOT CHECKED lines. Writes nothing."""
+    rows = kvl.rows()
+    out = kv_hourly(rows, board)
+    fl = kvl.failed_lines()
+    out["not_checked"] = fl + out["not_checked"]
+    out["read_failed"] += len(fl)
+    return out
+
+
+def main_kv(a, now, stamp, read_board):
+    board = shadow_daily.board_from_items(shadow_daily.load_json(a.board_json)) if a.board_json else (read_board or shadow_daily.read_board_live)(datetime.datetime.fromtimestamp(now, DUBAI))
+    if board is None:
+        print("drift_hourly %s not_checked (the board could not be read)" % stamp)
+        return 2
+    kvl = kv_ledger.cli_open("drift-hourly")
+    if kvl is None:
+        return 2
+    try:
+        out = run_kv(kvl, board)
+    except kv_ledger.NotChecked as e:
+        print(str(e))
+        return 2
+    finally:
+        kvl.close()
+    print("drift_hourly %s kv board=%s diffs=%d stale=not_checked alerts=%d not_checked=%d read-only" % (stamp, out["board"].replace(" ", "_"), len(out["diffs"]), len(out["alerts"]), len(out["not_checked"])))
+    for al in out["alerts"]:
+        print("ALERT to=%s %s" % (",".join(al["to"]), al["why"]))
+    for x in out["not_checked"]:
+        print(x)
+    return 2 if out["board"] != "checked" or out["read_failed"] else 1 if out["alerts"] else 2      # the outbox is never checked in --kv: no clean 0
+
+
 def main(argv=None, read_board=None, clock=None):
     ap = argparse.ArgumentParser(description="C11: the hourly board=ledger check")
-    ap.add_argument("--db", required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; read only; tower python only")
     ap.add_argument("--board-json")
     a = ap.parse_args(argv)
+    rc = kv_ledger.refuse_cli(a.kv, a.db)
+    if rc is not None:
+        return rc
+    if not a.kv and not a.db:
+        ap.error("--db is required (or --kv)")
     now = int(clock()) if clock else int(datetime.datetime.now(DUBAI).timestamp())
     stamp = datetime.datetime.fromtimestamp(now, DUBAI).strftime("%Y-%m-%d %H:%M")
+    if a.kv:
+        return main_kv(a, now, stamp, read_board)
     if not os.path.isfile(a.db):
         print("drift_hourly %s not_checked (the ledger file is not there)" % stamp)
         return 2
