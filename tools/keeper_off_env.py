@@ -82,6 +82,14 @@ class RealEnv:
         code, out = self.runner(["python3", "-m", "bifrost.cutover"] + list(args), cwd=self.engine_dir)
         return code, out
 
+    def cutover_kv(self, args):
+        """Step D on the KV ledger: bifrost.cutover ... --kv, dry. Never --apply, --add or --db (the cutover refuses --kv with --db)."""
+        if "--apply" in args or "--add" in args or "--db" in args:
+            raise PermissionError("step D --kv never runs the cutover with --apply, --add or --db")
+        if "--kv" not in args:
+            raise PermissionError("cutover_kv needs --kv")
+        return self.runner(["python3", "-m", "bifrost.cutover"] + list(args), cwd=self.engine_dir)
+
     def load_record(self):  # in memory only: nothing is written for the record
         return dict(self.record)
 
