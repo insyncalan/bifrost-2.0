@@ -76,9 +76,31 @@ NC_OPEN_PRS = "NOT CHECKED: open pull requests not read: file_clash covers stage
 KV_NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # kept for the older tests
 
 
-def gather(con, ticket, head, pickup, data, kv=None):
+def queue_rows(con, ticket, head, pickup, data, own, kv=None):
+    """The `queue_rows` fact (None, the old `queue_top` alone, without a queue list or when the ticket is not in it): the facts of the queue rows ahead of `ticket`, each built by gather() itself and given the ticket's pickup and head.
+    A row past stage 1 (or already planned in this run, --kv) is left out. A row whose KV key failed to read is a bare {ticket}: every gate of it is NOT CHECKED, so the top is undecided, never a pass and never skipped.
+    COST: no GitHub and no network (the tool never calls it); a built row is in-memory work on the input files and the one KV/ledger read (sqlite: a stage read and one busy query per row); the walk is bounded by the rows AHEAD of
+    the ticket and stops at the first row that passes its other gates or cannot be read (later rows are never built)."""
+    done, failed = (kv.get("passed", ()), kv.get("failed", ())) if kv else ((), ())
+
+    def gone(x):
+        if x in done:
+            return True
+        if x in failed:
+            return False
+        return (kv_plan.row_stage(kv["rows"].get(x))[0] if kv else stage_of(con, x)) not in (None, 1)
+
+    def build(x):
+        if x in failed:
+            return {"ticket": x, "head": head, "pickup": pickup}
+        return gather(con, x, head, pickup, data, kv=kv, _row=True)
+    return entry_check.collect_queue_rows(data.get("queue"), ticket, own, build, gone)
+
+
+def gather(con, ticket, head, pickup, data, kv=None, _row=False):
     """The facts.json of one row. A fact whose input was not given is None: the entry check then fails it as 'not checked'.
-    kv (the --kv path) = {"rows": {ticket: KV row}, "top": queue top}: the stages, the busy tickets and the Ready hash come from the rows, no sqlite."""
+    kv (the --kv path) = {"rows": {ticket: KV row}, "top": queue top, "passed": [...], "failed": [...]}: the stages, the busy tickets and the Ready hash come from the rows, no sqlite.
+    _row: a queue row ahead of the ticket (queue_rows does not nest)."""
     q, files = data.get("queue"), data.get("files")
     top = None
     if kv:
@@ -109,11 +131,27 @@ def gather(con, ticket, head, pickup, data, kv=None):
         lint = {"pass": ok, "codes": codes}
         tests = [m.group(1) for m in (TESTNAME.search(ln) for ln in (section_lines(body) or [])) if m]
     already = sorted(set(adds) & set(on_main)) if isinstance(adds, list) and isinstance(on_main, list) else None
-    return {**extra, "lint": lint, "stamp": stamp, "tests": tests, "already_on_main": already,
+    facts = {**extra, "lint": lint, "stamp": stamp, "tests": tests, "already_on_main": already,
             "ticket": ticket, "head": head, "pickup": pickup, "queue_top": top, "depends_on": _get(deps, ticket), "files": _get(files, ticket), "busy": busy,
             "claim": {"owners": own} if own is not None else None,
             "five_hash": {"now": five_items_hash(body) if isinstance(body, str) else None,
                           "ready": _get(ready, ticket) or (kv_plan.row_field(kv["rows"].get(ticket), "ready_hash") if kv else ledger_ready_hash(con, ticket))}}
+    rows = None if _row else queue_rows(con, ticket, head, pickup, data, dict(facts), kv)
+    if rows is not None:
+        facts["queue_rows"] = rows
+    return facts
+
+
+def queue_line(skipped):
+    """The one report line of the queue rows skipped for failing their own gate: 'queue: skipped 1 (file_clash: why); 2 (...)'. None when none was skipped."""
+    if not skipped:
+        return None
+    return "queue: skipped " + "; ".join("%s (%s)" % (s.get("ticket"), ", ".join("%s: %s" % (f.get("check"), f.get("why")) for f in s.get("failing") or [])) for s in skipped)
+
+
+def queue_lines(rows):
+    """'<ticket>: queue: skipped ...' for each report row that skipped queue rows."""
+    return ["%s: %s" % (r["ticket"], queue_line(r["queue_skipped"])) for r in rows if r.get("queue_skipped")]
 
 
 def one_kv(rows, ticket, head, pickup, data, passed=(), failed=()):
@@ -123,11 +161,12 @@ def one_kv(rows, ticket, head, pickup, data, passed=(), failed=()):
     s = kv_plan.row_stage(r)[0]
     check = None
     if s == 1:
-        kv = {"rows": rows, "top": kv_plan.queue_top(rows, data.get("queue"), passed, failed)}
+        kv = {"rows": rows, "top": kv_plan.queue_top(rows, data.get("queue"), passed, failed), "passed": frozenset(passed), "failed": frozenset(failed)}
         qnote = kv_plan.queue_top_note(rows, data.get("queue"), passed, failed)
         facts = gather(None, ticket, head, pickup, data, kv=kv)
         row["facts"] = facts
         check = row["check"] = entry_check.entry_check(facts)
+        row["queue_skipped"] = check.get("skipped") or []      # NOT the string key "skipped"; [] when none
     p = kv_plan.plan_row(ticket, r, check, hashes_ok_note=_get(data.get("ready_hash"), ticket))
     row.update(stage=p["stage"], action=p["action"])
     for k in ("provisional", "not_checked"):
@@ -199,6 +238,9 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
     for r in out_rows:
         if r["action"] == "skip" and r.get("skipped"):
             log.warning("skipped %s: %s", r["ticket"], r["skipped"])
+    qlines = queue_lines(out_rows)
+    for ln in qlines:
+        log.warning(ln)
     if apply:
         for row in out_rows:
             t, branch = row["ticket"], "row-%s" % row["ticket"]
@@ -221,7 +263,7 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                 row["action"] = "skip"
                 row["skipped"] = "%s: the move was not written: %s" % ("NOT CHECKED" if isinstance(e, kv_ledger.NotChecked) else "REFUSED", str(e)[:200])
                 log.warning("skipped %s: %s", t, row["skipped"])
-    return {"head": head, "submitted": bool(apply), "applied": bool(apply), "rows": out_rows, "skipped": ["skipped %s: %s" % (r["ticket"], r["skipped"]) for r in out_rows if r["action"] == "skip" and r.get("skipped")], "not_checked_reads": nc_reads}
+    return {"head": head, "submitted": bool(apply), "applied": bool(apply), "rows": out_rows, "skipped": ["skipped %s: %s" % (r["ticket"], r["skipped"]) for r in out_rows if r["action"] == "skip" and r.get("skipped")], "queue_lines": qlines, "not_checked_reads": nc_reads}
 
 
 def kv_exit(out):
@@ -273,6 +315,7 @@ def one(con, ticket, head, pickup, data, ts, apply, client):
     _sub(con, _env(ticket, sid, pk_ev, ACTOR, "Jarvis", ts), ts)
     got = entry_check.entry_check(facts)
     row["check"] = got
+    row["queue_skipped"] = got.get("skipped") or []
     _sub(con, _env(ticket, sid, entry_check.build_event(got), DUME_ACTOR, "Dum-E", ts + 1), ts + 1)
     row["stage"] = stage_of(con, ticket)
     if got["result"] != "pass":
@@ -333,7 +376,7 @@ def run(path, tickets, head, quote, inputs, submit=False, now=None, client=None,
             copy = os.path.join(d, "copy.db")
             shutil.copyfile(path, copy)
             rows = go(copy, False)
-    return {"head": head, "submitted": bool(submit), "rows": rows}
+    return {"head": head, "submitted": bool(submit), "rows": rows, "queue_lines": queue_lines(rows)}
 
 
 def main_kv(a):

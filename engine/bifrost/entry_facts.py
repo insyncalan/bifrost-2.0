@@ -17,7 +17,7 @@ import sqlite3
 import subprocess
 import sys
 
-from . import kv_ledger, ready
+from . import entry_check, kv_ledger, kv_pickup_plan, ready
 
 NC = "not checked: "
 MAIN = "origin/main"
@@ -101,8 +101,9 @@ def body_dict(row):
     return v if isinstance(v, dict) else {}
 
 
-def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamps=None, why_stamps=None, kv=None):
-    """kv: rows = {ticket: row dict} of the KV instead of con (the ledger facts then come from kv_ledger_facts, kv_merged, kv_busy)."""
+def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamps=None, why_stamps=None, kv=None, _row=False):
+    """kv: rows = {ticket: row dict} of the KV instead of con (the ledger facts then come from kv_ledger_facts, kv_merged, kv_busy).
+    _row: the facts of a queue row ahead of the ticket (no queue_rows of its own, no summary); the caller gives it the ticket's pickup."""
     f = {"ticket": t, "ts": ts}
     ok, out = git(repo, "rev-parse", "--verify", MAIN + "^{commit}")
     f["head"] = out.decode().strip() if ok and re.fullmatch(r"[0-9a-f]{40}", out.decode().strip()) else NC + ("%s did not give a sha" % MAIN if ok else out)
@@ -191,6 +192,10 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
         f["queue_top"] = str(board["queue_top"]) if board.get("queue_top") is not None else NC + "the board file has no queue_top"
         c = tk[t].get("claim") if isinstance(tk.get(t), dict) else None
         f["claim"] = c if c is not None else NC + "the board entry has no claim"
+    if not _row:
+        rows = queue_rows(t, f, ts, repo, con, why_db, bodies, why_bodies, board, stamps, why_stamps, kv)
+        if rows is not None:
+            f["queue_rows"] = rows
     leaves = {}
     for k in sorted(f):
         if k in ("ticket", "ts"):
@@ -202,9 +207,29 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
         else:
             leaves[k] = v
     nc = sorted(k for k, v in leaves.items() if isnc(v))
+    if _row:
+        return f
     f["summary"] = {"read": sorted(k for k in leaves if k not in nc), "not_checked": nc, "not_checked_top": sorted(k for k, v in f.items() if isnc(v)),
                     "counts": {"read": len(leaves) - len(nc), "not_checked": len(nc)}}
     return f
+
+
+def queue_rows(t, own, ts, repo, con, why_db, bodies, why_bodies, board, stamps, why_stamps, kv):
+    """The `queue_rows` fact: the facts of the queue rows ahead of ticket t, in queue order, from the board file's optional `queue` list (ranked, top first), each built by gather() itself (the same code as the ticket's own facts)
+    and given the ticket's pickup and head (the pickup is asked for the ticket, not for the rows ahead). A row that is past stage 1 is left out (it is not waiting). COST: nothing leaves the machine (no gh, no network); a built row costs
+    one git rev-parse, one git show per file its body names, a few ledger reads (or none in --kv: the one KV read is shared); the walk is bounded by the rows AHEAD of t and stops at the first row that passes its other gates
+    (later rows do not matter) or whose gates cannot be read (NOT CHECKED, the top is undecided). None (key absent, the old `queue_top` stays) without a `queue` list or when t is not in it."""
+    q = board.get("queue") if isinstance(board, dict) else None
+
+    def passed_stage_1(x):
+        s = kv_pickup_plan.row_stage(kv.get(x))[0] if kv is not None else (stage_of_state(con, x) if con is not None else None)
+        return s not in (None, 1)
+
+    def build(x):
+        r = gather(x, ts, repo, con, why_db, bodies, why_bodies, board, None, stamps, why_stamps, kv=kv, _row=True)
+        r["pickup"], r["head"] = own["pickup"], own["head"]
+        return r
+    return entry_check.collect_queue_rows(q, t, dict(own), build, passed_stage_1)
 
 
 def _show(repo, path):
