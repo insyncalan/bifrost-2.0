@@ -163,3 +163,43 @@ def run_daily(con, board, github_events, day, now, closed=None):
                 out["taken_in"].append(eid)
                 out["alerts"].append({"to": list(ALERT_TO), "event_id": eid})
     return out
+
+
+STALE_AFTER = 3600      # a BOARD_SET still pending after an hour is told
+
+
+def run_hourly(con, board, now, stale_after=STALE_AFTER):
+    """The hourly board=ledger check (C11). READ ONLY: it writes nothing (the daily run orders the repairs). board: {ticket: {"status", "release"}} or None (not read = "not checked", never a pass).
+    -> {"board": "checked"|"not checked", "diffs": [...], "stale": [pending BOARD_SET older than stale_after], "alerts": [{"to": [roles], "why"}], "not_checked": [{"item", "why"}]}.
+    An alert is put for: any difference (Status or Release), any BOARD_SET pending over an hour, any pending BOARD_ALERT (a stage with no Status text). Nothing is sent here: Dum-E sends."""
+    out = {"board": "not checked", "diffs": [], "stale": [], "alerts": [], "not_checked": []}
+    if board is not None and not isinstance(board, dict):
+        out["not_checked"].append({"item": "board", "why": "the board read is not a dict"})
+        board = None
+    if board is None:
+        out["not_checked"].append({"item": "board", "why": "the board could not be read"})
+    else:
+        bad, bad_rel = [], []
+        want, want_rel = ledger_status(con, bad), ledger_release(con, bad_rel)
+        out["not_checked"] += [{"item": b["ticket"], "why": b["why"]} for b in bad + bad_rel]
+        for t, b in sorted(board.items(), key=lambda kv: str(kv[0])):
+            if not isinstance(b, dict) or not isinstance(b.get("status"), str):
+                out["not_checked"].append({"item": str(t), "why": "the board entry has no status text"})
+            elif "release" not in b or norm_release(b["release"]) == UNREAD:
+                out["not_checked"].append({"item": str(t), "why": "the board entry has no readable Release"})
+        skip = {x["item"] for x in out["not_checked"]}
+        board = {t: b for t, b in board.items() if isinstance(b, dict) and isinstance(b.get("status"), str) and t not in skip}
+        out["board"] = "checked"
+        out["diffs"] = compare({t: v for t, v in want.items() if t not in skip}, board) + compare_release({t: v for t, v in want_rel.items() if t not in skip}, board)
+        for d in out["diffs"]:
+            if d["kind"] == "board_only":
+                continue      # on the board, not in the ledger: the daily run lists it; not a Status difference of a ledger ticket
+            field = "Release" if d["kind"] == "release_fix" else "Status"
+            out["alerts"].append({"to": list(ALERT_TO), "why": "board differs from ledger: ticket %s %s board %r ledger %r" % (d["ticket"], field, d["board"], d["ledger"])})
+    out["stale"] = [{"ticket": r["ticket"], "idem_key": r["idem_key"], "age": now - r["created_ts"]} for r in
+                    con.execute("SELECT ticket, idem_key, created_ts FROM outbox WHERE kind = 'BOARD_SET' AND status = 'pending' AND created_ts < ? ORDER BY id", (now - stale_after,))]
+    if out["stale"]:
+        out["alerts"].append({"to": list(ALERT_TO), "why": "%d BOARD_SET order(s) pending older than an hour (oldest: %s, %ds)" % (len(out["stale"]), out["stale"][0]["ticket"], max(s["age"] for s in out["stale"]))})
+    for r in con.execute("SELECT ticket, payload FROM outbox WHERE kind = 'BOARD_ALERT' AND status = 'pending' ORDER BY id"):
+        out["alerts"].append({"to": list(ALERT_TO), "why": "unknown Status for ticket %s: %s" % (r["ticket"], json.loads(r["payload"]).get("why"))})
+    return out
