@@ -58,40 +58,70 @@ def run(con, rows, ts):
     return out
 
 
-def run_kv(kvl, rows, ts=None, apply=False, expect=None):
-    """--kv: the cutover's one stage move, a ticket at 0 Backlog (KV stage 0), on a kv_ledger.KVLedger through KVLedger.move only. -> (exit code, lines).
-    The list is checked first (check(None, ...)); nothing is written if it is bad. Dry by default: each move is described (ticket, from KV stage, to KV stage).
-    A ticket with no KV row is NOT CHECKED (this tool creates no rows). TICKET_CREATED title and old_merged are events, NOT in the KV: not written, not invented."""
+def plan_kv(rows, kv_rows, expect=None):
+    """PURE decision of --kv: the list is checked first (check(None, ...)); each ticket is a move to KV stage 0 (from its row in kv_rows = {ticket: row dict}), already there, or NOT CHECKED (no KV row: this tool creates none).
+    -> (bad lines or None, entries); entry = dict(ticket, kind 'move'|'same'|'nc', frm, to, msg)."""
     bad = check(None, rows, expect)
     if bad:
-        return 2, ["problem: %s" % b for b in bad]
-    lines, moved, same, nc, refused = [], 0, 0, 0, 0
+        return ["problem: %s" % b for b in bad], []
+    entries = []
     for r in rows:
         t = str(r["ticket"]).strip()
         try:
-            m = kvl.move(t, 0, "cutover", "cutover to 0 Backlog", apply=apply)
+            m = kv_ledger.plan_move(kv_rows.get(t), t, 0)
         except kv_ledger.NotChecked as e:
-            nc += 1
-            lines.append("NOT CHECKED: %s: %s, nothing written" % (t, e))
+            entries.append(dict(ticket=t, kind="nc", frm=None, to=None, msg=str(e)))
             continue
-        except Exception as e:
-            guard_refusal = getattr(kvl.guard, "DirectWriteRefused", ())
-            if guard_refusal and isinstance(e, guard_refusal):
+        entries.append(dict(ticket=t, kind="move" if m["changed"] else "same", frm=m["frm"], to=m["to"], msg=""))
+    return None, entries
+
+
+def report_kv(entries, apply=False, failed=None):
+    """PURE report of planned entries -> (exit code, lines). failed = {ticket: ('refused'|'nc', text)} for writes the I/O part could not do (they replace that ticket's move)."""
+    failed = failed or {}
+    lines, moved, same, nc, refused = [], 0, 0, 0, 0
+    for e in entries:
+        t = e["ticket"]
+        if t in failed:
+            kind, msg = failed[t]
+            if kind == "refused":
                 refused += 1
-                lines.append("%s: REFUSED by the guard: %s (nothing written)" % (t, e))
+                lines.append("%s: REFUSED by the guard: %s (nothing written)" % (t, msg))
             else:
                 nc += 1
-                lines.append("NOT CHECKED: %s: the write failed: %s: %s" % (t, type(e).__name__, e))
-            continue
-        if m["frm"] == m["to"]:
+                lines.append("NOT CHECKED: %s: the write failed: %s" % (t, msg))
+        elif e["kind"] == "nc":
+            nc += 1
+            lines.append("NOT CHECKED: %s: %s, nothing written" % (t, e["msg"]))
+        elif e["kind"] == "same":
             same += 1
-            lines.append("%s already at KV stage %s: nothing to do" % (t, m["to"]))
+            lines.append("%s already at KV stage %s: nothing to do" % (t, e["to"]))
         else:
             moved += 1
-            lines.append("%s %s: KV stage %s -> %s" % ("applied" if m["applied"] else "would move", t, m["frm"], m["to"]))
+            lines.append("%s %s: KV stage %s -> %s" % ("applied" if apply else "would move", t, e["frm"], e["to"]))
     lines.append("NOT CHECKED: title and old_merged are events, not in the KV; no row is created by this tool")
     lines.append("%s: %d moved, %d already at 0, %d not checked, %d refused" % ("applied" if apply else "dry run", moved, same, nc, refused))
     return (1 if refused or nc else 0), lines
+
+
+def run_kv(kvl, rows, ts=None, apply=False, expect=None):
+    """--kv, thin I/O: read the rows, decide with plan_kv, write each move through KVLedger.move only when apply, report with report_kv. -> (exit code, lines)."""
+    bad, entries = plan_kv(rows, kvl.rows(), expect)
+    if bad:
+        return 2, bad
+    failed = {}
+    if apply:
+        for e in entries:
+            if e["kind"] != "move":
+                continue
+            try:
+                kvl.move(e["ticket"], 0, "cutover", "cutover to 0 Backlog", apply=True)
+            except kv_ledger.NotChecked as x:
+                failed[e["ticket"]] = ("nc", str(x))
+            except Exception as x:
+                guard_refusal = getattr(kvl.guard, "DirectWriteRefused", ())
+                failed[e["ticket"]] = ("refused", str(x)) if guard_refusal and isinstance(x, guard_refusal) else ("nc", "%s: %s" % (type(x).__name__, x))
+    return report_kv(entries, apply, failed)
 
 
 def _read_only(path):

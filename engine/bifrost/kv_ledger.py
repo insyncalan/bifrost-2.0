@@ -45,6 +45,57 @@ class NotChecked(Exception):
     """A fact the KV does not hold, or a stage with no ruling yet: said as NOT CHECKED, never guessed."""
 
 
+def row_engine_stage(row, ticket="?"):
+    """PURE. (engine stage, provisional) of one row dict; (None, False) for no row or a KV stage not in 0..8; NotChecked when the (stage, sub_state) pair is outside the rules."""
+    s = row.get("stage") if isinstance(row, dict) else None
+    if not isinstance(s, int) or isinstance(s, bool) or not 0 <= s <= 8:
+        return None, False
+    v = engine_view(row)
+    if v[0] is None:
+        raise NotChecked("ticket %s: KV stage %r with sub_state %r is not in the stage rules" % (ticket, row.get("stage"), row.get("sub_state")))
+    return v
+
+
+def engine_stages_of(rows):
+    """PURE. {ticket: engine stage} over {ticket: row dict}; a row outside the rules is left out."""
+    out = {}
+    for t, r in rows.items():
+        st = engine_view(r)[0]
+        if st is not None:
+            out[t] = st
+    return out
+
+
+def field_of(row, name):
+    """PURE. The optional field `name` of a row dict, None when the row or the field is missing."""
+    return row.get(name) if isinstance(row, dict) else None
+
+
+def qa_results_of(row, head8):
+    """PURE. The list of result dicts under qa[head8] of a row dict, or None when the row, the qa field or that head is missing."""
+    qa = field_of(row, "qa")
+    return qa.get(str(head8)) if isinstance(qa, dict) else None
+
+
+def plan_move(row, ticket, step, sub_state=None):
+    """PURE. The move of a row dict to engine `step`: dict(ticket, frm, to, sub, changed, new) where new is the row to write (None when nothing changes). NotChecked: no row (None), unmapped step, 4R outside KV 3..6, or a sub_state that is not the one the step implies."""
+    if not isinstance(row, dict):
+        raise NotChecked("ticket %s has no row in the KV" % ticket)
+    to, sub = KVLedger.plan(step, row.get("stage"))
+    if sub_state is not None and sub_state != sub:
+        raise NotChecked("engine stage %s implies sub_state %r, not %r" % (step, sub, sub_state))
+    res = dict(ticket=str(ticket), frm=row.get("stage"), to=to, sub=sub, changed=False, new=None)
+    if row.get("stage") == to and row.get("sub_state") == sub:
+        return res
+    new = dict(row, stage=to)
+    if sub is None:
+        new.pop("sub_state", None)
+    else:
+        new["sub_state"] = sub
+    res["changed"], res["new"] = True, new
+    return res
+
+
 def cli_open(by):
     """The --kv CLIs' one way in: open_live(by=by); a NotChecked prints its one line to stderr and gives None (the tool then exits 2: no fallback to another store)."""
     try:
@@ -104,26 +155,16 @@ class KVLedger:
         return s if isinstance(s, int) and 0 <= s <= 8 else None
 
     def engine_stage(self, ticket):
-        """(engine stage, provisional?) or (None, False) when the ticket has no row. A (stage, sub_state) pair outside the rules raises NotChecked."""
+        """I/O wrapper of row_engine_stage over the stored row."""
         got = self.get(ticket)
-        if got is None or self.kv_stage(ticket) is None:
-            return None, False
-        v = engine_view(got[0])
-        if v[0] is None:
-            raise NotChecked("ticket %s: KV stage %r with sub_state %r is not in the stage rules" % (ticket, got[0].get("stage"), got[0].get("sub_state")))
-        return v
+        return row_engine_stage(got[0] if got else None, ticket)
 
     def engine_stages(self):
-        out = {}
-        for t, r in self.rows().items():
-            st = engine_view(r)[0]
-            if st is not None:
-                out[t] = st
-        return out
+        return engine_stages_of(self.rows())
 
     def _field(self, ticket, name):
         got = self.get(ticket)
-        return got[0].get(name) if got else None
+        return field_of(got[0] if got else None, name)
 
     def ready_hash(self, ticket):
         return self._field(ticket, "ready_hash")
@@ -138,10 +179,8 @@ class KVLedger:
         return self._field(ticket, "sub_state")
 
     def qa_results(self, ticket, head8):
-        """The list of result dicts under qa[head8], or None when the row, the qa field or that head is missing."""
-        qa = self._field(ticket, "qa")
-        r = qa.get(str(head8)) if isinstance(qa, dict) else None
-        return r if r is not None else None
+        got = self.get(ticket)
+        return qa_results_of(got[0] if got else None, head8)
 
     @staticmethod
     def plan(step, cur=None):
@@ -167,24 +206,12 @@ class KVLedger:
         return cls.plan(step, cur)[0]
 
     def move(self, ticket, step, cmd, reason, apply=False, sub_state=None):
-        """Move the row to the KV stage and sub_state of engine `step` through guard.write. -> dict(ticket, frm, to, sub, applied, rev). sub_state, when given, must be the one the step implies (a step with none must get None); sub_state is set, or removed from the row, with the stage. A ticket with no row, an unmapped step or a refusal of the guard is NotChecked / the guard's own exception."""
+        """I/O: read the row, decide with the pure plan_move, write through guard.write when apply. -> dict(ticket, frm, to, sub, applied, rev)."""
         got = self.get(ticket)
-        if got is None:
-            raise NotChecked("ticket %s has no row in the KV" % ticket)
-        old, rev = got
-        to, sub = self.plan(step, old.get("stage"))
-        if sub_state is not None and sub_state != sub:
-            raise NotChecked("engine stage %s implies sub_state %r, not %r" % (step, sub, sub_state))
-        res = dict(ticket=str(ticket), frm=old.get("stage"), to=to, sub=sub, applied=False, rev=None)
-        if old.get("stage") == to and old.get("sub_state") == sub:
-            return res
-        new = dict(old, stage=to)
-        if sub is None:
-            new.pop("sub_state", None)
-        else:
-            new["sub_state"] = sub
-        if apply:
-            res["rev"] = self._run(self.guard.write(self.b, str(ticket), new, by=self.by, cmd=cmd, mode="update", last=rev, old=old, reason=reason, log_path=self.log_path))
+        p = plan_move(got[0] if got else None, ticket, step, sub_state)
+        res = dict(ticket=p["ticket"], frm=p["frm"], to=p["to"], sub=p["sub"], applied=False, rev=None)
+        if p["changed"] and apply:
+            res["rev"] = self._run(self.guard.write(self.b, str(ticket), p["new"], by=self.by, cmd=cmd, mode="update", last=got[1], old=got[0], reason=reason, log_path=self.log_path))
             res["applied"] = True
         return res
 

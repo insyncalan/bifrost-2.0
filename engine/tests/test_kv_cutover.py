@@ -1,67 +1,73 @@
-"""cutover --kv: run_kv puts each listed ticket at KV stage 0 through KVLedger.move only (FakeKV)."""
+"""cutover --kv: plan_kv / report_kv decide each move to KV stage 0 over row dicts. PURE: no store. The apply path of run_kv is in engine/live_kv/check_moves.py."""
 import contextlib
 import io
 import unittest
-import warnings
 from unittest import mock
 
 from bifrost import cutover, kv_ledger
-import kvfix
 
 ROWS = [{"ticket": "1", "title": "a"}, {"ticket": "2", "title": "b", "old_merged": True}]
+KV = {"1": {"row": 1, "stage": 2}, "2": {"row": 2, "stage": 7}}
+
+
+def lines_of(rows, kv, apply=False, expect=None, failed=None):
+    bad, entries = cutover.plan_kv(rows, kv, expect)
+    if bad:
+        return 2, bad
+    return cutover.report_kv(entries, apply, failed)
 
 
 class KvCutover(unittest.TestCase):
-    def setUp(self):
-        self.k, self.log = kvfix.make({"1": {"row": 1, "stage": 2}, "2": {"row": 2, "stage": 7}}, by="cutover")
-
     def test_dry_describes_each_move_and_writes_nothing(self):
-        code, lines = cutover.run_kv(self.k, ROWS)
+        code, lines = lines_of(ROWS, KV)
         self.assertEqual(code, 0)
-        self.assertTrue(any("KV stage 2 -> 0" in x for x in lines))
+        self.assertTrue(any("KV stage 2 -> 0" in x and "would move" in x for x in lines))
         self.assertTrue(any("KV stage 7 -> 0" in x for x in lines))
-        self.assertEqual((self.k.kv_stage("1"), self.k.kv_stage("2")), (2, 7))
-        self.assertEqual(kvfix.log_lines(self.log), [])
+        self.assertIn("dry run: 2 moved", lines[-1])
 
-    def test_apply_writes_one_log_line_per_move(self):
-        code, lines = cutover.run_kv(self.k, ROWS, apply=True)
+    def test_apply_writes_one_log_line_per_move(self):      # two moves planned (the log lines are a live check) and the old_merged note stays
+        bad, entries = cutover.plan_kv(ROWS, KV)
+        self.assertEqual([e["kind"] for e in entries], ["move", "move"])
+        code, lines = cutover.report_kv(entries, apply=True)
         self.assertEqual(code, 0)
-        self.assertEqual((self.k.kv_stage("1"), self.k.kv_stage("2")), (0, 0))
-        self.assertEqual(len(kvfix.log_lines(self.log)), 2)
+        self.assertTrue(any(x.startswith("applied 1") for x in lines))
         self.assertTrue(any("NOT CHECKED" in x and "old_merged" in x for x in lines))
+        self.assertIn("applied: 2 moved", lines[-1])
 
     def test_a_ticket_already_at_0_writes_nothing(self):
-        k, log = kvfix.make({"1": {"row": 1, "stage": 0}})
-        code, lines = cutover.run_kv(k, [{"ticket": "1"}], apply=True)
-        self.assertEqual((code, kvfix.log_lines(log)), (0, []))
+        bad, entries = cutover.plan_kv([{"ticket": "1"}], {"1": {"row": 1, "stage": 0}})
+        self.assertEqual([e["kind"] for e in entries], ["same"])
+        code, lines = cutover.report_kv(entries, apply=True)
+        self.assertEqual(code, 0)
+        self.assertIn("nothing to do", lines[0])
 
     def test_a_missing_row_is_not_checked_and_no_row_is_created(self):
-        code, lines = cutover.run_kv(self.k, ROWS + [{"ticket": "99"}], apply=True)
+        bad, entries = cutover.plan_kv(ROWS + [{"ticket": "99"}], KV)
+        self.assertEqual([e["kind"] for e in entries], ["move", "move", "nc"])
+        code, lines = cutover.report_kv(entries, apply=True)
         self.assertEqual(code, 1)
         self.assertTrue(any(x.startswith("NOT CHECKED: 99") for x in lines))
-        self.assertIsNone(self.k.get("99"))
-        self.assertEqual(len(kvfix.log_lines(self.log)), 2)
 
     def test_a_bad_list_writes_nothing(self):
-        code, lines = cutover.run_kv(self.k, [{"ticket": "1"}, {"ticket": "1"}], apply=True)
+        code, lines = lines_of([{"ticket": "1"}, {"ticket": "1"}], KV, apply=True)
         self.assertEqual(code, 2)
-        self.assertEqual(kvfix.log_lines(self.log), [])
-        self.assertEqual(self.k.kv_stage("1"), 2)
-        self.assertEqual(cutover.run_kv(self.k, ROWS, expect=5)[0], 2)
+        self.assertTrue(all(x.startswith("problem:") for x in lines))
+        self.assertEqual(cutover.plan_kv(ROWS, KV, expect=5)[1], [])
+        self.assertEqual(lines_of(ROWS, KV, expect=5)[0], 2)
 
-    def test_a_refusal_of_the_guard_is_not_bypassed(self):
-        k, log = kvfix.make({"1": {"row": 1, "stage": 2}}, by="")
-        code, lines = cutover.run_kv(k, [{"ticket": "1"}], apply=True)
+    def test_a_write_the_io_part_could_not_do_replaces_the_move_in_the_report(self):      # the guard refusal itself is a live check; here only its report
+        code, lines = lines_of([{"ticket": "1"}], KV, apply=True, failed={"1": ("refused", "no name")})
         self.assertEqual(code, 1)
         self.assertTrue(any("REFUSED" in x for x in lines))
-        self.assertEqual(k.kv_stage("1"), 2)
+        code, lines = lines_of([{"ticket": "1"}], KV, apply=True, failed={"1": ("nc", "OSError: x")})
+        self.assertEqual(code, 1)
+        self.assertTrue(any(x.startswith("NOT CHECKED: 1: the write failed") for x in lines))
 
     def test_the_cli_with_kv_says_not_reachable_and_exits_2(self):
         def boom(by, wo_dir=None):
             raise kv_ledger.NotChecked("NOT CHECKED: live KV not reachable: x")
         err = io.StringIO()
-        with mock.patch.object(kv_ledger, "open_live", boom), contextlib.redirect_stderr(err), warnings.catch_warnings():
-            warnings.simplefilter("ignore", ResourceWarning)      # the fixture's own unclosed loop, not this CLI
+        with mock.patch.object(kv_ledger, "open_live", boom), contextlib.redirect_stderr(err):
             code = cutover.main(["rows.json", "--kv", "--ts", "1"])
         self.assertEqual((code, err.getvalue().strip()), (2, "NOT CHECKED: live KV not reachable: x"))
 

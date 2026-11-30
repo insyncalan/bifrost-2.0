@@ -225,34 +225,51 @@ def _kv_refusal(kvl, e):
     return 2, "NOT CHECKED: the write failed: %s: %s" % (type(e).__name__, e)
 
 
-def run_kv(kvl, ticket, to, apply=False, done_check=None):
-    """--kv: move `ticket` to engine stage `to` on the KV ledger (kv_ledger.KVLedger) through KVLedger.move only. -> (exit code, lines).
-    Dry by default: the move is described (ticket, from KV stage, to KV stage), nothing is written. Engine 3, 4 and 4R are KV 3, 6 and the row's stage 3..6 with a sub_state (4R from any other stage: NOT CHECKED, nothing written).
-    A forward move (to a higher KV stage) needs done_check, as in the sqlite mode; it goes into the guard's reason, the KV row holds no event. The events the sqlite mode writes (evidence, READY_CHECK_PASSED, hashes) are NOT in the KV."""
+def plan_kv(ticket, row, to, done_check=None):
+    """PURE decision of --kv over one row dict (None = no row). -> dict(code, lines, move): code/lines are final when move is None; else move = dict(step, reason, frm, to, sub, changed) and the lines come from kv_lines().
+    A forward move (to a higher KV stage) needs done_check; it goes into the guard's reason, the KV row holds no event."""
     to = str(to)
-    got = kvl.get(ticket)
-    if got is None:
-        return 2, ["NOT CHECKED: %s: ticket has no row in the KV, nothing written" % ticket]
-    cur = got[0].get("stage")
+    if row is None:
+        return dict(code=2, lines=["NOT CHECKED: %s: ticket has no row in the KV, nothing written" % ticket], move=None)
+    cur = row.get("stage")
     try:
-        want = kvl.to_kv(to, cur)
+        want = kv_ledger.KVLedger.to_kv(to, cur)
     except kv_ledger.NotChecked as e:
-        return 2, ["NOT CHECKED: %s: %s, nothing written" % (ticket, e)]
+        return dict(code=2, lines=["NOT CHECKED: %s: %s, nothing written" % (ticket, e)], move=None)
     if isinstance(cur, int) and cur < want and not (isinstance(done_check, str) and done_check.strip()):
-        return 2, ["NOT CHECKED: %s: a forward move (KV %s -> %s) needs --done-check TEXT, nothing written" % (ticket, cur, want)]
+        return dict(code=2, lines=["NOT CHECKED: %s: a forward move (KV %s -> %s) needs --done-check TEXT, nothing written" % (ticket, cur, want)], move=None)
     reason = "back_move to %s" % to + (" done_check %s" % done_check if isinstance(done_check, str) and done_check.strip() else "")
     try:
-        r = kvl.move(ticket, to, "back_move", reason, apply=apply)
+        m = kv_ledger.plan_move(row, ticket, to)
     except kv_ledger.NotChecked as e:
-        return 2, ["NOT CHECKED: %s: %s, nothing written" % (ticket, e)]
-    except Exception as e:
-        code, msg = _kv_refusal(kvl, e)
-        return code, ["%s: %s (nothing written)" % (ticket, msg)]
-    if r["frm"] == r["to"] and not r["applied"] and r["sub"] == got[0].get("sub_state"):
-        return 0, ["%s already at KV stage %s: nothing to do" % (ticket, r["to"])]
-    if r["applied"]:
-        return 0, ["applied %s: KV stage %s -> %s" % (ticket, r["frm"], r["to"])]
-    return 0, ["dry run %s: KV stage %s -> %s; the KV was not touched (add --apply)" % (ticket, r["frm"], r["to"])]
+        return dict(code=2, lines=["NOT CHECKED: %s: %s, nothing written" % (ticket, e)], move=None)
+    m = dict(m, step=to, reason=reason)
+    if not m["changed"]:
+        return dict(code=0, lines=["%s already at KV stage %s: nothing to do" % (ticket, m["to"])], move=None)
+    return dict(code=0, lines=None, move=m)
+
+
+def kv_lines(ticket, move, apply):
+    """PURE report line of a planned move (applied when `apply` and the write went through)."""
+    if apply:
+        return ["applied %s: KV stage %s -> %s" % (ticket, move["frm"], move["to"])]
+    return ["dry run %s: KV stage %s -> %s; the KV was not touched (add --apply)" % (ticket, move["frm"], move["to"])]
+
+
+def run_kv(kvl, ticket, to, apply=False, done_check=None):
+    """--kv, thin I/O: read the row, decide with plan_kv, write through KVLedger.move only when apply. -> (exit code, lines)."""
+    got = kvl.get(ticket)
+    p = plan_kv(ticket, got[0] if got else None, to, done_check)
+    if p["move"] is None:
+        return p["code"], p["lines"]
+    m = p["move"]
+    if apply:
+        try:
+            kvl.move(ticket, m["step"], "back_move", m["reason"], apply=True)
+        except Exception as e:
+            code, msg = _kv_refusal(kvl, e)
+            return code, ["%s: %s (nothing written)" % (ticket, msg)]
+    return 0, kv_lines(ticket, m, apply)
 
 
 def main(argv=None):

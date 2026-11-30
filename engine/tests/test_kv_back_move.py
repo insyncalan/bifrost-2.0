@@ -1,4 +1,4 @@
-"""back_move --kv: run_kv moves one ticket on a KVLedger (FakeKV) through KVLedger.move only."""
+"""back_move --kv: the decision (plan_kv, kv_lines) over a row dict. PURE: no store. The apply path of run_kv is in engine/live_kv/check_moves.py."""
 import contextlib
 import io
 import unittest
@@ -6,71 +6,63 @@ from unittest import mock
 
 from bifrost import back_move as bm
 from bifrost import kv_ledger
-import kvfix
+
+
+def row(stage, **kw):
+    return dict({"row": 1, "stage": stage, "title": "t"}, **kw)
 
 
 class KvBackMove(unittest.TestCase):
-    def setUp(self):
-        self.k, self.log = kvfix.make({"1": {"row": 1, "stage": 7, "title": "t"}, "2": {"row": 2, "stage": 3}}, by="back-move")
-
     def test_dry_describes_the_move_and_writes_nothing(self):
-        code, lines = bm.run_kv(self.k, "1", "2")
-        self.assertEqual(code, 0)
+        p = bm.plan_kv("1", row(7), "2")
+        self.assertEqual(p["code"], 0)
+        m = p["move"]
+        self.assertEqual((m["frm"], m["to"], m["changed"]), (7, 2, True))
+        lines = bm.kv_lines("1", m, apply=False)
         self.assertIn("1", lines[0])
         self.assertIn("KV stage 7 -> 2", lines[0])
-        self.assertEqual(self.k.kv_stage("1"), 7)
-        self.assertEqual(kvfix.log_lines(self.log), [])
+        self.assertIn("not touched", lines[0])
 
-    def test_apply_moves_and_writes_one_log_line(self):
-        code, lines = bm.run_kv(self.k, "1", "1", apply=True)
-        self.assertEqual(code, 0)
-        self.assertEqual(self.k.kv_stage("1"), 1)
-        self.assertEqual(self.k.get("1")[0]["title"], "t")
-        self.assertEqual(len(kvfix.log_lines(self.log)), 1)
+    def test_apply_moves_and_writes_one_log_line(self):      # the plan keeps the other fields; the one log line is a live check
+        m = bm.plan_kv("1", row(7), "1")["move"]
+        self.assertEqual(m["new"], {"row": 1, "stage": 1, "title": "t"})
+        self.assertEqual(bm.kv_lines("1", m, apply=True), ["applied 1: KV stage 7 -> 1"])
 
     def test_a_forward_move_needs_done_check_and_then_goes_through(self):
-        code, lines = bm.run_kv(self.k, "2", "5", apply=True)
-        self.assertEqual(code, 2)
-        self.assertIn("NOT CHECKED", lines[0])
-        self.assertEqual(self.k.kv_stage("2"), 3)
-        code, _ = bm.run_kv(self.k, "2", "5", apply=True, done_check="c1")
-        self.assertEqual((code, self.k.kv_stage("2")), (0, 7))
-        self.assertIn("c1", kvfix.log_lines(self.log)[0])
+        p = bm.plan_kv("2", row(3), "5")
+        self.assertEqual(p["code"], 2)
+        self.assertIn("NOT CHECKED", p["lines"][0])
+        self.assertIsNone(p["move"])
+        p = bm.plan_kv("2", row(3), "5", done_check="c1")
+        self.assertEqual((p["code"], p["move"]["to"]), (0, 7))
+        self.assertIn("c1", p["move"]["reason"])
+        self.assertEqual(bm.plan_kv("2", row(3), "5", done_check="  ")["code"], 2)
 
     def test_engine_3_4_4R_are_not_checked_and_write_nothing(self):      # name kept; ruling R1: only 4R from a row outside KV 3..6 is NOT CHECKED now
-        code, lines = bm.run_kv(self.k, "1", "4R", apply=True, done_check="c")
-        self.assertEqual(code, 2)
-        self.assertIn("NOT CHECKED", lines[0])
-        self.assertEqual(self.k.kv_stage("1"), 7)
-        self.assertEqual(kvfix.log_lines(self.log), [])
+        p = bm.plan_kv("1", row(7), "4R", done_check="c")
+        self.assertEqual(p["code"], 2)
+        self.assertIn("NOT CHECKED", p["lines"][0])
+        self.assertIsNone(p["move"])
 
     def test_engine_3_4_4R_move_with_a_sub_state(self):
-        code, _ = bm.run_kv(self.k, "1", "3", apply=True)
-        self.assertEqual((code, self.k.kv_stage("1"), self.k.sub_state("1")), (0, 3, "qa"))
-        code, _ = bm.run_kv(self.k, "1", "4R", apply=True, done_check="c")
-        self.assertEqual((code, self.k.kv_stage("1"), self.k.sub_state("1")), (0, 3, "rework"))
-        code, _ = bm.run_kv(self.k, "1", "4", apply=True, done_check="c")
-        self.assertEqual((code, self.k.kv_stage("1"), self.k.sub_state("1")), (0, 6, "ready_to_merge"))
-        self.assertEqual(len(kvfix.log_lines(self.log)), 3)
+        r = row(7)
+        for step, want in (("3", (3, "qa")), ("4R", (3, "rework")), ("4", (6, "ready_to_merge"))):
+            p = bm.plan_kv("1", r, step, done_check="c")
+            self.assertEqual((p["code"], (p["move"]["to"], p["move"]["sub"])), (0, want))
+            r = p["move"]["new"]
+            self.assertEqual((r["stage"], r["sub_state"]), want)
 
     def test_a_missing_row_is_not_checked_and_writes_nothing(self):
-        code, lines = bm.run_kv(self.k, "99", "1", apply=True)
-        self.assertEqual(code, 2)
-        self.assertIn("NOT CHECKED", lines[0])
-        self.assertIn("no row", lines[0])
-        self.assertEqual(kvfix.log_lines(self.log), [])
+        p = bm.plan_kv("99", None, "1")
+        self.assertEqual(p["code"], 2)
+        self.assertIn("NOT CHECKED", p["lines"][0])
+        self.assertIn("no row", p["lines"][0])
+        self.assertIsNone(p["move"])
 
     def test_already_there_writes_nothing(self):
-        code, lines = bm.run_kv(self.k, "1", "5", apply=True, done_check="c")
-        self.assertEqual((code, kvfix.log_lines(self.log)), (0, []))
-        self.assertIn("nothing to do", lines[0])
-
-    def test_a_refusal_of_the_guard_is_not_bypassed(self):
-        k, log = kvfix.make({"1": {"row": 1, "stage": 7}}, by="")
-        code, lines = bm.run_kv(k, "1", "1", apply=True)
-        self.assertEqual(code, 1)
-        self.assertIn("REFUSED", lines[0])
-        self.assertEqual(k.kv_stage("1"), 7)
+        p = bm.plan_kv("1", row(7), "5", done_check="c")
+        self.assertEqual((p["code"], p["move"]), (0, None))
+        self.assertIn("nothing to do", p["lines"][0])
 
     def test_the_cli_with_kv_says_not_reachable_and_exits_2(self):
         seen = []
