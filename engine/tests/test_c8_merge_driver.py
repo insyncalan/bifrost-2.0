@@ -11,7 +11,7 @@ TS = 1796000000
 
 
 def facts(ticket="1819", pr=77, head=H, stage="QA_PASSED", **more):
-    d = {"ticket": ticket, "pr": pr, "head": head, "stage": stage, "ts": TS}
+    d = {"ticket": ticket, "pr": pr, "head": head, "stage": stage, "ts": TS, "read": {"sha8": head[:8] if isinstance(head, str) else None, "verdict": "APPROVE"}, "ci": "success", "hold": None}
     d.update(more)
     return d
 
@@ -187,6 +187,52 @@ class Envelope(unittest.TestCase):
         self.assertNotIn("dume_client", src)
         self.assertIn("LIMIT", m.__doc__)
         self.assertEqual(inspect.signature(m.drive_merge).parameters["live"].default, False)
+
+
+class TheGate(unittest.TestCase):
+    def run_both(self, **more):
+        out = []
+        for live in (False, True):
+            r = Rec()
+            rep = m.drive_merge(["1"], table({"1": facts("1", 11, **more)}), live=live, write=r.write, label=r.label)
+            out.append((r, rep))
+        return out
+
+    def refused(self, why, **more):
+        for r, rep in self.run_both(**more):
+            self.assertEqual(r.calls, [])
+            self.assertEqual((rep["written"], rep["labeled"]), ([], []))
+            self.assertEqual(len(rep["not_checked"]), 1)
+            self.assertIn(why, rep["not_checked"][0]["why"])
+
+    def test_ci_red_is_not_checked(self):
+        for ci in ("failure", "cancelled", None, ""):
+            self.refused("Tests passed is not green", ci=ci)
+        d = facts("1", 11)
+        del d["ci"]
+        r = Rec()
+        rep = m.drive_merge(["1"], table({"1": d}), live=True, write=r.write, label=r.label)
+        self.assertEqual((r.calls, len(rep["not_checked"])), ([], 1))
+
+    def test_a_hold_is_not_checked(self):
+        self.refused("held", hold=True)
+        self.refused("held: waiting for a decision", hold="waiting for a decision")
+
+    def test_no_read_approve_is_not_checked(self):
+        self.refused("no READ APPROVE", read=None)
+        self.refused("no READ APPROVE", read={"sha8": H[:8], "verdict": "CHANGES"})
+        self.refused("no READ APPROVE", read={"sha8": H[:8]})
+
+    def test_a_read_on_an_old_head_is_not_checked(self):
+        self.refused("READ is on an older head", read={"sha8": H2[:8], "verdict": "APPROVE"})
+
+    def test_all_three_gates_met_queues_as_before(self):
+        (rs, reps), (rl, repl) = self.run_both()
+        self.assertEqual((rs.calls, reps["shadow"], reps["not_checked"]), ([], True, []))
+        self.assertEqual([c[0] for c in rl.calls], ["write", "label"])
+        self.assertEqual(rl.calls[0][1]["event"]["type"], "MERGE_QUEUED")
+        self.assertEqual(rl.calls[1], ("label", 11, "queue"))
+        self.assertEqual((repl["written"], repl["labeled"], repl["not_checked"]), (["1"], [11], []))
 
 
 class ReviewRound2(unittest.TestCase):

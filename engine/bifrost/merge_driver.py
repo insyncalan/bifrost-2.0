@@ -2,6 +2,7 @@
 
 drive_merge(tickets, facts_of, live=False, write=None, label=None, done=()) -> {"shadow", "written": [ticket], "labeled": [pr], "skipped": [ticket], "done": [key], "not_checked": [{ticket, why}]}
   facts_of(ticket) -> {"ticket", "pr", "head", "stage", "ts", ...} or None (not read: not checked). The ticket comes from the facts' own "ticket" field, never from the branch or the title (extra keys are ignored).
+  Three more facts gate the queue: "read" ({sha8, verdict}: a READ APPROVE on the first 8 characters of the head), "ci" (conclusion of the last Tests passed run on that head: only "success" passes) and "hold" (truthy = held). Any one missing, not met or on an older head is not checked: nothing is written, nothing labelled, in shadow and live alike (a missing fact is never a pass).
   Only stage "QA_PASSED" is queued: a MERGE_QUEUED ledger envelope (ledger.py form) is given to write(env), and only after it returned the queue label is set with label(pr, "queue"). A write that raises: no label, listed in not_checked, the others go on.
   The same ticket, pr and head is written once: after write and label both succeeded the key "...|queued" goes to "done" and the caller hands it back next sweep; a failed write is not marked done and is retried; a new head is a new key. If the label raised after a good write, only "...|written" goes to "done": next sweep the write is skipped and the label retried (the ledger also dedups the write by source_id).
 drive_merge_failed(events, facts_of, live=False, rework=None, done=()) -> {"shadow", "reworked": [ticket], "skipped": [ticket], "done": [key], "not_checked": [...]}
@@ -53,6 +54,19 @@ def _facts_ok(f):
     return None
 
 
+def _gate(f):
+    if f.get("ci") != "success":
+        return "Tests passed is not green (ci %r)" % (f.get("ci"),)
+    if f.get("hold"):
+        return "held: %s" % (str(f["hold"])[:60] if f["hold"] is not True else "hold is set")
+    r = f.get("read")
+    if not isinstance(r, dict) or r.get("verdict") != "APPROVE":
+        return "no READ APPROVE"
+    if not isinstance(r.get("sha8"), str) or r["sha8"] != f["head"][:8]:
+        return "READ is on an older head"
+    return None
+
+
 def drive_merge(tickets, facts_of, live=False, write=None, label=None, done=()):
     live = live is True
     if live and not (callable(write) and callable(label)):
@@ -65,7 +79,7 @@ def drive_merge(tickets, facts_of, live=False, write=None, label=None, done=()):
         except Exception as e:
             rep["not_checked"].append({"ticket": t, "why": "facts not read: %s" % str(e)[:80]})
             continue
-        why = _facts_ok(f)
+        why = _facts_ok(f) or _gate(f)
         env = None if why else _env(f, "MERGE_QUEUED", "pass", "pr:%d:queued:%s" % (f["pr"], f["head"]), QUEUED_BY)
         why = why or ledger._problem(env)
         if why:
