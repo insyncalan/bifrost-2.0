@@ -49,7 +49,7 @@ def collect_queue_rows(queue, ticket, own, build, skip=lambda t: False):
             continue
         r = build(x)
         rows.append(r)
-        top, why = queue_top([r], ticket)
+        top, why, _sk = queue_top([r], ticket)
         if top is not None or why:
             return rows
     return rows
