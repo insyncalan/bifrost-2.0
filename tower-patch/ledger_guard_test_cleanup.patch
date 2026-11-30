@@ -1,0 +1,36 @@
+--- a/ledger_guard.py
++++ b/ledger_guard.py
+@@ -249,6 +249,33 @@
+             finally: os.close(fd)
+         except Exception: pass
+     return rev if rev is not None else True
++TEST_TITLE = "check_moves test key"
++def test_key_refusal(key, by, reason, row):
++    """pure rule for remove_test_key: None when the removal is allowed, else the refusal text. key must be '_test/<name>' with no further '/'; by and reason must be non-empty; row (the parsed value) must have title 'check_moves test key'."""
++    key = str(key)
++    if not key.startswith("_test/") or "/" in key[len("_test/"):] or len(key) == len("_test/"): return "remove_test_key refused: %r is not a single-level _test/ key" % key
++    if not isinstance(by, str) or not by.strip() or by.strip().lower() in ("unknown", "none", "-"): return "remove_test_key refused: writer id (by) is required (key %s)" % key
++    if not isinstance(reason, str) or not reason.strip(): return "remove_test_key refused: a reason is required (key %s)" % key
++    if not isinstance(row, dict) or row.get("title") != TEST_TITLE: return "remove_test_key refused: key %s is not the check_moves test key (title differs or unreadable)" % key
++    return None
++async def remove_test_key(b, key, *, by, reason, log_path=None, now=None):
++    """the guarded cleanup of the check_moves test key. Refuses (DirectWriteRefused) unless test_key_refusal() allows it; reads the key first. Then raw(b).delete(key): a NATS KV delete leaves a tombstone revision and the key history, it does not erase them. Logs ONE line to KEYLOG (cmd remove_test_key) like write(). Returns True."""
++    key = str(key); why = test_key_refusal(key, by, reason, None if not key.startswith("_test/") else {"title": TEST_TITLE})
++    if why: raise DirectWriteRefused(why)
++    rb = raw(b)
++    try: row = json.loads((await rb.get(key)).value)
++    except Exception: row = None
++    why = test_key_refusal(key, by, reason, row)
++    if why: raise DirectWriteRefused(why)
++    await rb.delete(key)
++    lp = log_path or KEYLOG
++    try:
++        os.makedirs(os.path.dirname(lp) or ".", exist_ok=True)
++        fd = os.open(lp, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
++        try: os.write(fd, (line(key, "remove_test_key", by, "removed key (tombstone)", reason, None, now) + "\n").encode())
++        finally: os.close(fd)
++    except Exception: pass
++    return True
+ def logged(paths=(LOG, KEYLOG)):
+     """-> set of (key, revision) found in the guard log lines."""
+     s = set()
