@@ -10,7 +10,7 @@ A (stage, sub_state) pair outside these rules is NotChecked. Writing: engine 3 -
 Other optional row fields, read by accessors (a missing field is None here; saying NOT CHECKED is for the caller): ready_hash (hash of the body that passed READY_CHECK), entry_head (head sha of BUILD_ENTRY_CHECKED), qa ({head sha8: [result dicts]}), builder, pr.
 
 The guard is the tower's ledger_guard.py (NOT in this repo): `guard` is that module, passed in. Writes: guard.write(raw_bucket, key, new, by=, cmd=, mode="update", last=rev, old=, reason=, log_path=). With a GuardedKV bucket the guard also runs the tower stage gates (they read tower files and
-refuse off the tower); with a plain bucket (FakeKV, dry runs) it does not, and log_path says where the one line goes. `apply` is False by default: a move is checked and described, nothing is written.
+refuse off the tower); with a plain bucket it does not, and log_path says where the one line goes. `apply` is False by default: a move is checked and described, nothing is written.
 """
 import asyncio
 import json
