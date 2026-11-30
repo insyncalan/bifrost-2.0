@@ -16,6 +16,8 @@ Inputs
 A day is recorded ONCE: an UNEXPLAINED day file is final (exit 2 "day already recorded as unexplained"); a not_checked day file is replaced only by a clean same-day re-run, and the day file then says "replaced": "not_checked at <time>".
 Board read: one project Issue without a string Status makes the WHOLE board unreadable (None) and the day not_checked (kept on purpose: safe; the first live run is read by eye).
 The streak and the drills seen are counted from the day files in the state dir, in date order. The Status texts of the board that are not a Status text of transitions.json are listed in the line (the first live run must be read by eye).
+--kv: the live KV (bucket ITEMS, kv_ledger.cli_open('shadow-daily'); tower python) instead of --db, READ ONLY, and NO day file is written (the sqlite run is the one that records a day). --kv with --db is REFUSED (exit 2). The engine side is the rows' stage by name (kv_ledger.row_engine_stage; KV 7 = Merged, 8 = Released, sub_state refines 3..6; a 3..6 row with no sub_state is a provisional read), the release is the row's `release` of a Released ticket, the would-be writes are the fixes against the board.
+  The KV holds NO event log: the github event COUNT is NOT CHECKED (the Keeper's events are not compared), so a KV day is never "clean": the line says NOT_CHECKED (or UNEXPLAINED when a stage/release/write differs) and the exit is 2 whenever a NOT CHECKED line exists (always, for the events). A key whose read failed, a stage outside 0..8, a (stage, sub_state) pair outside the rules and a Released row with no readable release are NOT CHECKED and left out of BOTH sides. The Keeper side and the board are still caller-supplied (--keeper-json, --board-json or the live Dum-E board read); absent = NOT CHECKED with the reason.
 LIMIT: the live board read and the allow rule are NOT CHECKED against the tower; the tests use fixtures and no network."""
 import argparse
 import pathlib
@@ -29,9 +31,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import drift, shadow  # noqa: E402
+from bifrost import drift, kv_ledger, shadow  # noqa: E402
 
 PLAN_REPO = "insyncalan/clark-plan"
+EVENTS_NC = "NOT CHECKED: events: the KV holds no event log, the github event count is not compared"
 HOME = os.path.expanduser("~")
 
 
@@ -130,6 +133,85 @@ def fill_gaps(results, day):
     return out
 
 
+def kv_engine_side(rows, board):
+    """PURE. The engine side from rows = {ticket: KV row dict}: -> {"tickets", "writes", "skip": set, "not_checked": [text]}. A row outside the rules or a Released row with no readable release is in `skip` and not_checked (never guessed). Writes are the fixes against `board` (a dict; None -> no writes)."""
+    tickets, want, skip, nc = {}, {}, set(), []
+    for t, r in sorted(rows.items(), key=lambda kv: (len(str(kv[0])), str(kv[0]))):
+        if not isinstance(r, dict):
+            continue
+        try:
+            st = kv_ledger.row_engine_stage(r, t)[0]
+        except kv_ledger.NotChecked as e:
+            nc.append("NOT CHECKED: %s" % e)
+            skip.add(str(t))
+            continue
+        text = drift.STATUS["4R"] if r.get("sub_state") == "rework" else drift.STATUS[str(st)]
+        rel = None
+        if st == 6:
+            rel = drift.norm_release(r.get("release"))
+            if rel is None or rel == drift.UNREAD:
+                nc.append("NOT CHECKED: ticket %s: no readable release in its KV row" % t)
+                skip.add(str(t))
+                continue
+        tickets[str(t)] = {"stage": text, "release": rel}
+        want[str(t)] = text
+    writes = [{"ticket": d["ticket"], "field": "status", "value": d["ledger"]} for d in drift.compare(want, board) if d["kind"] == "fix"] if isinstance(board, dict) else []
+    return {"tickets": tickets, "writes": writes, "skip": skip, "not_checked": nc}
+
+
+def kv_day(day, rows, board, keeper, explained=None):
+    """PURE. The day over KV rows: -> {"day", "status": "unexplained"|"not_checked", "diffs", "not_checked": [text]}. Never "clean": the KV has no event log, the events are NOT CHECKED and are left out of the compare on both sides."""
+    side = kv_engine_side(rows, board)
+    nc = [EVENTS_NC] + side["not_checked"]
+    if board is None:
+        nc.append("NOT CHECKED: board not read")
+    if not isinstance(keeper, dict) or not isinstance(keeper.get("tickets"), dict):
+        nc.append("NOT CHECKED: keeper side not read")
+        return {"day": day, "status": "not_checked", "diffs": [], "not_checked": nc}
+    k = dict(keeper, events=[], tickets={t: v for t, v in keeper["tickets"].items() if str(t) not in side["skip"]})
+    res = shadow.compare_day(day, {"tickets": side["tickets"], "events": [], "writes": side["writes"]} if board is not None else None, k, explained)
+    if res["status"] == "not_checked" and board is not None:
+        nc.append("NOT CHECKED: keeper side has a null or unreadable tickets/writes")
+    return {"day": day, "status": "unexplained" if res["status"] == "unexplained" else "not_checked", "diffs": res["diffs"], "not_checked": nc}
+
+
+def run_kv(kvl, day, board, keeper, explained):
+    """I/O wrapper: the one read is kvl.rows(); keys it could not read come back as NOT CHECKED lines. Writes nothing."""
+    rows = kvl.rows()
+    out = kv_day(day, rows, board, keeper, explained)
+    out["not_checked"] = kvl.failed_lines() + out["not_checked"]
+    return out
+
+
+def main_kv(a):
+    now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=4)))
+    day = a.day or now.strftime("%Y-%m-%d")
+    board = board_from_items(load_json(a.board_json)) if a.board_json else read_board_live(now)
+    keeper = keeper_side(a.keeper_json)
+    reasons = load_json(os.path.join(a.state_dir, "reasons.json"), {})
+    explained = {tuple(k.split("|", 1)): v for k, v in reasons.items() if isinstance(k, str) and "|" in k} if isinstance(reasons, dict) else {}
+    kvl = kv_ledger.cli_open("shadow-daily")
+    if kvl is None:
+        return 2
+    try:
+        out = run_kv(kvl, day, board, keeper, explained)
+    except kv_ledger.NotChecked as e:
+        print(str(e))
+        return 2
+    finally:
+        kvl.close()
+    drills = load_json(os.path.join(a.state_dir, "drills.json"), [])
+    st = shadow.status(history(a.state_dir, day) + [{"day": day, "status": out["status"], "diffs": out["diffs"]}], drills if isinstance(drills, list) else [])
+    why = [n for n, v in (("board", board), ("keeper side", keeper)) if v is None]
+    odd = sorted({b["status"] for b in (board or {}).values() if b["status"] not in drift.STATUS.values()})
+    print("shadow %s kv %s diffs=%d unexplained=%d streak=%d/%d drills_missing=%s%s%s not_checked=%d read-only" % (
+        day, out["status"].upper(), len(out["diffs"]), sum(1 for d in out["diffs"] if d["explained"] is None), st["streak"], st["needed"], ",".join(st["drills_missing"]) or "none",
+        (" not_read=" + ",".join(why)) if why else "", (" unknown_status=" + "|".join(odd)) if odd else "", len(out["not_checked"])))
+    for x in out["not_checked"]:
+        print(x)
+    return 2
+
+
 def run(args, now=None, read_board=None):
     now = now or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=4)))      # Dubai
     day = args.day or now.strftime("%Y-%m-%d")
@@ -173,13 +255,19 @@ def run(args, now=None, read_board=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="W9-2c daily shadow runner")
-    ap.add_argument("--db", default=os.environ.get("BIFROST_DB"))
+    ap.add_argument("--db")      # BIFROST_DB is the default of the sqlite path only: with --kv it is not read
+    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; read only; tower python only")
     ap.add_argument("--day")
     ap.add_argument("--keeper-json")
     ap.add_argument("--board-json")
     ap.add_argument("--state-dir", default=os.path.join(HOME, "wo", "state", "shadow"))
     try:
-        return run(ap.parse_args(argv))
+        a = ap.parse_args(argv)
+        if a.kv:
+            rc = kv_ledger.refuse_cli(True, a.db)
+            return main_kv(a) if rc is None else rc
+        a.db = a.db or os.environ.get("BIFROST_DB")
+        return run(a)
     except SystemExit:
         raise
     except Exception as e:      # noqa: BLE001  (a crash is NOT CHECKED, never a clean or a diff)
