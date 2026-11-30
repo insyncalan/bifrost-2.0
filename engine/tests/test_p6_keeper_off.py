@@ -271,6 +271,14 @@ class KeeperOff(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertTrue(text.startswith("keeper_off: DRY plan"))
 
+    def test_a_bare_expect_or_ts_is_refused_not_the_dry_plan(self):
+        for argv in (["--expect", "5"], ["--ts", "1"], ["--expect", "0"], ["--expect", "5", "--ts", "1"]):
+            rc, text = main_out(argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertTrue(text.startswith("keeper_off: NOT CHECKED: the real adapters"), argv)
+        rc, text = main_out(["--state-dir", "/x"])
+        self.assertEqual(rc, 0)                                         # a state dir alone only names a folder: still the dry plan
+
     def test_step_a_names_each_blocker_and_matches_case_free(self):
         for b in k.BLOCKERS:
             env = FakeEnv(git=LOG.replace(b, "gone"))
