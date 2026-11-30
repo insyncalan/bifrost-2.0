@@ -586,6 +586,20 @@
    "to": "1",
    "effect": {},
    "design": "QA hour 3 (sweep.json): the ticket goes back to stage 1"
+  },
+  {
+   "id": "T41",
+   "from": [
+    "5"
+   ],
+   "event": "RELEASE_PUBLISHED",
+   "when": {
+    "hand_tag": false
+   },
+   "ctx": {},
+   "to": "5",
+   "effect": {},
+   "design": "pipeline publish"
   }
  ]
 }
