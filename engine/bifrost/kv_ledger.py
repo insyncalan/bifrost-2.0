@@ -1,0 +1,304 @@
+"""kv_ledger: the one ledger is the NATS KV bucket ITEMS (Alan 30-11 23:25); this reads it for the tools that read the sqlite ledger and moves a ticket's stage through ledger_guard.write.
+
+KV row (key = plan issue number): stage 0..8 (0 Ticket review, 1 Not started, 2 Building, 3 PR open, 4 In reads, 5 Reads passed, 6 Merge ready, 7 Merged, 8 Released), release, title, owner, pr, hold, src, by, ts and optional fields.
+There is NO event log in the row: what the tools read from events (READY_CHECK_PASSED body and hash, BUILD_ENTRY_CHECKED head, QA_CHECK_RESULT per head) is NOT CHECKED here (NotChecked), never invented.
+
+Stage map by the names (Jarvis 30-11 23:49; rulings R1/R2 of Alan): engine 0 Backlog = KV 0, 1 Ready for Build = KV 1, 2 Build = KV 2, 5 Merged = KV 7, 6 Released = KV 8 (no sub_state).
+Engine 3 QA, 4 Ready to Merge and 4R Rework refine KV stages 3..6 by the OPTIONAL row field sub_state in {"qa", "ready_to_merge", "rework"} (absent = default, never required):
+KV 3/4/5 with sub_state qa or none = engine 3; KV 6 or sub_state ready_to_merge = engine 4; sub_state rework = engine 4R (reads as 4, the stage stays at its KV number). A stage 3..6 row WITHOUT sub_state is read as provisional (inferred from the stage number alone).
+A (stage, sub_state) pair outside these rules is NotChecked. Writing: engine 3 -> KV 3 + qa, 4 -> KV 6 + ready_to_merge, 4R -> the row's stage if 3..6 + rework, else NotChecked; engine 0,1,2,5,6 -> KV 0,1,2,7,8 with sub_state removed.
+Other optional row fields, read by accessors (a missing field is None here; saying NOT CHECKED is for the caller): ready_hash (hash of the body that passed READY_CHECK), entry_head (head sha of BUILD_ENTRY_CHECKED), qa ({head sha8: [result dicts]}), builder, pr.
+
+The guard is the tower's ledger_guard.py (NOT in this repo): `guard` is that module, passed in. Writes: guard.write(raw_bucket, key, new, by=, cmd=, mode="update", last=rev, old=, reason=, log_path=). With a GuardedKV bucket the guard also runs the tower stage gates (they read tower files and
+refuse off the tower); with a plain bucket it does not, and log_path says where the one line goes. `apply` is False by default: a move is checked and described, nothing is written.
+"""
+import asyncio
+import json
+import os
+import sys
+
+ENGINE_TO_KV = {0: 0, 1: 1, 2: 2, 5: 7, 6: 8}
+NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # the CLI --kv message of the tools that take a KVLedger from a function parameter only
+SUB_STATES = ("qa", "ready_to_merge", "rework")
+STEP_SUB = {"3": "qa", "4": "ready_to_merge", "4R": "rework"}      # engine steps that live in KV 3..6 as a sub_state
+STAGE_NAMES_KV = {0: "Ticket review", 1: "Not started", 2: "Building", 3: "PR open", 4: "In reads", 5: "Reads passed", 6: "Merge ready", 7: "Merged", 8: "Released"}
+
+
+def engine_view(row):
+    """(engine stage, provisional) of a KV row dict by the rules above (same rules as engine_view in the tower's ledger.py patch); (None, False) for a stage not in 0..8 or a (stage, sub_state) pair outside the rules."""
+    s = row.get("stage") if isinstance(row, dict) else None
+    sub = row.get("sub_state") if isinstance(row, dict) else None
+    if not isinstance(s, int) or isinstance(s, bool) or not 0 <= s <= 8:
+        return None, False
+    if sub is not None and sub not in SUB_STATES:
+        return None, False
+    if s in (0, 1, 2, 7, 8):
+        return ({0: 0, 1: 1, 2: 2, 7: 5, 8: 6}[s], False) if sub is None else (None, False)
+    if sub == "qa":
+        return (3, False) if s in (3, 4, 5) else (None, False)
+    if sub in ("ready_to_merge", "rework"):
+        return 4, False
+    return (4 if s == 6 else 3), True
+
+
+class NotChecked(Exception):
+    """A fact the KV does not hold, or a stage with no ruling yet: said as NOT CHECKED, never guessed."""
+
+
+def classify_read_error(exc):
+    """PURE. 'missing' for a key that is not there (a class in the exception's MRO named KeyNotFound*, or with NotFound in its name, or NoKeys* for an empty bucket), else 'failed'."""
+    for c in type(exc).__mro__:
+        n = c.__name__
+        if "NotFound" in n or n in ("KeyNotFound", "KeyNotFoundError") or n.startswith("NoKeys"):
+            return "missing"
+    return "failed"
+
+
+def failed_lines(failed):
+    """PURE. {key: exception class name} -> ['NOT CHECKED: read of ticket K failed: Class', ...] in key order."""
+    return ["NOT CHECKED: read of ticket %s failed: %s" % (k, failed[k]) for k in sorted(failed or {}, key=lambda x: (len(x), x))]
+
+
+def row_engine_stage(row, ticket="?"):
+    """PURE. (engine stage, provisional) of one row dict; (None, False) for no row or a KV stage not in 0..8; NotChecked when the (stage, sub_state) pair is outside the rules."""
+    s = row.get("stage") if isinstance(row, dict) else None
+    if not isinstance(s, int) or isinstance(s, bool) or not 0 <= s <= 8:
+        return None, False
+    v = engine_view(row)
+    if v[0] is None:
+        raise NotChecked("ticket %s: KV stage %r with sub_state %r is not in the stage rules" % (ticket, row.get("stage"), row.get("sub_state")))
+    return v
+
+
+def engine_stages_of(rows):
+    """PURE. {ticket: engine stage} over {ticket: row dict}; a row outside the rules is left out."""
+    out = {}
+    for t, r in rows.items():
+        st = engine_view(r)[0]
+        if st is not None:
+            out[t] = st
+    return out
+
+
+def field_of(row, name):
+    """PURE. The optional field `name` of a row dict, None when the row or the field is missing."""
+    return row.get(name) if isinstance(row, dict) else None
+
+
+def qa_results_of(row, head8):
+    """PURE. The list of result dicts under qa[head8] of a row dict, or None when the row, the qa field or that head is missing."""
+    qa = field_of(row, "qa")
+    return qa.get(str(head8)) if isinstance(qa, dict) else None
+
+
+def plan_move(row, ticket, step, sub_state=None):
+    """PURE. The move of a row dict to engine `step`: dict(ticket, frm, to, sub, changed, new) where new is the row to write (None when nothing changes). NotChecked: no row (None), unmapped step, 4R outside KV 3..6, or a sub_state that is not the one the step implies."""
+    if not isinstance(row, dict):
+        raise NotChecked("ticket %s has no row in the KV" % ticket)
+    to, sub = KVLedger.plan(step, row.get("stage"))
+    if sub_state is not None and sub_state != sub:
+        raise NotChecked("engine stage %s implies sub_state %r, not %r" % (step, sub, sub_state))
+    res = dict(ticket=str(ticket), frm=row.get("stage"), to=to, sub=sub, changed=False, new=None)
+    if row.get("stage") == to and row.get("sub_state") == sub:
+        return res
+    new = dict(row, stage=to)
+    if sub is None:
+        new.pop("sub_state", None)
+    else:
+        new["sub_state"] = sub
+    res["changed"], res["new"] = True, new
+    return res
+
+
+REFUSAL = "REFUSED: --kv reads the live KV; --db is not used with it"
+
+
+def refuse_db_with_kv(kv, db):
+    """The one refusal for --kv together with --db: the line to print (stderr, exit 2) or None. Called before anything is opened."""
+    return REFUSAL if kv and db else None
+
+
+def refuse_cli(kv, db):
+    """Print the refusal line to stderr and give the exit code 2 (as tools/pickup_path.py), or None when there is nothing to refuse."""
+    m = refuse_db_with_kv(kv, db)
+    if m is None:
+        return None
+    print(m, file=sys.stderr)
+    return 2
+
+
+def cli_open(by):
+    """The --kv CLIs' one way in: open_live(by=by); a NotChecked prints its one line to stderr and gives None (the tool then exits 2: no fallback to another store)."""
+    try:
+        return open_live(by=by)
+    except NotChecked as e:
+        print(str(e), file=sys.stderr)
+        return None
+
+
+class KVLedger:
+    def __init__(self, bucket, guard, by, log_path=None, loop=None):
+        self.b, self.guard, self.by, self.log_path = bucket, guard, by, log_path
+        self.loop = loop or asyncio.new_event_loop()
+
+    def _run(self, coro):
+        return self.loop.run_until_complete(coro)
+
+    def close(self):
+        nc = getattr(self, "nc", None)
+        if nc is not None:
+            try:
+                self.loop.run_until_complete(nc.drain())
+            except Exception:
+                pass
+        self.loop.close()
+
+    def rows(self):
+        """{ticket text: row dict} for every item key (non-item keys start with _ and are left out). A single key whose read fails is left out and recorded in self.failed {key: exception class name}
+        (callers print it as NOT CHECKED, see failed_lines); a keys() that fails for any reason but a missing/empty bucket is NotChecked."""
+        self.failed = {}
+
+        async def go():
+            out = {}
+            try:
+                keys = await self.b.keys()
+            except Exception as e:
+                if classify_read_error(e) == "missing":
+                    return out
+                raise NotChecked("NOT CHECKED: read of the ticket keys failed: %s" % type(e).__name__)
+            for k in keys:
+                if str(k).isdigit():
+                    try:
+                        out[str(k)] = json.loads((await self.b.get(k)).value)
+                    except Exception as e:
+                        if classify_read_error(e) != "missing":
+                            self.failed[str(k)] = type(e).__name__
+            return out
+        return self._run(go())
+
+    def failed_lines(self):
+        """One 'NOT CHECKED: read of ticket T failed: Class' line per key the last rows() could not read."""
+        return failed_lines(getattr(self, "failed", None))
+
+    def get(self, ticket):
+        """(row dict, revision), or None when the key is missing. Any other failed read is NotChecked (class name only): a failed read is never 'no row'."""
+        async def go():
+            try:
+                e = await self.b.get(str(ticket))
+                return json.loads(e.value), e.revision
+            except Exception as e:
+                if classify_read_error(e) == "missing":
+                    return None
+                raise NotChecked("NOT CHECKED: read of ticket %s failed: %s" % (ticket, type(e).__name__))
+        return self._run(go())
+
+    def kv_stage(self, ticket):
+        got = self.get(ticket)
+        s = got[0].get("stage") if got else None
+        return s if isinstance(s, int) and 0 <= s <= 8 else None
+
+    def engine_stage(self, ticket):
+        """I/O wrapper of row_engine_stage over the stored row."""
+        got = self.get(ticket)
+        return row_engine_stage(got[0] if got else None, ticket)
+
+    def engine_stages(self):
+        return engine_stages_of(self.rows())
+
+    def _field(self, ticket, name):
+        got = self.get(ticket)
+        return field_of(got[0] if got else None, name)
+
+    def ready_hash(self, ticket):
+        return self._field(ticket, "ready_hash")
+
+    def entry_head(self, ticket):
+        return self._field(ticket, "entry_head")
+
+    def builder(self, ticket):
+        return self._field(ticket, "builder")
+
+    def sub_state(self, ticket):
+        return self._field(ticket, "sub_state")
+
+    def qa_results(self, ticket, head8):
+        got = self.get(ticket)
+        return qa_results_of(got[0] if got else None, head8)
+
+    @staticmethod
+    def plan(step, cur=None):
+        """(KV stage, sub_state or None) for an engine step ('0','1','2','3','4','4R','5','6' or int). 4R needs the row's current KV stage `cur` (kept if 3..6). NotChecked for anything else."""
+        k = str(step)
+        if k == "4r":
+            k = "4R"
+        if k == "3":
+            return 3, "qa"
+        if k == "4":
+            return 6, "ready_to_merge"
+        if k == "4R":
+            if isinstance(cur, int) and not isinstance(cur, bool) and 3 <= cur <= 6:
+                return cur, "rework"
+            raise NotChecked("engine stage 4R needs the row at KV stage 3..6 (now %r), nothing written" % (cur,))
+        if k.isdigit() and int(k) in ENGINE_TO_KV:
+            return ENGINE_TO_KV[int(k)], None
+        raise NotChecked("engine stage %r is not in the stage map" % (step,))
+
+    @classmethod
+    def to_kv(cls, step, cur=None):
+        """KV stage for an engine step (see plan); 4R needs `cur`."""
+        return cls.plan(step, cur)[0]
+
+    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None):
+        """I/O: read the row, decide with the pure plan_move, write through guard.write when apply. -> dict(ticket, frm, to, sub, applied, rev)."""
+        got = self.get(ticket)
+        p = plan_move(got[0] if got else None, ticket, step, sub_state)
+        res = dict(ticket=p["ticket"], frm=p["frm"], to=p["to"], sub=p["sub"], applied=False, rev=None)
+        if p["changed"] and apply:
+            res["rev"] = self._run(self.guard.write(self.b, str(ticket), p["new"], by=self.by, cmd=cmd, mode="update", last=got[1], old=got[0], reason=reason, log_path=self.log_path))
+            res["applied"] = True
+        return res
+
+
+def open_live(by, wo_dir=None):
+    """The live KV: the NATS bucket ITEMS, opened through the tower's own ledger.kv() (NATS_URL and the cred file are read by THAT module at run time, never here and never printed).
+    Run the --kv CLIs with the tower python that has nats-py (~/wo/venv/bin/python). `by` names the writer (the guard refuses an empty one). Returns the KVLedger over the guarded bucket (reads pass, a direct write is refused: writes go through ledger_guard.write only).
+    Raises NotChecked, with the reason in one line, when the tower modules or the bucket cannot be reached: the caller prints it and exits 2, never falls back to another store.
+    The tower modules ledger.py and ledger_guard.py are NOT in this repo (tower-ref/ is a read-only copy): wo_dir (env BIFROST_WO, default ~/wo) is where they are."""
+    wo = wo_dir or os.environ.get("BIFROST_WO") or os.path.expanduser("~/wo")
+    if not (os.path.isfile(os.path.join(wo, "ledger.py")) and os.path.isfile(os.path.join(wo, "ledger_guard.py"))):
+        raise NotChecked("NOT CHECKED: live KV not reachable: ledger.py / ledger_guard.py not found in %s" % wo)
+    if wo not in sys.path:
+        sys.path.insert(0, wo)
+    try:
+        import ledger
+        import ledger_guard
+    except Exception as e:      # an import of a tower module failed
+        raise NotChecked("NOT CHECKED: live KV not reachable: tower modules did not import (%s)" % type(e).__name__)
+    loop = asyncio.new_event_loop()
+    try:
+        nc, bucket = loop.run_until_complete(ledger.kv())
+    except BaseException as e:
+        loop.close()
+        raise NotChecked("NOT CHECKED: live KV not reachable: %s" % (str(e)[:120] or type(e).__name__))
+    k = KVLedger(bucket, ledger_guard, by=by, loop=loop)
+    k.nc = nc
+    return k
+
+
+def stopped_of(row):
+    """PURE. The `stopped` field of a row dict ({at, reason, by}) when it is a well-formed stop, else None. A stop that is present but malformed is None here and listed by stopped_rows as NOT CHECKED."""
+    s = field_of(row, "stopped")
+    return s if isinstance(s, dict) and set(s) >= {"at", "reason", "by"} and all(s.get(k) not in (None, "") for k in ("at", "reason", "by")) else None
+
+
+def stopped_rows(rows):
+    """PURE. ({ticket: stop dict} for the rows that carry a well-formed `stopped`, [tickets whose `stopped` is present but malformed: NOT CHECKED]). The stop list of the re-entry queue reads this instead of the event log (BUILD_STOPPED is not in the KV)."""
+    stops, bad = {}, []
+    for t, r in sorted(rows.items(), key=lambda kv: str(kv[0])):
+        if isinstance(r, dict) and r.get("stopped") is not None:
+            s = stopped_of(r)
+            if s is None:
+                bad.append(str(t))
+            else:
+                stops[str(t)] = s
+    return stops, bad
