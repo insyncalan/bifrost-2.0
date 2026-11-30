@@ -77,8 +77,7 @@ class Drive(unittest.TestCase):
         self.assertEqual(shadow["items"][0]["lines"], ADDED)              # what it would write
         with self.assertRaises(q.DriverError):
             q.drive_named(["T1"], facts, live=True)
-        with self.assertRaises(q.DriverError):
-            q.drive_named(["T1"], facts, live="yes", write=w)
+        self.assertEqual(q.drive_named(["T1"], facts, live="yes", write=w)["writes"], [])          # live must be exactly True
         live = q.drive_named(["T1", "T2", "T3"], facts, live=True, write=w)
         self.assertEqual([t for t, _ in wrote], ["T1", "T3"])             # the failing write does not stop the others
         self.assertEqual([n["ticket"] for n in live["not_checked"]], ["T2"])
