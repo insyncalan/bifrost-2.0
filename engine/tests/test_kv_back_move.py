@@ -73,12 +73,16 @@ class KvBackMove(unittest.TestCase):
         self.assertEqual(k.kv_stage("1"), 7)
 
     def test_the_cli_with_kv_says_not_reachable_and_exits_2(self):
+        seen = []
+
         def boom(by, wo_dir=None):
+            seen.append(by)
             raise kv_ledger.NotChecked("NOT CHECKED: live KV not reachable: x")
         err = io.StringIO()
         with mock.patch.object(kv_ledger, "open_live", boom), contextlib.redirect_stderr(err):
             code = bm.main(["--kv", "--ticket", "1", "--to", "1", "--ts", "5"])
         self.assertEqual(code, 2)
+        self.assertEqual(seen, ["back-move"])
         self.assertEqual(err.getvalue().strip(), "NOT CHECKED: live KV not reachable: x")
 
 
