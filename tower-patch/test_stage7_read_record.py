@@ -5,7 +5,7 @@ HEAD = "a" * 40; H8 = "a" * 8
 KS = lambda: {"reads": {"by_cid": {}}, "closed_prs": {}}
 def row(**kw):
     g = dict(pr=7, pr_state="merged", merged_at="t", head_sha=HEAD, merge_sha="b" * 40, checks={"runs": [["Tests passed", "success", 1]]})
-    return dict(dict(row=1, stage=6, pr=7, owner="Cap", gh_state=g), **kw)
+    return dict(dict(row=1, stage=6, pr=7, owner="Owner-x", gh_state=g), **kw)
 def rr(**kw): return dict(dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100), **kw)
 class T(unittest.TestCase):
     @classmethod
@@ -29,17 +29,17 @@ class T(unittest.TestCase):
     def test_iso_at_is_not_counted_the_writer_stores_a_number(self):
         _, miss = self.gate(row(read_record=rr(at="2026-12-01T01:00:00Z"))); self.assertTrue(any("none recorded" in m for m in miss), miss)
     def test_a_later_wo_changes_beats_an_older_record_approve(self):
-        _, miss = self.gate(row(read_record=rr(at=100)), wo=[(200, H8, "CHANGES", "Wanda")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), miss)
+        _, miss = self.gate(row(read_record=rr(at=100)), wo=[(200, H8, "CHANGES", "reviewer-b")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), miss)
     def test_a_later_record_approve_beats_an_older_wo_changes(self):
-        rec, miss = self.gate(row(read_record=rr(at=300)), wo=[(200, H8, "CHANGES", "Wanda")]); self.assertEqual(miss, []); self.assertEqual(rec["read"], "APPROVE")
+        rec, miss = self.gate(row(read_record=rr(at=300)), wo=[(200, H8, "CHANGES", "reviewer-b")]); self.assertEqual(miss, []); self.assertEqual(rec["read"], "APPROVE")
     def test_a_later_wo_approve_beats_an_older_record_changes(self):
-        rec, miss = self.gate(row(read_record=rr(verdict="CHANGES", at=100)), wo=[(200, H8, "APPROVE", "Wanda")]); self.assertEqual(miss, [])
+        rec, miss = self.gate(row(read_record=rr(verdict="CHANGES", at=100)), wo=[(200, H8, "APPROVE", "reviewer-b")]); self.assertEqual(miss, [])
     def test_changes_refused(self):
         _, miss = self.gate(row(read_record=rr(verdict="CHANGES"))); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), miss)
     def test_other_head_refused(self):
         _, miss = self.gate(row(read_record=rr(sha8="c" * 8))); self.assertTrue(any("read on the final head" in m and "none recorded" in m for m in miss), miss)
     def test_reader_is_owner_refused(self):
-        _, miss = self.gate(row(read_record=rr(by="cap"))); self.assertTrue(any("none recorded" in m for m in miss), miss)
+        _, miss = self.gate(row(read_record=rr(by="owner-x"))); self.assertTrue(any("none recorded" in m for m in miss), miss)
     def test_no_read_record_refused_as_before(self):
         _, miss = self.gate(row()); self.assertTrue(any("none recorded" in m for m in miss), miss)
     def test_malformed_record_not_counted(self):
@@ -51,7 +51,7 @@ class T(unittest.TestCase):
     def test_latest_read_on_exact_head_decides(self):
         _, miss = self.gate(row(read_record=rr(verdict="CHANGES")), wo=[(5, H8, "APPROVE", "Reader")]); self.assertTrue(miss)
         self.assertEqual(self.gate(row(read_record=rr()), wo=[(5, H8, "CHANGES", "Reader")])[1], [])
-    # --- Stark READ bifrost #601 b37a64c2 (CHANGES HIGH) ---
+    # --- reviewer A READ bifrost #601 b37a64c2 (CHANGES HIGH) ---
     def test_HIGH_a_record_in_the_row_being_written_does_not_count(self):
         _, miss = self.gate(row(), nd=dict(read_record=rr())); self.assertTrue(any("none recorded" in m for m in miss), miss)
     def test_HIGH_new_data_cannot_replace_an_old_changes_record(self):
@@ -66,17 +66,17 @@ class T(unittest.TestCase):
     def test_commenter_missing_is_not_counted(self):
         r_ = rr(); r_.pop("commenter"); _, miss = self.gate(row(read_record=r_)); self.assertTrue(any("none recorded" in m for m in miss), miss)
     def test_commenter_other_than_by_is_not_counted(self):
-        _, miss = self.gate(row(read_record=rr(commenter="Stark"))); self.assertTrue(any("none recorded" in m for m in miss), miss)
+        _, miss = self.gate(row(read_record=rr(commenter="Reviewer-a"))); self.assertTrue(any("none recorded" in m for m in miss), miss)
     def test_commenter_equals_by_ignoring_case_and_space(self):
         self.assertEqual(self.gate(row(read_record=rr(commenter=" reader ")))[1], [])
     def test_equal_at_changes_wins_over_approve_wo_side(self):
-        _, miss = self.gate(row(read_record=rr(at=200)), wo=[(200, H8, "CHANGES", "Wanda")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), miss)
+        _, miss = self.gate(row(read_record=rr(at=200)), wo=[(200, H8, "CHANGES", "reviewer-b")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), miss)
     def test_equal_at_changes_wins_over_approve_record_side(self):
-        _, miss = self.gate(row(read_record=rr(verdict="CHANGES", at=200)), wo=[(200, H8, "APPROVE", "Wanda")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), miss)
+        _, miss = self.gate(row(read_record=rr(verdict="CHANGES", at=200)), wo=[(200, H8, "APPROVE", "reviewer-b")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), miss)
     def test_equal_at_two_approves_pass_and_an_older_changes_never_overrides(self):
-        self.assertEqual(self.gate(row(read_record=rr(at=200)), wo=[(200, H8, "APPROVE", "Wanda")])[1], [])
-        self.assertEqual(self.gate(row(read_record=rr(at=300)), wo=[(299, H8, "CHANGES", "Wanda")])[1], [])
-    # --- Stark READ #604 CHANGES: normalised names (same rules as engine/bifrost/read_record.py), Keeper CHANGES rule ---
+        self.assertEqual(self.gate(row(read_record=rr(at=200)), wo=[(200, H8, "APPROVE", "reviewer-b")])[1], [])
+        self.assertEqual(self.gate(row(read_record=rr(at=300)), wo=[(299, H8, "CHANGES", "reviewer-b")])[1], [])
+    # --- reviewer A READ #604 CHANGES: normalised names (same rules as engine/bifrost/read_record.py), keeper CHANGES rule ---
     ZW = "\u200b"; CYR = "R\u0435ader"
     def test_name_function_is_the_engine_one(self):
         sys.path.insert(0, os.path.join(HERE, "..", "engine"))
@@ -92,16 +92,16 @@ class T(unittest.TestCase):
         for kw in (dict(by=self.CYR, commenter=self.CYR), dict(commenter=self.CYR), dict(by="a" * 40, commenter="a" * 40)):
             _, miss = self.gate(row(read_record=rr(**kw))); self.assertTrue(any("none recorded" in m for m in miss), kw)
     def test_zero_width_owner_lookalike_is_the_owner(self):
-        _, miss = self.gate(row(read_record=rr(by="C" + self.ZW + "ap", commenter="Cap"))); self.assertTrue(any("none recorded" in m for m in miss), miss)
-    def test_KEEPER_RULE_later_or_equal_changes_by_a_second_reader_beats_the_record_approve(self):
+        _, miss = self.gate(row(read_record=rr(by="O" + self.ZW + "wner-x", commenter="Owner-x"))); self.assertTrue(any("none recorded" in m for m in miss), miss)
+    def test_KSTATE_RULE_later_or_equal_changes_by_a_second_reader_beats_the_record_approve(self):
         for at, ok in ((299, True), (300, False), (301, False)):      # WO/record reads carry an `at`: the latest decides, equal at CHANGES wins
-            _, miss = self.gate(row(read_record=rr(at=300)), wo=[(at, H8, "CHANGES", "Wanda")]); self.assertEqual(miss == [], ok, (at, miss))
-    # --- Jarvis 02:42 ruling (a): ANY Keeper-state CHANGES on the final head blocks a record APPROVE, whatever the record's `at`. Replaces the two pins "Keeper reads never beat a rank-1 read":
-    #     test_a_keeper_read_never_beats_a_record_or_a_wo_read_on_the_same_head and test_KEEPER_RULE_a_keeper_state_changes_has_no_at_and_does_not_block_a_record_approve ---
+            _, miss = self.gate(row(read_record=rr(at=300)), wo=[(at, H8, "CHANGES", "reviewer-b")]); self.assertEqual(miss == [], ok, (at, miss))
+    # --- ruling (a): ANY keeper-state CHANGES on the final head blocks a record APPROVE, whatever the record's `at`. Replaces the two pins "keeper reads never beat a rank-1 read":
+    #     test_a_keeper_read_never_beats_a_record_or_a_wo_read_on_the_same_head and test_KSTATE_RULE_a_keeper_state_changes_has_no_at_and_does_not_block_a_record_approve ---
     KCH = lambda self, sha8=H8, pr=7: {"reads": {"by_cid": {"5": [[pr, sha8, "CHANGES"]]}}, "closed_prs": {}}
     def test_RULING_a_keeper_changes_blocks_a_later_record_approve(self):
         for at in (1, 100, 10 ** 6):
-            _, miss = self.gate(row(read_record=rr(at=at)), ks=self.KCH(), now=10 ** 7); self.assertTrue(any("Keeper CHANGES" in m and "ruling (a)" in m for m in miss), (at, miss))
+            _, miss = self.gate(row(read_record=rr(at=at)), ks=self.KCH(), now=10 ** 7); self.assertTrue(any("keeper CHANGES" in m and "ruling (a)" in m for m in miss), (at, miss))
     def test_RULING_a_keeper_changes_on_another_head_does_not_block(self):
         self.assertEqual(self.gate(row(read_record=rr()), ks=self.KCH(sha8="c" * 8))[1], [])
         self.assertEqual(self.gate(row(read_record=rr()), ks=self.KCH(pr=8))[1], [])

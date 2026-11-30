@@ -19,7 +19,7 @@ def latest(reads):
 
 
 def keeper_changes_on_head(ks, pr, head8):
-    """PURE. True when the Keeper state ks ({"reads": {"by_cid": {cid: [[pr, sha8, verdict], ...]}}}) holds a CHANGES for PR pr on exactly head8 (Jarvis 02:42 ruling (a)). Same scan as the gate patch's rank-0 reads; not readable = False (the caller says NOT CHECKED)."""
+    """PURE. True when the keeper state ks ({"reads": {"by_cid": {cid: [[pr, sha8, verdict], ...]}}}) holds a CHANGES for PR pr on exactly head8 (ruling (a)). Same scan as the gate patch's rank-0 reads; not readable = False (the caller says NOT CHECKED)."""
     if not isinstance(ks, dict) or not head8:
         return False
     for ls in ((ks.get("reads") or {}).get("by_cid") or {}).values():
@@ -30,7 +30,7 @@ def keeper_changes_on_head(ks, pr, head8):
 
 
 def report(row, now=None, others=(), keeper_changes=False):
-    """PURE. (head8, read_record, counts: bool, why) for one row dict, the OLD row as it stands (never a row being written). counts follows the gate patch: record on the row's exact head (sha8 of 8 chars), verdict APPROVE|CHANGES, `by` present and not the owner, `by` and `commenter` valid logins after read_record.norm_name (NFKC, format characters stripped, casefold, ASCII only; else NOT CHECKED, not counted) and equal, `at` a finite number (not bool, not text) > 0 and <= now, and the record is the deciding read: the later `at` wins, equal `at` CHANGES wins. others = [(at, verdict)] of other reads on the same head (WO reads), default none. Jarvis 02:42 ruling (a): keeper_changes=True (a Keeper-state CHANGES, rank 0, on the row's final head) blocks a record APPROVE whatever its `at` (safe side, no time needed); a record CHANGES is not blocked by it; a Keeper APPROVE counts for nothing newer than a rank-1 CHANGES (the `at` rule above stays for rank 1)."""
+    """PURE. (head8, read_record, counts: bool, why) for one row dict, the OLD row as it stands (never a row being written). counts follows the gate patch: record on the row's exact head (sha8 of 8 chars), verdict APPROVE|CHANGES, `by` present and not the owner, `by` and `commenter` valid logins after read_record.norm_name (NFKC, format characters stripped, casefold, ASCII only; else NOT CHECKED, not counted) and equal, `at` a finite number (not bool, not text) > 0 and <= now, and the record is the deciding read: the later `at` wins, equal `at` CHANGES wins. others = [(at, verdict)] of other reads on the same head (WO reads), default none. ruling (a): keeper_changes=True (a keeper-state CHANGES, rank 0, on the row's final head) blocks a record APPROVE whatever its `at` (safe side, no time needed); a record CHANGES is not blocked by it; a keeper APPROVE counts for nothing newer than a rank-1 CHANGES (the `at` rule above stays for rank 1)."""
     now = time.time() if now is None else now
     g = (row or {}).get("gh_state") if isinstance(row, dict) else None
     head = ((g or {}).get("head_sha") or "")[:8] or None if isinstance(g, dict) else None
@@ -58,7 +58,7 @@ def report(row, now=None, others=(), keeper_changes=False):
     if latest([(at, rr["verdict"])] + list(others)) != rr["verdict"]:
         return head, rr, False, "a later read (or an equal-time CHANGES) decides instead"
     if keeper_changes and rr["verdict"] == "APPROVE":
-        return head, rr, False, "a Keeper CHANGES on the same head blocks a record APPROVE (Jarvis 02:42 ruling (a))"
+        return head, rr, False, "a keeper CHANGES on the same head blocks a record APPROVE (ruling (a))"
     return head, rr, True, "counts as a %s read on the exact head" % rr["verdict"]
 
 
@@ -96,7 +96,7 @@ def main(argv=None):
             kc = keeper_changes_on_head(ks, row.get("pr"), head8) if ks is not None else False
             head, rr, counts, why = report(row, keeper_changes=kc)
             if ks is None:
-                why += "; Keeper CHANGES NOT CHECKED (set KEEPER_STATE to the keeper-state.json path)"
+                why += "; keeper CHANGES NOT CHECKED (set KEEPER_STATE to the keeper-state.json path)"
             print("%s: stage %s; head %s; read_record %s; %s: %s" % (t, got[0].get("stage"), head, rr, "COUNTS" if counts else "does not count", why))
         return rc
     finally:

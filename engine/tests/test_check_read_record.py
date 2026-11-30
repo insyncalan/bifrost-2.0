@@ -110,11 +110,11 @@ class Latest(unittest.TestCase):
         self.assertTrue(counts(row(rr(verdict="CHANGES", at=200)), others=[(200, "APPROVE")]))      # CHANGES wins the tie: the record is the deciding read
         self.assertFalse(counts(row(rr(verdict="CHANGES", at=100)), others=[(200, "APPROVE")]))      # a later APPROVE decides, not the record
 
-    # Jarvis 02:42 ruling (a): a Keeper-state CHANGES on the final head (same sha8) blocks a record APPROVE whatever its `at` (the gate patch's rank-0 rule); keeper_changes = True means "a Keeper CHANGES on the row's head exists"
+    # ruling (a): a keeper-state CHANGES on the final head (same sha8) blocks a record APPROVE whatever its `at` (the gate patch's rank-0 rule); keeper_changes = True means "a keeper CHANGES on the row's head exists"
     def test_RULING_a_keeper_changes_blocks_a_record_approve_whatever_the_at(self):
         for at in (1, 500, 999):
             self.assertFalse(counts(row(rr(at=at)), keeper_changes=True), at)
-        self.assertIn("Keeper CHANGES", c.report(row(rr()), now=1000, keeper_changes=True)[3])
+        self.assertIn("keeper CHANGES", c.report(row(rr()), now=1000, keeper_changes=True)[3])
 
     def test_RULING_no_keeper_changes_is_unchanged(self):
         self.assertTrue(counts(row(rr()), keeper_changes=False)); self.assertTrue(counts(row(rr())))

@@ -17,7 +17,7 @@ H8 = "a" * 8
 
 
 def row(**kw):
-    return dict(dict(row=1, stage=4, pr=12, owner="Cap", gh_state=dict(head_sha=HEAD)), **kw)
+    return dict(dict(row=1, stage=4, pr=12, owner="Owner-x", gh_state=dict(head_sha=HEAD)), **kw)
 
 
 def rd(**kw):
@@ -131,7 +131,7 @@ class Patch(unittest.TestCase):
         self.assertTrue(r.read_record_patch(None, rd())[1][0].startswith("NOT CHECKED"))
 
     def test_reader_is_owner_refused_any_case(self):
-        for by in ("Cap", "cap", "CAP"):
+        for by in ("Owner-x", "owner-x", "OWNER-X"):
             new, notes = r.read_record_patch(row(), rd(by=by))
             self.assertIsNone(new)
             self.assertIn("REFUSED", notes[0])
@@ -197,7 +197,7 @@ class Patch(unittest.TestCase):
         self.assertEqual(json.dumps(x, sort_keys=True), before)
 
 
-    # --- Stark READ #604 CHANGES: normalised names, equal-at rule, bound at ---
+    # --- reviewer A READ #604 CHANGES: normalised names, equal-at rule, bound at ---
     def test_names_are_normalised_zero_width_is_the_same_reader(self):
         new, notes = r.read_record_patch(row(), rd(by="Rea" + ZW + "der", commenter="Reader" + ZW))
         self.assertEqual((new["by"], new["commenter"], notes), ("Reader", "Reader", []))
@@ -209,7 +209,7 @@ class Patch(unittest.TestCase):
             self.assertTrue(notes[0].startswith("NOT CHECKED"), (kw, notes))
 
     def test_a_zero_width_owner_or_author_lookalike_is_still_the_owner_or_author(self):
-        self.assertIn("owner", r.read_record_patch(row(), rd(by="C" + ZW + "ap"))[1][0])
+        self.assertIn("owner", r.read_record_patch(row(), rd(by="O" + ZW + "wner-x"))[1][0])
         self.assertIn("author", r.read_record_patch(row(), rd(by="Build" + ZW + "er"))[1][0])
         self.assertIn("author", r.read_record_patch(row(), rd(pr_author="Build" + ZW + "er", by="builder"))[1][0])
 
@@ -406,7 +406,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(k.guard.write.calls[0][2]["read_record"]["commenter"], "Poster")
 
     def test_a_repost_line_never_enters_the_reads_file_nothing_is_written(self):
-        # CHANGED (my own unmerged test; Wanda 01:56 + Jarvis 02:05): it pinned the trap '(repost, Reader' = reader 'repost' being WRITTEN; a repost line must never become a read
+        # CHANGED (my own unmerged test; reviewers A and B): it pinned the trap '(repost, Reader' = reader 'repost' being WRITTEN; a repost line must never become a read
         k = self.K(row())
         rc, out, _ = self.run_main(["--kv", "--apply", "--reads", self.reads_file([self.entry(line="READ 12 aaaaaaaa APPROVE (repost, Reader)")])], kvl=k)
         self.assertEqual(rc, 1)
@@ -425,7 +425,7 @@ class Cli(unittest.TestCase):
         k = self.K(row())
         rc, out, _ = self.run_main(["--kv", "--reads", self.reads_file([self.entry(pr_author=None)])], kvl=k)
         self.assertEqual(rc, 2)
-        rc, out, _ = self.run_main(["--kv", "--reads", self.reads_file([self.entry(line="READ 12 aaaaaaaa APPROVE (Cap, x)")])], kvl=k)
+        rc, out, _ = self.run_main(["--kv", "--reads", self.reads_file([self.entry(line="READ 12 aaaaaaaa APPROVE (Owner-x, x)")])], kvl=k)
         self.assertEqual(rc, 1)
         self.assertIn("1: REFUSED", out)
 
