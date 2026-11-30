@@ -145,10 +145,14 @@ class NotChecked(Base):
         code, rep = self.go([pr(merged=False, merge_commit_sha=None)], apply=True)
         self.assertEqual(len(self.kinds()), 6)
 
-    def test_two_merged_prs_for_one_row_both_get_their_events(self):          # was: listed, not guessed ("more than one merged PR"); Wanda 30-11 20:56
+    def test_two_merged_prs_for_one_row_are_listed_not_guessed(self):          # same name as before (no test deleted); new body: both PRs are listed and both get their events, Wanda 30-11 20:56
         code, rep = self.go([pr(n=101), pr(n=102)], apply=True)
+        self.assertEqual(len(self.kinds()), 8)
         self.assertEqual(self.kinds()[6:], ["MERGED", "MERGED"])
-        self.assertEqual(rep["tickets"]["1500"]["prs"], [101, 102])
+        t = rep["tickets"]["1500"]
+        self.assertEqual(t["prs"], [101, 102])
+        self.assertIsNone(t["pr"])                                      # no single PR is guessed for the row
+        self.assertTrue(all(x.startswith("PR 10") for x in t["not_checked"]))     # every gap is listed under its own PR
 
     def test_a_pr_with_no_ticket_field_is_found_by_its_branch_row(self):
         p = pr(ticket=None)
