@@ -162,6 +162,9 @@ def main(argv=None):
         a = ap.parse_args(argv)
     except SystemExit:
         return 2
+    rc = kv_ledger.refuse_cli(a.kv, a.db)
+    if rc is not None:
+        return rc
     if a.kv:
         kvl = kv_ledger.cli_open("intake-check")
         if kvl is None:
