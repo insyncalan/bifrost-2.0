@@ -150,6 +150,36 @@ class KvPickup(unittest.TestCase):
         self.assertIn("NOT CHECKED: live KV not reachable", out.getvalue() + err.getvalue())
 
 
+class RunKvFailedKeys(unittest.TestCase):
+    """run_kv hands kvl.failed on to the decision: the stand-in below is a stub with the three members run_kv reads (rows(), failed, failed_lines()), not a bucket."""
+
+    def make(self, failed):
+        import json
+        import tempfile
+        from types import SimpleNamespace
+        d = tempfile.mkdtemp()
+        q = os.path.join(d, "queue.json")
+        with open(q, "w") as f:
+            json.dump(["1", "2"], f)
+        r = rows({"2": 1})      # ticket 1 is not in the rows: its read failed (or it has no row)
+        kvl = SimpleNamespace(rows=lambda: r, failed=failed,
+                              failed_lines=lambda: ["NOT CHECKED: read of ticket %s failed: %s" % (k, v) for k, v in sorted(failed.items())])
+        return kvl, {"queue": q}
+
+    def test_a_key_in_kvl_failed_makes_the_queue_top_not_checked_through_run_kv(self):
+        kvl, inputs = self.make({"1": "TimeoutError"})
+        out = pickup_path.run_kv(kvl, ["2"], HEAD_SHA, QUOTE, inputs)
+        row = next(x for x in out["rows"] if x["ticket"] == "2")
+        self.assertIsNone(row["facts"]["queue_top"])
+        self.assertIn("NOT CHECKED: queue top: read of ticket 1 failed", row["not_checked"])
+
+    def test_without_a_failed_key_the_missing_head_is_the_queue_top_as_before(self):
+        kvl, inputs = self.make({})
+        out = pickup_path.run_kv(kvl, ["2"], HEAD_SHA, QUOTE, inputs)
+        row = next(x for x in out["rows"] if x["ticket"] == "2")
+        self.assertEqual(row["facts"]["queue_top"], "1")
+
+
 class Apply(unittest.TestCase):
     """run_kv's apply path through kv_run (plain rows in) with a recording mover: no bucket, no store."""
 
