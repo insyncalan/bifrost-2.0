@@ -1,6 +1,6 @@
 """W5-1b, Ready for Build -> Build entry check (design v2.0, "Stage 1 Ready for Build -> 2 Build"). Scripts only: nothing here asks a model, reads git or the board, or writes the ledger.
 The caller (Dum-E) gathers the facts after PICKUP_REQUESTED and hands them in; the check decides and `build_event` makes the BUILD_ENTRY_CHECKED body for ledger.submit.
-Checks: (1) the pickup came from Alan or from a logged Jarvis relay that quotes Alan, (2) queue order: the ticket is the top of the queue, (3) every ticket it depends on has merged,
+Checks: (1) the pickup came from Alan or from a logged Jarvis relay that quotes Alan, (2) queue order: the ticket is the top of the queue (with `queue_rows`, the top is the first queue row that passes its other gates; a row failing its own gate is skipped), (3) every ticket it depends on has merged,
 (4) file clash: no ticket in stages 2-4 touches a file this ticket names, (5) the claim names exactly one owner, (6) the five-item hash equals the one recorded at the Ready check, (7) the ready lint passed, (8) the REVIEW stamp is current, (9) the ticket names tests, (10) no file it adds is already on main (the last four give reason blocked).
 A fact that was not gathered fails its check as "not checked": never a pass. A failing check (2)(3)(4)(5)(6) gives reason "blocked", a clash (4) gives "clash" (the two reasons row T05 takes; clash wins).
 
@@ -13,7 +13,24 @@ SHA = re.compile(r"[0-9a-f]{40}\Z")
 NC = "not checked: "
 
 
-def entry_check(f):
+def queue_top(rows, ticket):
+    """(top, not_checked_why): walk `rows` (the facts of every queue row, in queue order) and return the first row that passes all its OTHER gates (every gate but queue_order).
+    A row that truly FAILS one of them is skipped (it still reports its own failure for itself). The row of `ticket` itself, when reached, is the top: its own failures are reported by their own gates.
+    A row with no failure but an unread gate ("not checked") is NOT skipped and NOT a pass: the top is undecided -> (None, why). No row passing -> (None, None)."""
+    for r in rows:
+        if not isinstance(r, dict):
+            return None, "a queue row's facts are not a record"
+        if str(r.get("ticket")) == str(ticket):
+            return str(ticket), None
+        bad = entry_check(r, _queue_gate=False)["failing"]
+        if not bad:
+            return str(r.get("ticket")), None
+        if all(str(x.get("why", "")).startswith(NC) for x in bad):
+            return None, "the top of the queue is undecided: queue row %s has gates that were not read (%s)" % (r.get("ticket"), ", ".join(str(x["check"]) for x in bad))
+    return None, None
+
+
+def entry_check(f, _queue_gate=True):
     """f: ticket, head (the main sha the branch is cut from), pickup {by: "Alan"|"Jarvis", quote, actor, time, pr?}, queue_top, depends_on [{ticket, merged}], files [paths],
     busy [{ticket, stage, files}], open_pr_files (optional) {other row: {pr, files}}, claim {owners: [..]}, five_hash {now, ready}, lint {pass, codes}, stamp current|stale|none, tests [names], already_on_main [paths].
     -> {"result": "pass"|"fail", "reason": None|"blocked"|"clash", "failing": [{"check", "why"}], "head", "pr", "actor", "time"}: the last four echo the pickup, the same fields the exit
@@ -35,11 +52,18 @@ def entry_check(f):
         no("pickup", "the pickup is not from Alan or a logged Jarvis relay: %r" % (pk.get("by"),))
     if not known:
         no("head", NC + "the main head is not a full sha")
-    top = f.get("queue_top")
-    if top is None:
-        no("queue_order", NC + "the queue was not read")
-    elif str(top) != str(f.get("ticket")):
-        no("queue_order", "the top of the queue is %s, not this ticket" % top)
+    if _queue_gate:
+        top = f.get("queue_top")
+        if isinstance(f.get("queue_rows"), list):      # the facts of every queue row: the top is the first row that passes its OTHER gates
+            top, nc_why = queue_top(f["queue_rows"], f.get("ticket"))
+            if nc_why:
+                no("queue_order", NC + nc_why)
+            elif top is None:
+                no("queue_order", "no row in the queue passes its gates, so there is no top of the queue")
+        elif top is None:
+            no("queue_order", NC + "the queue was not read")
+        if top is not None and str(top) != str(f.get("ticket")):
+            no("queue_order", "the top of the queue is %s, not this ticket" % top)
     deps = f.get("depends_on")
     if not isinstance(deps, list):
         no("dependencies", NC + "the dependencies were not read")
