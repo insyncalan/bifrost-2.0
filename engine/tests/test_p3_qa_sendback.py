@@ -63,7 +63,7 @@ class Transition(unittest.TestCase):
         ex = from3()
         self.assertLessEqual({"QA_FAILED", "QA_PASSED", "MERGED"}, set(ex))
         self.assertIn(EVENT, ex)
-        self.assertEqual(len(ex), 9)                                 # 8 rows leave or touch stage 3 before this row, +1
+        self.assertEqual(len(ex), 10)                                # 8 rows leave or touch stage 3 before this row, +1, +1 T42 (MERGED_EXTERNAL, from 3 to 5)
         new = ex[EVENT]
         self.assertEqual((new["from"], new["to"], new["when"], new["ctx"]), (["3"], "1", {}, {}))
         self.assertEqual((ex["QA_FAILED"]["to"], ex["QA_PASSED"]["to"], ex["MERGED"]["to"]), ("2", "4", "5"))
