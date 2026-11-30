@@ -11,7 +11,11 @@ The engine has no row for these events at stage 5, so each carries github_fact: 
 Input (--github-json, no network): {"prs": [{number, ticket?, title, body?, head: {sha, ref}, user: {login}, merged, merged_by: {login}, merge_commit_sha, merged_at, comments: [{id, user: {login}, body, created_at}],
 check_runs: [{id, name, head_sha, status, conclusion, completed_at, html_url}]}]}. Getting those facts from GitHub is the caller's (gh api); this tool does not call the network.
 Dry run is the default (the events are tried on a COPY of the ledger and counted); --apply writes. Exit 0 ok, 1 an event was refused, 2 bad input or the engine failed (not checked).
-Usage: python3 tools/backfill_gates.py --db ledger.sqlite --github-json gh.json [--skip T1,T2] [--apply]"""
+--kv: the live KV (bucket ITEMS, kv_ledger.cli_open('backfill-gates'); tower python) instead of --db, DRY ONLY: the stage-5 tickets are the rows at engine stage 5 (KV 7), read once; no copy of any ledger. --kv with --db is REFUSED (exit 2, nothing opened); --kv with --apply is
+"NOT CHECKED: --apply is not built for --kv" (exit 2). A key whose read failed, a stage outside 0..8 and a (stage, sub_state) pair outside the rules are NOT CHECKED (exit 2). The events it would write have no field in the KV row: they are listed as "would record" lines and said NOT CHECKED as to their home;
+the KV has no event log, so a duplicate or a refused event is not tried (not checked). The GitHub facts stay the caller's file (--github-json).
+Usage: python3 tools/backfill_gates.py --db ledger.sqlite --github-json gh.json [--skip T1,T2] [--apply]
+       python3 tools/backfill_gates.py --kv --github-json gh.json [--skip T1,T2]"""
 import argparse
 import json
 import re
@@ -21,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import db, ledger, qa_reads  # noqa: E402
+from bifrost import db, kv_ledger, ledger, qa_reads  # noqa: E402
 from bifrost.collector import _FAIL, _PASS, row_of  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 
@@ -113,6 +117,11 @@ def events_of(t, f):
 
 def plan(con, prs, skip=()):
     """-> (jobs, report). jobs = [(ticket, [envelopes])]. Only tickets at stage 5 are touched."""
+    return plan_for([r[0] for r in con.execute("SELECT ticket FROM ticket_state WHERE stage = 5 ORDER BY ticket")], prs, skip)
+
+
+def plan_for(stage5, prs, skip=()):
+    """PURE. The plan for the tickets in `stage5` (a list of tickets), whatever store named them."""
     rep = {"tickets": {}, "not_at_stage_5": [], "bad_prs": []}
     by = {}
     for i, p in enumerate(prs):
@@ -124,7 +133,6 @@ def plan(con, prs, skip=()):
         if f:
             by.setdefault(f["ticket"], []).append(f)
     jobs = []
-    stage5 = [r[0] for r in con.execute("SELECT ticket FROM ticket_state WHERE stage = 5 ORDER BY ticket")]
     for t in stage5:
         if t in skip:
             rep["tickets"][t] = {"pr": None, "prs": [], "events": [], "not_checked": ["skipped by --skip"]}
@@ -142,6 +150,58 @@ def plan(con, prs, skip=()):
         rep["tickets"][t] = {"pr": fs[0]["number"] if len(fs) == 1 else None, "prs": [f["number"] for f in fs], "events": [e["event"]["type"] for e in envs], "not_checked": nc}
     rep["not_at_stage_5"] = sorted(t for t in by if t not in stage5)
     return jobs, rep
+
+
+NOHOME = "NOT CHECKED: the events would record have no field in the KV row yet: nothing is written"
+NOAPPLY = "NOT CHECKED: --apply is not built for --kv"
+
+
+def kv_plan(rows, prs, skip=()):
+    """PURE. rows = {ticket: row dict} -> (jobs, report, outside). The stage-5 tickets are the rows at engine stage 5 (KV 7); outside = {ticket: reason} of the rows whose stage is outside 0..8 or whose pair is outside the rules (NOT CHECKED)."""
+    stages, outside = kv_ledger.engine_stages_split(rows)
+    jobs, rep = plan_for(sorted((t for t, s in stages.items() if s == 5), key=lambda x: (len(x), x)), prs, skip)
+    return jobs, rep, outside
+
+
+def would_record_lines(jobs):
+    """PURE. One 'would record: ...' line per event of the jobs (the KV row has no field for them)."""
+    return ["would record: ticket %s %s pr %s source_id %s actor %s ts %s result %s" % (t, e["event"]["type"], e["event"]["pr"], e["source_id"], e["actor"], e["ts"], e["event"].get("result"))
+            for t, envs in jobs for e in envs]
+
+
+def run_kv(kvl, prs, skip=()):
+    """I/O wrapper: the one read is kvl.rows(). Writes nothing. -> dict(report, would_record, not_checked)."""
+    rows = kvl.rows()
+    jobs, rep, outside = kv_plan(rows, prs, skip)
+    return {"report": rep, "would_record": would_record_lines(jobs), "not_checked": kvl.failed_lines() + kv_ledger.outside_lines(outside)}
+
+
+def main_kv(n):
+    if n.apply:
+        print(NOAPPLY, file=sys.stderr)
+        return 2
+    try:
+        with open(n.github_json) as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict) or not isinstance(data.get("prs"), list):
+            raise ValueError('the facts need {"prs": [...]}')
+    except (OSError, ValueError) as e:
+        print(json.dumps({"applied": False, "problems": ["input: %s: %s" % (type(e).__name__, e)]}))
+        return 2
+    kvl = kv_ledger.cli_open("backfill-gates")
+    if kvl is None:
+        return 2
+    try:
+        out = run_kv(kvl, data["prs"], {x.strip() for x in n.skip.split(",") if x.strip()})
+    except kv_ledger.NotChecked as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    finally:
+        kvl.close()
+    rep = out["report"]
+    rep.update(applied=False, kv=True, would_record=out["would_record"], no_home=NOHOME, not_checked=out["not_checked"])
+    print(json.dumps(rep, sort_keys=True))
+    return 2 if out["not_checked"] else 0
 
 
 def run(con, jobs):
@@ -165,13 +225,21 @@ def _copy(path):
 
 def main(argv=None):
     a = argparse.ArgumentParser()
-    a.add_argument("--db", required=True)
+    a.add_argument("--db")
+    a.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; dry only; tower python only")
     a.add_argument("--github-json", required=True, help="the GitHub facts as a JSON file (no network)")
     a.add_argument("--skip", default="", help="tickets to leave alone, comma separated")
     g = a.add_mutually_exclusive_group()
     g.add_argument("--dry-run", action="store_true", help="the default: try on a copy, write nothing")
     g.add_argument("--apply", action="store_true")
     n = a.parse_args(argv)
+    rc = kv_ledger.refuse_cli(n.kv, n.db)
+    if rc is not None:
+        return rc
+    if not n.kv and not n.db:
+        a.error("--db is required (or --kv)")
+    if n.kv:
+        return main_kv(n)
     try:
         with open(n.github_json) as fh:
             data = json.load(fh)
