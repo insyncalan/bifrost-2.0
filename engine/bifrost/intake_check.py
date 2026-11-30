@@ -5,6 +5,7 @@
   python3 -m bifrost.intake_check --db ledger.sqlite [--bodies FILE] [--board-json FILE] [--json]      (from engine/)
 --db is opened mode=ro; --bodies = {ticket: live issue body}; --board-json = {"tickets": {t: {"project_fields": {"Status": {"raw": "2 Build"}}, "issue_state": "open"}}}. No network, no gh, nothing is written.
 A missing input or a ticket missing from it is listed as 'not checked: reason', never as clean. Board Status -> ledger stage comes from the stage list of rules/transitions.json plus the old names seed_stage knows; '3 PR open' (draft or not decides) and unknown names are not compared.
+--kv (stage reads from the KV ledger, kv_ledger.KVLedger; run_kv(kvl, ...) is the function the tests call): the CLI says 'NOT CHECKED: live KV not wired in this tool, run by the owner' and exits 2. In KV mode (a) and (b) read event bodies, which the KV does not hold: each ticket says NOT CHECKED, never a pass. A provisional stage is named so.
 Exit 0 = no flag, 1 = at least one flag, 2 = bad usage or the db/an input file cannot be read. Standard library only."""
 import argparse
 import json
@@ -72,6 +73,50 @@ def check(con, bodies=None, board=None):
     return flags, nc
 
 
+KV_NC = "NOT CHECKED: the KV holds no event bodies"
+KV_NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"
+
+
+def run_kv(kvl, bodies=None, board=None, tickets=None):
+    """Same flags as check() with the stage from kvl (a KVLedger, only read). -> (flags, not_checked, {ticket: (engine stage, provisional)}). (a)/(b) need event bodies: not checked for every ticket."""
+    flags, nc, stages = [], [], {}
+    if bodies is None:
+        nc.append("not checked: no --bodies file, so (b) the live five-item hash is not compared")
+    if board is None:
+        nc.append("not checked: no --board-json file, so (c) the stage is not compared with the board")
+    for t in (sorted(kvl.rows(), key=int) if tickets is None else [str(x) for x in tickets]):
+        stage, prov = kvl.engine_stage(t)
+        if stage is None:
+            nc.append("not checked: %s has no row in the KV" % t)
+            continue
+        stages[t] = (stage, prov)
+        pv = " (provisional)" if prov else ""
+        nc.append("not checked: %s stage %s%s (a)(b): %s" % (t, stage, pv, KV_NC))
+        if board is None:
+            continue
+        item = (board.get("tickets") or {}).get(t) if isinstance(board, dict) else None
+        if not isinstance(item, dict):
+            nc.append("not checked: %s is not in --board-json (c)" % t)
+            continue
+        raw = ((item.get("project_fields") or {}).get("Status") or {}).get("raw")
+        bs = board_stage(raw)
+        if bs is None:
+            nc.append("not checked: %s board Status %r has no single ledger stage (c)" % (t, raw))
+        elif bs != stage:
+            if prov:
+                nc.append("not checked: %s stage %s is provisional, board Status %r (stage %s) (c)" % (t, stage, raw, bs))
+            else:
+                flags.append({"ticket": t, "flag": "c", "ledger_stage": stage, "board_stage": bs, "board_status": raw, "why": "ledger stage %s, board Status %r (stage %s)" % (stage, raw, bs)})
+        if str(item.get("issue_state", "")).lower() == "closed" and stage <= 4:
+            flags.append({"ticket": t, "flag": "c", "ledger_stage": stage, "issue_state": "closed", "why": "the issue is closed, the ledger says stage %s%s" % (stage, pv)})
+    return flags, nc, stages
+
+
+def kv_clean(flags, nc):
+    """Like clean(): False = a flag, None = something not checked (always, with event bodies missing), True only with neither."""
+    return False if flags else (None if nc else True)
+
+
 def gather(con, ticket, bodies=None, board=None):
     """The sweep gather "intake_check" (plan R1, stages 0 and 1): this one ticket's flags and not-checked facts, same rules as check(). -> {"flags": [...], "not_checked": [...]} or None (the ticket is not in the ledger: not read)."""
     t = str(ticket)
@@ -101,13 +146,20 @@ def _load(path, what):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--db", required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--kv", action="store_true", help="stage reads from the KV ledger (not wired here)")
     ap.add_argument("--bodies")
     ap.add_argument("--board-json")
     ap.add_argument("--json", action="store_true")
     try:
         a = ap.parse_args(argv)
     except SystemExit:
+        return 2
+    if a.kv:
+        print(KV_NOT_WIRED)
+        return 2
+    if not a.db:
+        print("not checked: --db is required", file=sys.stderr)
         return 2
     try:
         if not os.path.isfile(a.db):

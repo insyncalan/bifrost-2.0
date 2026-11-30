@@ -1,6 +1,7 @@
 """Read-only audit: every READY_CHECK_PASSED event of the ledger that has no body_hash (missing, null or empty in its stored body), except one that a later ready event of the same ticket replaced with a hash.
   python3 -m bifrost.audit_ready --db ledger.sqlite      (from engine/)
 The file is opened with mode=ro: nothing is written, not even a journal. One line per event (ALL of them, never a sample): ticket, source, writer, time, event id, stage now; then a count line.
+--kv (stage from the KV ledger, kv_ledger.KVLedger; run_kv(kvl) is what the tests call): the CLI says 'NOT CHECKED: live KV not wired in this tool, run by the owner' and exits 2. The KV holds no event bodies, so every ticket is 'NOT CHECKED' (with its stage, 'provisional' where the KV gives it so), exit 2.
 Exit 0 = none without a hash, 1 = some, 2 = bad usage or the db cannot be read (not checked). Standard library only."""
 import argparse
 import json
@@ -36,12 +37,39 @@ def find(path):
         con.close()
 
 
+KV_NC = "NOT CHECKED: the KV holds no event bodies"
+KV_NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"
+
+
+def run_kv(kvl, tickets=None):
+    """-> (lines, not_checked count, exit code). kvl is only read. No ready event can be read from the KV: each ticket is not checked, so the exit is 2 (also with no ticket read)."""
+    lines = []
+    for t in (sorted(kvl.rows(), key=int) if tickets is None else [str(x) for x in tickets]):
+        stage, prov = kvl.engine_stage(t)
+        if stage is None:
+            lines.append("%s no row in the KV: %s" % (t, KV_NC))
+        else:
+            lines.append("%s now at stage %s%s: %s" % (t, stage, " (provisional)" if prov else "", KV_NC))
+    n = len(lines)
+    if not lines:
+        lines.append("no tickets read from the KV: %s" % KV_NC)
+    lines.append("%d tickets NOT CHECKED" % n)
+    return lines, n, 2
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--db", required=True)
+    ap.add_argument("--db")
+    ap.add_argument("--kv", action="store_true", help="stage reads from the KV ledger (not wired here)")
     try:
         a = ap.parse_args(argv)
     except SystemExit:
+        return 2
+    if a.kv:
+        print(KV_NOT_WIRED)
+        return 2
+    if not a.db:
+        print("not checked: --db is required", file=sys.stderr)
         return 2
     if not os.path.isfile(a.db):
         print("not checked: --db %s is not a file" % a.db, file=sys.stderr)
