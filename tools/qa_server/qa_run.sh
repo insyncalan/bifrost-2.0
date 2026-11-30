@@ -2,6 +2,7 @@
 # QA on the QA Server, ONE command (W5-5).
 #   qa_run.sh <pr-number>                          fresh clone of the PR head, QA checks, one verdict line
 #   qa_run.sh --repo DIR --head SHA --base SHA     the same on a clone you already have (fixtures)
+#   qa_run.sh --clark <pr> | --clark --repo DIR --head SHA --base SHA   CLARK mode (also automatic when the base has dev/run_tests.py and no engine/tests): see the clark block below
 # Checks (each alone, never from the PR's own copy of the checker: the script is taken from the BASE):
 #   test_honesty  tools/honesty_check.py at the base (HONESTY=path overrides), exit 0 pass, 1 fail, 2 not checked
 #   named tests   the changed engine/tests/test_*.py modules, one at a time (unittest discover, the clean base layout) through the QA Server's loadgate.sh -p 70
@@ -11,10 +12,11 @@ set -u
 REPO_SLUG=${BIFROST_REPO:-insyncalan/bifrost-2.0}
 RUNS=${QA_RUNS:-/home/creaite/bifrost2/qa-runs}
 FACTS=${FACTS:-$RUNS/facts}
-PR="" DIR="" HEAD="" BASE=""
+PR="" DIR="" HEAD="" BASE="" CLARK=0
 while [ $# -gt 0 ]; do case "$1" in
-  --repo) DIR=$2; shift 2;; --head) HEAD=$2; shift 2;; --base) BASE=$2; shift 2;;
+  --clark) CLARK=1; shift;; --repo) DIR=$2; shift 2;; --head) HEAD=$2; shift 2;; --base) BASE=$2; shift 2;;
   [0-9]*) PR=$1; shift;; *) echo "usage: qa_run.sh <pr> | --repo DIR --head SHA --base SHA" >&2; exit 2;; esac; done
+[ "$CLARK" = 1 ] && REPO_SLUG=${CLARK_REPO:-insyncalan/clark}
 if [ -n "$PR" ]; then
   DIR=$RUNS/pr-$PR; rm -rf "$DIR"; mkdir -p "$RUNS"
   gh repo clone "$REPO_SLUG" "$DIR" -- -q >/dev/null 2>&1 || { echo "QA $PR NOT_CHECKED clone failed"; exit 2; }
@@ -26,6 +28,50 @@ else
   REF=local
 fi
 H8=${HEAD:0:8}; mkdir -p "$FACTS"; OUT=$FACTS/$REF-$H8; mkdir -p "$OUT"
+# CLARK mode (WP2): clark keeps its tests in tests/ and runs them with dev/run_tests.py. On when --clark is given or the BASE has dev/run_tests.py and no engine/tests.
+# Checks, all read-only on GitHub: changed tests/test_*.py one at a time under the load gate (-p 80, --with-quarantined so a quarantined file is not skipped);
+# dev/tools/core_select.py --check (head tree); dev/tools/ci_scan.py of the BASE (a PR cannot edit its own checker) over BASE..HEAD; git merge-tree --write-tree of main and the head;
+# the newest "Tests" Actions run of the exact head (PR runs; QA_GH overrides gh for fixtures). A deleted test file = QA_FAILED. A step that cannot run = NOT_CHECKED, never a pass.
+if [ "$CLARK" = 0 ] && git -C "$DIR" cat-file -e "$BASE:dev/run_tests.py" 2>/dev/null && ! git -C "$DIR" ls-tree -d --name-only "$BASE" engine/tests 2>/dev/null | grep -q .; then CLARK=1; fi
+if [ "$CLARK" = 1 ]; then
+  GATE=${QA_LOADGATE:-$(cd "$(dirname "$0")" && pwd)/loadgate.sh}; GH=${QA_GH:-gh}
+  FAILED=() NOTCHK=()
+  CMODS=$(git -C "$DIR" diff -M --name-only --diff-filter=AM "$BASE" "$HEAD" 2>/dev/null | grep -E '^tests/test_[^/]*\.py$')
+  CDEL=$(git -C "$DIR" diff -M --name-only --diff-filter=D "$BASE" "$HEAD" 2>/dev/null | grep -E '^tests/test_[^/]*\.py$')
+  OTHER=$(git -C "$DIR" diff --name-only "$BASE" "$HEAD" 2>/dev/null | grep -E '(^|/)test_[^/]*\.py$' | grep -Ev '^tests/test_[^/]*\.py$' | head -1)
+  if [ -z "$CMODS" ] && [ -z "$CDEL" ] && [ -z "$OTHER" ]; then echo "QA $REF $H8 NOT_CHECKED no changed tests (nothing to run: a change with no test is not QA-passed)"; exit 2; fi
+  [ -n "$OTHER" ] && NOTCHK+=("tests outside tests/: $OTHER")
+  for d in $CDEL; do FAILED+=("test_deleted:${d#tests/}"); done
+  git -C "$DIR" checkout -q "$HEAD" 2>/dev/null || NOTCHK+=(checkout)
+  for f in $CMODS; do
+    m=${f#tests/}
+    ( cd "$DIR" && bash "$GATE" -p 80 env python3 dev/run_tests.py --with-quarantined "$m" ) > "$OUT/$m.log" 2>&1; rc=$?
+    if [ $rc -eq 75 ]; then NOTCHK+=("tests:$m"); elif [ $rc -ne 0 ]; then FAILED+=("tests:$m"); fi
+  done
+  ( cd "$DIR" && bash "$GATE" -p 80 env python3 dev/tools/core_select.py --check ) > "$OUT/core_select.log" 2>&1; rc=$?
+  case $rc in 0) ;; 75) NOTCHK+=(core_select);; 1) FAILED+=(core_select);; *) NOTCHK+=(core_select);; esac
+  BW=$OUT/base-tree; rm -rf "$BW"; git -C "$DIR" worktree prune
+  if git -C "$DIR" cat-file -e "$BASE:dev/tools/ci_scan.py" 2>/dev/null && git -C "$DIR" worktree add -q --detach "$BW" "$BASE" >/dev/null 2>&1; then
+    python3 "$BW/dev/tools/ci_scan.py" --repo "$DIR" --base "$BASE" --head "$HEAD" > "$OUT/ci_scan.log" 2>&1; rc=$?
+    case $rc in 0) ;; 1) FAILED+=(ci_scan);; *) NOTCHK+=(ci_scan);; esac
+  else NOTCHK+=(ci_scan); fi
+  MAINREF=origin/main; git -C "$DIR" rev-parse -q --verify "$MAINREF" >/dev/null || MAINREF=$BASE
+  git -C "$DIR" merge-tree --write-tree "$MAINREF" "$HEAD" > "$OUT/merge_tree.log" 2>&1; rc=$?
+  case $rc in 0) ;; 1) FAILED+=(merge_conflict);; *) NOTCHK+=(merge_tree);; esac
+  CI=none
+  if [ -n "$PR" ] || [ -n "${QA_GH:-}" ]; then
+    RUN=$("$GH" api "repos/$REPO_SLUG/actions/runs?head_sha=$HEAD" --jq '[.workflow_runs[]|select(.name=="Tests" and .head_sha=="'"$HEAD"'")][0]|if . then "\(.status) \(.conclusion)" else "none" end' 2>"$OUT/ci.err")
+    case "$RUN" in
+      "completed success") CI=pass;; "completed failure"|"completed timed_out") CI=fail;; *) CI=not_checked;; esac
+    echo "$RUN" > "$OUT/ci_runs.txt"; echo "$CI" > "$OUT/ci.txt"
+    case $CI in fail) FAILED+=(ci);; not_checked) NOTCHK+=(ci);; esac
+  fi
+  if [ ${#FAILED[@]} -gt 0 ]; then V=QA_FAILED; X=1; WHAT=${FAILED[*]}
+  elif [ ${#NOTCHK[@]} -gt 0 ]; then V=NOT_CHECKED; X=2; WHAT=${NOTCHK[*]}
+  else V=PASS; X=0; if [ "$CI" = pass ]; then CIW="ci pass"; else CIW="CI not run (local)"; fi; LIST=$(printf '%s\n' "${CMODS//tests\//}" | paste -sd, - | sed 's/,/, /g'); WHAT="clark; tests: ${LIST:-none} ok; core_select ok; ci_scan ok; merge clean; $CIW; scope/read/by-eye NOT RUN here"; fi
+  echo "QA $REF $H8 $V $WHAT" | tee "$OUT/verdict.txt"
+  exit $X
+fi
 # This script and honesty_check.py read engine/tests only. A test file changed anywhere else (clark keeps its tests in tests/) is not read: NOT_CHECKED, never "none changed" and a PASS.
 OUTSIDE=$(git -C "$DIR" diff --name-only "$BASE" "$HEAD" 2>/dev/null | grep -E '(^|/)test_[^/]*\.py$' | grep -v '^engine/tests/' | head -1)
 if [ -n "$OUTSIDE" ]; then echo "QA $REF $H8 NOT_CHECKED tests changed outside engine/tests (not this repo's layout): $OUTSIDE"; exit 2; fi
