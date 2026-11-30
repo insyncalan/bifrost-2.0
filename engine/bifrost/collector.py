@@ -162,7 +162,7 @@ class Collector:
             return []
         who, tag = p["sender"]["login"], need(r["tag_name"], str)
         return [self._ev("release:%s:%s" % (tag, r["id"]), "RELEASE_PUBLISHED", who, r["published_at"], head=r.get("target_commitish"), result="pass", evidence=tag,
-                         outside=who not in PIPELINE_ACTORS)]
+                         outside=who not in PIPELINE_ACTORS, hand_tag=who not in PIPELINE_ACTORS)]      # hand_tag: the bool the rule rows T37 / T41 match on
 
     def _release_check(self, p):
         """A release check result {tag, ticket, result 'pass'|'fail', sender, checked_at} (what check_tag found for one row) -> RELEASE_CHECK_PASSED / RELEASE_CHECK_FAILED. Any other result is dropped and counted."""
