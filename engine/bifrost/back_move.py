@@ -12,6 +12,7 @@ takes body_hash = whole_body_hash(body), the sha256 hexdigest of the WHOLE store
 Each step is one ledger.submit: source "back-move" (backward rows) or "forward-move" (MERGED), source_id <ticket>:<STEP>:<ts>, so a repeat is a duplicate. A back step given --done-check TEXT writes it in its evidence too ({back_move, done_check}); without it the evidence is {back_move} as before.
 Default: a dry run on a COPY. --apply first replays the plan on a copy and writes only if the copy ends at the target.
   python3 -m bifrost.back_move --db ledger.sqlite --ts SECONDS --ticket ID --to 0|1|2|3|4|4R|5|6 [--done-check TEXT] [--bodies FILE [--skip-ready-lint]] [--apply]      (from engine/)
+--kv: the stage move runs against a kv_ledger.KVLedger (run_kv(kvl, ticket, to, apply, done_check)); the CLI has no live bucket and prints NOT CHECKED, exit 2. Engine 3, 4, 4R: NOT CHECKED, nothing written.
 Exit: 0 done or nothing to do, 1 refused (no legal path, a step not accepted, or the copy does not end at the target), 2 bad input or not checked (no ticket, no db, no --done-check for a forward target, engine failure). Standard library only."""
 import argparse
 import hashlib
@@ -24,7 +25,7 @@ import tempfile
 from collections import deque
 from pathlib import Path
 
-from . import db, ledger, ready
+from . import db, kv_ledger, ledger, ready
 from .decide import EngineError
 
 BACK_EVENTS = ("PR_REVERTED", "QA_FAILED", "BUILD_STOPPED", "BODY_CHANGED")
@@ -216,7 +217,48 @@ def run(path, ts, ticket, to, apply=False, done_check=None, bodies=None, skip_li
         return 2, ["not checked: %s" % e]
 
 
+def _kv_refusal(kvl, e):
+    """Only the guard's own refusal is a refusal (exit 1, never bypassed); any other failure of the write is not checked."""
+    guard_refusal = getattr(kvl.guard, "DirectWriteRefused", ())
+    if guard_refusal and isinstance(e, guard_refusal):
+        return 1, "REFUSED by the guard: %s" % e
+    return 2, "NOT CHECKED: the write failed: %s: %s" % (type(e).__name__, e)
+
+
+def run_kv(kvl, ticket, to, apply=False, done_check=None):
+    """--kv: move `ticket` to engine stage `to` on the KV ledger (kv_ledger.KVLedger) through KVLedger.move only. -> (exit code, lines).
+    Dry by default: the move is described (ticket, from KV stage, to KV stage), nothing is written. Engine 3, 4, 4R have no KV stage: NOT CHECKED, nothing written.
+    A forward move (to a higher KV stage) needs done_check, as in the sqlite mode; it goes into the guard's reason, the KV row holds no event. The events the sqlite mode writes (evidence, READY_CHECK_PASSED, hashes) are NOT in the KV."""
+    to = str(to)
+    try:
+        want = kvl.to_kv(to)
+    except kv_ledger.NotChecked as e:
+        return 2, ["NOT CHECKED: %s: %s, nothing written" % (ticket, e)]
+    got = kvl.get(ticket)
+    if got is None:
+        return 2, ["NOT CHECKED: %s: ticket has no row in the KV, nothing written" % ticket]
+    cur = got[0].get("stage")
+    if isinstance(cur, int) and cur < want and not (isinstance(done_check, str) and done_check.strip()):
+        return 2, ["NOT CHECKED: %s: a forward move (KV %s -> %s) needs --done-check TEXT, nothing written" % (ticket, cur, want)]
+    reason = "back_move to %s" % to + (" done_check %s" % done_check if isinstance(done_check, str) and done_check.strip() else "")
+    try:
+        r = kvl.move(ticket, to, "back_move", reason, apply=apply)
+    except kv_ledger.NotChecked as e:
+        return 2, ["NOT CHECKED: %s: %s, nothing written" % (ticket, e)]
+    except Exception as e:
+        code, msg = _kv_refusal(kvl, e)
+        return code, ["%s: %s (nothing written)" % (ticket, msg)]
+    if r["frm"] == r["to"]:
+        return 0, ["%s already at KV stage %s: nothing to do" % (ticket, r["to"])]
+    if r["applied"]:
+        return 0, ["applied %s: KV stage %s -> %s" % (ticket, r["frm"], r["to"])]
+    return 0, ["dry run %s: KV stage %s -> %s; the KV was not touched (add --apply)" % (ticket, r["frm"], r["to"])]
+
+
 def main(argv=None):
+    if "--kv" in (sys.argv[1:] if argv is None else argv):
+        print(kv_ledger.NOT_WIRED, file=sys.stderr)
+        return 2
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db", required=True)
     ap.add_argument("--ts", required=True)
@@ -226,6 +268,7 @@ def main(argv=None):
     ap.add_argument("--bodies", default=None, help="JSON {ticket: issue body}, the seed_stage bodies file: lets a ticket at stage 0 take READY_CHECK_PASSED from its stored body")
     ap.add_argument("--skip-ready-lint", action="store_true", help="only for tickets already merged under the old ledger; needs --bodies and --done-check. The lint verdict is not required; body_hash is the five-item hash of the stored body, or, when it has no five-item section, the sha256 of the WHOLE stored body with evidence hash_basis 'no five-item section; whole-body hash'")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--kv", action="store_true", help="move on the KV ledger: not wired to the live bucket in this tool (NOT CHECKED, exit 2); run_kv(kvl, ...) takes the ledger as a parameter")
     a = ap.parse_args(argv)
     try:
         ts = int(a.ts)
