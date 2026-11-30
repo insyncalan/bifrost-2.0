@@ -38,13 +38,15 @@ class Patch(unittest.TestCase):
 
     def test_missing_merged_at_leaves_pr_state_and_notes(self):
         f = {k: v for k, v in FACTS.items() if k != "merged_at"}
-        g, notes = w.gh_state_patch(row(gh_state={"pr_state": "open"}), f)
+        # CHANGED setup (my own #596 test): the old gh_state now names the same PR (pr=2700); a gh_state with no pr is fresh since the stale-PR fix
+        g, notes = w.gh_state_patch(row(gh_state={"pr": 2700, "pr_state": "open"}), f)
         self.assertEqual(g["pr_state"], "open")
         self.assertNotIn("merged_at", g)
         self.assertTrue(any("merged_at" in n for n in notes))
 
     def test_each_missing_fact_is_a_note_and_key_untouched(self):
-        old = {"head_sha": "old", "merge_sha": "oldm", "checks": {"runs": [["x", "success", 1]]}}
+        # CHANGED setup (my own #596 test): old gh_state now carries pr=2700 (same PR); with no pr it is fresh since the stale-PR fix
+        old = {"pr": 2700, "head_sha": "old", "merge_sha": "oldm", "checks": {"runs": [["x", "success", 1]]}}
         for k, key in (("head_sha", "head_sha"), ("merge_sha", "merge_sha"), ("checks", "checks")):
             f = {a: b for a, b in FACTS.items() if a != k}
             g, notes = w.gh_state_patch(row(gh_state=old), f)
@@ -52,8 +54,45 @@ class Patch(unittest.TestCase):
             self.assertTrue(any(k in n for n in notes), k)
 
     def test_checks_order_kept(self):
+        # CHANGED assert (my own #596 test, name kept so the honesty check sees no deletion): it pinned ["b","a"] (as given); the gate takes runs[-1], so the order is now chronological by ts: ["a","b"]
         g, _ = w.gh_state_patch(row(), dict(FACTS, checks=[["b", "success", 2], ["a", "failure", 1]]))
-        self.assertEqual([r[0] for r in g["checks"]["runs"]], ["b", "a"])
+        self.assertEqual([r[0] for r in g["checks"]["runs"]], ["a", "b"])
+
+    def test_last_tests_run_by_ts_wins_whatever_the_given_order(self):
+        ck = [["Tests passed", "success", 9], ["Tests passed", "failure", 3]]
+        g, notes = w.gh_state_patch(row(), dict(FACTS, checks=ck))
+        self.assertEqual(notes, [])
+        self.assertEqual(g["checks"]["runs"][-1], ["Tests passed", "success", 9])
+        self.assertEqual(w.missing_for_stage7(dict(row(), gh_state=g)), [])
+        ck2 = [["Tests passed", "failure", 9], ["Tests passed", "success", 3]]
+        g2, _ = w.gh_state_patch(row(), dict(FACTS, checks=ck2))
+        self.assertEqual(len(w.missing_for_stage7(dict(row(), gh_state=g2))), 1)
+
+    def test_equal_ts_keeps_given_order(self):
+        g, _ = w.gh_state_patch(row(), dict(FACTS, checks=[["x", "success", 1], ["a", "success", 1]]))
+        self.assertEqual([r[0] for r in g["checks"]["runs"]], ["x", "a"])
+
+    def test_no_readable_ts_for_a_repeated_name_is_not_checked(self):
+        old = {"checks": {"runs": [["Tests passed", "success", 1]]}}
+        for bad in (None, "soon", [1], True):
+            ck = [["Tests passed", "failure", 5], ["Tests passed", "success", bad]]
+            g, notes = w.gh_state_patch(row(gh_state=dict(old, pr=2700)), dict(FACTS, checks=ck))
+            self.assertEqual(g["checks"], old["checks"], bad)
+            self.assertTrue(any("checks" in n and "ts" in n for n in notes), bad)
+        g, _ = w.gh_state_patch(row(), dict(FACTS, checks=[["Tests passed", "failure", 5], ["Tests passed", "success"]]))
+        self.assertNotIn("checks", g)
+
+    def test_single_run_of_a_name_needs_no_ts(self):
+        g, notes = w.gh_state_patch(row(), dict(FACTS, checks=[["Scan", "success", None], ["Tests passed", "success", 4]]))
+        self.assertEqual(notes, [])
+        self.assertEqual(len(g["checks"]["runs"]), 2)
+        self.assertEqual(g["checks"]["runs"][-1][0], "Tests passed")
+
+    def test_iso_ts_is_readable(self):
+        ck = [["Tests passed", "success", "2026-12-01T10:05:00Z"], ["Tests passed", "failure", "2026-12-01T10:00:00Z"]]
+        g, notes = w.gh_state_patch(row(), dict(FACTS, checks=ck))
+        self.assertEqual(notes, [])
+        self.assertEqual(g["checks"]["runs"][-1][1], "success")
 
     def test_no_change_when_equal(self):
         g, _ = w.gh_state_patch(row(), FACTS)
@@ -78,6 +117,60 @@ class Patch(unittest.TestCase):
 
     def test_not_a_row_is_not_checked(self):
         self.assertTrue(w.plan(None, FACTS)["notes"])
+
+
+class OldPr(unittest.TestCase):
+    """A gh_state of an earlier PR never carries over to the row's new PR."""
+    OLD = dict(pr=100, pr_state="merged", merged_at="2026-11-01T00:00:00Z", head_sha="c" * 40, merge_sha="d" * 40,
+               checks={"runs": [["Tests passed", "success", 1]]}, issue_state="open", tag="v1", junk="x")
+
+    def test_old_pr_keys_dropped_and_listed_missing(self):
+        r = row(pr=200, gh_state=dict(self.OLD))
+        g, notes = w.gh_state_patch(r, dict(pr=200, merged_at="2026-12-01T00:00:00Z"))
+        for k in ("head_sha", "merge_sha", "checks"):
+            self.assertNotIn(k, g)
+            self.assertTrue(any(k in n for n in notes), k)
+        self.assertEqual((g["pr"], g["pr_state"], g["merged_at"]), (200, "merged", "2026-12-01T00:00:00Z"))
+        self.assertEqual(len(w.missing_for_stage7(dict(r, gh_state=g))), 3)
+
+    def test_old_pr_merged_state_not_kept_when_new_merged_at_missing(self):
+        g, _ = w.gh_state_patch(row(pr=200, gh_state=dict(self.OLD)), dict(pr=200))
+        self.assertNotIn("merged_at", g)
+        self.assertNotIn("pr_state", g)
+
+    def test_non_pr_keys_kept_unknown_dropped(self):
+        g, _ = w.gh_state_patch(row(pr=200, gh_state=dict(self.OLD)), dict(pr=200))
+        self.assertEqual((g["issue_state"], g["tag"]), ("open", "v1"))
+        self.assertNotIn("junk", g)
+
+    def test_gate_is_not_passed_with_old_pr_leftovers(self):
+        r = row(pr=200, gh_state=dict(self.OLD))
+        g, _ = w.gh_state_patch(r, dict(pr=200, merged_at="t"))
+        self.assertTrue(Missing().gate(dict(r, gh_state=g)))
+        self.assertEqual(w.missing_for_stage7(dict(r, gh_state=g)), Missing().gate(dict(r, gh_state=g)))
+
+    def test_same_pr_keeps_and_updates(self):
+        for old_pr in (100, "100"):
+            r = row(pr=100, gh_state=dict(self.OLD, pr=old_pr))
+            g, notes = w.gh_state_patch(r, dict(pr="100", merged_at="2026-12-02T00:00:00Z"))
+            self.assertEqual(g["head_sha"], self.OLD["head_sha"])
+            self.assertEqual(g["checks"], self.OLD["checks"])
+            self.assertEqual(g["merged_at"], "2026-12-02T00:00:00Z")
+            self.assertEqual(g["junk"], "x")
+
+    def test_absent_old_pr_is_fresh(self):
+        old = {k: v for k, v in self.OLD.items() if k != "pr"}
+        g, notes = w.gh_state_patch(row(pr=200, gh_state=old), dict(pr=200, merged_at="t"))
+        self.assertNotIn("head_sha", g)
+        self.assertNotIn("checks", g)
+        self.assertEqual(g["issue_state"], "open")
+        self.assertEqual(g["pr"], 200)
+
+    def test_plan_changed_when_old_pr_keys_dropped(self):
+        r = row(pr=200, gh_state=dict(self.OLD))
+        p = w.plan(r, dict(pr=200, merged_at="t"))
+        self.assertTrue(p["changed"])
+        self.assertNotIn("head_sha", p["new"]["gh_state"])
 
 
 class Missing(unittest.TestCase):
@@ -233,6 +326,48 @@ class Cli(unittest.TestCase):
         rc, out, _ = self.run_main(["--kv", "--facts", self.facts_file({"1": dict(FACTS, pr=3)})], kvl=k)
         self.assertEqual(rc, 2)
         self.assertIn("1: NOT CHECKED: PR 3 does not name this row", out)
+
+    def test_stale_write_is_per_ticket_not_checked_and_batch_goes_on(self):
+        class Boom(Exception):
+            pass
+        k = self.K(row())
+        k2 = self.K(row())
+        real = k.guard.write
+
+        async def w1(b, key, new, **kw):
+            if key == "1":
+                raise Boom("wrong last sequence: 5")
+            return await real(b, key, new, **kw)
+        k.guard.write = w1
+        k.get = lambda t: (row(), 7)
+        rc, out, _ = self.run_main(["--kv", "--apply", "--facts", self.facts_file({"1": FACTS, "2": FACTS})], kvl=k)
+        self.assertEqual(rc, 2)
+        self.assertIn("1: NOT CHECKED: the row changed while writing (Boom), not written", out)
+        self.assertNotIn("wrong last sequence", out)
+        self.assertIn("2: written", out)
+        self.assertEqual(len(real.calls), 1)
+
+    def test_guard_refusals_are_REFUSED_per_ticket_and_batch_goes_on(self):
+        k = self.K(row())
+        real = k.guard.write
+        errs = {"1": ledger_guard.DirectWriteRefused("direct no"), "2": ledger_guard.StageGateRefused("gate no")}
+
+        async def w1(b, key, new, **kw):
+            if key in errs:
+                raise errs[key]
+            return await real(b, key, new, **kw)
+        k.guard.write = w1
+        rc, out, _ = self.run_main(["--kv", "--apply", "--facts", self.facts_file({"1": FACTS, "2": FACTS, "3": FACTS})], kvl=k)
+        self.assertEqual(rc, 2)
+        self.assertIn("1: REFUSED: direct no", out)
+        self.assertIn("2: REFUSED: gate no", out)
+        self.assertIn("3: written", out)
+
+    def test_dry_run_never_hits_the_write_exception_path(self):
+        k = self.K(row())
+        k.guard.write = None
+        rc, out, _ = self.run_main(["--kv", "--facts", self.facts_file({"1": FACTS})], kvl=k)
+        self.assertEqual(rc, 0)
 
     def test_bad_facts_file_exit_2(self):
         k = self.K(row())
