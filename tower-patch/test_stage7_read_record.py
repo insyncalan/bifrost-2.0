@@ -57,6 +57,17 @@ class T(unittest.TestCase):
             self.assertEqual(self.gate(row(read_record=rr(by=by, commenter="Poster", verdict="CHANGES", at=100)), wo=[(200, H8, "APPROVE", "reviewer-b")])[1], [], by)
             _, miss = self.gate(row(read_record=rr(by=by, commenter="Poster", verdict="APPROVE", at=300))); self.assertTrue(any("none recorded" in m for m in miss), (by, miss))
         _, miss = self.gate(row(read_record=rr(by="Reader", commenter="Poster", verdict="CHANGES", at=300)), wo=[(200, H8, "APPROVE", "reviewer-b")]); self.assertFalse(any("is CHANGES, not APPROVE" in m for m in miss), miss)      # a person's CHANGES keeps by == commenter
+    def test_changes_record_with_no_readable_time_blocks_a_wo_approve(self):      # row 1892: a stored CHANGES with at None, 0, -1, text, nan, bool or in the future is a BLOCKER; its signer rule is unchanged
+        wo = [(200, H8, "APPROVE", "reviewer-b")]
+        for at in (None, 0, -1, "x", float("nan"), 5e12, True):
+            for by, com in (("dume", "dume"), ("dume", "Poster"), ("dume[bot]", "dume[bot]"), ("the dume", "the dume"), ("Reader", "Reader")):
+                _, miss = self.gate(row(read_record=rr(by=by, commenter=com, verdict="CHANGES", at=at)), wo=wo); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), (at, by, com, miss))
+        for by, com in (("Reader", "Poster"), ("owner-x", "owner-x")):      # a person with another commenter, or the owner: unchanged, does not count
+            _, miss = self.gate(row(read_record=rr(by=by, commenter=com, verdict="CHANGES", at=None)), wo=wo); self.assertEqual(miss, [], (by, com))
+        self.assertEqual(self.gate(row(read_record=rr(by="dume", commenter="dume", verdict="CHANGES", at=100)), wo=wo)[1], [])      # a good-time older CHANGES: the APPROVE stands
+    def test_approve_record_with_no_readable_time_is_unchanged(self):
+        for at in (None, 0, -1, "x", float("nan"), 5e12):
+            _, miss = self.gate(row(read_record=rr(verdict="APPROVE", at=at))); self.assertTrue(any("none recorded" in m for m in miss), (at, miss))
     def test_no_read_record_refused_as_before(self):
         _, miss = self.gate(row()); self.assertTrue(any("none recorded" in m for m in miss), miss)
     def test_malformed_record_not_counted(self):

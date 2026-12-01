@@ -156,16 +156,23 @@ class Patch(unittest.TestCase):
             self.assertTrue(self.m.rr_counts(rr(by=by, commenter=by), "Owner-x", 1000), by)
             self.assertTrue(self.m.rr_counts(rr(by=by, commenter="Poster"), "Owner-x", 1000), by)
             self.assertFalse(self.m.rr_counts(rr(by=by, commenter=by, verdict="APPROVE"), "Owner-x", 1000), by)
-            self.assertFalse(self.m.rr_counts(rr(by=by, commenter=by, at=5000), "Owner-x", 1000), by)      # a future time never counts
+            self.assertTrue(self.m.rr_counts(rr(by=by, commenter=by, at=5000), "Owner-x", 1000), by)      # a CHANGES with a future time is a blocker (round 5)
         self.assertFalse(self.m.rr_counts(rr(by="Reader", commenter="Other"), "Owner-x", 1000))      # a person's CHANGES unchanged: by and commenter must be equal
         self.assertTrue(self.m.rr_counts(rr(by="Reader", commenter="Reader"), "Owner-x", 1000))
+
+    def test_a_changes_record_with_no_readable_time_counts_in_the_applied_patch(self):
+        for at in (None, 0, -1, "x", float("nan"), 5e12, True):
+            for by, com in (("dume", "dume"), ("dume", "Poster"), ("dume[bot]", "dume[bot]"), ("Reader", "Reader")):
+                self.assertTrue(self.m.rr_counts(dict(sha8=H8, verdict="CHANGES", by=by, commenter=com, at=at), "Owner-x", 1000), (at, by, com))
+            self.assertFalse(self.m.rr_counts(dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=at), "Owner-x", 1000), at)
+        self.assertFalse(self.m.rr_counts(dict(sha8=H8, verdict="CHANGES", by="Reader", commenter="Poster", at=None), "Owner-x", 1000))
 
     def test_rr_counts_a_relay_by_changes_counts_whatever_the_commenter(self):
         rr = lambda **kw: dict(dict(sha8=H8, verdict="CHANGES", by="dume", commenter="Poster", at=100), **kw)
         for by in ("dume", "insyncalan", "DUME", "\uff44\uff55\uff4d\uff45", "du\u200bme"):
             self.assertTrue(self.m.rr_counts(rr(by=by), "Owner-x", 1000), by)
             self.assertFalse(self.m.rr_counts(rr(by=by, verdict="APPROVE"), "Owner-x", 1000), by)
-            self.assertFalse(self.m.rr_counts(rr(by=by, at=5000), "Owner-x", 1000), by)
+            self.assertTrue(self.m.rr_counts(rr(by=by, at=5000), "Owner-x", 1000), by)      # a CHANGES with a future time is a blocker (round 5)
         self.assertFalse(self.m.rr_counts(rr(by="Reader"), "Owner-x", 1000))
 
     def test_stage7_gate_with_the_applied_patch_a_non_plain_changes_blocks(self):
