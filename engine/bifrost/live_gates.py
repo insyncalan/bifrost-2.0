@@ -97,7 +97,7 @@ def _read(row, facts, head, stage, now):
             skipped += 1
     owners = _names(row.get("owner"))
     author = facts.get("pr_author")
-    authors = _names(author) if isinstance(author, str) else None
+    authors = _names(author) if isinstance(author, str) and author.strip().casefold() != NC else None      # the text NC = author not read: same as an absent key (no comment counts)
     reads = facts.get("reads")
     for c in (reads if isinstance(reads, list) else []):
         body = c.get("body") if isinstance(c, dict) else None
