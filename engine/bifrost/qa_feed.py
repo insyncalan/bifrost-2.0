@@ -13,8 +13,7 @@ Per ticket:
   3. by_eye: byeye.oks_of(ticket, inner, owner=the row's owner); a REFUSED or NOT CHECKED note is reported; an owner that is not readable is NOT CHECKED (never a pass).
   4. reads step facts {head, need, reads: read_tick.qa_reads_of(row), oks, author: the PR author, None when 'not checked'}; qa_reads.drive_reads makes the lines; they REPLACE every read and by_eye line of the `order`
      and `apply` lines (a hand-made one is dropped with one note per check); every other line is kept as it is.
-LIMIT: that a fresh reader looked at widths 1400 and 900 is the reader's word (byeye.py), not checked here.
-LIMIT: `.jsx` is not visible UI in qa.computed (row 1904 Q6); the declared risk carries such a ticket until a separate row adds it."""
+LIMIT: that a fresh reader looked at widths 1400 and 900 is the reader's word (byeye.py), not checked here."""
 import os
 import re
 

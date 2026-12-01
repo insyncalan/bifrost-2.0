@@ -24,6 +24,32 @@ class Entry(unittest.TestCase):
         need = qa.required(S_NONE, qa.computed(10, ["web/page.html"]))
         self.assertTrue(need["read"] and need["by_eye"])
 
+    def test_a_jsx_path_is_visible_ui(self):
+        for p in ("src/clark/page/src/edit/Toggle.jsx", "web/Toggle.JSX"):
+            self.assertEqual(qa.computed(10, [p])["risk"], ["visible UI"], p)
+
+    def test_a_jsx_change_on_a_ticket_declared_none_requires_read_and_by_eye(self):
+        need = qa.required(S_NONE, qa.computed(10, ["src/clark/page/src/edit/Toggle.jsx"]))
+        self.assertTrue(need["read"] and need["by_eye"])
+
+    def test_only_jsx_is_added_to_the_ui_suffixes(self):
+        self.assertEqual(qa.UI, {"html", "css", "js", "jsx"})
+        for p in ("docs/jsx.md", "web/jsx", "web/a.tsx", "src/clark/setup_page.py"):
+            self.assertEqual(qa.computed(1, [p])["risk"], [], p)
+        for p in ("a.html", "a.css", "a.js"):
+            self.assertEqual(qa.computed(1, [p])["risk"], ["visible UI"], p)
+
+    def test_the_design_line_names_every_ui_suffix(self):
+        import os
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "docs", "design-v2.0.md")) as f:
+            line = [x for x in f if x.startswith("**Computed size and risk")]
+        self.assertEqual(len(line), 1)
+        self.assertIn("(html, css, js, jsx = visible UI;", line[0])
+
+    def test_the_qa_feed_note_no_longer_says_jsx_is_not_ui(self):
+        from bifrost import qa_feed
+        self.assertNotIn("jsx", qa_feed.__doc__)
+
     def test_a_bigger_size_than_declared_requires_read_and_a_data_path_needs_no_by_eye(self):
         big = qa.required(S_NONE, qa.computed(401, ["a.py"]))
         self.assertEqual((big["read"], big["by_eye"]), (True, True))                 # a raised size requires both (qa.py: raised)

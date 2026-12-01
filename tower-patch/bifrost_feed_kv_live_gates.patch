@@ -1,0 +1,60 @@
+--- a/bifrost_feed.py
++++ b/bifrost_feed.py
+@@ -390,6 +390,39 @@
+             mv.append({"t": t or 0, "hm": d[-5:] if t else NC, "dt": d, "row": int(k), "title": (r.get("title") or "")[:90], "release": r.get("release") or "2.0", "from": pv, "to": st, "basis": "KV ITEMS revision %s" % rev, "pr": None})
+     return mv
+ def source_label(): return "NATS KV ITEMS (read-only)"
++KVG_DIR = H + "/wo/state/gh-facts"   # row 1907: the facts files of tools/gh_facts_collect.py (read only)
++def kv_open_stage(row):
++    """Row 1907 (the rule of engine/bifrost/live_gates.open_stage, kept in step by a test): the KV stage of a row with an open PR, else None. Numbering 1 (stage_numbering absent or 1): raw stage 2..6. Numbering 2: raw 2, 3 or 4 with a sub_state the engine accepts there."""
++    if not isinstance(row, dict): return None
++    n = 1 if "stage_numbering" not in row else row["stage_numbering"]
++    s = row.get("stage"); sub = row.get("sub_state")
++    if isinstance(n, bool) or n not in (1, 2) or isinstance(s, bool) or not isinstance(s, int): return None
++    if n == 1: return s if s in (2, 3, 4, 5, 6) else None
++    if sub not in (None, "qa", "ready_to_merge", "rework"): return None
++    return s if (s == 2 and sub is None) or (s == 3 and sub in (None, "qa")) or (s == 4 and sub in (None, "ready_to_merge", "rework")) else None
++def kv_facts_head8(ticket, pr, d):
++    """Row 1907: the head8 of the open PR from the NEWEST (by read_at) readable facts file of the ticket in folder d, or None. Used only when its pr is the row's PR, pr_state is open, head_sha is 40 lowercase hex and read_at is under 1800 s old. The stored record is never the source of the head."""
++    best = None
++    try: names = sorted(os.listdir(d))
++    except Exception: return None
++    for nm in names:
++        if not re.fullmatch(re.escape(str(ticket)) + r"-[0-9a-f]{8}\.json", nm): continue
++        try:
++            with open(os.path.join(d, nm)) as f: x = json.load(f).get(str(ticket))
++            t = iso(x.get("read_at"))
++        except Exception: continue
++        if isinstance(x, dict) and t is not None and (best is None or t > best[0]): best = (t, x)
++    if best is None or pr in (None, "") or isinstance(pr, bool): return None
++    t, x = best; h = x.get("head_sha")
++    if str(x.get("pr")) != str(pr) or x.get("pr_state") != "open" or not (isinstance(h, str) and re.fullmatch(r"[0-9a-f]{40}", h)) or not (0 <= NOW - t < 1800): return None
++    return h[:8]
++def kv_live_gates(row, ticket, d=None):
++    """Row 1907: -> (gates, basis text) for a KV row at an open stage by open_gates_of (row 1877 AP8 rules), else ({}, None). Never raises."""
++    try:
++        if kv_open_stage(row) is None: return {}, None
++        pr = row.get("pr")
++        return open_gates_of(row, pr, KV_MAP[row["stage"]], kv_facts_head8(ticket, pr, d or KVG_DIR))
++    except Exception: return {}, "live gates not checked: the record or the facts file could not be used"
+ try:
+     _raw, _hist = fetch_rows(); _kr = rows_from(_raw)
+     _tpl = dict(feed["items"][0]) if feed["items"] else {}
+@@ -402,6 +435,8 @@
+                    gates={g: NC for g in ("lint", "ci_scan", "pointmap", "ci", "read", "merge", "argos", "donecheck", "tag")}, hist=[], blocked=({"why": "hold " + str(_r["hold"]), "since": _since} if _r.get("hold") else None),
+                    since=_since, since_src="KV ITEMS row ts" if _since else NC, since_dt=None, age_s=max(0, round(NOW - _since)) if _since else None, next=B2_STAGES[_s][2], s7=None, gh_not_read=False,
+                    url="https://github.com/insyncalan/clark-plan/issues/" + str(_t))
++        _lg, _lgn = kv_live_gates(_r, _t)   # row 1907: stored live gates of an open PR
++        if _lgn: _it["gates"] = dict(_it["gates"], **_lg); _it["basis"] += "; " + _lgn
+         _items.append(_it)
+     # gates fix (29-11): per-ticket lint from the issue text Dum-E stored (no GitHub call); a body that is missing/old/not open stays "not checked"
+     _lint = {}
+@@ -451,7 +486,7 @@
+     if _items:
+         feed["stages"] = [{"n": a, "name": b, "desc": c} for a, b, c in B2_STAGES]; feed["items"] = _items; feed["gates"] = [{"id": g[0], "label": g[1], "after": {"merge": 4, "argos": 4, "donecheck": 5, "tag": 5}.get(g[0], g[2])} for g in GATES]; feed["recent_moves"] = sorted(_mv, key=lambda m: m["t"], reverse=True)[:60]; feed["stage7"] = {"total": 0, "checked": 0, "groups": []}
+         feed["releases"] = _rels; feed["board_note"] = _bnote; feed["default_release"] = "Active Sprint"; feed["default_reason"] = "Bifrost 2.0 ledger (NATS KV ITEMS) = Active Sprint"
+-        feed["baseline"] = False; feed["not_checked"] = ["owner, PR, CI, READ, merge, argos, done-check, tag gates (not in the ledger yet; shown as not checked)", "stage moves come from KV history, which holds the last 10 revisions per key; older moves are not shown; a move without an entry time shows NOT CHECKED", "stages 3 4 5 shown as QA and stage 6 as Ready to Merge/Rework are PROVISIONAL"]
++        feed["baseline"] = False; feed["not_checked"] = ["ci_scan, point-map, CI, READ, merge and Argos gates show only for an open PR with live gates under 30 minutes old; done-check and tag gates, and these gates on merged and released rows, are shown as not checked", "stage moves come from KV history, which holds the last 10 revisions per key; older moves are not shown; a move without an entry time shows NOT CHECKED", "stages 3 4 5 shown as QA and stage 6 as Ready to Merge/Rework are PROVISIONAL"]
+         feed["sources"] = {source_label(): {"age_s": 0, "ok": True, "rows": len(_have)}, "board Release cache (board-releases.json)": {"age_s": (round(NOW - _bt) if isinstance(_bt, (int, float)) else None), "ok": bool(_bc)}}
+         feed["counts"] = {B2_STAGES[n][1]: sum(1 for i in _items if i["stage"] == n) for n in range(7)}  # Wanda 30-11 (Alan): ALL ledger rows by stage, sums to ledger row count
+ except Exception as _e:
