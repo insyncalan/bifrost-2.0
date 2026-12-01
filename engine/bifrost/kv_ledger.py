@@ -389,6 +389,33 @@ def open_live(by, wo_dir=None):
     return k
 
 
+def open_issuebody(by, wo_dir=None):
+    """The live ISSUEBODY bucket (Dum-E's store of issue text, key = plan issue number; the tower's dume_store.open_bucket) as a KVLedger over the raw bucket, write path = ledger_guard.write. Row 1884 piece d.
+    Same rules as open_live: tower python, NotChecked with one line when dume_store.py / ledger_guard.py are not in wo_dir (env BIFROST_WO, default ~/wo), do not import, or the bucket is not there. NOT CHECKED against the real tower: that ledger_guard.write accepts this bucket."""
+    wo = wo_dir or os.environ.get("BIFROST_WO") or os.path.expanduser("~/wo")
+    if not (os.path.isfile(os.path.join(wo, "dume_store.py")) and os.path.isfile(os.path.join(wo, "ledger_guard.py"))):
+        raise NotChecked("NOT CHECKED: live ISSUEBODY not reachable: dume_store.py / ledger_guard.py not found in %s" % wo)
+    if wo not in sys.path:
+        sys.path.insert(0, wo)
+    try:
+        import dume_store
+        import ledger_guard
+    except Exception as e:
+        raise NotChecked("NOT CHECKED: live ISSUEBODY not reachable: tower modules did not import (%s)" % type(e).__name__)
+    loop = asyncio.new_event_loop()
+    try:
+        nc, bucket = loop.run_until_complete(dume_store.open_bucket())
+    except BaseException as e:
+        loop.close()
+        raise NotChecked("NOT CHECKED: live ISSUEBODY not reachable: %s" % (str(e)[:120] or type(e).__name__))
+    if bucket is None:
+        loop.close()
+        raise NotChecked("NOT CHECKED: live ISSUEBODY not reachable: the bucket is not there")
+    k = KVLedger(bucket, ledger_guard, by=by, loop=loop)
+    k.nc = nc
+    return k
+
+
 def stopped_of(row):
     """PURE. The `stopped` field of a row dict ({at, reason, by}) when it is a well-formed stop, else None. A stop that is present but malformed is None here and listed by stopped_rows as NOT CHECKED."""
     s = field_of(row, "stopped")
