@@ -12,7 +12,7 @@ from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
-from bifrost import kv_ledger  # noqa: E402
+from bifrost import collector, kv_ledger  # noqa: E402
 from tests import kvfake_merge as fk  # noqa: E402
 import merge_failed_tick as mft  # noqa: E402
 
@@ -20,11 +20,19 @@ HEAD = "c" * 40
 NOW = 1796000000
 
 
-def ev(ticket="1", head=HEAD, pr=7, run_id=55, check="Merge queue: checks", key="name", **more):
-    d = {key: "MERGE_FAILED", "head": head, "pr": pr, "check": check, "run_id": run_id}
+def ev(ticket="1", head=HEAD, pr=7, run_id=55, check="Merge queue: checks", key="name", at=NOW, **more):
+    """A MERGE_FAILED event as the REAL collector emits it (Collector.ingest of a Mergify queue check_run, `time` = Dubai ISO of completed_at); head, pr and ticket are then set as the case needs."""
+    col = collector.Collector()
     if ticket is not None:
-        d["ticket"] = ticket
-    d.update(more)
+        col.pr_row[7] = ticket
+    d = col.ingest({"event": "check_run", "delivery": "d%s" % run_id, "payload": {
+        "sender": {"login": "mergify[bot]"},
+        "check_run": {"id": run_id, "status": "completed", "conclusion": "failure", "head_sha": "c" * 40, "name": check, "completed_at": at, "html_url": "u", "pull_requests": [{"number": 7}]}}})[0]
+    d.update(head_sha=head, pr=pr, **more)
+    if ticket is None:
+        d["ticket"] = None
+    if key != "name":
+        d[key] = d.pop("name")
     return d
 
 
@@ -167,7 +175,7 @@ class Job(unittest.TestCase):
         self.assertIsNone(res["moves"][0]["job"])
         self.assertEqual(res["not_checked"], ["NOT CHECKED: ticket 3: no lead named, the job has nobody to go to"])
         # an open job already on the row is kept: the move happens, no second record
-        old = {"head": "e" * 40, "lead": "dev-a", "opened_at": "x", "closed_at": None}
+        old = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW - 7200), "closed_at": None}
         res = mft.plan({"4": row4(rework_job=old)}, [ev("4")], NOW)
         self.assertEqual((len(res["moves"]), res["moves"][0]["job"], res["not_checked"]), (1, None, []))
 
@@ -215,7 +223,7 @@ class WriteTime(unittest.TestCase):
         self.assertTrue(any(" moved=0 " in x for x in lines), lines)
         # a changed rework_job alone is a change too
         k = kvl({"1": row4()})
-        change_after_rows(k, "1", rework_job={"head": "e" * 40, "lead": "x", "opened_at": "x", "closed_at": None})
+        change_after_rows(k, "1", rework_job={"head": "e" * 40, "lead": "x", "opened_at": mft._iso(NOW - 7200), "closed_at": None})
         rc, _ = tick(k, [ev()], "--apply")
         self.assertEqual((rc, k.guard.calls), (2, []))
         # the compare-and-set itself: a stale revision is refused, nothing written
@@ -226,7 +234,7 @@ class WriteTime(unittest.TestCase):
         self.assertEqual(k.move("1", "4R", "c", "r", apply=True, if_rev=1)["applied"], True)
 
     def test_an_open_rework_job_is_never_overwritten(self):
-        old = {"head": "e" * 40, "lead": "dev-z", "opened_at": "x", "closed_at": None}
+        old = {"head": "e" * 40, "lead": "dev-z", "opened_at": mft._iso(NOW - 7200), "closed_at": None}
         k = kvl({"1": row4(rework_job=old)})
         rc, lines = tick(k, [ev()], "--apply")
         self.assertEqual(rc, 0)
@@ -241,7 +249,7 @@ class WriteTime(unittest.TestCase):
         self.assertEqual(k.bucket.row("1")["sub_state"], "ready_to_merge")
 
     def test_the_same_head_never_opens_a_second_job(self):
-        done = {"head": HEAD, "lead": "dev-a", "opened_at": "x", "closed_at": "y"}
+        done = {"head": HEAD, "lead": "dev-a", "opened_at": mft._iso(NOW - 7200), "closed_at": "y"}
         k = kvl({"1": row4(rework_job=done)})
         rc, lines = tick(k, [ev()], "--apply")
         self.assertEqual(rc, 0)
@@ -305,7 +313,7 @@ class WriteTime(unittest.TestCase):
         self.assertEqual(out["applied"], ["1"])
 
     def test_a_closed_job_for_another_head_still_moves(self):
-        old = {"head": "e" * 40, "lead": "dev-a", "opened_at": "x", "closed_at": "y"}
+        old = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW - 7200), "closed_at": "y"}
         k = kvl({"1": row4(rework_job=old)})
         rc, lines = tick(k, [ev()], "--apply")
         self.assertEqual(rc, 0)
@@ -314,7 +322,7 @@ class WriteTime(unittest.TestCase):
         self.assertIn("moved ticket 1 4 -> 4R (job to dev-a, head cccccccc)", lines)
 
     def test_an_open_job_for_the_head_still_moves_the_row_and_keeps_the_job(self):
-        job = {"head": HEAD, "lead": "dev-a", "opened_at": "x", "closed_at": None}
+        job = {"head": HEAD, "lead": "dev-a", "opened_at": mft._iso(NOW - 7200), "closed_at": None}
         k = kvl({"1": row4(rework_job=job)})
         rc, lines = tick(k, [ev()], "--apply")
         self.assertEqual(rc, 0)
@@ -326,18 +334,18 @@ class WriteTime(unittest.TestCase):
     def test_an_event_older_than_the_rework_job_moves_nothing(self):
         job = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW), "closed_at": "y"}
         k = kvl({"1": row4(rework_job=job)})
-        rc, lines = tick(k, [ev(completed_at=NOW - 50)], "--apply")
+        rc, lines = tick(k, [ev(at=NOW - 50)], "--apply")
         self.assertEqual((rc, k.bucket.updates), (0, []))
         self.assertEqual(k.bucket.row("1")["sub_state"], "ready_to_merge")
         self.assertIn("ticket 1: event older than the rework job, no move", lines)
         k = kvl({"1": row4(rework_job=dict(job, closed_at=None))})      # an open job of another head holds the same
-        tick(k, [ev(completed_at=NOW - 50)], "--apply")
+        tick(k, [ev(at=NOW - 50)], "--apply")
         self.assertEqual(k.bucket.updates, [])
 
     def test_two_failures_after_both_jobs_closed_the_older_one_never_moves_the_row(self):
         A, B = "a" * 40, "b" * 40
         last = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW), "closed_at": "y"}
-        evs = [ev(head=B, run_id=2, completed_at=NOW + 100), ev(head=A, run_id=1, completed_at=NOW - 100)]      # file order B, A
+        evs = [ev(head=B, run_id=2, at=NOW + 100), ev(head=A, run_id=1, at=NOW - 100)]      # file order B, A
         k = kvl({"1": row4(rework_job=last)})
         rc, lines = tick(k, evs, "--apply")
         self.assertEqual(rc, 0)
@@ -355,9 +363,43 @@ class WriteTime(unittest.TestCase):
     def test_a_newer_event_for_another_head_still_moves(self):
         old = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW), "closed_at": "y"}
         k = kvl({"1": row4(rework_job=old)})
-        rc, _ = tick(k, [ev(completed_at=NOW + 50)], "--apply")
+        rc, _ = tick(k, [ev(at=NOW + 50)], "--apply")
         r = k.bucket.row("1")
         self.assertEqual((rc, r["sub_state"], r["rework_job"]["head"], r["rework_job"]["closed_at"]), (0, "rework", HEAD, None))
+
+    def test_a_real_collector_event_older_than_the_job_moves_nothing(self):
+        job = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW), "closed_at": "y"}
+        k = kvl({"1": row4(rework_job=job)})
+        e = ev(at=NOW - 3600)
+        self.assertIn("+04:00", e["time"])      # the collector's own field, Dubai ISO
+        self.assertNotIn("completed_at", e)
+        rc, lines = tick(k, [e], "--apply")
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("1")["sub_state"]), (0, [], "ready_to_merge"))
+        self.assertIn("ticket 1: event older than the rework job, no move", lines)
+
+    def test_a_missing_time_or_an_unreadable_opened_at_is_not_checked_and_not_moved(self):
+        job = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW), "closed_at": "y"}
+        k = kvl({"1": row4(rework_job=job)})
+        e = ev(at=NOW + 60)
+        del e["time"]
+        rc, lines = tick(k, [e], "--apply")
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1: ") and "missing or unreadable" in x for x in lines), lines)
+        k = kvl({"1": row4(rework_job=dict(job, opened_at="not a time"))})
+        rc, lines = tick(k, [ev(at=NOW + 60)], "--apply")
+        self.assertEqual((rc, k.bucket.updates), (2, []))
+        self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1: ") for x in lines), lines)
+        e = ev(at=NOW + 60)
+        e["time"] = "garbage"
+        k = kvl({"1": row4(rework_job=job)})
+        self.assertEqual((tick(k, [e], "--apply")[0], k.bucket.updates), (2, []))
+
+    def test_a_closed_at_empty_string_is_an_open_job(self):
+        job = {"head": HEAD, "lead": "dev-a", "opened_at": mft._iso(NOW), "closed_at": ""}
+        k = kvl({"1": row4(rework_job=job)})
+        rc, _ = tick(k, [ev()], "--apply")
+        r = k.bucket.row("1")
+        self.assertEqual((rc, r["sub_state"], r["rework_job"]), (0, "rework", job))      # open, same head: the row moves, the job is kept
 
 
 if __name__ == "__main__":

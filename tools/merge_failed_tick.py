@@ -31,10 +31,6 @@ def _iso(now):
     return datetime.fromtimestamp(now, timezone.utc).isoformat()
 
 
-def _handled(t, rj, head):
-    return "already handled: ticket %s: %s rework job for head %s, no move" % (t, "closed" if rj.get("closed_at") is not None else "open", head)
-
-
 def _when(v):
     """epoch seconds of a number or an ISO text, None when it is neither (then the time rule does not apply)."""
     if isinstance(v, bool):
@@ -50,21 +46,28 @@ def _when(v):
 
 
 def _ev_time(ev):
-    return _when(ev.get("completed_at")) if isinstance(ev, dict) else None
+    """The collector's `time` (ISO text with +04:00, collector.dubai); None when absent or unreadable."""
+    return _when(ev.get("time")) if isinstance(ev, dict) else None
 
 
 def judge(rj, head, evt):
-    """PURE. What the row's rework_job says about an event of `head` completed at `evt`: (skip text or None, keep_job). Same head closed = already handled, no move; same head open = move and keep the job;
-    another head: an event completed before the job was opened = no move; else move (a new job when the old one is closed, the open one kept)."""
+    """PURE. What the row's rework_job says about an event of `head` at time `evt`: (why, keep_job, not_checked). The open/closed rule is rework_tick.job_state (closed_at None, absent or "" = open).
+    Same head closed = already handled, no move; same head open = move and keep the job. Another head: the event time or the job's opened_at missing or unreadable = NOT CHECKED, no move; an event before opened_at = no move;
+    else move (a new job when the old one is closed, the open one kept)."""
     if not isinstance(rj, dict):
-        return None, False
-    open_ = rj.get("closed_at") is None
+        return None, False, False
+    state, bad = rework_tick.job_state(rj, "")
+    if bad:
+        return "the rework_job cannot be read, no move", False, True
+    open_ = state == "open"
     if rj.get("head") == head:
-        return (None, True) if open_ else ("closed rework job for head %s, no move" % head, False)
+        return (None, True, False) if open_ else ("closed rework job for head %s, no move" % head, False, False)
     opened = _when(rj.get("opened_at"))
-    if evt is not None and opened is not None and evt < opened:
-        return "event older than the rework job, no move", False
-    return None, open_
+    if evt is None or opened is None:
+        return "the event time or the rework job opened_at is missing or unreadable, no move", False, True
+    if evt < opened:
+        return "event older than the rework job, no move", False, False
+    return None, open_, False
 
 
 def plan(rows, events, now):
@@ -102,7 +105,10 @@ def plan(rows, events, now):
             out["outside"].append("outside stage 4: ticket %s is at stage %s, MERGE_FAILED moves nothing" % (t, state))
             continue
         hd = chk["jobs"][0]["head"]
-        why, keep = judge(row.get("rework_job"), hd, _ev_time(ev))
+        why, keep, nc = judge(row.get("rework_job"), hd, _ev_time(ev))
+        if nc:
+            out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, why))
+            continue
         if why:
             out["outside"].append("already handled: ticket %s: %s" % (t, why) if why.startswith("closed") else "ticket %s: %s" % (t, why))
             continue
@@ -145,7 +151,10 @@ def run(kvl, events, apply=False, now=None):
                     continue
                 job = dict(m["job"], lead=fb) if m["job"] and fb else None      # the lead is the FRESH row's builder
                 rj = fresh.get("rework_job")
-                why, keep = judge(rj, m["head"], m.get("time"))
+                why, keep, nc = judge(rj, m["head"], m.get("time"))
+                if nc:
+                    out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, why))
+                    continue
                 if why:
                     out["outside"].append("already handled: ticket %s: %s" % (t, why) if why.startswith("closed") else "ticket %s: %s" % (t, why))
                     continue
