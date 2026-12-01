@@ -1,0 +1,154 @@
+"""Row 1892: a record signed by a relay login is refused (writer, tool, gate, tower patch text) and an owner or author text splits at & / U+3001 and ',and'; an unclosed '(' ends at the next separator."""
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import importlib.util
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+from bifrost import live_gates as lg, read_record as r  # noqa: E402
+import read_record_write  # noqa: E402
+import test_read_record as trr  # noqa: E402  (its Kvl fake: a recording guard.write, no bucket)
+
+H8 = "a" * 8
+NOW = 2100000000
+REFUSAL = "REFUSED: '%s' is a relay login, not a reader: a record signed by it is not stored"
+
+
+def rd(**kw):
+    return trr.rd(**kw)
+
+
+class Writer(unittest.TestCase):
+    def test_relay_login_as_reader_is_refused(self):
+        for by in ("dume", "insyncalan", "DUME", "InSyncAlan", "ｄｕｍｅ", "du​me", "dum­e"):
+            for com in (by, "Poster"):
+                new, notes = r.read_record_patch(trr.row(), rd(by=by, commenter=com))
+                self.assertIsNone(new, by)
+                self.assertEqual(len(notes), 1, notes)
+                self.assertTrue(notes[0].startswith("REFUSED: '") and notes[0].endswith("is a relay login, not a reader: a record signed by it is not stored"), notes)
+        new, notes = r.read_record_patch(trr.row(), rd(by="dume", commenter="dume"))
+        self.assertEqual(notes, [REFUSAL % "dume"])
+
+    def test_person_by_relayed_by_the_relay_account_still_stores(self):
+        for com in ("dume", "insyncalan"):
+            new, notes = r.read_record_patch(trr.row(), rd(by="Reader", commenter=com))
+            self.assertEqual(notes, [])
+            self.assertEqual((new["by"], new["commenter"]), ("Reader", com))
+
+    def test_one_shared_relay_set(self):
+        self.assertIs(lg.RELAY_LOGINS, r.RELAY_LOGINS)
+
+
+class Tool(trr.Cli):
+    def test_apply_writes_nothing_for_a_relay_signed_entry(self):
+        for login in ("dume", "Reader"):
+            k = self.K(trr.row())
+            e = self.entry(line="READ 12 aaaaaaaa APPROVE (dume, 1-12)", login=login)
+            rc, out, _ = self.run_main(["--kv", "--apply", "--reads", self.reads_file([e])], kvl=k)
+            self.assertEqual((rc, len(k.guard.write.calls)), (1, 0), login)
+            self.assertIn(REFUSAL % "dume", out)
+
+    # the inherited Cli tests are not rerun here
+    for _n in [n for n in dir(trr.Cli) if n.startswith("test_")]:
+        locals()[_n] = None
+
+
+def _gate_row(**kw):
+    return dict(dict(row=1, stage=4, pr=12, owner="Owner-x"), **kw)
+
+
+def _facts(**kw):
+    f = dict(pr=12, head_sha="a" * 40, merge_state="CLEAN", pr_author="Builder",
+             checks=dict(runs=[["Tests passed", "success", 5], ["Scan", "success", 5], ["bifrost-point-map", "success", 5]], statuses=[["argos", "success", 5]]), reads=[])
+    f.update(kw)
+    return f
+
+
+class Gate(unittest.TestCase):
+    def read(self, rr, **kw):
+        o = lg.open_gates(_gate_row(read_record=rr, **kw), _facts(), NOW)
+        return o["gates"]["read"], o["basis"]["read"]
+
+    def test_stored_record_by_a_relay_login_does_not_count(self):
+        for by in ("dume", "insyncalan", "DUME", "ｄｕｍｅ", "du​me"):
+            v, why = self.read(dict(sha8=H8, verdict="APPROVE", by=by, commenter=by, at=100))
+            self.assertEqual(v, "not checked", by)
+            self.assertEqual(why, "not checked: read_record by %s (a relay login) does not count" % r.fold_text(by), by)
+        v, _ = self.read(dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="dume", at=100))
+        self.assertEqual(v, "pass")
+
+
+class Patch(unittest.TestCase):
+    @classmethod
+    def setUpClass(c):
+        c.tmp = tempfile.mkdtemp()
+        ref = os.path.join(HERE, "..", "..", "tower-ref")
+        f = os.path.join(c.tmp, "ledger_guard_rr.py")
+        shutil.copy(os.path.join(ref, "ledger_guard.py"), f)
+        subprocess.run(["patch", "-s", f, os.path.join(HERE, "..", "..", "tower-patch", "stage7_read_record.patch")], check=True)
+        sys.path.insert(0, ref)
+        try:
+            spec = importlib.util.spec_from_file_location("ledger_guard_rr", f)
+            c.m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(c.m)
+        finally:
+            sys.path.remove(ref)
+
+    @classmethod
+    def tearDownClass(c):
+        shutil.rmtree(c.tmp, ignore_errors=True)
+
+    def test_rr_counts_refuses_a_relay_by(self):
+        rr = lambda **kw: dict(dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100), **kw)
+        self.assertTrue(self.m.rr_counts(rr(), "Owner-x", 1000))
+        for by in ("dume", "insyncalan", "DUME", "ｄｕｍｅ", "du​me"):
+            self.assertFalse(self.m.rr_counts(rr(by=by, commenter=by), "Owner-x", 1000), by)
+        self.assertTrue(self.m.rr_counts(rr(commenter="Reader"), "Owner-x", 1000))
+
+
+class Split(unittest.TestCase):
+    def names(self, t):
+        return lg._names(t)
+
+    def test_ampersand_slash_ideographic_comma_and_comma_and_split(self):
+        for t in ("Cap&Stark", "Cap & Stark", "Cap/Stark", "Cap、Stark", "Cap,and Stark", "Cap;and Stark", "Cap&and Stark", "Cap/and Stark", "Cap、and Stark", "Cap,and,Stark"):
+            self.assertEqual(self.names(t), {"cap", "stark"}, t)
+            for who in ("Cap", "Stark"):
+                v = lg.open_gates(_gate_row(owner=t), _facts(reads=[dict(id=1, user=dict(login=who), body="READ 12 aaaaaaaa APPROVE (%s, x)" % who, created_at="2033-05-18T03:00:00Z")]), NOW)["gates"]["read"]
+                self.assertEqual(v, "not checked", (t, who))
+                v = lg.open_gates(_gate_row(), _facts(pr_author=t, reads=[dict(id=1, user=dict(login=who), body="READ 12 aaaaaaaa APPROVE (%s, x)" % who, created_at="2033-05-18T03:00:00Z")]), NOW)["gates"]["read"]
+                self.assertEqual(v, "not checked", (t, who))
+
+    def test_unclosed_paren_does_not_swallow_the_next_name(self):
+        self.assertEqual(self.names("Cap (x, Stark"), {"cap", "stark", "cap (x"})
+        self.assertIn("stark", self.names("Cap (x; Stark"))
+        self.assertIn("stark", self.names("Cap (x & Stark"))
+        self.assertEqual(self.names("Cap (lead, qa), Stark"), {"cap", "cap (lead, qa)", "stark"})      # a closed paren still holds its comma
+
+    def test_plain_names_unchanged(self):
+        want = {"Cap": {"cap"}, "Cap (lead)": {"cap", "cap (lead)"}, "A, B": {"a", "b"}, "A and B": {"a", "b"}, "A; B": {"a", "b"}, "A, B and C": {"a", "b", "c"},
+                "Sandra": {"sandra"}, "Andy": {"andy"}, "Anderson": {"anderson"}, "brand": {"brand"}, "Cap (a, b)": {"cap", "cap (a, b)"}, "Sandra and Andy": {"sandra", "andy"}}
+        for t, w in want.items():
+            self.assertEqual(self.names(t), w, t)
+
+    def test_cost_is_linear(self):
+        for text in (",;&/" * 250000, "a," * 100000, "(" * 1000000, "x (" + ", a" * 300000, " and" * 250000):
+            t0 = time.time()
+            lg._names(text)
+            self.assertLess(time.time() - t0, 3, text[:8])
+        t0 = time.time()
+        self.assertEqual(len(lg._pieces(",".join("n%d" % i for i in range(100000)))), 100000)
+        self.assertLess(time.time() - t0, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
