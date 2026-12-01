@@ -46,8 +46,8 @@ class Apply(unittest.TestCase):
     def test_only_the_newer_check_lines_change(self):
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True); f, r = apply_to(d, FIX); self.assertEqual(r.returncode, 0)
         old = open(FIX).read().splitlines(); new = open(f).read().splitlines(); gone = [l for l in old if l not in new]
-        self.assertEqual(len(gone), 5, gone)   # the drow line, import ledger_cmds, the mine line, the newer line, the donecheck line (the try/except lines occur elsewhere)
-        self.assertTrue(all(("ledger_cmds" in l or "newer" in l or "drow" in l or "donecheck_approve" in l or "mine" in l) for l in gone), gone)
+        self.assertEqual(len(gone), 7, gone)   # the drow line, try, import ledger_cmds, the mine line, the newer line, the except line, the donecheck line
+        self.assertTrue(all(("ledger_cmds" in l or "newer" in l or "drow" in l or "donecheck_approve" in l or "mine" in l or l.strip() == "try:") for l in gone), gone)
     def test_applies_also_with_the_other_guard_patches_in_either_order(self):
         others = ["stage7_read_record.patch", "ledger_guard_bifrost_ci.patch", "ledger_guard_stage_numbering.patch", "ledger_guard_stage_events.patch", "ledger_guard_test_cleanup.patch"]
         ref = os.path.join(HERE, "..", "tower-ref", "ledger_guard.py")
@@ -96,7 +96,7 @@ class NewerMerged(unittest.TestCase):
         ks = KS(); ks["closed_prs"] = {"9": dict(title="Row 7: only in the file", merged_at=LATER, merge_sha="c" * 40), "6": dict(merged_at=MINE, merge_sha="b" * 40)}
         f = Fake(prs()); rec, miss = self.go(f, ks=ks); self.assertEqual(miss, [], miss); self.assertEqual(rec["read"], "APPROVE")
         src = inspect.getsource(self.m.newer_merged_pr)
-        for w in ("closed_prs", "KEEPER", "keeper"): self.assertNotIn(w, src, w)
+        for w in ("closed_prs", "KEEPER_STATE", "ks.get", "json.load"): self.assertNotIn(w, src, w)
     def test_a_read_that_is_not_complete_refuses_as_not_checked(self):
         ok = prs(); many = {**ok, **{(BF, 100 + i): dict(title="Row %d: x" % (200 + i), merged_at=LATER) for i in range(31)}}
         def boom(argv): raise subprocess.TimeoutExpired(argv, 1)
