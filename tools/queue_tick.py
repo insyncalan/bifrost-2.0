@@ -251,13 +251,26 @@ def _read_line(body):
 _SHA_UP = re.compile(r"^(READ \d+ )([0-9A-Fa-f]{8})(?= )")
 
 
+_READ_NOHEAD = re.compile(r"^READ (\d+) CHANGES(?:[ \t]+([^\n]*))?$")      # sibling of read_record.READ for a CHANGES line that names NO head (no 8-hex token after the PR number); verb CHANGES only, an APPROVE without a head never counts
+
+
+def _no_head_changes(body):
+    """PURE. The PR number (text) of a first line 'READ <PR> CHANGES ...' with no sha8, else None."""
+    m = _READ_NOHEAD.match(body.strip().split("\n", 1)[0].rstrip()) if isinstance(body, str) else None
+    return m.group(1) if m else None
+
+
 def _newer_changes(row, comments, head):
-    """PURE. (True, comment id) of the first comment whose first line is a READ CHANGES line (parse_read_line: any reader name, none, the owner, a relay or [bot] name, the PR author, the shared login) on this PR AND on this head (its sha8 equals the first 8 characters of `head`, case-folded; a CHANGES that names another head is a read of that head and does not block this one) and whose time is not before the record APPROVE's `at` (equal time: CHANGES wins, as in live_gates); a time that cannot be read, or a record `at` that cannot be read, also blocks (the order is not known). 17:59 ruling: ANY CHANGES blocks the label, whoever signs it. (False, None) = none. An older CHANGES does not block. Other verbs (RETRACTED) are not looked at here."""
+    """PURE. (True, comment id) of the first comment whose first line is a READ CHANGES line (parse_read_line: any reader name, none, the owner, a relay or [bot] name, the PR author, the shared login) on this PR AND on this head (its sha8 equals the first 8 characters of `head`, case-folded) OR naming NO head ('READ <PR> CHANGES ...', _no_head_changes; Jarvis 18:14); a CHANGES that names another head is a read of that head and does not block this one and whose time is not before the record APPROVE's `at` (equal time: CHANGES wins, as in live_gates); a time that cannot be read, or a record `at` that cannot be read, also blocks (the order is not known). 17:59 ruling: ANY CHANGES blocks the label, whoever signs it. (False, None) = none. An older CHANGES does not block. Other verbs (RETRACTED) are not looked at here."""
     rr = row.get("read_record")
     rat = read_record.at_value(rr.get("at")) if isinstance(rr, dict) else None
     for c in comments:
         p = _read_line(c.get("body"))
-        if p is None or p.get("verdict") != "CHANGES" or p["pr"] != str(row.get("pr")) or p["sha8"] != head[:8].lower():
+        if p is None:
+            pr = _no_head_changes(c.get("body"))      # Jarvis 18:14: a CHANGES naming no head blocks too
+            if pr != str(row.get("pr")):
+                continue
+        elif p.get("verdict") != "CHANGES" or p["pr"] != str(row.get("pr")) or p["sha8"] != head[:8].lower():
             continue
         t = read_record.at_value(c.get("created_at"))
         if rat is None or t is None or t >= rat:

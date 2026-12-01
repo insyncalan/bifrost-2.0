@@ -367,6 +367,29 @@ class Tick(unittest.TestCase):
         c["body"] = c["body"].replace(NEW[:8], HEAD[:8].upper())      # uppercase sha8 of the same head in the store list: blocks
         self.assertEqual(len(self.tick4(self.store(cs))[1].labels()), 0)
 
+    def test_a_changes_naming_no_head_blocks_when_newer_than_the_approve(self):
+        """Round 8 (Jarvis 18:14): 'READ <PR> CHANGES text' (no sha8) blocks; older does not; another PR does not; an APPROVE without a head never counts."""
+        nohead = lambda mk, **k: dict(mk(**k), body="READ 7 CHANGES not the right fix")
+        for name, mk in self.SIGNERS.items():
+            fake = Fake(comments={7: [nohead(mk, at=AT + 10)]})
+            rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
+            self.assertEqual(len(fake.labels()), 0, name)
+            self.assertRegex(rep["lines"][0], r"not_ready", name)
+            fake = Fake(comments={7: [nohead(mk, at=AT - 10)]})
+            self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 1, name)
+            c = nohead(mk, at=AT + 10)
+            c["body"] = "READ 8 CHANGES text"      # another PR
+            self.assertEqual(len(self.go({"1": row(owner="owner-o")}, Fake(comments={7: [c]}), live=True)[1].labels()), 1, name)
+            cs = self.store()["comments"]      # the full store list
+            c = nohead(mk, at=AT + 50)
+            c["user"], c["id"] = (c["user"]["login"] if isinstance(c["user"], dict) else c["user"]), 3
+            cs[3] = c
+            self.assertEqual(len(self.tick4(self.store(cs))[1].labels()), 0, name)
+        fake = Fake(comments={7: [dict(self.SIGNERS["owner"](at=AT + 10), body="READ 7 APPROVE fine")]})
+        self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 1)
+        rep, _ = self.go({"1": row(owner="owner-o")}, Fake(comments={7: [dict(self.SIGNERS["owner"](at=AT + 10), body="READ 7 CHANGES")]}), live=True)
+        self.assertIn("a newer CHANGES comment (id None) after the record APPROVE", rep["lines"][0])      # bare verb, no text, no id on the comment
+
     def test_fetched_at_in_the_request_second_passes_and_one_second_earlier_is_refused(self):
         calls = []
         for v, n in ((1000, 1), ("1000", 1), (999, 0), ("999", 0)):
