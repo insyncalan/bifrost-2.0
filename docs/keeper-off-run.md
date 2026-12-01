@@ -1,4 +1,4 @@
-# keeper_off run sheet: steps A to D with `tools/keeper_off.py --run` (row 1825)
+# keeper_off run sheet: `tools/keeper_off.py` steps A to D (`--run`), E to H (`--go`), I (`--rollback`) (row 1825)
 
 Run sheet for the tool. The steps and their gates are in `docs/keeper-off-runbook.md`; this file only says what to type and what the tool prints.
 Every line below was read in `tools/keeper_off.py`, `tools/keeper_off_env.py`, `tools/make_rows.py` and `engine/bifrost/cutover.py` on origin/main (head e3210d9).
@@ -7,8 +7,9 @@ NOT CHECKED = not run here: the live tower crontab, the live ledger, the live NA
 ## What runs and what does not
 
 - `--run` runs steps A to D with the real adapters. Steps A, C, D only read. Step B writes one file and its md5 file under the state folder, never over an existing one.
-- Steps E to I (Keeper off, `--apply`, verifier, first checks, rollback) are needs Alan's go, not run by this runbook. The tool has no real adapter for them (`--go` and `--rollback` print a NOT CHECKED line and exit 2).
-- The record of the run is kept in memory only (`RealEnv.load_record` / `save_record`). A second `--run` starts again at step A: nothing is resumed from disk. Step B is safe to repeat with the same `--ts`: it finds its saved file, checks the md5 and says "already saved".
+- Steps E to I (Keeper off, `--apply`, verifier, first checks, rollback) need Alan's go, not run by this runbook. The tool has real adapters for them, used only with `--go "<text of Alan's word>"` (E to H) and `--rollback --go "<text>"` (I), both with `--ts N` (and `--expect N` for `--go`). Without `--go` nothing past step D runs, and the plan without any flag writes nothing. `--go` and `--rollback` REQUIRE `--kv` and REFUSE `--db` (the sqlite ledger is not used on a live apply): `keeper_off: REFUSED: --go and --rollback need --kv and do not take --db (the sqlite ledger is not used on a live apply); nothing was run.`, exit 2, nothing runs. The dry plan and `--run` still work with or without `--kv`.
+- The record of the run is a file `<state-dir>/keeper-off-record-<ts>.jsonl`: one JSON line `{"step","result"}` appended as each step finishes (the last line of a step wins). A re-run with the same `--ts`, also in a new process, skips the steps recorded `ok` and resumes at the first step not recorded ok; it prints `keeper_off: resuming after step X: steps recorded ok: ...` first. A record line that cannot be read stops the run: `keeper_off: NOT CHECKED: RecordUnreadable: record file unreadable: <path> (...)`, exit 2, nothing runs.
+- Step F is never run again once its record says `ok` or `already_applied`, or says `started` with no result (the process died inside the apply): that stops as `not_checked`, check the ledger by hand.
 - Times in the output are Dubai time (UTC+4), format `DD-MM HH:MM Dubai`.
 
 ## Before you start (hand steps, outside the tool)
@@ -124,27 +125,33 @@ Lines the tool prints with exit 2 (exact text):
 
 ```
 keeper_off: NOT CHECKED: the real adapters need --run with --expect N and --ts N; nothing was run.
-keeper_off: NOT CHECKED: the real adapters for --go and --rollback (steps E to I) are Alan's go and are not built; nothing was run.
+keeper_off: NOT CHECKED: --go needs the text of Alan's word, --expect N and --ts N; --rollback needs --go and --ts; nothing was run.
 ```
 
-The first is printed for `--run` without `--expect` or `--ts`; the second for `--go` or `--rollback`, and for `--expect` or `--ts` given without `--run`.
+The first is printed for `--run` without `--expect` or `--ts`, and for `--expect` or `--ts` given without `--run`; the second for `--go` or `--rollback` with an empty go text or a missing `--ts` (or `--expect` for `--go`).
 
-## Step E: Keeper off
+Exit codes of `--go`: 0 steps A to H all ok; 1 a step refused; 2 a step not_checked or already_applied, or a bad argument.
 
-needs Alan's go, not run by this runbook. Gate text: `docs/keeper-off-runbook.md` step E. In the tool: `--go "<text of Alan's word>"` exits 2, NOT CHECKED, nothing run.
+## Step E2 and step E: board stop, then Keeper off
+
+needs Alan's go, not run by this runbook. Order under `--go`: A to D, then the BOARD STOP (recorded as its own line `E2`), then E. The board stop saves the matching live crontab lines with their md5 BEFORE it comments them out (see Step I below). E2 `ok` and `already_applied` let E run; E2 `not_checked` (no match, a save file that differs, a failed write) stops the run before E, exit 2, the Keeper switch untouched. E also does not run unless the saved Keeper cron file (step B) and, when E2 is `ok`, the saved board file exist with a matching md5, and its own saved copy of the inside file matches its md5 before the inside file is changed: otherwise E is `not_checked` with the reason and nothing is changed. A retry of E (inside file already `enabled:false`) reuses the first saved file that is not off; with none, E is `not_checked` `inside file already off and no saved original: nothing changed`; rollback refuses a saved file that is off (`saved inside file <path> is already off: nothing put back`).
+
+Step E: Gate text: `docs/keeper-off-runbook.md` step E. In the tool (`--go`): saves `dume-keeper-inside.json` (file + md5, new names, never overwritten), writes it back with `enabled` false (atomic replace), reads `ps -eo args` for `keeper.py`, reads the mtime of `<state-dir>/keeper-state.json` twice, 60 seconds apart. ok needs enabled false, no `keeper.py` in ps, both mtimes equal.
 
 ## Step F: cutover --apply
 
-needs Alan's go, not run by this runbook. Once only; a second apply is refused by the cutover (exit 2, "already has events"). `--go` exits 2, nothing run.
+needs Alan's go, not run by this runbook. Once only: `bifrost.cutover ... --apply` (with `--db`, or `--kv` when given). A refusal "already has events" is recorded `already_applied` and never retried; the record file makes that hold after a restart.
 
 ## Step G: ledger_verify.py, I18 and I21 retired
 
-needs Alan's go, not run by this runbook. Tower code, not in this repo. `--go` exits 2, nothing run.
+needs Alan's go, not run by this runbook. Tower code, not in this repo: how I18 and I21 are retired is a hand step. The tool needs the file `<state-dir>/ledger-verify-retired.txt` (made by hand after the retirement); without it step G is `not_checked`. It then runs `python3 ~/wo/ledger_verify.py`; exit not 0 is `not_checked` with the invariant ids found on lines that say fail. `run_verifier` is a guess (runs python3 ~/wo/ledger_verify.py, non-zero exit = failing); to be checked by a person.
+
+After the verifier runs clean, step G also calls the Keeper-state retire (informational: it is written into the G record as `keeper state: ...` and never blocks H). With `--keeper-state PATH` (inside the state folder; without it the words are `no keeper state path given`): the file is copied to `<state-dir>/keeper-state-saved-<ts>.json` with `.md5` (never overwritten), then renamed to `<PATH>.retired-<ts>` (never deleted); a re-run finds it renamed and says `already renamed`. The three KV keys `_keeper_reads`, `_keeper_prs`, `_keeper_meta` are read (the live KV, read only) and each value saved to `<state-dir>/keeper-kv-<key>-<ts>.json` with `.md5`; they are NOT removed, so the part is always `not_checked` with the words `KV keys saved, not removed: a real KV delete waits for Alan's word at cutover`. `--rollback` renames the retired file back only if its md5 matches the saved copy.
 
 ## Step H: first checks
 
-needs Alan's go, not run by this runbook: drift check, one shadow_daily, one test ticket moved one stage. `--go` exits 2, nothing run.
+needs Alan's go, not run by this runbook: drift check (`tools/drift_daily.py --kv`, exit 0 = not_checked empty), one shadow_daily (`tools/shadow_daily.py --kv`), one test ticket moved one stage. The test ticket is moved with `python3 -m bifrost.back_move --db <db> --ts TS --ticket ID --to <stage> --apply` (cwd `engine/`, never run against anything real by the tests); the ledger stage is read before and after (`ledger.load_state`), ok needs after = before + 1. Args: `--test-ticket ID` (a hand-made TEST ticket; without it step H is `not_checked`: `no test ticket given`), `--test-to STAGE` (default: next stage), `--bodies FILE` (back_move bodies file, needed for a ticket at stage 0). A refusal, exit not 0 or no output is `not_checked`, never ok. Under `--kv` (always, with `--go`) the move is `python3 -m bifrost.back_move --kv --ticket ID --to <stage> --apply` (no `--db`, no `--ts`, no `--bodies`; back_move has its own `--kv` mode) and the stage before and after is read from the KV (`kv_ledger.engine_view` of the stored row); a stage that cannot be read as a number, a back_move exit not 0 or no output is `not_checked`, never ok.
 
 ## Step I: rollback
 
-needs Alan's go, not run by this runbook. Rollback is not implemented in the real adapters: `--rollback` exits 2 with the NOT CHECKED line above and runs nothing. The hand rollback is in `docs/keeper-off-runbook.md` step I: put the saved cron line (the step B file) back, stop the engine board writes, cutover events stay in the ledger.
+needs Alan's go, not run by this runbook. `--rollback --go "<text>" --kv --ts TS`: ok ONLY when all three hold: (1) the saved board lines were put back (md5 matched) OR the go record says the board stop was `already_applied` (words: `no board line was paused by the go: nothing to put back`), (2) `dume-keeper-inside.json` was restored from the copy step E saved (md5 checked, written back, read back; words `keeper switch put back from <file> (md5 <md5>)`; no E copy in the record: `keeper switch: no saved copy of the inside file in the record: not checked`), (3) the Keeper cron line is back. Anything not restored keeps step I `not_checked`. A saved file whose md5 does not match: nothing is put back at all. Checks the saved file (step B) against its md5, then appends the saved cron lines the live crontab lacks (one restore: the Keeper lines and, if an EARLIER board stop saved `<state-dir>/board-cron-<ts>.txt` with its `.md5`, those board lines) (the live crontab is saved to a new file first; nothing is removed). Stopping the board writes (`--board-cron-pattern REGEX`, default `board_autofix\.py|board_cleanup\.py|ledger\.py publish`; board_poller and board_releases_refresh are not matched): reads the live crontab, saves the matching live lines to `<state-dir>/board-cron-<ts>.txt` with `.md5` beside it (never overwritten), writes the crontab back with them prefixed `#PAUSED-<DD-MM>-board `. Result: `ok` (lines paused); `already_applied` (every matching line is already commented out); `not_checked` (no line matches at all, commented or not, a save file that differs, a failed crontab write): in that case step I is recorded `not_checked` with that sentence, never ok. In `--rollback` the saved board lines go back through the same restore as the Keeper lines, only if their md5 still matches. The rollback NEVER calls the board stop and never pauses a line: it only puts back lines an earlier stop saved. With no saved board file the board part is `not_checked` (`board: no saved board file: nothing touched`), the crontab is not changed for the board, and the Keeper line is still put back; a saved board file whose md5 does not match: `saved board file <path> does not match its md5: nothing put back`, nothing is put back at all. Nothing in the tool calls the board stop; it is an adapter for a hand run.
