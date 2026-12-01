@@ -1,11 +1,17 @@
 """G11 heartbeat, piece 1: the JOBS entries of the scheduled ticks, the unscheduled list, the run wrapper in each watched tick tool, and the missed list."""
+import fcntl
+import io
 import os
 import re
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from bifrost import heartbeat, heartbeat_notify
+from bifrost import heartbeat, heartbeat_notify, notifier
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+import heartbeat_tick  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEDULED = {"merge_tick_run": 3600, "cut_run": 43200, "rework_tick": 600, "feed_events": 60}
@@ -124,6 +130,200 @@ class RunWrapper(unittest.TestCase):
                 heartbeat.run("rework_tick", main, path, clock=lambda: T0)
             self.assertEqual(cm.exception.code, code)
             self.assertEqual(heartbeat.read(path), [{"job": "rework_tick", "ts": T0, "result": result}])
+
+
+DAY1 = 1_700_000_000                 # 2023-11-14 22:13:20 UTC = 02:13 on 15-11 in Dubai
+DAY2 = DAY1 + 86400
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = Path(d.name)
+        self.beats = self.dir / "beats.jsonl"
+        self.outbox = self.dir / "outbox.db"
+        self.sent = []
+        self.jobs = {"rework_tick": 600, "merge_tick_run": 3600}
+
+    def sender(self, to, text, key):
+        self.sent.append((to, text, key))
+
+    def silent(self, *names, at=None):
+        for n in names:
+            heartbeat.write(self.beats, n, (at or DAY1) - 100_000, "ok")
+
+    def rows(self):
+        con = notifier.open_outbox(str(self.outbox))
+        try:
+            return con.execute("SELECT count(*) FROM outbox").fetchone()[0]
+        finally:
+            con.close()
+
+    def run_tool(self, *argv, sender=None, now=DAY1, **kw):
+        out = []
+        rc = heartbeat_tick.main(list(argv), now=now, sender=sender, out=out.append, **kw)
+        return rc, out
+
+
+class Live(Base):
+    def test_live_sends_one_note_to_the_lead_per_missed_job(self):
+        self.silent("rework_tick", "merge_tick_run")
+        con = notifier.open_outbox(str(self.outbox))
+        r = heartbeat_notify.send_missed("by 18:00", DAY1, self.beats, jobs=self.jobs, con=con, sender=self.sender, dry=False)
+        con.close()
+        self.assertEqual(sorted(r["sent"]), ["merge_tick_run", "rework_tick"])
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual({t for t, _, _ in self.sent}, {notifier.ESCALATE_TO[0]})
+        self.assertEqual(heartbeat_notify.LEAD, notifier.ESCALATE_TO[0])
+        for job in self.jobs:
+            self.assertEqual(sum(job in text for _, text, _ in self.sent), 1)
+        self.assertTrue(all("by 18:00" in text for _, text, _ in self.sent))
+
+    def test_live_without_con_or_sender_raises(self):
+        self.silent("rework_tick")
+        con = notifier.open_outbox(str(self.outbox))
+        self.addCleanup(con.close)
+        with self.assertRaises(ValueError):
+            heartbeat_notify.send_missed("d", DAY1, self.beats, jobs=self.jobs, con=None, sender=self.sender, dry=False)
+        with self.assertRaises(ValueError):
+            heartbeat_notify.send_missed("d", DAY1, self.beats, jobs=self.jobs, con=con, sender=None, dry=False)
+        for dry in (True, False):
+            with self.assertRaises(ValueError):
+                heartbeat_notify.send_missed("  ", DAY1, self.beats, jobs=self.jobs, con=con, sender=self.sender, dry=dry)
+        self.assertEqual(self.sent, [])
+
+    def test_cli_refuses_live_without_sender_outbox_or_deadline(self):
+        self.silent("rework_tick")
+        base = ["--file", str(self.beats)]
+        for argv, snd in ((base + ["--live", "--outbox", str(self.outbox), "--deadline", "d"], None),
+                          (base + ["--live", "--deadline", "d"], self.sender),
+                          (base + ["--live", "--outbox", str(self.outbox)], self.sender)):
+            rc, out = self.run_tool(*argv, sender=snd)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("REFUSED: --live needs a sender, --outbox and --deadline", out)
+        self.assertEqual(self.sent, [])
+        self.assertFalse(self.outbox.exists())
+
+    def test_cli_live_with_all_three_sends_and_exits_1(self):
+        self.silent("rework_tick")
+        rc, out = self.run_tool("--file", str(self.beats), "--live", "--outbox", str(self.outbox), "--deadline", "d", sender=self.sender)
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("heartbeat tick missed=1 not_checked=%d sent=1" % len(set(heartbeat.JOBS) - {"rework_tick"} | set(heartbeat.UNSCHEDULED)), out)
+
+
+class Dedupe(Base):
+    def test_one_note_per_job_per_dubai_day(self):
+        self.silent("rework_tick", "merge_tick_run")
+        con = notifier.open_outbox(str(self.outbox))
+        self.addCleanup(con.close)
+        go = lambda now: heartbeat_notify.send_missed("d", now, self.beats, jobs=self.jobs, con=con, sender=self.sender, dry=False)
+        self.assertEqual(len(go(DAY1)["sent"]), 2)
+        again = go(DAY1 + 60)
+        self.assertEqual(again["sent"], [])
+        self.assertEqual(set(again["status"].values()), {"duplicate"})
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(len(go(DAY2)["sent"]), 2)              # the next Dubai day
+        self.assertEqual(len(self.sent), 4)
+        d = heartbeat_notify.notifier._day
+        self.assertNotEqual(d(DAY1), d(DAY2))
+        heartbeat.write(self.beats, "rework_tick", DAY2 + 1, "ok")      # a newer beat clears one job
+        self.assertEqual([m["job"] for m in heartbeat_notify.missed(self.beats, DAY2 + 2, self.jobs)], ["merge_tick_run"])
+
+
+class Dry(Base):
+    def test_dry_sends_nothing_and_writes_no_outbox_row(self):
+        self.silent("rework_tick")
+        con = notifier.open_outbox(str(self.outbox))
+        r = heartbeat_notify.send_missed("d", DAY1, self.beats, jobs=self.jobs)
+        self.assertEqual(r["sent"], [])
+        self.assertEqual(len(r["messages"]), 1)
+        self.assertEqual(r["messages"][0][0], heartbeat_notify.LEAD)
+        r = heartbeat_notify.send_missed("d", DAY1, self.beats, jobs=self.jobs, con=con, sender=self.sender)
+        self.assertEqual((r["sent"], self.sent), ([], []))
+        self.assertEqual(con.execute("SELECT count(*) FROM outbox").fetchone()[0], 0)
+        con.close()
+        rc, out = self.run_tool("--file", str(self.beats), "--outbox", str(self.outbox), sender=self.sender)
+        self.assertEqual((rc, self.sent, self.rows()), (2, [], 0))      # missed, and the unscheduled ticks are NOT CHECKED: 2 wins
+        self.assertTrue(any(x.startswith("would send to %s: heartbeat missing: rework_tick" % heartbeat_notify.LEAD) for x in out))
+
+    def test_print_cron_prints_a_dry_line_and_writes_nothing(self):
+        before = sorted(os.listdir(self.dir))
+        rc, out = self.run_tool("--print-cron", "--file", str(self.beats), "--outbox", str(self.outbox))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(out), 2)
+        self.assertTrue(out[0].startswith("#"))
+        self.assertTrue(out[1].startswith("*/10 * * * * flock -n "))
+        self.assertIn(str(self.beats), out[1])
+        self.assertIn(str(self.outbox), out[1])
+        self.assertNotIn("--live", "\n".join(out))
+        self.assertNotIn(str(self.beats) + ".lock", out[1].split("flock -n ")[1].split()[0])      # the cron lock is not the tool's own lock
+        self.assertEqual(sorted(os.listdir(self.dir)), before)
+        rc, out = self.run_tool("--print-cron", "--file", str(self.beats))
+        self.assertEqual(rc, 2)
+
+    def test_no_network_no_new_store_in_the_module(self):
+        for f in (ROOT / "engine" / "bifrost" / "heartbeat_notify.py", ROOT / "tools" / "heartbeat_tick.py"):
+            src = f.read_text()
+            for bad in ("sqlite3", "socket", "urllib", "FakeKV", "requests", "http.client"):
+                self.assertNotIn(bad, src, "%s in %s" % (bad, f.name))
+
+
+class Unknown(Base):
+    def test_no_file_no_beat_and_unscheduled_are_not_checked(self):
+        lines = heartbeat_notify.not_checked(self.beats, now=DAY1)
+        self.assertIn("NOT CHECKED: rework_tick: no beat file", lines)
+        for j in heartbeat.UNSCHEDULED:
+            self.assertIn("NOT CHECKED: %s: no schedule" % j, lines)
+        self.assertEqual(heartbeat_notify.missed(self.beats, DAY1), [])
+        heartbeat.write(self.beats, "feed_events", DAY1, "ok")
+        lines = heartbeat_notify.not_checked(self.beats, now=DAY1)
+        self.assertIn("NOT CHECKED: rework_tick: no beat ever", lines)
+        self.assertFalse(any(x.startswith("NOT CHECKED: feed_events") for x in lines))
+        self.assertFalse(any("alive" in x or x.endswith(" ok") for x in lines))
+
+    def test_unreadable_beat_file_and_a_bad_ts_are_not_checked_exit_2(self):
+        rc, out = self.run_tool("--file", str(self.dir))
+        self.assertEqual(rc, 2)
+        self.assertTrue(any(x.startswith("NOT CHECKED: rework_tick: beat file unreadable") for x in out))
+        for bad in ('{"job": "rework_tick", "ts": "x", "result": "ok"}', '{"job": "rework_tick", "ts": null, "result": "ok"}', '{"job": "rework_tick", "result": "ok"}'):
+            self.beats.write_text(bad + "\n")
+            with self.assertRaises(heartbeat_notify.BeatsUnreadable):
+                heartbeat_notify.missed(self.beats, DAY1)
+            rc, out = self.run_tool("--file", str(self.beats))
+            self.assertEqual(rc, 2, bad)
+            self.assertTrue(any("beat unreadable" in x for x in out), bad)
+            self.assertFalse(any(x.startswith("missed:") for x in out))
+
+    def test_cli_exit_codes_and_the_lock(self):
+        full = {j: DAY1 for j in list(heartbeat.JOBS)}
+        for j in full:
+            heartbeat.write(self.beats, j, DAY1 - 10, "ok")
+        rc, out = self.run_tool("--file", str(self.beats))
+        self.assertEqual(rc, 2)                                      # the six unscheduled ticks are always NOT CHECKED
+        self.assertIn("heartbeat tick missed=0 not_checked=6 sent=0", out)
+        self.silent("rework_tick")
+        self.assertEqual(self.run_tool("--file", str(self.beats))[0], 2)      # 2 wins over 1
+        small = {"rework_tick": 600}                                 # a table with no unscheduled tick: 0 and 1 are reachable
+        heartbeat.write(self.beats, "rework_tick", DAY1 - 10, "ok")
+        self.assertEqual(self.run_tool("--file", str(self.beats), jobs=small, unscheduled=())[0], 0)
+        self.assertEqual(self.run_tool("--file", str(self.beats), jobs=small, unscheduled=(), now=DAY1 + 5000)[0], 1)
+        self.assertEqual(self.run_tool("--file", str(self.beats), jobs=small, unscheduled=("x",), now=DAY1 + 5000)[0], 2)
+        with open(str(self.beats) + ".lock", "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            rc, out = self.run_tool("--file", str(self.beats))
+        self.assertEqual((rc, out), (0, ["heartbeat-tick busy: another run holds the lock, nothing done"]))
+        Path(str(self.beats) + ".off").write_text("")
+        rc, out = self.run_tool("--file", str(self.beats))
+        self.assertEqual((rc, out), (0, ["heartbeat-tick is off: the file %s.off exists, nothing done" % self.beats]))
+
+
+class Gate(unittest.TestCase):
+    def test_missed_exit_1_when_only_missed(self):
+        # a job set with nothing unscheduled cannot be built from the real table, so the pure counts are used
+        r = heartbeat_tick.exit_code(1, 0)
+        self.assertEqual((heartbeat_tick.exit_code(0, 0), r, heartbeat_tick.exit_code(1, 1), heartbeat_tick.exit_code(0, 3)), (0, 1, 2, 2))
 
 
 if __name__ == "__main__":
