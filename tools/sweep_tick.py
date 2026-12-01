@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""sweep_tick: the one hourly entry that calls the sweep runner (G11, row 1915). It opens the KV ledger, loads engine/rules/sweep.json, builds the tickets from the rows and calls sweep_runner.run once, for every ticket in scope.
+
+    python3 tools/sweep_tick.py --state-dir DIR [--apply --state FILE]
+    python3 tools/sweep_tick.py --print-cron --state-dir DIR [--python PATH] [--logs-dir DIR] [--checkout DIR]
+
+DRY (shadow) by default: run(live=False), no writer, nothing written; one line per ticket and a last line
+    sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True
+A fact this tool cannot read is None and is listed NOT CHECKED, never a pass: the KV row has no event log, so the stage clocks of stages 1 to 5 are NOT CHECKED; only stage 0 counts, from the row field `entered` when it is a whole number. Every gather and verify here returns None until a reader exists (each is its own row).
+The rework row is made "4R" from sub_state; a row with a truthy closed_by_hand is skipped by the runner. A gather or verify that raises skips that ticket only. `events` ({ticket: [{event, ts}]}) is the one place a stage clock can come from; the command line has no events source yet, so main gets none.
+LIVE needs --apply AND --state FILE (a json file of the keys already written). Writes go only through guard.write of the one opened ledger, once per key ticket:hour:kind:value; ALLOWED lists the writes that may happen, an item it does not cover is listed NOT CHECKED and not written (ALLOWED ships empty).
+KILL SWITCH: the file STATE/sweep-tick.off or the env BIFROST_SWEEP_OFF=1 forces dry for that run even with --apply.
+LOCK: a non-blocking flock on STATE/sweep-tick.lock; a held lock = one line, exit 0, the KV is not opened.
+Exit 0 = swept (or lock held, or nothing in scope), 1 = REFUSED before anything ran (bad arguments, --state-dir not a folder, --state not a json object), 2 = anything NOT CHECKED (KV not reachable, an unread gather, a missing clock, a failed write). No fallback store: an unreachable KV is exit 2.
+--print-cron prints two lines and writes nothing; the line never carries --apply or --state.
+LIMIT: not run against the live KV; the tower python, crontab and timezone are NOT CHECKED."""
+import argparse
+import fcntl
+import json
+import os
+import shlex
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+from bifrost import kv_ledger, sweep_runner  # noqa: E402
+
+CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
+ALLOWED = frozenset()      # writes the live run may make, as "act:<name>", "log:<name>"; a "fail" item is never written
+KILL_ENV = "BIFROST_SWEEP_OFF"
+
+
+def tickets_from_rows(rows, events=None, closed=()):
+    """PURE. ({ticket: sweep ticket dict}, [NOT CHECKED line]) from {ticket: KV row}. stage = the engine stage, "4R" for sub_state rework; events = {ticket: [{event, ts}]} (none = no stage clock); entered = the row field of that name when a whole number; closed_by_hand = in `closed` or truthy on the row."""
+    out, notes = {}, []
+    for t in sorted(rows, key=lambda x: (len(x), x)):
+        r = rows[t]
+        if not isinstance(r, dict):
+            continue
+        try:
+            st = kv_ledger.row_engine_stage(r, t)[0]
+        except kv_ledger.NotChecked as e:
+            notes.append("NOT CHECKED: %s" % e)
+            continue
+        if r.get("sub_state") == "rework":
+            st = "4R"
+        ent = r.get("entered")
+        out[t] = {"stage": st, "events": list((events or {}).get(t, [])), "entered": ent if isinstance(ent, int) and not isinstance(ent, bool) else None,
+                  "closed_by_hand": bool(r.get("closed_by_hand")) or t in closed}
+    return out, notes
+
+
+def cron_lines(a):
+    """-> [comment with the one-time mkdir, the hourly line]."""
+    logs = a.logs_dir or os.path.join(a.state_dir, "logs")
+    return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs), cron_line(a, logs)]
+
+
+def cron_line(a, logs=None):
+    logs = logs or a.logs_dir or os.path.join(a.state_dir, "logs")
+    tool = os.path.join(a.checkout or os.path.dirname(HERE), "tools", "sweep_tick.py")
+    cmd = "%s %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.state_dir))
+    return "%d * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(os.path.join(a.state_dir, "sweep-tick.cron.lock")), cmd, shlex.quote(os.path.join(logs, "sweep-tick.out")))
+
+
+def lock(state_dir):
+    """-> the open lock file with the flock held, or None when another run holds it."""
+    f = open(os.path.join(state_dir, "sweep-tick.lock"), "a")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
+def item_key(w, hour):
+    for kind in ("act", "log", "fail"):
+        if kind in w:
+            v = w[kind]
+            if kind == "fail" and isinstance(v, dict):
+                v = v.get("event") or v.get("job")
+            return kind, str(v), "%s:%s:%s" % (w["ticket"], hour, v)
+    return None, None, None
+
+
+class Writer:
+    """The only write path: guard.write of the one opened ledger. Once per key (the state file); an item ALLOWED does not cover raises, and the runner lists it NOT CHECKED."""
+    def __init__(self, kv, state_path, hours, allowed=None):
+        self.kv, self.path, self.hours = kv, state_path, hours
+        self.allowed = ALLOWED if allowed is None else allowed
+        with open(state_path) as f:
+            self.done = json.load(f)
+        self.count = 0
+
+    def write(self, w):
+        kind, val, key = item_key(w, self.hours.get(w["ticket"]))
+        if kind is None or kind == "fail" or "%s:%s" % (kind, val) not in self.allowed:
+            raise ValueError("not an allowed write")
+        if key in self.done:
+            return
+        got = self.kv.get(w["ticket"])
+        if got is None:
+            raise ValueError("no row")
+        new = dict(got[0])
+        new["sweep"] = {"kind": kind, "name": val, "hour": self.hours.get(w["ticket"])}
+        self.kv._run(self.kv.guard.write(self.kv.b, str(w["ticket"]), new, by=self.kv.by, cmd="sweep-tick " + key, mode="update", last=got[1], old=got[0], reason="sweep tick " + key, log_path=self.kv.log_path))
+        self.done[key] = True
+        self.count += 1
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(self.done, f, sort_keys=True)
+        os.replace(tmp, self.path)
+
+
+def line_of(it):
+    if it["rung"] is None:
+        return "sweep %s stage %s hour %s waiting" % (it["ticket"], it["stage"], it["hour"])
+    return "sweep %s stage %s hour %s rung %s %s" % (it["ticket"], it["stage"], it["hour"], it["rung"]["gather"], it["result"])
+
+
+def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, env=None, events=None):
+    env = os.environ if env is None else env
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--state-dir", required=True)
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--state")
+    ap.add_argument("--print-cron", action="store_true")
+    ap.add_argument("--python", default="python3")
+    ap.add_argument("--logs-dir")
+    ap.add_argument("--checkout")
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return 1
+    if a.print_cron:
+        for ln in cron_lines(a):
+            out(ln)
+        return 0
+    sd = a.state_dir
+    if not os.path.isdir(sd):
+        out("REFUSED: --state-dir %s is not a folder" % sd)
+        return 1
+    if a.state is not None:
+        try:
+            with open(a.state) as f:
+                ok = isinstance(json.load(f), dict)
+        except FileNotFoundError:
+            ok = None
+        except (OSError, ValueError):
+            ok = False
+        if ok is False:
+            out("REFUSED: --state %s is not a json object file" % a.state)
+            return 1
+        if ok is None and a.apply:
+            if not os.path.isdir(os.path.dirname(os.path.abspath(a.state))):
+                out("REFUSED: --state %s is not in a folder" % a.state)
+                return 1
+            with open(a.state, "w") as f:
+                f.write("{}")
+    if a.apply and a.state is None:
+        out("NOT CHECKED: --apply needs --state")
+        return 2
+    lk = lock(sd)
+    if lk is None:
+        out("sweep-tick busy: another run holds the lock, nothing done")
+        return 0
+    try:
+        return _run(a, opener, gather, verify, now, out, env, events)
+    finally:
+        lk.close()
+
+
+def _run(a, opener, gather, verify, now, out, env, events):
+    live = a.apply
+    if live and (os.path.exists(os.path.join(a.state_dir, "sweep-tick.off")) or env.get(KILL_ENV) == "1"):
+        out("sweep tick: kill switch set, dry")
+        live = False
+    kv = (opener or kv_ledger.cli_open)("sweep-tick")
+    if kv is None:
+        return 2
+    try:
+        try:
+            rows = kv.rows()
+        except kv_ledger.NotChecked as e:
+            out(str(e))
+            return 2
+        rc = 0
+        for ln in kv.failed_lines():
+            out(ln)
+            rc = 2
+        tickets, notes = tickets_from_rows(rows, events)
+        for ln in notes:
+            out(ln)
+            rc = 2
+        t_now = int(time.time()) if now is None else now
+        sw = sweep_runner.load()
+        raised = []
+
+        def safe(fn, what, *args):
+            try:
+                return fn(*args)
+            except Exception as e:      # noqa: BLE001  (one bad ticket skips that ticket, not the run)
+                raised.append("NOT CHECKED: ticket %s: %s raised %s" % (args[1], what, type(e).__name__))
+                return None
+        g = gather or (lambda name, t: None)
+        v = verify or (lambda name, t, d: None)
+        wr = None
+        if live:
+            hours = {t: sweep_runner.hour_of(sw, d, t_now) for t, d in tickets.items()}
+            wr = Writer(kv, a.state, hours)
+        rep = sweep_runner.run(tickets, t_now, lambda n, t: safe(g, "gather", n, t), (lambda n, t, d: safe(v, "verify", n, t, d)), sweep=sw, writer=wr, live=live)
+        for it in rep["items"]:
+            out(line_of(it))
+        for ln in raised:
+            out(ln)
+        for n in rep["not_checked"]:
+            out("NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]))
+        its = rep["items"]
+        res = [i["result"] for i in its if i["rung"] is not None]
+        out("sweep tick visits=%d waiting=%d pass=%d fail=%d not_checked=%d would_write=%d shadow=%s" % (
+            len(rep["visits"]), sum(1 for i in its if i["rung"] is None), res.count("pass"), res.count("fail"), len(rep["not_checked"]) + len(notes), len(rep["writes"]), rep["shadow"]))
+        return 2 if rep["not_checked"] or rc else 0
+    finally:
+        kv.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

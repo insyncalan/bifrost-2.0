@@ -1,0 +1,262 @@
+"""G11 row 1915: tools/sweep_tick.py, the caller of the sweep runner: dry by default, live only with --apply --state through guard.write, one lock, a kill switch, exit codes 0/1/2."""
+import asyncio
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "engine"))
+import sweep_tick  # noqa: E402
+from bifrost import kv_ledger, sweep_runner  # noqa: E402
+
+NOW = 1000000
+H = 3600
+
+
+class Guard:
+    def __init__(self):
+        self.calls = []
+
+    async def write(self, bucket, key, new, **kw):
+        self.calls.append((key, new, kw))
+        return 2
+
+
+class Stub:
+    """A stand-in for the opened KVLedger: rows, get, _run, guard, close."""
+    def __init__(self, rows):
+        self.r, self.guard, self.b, self.by, self.log_path = rows, Guard(), object(), "sweep-tick", None
+        self.opened_closed = 0
+        self.failed = {}
+
+    def rows(self):
+        return self.r
+
+    def failed_lines(self):
+        return []
+
+    def get(self, t):
+        return (self.r[t], 1) if t in self.r else None
+
+    def _run(self, coro):
+        return asyncio.run(coro)
+
+    def close(self):
+        self.opened_closed += 1
+
+
+def row(stage, **kw):
+    return {"stage": stage, "title": "t", **kw}
+
+
+def read(name, ticket):
+    return {"x": 1}
+
+
+def good(name, ticket, data):
+    return True
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.sd = self.td.name
+        self.addCleanup(self.td.cleanup)
+        self.lines = []
+
+    def go(self, rows, *args, kv=None, **kw):
+        self.kv = kv or Stub(rows)
+        kw.setdefault("now", NOW)
+        kw.setdefault("env", {})
+        return sweep_tick.main(["--state-dir", self.sd, *args], opener=lambda by: self.kv, out=self.lines.append, **kw)
+
+
+class Dry(Base):
+    def test_dry_run_prints_one_line_per_ticket_and_writes_nothing(self):
+        rows = {"1": row(0, entered=NOW - 2 * H), "2": row(1, entered=NOW)}
+        rc = self.go(rows, gather=read, verify=good, events={"2": [{"event": "READY_CHECK_PASSED", "ts": NOW - H}]})
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.lines[0], "sweep 1 stage 0 hour 2 rung intake_check pass")
+        self.assertEqual(self.lines[1], "sweep 2 stage 1 hour 1 rung intake_check pass")
+        self.assertEqual(self.lines[-1], "sweep tick visits=2 waiting=0 pass=2 fail=0 not_checked=0 would_write=0 shadow=True")
+        self.assertEqual(len(self.lines), 3)
+        self.assertEqual(self.kv.guard.calls, [])
+        self.assertEqual(os.listdir(self.sd), ["sweep-tick.lock"])
+        self.assertEqual(self.kv.opened_closed, 1)
+
+    def test_unread_gather_and_missing_clock_are_not_checked_never_pass(self):
+        rows = {"1": row(0, entered=NOW), "2": row(2), "3": row(3, sub_state="rework"), "4": row(1, closed_by_hand=True), "5": row(9)}
+        rc = self.go(rows)
+        self.assertEqual(rc, 2)
+        text = "\n".join(self.lines)
+        self.assertNotIn(" pass\n", text + "\n")
+        self.assertIn("pass=0 fail=0", text)
+        self.assertIn("sweep 1 stage 0 hour 0 rung intake_check not checked", text)
+        self.assertIn("NOT CHECKED: ticket 1: gather intake_check was not read", text)
+        self.assertIn("NOT CHECKED: ticket 2: no stage clock start for stage 2", text)
+        self.assertIn("NOT CHECKED: ticket 3: no stage clock start for stage 4R", text)       # rework made 4R
+        self.assertNotIn("ticket 4", text)                                                      # closed by hand: skipped
+        self.assertIn("NOT CHECKED: ticket 5: KV stage 9", text)                               # outside the rules
+        t, notes = sweep_tick.tickets_from_rows({"3": row(3, sub_state="rework"), "4": row(1, closed_by_hand=True)}, None, {"7"})
+        self.assertEqual((t["3"]["stage"], t["3"]["events"], t["3"]["entered"], t["4"]["closed_by_hand"], notes), ("4R", [], None, True, []))
+        self.assertTrue(sweep_tick.tickets_from_rows({"7": row(1)}, None, {"7"})[0]["7"]["closed_by_hand"])
+        self.assertEqual(self.kv.guard.calls, [])
+
+    def test_runner_and_rules_unchanged_and_doc_exists(self):
+        env = dict(os.environ, GIT_CONFIG_COUNT="0")
+        for f in ("engine/bifrost/sweep_runner.py", "engine/rules/sweep.json", "engine/tests/test_p2_sweep_runner.py"):
+            r = subprocess.run(["git", "diff", "--quiet", "origin/main", "--", f], cwd=ROOT, env=env)
+            self.assertIn(r.returncode, (0, 1))
+            if r.returncode == 128 or not (ROOT / ".git").exists():
+                continue
+            self.assertEqual(r.returncode, 0, f)
+        doc = (ROOT / "docs" / "sweep-tick-install.md").read_text()
+        for word in ("What one run does", "State folder", "Install", "Shadow phase", "live command", "Exit codes", "NOT CHECKED"):
+            self.assertIn(word, doc)
+        self.assertEqual(len(sweep_runner.load()["rungs"]) > 0 and 1, 1)
+
+
+class Apply(Base):
+    rows = {"1": row(2, entered=None), "2": row(2)}
+    ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW}], "2": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW}]}
+
+    def test_apply_needs_state_and_writes_only_through_guard_once(self):
+        rc = self.go(self.rows, "--apply", gather=read, verify=good, events=self.ev)
+        self.assertEqual((rc, self.lines, self.kv.guard.calls), (2, ["NOT CHECKED: --apply needs --state"], []))
+        st = os.path.join(self.sd, "state.json")
+        self.lines.clear()
+        old = sweep_tick.ALLOWED
+        sweep_tick.ALLOWED = frozenset({"act:baseline"})
+        self.addCleanup(setattr, sweep_tick, "ALLOWED", old)
+        rc = self.go(self.rows, "--apply", "--state", st, gather=read, verify=good, events=self.ev)
+        self.assertEqual(rc, 2)                                                                # the log item is not allowed: NOT CHECKED
+        self.assertEqual(sorted(c[0] for c in self.kv.guard.calls), ["1", "2"])                # one guard call per allowed write
+        self.assertEqual(self.kv.guard.calls[0][2]["mode"], "update")
+        self.assertTrue(any("not an allowed write" in ln for ln in self.lines))
+        self.assertIn("shadow=False", self.lines[-1])
+        self.assertEqual(sorted(json.loads(Path(st).read_text())), ["1:0:baseline", "2:0:baseline"])
+        n = len(self.kv.guard.calls)
+        self.go(None, "--apply", "--state", st, kv=self.kv, gather=read, verify=good, events=self.ev)
+        self.assertEqual(len(self.kv.guard.calls), n)                                           # the same key is not written again
+        w = sweep_tick.Writer(self.kv, st, {"1": 0}, allowed=frozenset())
+        with self.assertRaises(ValueError):
+            w.write({"ticket": "1", "act": "baseline"})
+        self.assertEqual(len(self.kv.guard.calls), n)
+
+    def test_kill_switch_forces_dry_even_with_apply(self):
+        st = os.path.join(self.sd, "state.json")
+        old = sweep_tick.ALLOWED
+        sweep_tick.ALLOWED = frozenset({"act:baseline"})
+        self.addCleanup(setattr, sweep_tick, "ALLOWED", old)
+        for how in ("file", "env"):
+            self.lines.clear()
+            env = {}
+            if how == "file":
+                Path(self.sd, "sweep-tick.off").write_text("")
+            else:
+                os.remove(os.path.join(self.sd, "sweep-tick.off"))
+                env = {"BIFROST_SWEEP_OFF": "1"}
+            rc = self.go(self.rows, "--apply", "--state", st, gather=read, verify=good, events=self.ev, env=env)
+            self.assertIn("sweep tick: kill switch set, dry", self.lines)
+            self.assertIn("shadow=True", self.lines[-1])
+            self.assertEqual((rc, self.kv.guard.calls), (0, []))
+
+
+class Lock(Base):
+    def test_a_held_lock_does_nothing_and_exits_0(self):
+        held = open(os.path.join(self.sd, "sweep-tick.lock"), "a")
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.addCleanup(held.close)
+        opened = []
+        rc = sweep_tick.main(["--state-dir", self.sd], opener=lambda by: opened.append(by), out=self.lines.append)
+        self.assertEqual((rc, opened, self.lines), (0, [], ["sweep-tick busy: another run holds the lock, nothing done"]))
+        held.close()
+        self.assertEqual(self.go({}), 0)
+
+
+class Cron(Base):
+    def test_print_cron_prints_two_lines_and_never_carries_apply(self):
+        opened = []
+        rc = sweep_tick.main(["--print-cron", "--state-dir", "/s", "--checkout", "/c", "--apply", "--state", "/s/x.json"], opener=lambda by: opened.append(by), out=self.lines.append)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(self.lines), 2)
+        self.assertEqual(self.lines[0], "# once, by hand, before installing the line below: mkdir -p /s/logs")
+        self.assertEqual(self.lines[1], "17 * * * * flock -n /s/sweep-tick.cron.lock python3 /c/tools/sweep_tick.py --state-dir /s >> /s/logs/sweep-tick.out 2>&1")
+        self.assertNotIn("--apply", self.lines[1])
+        self.assertNotIn("--state ", self.lines[1])
+        self.assertEqual((opened, os.listdir(self.sd)), ([], []))
+
+
+class Skip(Base):
+    def test_a_raising_gather_skips_that_ticket_not_the_run(self):
+        def g(name, ticket):
+            if ticket == "1":
+                raise RuntimeError("boom")
+            return {"x": 1}
+        rows = {"1": row(0, entered=NOW), "2": row(0, entered=NOW)}
+        rc = self.go(rows, gather=g, verify=good)
+        self.assertEqual(rc, 2)
+        self.assertIn("sweep 2 stage 0 hour 0 rung intake_check pass", self.lines)
+        self.assertIn("NOT CHECKED: ticket 1: gather raised RuntimeError", self.lines)
+        self.assertIn("sweep 1 stage 0 hour 0 rung intake_check not checked", self.lines)
+        self.lines.clear()
+        self.go(rows, gather=read, verify=lambda n, t, d: 1 / 0 if t == "1" else True)
+        self.assertIn("NOT CHECKED: ticket 1: verify raised ZeroDivisionError", self.lines)
+        self.assertIn("sweep 2 stage 0 hour 0 rung intake_check pass", self.lines)
+
+    def test_a_failing_guard_write_for_one_ticket_is_listed_and_the_other_is_written(self):
+        old = sweep_tick.ALLOWED
+        sweep_tick.ALLOWED = frozenset({"act:baseline", "log:BUILD_PROGRESS_MEASURED"})
+        self.addCleanup(setattr, sweep_tick, "ALLOWED", old)
+        kv = Stub({"1": row(2), "2": row(2)})
+        real = kv.guard.write
+
+        async def w(bucket, key, new, **kw):
+            if key == "1":
+                raise RuntimeError("refused")
+            return await real(bucket, key, new, **kw)
+        kv.guard.write = w
+        ev = {t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW}] for t in ("1", "2")}
+        rc = self.go(None, "--apply", "--state", os.path.join(self.sd, "s.json"), kv=kv, gather=read, verify=good, events=ev)
+        self.assertEqual(rc, 2)
+        self.assertTrue(any("ticket 1: write" in ln and "refused" in ln for ln in self.lines))
+        self.assertEqual([c[0] for c in kv.guard.calls], ["2", "2"])
+
+
+class Exit(Base):
+    def test_exit_codes_0_1_2(self):
+        self.assertEqual(self.go({}), 0)                                                       # nothing in scope
+        self.assertEqual(self.go({"1": row(0, entered=NOW)}, gather=read, verify=good), 0)
+        self.assertEqual(self.go({"1": row(0, entered=NOW)}), 2)                                # an unread gather
+        self.assertEqual(sweep_tick.main(["--state-dir", os.path.join(self.sd, "nope")], out=self.lines.append), 1)
+        self.assertEqual(sweep_tick.main([], out=self.lines.append), 1)
+        bad = os.path.join(self.sd, "bad.json")
+        Path(bad).write_text("[1]")
+        self.assertEqual(self.go({}, "--apply", "--state", bad), 1)
+        self.assertEqual(self.go({}, "--apply"), 2)
+        self.assertTrue(any(ln.startswith("REFUSED: --state-dir") for ln in self.lines))
+
+    def test_unreachable_kv_is_exit_2_with_no_fallback(self):
+        rc = sweep_tick.main(["--state-dir", self.sd], opener=lambda by: None, out=self.lines.append)
+        self.assertEqual((rc, self.lines), (2, []))
+        src = (ROOT / "tools" / "sweep_tick.py").read_text()
+        for word in ("sqlite", "FakeKV", "notifier", "dume", "urllib", "requests"):
+            self.assertNotIn(word, src.lower() if word.islower() else src)
+        self.assertEqual(sweep_tick.kv_ledger.cli_open.__name__, "cli_open")
+        old = kv_ledger.open_live
+
+        def nope(by, wo_dir=None):
+            raise kv_ledger.NotChecked("NOT CHECKED: live KV not reachable: x")
+        kv_ledger.open_live = nope
+        self.addCleanup(setattr, kv_ledger, "open_live", old)
+        self.assertEqual(sweep_tick.main(["--state-dir", self.sd], out=self.lines.append), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
