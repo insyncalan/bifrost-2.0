@@ -405,5 +405,9 @@ class BotLoginAsBuiltBy(unittest.TestCase):
         self.assertEqual(gh_facts._built_by_author({"built_by": ["Built by: Cap"]}), ("Cap", None))
         self.assertEqual(gh_facts._built_by_author({"built_by": ["Built by: insyncalan2"]}), ("insyncalan2", None))
 
+    def test_the_bot_list_equals_the_relay_list_of_live_gates(self):
+        from bifrost import live_gates
+        self.assertEqual({x.casefold() for x in gh_facts.BOT_LOGINS}, {x.casefold() for x in live_gates.RELAY_LOGINS})
+
 if __name__ == "__main__":
     unittest.main()
