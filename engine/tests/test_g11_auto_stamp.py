@@ -49,6 +49,18 @@ class Stamp(unittest.TestCase):
         self.assertEqual((j["ticket"], j["lead"], j["job"]), ("9", "lead-a", "make it compliant"))
         self.assertEqual(j["codes"], ["L2", "READY"])
 
+    def test_a_fail_writes_no_stamp(self):
+        d = decide(results(L2=False, READY=False))
+        self.assertEqual(d["stamps"], [])
+        self.assertTrue(d["jobs"])
+        self.assertEqual(d["jobs"][0]["codes"], ["L2", "READY"])
+        writes, sends = [], []
+        t = {"9": {"body": BODY, "lint": results(L2=False), "expected": CODES, "lead": "lead-a"}}
+        rep = auto_stamp.drive(t, live=True, write=writes.append, send=sends.append)
+        self.assertEqual(writes, [])
+        self.assertEqual(rep["written"], [])
+        self.assertEqual(len(sends), 1)
+
     def test_any_body_change_voids_the_stamp(self):
         st = decide()["stamps"][0]
         self.assertTrue(auto_stamp.stamp_valid(st, ready.five_items_hash(BODY)))
