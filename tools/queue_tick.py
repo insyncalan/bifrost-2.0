@@ -260,20 +260,39 @@ def _no_head_changes(body):
     return m.group(1) if m else None
 
 
+_CHG = re.compile(r"^READ (\d+)(?:[ \t]+\*{0,2}([0-9A-Fa-f]{7,40})\*{0,2})?[ \t]+CHANGES(?::|[ \t]|$)[:\s]*([^\n]*)$")      # tolerant sibling used for BLOCKING only: colon after CHANGES, head of 7 to 40 hex, bold head; an APPROVE never comes from here
+
+
+def _tolerant_changes(body):
+    """PURE. (pr text, head hex lower-cased or None, reader name or None) of a first line READ <PR> [head] CHANGES in the tolerant forms, else None. The reader is read as read_record.parse_read_line reads it."""
+    m = _CHG.match(body.strip().split("\n", 1)[0].rstrip()) if isinstance(body, str) else None
+    if not m:
+        return None
+    n = read_record.NAME.match(m.group(3))
+    return m.group(1), (m.group(2) or "").lower() or None, (n.group(1).strip() if n else None) or None
+
+
 def _newer_changes(row, comments, head):
-    """PURE. (True, comment id) of the first comment whose first line is a READ CHANGES line (parse_read_line: any reader name, none, the owner, a relay or [bot] name, the PR author, the shared login) on this PR AND on this head (its sha8 equals the first 8 characters of `head`, case-folded) OR naming NO head ('READ <PR> CHANGES ...', _no_head_changes; Jarvis 18:14); a CHANGES that names another head is a read of that head and does not block this one and whose time is not before the record APPROVE's `at` (equal time: CHANGES wins, as in live_gates); a time that cannot be read, or a record `at` that cannot be read, also blocks (the order is not known). 17:59 ruling: ANY CHANGES blocks the label, whoever signs it. (False, None) = none. An older CHANGES does not block. Other verbs (RETRACTED) are not looked at here."""
+    """PURE. (True, comment id) of the first comment whose first line is a READ CHANGES line (parse_read_line: any reader name, none, the owner, a relay or [bot] name, the PR author, the shared login) on this PR AND on this head (its sha8 equals the first 8 characters of `head`, case-folded) OR naming NO head ('READ <PR> CHANGES ...', _no_head_changes; Jarvis 18:14); a CHANGES that names another head is a read of that head and does not block this one and whose time is not before the record APPROVE's `at` (equal time: CHANGES wins, as in live_gates); a time that cannot be read, or a record `at` that cannot be read, also blocks (the order is not known). 17:59 ruling: ANY CHANGES blocks the label, whoever signs it. (False, None) = none. An older CHANGES blocks too unless its reader is the record's `by` (AP2); a head of 7 to 40 hex, bold, or a colon after CHANGES is read (AP1). Other verbs (RETRACTED) are not looked at here."""
     rr = row.get("read_record")
     rat = read_record.at_value(rr.get("at")) if isinstance(rr, dict) else None
+    rby = rr.get("by") if isinstance(rr, dict) else None
+    rby = rby.casefold() if isinstance(rby, str) and rby.strip() else None
     for c in comments:
         p = _read_line(c.get("body"))
-        if p is None:
-            pr = _no_head_changes(c.get("body"))      # Jarvis 18:14: a CHANGES naming no head blocks too
-            if pr != str(row.get("pr")):
-                continue
-        elif p.get("verdict") != "CHANGES" or p["pr"] != str(row.get("pr")) or p["sha8"] != head[:8].lower():
+        tc = _tolerant_changes(c.get("body"))
+        if p is not None and p.get("verdict") == "CHANGES":
+            pr, hd, by = p["pr"], p["sha8"], p.get("by")
+        elif p is None and tc is not None:
+            pr, hd, by = tc
+        else:
+            continue
+        if pr != str(row.get("pr")) or (hd is not None and not head.lower().startswith(hd)):
             continue
         t = read_record.at_value(c.get("created_at"))
         if rat is None or t is None or t >= rat:
+            return True, c.get("id")
+        if by is None or rby is None or by.casefold() != rby:      # AP2: an older CHANGES by another (or unreadable) reader blocks; only the record reader's own older CHANGES is cleared by that reader's APPROVE
             return True, c.get("id")
     return False, None
 

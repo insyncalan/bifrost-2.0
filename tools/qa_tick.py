@@ -101,7 +101,7 @@ def apply_run(kvl, rows, facts, state, now, failed=()):
     rep["refused"] = ["%s: %s" % (o["ticket"], "; ".join(o["notes"])) for o in refused]
     rep["writes"] = [{"ticket": o["ticket"], "verdict": o["verdict"], "moved_to": o["moved_to"], "stored": o["stored"], "rev": o["rev"], "notes": o["notes"]} for o in outcomes if not o["refused"]]
     rep["shadow"], rep["applied"] = False, True
-    rep["line"] = qa_tick.tick_line({**rep, "not_checked": [n for n in rep["not_checked"] if isinstance(n, dict)], "applied": [w["ticket"] for w in rep["writes"] if w["rev"] is not None]})      # the row-level NOT CHECKED lines are text, not {ticket, step}; they stay in the report
+    rep["line"] = qa_tick.tick_line({**rep, "not_checked": [n for n in rep["not_checked"] if isinstance(n, dict)] + [{"ticket": t, "step": "apply"} for t in sorted(held)], "applied": [w["ticket"] for w in rep["writes"] if w["rev"] is not None]})      # the row-level NOT CHECKED lines are text, not {ticket, step}; they stay in the report
     return (2 if rep["not_checked"] else 1 if rep["refused"] else 0), rep, []
 
 
