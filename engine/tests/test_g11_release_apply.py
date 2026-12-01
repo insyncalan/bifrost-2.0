@@ -259,5 +259,103 @@ class Cli(Base):
             self.assertEqual(json.load(f)["done"], [["2", TAG]])
 
 
+class Decides(Base):
+    def two(self):
+        return self.kvl({"1": row(7), "2": row(7, sha=SHA2)})
+
+    def test_a_failed_read_of_one_ticket_blocks_the_publish(self):
+        kvl = self.two()
+        real = kvl.get
+
+        def get(t):
+            if str(t) == "2":
+                raise kv_ledger.NotChecked("NOT CHECKED: read of ticket 2 failed: X")
+            return real(t)
+        with mock.patch.object(kvl, "get", get):
+            rc, out, err = self.apply()
+        self.assertEqual(self.sent(), [])
+        self.assertTrue(any("publish was not written: RuntimeError: publish not sent: 1 event writes not done" in x for x in out), out)
+        with open(self.state) as f:
+            st = json.load(f)
+        self.assertNotIn(["publish", TAG], st["decided"])
+        self.assertIn(rc, (1, 2))
+
+    def test_a_row_with_a_changed_sha_or_left_merged_is_not_released(self):
+        kvl = self.kvl({"1": row(7), "2": row(7, sha=SHA2)})
+        real = kvl.get
+
+        def get(t):
+            r = real(t)
+            if str(t) == "1":
+                return {**r[0], "gh_state": {"merge_sha": SHA3}}, r[1]
+            return r
+        with mock.patch.object(kvl, "get", get):
+            rc, out, err = self.apply()
+        self.assertEqual(self.stages(), {"1": 7, "2": 8})
+        self.assertTrue(any("merge sha of the row changed" in x for x in out), out)
+        self.assertEqual(self.sent(), [])
+
+    def test_a_refused_numbering_2_move_blocks_the_publish(self):
+        kvl = self.two()
+
+        async def write(b, key, new, **kw):
+            raise kv_ledger.NotChecked("NOT CHECKED: numbering 2 refused")
+        self.guard.write = write
+        rc, out, err = self.apply()
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.stages(), {"1": 7, "2": 7})
+        self.assertTrue(any("publish not sent: 2 event writes not done" in x for x in out), out)
+
+    def test_a_publish_whose_write_fails_is_owed_and_sent_on_the_next_run(self):
+        self.kvl({"1": row(7)})
+        real = rt.append_send
+
+        def boom(path, item):
+            raise OSError("disk")
+        with mock.patch.object(rt, "append_send", boom):
+            rc, out, err = self.apply()
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.stages(), {"1": 8})
+        with open(self.state) as f:
+            st = json.load(f)
+        self.assertIn("publish", [x["kind"] for x in st["owed"]])
+        self.assertNotIn(["publish", TAG], st["decided"])
+        self.reopen()
+        rc, out, err = self.apply()
+        self.assertEqual([x["kind"] for x in self.sent()].count("publish"), 1)
+        with open(self.state) as f:
+            st = json.load(f)
+        self.assertEqual(st["owed"], [])
+        self.assertIn(["publish", TAG], st["decided"])
+
+    def test_the_owed_item_is_sent_once(self):
+        self.kvl({"1": row(7)})
+        with mock.patch.object(rt, "append_send", mock.Mock(side_effect=OSError("disk"))):
+            self.apply()
+        for _ in range(3):
+            self.reopen()
+            self.apply()
+        self.assertEqual([x["kind"] for x in self.sent()].count("publish"), 1)
+
+    def test_a_still_failing_owed_send_stays_owed_and_exits_2(self):
+        self.kvl({"1": row(7)})
+        with mock.patch.object(rt, "append_send", mock.Mock(side_effect=OSError("disk"))):
+            self.apply()
+            self.reopen()
+            rc, out, err = self.apply()
+        self.assertEqual(rc, 2)
+        self.assertTrue(any("owed publish" in x for x in out), out)
+        with open(self.state) as f:
+            self.assertTrue(json.load(f)["owed"])
+
+    def test_move_with_if_rev_refuses_a_changed_revision(self):
+        kvl = self.kvl({"1": row(7)})
+        with self.assertRaises(kv_ledger.NotChecked):
+            kvl.move("1", "6", cmd="t", reason="r", apply=True, if_rev=3)
+        self.assertEqual(self.guard.writes, [])
+        res = kvl.move("1", "6", cmd="t", reason="r", apply=True, if_rev=self.bucket.rev)
+        self.assertTrue(res["applied"])
+
+
 if __name__ == "__main__":
     unittest.main()
