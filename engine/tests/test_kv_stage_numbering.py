@@ -80,8 +80,8 @@ class DualRead(unittest.TestCase):
         self.assertEqual(kv_ledger.KVLedger.plan("4"), (6, "ready_to_merge"))
         self.assertEqual(kv_ledger.STAGE_NAMES_KV[7], "Merged")
         # a move of a numbering 2 row to a stage that needs a number written: nothing is written with the old numbers
-        m = kv_ledger.plan_move(row(4, "ready_to_merge", numbering=2), "1", "5")      # CHANGED (row 1878 piece b): this was a refusal; a numbering 2 row is now written with the NEW numbers (tests.test_kv_stage_dual_write)
-        self.assertEqual((m["to"], m["new"]["stage"], m["new"]["stage_numbering"]), (5, 5, 2))
+        with self.assertRaises(NC):
+            kv_ledger.plan_move(row(4, "ready_to_merge", numbering=2), "1", "5")
         self.assertFalse(kv_ledger.plan_move(row(5, numbering=2), "1", "5")["changed"])
         self.assertFalse(kv_ledger.plan_move(row(4, "ready_to_merge", numbering=2), "1", "4")["changed"])
         m = kv_ledger.plan_move(row(4, "ready_to_merge", numbering=2), "1", "2")      # 0..2 are the same number in both: a plain move that keeps the marker

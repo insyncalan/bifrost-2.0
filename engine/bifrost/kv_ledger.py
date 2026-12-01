@@ -6,7 +6,7 @@ There is NO event log in the row: what the tools read from events (READY_CHECK_P
 Stage map by the names (Jarvis 30-11 23:49; rulings R1/R2 of Alan): engine 0 Backlog = KV 0, 1 Ready for Build = KV 1, 2 Build = KV 2, 5 Merged = KV 7, 6 Released = KV 8 (no sub_state).
 Engine 3 QA, 4 Ready to Merge and 4R Rework refine KV stages 3..6 by the OPTIONAL row field sub_state in {"qa", "ready_to_merge", "rework"} (absent = default, never required):
 KV 3/4/5 with sub_state qa or none = engine 3; KV 6 or sub_state ready_to_merge = engine 4; sub_state rework = engine 4R (reads as 4, the stage stays at its KV number). A stage 3..6 row WITHOUT sub_state is read as provisional (inferred from the stage number alone).
-A (stage, sub_state) pair outside these rules is NotChecked. Writing (a row with no marker or 1): engine 3 -> KV 3 + qa, 4 -> KV 6 + ready_to_merge, 4R -> the row's stage if 3..6 + rework, else NotChecked; engine 0,1,2,5,6 -> KV 0,1,2,7,8 with sub_state removed. A row marked stage_numbering 2 is written with the NEW numbers (plan_for_row): 3 + qa, 4 + ready_to_merge, 4R = 4 + rework, 5 Merged, 6 Released, the marker kept.
+A (stage, sub_state) pair outside these rules is NotChecked. Writing (a row with no marker or 1): engine 3 -> KV 3 + qa, 4 -> KV 6 + ready_to_merge, 4R -> the row's stage if 3..6 + rework, else NotChecked; engine 0,1,2,5,6 -> KV 0,1,2,7,8 with sub_state removed. A row marked stage_numbering 2 is written with the NEW numbers (plan_for_row): 3 + qa, 4 + ready_to_merge, 4R = 4 + rework, the marker kept; a write to 5 Merged or 6 Released (steps 5, 6, merged, released, 7, 8) is refused until the stage 7 gate piece (a row already there is no write).
 Other optional row fields, read by accessors (a missing field is None here; saying NOT CHECKED is for the caller): ready_hash (hash of the body that passed READY_CHECK), entry_head (head sha of BUILD_ENTRY_CHECKED), qa ({head sha8: [result dicts]}), builder, pr.
 
 The guard is the tower's ledger_guard.py (NOT in this repo): `guard` is that module, passed in. Writes: guard.write(raw_bucket, key, new, by=, cmd=, mode="update", last=rev, old=, reason=, log_path=). With a GuardedKV bucket the guard also runs the tower stage gates (they read tower files and
@@ -177,6 +177,9 @@ def plan_for_row(row, step):
         raise NotChecked("engine stage %r is not in the stage map" % (step,))
     if k == "4R" and engine_view(row)[0] not in (3, 4):
         raise NotChecked("engine stage 4R needs the row at engine stage 3 or 4 (now KV stage %r), nothing written" % (row.get("stage"),))
+    if NEW_STEPS[k][0] in (5, 6):      # a write to Merged or Released waits for the stage 7 gate piece (ledger_guard only gates a new stage 7 or 8); a row already there is no write
+        if not (engine_view(row)[0] == NEW_STEPS[k][0] and row.get("sub_state") is None):
+            raise NotChecked("engine stage %s on a stage_numbering 2 row waits for the stage 7 gate piece, nothing written" % (step,))
     return NEW_STEPS[k]
 
 
