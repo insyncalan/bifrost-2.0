@@ -195,6 +195,16 @@ class Strict(unittest.TestCase):
             r.items.guard.ret = ret
             self.assertIs(r.live.ad.restamp("7", "h" * 64), ret is True or ret == 1, ret)
 
+    def test_keep_with_a_try_number_stores_it_and_is_strict(self):
+        r = Rig(BROKEN)
+        old, new = live.body_sha(BROKEN), "n" * 64
+        for n in (1, 3):
+            self.assertIs(r.live.ad.keep("7", BROKEN, old, new + str(n), n), True)
+            row = r.hist.b.d["history.7.%s.%s" % (old, new + str(n))][0]
+            self.assertEqual((row["try"], row["new_sha"], row["old_sha"], row["body"], row["at"]), (n, new + str(n), old, BROKEN, 1000))
+        for bad in ((None, 1), (new, None), (new, 0), (new, True), (new, "1"), ("", 1)):
+            self.assertIs(r.live.ad.keep("7", BROKEN, old, *bad), False, bad)
+
     def test_write_body_and_restamp_are_strict(self):
         r = Rig(BROKEN)
         sha = live.body_sha(BROKEN)

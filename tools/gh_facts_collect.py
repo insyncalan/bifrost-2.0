@@ -10,6 +10,7 @@ With --repo insyncalan/bifrost-2.0 this collector reads bifrost-2.0 PRs through 
 CHECK NAMES PER REPO (gh_facts.CHECK_NAMES, keyed by the repo the facts were read from, the value of the facts' repo key): for insyncalan/bifrost-2.0 the check 'engine' is the tests run (recorded as 'Bifrost CI', original name in facts.check_source_names); a bifrost commit with no 'Scan' run leaves approvals.scan NOT CHECKED with the reason. The clark repo keeps 'Tests passed' and 'Scan'. pr_author comes from the 'Built by:' line of the PR body (detail.pr.built_by; exactly one line), else NOT CHECKED with the reason; the GitHub login detail.pr.user_login is kept as pr_login and is never pr_author.
 HOW THE REPO IS CHOSEN PER TICKET (read from the code): there is NO per-ticket repo choice. --repo is ONE global value for the whole run (default code); every dume read of every PR in that run goes to it, and the facts' repo key is that value for every ticket written. The KV rows read here are used for their pr and stage fields only; no row['repo'] is read (kv_ledger has no such field), so a run mixing clark and bifrost-2.0 PRs needs two runs. live_gates and gh_state_writer only read the facts' repo key (per-ticket facts field; bifrost-2.0 or anything else = clark default). What protects a wrong-repo read: after the read the PR title 'Row N' must equal the KV row's ticket, else NOT CHECKED and nothing written (a PR number that exists in both repos is caught only because the title Row differs; the same Row in both repos would not be).
 --repo is checked before anything runs: re.fullmatch of ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$, no part (split at '/') starting with '-' or equal to '.', no '..' anywhere, 100 characters at most; else exit 2 with 'NOT CHECKED: --repo must be a repo name such as code or insyncalan/bifrost-2.0'. dume is run with an argv list (no shell), the value is one argv element.
+FULL COMMENT LIST (row 1902): when the comments reply shows fewer comments than it counts, the full list is read from the store the reply names (detail.store) through queue_tick.full_list_raw (complete true in reply and store, store length == count, fetched_at not before the request second) and a reply with a next/truncated marker is refused; any failure keeps 'only the last N of M comments were read; full list not read: <reason>'. A client without store_get reads no store.
 Reads only: the KV rows, dume pr get, dume commit checks, dume comments list, dume pr list. Never a dume write op, no ledger, nothing outside --out-dir.
 Exit 0 = ok, 1 = something refused or not written, 2 = could not run (bad arguments, the open list not read, the folder not usable)."""
 import argparse
@@ -20,10 +21,13 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import gh_facts, kv_ledger  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import queue_tick  # noqa: E402      # its store reader is the one this collector uses (row 1902)
 
 DEFAULT_DIR = "~/wo/state/gh-facts"
 DEFAULT_REPO = "code"
@@ -36,8 +40,8 @@ READ_OPS = ("pr get", "commit checks", "comments list", "pr list")
 class DumeClient:
     """The real client: shells the dume read commands. Every method returns the dume result object, or {"status": "queued"|"failed"} when no final JSON came back; it may raise."""
 
-    def __init__(self, run=subprocess.run, timeout=120, repo=DEFAULT_REPO):
-        self.run, self.timeout, self.repo = run, timeout, repo
+    def __init__(self, run=subprocess.run, timeout=120, repo=DEFAULT_REPO, store_get=queue_tick.default_store_get):
+        self.run, self.timeout, self.repo, self.store_get = run, timeout, repo, store_get      # store_get: READ of one tower store object (comments full list, row 1902), never a write
 
     def _call(self, args):
         assert " ".join(args[:2]) in READ_OPS, "not a read op"
@@ -123,14 +127,17 @@ def _safe(fn, *a):
         return {"status": "failed", "detail": str(type(e).__name__)}
 
 
-def collect_one(client, n, read_at, ticket, repo=DEFAULT_REPO):
+def collect_one(client, n, read_at, ticket, repo=DEFAULT_REPO, clock=time.time):
     """-> (facts or None, why when None). The PR read decides the head; checks need the head. ticket = the KV row's ticket; the PR title's Row N must agree."""
     pr = _safe(client.pr, n)
     head = gh_facts.detail_of(pr)
     sha = head["pr"].get("head_sha") if isinstance(head, dict) and isinstance(head.get("pr"), dict) else None
     chk = _safe(client.checks, sha) if isinstance(sha, str) and len(sha) == 40 else None
     repo_name = CLARK_REPO if repo == DEFAULT_REPO else repo
-    f = gh_facts.facts_of(pr, chk, _safe(client.comments, n), read_at, repo_name=repo_name)
+    sg = getattr(client, "store_get", None)
+    asked = int(clock())      # the second of the comments request: the store object must be from then or later
+    full = (lambda rd: queue_tick.full_list_raw(rd, sg, asked)) if callable(sg) else None
+    f = gh_facts.facts_of(pr, chk, _safe(client.comments, n), read_at, repo_name=repo_name, full_list=full)
     if f is None:
         return None, "PR %s: NOT CHECKED: the PR was not read (no head sha)" % n
     if f["ticket"] == gh_facts.NC:
@@ -182,7 +189,7 @@ def write_atomic(path, text, replace=os.replace):
         raise
 
 
-def main(argv=None, client=None, now=None, out=print, replace=os.replace, rows=None):
+def main(argv=None, client=None, now=None, out=print, replace=os.replace, rows=None, clock=time.time):
     ap = _Parser(description=__doc__.split("\n")[0])
     ap.add_argument("--prs")
     ap.add_argument("--open", action="store_true")
@@ -219,7 +226,7 @@ def main(argv=None, client=None, now=None, out=print, replace=os.replace, rows=N
         ticket, why = ticket_for_pr(kvrows, n)
         f = None
         if ticket is not None:
-            f, why = collect_one(client, n, read_at, ticket, a.repo)
+            f, why = collect_one(client, n, read_at, ticket, a.repo, clock)
         if f is None:
             out(why)
             rc = 1

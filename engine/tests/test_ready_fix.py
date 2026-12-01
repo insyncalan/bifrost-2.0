@@ -1,10 +1,12 @@
 """Row 1884, piece a: the pure Ready fix loop (fix_ticket) with fake adapters. The fixer is never trusted: the lint decides."""
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from bifrost import ready, ready_fix  # noqa: E402
+from bifrost import ready, ready_driver, ready_fix, ready_fix_live  # noqa: E402
 
 FX = Path(__file__).resolve().parent / "fixtures" / "ready"
 GOOD = (FX / "pass_ten.md").read_text()
@@ -38,8 +40,8 @@ class Rig:
             raise self.write_result
         return self.write_result
 
-    def keep(self, ticket, old, sha):
-        self.calls.append(("keep", sha, old))
+    def keep(self, ticket, old, sha, new_sha=None, try_no=None):
+        self.calls.append(("keep", sha, old) if try_no is None else ("keep", sha, old, new_sha, try_no))
 
     def restamp(self, ticket, h):
         self.calls.append(("restamp", h))
@@ -194,11 +196,68 @@ class History(unittest.TestCase):
         self.assertLess(kinds.index("keep"), kinds.index("write"))
         self.assertLess(kinds.index("keep"), kinds.index("fixer"))
 
+    def test_the_try_number_is_stored(self):
+        for fixes, want in (([FIXED], 1), ([BAD, FIXED], 2), ([BAD, BAD, FIXED], 3)):
+            r = Rig(fixes)
+            out = r.run(AP_BODY, stamp_state="stale")
+            self.assertEqual((out["state"], out["tries"]), ("fixed", want))
+            kinds = [c[0] for c in r.calls]
+            rows = [c for c in r.calls if c[0] == "keep" and len(c) == 5]
+            self.assertEqual(rows, [("keep", ready_fix.sha_of(AP_BODY), AP_BODY, ready_fix.sha_of(FIXED), want)], want)
+            self.assertLess(kinds.index("keep", kinds.index("fixer")), kinds.index("write"))     # the row of the write comes before the write
+
+    def test_failed_tries_store_no_try_row_and_a_failing_row_blocks_the_write(self):
+        r = Rig([BAD, BAD, BAD])
+        r.run(AP_BODY)
+        self.assertEqual([c for c in r.calls if c[0] == "keep" and len(c) == 5], [])
+        r = Rig([FIXED])
+        r.keep = lambda *a, **k: False if len(a) > 3 else None
+        out = r.run(AP_BODY)
+        self.assertEqual((out["state"], r.n("write")), ("not_checked", 0))
+
     def test_keep_failing_means_no_fixer_no_write(self):
         r = Rig([FIXED])
         r.keep = lambda *a: (_ for _ in ()).throw(OSError("disk"))
         out = r.run(AP_BODY)
         self.assertEqual((out["state"], r.n("fixer"), r.n("write")), ("not_checked", 0, 0))
+
+
+class Drive(unittest.TestCase):
+    """AP12: drive hands a failing ticket to the fix loop only for the codes the template can repair; the 9 driver tests of test_p1_ready_driver.py stay as they are."""
+
+    def run_drive(self, tickets, **kw):
+        asked, sent = [], []
+        def fix(ticket, t, job, send):
+            asked.append((ticket, job["reasons"]))
+            return {"outcome": "fixed", "state": "fixed", "tries": 1}
+        with mock.patch.dict("os.environ", {}, clear=False):
+            os.environ.pop(ready_fix_live.ENV, None)
+            rep = ready_driver.drive(tickets, now=0, live=True, send=sent.append, move=lambda t: None, fix=fix, **kw)
+        return rep, asked, sent
+
+    @staticmethod
+    def tk(body, stamp="current", board=True, who="owner-a"):
+        return {"stage": 0, "body": body, "lead": who, "lint": {"pass": board, "codes": [], "stamp": stamp}, "stored_hash": ready.five_items_hash(body), "created": 0}
+
+    def test_drive_routes_fixable_codes(self):
+        rep, asked, sent = self.run_drive({
+            "1": self.tk(BAD),                                            # READY_LINT: fixable
+            "2": self.tk(GOOD, stamp="stale"),                            # STAMP_STALE: fixable
+            "3": self.tk(GOOD, stamp="none"),                             # STAMP_NONE: fixable
+            "4": self.tk(GOOD, board=False),                              # BOARD_LINT only: not fixable, the job goes out
+            "5": dict(self.tk(BAD), body=None),                           # no body: NOT CHECKED
+            "6": self.tk(BAD, who=None),                                   # no owner named: stays NOT CHECKED, never fixed
+        })
+        self.assertEqual(sorted(a[0] for a in asked), ["1", "2", "3"])
+        self.assertEqual([j["ticket"] for j in rep["jobs"]], ["4"])      # only the BOARD_LINT ticket still gets its job
+        self.assertEqual([j["ticket"] for j in sent], ["4"])
+        self.assertEqual(sorted(x["ticket"] for x in rep["not_checked"]), ["5", "6"])
+        self.assertEqual([f["outcome"] for f in rep["fixes"]], ["fixed"] * 3)
+
+    def test_drive_in_shadow_never_calls_the_fix_loop(self):
+        asked = []
+        ready_driver.drive({"1": self.tk(BAD)}, now=0, live=False, fix=lambda *a: asked.append(a))
+        self.assertEqual(asked, [])
 
 
 class Stage(unittest.TestCase):

@@ -238,7 +238,7 @@ class Tick(unittest.TestCase):
         rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
         self.assertIn("not_ready READ CHANGES by reader-c", rep["lines"][0])
         self.assertEqual(fake.labels(), [])
-        fake = Fake(comments={7: [cm("reader-c", "CHANGES", at=AT - 10)]})      # an older CHANGES loses to the record APPROVE
+        fake = Fake(comments={7: [cm("reader-b", "CHANGES", at=AT - 10)]})      # an older CHANGES by the record's own reader loses to the record APPROVE (AP2)
         rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
         self.assertEqual(len(fake.labels()), 1)
         fake = Fake(comments={7: [cm("reader-c", "CHANGES", at=AT + 5), cm("reader-d", "APPROVE", at=AT + 9)]})      # AP2: a comment APPROVE never re-opens a CHANGES (only a new read_record does)
@@ -330,8 +330,8 @@ class Tick(unittest.TestCase):
             rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
             self.assertRegex(rep["lines"][0], r"not_ready (a newer CHANGES comment \(id 41\) after the record APPROVE|READ CHANGES by pm-p)", name)      # the PM is a normal reader: the gate itself already fails
             self.assertEqual(fake.labels(), [], name)
-            fake = Fake(comments={7: [dict(mk(at=AT - 10), id=41)]})      # older than the record APPROVE: no block
-            self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 1, name)
+            fake = Fake(comments={7: [dict(mk(at=AT - 10), id=41)]})      # older than the record APPROVE, by another reader than the record's: blocks too (AP2)
+            self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 0, name)
             fake = Fake(comments={7: [mk(at=AT + 10)]})      # dry run blocks too
             self.assertIn("not_ready", self.go({"1": row(owner="owner-o")}, fake)[0]["lines"][0], name)
 
@@ -367,6 +367,60 @@ class Tick(unittest.TestCase):
         c["body"] = c["body"].replace(NEW[:8], HEAD[:8].upper())      # uppercase sha8 of the same head in the store list: blocks
         self.assertEqual(len(self.tick4(self.store(cs))[1].labels()), 0)
 
+    def test_a_changes_with_a_colon_or_a_7_12_40_hex_or_bold_head_blocks_the_label(self):
+        """AP1: a CHANGES for this PR blocks in the colon, 7/12/40 hex and bold forms; the same forms naming ANOTHER head do not."""
+        forms = ["READ 7 CHANGES: (Reader-A, no) text", "READ 7 CHANGES: text", "READ 7 {h} CHANGES (Reader-A, x)", "READ 7 {h} CHANGES: (Reader-A, x)", "READ 7 **{h}** CHANGES (Reader-A, x)"]
+        for form in forms:
+            for h in (HEAD[:7], HEAD[:8], HEAD[:12], HEAD):
+                c = dict(cm("x", at=AT + 10), body=form.format(h=h))
+                fake = Fake(comments={7: [c]})
+                rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
+                self.assertEqual(len(fake.labels()), 0, (form, h))
+                if "{h}" not in form:
+                    break
+            if "{h}" in form:
+                other = dict(cm("x", at=AT + 10), body=form.format(h=NEW[:12]))
+                fake = Fake(comments={7: [other]})
+                self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 1, form)
+        c = dict(cm("x", at=AT + 10), body="READ 8 CHANGES: text")      # another PR
+        self.assertEqual(len(self.go({"1": row(owner="owner-o")}, Fake(comments={7: [c]}), live=True)[1].labels()), 1)
+        c = dict(cm("x", at=AT + 10), body="READ 7 %s APPROVE: fine" % HEAD[:12])      # a tolerant APPROVE never blocks and never approves
+        self.assertEqual(len(self.go({"1": row(owner="owner-o")}, Fake(comments={7: [c]}), live=True)[1].labels()), 1)
+
+    def test_an_older_changes_by_another_reader_blocks_and_an_own_approve_clears_only_own(self):
+        """AP2: an older CHANGES blocks unless its reader is the record's `by`; no readable reader = blocks."""
+        old = lambda by, **k: dict(cm(by, "CHANGES", at=AT - 10, **k), id=5)
+        for c, n in ((old("Reader-A"), 0), (old("reader-b"), 1), (old("READER-B"), 1), (old("x", line="READ 7 %s CHANGES" % HEAD[:8]), 0), (old("x", line="READ 7 CHANGES: no name"), 0)):
+            fake = Fake(comments={7: [c]})
+            self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), n, c["body"])
+        fake = Fake(comments={7: [old("reader-b"), old("Reader-A")]})      # the own CHANGES is cleared, the other reader's still blocks
+        self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 0)
+
+    def test_a_name_after_changes_colon_is_not_a_reader_name(self):
+        """Ruling 2: after 'CHANGES:' the text is a comment, never a reader name (reader None, so an older one blocks, AP2); the paren form of the record's reader is cleared; names compare by read_record.norm_name."""
+        def labels(body):
+            c = dict(cm("x", at=AT - 10), body=body, id=5)
+            return len(self.go({"1": row(owner="owner-o")}, Fake(comments={7: [c]}), live=True)[1].labels())
+        for body in ("READ 7 CHANGES: reader-b looks wrong", "READ 7 CHANGES: (reader-b, looks wrong)", "READ 7 %s CHANGES: (reader-b, x)" % HEAD[:8], "READ 7 **%s** CHANGES: (reader-b)" % HEAD[:12]):
+            self.assertEqual(labels(body), 0, body)      # older, reader None: blocks
+        self.assertEqual(labels("READ 7 %s CHANGES (Reader-B)" % HEAD[:8]), 1)      # the record's own reader: cleared
+        for name in ("READER-B", "reader-b ", "Reader\u200b-B"):      # norm_name equates these with the record's `by`
+            self.assertEqual(labels("READ 7 %s CHANGES (%s)" % (HEAD[:8], name)), 1, repr(name))
+        self.assertEqual(labels("READ 7 %s CHANGES (reader-bb)" % HEAD[:8]), 0)
+        fake = Fake(comments={7: [dict(cm("x", at=AT - 10), body="READ 7 %s CHANGES (Reader-B)" % HEAD[:8], id=5)]})
+        r = row(owner="owner-o")
+        r["read_record"] = rec(by=" READER-B ", commenter="reader-b")      # the record's `by` is normalised too
+        self.assertEqual(len(self.go({"1": r}, fake, live=True)[1].labels()), 1)
+
+    def test_a_space_before_the_colon_is_still_the_colon_form(self):
+        """'CHANGES :' (spaces or a tab before the colon) is the colon form: reader None, an older one blocks even when the text after the colon looks like the record's own reader; the proper paren form of that reader still clears."""
+        def labels(body):
+            c = dict(cm("x", at=AT - 10), body=body, id=5)
+            return len(self.go({"1": row(owner="owner-o")}, Fake(comments={7: [c]}), live=True)[1].labels())
+        for body in ("READ 7 CHANGES : (reader-b, x)", "READ 7 %s CHANGES : (reader-b, x)" % HEAD[:8], "READ 7 CHANGES\t: (reader-b, x)", "READ 7 %s CHANGES \t : (reader-b, x)" % HEAD[:8], "READ 7 CHANGES : x"):
+            self.assertEqual(labels(body), 0, repr(body))
+        self.assertEqual(labels("READ 7 %s CHANGES (Reader-B)" % HEAD[:8]), 1)
+
     def test_a_changes_naming_no_head_blocks_when_newer_than_the_approve(self):
         """Round 8 (Jarvis 18:14): 'READ <PR> CHANGES text' (no sha8) blocks; older does not; another PR does not; an APPROVE without a head never counts."""
         nohead = lambda mk, **k: dict(mk(**k), body="READ 7 CHANGES not the right fix")
@@ -375,8 +429,8 @@ class Tick(unittest.TestCase):
             rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
             self.assertEqual(len(fake.labels()), 0, name)
             self.assertRegex(rep["lines"][0], r"not_ready", name)
-            fake = Fake(comments={7: [nohead(mk, at=AT - 10)]})
-            self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 1, name)
+            fake = Fake(comments={7: [nohead(mk, at=AT - 10)]})      # older, another reader than the record's: blocks (AP2)
+            self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 0, name)
             c = nohead(mk, at=AT + 10)
             c["body"] = "READ 8 CHANGES text"      # another PR
             self.assertEqual(len(self.go({"1": row(owner="owner-o")}, Fake(comments={7: [c]}), live=True)[1].labels()), 1, name)
