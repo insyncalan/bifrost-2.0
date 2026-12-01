@@ -184,6 +184,21 @@ class Patch(unittest.TestCase):
         self.assertIsNone(r.read_record_patch(row(read_record=old), rd(at=1.0))[0])
         self.assertIsNotNone(r.read_record_patch(row(read_record=old), rd(at="2026-12-02T00:00:00Z"), now=2e9)[0])
 
+    def test_retracted_exact_match_replaces_an_older_read_and_nothing_else_does(self):
+        old = dict(sha8=H8, verdict="APPROVE", by="Other", commenter="Other", at=200)
+        x = rd(verdict="CHANGES", at=100)
+        self.assertIsNone(r.read_record_patch(row(read_record=old), x)[0])      # without `retracted` the older read never replaces (as before)
+        self.assertEqual(r.read_record_patch(row(read_record=old), x, retracted=[("other", H8, 200)])[0]["verdict"], "CHANGES")
+        for bad in ([("Other", H8, 201)], [("Other", "cccccccc", 200)], [("Third", H8, 200)], [], None):
+            self.assertIsNone(r.read_record_patch(row(read_record=old), x, retracted=bad)[0], bad)
+        chg = dict(old, verdict="CHANGES")      # a stored CHANGES is never a retracted APPROVE
+        self.assertIsNone(r.read_record_patch(row(read_record=chg), x, retracted=[("Other", H8, 200)])[0])
+
+    def test_retracted_replace_still_runs_every_other_rule(self):
+        old = dict(sha8=H8, verdict="APPROVE", by="Other", commenter="Other", at=200)
+        new, notes = r.read_record_patch(row(read_record=old), rd(by="Owner-x", at=100), retracted=[("Other", H8, 200)])      # the reader is the row owner
+        self.assertEqual((new, notes[0][:7]), (None, "REFUSED"))
+
     def test_newer_at_overwrites_same_head(self):
         old = dict(sha8=H8, verdict="CHANGES", by="Other", at=50)
         self.assertEqual(r.read_record_patch(row(read_record=old), rd(at=100))[0]["verdict"], "APPROVE")
