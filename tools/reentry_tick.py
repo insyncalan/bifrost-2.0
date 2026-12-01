@@ -28,8 +28,8 @@ def _load(p):
         return json.load(fh)
 
 
-def stops_of_rows(rows):
-    """PURE. ([(ticket, stop time)], [not checked lines]) from the `stopped` field of the KV rows (kv_ledger.stopped_rows): a well-formed stop is read, a malformed one is NOT CHECKED."""
+def _stops_and_bad(rows):
+    """PURE. ([(ticket, stop time)], sorted tickets whose `stopped` field is malformed)."""
     stops, bad = kv_ledger.stopped_rows(rows)
     out = []
     for t, s in stops.items():
@@ -37,12 +37,29 @@ def stops_of_rows(rows):
             out.append((t, int(s["at"])))
         except (TypeError, ValueError):
             bad.append(t)
-    return out, [BAD_STOP % t for t in sorted(set(bad), key=str)]
+    return out, sorted(set(bad), key=str)
+
+
+def stops_of_rows(rows):
+    """PURE. ([(ticket, stop time)], [not checked lines]) from the `stopped` field of the KV rows (kv_ledger.stopped_rows): a well-formed stop is read, a malformed one is NOT CHECKED."""
+    out, bad = _stops_and_bad(rows)
+    return out, [BAD_STOP % t for t in bad]
+
+
+def claim_lead(f):
+    """The one claim owner of a ticket's entry facts (claim.owners, as entry_check reads it), else None (not read, several owners, blank)."""
+    c = f.get("claim") if isinstance(f, dict) else None
+    o = c.get("owners") if isinstance(c, dict) else None
+    if isinstance(o, list) and len(set(map(str, o))) == 1 and all(isinstance(x, str) for x in o) and o[0].strip():
+        return o[0]
+    return None
 
 
 def plan(rows, queue, facts, lead, have, limit, failed=()):
     """PURE (rows = {ticket: KV row dict}; nothing is read or put here). failed = the NOT CHECKED lines of the keys that could not be read."""
     st, nc = stops_of_rows(rows)
+    bad_stop = set(_stops_and_bad(rows)[1])
+    st = [(t, at, claim_lead((facts or {}).get(t))) for t, at in st]
     nc = nc + list(failed)
     q = pickup.reentry_queue(st, [str(t) for t in queue])
     not_ready = {}
@@ -57,6 +74,9 @@ def plan(rows, queue, facts, lead, have, limit, failed=()):
             continue
         if es[0] != 1:
             not_ready[t] = ["not in Ready for Build in the KV (engine stage %s)" % (es[0],)]
+    for t in q:     # a malformed stop is not read as "not stopped": the ticket is not checked for every lead
+        if t in bad_stop:
+            not_ready[t] = ["not checked: the stopped field of the KV row is malformed"]
 
     def ok(t, _lead):
         if t in not_ready:
@@ -65,9 +85,9 @@ def plan(rows, queue, facts, lead, have, limit, failed=()):
         if not isinstance(f, dict):
             raise LookupError("no entry facts")
         return entry_check.entry_check(f)
-    got = pickup.pickup_plan({lead: have}, [lead], q, limit, ok)
-    return {"dry": True, "lead": lead, "stopped": [t for t, _ in st], "queue": q,
-            "enter": [{"lead": l, "ticket": t, "re_entry": t in {s for s, _ in st}} for l, t in got["entries"]],
+    got = pickup.pickup_plan({lead: have}, [lead], q, limit, ok, {t: ld for t, _, ld in st})
+    return {"dry": True, "lead": lead, "stopped": [t for t, _, _ in st], "queue": q,
+            "enter": [{"lead": l, "ticket": t, "re_entry": t in {s[0] for s in st}} for l, t in got["entries"]],
             "skipped": [{"ticket": t, "why": c or ["entry check failed"]} for t, c in got["skipped"]],
             "shortfall": [{"lead": l, "have": h, "short": s, "why": w} for l, h, s, w in got["shortfall"]],
             "not_checked": nc}
