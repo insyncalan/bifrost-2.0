@@ -15,6 +15,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -129,6 +130,18 @@ def job_gate(jobs, prefix):
     return "pass" if any(j.get("conclusion") == "success" for j in mine) else PENDING
 
 
+def shards_missing(jobs):
+    """True when the ubuntu jobs name shards 'i/N' and not every shard 1..N is listed (a run still going, no total_count in the reply: how GitHub lists part of a matrix is NOT CHECKED)"""
+    seen, size = set(), 0
+    for j in jobs:
+        if j["name"].lower().startswith("ubuntu"):
+            m = re.search(r"(\d+)/(\d+)", j["name"])
+            if m:
+                seen.add(int(m.group(1)))
+                size = max(size, int(m.group(2)))
+    return bool(size) and any(i not in seen for i in range(1, size + 1))
+
+
 def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None):
     """-> {ubuntu, macos}: the runs of branch release-<tag> through the Dum-E READ op run.list. A read that fails is ubuntu None (NOT CHECKED) and macos "not run". A run not completed is PENDING."""
     try:
@@ -145,7 +158,7 @@ def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None):
         if not jobs:
             return {"ubuntu": PENDING, "macos": macos if macos_workflow else "not run"}
         ub = job_gate(jobs, "ubuntu")
-        partial = total is not None and len(jobs) < total
+        partial = (total is not None and len(jobs) < total) or (total is None and best.get("status") != "completed" and shards_missing(jobs))
         ubuntu = PENDING if ub is None or (ub == "pass" and partial) else ub
         if macos_workflow is None:
             mine = [j for j in jobs if j["name"].lower().startswith("macos")]
@@ -244,19 +257,33 @@ def slot_of_text(when_iso):
         return None
 
 
+def slot_started(state, slot, cut_when):
+    return any(os.path.exists(os.path.join(state, "%s.%s" % (k, slot))) for k in ("started", "held")) or slot_of_text(cut_when) == slot
+
+
 def check_slot(state, now, slot_alert=None, out=print):
-    """a small check a few minutes after each start: the slot has run when <STATE>/started.<slot> or held.<slot> exists, or the cut file's `when` is in the slot; otherwise one alert for the slot -> 0"""
+    """a small check a few minutes after each start: the slot has run when <STATE>/started.<slot> or held.<slot> exists, or the cut file's `when` is in the slot; otherwise one alert for the slot. A missed-slot alert whose send failed (file missed-failed.<slot>) is sent again by the next check, which also looks at the previous slot -> 0"""
     slot = slot_of(now)
+    prev = slot_of(now - datetime.timedelta(hours=12))
     cut_when = None
     try:
         with open(os.path.join(state, "cut.json")) as f:
             cut_when = json.load(f).get("when")
     except (OSError, ValueError, AttributeError):
         pass
-    if any(os.path.exists(os.path.join(state, "%s.%s" % (k, slot))) for k in ("started", "held")) or slot_of_text(cut_when) == slot:
+    failed = os.path.join(state, "missed-failed." + prev)
+    if os.path.exists(failed) and not os.path.exists(os.path.join(state, "missed." + prev)) and not slot_started(state, prev, None):
+        res = alert_once_per_slot(state, prev, "missed", "the cut slot %s never started: no run line, no cut file, no held marker" % prev, slot_alert)
+        out("CUT SLOT %s: NEVER STARTED; alert=%s (sent again)" % (prev, res))
+        if res in SENT:
+            os.remove(failed)
+    if slot_started(state, slot, cut_when):
         out("CUT SLOT %s: started" % slot)
         return 0
     res = alert_once_per_slot(state, slot, "missed", "the cut slot %s never started: no run line, no cut file, no held marker" % slot, slot_alert)
+    if res not in SENT and not res.startswith("already sent"):
+        with open(os.path.join(state, "missed-failed." + slot), "w") as f:
+            f.write(res)
     out("CUT SLOT %s: NEVER STARTED; alert=%s" % (slot, res))
     return 0
 

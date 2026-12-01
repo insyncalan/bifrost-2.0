@@ -582,6 +582,45 @@ class Runner(unittest.TestCase):
         self.assertIn("NOT DONE", alerts[0])
         self.assertIn("run.jobs", alerts[0])
 
+    def test_a_failed_missed_slot_alert_is_sent_again_by_the_next_check(self):
+        d = tempfile.mkdtemp(dir=self.state)
+        seen = []
+
+        def bad(why, slot, kind):
+            seen.append(slot)
+            return {"status": "failed"}
+
+        def good(why, slot, kind):
+            seen.append(slot)
+            return {"status": "sent"}
+        cut_run.check_slot(d, NOW.replace(minute=10), bad, self.lines.append)             # 00:10, slot 00: the send fails
+        self.assertFalse(os.path.exists(os.path.join(d, "missed.2026-12-02-00")))
+        later = NOW.replace(hour=12, minute=10)                                          # 12:10 reads slot 12 and the previous slot 00
+        cut_run.check_slot(d, later, good, self.lines.append)
+        self.assertIn("2026-12-02-00", seen[1:])
+        self.assertTrue(os.path.exists(os.path.join(d, "missed.2026-12-02-00")))
+        n = len(seen)
+        cut_run.check_slot(d, later, good, self.lines.append)                            # already sent: not sent twice
+        self.assertEqual(seen.count("2026-12-02-00"), 2)
+        self.assertEqual(len(seen), n)
+        e = tempfile.mkdtemp(dir=self.state)                                             # a previous slot that started is never alerted
+        open(os.path.join(e, "started.2026-12-02-00"), "w").close()
+        got = []
+        cut_run.check_slot(e, later, lambda w, s, k: got.append(s) or {"status": "sent"}, self.lines.append)
+        self.assertEqual(got, ["2026-12-02-12"])
+
+    def test_a_run_in_progress_with_one_shard_listed_is_not_final(self):
+        one = JobsReader([job("ubuntu-24.04 (1/10)")])
+        self.assertEqual(cut_run.read_gates(one, "v1.3.5")["ubuntu"], cut_run.PENDING)
+        nine = JobsReader([job("ubuntu-24.04 (%d/10)" % i) for i in range(1, 10)])
+        self.assertEqual(cut_run.read_gates(nine, "v1.3.5")["ubuntu"], cut_run.PENDING)
+        ten = JobsReader([job("ubuntu-24.04 (%d/10)" % i) for i in range(1, 11)])
+        self.assertEqual(cut_run.read_gates(ten, "v1.3.5")["ubuntu"], "pass")
+        done = JobsReader([job("ubuntu-24.04 (1/10)")], status="completed")                # a completed run lists what ran
+        self.assertEqual(cut_run.read_gates(done, "v1.3.5")["ubuntu"], "pass")
+        bad = JobsReader([job("ubuntu-24.04 (1/10)", conclusion="failure")])
+        self.assertEqual(cut_run.read_gates(bad, "v1.3.5")["ubuntu"], "fail")
+
 
 if __name__ == "__main__":
     unittest.main()
