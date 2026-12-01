@@ -209,6 +209,35 @@ class Tick(unittest.TestCase):
         self.assertEqual(self.live(f), 2)
         self.assertEqual(self.log("w.log"), [])
 
+    def test_malformed_state_fields_are_exit_2_not_checked_no_write_no_traceback(self):
+        import contextlib
+        import io
+        f = self.facts([fact()])
+        for bad in ('{"done": 5, "clean_dry": 3}', '{"done": [[1]], "clean_dry": 3}', '{"done": null, "clean_dry": 3}', '{"clean_dry": "x"}', '{"done": [1], "clean_dry": 3}', '{"done": [], "clean_dry": true}', "[]"):
+            open(self.p("st.json"), "w").write(bad)
+            self.lines = []
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                r = self.live(f)
+            self.assertEqual(r, 2, bad)
+            self.assertEqual(self.log("w.log"), [], bad)
+            self.assertEqual(err.getvalue(), "", bad)
+            self.assertTrue(any(l.lower().startswith("not checked") for l in self.lines), bad)
+
+    def test_drive_raising_is_exit_2_not_checked_no_traceback(self):
+        import contextlib
+        import io
+        orig = auto_stamp.drive
+        auto_stamp.drive = lambda *a, **k: 1 / 0
+        try:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                r = self.run_tick("--facts", self.facts([fact()]))
+        finally:
+            auto_stamp.drive = orig
+        self.assertEqual((r, err.getvalue()), (2, ""))
+        self.assertTrue(any(l.startswith("NOT CHECKED") for l in self.lines))
+
 
 if __name__ == "__main__":
     unittest.main()

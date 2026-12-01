@@ -47,7 +47,8 @@ def load_state(path):
     try:
         with open(path) as f:
             d = json.load(f)
-        if not (isinstance(d, dict) and isinstance(d.get("done", []), list) and isinstance(d.get("clean_dry", 0), int)):
+        if not (isinstance(d, dict) and isinstance(d.get("done", []), list)
+                and all(isinstance(k, str) for k in d.get("done", [])) and type(d.get("clean_dry", 0)) is int):
             raise ValueError
         return {"done": list(d.get("done", [])), "clean_dry": d.get("clean_dry", 0)}
     except (OSError, ValueError):
@@ -113,7 +114,11 @@ def main(argv=None, out=print):
             st["clean_dry"] = 0
             save_state(a.state, st)
         return 2
-    rep = auto_stamp.drive(tickets, live=a.live, write=write, send=send, done=st["done"])
+    try:
+        rep = auto_stamp.drive(tickets, live=a.live, write=write, send=send, done=st["done"])
+    except Exception as e:
+        out("NOT CHECKED: %s, nothing written" % str(e)[:120])
+        return 2
     out("auto stamp tick: the lint verdicts come from the facts file; this tick does not run ticket_lint")
     for it in rep["items"]:
         for s in it["stamps"]:

@@ -176,6 +176,27 @@ class Drive(unittest.TestCase):
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0]["job"], "make it compliant")
 
+    def test_malformed_tickets_argument_is_not_checked(self):
+        for bad in (None, [1], "abc", 5):
+            with self.assertRaises(ValueError, msg=repr(bad)) as c:
+                auto_stamp.drive(bad)
+            self.assertIn("not checked", str(c.exception))
+
+    def test_non_dict_ticket_entry_is_listed_others_still_processed(self):
+        t = self.tick()
+        t["8"] = 1
+        rep = auto_stamp.drive(t)
+        self.assertEqual([i["ticket"] for i in rep["items"]], ["9"])
+        self.assertEqual([n["ticket"] for n in rep["not_checked"]], ["8"])
+
+    def test_malformed_done_is_not_checked(self):
+        for bad in (5, [[1]], None, "abc", {1: 2}, [1]):
+            with self.assertRaises(ValueError, msg=repr(bad)) as c:
+                auto_stamp.drive(self.tick(), done=bad)
+            self.assertIn("not checked", str(c.exception))
+        auto_stamp.drive(self.tick(), done={"a"})
+        auto_stamp.drive(self.tick(), done=("a",))
+
 
 if __name__ == "__main__":
     unittest.main()

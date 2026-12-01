@@ -74,6 +74,10 @@ def stamp_valid(stamp, current_hash):
 
 
 def drive(tickets, live=False, write=None, send=None, done=()):
+    if not isinstance(tickets, dict):
+        raise _nc("tickets must be a mapping of ticket to object")
+    if not (isinstance(done, (list, tuple, set, frozenset)) and all(isinstance(k, str) for k in done)):
+        raise _nc("done must be a list of keys")
     live = live is True
     if live and not (callable(write) and callable(send)):
         raise DriverError("live needs write(stamp) and send(job)")
