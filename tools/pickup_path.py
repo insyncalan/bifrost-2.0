@@ -11,7 +11,7 @@ stages 2-4); --open-prs {row: {"pr": N, "files": [paths]}} (the open pull reques
 
   python3 tools/pickup_path.py 1388 1389 --db ledger.sqlite --quote "<the pickup words and time>" --queue q.json ... [--submit]
 Dry run is the DEFAULT: the same steps run on a temporary copy of the ledger, nothing is written, no Dum-E call is made; the facts and the entry-check result are printed. --submit writes.
---kv: the LIVE KV (bucket ITEMS, opened by kv_ledger.open_live(by='pickup-path'); run with the tower python): the stage (engine stage by name, KV 7 = 5, KV 8 = 6; KV 3..6 provisional without sub_state), the tickets in stages 2-4, the queue skip, the Ready hash (row field ready_hash) and the entry head of a stage 2 ticket (row field entry_head) are read from the rows. A row without the field says 'NOT CHECKED: the KV row has no ready_hash' (or entry_head) for that ticket only; the others go on. A failed or not checked ticket is skipped with its reason and never blocks the queue (the queue top leaves out the tickets already planned). The planning is pure: bifrost.kv_pickup_plan. A --ready-hash file still counts as the explicit override.
+--kv: the LIVE KV (bucket ITEMS, opened by kv_ledger.open_live(by='pickup-path'); run with the tower python): the stage (engine stage by name, KV 7 = 5, KV 8 = 6; KV 3..6 provisional without sub_state), the tickets in stages 2-4, the queue skip, the Ready hash (row field ready_hash) and the entry head of a stage 2 ticket (row field entry_head) are read from the rows. A row without the field says 'NOT CHECKED: the KV row has no ready_hash' (or entry_head) for that ticket only; the others go on. A failed or not checked ticket is skipped with its reason and never blocks the queue (the queue top leaves out the tickets already planned that passed their entry check or truly failed a gate; a planned ticket with only unread gates, a failed KV key or no KV row stays in the walk: the top is NOT CHECKED). The planning is pure: bifrost.kv_pickup_plan. A --ready-hash file still counts as the explicit override.
 Dry is the DEFAULT in --kv: nothing is written. --kv --apply writes ONE guarded stage move 1 -> 2 per passing ticket (KVLedger.move) and orders the branch through Dum-E. A KV that cannot be reached prints its one NOT CHECKED line and exits 2: no fallback to --db.
 Exit: 0 every ticket passed, 1 a ticket failed or was skipped, 2 not checked: an input or the ledger could not be read, or the engine failed."""
 import argparse
@@ -78,7 +78,7 @@ KV_NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"  
 
 def queue_rows(con, ticket, head, pickup, data, own, kv=None):
     """The `queue_rows` fact (None, the old `queue_top` alone, without a queue list or when the ticket is not in it): the facts of the queue rows ahead of `ticket`, each built by gather() itself and given the ticket's pickup and head.
-    A row past stage 1 (or already planned in this run, --kv) is left out. A row whose KV key failed to read is a bare {ticket}: every gate of it is NOT CHECKED, so the top is undecided, never a pass and never skipped.
+    A row past stage 1 (or already planned in this run, --kv, and passed or truly failed) is left out. A row whose KV key failed to read is a bare {ticket}: every gate of it is NOT CHECKED, so the top is undecided, never a pass and never skipped.
     COST: no GitHub and no network (the tool never calls it); a built row is in-memory work on the input files and the one KV/ledger read (sqlite: a stage read and one busy query per row); the walk is bounded by the rows AHEAD of
     the ticket and stops at the first row that passes its other gates or cannot be read (later rows are never built)."""
     done, failed = (kv.get("passed", ()), kv.get("failed", ())) if kv else ((), ())
@@ -201,13 +201,25 @@ def kv_pickup(quote, actor="relay", when=None, pr=None, now=None):
     return {"by": "Jarvis", "quote": quote, "actor": actor, "time": when or datetime.datetime.fromtimestamp(now, DUBAI).strftime("%d-%m-%Y %H:%M"), "pr": pr}
 
 
+def _settled(row):
+    """True when a planned row leaves the queue walk of the tickets behind it: it passed its entry check (picked, or refused for the slot limit) or at least one gate other than queue_order truly failed
+    (a why that does not start 'not checked: '). A row with only unread gates, a KV key that failed to read or no KV row stays in the walk: the top behind it is NOT CHECKED, never a pass."""
+    check = row.get("check")
+    if check is None:
+        return row.get("stage") is not None      # not at stage 1 (resume, past stage 1): not waiting in the queue; no row at all: unread, stays
+    if check.get("result") == "pass":
+        return True
+    return any(x.get("check") != "queue_order" and not str(x.get("why", "")).lower().startswith("not checked: ") for x in check.get("failing") or [])
+
+
 def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stopped=(), failed=()):
     """PURE (plain dicts in, plain dicts out; no store, no write): rows = {ticket: KV row dict}, data = the loaded input files. -> one result row per ticket in queue order
-    (stage, facts, check, action pick/resume/skip, skipped, resumed, head, and the dry-run note when apply is False). A failed, skipped or not checked ticket never blocks the next."""
+    (stage, facts, check, action pick/resume/skip, skipped, resumed, head, and the dry-run note when apply is False). A failed, skipped or not checked ticket never blocks the next; a not checked one stays in the queue walk of the tickets behind it (see _settled)."""
     out_rows, passed, npick = [], [], 0
     for t in kv_plan.order(tickets, data.get("queue"), stopped):
         row = one_kv(rows, t, head, pickup, data, tuple(passed), frozenset(str(x) for x in failed))
-        passed.append(t)
+        if _settled(row):
+            passed.append(t)
         if row["action"] == "pick" and kv_plan.over_limit(npick, limit):
             row["action"], row["skipped"] = "skip", "not picked: no free slot (limit %s)" % limit
         elif row["action"] == "pick":
