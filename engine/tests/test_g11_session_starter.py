@@ -55,7 +55,7 @@ class Starter(unittest.TestCase):
         f = Fx(load=RuntimeError("no file"))
         rep = f.run([ENTER])
         self.assertEqual((f.spawned, rep["starts"]), ([], 0))
-        self.assertTrue(rep["not_checked"] and "NOT CHECKED" in rep["not_checked"][0]["why"])
+        self.assertEqual(rep["not_checked"], [{"ticket": "1911", "why": "NOT CHECKED: load could not be read, no start"}])
         f = Fx(cores=0)
         self.assertEqual(f.run([ENTER])["starts"], 0)
 
@@ -185,6 +185,71 @@ class LiveNeeds(unittest.TestCase):
         with self.assertRaises(ss.StarterError):
             ss.sweep([ENTER], **kw)
         self.assertEqual(f.spawned, [])
+
+
+class Malformed(unittest.TestCase):
+    def test_events_that_are_not_a_list_start_nothing_and_say_so(self):
+        for bad in (None, 5, "abc", {"ticket": "1"}, ("x",)):
+            f = Fx()
+            rep = ss.sweep(bad, **_kw(f, day="d"))
+            self.assertEqual((rep["starts"], f.spawned), (0, []), bad)
+            self.assertEqual(len(rep["not_checked"]), 1, bad)
+            self.assertIn("NOT CHECKED", rep["not_checked"][0]["why"], bad)
+
+    def test_a_bad_entry_or_ticket_is_listed_and_the_others_still_run(self):
+        f = Fx()
+        evs = [None, 7, {"ticket": ["x"], "from": 1, "to": 2, "owner": "o"}, {"ticket": {"a": 1}, "from": 1, "to": 2, "owner": "o"}, {"ticket": "", "from": 1, "to": 2, "owner": "o"}, ENTER]
+        rep = ss.sweep(evs, **_kw(f, day="d"))
+        self.assertEqual(rep["starts"], 1)
+        self.assertEqual(len(rep["not_checked"]), 5)
+
+    def test_bad_caps_are_refused(self):
+        for bad in (True, False, 1.5, 2.0, "3", None, -1):
+            for name in ("max_starts", "per_owner"):
+                f = Fx()
+                with self.assertRaises(ss.StarterError, msg=(name, bad)):
+                    ss.sweep([ENTER], **_kw(f, day="d", **{name: bad}))
+                self.assertEqual(f.spawned, [])
+        f = Fx()
+        self.assertEqual(ss.sweep([ENTER], **_kw(f, day="d", max_starts=0))["starts"], 0)
+        self.assertEqual(len(f.spawned), 0)
+        f = Fx()
+        self.assertEqual(ss.sweep([ENTER], **_kw(f, day="d", per_owner=0))["starts"], 0)
+
+    def test_an_empty_or_non_text_day_sends_no_escalation(self):
+        for day in ("", " ", None, 5):
+            f = Fx(fail=True)
+            esc = set()
+            rep = ss.sweep([ENTER], **_kw(f, escalated=esc, day=day))
+            self.assertEqual(f.escalations, [], day)
+            self.assertEqual(esc, set(), day)
+            self.assertTrue(any("NOT CHECKED" in n["why"] for n in rep["not_checked"]), day)
+
+    def test_an_escalation_that_raised_is_tried_again_next_sweep(self):
+        f = Fx(fail=True)
+        calls = []
+        def flaky(t, x):
+            calls.append(t)
+            if len(calls) == 1:
+                raise OSError("down")
+            f.escalations.append((t, x))
+        esc = set()
+        kw = _kw(f, escalate=flaky, escalated=esc, day="d")
+        ss.sweep([ENTER], **kw)
+        self.assertEqual(esc, set())
+        ss.sweep([ENTER], **kw)
+        self.assertEqual(len(f.escalations), 1)
+        self.assertEqual(esc, {("1911", "d")})
+        ss.sweep([ENTER], **kw)
+        self.assertEqual(len(f.escalations), 1)
+
+    def test_a_spawn_without_a_session_id_is_a_failure_not_a_start(self):
+        for ret in (None, 5, "", "  "):
+            f = Fx()
+            rep = ss.sweep([ENTER], **_kw(f, spawn=lambda spec, r=ret: r, day="d"))
+            self.assertEqual((rep["starts"], rep["started"]), (0, []), ret)
+            self.assertEqual(f.rows, [], ret)
+            self.assertEqual(len(f.escalations), 1, ret)
 
 
 if __name__ == "__main__":
