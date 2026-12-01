@@ -1,6 +1,6 @@
 --- a/bifrost_feed.py
 +++ b/bifrost_feed.py
-@@ -390,6 +390,39 @@
+@@ -415,6 +415,39 @@
              mv.append({"t": t or 0, "hm": d[-5:] if t else NC, "dt": d, "row": int(k), "title": (r.get("title") or "")[:90], "release": r.get("release") or "2.0", "from": pv, "to": st, "basis": "KV ITEMS revision %s" % rev, "pr": None})
      return mv
  def source_label(): return "NATS KV ITEMS (read-only)"
@@ -40,7 +40,7 @@
  try:
      _raw, _hist = fetch_rows(); _kr = rows_from(_raw)
      _tpl = dict(feed["items"][0]) if feed["items"] else {}
-@@ -402,6 +435,8 @@
+@@ -427,6 +460,8 @@
                     gates={g: NC for g in ("lint", "ci_scan", "pointmap", "ci", "read", "merge", "argos", "donecheck", "tag")}, hist=[], blocked=({"why": "hold " + str(_r["hold"]), "since": _since} if _r.get("hold") else None),
                     since=_since, since_src="KV ITEMS row ts" if _since else NC, since_dt=None, age_s=max(0, round(NOW - _since)) if _since else None, next=B2_STAGES[_s][2], s7=None, gh_not_read=False,
                     url="https://github.com/insyncalan/clark-plan/issues/" + str(_t))
@@ -49,7 +49,7 @@
          _items.append(_it)
      # gates fix (29-11): per-ticket lint from the issue text Dum-E stored (no GitHub call); a body that is missing/old/not open stays "not checked"
      _lint = {}
-@@ -451,7 +486,7 @@
+@@ -478,7 +513,7 @@
      if _items:
          feed["stages"] = [{"n": a, "name": b, "desc": c} for a, b, c in B2_STAGES]; feed["items"] = _items; feed["gates"] = [{"id": g[0], "label": g[1], "after": {"merge": 4, "argos": 4, "donecheck": 5, "tag": 5}.get(g[0], g[2])} for g in GATES]; feed["recent_moves"] = sorted(_mv, key=lambda m: m["t"], reverse=True)[:60]; feed["stage7"] = {"total": 0, "checked": 0, "groups": []}
          feed["releases"] = _rels; feed["board_note"] = _bnote; feed["default_release"] = "Active Sprint"; feed["default_reason"] = "Bifrost 2.0 ledger (NATS KV ITEMS) = Active Sprint"
