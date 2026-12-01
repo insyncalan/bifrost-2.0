@@ -13,7 +13,7 @@ H = "a" * 40
 M = "b" * 40
 AT = "2026-12-01T10:00:00Z"
 PR = {"status": "done", "detail": {"pr": {"number": 7, "title": "Row 1881: collector", "state": "closed", "merged": True, "merged_at": "2026-12-01T09:00:00Z", "merge_commit_sha": M,
-                                           "mergeable_state": "clean", "head_sha": H, "user": {"login": "author1"}, "merged_by": {"login": "mergerbot"}, "base": {"repo": {"full_name": "insyncalan/clark"}}}, "store": "pr.clark.7"}}
+                                           "mergeable_state": "clean", "head_sha": H, "user": {"login": "login-old"}, "user_login": "login-a", "built_by": ["Built by: builder-a"], "merged_by": {"login": "mergerbot"}, "base": {"repo": {"full_name": "insyncalan/clark"}}}, "store": "pr.clark.7"}}
 CHECKS = {"status": "done", "detail": {"sha": H, "check_total": 3, "pages": 1, "complete": True, "status_total": 1, "statuses_complete": True, "check_runs": [
     {"name": "Tests passed", "status": "completed", "conclusion": "success", "completed_at": "2026-12-01T08:00:00Z"},
     {"name": "Scan", "status": "completed", "conclusion": "success", "completed_at": "2026-12-01T08:01:00Z"},
@@ -32,7 +32,7 @@ LIMITED = {"status": "queued", "detail": {"error": "rate limit"}}
 class Map(unittest.TestCase):
     def test_ap1_fixtures_map_to_the_facts_shape(self):
         f = gh_facts.facts_of(PR, CHECKS, COMMENTS, AT)
-        self.assertEqual((f["ticket"], f["pr"], f["head_sha"], f["head8"], f["read_at"], f["merge_state"], f["pr_author"], f["pr_state"]), ("1881", 7, H, H[:8], AT, "CLEAN", "author1", "merged"))
+        self.assertEqual((f["ticket"], f["pr"], f["head_sha"], f["head8"], f["read_at"], f["merge_state"], f["pr_author"], f["pr_state"]), ("1881", 7, H, H[:8], AT, "CLEAN", "builder-a", "merged"))
         self.assertEqual(f["checks"]["runs"][0], ["Tests passed", "success", "2026-12-01T08:00:00Z"])
         self.assertEqual(f["checks"]["runs"][2][1], "in_progress")
         self.assertEqual(f["checks"]["statuses"], [["argos", "success", "2026-12-01T08:03:00Z"]])
@@ -84,7 +84,7 @@ class Map(unittest.TestCase):
         self.assertEqual(gh_facts.facts_of(pr, CHECKS, COMMENTS, AT)["ticket"], gh_facts.NC)
         self.assertNotIn("merge", gh_facts.facts_of(pr, CHECKS, COMMENTS, AT))
         pr2 = copy.deepcopy(PR)
-        pr2["detail"]["pr"]["user"]["login"] = "reader1"
+        pr2["detail"]["pr"]["built_by"] = ["Built by: reader1"]
         self.assertEqual(gh_facts.facts_of(pr2, CHECKS, COMMENTS, AT)["approvals"]["read_approve_head"], gh_facts.NC)
 
     def test_changes_beats_approve_and_a_failed_check_is_not_a_pass(self):
@@ -258,7 +258,7 @@ def _bf_checks(names):
 def _open_pr(**extra):
     d = copy.deepcopy(PR)
     p = d["detail"]["pr"]
-    for k in ("merged", "merged_at", "merge_commit_sha", "user", "merged_by", "base"):
+    for k in ("merged", "merged_at", "merge_commit_sha", "user", "user_login", "built_by", "merged_by", "base"):
         p.pop(k, None)
     p.update(state="open", **extra)
     return d
@@ -302,27 +302,116 @@ class CheckNameTable(unittest.TestCase):
         self.assertEqual((a["approvals"]["tests"], b["approvals"]["tests"]), ("pass", gh_facts.NC))
 
 
+def _bb(*lines, **kw):
+    return gh_facts.facts_of(_open_pr(built_by=list(lines), **kw), CHECKS, COMMENTS, AT)
+
+
+def _body(body, **kw):
+    return gh_facts.facts_of(_open_pr(body_head=body, body_len=len(body), **kw), CHECKS, COMMENTS, AT)
+
+
 class PrAuthor(unittest.TestCase):
     def test_user_login_is_read(self):
+        # changed: the login is now pr_login, and with no Built by it is NOT pr_author
         f = gh_facts.facts_of(_open_pr(user_login="author9"), CHECKS, COMMENTS, AT)
-        self.assertEqual(f["pr_author"], "author9")
-        self.assertNotIn("pr_author", f["not_checked"])
+        self.assertEqual(f["pr_login"], "author9")
+        self.assertEqual(f["pr_author"], gh_facts.NC)
+        self.assertIn("pr_author", f["not_checked"])
 
     def test_user_login_beats_the_older_user_key(self):
-        f = gh_facts.facts_of(_open_pr(user_login="author9", user={"login": "old"}), CHECKS, COMMENTS, AT)
-        self.assertEqual(f["pr_author"], "author9")
+        # changed: neither login feeds pr_author; built_by does
+        f = gh_facts.facts_of(_open_pr(user_login="author9", user={"login": "old"}, built_by=["Built by: Cap"]), CHECKS, COMMENTS, AT)
+        self.assertEqual((f["pr_author"], f["pr_login"]), ("Cap", "author9"))
 
     def test_older_user_login_key_still_read(self):
+        # changed: the older user.login is not read at all
         f = gh_facts.facts_of(_open_pr(user={"login": "old"}), CHECKS, COMMENTS, AT)
-        self.assertEqual(f["pr_author"], "old")
+        self.assertEqual(f["pr_author"], gh_facts.NC)
+        self.assertNotIn("pr_login", f)
 
     def test_absent_empty_or_non_string_is_not_checked_with_the_reason(self):
+        # changed: the reason is the built_by one (body_len not given, head 0)
         for kw in ({}, {"user_login": ""}, {"user_login": "  "}, {"user_login": None}, {"user_login": 5}, {"user_login": {"login": "x"}}):
             f = gh_facts.facts_of(_open_pr(**kw), CHECKS, COMMENTS, AT)
             self.assertEqual(f["pr_author"], gh_facts.NC, kw)
             self.assertIn("pr_author", f["not_checked"])
-            self.assertTrue(f["not_checked_why"]["pr_author"].startswith("the PR read has no author field (keys: "), kw)
+            self.assertEqual(f["not_checked_why"]["pr_author"], "the PR read does not give the whole body (body_len not given, head 0): built_by is missing", kw)
+            self.assertNotIn("pr_login", f, kw)
 
+    def test_one_line_ok_with_spaces_and_no_space(self):
+        for line, want in (("Built by: Cap", "Cap"), ("  Built by:   Cap  ", "Cap"), ("Built by:Cap", "Cap"), ("Built by: Cap (QA lead)", "Cap"), ("built by: cap", "cap"),
+                           ("Built by: A and B", "A"), ("Built by: A AND B", "A"), ("Built by: A, B", "A"), ("Cap", "Cap")):
+            f = _bb(line)
+            self.assertEqual(f["pr_author"], want, line)
+            self.assertNotIn("pr_author", f["not_checked"])
+
+    def test_none_empty_list_and_two_lines_are_not_checked(self):
+        f = _bb()
+        self.assertEqual((f["pr_author"], f["not_checked_why"]["pr_author"]), (gh_facts.NC, "the PR body has no Built by line"))
+        f = _bb("Built by: A", "Built by: B")
+        self.assertEqual((f["pr_author"], f["not_checked_why"]["pr_author"]), (gh_facts.NC, "the PR body has 2 Built by lines"))
+        f = _bb("Built by: A", "Built by: A", "Built by: A")
+        self.assertEqual(f["not_checked_why"]["pr_author"], "the PR body has 3 Built by lines")      # equal lines still NC
+        f = _bb("Built by:")
+        self.assertEqual((f["pr_author"], f["not_checked_why"]["pr_author"]), (gh_facts.NC, "the PR body has a Built by line with no name"))
+
+    def test_non_list_built_by_is_not_checked(self):
+        for bad in ("Cap", None, 5, {"a": 1}, ["Cap", 5]):
+            f = gh_facts.facts_of(_open_pr(built_by=bad, body_head="Built by: Z", body_len=10), CHECKS, COMMENTS, AT)
+            self.assertEqual(f["pr_author"], gh_facts.NC, bad)
+            self.assertEqual(f["not_checked_why"]["pr_author"], "the PR read built_by is not a list of strings", bad)
+
+    def test_short_body_falls_back_on_body_head_matcher(self):
+        self.assertEqual(_body("intro\nBuilt by: Cap (QA lead)\nend")["pr_author"], "Cap")
+        self.assertEqual(_body("Built by: A and B")["pr_author"], "A")
+        f = _body("nothing here")
+        self.assertEqual(f["not_checked_why"]["pr_author"], "the PR body has no Built by line")
+        f = _body("Built by: A\nbuilt by: A")
+        self.assertEqual(f["not_checked_why"]["pr_author"], "the PR body has 2 Built by lines")
+
+    def test_matcher_ignores_quotes_fences_and_mid_line(self):
+        for body in ("> Built by: Cap", "```\nBuilt by: X\n```", "~~~\nBuilt by: X\n~~~", "see Built by: X", "- Built by: X"):
+            f = _body(body)
+            self.assertEqual(f["not_checked_why"]["pr_author"], "the PR body has no Built by line", body)
+        f = _body("```\nBuilt by: X\n```\nBuilt by: Cap\n> Built by: Q")
+        self.assertEqual(f["pr_author"], "Cap")
+
+    def test_long_body_without_built_by_is_not_checked_with_the_reason(self):
+        f = gh_facts.facts_of(_open_pr(body_head="Built by: Cap" + " " * 287, body_len=1819), CHECKS, COMMENTS, AT)
+        self.assertEqual(f["pr_author"], gh_facts.NC)
+        self.assertEqual(f["not_checked_why"]["pr_author"], "the PR read does not give the whole body (body_len 1819, head 300): built_by is missing")
+
+    def test_login_never_becomes_pr_author(self):
+        f = gh_facts.facts_of(_open_pr(user_login="login-z", user={"login": "login-y"}, built_by=["Built by: builder-b"]), CHECKS, COMMENTS, AT)
+        self.assertEqual((f["pr_author"], f["pr_login"]), ("builder-b", "login-z"))
+        self.assertNotEqual(f["pr_author"], f["pr_login"])
+        f = gh_facts.facts_of(_open_pr(user_login="login-z", built_by=[]), CHECKS, COMMENTS, AT)
+        self.assertEqual((f["pr_author"], f["pr_login"]), (gh_facts.NC, "login-z"))
+        f = gh_facts.facts_of(_open_pr(user_login="login-z", body_head="Built by: login-z", body_len=500), CHECKS, COMMENTS, AT)
+        self.assertEqual((f["pr_author"], f["pr_login"]), (gh_facts.NC, "login-z"))
+
+    def test_pr_login_only_from_a_non_empty_string(self):
+        for v in ("", "  ", None, 5, {"login": "x"}):
+            self.assertNotIn("pr_login", gh_facts.facts_of(_open_pr(user_login=v), CHECKS, COMMENTS, AT), v)
+
+
+
+class BotLoginAsBuiltBy(unittest.TestCase):
+    def test_a_bot_login_written_as_the_builder_is_not_checked(self):
+        for name in ("insyncalan", "dume", "InsyncAlan", "DUME", "dume (bot)"):
+            a, why = gh_facts._built_by_author({"built_by": ["Built by: " + name]})
+            self.assertIsNone(a, name)
+            self.assertTrue(why.startswith("the Built by name is a bot login ("), (name, why))
+        for name in ("dume\u200b", "\uff24\uff35\uff2d\uff25", "ins\u200byncalan", "dume\u00a0", "dume\u200b (bot)"):
+            a, why = gh_facts._built_by_author({"built_by": ["Built by: " + name]})
+            self.assertIsNone(a, repr(name))
+            self.assertTrue(why.startswith("the Built by name is a bot login ("), (repr(name), why))
+        self.assertEqual(gh_facts._built_by_author({"built_by": ["Built by: Cap"]}), ("Cap", None))
+        self.assertEqual(gh_facts._built_by_author({"built_by": ["Built by: insyncalan2"]}), ("insyncalan2", None))
+
+    def test_the_bot_list_equals_the_relay_list_of_live_gates(self):
+        from bifrost import live_gates
+        self.assertEqual({x.casefold() for x in gh_facts.BOT_LOGINS}, {x.casefold() for x in live_gates.RELAY_LOGINS})
 
 if __name__ == "__main__":
     unittest.main()

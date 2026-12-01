@@ -264,7 +264,7 @@ class Collect(unittest.TestCase):
         rc, lines = run(["--prs", "2722", "--out-dir", self.d], fk, rows={"1743": {"stage": 3, "pr": 2722}})
         self.assertEqual(rc, 0)
         self.assertEqual(fk.calls[1], ("checks", REAL_PRGET["detail"]["pr"]["head_sha"]))
-        self.assertIn("not checked: approvals.read_approve_head, approvals.scan, approvals.tests, pr_author (the PR read has no author field (keys: base_ref, body_len, closed_at, created_at, draft, head_ref, head_sha, labels, merge_commit_sha, mergeable, mergeable_state, merged, merged_at, number, state, store, title, updated_at)), reads (only the last 3 of 4 comments were read)", lines[0])
+        self.assertIn("not checked: approvals.read_approve_head, approvals.scan, approvals.tests, pr_author (the PR read does not give the whole body (body_len 1819, head 0): built_by is missing), reads (only the last 3 of 4 comments were read)", lines[0])
 
     def test_pr_without_detail_pr_head_sha_is_not_read(self):
         bad = copy.deepcopy(REAL_PRGET)
