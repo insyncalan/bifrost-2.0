@@ -3,6 +3,7 @@ import datetime
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -32,6 +33,29 @@ def run_of(rc, text):
     return run
 
 
+class Clock:
+    """a fake clock and sleep: sleep(n) moves the clock n seconds, no real waiting"""
+    def __init__(self):
+        self.t, self.sleeps = 0.0, []
+
+    def now(self):
+        return self.t
+
+    def sleep(self, n):
+        self.sleeps.append(n)
+        self.t += n
+
+
+class SeqReader:
+    """a Dum-E reader that answers read k with the k-th list of runs (the last one repeats)"""
+    def __init__(self, seq):
+        self.seq, self.calls = seq, []
+
+    def read(self, op, target, payload):
+        self.calls.append((op, target, payload))
+        return {"runs": self.seq[min(len(self.calls) - 1, len(self.seq) - 1)]}
+
+
 class Reader:
     """a Dum-E reader that answers run.list from a list of runs, or fails"""
     def __init__(self, runs=None, fail=False):
@@ -42,6 +66,10 @@ class Reader:
         if self.fail:
             raise daily_cut.ReadFailed(op, {"status": "error"})
         return {"runs": self.runs or []}
+
+
+def read_gates_of(reader):
+    return cut_run.read_gates(reader, "v1.3.5")
 
 
 def wf(name, conclusion="success", status="completed", at="2026-12-02T00:10:00Z"):
@@ -73,12 +101,14 @@ class Runner(unittest.TestCase):
         self.state = self.d.name
         self.addCleanup(self.d.cleanup)
         self.lines = []
+        self.clock = Clock()
 
     def go(self, text=CUT_TXT, rc=0, reader=None, alert=None, extra=()):
         run = run_of(rc, text)
         alerts = []
         rc_out = cut_run.main(["--state", self.state, *extra], run=run, reader=reader or Reader([wf("Ubuntu gate"), wf("macOS smoke")]),
-                              alert=alert or (lambda why: alerts.append(why) or {"status": "sent"}), now=NOW, out=self.lines.append)
+                              alert=alert or (lambda why: alerts.append(why) or {"status": "sent"}), now=NOW, out=self.lines.append,
+                              sleep=self.clock.sleep, clock=self.clock.now)
         return rc_out, run, alerts
 
     def touch(self, name, text="x"):
@@ -102,6 +132,7 @@ class Runner(unittest.TestCase):
         self.assertTrue(os.path.isfile(cut_run.DAILY_CUT))
 
     def test_cut_text_becomes_the_cut_file_and_not_checked_text_gives_no_cut(self):
+        self.touch("cut.apply")                                          # the cut file is written only with cut.apply
         rc, _, alerts = self.go(reader=Reader([wf("Ubuntu gate"), wf("macOS smoke", "failure"), wf("Tests", "failure")]))
         path = os.path.join(self.state, "cut.json")
         with open(path) as f:
@@ -111,13 +142,14 @@ class Runner(unittest.TestCase):
         import release_tick
         self.assertEqual(release_tick.read_cut(path), (cut, None))      # the cut tick reads the file as written
         self.assertEqual(self.lines[-1], CUT_TXT)                        # the cut text is the last line printed
-        # a gate that is not read: ubuntu None, macos "not run"
-        self.go(reader=Reader(fail=True))
-        with open(path) as f:
-            got = json.load(f)
-        self.assertEqual((got["ubuntu"], got["macos"]), (None, "not run"))
+        # a gate that is not read is never final: no new cut file, rc 2 (the older file stays)
+        os.remove(path)
+        rc, _, alerts = self.go(reader=Reader(fail=True))
+        self.assertEqual((os.path.exists(path), rc), (False, 2))
+        got_ub = read_gates_of(Reader(fail=True))
+        self.assertEqual((got_ub["ubuntu"], got_ub["macos"]), (None, "not run"))
         # the gate runs are read from the branch the cut creates
-        r = Reader([])
+        r = Reader([wf("Ubuntu gate")])
         self.go(reader=r)
         self.assertEqual(r.calls[0][0], "run.list")
         self.assertEqual(r.calls[0][2]["branch"], "release-v1.3.5")
@@ -169,6 +201,72 @@ class Runner(unittest.TestCase):
         rc, _, _ = self.go(text="DAILY CUT (no cut) NOT CHECKED", alert=boom)
         self.assertEqual(rc, 1)
         self.assertIn("alert=failed (RuntimeError)", self.lines[-2])
+
+    def test_cron_line_runs_python3_explicitly_and_the_file_is_executable_in_git(self):
+        line = cut_run.cron_line("/r", "/s", "/l")
+        self.assertIn("python3 /r/tools/cut_run.py", line)
+        self.assertLess(line.index("flock"), line.index("python3 "))
+        out = []
+        cut_run.main(["--print-cron", "--repo", "/r", "--state", "/s", "--logs", "/l"], out=out.append)
+        self.assertEqual(out, [line])
+        repo = os.path.abspath(ROOT)
+        ls = subprocess.run(["git", "ls-files", "-s", "tools/cut_run.py"], cwd=repo, capture_output=True, text=True).stdout
+        self.assertTrue(ls.startswith("100755 "), ls)
+        with open(os.path.join(ROOT, "tools", "cut_run.py")) as f:
+            self.assertEqual(f.readline().strip(), "#!/usr/bin/env python3")
+        with open(DOC) as f:
+            doc = f.read()
+        self.assertIn(cut_run.cron_line("<REPO>", "<STATE>", "<LOGS>"), doc)      # the doc line is what print-cron prints
+
+    def test_gates_are_reread_until_final(self):
+        self.touch("cut.apply")
+        pend = [wf("Ubuntu gate", status="in_progress", conclusion=None), wf("macOS smoke")]
+        done = [wf("Ubuntu gate"), wf("macOS smoke")]
+        r = SeqReader([pend, pend, done])
+        rc, _, alerts = self.go(reader=r)
+        self.assertEqual((rc, len(r.calls), self.clock.sleeps), (0, 3, [300, 300]))
+        with open(os.path.join(self.state, "cut.json")) as f:
+            self.assertEqual(json.load(f)["ubuntu"], "pass")
+        # a macOS run still going is waited for too
+        os.remove(os.path.join(self.state, "cut.json"))
+        r = SeqReader([[wf("Ubuntu gate"), wf("macOS smoke", status="queued", conclusion=None)], done])
+        self.go(reader=r)
+        self.assertEqual(len(r.calls), 2)
+
+    def test_gates_pending_forever_give_no_cut_file_and_rc_2(self):
+        self.touch("cut.apply")
+        pend = [wf("Ubuntu gate", status="queued", conclusion=None)]
+        r = SeqReader([pend])
+        rc, _, alerts = self.go(reader=r, extra=("--poll", "100", "--wait", "450"))
+        self.assertEqual(rc, 2)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json")))
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("NOT DONE", alerts[0])
+        self.assertEqual(len(r.calls), 5)                                  # reads at 0, 100, 200, 300, 400 seconds
+        self.assertLessEqual(self.clock.t, 450)
+        self.assertIn("state=not_checked", self.lines[0])
+
+    def test_dry_run_writes_nothing_and_apply_writes_atomically(self):
+        rc, _, alerts = self.go()
+        self.assertEqual((rc, alerts), (0, []))
+        self.assertEqual(os.listdir(self.state), [])                      # no cut.json, no tmp file
+        shown = [x for x in self.lines if x.startswith("WOULD WRITE ")]
+        self.assertEqual(len(shown), 1)
+        self.assertEqual(json.loads(shown[0].split(": ", 1)[1])["tag"], "v1.3.5")
+        self.assertEqual(self.lines[-1], CUT_TXT)
+        self.touch("cut.apply")
+        with mock.patch.object(cut_run.os, "replace", wraps=os.replace) as rep:
+            self.go()
+        self.assertEqual(rep.call_count, 1)
+        self.assertTrue(rep.call_args[0][0].endswith(".tmp"))
+        self.assertTrue(os.path.isfile(os.path.join(self.state, "cut.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json.tmp")))
+
+    def test_install_doc_is_utc_safe_and_says_do_not_install_both(self):
+        with open(DOC) as f:
+            doc = f.read()
+        for need in ("Do not install both", "daily_cut", "crontab -l | grep -E 'daily_cut|cut_run'", "Asia/Dubai", "date +%Z", "must never both be active"):
+            self.assertIn(need, doc)
 
 
 if __name__ == "__main__":

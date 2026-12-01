@@ -4,13 +4,21 @@
 
 ## Step 1: check the tower timezone
 
-The timezone of the tower is NOT CHECKED. Run `date +%Z; date` on the tower first. On a UTC tower the line below is right. If the tower runs another timezone, change only the two hours (Dubai is UTC+4: 00:00 Dubai is 20:00 UTC, 12:00 Dubai is 08:00 UTC) or set `CRON_TZ=Asia/Dubai` above the line and use `0 0,12`.
+The schedule is 00:00 and 12:00 Asia/Dubai (UTC+4, no daylight saving), which is 20:00 and 08:00 UTC. The cron line below states the hours in UTC (`8,20`) and is right ONLY when the tower clock is UTC. Run `date +%Z; date` on the tower first: `UTC` means the line is right. Any other zone (NOT CHECKED here): change only the two hours to the tower's local time for 08:00 and 20:00 UTC. `CRON_TZ=Asia/Dubai` is not used: it is not documented for the cron of this tower (Debian/Ubuntu cron 3.0pl1) and was not shown to work, so the line does not depend on it.
 
 ## Step 2: the one cron line
 
-    0 8,20 * * * flock -n <STATE>/cut.cron.lock <REPO>/tools/cut_run.py --min 1 >> <LOGS>/cut.out 2>&1
+    0 8,20 * * * flock -n <STATE>/cut.cron.lock python3 <REPO>/tools/cut_run.py --min 1 >> <LOGS>/cut.out 2>&1
 
-Exactly 1 cut line may run. The release owner chooses which release procedure document is the one (`docs/design-v2.0.md:202`). Before this line goes in, check the tower crontab (`crontab -l`) and remove any older cut line. Two lines would cut twice a start (the Dum-E key stops a second tag of the same commit and version, not a second version).
+`python3 tools/cut_run.py --print-cron` prints this same line with the real paths. `python3` is explicit, so a lost mode bit on the file cannot stop it; the file is also mode 100755 in git.
+
+## Do not install both
+
+The tower's existing cron already cuts through `daily_cut.py`. Install the line above ONLY after the `daily_cut.py` cron entry is removed. Check with:
+
+    crontab -l | grep -E 'daily_cut|cut_run'
+
+Exactly 1 cut line may run (one of the two): the two must never both be active. The release owner chooses which release procedure document is the one (`docs/design-v2.0.md:202`). Two lines would cut twice a start (the Dum-E key stops a second tag of the same commit and version, not a second version).
 
 `<STATE>` is the folder daily_cut already uses (`~/wo/state` by default); `<REPO>` is the checkout of this repo; `<LOGS>` is any folder the cron user can write.
 
@@ -22,7 +30,8 @@ Exactly 1 cut line may run. The release owner chooses which release procedure do
 
 ## What it writes and what it never does
 
-- The gates: the runner reads the runs of branch `release-v<ver>` with the Dum-E READ op `run.list`. A workflow whose name holds `ubuntu` is the Ubuntu gate, one that holds `macos` is the macOS run (`--ubuntu-workflow` and `--macos-workflow` name them exactly). Ubuntu not read or not finished = None (NOT CHECKED); macOS not read or not finished = "not run". The real workflow names are NOT CHECKED.
+- Dry (no `cut.apply`): nothing is written, no `cut.json`; the cut JSON is printed after a `WOULD WRITE <file>` mark. With `cut.apply` the file is written atomically (temporary file, then rename).
+- The gates: the runner reads the runs of branch `release-v<ver>` with the Dum-E READ op `run.list`. A workflow whose name holds `ubuntu` is the Ubuntu gate, one that holds `macos` is the macOS run (`--ubuntu-workflow` and `--macos-workflow` name them exactly). The runner reads them again every `--poll` seconds (default 300) up to `--wait` seconds (default 5400) while a gate is queued, in progress or not read. Still not final then: NOT DONE, no cut file, one message, exit 2. No macOS run found = "not run" (never blocks). The real workflow names are NOT CHECKED.
 - A cut text with NOT CHECKED, NO GREEN COMMIT, NOT DONE or REPORT ONLY writes no cut file (an older file is left as it is) and sends one message a day through the notifier. A cut with no user-visible item is a skip: no file, no message.
 - It never publishes, signs or tags by itself and never calls GitHub directly.
 

@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Row 1890 piece A: the cut runner. ONE run of the release cut, started by cron at 00:00 and 12:00 Dubai (08:00 and 20:00 UTC). The start time is the only thing the schedule fixes; the run takes as long as it takes.
 
-    python3 tools/cut_run.py [--min 1] [--state DIR] [--out FILE]
+    python3 tools/cut_run.py [--min 1] [--state DIR] [--out FILE] [--poll 300] [--wait 5400] [--print-cron]
 
 It runs engine/tower/daily_cut.py with --min 1 (the install doc names the flock cron line). WITHOUT the file <STATE>/cut.apply it runs WITHOUT --apply (dry); with it, --apply (the cut itself creates the branch and the tag, the runner adds no write).
 With the file <STATE>/cut.version (one line X.Y.Z) it passes --version X.Y.Z; without it daily_cut decides. The runner never publishes, signs or tags, and never calls GitHub directly: the cut goes through daily_cut.py, the gate runs are read with the Dum-E READ op run.list.
 The printed cut text becomes the --cut file of tools/release_tick.py (default <STATE>/cut.json): {tag, ubuntu, macos, published, actor, when}. ubuntu and macos come from the runs of branch release-v<ver> (a workflow whose name holds "ubuntu" or "macos", the newest run of each; override with --ubuntu-workflow / --macos-workflow):
-ubuntu is "pass", "fail" or None (not read = NOT CHECKED); macos is "pass", "fail" or "not run". A text with NOT CHECKED, NO GREEN COMMIT, NOT DONE or REPORT ONLY, a failed run or a missing DAILY CUT line writes NO cut file (an older file is left as it is), and one message a day goes out through daily_cut.alert_jarvis.
-A cut with no user-visible item is a skip: no file, no alert. The last printed lines: one CUT RUN line (what was run, the state, the file), then the text of the cut. Exit 0 the run went through (also a skip), 1 a cut was not made or not read (alerted)."""
+ubuntu is "pass", "fail" or None (not read = NOT CHECKED); macos is "pass", "fail" or "not run". The gates are read again every --poll seconds (default 300) for up to --wait seconds (default 5400) while one is not final (ubuntu not read or queued/in progress, macos queued/in progress); a gate still not final then is NOT DONE: no cut file, one alert, exit 2. WITHOUT cut.apply (dry) nothing is written: the cut JSON is printed and the file that would be written is named.
+A text with NOT CHECKED, NO GREEN COMMIT, NOT DONE or REPORT ONLY, a failed run or a missing DAILY CUT line writes NO cut file (an older file is left as it is), and one message a day goes out through daily_cut.alert_jarvis.
+A cut with no user-visible item is a skip: no file, no alert. The last printed lines: one CUT RUN line (what was run, the state, the file), then the text of the cut. Exit 0 the run went through (also a skip), 1 a cut was not made or not read (alerted), 2 the gates were not final when the wait ended (alerted)."""
 import argparse
 import datetime
 import json
 import os
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.join(HERE, "..", "engine")
@@ -25,6 +27,9 @@ import daily_cut  # noqa: E402
 DAILY_CUT = os.path.join(ENGINE, "tower", "daily_cut.py")
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 ACTOR = "cut-run"
+PENDING = "pending"          # a run exists but is queued or in progress: the gate is not final
+POLL = 300
+WAIT = 5400
 BAD = ("NOT CHECKED", "NO GREEN COMMIT", "NOT DONE", "REPORT ONLY")
 
 
@@ -72,19 +77,43 @@ def gate_of(runs, key, fallback, workflow=None):
             continue
         if best is None or (r.get("created_at") or "") >= (best.get("created_at") or ""):
             best = r
-    if best is None or best.get("status") != "completed":
+    if best is None:
         return fallback
+    if best.get("status") != "completed":
+        return PENDING
     return "pass" if best.get("conclusion") == "success" else "fail"
 
 
 def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None):
-    """-> {ubuntu, macos}: the runs of branch release-<tag> through the Dum-E READ op run.list. A read that fails is ubuntu None (NOT CHECKED) and macos "not run"."""
+    """-> {ubuntu, macos}: the runs of branch release-<tag> through the Dum-E READ op run.list. A read that fails is ubuntu None (NOT CHECKED) and macos "not run". A run not completed is PENDING."""
     try:
         d = reader.read("run.list", "", {"branch": "release-" + tag, "per_page": 100})
     except Exception:  # noqa: BLE001  (a gate that cannot be read is never a pass)
         return {"ubuntu": None, "macos": "not run"}
     runs = d.get("runs") if isinstance(d, dict) else None
     return {"ubuntu": gate_of(runs, "ubuntu", None, ubuntu_workflow), "macos": gate_of(runs, "macos", "not run", macos_workflow)}
+
+
+def final(gates):
+    """a gate read is final when ubuntu is pass or fail and macos is not pending (no macos run at all is "not run", final: a macOS shard never blocks)"""
+    return gates["ubuntu"] in ("pass", "fail") and gates["macos"] != PENDING
+
+
+def wait_gates(reader, tag, poll, wait, sleep, clock, ubuntu_workflow=None, macos_workflow=None):
+    """read the gates until they are final or `wait` seconds are used up -> (gates, reads)"""
+    end = clock() + wait
+    reads = 0
+    while True:
+        gates = read_gates(reader, tag, ubuntu_workflow, macos_workflow)
+        reads += 1
+        if final(gates) or clock() + poll > end:
+            return gates, reads
+        sleep(poll)
+
+
+def cron_line(repo, state, logs):
+    """the one cron line: 08:00 and 20:00 UTC = 12:00 and 00:00 Dubai; python3 is explicit so a lost mode bit cannot break it"""
+    return "0 8,20 * * * flock -n %s/cut.cron.lock python3 %s/tools/cut_run.py --min 1 >> %s/cut.out 2>&1" % (state, repo, logs)
 
 
 def write_cut(path, cut):
@@ -94,14 +123,22 @@ def write_cut(path, cut):
     os.replace(tmp, path)
 
 
-def main(argv=None, run=None, reader=None, alert=None, now=None, out=print):
+def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, sleep=None, clock=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--min", type=int, default=1)
     ap.add_argument("--state", default=daily_cut.STATE, help="the state folder (cut.apply, cut.version, cut.json); daily_cut keeps its own files in the same folder")
     ap.add_argument("--out", help="the cut file (default <STATE>/cut.json)")
     ap.add_argument("--ubuntu-workflow")
     ap.add_argument("--macos-workflow")
+    ap.add_argument("--poll", type=int, default=POLL, help="seconds between two reads of the gates")
+    ap.add_argument("--wait", type=int, default=WAIT, help="seconds to wait for the gates to be final")
+    ap.add_argument("--print-cron", action="store_true", help="print the cron line and exit")
+    ap.add_argument("--repo", default=os.path.abspath(os.path.join(HERE, "..")))
+    ap.add_argument("--logs", help="the log folder of the cron line (default the state folder)")
     a = ap.parse_args(argv)
+    if a.print_cron:
+        out(cron_line(a.repo, a.state, a.logs or a.state))
+        return 0
     cmd = command(a.state, a.min)
     code, text_out = (run or run_cut)(cmd)
     text = cut_text(text_out)
@@ -120,24 +157,42 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print):
             why = "the cut text could not be read: " + text[:300]
     cut_file = a.out or os.path.join(a.state, "cut.json")
     wrote = False
+    code2 = None
+    would = None
     if state == "cut" and why is None:
-        gates = read_gates(reader or daily_cut.DumeReader(), got["cut"]["tag"], a.ubuntu_workflow, a.macos_workflow)
-        when = (now or datetime.datetime.now(DUBAI)).astimezone(DUBAI).isoformat(timespec="seconds")
-        cut = dict(got["cut"], ubuntu=gates["ubuntu"], macos=gates["macos"], published=False, actor=ACTOR, when=when)
-        os.makedirs(os.path.dirname(os.path.abspath(cut_file)), exist_ok=True)
-        write_cut(cut_file, cut)
-        wrote = True
+        apply_ = "--apply" in cmd
+        reads = 1
+        if apply_:
+            gates, reads = wait_gates(reader or daily_cut.DumeReader(), got["cut"]["tag"], a.poll, a.wait, sleep or time.sleep, clock or time.monotonic,
+                                      a.ubuntu_workflow, a.macos_workflow)
+        else:
+            gates = read_gates(reader or daily_cut.DumeReader(), got["cut"]["tag"], a.ubuntu_workflow, a.macos_workflow)
+        if apply_ and not final(gates):
+            why = "NOT DONE: the gates are not final after %s reads and %s seconds (ubuntu=%s, macos=%s): NOT CHECKED, no cut file" % (reads, a.wait, gates["ubuntu"], gates["macos"])
+            state, code2 = "not_checked", 2
+        else:
+            gates = {k: (None if v == PENDING else v) for k, v in gates.items()}
+            when = (now or datetime.datetime.now(DUBAI)).astimezone(DUBAI).isoformat(timespec="seconds")
+            cut = dict(got["cut"], ubuntu=gates["ubuntu"], macos=gates["macos"], published=False, actor=ACTOR, when=when)
+            if apply_:
+                os.makedirs(os.path.dirname(os.path.abspath(cut_file)), exist_ok=True)
+                write_cut(cut_file, cut)
+                wrote = True
+            else:
+                would = json.dumps(cut, sort_keys=True)
     alerted = "no"
     if why is not None:
         try:
             alerted = (alert or daily_cut.alert_jarvis)("the daily cut did not make a cut: " + why).get("status", "sent")
         except Exception as e:  # noqa: BLE001
             alerted = "failed (%s)" % type(e).__name__
-    out("CUT RUN %s: %s; state=%s; cut_file=%s; alert=%s%s" % ("apply" if "--apply" in cmd else "dry", " ".join(cmd[2:]), state if why is None else "not_checked",
+    out("CUT RUN %s: %s; state=%s; cut_file=%s; alert=%s%s" % ("apply" if "--apply" in cmd else "dry", " ".join(cmd[2:]), state,
                                                               cut_file if wrote else "none", alerted, "; " + why if why else ""))
+    if would:
+        out("WOULD WRITE %s (dry run, nothing written): %s" % (cut_file, would))
     if text:
         out(text)
-    return 1 if why is not None else 0
+    return code2 or (1 if why is not None else 0)
 
 
 if __name__ == "__main__":
