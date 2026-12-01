@@ -10,7 +10,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent.parent / "tools"))
-from bifrost import kv_ledger, ready, ready_fix_live as live  # noqa: E402
+from bifrost import kv_ledger, notifier, ready, ready_fix_live as live  # noqa: E402
 from test_ready_fix_live import BROKEN, GOOD, UNFIXABLE, Dume, Handle  # noqa: E402
 import ready_fix_tick as tick  # noqa: E402
 
@@ -179,7 +179,7 @@ class Between(unittest.TestCase):
         st = r.state_file()
         with clean_env():
             r.run(["--kv", "--apply", "--state", st], outbox=os.path.join(r.tmp, "o1.db"))
-            self.assertEqual(len(r.sent), 1)
+            self.assertEqual(len(r.sent), len(notifier.ESCALATE_TO))      # the one note to each recipient
             saved = json.load(open(st))["state"]
             self.assertIn("7", saved)
             r2 = Rig(UNFIXABLE, stage=0)                                   # a new process: new handles, the same state file, another outbox (so the notifier's own dedupe is not what holds)
@@ -190,7 +190,7 @@ class Between(unittest.TestCase):
             r3 = Rig(UNFIXABLE, stage=0)                                   # without the state file the job goes out again
             r3.tmp = r.tmp
             r3.run(["--kv", "--apply", "--state", os.path.join(r.tmp, "fresh.json")], outbox=os.path.join(r.tmp, "o3.db"))
-            self.assertEqual(len(r3.sent), 1)
+            self.assertEqual(len(r3.sent), len(notifier.ESCALATE_TO))
 
     def test_the_state_is_saved_atomically_after_every_apply_sweep(self):
         r = Rig(UNFIXABLE, stage=0)
@@ -198,6 +198,39 @@ class Between(unittest.TestCase):
             r.run(["--kv", "--apply", "--state", r.state_file()])
         self.assertFalse(os.path.exists(r.state_file() + ".tmp"))
         self.assertIsInstance(json.load(open(r.state_file()))["state"], dict)
+
+
+class Notify(unittest.TestCase):
+    def test_notify_is_bound_to_the_sender_and_the_clock(self):
+        tmp = tempfile.mkdtemp()
+        calls = []
+        n = tick.make_notify(os.path.join(tmp, "o.db"), lambda to, text, key: calls.append((to, text)), lambda: 1000)
+        res = n("7", "the note")
+        self.assertEqual((res["status"], res["sent"]), ("sent", list(notifier.ESCALATE_TO)))
+        self.assertEqual(calls, [(to, "the note") for to in notifier.ESCALATE_TO])
+        self.assertEqual(n("7", "the note")["status"], "duplicate")        # same ticket, text and day (the clock is the bound one): nothing goes out again
+        self.assertEqual(len(calls), len(notifier.ESCALATE_TO))
+        con = notifier.open_outbox(os.path.join(tmp, "o.db"))
+        self.assertEqual({r[0] for r in con.execute("SELECT created_ts FROM outbox")}, {1000})
+        con.close()
+        r = Rig(UNFIXABLE, stage=0)                                        # and the tool hands it to Live: the text is the AP7 text
+        with clean_env():
+            r.run(["--kv", "--apply", "--state", r.state_file()])
+        self.assertEqual(len(r.sent), len(notifier.ESCALATE_TO))
+
+    def test_a_failing_sender_is_not_checked_and_does_not_stop_the_sweep(self):
+        r = Rig(UNFIXABLE, stage=0)
+        r.items.b.d["8"] = ({"stage": 0, "owner": "owner-b", "ready_hash": "old"}, 1)
+        r.hist.b.d["8"] = ({"body": UNFIXABLE, "comments": [], "fetched_at": 1}, 1)
+        def boom(*a):
+            raise RuntimeError("send failed")
+        out = []
+        with clean_env():
+            rc = tick.main(["--kv", "--apply", "--state", r.state_file(), "--outbox", os.path.join(r.tmp, "o.db")], out=out.append, opener=lambda: (r.items, r.hist),
+                           dume_loader=lambda: r.dume, sender=boom, now=lambda: 1000, board_of=lambda d: NONE_STAMP, clock=lambda: 1000)
+        self.assertEqual(rc, 1, out)
+        self.assertTrue(any(x.startswith("fix 7") for x in out), out)      # the failed send is listed, not hidden
+        self.assertTrue(any(x.startswith("fix 8") for x in out), out)      # the sweep went on to the next ticket
 
 
 class Exits(unittest.TestCase):

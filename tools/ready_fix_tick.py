@@ -6,7 +6,7 @@
 Store: the live KV only. ITEMS (the ticket rows: stage, owner, ready_hash) and ISSUEBODY (Dum-E's copy of each issue: body and comments; the fixer's history.* and wrote.* keys) are opened through kv_ledger (open_live / open_issuebody; tower modules in env BIFROST_WO, default ~/wo). --kv is required; --db is REFUSED (exit 2, nothing opened).
 DRY is the default: live=False, nothing is written, nothing is sent to Dum-E or to anyone. The bodies are the ISSUEBODY copies as they are stored (no issue.get is asked); the report says what drive would do.
 --apply (needs --state): live=True. Each ticket body is read fresh as Dum-E `issue.get` (repo plan, target the ticket; the reply's _data body, else the ISSUEBODY copy when its fetched_at is not older than the request; any failure = None = NOT CHECKED, nothing edited). The requester is --requester (default REQUESTER_DEFAULT). The fixer is ready_fix_live.Live with those handles, its call is
-ready_driver.drive(tickets, now, live=True, send=send, move=move, open_jobs=(), fix=live.fix). send(job) = the job to the owner of the row through bifrost.notifier.notify (outbox file --outbox) with the wo.py sender of engine/tower/daily_cut.alert_jarvis; move is NOT wired (raises: NOT CHECKED, the move is listed, not made).
+ready_driver.drive(tickets, now, live=True, send=send, move=move, open_jobs=(), fix=live.fix). Live(notify=notify): the escalation note goes to each of notifier.ESCALATE_TO through notifier.escalate_ready_fix (con, sender, now bound in a closure, row 1884 AP7, PR 656). send(job) (kill switch off, or a ticket the fixer does not take) = the job to the owner of the row through bifrost.notifier.notify (outbox file --outbox) with the wo.py sender of engine/tower/daily_cut.alert_jarvis; move is NOT wired (raises: NOT CHECKED, the move is listed, not made).
 KILL SWITCH: ready_fix_live.live_enabled(): env BIFROST_READY_FIX_LIVE = 0 / off / false / no / stop turns the fix off (drive then only sends the one job to the owner as before). The summary line says fix=on|off.
 --state: json {"state": {ticket: store}} = Live.state, read before the sweep (missing = empty, unreadable = exit 2) and saved atomically after every --apply sweep, so the escalation stays once per body across runs.
 Board facts per ticket: lint verdict and REVIEW stamp come from the tower ticket_lint (gates/ticket_lint.py in BIFROST_WO: lint rules except L8 -> pass, review_status -> stamp); not importable = no verdict = drive says NOT CHECKED. The row's `owner` is the owner of the job (NOT CHECKED that it is the right one). stored_hash = the row's ready_hash.
@@ -181,6 +181,18 @@ def job_sender(outbox_path, sender, now):
     return send
 
 
+def make_notify(outbox_path, sender, now):
+    """Binds the notifier outbox connection, the sender and the clock into notify(ticket, text) for Live(notify=...) (row 1884 AP7, notifier.escalate_ready_fix): the same text to each of notifier.ESCALATE_TO, once per ticket, text and Dubai day. -> the notifier's result dict; a failing sender leaves that recipient pending (Live counts it as not escalated and tries again next sweep). Never raises on a send."""
+    def notify(ticket, text):
+        os.makedirs(os.path.dirname(os.path.abspath(outbox_path)), exist_ok=True)
+        con = notifier.open_outbox(outbox_path)
+        try:
+            return notifier.escalate_ready_fix(con, ticket, text, int(now()), sender)
+        finally:
+            con.close()
+    return notify
+
+
 def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, out=print):
     """One sweep. -> (report, nc lines, Live or None). items / hist = KVLedger-like handles, dume = send callable, a = parsed args."""
     rows = items.rows()
@@ -193,7 +205,7 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
         return ready_driver.drive(tickets, now(), live=False, open_jobs=()), nc + more, None
     reader = Reader(dume, hist, a.requester, a.wait, clock)
     tickets, more = gather(rows, reader.doc, board_of)
-    live = ready_fix_live.Live(dume, hist, items, BY, now, state=state, requester=a.requester, wait=a.wait, fresh_body=reader.fresh_body)
+    live = ready_fix_live.Live(dume, hist, items, BY, now, state=state, requester=a.requester, wait=a.wait, fresh_body=reader.fresh_body, notify=make_notify(a.outbox, sender, now))
     rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=not_wired_move, open_jobs=(), fix=live.fix)
     return rep, nc + more, live
 
