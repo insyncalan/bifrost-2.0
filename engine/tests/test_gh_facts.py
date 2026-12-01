@@ -191,6 +191,13 @@ class RealLayout(unittest.TestCase):
             cm["detail"][key] = val
             self.assertEqual(gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, cm, AT)["reads"], gh_facts.NC, (key, val))
 
+    def test_real_comments_total_smaller_than_read_is_not_checked(self):
+        cm = copy.deepcopy(REAL_COMMENTS)
+        cm["detail"]["count"] = 2          # 3 read, total says 2, complete True
+        f = gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, cm, AT)
+        self.assertEqual((f["reads"], f["approvals"]["read_approve_head"]), (gh_facts.NC, gh_facts.NC))
+        self.assertEqual(f["not_checked_why"]["reads"], "3 comments were read but the total says 2")
+
     def test_real_comments_read_line_in_last_counts_for_the_head(self):
         cm = copy.deepcopy(REAL_COMMENTS)
         cm["detail"]["last"][0]["body"] = "READ 2722 %s APPROVE (reader1, ok)" % REAL_H[:8]

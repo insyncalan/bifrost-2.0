@@ -7,12 +7,15 @@ A file whose head differs from an existing file of the same ticket with a read_a
 Real dume layouts (detail.pr.head_sha, check_runs with complete flags, comments last-vs-count, pr list complete): see engine/bifrost/gh_facts.py. A checks, comments or open-list read that is not shown complete, or has an unexpected layout, is NOT CHECKED. --repo REPO (default 'code', the clark repo) is passed as `--repo REPO` to every dume read; the facts' `repo` key and gh_state.repo name the repo the facts were read from ('code' = insyncalan/clark, anything else as given, e.g. insyncalan/bifrost-2.0). After the read the PR title must carry the KV row's 'Row N', else NOT CHECKED.
 A read that is queued, failed, rate limited or raises is that fact NOT CHECKED (the key says "not checked"); the ticket is still written. A PR whose own read failed has no head and is listed, not written.
 With --repo insyncalan/bifrost-2.0 this collector reads bifrost-2.0 PRs through dume. ASSUMED: the layout of pr get, commit checks, comments list and pr list for that repo is the same as clark's. Only pr get on bifrost PR 632 was tested: NOT CHECKED the checks and comments layout for that repo. With --repo code (the default) a PR whose title Row differs from the KV row is a clark PR with another Row (the dume repo guard).
+HOW THE REPO IS CHOSEN PER TICKET (read from the code): there is NO per-ticket repo choice. --repo is ONE global value for the whole run (default code); every dume read of every PR in that run goes to it, and the facts' repo key is that value for every ticket written. The KV rows read here are used for their pr and stage fields only; no row['repo'] is read (kv_ledger has no such field), so a run mixing clark and bifrost-2.0 PRs needs two runs. live_gates and gh_state_writer only read the facts' repo key (per-ticket facts field; bifrost-2.0 or anything else = clark default). What protects a wrong-repo read: after the read the PR title 'Row N' must equal the KV row's ticket, else NOT CHECKED and nothing written (a PR number that exists in both repos is caught only because the title Row differs; the same Row in both repos would not be).
+--repo is checked before anything runs: only ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$, not starting with '-', no '..'; else exit 2 with 'NOT CHECKED: --repo must be a repo name such as code or insyncalan/bifrost-2.0'. dume is run with an argv list (no shell), the value is one argv element.
 Reads only: the KV rows, dume pr get, dume commit checks, dume comments list, dume pr list. Never a dume write op, no ledger, nothing outside --out-dir.
 Exit 0 = ok, 1 = something refused or not written, 2 = could not run (bad arguments, the open list not read, the folder not usable)."""
 import argparse
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,6 +27,8 @@ from bifrost import gh_facts, kv_ledger  # noqa: E402
 DEFAULT_DIR = "~/wo/state/gh-facts"
 DEFAULT_REPO = "code"
 CLARK_REPO = "insyncalan/clark"      # what dume's 'code' repo is (the same string dume_client maps it to); gh_state_writer treats any value but BIFROST_REPO as the clark default
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$")
+REPO_MSG = "NOT CHECKED: --repo must be a repo name such as code or insyncalan/bifrost-2.0"
 READ_OPS = ("pr get", "commit checks", "comments list", "pr list")
 
 
@@ -53,6 +58,21 @@ class DumeClient:
 
     def open_prs(self):
         return self._call(["pr", "list", "--state", "open", "--repo", self.repo])
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        if "--repo" in message:      # a bad or missing --repo value: the plain message only
+            print(REPO_MSG, file=sys.stderr)
+            raise SystemExit(2)
+        super().error(message)
+
+
+def repo_arg(v):
+    """argparse type: a plain repo name only (code, or owner/name); anything else is refused with exit 2."""
+    if not REPO_RE.match(v) or v.startswith("-") or ".." in v:
+        raise argparse.ArgumentTypeError(REPO_MSG)
+    return v
 
 
 def _numbers(res):
@@ -162,12 +182,12 @@ def write_atomic(path, text, replace=os.replace):
 
 
 def main(argv=None, client=None, now=None, out=print, replace=os.replace, rows=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = _Parser(description=__doc__.split("\n")[0])
     ap.add_argument("--prs")
     ap.add_argument("--open", action="store_true")
     ap.add_argument("--out-dir")
     ap.add_argument("--write", action="store_true")
-    ap.add_argument("--repo", default=DEFAULT_REPO, help="the dume repo every read goes to (default code = the clark repo; insyncalan/bifrost-2.0 reads bifrost PRs, layout ASSUMED the same as clark's)")
+    ap.add_argument("--repo", type=repo_arg, default=DEFAULT_REPO, help="the dume repo every read goes to (default code = the clark repo; insyncalan/bifrost-2.0 reads bifrost PRs, layout ASSUMED the same as clark's)")
     a = ap.parse_args(argv)
     if bool(a.prs) == bool(a.open):
         print("usage: give --prs N[,N...] or --open", file=sys.stderr)

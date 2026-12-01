@@ -126,6 +126,8 @@ def comments_why(res, rd):
             return "the comments layout is not readable"
         if len(last) < cnt:
             return "only the last %d of %d comments were read" % (len(last), cnt)
+        if len(last) > cnt:
+            return "%d comments were read but the total says %d" % (len(last), cnt)
         if rd.get("complete") is not True:
             return "the comment list is not complete (complete %s)" % rd.get("complete")
         return "the comments show more pages although they say complete" if more_marker(res, rd) else None

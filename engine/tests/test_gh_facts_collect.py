@@ -353,6 +353,36 @@ class RepoOption(unittest.TestCase):
         f = json.load(open(os.path.join(self.d, os.listdir(self.d)[0])))["1881"]
         self.assertEqual((f["repo"], f["gh_state"]["repo"]), ("insyncalan/clark", "insyncalan/clark"))
 
+    def test_default_argv_is_pinned(self):
+        self.assertEqual(self._cmds(), [
+            ["dume", "pr", "get", "7", "--repo", "code", "--json"],
+            ["dume", "commit", "checks", H, "--repo", "code", "--json"],
+            ["dume", "comments", "list", "7", "--repo", "code", "--json"],
+            ["dume", "pr", "list", "--state", "open", "--repo", "code", "--json"]])
+
+    def test_repo_is_one_argv_element(self):
+        for x in self._cmds(repo=BF):
+            self.assertIn(BF, x)
+            self.assertEqual(x.index(BF), x.index("--repo") + 1)
+
+    def test_repo_refused_forms_exit_2_plain_message(self):
+        import contextlib
+        import io
+        msg = "NOT CHECKED: --repo must be a repo name such as code or insyncalan/bifrost-2.0"
+        for bad in ("-x", "a b", "a;b", "../x", "", "--repo", "a..b", "a/b/c", "$(x)", "a\nb", "/x"):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                c.main(["--prs", "7", "--out-dir", self.d, "--repo=" + bad], client=Fake(), rows=lambda: ROWS)
+            self.assertEqual((cm.exception.code, err.getvalue()), (2, msg + "\n"), bad)
+        err = io.StringIO()      # missing value
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            c.main(["--prs", "7", "--repo"], client=Fake(), rows=lambda: ROWS)
+        self.assertEqual((cm.exception.code, err.getvalue()), (2, msg + "\n"))
+
+    def test_repo_accepted_forms(self):
+        for ok in ("code", BF, "a.b_c-d"):
+            self.assertEqual(c.repo_arg(ok), ok)
+
     def test_guard_wording_split(self):
         args = dict(rows={"1500": {"stage": 3, "pr": 614}})
         fk = lambda: Fake(pr=REAL_PRGET, checks=REAL_CHECKS, comments=REAL_COMMENTS)
