@@ -260,6 +260,91 @@ class Facts(Base):
         self.assertEqual(read_tick.qa_reads_of(None), [])
 
 
+class Retract(Base):
+    """A RETRACTED comment cancels its own named reader's earlier APPROVE in the entries (rule of live_gates._read); read_record, gh_facts and live_gates are not touched."""
+    T2 = "2020-01-01T00:20:00Z"
+
+    def rb(self, who="Reader"):
+        return "READ 12 %s RETRACTED (%s, took it back)" % (H8, who)
+
+    def seq(self, *cs):
+        return facts(reads=list(cs))
+
+    def hc(self):      # reader H: CHANGES at T0
+        return comment(1, login="Reader-H", body="READ 12 %s CHANGES (Reader-H, no)" % H8, at=T0)
+
+    def ra(self, at=T1):
+        return comment(2, login="Reader-R", body="READ 12 %s APPROVE (Reader-R, ok)" % H8, at=at)
+
+    def test_changes_then_approve_then_retracted_stores_the_changes(self):
+        f = self.seq(self.hc(), self.ra(), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
+        e, notes = read_tick.entries_of("7", f)
+        self.assertEqual((notes, [x["comment"]["id"] for x in e]), ([], [1]))
+        k = self.kvl({"7": row()})
+        out, rc = cli.run(k, [self.file({"7": f})], apply=True)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(k.bucket.row("7")["read_record"]["verdict"], "CHANGES")
+        self.assertEqual(k.bucket.row("7")["read_record"]["by"], "Reader-H")
+
+    def test_approve_then_retracted_alone_gives_no_entry_and_a_not_checked_line_rc_2(self):
+        f = self.seq(self.ra(), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
+        e, notes = read_tick.entries_of("7", f)
+        self.assertEqual(e, [])
+        self.assertEqual(notes, ["7: NOT CHECKED: 1 APPROVE retracted, no standing read: stored record, if any, is left as it is"])
+        k = self.kvl({"7": row()})
+        out, rc = cli.run(k, [self.file({"7": f})], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (2, []), out)
+
+    def test_a_stored_record_stays_as_it_is_when_all_reads_are_retracted(self):
+        old = {"sha8": H8, "verdict": "APPROVE", "by": "Reader-R", "commenter": "Reader-R", "at": 1577836800}
+        k = self.kvl({"7": row(read_record=old)})
+        f = self.seq(self.ra(), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
+        out, rc = cli.run(k, [self.file({"7": f})], apply=True)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("7")["read_record"]), (2, [], old), out)
+        self.assertTrue(any("left as it is" in x for x in out))
+
+    def test_a_retracted_from_a_reader_who_never_approved_is_harmless(self):
+        f = self.seq(self.hc(), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
+        e, notes = read_tick.entries_of("7", f)
+        self.assertEqual((notes, [x["comment"]["id"] for x in e]), ([], [1]))
+
+    def test_equal_time_the_retraction_wins_and_an_earlier_retraction_does_not_cancel(self):
+        f = self.seq(self.hc(), self.ra(T1), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=T1))
+        self.assertEqual([x["comment"]["id"] for x in read_tick.entries_of("7", f)[0]], [1])
+        f = self.seq(self.hc(), self.ra(self.T2), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=T1))
+        self.assertEqual([x["comment"]["id"] for x in read_tick.entries_of("7", f)[0]], [1, 2])      # retraction older than the APPROVE: the fresh APPROVE counts
+
+    def test_a_changes_is_never_cancelled_and_only_the_named_readers_approve_is(self):
+        f = self.seq(self.ra(), comment(4, login="Reader-C", body="READ 12 %s APPROVE (Reader-C, ok)" % H8, at=T1),
+                     comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2), comment(5, login="Reader-H", body=self.rb("Reader-H"), at=self.T2),
+                     self.hc())
+        self.assertEqual(sorted(x["comment"]["id"] for x in read_tick.entries_of("7", f)[0]), [1, 4])
+
+    def test_a_relay_login_may_post_the_retraction_for_the_named_reader_but_a_stranger_may_not(self):
+        f = self.seq(self.hc(), self.ra(), comment(3, login="dume", body=self.rb("Reader-R"), at=self.T2))
+        self.assertEqual([x["comment"]["id"] for x in read_tick.entries_of("7", f)[0]], [1])
+        f = self.seq(self.hc(), self.ra(), comment(3, login="Stranger", body=self.rb("Reader-R"), at=self.T2))
+        e, notes = read_tick.entries_of("7", f)
+        self.assertEqual([x["comment"]["id"] for x in e], [1, 2])
+        self.assertTrue(any("skipped: RETRACTED comment 3" in n for n in notes), notes)
+
+    def test_a_retracted_naming_the_author_owner_or_a_relay_is_refused_and_cancels_nothing(self):
+        for who in ("Builder", "Owner-x", "dume"):
+            f = self.seq(self.ra(), comment(3, login=who, body=self.rb(who), at=self.T2))
+            e, notes = read_tick.entries_of("7", f, owner="Owner-x")
+            self.assertEqual([x["comment"]["id"] for x in e], [2], who)
+            self.assertTrue(any("REFUSED: RETRACTED comment 3" in n for n in notes), (who, notes))
+        k = self.kvl({"7": row()})
+        out, rc = cli.run(k, [self.file({"7": self.seq(self.ra(), comment(3, login="Builder", body=self.rb("Builder"), at=self.T2))})], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (1, ["7"]), out)
+
+    def test_a_retracted_on_another_head_or_pr_is_ignored(self):
+        for body in ("READ 12 bbbbbbbb RETRACTED (Reader-R, x)", "READ 99 %s RETRACTED (Reader-R, x)" % H8):
+            f = self.seq(self.ra(), comment(3, login="Reader-R", body=body, at=self.T2))
+            e, notes = read_tick.entries_of("7", f)
+            self.assertEqual(([x["comment"]["id"] for x in e], notes), ([2], []), body)
+
+
 class Tick(Base):
     def test_dry_run_writes_nothing_and_apply_writes_once_then_zero(self):
         k = self.kvl({"7": row()})

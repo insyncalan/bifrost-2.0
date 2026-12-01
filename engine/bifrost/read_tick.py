@@ -58,10 +58,29 @@ Named-reader rule (ruling 17:53): a READ comment whose NAMED reader (the name af
     author = facts.get("pr_author")
     author = author if isinstance(author, str) and author != "not checked" else None
     banned = [_name_set(author)] + ([] if owner is _NOT_GIVEN else [_name_set(owner)])
-    out, skipped, ref, nc = [], 0, [], 0
+    out, skipped, ref, nc, notes_x = [], 0, [], 0, []
+    cancels = []      # (at, folded reader, comment id) of the accepted RETRACTED comments on this head
     for c in reads:
-        p = read_record.parse_read_line(c.get("body")) if isinstance(c, dict) else None
+        body = c.get("body") if isinstance(c, dict) else None
+        p = read_record.parse_read_line(body)
         if p is None:
+            t_ = live_gates.parse_retraction(body)      # same retraction rule as the read gate (live_gates._read)
+            if t_ is not None and t_["pr"] == str(pr) and t_["sha8"] == head8:
+                cid_ = c.get("id")
+                rby = _fold(t_["by"]) if t_["by"] else None
+                u_ = c.get("user")
+                login = _fold(u_ if isinstance(u_, str) else u_.get("login") if isinstance(u_, dict) and isinstance(u_.get("login"), str) else "")
+                at_ = read_record.at_value(c.get("created_at"))
+                if rby is None or rby in BOTS or rby in read_record.NOT_READERS:
+                    ref.append("%s: REFUSED: RETRACTED comment %s names no reader or a relay/bot login: ignored" % (t, cid_))
+                elif any(b is None for b in banned):
+                    nc += 1
+                elif any(rby in b for b in banned):
+                    ref.append("%s: REFUSED: RETRACTED comment %s names %s, the PR's author or the row's owner: ignored" % (t, cid_, t_["by"]))
+                elif at_ is None or not (login == rby or login in live_gates.RELAY_LOGINS):
+                    notes_x.append("%s: skipped: RETRACTED comment %s is not by its named reader or a relay login, or has no readable time" % (t, cid_))
+                else:
+                    cancels.append((at_, rby, cid_))
             continue
         if p["sha8"] != head8:
             skipped += 1
@@ -79,10 +98,23 @@ Named-reader rule (ruling 17:53): a READ comment whose NAMED reader (the name af
             ref.append("%s: REFUSED: comment %s names %s as the reader, the PR's author or the row's owner" % (t, cid, p["by"]))
         else:
             out.append(e)
+    live, gone = [], 0
+    for e in out:      # a RETRACTED of the same named reader, not older than his APPROVE (equal time: the retraction wins), cancels that APPROVE (the rule of live_gates._read); a CHANGES is never cancelled
+        pe = read_record.parse_read_line(e["comment"]["body"])
+        k = _fold(pe["by"]) if pe["by"] else None
+        a = read_record.at_value(e["comment"]["created_at"])
+        if pe["verdict"] == "APPROVE" and k is not None and a is not None and any(ck == k and cat >= a for cat, ck, _ in cancels):
+            gone += 1
+        else:
+            live.append(e)
+    out = live
     out.sort(key=lambda e: (read_record.at_value(e["comment"]["created_at"]) or 0, e["comment"]["id"] if isinstance(e["comment"]["id"], int) else 0))
     notes = ["%s: skipped: %d READ comment(s) on another head" % (t, skipped)] if skipped else []
     if nc:
         notes.append("%s: NOT CHECKED: the PR author or the row owner is not readable: %d READ comment(s) cannot be compared with the named reader" % (t, nc))
+    notes = notes + notes_x
+    if gone and not out:
+        notes.append("%s: NOT CHECKED: %d APPROVE retracted, no standing read: stored record, if any, is left as it is" % (t, gone))
     return out, notes + ref
 
 
