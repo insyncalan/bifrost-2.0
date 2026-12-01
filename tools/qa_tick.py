@@ -63,8 +63,8 @@ def _plan(tickets, facts, apply_cb=None, state=None):
 
 
 def git_numstat(repo, base, head):
-    """The text of `git diff --numstat --no-renames <base>...<head>` in repo (a read; base and head are full shas checked by qa_feed). Raises on any failure."""
-    r = subprocess.run(["git", "-C", repo, "diff", "--numstat", "--no-renames", "%s...%s" % (base, head)], capture_output=True, text=True, timeout=120)
+    """The text of `git diff --numstat -z --no-renames <base>...<head>` in repo (-z: no path is quoted, so web/café.html is read as it is) (a read; base and head are full shas checked by qa_feed). Raises on any failure."""
+    r = subprocess.run(["git", "-C", repo, "diff", "--numstat", "-z", "--no-renames", "%s...%s" % (base, head)], capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
         raise RuntimeError("git diff exit %d" % r.returncode)
     return r.stdout

@@ -35,13 +35,13 @@ def _hex40(x):
 
 
 def parse_numstat(text):
-    """PURE. -> (changed lines = added plus deleted, [paths]) of `git diff --numstat --no-renames`: a binary file ('-' '-') counts 0 lines and keeps its path."""
+    """PURE. -> (changed lines = added plus deleted, [paths]) of `git diff --numstat --no-renames`: a binary file ('-' '-') counts 0 lines and keeps its path. Both forms: NUL-separated (`-z`, what tools/qa_tick.py asks for: a path is never quoted) and one record per line; a path git has QUOTED (starts with a double quote: a non-ASCII name without -z, 'web/caf\\303\\251.html') is NOT readable, never a path that matches nothing."""
     lines, paths = 0, []
-    for ln in text.splitlines():
+    for ln in (text.split("\0") if "\0" in text else text.splitlines()):
         if not ln.strip():
             continue
         p = ln.split("\t", 2)
-        if len(p) != 3 or not p[2]:
+        if len(p) != 3 or not p[2] or p[2].startswith('"'):
             raise ValueError("a numstat line is not readable")
         if (p[0], p[1]) != ("-", "-"):
             if not (p[0].isdigit() and p[1].isdigit()):
