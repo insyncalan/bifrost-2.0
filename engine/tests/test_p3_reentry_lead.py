@@ -152,6 +152,21 @@ class Tick(unittest.TestCase):
         self.assertIn("B", " ".join(other["skipped"][0]["why"]))
         self.assertEqual(self.run_for("B", ["B", "C"])["enter"], [])
 
+    BAD = {"no at": {"reason": "r", "by": "x"}, "at yesterday": {"at": "yesterday", "reason": "r", "by": "x"},
+           "at None": {"at": None, "reason": "r", "by": "x"}, "at empty": {"at": "", "reason": "r", "by": "x"},
+           "at ISO string": {"at": "2026-11-28T10:00:00Z", "reason": "r", "by": "x"}, "a str": "stopped",
+           "a list": [1, "r", "x"], "no by": {"at": 1, "reason": "r"}, "at a list": {"at": [1], "reason": "r", "by": "x"}}
+
+    def test_a_malformed_stop_is_entered_for_no_lead(self):
+        for name, bad in self.BAD.items():
+            rows = {"7": {"row": 7, "stage": 1, "stopped": bad}}
+            facts = {"7": {"claim": {"owners": ["B"]}}}
+            for lead in ("A", "B"):
+                with mock.patch.object(reentry_tick.entry_check, "entry_check", return_value={"result": "pass", "failing": []}):
+                    got = reentry_tick.plan(rows, ["7"], facts, lead, 0, 10)
+                self.assertEqual(got["enter"], [], (name, lead))
+                self.assertTrue(got["not_checked"], (name, lead))
+
 
 if __name__ == "__main__":
     unittest.main()
