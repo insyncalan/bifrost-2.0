@@ -6,6 +6,7 @@ LIMIT: the tower files (ledger_guard.py publish call, bifrost_feed.py reading) a
 LIMIT: `dt` of a movement line is made by the feed's own stage_hist.dt_full (not on this box): the caller passes it in; the default is a stand-in and is NOT CHECKED against the live text."""
 import datetime
 import hashlib
+import inspect
 import json
 from zoneinfo import ZoneInfo
 
@@ -21,6 +22,11 @@ DUBAI = ZoneInfo("Asia/Dubai")
 
 def _whole(x, lo=0):
     return isinstance(x, int) and not isinstance(x, bool) and x > lo
+
+
+def _stamp(x):
+    """True for a clock time: an int or a float (the feed passes time.time()), not a bool, finite, above 0."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and x not in (float("inf"), float("-inf")) and x > 0
 
 
 def key_of(ev):
@@ -55,6 +61,9 @@ def record(store, ev):
         return "FLAGGED: the event has no ticket or no source_rev"
     try:
         stored = store.append(SUBJECT % ev["ticket"], json.dumps(ev, sort_keys=True).encode(), k)
+        if inspect.isawaitable(stored):                       # an async store called without await stores NOTHING and a coroutine is truthy: never 'written'
+            getattr(stored, "close", lambda: None)()
+            return "FLAGGED: the store's append is a coroutine: use arecord (nothing was stored)"
     except Exception as e:
         return "FLAGGED: %s: %s" % (type(e).__name__, str(e)[:80])
     return "written" if stored else "duplicate"
@@ -194,7 +203,7 @@ def cut_ready_report(daily, today, start, days=3, window=7):
         end = datetime.datetime.strptime(str(today), "%d-%m-%Y").date()
     except ValueError:
         return False, "today is not a dd-mm-YYYY day"
-    if not _whole(start) or not isinstance(daily, dict):
+    if not _stamp(start) or not isinstance(daily, dict):
         return False, "no start of the dual run or no daily results: not checked"
     sd = datetime.datetime.fromtimestamp(start, DUBAI).date()
     if (end - sd).days < window:
@@ -241,7 +250,7 @@ def source(flag, log_ok=True):
 
 def old_files_deletable(cut_ts, now):
     """-> True only when now is at least KEEP_DAYS days after the cut (AP10: the three old state files stay until then). No cut time = False."""
-    return _whole(cut_ts) and _whole(now) and now - cut_ts >= KEEP_DAYS * 86400
+    return _stamp(cut_ts) and _stamp(now) and now - cut_ts >= KEEP_DAYS * 86400
 
 
 def mode_of(text):
@@ -261,7 +270,7 @@ def prev_of(events):
 def compare_report(old_moves, log_moves, day, prior=None, now=None):
     """-> {'day', 'diffs', 'only_old', 'only_log', 'pending', 'collapsed', 'matched', 'start', 'daily'}: compare() of the two lists from the first dual run on (`start` = prior['start'], else now: the first run opens the window), with 'daily' = prior['daily'] {day text: diff count} plus this day (the last run of a day wins). Differences = only_old + only_log; pending and collapsed are listed, never counted. cut_ready(list(daily.values()) ordered by day) is the AP8 cut rule. A prior that is not a dict is dropped, never trusted."""
     pr = prior if isinstance(prior, dict) else {}
-    start = pr.get("start") if _whole(pr.get("start")) else (int(now) if _whole(now) else None)
+    start = int(pr["start"]) if _stamp(pr.get("start")) else (int(now) if _stamp(now) else None)
     c = compare(old_moves, log_moves, now, start)
     n = len(c["only_old"]) + len(c["only_log"])
     daily = dict(pr.get("daily")) if isinstance(pr.get("daily"), dict) else {}
