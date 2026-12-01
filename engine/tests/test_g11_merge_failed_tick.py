@@ -192,5 +192,85 @@ class Job(unittest.TestCase):
         self.assertEqual((res["applied"], k.guard.calls), (False, []))
 
 
+def change_after_rows(k, ticket, **changes):
+    """The row changes in the bucket right after the one rows() read: the plan sees the old row, the write time sees the new one."""
+    orig = k.rows
+
+    def rows():
+        r = orig()
+        row = dict(k.bucket.row(ticket), **changes)
+        k.bucket.d[ticket] = (json.dumps(row).encode(), k.bucket.d[ticket][1] + 1)
+        return r
+    k.rows = rows
+
+
+class WriteTime(unittest.TestCase):
+    def test_a_row_changed_between_read_and_write_is_not_moved(self):
+        k = kvl({"1": row4()})
+        change_after_rows(k, "1", sub_state="qa")
+        rc, lines = tick(k, [ev()], "--apply")
+        self.assertEqual((rc, k.guard.calls, k.bucket.updates), (2, [], []))
+        self.assertEqual(k.bucket.row("1")["sub_state"], "qa")
+        self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1: row changed since the read, nothing written") for x in lines), lines)
+        self.assertTrue(any(" moved=0 " in x for x in lines), lines)
+        # a changed rework_job alone is a change too
+        k = kvl({"1": row4()})
+        change_after_rows(k, "1", rework_job={"head": "e" * 40, "lead": "x", "opened_at": "x", "closed_at": None})
+        rc, _ = tick(k, [ev()], "--apply")
+        self.assertEqual((rc, k.guard.calls), (2, []))
+        # the compare-and-set itself: a stale revision is refused, nothing written
+        k = kvl({"1": row4()})
+        with self.assertRaises(kv_ledger.NotChecked):
+            k.move("1", "4R", "c", "r", apply=True, if_rev=99)
+        self.assertEqual(k.guard.calls, [])
+        self.assertEqual(k.move("1", "4R", "c", "r", apply=True, if_rev=1)["applied"], True)
+
+    def test_an_open_rework_job_is_never_overwritten(self):
+        old = {"head": "e" * 40, "lead": "dev-z", "opened_at": "x", "closed_at": None}
+        k = kvl({"1": row4(rework_job=old)})
+        rc, lines = tick(k, [ev()], "--apply")
+        self.assertEqual(rc, 0)
+        r = k.bucket.row("1")
+        self.assertEqual((r["sub_state"], r["rework_job"]), ("rework", old))
+        self.assertTrue(any("open rework_job" in x for x in lines), lines)
+        # the plan saw no job, the row got an open one before the write: the write is refused as changed
+        k = kvl({"1": row4()})
+        change_after_rows(k, "1", rework_job=old)
+        tick(k, [ev()], "--apply")
+        self.assertEqual(k.bucket.row("1")["rework_job"], old)
+        self.assertEqual(k.bucket.row("1")["sub_state"], "ready_to_merge")
+
+    def test_the_same_head_never_opens_a_second_job(self):
+        done = {"head": HEAD, "lead": "dev-a", "opened_at": "x", "closed_at": "y"}
+        k = kvl({"1": row4(rework_job=done)})
+        rc, lines = tick(k, [ev()], "--apply")
+        self.assertEqual(rc, 0)
+        self.assertEqual(k.bucket.row("1")["rework_job"], done)      # not replaced by a second job for the head
+        self.assertEqual(k.bucket.row("1")["sub_state"], "rework")
+        self.assertTrue(any("exists already" in x for x in lines), lines)
+        # a closed job of ANOTHER head is replaced by a job for the new head
+        old = dict(done, head="e" * 40)
+        k = kvl({"1": row4(rework_job=old)})
+        tick(k, [ev()], "--apply")
+        self.assertEqual(k.bucket.row("1")["rework_job"]["head"], HEAD)
+        self.assertIsNone(k.bucket.row("1")["rework_job"]["closed_at"])
+
+    def test_moved_counts_only_applied_writes(self):
+        k = kvl({"1": row4()})
+        k.move = lambda *a, **kw: dict(applied=False)
+        out = mft.run(k, [ev()], True, NOW)
+        self.assertEqual((out["applied"], len(out["not_checked"])), ([], 1))
+        # a row that changed: moved=0 on the summary line and exit 2
+        k = kvl({"1": row4()})
+        change_after_rows(k, "1", stage=3)
+        rc, lines = tick(k, [ev()], "--apply")
+        self.assertEqual(rc, 2)
+        self.assertTrue(any(" moved=0 " in x for x in lines), lines)
+        self.assertTrue(any(x.startswith("NOT moved ticket 1") for x in lines), lines)
+        k = kvl({"1": row4()})
+        rc, lines = tick(k, [ev()], "--apply")
+        self.assertTrue(any(" moved=1 " in x for x in lines), lines)
+
+
 if __name__ == "__main__":
     unittest.main()

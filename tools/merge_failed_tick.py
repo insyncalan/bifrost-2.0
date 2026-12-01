@@ -86,11 +86,33 @@ def run(kvl, events, apply=False, now=None):
     out["applied"], out["failed"] = [], []
     if apply is True:
         for m in out["moves"]:
+            t = m["ticket"]
             try:
-                kvl.move(m["ticket"], "4R", "merge-failed-tick", "MERGE_FAILED run %s" % m["run_id"], apply=True, fields={"rework_job": m["job"]} if m["job"] else None)
-                out["applied"].append(m["ticket"])
+                got = kvl.get(t)       # decide at write time, from this read and not from the earlier rows()
+                seen = rows.get(t) if t in rows else rows.get(str(t))
+                fresh = got[0] if got else None
+                if (not isinstance(fresh, dict) or feed_events._state_of(fresh, t) != "4" or fresh.get("rework_job") != seen.get("rework_job")
+                        or (fresh.get("stage"), fresh.get("sub_state")) != (seen.get("stage"), seen.get("sub_state"))):
+                    out["not_checked"].append("NOT CHECKED: ticket %s: row changed since the read, nothing written" % t)
+                    continue
+                job = m["job"]
+                rj = fresh.get("rework_job")
+                if isinstance(rj, dict) and rj.get("closed_at") is None:
+                    job = None
+                    out["outside"].append("ticket %s: an open rework_job is on the row, kept, no new job" % t)
+                elif isinstance(rj, dict) and job and rj.get("head") == job["head"]:
+                    job = None
+                    out["outside"].append("ticket %s: a job for this head exists already, no second job" % t)
+                m["job"], m["lead"] = job, job["lead"] if job else None
+                res = kvl.move(t, "4R", "merge-failed-tick", "MERGE_FAILED run %s" % m["run_id"], apply=True, fields={"rework_job": job} if job else None, if_rev=got[1])
+                if res.get("applied") is True:
+                    out["applied"].append(t)
+                else:
+                    out["not_checked"].append("NOT CHECKED: ticket %s: move returned not applied, 0 writes" % t)
+            except kv_ledger.NotChecked as e:
+                out["not_checked"].append("NOT CHECKED: ticket %s: row changed since the read, nothing written (%s)" % (t, str(e)[:100]))
             except Exception as e:      # noqa: BLE001  (a refused or lost write leaves the row as it was; the next run takes it again)
-                out["failed"].append("write of ticket %s failed: %s: %s" % (m["ticket"], type(e).__name__, str(e)[:100]))
+                out["failed"].append("write of ticket %s failed: %s: %s" % (t, type(e).__name__, str(e)[:100]))
     return out
 
 
@@ -130,8 +152,8 @@ def main(argv=None, opener=None, out=print, clock=time.time):
         return 2
     finally:
         kvl.close()
-    out("merge failed tick moves=%d applied=%d already=%d outside=%d ignored=%d failed=%d not_checked=%d %s" % (
-        len(res["moves"]), len(res["applied"]), res["already"], len(res["outside"]), res["ignored"], len(res["failed"]), len(res["not_checked"]), "applied" if a.apply else "dry-run"))
+    out("merge failed tick moves=%d applied=%d already=%d outside=%d ignored=%d failed=%d not_checked=%d moved=%d %s" % (
+        len(res["moves"]), len(res["applied"]), res["already"], len(res["outside"]), res["ignored"], len(res["failed"]), len(res["not_checked"]), len(res["applied"]), "applied" if a.apply else "dry-run"))
     for x in res["not_checked"] + res["outside"] + res["failed"]:
         out(x)
     for m in res["moves"]:
