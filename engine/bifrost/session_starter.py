@@ -50,10 +50,15 @@ def _line(e):
 
 
 def sweep(events, read_load, read_cores, spawn=None, record=None, escalate=None, live=False, has_session=None, max_starts=MAX_STARTS, per_owner=PER_OWNER, escalated=None, day=""):
-    """has_session(ticket) -> True when a session is already there (skipped); escalated is a set of (ticket, day) kept by the caller: one escalation per ticket per day; max_starts and per_owner cap one sweep."""
+    """live MUST be given has_session and the escalated set (StarterError otherwise); dry mode needs neither. A plain {from, to} event is a raw compare of the two numbers (they must already be engine stages); only {prev, row} events are read by the engine's own stage helpers.
+    has_session(ticket) -> True when a session is already there (skipped); escalated is a set of (ticket, day) kept by the caller: one escalation per ticket per day; max_starts and per_owner cap one sweep."""
     live = live is True
     if live and not (callable(spawn) and callable(record) and callable(escalate)):
         raise StarterError("live needs spawn, record and escalate")
+    if live and not callable(has_session):
+        raise StarterError("live needs has_session")
+    if live and not isinstance(escalated, set):
+        raise StarterError("live needs the escalated set")
     rep = {"shadow": not live, "starts": 0, "items": [], "started": [], "not_checked": []}
     seen, owners = set(), {}
     esc = escalated if escalated is not None else set()

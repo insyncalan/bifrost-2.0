@@ -30,7 +30,7 @@ class Fx:
         self.escalations.append((ticket, text))
 
     def run(self, events, live=True):
-        return ss.sweep(events, read_load=self.read_load, read_cores=self.read_cores, spawn=self.spawn, record=self.record, escalate=self.escalate, live=live)
+        return ss.sweep(events, read_load=self.read_load, read_cores=self.read_cores, spawn=self.spawn, record=self.record, escalate=self.escalate, live=live, has_session=lambda t: False, escalated=set())
 
 
 ENTER = {"ticket": "1911", "from": 1, "to": 2, "owner": "box-a"}
@@ -90,7 +90,7 @@ class Starter(unittest.TestCase):
 
 
 def _kw(f, **more):
-    d = dict(read_load=f.read_load, read_cores=f.read_cores, spawn=f.spawn, record=f.record, escalate=f.escalate, live=True, has_session=lambda t: False)
+    d = dict(read_load=f.read_load, read_cores=f.read_cores, spawn=f.spawn, record=f.record, escalate=f.escalate, live=True, has_session=lambda t: False, escalated=set())
     d.update(more)
     return d
 
@@ -174,15 +174,16 @@ class LiveNeeds(unittest.TestCase):
         f = Fx()
         kw = _kw(f)
         del kw["has_session"]
-        kw["escalated"] = set()
         with self.assertRaises(ss.StarterError):
             ss.sweep([ENTER], **kw)
         self.assertEqual(f.spawned, [])
 
     def test_live_without_the_escalated_set_is_refused(self):
         f = Fx()
+        kw = _kw(f)
+        del kw["escalated"]
         with self.assertRaises(ss.StarterError):
-            ss.sweep([ENTER], **_kw(f))
+            ss.sweep([ENTER], **kw)
         self.assertEqual(f.spawned, [])
 
 
