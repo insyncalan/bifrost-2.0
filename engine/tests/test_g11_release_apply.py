@@ -98,7 +98,13 @@ class Base(unittest.TestCase):
         if not os.path.exists(self.send):
             return []
         with open(self.send) as f:
-            return [json.loads(x) for x in f]
+            return [x for x in (json.loads(y) for y in f) if x["kind"] != "request"]
+
+    def requests(self):
+        if not os.path.exists(self.send):
+            return []
+        with open(self.send) as f:
+            return [x["request"] for x in (json.loads(y) for y in f) if x["kind"] == "request"]
 
     def stages(self):
         return {k: v["stage"] for k, v in self.bucket.rows.items()}
@@ -314,7 +320,7 @@ class Decides(Base):
             raise OSError("disk")
         with mock.patch.object(rt, "append_send", boom):
             rc, out, err = self.apply()
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 2)
         self.assertEqual(self.stages(), {"1": 8})
         with open(self.state) as f:
             st = json.load(f)
@@ -347,6 +353,112 @@ class Decides(Base):
         self.assertTrue(any("owed publish" in x for x in out), out)
         with open(self.state) as f:
             self.assertTrue(json.load(f)["owed"])
+
+    def unreadable(self, bad="2"):
+        real = self.bucket.get
+        state = {"on": True}
+
+        async def get(k):
+            if state["on"] and k == bad:
+                raise RuntimeError("boom")
+            return await real(k)
+        self.bucket.get = get
+        return state
+
+    def test_a_ticket_unreadable_in_the_first_read_blocks_the_publish_and_it_is_kept(self):
+        self.two()
+        st = self.unreadable()
+        rc, out, err = self.apply()
+        self.assertEqual((rc, self.sent(), self.stages()["1"]), (2, [], 8))
+        with open(self.state) as f:
+            s1 = json.load(f)
+        self.assertEqual([(x["kind"], x.get("blocked")) for x in s1["owed"] if x["kind"] != "request"], [("publish", True)])
+        st["on"] = False
+        self.reopen()
+        rc, out, err = self.apply()
+        self.assertEqual([x["kind"] for x in self.sent()], ["publish"])
+        self.assertEqual(self.stages(), {"1": 8, "2": 8})
+        with open(self.state) as f:
+            s2 = json.load(f)
+        self.assertEqual(s2["owed"], [])
+        self.assertIn(["publish", TAG], s2["decided"])
+        self.reopen()
+        self.apply()
+        self.assertEqual([x["kind"] for x in self.sent()], ["publish"])
+
+    def test_a_blocked_publish_is_sent_when_the_blocking_row_left_merged_between_runs(self):
+        self.two()
+        self.unreadable()
+        self.apply()
+        self.assertEqual(self.sent(), [])
+        self.bucket.get = type(self.bucket).get.__get__(self.bucket)
+        self.bucket.rows["2"] = row(8, sha=SHA2)
+        self.reopen()
+        rc, out, err = self.apply()
+        self.assertEqual([x["kind"] for x in self.sent()], ["publish"])
+        self.assertFalse(any("NOT CHECKED" in x for x in out if "owed" in x), out)
+
+    def test_a_blocked_publish_stays_blocked_while_the_first_read_is_not_clean(self):
+        self.two()
+        self.unreadable()
+        self.apply()
+        self.reopen()
+        rc, out, err = self.apply()
+        self.assertEqual((rc, self.sent()), (2, []))
+        with open(self.state) as f:
+            self.assertEqual([x["kind"] for x in json.load(f)["owed"] if x["kind"] != "request"], ["publish"])
+
+    def test_the_three_requests_are_sent_after_a_move_and_once_only(self):
+        self.kvl({"1": row(7)})
+        rc, out, err = self.apply()
+        want = [{"kind": "board", "ticket": "1", "field": "release", "value": TAG}, {"kind": "board", "ticket": "1", "field": "status", "value": release_driver.RELEASED},
+                {"kind": "issue_close", "ticket": "1", "tag": TAG, "comment": "Released in %s." % TAG}]
+        self.assertEqual(self.requests(), want)
+        self.assertEqual(sum(1 for x in out if x.startswith("SENT request:")), 3)
+        self.assertIn("requests=3", out[-1])
+        self.reopen()
+        self.apply()
+        self.assertEqual(self.requests(), want)
+        os.remove(self.state)
+        self.reopen()
+        self.apply()
+        self.assertEqual(self.requests(), want)
+
+    def test_requests_whose_append_fails_are_owed_not_sent_and_sent_next_run(self):
+        self.kvl({"1": row(7)})
+        real = rt.append_send
+
+        def only_requests_fail(path, items):
+            if isinstance(items, list):
+                raise OSError("disk")
+            return real(path, items)
+        with mock.patch.object(rt, "append_send", only_requests_fail):
+            rc, out, err = self.apply()
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(sum(1 for x in out if "NOT SENT request:" in x), 3)
+        self.assertFalse(any(x.startswith("SENT request:") for x in out))
+        self.reopen()
+        rc, out, err = self.apply()
+        self.assertEqual(len(self.requests()), 3)
+        self.reopen()
+        self.apply()
+        self.assertEqual(len(self.requests()), 3)
+        with open(self.state) as f:
+            st = json.load(f)
+        self.assertEqual(st["owed"], [])
+        self.assertIn(["request", "1", TAG], st["requests_sent"])
+
+    def test_no_requests_for_a_row_whose_move_failed(self):
+        self.two()
+
+        async def write(b, key, new, **kw):
+            if key == "1":
+                raise RuntimeError("refused")
+            return await Guard.write(self.guard, b, key, new, **kw)
+        self.guard.write = write
+        self.apply()
+        self.assertEqual({r["ticket"] for r in self.requests()}, {"2"})
 
     def test_move_with_if_rev_refuses_a_changed_revision(self):
         kvl = self.kvl({"1": row(7)})

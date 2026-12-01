@@ -140,12 +140,16 @@ def cut_dry_text(c):
     return "would cut %s: branch main (cut possible)" % c["tag"]
 
 
+def request_text(r):
+    return "%s %s" % (r["kind"], " ".join("%s=%s" % (k, r[k]) for k in sorted(r) if k != "kind"))
+
+
 def would_lines(rep):
     ls = []
     for e in rep["events"]:
         ls.append("WOULD event: %s %s %s" % (e["ticket"], e["event"]["type"], e["event"]["tag"]))
     for r in rep["requests"]:
-        ls.append("WOULD request: %s %s" % (r["kind"], " ".join("%s=%s" % (k, r[k]) for k in sorted(r) if k != "kind")))
+        ls.append("WOULD request: %s" % request_text(r))
     if rep["publish"]:
         ls.append("WOULD publish: %s" % rep["publish"]["tag"])
     for f in rep["filings"]:
@@ -155,13 +159,32 @@ def would_lines(rep):
     return ls
 
 
+def request_items(ticket, tag):
+    """The three requests of one released ticket, as drive_release builds them (board Release, board Status 6 Released, issue close), each wrapped as a send file item of kind request."""
+    rs = [{"kind": "board", "ticket": ticket, "field": "release", "value": tag}, {"kind": "board", "ticket": ticket, "field": "status", "value": release_driver.RELEASED},
+          {"kind": "issue_close", "ticket": ticket, "tag": tag, "comment": "Released in %s." % tag}]
+    return [{"kind": "request", "tag": tag, "request": r} for r in rs]
+
+
+def owed_key(it):
+    """The decided key of a send file item: (kind, tag), or ("request", ticket, tag) for the requests of one ticket."""
+    if it.get("kind") == "request":
+        r = it.get("request") or {}
+        return ("request", str(r.get("ticket")), it.get("tag"))
+    return (it.get("kind"), it.get("tag"))
+
+
 def kv_writer(kvl, send_path, counts, tickets=None):
     """The live writer of drive_release on the KV. event RELEASE_CHECK_PASSED: read the row ONCE (row, rev); it must still be Merged (engine 5) with the merge sha the in-tag check used (tickets), then ONE guarded kvl.move to Released compare-and-set on that revision.
+    After the move the three requests of that ticket (board release, board status, issue close) are appended to the send file; if that append fails they go to counts["owed"] (sendable at once) and the ticket is not in counts["req_sent"].
     A row that changed, left Merged, could not be read, was refused (NotChecked, numbering 2) or whose move was not applied: nothing is written for it, it raises (listed NOT CHECKED, not done) and counts["failed"] goes up.
-    RELEASE_CHECK_FAILED: nothing is written to the row. publish, filing: sent only when counts["failed"] == 0 (every RELEASE_CHECK_PASSED write of this run succeeded), else RuntimeError (NOT CHECKED, not decided).
-    publish, filing, alert: appended as one json line to the send file, never executed; a publish or filing whose append fails with OSError is put in counts["owed"] (sent first on the next --apply run) and raises. counts is filled: moves, sent, failed, owed."""
-    counts.setdefault("failed", 0)
-    counts.setdefault("owed", [])
+    RELEASE_CHECK_FAILED: nothing is written to the row. publish, filing: sent only when counts["failed"] == 0 and counts["block"] is 0 (the first read had no not-checked line), else RuntimeError (NOT CHECKED, not decided) and the item goes to counts["blocked_items"] (kept, never dropped).
+    publish, filing, alert: appended as one json line to the send file, never executed; a publish or filing whose append fails with OSError is put in counts["owed"] (sent first on the next --apply run) and raises. counts is filled: moves, sent, requests, failed, owed, blocked_items, req_sent."""
+    for k, v in (("failed", 0), ("block", 0), ("requests", 0)):
+        counts.setdefault(k, v)
+    for k in ("owed", "blocked_items"):
+        counts.setdefault(k, [])
+    counts.setdefault("req_sent", set())
 
     def move_event(item, ev):
         got = kvl.get(item["ticket"])
@@ -177,6 +200,16 @@ def kv_writer(kvl, send_path, counts, tickets=None):
             raise RuntimeError("the move was not applied")
         counts["moves"] += 1
 
+    def send_requests(ticket, tag):
+        reqs = request_items(str(ticket), tag)
+        try:
+            append_send(send_path, reqs)
+        except OSError:
+            counts["owed"].extend(reqs)
+            return
+        counts["requests"] += len(reqs)
+        counts["req_sent"].add((str(ticket), tag))
+
     def write(item):
         k = item["kind"]
         if k == "event":
@@ -188,9 +221,13 @@ def kv_writer(kvl, send_path, counts, tickets=None):
             except Exception:
                 counts["failed"] += 1
                 raise
+            send_requests(item["ticket"], ev["tag"])
         elif k in ("publish", "filing", "alert"):
-            if k != "alert" and counts["failed"] > 0:
-                raise RuntimeError("%s not sent: %d event writes not done" % (k, counts["failed"]))
+            if k != "alert" and (counts["failed"] > 0 or counts["block"] > 0):
+                counts["blocked_items"].append({**item, "blocked": True})
+                if counts["failed"] > 0:
+                    raise RuntimeError("%s not sent: %d event writes not done" % (k, counts["failed"]))
+                raise RuntimeError("%s not sent: the first read has %d not checked lines" % (k, counts["block"]))
             try:
                 append_send(send_path, item)
             except OSError:
@@ -203,28 +240,44 @@ def kv_writer(kvl, send_path, counts, tickets=None):
     return write
 
 
-def append_send(send_path, item):
+def append_send(send_path, items):
+    """Append one item (or a list of items) as json lines to the send file and fsync."""
+    items = items if isinstance(items, list) else [items]
     with open(send_path, "a") as f:
-        f.write(json.dumps(item, sort_keys=True) + "\n")
+        for item in items:
+            f.write(json.dumps(item, sort_keys=True) + "\n")
         f.flush()
         os.fsync(f.fileno())
 
 
-def resend_owed(owed, send_path, decided, counts):
-    """-> (still owed list, decided set, NOT CHECKED lines). An owed item already decided is dropped, never sent twice."""
+def resend_owed(owed, send_path, decided, counts, blocked_ok=False):
+    """-> (still owed list, decided set, NOT CHECKED lines). An owed item whose key is already decided is dropped, never sent twice. A blocked item is sent only when blocked_ok."""
     left, nc, decided = [], [], set(decided)
+    groups, order = {}, []
     for it in owed:
-        key = (it.get("kind"), it.get("tag"))
+        key = owed_key(it)
+        if key not in groups:
+            order.append(key)
+        groups.setdefault(key, []).append(it)
+    for key in order:
+        grp = groups[key]
         if key in decided:
             continue
+        if not blocked_ok and any(x.get("blocked") for x in grp):
+            left.extend(grp)
+            continue
         try:
-            append_send(send_path, it)
+            append_send(send_path, [{k: v for k, v in x.items() if k != "blocked"} for x in grp])
         except OSError:
-            left.append(it)
-            nc.append("NOT CHECKED: owed %s %s not sent: the send file is not writable, kept owed" % key)
+            left.extend(grp)
+            nc.append("NOT CHECKED: owed %s not sent: the send file is not writable, kept owed" % " ".join(str(y) for y in key))
             continue
         decided.add(key)
-        counts["sent"] += 1
+        if key[0] == "request":
+            counts["requests"] += len(grp)
+            counts["req_sent"].add((key[1], key[2]))
+        else:
+            counts["sent"] += len(grp)
     return left, decided, nc
 
 
@@ -238,14 +291,14 @@ def drive_live(c, tickets, checked, done, decided, write):
     return release_driver.drive_release(tickets, cut, checked, live=True, write=write, done=done, skipped=got["state"] == "skip", decided=decided)
 
 
-def save_state(path, done, moved, decided, owed=()):
+def save_state(path, done, moved, decided, owed=(), requests_sent=()):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
-        json.dump({"done": sorted(done), "moved": sorted(moved), "decided": sorted(decided), "owed": list(owed)}, f)
+        json.dump({"done": sorted(done), "moved": sorted(moved), "decided": sorted(decided), "owed": list(owed), "requests_sent": sorted(requests_sent)}, f)
     os.replace(tmp, path)
 
 
-def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=()):
+def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=(), rsent=()):
     """The cut tick on the KV rows. Without --apply SHADOW: one kvl.rows() read, writes 0. With --apply (needs --state and --send, checked by main_kv): live. -> exit code."""
     c, why = read_cut(a.cut)
     if why:
@@ -270,13 +323,33 @@ def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=()):
             except Exception as e:      # noqa: BLE001  (not gathered = NOT CHECKED, never a guess)
                 nc.append("NOT CHECKED: the in-tag check was not gathered (%s)" % type(e).__name__)
         gates = {"ubuntu": c.get("ubuntu"), "macos": c.get("macos"), "published": c.get("published")}
-        counts = {"moves": 0, "sent": 0}
+        counts = {"moves": 0, "sent": 0, "requests": 0, "failed": 0, "block": 0, "owed": [], "blocked_items": [], "req_sent": set()}
         owed_left = []
         if a.apply:
-            owed_left, decided, more = resend_owed(owed, a.send, decided, counts)
+            decided, rsent = set(decided), set(rsent)
+            counts["block"] = len(nc)      # the first read had not-checked lines: no publish or filing is sent this run, they are kept owed as blocked
+            owed_left, dall, more = resend_owed(owed, a.send, decided | rsent, counts)
+            decided |= dall - rsent
             nc += more
             rep = drive_live(c, tickets, checked, done, decided, kv_writer(kvl, a.send, counts, tickets))
-            owed_left = owed_left + [x for x in counts["owed"] if (x.get("kind"), x.get("tag")) not in {(y.get("kind"), y.get("tag")) for y in owed_left}]
+            decided |= set(map(tuple, rep["decided"]))
+            rsent |= {("request", t, g) for t, g in counts["req_sent"]}
+            if counts["block"] == 0 and counts["failed"] == 0:      # a blocked item is released only by a clean read and clean event writes of THIS run
+                owed_left, dall, more = resend_owed(owed_left, a.send, decided | rsent, counts, blocked_ok=True)
+                decided |= {k for k in dall if k[0] != "request"}
+                rsent |= {("request", t, g) for t, g in counts["req_sent"]}
+                nc += more
+            seen, keep = set(), []
+            for x in owed_left + counts["owed"] + counts["blocked_items"]:
+                j = json.dumps(x, sort_keys=True)
+                if j not in seen and owed_key(x) not in decided | rsent:
+                    seen.add(j)
+                    keep.append(x)
+            owed_left = keep
+            tag_of = {str(e["ticket"]): e["event"]["tag"] for e in rep["events"]}
+            for r in rep["requests"]:
+                if (str(r["ticket"]), tag_of[str(r["ticket"])]) not in counts["req_sent"]:
+                    nc.append("NOT CHECKED: NOT SENT request: %s" % request_text(r))
         else:
             rep = release_cut_tick.tick(cut_dry_text(c), gates, tickets, checked, actor=c.get("actor"), when=c.get("when"), done=done, decided=decided)
     except kv_ledger.NotChecked as e:
@@ -286,7 +359,7 @@ def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=()):
         kvl.close()
     if a.apply:
         try:
-            save_state(a.state, set(done) | set(map(tuple, rep["checked"])), moved, set(decided) | set(map(tuple, rep["decided"])), owed_left)
+            save_state(a.state, set(done) | set(map(tuple, rep["checked"])), moved, decided, owed_left, rsent)
         except OSError:
             nc.append("NOT CHECKED: the --state file was not written: a rerun may repeat the send file items")
     elif not a.state:
@@ -296,12 +369,19 @@ def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=()):
     for x in nc:
         out(x)
     for x in would_lines(rep):
+        if a.apply and x.startswith("WOULD request:"):
+            continue
         out(x.replace("WOULD ", "DONE ", 1) if a.apply else x)
+    if a.apply:
+        tag_of = {str(e["ticket"]): e["event"]["tag"] for e in rep["events"]}
+        for r in rep["requests"]:
+            if (str(r["ticket"]), tag_of[str(r["ticket"])]) in counts["req_sent"]:
+                out("SENT request: %s" % request_text(r))
     for n in rep["not_checked"]:
         out("not_checked: %s %s" % (n.get("ticket"), n.get("why")))
     if a.apply:
-        out("release_cut kv applied tag=%s writes=%d moves=%d sent=%d events=%d publish=%s filings=%d alerts=%d not_checked=%d kv_not_checked=%d" % (
-            c.get("tag"), rep["writes"], counts["moves"], counts["sent"], len(rep["events"]), rep["publish"]["tag"] if rep["publish"] else "none",
+        out("release_cut kv applied tag=%s writes=%d moves=%d sent=%d requests=%d events=%d publish=%s filings=%d alerts=%d not_checked=%d kv_not_checked=%d" % (
+            c.get("tag"), rep["writes"], counts["moves"], counts["sent"], counts["requests"], len(rep["events"]), rep["publish"]["tag"] if rep["publish"] else "none",
             len(rep["filings"]), len(rep["alerts"]), len(rep["not_checked"]), len(nc)))
         return 2 if nc else (1 if rep["not_checked"] else 0)
     out("release_cut kv dry-run tag=%s writes=%d events=%d requests=%d publish=%s filings=%d alerts=%d not_checked=%d kv_not_checked=%d" % (
@@ -324,7 +404,7 @@ def main_kv(a, out, git):
         out("NOT CHECKED: no --cut file (and no --published file): the cut and the published tag are not in the KV, nothing evaluated")
         return 2
     done = moved = decided = set()
-    owed = []
+    owed, rsent = [], set()
     pub = None
     try:
         if a.state and os.path.isfile(a.state):
@@ -335,11 +415,12 @@ def main_kv(a, out, git):
             done, moved = {tuple(x) for x in st.get("done", [])}, {tuple(x) for x in st.get("moved", [])}
             decided = {tuple(x) for x in st.get("decided", [])}
             owed = [x for x in st.get("owed", []) if isinstance(x, dict)]
+            rsent = {tuple(x) for x in st.get("requests_sent", [])}
     except (OSError, ValueError, TypeError):
         out("release_tick not_checked (the state file is not readable)")
         return 2
     if a.cut:
-        return main_kv_cut(a, out, git, done, decided, moved, owed)
+        return main_kv_cut(a, out, git, done, decided, moved, owed, rsent)
     if a.published:
         try:
             with open(a.published) as f:
