@@ -15,6 +15,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -101,6 +102,46 @@ def gate_of(runs, key, fallback, workflow=None):
     return "pass" if best.get("conclusion") == "success" else "fail"
 
 
+def jobs_of(reader, run_id):
+    """the jobs of one run through the Dum-E READ op run.jobs (target = the run id, payload {}; reply {"run": id, "jobs": [{id, name, status, conclusion, ...}]}, a total_count when the reply carries one) -> (jobs, total) or (None, None) when not read"""
+    try:
+        d = reader.read("run.jobs", str(run_id), {})
+    except Exception:  # noqa: BLE001
+        return None, None
+    jobs = d.get("jobs") if isinstance(d, dict) else None
+    if not isinstance(jobs, list):
+        return None, None
+    total = d.get("total_count")
+    return [j for j in jobs if isinstance(j, dict) and isinstance(j.get("name"), str)], total if isinstance(total, int) and not isinstance(total, bool) else None
+
+
+NOT_RUN = ("skipped", "neutral")     # a job that did not run by design (the PR-only jobs of a dispatch run): left out of the decision
+
+
+def job_gate(jobs, prefix):
+    """-> fail (one job completed with a conclusion other than success, skipped, neutral) | PENDING (one not completed, or no job of this name ran: all skipped) | pass (at least one completed success) | None (no job of this name)"""
+    mine = [j for j in jobs if j["name"].lower().startswith(prefix)]
+    if not mine:
+        return None
+    if any(j.get("status") == "completed" and j.get("conclusion") not in ("success",) + NOT_RUN for j in mine):
+        return "fail"
+    if any(j.get("status") != "completed" for j in mine):
+        return PENDING
+    return "pass" if any(j.get("conclusion") == "success" for j in mine) else PENDING
+
+
+def shards_missing(jobs):
+    """True when the ubuntu jobs name shards 'i/N' and, in ANY matrix group (the job name with the 'i/N' part removed, same N), not every shard 1..N is listed (a run still going, no total_count in the reply: how GitHub lists part of a matrix is NOT CHECKED)"""
+    groups = {}
+    for j in jobs:
+        if j["name"].lower().startswith("ubuntu"):
+            m = re.search(r"(\d+)/(\d+)", j["name"])
+            if m:
+                key = (j["name"][:m.start()] + "#" + j["name"][m.end():], int(m.group(2)))
+                groups.setdefault(key, set()).add(int(m.group(1)))
+    return any(i not in seen for (_, n), seen in groups.items() for i in range(1, n + 1))
+
+
 def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None):
     """-> {ubuntu, macos}: the runs of branch release-<tag> through the Dum-E READ op run.list. A read that fails is ubuntu None (NOT CHECKED) and macos "not run". A run not completed is PENDING."""
     try:
@@ -110,6 +151,23 @@ def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None):
     runs = d.get("runs") if isinstance(d, dict) else None
     ubuntu = gate_of(runs, UBUNTU_GATE, None, ubuntu_workflow)
     macos = gate_of(runs, MACOS_GATE, "not run", macos_workflow)
+    best = newest(runs, ubuntu_workflow or UBUNTU_GATE)
+    if best is not None and best.get("id") is not None:
+        # the run has an id: the jobs decide, never the run-level conclusion (a macOS job inside the run moves it). Jobs not read, empty or partial = not final.
+        jobs, total = jobs_of(reader, best["id"])
+        if not jobs:
+            return {"ubuntu": PENDING, "macos": macos if macos_workflow else "not run"}
+        ub = job_gate(jobs, "ubuntu")
+        partial = (total is not None and len(jobs) < total) or (total is None and best.get("status") != "completed" and shards_missing(jobs))
+        ubuntu = PENDING if ub is None or (ub == "pass" and partial) else ub
+        if macos_workflow is None:
+            mine = [j for j in jobs if j["name"].lower().startswith("macos")]
+            if mine and all(j.get("status") == "completed" and j.get("conclusion") == "success" for j in mine):
+                macos = "pass"
+            elif any(j.get("status") == "completed" and j.get("conclusion") == "failure" for j in mine):
+                macos = "fail"
+            else:
+                macos = "not run"                                    # queued, running, skipped or absent: never blocks
     return {"ubuntu": ubuntu, "macos": macos}
 
 
@@ -222,6 +280,8 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
             gates = read_gates(reader or daily_cut.DumeReader(), got["cut"]["tag"], a.ubuntu_workflow, a.macos_workflow)
         if apply_ and not final(gates):
             why = "NOT DONE: the gates are not final after %s reads and %s seconds (ubuntu=%s, macos=%s): NOT CHECKED, no cut file" % (reads, a.wait, gates["ubuntu"], gates["macos"])
+            if gates["ubuntu"] == PENDING:
+                why += "; NOT CHECKED: the Ubuntu jobs of the Tests run could not be read as final through run.jobs (read failed, no job named ubuntu, or one still going)"
             state, code2 = "not_checked", 2
         else:
             if gates["macos"] == PENDING:

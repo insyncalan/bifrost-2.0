@@ -56,6 +56,29 @@ class SeqReader:
         return {"runs": self.seq[min(len(self.calls) - 1, len(self.seq) - 1)]}
 
 
+def job(name, status="completed", conclusion="success"):
+    return {"id": 1, "name": name, "status": status, "conclusion": conclusion}
+
+
+class JobsReader:
+    """run.list answers one Tests run with an id; run.jobs answers the given reply (the real shape {run, jobs}), or fails"""
+    def __init__(self, jobs=None, fail=False, total=None, status="in_progress"):
+        self.jobs, self.fail, self.total, self.status, self.calls = jobs, fail, total, status, []
+
+    def read(self, op, target, payload):
+        self.calls.append(op)
+        if op == "run.list":
+            r = wf("Tests", status=self.status, conclusion="success" if self.status == "completed" else None)
+            r["id"] = 777
+            return {"runs": [r]}
+        if self.fail:
+            raise daily_cut.ReadFailed(op, {"status": "error"})
+        d = {"run": 777, "jobs": self.jobs}
+        if self.total is not None:
+            d["total_count"] = self.total
+        return d
+
+
 class Reader:
     """a Dum-E reader that answers run.list from a list of runs, or fails"""
     def __init__(self, runs=None, fail=False):
@@ -357,6 +380,130 @@ class Runner(unittest.TestCase):
             self.assertEqual(json.load(f), {"skipped": True, "published": False, "actor": "cut-run", "when": "2026-12-02T00:00:07+04:00"})
         import release_tick
         self.assertEqual(release_tick.read_cut(os.path.join(self.state, "cut.json"))[1], None)
+
+    def test_the_ubuntu_gate_reads_the_jobs_and_leaves_the_macos_job_out(self):
+        self.touch("cut.apply")
+        run = wf("Tests", status="in_progress", conclusion=None)
+        run["id"] = 777
+
+        def job(name, status="completed", conclusion="success"):
+            return {"id": 1, "name": name, "status": status, "conclusion": conclusion}
+
+        class JobReader(SeqReader):
+            def __init__(me, jobs_seq):
+                super().__init__([[run]])
+                me.jobs_seq, me.jobs_calls = jobs_seq, []
+
+            def read(me, op, target, payload):
+                if op == "run.jobs":
+                    me.jobs_calls.append((target, payload))
+                    return {"run": 777, "jobs": me.jobs_seq[min(len(me.jobs_calls) - 1, len(me.jobs_seq) - 1)]}
+                return super().read(op, target, payload)
+        # Ubuntu shards green, macOS job queued: ubuntu pass, macos not run, no waiting
+        r = JobReader([[job("ubuntu-latest (1)"), job("ubuntu-latest (2)"), job("macos-14", "queued", None)]])
+        gates = cut_run.read_gates(r, "v1.3.5")
+        self.assertEqual(gates, {"ubuntu": "pass", "macos": "not run"})
+        self.assertEqual(r.jobs_calls, [("777", {})])
+        # a failed Ubuntu shard with the macOS job queued: fail
+        self.assertEqual(cut_run.read_gates(JobReader([[job("ubuntu-latest (1)", conclusion="failure"), job("ubuntu-latest (2)", "in_progress", None), job("macos-14", "queued", None)]]), "v1.3.5")["ubuntu"], "fail")
+        # one Ubuntu shard still going: not final
+        self.assertEqual(cut_run.read_gates(JobReader([[job("ubuntu-latest (1)"), job("ubuntu-latest (2)", "in_progress", None)]]), "v1.3.5")["ubuntu"], cut_run.PENDING)
+        # no Ubuntu job seen: not final (never a guess)
+        self.assertEqual(cut_run.read_gates(JobReader([[job("macos-14")]]), "v1.3.5")["ubuntu"], cut_run.PENDING)
+        # macOS results: success is pass, failure is fail, skipped is not run
+        self.assertEqual(cut_run.read_gates(JobReader([[job("ubuntu-x"), job("macos-14")]]), "v1.3.5")["macos"], "pass")
+        self.assertEqual(cut_run.read_gates(JobReader([[job("ubuntu-x"), job("macos-14", conclusion="failure")]]), "v1.3.5")["macos"], "fail")
+        self.assertEqual(cut_run.read_gates(JobReader([[job("ubuntu-x"), job("macos-14", conclusion="skipped")]]), "v1.3.5")["macos"], "not run")
+        # through the runner: the cut is written at once with macos not run
+        r = JobReader([[job("ubuntu-latest"), job("macos-14", "queued", None)]])
+        rc = cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), reader=r, alert=lambda why: self.fail(why), now=NOW, out=self.lines.append,
+                          sleep=self.clock.sleep, clock=self.clock.now)
+        with open(os.path.join(self.state, "cut.json")) as f:
+            got = json.load(f)
+        self.assertEqual((rc, got["ubuntu"], got["macos"], self.clock.sleeps), (0, "pass", "not run", []))
+        # a job read that fails: the run is not final (bounded wait, no cut)
+        class NoJobs(SeqReader):
+            def read(me, op, target, payload):
+                if op == "run.jobs":
+                    raise daily_cut.ReadFailed(op, {"status": "error"})
+                return super().read(op, target, payload)
+        self.assertEqual(cut_run.read_gates(NoJobs([[run]]), "v1.3.5")["ubuntu"], cut_run.PENDING)
+
+    def test_a_skipped_ubuntu_job_is_not_a_failure(self):
+        # a dispatch run skips the PR-only jobs: they are left out, the green shards decide
+        g = cut_run.read_gates(JobsReader([job("ubuntu-24.04 shard 1"), job("ubuntu-24.04 · named tests", conclusion="skipped"), job("ubuntu-24.04 · compile", conclusion="skipped"),
+                                           job("macos-14", conclusion="skipped")]), "v1.3.5")
+        self.assertEqual(g, {"ubuntu": "pass", "macos": "not run"})
+        g = cut_run.read_gates(JobsReader([job("ubuntu-24.04 shard 1"), job("ubuntu-24.04 shard 2", conclusion="neutral")], status="completed"), "v1.3.5")
+        self.assertEqual(g["ubuntu"], "pass")
+        for bad in ("failure", "cancelled", "timed_out", "action_required"):
+            g = cut_run.read_gates(JobsReader([job("ubuntu-24.04 shard 1"), job("ubuntu-24.04 shard 2", conclusion=bad)]), "v1.3.5")
+            self.assertEqual(g["ubuntu"], "fail", bad)
+
+    def test_all_ubuntu_jobs_skipped_is_not_final_not_fail(self):
+        r = JobsReader([job("ubuntu-24.04 named", conclusion="skipped"), job("macos-14")], status="completed")
+        self.assertEqual(cut_run.read_gates(r, "v1.3.5")["ubuntu"], cut_run.PENDING)
+        self.touch("cut.apply")
+        rc, _, alerts = self.go(reader=JobsReader([job("ubuntu-24.04 named", conclusion="skipped")]), extra=("--poll", "100", "--wait", "200"))
+        self.assertEqual(rc, 2)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json")))
+        self.assertIn("NOT DONE", alerts[0])
+
+    def test_a_failed_jobs_read_is_not_final_never_the_run_level_pass(self):
+        for status in ("in_progress", "completed"):                           # a completed green run too: its jobs were not read
+            g = cut_run.read_gates(JobsReader(fail=True, status=status), "v1.3.5")
+            self.assertEqual(g["ubuntu"], cut_run.PENDING, status)
+        self.touch("cut.apply")
+        rc, _, alerts = self.go(reader=JobsReader(fail=True, status="completed"), extra=("--poll", "100", "--wait", "200"))
+        self.assertEqual((rc, os.path.exists(os.path.join(self.state, "cut.json"))), (2, False))
+        self.assertGreater(len(self.clock.sleeps), 0)                         # it kept reading until the wait ended
+
+    def test_an_empty_or_partial_jobs_list_is_not_final(self):
+        self.assertEqual(cut_run.read_gates(JobsReader([]), "v1.3.5")["ubuntu"], cut_run.PENDING)
+        self.assertEqual(cut_run.read_gates(JobsReader(None), "v1.3.5")["ubuntu"], cut_run.PENDING)
+        part = JobsReader([job("ubuntu-24.04 shard 1")], total=4)             # fewer jobs than the run reports
+        self.assertEqual(cut_run.read_gates(part, "v1.3.5")["ubuntu"], cut_run.PENDING)
+        full = JobsReader([job("ubuntu-24.04 shard 1")], total=1)
+        self.assertEqual(cut_run.read_gates(full, "v1.3.5")["ubuntu"], "pass")
+        self.assertEqual(cut_run.read_gates(JobsReader([job("ubuntu-1"), job("ubuntu-2", "in_progress", None)]), "v1.3.5")["ubuntu"], cut_run.PENDING)
+
+    def test_a_macos_only_failure_never_fails_the_ubuntu_gate(self):
+        for status in ("in_progress", "completed"):
+            g = cut_run.read_gates(JobsReader([job("ubuntu-24.04 shard 1"), job("macos-14", conclusion="failure")], status=status), "v1.3.5")
+            self.assertEqual(g, {"ubuntu": "pass", "macos": "fail"}, status)
+
+    def test_a_tests_run_going_on_a_release_branch_with_a_queued_macos_job_is_not_done(self):
+        self.touch("cut.apply")
+        # run.list shows the workflow run only: while its macOS job is queued the run is in_progress and the Ubuntu job cannot be seen
+        r = SeqReader([[wf("Tests", status="in_progress", conclusion=None)]])
+        rc, _, alerts = self.go(reader=r, extra=("--poll", "100", "--wait", "300"))
+        self.assertEqual(rc, 2)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json")))
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("NOT DONE", alerts[0])
+        self.assertIn("run.jobs", alerts[0])
+
+    def test_a_run_in_progress_with_one_shard_listed_is_not_final(self):
+        one = JobsReader([job("ubuntu-24.04 (1/10)")])
+        self.assertEqual(cut_run.read_gates(one, "v1.3.5")["ubuntu"], cut_run.PENDING)
+        nine = JobsReader([job("ubuntu-24.04 (%d/10)" % i) for i in range(1, 10)])
+        self.assertEqual(cut_run.read_gates(nine, "v1.3.5")["ubuntu"], cut_run.PENDING)
+        ten = JobsReader([job("ubuntu-24.04 (%d/10)" % i) for i in range(1, 11)])
+        self.assertEqual(cut_run.read_gates(ten, "v1.3.5")["ubuntu"], "pass")
+        done = JobsReader([job("ubuntu-24.04 (1/10)")], status="completed")                # a completed run lists what ran
+        self.assertEqual(cut_run.read_gates(done, "v1.3.5")["ubuntu"], "pass")
+        bad = JobsReader([job("ubuntu-24.04 (1/10)", conclusion="failure")])
+        self.assertEqual(cut_run.read_gates(bad, "v1.3.5")["ubuntu"], "fail")
+
+    def test_every_shard_group_of_a_running_run_must_be_complete(self):
+        def names(group, ids, n):
+            return [job("ubuntu-24.04 %s (%d/%d)" % (group, i, n)) for i in ids]
+        full = names("3.x", range(1, 11), 10) + names("3.9", range(1, 4), 3)
+        self.assertEqual(cut_run.read_gates(JobsReader(full), "v1.3.5")["ubuntu"], "pass")
+        no_3x = names("3.x", range(4, 11), 10) + names("3.9", range(1, 4), 3)           # 3.x shards 1-3 missing
+        self.assertEqual(cut_run.read_gates(JobsReader(no_3x), "v1.3.5")["ubuntu"], cut_run.PENDING)
+        no_39 = names("3.x", range(1, 11), 10) + names("3.9", [1], 3)                    # 3.9 shards 2-3 missing
+        self.assertEqual(cut_run.read_gates(JobsReader(no_39), "v1.3.5")["ubuntu"], cut_run.PENDING)
 
 
 if __name__ == "__main__":
