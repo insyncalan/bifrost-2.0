@@ -400,12 +400,18 @@ class Hostile(Base):
         self.assertEqual(heartbeat_notify.missed(self.beats, DAY1, self.jobs), [])
 
     def test_deep_nesting_is_not_checked_exit_2(self):
-        for depth in (100_000, 3_000_000):
-            self.beats.write_text("[" * depth + "\n")
-            with self.assertRaises(heartbeat_notify.BeatsUnreadable, msg=depth):
-                heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+        # whether json raises RecursionError or a ValueError for an unclosed line depends on the Python build: the line is never a beat, never a traceback, never "nothing missed"
+        for line in ("[" * 100_000, "[" * 3_000_000, "[" * 100_000 + "]" * 100_000, '{"job": "rework_tick", "ts": 1, "x": ' + "[" * 100_000):
+            self.beats.write_text(line + "\n")
+            try:
+                got = heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+            except heartbeat_notify.BeatsUnreadable:
+                got = None
+            self.assertIn(got, (None, []), line[:20])
             rc, out = self.run_tool("--file", str(self.beats), jobs=self.jobs, unscheduled=())
             self.assertEqual(rc, 2)
+            self.assertFalse(any(x.startswith("missed:") for x in out))
+            self.assertTrue(any(x.startswith("NOT CHECKED: rework_tick") for x in out))
 
     def test_a_fifo_never_hangs_and_makes_no_lock(self):
         fifo = self.dir / "fifo"
