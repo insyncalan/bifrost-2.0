@@ -297,7 +297,7 @@ class EndToEnd(unittest.TestCase):
         def write(ticket, new, expected_sha):
             calls.append(("write", expected_sha, new))
             return True
-        out = ready_fix.fix_ticket("1884", bad, fixer=fx, lint=ready.ready_lint, write_body=write, keep=lambda t, o, s: calls.append(("keep", s)),
+        out = ready_fix.fix_ticket("1884", bad, fixer=fx, lint=ready.ready_lint, write_body=write, keep=lambda t, o, s, n=None, k=None: calls.append(("keep", s)) if k is None else None,
                                    restamp=lambda t, h: calls.append(("restamp", h)), escalate=lambda *a: calls.append(("escalate",)), stage=0, **kw)
         return out, calls
 

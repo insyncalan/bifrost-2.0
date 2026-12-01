@@ -60,6 +60,18 @@ def record(store, ev):
     return "written" if stored else "duplicate"
 
 
+async def arecord(store, ev):
+    """Same as record for a store whose append is a coroutine (the live JetStream publish). NEVER raises; the same three results."""
+    k = key_of(ev)
+    if k is None:
+        return "FLAGGED: the event has no ticket or no source_rev"
+    try:
+        stored = await store.append(SUBJECT % ev["ticket"], json.dumps(ev, sort_keys=True).encode(), k)
+    except Exception as e:
+        return "FLAGGED: %s: %s" % (type(e).__name__, str(e)[:80])
+    return "written" if stored else "duplicate"
+
+
 def read_events(store):
     """-> (events oldest first, None) or (None, why). Any read failure, or a stored line that is not an event, is NOT CHECKED: never an empty list. Order: ts, then ticket, then source_rev text."""
     try:
