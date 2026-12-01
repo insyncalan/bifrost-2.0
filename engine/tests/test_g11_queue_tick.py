@@ -3,9 +3,11 @@ import contextlib
 import copy
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -335,10 +337,53 @@ class Tick(unittest.TestCase):
         self.assertIn("3 comments, 3 shown (complete False)", rep["lines"][0])
 
     def test_the_default_store_reader_with_no_reader_is_not_checked(self):
-        with mock.patch.object(qt.os.path, "isfile", lambda p: False):
+        with mock.patch.object(qt, "_is_exe", lambda p: False), mock.patch.object(qt.subprocess, "run", side_effect=AssertionError("no process")):
             rep, _ = self.go({"1": row(owner="owner-o")}, Fake(comments_reply=self.reply4()), live=True, clock=lambda: self.T0)
         self.assertIn("full list not read: the store read failed (RuntimeError)", rep["lines"][0])
         self.assertEqual(rep["rc"], 2)
+
+    def test_fetched_at_as_epoch_seconds_string_is_read(self):
+        before, after = str(int(self.T0 - 1)), str(int(self.T0 + 5))
+        self.assertEqual(len(self.tick4(self.store(fetched_at=after))[1].labels()), 1)
+        self.assertEqual(len(self.tick4(self.store(fetched_at=after + ".5"))[1].labels()), 1)
+        self.assertEqual(len(self.tick4(self.store(fetched_at=before))[1].labels()), 0)
+        self.assertEqual(qt._epoch("1796133505"), 1796133505.0)
+        self.assertEqual(qt._epoch(" 1796133505.25 "), 1796133505.25)
+        for bad in (True, "", "  ", "12abc", "1.2.3", "-5", None, [], "garbage"):
+            self.assertIsNone(qt._epoch(bad), repr(bad))
+
+    def test_store_python_order_and_failures(self):
+        home = os.path.expanduser("~")
+        a, b = home + "/wo/venv/bin/python", home + "/wo-venv/bin/python"
+        self.assertEqual(qt._store_python(lambda p: True, {"QUEUE_TICK_STORE_PYTHON": "/x/py"}), "/x/py")
+        self.assertEqual(qt._store_python(lambda p: p != "/x/py", {"QUEUE_TICK_STORE_PYTHON": "/x/py"}), a)
+        self.assertEqual(qt._store_python(lambda p: True, {}), a)
+        self.assertEqual(qt._store_python(lambda p: p == b, {}), b)
+        with self.assertRaisesRegex(RuntimeError, "no store reader python"):
+            qt._store_python(lambda p: False, {"QUEUE_TICK_STORE_PYTHON": "/x/py"})
+
+    def test_default_store_get_runs_the_chosen_interpreter(self):
+        calls = []
+
+        def runner(cmd, **kw):
+            calls.append(cmd)
+            return types.SimpleNamespace(returncode=self.rc, stdout=self.out)
+        home = os.path.expanduser("~")
+        self.rc, self.out = 0, '{"a": 1}'
+        self.assertEqual(qt.default_store_get("k.1", runner, lambda p: True, {"QUEUE_TICK_STORE_PYTHON": "/x/py"}), {"a": 1})
+        self.assertEqual(calls[0], ["/x/py", home + "/wo/dume_store.py", "get", "k.1"])
+        qt.default_store_get("k.1", runner, lambda p: p.endswith("wo-venv/bin/python"), {})
+        self.assertEqual(calls[1][0], home + "/wo-venv/bin/python")
+        n = len(calls)
+        with self.assertRaisesRegex(RuntimeError, "no store reader python"):
+            qt.default_store_get("k.1", runner, lambda p: False, {})
+        self.assertEqual(len(calls), n)
+        self.rc = 3
+        with self.assertRaisesRegex(RuntimeError, "exit 3"):
+            qt.default_store_get("k.1", runner, lambda p: True, {})
+        self.rc, self.out = 0, "not json"
+        with self.assertRaises(ValueError):
+            qt.default_store_get("k.1", runner, lambda p: True, {})
 
     def test_a_comment_approve_never_labels_without_a_read_record(self):
         """(c) AP2: the APPROVE comes from the read_record only."""

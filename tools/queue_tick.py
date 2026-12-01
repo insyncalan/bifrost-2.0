@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """queue_tick --kv --check-name NAME [--state DIR] [--repo REPO] [--reader-rule exact|same_name] [--send]: the live caller of the `queue` label (row 1887, G11 R2).
 For every KV row at engine stage 4 (Ready to Merge) with an integer `pr`, not in rework and not held, the tick reads the PR (pr.get), its checks (commit.checks) and its comments (issue.comments.list) through the injected send and decides the READ with live_gates.open_gates: the row's read_record plus the READ and RETRACTED comments, owner and PR author excluded, newest read wins (CHANGES wins a tie), a retraction withdraws the APPROVE, a read on another head is stale. The `queue` label is added only when that read gate is pass AND the check of --check-name is green on the head. --check-name is REQUIRED (no default: e.g. --check-name engine for insyncalan/bifrost-2.0, --check-name 'Tests passed' --repo code for clark); missing = usage error, exit 2, nothing called. Right before issue.label.add (--send) the head is read AGAIN with pr.get; a head that moved = not_ready, no label.
-The KV holds ONE read (read_record); the other reads and the retractions come from issue.comments.list. A comments read not shown complete = NOT CHECKED (never a pass). The reply shows only the last 3 comments: when count == shown the reply suffices (no store call); when count > shown the tick reads the store the reply names (detail.store, key like comments.bifrost-2.0.648) through the injectable store_get(key) -> dict|None (default: python3 ~/wo/dume_store.py get KEY): complete true in the reply AND the store, len(store.comments) == count, store.fetched_at strictly after the request time, else NOT CHECKED 'N comments, M shown: full list not read: <reason>', no label. A reader who is the row owner, or the PR author by --reader-rule, loses the record (comments may still decide).
+The KV holds ONE read (read_record); the other reads and the retractions come from issue.comments.list. A comments read not shown complete = NOT CHECKED (never a pass). The reply shows only the last 3 comments: when count == shown the reply suffices (no store call); when count > shown the tick reads the store the reply names (detail.store, key like comments.bifrost-2.0.648) through the injectable store_get(key) -> dict|None (default: the wo venv python runs ~/wo/dume_store.py get KEY; see STORE_PYTHONS): complete true in the reply AND the store, len(store.comments) == count, store.fetched_at strictly after the request time, else NOT CHECKED 'N comments, M shown: full list not read: <reason>', no label. A reader who is the row owner, or the PR author by --reader-rule, loses the record (comments may still decide).
 Held = a truthy `hold`, a `stopped` field or work == 'hold'. A stage-4 row without an integer pr is not touched. A row outside the stage rules or a key whose read failed = NOT CHECKED (exit 2). A row with no read_record is not_ready without any call.
 Dry by default: the PR and the checks are read through the injected send, the label call is NOT made (the line says `would label`). --send calls issue.label.add through the injected send and remembers the key queue:<pr>:<head8> in <STATE>/queue-done.json; a rerun skips a key in that file without any call. --send needs --state. The tick never writes the KV, never writes a ledger event and never removes a label.
 Output: one line per row `queue <ticket> pr <n> <done|would label|not_ready|not_checked|REFUSED> <reason>` and a last line `queue tick labelled=N would=N not_ready=N not_checked=N refused=N`.
@@ -143,12 +143,15 @@ def _clean(items):
 
 
 def _epoch(v):
-    """PURE. seconds since the epoch of a number or an ISO-8601 text ('...Z' or an offset), else None. (The format of the store's fetched_at is a GUESS: both are taken.)"""
+    """PURE. seconds since the epoch of a number, a numeric STRING of epoch seconds (the store's fetched_at, e.g. '1796133505', a fraction allowed) or an ISO-8601 text ('...Z' or an offset), else None."""
     if isinstance(v, bool):
         return None
     if isinstance(v, (int, float)):
         return float(v)
     if isinstance(v, str):
+        t = v.strip()
+        if t.replace(".", "", 1).isdigit() and t.isascii():
+            return float(t)
         try:
             d = datetime.datetime.fromisoformat(v.strip().replace("Z", "+00:00"))
         except ValueError:
@@ -157,12 +160,31 @@ def _epoch(v):
     return None
 
 
-def default_store_get(key):
-    """The same mechanism the repo uses for dume_store get (tools/shadow_daily.py): python3 ~/wo/dume_store.py get KEY -> the JSON object. Raises on any failure (no file, non-zero exit, no JSON); the tick turns that into NOT CHECKED. Tower python only (nats); never run in tests."""
+STORE_PYTHON_ENV = "QUEUE_TICK_STORE_PYTHON"
+# first existing executable wins: env override (if set), then the wo venv pythons. The system python3 has no nats module and is never used.
+STORE_PYTHONS = (("env", STORE_PYTHON_ENV), ("path", "~/wo/venv/bin/python"), ("path", "~/wo-venv/bin/python"))
+
+
+def _is_exe(p):
+    return os.path.isfile(p) and os.access(p, os.X_OK)
+
+
+def _store_python(exists=None, environ=None):
+    """The interpreter for the store reader: the first existing one of STORE_PYTHONS. None exists = RuntimeError (NOT CHECKED); never sys.executable."""
+    exists = exists or _is_exe
+    environ = os.environ if environ is None else environ
+    for kind, v in STORE_PYTHONS:
+        p = environ.get(v) if kind == "env" else os.path.expanduser(v)
+        if p and exists(p):
+            return p
+    raise RuntimeError("no store reader python")
+
+
+def default_store_get(key, runner=None, exists=None, environ=None):
+    """Reads one dume_store object: <wo venv python> ~/wo/dume_store.py get KEY -> the JSON object (interpreter from STORE_PYTHONS: env QUEUE_TICK_STORE_PYTHON, ~/wo/venv/bin/python, ~/wo-venv/bin/python). Raises on any failure (no interpreter, non-zero exit, no JSON); the tick turns that into NOT CHECKED. runner and exists are injectable so tests start no process. Never run for real in tests."""
+    py = _store_python(exists, environ)
     path = os.path.join(os.path.expanduser("~"), "wo", "dume_store.py")
-    if not os.path.isfile(path):
-        raise RuntimeError("no store reader")
-    r = subprocess.run([sys.executable, path, "get", key], capture_output=True, text=True, timeout=120)
+    r = (runner or subprocess.run)([py, path, "get", key], capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
         raise RuntimeError("dume_store get exit %d" % r.returncode)
     return json.loads(r.stdout)
