@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""board_tick: the board Status follows the ledger, forward only (row board tick). Reads the KV rows (read only) and the board items file; one Dum-E project.field.set order per card whose Status is BEHIND the ledger; a card ahead, unknown, missing or board-only is NOT CHECKED and never moved or created.
+Dry by default (0 Dum-E calls). --send --status-field ID [--options FILE] [--board-json FILE] sends through board_apply.live_client; --max-orders N (default 20) caps one run, the rest are deferred. --print-cron prints the cron line (never with --send) and installs nothing.
+Exit 0 = ran clean (or the lock was held), 1 = REFUSED before anything ran, 2 = anything NOT CHECKED. Never writes the KV, never opens sqlite. LIMIT: live option names, field id, Dum-E allow rule and the tower board_sync are NOT CHECKED."""
+import argparse
+import datetime
+import fcntl
+import os
+import shlex
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+sys.path.insert(0, HERE)
+from bifrost import board_tick, kv_ledger  # noqa: E402
+import board_apply  # noqa: E402
+import shadow_daily  # noqa: E402
+
+NAME = "board-tick"
+DUBAI = datetime.timezone(datetime.timedelta(hours=4))
+CRON_MINUTE = 11      # not 7 (merge tick) and not a feed minute (3,8,13,...)
+
+
+def logs_dir(a):
+    return a.logs_dir or os.path.join(a.state_dir, "logs")
+
+
+def cron_lines(a):
+    lock = os.path.join(a.state_dir, "board-tick.cron.lock")
+    tool = os.path.join(a.checkout or os.path.dirname(HERE), "tools", "board_tick.py")
+    cmd = "%s %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.state_dir))
+    return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)),
+            "%d * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs_dir(a), "board-tick.out")))]
+
+
+def main(argv=None, opener=None, client=None, out=print, now=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--state-dir", required=True)
+    ap.add_argument("--board-json", help="default STATE/items.json")
+    ap.add_argument("--options", help="default STATE/board-options.json: {\"status\": {text: option id}}")
+    ap.add_argument("--status-field", type=int)
+    ap.add_argument("--send", action="store_true")
+    ap.add_argument("--max-orders", type=int, default=20)
+    ap.add_argument("--max-board-age-min", type=int, default=90)
+    ap.add_argument("--db", help="refused: this tool has no sqlite mode")
+    ap.add_argument("--print-cron", action="store_true")
+    ap.add_argument("--python", default="python3")
+    ap.add_argument("--logs-dir")
+    ap.add_argument("--checkout")
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return 1
+    if a.max_board_age_min < 1 or a.max_orders < 1:
+        out("REFUSED: --max-board-age-min and --max-orders must be 1 or more")
+        return 1
+    if a.print_cron:
+        for ln in cron_lines(a):
+            out(ln)
+        return 0
+    r = kv_ledger.refuse_cli(True, a.db)
+    if r is not None:
+        return r
+    sd = a.state_dir
+    if not os.path.isdir(sd):
+        out("REFUSED: --state-dir %s is not a folder" % sd)
+        return 1
+    lock = open(os.path.join(sd, "board-tick.lock"), "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        out("board-tick busy: another run holds the lock, nothing done")
+        lock.close()
+        return 0
+    try:
+        return _run(a, opener, client, out, now)
+    finally:
+        lock.close()
+
+
+def _end(out, now, send, rep, sent, deferred, nc, rc):
+    ts = (now or datetime.datetime.now(DUBAI)).strftime("%Y-%m-%d %H:%M")
+    out("board-tick %s orders=%d sent=%d same=%d ahead=%d not_checked=%d deferred=%d exit=%d" % (ts, len(rep["orders"]) if rep else 0, sent, rep["same"] if rep else 0, rep["ahead"] if rep else 0, nc, deferred, rc))
+    return rc
+
+
+def _run(a, opener, client, out, now):
+    sd = a.state_dir
+    board_p = a.board_json or os.path.join(sd, "items.json")
+    opt_p = a.options or os.path.join(sd, "board-options.json")
+    options = None
+    if a.send:
+        options = shadow_daily.load_json(opt_p) if os.path.isfile(opt_p) else None
+        if a.status_field is None or not isinstance(options, dict) or not options:
+            out("REFUSED: send needs --status-field and a readable, non-empty options file %s (nothing sent, NOT CHECKED)" % opt_p)
+            return _end(out, now, True, None, 0, 0, 1, 2)
+    items = shadow_daily.load_json(board_p) if os.path.isfile(board_p) else None
+    board = shadow_daily.board_from_items(items)
+    if board is None:
+        out("NOT CHECKED: board items file %s is missing or not readable (nothing planned, nothing sent)" % board_p)
+        return _end(out, now, a.send, None, 0, 0, 1, 2)
+    if a.send:
+        age = max(0, int(((now or datetime.datetime.now(DUBAI)).timestamp() - os.path.getmtime(board_p)) // 60))
+        if age > a.max_board_age_min:
+            out("NOT CHECKED: board items file is %d min old (max %d): nothing sent" % (age, a.max_board_age_min))
+            return _end(out, now, True, None, 0, 0, 1, 2)
+    kvl = (opener or kv_ledger.cli_open)(NAME)
+    if kvl is None:
+        return _end(out, now, a.send, None, 0, 0, 1, 2)
+    try:
+        rows = kvl.rows()
+        failed = dict(getattr(kvl, "failed", None) or {})
+    except kv_ledger.NotChecked as e:
+        out(str(e))
+        return _end(out, now, a.send, None, 0, 0, 1, 2)
+    finally:
+        kvl.close()
+    rep = board_tick.plan(rows, board, board_apply.item_ids(items), skip=set(failed))
+    nc = kv_ledger.failed_lines(failed) + rep["not_checked"]
+    res = {"sent": 0, "deferred": 0, "failed": [], "states": {}}
+    if a.send:
+        res = board_tick.send_orders(rep["orders"], a.status_field, options, client or board_apply.live_client, a.max_orders)
+        nc += res["failed"]
+    else:
+        res["deferred"] = max(0, len(rep["orders"]) - a.max_orders)
+    out("board tick %s orders=%d sent=%d same=%d ahead=%d not_checked=%d" % ("send" if a.send else "dry-run", len(rep["orders"]), res["sent"], rep["same"], rep["ahead"], len(nc)))
+    for i, o in enumerate(rep["orders"]):
+        st = res["states"].get(o["ticket"])
+        if not a.send:
+            verb = "would send" if i < a.max_orders else "deferred"
+        else:
+            verb = {"sent": "sent", "failed": "FAILED", "deferred": "deferred"}[st]
+        out("  %s ticket %s status '%s' -> '%s' key %s" % (verb, o["ticket"], o["frm"], o["to"], o["key"]))
+    for ln in nc:
+        out(ln)
+    if not a.send:
+        out("dry: nothing was sent to the board (add --send)")
+    return _end(out, now, a.send, rep, res["sent"], res["deferred"], len(nc), 2 if nc else 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

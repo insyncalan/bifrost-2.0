@@ -1,0 +1,114 @@
+"""G11 row board tick (PURE): the plan that makes the board Status follow the ledger, forward only. Reads nothing, writes nothing; the one side effect is the injected client of send_orders.
+ONE name table (RANK): seed_stage.DIRECT (old and live names) + drift.STATUS inverted ('4 Rework' reads as 4) + seed_stage.READY_NAMES + '0 Ticket review' -> the engine stage the card text stands for.
+plan(): one order per card whose rank is LOWER than the ledger rank; same rank = same; a card AHEAD, an unknown text, a card missing, a board-only card = NOT CHECKED, never an order. The key is BOARD_SET:<ticket>:status:<word>:<marker>
+(word 'merged' for 5 as the merge sweep; marker = sha8 of the merge sha for 5 and 6, sha8 of the row's ts text for 0 to 4 and 4R). LIMIT: the live option names, ids and the Dum-E allow rule are NOT CHECKED."""
+import hashlib
+
+from . import board_writer, drift, kv_ledger, seed_stage
+
+RANK = dict(seed_stage.DIRECT)
+for _k, _v in drift.STATUS.items():
+    RANK[_v] = 4 if _k == "4R" else int(_k)
+for _n in seed_stage.READY_NAMES:
+    RANK[_n] = 1
+RANK["0 Ticket review"] = 0
+WORD = {"0": "backlog", "1": "ready", "2": "build", "3": "qa", "4": "ready_to_merge", "4R": "rework", "5": "merged", "6": "released"}
+
+
+def ledger_status(row, stage):
+    """-> (status text, stage word) the row implies."""
+    k = "4R" if row.get("sub_state") == "rework" else str(stage)
+    return drift.STATUS[k], WORD[k]
+
+
+def marker_of(row, stage):
+    """-> (marker, why): sha8 of the merge sha for engine 5 and 6, sha8 of the ts text otherwise; (None, why) when the row does not carry it."""
+    if stage >= 5:
+        g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
+        sha = g.get("merge_sha")
+        return (sha[:8], None) if isinstance(sha, str) and len(sha) >= 8 else (None, "no merge sha on the row (no order)")
+    ts = row.get("ts")
+    return (hashlib.sha256(ts.encode()).hexdigest()[:8], None) if isinstance(ts, str) and ts.strip() else (None, "no ts text on the row (no order)")
+
+
+def _sort(t):
+    return (len(str(t)), str(t))
+
+
+def plan(rows, board, item_by_ticket, skip=()):
+    """rows {ticket: KV row}, board {ticket: {"status"}} (shadow_daily.board_from_items), item_by_ticket {ticket: item id} (board_apply.item_ids); skip = tickets whose KV read failed (not listed as board-only).
+    -> {"orders": [{ticket, key, frm, to, item}], "same": n, "ahead": n, "not_checked": [text]}. Never raises, never writes."""
+    out = {"orders": [], "same": 0, "ahead": 0, "not_checked": []}
+    nc = out["not_checked"]
+    for t, r in sorted(rows.items(), key=lambda kv: _sort(kv[0])):
+        try:
+            st = kv_ledger.row_engine_stage(r, t)[0]
+        except kv_ledger.NotChecked as e:
+            nc.append("NOT CHECKED: %s" % e)
+            continue
+        if st is None:
+            continue
+        want, word = ledger_status(r, st)
+        b = board.get(t) if isinstance(board, dict) else None
+        if b is None:
+            nc.append("NOT CHECKED: ticket %s: not on the board (no card is created)" % t)
+            continue
+        text = b.get("status") if isinstance(b, dict) else None
+        if not isinstance(text, str):
+            nc.append("NOT CHECKED: ticket %s: the board entry has no status text" % t)
+            continue
+        rank = RANK.get(text)
+        if rank is None:
+            nc.append("NOT CHECKED: ticket %s: board status '%s' has no stage" % (t, text))
+            continue
+        if rank > RANK[want]:
+            out["ahead"] += 1
+            nc.append("NOT CHECKED: ticket %s: the board card is ahead of %s (%s); never moved" % (t, want, text))
+            continue
+        if rank == RANK[want]:
+            out["same"] += 1
+            continue
+        item = item_by_ticket.get(t)
+        if not item:
+            nc.append("NOT CHECKED: ticket %s: no project item id on the board file (no order)" % t)
+            continue
+        if not board_writer.valid_item_id(item):
+            nc.append("NOT CHECKED: ticket %s: bad item id %r (no order)" % (t, item))
+            continue
+        mk, why = marker_of(r, st)
+        if mk is None:
+            nc.append("NOT CHECKED: ticket %s: %s" % (t, why))
+            continue
+        out["orders"].append({"ticket": t, "key": "BOARD_SET:%s:status:%s:%s" % (t, word, mk), "frm": text, "to": want, "item": item})
+    for t in sorted(board if isinstance(board, dict) else {}, key=_sort):
+        if t not in rows and t not in skip:
+            nc.append("NOT CHECKED: ticket %s: on the board, no KV row" % t)
+    return out
+
+
+def send_orders(orders, status_field, options, client, max_orders):
+    """Sends the first max_orders orders by client(op, payload, key); a client that raises or does not say done/noop, or a TO text with no option id, fails that order only.
+    -> {"sent": n, "deferred": n, "failed": [text], "states": {ticket: sent|failed|deferred}}."""
+    res = {"sent": 0, "deferred": 0, "failed": [], "states": {}}
+    fmap = (options or {}).get("status")
+    for i, o in enumerate(orders):
+        t = o["ticket"]
+        if i >= max_orders:
+            res["deferred"] += 1
+            res["states"][t] = "deferred"
+            continue
+        opt = fmap.get(o["to"]) if isinstance(fmap, dict) else None
+        if not isinstance(opt, str) or not opt:
+            why = "no option id for status '%s' (no call)" % o["to"]
+        else:
+            try:
+                r = client("project.field.set", board_writer.payload(o["item"], status_field, opt), o["key"])
+                why = None if (r or {}).get("status") in ("done", "noop") else "client said %s (retried at the next run)" % ((r or {}).get("status"),)
+            except Exception as e:      # noqa: BLE001  (a client that raises is listed, the rest go on)
+                why = "client raised %s (retried at the next run)" % str(e)[:100]
+        res["states"][t] = "failed" if why else "sent"
+        if why:
+            res["failed"].append("NOT CHECKED: ticket %s: %s" % (t, why))
+        else:
+            res["sent"] += 1
+    return res
