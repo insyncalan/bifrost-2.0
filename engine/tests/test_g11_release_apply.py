@@ -350,7 +350,7 @@ class Decides(Base):
             self.reopen()
             rc, out, err = self.apply()
         self.assertEqual(rc, 2)
-        self.assertTrue(any("owed publish" in x for x in out), out)
+        self.assertTrue(any("NOT SENT publish" in x for x in out), out)
         with open(self.state) as f:
             self.assertTrue(json.load(f)["owed"])
 
@@ -459,6 +459,98 @@ class Decides(Base):
         self.guard.write = write
         self.apply()
         self.assertEqual({r["ticket"] for r in self.requests()}, {"2"})
+
+    def held_state(self):
+        """run 1: ticket 2 unreadable, ticket 1 moved, the publish is kept owed as blocked; returns the switch that makes ticket 2 readable again"""
+        self.two()
+        st = self.unreadable()
+        self.apply()
+        self.assertEqual(self.sent(), [])
+        st["on"] = False
+        self.reopen()
+        return st
+
+    def owed_publish(self):
+        with open(self.state) as f:
+            return [x for x in json.load(f)["owed"] if x["kind"] == "publish"]
+
+    def test_a_blocked_publish_is_not_sent_when_the_next_ubuntu_gate_fails(self):
+        self.held_state()
+        rc, out, err = self.apply(cut=self.cut(ubuntu="fail"))
+        self.assertEqual(self.sent(), [{"kind": "alert", "reason": "cut_failed", "tag": TAG, "to": release_driver.TO, "text": self.sent()[0]["text"]}])
+        self.assertEqual(len(self.owed_publish()), 1)
+        self.assertEqual(rc, 2)
+        self.assertTrue(any("is held, not sent" in x for x in out), out)
+        self.reopen()
+        rc, out, err = self.apply()      # the next clean run with a passing gate sends it
+        self.assertEqual([x["kind"] for x in self.sent()].count("publish"), 1)
+
+    def test_a_blocked_publish_is_not_sent_when_the_in_tag_check_is_not_gathered(self):
+        self.held_state()
+
+        class Bad:
+            def run(self, cmd, **kw):
+                return type("R", (), {"returncode": 128})()
+        rc, out, err = self.apply(git=Bad())
+        self.assertEqual([x for x in self.sent() if x["kind"] == "publish"], [])
+        self.assertEqual(len(self.owed_publish()), 1)
+        self.assertEqual(rc, 2)
+        self.reopen()
+        self.apply()
+        self.assertEqual([x["kind"] for x in self.sent()].count("publish"), 1)
+
+    def test_an_owed_item_of_another_tag_stays_owed(self):
+        self.held_state()
+        rc, out, err = self.apply(cut=self.cut(tag="v2.0.2"))
+        self.assertEqual([x for x in self.sent() if x["kind"] == "publish" and x["tag"] == TAG], [])
+        self.assertEqual([x["tag"] for x in self.owed_publish()], [TAG])
+        self.assertTrue(any("is held, not sent: the owed tag is not this run's cut tag v2.0.2" in x for x in out), out)
+        self.reopen()
+        self.apply()
+        self.assertEqual([x["tag"] for x in self.sent() if x["kind"] == "publish" and x["tag"] == TAG], [TAG])
+
+    def test_an_unwritable_send_gives_one_publish_line_and_one_owed_entry(self):
+        self.kvl({"1": row(7)})
+        with open(self.state, "w") as f:
+            json.dump({"done": [], "moved": [], "decided": [], "owed": [{"kind": "publish", "tag": TAG}]}, f)
+        real = rt.append_send
+
+        tries = []
+
+        def no_publish(path, items):
+            if any(x["kind"] == "publish" for x in (items if isinstance(items, list) else [items])):
+                tries.append(1)
+            if any(x["kind"] != "request" for x in (items if isinstance(items, list) else [items])):
+                raise OSError("disk")
+            return real(path, items)
+        with mock.patch.object(rt, "append_send", no_publish):
+            rc, out, err = self.apply()
+        self.assertEqual(rc, 2)
+        self.assertEqual(sum(1 for x in out if "NOT SENT publish" in x), 1, out)
+        self.assertEqual(len(tries), 1)      # no second attempt for the same publish in one run
+        self.assertEqual(len(self.owed_publish()), 1)
+        self.assertEqual(self.sent(), [])
+        self.reopen()
+        rc, out, err = self.apply()
+        self.assertEqual([x["kind"] for x in self.sent()], ["publish"])
+        self.assertEqual(self.owed_publish(), [])
+        self.reopen()
+        self.apply()
+        self.assertEqual([x["kind"] for x in self.sent()], ["publish"])
+
+    def test_a_publish_blocked_by_a_no_sha_row_is_kept_and_sent_later(self):
+        self.kvl({"1": row(7), "2": row(7, sha=None)})
+        rc, out, err = self.apply()
+        self.assertEqual((rc, self.sent(), self.stages()), (2, [], {"1": 8, "2": 7}))
+        self.assertEqual([x.get("blocked") for x in self.owed_publish()], [True])
+        self.bucket.rows["2"] = row(7, sha=SHA2)
+        self.reopen()
+        rc, out, err = self.apply()
+        self.assertEqual([x["kind"] for x in self.sent()], ["publish"])
+        self.assertEqual(self.owed_publish(), [])
+        self.reopen()
+        self.apply()
+        self.assertEqual([x["kind"] for x in self.sent()], ["publish"])
 
     def test_move_with_if_rev_refuses_a_changed_revision(self):
         kvl = self.kvl({"1": row(7)})
