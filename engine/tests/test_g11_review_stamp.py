@@ -1,6 +1,7 @@
 """Row 1884: the board REVIEW stamp the fixer writes (PM ruling 01-12): `REVIEW APPROVE ready-fix v<points_hash>`, only where a REVIEW APPROVE line already exists in the body, else one escalation. Fakes only."""
 import importlib.util
 import os
+import random
 import re
 import sys
 import unittest
@@ -20,6 +21,14 @@ VECTORS = {
     'nodod': ('## Acceptance points\nAP1 | a | b\n\n## WORDS\nz\n', 'bc31123933a69b79b04e1d39339f4f7187db6017'),
     'empty': ('plain body\n', '331531af712f321f8f9585b6c4c96cb8ed44cd7d'),
     'crlf': ('# T\r\n\r\n## Numbered points\r\n\r\n| # | What must be true | Exact value | Widths | Themes | Source | Test |\r\n|---|---|---|---|---|---|---|\r\n| AP1 | a  thing | 5 | no layout | no layout | x | t::a |\r\n| AP2 | b \\| c | 6 | | | y | t::b |\r\n\r\n## Words\r\n\r\nnone   here\r\n\r\n## Definition of done\r\n\r\nDoD-1 | AP1 | t::a\r\n\r\n## Five items\r\nSize: S\r\n', 'd59690f5c9f4665ac8467d870a3834045547492a'),
+    'bare0': ('2) Numbered points:\n| AP2 | c | d |\n3. Words\nAP3: free | x\nDEFINITION OF DONE\n**bold** text   spaces\n', '87e07298d395648fbf074ef4270f417e923ea5fd'),
+    'bare1': ('2. Numbered points\n- bullet\n| AP2 | c | d |\n2) another\n| AP2 | c | d |\n## Words\nAP1 | a | b\n| AP2 | c | d |\n2) another\nAP1 | a | b\n## Definition of done\nAP1 | a | b\n2) another\nAP1 | a | b\n**bold** text   spaces\n', '480eda682e991199d5233d7c8ceb1f8cdacef05a'),
+    'bare2': ('2. Numbered points\n**bold** text   spaces\n| AP2 | c | d |\nWORDS\n**bold** text   spaces\n1. a bare numbered line\n| AP2 | c | d |\nDEFINITION OF DONE\nAP3: free | x\n| AP2 | c | d |\n', '2d426d69470c94dded9328b278f3e6226210ebe6'),
+    'bare3': ('NUMBERED POINTS\n2) another\n## Words\n**bold** text   spaces\n- bullet\nAP3: free | x\n\n5. Definition of done\nAP3: free | x\n  3. indented numbered\n2) another\n1. a bare numbered line\n', '1b319d6e662403f240e8342d047e4cfa5f108382'),
+    'bare4': ('Numbered points\n**bold** text   spaces\n\nAP3: free | x\n3. Words\n  3. indented numbered\n| AP2 | c | d |\n| AP2 | c | d |\n**bold** text   spaces\n## Definition of done\n1. a bare numbered line\nAP3: free | x\n1. a bare numbered line\n\n', '3d8e8386b268d1be159e834ebb4bce745f41cf35'),
+    'bare5': ('**Numbered points**\n**bold** text   spaces\n## Words\nAP3: free | x\nAP3: free | x\n\n5. Definition of done\n| AP2 | c | d |\n| AP2 | c | d |\n  3. indented numbered\n\n', '61a3ff5b35aa627354c41807d17967d2bf6a8216'),
+    'bare6': ('Numbered points\n\n  3. indented numbered\n- bullet\n## Words\nAP1 | a | b\n\nAP3: free | x\n## Definition of done\n| AP2 | c | d |\n\n', 'cb88d45314952be3ab64db418f28825a31b5422d'),
+    'bare7': ('## Numbered points\n2) another\n- bullet\n3. Words\n\n| AP2 | c | d |\n1. a bare numbered line\n\nDEFINITION OF DONE\n**bold** text   spaces\n  3. indented numbered\n1. a bare numbered line\n- bullet\n', '3133f458c1c7a4fe2b63932e191a68a2ea87b0e7'),
 }
 
 BASE = BROKEN.replace("**Five items**", "## Numbered points\n| AP1 | a | b |\n\n**Five items**")      # the five-item block sits under the points section: repairing it moves the tower points hash
@@ -31,15 +40,30 @@ def with_stamp(name, hexa, base=BASE):
     return base + "\n## Review\nREVIEW APPROVE %s v%s\n" % (name, hexa)
 
 
+NONE = {"pass": True, "codes": [], "stamp": "none"}
 HUMAN = with_stamp("some-person", H0)
+
+
+def tower():
+    path = os.environ.get("BIFROST_WO", os.path.expanduser("~/wo")) + "/gates/ticket_lint.py"
+    if not os.path.isfile(path):
+        return None
+    spec = importlib.util.spec_from_file_location("tower_ticket_lint", path)
+    tl = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tl)
+    return tl
 
 
 def edits(r):
     return [c for c in r.dume.calls if c[0] == "issue.body.edit"]
 
 
-def run(body):
-    r = Rig(body)
+def cm(hexa, name="some-person"):
+    return {"id": 1, "user": "x", "created_at": "t", "body": "REVIEW APPROVE %s v%s" % (name, hexa)}
+
+
+def run(body, comments=(), verdict=None):
+    r = Rig(body, comments=comments, **({"verdict": verdict} if verdict else {}))
     with clean_env():
         r.run(["--kv", "--apply", "--state", r.state_file()])
     return r
@@ -86,27 +110,84 @@ class Stamp(unittest.TestCase):
         final = r.dume.live
         self.assertEqual(NAMES.findall(final), [("ready-fix", ph.points_hash(final))])      # restamped on the fixed body
         self.assertTrue(ready.ready_lint(final)[0])                       # after the re-lint passed
-        pre = HUMAN
+        pre = review_stamp.pre_record("7", HUMAN, "s", [])
         post = fixed + "\n## Review\nREVIEW APPROVE some-person v%s\n" % H0
-        how, new, why = review_stamp.decide(pre, post)
-        self.assertEqual(how, "write")
-        self.assertEqual(review_stamp.decide(None, post)[0], "escalate")           # the pre-fix body must be known
-        self.assertEqual(review_stamp.decide(with_stamp("some-person", "1234abcd5678"), post.replace(H0, "1234abcd5678"))[0], "escalate")
+        self.assertEqual(review_stamp.decide(pre, post, [])[0], "write")
+        self.assertEqual(review_stamp.decide(None, post, [])[0], "escalate")           # the pre-fix facts must be saved
+        self.assertEqual(review_stamp.decide(review_stamp.pre_record("7", HUMAN, "s", None), post, [])[0], "escalate")      # comments not read before the fix: unknown
+        stale = review_stamp.pre_record("7", with_stamp("some-person", "1234abcd5678"), "s", [])
+        self.assertEqual(review_stamp.decide(stale, post.replace(H0, "1234abcd5678"), [])[0], "escalate")
 
     def test_an_unchanged_points_hash_needs_no_restamp(self):
-        how, new, why = review_stamp.decide(HUMAN, HUMAN)
-        self.assertEqual((how, new, why), ("keep", None, "stamp still valid, no write"))
+        pre = review_stamp.pre_record("7", HUMAN, "s", [])
+        self.assertEqual(review_stamp.decide(pre, HUMAN, []), ("keep", None, "stamp still valid, no write"))
         body = "## Numbered points\n| AP1 | a | b |\n\n## Five items\nSize: M\n"
-        h = ph.points_hash(body)
-        stamped_ = body + "\n## Review\nREVIEW APPROVE some-person v%s\n" % h
-        self.assertEqual(review_stamp.decide(stamped_, stamped_)[0], "keep")
+        stamped_ = body + "\n## Review\nREVIEW APPROVE some-person v%s\n" % ph.points_hash(body)
+        self.assertEqual(review_stamp.decide(None, stamped_, [])[0], "keep")
+
+    def test_a_stamp_only_in_a_comment_escalates_with_the_exact_line(self):
+        r = self.escalated(BASE, comments=[cm(H0)])
+        self.assertEqual(len(edits(r)), 1)                                # no body edit for the stamp, no comment op invented
+        self.assertEqual(NAMES.findall(r.dume.live), [])
+        line = "REVIEW APPROVE ready-fix v%s" % ph.points_hash(r.dume.live)
+        self.assertTrue(any(line in t for t in r.texts), r.texts)         # the note carries the exact line to post
+        self.assertEqual({c[0] for c in r.dume.calls}, {"issue.body.edit"})
+
+    def test_a_body_stamp_then_a_later_comment_stamp_is_reported_as_the_tower_does(self):
+        body = with_stamp("some-person", H0)
+        r = self.escalated(body, comments=[cm("1234abcd5678")])           # the LAST stamp is the stale one in the comment: not fixed
+        self.assertEqual(NAMES.findall(r.dume.live), [("some-person", H0)])
+        self.assertEqual(len(edits(r)), 1)
+        self.assertEqual(review_stamp.last_stamp(body, ["x", cm("1234abcd5678")["body"]])[:3], ("some-person", "1234abcd5678", 1))
+        tl = tower()
+        if tl:
+            self.assertNotEqual(tl.review_status(r.dume.live, [cm("1234abcd5678")["body"]])[0], "CURRENT")
+
+    def test_a_comment_stamp_then_the_fix_turns_it_stale_uses_the_last_stamp(self):
+        r = self.escalated(with_stamp("some-person", "aaaaaa11"), comments=[cm(H0)])      # the body stamp is older than the comment one: the comment one decides
+        self.assertEqual(NAMES.findall(r.dume.live), [("some-person", "aaaaaa11")])
+        self.assertTrue(any("post this line as a comment" in t for t in r.texts), r.texts)
+
+    def test_a_body_failing_the_board_lint_gets_no_stamp_and_an_escalation(self):
+        r = self.escalated(HUMAN, verdict={"pass": False, "codes": [], "stamp": "none"})
+        self.assertEqual(NAMES.findall(r.dume.live), [("some-person", H0)])
+        self.assertEqual(len(edits(r)), 1)
+        self.assertTrue(any("fails the board lint" in t for t in r.texts), r.texts)
+        r2 = self.escalated(HUMAN, verdict=[NONE, None])      # the lint did not run on the fixed body: no pass
+        self.assertEqual(len(edits(r2)), 1)
+
+    def test_a_failed_stamp_edit_is_finished_by_the_next_sweep_from_the_history_copy(self):
+        r = Rig(HUMAN)
+        r.dume.fail_edit_n = 2                                            # the body fix lands, the stamp edit fails
+        with clean_env():
+            r.run(["--kv", "--apply", "--state", r.state_file()])
+        self.assertEqual(NAMES.findall(r.dume.live), [("some-person", H0)])
+        saved = [k for k in r.hist.b.d if k.startswith("stamppre.7.")]
+        self.assertEqual(len(saved), 1)                                   # written before the body edit
+        rec = r.hist.b.d[saved[0]][0]
+        self.assertEqual((rec["points_hash"], rec["stamp_name"], rec["stamp_hex"]), (H0, "some-person", H0))
+        r.dume.fail_edit_n = None
+        with clean_env():
+            r.run(["--kv", "--apply", "--state", r.state_file()])         # a new process: nothing in memory, only the stores and the state file
+        self.assertEqual(NAMES.findall(r.dume.live), [("ready-fix", ph.points_hash(r.dume.live))])
+        self.assertEqual(len(edits(r)), 3)
+
+    def test_the_last_stamp_order_is_the_towers(self):
+        tl = tower()
+        if not tl:
+            return      # NOT CHECKED on a box without the tower file (docs/ready-fix-install.md)
+        for body, comments in ((HUMAN, [cm(H0)["body"]]), (HUMAN, [cm("1234abcd5678")["body"]]), (BASE, [cm(H0)["body"]]), (with_stamp("some-person", "aaaaaa11"), [cm(H0)["body"]])):
+            st = review_stamp.last_stamp(body, comments)
+            ours = "CURRENT" if st and ph.points_hash(body).startswith(st[1]) else "STALE"
+            want = tl.review_status(body, comments)[0]
+            self.assertEqual(ours == "CURRENT", want in ("CURRENT", "CURRENT-BUT-L8-ORDER") and want == "CURRENT", (ours, want))
 
     def test_the_stamp_name_is_never_a_person(self):
         self.assertEqual(review_stamp.NAME, "ready-fix")
         self.assertEqual({n for n, _h in NAMES.findall(run(HUMAN).dume.live)}, {"ready-fix"})
 
-    def escalated(self, body):
-        r = run(body)
+    def escalated(self, body, comments=(), verdict=None):
+        r = run(body, comments, verdict)
         notes = [to for to, _k in r.sent if to in notifier.ESCALATE_TO]
         self.assertEqual(sorted(notes), sorted(notifier.ESCALATE_TO))      # one note to each recipient
         total = len(r.sent)
@@ -128,6 +209,13 @@ class Hash(unittest.TestCase):
             spec.loader.exec_module(tl)
             for k, (body, want) in list(VECTORS.items()) + [("five", (HUMAN, None))]:
                 self.assertEqual(ph.points_hash(body), tl.points_hash(tl.split_sections(body)[0]), k)
+            rnd = random.Random(3)      # bare numbered lines, numbered / upper-case / bold headings, CRLF: the same hash as the tower for 300 bodies
+            heads = ["## Numbered points", "2. Numbered points", "2) Numbered points:", "**Numbered points**", "NUMBERED POINTS", "## Words", "3. Words", "WORDS", "## Definition of done", "5. Definition of done"]
+            pool = ["AP1 | a | b", "| AP2 | c | d |", "1. a bare numbered line", "2) another", "  3. indented", "AP3: free | x", "- bullet", "", "**bold** text   spaces"]
+            for n in range(300):
+                body = "\n".join(sum(([rnd.choice(heads)] + [rnd.choice(pool) for _ in range(rnd.randint(0, 4))] for _ in range(rnd.randint(1, 4))), []))
+                body = body.replace("\n", "\r\n") if n % 3 == 0 else body
+                self.assertEqual(ph.points_hash(body), tl.points_hash(tl.split_sections(body)[0]), repr(body))
 
 
 if __name__ == "__main__":

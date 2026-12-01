@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Row 1884, piece d: the tower call site of the ready fixer. ONE sweep of ready_driver.drive over the tickets at engine stage 0-1, for the tower cron.
 
-    python3 tools/ready_fix_tick.py --kv [--state FILE] [--requester NAME] [--outbox FILE] [--wait SECONDS] [--apply] [--json]      (tower python: ~/wo/venv/bin/python)
+    python3 tools/ready_fix_tick.py --kv [--state FILE] --requester ID (needed by --apply) [--outbox FILE] [--wait SECONDS] [--apply] [--json]      (tower python: ~/wo/venv/bin/python)
 
 Store: the live KV only. ITEMS (the ticket rows: stage, owner, ready_hash) and ISSUEBODY (Dum-E's copy of each issue: body and comments; the fixer's history.* and wrote.* keys) are opened through kv_ledger (open_live / open_issuebody; tower modules in env BIFROST_WO, default ~/wo). --kv is required; --db is REFUSED (exit 2, nothing opened).
 DRY is the default: live=False, nothing is written, nothing is sent to Dum-E or to anyone. The bodies are the ISSUEBODY copies as they are stored (no issue.get is asked); the report says what drive would do.
---apply (needs --state): live=True. Each ticket body is read fresh as Dum-E `issue.get` (repo plan, target the ticket; the reply's _data body only; no body in the reply or any failure = None = NOT CHECKED, nothing edited; the stored copy is never a fallback inside the compare-and-set). The requester is --requester (default REQUESTER_DEFAULT). The fixer is ready_fix_live.Live with those handles, its call is
+--apply (needs --state and --requester, no default: the edits and messages go out under that id): live=True. Each ticket is read fresh as Dum-E `issue.get` (repo plan, target the ticket). The real consumer POPS `_data` from the reply and stores the issue in ISSUEBODY (key = ticket: body, comments, body_sha = sha1 of the body, fetched_at; NO request id), so the reply is read for its `rows[0]` (row, comments, body_sha[:12]) and the stored doc counts ONLY IF its body hashes to that body_sha, its comment count equals the reply's and its fetched_at is not before this request was sent: the strictest rule the store allows (a time window alone is never enough; an older copy never counts); a reply that carries `_data` (older Dum-E) is read directly; anything else = None = NOT CHECKED, nothing edited. The requester is --requester (also the --from of the wo.py sender). The fixer is ready_fix_live.Live with those handles, its call is
 ready_driver.drive(tickets, now, live=True, send=send, move=move, open_jobs=(), fix=live.fix). Live(notify=notify): the escalation note goes to each of notifier.ESCALATE_TO through notifier.escalate_ready_fix (con, sender, now bound in a closure, row 1884 AP7, PR 656). send(job) (kill switch off, or a ticket the fixer does not take) = the job to the owner of the row through bifrost.notifier.notify (outbox file --outbox) with the wo.py sender of engine/tower/daily_cut.alert_jarvis; move is NOT wired (raises: NOT CHECKED, the move is listed, not made).
 KILL SWITCH: ready_fix_live.live_enabled(): env BIFROST_READY_FIX_LIVE = 0 / off / false / no / stop turns the fix off (drive then only sends the one job to the owner as before). The summary line says fix=on|off.
 --state: json {"state": {ticket: store}} = Live.state, read before the sweep (missing = empty, unreadable = exit 2) and saved atomically after every --apply sweep, so the escalation stays once per body across runs.
 Board facts per ticket: lint verdict and REVIEW stamp come from the tower ticket_lint (gates/ticket_lint.py in BIFROST_WO: lint rules except L8 -> pass, review_status -> stamp); not importable = no verdict = drive says NOT CHECKED. The row's `owner` is the owner of the job (NOT CHECKED that it is the right one). stored_hash = the row's ready_hash.
 Exit 0 ran and nothing NOT CHECKED, 1 something is NOT CHECKED or a fix was not written, 2 usage / state unreadable / KV or Dum-E not reachable / crash. NOT CHECKED here: the live KV, Dum-E and wo.py (tests use fakes)."""
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -22,7 +23,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 from bifrost import kv_ledger, notifier, poller, ready_driver, ready_fix_live, review_stamp  # noqa: E402
 
-REQUESTER_DEFAULT = "jarvis"
+DRY_REQUESTER = "dry-run"      # the placeholder of a dry run: nothing is sent under it
+STORE_SLACK = 1      # fetched_at is whole seconds
 BY = "ready-fix-tick"
 REPO = "plan"
 GET_OP = "issue.get"
@@ -52,6 +54,16 @@ def _doc_in(res, ticket):
     return None
 
 
+def _row_in(res, ticket):
+    """The summary row of the issue in an issue.get reply (detail.rows or rows): {row, comments, body_sha}, or None."""
+    for box in (res.get("detail") if isinstance(res.get("detail"), dict) else None, res):
+        rows = box.get("rows") if isinstance(box, dict) else None
+        for r in rows if isinstance(rows, list) else ():
+            if isinstance(r, dict) and str(r.get("row")) == str(ticket) and isinstance(r.get("body_sha"), str) and r["body_sha"] and isinstance(r.get("comments"), int):
+                return r
+    return None
+
+
 class Reader:
     """The current issue as Dum-E issue.get. doc(ticket) -> the document dict (body, comments) or None; fresh_body(ticket) -> the body text or None. Never raises. Every call has its own request key (a repeat of a key would be answered with the old result)."""
 
@@ -61,12 +73,25 @@ class Reader:
 
     def doc(self, ticket):
         try:
+            started = self.clock()
             self.n += 1
             key = poller.dume_key("ready-fix-get", ticket, self.run, self.n)
             res = self.send(GET_OP, REPO, str(ticket), {}, self.requester, key, "ready fix: read the current body", wait=self.wait)
             if not isinstance(res, dict) or res.get("status") not in OK:
                 return None
-            return _doc_in(res, ticket)
+            d = _doc_in(res, ticket)
+            if d is not None:
+                return d
+            row = _row_in(res, ticket)
+            got = self.hist.get(str(ticket)) if row else None
+            d = got[0] if got else None
+            at = d.get("fetched_at") if isinstance(d, dict) else None
+            if (isinstance(d, dict) and isinstance(d.get("body"), str) and isinstance(d.get("comments"), list)
+                    and hashlib.sha1(d["body"].encode("utf-8")).hexdigest()[:12] == row["body_sha"]
+                    and len(d["comments"]) == row.get("comments")
+                    and isinstance(at, (int, float)) and not isinstance(at, bool) and at >= started - STORE_SLACK):
+                return d
+            return None
         except Exception:
             return None
 
@@ -144,16 +169,20 @@ def save_state(path, state):
     os.replace(tmp, path)
 
 
-def wo_sender(requester):
-    """The sender of daily_cut.alert_jarvis: wo.py send, a non-zero return raises."""
+def wo_sender(requester, runner=None):
+    """The sender of daily_cut.alert_jarvis: wo.py send, --from = the requester. A non-zero return OR the text NOT SENT in what it prints raises (wo.py prints `NOT SENT: ...` on its refusals), so the notifier keeps the note pending and tries again. NOT CHECKED: this box's ~/wo/wo.py has no `send` subcommand and ~/wo/pipeline/wo.py is not there."""
     wo = os.path.join(wo_dir(), "pipeline", "wo.py")
+    run = runner or subprocess.run
 
     def sender(to, text, key):
-        if not os.path.exists(wo):
+        if runner is None and not os.path.exists(wo):
             raise RuntimeError("wo.py missing")
-        r = subprocess.run(["python3", wo, "send", "--from", requester, "--lead", to.lower(), "--no-gh", text[:900]], cwd=os.path.dirname(wo), capture_output=True, timeout=60)
-        if r.returncode != 0:
-            raise RuntimeError("send returned %s" % r.returncode)
+        r = run(["python3", wo, "send", "--from", requester, "--lead", to.lower(), "--no-gh", text[:900]], cwd=os.path.dirname(wo), capture_output=True, timeout=60)
+        seen = (getattr(r, "stdout", b"") or b"") + (getattr(r, "stderr", b"") or b"")
+        if isinstance(seen, bytes):
+            seen = seen.decode("utf-8", "replace")
+        if r.returncode != 0 or "NOT SENT" in seen:
+            raise RuntimeError("send failed: rc %s%s" % (r.returncode, ", NOT SENT" if "NOT SENT" in seen else ""))
     return sender
 
 
@@ -198,7 +227,7 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
     tickets, more = gather(rows, reader.doc, board_of)
     notify = make_notify(a.outbox, sender, now)
     live = ready_fix_live.Live(dume, hist, items, BY, now, state=state, requester=a.requester, wait=a.wait, fresh_body=reader.fresh_body, notify=notify)
-    live.ad = review_stamp.StampAdapters(dume, hist, items, BY, now, a.requester, a.wait, reader.fresh_body, notify=notify)      # the restamp also writes the board REVIEW stamp (PM ruling 01-12)
+    live.ad = review_stamp.StampAdapters(dume, hist, items, BY, now, a.requester, a.wait, reader.fresh_body, notify=notify, doc_of=reader.doc, board_of=board_of)      # the restamp also writes the board REVIEW stamp (PM ruling 01-12)
     rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=not_wired_move, open_jobs=(), fix=live.fix)
     return rep, nc + more, live
 
@@ -229,7 +258,7 @@ def main(argv=None, out=print, opener=None, dume_loader=None, sender=None, now=N
     ap.add_argument("--kv", action="store_true", help="the live KV (ITEMS and ISSUEBODY); the only store")
     ap.add_argument("--db", help="REFUSED with --kv")
     ap.add_argument("--state", help="json file of Live.state, kept between sweeps (needed by --apply)")
-    ap.add_argument("--requester", default=REQUESTER_DEFAULT)
+    ap.add_argument("--requester", help="the id the edits and messages go out under; REQUIRED by --apply, no default")
     ap.add_argument("--outbox", help="notifier outbox file (default: next to --state)")
     ap.add_argument("--wait", type=int, default=90)
     ap.add_argument("--apply", action="store_true")
@@ -242,6 +271,9 @@ def main(argv=None, out=print, opener=None, dume_loader=None, sender=None, now=N
         ap.error("--kv is required (the live KV is the only store)")
     if a.apply and not a.state:
         ap.error("--apply needs --state")
+    if a.apply and not (a.requester and a.requester.strip()):
+        ap.error("--apply needs --requester (no default)")
+    a.requester = a.requester or DRY_REQUESTER
     a.outbox = a.outbox or (a.state + ".outbox.db" if a.state else None)
     now = now or (lambda: int(time.time()))
     state, why = load_state(a.state)

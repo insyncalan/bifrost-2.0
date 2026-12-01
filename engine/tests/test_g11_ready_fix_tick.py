@@ -1,4 +1,5 @@
 """Row 1884, piece d: tools/ready_fix_tick.py, the tower call site of the ready fixer. Every handle is a fake: a fake Dum-E, fake KV handles with a guard, a fake sender. No network, no git, no real KV."""
+import hashlib
 import json
 import os
 import sys
@@ -33,11 +34,12 @@ class ItemsHandle(Handle):
 
 
 class TDume(Dume):
-    """A fake Dum-E that also answers issue.get. get_mode: ok | failed | raise."""
+    """A fake Dum-E that also answers issue.get like the real consumer: it POPS the document from the reply, stores it in the ISSUEBODY handle (body, comments, body_sha = sha1 of the body, fetched_at; no request id) and answers a summary row.
+    get_mode: ok (real shape) | data (older shape: the reply carries _data) | failed | raise | silent (done, stores nothing). fail_edit_n: the n-th issue.body.edit answers failed."""
 
-    def __init__(self, events, body, get_mode="ok", mode="ok"):
+    def __init__(self, events, body, get_mode="ok", mode="ok", store=None, comments=()):
         super().__init__(events, body, mode)
-        self.get_mode, self.gets = get_mode, []
+        self.get_mode, self.gets, self.store, self.comments, self.edit_n, self.fail_edit_n = get_mode, [], store, list(comments), 0, None
 
     def __call__(self, op, repo, target, payload, requester, key, reason="", wait=90):
         if op == "issue.get":
@@ -45,19 +47,30 @@ class TDume(Dume):
             self.events.append(("dume", op))
             if self.get_mode == "raise":
                 raise OSError("down")
+            doc = {"row": int(target), "body": self.live, "comments": list(self.comments), "body_sha": hashlib.sha1(self.live.encode("utf-8")).hexdigest(), "fetched_at": 1000}
             if self.get_mode == "failed":
-                return {"status": "failed", "_data": {str(target): {"body": self.live, "comments": []}}}      # even a reply that carries a body is not trusted when the status is not done
-            return {"status": "done", "_data": {str(target): {"body": self.live, "comments": []}}}
+                return {"status": "failed", "_data": {str(target): doc}}      # even a reply that carries a body is not trusted when the status is not done
+            if self.get_mode == "data":
+                return {"status": "done", "_data": {str(target): doc}}
+            if self.get_mode == "ok" and self.store is not None:
+                self.store(str(target), doc)
+            return {"status": "done", "detail": {"rows": [{"row": int(target), "state": "open", "body_len": len(self.live), "comments": len(self.comments), "body_sha": doc["body_sha"][:12]}]}}
+        if op == "issue.body.edit":
+            self.edit_n += 1
+            if self.fail_edit_n == self.edit_n:
+                self.calls.append((op, payload))
+                self.events.append(("dume", op))
+                return {"status": "failed"}
         return super().__call__(op, repo, target, payload, requester, key, reason, wait)
 
 
 class Rig:
-    def __init__(self, body, stage=1, owner="owner-a", get_mode="ok", dume_mode="ok", ready_hash="old", store_body=None, verdict=NONE_STAMP):
+    def __init__(self, body, stage=1, owner="owner-a", get_mode="ok", dume_mode="ok", ready_hash="old", store_body=None, verdict=NONE_STAMP, comments=()):
         self.events = []
         self.items = ItemsHandle(self.events, "items", {"7": ({"stage": stage, "owner": owner, "ready_hash": ready_hash}, 1)})
-        self.hist = ItemsHandle(self.events, "hist", {"7": ({"body": body if store_body is None else store_body, "comments": [], "fetched_at": 1}, 1)})
-        self.dume = TDume(self.events, body, get_mode, dume_mode)
-        self.sent = []
+        self.hist = ItemsHandle(self.events, "hist", {"7": ({"body": body if store_body is None else store_body, "comments": list(comments), "fetched_at": 1}, 1)})
+        self.dume = TDume(self.events, body, get_mode, dume_mode, store=lambda k, d: self.hist.b.d.__setitem__(k, (d, self.hist.b.d.get(k, (None, 0))[1] + 1)), comments=comments)
+        self.sent, self.texts = [], []
         self.verdict = verdict
         self.tmp = tempfile.mkdtemp()
 
@@ -67,9 +80,15 @@ class Rig:
     def run(self, argv, outbox=None, dume_loader="own", opener=None):
         out = []
         argv = list(argv) + ["--outbox", outbox or os.path.join(self.tmp, "outbox.db")]
+        if "--apply" in argv and "--requester" not in argv:
+            argv += ["--requester", "req-test"]
         rc = tick.main(argv, out=out.append, opener=opener or (lambda: (self.items, self.hist)), dume_loader=(lambda: self.dume) if dume_loader == "own" else dume_loader,
-                       sender=lambda to, text, key: self.sent.append((to, key)), now=lambda: 1000, board_of=lambda doc: self.verdict, clock=lambda: 1000)
+                       sender=lambda to, text, key: (self.sent.append((to, key)), self.texts.append(text)), now=lambda: 1000, board_of=self.board_of, clock=lambda: 1000)
         return rc, out
+
+    def board_of(self, doc):
+        v = self.verdict
+        return (v.pop(0) if len(v) > 1 else v[0]) if isinstance(v, list) else v      # a list = one verdict per call (the last one repeats)
 
     def state_file(self):
         return os.path.join(self.tmp, "state.json")
@@ -156,7 +175,6 @@ class Reading(unittest.TestCase):
         self.assertIsNone(rd.fresh_body("7"))                              # never raises
         r.dume.get_mode = "failed"
         self.assertIsNone(rd.fresh_body("7"))
-        self.assertEqual(tick.REQUESTER_DEFAULT, "jarvis")
         out = []
         r2 = Rig(BROKEN)
         with clean_env():
@@ -166,19 +184,27 @@ class Reading(unittest.TestCase):
         self.assertEqual({c[0] for c in r2.dume.calls}, {"issue.body.edit"})
 
     def test_the_store_copy_counts_only_when_fetched_after_the_request(self):
-        """No cache inside the compare-and-set: an issue.get reply with no _data body is None even when a fresh stored copy exists, and the fix is then NOT CHECKED with no edit."""
+        """The real consumer pops _data and stores the issue: the stored copy counts only when it is the one this request read (the reply's body_sha and comment count) and was fetched after the request was sent. An older or different copy, or a reply without a row, is None and the fix is NOT CHECKED with no edit."""
         r = Rig(BROKEN)
-        send = lambda *a, **k: {"status": "done"}
-        r.hist.b.d["7"] = ({"body": BROKEN, "comments": [], "fetched_at": 1001}, 1)      # fresh: newer than the request
-        self.assertIsNone(tick.Reader(send, r.hist, "x", clock=lambda: 1000).fresh_body("7"))
-        self.assertEqual(tick.Reader(lambda *a, **k: r.dume(*a, **k), r.hist, "x", clock=lambda: 1000).fresh_body("7"), BROKEN)      # a body in the reply is read
-        r2 = Rig(BROKEN)
-        r2.hist.b.d["7"] = ({"body": BROKEN, "comments": [], "fetched_at": 10 ** 9}, 1)
+        rd = lambda send, clock=1000: tick.Reader(send, r.hist, "x", clock=lambda: clock)
+        real = lambda *a, **k: r.dume(*a, **k)
+        self.assertEqual(rd(real).fresh_body("7"), BROKEN)                                  # real shape: the stored copy of THIS request
+        self.assertIn("7", r.hist.b.d)
+        old = lambda *a, **k: (r.dume(*a, **k), r.hist.b.d.__setitem__("7", ({**r.hist.b.d["7"][0], "fetched_at": 500}, 9)))[0]
+        self.assertIsNone(rd(old).fresh_body("7"))                                          # an older stored copy never counts
+        other = lambda *a, **k: (r.dume(*a, **k), r.hist.b.d.__setitem__("7", ({**r.hist.b.d["7"][0], "body": BROKEN + "x"}, 9)))[0]
+        self.assertIsNone(rd(other).fresh_body("7"))                                        # a stored body that is not the one the reply names
+        r.hist.b.d["7"] = ({"body": BROKEN, "comments": [], "fetched_at": 10 ** 9}, 1)
+        self.assertIsNone(rd(lambda *a, **k: {"status": "done"}).fresh_body("7"))           # no row in the reply: a fresh stored copy is not enough
+        r.dume.get_mode = "data"
+        self.assertEqual(rd(real).fresh_body("7"), BROKEN)                                  # an older Dum-E that keeps _data in the reply
+        r2 = Rig(BROKEN, get_mode="silent")
+        r2.hist.b.d["7"] = ({"body": BROKEN + "x", "comments": [], "fetched_at": 10 ** 9}, 1)      # fresh but not the body the reply names
         out = []
         with clean_env():
-            rc = tick.main(["--kv", "--apply", "--state", r2.state_file(), "--outbox", os.path.join(r2.tmp, "o.db")], out=out.append, opener=lambda: (r2.items, r2.hist),
-                           dume_loader=lambda: send, sender=lambda *a: None, now=lambda: 1000, board_of=lambda d: NONE_STAMP, clock=lambda: 1000)
-        self.assertEqual((rc, r2.kv_writes(), r2.dume.calls), (1, [], []))
+            rc = tick.main(["--kv", "--apply", "--state", r2.state_file(), "--requester", "req-test", "--outbox", os.path.join(r2.tmp, "o.db")], out=out.append, opener=lambda: (r2.items, r2.hist),
+                           dume_loader=lambda: r2.dume, sender=lambda *a: None, now=lambda: 1000, board_of=lambda d: NONE_STAMP, clock=lambda: 1000)
+        self.assertEqual((rc, r2.kv_writes(), [c for c in r2.dume.calls if c[0] == "issue.body.edit"]), (1, [], []))
         self.assertTrue(any("NOT CHECKED: ticket 7: the body was not read" in x for x in out), out)
 
 
@@ -235,11 +261,44 @@ class Notify(unittest.TestCase):
             raise RuntimeError("send failed")
         out = []
         with clean_env():
-            rc = tick.main(["--kv", "--apply", "--state", r.state_file(), "--outbox", os.path.join(r.tmp, "o.db")], out=out.append, opener=lambda: (r.items, r.hist),
+            rc = tick.main(["--kv", "--apply", "--state", r.state_file(), "--requester", "req-test", "--outbox", os.path.join(r.tmp, "o.db")], out=out.append, opener=lambda: (r.items, r.hist),
                            dume_loader=lambda: r.dume, sender=boom, now=lambda: 1000, board_of=lambda d: NONE_STAMP, clock=lambda: 1000)
         self.assertEqual(rc, 1, out)
         self.assertTrue(any(x.startswith("fix 7") for x in out), out)      # the failed send is listed, not hidden
         self.assertTrue(any(x.startswith("fix 8") for x in out), out)      # the sweep went on to the next ticket
+
+
+class Sender(unittest.TestCase):
+    def test_a_not_sent_reply_or_a_failure_is_a_failed_send(self):
+        calls = []
+        def runner(cmd, **kw):
+            calls.append(cmd)
+            return mock.Mock(returncode=self.rc, stdout=self.out, stderr=b"")
+        send = tick.wo_sender("req-test", runner=runner)
+        self.rc, self.out = 0, b"NOT SENT: unknown option --x\n"
+        with self.assertRaises(RuntimeError):
+            send("Someone", "text", "k")                                   # rc 0 and NOT SENT: failed, so the notifier keeps it pending
+        self.rc, self.out = 2, b""
+        with self.assertRaises(RuntimeError):
+            send("Someone", "text", "k")
+        self.rc, self.out = 0, b"sent\n"
+        send("Someone", "text", "k")
+        self.assertEqual(calls[-1][calls[-1].index("--from") + 1], "req-test")     # the --from is the requester, no default
+        tmp = tempfile.mkdtemp()
+        n = tick.make_notify(os.path.join(tmp, "o.db"), tick.wo_sender("req-test", runner=lambda c, **k: mock.Mock(returncode=0, stdout=b"NOT SENT: x", stderr=b"")), lambda: 1000)
+        self.assertEqual(n("7", "the note")["status"], "failed")           # the notifier keeps both recipients pending: it will try again
+
+
+class Requester(unittest.TestCase):
+    def test_apply_without_a_requester_is_refused_and_nothing_is_sent(self):
+        r = Rig(BROKEN)
+        out = []
+        with clean_env(), self.assertRaises(SystemExit) as cm:
+            tick.main(["--kv", "--apply", "--state", r.state_file()], out=out.append, opener=lambda: (r.items, r.hist), dume_loader=lambda: r.dume, sender=lambda *a: r.sent.append(a))
+        self.assertEqual(cm.exception.code, 2)
+        self.assertEqual((r.dume.calls, r.dume.gets, r.kv_writes(), r.sent), ([], [], [], []))
+        rc, out = r.run(["--kv"])                                          # a dry run needs none and sends nothing
+        self.assertEqual((rc, r.dume.gets, r.sent), (0, [], []))
 
 
 class Exits(unittest.TestCase):
