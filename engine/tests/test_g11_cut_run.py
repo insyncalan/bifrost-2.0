@@ -102,13 +102,25 @@ class Runner(unittest.TestCase):
         self.addCleanup(self.d.cleanup)
         self.lines = []
         self.clock = Clock()
+        self.real_alert = daily_cut.alert_jarvis
+        self.slot_sent = []
+
+        def no_real(*a, **k):
+            raise AssertionError("real alert in a test")
+        p = mock.patch.object(daily_cut, "alert_jarvis", no_real)       # a missing alert= can never message anyone
+        p.start()
+        self.addCleanup(p.stop)
+
+    def slot_alert(self, why, slot, kind):
+        self.slot_sent.append((kind, slot, why))
+        return {"status": "sent"}
 
     def go(self, text=CUT_TXT, rc=0, reader=None, alert=None, extra=()):
         run = run_of(rc, text)
         alerts = []
         rc_out = cut_run.main(["--state", self.state, "--macos-workflow", "macOS smoke", *extra], run=run, reader=reader or Reader([wf("Tests"), wf("macOS smoke")]),
                               alert=alert or (lambda why: alerts.append(why) or {"status": "sent"}), now=NOW, out=self.lines.append,
-                              sleep=self.clock.sleep, clock=self.clock.now)
+                              sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert)
         return rc_out, run, alerts
 
     def touch(self, name, text="x"):
@@ -189,7 +201,7 @@ class Runner(unittest.TestCase):
         def sub(argv, **k):
             sent.append(argv)
             return mock.Mock(returncode=0)
-        with mock.patch.object(daily_cut, "STATE", self.state), mock.patch.object(daily_cut.os.path, "exists", return_value=True), \
+        with mock.patch.object(daily_cut, "alert_jarvis", self.real_alert), mock.patch.object(daily_cut, "STATE", self.state), mock.patch.object(daily_cut.os.path, "exists", return_value=True), \
                 mock.patch.object(daily_cut.subprocess, "run", side_effect=sub):
             for text in ("DAILY CUT (no cut) NOT CHECKED: one", "DAILY CUT (no cut) NO GREEN COMMIT: two"):
                 run = run_of(0, text)
@@ -252,7 +264,7 @@ class Runner(unittest.TestCase):
     def test_dry_run_writes_nothing_and_apply_writes_atomically(self):
         rc, _, alerts = self.go()
         self.assertEqual((rc, alerts), (0, []))
-        self.assertEqual(os.listdir(self.state), [cut_run.LOCK_NAME])   # only the lock file: no cut.json, no tmp file
+        self.assertEqual(sorted(os.listdir(self.state)), [cut_run.LOCK_NAME, "started.2026-12-02-00"])   # lock and start marker only: no cut.json, no tmp file
         shown = [x for x in self.lines if x.startswith("WOULD WRITE ")]
         self.assertEqual(len(shown), 1)
         self.assertEqual(json.loads(shown[0].split(": ", 1)[1])["tag"], "v1.3.5")
@@ -318,7 +330,7 @@ class Runner(unittest.TestCase):
         self.addCleanup(first.close)
         r = Reader([wf("Tests")])
         run = run_of(0, CUT_TXT)
-        rc = cut_run.main(["--state", self.state], run=run, reader=r, now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now)
+        rc = cut_run.main(["--state", self.state], run=run, reader=r, now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert)
         self.assertEqual((rc, r.calls, run.calls), (0, [], []))
         self.assertTrue(self.lines[0].startswith("CUT RUN held"))
 
@@ -333,7 +345,7 @@ class Runner(unittest.TestCase):
         args = ["--state", self.state] + cmd[2:]                              # the command form of the line, run with fakes
         self.touch("cut.apply")
         run = run_of(0, CUT_TXT)
-        rc = cut_run.main(args, run=run, reader=Reader([wf("Tests")]), now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now)
+        rc = cut_run.main(args, run=run, reader=Reader([wf("Tests")]), now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert)
         self.assertEqual(rc, 0)
         self.assertEqual(len(run.calls), 1)
         self.assertTrue(os.path.isfile(os.path.join(self.state, "cut.json")))
@@ -344,12 +356,12 @@ class Runner(unittest.TestCase):
         sent = []
         for _ in range(2):
             r = Reader([wf("Tests")])
-            rc = cut_run.main(args, run=run_of(0, CUT_TXT), reader=r, alert=lambda why: sent.append(why) or {"status": "sent"}, now=NOW, out=self.lines.append)
+            rc = cut_run.main(args, run=run_of(0, CUT_TXT), reader=r, slot_alert=lambda why, slot, kind: sent.append(slot + " " + why) or {"status": "sent"}, now=NOW, out=self.lines.append)
             self.assertEqual((rc, r.calls), (0, []))
         self.assertEqual(len(sent), 1)
         self.assertIn("2026-12-02-00", sent[0])
         later = NOW.replace(hour=12)                                          # the next slot alerts again
-        cut_run.main(args, run=run_of(0, CUT_TXT), reader=Reader([]), alert=lambda why: sent.append(why) or {"status": "sent"}, now=later, out=self.lines.append)
+        cut_run.main(args, run=run_of(0, CUT_TXT), reader=Reader([]), slot_alert=lambda why, slot, kind: sent.append(slot + " " + why) or {"status": "sent"}, now=later, out=self.lines.append)
         self.assertEqual(len(sent), 2)
 
     def test_a_skipped_slot_is_written_atomically_only_with_apply(self):
@@ -364,6 +376,98 @@ class Runner(unittest.TestCase):
         import release_tick
         self.assertEqual(release_tick.read_cut(os.path.join(self.state, "cut.json"))[1], None)
 
+    def test_the_ubuntu_gate_reads_the_jobs_and_leaves_the_macos_job_out(self):
+        self.touch("cut.apply")
+        run = wf("Tests", status="in_progress", conclusion=None)
+        run["id"] = 777
+
+        def job(name, status="completed", conclusion="success"):
+            return {"id": 1, "name": name, "status": status, "conclusion": conclusion}
+
+        class JobReader(SeqReader):
+            def __init__(me, jobs_seq):
+                super().__init__([[run]])
+                me.jobs_seq, me.jobs_calls = jobs_seq, []
+
+            def read(me, op, target, payload):
+                if op == "run.jobs":
+                    me.jobs_calls.append((target, payload))
+                    return {"run": 777, "jobs": me.jobs_seq[min(len(me.jobs_calls) - 1, len(me.jobs_seq) - 1)]}
+                return super().read(op, target, payload)
+        # Ubuntu shards green, macOS job queued: ubuntu pass, macos not run, no waiting
+        r = JobReader([[job("ubuntu-latest (1)"), job("ubuntu-latest (2)"), job("macos-14", "queued", None)]])
+        gates = cut_run.read_gates(r, "v1.3.5")
+        self.assertEqual(gates, {"ubuntu": "pass", "macos": "not run"})
+        self.assertEqual(r.jobs_calls, [("777", {})])
+        # a failed Ubuntu shard with the macOS job queued: fail
+        self.assertEqual(cut_run.read_gates(JobReader([[job("ubuntu-latest (1)", conclusion="failure"), job("ubuntu-latest (2)", "in_progress", None), job("macos-14", "queued", None)]]), "v1.3.5")["ubuntu"], "fail")
+        # one Ubuntu shard still going: not final
+        self.assertEqual(cut_run.read_gates(JobReader([[job("ubuntu-latest (1)"), job("ubuntu-latest (2)", "in_progress", None)]]), "v1.3.5")["ubuntu"], cut_run.PENDING)
+        # no Ubuntu job seen: not final (never a guess)
+        self.assertEqual(cut_run.read_gates(JobReader([[job("macos-14")]]), "v1.3.5")["ubuntu"], cut_run.PENDING)
+        # macOS results: success is pass, failure is fail, skipped is not run
+        self.assertEqual(cut_run.read_gates(JobReader([[job("ubuntu-x"), job("macos-14")]]), "v1.3.5")["macos"], "pass")
+        self.assertEqual(cut_run.read_gates(JobReader([[job("ubuntu-x"), job("macos-14", conclusion="failure")]]), "v1.3.5")["macos"], "fail")
+        self.assertEqual(cut_run.read_gates(JobReader([[job("ubuntu-x"), job("macos-14", conclusion="skipped")]]), "v1.3.5")["macos"], "not run")
+        # through the runner: the cut is written at once with macos not run
+        r = JobReader([[job("ubuntu-latest"), job("macos-14", "queued", None)]])
+        rc = cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), reader=r, alert=lambda why: self.fail(why), now=NOW, out=self.lines.append,
+                          sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert)
+        with open(os.path.join(self.state, "cut.json")) as f:
+            got = json.load(f)
+        self.assertEqual((rc, got["ubuntu"], got["macos"], self.clock.sleeps), (0, "pass", "not run", []))
+        # a job read that fails: the run is not final (bounded wait, no cut)
+        class NoJobs(SeqReader):
+            def read(me, op, target, payload):
+                if op == "run.jobs":
+                    raise daily_cut.ReadFailed(op, {"status": "error"})
+                return super().read(op, target, payload)
+        self.assertEqual(cut_run.read_gates(NoJobs([[run]]), "v1.3.5")["ubuntu"], cut_run.PENDING)
+
+    def test_a_second_start_never_uses_the_days_alert_and_a_never_started_slot_alerts(self):
+        # (a) the held alert has its own kind and key; a failure the same day is still sent
+        first = cut_run.take_lock(self.state)
+        alerts = []
+        kw = dict(reader=Reader([wf("Tests")]), now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert,
+                  alert=lambda why: alerts.append(why) or {"status": "sent"})
+        self.assertEqual(cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), **kw), 0)
+        first.close()
+        self.assertEqual((alerts, [x[:2] for x in self.slot_sent]), ([], [("held", "2026-12-02-00")]))
+        rc = cut_run.main(["--state", self.state], run=run_of(3, "Traceback"), **kw)
+        self.assertEqual((rc, len(alerts)), (1, 1))                           # the real failure of the same day is sent
+        # the real notifier: held, then a failure, both messages go out (two keys)
+        sent = []
+
+        def sub(argv, **k):
+            sent.append(argv)
+            return mock.Mock(returncode=0)
+        os.remove(os.path.join(self.state, "held.2026-12-02-00"))
+        with mock.patch.object(daily_cut, "alert_jarvis", self.real_alert), mock.patch.object(daily_cut, "STATE", self.state), \
+                mock.patch.object(daily_cut.os.path, "exists", return_value=True), mock.patch.object(daily_cut.subprocess, "run", side_effect=sub):
+            daily_cut.alert_jarvis("held", ticket="cut-slot-held", key="cut-slot-held:2026-12-02-00")
+            daily_cut.alert_jarvis("failed")
+        self.assertEqual(len(sent), 2)
+        # (b) a slot that never started alerts once; a started or held slot does not
+        out = []
+        later = NOW.replace(minute=10)
+        empty = tempfile.mkdtemp(dir=self.state)
+        self.assertEqual(cut_run.main(["--check-slot", "--state", empty], now=later, out=out.append, slot_alert=self.slot_alert), 0)
+        self.assertEqual(cut_run.main(["--check-slot", "--state", empty], now=later, out=out.append, slot_alert=self.slot_alert), 0)
+        self.assertEqual([x[:2] for x in self.slot_sent[-1:]], [("missed", "2026-12-02-00")])
+        self.assertEqual(len([x for x in self.slot_sent if x[0] == "missed"]), 1)
+        self.assertIn("NEVER STARTED", out[0])
+        n = len(self.slot_sent)
+        cut_run.main(["--check-slot", "--state", self.state], now=later, out=out.append, slot_alert=self.slot_alert)      # this state has started.<slot>
+        self.assertEqual(len(self.slot_sent), n)
+        nxt = NOW.replace(hour=12, minute=10)                                  # the next slot is a new slot
+        cut_run.main(["--check-slot", "--state", empty], now=nxt, out=out.append, slot_alert=self.slot_alert)
+        self.assertEqual(self.slot_sent[-1][:2], ("missed", "2026-12-02-12"))
+        o = []
+        cut_run.main(["--print-check-cron", "--repo", "/r", "--state", "/s", "--logs", "/l"], out=o.append)
+        self.assertEqual(o, ["10 8,20 * * * python3 /r/tools/cut_run.py --check-slot >> /l/cut.out 2>&1"])
+        with open(DOC) as f:
+            self.assertIn(o[0].replace("/r", "<REPO>").replace("/l", "<LOGS>"), f.read())
+
     def test_a_tests_run_going_on_a_release_branch_with_a_queued_macos_job_is_not_done(self):
         self.touch("cut.apply")
         # run.list shows the workflow run only: while its macOS job is queued the run is in_progress and the Ubuntu job cannot be seen
@@ -373,7 +477,7 @@ class Runner(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json")))
         self.assertEqual(len(alerts), 1)
         self.assertIn("NOT DONE", alerts[0])
-        self.assertIn("no job-level read", alerts[0])
+        self.assertIn("run.jobs", alerts[0])
 
 
 if __name__ == "__main__":

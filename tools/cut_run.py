@@ -5,6 +5,7 @@
 
 It runs engine/tower/daily_cut.py with --min 1 (the install doc names the cron line). WITHOUT the file <STATE>/cut.apply it runs WITHOUT --apply (dry); with it, --apply (the cut itself creates the branch and the tag, the runner adds no write).
 With the file <STATE>/cut.version (one line X.Y.Z) it passes --version X.Y.Z; without it daily_cut decides. The runner never publishes, signs or tags, and never calls GitHub directly: the cut goes through daily_cut.py, the gate runs are read with the Dum-E READ op run.list.
+Gates: the Ubuntu gate is read from the jobs (run.jobs) of the newest Tests run; the macOS jobs never block. A start finds the lock held: one slot message; --check-slot: one message for a slot that never started.
 The printed cut text becomes the --cut file of tools/release_tick.py (default <STATE>/cut.json): {tag, ubuntu, macos, published, actor, when}. ubuntu and macos come from the runs of branch release-v<ver> (the newest run of the workflow named exactly Tests, and of the one named by --macos-workflow; with no --macos-workflow macos is "not run"):
 ubuntu is "pass", "fail" or None (not read = NOT CHECKED); macos is "pass", "fail" or "not run". The gates are read again every --poll seconds (default 300) for up to --wait seconds (default 5400) while one is not final (ubuntu not read or queued/in progress, macos queued/in progress); a gate still not final then is NOT DONE: no cut file, one alert, exit 2. A slot with nothing to cut (no user-visible item) writes {skipped: true, ...} with cut.apply. A start that finds the lock held alerts once per slot (marker <STATE>/held.<slot>) and exits 0. WITHOUT cut.apply (dry) nothing is written: the cut JSON is printed and the file that would be written is named.
 A text with NOT CHECKED, NO GREEN COMMIT, NOT DONE or REPORT ONLY, a failed run or a missing DAILY CUT line writes NO cut file (an older file is left as it is), and one message a day goes out through daily_cut.alert_jarvis.
@@ -72,6 +73,15 @@ def cut_text(out):
     return ls[-1] if ls else None
 
 
+def newest(runs, workflow):
+    """the newest run whose name is exactly `workflow`, or None"""
+    best = None
+    for r in runs if isinstance(runs, list) else ():
+        if isinstance(r, dict) and r.get("name") == workflow and (best is None or (r.get("created_at") or "") >= (best.get("created_at") or "")):
+            best = r
+    return best
+
+
 def gate_of(runs, key, fallback, workflow=None):
     """newest run of the workflow whose name is EXACTLY `workflow` (a run of any other workflow, lint or scan, never counts) -> pass | fail | PENDING | fallback (no run read)"""
     workflow = workflow or key
@@ -91,6 +101,28 @@ def gate_of(runs, key, fallback, workflow=None):
     return "pass" if best.get("conclusion") == "success" else "fail"
 
 
+def jobs_of(reader, run_id):
+    """the jobs of one run through the Dum-E READ op run.jobs (target = the run id, payload {}; reply {"run": id, "jobs": [{id, name, status, conclusion, ...}]}), or None when not read"""
+    try:
+        d = reader.read("run.jobs", str(run_id), {})
+    except Exception:  # noqa: BLE001
+        return None
+    jobs = d.get("jobs") if isinstance(d, dict) else None
+    return [j for j in jobs if isinstance(j, dict) and isinstance(j.get("name"), str)] if isinstance(jobs, list) else None
+
+
+def job_gate(jobs, prefix):
+    """-> pass (all jobs whose name starts with prefix completed success) | fail (one completed with another conclusion) | PENDING (one not completed) | None (no such job)"""
+    mine = [j for j in jobs if j["name"].lower().startswith(prefix)]
+    if not mine:
+        return None
+    if any(j.get("status") == "completed" and j.get("conclusion") != "success" for j in mine):
+        return "fail"
+    if any(j.get("status") != "completed" for j in mine):
+        return PENDING
+    return "pass"
+
+
 def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None):
     """-> {ubuntu, macos}: the runs of branch release-<tag> through the Dum-E READ op run.list. A read that fails is ubuntu None (NOT CHECKED) and macos "not run". A run not completed is PENDING."""
     try:
@@ -98,7 +130,24 @@ def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None):
     except Exception:  # noqa: BLE001  (a gate that cannot be read is never a pass)
         return {"ubuntu": None, "macos": "not run"}
     runs = d.get("runs") if isinstance(d, dict) else None
-    return {"ubuntu": gate_of(runs, UBUNTU_GATE, None, ubuntu_workflow), "macos": gate_of(runs, MACOS_GATE, "not run", macos_workflow)}
+    ubuntu = gate_of(runs, UBUNTU_GATE, None, ubuntu_workflow)
+    macos = gate_of(runs, MACOS_GATE, "not run", macos_workflow)
+    best = newest(runs, ubuntu_workflow or UBUNTU_GATE)
+    if best is not None and best.get("id") is not None:
+        jobs = jobs_of(reader, best["id"])
+        if jobs is not None:
+            ub = job_gate(jobs, "ubuntu")
+            if ub is not None:
+                ubuntu = ub                      # the Ubuntu jobs decide; a macOS job inside the run is left out
+            if macos_workflow is None:
+                mine = [j for j in jobs if j["name"].lower().startswith("macos")]
+                if mine and all(j.get("status") == "completed" and j.get("conclusion") == "success" for j in mine):
+                    macos = "pass"
+                elif any(j.get("status") == "completed" and j.get("conclusion") == "failure" for j in mine):
+                    macos = "fail"
+                else:
+                    macos = "not run"                                    # queued, running, skipped or absent: never blocks
+    return {"ubuntu": ubuntu, "macos": macos}
 
 
 def final(gates):
@@ -135,6 +184,11 @@ def take_lock(state):
     return f
 
 
+def check_cron_line(repo, logs):
+    """the second cron line: ten minutes after each start it checks that the slot started (no flock: it takes no lock)"""
+    return "10 8,20 * * * python3 %s/tools/cut_run.py --check-slot >> %s/cut.out 2>&1" % (repo, logs)
+
+
 def cron_line(repo, state, logs):
     """the one cron line: 08:00 and 20:00 UTC = 12:00 and 00:00 Dubai; python3 is explicit so a lost mode bit cannot break it. NO flock in the line: cut_run.py takes <STATE>/daily_cut.lock itself, a second flock on the same file would always find it held"""
     return "0 8,20 * * * python3 %s/tools/cut_run.py --min 1 >> %s/cut.out 2>&1" % (repo, logs)
@@ -146,18 +200,47 @@ def slot_of(when):
     return "%s-%s" % (w.date().isoformat(), "00" if w.hour < 12 else "12")
 
 
-def alert_once_per_slot(state, slot, why, alert):
-    """-> the alert result text: one alert per slot (a marker file <STATE>/held.<slot>), a rerun of the same slot sends none"""
-    marker = os.path.join(state, "held." + slot)
+def slot_alert_default(why, slot, kind):
+    """a slot alert has its own ticket and key (cut-slot-<kind>:<slot>): it never uses the day's one 'did not make a cut' message"""
+    return daily_cut.alert_jarvis(why, ticket="cut-slot-" + kind, key="cut-slot-%s:%s" % (kind, slot))
+
+
+def alert_once_per_slot(state, slot, kind, why, slot_alert=None):
+    """-> the alert result text: one alert per slot and kind (a marker file <STATE>/<kind>.<slot>), a rerun of the same slot sends none"""
+    marker = os.path.join(state, "%s.%s" % (kind, slot))
     if os.path.exists(marker):
         return "already sent for slot " + slot
     try:
-        res = (alert or daily_cut.alert_jarvis)("the cut slot %s did not run: %s" % (slot, why)).get("status", "sent")
+        res = (slot_alert or slot_alert_default)(why, slot, kind).get("status", "sent")
     except Exception as e:  # noqa: BLE001
         return "failed (%s)" % type(e).__name__
     with open(marker, "w") as f:
         f.write(why)
     return res
+
+
+def slot_of_text(when_iso):
+    try:
+        return slot_of(datetime.datetime.fromisoformat(when_iso))
+    except (TypeError, ValueError):
+        return None
+
+
+def check_slot(state, now, slot_alert=None, out=print):
+    """a small check a few minutes after each start: the slot has run when <STATE>/started.<slot> or held.<slot> exists, or the cut file's `when` is in the slot; otherwise one alert for the slot -> 0"""
+    slot = slot_of(now)
+    cut_when = None
+    try:
+        with open(os.path.join(state, "cut.json")) as f:
+            cut_when = json.load(f).get("when")
+    except (OSError, ValueError, AttributeError):
+        pass
+    if any(os.path.exists(os.path.join(state, "%s.%s" % (k, slot))) for k in ("started", "held")) or slot_of_text(cut_when) == slot:
+        out("CUT SLOT %s: started" % slot)
+        return 0
+    res = alert_once_per_slot(state, slot, "missed", "the cut slot %s never started: no run line, no cut file, no held marker" % slot, slot_alert)
+    out("CUT SLOT %s: NEVER STARTED; alert=%s" % (slot, res))
+    return 0
 
 
 def write_cut(path, cut):
@@ -167,7 +250,7 @@ def write_cut(path, cut):
     os.replace(tmp, path)
 
 
-def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, sleep=None, clock=None):
+def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, sleep=None, clock=None, slot_alert=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--min", type=int, default=1)
     ap.add_argument("--state", default=daily_cut.STATE, help="the state folder (cut.apply, cut.version, cut.json); daily_cut keeps its own files in the same folder")
@@ -177,17 +260,27 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     ap.add_argument("--poll", type=int, default=POLL, help="seconds between two reads of the gates")
     ap.add_argument("--wait", type=int, default=WAIT, help="seconds to wait for the gates to be final")
     ap.add_argument("--print-cron", action="store_true", help="print the cron line and exit")
+    ap.add_argument("--print-check-cron", action="store_true", help="print the slot-check cron line and exit")
+    ap.add_argument("--check-slot", action="store_true", help="check that this slot started; one alert for the slot if not")
     ap.add_argument("--repo", default=os.path.abspath(os.path.join(HERE, "..")))
     ap.add_argument("--logs", help="the log folder of the cron line (default the state folder)")
     a = ap.parse_args(argv)
     if a.print_cron:
         out(cron_line(a.repo, a.state, a.logs or a.state))
         return 0
+    if a.print_check_cron:
+        out(check_cron_line(a.repo, a.logs or a.state))
+        return 0
+    if a.check_slot:
+        return check_slot(a.state, now or datetime.datetime.now(DUBAI), slot_alert, out)
     lock = take_lock(a.state)
+    slot = slot_of(now or datetime.datetime.now(DUBAI))
     if lock is None:
-        res = alert_once_per_slot(a.state, slot_of(now or datetime.datetime.now(DUBAI)), "another cut start holds %s" % os.path.join(a.state, LOCK_NAME), alert)
+        res = alert_once_per_slot(a.state, slot, "held", "a second start found the cut lock %s held (a cut is running; this is not a failed cut)" % os.path.join(a.state, LOCK_NAME), slot_alert)
         out("CUT RUN held: another cut start holds %s; nothing read, nothing written; alert=%s" % (os.path.join(a.state, LOCK_NAME), res))
         return 0
+    with open(os.path.join(a.state, "started." + slot), "w") as f:
+        f.write("started")
     cmd = command(a.state, a.min)
     code, text_out = (run or run_cut)(cmd)
     text = cut_text(text_out)
@@ -220,7 +313,7 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         if apply_ and not final(gates):
             why = "NOT DONE: the gates are not final after %s reads and %s seconds (ubuntu=%s, macos=%s): NOT CHECKED, no cut file" % (reads, a.wait, gates["ubuntu"], gates["macos"])
             if gates["ubuntu"] == PENDING:
-                why += "; NOT CHECKED: run.list has no job-level read, so the Ubuntu job inside a Tests run that is still going (a queued macOS job keeps the run going) cannot be seen"
+                why += "; NOT CHECKED: the Ubuntu jobs of the Tests run could not be read as final through run.jobs (read failed, no job named ubuntu, or one still going)"
             state, code2 = "not_checked", 2
         else:
             if gates["macos"] == PENDING:
