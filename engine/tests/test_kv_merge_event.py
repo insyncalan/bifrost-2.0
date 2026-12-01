@@ -122,6 +122,35 @@ class KvWrite(unittest.TestCase):
         self.assertIn("last=rev", body)
 
 
+class Stage7Gate(unittest.TestCase):
+    """The tower stage 7 gate is live only when the bucket is wrapped in ledger_guard.GuardedKV (a plain Bucket skips it)."""
+
+    def kvl(self, row):
+        b = fk.Bucket({"1": row})
+        k = kv_ledger.KVLedger(fk.ledger_guard.GuardedKV(b), fk.ledger_guard, by="t")
+        k.bucket = b
+        return k
+
+    def run_tick(self, k, reads):
+        with tempfile.TemporaryDirectory() as d:
+            ks = os.path.join(d, "keeper.json")
+            Path(ks).write_text(json.dumps({"reads": {"by_cid": reads}, "closed_prs": {}}))
+            with mock.patch.object(fk.ledger_guard, "KEEPER_STATE", ks), mock.patch.object(fk.ledger_guard, "wo_reads", lambda pr, path=None: []), mock.patch.object(fk.ledger_guard, "LOG", os.path.join(d, "l.log")), mock.patch.object(fk.ledger_guard, "KEYLOG", os.path.join(d, "k.log")):
+                return me.kv_merge_tick(k, [col()])
+
+    def test_a_merge_without_tests_and_read_evidence_writes_nothing_and_with_it_writes_once(self):
+        bare = krow(stage_numbering=1)      # engine stage 4 (Ready to Merge), numbering 1 = KV 6 + ready_to_merge
+        k = self.kvl(dict(bare))
+        rep = self.run_tick(k, {})
+        self.assertEqual((rep["writes"], len(rep["not_checked"]), k.bucket.updates, k.bucket.row("1")), (0, 1, [], bare))
+        self.assertIn("Stage7GateRefused", rep["not_checked"][0]["why"])
+        full = dict(bare, gh_state=dict(pr=7, head_sha=HEAD, checks={"runs": [["Tests passed", "success", 1]]}))
+        k = self.kvl(full)
+        rep = self.run_tick(k, {"3": [[7, HEAD[:8], "APPROVE"]]})
+        self.assertEqual((rep["writes"], rep["not_checked"], k.bucket.updates), (1, [], ["1"]))
+        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("1")["gh_state"]["pr_state"]), (7, "merged"))
+
+
 class DriftApply(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
