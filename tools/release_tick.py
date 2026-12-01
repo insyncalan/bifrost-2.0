@@ -9,10 +9,14 @@ DRY is the default: nothing is written, the state file is not touched, the ledge
 the "board" and "issue_close" steps go to the injected board= / close= callables. No --board-cmd exists in the tree, so by default they raise "not wired: NOT CHECKED": the ledger event lands, the ticket is listed as moved, board and close are NOT CHECKED.
 --state: json {"done": [[ticket, tag]], "moved": [[ticket, tag]]}, rewritten after an --apply so a second run repeats nothing. A missing file is empty; an unreadable one is exit 2.
 One line is printed (with --json the report json first). Exit 0 ran (also a no-op), 1 something is NOT CHECKED or failed (git unreadable, a write failed, board/close not wired, a ticket not in the tag), 2 the ledger or state could not be read, or a crash.
---kv: the live KV (bucket ITEMS, kv_ledger.cli_open('release-tick'); tower python) instead of --db, DRY ONLY: --kv with --db is REFUSED (exit 2, nothing opened), --kv with --apply is "NOT CHECKED: --apply is not built for --kv" (exit 2). Tickets and their engine stage come from the KV rows by name (kv_ledger.row_engine_stage: engine 5 Merged = KV 7); only engine 5 is wired.
+--kv: the live KV (bucket ITEMS, kv_ledger.cli_open('release-tick'); tower python) instead of --db, DRY by default: --kv with --db is REFUSED (exit 2, nothing opened). --kv --apply is live only for the cut tick and needs --cut, --state and --send (row 1890 piece B, see below); without all three it is "NOT CHECKED: --kv --apply needs --cut, --state and --send FILE, nothing opened" (exit 2). Tickets and their engine stage come from the KV rows by name (kv_ledger.row_engine_stage: engine 5 Merged = KV 7); only engine 5 is wired.
 The merge sha is NOT in the KV row: it is read as a plain dict field row["gh_state"]["merge_sha"] when the row has one, else the ticket is "NOT CHECKED: no merge sha" (release_wire says it). The published tag is NOT in the KV: --published FILE (json {tag, actor, when}, made by the caller; the tool never calls GitHub), absent or unreadable = NOT CHECKED, exit 2.
 --state is optional with --kv (read for done/moved, never written); without it done/moved are taken as empty and the line says so. A key whose read failed and a row with a stage outside 0..8 or a pair outside the rules are NOT CHECKED (listed, exit 2). The tag-in-git check (--repo) is unchanged.
 --cut FILE (with --kv, the C10 cut tick, SHADOW): json {tag "vN.N.N", ubuntu, macos, published, skipped} (optional actor, when: the read time of the cut; without it the events are NOT CHECKED), made by the caller. The tickets {ticket: {stage, merge_sha}} come from the KV rows (KV 7 = engine 5, merge_sha = row gh_state.merge_sha), the in-tag check is in_tag.check_tag on --repo, then release_cut_tick.tick -> release_driver.drive_release (never live). Printed as WOULD lines: event, request (board release, board status, issue_close), publish, filing, alert; plus not_checked lines; writes 0.
+--kv --cut FILE --state FILE --send FILE --apply (row 1890 piece B, LIVE): the same facts, release_driver.drive_release with live=True. A Merged row (KV 7) of a ticket released in the tag moves to Released (KV 8) with ONE guarded write,
+kvl.move(ticket, "6", cmd="release-tick", reason="RELEASE_CHECK_PASSED <tag>", apply=True), only when the cut's ubuntu is "pass" and the merge sha is in the tag; the row is re-read first and must still be Merged. A ticket not in the tag or without a merge sha writes nothing and stays at Merged.
+The publish request, the macOS filing (board Release "Tech Debt - Priority", release none, never blocks) and the alert are NOT executed: each is appended as one json line to the --send file for the head. The cut needs a read time (when), else NOT CHECKED, exit 2, nothing opened.
+--state is rewritten after the run: {"done": [[ticket, tag]], "moved": [...], "decided": [[kind, tag]]}; a rerun of the same cut writes nothing. A write that failed is NOT CHECKED, listed, not marked done, taken again next run.
 --kv with neither --cut nor --published, or an unreadable cut file, is NOT CHECKED exit 2 and nothing is opened or evaluated. A row at engine 5 without merge_sha is NOT CHECKED (exit 2), never released. --cut with --published is NOT CHECKED exit 2.
 LIMIT: the live KV path is NOT CHECKED here (no NATS access in the build); the live board, the issue close and the real git tag are NOT CHECKED here (tests stub them). The moved tickets leave stage 5, so release_tick does not redrive their board/close: the daily drift's release_fix covers the board."""
 import argparse
@@ -30,7 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 from bifrost import db, feed, kv_ledger, ledger, release_trigger  # noqa: E402
 from bifrost.collector import Collector  # noqa: E402
-from bifrost import release_cut_tick  # noqa: E402
+from bifrost import release_cut_tick, release_driver  # noqa: E402
 from release import in_tag  # noqa: E402
 
 
@@ -151,11 +155,56 @@ def would_lines(rep):
     return ls
 
 
-def main_kv_cut(a, out, git, done):
-    """The cut tick on the KV rows, SHADOW: one kvl.rows() read, writes 0. -> exit code."""
+def kv_writer(kvl, send_path, counts):
+    """The live writer of drive_release on the KV. event RELEASE_CHECK_PASSED: re-read the row (it must still be Merged), then ONE guarded kvl.move to Released; RELEASE_CHECK_FAILED: nothing is written to the row (it stays at Merged).
+    publish, filing, alert: appended as one json line to the send file, never executed. A failure raises, drive_release lists it as NOT CHECKED. counts is filled: moves, sent."""
+    def write(item):
+        k = item["kind"]
+        if k == "event":
+            ev = item["event"]
+            if ev["type"] != "RELEASE_CHECK_PASSED":
+                return
+            got = kvl.get(item["ticket"])
+            if got is None or kv_ledger.engine_view(got[0])[0] != 5:
+                raise RuntimeError("the row is no longer at Merged, nothing written")
+            res = kvl.move(item["ticket"], "6", cmd="release-tick", reason="RELEASE_CHECK_PASSED %s" % ev["tag"], apply=True)
+            counts["moves"] += 1 if res["applied"] else 0
+        elif k in ("publish", "filing", "alert"):
+            with open(send_path, "a") as f:
+                f.write(json.dumps(item, sort_keys=True) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            counts["sent"] += 1
+        else:
+            raise RuntimeError("unknown item kind %r" % k)
+    return write
+
+
+def drive_live(c, tickets, checked, done, decided, write):
+    """release_driver.drive_release with live=True on the cut file's facts (release_cut_tick.tick has no live parameter and stays dry)."""
+    gates = {"ubuntu": c.get("ubuntu"), "macos": c.get("macos"), "published": c.get("published")}
+    got = release_cut_tick.cut_of_dry_run(cut_dry_text(c), gates)
+    cut = dict(got["cut"]) if got["state"] == "cut" else None
+    if cut is not None:
+        cut["actor"], cut["when"] = c.get("actor"), c.get("when")
+    return release_driver.drive_release(tickets, cut, checked, live=True, write=write, done=done, skipped=got["state"] == "skip", decided=decided)
+
+
+def save_state(path, done, moved, decided):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"done": sorted(done), "moved": sorted(moved), "decided": sorted(decided)}, f)
+    os.replace(tmp, path)
+
+
+def main_kv_cut(a, out, git, done, decided=(), moved=()):
+    """The cut tick on the KV rows. Without --apply SHADOW: one kvl.rows() read, writes 0. With --apply (needs --state and --send, checked by main_kv): live. -> exit code."""
     c, why = read_cut(a.cut)
     if why:
         out(why)
+        return 2
+    if a.apply and c.get("skipped") is not True and not (isinstance(c.get("when"), str) and c["when"]):
+        out("NOT CHECKED: the --cut file has no read time (when): nothing written")
         return 2
     kvl = kv_ledger.cli_open("release-tick")
     if kvl is None:
@@ -173,22 +222,36 @@ def main_kv_cut(a, out, git, done):
             except Exception as e:      # noqa: BLE001  (not gathered = NOT CHECKED, never a guess)
                 nc.append("NOT CHECKED: the in-tag check was not gathered (%s)" % type(e).__name__)
         gates = {"ubuntu": c.get("ubuntu"), "macos": c.get("macos"), "published": c.get("published")}
-        rep = release_cut_tick.tick(cut_dry_text(c), gates, tickets, checked, actor=c.get("actor"), when=c.get("when"), done=done)
+        counts = {"moves": 0, "sent": 0}
+        if a.apply:
+            rep = drive_live(c, tickets, checked, done, decided, kv_writer(kvl, a.send, counts))
+        else:
+            rep = release_cut_tick.tick(cut_dry_text(c), gates, tickets, checked, actor=c.get("actor"), when=c.get("when"), done=done, decided=decided)
     except kv_ledger.NotChecked as e:
         out(str(e))
         return 2
     finally:
         kvl.close()
-    if not a.state:
+    if a.apply:
+        try:
+            save_state(a.state, set(done) | set(map(tuple, rep["checked"])), moved, set(decided) | set(map(tuple, rep["decided"])))
+        except OSError:
+            nc.append("NOT CHECKED: the --state file was not written: a rerun may repeat the send file items")
+    elif not a.state:
         nc.append("NOT CHECKED: --state not given: done/moved taken as empty")
     if a.json:
         out(json.dumps(rep, sort_keys=True, default=list))
     for x in nc:
         out(x)
     for x in would_lines(rep):
-        out(x)
+        out(x.replace("WOULD ", "DONE ", 1) if a.apply else x)
     for n in rep["not_checked"]:
         out("not_checked: %s %s" % (n.get("ticket"), n.get("why")))
+    if a.apply:
+        out("release_cut kv applied tag=%s writes=%d moves=%d sent=%d events=%d publish=%s filings=%d alerts=%d not_checked=%d kv_not_checked=%d" % (
+            c.get("tag"), rep["writes"], counts["moves"], counts["sent"], len(rep["events"]), rep["publish"]["tag"] if rep["publish"] else "none",
+            len(rep["filings"]), len(rep["alerts"]), len(rep["not_checked"]), len(nc)))
+        return 2 if nc else (1 if rep["not_checked"] else 0)
     out("release_cut kv dry-run tag=%s writes=%d events=%d requests=%d publish=%s filings=%d alerts=%d not_checked=%d kv_not_checked=%d" % (
         c.get("tag"), rep["writes"], len(rep["events"]), len(rep["requests"]), rep["publish"]["tag"] if rep["publish"] else "none",
         len(rep["filings"]), len(rep["alerts"]), len(rep["not_checked"]), len(nc)))
@@ -196,8 +259,11 @@ def main_kv_cut(a, out, git, done):
 
 
 def main_kv(a, out, git):
-    if a.apply:
-        print("NOT CHECKED: --apply is not built for --kv", file=sys.stderr)
+    if a.send and not a.apply:
+        print("NOT CHECKED: --send is only used with --apply", file=sys.stderr)
+        return 2
+    if a.apply and not (a.cut and a.state and a.send):
+        print("NOT CHECKED: --kv --apply needs --cut, --state and --send FILE, nothing opened", file=sys.stderr)
         return 2
     if a.cut and a.published:
         out("NOT CHECKED: --cut and --published are not used together")
@@ -205,7 +271,7 @@ def main_kv(a, out, git):
     if not a.cut and not a.published:
         out("NOT CHECKED: no --cut file (and no --published file): the cut and the published tag are not in the KV, nothing evaluated")
         return 2
-    done = moved = set()
+    done = moved = decided = set()
     pub = None
     try:
         if a.state and os.path.isfile(a.state):
@@ -214,11 +280,12 @@ def main_kv(a, out, git):
             if not isinstance(st, dict):
                 raise ValueError("state")
             done, moved = {tuple(x) for x in st.get("done", [])}, {tuple(x) for x in st.get("moved", [])}
+            decided = {tuple(x) for x in st.get("decided", [])}
     except (OSError, ValueError, TypeError):
         out("release_tick not_checked (the state file is not readable)")
         return 2
     if a.cut:
-        return main_kv_cut(a, out, git, done)
+        return main_kv_cut(a, out, git, done, decided, moved)
     if a.published:
         try:
             with open(a.published) as f:
@@ -279,9 +346,10 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
     ap = argparse.ArgumentParser(description="G13 F4: one release tick")
     ap.add_argument("--db")
     ap.add_argument("--state")
-    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; dry only; tower python only")
+    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; dry unless --cut --state --send --apply; tower python only")
     ap.add_argument("--published", help="with --kv: json {tag, actor, when} of the published release, made by the caller")
     ap.add_argument("--cut", help="with --kv: json {tag, ubuntu, macos, published, skipped} of the cut, made by the caller; runs the cut tick in shadow")
+    ap.add_argument("--send", help="with --kv --cut --apply: the file the publish request, macOS filing and alert are appended to (json lines), for the head; nothing of them is executed here")
     ap.add_argument("--repo", default=os.path.join(HERE, ".."))
     ap.add_argument("--lock-file")
     ap.add_argument("--apply", action="store_true")
