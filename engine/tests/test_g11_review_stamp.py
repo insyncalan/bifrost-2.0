@@ -3,6 +3,7 @@ import importlib.util
 import os
 import re
 import sys
+import types
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -10,7 +11,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent.parent / "tools"))
-from bifrost import notifier, points_hash as ph, ready, review_stamp  # noqa: E402
+from bifrost import notifier, points_hash as ph, ready, ready_fix, ready_fix_live as live, review_stamp  # noqa: E402
+import ready_fix_tick as tick  # noqa: E402
 from test_g11_ready_fix_tick import Rig, clean_env  # noqa: E402
 from test_ready_fix_live import BROKEN  # noqa: E402
 
@@ -34,7 +36,14 @@ def tower():
         return None
     spec = importlib.util.spec_from_file_location("tower_ticket_lint", path)
     tl = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(tl)
+    stub = "d7_reads" not in sys.modules      # the tower file imports a reader module that the test does not need
+    if stub:
+        sys.modules["d7_reads"] = types.ModuleType("d7_reads")
+    try:
+        spec.loader.exec_module(tl)
+    finally:
+        if stub:
+            sys.modules.pop("d7_reads", None)
     return tl
 
 
@@ -297,6 +306,42 @@ class Stamp(unittest.TestCase):
             r.run(["--kv", "--apply", "--state", r.state_file()])
         self.assertEqual(len(r.sent), total)                              # once per body sha: nothing more goes out
         return r
+
+
+class Keep(unittest.TestCase):
+    """The merged tree: the fix loop of ready_fix.py calls keep(ticket, old_body, old_sha) before the fixer and keep(ticket, old_body, old_sha, new_sha, try_no) before each write."""
+
+    def adapter(self, r):
+        reader = tick.Reader(r.dume, r.hist, "req-test", 0, lambda: 1000)
+        return review_stamp.StampAdapters(r.dume, r.hist, r.items, "t", lambda: 1000, "req-test", 0, reader.fresh_body, notify=lambda t, x: True, doc_of=reader.doc, board_of=r.board_of)
+
+    def test_keep_takes_the_new_sha_and_the_try_number_and_writes_the_history_row_of_the_write(self):
+        r = Rig(HUMAN)
+        ad = self.adapter(r)
+        old = live.body_sha(HUMAN)
+        self.assertIs(ad.keep("7", HUMAN, old), True)
+        self.assertIn("stamppre.7.%s" % old, r.hist.b.d)
+        self.assertIs(ad.keep("7", HUMAN, old, "n" * 64, 1), True)
+        row = r.hist.b.d["history.7.%s.%s" % (old, "n" * 64)][0]
+        self.assertEqual((row["new_sha"], row["try"]), ("n" * 64, 1))
+        self.assertIs(ad.keep("7", HUMAN, old, "n" * 64, 1), True)             # the same row again is the same
+        self.assertIs(ad.keep("7", HUMAN, old, "n" * 64, 2), False)            # another try number for the same pair: not kept
+        self.assertIs(ad.keep("7", HUMAN, old, "n" * 64, 0), False)
+        self.assertIs(ad.keep("7", HUMAN, "0" * 64, "n" * 64, 1), False)       # an old sha that is not the body's
+
+    def test_fix_ticket_driven_through_the_stamp_adapters_makes_an_edit(self):
+        r = Rig(HUMAN)
+        ad = self.adapter(r)
+        fixed = run(HUMAN).dume.live
+        calls = []
+        def fixer(t, b, reasons):
+            calls.append(reasons)
+            return fixed
+        res = ready_fix.fix_ticket("7", HUMAN, fixer=fixer, lint=ready.ready_lint, write_body=ad.write_body, keep=ad.keep, restamp=ad.restamp, escalate=lambda *a: True, stage=1)
+        self.assertEqual((len(calls), res["wrote"]), (1, True), res)
+        self.assertEqual(len(edits(r)) >= 1, True)
+        self.assertTrue(any(k.startswith("history.7.%s." % live.body_sha(HUMAN)) for k in r.hist.b.d))      # the row of the write
+        self.assertEqual(NAMES.findall(r.dume.live)[-1][0], "ready-fix")
 
 
 if __name__ == "__main__":

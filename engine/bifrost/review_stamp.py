@@ -1,9 +1,9 @@
-"""Row 1884: the board REVIEW stamp and the REVIEW GATE (PM ruling Q5 of clark-plan #1884, relayed by Jarvis 18:24 and narrowed by Jarvis 18:44): the driver restamps after its own re-lint passes, no new human read, but a machine line `REVIEW APPROVE ready-fix v<points_hash>` only CARRIES OVER a PRIOR HUMAN approval that matched the points hash of the body BEFORE the fix. Never a first approval, never chained from the fixer's own stamp, never over a stale stamp.
+"""Row 1884: the board REVIEW stamp and the REVIEW GATE (PM ruling Q5 of clark-plan #1884, as ruled 01-12 18:24 and narrowed 01-12 18:44): the driver restamps after its own re-lint passes, no new human read, but a machine line `REVIEW APPROVE ready-fix v<points_hash>` only CARRIES OVER a PRIOR HUMAN approval that matched the points hash of the body BEFORE the fix. Never a first approval, never chained from the fixer's own stamp, never over a stale stamp.
 The stamp the tower reads is the LAST `REVIEW APPROVE <name> v<hex>` across the body, then the ticket comments in order (ticket_lint.review_status, :613, regex :489): last_stamp() does the same.
 The pre-fix facts (points hash, last stamp name and hex) are saved in the history store BEFORE the body edit (key stamppre.<ticket>.<old sha>, written in StampAdapters.keep) and found again on any later sweep through the wrote.<ticket>.<sha> chain: a failed stamp edit or a crash is finished by the next sweep from that copy.
 decide(pre, body, comments) -> ("keep"|"write"|"escalate", new body | None, why):
   keep      the last stamp (any name) already matches the points hash now: 'stamp still valid, no write'
-  write     the last HUMAN line (a name other than ready-fix, plain ASCII) in the body's Review section is the one saved before the fix, its hex matches the saved pre-fix points hash, and the fix changed hashed text inside ## Five items ONLY (the text outside that section is unchanged: Ruling Jarvis 18:44, WO-M38973). The human line stays BYTE-IDENTICAL; ONE new line `REVIEW APPROVE ready-fix v<points hash now>` is appended directly below the last stamp line (Ruling Jarvis 18:44, WO-M38974).
+  write     the last HUMAN line (a name other than ready-fix, plain ASCII) in the body's Review section is the one saved before the fix, its hex matches the saved pre-fix points hash, and the fix changed hashed text inside ## Five items ONLY (the text outside that section is unchanged: Ruling 01-12 18:44, WO-M38973). The human line stays BYTE-IDENTICAL; ONE new line `REVIEW APPROVE ready-fix v<points hash now>` is appended directly below the last stamp line (Ruling 01-12 18:44, WO-M38974).
   escalate  no stamp (a first approval), the fixer's own stamp not current (never chained: the carry-over needs the saved last stamp to be the human line), a stale stamp, no saved pre-fix facts, a change outside ## Five items, a look-alike or non-ASCII name, a hash of fewer than 8 hex, or the last stamp in a COMMENT (no comment is written: the note carries the exact line to post). One note per (ticket, body sha).
 The write needs the board lint (every rule but L8, board_of -> {"pass": ...}) and the Ready lint to pass on the fixed body; a lint that did not run is no pass.
 StampAdapters = ready_fix_live.Adapters whose restamp ALSO does the write, through the same guarded path as the body fix (history -> wrote marker -> Dum-E issue.body.edit with the compare-and-set on the body sha -> fresh read), then the KV ready_hash bookkeeping of the parent (NOT the board stamp). Nothing here changes ready_fix_live.py or ready_fix.py."""
@@ -170,10 +170,13 @@ class StampAdapters(live.Adapters):
             pass
         return None, None
 
-    def keep(self, ticket, old_body, old_sha):
-        """Before the body edit: the pre-fix points hash and stamp are saved (stamppre.<ticket>.<old sha>), then the parent keeps the body. False = nothing is written."""
+    def keep(self, ticket, old_body, old_sha, new_sha=None, try_no=None):
+        """Before the body edit: the pre-fix points hash and stamp are saved (stamppre.<ticket>.<old sha>), then the parent keeps the body. False = nothing is written.
+        The per-write call (new_sha and try_no given, one row history.<ticket>.<old sha>.<new sha>) goes straight to the parent: the pre-fix facts were saved by the first call."""
         if not isinstance(old_body, str) or old_sha != live.body_sha(old_body):
             return False
+        if new_sha is not None or try_no is not None:
+            return super().keep(ticket, old_body, old_sha, new_sha, try_no)
         rec = pre_record(ticket, old_body, old_sha, self._comments(ticket)[1])
         rec.update(at=self._at(), by=self.by)
         if not self._create("stamppre.%s.%s" % (ticket, old_sha), rec, lambda d: isinstance(d, dict) and d.get("points_hash") == rec["points_hash"], "ready_fix.stamppre", "ready fix: the points hash and the stamp before the fix"):
