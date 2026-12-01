@@ -146,6 +146,35 @@ class Cli(unittest.TestCase):
         self.assertNotIn(" 2 ", released + " ")
         self.assertNotIn(" 3 ", released + " ")
 
+    def no_publish(self, rows, git=None, events=0, text="no publish asked"):
+        git = git or Git()
+        with self.opened(Stub(rows)):
+            rc, out, err = self.run_main(["--kv", "--cut", self.cut()], git)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(self.would(out, "publish"), [], out)
+        self.assertIn("publish=none", out[-1])
+        self.assertIn("writes=0", out[-1])
+        self.assertTrue(any("NOT CHECKED: no publish asked" in x for x in out), out)
+        self.assertTrue(any(text in x for x in out), out)
+        self.assertEqual(len(self.would(out, "event")), events, out)
+        return out, git
+
+    def test_no_stage_5_row_asks_no_publish(self):
+        for rows in ({"1": row(3), "2": row(4)}, {}):
+            with self.subTest(rows=rows):
+                self.no_publish(rows)
+
+    def test_stage_5_rows_without_merge_sha_ask_no_publish(self):
+        with self.subTest("only a sha-less row"):
+            self.no_publish({"1": row(7, sha=None)})
+        with self.subTest("one valid, one sha-less"):
+            self.no_publish({"1": row(7), "2": row(7, sha=None)}, events=1, text="1 of 2 tickets have no in-tag result")
+
+    def test_every_ticket_not_in_the_tag_asks_no_publish(self):
+        out, git = self.no_publish({"1": row(7), "2": row(7, sha=SHA2)}, Git(code=1), events=2, text="no ticket of the cut is released")
+        self.assertTrue(all("RELEASE_CHECK_FAILED" in x for x in self.would(out, "event")), out)
+        self.assertTrue(git.calls)
+
 
 if __name__ == "__main__":
     unittest.main()
