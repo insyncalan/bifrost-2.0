@@ -198,3 +198,28 @@ def source(flag, log_ok=True):
 def old_files_deletable(cut_ts, now):
     """-> True only when now is at least KEEP_DAYS days after the cut (AP10: the three old state files stay until then). No cut time = False."""
     return _whole(cut_ts) and _whole(now) and now - cut_ts >= KEEP_DAYS * 86400
+
+
+def mode_of(text):
+    """-> 'file' | 'log' | 'dual': the feed's mode from the text of its one mode file (AP10). Only the exact words 'file' and 'log' (trimmed) change it; a missing file, an empty one or any other text is 'dual' (the old files stay written AND the log is read and compared)."""
+    t = text.strip() if isinstance(text, str) else ""
+    return t if t in ("file", "log") else "dual"
+
+
+def prev_of(events):
+    """-> {ticket: {'stage', 'since', 'since_src'}} from the log: the newest event of each ticket (events oldest first, as read_events gives them). What prev.json held, made from the log so the feed keeps no state file."""
+    out = {}
+    for e in events:
+        out[e["ticket"]] = {"stage": e["to"], "since": e["ts"], "since_src": "moved %s (event log)" % _dt(e["ts"])}
+    return out
+
+
+def compare_report(old_moves, log_moves, day, prior=None, now=None):
+    """-> {'day', 'diffs', 'only_old', 'only_log', 'pending', 'collapsed', 'matched', 'start', 'daily'}: compare() of the two lists from the first dual run on (`start` = prior['start'], else now: the first run opens the window), with 'daily' = prior['daily'] {day text: diff count} plus this day (the last run of a day wins). Differences = only_old + only_log; pending and collapsed are listed, never counted. cut_ready(list(daily.values()) ordered by day) is the AP8 cut rule. A prior that is not a dict is dropped, never trusted."""
+    pr = prior if isinstance(prior, dict) else {}
+    start = pr.get("start") if _whole(pr.get("start")) else (int(now) if _whole(now) else None)
+    c = compare(old_moves, log_moves, now, start)
+    n = len(c["only_old"]) + len(c["only_log"])
+    daily = dict(pr.get("daily")) if isinstance(pr.get("daily"), dict) else {}
+    daily[str(day)] = n
+    return {"day": str(day), "diffs": n, "only_old": c["only_old"][:50], "only_log": c["only_log"][:50], "pending": c["pending"][:50], "collapsed": c["collapsed"][:50], "matched": c["matched"], "start": start, "daily": daily}
