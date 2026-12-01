@@ -170,6 +170,17 @@ class TheCompare(unittest.TestCase):
         c = se.compare([], [first, self.mv(2, 3, T0 + 10)], now=T0 + 5000)                          # another row does not collapse it
         self.assertEqual((c["collapsed"], len(c["only_log"])), ([], 2))
 
+    def test_an_older_move_is_collapsed_only_by_a_later_one_that_is_matched_or_collapsed(self):
+        a, b = self.mv(1, 2, T0), self.mv(1, 3, T0 + 600)
+        c = se.compare([], [a, b], now=T0 + 5000)                       # B has no feed move: B only_log, so A is not collapsed
+        self.assertEqual((c["only_log"], c["collapsed"]), ([("1", 2, T0), ("1", 3, T0 + 600)], []))
+        c2 = self.mv(1, 4, T0 + 1100)                                   # chain: A, B, C; the feed saw C only: B collapsed by C, A by B
+        c = se.compare([self.mv(1, 4, T0 + 1200)], [a, b, c2], now=T0 + 5000)
+        self.assertEqual((c["collapsed"], c["only_log"], c["matched"]), ([("1", 2, T0), ("1", 3, T0 + 600)], [], 1))
+        d = self.mv(1, 5, T0 + 2400)                                    # D is more than 20 minutes after A: A not collapsed
+        c = se.compare([self.mv(1, 5, T0 + 2400)], [a, d], now=T0 + 5000)
+        self.assertEqual((c["collapsed"], c["only_log"]), ([], [("1", 2, T0)]))
+
     def test_only_moves_from_the_dual_start_on_are_compared_on_both_sides(self):
         c = se.compare([self.mv(1, 2, T0 - 10)], [self.mv(2, 3, T0 - 5), self.mv(4, 5, T0)], now=T0 + 5000, start=T0)
         self.assertEqual((c["only_old"], c["only_log"]), ([], [("4", 5, T0)]))
