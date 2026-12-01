@@ -39,4 +39,22 @@ class Gate(unittest.TestCase):
         miss = self.checks_miss(row([["Bifrost CI", "success", 1], ["Scan", "success", 2]]))
         self.assertTrue(len(miss) == 1 and "no 'Tests passed' run" in miss[0], miss)
         self.assertEqual(self.checks_miss(row([["Tests passed", "success", 1]])), [])
+    def test_the_done_check_takes_bifrost_ci_for_tests_on_a_bifrost_row(self):
+        # the done-check path (donecheck_approve) reads checks.repo: a bifrost row's last 'Bifrost CI' is its Tests input, 'Scan' stays required
+        from unittest import mock
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+        signer = self.m.donecheck_names(None, 1)[0]   # the gate's own accepted marker name
+        with open(os.path.join(d, "1.md"), "w") as fh: fh.write("APPROVE-DONECHECK %s by %s\n" % (H8, signer))
+        def ok(runs, repo=None):
+            with mock.patch.object(self.m, "DONECHECK_DIR", d):
+                return self.m.donecheck_approve(1, HEAD, dict({"runs": runs}, **({"repo": repo} if repo else {})), 7)
+        # 1: bifrost row, Bifrost CI + Scan success: Tests counts as met
+        self.assertEqual(ok([["Bifrost CI", "success", 1], ["Scan", "success", 2]], BF), (True, signer))
+        # 2: the same row with Bifrost CI red: not met, and the reason names Tests
+        okr, why = ok([["Bifrost CI", "failure", 1], ["Scan", "success", 2]], BF)
+        self.assertFalse(okr); self.assertIn("Tests passed", why)
+        # 3: a clark row with only 'Bifrost CI' (and Scan): not met, unchanged
+        okr, why = ok([["Bifrost CI", "success", 1], ["Scan", "success", 2]])
+        self.assertFalse(okr); self.assertIn("Tests passed", why)
+        self.assertEqual(ok([["Tests passed", "success", 1], ["Scan", "success", 2]]), (True, signer))
 if __name__ == "__main__": unittest.main()
