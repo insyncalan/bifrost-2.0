@@ -359,6 +359,18 @@ class BadBeats(Base):
         finally:
             os.chdir(cwd)
 
+    def test_the_real_help_text_says_a_dry_run_is_not_write_free(self):
+        import contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), self.assertRaises(SystemExit) as cm:
+            heartbeat_tick.main(["--help"])
+        self.assertEqual(cm.exception.code, 0)
+        text = " ".join(buf.getvalue().split())
+        self.assertIn("NOT write-free", text)
+        self.assertIn("<FILE>.lock", text)
+        self.assertIn("its own beat", text)
+        self.assertIn("ANY job makes every job NOT CHECKED", text)
+
     def test_the_docstring_says_a_dry_run_is_not_write_free(self):
         self.assertIn("NOT write-free", heartbeat_tick.__doc__)
 

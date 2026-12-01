@@ -7,6 +7,7 @@
 Dry by default: the notes are only printed ("would send"). --live needs an injected sender, --outbox and --deadline; the tool installs no sender, so a run from the shell refuses --live (NOT CHECKED: no real sender exists in the repo).
 A non-blocking flock on <FILE>.lock (held = one line, exit 0); a file <FILE>.off switches the tick off (one line, exit 0).
 A dry run is NOT write-free: it creates <FILE>.lock and, when BIFROST_HEARTBEATS is set, appends its own beat (job heartbeat_tick); it writes no outbox row and sends nothing. A blank --file is refused (exit 1) before anything is created.
+One unreadable beat line for ANY job makes every job NOT CHECKED (exit 2, no missed note): fail-closed but wide; scoping it to the job's own line is a follow-up.
 Exit 0 nothing missed and nothing NOT CHECKED, 1 a missed beat, 2 anything NOT CHECKED or refused (2 wins over 1). --print-cron only prints, it installs and writes nothing."""
 import argparse
 import fcntl
@@ -35,7 +36,7 @@ def cron_lines(a):
 
 
 def main(argv=None, now=None, sender=None, out=print, jobs=None, unscheduled=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--file", required=True)
     ap.add_argument("--outbox")
     ap.add_argument("--deadline")
