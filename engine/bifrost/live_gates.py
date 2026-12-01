@@ -68,34 +68,37 @@ def _last(items, names, now):
 
 
 def _fold(text):
-    """PURE. The form a name is compared in: read_record.norm_name (NFKC, format characters removed, casefold) when the text is a plain login, else the same steps on any text (a name with an accent or a space stays comparable)."""
-    n = read_record.norm_name(text)
-    if n is not None:
-        return n
+    """PURE. The form a name is compared in, ONE path: NFKC (a fullwidth letter or parenthesis becomes its plain form), every format character (category Cf) removed, trimmed, casefolded."""
     t = unicodedata.normalize("NFKC", "".join(c for c in text if unicodedata.category(c) != "Cf"))
     return "".join(c for c in t if unicodedata.category(c) != "Cf").strip().casefold()
+
+
+def _cut(text):
+    """PURE. (whole, head) of the FOLDED text: head is the part before the first '(' (the role in parentheses is cut AFTER the fold, so a fullwidth parenthesis cuts too)."""
+    f = _fold(text)
+    return f, f.split("(", 1)[0].strip()
 
 
 _NOT_NAMES = frozenset(_fold(x) for x in RELAY_LOGINS + (NC,))
 
 
 def _usable(text):
-    """PURE. True when `text` (one owner or author entry) can be a person's NAME: a non-blank str that is not the NC marker and not a bot account login of RELAY_LOGINS, compared after _fold (NFKC, no format characters, casefold), as a whole AND before a '(' . A login (with or without a role in parentheses) or the text 'not checked' is never an owner or author name."""
+    """PURE. True when `text` (one owner or author entry) can be a person's NAME: a non-blank str that is not the NC marker and not a bot account login of RELAY_LOGINS, compared after _fold, as a whole AND before a '(' (cut after the fold). A login (with or without a role in parentheses) or the text 'not checked' is never an owner or author name."""
     if not isinstance(text, str) or not _fold(text):
         return False
-    return not any(_fold(t) in _NOT_NAMES for t in (text, text.split("(", 1)[0]))
+    return not any(t in _NOT_NAMES for t in _cut(text))
 
 
 def _names(owner):
-    """-> set of casefolded names of an owner given as a text, a 'Name (role)' text or a list of those; None when no name can be read. An entry that is not a usable name (_usable: blank, not a text, the NC text, a relay login) gives no name; a login or the NC text is never an owner/author name."""
+    """-> set of folded names of an owner given as a text, a 'Name (role)' text or a list of those; None when no name can be read. An entry that is not a usable name (_usable: blank, not a text, the NC text, a relay login) gives no name; a login or the NC text is never an owner/author name."""
     out = set()
     for o in (owner if isinstance(owner, (list, tuple)) else [owner]):
         if not _usable(o):
             continue
-        out.add(read_record.norm_name(o) or o.strip().casefold())
-        head = o.split("(", 1)[0].strip()
+        whole, head = _cut(o)
+        out.add(whole)
         if head:
-            out.add(read_record.norm_name(head) or head.casefold())
+            out.add(head)
     return out or None
 
 
