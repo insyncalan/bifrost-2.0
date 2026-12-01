@@ -239,8 +239,43 @@ class Tick(unittest.TestCase):
         fake = Fake(comments={7: [cm("reader-c", "CHANGES", at=AT - 10)]})      # an older CHANGES loses to the record APPROVE
         rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
         self.assertEqual(len(fake.labels()), 1)
-        fake = Fake(comments={7: [cm("reader-c", "CHANGES", at=AT + 5), cm("reader-d", "APPROVE", at=AT + 9)]})
-        self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 1)
+        fake = Fake(comments={7: [cm("reader-c", "CHANGES", at=AT + 5), cm("reader-d", "APPROVE", at=AT + 9)]})      # AP2: a comment APPROVE never re-opens a CHANGES (only a new read_record does)
+        self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 0)
+
+    def test_comment_user_as_plain_string_and_dict_both_block(self):
+        """(a) the Dum-E shape: user is a plain string login."""
+        for mk in (lambda c: dict(c, user=c["user"]["login"]), lambda c: c):
+            line = "READ 7 %s RETRACTED (reader-b, test)" % HEAD[:8]
+            for c in (cm("reader-c", "CHANGES"), cm("reader-b", line=line)):
+                fake = Fake(comments={7: [mk(c)]})
+                rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
+                self.assertIn("not_ready", rep["lines"][0])
+                self.assertEqual(fake.labels(), [])
+
+    def test_four_comments_with_three_shown_is_not_checked_with_counts(self):
+        """(b) real shape: count 4, last holds 3."""
+        cs = [dict(cm("reader-c", "CHANGES", at=AT - 10), user="reader-c")] * 3
+        reply = copy.deepcopy(samples.REAL_COMMENTS)
+        reply["detail"].update(count=4, last=cs)
+        fake = Fake(comments_reply=reply)
+        rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
+        self.assertIn("not_checked issue.comments.list: 4 comments, 3 shown", rep["lines"][0])
+        self.assertEqual((fake.labels(), rep["rc"]), ([], 2))
+        reply["detail"].update(count=3, complete=False)
+        rep, _ = self.go({"1": row(owner="owner-o")}, Fake(comments_reply=reply), live=True)
+        self.assertIn("3 comments, 3 shown (complete False)", rep["lines"][0])
+
+    def test_a_comment_approve_never_labels_without_a_read_record(self):
+        """(c) AP2: the APPROVE comes from the read_record only."""
+        r = row(owner="owner-o")
+        r.pop("read_record")
+        fake = Fake(comments={7: [cm("reader-d", "APPROVE")]})
+        rep, _ = self.go({"1": r}, fake, live=True)
+        self.assertIn("not_ready no read_record", rep["lines"][0])
+        self.assertEqual((fake.calls, fake.labels()), ([], []))
+        fake = Fake(comments={7: [cm("reader-d", "APPROVE", at=AT + 50)]})      # a newer comment APPROVE does not replace a record CHANGES
+        rep, _ = self.go({"1": row(owner="owner-o", read_record=rec(verdict="CHANGES"))}, fake, live=True)
+        self.assertEqual(fake.labels(), [])
 
     def test_a_retracted_read_does_not_label(self):
         line = "READ 7 %s RETRACTED (reader-b, test)" % HEAD[:8]

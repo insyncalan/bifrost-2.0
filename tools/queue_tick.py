@@ -126,15 +126,27 @@ def _checks(res, head):
 
 
 def _comments(res):
-    """PURE. (list of every issue-comment object, None) | (None, why). Every comment is kept (a RETRACTED line is not a READ line and must reach live_gates); a read not shown complete is not usable."""
+    """PURE. (list of comment objects, None) | (None, why). Every comment is kept except a READ APPROVE (a RETRACTED line is not a READ line and must reach live_gates); a read not shown complete is not usable and says 'N comments, M shown'. AP2 of the R2 row: the APPROVE comes from the row's read_record ONLY; a comment can block (CHANGES, RETRACTED) but never approve. The user of a comment is a plain string (the Dum-E shape) or {login}; a string becomes {login} for live_gates."""
     rd = gh_facts.detail_of(res)
     why = gh_facts.comments_why(res, rd)
     if why:
+        if isinstance(rd, dict) and isinstance(rd.get("last"), list) and isinstance(rd.get("count"), int) and not isinstance(rd.get("count"), bool):
+            why = "%d comments, %d shown (complete %s): %s" % (rd["count"], len(rd["last"]), rd.get("complete"), why)
         return None, why
     items = rd.get("last") if isinstance(rd, dict) else None
     if not isinstance(items, list):
         return None, "the comments layout is not readable"
-    return [c for c in items if isinstance(c, dict)], None
+    out = []
+    for c in items:
+        if not isinstance(c, dict):
+            continue
+        p = read_record.parse_read_line(c.get("body"))
+        if p is not None and p.get("verdict") == "APPROVE":
+            continue      # AP2: a comment APPROVE is not a read for the label
+        if isinstance(c.get("user"), str):
+            c = dict(c, user={"login": c["user"]})
+        out.append(c)
+    return out, None
 
 
 def _record_excluded(row, author, reader_rule):
