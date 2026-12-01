@@ -458,5 +458,18 @@ class CutAlert(Base):
         self.assertEqual(len(ok_calls), 1)
 
 
+class TheOutboxOnlySchema(unittest.TestCase):
+    """AP3 of row 1879: the notifier file has the outbox and no ticket table (ticket-named test; the other cases are in test_notifier_outbox_only.py)."""
+
+    def test_a_new_notifier_db_has_only_the_outbox(self):
+        with tempfile.TemporaryDirectory() as d:
+            con = notifier.open_outbox(os.path.join(d, "notifier.db"))
+            try:
+                names = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")}
+            finally:
+                con.close()
+        self.assertEqual(names, {"outbox"})
+
+
 if __name__ == "__main__":
     unittest.main()

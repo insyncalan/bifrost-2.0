@@ -143,5 +143,86 @@ class Line(unittest.TestCase):
         self.assertIsNone(qa_reads.by_eye_line("7", HEAD, [], "Builder")["line"])
 
 
+class LookAlike(unittest.TestCase):
+    def line(self, name): return "BYEYE 12 %s OK (%s, widths 1400 900)" % (H8, name)
+
+    def run_ok(self, name, owner="Owner-x", **kw):
+        return byeye.oks_of("7", facts([cm(1, self.line(name))], **kw), owner=owner)
+
+    def test_a_cyrillic_twin_of_the_author_or_the_owner_is_refused(self):
+        for name in ("B\u0443ilder", "Bu\u0456lder", "\u0412uilder"):          # Cyrillic у, і, В in 'Builder'
+            oks, notes = self.run_ok(name)
+            self.assertEqual(oks, [], name)
+            self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
+        oks, notes = self.run_ok("Own\u0435r-x")                                  # Cyrillic е in the owner's name
+        self.assertEqual(oks, [])
+        self.assertTrue(any("REFUSED" in n for n in notes), notes)
+        oks, notes = self.run_ok("\u0440\u0430\u0440\u0430")                    # a whole-Cyrillic name is not a login (the READ name rule): refused
+        self.assertEqual(oks, [])
+        self.assertTrue(any("REFUSED" in n for n in notes), notes)
+
+    def test_a_name_in_two_scripts_is_refused_even_when_nobody_matches(self):
+        oks, notes = self.run_ok("Loo\u043aer")                                   # Latin with one Cyrillic к
+        self.assertEqual(oks, [])
+        self.assertTrue(any("REFUSED" in n for n in notes), notes)
+
+    def test_ap4_a_phrase_a_marker_or_a_bot_suffix_is_no_login_and_no_ok(self):
+        for name in ("nobody looked", "not checked", "NOT CHECKED", "no one looked", "dume[bot]", "Dume[bot]", "Alpha Bravo", "unchecked", "notchecked"):
+            oks, notes = self.run_ok(name)
+            self.assertEqual(oks, [], name)
+            self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
+
+    def test_ap4_the_looker_name_goes_through_clean_name_like_a_read_reader(self):
+        for name in ("Alp\u00e9ha", "Alpha_x", "Alpha.x"):                        # accent, underscore, dot: not a GitHub login
+            self.assertIsNone(read_record.clean_name(name), name)
+            self.assertEqual(self.run_ok(name)[0], [], name)
+        for name in ("Alpha", "Alpha-2", "alpha"):
+            self.assertEqual(len(self.run_ok(name)[0]), 1, name)
+
+    def test_nobody_is_no_looker(self):
+        for name in ("nobody", "Nobody", "no one", "None", "n/a", "NOBODY", "n\u043ebody", "unknown", "someone"):
+            oks, notes = self.run_ok(name)
+            self.assertEqual(oks, [], name)
+            self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
+
+    def test_no_owner_given_is_not_checked_never_a_pass(self):
+        f = facts([cm(1, self.line("Looker"))])
+        oks, notes = byeye.oks_of("7", f)                                          # owner left out
+        self.assertEqual(oks, [])
+        self.assertTrue(any("NOT CHECKED" in n and "owner" in n for n in notes), notes)
+        for bad in (None, "", 5):
+            oks, notes = byeye.oks_of("7", f, owner=bad)
+            self.assertEqual(oks, [], repr(bad))
+            self.assertTrue(any("NOT CHECKED" in n for n in notes), (bad, notes))
+        self.assertEqual(len(byeye.oks_of("7", f, owner="Owner-x")[0]), 1)       # a readable owner who is not the looker: a pass
+
+    def test_an_accented_or_small_cap_twin_is_refused_as_looker(self):
+        for name, kw, owner in (("B\u00f3b", {}, "Bob"), ("B\u00f6b", {}, "Bob"), ("Bo\u0301b", {}, "Bob"), ("\u0299ob", {}, "Bob"),
+                                ("Alic\u00e9", dict(pr_author="Alice"), "Owner-x"), ("alice[bot]", dict(pr_author="Alice"), "Owner-x")):
+            oks, notes = byeye.oks_of("7", facts([cm(1, self.line(name))], **kw), owner=owner)
+            self.assertEqual(oks, [], name)
+            self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
+
+    def test_a_list_author_or_owner_refuses_a_twin_of_every_name_in_it(self):
+        for kw, owner in ((dict(pr_author="Alpha and Bravo"), "Owner-x"), (dict(), "Alpha, Bravo")):
+            for name in ("Bravo", "Br\u0430vo", "Br\u00e1vo"):          # plain, Cyrillic а, accented
+                oks, notes = byeye.oks_of("7", facts([cm(1, self.line(name))], **kw), owner=owner)
+                self.assertEqual(oks, [], (kw, owner, name))
+                self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
+
+    def test_a_relay_login_is_never_the_looker(self):
+        for name in ("dume", "Dume", "insyncalan"):
+            oks, notes = self.run_ok(name)
+            self.assertEqual(oks, [], name)
+            self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
+
+    def test_a_digit_swap_passes_as_the_named_limit(self):
+        oks, _ = byeye.oks_of("7", facts([cm(1, self.line("b0b"))]), owner="Bob")
+        self.assertEqual(len(oks), 1)
+
+    def test_a_plain_looker_is_still_kept(self):
+        oks, _ = self.run_ok("Looker-x")
+        self.assertEqual([o["reader"] for o in oks], ["Looker-x"])
+
 if __name__ == "__main__":
     unittest.main()
