@@ -422,7 +422,7 @@ class Tick(unittest.TestCase):
         self.assertEqual(labels("READ 7 %s CHANGES (Reader-B)" % HEAD[:8]), 1)
 
     def test_a_changes_naming_no_head_blocks_when_newer_than_the_approve(self):
-        """Round 8 (Jarvis 18:14): 'READ <PR> CHANGES text' (no sha8) blocks; older does not; another PR does not; an APPROVE without a head never counts."""
+        """Round 8 (Jarvis 18:14): 'READ <PR> CHANGES text' (no sha8) blocks when newer than the approve; an older one blocks too unless it is by the record's own reader (row 1894 AP2); another PR does not; an APPROVE without a head never counts."""
         nohead = lambda mk, **k: dict(mk(**k), body="READ 7 CHANGES not the right fix")
         for name, mk in self.SIGNERS.items():
             fake = Fake(comments={7: [nohead(mk, at=AT + 10)]})
