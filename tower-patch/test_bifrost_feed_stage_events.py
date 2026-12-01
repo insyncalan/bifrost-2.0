@@ -1,6 +1,6 @@
 """bifrost_feed_stage_events.patch (row 1879 AP5, AP6, AP8, AP9, AP10) against the LIVE copy fixtures/../handover (sha below, from bifrost branch jarvis-live-feed-01-12, 01-12).
 Two kinds of test: (1) the patch applies with plain `patch -p1`, compiles and reverses to the live bytes; (2) the PATCHED text of the two blocks it changes (the top block that reads the mode and the log, and the persist block) is run as it stands in the patched file, with real stage_events.py and a fake log, in a temp folder. LIMIT: the whole feed script is NOT run here (it needs ~/wo modules stage7, ledger_read, stage_hist, the gh data and a tower); the glue between the two blocks and the 2.0 recent_moves line (a 3-line text hunk) is NOT CHECKED beyond compiling."""
-import datetime, hashlib, json, os, py_compile, shutil, subprocess, sys, tempfile, types, unittest
+import textwrap, datetime, hashlib, json, os, py_compile, shutil, subprocess, sys, tempfile, types, unittest
 HERE = os.path.dirname(os.path.abspath(__file__)); PATCH = os.path.join(HERE, "bifrost_feed_stage_events.patch"); LIVE = os.path.join(HERE, "fixtures", "bifrost_feed.live-01-12.py")
 ENGINE = os.path.join(HERE, "..", "engine", "bifrost"); sys.path.insert(0, ENGINE)
 import stage_events as se
@@ -120,6 +120,19 @@ class Blocks(unittest.TestCase):
         self.persist_run("dual", evs, now=T0 + 5000)                                         # 20 minutes passed, still no feed move for row 9: a difference
         c = json.load(open(self.ST + "/stage_events_compare.json"))
         self.assertEqual((c["diffs"], c["only_log"], len(c["daily"]), c["pending"]), (1, [["9", 4, T0]], 2, []))      # the same day is replaced, not added
+
+    def test_log_mode_gives_the_board_display_stages_and_drops_a_move_inside_one_display_stage(self):
+        KV_MAP = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 3, 6: 4, 7: 5, 8: 6}      # the live map (feed line 319)
+        evs = [ev("1", None, 0, 1, T0), ev("1", 0, 3, 2, T0 + 1), ev("1", 3, 4, 3, T0 + 2), ev("1", 4, 6, 4, T0 + 3), ev("2", 1, 99, 5, T0 + 4)]
+        ns = dict(SE_MODE="log", SE_LOG_MOVES=[se.movement_of(e) for e in evs], _mv=["kv history"], feed={}, KV_MAP=KV_MAP, stage_events=se)
+        exec(textwrap.dedent(self.mv), ns)
+        self.assertEqual([(m["from"], m["to"]) for m in ns["_mv"]], [(None, 0), (0, 3), (3, 4)])      # KV 3 to 4 is no move; an unknown stage is left out
+        ns = dict(SE_MODE="log", SE_LOG_MOVES=None, _mv=["kv history"], feed={}, KV_MAP=KV_MAP, stage_events=se)
+        exec(textwrap.dedent(self.mv), ns)
+        self.assertEqual((ns["_mv"], ns["feed"]["not_checked"]), (["kv history"], ["stage moves not checked"]))        # unreadable: the KV-history moves stay and the feed says so
+        ns = dict(SE_MODE="dual", SE_LOG_MOVES=[], _mv=["kv history"], feed={}, KV_MAP=KV_MAP, stage_events=se)
+        exec(textwrap.dedent(self.mv), ns)
+        self.assertEqual((ns["_mv"], ns["feed"]), (["kv history"], {}))                           # dual mode does not touch the 2.0 moves
 
     def test_flag_back_to_file_restores_the_old_path_and_touches_no_log(self):
         self.persist_run("file", None, moves=[{"t": 1, "row": 1, "to": 2, "from": 1}])
