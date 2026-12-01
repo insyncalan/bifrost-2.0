@@ -115,7 +115,7 @@ class Gate(unittest.TestCase):
 
 
 class Patch(unittest.TestCase):
-    BASE, PATCH = ("..", "..", "tower-ref", "ledger_guard.py"), "stage7_read_record.patch"      # PatchCombined: the live-01-12 fixture and the combined patch
+    BASE, PATCH = ("..", "..", "tower-ref", "ledger_guard.py"), "stage7_read_record.patch"      # PatchCombined: the live-01-12-41a07ef8 fixture and the combined patch
 
     @classmethod
     def setUpClass(c):
@@ -198,8 +198,8 @@ class Patch(unittest.TestCase):
 
 
 class PatchCombined(Patch):
-    """the same tests against the combined patch (row 1878) applied to the live-01-12 fixture."""
-    BASE, PATCH = ("..", "..", "tower-patch", "fixtures", "ledger_guard.live-01-12.py"), "ledger_guard_read_record_and_numbering.patch"
+    """the same tests against the combined patch (row 1878) applied to the live-01-12-41a07ef8 fixture."""
+    BASE, PATCH = ("..", "..", "tower-patch", "fixtures", "ledger_guard.live-01-12-41a07ef8.py"), "ledger_guard_read_record_and_numbering.patch"
 
 
 class Comments(unittest.TestCase):
