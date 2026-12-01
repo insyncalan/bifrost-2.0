@@ -197,6 +197,11 @@ def dedupe_owed(items):
     return out
 
 
+def is_refusal(err):
+    """True for an explicit refusal of the write (nothing was written): a NotChecked (plan or compare-and-set refusal) or the store's stale-revision error (wrong last sequence). Any other error may be a lost reply."""
+    return isinstance(err, kv_ledger.NotChecked) or "wrong last sequence" in str(err).lower() or "wronglast" in type(err).__name__.lower()
+
+
 def kv_writer(kvl, send_path, counts, tickets=None):
     """The live writer of drive_release on the KV. event RELEASE_CHECK_PASSED: read the row ONCE (row, rev); it must still be Merged (engine 5) with the merge sha the in-tag check used (tickets), then ONE guarded kvl.move to Released compare-and-set on that revision.
     After the move the three requests of that ticket (board release, board status, issue close) are appended to the send file; if that append fails they go to counts["owed"] (sendable at once) and the ticket is not in counts["req_sent"].
@@ -219,21 +224,30 @@ def kv_writer(kvl, send_path, counts, tickets=None):
         """The move write raised. A refusal before any write (NotChecked) leaves the row alone. Any other error may be a lost reply after the write landed: re-read the row.
         Stage 6 with the same merge sha = applied, reply lost (counted as released by this tool). Still Merged = not applied (no longer tried). Re-read failed = unknown: the tag's publish is kept owed."""
         t, tag = str(item["ticket"]), ev["tag"]
-        if isinstance(err, kv_ledger.NotChecked):
-            return False
+        refused = is_refusal(err)      # an explicit refusal: the write did NOT land, whatever the row looks like now
+
+        def untry():
+            counts["ttried"].get(tag, set()).discard(t)
+            if counts.get("persist"):
+                counts["persist"]()
         try:
             got2 = kvl.get(item["ticket"])
         except Exception:      # noqa: BLE001
-            counts["unknown_tags"].add(tag)
+            if refused:
+                untry()
+                return False
+            counts["unknown_tags"].add(tag)      # tried stays recorded: a rerun that finds the row Released credits it
             counts["lost_nc"] = counts.get("lost_nc", []) + ["NOT CHECKED: ticket %s: move reply lost and the row could not be re-read: publish kept owed" % t]
+            counts["blocked_items"].extend({**r, "blocked": True} for r in request_items(t, tag))
             return False
         gh = kv_ledger.field_of(got2[0], "gh_state") if got2 else None
-        if got2 is not None and kv_ledger.engine_view(got2[0])[0] == 6 and isinstance(gh, dict) and gh.get("merge_sha") == want_sha:
+        at6 = got2 is not None and kv_ledger.engine_view(got2[0])[0] == 6 and isinstance(gh, dict) and gh.get("merge_sha") == want_sha
+        if at6 and not refused:
             counts["moved_lost"].append((t, tag, "applied, reply lost"))
             return True
-        counts["ttried"].get(tag, set()).discard(t)
-        if counts.get("persist"):
-            counts["persist"]()
+        untry()
+        if at6:
+            counts["lost_nc"] = counts.get("lost_nc", []) + ["NOT CHECKED: ticket %s: released by another writer, not by this tool: no publish, no requests for it" % t]
         return False
 
     def move_event(item, ev):
@@ -256,6 +270,9 @@ def kv_writer(kvl, send_path, counts, tickets=None):
                 raise
             res = {"applied": True}
         if not res["applied"]:
+            counts["ttried"].get(ev["tag"], set()).discard(str(item["ticket"]))
+            if counts.get("persist"):
+                counts["persist"]()
             raise RuntimeError("the move was not applied")
         counts["moves"] += 1
         counts["rtags"].setdefault(ev["tag"], set()).add(str(item["ticket"]))
@@ -430,6 +447,12 @@ def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=(), rsent=(), rtag
                         counts["rtags"].setdefault(tg, set()).add(str(t))
                         counts["moved_lost"].append((str(t), tg, "applied, reply lost"))
                         ts.discard(t)
+                        new = request_items(str(t), tg) if ("request", str(t), tg) not in rsent else []
+                        if ("publish", tg) not in decided:
+                            new.append({"kind": "publish", "tag": tg})
+                            if tg == c.get("tag") and c.get("macos") != "pass":
+                                new.append({"kind": "filing", "tag": tg, "macos": c.get("macos") or "not run", "board_release": release_driver.BOARD_RELEASE, "release": "none"})
+                        owed = dedupe_owed(list(owed) + [{**x, "blocked": True} for x in new])
         owed_left = []
         if a.apply:
             decided, rsent = set(decided), set(rsent)

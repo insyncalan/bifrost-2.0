@@ -681,11 +681,101 @@ class Decides(Base):
         self.seed(owed=[{"kind": "publish", "tag": TAG, "blocked": True}], tried={"v9.9.9": ["1"]})
         self.apply()
         self.assertEqual(self.publish_lines(), 0)
-        self.assertEqual(len(self.owed_publish()), 1)
+        self.assertIn(TAG, [x["tag"] for x in self.owed_publish()])      # the tried ticket of another tag is credited to THAT tag only
         self.seed(owed=[{"kind": "publish", "tag": TAG, "blocked": True}], tried={TAG: ["2"]})
         self.reopen()
         self.apply()
         self.assertEqual(self.publish_lines(), 0)
+
+    def killed_after_the_write(self):
+        real = self.guard.write
+
+        async def write(b, key, new, **kw):
+            await real(b, key, new, **kw)
+            raise KeyboardInterrupt()
+        self.guard.write = write
+
+    def test_a_lost_reply_and_a_failed_reread_keeps_publish_and_requests_owed_and_sends_both_once(self):
+        kvl = self.kvl({"1": row(7)})
+        self.lose_reply()
+        real, calls = kvl.get, []
+
+        def get(t):
+            calls.append(t)
+            if len(calls) >= 3:
+                raise kv_ledger.NotChecked("NOT CHECKED: read of ticket 1 failed: X")
+            return real(t)
+        with mock.patch.object(kvl, "get", get):
+            self.apply()
+        self.assertEqual((self.publish_lines(), self.requests()), (0, []))
+        with open(self.state) as f:
+            owed = json.load(f)["owed"]
+        self.assertEqual(sorted(x["kind"] for x in owed), ["publish", "request", "request", "request"])
+        for _ in range(3):
+            self.reopen()
+            self.apply()
+        self.assertEqual(self.publish_lines(), 1)
+        self.assertEqual(len(self.requests()), 3)
+
+    def test_a_process_killed_after_an_applied_move_is_credited_on_rerun_and_sends_once(self):
+        self.kvl({"1": row(7)})
+        self.killed_after_the_write()
+        with self.assertRaises(KeyboardInterrupt):
+            self.apply()
+        self.assertEqual(self.stages(), {"1": 8})
+        with open(self.state) as f:
+            st = json.load(f)
+        self.assertEqual((st["tried"], st.get("owed"), st.get("moved")), ({TAG: ["1"]}, None, None))
+        self.assertEqual((self.publish_lines(), self.requests()), (0, []))
+        for _ in range(3):
+            self.reopen()
+            self.guard.write = type(self.guard).write.__get__(self.guard)
+            self.apply()
+        self.assertEqual(self.publish_lines(), 1)
+        self.assertEqual(len(self.requests()), 3)
+        with open(self.state) as f:
+            st = json.load(f)
+        self.assertEqual((st["released_tags"], st["tried"], st["owed"]), ({TAG: ["1"]}, {}, []))
+
+    def refuse_then_foreign_release(self):
+        """the row is released by another writer between the read and the write: the compare-and-set refuses"""
+        kvl = self.kvl({"1": row(7)})
+        real = kvl.get
+        n = []
+
+        def get(t):
+            r = real(t)
+            n.append(1)
+            if len(n) == 1:      # the writer's read; then another writer releases the row before the move
+                self.bucket.rows["1"] = {**r[0], "stage": 8}
+                self.bucket.rev += 1
+            return r
+        with mock.patch.object(kvl, "get", get):
+            return self.apply()
+
+    def test_a_refused_cas_released_by_another_writer_is_not_ours_no_publish_no_requests(self):
+        rc, out, err = self.refuse_then_foreign_release()
+        self.assertEqual((self.publish_lines(), self.requests(), self.guard.writes), (0, [], []))
+        self.assertEqual(rc, 2)
+        self.assertTrue(any("released by another writer" in x for x in out), out)
+        with open(self.state) as f:
+            st = json.load(f)
+        self.assertEqual((st.get("released_tags"), st["tried"]), ({}, {}))
+
+    def test_a_refusal_clears_tried_so_a_later_foreign_release_is_not_ours(self):
+        kvl = self.kvl({"1": row(7)})
+
+        async def write(b, key, new, **kw):
+            raise RuntimeError("wrong last sequence")
+        self.guard.write = write
+        self.apply()
+        with open(self.state) as f:
+            self.assertEqual(json.load(f)["tried"], {})
+        self.bucket.rows["1"] = row(8)      # another writer releases it later
+        for _ in range(2):
+            self.reopen()
+            self.apply()
+        self.assertEqual((self.publish_lines(), self.requests()), (0, []))
 
     def test_move_with_if_rev_refuses_a_changed_revision(self):
         kvl = self.kvl({"1": row(7)})
