@@ -367,9 +367,9 @@ def check_slot(state, now, slot_alert=None, out=print, cut_file=None):
         if not name.startswith("started."):
             continue
         old = name[len("started."):]
-        if os.path.exists(os.path.join(state, "done." + old)) or os.path.exists(os.path.join(state, "killed." + old)) or slot_of_text(cut_when) == old or pid_alive(read_line(os.path.join(state, name))):
+        if os.path.exists(os.path.join(state, "done." + old)) or os.path.exists(os.path.join(state, "killed." + old)) or pid_alive(read_line(os.path.join(state, name))):
             continue
-        res = alert_once_per_slot(state, old, "killed", "the cut slot %s started but never finished: no result marker, no cut file, and the process of that run (the pid in started.%s) is gone (a killed run?)" % (old, old), slot_alert)
+        res = alert_once_per_slot(state, old, "killed", "the cut slot %s started but never finished: no end marker of that run, and the process of that run (the pid in started.%s) is gone (a killed run?)" % (old, old), slot_alert)
         out("CUT SLOT %s: STARTED, NEVER FINISHED; alert=%s" % (old, res))
     for name in sorted(os.listdir(state)):                                  # every earlier failed slot is retried on every check until a send works
         if not name.startswith("missed-failed.") or name == "missed-failed." + slot:

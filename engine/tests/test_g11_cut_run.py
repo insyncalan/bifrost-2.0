@@ -794,6 +794,26 @@ class Runner(unittest.TestCase):
         cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(minute=40), out=self.lines.append, slot_alert=lambda w, s, k: sent.append((k, s)) or {"status": "sent"})
         self.assertEqual(sent, [("killed", "2026-12-02-00")])
 
+    def test_a_killed_rerun_of_a_slot_with_a_cut_file_is_alerted_once_and_a_finished_rerun_is_not(self):
+        self.touch("cut.apply")
+        kw = dict(reader=Reader([wf("Tests")]), out=self.lines.append, slot_alert=self.slot_alert, sleep=self.clock.sleep, clock=self.clock.now)
+        cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), now=NOW, **kw)
+        self.assertTrue(os.path.isfile(os.path.join(self.state, "cut.json")))                            # run 1 finished: cut file in the slot, done marker
+        cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), now=NOW.replace(minute=20), **kw)    # run 2 of the same slot finishes: nothing to alert
+        sent = []
+        chk = lambda m: cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(minute=m), out=self.lines.append, slot_alert=lambda w, s, k: sent.append((k, s)) or {"status": "sent"})
+        chk(25)
+        self.assertEqual(sent, [])
+
+        def killed(argv):
+            raise RuntimeError("killed")
+        with self.assertRaises(RuntimeError):
+            cut_run.main(["--state", self.state], run=killed, now=NOW.replace(minute=30), **kw)          # run 3 of the same slot is killed
+        self.touch("started.2026-12-02-00", str(self.dead_pid()))
+        chk(40)
+        chk(50)
+        self.assertEqual(sent, [("killed", "2026-12-02-00")])                                            # once, not twice
+
     def apply_run(self, runs, reader=None):
         alerts = []
         rc = cut_run.main(["--state", self.state, "--poll", "300", "--wait", "900"], run=run_of(0, CUT_TXT), reader=reader or Reader(runs), now=NOW, out=self.lines.append,
