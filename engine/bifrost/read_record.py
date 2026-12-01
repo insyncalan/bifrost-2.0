@@ -73,6 +73,18 @@ def parse_read_line(text):
     return dict(pr=m.group(1), sha8=m.group(2), verdict=m.group(3), by=by or None)
 
 
+BYEYE = re.compile(r"^BYEYE (\d+) ([0-9a-f]{8}) OK \(([^,;()\n]+), widths 1400 900\)[ \t]*$")
+
+
+def parse_byeye_line(text):
+    """PURE. {pr, sha8, by} from the FIRST line of text, or None when it is not a BYEYE line (anchored at the start, exactly `OK (<Name>, widths 1400 900)`: another width list or verdict is no match)."""
+    if not isinstance(text, str):
+        return None
+    m = BYEYE.match(text.strip().split("\n", 1)[0].rstrip())
+    by = fold_text(m.group(3)) if m else ""      # fold_text also drops zero-width and other format characters, and str.strip drops a no-break space: a name that is only those is no name
+    return {"pr": m.group(1), "sha8": m.group(2), "by": by} if by else None
+
+
 def at_value(at):
     """PURE. at as a finite float (number or ISO text), or None when not readable."""
     if isinstance(at, bool):
