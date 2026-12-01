@@ -137,7 +137,12 @@ class Apply(Base):
         rc = self.go(self.rows, "--apply", "--state", st, gather=read, verify=good, events=self.ev)
         self.assertEqual(rc, 2)                                                                # the log item is not allowed: NOT CHECKED
         self.assertEqual(sorted(c[0] for c in self.kv.guard.calls), ["1", "2"])                # one guard call per allowed write
-        self.assertEqual(self.kv.guard.calls[0][2]["mode"], "update")
+        key, new, kw = self.kv.guard.calls[0]
+        self.assertEqual((kw["mode"], kw["last"], kw["old"], kw["by"], kw["cmd"]), ("update", 1, self.rows["1"], "sweep-tick", "sweep-tick 1:0:baseline"))
+        self.assertEqual(new, {**self.rows["1"], "sweep": {"kind": "act", "name": "baseline", "hour": 0}})      # only the one marker field differs
+        self.assertIsNot(new, self.rows["1"])
+        self.assertNotIn("sweep", self.rows["1"])
+        self.assertFalse(any("log:" in k or "fail" in k for k in json.loads(Path(st).read_text())))          # the log and fail items are not written
         self.assertTrue(any("not an allowed write" in ln for ln in self.lines))
         self.assertIn("shadow=False", self.lines[-1])
         self.assertEqual(sorted(json.loads(Path(st).read_text())), ["1:0:baseline", "2:0:baseline"])
@@ -166,6 +171,19 @@ class Apply(Base):
             self.assertIn("sweep tick: kill switch set, dry", self.lines)
             self.assertIn("shadow=True", self.lines[-1])
             self.assertEqual((rc, self.kv.guard.calls), (0, []))
+
+
+    def test_kill_switch_is_read_first_so_no_state_file_is_created(self):
+        st = os.path.join(self.sd, "new-state.json")
+        Path(self.sd, "sweep-tick.off").write_text("")
+        rc = self.go(self.rows, "--apply", "--state", st, gather=read, verify=good, events=self.ev)
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(st))
+        self.assertEqual(self.kv.guard.calls, [])
+        self.lines.clear()
+        self.assertEqual(self.go(self.rows, "--apply", gather=read, verify=good, events=self.ev), 0)      # kill switch before the --state check
+        self.assertIn("sweep tick: kill switch set, dry", self.lines)
+        self.assertEqual(sorted(os.listdir(self.sd)), ["sweep-tick.lock", "sweep-tick.off"])             # the lock file is made by flock
 
 
 class Lock(Base):
@@ -241,6 +259,27 @@ class Exit(Base):
         self.assertEqual(self.go({}, "--apply", "--state", bad), 1)
         self.assertEqual(self.go({}, "--apply"), 2)
         self.assertTrue(any(ln.startswith("REFUSED: --state-dir") for ln in self.lines))
+
+    def test_a_state_dir_that_cannot_be_written_is_not_checked_exit_2_not_a_traceback(self):
+        f = os.path.join(self.sd, "afile")
+        Path(f).write_text("")
+        self.assertEqual(sweep_tick.main(["--state-dir", f], out=self.lines.append), 1)             # a file is not a folder: REFUSED
+        ro = os.path.join(self.sd, "ro")
+        os.mkdir(ro)
+        os.chmod(ro, 0o500)
+        self.addCleanup(os.chmod, ro, 0o700)
+        if os.access(ro, os.W_OK):
+            self.skipTest("the process can write a read-only dir (root)")
+        opened = []
+        self.lines.clear()
+        rc = sweep_tick.main(["--state-dir", ro], opener=lambda by: opened.append(by), out=self.lines.append)
+        self.assertEqual((rc, opened), (2, []))
+        self.assertTrue(self.lines[0].startswith("NOT CHECKED: cannot take the lock in"), self.lines)
+        self.lines.clear()
+        st = os.path.join(ro, "s.json")
+        self.assertEqual(sweep_tick.main(["--state-dir", self.sd, "--apply", "--state", st], opener=lambda by: opened.append(by), out=self.lines.append), 2)
+        self.assertTrue(self.lines[0].startswith("NOT CHECKED: --state"), self.lines)
+        self.assertEqual(opened, [])
 
     def test_unreachable_kv_is_exit_2_with_no_fallback(self):
         rc = sweep_tick.main(["--state-dir", self.sd], opener=lambda by: None, out=self.lines.append)

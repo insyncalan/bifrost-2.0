@@ -11,7 +11,9 @@
    `sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True`
 5. A gather or verify that raises is listed `NOT CHECKED: ticket T: ... raised ...`; that ticket is skipped, the next is still swept.
 
-Every gather and every verify returns "not read" today (each reader is its own row), and the KV row has no event log, so the stage clocks of stages 1 to 5 are missing: those tickets are NOT CHECKED, never a pass. Only stage 0 counts, from `entered`.
+**Release 1: every stage is NOT CHECKED.** The KV row has no event log and the command line has no event source, so the stage clocks of stages 1 to 5 are missing. Stage 0 would count from the row field `entered`, but no tool writes `entered`, so stage 0 is NOT CHECKED too. Every gather and every verify also returns "not read" (each reader is its own row). The shadow output lists them; nothing is ever a pass.
+
+Even a dry run creates `sweep-tick.lock` in the state dir (a local file made by flock). A state dir the run cannot write is `NOT CHECKED: cannot take the lock ...`, exit 2.
 
 ## State folder (`--state-dir`, must exist)
 
@@ -45,7 +47,9 @@ Typed by a person into the crontab, never printed by the tool:
 
     python3 tools/sweep_tick.py --state-dir STATE --apply --state STATE/sweep-state.json >> LOGS/sweep-tick.out 2>&1
 
-`--apply` without `--state` prints `NOT CHECKED: --apply needs --state`, exit 2, nothing written. Every write goes through `guard.write` of the one opened ledger, once per key. The set of writes allowed is `ALLOWED` in the tool and ships EMPTY: any item it does not cover (and every `fail` item) is listed NOT CHECKED and not written. Filling it is a decision for a person, with the row field the write sets. Roll back: create `STATE/sweep-tick.off`, or remove the line.
+The kill switch is read first: with it set no state file is read or created and no write happens (the lock file is still created). `--apply` without `--state` prints `NOT CHECKED: --apply needs --state`, exit 2, nothing written. **FIELD NOT RULED (invented default; ALLOWED ships EMPTY so nothing is written): needs a ruling and an owner.** The row field `sweep` that an allowed write would set has no other user and holds one marker per ticket.
+
+Every write goes through `guard.write` of the one opened ledger, once per key. The set of writes allowed is `ALLOWED` in the tool and ships EMPTY: any item it does not cover (and every `fail` item) is listed NOT CHECKED and not written. Filling it is a decision for a person, with the row field the write sets. Roll back: create `STATE/sweep-tick.off`, or remove the line.
 
 ## Exit codes
 
@@ -57,4 +61,4 @@ Typed by a person into the crontab, never printed by the tool:
 
 ## NOT CHECKED
 
-The live KV, the tower crontab and timezone, a tower sweep already doing the job, the event source for the stage clocks, the row field that holds the stage 0 entry time (`entered` is assumed), and every gather and verify reader.
+The live KV, the tower crontab and timezone, a tower sweep already doing the job, the event source for the stage clocks, the row field that holds the stage 0 entry time (`entered` is assumed and nothing writes it), and every gather and verify reader.

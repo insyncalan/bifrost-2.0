@@ -6,10 +6,12 @@
 
 DRY (shadow) by default: run(live=False), no writer, nothing written; one line per ticket and a last line
     sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True
-A fact this tool cannot read is None and is listed NOT CHECKED, never a pass: the KV row has no event log, so the stage clocks of stages 1 to 5 are NOT CHECKED; only stage 0 counts, from the row field `entered` when it is a whole number. Every gather and verify here returns None until a reader exists (each is its own row).
+A fact this tool cannot read is None and is listed NOT CHECKED, never a pass: the KV row has no event log, so the stage clocks of stages 1 to 5 are NOT CHECKED; only stage 0 could count, from the row field `entered` when it is a whole number, but no tool writes `entered`, so in release 1 EVERY stage is NOT CHECKED. Every gather and verify here returns None until a reader exists (each is its own row).
 The rework row is made "4R" from sub_state; a row with a truthy closed_by_hand is skipped by the runner. A gather or verify that raises skips that ticket only. `events` ({ticket: [{event, ts}]}) is the one place a stage clock can come from; the command line has no events source yet, so main gets none.
 LIVE needs --apply AND --state FILE (a json file of the keys already written). Writes go only through guard.write of the one opened ledger, once per key ticket:hour:kind:value; ALLOWED lists the writes that may happen, an item it does not cover is listed NOT CHECKED and not written (ALLOWED ships empty).
-KILL SWITCH: the file STATE/sweep-tick.off or the env BIFROST_SWEEP_OFF=1 forces dry for that run even with --apply.
+KILL SWITCH: the file STATE/sweep-tick.off or the env BIFROST_SWEEP_OFF=1 forces dry for that run even with --apply; it is read FIRST, so with it set no --state file is read or created (the lock file is still created by flock).
+FIELD NOT RULED: the row field `sweep` that an allowed write sets is an invented default (one marker per ticket); ALLOWED ships EMPTY so nothing is written; it needs a ruling and an owner.
+Even a dry run creates STATE/sweep-tick.lock (a local file). A state dir the run cannot write is NOT CHECKED, exit 2.
 LOCK: a non-blocking flock on STATE/sweep-tick.lock; a held lock = one line, exit 0, the KV is not opened.
 Exit 0 = swept (or lock held, or nothing in scope), 1 = REFUSED before anything ran (bad arguments, --state-dir not a folder, --state not a json object), 2 = anything NOT CHECKED (KV not reachable, an unread gather, a missing clock, a failed write). No fallback store: an unreachable KV is exit 2.
 --print-cron prints two lines and writes nothing; the line never carries --apply or --state.
@@ -142,7 +144,11 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     if not os.path.isdir(sd):
         out("REFUSED: --state-dir %s is not a folder" % sd)
         return 1
-    if a.state is not None:
+    kill = a.apply and (os.path.exists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1")
+    if a.apply and not kill:      # the kill switch is read first: with it set no state file is read or created
+        if a.state is None:
+            out("NOT CHECKED: --apply needs --state")
+            return 2
         try:
             with open(a.state) as f:
                 ok = isinstance(json.load(f), dict)
@@ -153,30 +159,31 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
         if ok is False:
             out("REFUSED: --state %s is not a json object file" % a.state)
             return 1
-        if ok is None and a.apply:
-            if not os.path.isdir(os.path.dirname(os.path.abspath(a.state))):
-                out("REFUSED: --state %s is not in a folder" % a.state)
-                return 1
-            with open(a.state, "w") as f:
-                f.write("{}")
-    if a.apply and a.state is None:
-        out("NOT CHECKED: --apply needs --state")
+        if ok is None:
+            try:
+                with open(a.state, "w") as f:
+                    f.write("{}")
+            except OSError as e:
+                out("NOT CHECKED: --state %s cannot be created: %s" % (a.state, type(e).__name__))
+                return 2
+    try:
+        lk = lock(sd)
+    except OSError as e:
+        out("NOT CHECKED: cannot take the lock in %s: %s (nothing done)" % (sd, type(e).__name__))
         return 2
-    lk = lock(sd)
     if lk is None:
         out("sweep-tick busy: another run holds the lock, nothing done")
         return 0
     try:
-        return _run(a, opener, gather, verify, now, out, env, events)
+        return _run(a, kill, opener, gather, verify, now, out, events)
     finally:
         lk.close()
 
 
-def _run(a, opener, gather, verify, now, out, env, events):
-    live = a.apply
-    if live and (os.path.exists(os.path.join(a.state_dir, "sweep-tick.off")) or env.get(KILL_ENV) == "1"):
+def _run(a, kill, opener, gather, verify, now, out, events):
+    live = a.apply and not kill
+    if kill:
         out("sweep tick: kill switch set, dry")
-        live = False
     kv = (opener or kv_ledger.cli_open)("sweep-tick")
     if kv is None:
         return 2
