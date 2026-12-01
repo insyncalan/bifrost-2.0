@@ -252,18 +252,93 @@ class Tick(unittest.TestCase):
                 self.assertIn("not_ready", rep["lines"][0])
                 self.assertEqual(fake.labels(), [])
 
-    def test_four_comments_with_three_shown_is_not_checked_with_counts(self):
-        """(b) real shape: count 4, last holds 3."""
+    KEY = "comments.bifrost-2.0.648"
+    T0 = 1000.0
+
+    def reply4(self, shown=None, count=4, complete=True):
+        reply = copy.deepcopy(samples.REAL_COMMENTS)
+        reply["detail"].update(count=count, complete=complete, store=self.KEY, last=shown if shown is not None else [{"id": i} for i in range(3)])
+        return reply
+
+    def store(self, comments=None, **kw):
+        cs = comments if comments is not None else [{"id": i, "user": "reader-e", "created_at": AT + i, "body": "fine"} for i in range(4)]
+        d = {"comments": cs, "complete": True, "fetched_at": self.T0 + 5}
+        d.update(kw)
+        return d
+
+    def tick4(self, doc, reply=None, **kw):
+        calls = []
+
+        def store_get(key):
+            calls.append(key)
+            if isinstance(doc, Exception):
+                raise doc
+            return doc
+        fake = Fake(comments_reply=reply or self.reply4())
+        rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True, store_get=store_get, clock=lambda: self.T0, **kw)
+        return rep, fake, calls
+
+    def test_four_comments_the_newest_changes_only_in_the_store_blocks_the_label(self):
+        cs = self.store()["comments"]
+        cs[3] = cm("reader-c", "CHANGES", at=AT + 50, login="reader-c")      # newest, not among the last 3 the reply names
+        cs[3]["user"] = "reader-c"
+        rep, fake, calls = self.tick4(self.store(cs))
+        self.assertEqual(calls, [self.KEY])
+        self.assertIn("not_ready", rep["lines"][0])
+        self.assertEqual(fake.labels(), [])
+
+    def test_four_comments_all_fine_and_a_good_store_labels_once(self):
+        rep, fake, calls = self.tick4(self.store())
+        self.assertEqual((calls, len(fake.labels()), rep["rc"]), ([self.KEY], 1, 0))
+        self.assertIn("done", rep["lines"][0])
+
+    def test_four_comments_a_bad_store_is_not_checked_no_label_exit_2(self):
+        bad = {
+            "incomplete": self.store(complete=False),
+            "len != count": self.store(self.store()["comments"][:3]),
+            "stale fetched_at": self.store(fetched_at=self.T0),
+            "older fetched_at": self.store(fetched_at=self.T0 - 1),
+            "no fetched_at": {k: v for k, v in self.store().items() if k != "fetched_at"},
+            "missing": None,
+            "not an object": [1],
+            "raising": RuntimeError("x"),
+        }
+        for name, doc in bad.items():
+            rep, fake, calls = self.tick4(doc)
+            self.assertIn("not_checked issue.comments.list: 4 comments, 3 shown: full list not read: ", rep["lines"][0], name)
+            self.assertEqual((fake.labels(), rep["rc"]), ([], 2), name)
+        rep, fake, _ = self.tick4(self.store(), reply=self.reply4(complete=False))      # reply not complete: no store call
+        self.assertIn("4 comments, 3 shown: full list not read: the reply is not complete", rep["lines"][0])
+        rep, fake, calls = self.tick4(self.store(), reply=dict(self.reply4(), detail=dict(self.reply4()["detail"], store=None)))
+        self.assertIn("names no store", rep["lines"][0])
+        self.assertEqual(calls, [])
+
+    def test_fetched_at_as_iso_text_is_read(self):
+        import datetime as _d
+        iso = _d.datetime.fromtimestamp(self.T0 + 5, _d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertEqual(len(self.tick4(self.store(fetched_at=iso))[1].labels()), 1)
+        self.assertEqual(len(self.tick4(self.store(fetched_at="garbage"))[1].labels()), 0)
+
+    def test_three_or_fewer_comments_make_no_store_call(self):
+        calls = []
+        fake = Fake(comments={7: [cm("reader-c", "CHANGES", at=AT - 10)] * 3})
+        rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True, store_get=lambda k: calls.append(k))
+        self.assertEqual(calls, [])
+        self.assertEqual(len(self.go({"1": row(owner="owner-o")}, Fake(), live=True, store_get=lambda k: calls.append(k))[1].labels()), 1)
+        self.assertEqual(calls, [])
+
+    def test_a_complete_false_reply_with_count_equal_shown_is_still_not_checked(self):
         cs = [dict(cm("reader-c", "CHANGES", at=AT - 10), user="reader-c")] * 3
         reply = copy.deepcopy(samples.REAL_COMMENTS)
-        reply["detail"].update(count=4, last=cs)
-        fake = Fake(comments_reply=reply)
-        rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
-        self.assertIn("not_checked issue.comments.list: 4 comments, 3 shown", rep["lines"][0])
-        self.assertEqual((fake.labels(), rep["rc"]), ([], 2))
-        reply["detail"].update(count=3, complete=False)
+        reply["detail"].update(count=3, last=cs, complete=False)
         rep, _ = self.go({"1": row(owner="owner-o")}, Fake(comments_reply=reply), live=True)
         self.assertIn("3 comments, 3 shown (complete False)", rep["lines"][0])
+
+    def test_the_default_store_reader_with_no_reader_is_not_checked(self):
+        with mock.patch.object(qt.os.path, "isfile", lambda p: False):
+            rep, _ = self.go({"1": row(owner="owner-o")}, Fake(comments_reply=self.reply4()), live=True, clock=lambda: self.T0)
+        self.assertIn("full list not read: the store read failed (RuntimeError)", rep["lines"][0])
+        self.assertEqual(rep["rc"], 2)
 
     def test_a_comment_approve_never_labels_without_a_read_record(self):
         """(c) AP2: the APPROVE comes from the read_record only."""

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """queue_tick --kv --check-name NAME [--state DIR] [--repo REPO] [--reader-rule exact|same_name] [--send]: the live caller of the `queue` label (row 1887, G11 R2).
 For every KV row at engine stage 4 (Ready to Merge) with an integer `pr`, not in rework and not held, the tick reads the PR (pr.get), its checks (commit.checks) and its comments (issue.comments.list) through the injected send and decides the READ with live_gates.open_gates: the row's read_record plus the READ and RETRACTED comments, owner and PR author excluded, newest read wins (CHANGES wins a tie), a retraction withdraws the APPROVE, a read on another head is stale. The `queue` label is added only when that read gate is pass AND the check of --check-name is green on the head. --check-name is REQUIRED (no default: e.g. --check-name engine for insyncalan/bifrost-2.0, --check-name 'Tests passed' --repo code for clark); missing = usage error, exit 2, nothing called. Right before issue.label.add (--send) the head is read AGAIN with pr.get; a head that moved = not_ready, no label.
-The KV holds ONE read (read_record); the other reads and the retractions come from issue.comments.list. A comments read not shown complete = NOT CHECKED (never a pass). A reader who is the row owner, or the PR author by --reader-rule, loses the record (comments may still decide).
+The KV holds ONE read (read_record); the other reads and the retractions come from issue.comments.list. A comments read not shown complete = NOT CHECKED (never a pass). The reply shows only the last 3 comments: when count == shown the reply suffices (no store call); when count > shown the tick reads the store the reply names (detail.store, key like comments.bifrost-2.0.648) through the injectable store_get(key) -> dict|None (default: python3 ~/wo/dume_store.py get KEY): complete true in the reply AND the store, len(store.comments) == count, store.fetched_at strictly after the request time, else NOT CHECKED 'N comments, M shown: full list not read: <reason>', no label. A reader who is the row owner, or the PR author by --reader-rule, loses the record (comments may still decide).
 Held = a truthy `hold`, a `stopped` field or work == 'hold'. A stage-4 row without an integer pr is not touched. A row outside the stage rules or a key whose read failed = NOT CHECKED (exit 2). A row with no read_record is not_ready without any call.
 Dry by default: the PR and the checks are read through the injected send, the label call is NOT made (the line says `would label`). --send calls issue.label.add through the injected send and remembers the key queue:<pr>:<head8> in <STATE>/queue-done.json; a rerun skips a key in that file without any call. --send needs --state. The tick never writes the KV, never writes a ledger event and never removes a label.
 Output: one line per row `queue <ticket> pr <n> <done|would label|not_ready|not_checked|REFUSED> <reason>` and a last line `queue tick labelled=N would=N not_ready=N not_checked=N refused=N`.
@@ -10,8 +10,10 @@ REPLY SHAPES (read through engine/bifrost/gh_facts.py, samples in engine/tests/g
 KEYS: every read key carries a per-run nonce (time_ns) and the checks, comments, re-read and label keys carry the head8 they act on; Dum-E dedups a key (same key = the earlier result, JetStream Nats-Msg-Id), so a run at another head or time never gets an old result and a new head is a new label key.
 LIMIT: the shape of issue.label.add, the user/body fields of the comments in `last` (the sample has them trimmed), a built_by on a real PR read, and whether Dum-E takes REPO as its repo argument, are NOT CHECKED here (no live run)."""
 import argparse
+import datetime
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -125,9 +127,85 @@ def _checks(res, head):
     return [dict(r, head_sha=head) for r in runs], None
 
 
-def _comments(res):
-    """PURE. (list of comment objects, None) | (None, why). Every comment is kept except a READ APPROVE (a RETRACTED line is not a READ line and must reach live_gates); a read not shown complete is not usable and says 'N comments, M shown'. AP2 of the R2 row: the APPROVE comes from the row's read_record ONLY; a comment can block (CHANGES, RETRACTED) but never approve. The user of a comment is a plain string (the Dum-E shape) or {login}; a string becomes {login} for live_gates."""
+def _clean(items):
+    """PURE. The comment objects live_gates reads: every comment except a READ APPROVE (AP2: a comment APPROVE is not a read for the label; a RETRACTED line is not a READ line and stays); a plain string user becomes {login}."""
+    out = []
+    for c in items:
+        if not isinstance(c, dict):
+            continue
+        p = read_record.parse_read_line(c.get("body"))
+        if p is not None and p.get("verdict") == "APPROVE":
+            continue
+        if isinstance(c.get("user"), str):
+            c = dict(c, user={"login": c["user"]})
+        out.append(c)
+    return out
+
+
+def _epoch(v):
+    """PURE. seconds since the epoch of a number or an ISO-8601 text ('...Z' or an offset), else None. (The format of the store's fetched_at is a GUESS: both are taken.)"""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        try:
+            d = datetime.datetime.fromisoformat(v.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return (d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)).timestamp()
+    return None
+
+
+def default_store_get(key):
+    """The same mechanism the repo uses for dume_store get (tools/shadow_daily.py): python3 ~/wo/dume_store.py get KEY -> the JSON object. Raises on any failure (no file, non-zero exit, no JSON); the tick turns that into NOT CHECKED. Tower python only (nats); never run in tests."""
+    path = os.path.join(os.path.expanduser("~"), "wo", "dume_store.py")
+    if not os.path.isfile(path):
+        raise RuntimeError("no store reader")
+    r = subprocess.run([sys.executable, path, "get", key], capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise RuntimeError("dume_store get exit %d" % r.returncode)
+    return json.loads(r.stdout)
+
+
+def _full_list(rd, store_get, asked_at):
+    """(comment objects, None) | (None, why). rd = the list reply detail with count > shown. Ruling 18:00: read the store object the reply names; needs complete True in the reply AND in the store, len(store.comments) == count, fetched_at strictly after asked_at."""
+    if rd.get("complete") is not True:
+        return None, "the reply is not complete (complete %s)" % rd.get("complete")
+    key = rd.get("store")
+    if not isinstance(key, str) or not key:
+        return None, "the reply names no store"
+    try:
+        doc = (store_get or default_store_get)(key)
+    except Exception as e:  # noqa: BLE001  (any failure is NOT CHECKED, never a guess)
+        return None, "the store read failed (%s)" % type(e).__name__
+    if not isinstance(doc, dict):
+        return None, "the store %s is missing" % key
+    items = doc.get("comments")
+    if doc.get("complete") is not True:
+        return None, "the store is not complete (complete %s)" % doc.get("complete")
+    if not isinstance(items, list) or not all(isinstance(c, dict) for c in items):
+        return None, "the store comments are not readable"
+    if len(items) != rd["count"]:
+        return None, "the store has %d comments, the reply says %d" % (len(items), rd["count"])
+    at = _epoch(doc.get("fetched_at"))
+    if at is None:
+        return None, "the store has no readable fetched_at"
+    if not at > asked_at:
+        return None, "the store is older than the request (fetched_at %s)" % doc.get("fetched_at")
+    return _clean(items), None
+
+
+def _comments(res, store_get=None, asked_at=0.0):
+    """PURE except store_get. (list of comment objects, None) | (None, why). The list reply shows the last 3 comments. When count == shown and the reply is complete, the reply's comments suffice and NO store is read. When count > shown the full list is read from the store the reply names (_full_list; every failure says 'N comments, M shown: full list not read: <reason>'). A read not shown complete is not usable. AP2 of the R2 row: the APPROVE comes from the row's read_record ONLY; a comment can block (CHANGES, RETRACTED) but never approve. The user of a comment is a plain string (the Dum-E shape) or {login}; a string becomes {login} for live_gates."""
     rd = gh_facts.detail_of(res)
+    cnt = rd.get("count") if isinstance(rd, dict) else None
+    last = rd.get("last") if isinstance(rd, dict) else None
+    if isinstance(last, list) and isinstance(cnt, int) and not isinstance(cnt, bool) and len(last) < cnt:
+        items, why = _full_list(rd, store_get, asked_at)
+        if why:
+            return None, "%d comments, %d shown: full list not read: %s" % (cnt, len(last), why)
+        return items, None
     why = gh_facts.comments_why(res, rd)
     if why:
         if isinstance(rd, dict) and isinstance(rd.get("last"), list) and isinstance(rd.get("count"), int) and not isinstance(rd.get("count"), bool):
@@ -136,17 +214,7 @@ def _comments(res):
     items = rd.get("last") if isinstance(rd, dict) else None
     if not isinstance(items, list):
         return None, "the comments layout is not readable"
-    out = []
-    for c in items:
-        if not isinstance(c, dict):
-            continue
-        p = read_record.parse_read_line(c.get("body"))
-        if p is not None and p.get("verdict") == "APPROVE":
-            continue      # AP2: a comment APPROVE is not a read for the label
-        if isinstance(c.get("user"), str):
-            c = dict(c, user={"login": c["user"]})
-        out.append(c)
-    return out, None
+    return _clean(items), None
 
 
 def _record_excluded(row, author, reader_rule):
@@ -163,7 +231,7 @@ def _record_excluded(row, author, reader_rule):
     return None
 
 
-def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label=queue_label.DEFAULT_LABEL):
+def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label=queue_label.DEFAULT_LABEL, store_get=None, clock=None):
     """-> (status, reason, head): status done | not_ready | not_checked. The reader gate is live_gates.open_gates over the facts of the PR (pr.get, commit.checks, issue.comments.list through send) and the row (read_record, owner); the check of check_name must also be green on that head (queue_label.should_label); with live (--send) the head is read AGAIN with pr.get right before issue.label.add and a head that moved gives not_ready, no label."""
     call = lambda op, payload, key: send(op, repo, pr, payload, REQUESTER, key)
     out = lambda st, why, head=None: (st, why, head)
@@ -178,7 +246,8 @@ def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label
     runs, why = _checks(r, head)
     if why:
         return out("not_checked", "commit.checks: " + why, head)
-    comments, why = _comments(call("issue.comments.list", {}, "queue-comments:%s:%s:%s" % (pr, head[:8], nonce)))
+    asked_at = (clock or time.time)()      # the request time, taken just before the list op: the store must be fetched after it
+    comments, why = _comments(call("issue.comments.list", {}, "queue-comments:%s:%s:%s" % (pr, head[:8], nonce)), store_get, asked_at)
     if why:
         return out("not_checked", "issue.comments.list: " + why, head)
     bad = _record_excluded(row, author, reader_rule)
@@ -211,7 +280,7 @@ def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label
     return out("done", why, head)
 
 
-def run(rows, send, check_name, live=False, repo=DEFAULT_REPO, done=(), reader_rule=READER_RULE, label=queue_label.DEFAULT_LABEL, failed=(), now=None, nonce=None):
+def run(rows, send, check_name, live=False, repo=DEFAULT_REPO, done=(), reader_rule=READER_RULE, label=queue_label.DEFAULT_LABEL, failed=(), now=None, nonce=None, store_get=None, clock=None):
     """-> {lines, rc, labelled, would, not_ready, not_checked, refused, keys}. send is the injected Dum-E function send(op, repo, target, payload, requester, key): the ONLY way out; no GitHub client here.
     Dry (live not exactly True; the CLI flag is --send): issue.label.add is never sent and the head is not re-read. keys = the new done keys (--send only). Never writes the KV."""
     live = live is True
@@ -239,7 +308,7 @@ def run(rows, send, check_name, live=False, repo=DEFAULT_REPO, done=(), reader_r
             lines.append(head + "done already labelled (done file), no call")
             continue
         try:
-            st, reason, hsha = decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label)
+            st, reason, hsha = decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label, store_get, clock)
         except Exception as e:  # a client that raises: this ticket only
             st, reason, hsha = "not_checked", "the client raised %s" % type(e).__name__, None
         if st == "done" and live:
