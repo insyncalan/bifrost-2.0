@@ -56,6 +56,7 @@ def run(kvl, paths, apply=False):
                 out.append("%s: skipped: KV stage %s is not 2 to 6" % (t, row.get("stage")))
                 continue
             entries, notes, cancelled = read_tick.entries_and_cancelled(t, facts, owner=row.get("owner"))
+            survivors = bool(entries)
             if cancelled and not entries:
                 e_, ln_ = read_tick.retraction_entry(t, facts, cancelled, row.get("read_record"))
                 if e_ is not None:      # the stored record IS the retracted APPROVE: a CHANGES by the retracter replaces it (no "left as it is" note then)
@@ -80,6 +81,25 @@ def run(kvl, paths, apply=False):
             ls, c = read_record_write.lines(kvl, entries, apply=apply, retracted=cancelled)
             out.extend(ls)
             bump(c)
+            if cancelled and survivors:      # the writer may have refused every survivor (repost marker, no reader name, a name with a space): the retracted APPROVE would stay stored, so it is retracted now
+                if apply:
+                    try:
+                        got2 = kvl.get(t)
+                    except Exception as e:
+                        out.append("%s: NOT CHECKED: KV read after the writes: %s" % (t, type(e).__name__))
+                        bump(2)
+                        continue
+                    stored = ((got2[0] if got2 else None) or {}).get("read_record")
+                else:
+                    stored = row.get("read_record") if not any(": would write read_record" in x for x in ls) else None      # dry: stuck only when no survivor line would write
+                e2, ln2 = read_tick.retraction_entry(t, facts, cancelled, stored)
+                if e2 is not None:
+                    out.append(ln2)
+                    if not apply:
+                        out.append("entry " + json.dumps(e2, sort_keys=True))
+                    ls, c = read_record_write.lines(kvl, [e2], apply=apply, retracted=cancelled)
+                    out.extend(ls)
+                    bump(c)
     return out, rc
 
 

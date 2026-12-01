@@ -319,6 +319,53 @@ class Retract(Base):
         self.assertEqual((rc, k.bucket.row("7")["read_record"]["by"]), (0, "Reader-H"), out)
         self.assertFalse(any("nothing replaces it" in x for x in out))
 
+    BADS = (("repost marker", "READ 12 %s APPROVE (repost)" % H8), ("no reader name", "READ 12 %s APPROVE" % H8), ("name with a space", "READ 12 %s APPROVE (Reader X, ok)" % H8))
+
+    def stuck(self, bad_body, apply=True):
+        old = {"sha8": H8, "verdict": "APPROVE", "by": "Reader-R", "commenter": "Reader-R", "at": 1577837400}      # = T1
+        k = self.kvl({"7": row(read_record=old)})
+        f = self.seq(self.ra(), comment(4, login="Reader-X", body=bad_body, at="2020-01-01T00:15:00Z"), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
+        return k, f, old
+
+    def test_survivor_lines_the_writer_rejects_do_not_keep_the_retracted_approve(self):
+        for why, body in self.BADS:
+            k, f, old = self.stuck(body)
+            self.assertEqual([x["comment"]["id"] for x in read_tick.entries_of("7", f)[0]], [4], why)      # the rejected line is a survivor
+            out, rc = cli.run(k, [self.file({"7": f})], apply=True)
+            rr = k.bucket.row("7")["read_record"]
+            self.assertEqual((rr["verdict"], rr["by"], rr["at"]), ("CHANGES", "Reader-R", 1577837400 + 600), (why, out))
+            self.assertEqual(k.bucket.updates, ["7"], why)
+            self.assertIn("7: retracted: APPROVE of Reader-R replaced by a CHANGES record by Reader-R (retraction comment 3)", out, why)
+            self.assertNotEqual(qa_reads.read_line("7", HEAD, read_tick.qa_reads_of(k.bucket.row("7")), "Builder")["line"]["result"], "pass", why)
+            for _ in range(2):      # ticks 3 and 4: stable, no second write
+                out, rc = cli.run(k, [self.file({"7": f})], apply=True)
+                self.assertEqual((k.bucket.updates, k.bucket.row("7")["read_record"]["verdict"]), (["7"], "CHANGES"), (why, out))
+                self.assertFalse(any("retracted:" in x for x in out), (why, out))
+
+    def test_survivor_rejected_dry_run_says_would_write_and_writes_nothing(self):
+        for why, body in self.BADS:
+            k, f, old = self.stuck(body)
+            out, rc = cli.run(k, [self.file({"7": f})])
+            self.assertEqual((k.bucket.updates, k.bucket.row("7")["read_record"]), ([], old), why)
+            self.assertIn("7: retracted: APPROVE of Reader-R replaced by a CHANGES record by Reader-R (retraction comment 3)", out, why)
+            self.assertIn("7: would write read_record CHANGES on %s" % H8, out, why)
+
+    def test_good_survivor_dry_run_prints_no_second_retracted_line(self):
+        old = {"sha8": H8, "verdict": "APPROVE", "by": "Reader-R", "commenter": "Reader-R", "at": 1577837400}
+        k = self.kvl({"7": row(read_record=old)})
+        f = self.seq(self.hc(), self.ra(), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
+        out, rc = cli.run(k, [self.file({"7": f})])
+        self.assertEqual((k.bucket.updates, [x for x in out if "retracted:" in x], [x for x in out if "would write" in x]), ([], [], ["7: would write read_record CHANGES on %s" % H8]), out)
+
+    def test_survivor_rejected_and_a_stored_record_that_is_not_the_retracted_one_is_left_alone(self):
+        other = {"sha8": H8, "verdict": "APPROVE", "by": "Reader-C", "commenter": "Reader-C", "at": 1577837400}
+        for why, body in self.BADS:
+            k, f, _ = self.stuck(body)
+            k = self.kvl({"7": row(read_record=other)})
+            out, rc = cli.run(k, [self.file({"7": f})], apply=True)
+            self.assertEqual((k.bucket.updates, k.bucket.row("7")["read_record"]), ([], other), (why, out))
+            self.assertFalse(any("retracted:" in x for x in out), why)
+
     def test_retraction_entry_is_a_changes_by_the_retracter_only_for_the_exact_stored_approve(self):
         f = self.seq(self.ra(), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
         _, _, gone = read_tick.entries_and_cancelled("7", f)

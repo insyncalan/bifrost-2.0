@@ -539,6 +539,22 @@ class RetractEndToEnd(unittest.TestCase):
         out, rc = self.tick.run(k, [self.collect([a1, a2, self.r_approve(), self.r_retract()])], apply=True)
         self.assertEqual((rc, k.bucket.row("1881")["read_record"]["by"]), (0, "Reader-D"), out)
 
+    def test_stuck_retracted_approve_with_a_rejected_read_line_becomes_changes_and_the_qa_read_is_not_pass(self):
+        from bifrost import qa_reads, read_tick as bt
+        for why, body in (("repost marker", "READ 7 %s APPROVE (repost)"), ("no reader name", "READ 7 %s APPROVE"), ("name with a space", "READ 7 %s APPROVE (Reader X, ok)")):
+            k = self.kvl()
+            self.tick.run(k, [self.collect([self.r_approve()])], apply=True)
+            self.assertEqual(k.bucket.row("1881")["read_record"]["verdict"], "APPROVE")
+            bad = self.com(4, "login-x", body % self.H8, "08:15")
+            items = [self.r_approve(), bad, self.r_retract()]
+            for n in (2, 3, 4):
+                out, rc = self.tick.run(k, [self.collect(items)], apply=True)
+                rr = k.bucket.row("1881")["read_record"]
+                self.assertEqual((rr["verdict"], rr["by"]), ("CHANGES", "Reader-R"), (why, n, out))
+                self.assertEqual(len(k.bucket.updates), 2, (why, n, out))      # tick 1 + tick 2 only: ticks 3 and 4 write nothing
+            line = qa_reads.read_line("1881", H, bt.qa_reads_of(k.bucket.row("1881")), "Builder")["line"]
+            self.assertNotEqual(line["result"], "pass", why)
+
 
 if __name__ == "__main__":
     unittest.main()
