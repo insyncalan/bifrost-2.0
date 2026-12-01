@@ -47,8 +47,8 @@ def tickets_from_rows(rows, events=None, closed=()):
             continue
         try:
             st = kv_ledger.row_engine_stage(r, t)[0]
-        except kv_ledger.NotChecked as e:
-            notes.append("NOT CHECKED: %s" % e)
+        except (kv_ledger.NotChecked, ValueError) as e:      # a huge int stage raises ValueError: that ticket only
+            notes.append("NOT CHECKED: %s" % (e if isinstance(e, kv_ledger.NotChecked) else "ticket %s: stage cannot be read (%s)" % (t, type(e).__name__)))
             continue
         if r.get("sub_state") == "rework":
             st = "4R"
@@ -71,7 +71,10 @@ def cron_line(a, logs=None):
 
 
 def lock(state_dir):
-    f = open(os.path.join(state_dir, "sweep-tick.lock"), "a")
+    path = os.path.join(state_dir, "sweep-tick.lock")
+    if os.path.lexists(path) and not stat.S_ISREG(os.stat(path).st_mode):      # a FIFO would block the open for ever
+        raise NotADirectoryError("%s is not a regular file" % path)
+    f = open(path, "a")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -95,8 +98,9 @@ class Writer:
     def __init__(self, kv, state_path, hours, allowed=None):
         self.kv, self.path, self.hours = kv, state_path, hours
         self.allowed = ALLOWED if allowed is None else allowed
-        with open(state_path) as f:
-            self.done = json.load(f)
+        self.done, why = read_json(state_path, MAX_STATE_BYTES)
+        if why or not isinstance(self.done, dict):
+            raise ValueError("--state file not read: %s" % why)
 
     def write(self, w):
         kind, val, key = item_key(w, self.hours.get(w["ticket"]))
@@ -187,7 +191,7 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     try:
         lk = lock(sd)
     except OSError as e:
-        out("NOT CHECKED: cannot take the lock in %s: %s (nothing done)" % (sd, type(e).__name__))
+        out("NOT CHECKED: %s (nothing done)" % (e if isinstance(e, NotADirectoryError) else "cannot take the lock in %s: %s" % (sd, type(e).__name__)))
         return 2
     if lk is None:
         out("sweep-tick busy: another run holds the lock, nothing done")
