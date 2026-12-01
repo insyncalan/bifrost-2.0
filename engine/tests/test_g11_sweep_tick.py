@@ -137,6 +137,24 @@ class Volume(Base):
         self.assertEqual(len(self.lines), 500 + 500 + 1)
 
 
+    def test_read_failed_and_outside_the_rules_lines_are_bounded_too(self):
+        rows = {str(i): row(9) for i in range(1, 301)}
+        rows.update({str(i): row(2, sub_state="hold") for i in range(301, 601)})
+        kv = Stub(rows)
+        kv.failed_lines = lambda: ["NOT CHECKED: read of ticket %d failed: Boom" % i for i in range(1000, 1200)]
+        self.assertEqual(self.go(None, kv=kv), 2)
+        self.assertLess(len(self.lines), 120)
+        self.assertIn("and 150 more read-failed lines not shown (--verbose prints them)", self.lines)
+        self.assertIn("and 550 more outside-the-rules lines not shown (--verbose prints them)", self.lines)
+        self.assertIn("200 x NOT CHECKED: read of ticket T failed: Boom", self.lines)
+        self.assertIn("300 x NOT CHECKED: ticket T: KV stage 9 is not in 0..8", self.lines)       # no reason lost
+        self.assertIn("300 x NOT CHECKED: ticket T: KV stage 2 with sub_state 'hold' is not in the stage rules", self.lines)
+        self.assertTrue(self.lines[-1].startswith("sweep tick visits=0 ") and "not_checked=800 " in self.lines[-1])
+        self.lines.clear()
+        self.go(None, "--verbose", kv=kv)
+        self.assertEqual(len(self.lines), 200 + 600 + 1)
+
+
 class Apply(Base):
     rows = {"1": row(2, entered=None), "2": row(2)}
     ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW}], "2": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW}]}

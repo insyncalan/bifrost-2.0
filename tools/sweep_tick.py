@@ -204,14 +204,9 @@ def _run(a, kill, opener, gather, verify, now, out, events):
         except kv_ledger.NotChecked as e:
             out(str(e))
             return 2
-        rc = 0
-        for ln in kv.failed_lines():
-            out(ln)
-            rc = 2
+        failed = list(kv.failed_lines())
         tickets, notes = tickets_from_rows(rows, events)
-        for ln in notes:
-            out(ln)
-            rc = 2
+        rc = 2 if failed or notes else 0
         t_now = int(time.time()) if now is None else now
         sw = sweep_runner.load()
         raised = []
@@ -229,7 +224,7 @@ def _run(a, kill, opener, gather, verify, now, out, events):
             hours = {t: sweep_runner.hour_of(sw, d, t_now) for t, d in tickets.items()}
             wr = Writer(kv, a.state, hours)
         rep = sweep_runner.run(tickets, t_now, lambda n, t: safe(g, "gather", n, t), (lambda n, t, d: safe(v, "verify", n, t, d)), sweep=sw, writer=wr, live=live)
-        kinds = [("sweep lines", [line_of(it) for it in rep["items"]]), ("NOT CHECKED lines", raised + ["NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]) for n in rep["not_checked"]])]
+        kinds = [("read-failed lines", failed), ("outside-the-rules lines", notes), ("sweep lines", [line_of(it) for it in rep["items"]]), ("NOT CHECKED lines", raised + ["NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]) for n in rep["not_checked"]])]
         cut = False
         for what, lines in kinds:
             for ln in (lines if a.verbose else lines[:SHOW]):
@@ -239,7 +234,7 @@ def _run(a, kill, opener, gather, verify, now, out, events):
                 cut = True
         if cut:      # a bounded print still counts every reason
             why = {}
-            for ln in kinds[1][1] + notes:
+            for ln in failed + notes + kinds[3][1]:
                 k = re.sub(r"ticket [^\s:]+", "ticket T", ln)
                 why[k] = why.get(k, 0) + 1
             for k in sorted(why):
@@ -247,7 +242,7 @@ def _run(a, kill, opener, gather, verify, now, out, events):
         its = rep["items"]
         res = [i["result"] for i in its if i["rung"] is not None]
         out("sweep tick visits=%d waiting=%d pass=%d fail=%d not_checked=%d would_write=%d shadow=%s" % (
-            len(rep["visits"]), sum(1 for i in its if i["rung"] is None), res.count("pass"), res.count("fail"), len(rep["not_checked"]) + len(notes), len(rep["writes"]), rep["shadow"]))
+            len(rep["visits"]), sum(1 for i in its if i["rung"] is None), res.count("pass"), res.count("fail"), len(rep["not_checked"]) + len(notes) + len(failed), len(rep["writes"]), rep["shadow"]))
         return 2 if rep["not_checked"] or rc else 0
     finally:
         kv.close()
