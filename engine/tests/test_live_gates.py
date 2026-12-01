@@ -222,6 +222,97 @@ class ReadRecord(unittest.TestCase):
         self.assertEqual(lg.open_gates(row(read_record=self.rec()), facts(reads=[]), NOW)["gates"]["merge"], "pass")
 
 
+class Retraction(unittest.TestCase):
+    """'READ <PR> <sha8> RETRACTED (Name, ...)' on the exact head cancels that reader's older APPROVE."""
+    T1, T2, T3 = "2030-01-01T00:00:00Z", "2031-01-01T00:00:00Z", "2032-01-01T00:00:00Z"
+
+    def appr(self, at, who="Reader", login=None, verdict="APPROVE", sha="aaaaaaaa", cid=1):
+        return comment("READ 12 %s %s (%s, x)" % (sha, verdict, who), login=login or who, at=at, cid=cid)
+
+    def retr(self, at, who="Reader", login=None, sha="aaaaaaaa", cid=2):
+        return comment("READ 12 %s RETRACTED (%s, x)" % (sha, who), login=login or who, at=at, cid=cid)
+
+    def rg(self, reads, **kw):
+        o = lg.open_gates(row(**kw), facts(reads=reads), NOW)
+        return o["gates"]["read"], o["gates"]["merge"], o["basis"]["read"]
+
+    def test_parse_retraction(self):
+        self.assertEqual(lg.parse_retraction("READ 12 aaaaaaaa RETRACTED (Reader, x) why"), dict(pr="12", sha8="aaaaaaaa", by="Reader"))
+        self.assertIsNone(lg.parse_retraction("READ 12 aaaaaaaa RETRACTED")["by"])
+        for t in ("> READ 12 aaaaaaaa RETRACTED (R)", "ok\nREAD 12 aaaaaaaa RETRACTED (R)", "READ 12 aaaa RETRACTED (R)", "READ 12 aaaaaaaa APPROVE (R)", None, 5):
+            self.assertIsNone(lg.parse_retraction(t), t)
+
+    def test_approve_then_retracted_by_the_same_reader_is_not_checked_and_merge_does_not_pass(self):
+        v = self.rg([self.appr(self.T1), self.retr(self.T2)])
+        self.assertEqual(v[:2], (NC, "wait"))
+        self.assertIn("retracted", v[2])
+
+    def test_a_relay_login_can_retract_for_the_named_reader(self):
+        self.assertEqual(self.rg([self.appr(self.T1), self.retr(self.T2, login="dume")])[0], NC)
+
+    def test_a_retraction_by_another_reader_leaves_the_approve(self):
+        self.assertEqual(self.rg([self.appr(self.T1), self.retr(self.T2, who="Other")])[0], "pass")
+
+    def test_a_retraction_from_a_login_that_is_neither_the_named_reader_nor_a_relay_is_ignored(self):
+        self.assertEqual(self.rg([self.appr(self.T1), self.retr(self.T2, login="stranger")])[0], "pass")
+
+    def test_a_retraction_older_than_the_approve_leaves_it(self):
+        self.assertEqual(self.rg([self.retr(self.T1), self.appr(self.T2)])[0], "pass")
+
+    def test_retracted_then_a_fresh_approve_is_pass(self):
+        self.assertEqual(self.rg([self.appr(self.T1), self.retr(self.T2), self.appr(self.T3, cid=3)])[0], "pass")
+
+    def test_a_changes_after_the_retraction_counts(self):
+        self.assertEqual(self.rg([self.appr(self.T1), self.retr(self.T2), self.appr(self.T3, verdict="CHANGES", cid=3)])[0], "fail")
+
+    def test_a_retraction_on_another_head_is_ignored(self):
+        self.assertEqual(self.rg([self.appr(self.T1), self.retr(self.T2, sha="bbbbbbbb")])[0], "pass")
+
+    def test_equal_time_the_retraction_wins(self):
+        self.assertEqual(self.rg([self.appr(self.T1), self.retr(self.T1)])[0], NC)
+        self.assertEqual(self.rg([self.retr(self.T1), self.appr(self.T1)])[0], NC)
+
+    def test_a_retraction_of_another_pr_or_a_future_one_is_ignored(self):
+        other_pr = comment("READ 99 aaaaaaaa RETRACTED (Reader, x)", login="Reader", at=self.T2)
+        self.assertEqual(self.rg([self.appr(self.T1), other_pr])[0], "pass")
+        self.assertEqual(self.rg([self.appr(self.T1), self.retr("2099-01-01T00:00:00Z")])[0], "pass")
+
+    def test_a_retraction_cancels_a_record_approve_of_the_same_reader(self):
+        rr = dict(sha8="aaaaaaaa", verdict="APPROVE", by="Reader", commenter="dume", at=1577836800)
+        self.assertEqual(self.rg([self.retr(self.T1)], read_record=rr)[0], NC)
+        self.assertEqual(self.rg([self.retr(self.T1, who="Other")], read_record=rr)[0], "pass")
+
+    def test_other_readers_approve_survives_the_retraction_of_the_first(self):
+        self.assertEqual(self.rg([self.appr(self.T1), self.appr(self.T1, who="Second", cid=3), self.retr(self.T2)])[0], "pass")
+
+    def test_the_retracted_line_alone_is_no_read(self):
+        self.assertEqual(self.rg([self.retr(self.T1)])[0], "wait")
+
+
+class FutureChecks(unittest.TestCase):
+    def test_a_future_failed_run_does_not_beat_the_earlier_success(self):
+        c = runs(["Tests passed", "success", NOW - 50], ["Tests passed", "failure", NOW + 500])
+        self.assertEqual(lg.open_gates(row(), facts(checks=c), NOW)["gates"]["ci"], "pass")
+
+    def test_a_future_failed_status_does_not_beat_the_earlier_success(self):
+        c = runs(statuses=[["argos", "success", NOW - 50], ["argos", "failure", NOW + 500]])
+        self.assertEqual(lg.open_gates(row(), facts(checks=c), NOW)["gates"]["argos"], "pass")
+
+
+class RecordTime(unittest.TestCase):
+    def rec(self, **kw):
+        return dict(dict(sha8="aaaaaaaa", verdict="APPROVE", by="Reader", commenter="dume", at=100), **kw)
+
+    def test_a_record_on_the_head_with_an_unreadable_at_is_not_used_alone_not_checked(self):
+        for at in ("junk", None, "", [], True):
+            o = lg.open_gates(row(read_record=self.rec(at=at)), facts(reads=[]), NOW)
+            self.assertEqual((o["gates"]["read"], o["gates"]["merge"]), (NC, "wait"), at)
+
+    def test_it_does_not_order_against_a_comment_the_comment_decides(self):
+        c = [comment("READ 12 aaaaaaaa CHANGES (Reader, x)")]
+        self.assertEqual(lg.open_gates(row(read_record=self.rec(at="junk")), facts(reads=c), NOW)["gates"]["read"], "fail")
+
+
 class MergeGate(unittest.TestCase):
     def mg(self, ms="CLEAN", ci="success", reads=None, **kw):
         c = runs(["Tests passed", ci, 5]) if ci else runs()
