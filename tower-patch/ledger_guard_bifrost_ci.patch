@@ -1,0 +1,26 @@
+--- a/ledger_guard.py
++++ b/ledger_guard.py
+@@ -97,2 +97,6 @@
+     return ["Romanoff"] + ([DONECHECK_CAP_EXCEPTION_1_3["name"]] if donecheck_cap_reason(release, row) else [])
++BIFROST_REPO = "insyncalan/bifrost-2.0"
++def bf_repo(g, ck):
++    """1-12: a bifrost-2.0 row (gh_state.repo or checks.repo): its one check 'Bifrost CI' counts as the 'Tests passed' input ONLY; 'Scan' stays required. Clark rows are unchanged."""
++    return BIFROST_REPO in (g.get("repo") if isinstance(g, dict) else None, ck.get("repo") if isinstance(ck, dict) else None)
+ def donecheck_approve(row, head, ck, pr, alt=None, newer=None, release=None):
+@@ -113,3 +117,3 @@
+     def st(n):
+-        r = [x for x in ((ck or {}).get("runs") or []) if isinstance(x, (list, tuple)) and x and x[0] == n]
++        r = [x for x in ((ck or {}).get("runs") or []) if isinstance(x, (list, tuple)) and x and (x[0] in ("Tests passed", "Bifrost CI") if n == "Tests passed" and bf_repo({}, ck) else x[0] == n)]
+         return r[-1][1] if r else None
+@@ -133,3 +137,3 @@
+     if not head: miss.append("PR %s head sha not recorded" % pr)
+-    runs = [r for r in ((ck or {}).get("runs") or []) if isinstance(r, (list, tuple)) and r and r[0] == "Tests passed"]
++    bf = bf_repo(g, ck); runs = [r for r in ((ck or {}).get("runs") or []) if isinstance(r, (list, tuple)) and r and r[0] in (("Tests passed", "Bifrost CI") if bf else ("Tests passed",))]
+     if not isinstance(ck, dict): miss.append("Tests on PR %s: not checked (no check data on the row)" % pr)
+@@ -137,2 +141,6 @@
+     elif runs[-1][1] != "success": miss.append("Tests on PR %s is %s, not success" % (pr, runs[-1][1]))
++    if bf and isinstance(ck, dict):   # 1-12: Scan stays required for a bifrost row
++        sc = [r for r in (ck.get("runs") or []) if isinstance(r, (list, tuple)) and r and r[0] == "Scan"]
++        if not sc: miss.append("Scan on PR %s: no 'Scan' run recorded (not checked)" % pr)
++        elif sc[-1][1] != "success": miss.append("Scan on PR %s is %s, not success" % (pr, sc[-1][1]))
+     ks_given = ks is not None

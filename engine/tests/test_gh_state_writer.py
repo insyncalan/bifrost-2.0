@@ -309,6 +309,59 @@ class NanTs(unittest.TestCase):
         self.assertTrue(any("checks" in n for n in notes), notes)
 
 
+class BifrostRepo(unittest.TestCase):
+    """row 1874: a bifrost-2.0 PR has ONE workflow, 'Bifrost CI'; its success counts as the 'Tests passed' input only, 'Scan' stays required."""
+    BF = "insyncalan/bifrost-2.0"
+
+    def facts(self, checks, **kw):
+        return dict(FACTS, repo=self.BF, checks=checks, **kw)
+
+    def test_a_bifrost_ci_success_counts_as_tests_passed_but_scan_is_still_required(self):
+        g, notes = w.gh_state_patch(row(), self.facts([["Bifrost CI", "success", 7]]))
+        self.assertEqual(g["checks"], {"runs": [["Tests passed", "success", 7]], "source": "Bifrost CI", "repo": self.BF})
+        self.assertEqual(g["repo"], self.BF)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("Scan", notes[0])
+        miss = w.missing_for_stage7(dict(row(), gh_state=g))
+        self.assertEqual(len(miss), 1)
+        self.assertIn("Scan", miss[0])
+        g2, notes2 = w.gh_state_patch(row(), self.facts([["Bifrost CI", "success", 7], ["Scan", "success", 8]]))
+        self.assertEqual(notes2, [])
+        self.assertEqual([r[0] for r in g2["checks"]["runs"]], ["Tests passed", "Scan"])
+        self.assertEqual(w.missing_for_stage7(dict(row(), gh_state=g2)), [])
+
+    def test_a_red_or_missing_bifrost_ci_is_not_checked(self):
+        old = {"pr": 2700, "head_sha": SHA, "checks": {"runs": [["x", "success", 1]]}}
+        for ck in ([["Bifrost CI", "failure", 7]], [["Bifrost CI", "cancelled", 7]], [["Bifrost CI", "success", 5], ["Bifrost CI", "failure", 7]],
+                   [["Scan", "success", 7]], [["Tests passed", "success", 7]], None):
+            g, notes = w.gh_state_patch(row(gh_state=dict(old)), self.facts(ck))
+            self.assertEqual(g["checks"], old["checks"], ck)
+            self.assertTrue(any("checks" in n and "NOT CHECKED" not in n for n in notes), (ck, notes))
+
+    def test_a_clark_pr_still_needs_tests_passed_and_scan(self):
+        for f in (dict(FACTS, checks=[["Bifrost CI", "success", 7]]), dict(FACTS, repo="insyncalan/clark", checks=[["Bifrost CI", "success", 7], ["Scan", "success", 8]]),
+                  dict(FACTS, checks=[["Tests passed", "success", 7]])):
+            g, notes = w.gh_state_patch(row(), f)
+            self.assertNotIn("checks", g)
+            self.assertNotIn("repo", g)
+            self.assertTrue(any("checks" in n for n in notes), notes)
+        g, notes = w.gh_state_patch(row(), dict(FACTS, repo="insyncalan/clark"))
+        self.assertEqual((notes, g["checks"]), ([], {"runs": FACTS["checks"]}))
+
+    def test_missing_for_stage7_accepts_bifrost_ci_for_tests_and_still_lists_scan(self):
+        g = dict(pr=2700, pr_state="merged", merged_at="t", head_sha=SHA, merge_sha=MSHA, repo=self.BF)
+        r = lambda runs, **kw: row(gh_state=dict(g, checks=dict({"runs": runs}, **kw)))
+        self.assertEqual(w.missing_for_stage7(r([["Bifrost CI", "success", 1], ["Scan", "success", 2]])), [])
+        miss = w.missing_for_stage7(r([["Bifrost CI", "success", 1]]))
+        self.assertEqual([("Scan" in m, "Tests" in m) for m in miss], [(True, False)])
+        miss = w.missing_for_stage7(r([["Bifrost CI", "failure", 1], ["Scan", "success", 2]]))
+        self.assertEqual([("Tests" in m) for m in miss], [True])
+        self.assertEqual(len(w.missing_for_stage7(r([["Scan", "success", 2]]))), 1)
+        # a clark row (no repo) does not take Bifrost CI
+        c = row(gh_state=dict(g, repo=None, checks={"runs": [["Bifrost CI", "success", 1], ["Scan", "success", 2]]}))
+        self.assertTrue(any("Tests" in m for m in w.missing_for_stage7(c)))
+
+
 class Missing(unittest.TestCase):
     """missing_for_stage7 equals the gate's own list (tower-ref/ledger_guard.stage7_check) minus the read/done-check/merge-only items that live outside the row."""
     GOOD = dict(pr=2700, pr_state="merged", merged_at="t", head_sha=SHA, merge_sha=MSHA, checks={"runs": [["Tests passed", "success", 1]]})
