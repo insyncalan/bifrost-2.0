@@ -268,5 +268,16 @@ class Repro(unittest.TestCase):
         self.assertTrue(any("NOT CHECKED" in n["why"] for n in rep["not_checked"]))
 
 
+class Huge(unittest.TestCase):
+    def test_a_huge_load_or_core_count_is_not_checked_and_the_sweep_survives(self):
+        for load, cores in ((10 ** 400, 4), (-10 ** 400, 4), (1.0, 10 ** 400), (10 ** 400, 10 ** 400)):
+            for live in (False, True):
+                f = Fx(load=load, cores=cores)
+                kw = _kw(f, live=live)
+                rep = ss.sweep([ENTER], **kw)
+                self.assertEqual((rep["starts"], f.spawned, rep["items"]), (0, [], []), (load, cores, live))
+                self.assertEqual(rep["not_checked"], [{"ticket": "1911", "why": "NOT CHECKED: load could not be read, no start"}], (load, cores, live))
+
+
 if __name__ == "__main__":
     unittest.main()
