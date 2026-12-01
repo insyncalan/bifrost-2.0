@@ -342,7 +342,7 @@ def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label
     if bad:
         rowx.pop("read_record", None)      # an excluded reader's record is not a read; comments may still decide
     facts = dict(pr=pr, head_sha=head, pr_author=author, reads=comments, checks={"runs": [], "statuses": []})
-    g = live_gates.open_gates(rowx, facts, now)
+    g = live_gates.open_gates(rowx, facts, now, reader_rule=reader_rule)
     if not g:
         return out("not_checked", "the row has no open-PR stage for live_gates", head)
     rg, basis = g["gates"]["read"], g["basis"]["read"]
@@ -476,4 +476,6 @@ def main(argv=None, send=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import os  # noqa: E402
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("queue_tick", main, os.environ.get("BIFROST_HEARTBEATS")))

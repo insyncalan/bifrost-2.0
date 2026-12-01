@@ -803,4 +803,6 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import os  # noqa: E402
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("release_tick", main, os.environ.get("BIFROST_HEARTBEATS")))
