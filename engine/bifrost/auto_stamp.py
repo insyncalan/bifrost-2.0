@@ -1,0 +1,112 @@
+"""Row 1914 (G11 C17): automatic stamping. Pure, no I/O, no clock, no model. SHADOW first: nothing is written unless live is exactly True.
+
+stamp_decision(body, hash, lint_results, expected_codes, ticket, lead) -> {"stamps": [...], "jobs": [...]}
+  lint_results = [{code, ok}] as the CALLER ran them: every ticket_lint rule plus one entry coded READY (ready.ready_lint). expected_codes = every code the caller ran.
+  AP1 pass (every code but L8 ok, READY ok) -> one stamp {ticket, hash, actor: "engine"}, no job.
+  AP2 fail -> no stamp, one job {ticket, lead, job: "make it compliant", codes: failing codes (L8 never listed)}.
+  AP3 stamp_valid(stamp, current_hash): a stamp holds only for the exact five_items_hash it was written on.
+  AP4 refuses with ValueError "not checked" when an expected code other than L8 is missing, or has ok that is not True/False, or is marked skipped; when READY is missing; when expected_codes is empty; when hash is not the five_items_hash of the body; when a fail has no lead. L8 alone failing is a pass.
+drive(tickets, live=False, write=None, send=None, done=()) -> {"shadow", "items", "written", "skipped", "done", "not_checked"}
+  tickets = {ticket: {body, lint, expected, lead}}. One write (and one job) per (ticket, hash): the key goes to "done" after the call returned, the caller hands "done" back next sweep. A failing writer or sender is listed in not_checked, never hidden, its key not marked. Live needs both write(stamp) and send(job): DriverError otherwise.
+LIMIT: not built here: the tower caller that runs ticket_lint and ready_lint and builds lint_results, the install (cron), the board stamp line (the write function). The tower ticket_lint is not importable here; the same code as the stage 0 gate is the caller's duty. NOT CHECKED: any live write."""
+from bifrost import ready
+
+ACTOR = "engine"
+JOB = "make it compliant"
+READY = "READY"
+SKIP = "L8"
+NC = "not checked"
+
+
+class DriverError(RuntimeError):
+    pass
+
+
+def _nc(why):
+    return ValueError("%s: %s" % (NC, why))
+
+
+def _hash_ok(h):
+    return isinstance(h, str) and len(h) == 64 and all(c in "0123456789abcdef" for c in h)
+
+
+def _checked(body, h, lint_results, expected_codes):
+    """-> {code: ok} or ValueError 'not checked'."""
+    if not isinstance(body, str) or not _hash_ok(h) or ready.five_items_hash(body) != h:
+        raise _nc("the hash is not the five_items_hash of the body")
+    if not isinstance(lint_results, list) or not all(isinstance(r, dict) for r in lint_results):
+        raise _nc("lint results must be a list of {code, ok}")
+    if not isinstance(expected_codes, (list, tuple)) or not all(isinstance(c, str) for c in expected_codes):
+        raise _nc("expected lint codes must be a list of strings")
+    if not [c for c in expected_codes if c != SKIP]:
+        raise _nc("no expected lint codes")
+    if not all(isinstance(r.get("code"), str) for r in lint_results):
+        raise _nc("every lint result needs a string code")
+    got = {}
+    for r in lint_results:
+        if r.get("skipped") or not isinstance(r.get("ok"), bool):
+            if r.get("code") != SKIP:
+                raise _nc("lint code %s was skipped or has no verdict" % r.get("code"))
+            continue
+        if r["code"] in got and got[r["code"]] != r["ok"]:
+            raise _nc("lint code %s has conflicting results" % r["code"])
+        got[r["code"]] = r["ok"]
+    for c in list(expected_codes) + [READY]:
+        if c != SKIP and c not in got:
+            raise _nc("lint code %s has no result" % c)
+    return got
+
+
+def stamp_decision(body, hash, lint_results, expected_codes, ticket="", lead=None):
+    got = _checked(body, hash, lint_results, expected_codes)
+    failing = sorted(c for c, ok in got.items() if not ok and c != SKIP)
+    if not failing:
+        return {"stamps": [{"ticket": ticket, "hash": hash, "actor": ACTOR}], "jobs": []}
+    if not isinstance(lead, str) or not lead:
+        raise _nc("a failing ticket has no lead to send the job to")
+    return {"stamps": [], "jobs": [{"ticket": ticket, "lead": lead, "job": JOB, "codes": failing}]}
+
+
+def stamp_valid(stamp, current_hash):
+    """True only when the stamp was written by the engine on exactly current_hash (any body change gives another hash)."""
+    return (isinstance(stamp, dict) and stamp.get("actor") == ACTOR and _hash_ok(current_hash)
+            and stamp.get("hash") == current_hash)
+
+
+def drive(tickets, live=False, write=None, send=None, done=()):
+    if not isinstance(tickets, dict):
+        raise _nc("tickets must be a mapping of ticket to object")
+    if not (isinstance(done, (list, tuple, set, frozenset)) and all(isinstance(k, str) for k in done)):
+        raise _nc("done must be a list of keys")
+    live = live is True
+    if live and not (callable(write) and callable(send)):
+        raise DriverError("live needs write(stamp) and send(job)")
+    seen = set(done)
+    rep = {"shadow": not live, "items": [], "written": [], "skipped": [], "done": list(done), "not_checked": []}
+    for t, f in tickets.items():
+        try:
+            f = f if isinstance(f, dict) else {}
+            body = f.get("body")
+            d = stamp_decision(body, ready.five_items_hash(body) if isinstance(body, str) else None, f.get("lint"), f.get("expected"), ticket=str(t), lead=f.get("lead"))
+        except Exception as e:
+            rep["not_checked"].append({"ticket": t, "why": str(e)[:120]})
+            continue
+        rep["items"].append({"ticket": t, **d})
+        if not live:
+            continue
+        for kind, call, xs in (("stamp", write, d["stamps"]), ("job", send, d["jobs"])):
+            for x in xs:
+                k = "%s|%s|%s" % (kind, t, x.get("hash") or ready.five_items_hash(body))
+                if k in seen:
+                    rep["skipped"].append(t)
+                    continue
+                try:
+                    call(x)
+                except Exception as e:
+                    rep["not_checked"].append({"ticket": t, "why": "%s write failed: %s" % (kind, str(e)[:80])})
+                    continue
+                seen.add(k)
+                rep["done"].append(k)
+                if kind == "stamp":
+                    rep["written"].append(t)
+    return rep
