@@ -3,12 +3,12 @@
 
     python3 tools/cut_run.py [--min 1] [--state DIR] [--out FILE] [--poll 300] [--wait 5400] [--print-cron]
 
-It runs engine/tower/daily_cut.py with --min 1 (the install doc names the flock cron line). WITHOUT the file <STATE>/cut.apply it runs WITHOUT --apply (dry); with it, --apply (the cut itself creates the branch and the tag, the runner adds no write).
+It runs engine/tower/daily_cut.py with --min 1 (the install doc names the cron line). WITHOUT the file <STATE>/cut.apply it runs WITHOUT --apply (dry); with it, --apply (the cut itself creates the branch and the tag, the runner adds no write).
 With the file <STATE>/cut.version (one line X.Y.Z) it passes --version X.Y.Z; without it daily_cut decides. The runner never publishes, signs or tags, and never calls GitHub directly: the cut goes through daily_cut.py, the gate runs are read with the Dum-E READ op run.list.
 The printed cut text becomes the --cut file of tools/release_tick.py (default <STATE>/cut.json): {tag, ubuntu, macos, published, actor, when}. ubuntu and macos come from the runs of branch release-v<ver> (the newest run of the workflow named exactly Tests, and of the one named by --macos-workflow; with no --macos-workflow macos is "not run"):
-ubuntu is "pass", "fail" or None (not read = NOT CHECKED); macos is "pass", "fail" or "not run". The gates are read again every --poll seconds (default 300) for up to --wait seconds (default 5400) while one is not final (ubuntu not read or queued/in progress, macos queued/in progress); a gate still not final then is NOT DONE: no cut file, one alert, exit 2. WITHOUT cut.apply (dry) nothing is written: the cut JSON is printed and the file that would be written is named.
+ubuntu is "pass", "fail" or None (not read = NOT CHECKED); macos is "pass", "fail" or "not run". The gates are read again every --poll seconds (default 300) for up to --wait seconds (default 5400) while one is not final (ubuntu not read or queued/in progress, macos queued/in progress); a gate still not final then is NOT DONE: no cut file, one alert, exit 2. A slot with nothing to cut (no user-visible item) writes {skipped: true, ...} with cut.apply. A start that finds the lock held alerts once per slot (marker <STATE>/held.<slot>) and exits 0. WITHOUT cut.apply (dry) nothing is written: the cut JSON is printed and the file that would be written is named.
 A text with NOT CHECKED, NO GREEN COMMIT, NOT DONE or REPORT ONLY, a failed run or a missing DAILY CUT line writes NO cut file (an older file is left as it is), and one message a day goes out through daily_cut.alert_jarvis.
-A cut with no user-visible item is a skip: no file, no alert. The last printed lines: one CUT RUN line (what was run, the state, the file), then the text of the cut. Exit 0 the run went through (also a skip), 1 a cut was not made or not read (alerted), 2 the gates were not final when the wait ended (alerted)."""
+A cut with no user-visible item is a skip: with cut.apply the file {skipped: true, ...} is written, no alert. The last printed lines: one CUT RUN line (what was run, the state, the file), then the text of the cut. Exit 0 the run went through (also a skip), 1 a cut was not made or not read (alerted), 2 the gates were not final when the wait ended (alerted)."""
 import argparse
 import datetime
 import fcntl
@@ -124,7 +124,7 @@ def wait_gates(reader, tag, poll, wait, sleep, clock, ubuntu_workflow=None, maco
 
 
 def take_lock(state):
-    """a non-blocking flock on <STATE>/daily_cut.lock (the file the cron line flocks too) -> the open file, or None when another start holds it"""
+    """a non-blocking flock on <STATE>/daily_cut.lock (the cron line takes no second lock) -> the open file, or None when another start holds it"""
     os.makedirs(state, exist_ok=True)
     f = open(os.path.join(state, LOCK_NAME), "a")
     try:
@@ -136,8 +136,28 @@ def take_lock(state):
 
 
 def cron_line(repo, state, logs):
-    """the one cron line: 08:00 and 20:00 UTC = 12:00 and 00:00 Dubai; python3 is explicit so a lost mode bit cannot break it"""
-    return "0 8,20 * * * flock -n %s/%s python3 %s/tools/cut_run.py --min 1 >> %s/cut.out 2>&1" % (state, LOCK_NAME, repo, logs)
+    """the one cron line: 08:00 and 20:00 UTC = 12:00 and 00:00 Dubai; python3 is explicit so a lost mode bit cannot break it. NO flock in the line: cut_run.py takes <STATE>/daily_cut.lock itself, a second flock on the same file would always find it held"""
+    return "0 8,20 * * * python3 %s/tools/cut_run.py --min 1 >> %s/cut.out 2>&1" % (repo, logs)
+
+
+def slot_of(when):
+    """the start slot of a time in Dubai: <date>-00 or <date>-12"""
+    w = when.astimezone(DUBAI)
+    return "%s-%s" % (w.date().isoformat(), "00" if w.hour < 12 else "12")
+
+
+def alert_once_per_slot(state, slot, why, alert):
+    """-> the alert result text: one alert per slot (a marker file <STATE>/held.<slot>), a rerun of the same slot sends none"""
+    marker = os.path.join(state, "held." + slot)
+    if os.path.exists(marker):
+        return "already sent for slot " + slot
+    try:
+        res = (alert or daily_cut.alert_jarvis)("the cut slot %s did not run: %s" % (slot, why)).get("status", "sent")
+    except Exception as e:  # noqa: BLE001
+        return "failed (%s)" % type(e).__name__
+    with open(marker, "w") as f:
+        f.write(why)
+    return res
 
 
 def write_cut(path, cut):
@@ -165,7 +185,8 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         return 0
     lock = take_lock(a.state)
     if lock is None:
-        out("CUT RUN held: another cut start holds %s; nothing read, nothing written" % os.path.join(a.state, LOCK_NAME))
+        res = alert_once_per_slot(a.state, slot_of(now or datetime.datetime.now(DUBAI)), "another cut start holds %s" % os.path.join(a.state, LOCK_NAME), alert)
+        out("CUT RUN held: another cut start holds %s; nothing read, nothing written; alert=%s" % (os.path.join(a.state, LOCK_NAME), res))
         return 0
     cmd = command(a.state, a.min)
     code, text_out = (run or run_cut)(cmd)
@@ -198,6 +219,8 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
             gates = read_gates(reader or daily_cut.DumeReader(), got["cut"]["tag"], a.ubuntu_workflow, a.macos_workflow)
         if apply_ and not final(gates):
             why = "NOT DONE: the gates are not final after %s reads and %s seconds (ubuntu=%s, macos=%s): NOT CHECKED, no cut file" % (reads, a.wait, gates["ubuntu"], gates["macos"])
+            if gates["ubuntu"] == PENDING:
+                why += "; NOT CHECKED: run.list has no job-level read, so the Ubuntu job inside a Tests run that is still going (a queued macOS job keeps the run going) cannot be seen"
             state, code2 = "not_checked", 2
         else:
             if gates["macos"] == PENDING:
@@ -212,6 +235,15 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
                 wrote = True
             else:
                 would = json.dumps(cut, sort_keys=True)
+    if state == "skip" and why is None:
+        when = (now or datetime.datetime.now(DUBAI)).astimezone(DUBAI).isoformat(timespec="seconds")
+        skip = {"skipped": True, "published": False, "actor": ACTOR, "when": when}
+        if "--apply" in cmd:
+            os.makedirs(os.path.dirname(os.path.abspath(cut_file)), exist_ok=True)
+            write_cut(cut_file, skip)
+            wrote = True
+        else:
+            would = json.dumps(skip, sort_keys=True)
     alerted = "no"
     if why is not None:
         try:

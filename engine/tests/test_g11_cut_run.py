@@ -83,7 +83,7 @@ class Schedule(unittest.TestCase):
         lines = [x.strip() for x in doc.splitlines() if "cut_run.py" in x and x.strip().startswith("0 ")]
         self.assertEqual(len(lines), 1, "exactly one cron line")
         self.assertEqual(lines[0].split()[:5], ["0", "8,20", "*", "*", "*"])       # 08:00 and 20:00 UTC = 12:00 and 00:00 Dubai
-        self.assertIn("flock -n", lines[0])
+        self.assertNotIn("flock", lines[0])                                          # the runner takes the lock itself
         self.assertIn("--min 1", lines[0])
         for need in ("00:00 and 12:00 Dubai", "20:00 and 08:00 UTC", "NOT CHECKED", "Step 1: check the tower timezone", "Exactly 1 cut line", "takes as long as it takes"):
             self.assertIn(need, doc)
@@ -171,7 +171,9 @@ class Runner(unittest.TestCase):
         # a skip is no cut and no alert
         os.remove(path)
         rc, _, alerts = self.go(text=SKIP_TXT)
-        self.assertEqual((rc, alerts, os.path.exists(path)), (0, [], False))
+        self.assertEqual((rc, alerts, os.path.exists(path)), (0, [], True))              # a skip is written as {skipped: true}
+        with open(path) as f:
+            self.assertEqual(json.load(f)["skipped"], True)
 
     def test_a_failed_cut_alerts_once(self):
         rc, _, alerts = self.go(rc=3, text="Traceback")
@@ -205,7 +207,8 @@ class Runner(unittest.TestCase):
     def test_cron_line_runs_python3_explicitly_and_the_file_is_executable_in_git(self):
         line = cut_run.cron_line("/r", "/s", "/l")
         self.assertIn("python3 /r/tools/cut_run.py", line)
-        self.assertLess(line.index("flock"), line.index("python3 "))
+        self.assertNotIn("flock", line)
+        self.assertTrue(line.split(" * * * ")[1].startswith("python3 /r/tools/cut_run.py"))
         out = []
         cut_run.main(["--print-cron", "--repo", "/r", "--state", "/s", "--logs", "/l"], out=out.append)
         self.assertEqual(out, [line])
@@ -271,7 +274,7 @@ class Runner(unittest.TestCase):
             self.assertIn(need, doc)
         self.assertNotIn("date +%Z", doc)
         self.assertNotIn("+04", doc)
-        self.assertIn("flock -n <STATE>/" + cut_run.LOCK_NAME, doc)
+        self.assertNotIn("flock -n", doc)
 
     def test_macos_never_blocks_the_cut(self):
         self.touch("cut.apply")
@@ -308,7 +311,7 @@ class Runner(unittest.TestCase):
         self.assertIsNone(g["ubuntu"])
 
     def test_one_lock_name_and_a_second_start_exits_held_without_reading(self):
-        self.assertIn("/" + cut_run.LOCK_NAME + " ", cut_run.cron_line("/r", "/s", "/l"))
+        self.assertNotIn("flock", cut_run.cron_line("/r", "/s", "/l"))
         self.assertEqual(cut_run.LOCK_NAME, "daily_cut.lock")
         first = cut_run.take_lock(self.state)
         self.assertIsNotNone(first)
@@ -318,6 +321,59 @@ class Runner(unittest.TestCase):
         rc = cut_run.main(["--state", self.state], run=run, reader=r, now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now)
         self.assertEqual((rc, r.calls, run.calls), (0, [], []))
         self.assertTrue(self.lines[0].startswith("CUT RUN held"))
+
+    def test_the_printed_cron_command_cuts_and_a_held_slot_alerts_once(self):
+        import shlex
+        out = []
+        cut_run.main(["--print-cron", "--repo", "/r", "--state", self.state, "--logs", "/l"], out=out.append)
+        line = out[0]
+        self.assertNotIn("flock", line)                                       # a second lock on the same file made every start find it held
+        cmd = shlex.split(line.split(" * * * ", 1)[1].split(" >> ")[0])
+        self.assertEqual(cmd[:2], ["python3", "/r/tools/cut_run.py"])
+        args = ["--state", self.state] + cmd[2:]                              # the command form of the line, run with fakes
+        self.touch("cut.apply")
+        run = run_of(0, CUT_TXT)
+        rc = cut_run.main(args, run=run, reader=Reader([wf("Tests")]), now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(run.calls), 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.state, "cut.json")))
+        self.assertFalse(any(x.startswith("CUT RUN held") for x in self.lines))
+        # a start while another holds the lock: exit 0, no read, one alert for the slot, none for the same slot again
+        first = cut_run.take_lock(self.state)
+        self.addCleanup(first.close)
+        sent = []
+        for _ in range(2):
+            r = Reader([wf("Tests")])
+            rc = cut_run.main(args, run=run_of(0, CUT_TXT), reader=r, alert=lambda why: sent.append(why) or {"status": "sent"}, now=NOW, out=self.lines.append)
+            self.assertEqual((rc, r.calls), (0, []))
+        self.assertEqual(len(sent), 1)
+        self.assertIn("2026-12-02-00", sent[0])
+        later = NOW.replace(hour=12)                                          # the next slot alerts again
+        cut_run.main(args, run=run_of(0, CUT_TXT), reader=Reader([]), alert=lambda why: sent.append(why) or {"status": "sent"}, now=later, out=self.lines.append)
+        self.assertEqual(len(sent), 2)
+
+    def test_a_skipped_slot_is_written_atomically_only_with_apply(self):
+        rc, _, alerts = self.go(text=SKIP_TXT)
+        self.assertEqual((rc, alerts, os.path.exists(os.path.join(self.state, "cut.json"))), (0, [], False))
+        self.touch("cut.apply")
+        with mock.patch.object(cut_run.os, "replace", wraps=os.replace) as rep:
+            rc, _, alerts = self.go(text=SKIP_TXT)
+        self.assertEqual((rc, alerts, rep.call_count), (0, [], 1))
+        with open(os.path.join(self.state, "cut.json")) as f:
+            self.assertEqual(json.load(f), {"skipped": True, "published": False, "actor": "cut-run", "when": "2026-12-02T00:00:07+04:00"})
+        import release_tick
+        self.assertEqual(release_tick.read_cut(os.path.join(self.state, "cut.json"))[1], None)
+
+    def test_a_tests_run_going_on_a_release_branch_with_a_queued_macos_job_is_not_done(self):
+        self.touch("cut.apply")
+        # run.list shows the workflow run only: while its macOS job is queued the run is in_progress and the Ubuntu job cannot be seen
+        r = SeqReader([[wf("Tests", status="in_progress", conclusion=None)]])
+        rc, _, alerts = self.go(reader=r, extra=("--poll", "100", "--wait", "300"))
+        self.assertEqual(rc, 2)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json")))
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("NOT DONE", alerts[0])
+        self.assertIn("no job-level read", alerts[0])
 
 
 if __name__ == "__main__":
