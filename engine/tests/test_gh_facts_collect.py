@@ -264,7 +264,7 @@ class Collect(unittest.TestCase):
         rc, lines = run(["--prs", "2722", "--out-dir", self.d], fk, rows={"1743": {"stage": 3, "pr": 2722}})
         self.assertEqual(rc, 0)
         self.assertEqual(fk.calls[1], ("checks", REAL_PRGET["detail"]["pr"]["head_sha"]))
-        self.assertIn("not checked: approvals.read_approve_head, approvals.scan, approvals.tests, pr_author, reads (only the last 3 of 4 comments were read)", lines[0])
+        self.assertIn("not checked: approvals.read_approve_head, approvals.scan, approvals.tests, pr_author (the PR read has no author field (keys: base_ref, body_len, closed_at, created_at, draft, head_ref, head_sha, labels, merge_commit_sha, mergeable, mergeable_state, merged, merged_at, number, state, store, title, updated_at)), reads (only the last 3 of 4 comments were read)", lines[0])
 
     def test_pr_without_detail_pr_head_sha_is_not_read(self):
         bad = copy.deepcopy(REAL_PRGET)
@@ -347,6 +347,21 @@ class RepoOption(unittest.TestCase):
         self.assertEqual(rc, 0)
         f = json.load(open(os.path.join(self.d, os.listdir(self.d)[0])))["1881"]
         self.assertEqual((f["repo"], f["gh_state"]["repo"]), (BF, BF))
+
+    def test_bifrost_run_maps_engine_and_clark_run_does_not(self):
+        pr = copy.deepcopy(PR)
+        for k in ("merged", "merged_at", "merge_commit_sha"):
+            pr["detail"]["pr"].pop(k)
+        pr["detail"]["pr"]["state"] = "open"
+        chk = {"status": "done", "detail": {"sha": H, "check_total": 1, "pages": 1, "complete": True, "status_total": 0, "statuses_complete": True,
+                                            "check_runs": [{"name": "engine", "status": "completed", "conclusion": "success", "completed_at": "2026-12-01T08:00:00Z"}], "statuses": []}}
+        got = {}
+        for repo, d in ((BF, tempfile.mkdtemp()), ("code", tempfile.mkdtemp())):
+            rc, lines = run(["--prs", "7", "--out-dir", d, "--write", "--repo", repo], Fake(pr=pr, checks=chk))
+            got[repo] = json.load(open(os.path.join(d, os.listdir(d)[0])))["1881"]
+        self.assertEqual((got[BF]["approvals"]["tests"], got[BF]["approvals"]["scan"]), ("pass", "not checked"))
+        self.assertEqual(got[BF]["not_checked_why"]["approvals.scan"], "no Scan check run on this commit (bifrost has only: engine)")
+        self.assertEqual(got["code"]["approvals"]["tests"], "not checked")
 
     def test_facts_of_default_name_the_clark_repo(self):
         rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake())

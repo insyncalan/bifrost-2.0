@@ -247,5 +247,82 @@ class Contradiction(unittest.TestCase):
         self.assertEqual(f["not_checked_why"]["reads"], "an empty answer with no flags is not proof of no comments")
 
 
+BFR = "insyncalan/bifrost-2.0"
+
+
+def _bf_checks(names):
+    runs = [{"name": n, "status": "completed", "conclusion": "success", "completed_at": "2026-12-01T08:0%d:00Z" % i} for i, n in enumerate(names)]
+    return {"status": "done", "detail": {"sha": H, "check_total": len(runs), "pages": 1, "complete": True, "status_total": 0, "statuses_complete": True, "check_runs": runs, "statuses": []}}
+
+
+def _open_pr(**extra):
+    d = copy.deepcopy(PR)
+    p = d["detail"]["pr"]
+    for k in ("merged", "merged_at", "merge_commit_sha", "user", "merged_by", "base"):
+        p.pop(k, None)
+    p.update(state="open", **extra)
+    return d
+
+
+class CheckNameTable(unittest.TestCase):
+    def test_bifrost_engine_is_the_tests_run_and_scan_is_not_checked_with_the_reason(self):
+        f = gh_facts.facts_of(_open_pr(), _bf_checks(["engine"]), COMMENTS, AT, repo_name=BFR)
+        self.assertEqual((f["approvals"]["tests"], f["approvals"]["scan"]), ("pass", gh_facts.NC))
+        self.assertEqual(f["not_checked_why"]["approvals.scan"], "no Scan check run on this commit (bifrost has only: engine)")
+        self.assertEqual(f["check_source_names"], {"Bifrost CI": "engine"})
+        self.assertEqual([r[0] for r in f["checks"]["runs"]], ["Bifrost CI"])
+        self.assertEqual([r[0] for r in f["gh_state"]["checks"]], ["Bifrost CI"])
+        g, notes = gh_state_writer.gh_state_patch({"pr": 7}, dict(f["gh_state"], repo=BFR))      # the writer takes it as Tests passed, Scan missing: recorded partially, never a scan pass
+        self.assertEqual([r[0] for r in g["checks"]["runs"]], ["Tests passed"])
+        self.assertTrue(any("no 'Scan' run" in n for n in notes))
+
+    def test_bifrost_with_a_scan_run_has_no_scan_reason(self):
+        f = gh_facts.facts_of(_open_pr(), _bf_checks(["engine", "Scan"]), COMMENTS, AT, repo_name=BFR)
+        self.assertEqual((f["approvals"]["tests"], f["approvals"]["scan"]), ("pass", "pass"))
+        self.assertNotIn("approvals.scan", f["not_checked_why"])
+
+    def test_clark_read_does_not_map_engine(self):
+        for repo in ("insyncalan/clark", None):
+            f = gh_facts.facts_of(_open_pr(), _bf_checks(["engine"]), COMMENTS, AT, repo_name=repo)
+            self.assertEqual((f["approvals"]["tests"], f["approvals"]["scan"]), (gh_facts.NC, gh_facts.NC))
+            self.assertEqual([r[0] for r in f["checks"]["runs"]], ["engine"])
+            self.assertNotIn("check_source_names", f)
+            self.assertNotIn("approvals.scan", f["not_checked_why"])
+
+    def test_unknown_names_are_ignored_and_clark_default_is_unchanged(self):
+        f = gh_facts.facts_of(_open_pr(), _bf_checks(["lint", "engine"]), COMMENTS, AT, repo_name=BFR)
+        self.assertEqual([r[0] for r in f["checks"]["runs"]], ["lint", "Bifrost CI"])
+        self.assertEqual(f["not_checked_why"]["approvals.scan"], "no Scan check run on this commit (bifrost has only: engine, lint)")
+        c = gh_facts.facts_of(PR, CHECKS, COMMENTS, AT)
+        self.assertEqual((c["approvals"]["tests"], c["approvals"]["scan"]), ("pass", "pass"))
+
+    def test_table_keys_off_the_repo_name_not_a_global(self):
+        a = gh_facts.facts_of(_open_pr(), _bf_checks(["engine"]), COMMENTS, AT, repo_name=BFR)
+        b = gh_facts.facts_of(_open_pr(), _bf_checks(["engine"]), COMMENTS, AT, repo_name="insyncalan/clark")
+        self.assertEqual((a["approvals"]["tests"], b["approvals"]["tests"]), ("pass", gh_facts.NC))
+
+
+class PrAuthor(unittest.TestCase):
+    def test_user_login_is_read(self):
+        f = gh_facts.facts_of(_open_pr(user_login="author9"), CHECKS, COMMENTS, AT)
+        self.assertEqual(f["pr_author"], "author9")
+        self.assertNotIn("pr_author", f["not_checked"])
+
+    def test_user_login_beats_the_older_user_key(self):
+        f = gh_facts.facts_of(_open_pr(user_login="author9", user={"login": "old"}), CHECKS, COMMENTS, AT)
+        self.assertEqual(f["pr_author"], "author9")
+
+    def test_older_user_login_key_still_read(self):
+        f = gh_facts.facts_of(_open_pr(user={"login": "old"}), CHECKS, COMMENTS, AT)
+        self.assertEqual(f["pr_author"], "old")
+
+    def test_absent_empty_or_non_string_is_not_checked_with_the_reason(self):
+        for kw in ({}, {"user_login": ""}, {"user_login": "  "}, {"user_login": None}, {"user_login": 5}, {"user_login": {"login": "x"}}):
+            f = gh_facts.facts_of(_open_pr(**kw), CHECKS, COMMENTS, AT)
+            self.assertEqual(f["pr_author"], gh_facts.NC, kw)
+            self.assertIn("pr_author", f["not_checked"])
+            self.assertTrue(f["not_checked_why"]["pr_author"].startswith("the PR read has no author field (keys: "), kw)
+
+
 if __name__ == "__main__":
     unittest.main()

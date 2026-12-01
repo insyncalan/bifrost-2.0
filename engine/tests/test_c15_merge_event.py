@@ -9,7 +9,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bifrost import back_move, db, drift, ledger, merge_event as me, notifier
+from unittest import mock
+
+from bifrost import back_move, db, drift, kv_ledger, ledger, merge_event as me, notifier
+from tests import kvfake_merge as fk
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import drift_daily as dd  # noqa: E402
@@ -148,10 +151,11 @@ class DriftApply(Base):
         self.merged = os.path.join(self.d.name, "m.json")
         Path(self.merged).write_text(json.dumps([dict(merge(), ticket="1", approvals=APPR)]))
         self.pre = Path(self.db).read_bytes()
+        self.kv = fk.kvl({"1": {"row": 1, "stage": 6, "sub_state": "ready_to_merge", "pr": 7, "title": "t", "owner": "o"}})      # the KV the merge is written to (a fake bucket)
 
     def go(self, *a):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: kv_ledger.KVLedger(self.kv.bucket, self.kv.guard, by=by)):
             code = dd.main(["--db", self.db, "--day", "2026-11-30", "--board-json", self.board, "--merged-json", self.merged, *a])
         return code, out.getvalue()
 
@@ -169,9 +173,9 @@ class DriftApply(Base):
         self.assertEqual((Path(self.db).read_bytes(), self.stage()), (self.pre, "4"))
         code, line = self.go("--apply")
         self.assertIn("merge_written=1", line)
-        self.assertEqual(self.stage(), "5")
+        self.assertEqual((self.kv.bucket.row("1")["stage"], self.stage()), (7, "4"))      # CHANGED assert: was self.stage() == "5" (sqlite); the merge is in the KV (stage 7 = engine 5), sqlite stays at "4"
         con = db.connect(self.db)
-        self.assertEqual(con.execute("SELECT COUNT(*) FROM outbox WHERE kind = 'BOARD_SET' AND payload LIKE '%5 Merged%'").fetchone()[0] >= 1, True)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM event_log WHERE kind = 'MERGED'").fetchone()[0], 0)      # CHANGED assert: was the 5 Merged board order in the sqlite outbox (>= 1); sqlite gets no merge event
         con.close()
         code, line = self.go("--apply")
         self.assertIn("merged=0 merge_written=0", line)
