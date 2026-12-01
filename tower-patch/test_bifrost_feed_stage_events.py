@@ -107,7 +107,6 @@ class Blocks(unittest.TestCase):
         open(self.OUT + "/movements.jsonl", "w").write("LAST GOOD\n")
         ns = self.persist_run("log", None)
         self.assertEqual((open(self.OUT + "/movements.jsonl").read(), ns["hist"]), ("LAST GOOD\n", []))
-        self.assertIn("stage_events.NC", self.mv)      # the 2.0 feed adds "stage moves not checked" to not_checked in that case
 
     def test_dual_mode_writes_the_old_files_and_one_compare_result_a_day(self):
         open(self.ST + "/movements.jsonl", "w").write(json.dumps({"t": T0 + 5, "row": 1, "to": 2, "from": 1}) + "\n")
@@ -129,10 +128,29 @@ class Blocks(unittest.TestCase):
         self.assertEqual([(m["from"], m["to"]) for m in ns["_mv"]], [(None, 0), (0, 3), (3, 4)])      # KV 3 to 4 is no move; an unknown stage is left out
         ns = dict(SE_MODE="log", SE_LOG_MOVES=None, _mv=["kv history"], feed={}, KV_MAP=KV_MAP, stage_events=se)
         exec(textwrap.dedent(self.mv), ns)
-        self.assertEqual((ns["_mv"], ns["feed"]["not_checked"]), (["kv history"], ["stage moves not checked"]))        # unreadable: the KV-history moves stay and the feed says so
+        self.assertEqual((ns["_mv"], ns["feed"]), (["kv history"], {}))        # unreadable: the KV-history moves stay; the words are added LAST, see test_the_not_checked_words_come_after_the_2_0_block_replaces_the_list
         ns = dict(SE_MODE="dual", SE_LOG_MOVES=[], _mv=["kv history"], feed={}, KV_MAP=KV_MAP, stage_events=se)
         exec(textwrap.dedent(self.mv), ns)
         self.assertEqual((ns["_mv"], ns["feed"]), (["kv history"], {}))                           # dual mode does not touch the 2.0 moves
+
+    def test_the_not_checked_words_come_after_the_2_0_block_replaces_the_list(self):
+        t = patched_text()
+        replace_at = t.index('feed["baseline"] = False; feed["not_checked"] = [')       # the live 2.0 block REPLACES the list here
+        last = t.index('if SE_MODE == "log" and SE_LOG_MOVES is None and stage_events.NC not in feed.get("not_checked", [])')
+        save_at = t.index('jsave(OUT + "/feed.json", feed)')
+        self.assertTrue(replace_at < last < save_at)
+        self.assertEqual(t.count("stage_events.NC"), 2)      # the one condition and the one append, nowhere before the replace
+        self.assertTrue(all(i > replace_at for i in [m for m in range(len(t)) if t.startswith("stage_events.NC", m)]))
+        line = textwrap.dedent(between(t, 'if SE_MODE == "log" and SE_LOG_MOVES is None', 'jsave(OUT + "/feed.json", feed)'))
+        for feed, mode, moves, want in (({"not_checked": ["other"]}, "log", None, ["other", "stage moves not checked"]),
+                                        ({"not_checked": ["other", "stage moves not checked"]}, "log", None, ["other", "stage moves not checked"]),
+                                        ({}, "log", None, ["stage moves not checked"]),
+                                        ({"not_checked": ["other"]}, "log", [], ["other"]),
+                                        ({"not_checked": ["other"]}, "dual", None, ["other"]),
+                                        ({"not_checked": ["other"]}, "file", None, ["other"])):
+            ns = dict(feed=dict(feed), SE_MODE=mode, SE_LOG_MOVES=moves, stage_events=se)
+            exec(line, ns)
+            self.assertEqual(ns["feed"].get("not_checked", []), want, (feed, mode, moves))
 
     def test_flag_back_to_file_restores_the_old_path_and_touches_no_log(self):
         self.persist_run("file", None, moves=[{"t": 1, "row": 1, "to": 2, "from": 1}])
