@@ -5,7 +5,10 @@ REWORK_SUBMITTED:<fixed head 8>), which moves the ticket 4R -> 4 (T22). With --a
 A write that fails is NOT CHECKED and listed; the ticket is still 4R, so the next run takes it again. A ticket with no facts in the file is NOT CHECKED, never a pass.
 
   python3 tools/rework_tick.py --db ledger.sqlite --prs prs.json [--apply]     (no --apply: dry, nothing is written)
---prs: {"<ticket>": {"lead": str|null, "failed_head", "fixed_head", "pr_files": [..], "fix_files": [..], "proofs": {"honesty","named_tests","affected_tests": sha}, "read_head", "open_job": bool}}
+--prs: {"<ticket>": {"lead": str|null, "failed_head", "fixed_head", "pr_files": [..], "fix_files": [..], "proofs": {"honesty","named_tests","affected_tests": sha}, "read_head"}}   (a key open_job is REFUSED, NOT CHECKED exit 2: the open jobs come from a record, see below)
+Open jobs: --db: an outbox row of kind REWORK_JOB for the ticket (idem key REWORK_JOB:<ticket>:<head8>) whose payload has no closed_at (empty or absent) is an open job; a fail of that ticket goes to held (no second job).
+  A closed job (closed_at set) does not hold: a new head makes a new job. An outbox that cannot be read, or a job payload that cannot be read, is NOT CHECKED, never 'no open job'. Nothing here sets closed_at.
+  --kv: the row field rework_job {head, lead, opened_at, closed_at}; open = closed_at empty; a rework_job that is not an object is NOT CHECKED for that ticket.
 --kv (instead of --db; dry only): the tickets at 4R are the KV rows with sub_state 'rework' (kv_ledger.engine_view gives engine 4), read once from the live KV (kv_ledger.cli_open('rework_tick')); the rework facts still come from --prs.
   A row with a `stopped` field or work == 'hold' is held (not chased); the KV holds no other work state. --kv with --db is REFUSED (exit 2); --kv with --apply: 'NOT CHECKED: --apply is not built for --kv' (exit 2: the PASS write 4R -> 4 would be a guarded KVLedger.move with a sub_state change, not built).
   A key whose read failed, a stage outside 0..8 and a (stage, sub_state) pair outside the rules are NOT CHECKED (exit 2).
@@ -25,7 +28,9 @@ from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "rework_tick"
 JOB_KIND, QUEUE_KIND = "REWORK_JOB", "MERGE_QUEUED_REQUEST"
-OPEN_JOBS_SOURCE = "json flag open_job (NOT CHECKED: no job record exists in the ledger or KV rows)"
+OPEN_JOBS_SOURCE = "ledger outbox rows of kind REWORK_JOB, open = payload closed_at empty or absent"
+OPEN_JOBS_SOURCE_KV = "KV row field rework_job {head, lead, opened_at, closed_at}, open = closed_at empty"
+FLAG_REFUSED = "not checked: the key open_job in the --prs file is refused (a job is read from a record, not a flag); open_jobs_source: %s"
 KEYS = ("failed_head", "fixed_head", "pr_files", "fix_files", "proofs", "read_head")
 
 
@@ -42,6 +47,57 @@ def _tickets(path):
         if st.get("state") == rework_driver.STAGE:
             out[t] = {"stage": rework_driver.STAGE, "work": st.get("work")}
     return out
+
+
+def refuse_flag(prs):
+    """The json flag open_job is no source of open jobs: a --prs entry that carries it is refused (ValueError, NOT CHECKED), the message names the source."""
+    if not isinstance(prs, dict) or not all(isinstance(v, dict) for v in prs.values()):
+        raise ValueError("not checked: the rework file must be an object of ticket -> facts (an object)")
+    if any("open_job" in v for v in prs.values()):
+        raise ValueError(FLAG_REFUSED % OPEN_JOBS_SOURCE)
+
+
+def _empty(x):
+    return x is None or (isinstance(x, str) and not x.strip())
+
+
+def open_jobs_db(con):
+    """(open tickets, {ticket: why unreadable}) over the outbox rows of kind REWORK_JOB, read only. A payload that is not an object is unreadable for its ticket;
+    an unreadable ticket is never counted as 'no open job'. A read error of the outbox itself raises sqlite3.Error (the caller says NOT CHECKED)."""
+    opened, bad = set(), {}
+    for t, payload in con.execute("SELECT ticket, payload FROM outbox WHERE kind = ? ORDER BY id", (JOB_KIND,)).fetchall():
+        try:
+            p = json.loads(payload)
+        except ValueError:
+            p = None
+        if not isinstance(p, dict):
+            bad[t] = "the job row of ticket %s cannot be read" % t
+        elif _empty(p.get("closed_at")):
+            opened.add(t)
+    return opened, bad
+
+
+def open_jobs_kv(rows):
+    """PURE. (open tickets, {ticket: why unreadable}) over KV rows {ticket: row dict}: rework_job absent or None = no job; an object with closed_at empty = open; anything else is unreadable."""
+    opened, bad = set(), {}
+    for t, r in rows.items():
+        j = r.get("rework_job") if isinstance(r, dict) else None
+        if j is None:
+            continue
+        c = j.get("closed_at") if isinstance(j, dict) else 0
+        if not isinstance(j, dict) or not (c is None or isinstance(c, str)):
+            bad[str(t)] = "the rework_job of ticket %s cannot be read" % t
+        elif _empty(j.get("closed_at")):
+            opened.add(str(t))
+    return opened, bad
+
+
+def _drive(tickets, rework_of, opened, bad, **kw):
+    """drive_rework over the tickets whose job record could be read; a ticket whose record could not be read is NOT CHECKED (no job, no queue, nothing decided)."""
+    rep = rework_driver.drive_rework({t: v for t, v in tickets.items() if t not in bad}, rework_of, open_jobs=opened, **kw)
+    unread = [{"ticket": t, "why": "NOT CHECKED: %s" % bad[t]} for t in sorted(tickets, key=str) if t in bad]
+    rep["not_checked"] = unread + rep["not_checked"]
+    return rep
 
 
 def _event(ev, now):
@@ -75,8 +131,7 @@ def run(path, prs, apply=False, now=None, submit=None):
     now = int(time.time()) if now is None else now
     submit = ledger.submit if submit is None else submit
     apply = apply is True                                         # live only when exactly True
-    if not isinstance(prs, dict) or not all(isinstance(v, dict) for v in prs.values()):
-        raise ValueError("not checked: the rework file must be an object of ticket -> facts (an object)")
+    refuse_flag(prs)
     tickets = _tickets(path)
     for t in tickets:
         tickets[t]["lead"] = prs.get(t, {}).get("lead")
@@ -103,11 +158,18 @@ def run(path, prs, apply=False, now=None, submit=None):
             return
         put(dict(item, head=ev["head_sha"]))
 
-    open_jobs = {t for t, v in prs.items() if v.get("open_job") is True}
     if apply:
         con = db.migrate(db.connect(path))
     try:
-        rep = rework_driver.drive_rework(tickets, rework_of, live=apply, write=write if apply else None, open_jobs=open_jobs)
+        try:
+            ro = sqlite3.connect("file:%s?mode=ro" % Path(path).resolve(), uri=True)
+            try:
+                opened, bad = open_jobs_db(ro)
+            finally:
+                ro.close()
+        except sqlite3.Error as e:                              # the job record cannot be read: nothing is decided, every ticket is NOT CHECKED
+            opened, bad = set(), {t: "the outbox cannot be read (%s)" % type(e).__name__ for t in tickets}
+        rep = _drive(tickets, rework_of, opened, bad, live=apply, write=write if apply else None)
     finally:
         if con is not None:
             con.close()
@@ -138,8 +200,7 @@ def kv_tickets(rows, prs):
 
 def run_kv(kvl, prs, now=None):
     """I/O wrapper: the one read is kvl.rows(); dry only (nothing is written anywhere)."""
-    if not isinstance(prs, dict) or not all(isinstance(v, dict) for v in prs.values()):
-        raise ValueError("not checked: the rework file must be an object of ticket -> facts (an object)")
+    refuse_flag(prs)
     rows = kvl.rows()
     tickets, nc = kv_tickets(rows, prs)
     events = {}
@@ -151,12 +212,12 @@ def run_kv(kvl, prs, now=None):
         events[t] = rework.submit(t, f["failed_head"], f["fixed_head"], f["pr_files"], f["fix_files"], f["proofs"], f["read_head"])
         return events[t]
 
-    open_jobs = {t for t, v in prs.items() if v.get("open_job") is True}
-    rep = rework_driver.drive_rework(tickets, rework_of, live=False, open_jobs=open_jobs)
+    opened, bad = open_jobs_kv(rows)
+    rep = _drive(tickets, rework_of, opened, bad, live=False)
     rep["not_checked"] = [{"ticket": None, "why": x} for x in kvl.failed_lines() + nc] + rep["not_checked"]
     rep["refused"] = []
     rep["applied"] = False
-    rep["open_jobs_source"] = OPEN_JOBS_SOURCE
+    rep["open_jobs_source"] = OPEN_JOBS_SOURCE_KV
     return rep
 
 
