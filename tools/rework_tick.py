@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """G13 (forward row T22): the caller of rework_driver.drive_rework. It reads the tickets at 4R from the ledger and the rework facts of each from a json file (nothing is read from GitHub),
 builds each REWORK_SUBMITTED with rework.submit, and hands them to the driver. Only with --apply (live) is a PASS written to the ledger (feed.envelope -> ledger.submit, role Dum-E, source_id
-REWORK_SUBMITTED:<fixed head 8>), which moves the ticket 4R -> 4 (T22). A fail writes nothing to the ledger (T21 keeps the ticket in 4R): the job for the lead is only listed in the output.
+REWORK_SUBMITTED:<fixed head 8>), which moves the ticket 4R -> 4 (T22). With --apply the fail job (T21 keeps the ticket in 4R) and the MERGE_QUEUED request go to the ledger outbox (outbox_writer, one row per ticket and head); nothing is sent from here.
 A write that fails is NOT CHECKED and listed; the ticket is still 4R, so the next run takes it again. A ticket with no facts in the file is NOT CHECKED, never a pass.
 
   python3 tools/rework_tick.py --db ledger.sqlite --prs prs.json [--apply]     (no --apply: dry, nothing is written)
@@ -24,6 +24,8 @@ from bifrost import db, feed, kv_ledger, ledger, rework, rework_driver  # noqa: 
 from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "rework_tick"
+JOB_KIND, QUEUE_KIND = "REWORK_JOB", "MERGE_QUEUED_REQUEST"
+OPEN_JOBS_SOURCE = "json flag open_job (NOT CHECKED: no job record exists in the ledger or KV rows)"
 KEYS = ("failed_head", "fixed_head", "pr_files", "fix_files", "proofs", "read_head")
 
 
@@ -54,9 +56,25 @@ def _event(ev, now):
     return env
 
 
+def outbox_writer(con, now):
+    """-> write(item): the fail job and the MERGE_QUEUED request go to the ledger outbox, one row per ticket and head (INSERT OR IGNORE on the key, so a rerun adds nothing).
+    item: {ticket, job|None, queue|None, head}. A junk item raises ValueError, nothing is written. Only the live path calls it; the caller decides live."""
+    def write(item):
+        if not isinstance(item, dict):
+            raise ValueError("not an item")
+        job, queue = item.get("job"), item.get("queue")
+        t, head = item.get("ticket"), item.get("head") or (job.get("head") if isinstance(job, dict) else None)
+        if not (isinstance(t, str) and t.strip()) or not (isinstance(head, str) and len(head) >= 8) or (bool(job) == bool(queue)):
+            raise ValueError("item needs a ticket, a head and exactly one of job or queue")
+        kind, payload = (JOB_KIND, job) if job else (QUEUE_KIND, queue)
+        ledger.outbox_put(con, t, kind, payload, "%s:%s:%s" % (kind, t, head[:8]), now)
+    return write
+
+
 def run(path, prs, apply=False, now=None, submit=None):
     now = int(time.time()) if now is None else now
     submit = ledger.submit if submit is None else submit
+    apply = apply is True                                         # live only when exactly True
     if not isinstance(prs, dict) or not all(isinstance(v, dict) for v in prs.values()):
         raise ValueError("not checked: the rework file must be an object of ticket -> facts (an object)")
     tickets = _tickets(path)
@@ -74,8 +92,10 @@ def run(path, prs, apply=False, now=None, submit=None):
     refused, con = [], None
 
     def write(item):
+        ev = events[item["ticket"]]
+        outbox_writer(con, now)(dict(item, head=ev["head_sha"]))     # the fail job or the queue request first: a rerun adds nothing
         if not item["queue"]:
-            return                                              # a fail: the job is only reported, the ticket stays in 4R (T21)
+            return                                              # a fail: the ticket stays in 4R (T21)
         got = submit(con, _event(events[item["ticket"]], now), now=now)
         if got["status"] == "rejected":
             refused.append({"ticket": item["ticket"], "reason": got.get("reason")})
@@ -90,6 +110,7 @@ def run(path, prs, apply=False, now=None, submit=None):
             con.close()
     rep["refused"] = refused
     rep["applied"] = bool(apply)
+    rep["open_jobs_source"] = OPEN_JOBS_SOURCE
     return rep
 
 
@@ -132,6 +153,7 @@ def run_kv(kvl, prs, now=None):
     rep["not_checked"] = [{"ticket": None, "why": x} for x in kvl.failed_lines() + nc] + rep["not_checked"]
     rep["refused"] = []
     rep["applied"] = False
+    rep["open_jobs_source"] = OPEN_JOBS_SOURCE
     return rep
 
 
