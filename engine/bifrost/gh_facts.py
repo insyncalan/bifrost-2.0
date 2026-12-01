@@ -180,6 +180,7 @@ def _last_value(runs, names):
     return NC if NC in val else "fail" if "fail" in val else "pass"
 
 
+BOT_LOGINS = ("dume", "insyncalan")   # same casefolded list as live_gates.RELAY_LOGINS: a bot account is never a builder name
 _BUILT_LINE = re.compile(r"\ABuilt by:(.*)\Z", re.I | re.S)
 _NAME_END = re.compile(r"\(|,| and ", re.I)
 
@@ -218,6 +219,8 @@ def _built_by_author(pr):
         if len(lines) > 1:
             return None, "the PR body has %d Built by lines" % len(lines)
         n = _name_of_line(lines[0])
+        if n and n.casefold() in BOT_LOGINS:
+            return None, "the Built by name is a bot login (%s), not a person" % n
         return (n, None) if n else (None, "the PR body has a Built by line with no name")
     if "built_by" in pr:
         bb = pr["built_by"]

@@ -395,5 +395,15 @@ class PrAuthor(unittest.TestCase):
             self.assertNotIn("pr_login", gh_facts.facts_of(_open_pr(user_login=v), CHECKS, COMMENTS, AT), v)
 
 
+
+class BotLoginAsBuiltBy(unittest.TestCase):
+    def test_a_bot_login_written_as_the_builder_is_not_checked(self):
+        for name in ("insyncalan", "dume", "InsyncAlan", "DUME", "dume (bot)"):
+            a, why = gh_facts._built_by_author({"built_by": ["Built by: " + name]})
+            self.assertIsNone(a, name)
+            self.assertTrue(why.startswith("the Built by name is a bot login ("), (name, why))
+        self.assertEqual(gh_facts._built_by_author({"built_by": ["Built by: Cap"]}), ("Cap", None))
+        self.assertEqual(gh_facts._built_by_author({"built_by": ["Built by: insyncalan2"]}), ("insyncalan2", None))
+
 if __name__ == "__main__":
     unittest.main()
