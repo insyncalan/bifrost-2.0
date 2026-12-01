@@ -37,7 +37,7 @@ def ev(ticket="1", head=HEAD, pr=7, run_id=55, check="Merge queue: checks", key=
 
 
 def row4(**k):
-    r = dict(row=1, stage=6, sub_state="ready_to_merge", pr=7, title="t", owner="o", builder="dev-a")
+    r = dict(row=1, stage=6, sub_state="ready_to_merge", pr=7, title="t", owner="o", builder="dev-a", gh_state={"pr": 7, "head_sha": HEAD})
     r.update(k)
     return r
 
@@ -160,7 +160,7 @@ class Move(unittest.TestCase):
 
 class Job(unittest.TestCase):
     def test_one_job_per_ticket_and_head_to_the_builder(self):
-        res = mft.plan({"1": row4(), "2": row4(builder="dev-b")}, [ev("1"), ev("1"), ev("2", head="d" * 40, check="queue")], NOW)
+        res = mft.plan({"1": row4(), "2": row4(builder="dev-b", gh_state={"pr": 7, "head_sha": "d" * 40})}, [ev("1"), ev("1"), ev("2", head="d" * 40, check="queue")], NOW)
         self.assertEqual([(m["ticket"], m["lead"], m["head"]) for m in res["moves"]], [("1", "dev-a", HEAD), ("2", "dev-b", "d" * 40)])
         self.assertEqual(res["already"], 1)      # the second event of ticket 1 finds the working copy at 4R: no second job
         # the job itself is feed_merge_failed's: {ticket, lead, kind, failing = the event's check, head}
@@ -180,7 +180,7 @@ class Job(unittest.TestCase):
         self.assertEqual((len(res["moves"]), res["moves"][0]["job"], res["not_checked"]), (1, None, []))
 
     def test_move_and_rework_job_are_one_write(self):
-        k = kvl({"1": row4(), "2": row4(builder=None)})
+        k = kvl({"1": row4(), "2": row4(builder=None, gh_state={"pr": 7, "head_sha": "d" * 40})})
         rc, _ = tick(k, [ev("1"), ev("2", head="d" * 40)], "--apply")
         self.assertEqual(rc, 2)      # ticket 2 has no builder: NOT CHECKED
         self.assertEqual(len(k.guard.calls), 2)
@@ -346,7 +346,7 @@ class WriteTime(unittest.TestCase):
         A, B = "a" * 40, "b" * 40
         last = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW), "closed_at": "y"}
         evs = [ev(head=B, run_id=2, at=NOW + 100), ev(head=A, run_id=1, at=NOW - 100)]      # file order B, A
-        k = kvl({"1": row4(rework_job=last)})
+        k = kvl({"1": row4(rework_job=last, gh_state={"pr": 7, "head_sha": B})})
         rc, lines = tick(k, evs, "--apply")
         self.assertEqual(rc, 0)
         self.assertEqual([c[2]["reason"] for c in k.guard.calls], ["MERGE_FAILED run 2"])      # only B writes, A never does
