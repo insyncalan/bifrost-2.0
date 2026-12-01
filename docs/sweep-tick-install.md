@@ -39,7 +39,7 @@ The line never carries `--apply` or `--state`. Minute 17 is off the feed's minut
 
 ## Shadow phase
 
-Install the line above, with no `--apply`. Read `sweep-tick.out` for 3 clean runs in a row: exit 0, no NOT CHECKED line the code could have read, and the `would_write` items match what a person expects at that hour. A person rules the switch to live. Shadow is the whole of release 1: a person rules the switch to live.
+Install the line above, with no `--apply`. In release 1, exit 2 with every stage NOT CHECKED is the EXPECTED shadow result (no event source, no `entered`, no gather reader). Read `sweep-tick.out` for 3 runs in a row that match that: no traceback, no NOT CHECKED line the code could have read once a source exists, and the `would_write` items (none today) match what a person expects at that hour. Shadow is the whole of release 1: a person rules the switch to live.
 
 ## The single live command
 

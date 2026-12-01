@@ -110,15 +110,21 @@ class Dry(Base):
 
     def test_runner_and_rules_unchanged_and_doc_exists(self):
         env = dict(os.environ, GIT_CONFIG_COUNT="0")
+        have = subprocess.run(["git", "rev-parse", "--verify", "-q", "origin/main"], cwd=ROOT, env=env, capture_output=True).returncode == 0
+        compared = []
         for f in ("engine/bifrost/sweep_runner.py", "engine/rules/sweep.json", "engine/tests/test_p2_sweep_runner.py"):
             r = subprocess.run(["git", "diff", "--quiet", "origin/main", "--", f], cwd=ROOT, env=env)
-            if r.returncode == 128 or not (ROOT / ".git").exists():
+            if r.returncode == 128 or not have:
                 continue      # no origin/main ref here (CI checkout): the runner files cannot be compared
             self.assertEqual(r.returncode, 0, f)
+            compared.append(f)
+        self.assertEqual(len(compared), 3 if have else 0)      # every runner file was compared when the ref exists
         doc = (ROOT / "docs" / "sweep-tick-install.md").read_text()
         for word in ("What one run does", "State folder", "Install", "Shadow phase", "live command", "Exit codes", "NOT CHECKED"):
             self.assertIn(word, doc)
-        self.assertEqual(len(sweep_runner.load()["rungs"]) > 0 and 1, 1)
+        self.assertTrue(sweep_runner.load()["rungs"])
+        self.assertEqual(doc.count("a person rules the switch to live"), 1)
+        self.assertIn("EXPECTED shadow result", doc)
 
 
 class Volume(Base):
@@ -284,6 +290,29 @@ class Skip(Base):
         self.assertEqual(rc, 2)
         self.assertTrue(any("ticket 1: write" in ln and "refused" in ln for ln in self.lines))
         self.assertEqual([c[0] for c in kv.guard.calls], ["2", "2"])
+        self.assertEqual(sorted(json.loads(Path(self.sd, "s.json").read_text())), ["2:0:BUILD_PROGRESS_MEASURED", "2:0:baseline"])
+        self.assertFalse(any(k.startswith("1:") for k in json.loads(Path(self.sd, "s.json").read_text())))      # a failed write is not remembered as done
+
+
+class Conflict(Base):
+    def test_a_stale_revision_conflict_is_not_checked_exit_2_and_the_key_is_not_saved(self):
+        old = sweep_tick.ALLOWED
+        sweep_tick.ALLOWED = frozenset({"act:baseline"})
+        self.addCleanup(setattr, sweep_tick, "ALLOWED", old)
+        kv = Stub({"1": row(2)})
+
+        class Stale(Exception):
+            pass
+
+        async def w(bucket, key, new, **kw):
+            raise Stale("wrong last sequence")
+        kv.guard.write = w
+        st = os.path.join(self.sd, "s.json")
+        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW}]}
+        rc = self.go(None, "--apply", "--state", st, kv=kv, gather=read, verify=good, events=ev)
+        self.assertEqual(rc, 2)
+        self.assertTrue(any(ln.startswith("NOT CHECKED: ticket 1: write") and "wrong last sequence" in ln for ln in self.lines), self.lines)
+        self.assertEqual(json.loads(Path(st).read_text()), {})      # a failed write is not remembered as done: the next run tries again
 
 
 class Exit(Base):
