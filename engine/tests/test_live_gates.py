@@ -285,6 +285,20 @@ class Retraction(unittest.TestCase):
     def test_other_readers_approve_survives_the_retraction_of_the_first(self):
         self.assertEqual(self.rg([self.appr(self.T1), self.appr(self.T1, who="Second", cid=3), self.retr(self.T2)])[0], "pass")
 
+    def test_a_retraction_leaves_a_comment_changes_standing(self):
+        self.assertEqual(self.rg([self.appr(self.T1, verdict="CHANGES"), self.retr(self.T2)])[0], "fail")
+        self.assertEqual(self.rg([self.appr(self.T1, verdict="CHANGES"), self.retr(self.T1)])[0], "fail")      # equal time too
+
+    def test_a_retraction_leaves_a_read_record_changes_standing(self):
+        rr = dict(sha8="aaaaaaaa", verdict="CHANGES", by="Reader", commenter="dume", at=1577836800)
+        self.assertEqual(self.rg([self.retr(self.T1)], read_record=rr)[0], "fail")
+
+    def test_a_relay_retraction_naming_the_changes_reader_leaves_it_standing(self):
+        self.assertEqual(self.rg([self.appr(self.T1, verdict="CHANGES"), self.retr(self.T2, login="dume")])[0], "fail")
+
+    def test_changes_then_retraction_then_a_fresh_approve_by_the_same_reader_is_pass(self):
+        self.assertEqual(self.rg([self.appr(self.T1, verdict="CHANGES"), self.retr(self.T2), self.appr(self.T3, cid=3)])[0], "pass")
+
     def test_the_retracted_line_alone_is_no_read(self):
         self.assertEqual(self.rg([self.retr(self.T1)])[0], "wait")
 
