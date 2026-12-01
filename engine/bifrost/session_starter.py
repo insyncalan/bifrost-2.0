@@ -6,8 +6,13 @@ Load gate (RULES 29(b)): load / cores over 1.0 starts 0 sessions; a load or core
 A failed spawn escalates and records no 'start'; the other tickets are still tried. LIMIT: a real spawn to an owner's box and the live notifier are NOT CHECKED."""
 import math
 
+from . import kv_ledger
+
 BUILD = 2
 NC = "NOT CHECKED"
+MAX_STARTS = 10      # injected defaults: the ticket and the rules give no number
+PER_OWNER = 3
+CAP_TEXT = "not started: cap"
 KINDS = ("start", "status", "stop")
 
 
@@ -30,41 +35,85 @@ def load_ratio(read_load, read_cores):
     return load / cores
 
 
-def sweep(events, read_load, read_cores, spawn=None, record=None, escalate=None, live=False):
+def _entered(ev):
+    """True when the event is a Build entry. Rows (prev, row) are read by kv_ledger.row_engine_stage (both KV numberings); a plain int from/to is already an engine stage. Raises NotChecked for a row the helpers cannot read."""
+    if "row" in ev:
+        to = kv_ledger.row_engine_stage(ev["row"], ev.get("ticket", "?"))[0]
+        frm = kv_ledger.row_engine_stage(ev["prev"], ev.get("ticket", "?"))[0] if ev.get("prev") is not None else None
+    else:
+        to, frm = ev.get("to"), ev.get("from")
+    return to == BUILD and frm != BUILD
+
+
+def _line(e):
+    return " ".join(("%s: %s" % (type(e).__name__, str(e)[:80])).split())
+
+
+def sweep(events, read_load, read_cores, spawn=None, record=None, escalate=None, live=False, has_session=None, max_starts=MAX_STARTS, per_owner=PER_OWNER, escalated=None, day=""):
+    """has_session(ticket) -> True when a session is already there (skipped); escalated is a set of (ticket, day) kept by the caller: one escalation per ticket per day; max_starts and per_owner cap one sweep."""
     live = live is True
     if live and not (callable(spawn) and callable(record) and callable(escalate)):
         raise StarterError("live needs spawn, record and escalate")
     rep = {"shadow": not live, "starts": 0, "items": [], "started": [], "not_checked": []}
-    seen = set()
+    seen, owners = set(), {}
+    esc = escalated if escalated is not None else set()
+
+    def nc(tk, why):
+        rep["not_checked"].append({"ticket": tk, "why": why})
     for ev in events:
-        if not isinstance(ev, dict) or ev.get("to") != BUILD or ev.get("from") == BUILD:
+        if not isinstance(ev, dict):
             continue
         tk, owner = ev.get("ticket"), ev.get("owner")
+        try:
+            if not _entered(ev):
+                continue
+        except Exception as e:
+            nc(tk, NC + ": stage not read: " + _line(e))
+            continue
         if not tk or tk in seen:
             continue
         seen.add(tk)
         if not isinstance(owner, str) or not owner.strip():
-            rep["not_checked"].append({"ticket": tk, "why": NC + ": no owner box, no start"})
+            nc(tk, NC + ": no owner box, no start")
             continue
+        if len(rep["items"]) >= max_starts or owners.get(owner, 0) >= per_owner:
+            nc(tk, CAP_TEXT)
+            continue
+        if callable(has_session):
+            try:
+                if has_session(tk):
+                    continue
+            except Exception as e:
+                nc(tk, NC + ": session check failed: " + _line(e))
+                continue
         ratio = load_ratio(read_load, read_cores)
         if ratio is None:
-            rep["not_checked"].append({"ticket": tk, "why": NC + ": load could not be read, no start"})
+            nc(tk, NC + ": load could not be read, no start")
             continue
         if ratio > 1.0:
-            rep["not_checked"].append({"ticket": tk, "why": "load over 100%%: %.0f%%, no start" % (ratio * 100)})
+            nc(tk, "load over 100%%: %.0f%%, no start" % (ratio * 100))
             continue
         spec = {"ticket": tk, "box": owner, "person_messages": 0}
         rep["items"].append(spec)
+        owners[owner] = owners.get(owner, 0) + 1
         if not live:
             continue
         try:
             sid = spawn(spec)
         except Exception as e:
-            escalate(tk, "start failed: %s: %s" % (type(e).__name__, str(e)[:80]))
+            if (tk, day) not in esc:
+                esc.add((tk, day))
+                try:
+                    escalate(tk, "start failed: " + _line(e))
+                except Exception as e2:
+                    nc(tk, NC + ": escalation failed: " + _line(e2))
             continue
-        record(tk, "start", {"session": sid, "box": owner})
         rep["starts"] += 1
         rep["started"].append((tk, sid))
+        try:
+            record(tk, "start", {"session": sid, "box": owner})
+        except Exception as e:
+            nc(tk, NC + ": start not recorded on the ledger: " + _line(e))
     return rep
 
 
