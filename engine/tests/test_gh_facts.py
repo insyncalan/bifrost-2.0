@@ -402,6 +402,10 @@ class BotLoginAsBuiltBy(unittest.TestCase):
             a, why = gh_facts._built_by_author({"built_by": ["Built by: " + name]})
             self.assertIsNone(a, name)
             self.assertTrue(why.startswith("the Built by name is a bot login ("), (name, why))
+        for name in ("dume\u200b", "\uff24\uff35\uff2d\uff25", "ins\u200byncalan", "dume\u00a0", "dume\u200b (bot)"):
+            a, why = gh_facts._built_by_author({"built_by": ["Built by: " + name]})
+            self.assertIsNone(a, repr(name))
+            self.assertTrue(why.startswith("the Built by name is a bot login ("), (repr(name), why))
         self.assertEqual(gh_facts._built_by_author({"built_by": ["Built by: Cap"]}), ("Cap", None))
         self.assertEqual(gh_facts._built_by_author({"built_by": ["Built by: insyncalan2"]}), ("insyncalan2", None))
 
