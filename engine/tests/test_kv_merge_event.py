@@ -1,4 +1,4 @@
-"""NO SHADOW (Alan via Wanda 14:21): merge_event writes the KV, never sqlite; the live tick runs live=True; drift_daily --apply writes the KV. Fake bucket under the real KVLedger and guard.write; nothing real is opened."""
+"""No shadow: merge_event writes the KV, never sqlite; the live tick runs live=True; drift_daily --apply writes the KV. Fake bucket under the real KVLedger and guard.write; nothing real is opened."""
 import contextlib
 import io
 import json
