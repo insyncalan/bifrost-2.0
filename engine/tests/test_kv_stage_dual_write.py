@@ -200,13 +200,13 @@ class Sites(unittest.TestCase):
         self.assertEqual(hits.get("ENGINE_TO_KV"), ["engine/bifrost/kv_ledger.py"])
         self.assertEqual(hits.get("MERGE_NAMES"), ["engine/bifrost/kv_ledger.py"])
         self.assertEqual(hits.get("KVLedger.plan("), ["engine/bifrost/kv_ledger.py"])
-        # a stage is written by KVLedger.move only; the other guard.write callers set one named field (gh_state, read_record, live_gates), never `stage`; merge_event takes its stage from kv_ledger.plan_move (no table of its own); a new caller must be read before it joins this list
+        # a stage is written by KVLedger.move only; the other guard.write callers set one named field (gh_state, read_record, live_gates, ready_fix_live: ready_hash and the create-once history keys), never `stage`; merge_event takes its stage from kv_ledger.plan_move (no table of its own); a new caller must be read before it joins this list
         w = []
         for base in ("engine/bifrost", "tools"):
             for f in sorted(os.listdir(os.path.join(ROOT, base))):
                 if f.endswith(".py") and re.search(r"guard\.write\(", open(os.path.join(ROOT, base, f)).read()):
                     w.append(base + "/" + f)
-        self.assertEqual(w, ["engine/bifrost/gh_state_writer.py", "engine/bifrost/kv_ledger.py", "engine/bifrost/live_gates.py", "engine/bifrost/merge_event.py", "engine/bifrost/read_record.py"])
+        self.assertEqual(w, ["engine/bifrost/gh_state_writer.py", "engine/bifrost/kv_ledger.py", "engine/bifrost/live_gates.py", "engine/bifrost/merge_event.py", "engine/bifrost/read_record.py", "engine/bifrost/ready_fix_live.py"])
 
 
 if __name__ == "__main__":
