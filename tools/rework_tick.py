@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """G13 (forward row T22): the caller of rework_driver.drive_rework. It reads the tickets at 4R from the ledger and the rework facts of each from a json file (nothing is read from GitHub),
 builds each REWORK_SUBMITTED with rework.submit, and hands them to the driver. Only with --apply (live) is a PASS written to the ledger (feed.envelope -> ledger.submit, role Dum-E, source_id
-REWORK_SUBMITTED:<fixed head 8>), which moves the ticket 4R -> 4 (T22). With --apply the fail job (T21 keeps the ticket in 4R) and the MERGE_QUEUED request go to the ledger outbox (outbox_writer, one row per ticket and head); nothing is sent from here.
+REWORK_SUBMITTED:<fixed head 8>), which moves the ticket 4R -> 4 (T22). With --apply the fail job (T21 keeps the ticket in 4R) and the MERGE_QUEUED request go to the ledger outbox (outbox_writer, one row per ticket and head; a queue request is written only after its submit was accepted); the outbox is a table of the sqlite ledger file and nothing is sent from here.
 A write that fails is NOT CHECKED and listed; the ticket is still 4R, so the next run takes it again. A ticket with no facts in the file is NOT CHECKED, never a pass.
 
   python3 tools/rework_tick.py --db ledger.sqlite --prs prs.json [--apply]     (no --apply: dry, nothing is written)
@@ -93,12 +93,15 @@ def run(path, prs, apply=False, now=None, submit=None):
 
     def write(item):
         ev = events[item["ticket"]]
-        outbox_writer(con, now)(dict(item, head=ev["head_sha"]))     # the fail job or the queue request first: a rerun adds nothing
+        put = outbox_writer(con, now)
         if not item["queue"]:
-            return                                              # a fail: the ticket stays in 4R (T21)
-        got = submit(con, _event(events[item["ticket"]], now), now=now)
+            put(dict(item, head=ev["head_sha"]))                # a fail: the job row only, the ticket stays in 4R (T21); a rerun adds nothing (idem key)
+            return
+        got = submit(con, _event(ev, now), now=now)             # submit first: a rejected or failed submit leaves no queue request behind
         if got["status"] == "rejected":
             refused.append({"ticket": item["ticket"], "reason": got.get("reason")})
+            return
+        put(dict(item, head=ev["head_sha"]))
 
     open_jobs = {t for t, v in prs.items() if v.get("open_job") is True}
     if apply:

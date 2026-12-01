@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import rework_tick as rt  # noqa: E402
+import test_g13_rework_tick as g13  # noqa: E402
 from bifrost import collector, db, merge_path, rework_driver, rework_feed  # noqa: E402
 
 H, OLD = "a" * 40, "b" * 40
@@ -138,6 +139,44 @@ class WriterC93(unittest.TestCase):
             rep = rt.run(path, {}, apply=flag, now=5)
             self.assertEqual((rep["applied"], rep["writes"]), (False, 0), flag)
         self.assertEqual(rt.NO_APPLY_KV, "NOT CHECKED: --apply is not built for --kv")
+
+
+class EndToEndC9(unittest.TestCase):
+    """rt.run(apply=True) end to end into the outbox (sqlite only: the outbox is a table of the ledger file, nothing is sent from here)."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.path = os.path.join(self.d, "l.db")
+        self.con = db.migrate(db.connect(self.path))
+        g13.rework_ticket(self.con)
+
+    def outbox(self):      # only the rows this tick writes (the ledger's own board rows are not its)
+        return [tuple(r) for r in self.con.execute("SELECT ticket, kind, idem_key FROM outbox WHERE kind IN (?, ?) ORDER BY id", (rt.JOB_KIND, rt.QUEUE_KIND)).fetchall()]
+
+    def bad(self):
+        return {"honesty": H, "named_tests": OLD, "affected_tests": H}
+
+    def test_a_fail_gives_one_job_row_once_over_two_runs(self):
+        for now in (2000, 2100):
+            rt.run(self.path, {"T1": g13.facts(proofs=self.bad())}, apply=True, now=now)
+        self.assertEqual(self.outbox(), [("T1", rt.JOB_KIND, "%s:T1:%s" % (rt.JOB_KIND, H[:8]))])
+
+    def test_a_pass_gives_one_queue_request_once_over_two_runs(self):
+        for now in (2000, 2100):
+            rt.run(self.path, {"T1": g13.facts()}, apply=True, now=now)
+        self.assertEqual(self.outbox(), [("T1", rt.QUEUE_KIND, "%s:T1:%s" % (rt.QUEUE_KIND, H[:8]))])
+
+    def test_a_rejected_submit_leaves_the_outbox_empty(self):
+        rep = rt.run(self.path, {"T1": g13.facts()}, apply=True, now=2000, submit=lambda con, ev, now=None: {"status": "rejected", "reason": "no"})
+        self.assertEqual((rep["refused"], self.outbox()), ([{"ticket": "T1", "reason": "no"}], []))
+
+    def test_a_submit_that_raises_leaves_the_outbox_empty_and_is_not_checked(self):
+        def boom(con, ev, now=None):
+            raise RuntimeError("down")
+        rep = rt.run(self.path, {"T1": g13.facts()}, apply=True, now=2000, submit=boom)
+        self.assertEqual(self.outbox(), [])
+        self.assertEqual(rep["writes"], 0)
 
 
 class RealC94(unittest.TestCase):
