@@ -18,7 +18,7 @@
              if dc_ok: verdict = "APPROVE"; rule20 = None; donecheck = dict(file="donechecks-23-11/%s.md" % (nd.get("row") or old.get("row")), head8=hs, by=dc_why, note="done-check APPROVE by %s on the final head, Tests passed and Scan success (Alan 23-11 ~19:19%s)" % (dc_why, "" if dc_why == "Romanoff" else "; %s" % donecheck_cap_reason(rel, drow)))
              elif not rule20:
                  if dc_why: miss.append(dc_why)
-@@ -187,6 +183,37 @@
+@@ -187,6 +183,38 @@
      if rule20: rec["rule20"] = rule20
      if donecheck: rec["donecheck"] = donecheck
      return rec, []
@@ -44,7 +44,8 @@
 +                and all(isinstance(x, dict) and type(x.get("number")) is int and (x.get("merged_at") is None or (isinstance(x["merged_at"], str) and NEWER_ISO.fullmatch(x["merged_at"]))) for x in prs)
 +                and (d["count"] == len(prs) if not d["result_rows_cut"] else (type(d.get("rows_shown")) is int and d["rows_shown"] == len(prs) <= d["count"]))): return None, "the PR list of %s has an unknown shape" % repo
 +        if not full:
-+            ups = [x.get("updated_at") for x in prs]   # newest updated first: the last row is the oldest one shown
++            # ASSUMPTION of this rule: Dum-E `pr list` rows come sorted by update time, newest first, 300 rows shown of up to 1000 (op_pr_list_state of dume_consumer.py, a TOWER file, NOT in this repo; no fixture or doc here shows the sort: not checked in the repo). So the order is checked here, never trusted.
++            ups = [x.get("updated_at") for x in prs]   # the last row is the oldest one shown
 +            if not (prs and all(isinstance(u, str) and NEWER_ISO.fullmatch(u) for u in ups) and ups == sorted(ups, reverse=True) and ups[-1] <= mine):
 +                return None, "the PR list of %s is not complete (complete %s, result_rows_cut %s)" % (repo, d.get("complete"), d.get("result_rows_cut"))
 +        cand = sorted(x["number"] for x in prs if x["number"] != int(pr) and x.get("merged_at") and x["merged_at"] > mine)
