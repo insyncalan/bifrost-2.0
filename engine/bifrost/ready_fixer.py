@@ -13,12 +13,13 @@ different test names in one line, two Size lines) leaves that part as it is: the
 Lint codes it can repair when the information is present but misformatted: NO_SECTION (variant heading only), SIZE, SPLIT_L (Split line misformatted),
 CASES_COUNT (header or list markers), CASE_TEST (a plain test reference at the end of the line), RISK. It cannot repair PART_SECTION or HOLD_TEXT (they need
 content edits) nor any code whose fact is absent: those always escalate.
-A body it does not understand (not a str, over MAX_CHARS, no or several Five items headings, a code fence in the section) is returned unchanged."""
+A body it does not understand (not a str, over MAX_CHARS or MAX_LINES, no or several Five items headings, a code fence in the section) is returned unchanged."""
 import re
 
 from . import ready
 
 MAX_CHARS = 1_000_000
+MAX_LINES = 20_000
 HEADING = "## Five items"
 HEAD_LIKE = re.compile(r"^\s{0,3}(?:#{1,6}\s*)?(?:\*\*|__)?\s*five[\s_-]*items?\s*:?\s*(?:\*\*|__)?\s*:?\s*$", re.I)
 FENCE = re.compile(r"^\s{0,3}(?:```|~~~)")
@@ -48,6 +49,10 @@ def _test_ref(text):
         return None
     if any(("/" in w or "::" in w or ".py" in w or "://" in w) for w in words[:-1]):
         return None
+    for w in words[:-1]:                           # another, different test name earlier in the line: which one is meant is a guess
+        for t in PATH_TOKEN.findall(w) + FUNC_TOKEN.findall(w):
+            if t != core:
+                return None
     return core
 
 
@@ -213,7 +218,7 @@ def _fix_heading_and_section(doc):
 
 def deterministic_fixer(ticket, body, reasons=None):
     """-> the body with its format repaired, or the body itself (the same object) when nothing can be repaired. Never raises."""
-    if not isinstance(body, str) or len(body) > MAX_CHARS:
+    if not isinstance(body, str) or len(body) > MAX_CHARS or body.count("\n") >= MAX_LINES:
         return body
     try:
         doc = _Doc(body)

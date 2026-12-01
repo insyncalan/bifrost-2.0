@@ -259,6 +259,37 @@ class ReviewRound1(unittest.TestCase):
         self.assertEqual(ready.ready_lint(out), (True, 10, []))
 
 
+class ReviewRound2(unittest.TestCase):
+    def five(self, case5):
+        return mk(cases="\n".join(CASES.split("\n")[:4] + ["5. " + case5]))
+
+    def test_two_different_names_in_one_line_not_guessed(self):
+        for prose in ("covers test_a and test_b", "the cases are test_a, test_b", "covers test_x -- test_y"):
+            bad = self.five(prose)
+            self.assertEqual(fixer("1", bad), bad, prose)
+        out = fixer("1", self.five("covers test_x then test_x"))        # the same name twice is one name
+        self.assertIn("| test: test_x", out)
+
+    def test_many_lines_returned_unchanged_and_fast(self):
+        import time
+        for bad in ("\n" * 1000000, "## Five items\n" + "-\n" * 500000, mk(size="Size : m") + "x\n" * 25000):
+            t = time.time()
+            for _ in range(3):
+                self.assertEqual(fixer("1", bad, []), bad)
+            self.assertLess(time.time() - t, 2.0)
+
+    def test_bullets_after_a_gap_are_not_cases(self):
+        c = "\n".join(CASES.split("\n")[:3])
+        tail = "- a | test: tests/t.py::test_a\n- b | test: tests/t.py::test_a"
+        for sep in ("\n\n", "\nNotes:\n"):
+            bad = mk(cases=c + sep + tail)
+            self.assertEqual(fixer("1", bad), bad)
+
+    def test_a_very_long_case_line_is_left_as_is(self):
+        bad = self.five("x" * 2500 + " test_five")
+        self.assertEqual(fixer("1", bad), bad)
+
+
 class EndToEnd(unittest.TestCase):
     def run_fix(self, bad, fx=fixer, **kw):
         calls = []
