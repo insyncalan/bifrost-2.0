@@ -35,6 +35,12 @@ The nine items for the installer:
 
 Set the requester name of the reads (`DUME_BY`) to a tool name at install, never another agent's name; the runner passes none. The line is installed only after row 1879 is done-checked, because each write adds a KV revision and the bucket keeps 10 per row.
 
+## Staleness, run time and the dry run
+
+- The cron runs every 15 minutes and the feed ignores gates older than 1800 s. ONE missed run leaves the stored record about 1500 s old: still shown. TWO missed runs, or one long run holding the lock, leave it about 2400 s old: the feed shows the gates `not checked` until the next good run.
+- The worst-case run time (two collectors at 600 s each plus 120 s per writer call) is longer than the 15-minute interval, so a run can hold the lock past the next cron time; that next cron start then does nothing (held lock). Shorter timeouts or a 10-minute interval is an open question for the owner; this change sets neither.
+- A dry run still runs the collector with `--write`: one GET per read and a local facts file, nothing else is written (no KV write, no GitHub write).
+
 ## NOT CHECKED
 
 Not run against the live KV, GitHub or the tower crontab. That `dume pr list` gives a complete open list for both repos is not checked here. The requester name Dum-E sees under cron is not checked.
