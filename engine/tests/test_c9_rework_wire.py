@@ -213,7 +213,7 @@ class RealC94(unittest.TestCase):
 
 class OpenC95(unittest.TestCase):
     def test_the_open_job_source_is_stated_not_invented(self):
-        self.assertEqual(rt.OPEN_JOBS_SOURCE, "json flag open_job (NOT CHECKED: no job record exists in the ledger or KV rows)")
+        self.assertEqual(rt.OPEN_JOBS_SOURCE, "ledger outbox rows of kind REWORK_JOB, open = payload closed_at empty or absent")
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         path = os.path.join(d, "l.db")

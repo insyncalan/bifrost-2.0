@@ -1,0 +1,6 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -12,2 +12,3 @@
+ Optional row fields (21-11, absent = default, never required): parent None, children [], lint None (pass|fail|legacy), ap_count None, dod None, pin None ({stage,by,ts,reason}), disposition None ({kind,ref,reason,by,ts}), verdict None ({value,by,ref,ts}), hold_reason None, fix_log [].
++Optional row field for the rework driver (1-12, absent = default, never required): rework_job None ({head, lead, opened_at, closed_at}: the open job of a ticket at 4R; the job is open while closed_at is empty; read by tools/rework_tick.py --kv; no writer is added here, who sets closed_at is a later decision).
+ Needs nats-py and ~/wo/nats.cred (user:password). Never raises into callers: set/get exit non-zero with one line."""
