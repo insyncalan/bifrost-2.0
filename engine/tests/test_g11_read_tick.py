@@ -1,0 +1,229 @@
+"""G11 R6 part A: the READ half. Facts files of tools/gh_facts_collect.py -> read_record entries (engine/bifrost/read_tick.py) -> the existing writer; read_record -> the QA `reads` list. A fake bucket only (kvfake_merge); no network, no GitHub client."""
+import contextlib
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+from bifrost import kv_ledger, qa_reads, read_record, read_tick  # noqa: E402
+import kvfake_merge  # noqa: E402
+import read_tick as cli  # noqa: E402
+
+HEAD = "a" * 40
+H8 = "a" * 8
+T0 = "2020-01-01T00:00:00Z"
+T1 = "2020-01-01T00:10:00Z"
+
+
+def row(**kw):
+    return dict(dict(stage=4, pr=12, owner="Owner-x", gh_state=dict(head_sha=HEAD)), **kw)
+
+
+def comment(cid=1, login="Reader", body="READ 12 %s APPROVE (Reader, looked)" % H8, at=T0, **kw):
+    return dict({"id": cid, "user": {"login": login}, "body": body, "created_at": at}, **kw)
+
+
+def facts(ticket="7", reads=None, **kw):
+    f = {"ticket": ticket, "pr": 12, "head_sha": HEAD, "head8": H8, "read_at": T1, "pr_author": "Builder",
+         "reads": [comment()] if reads is None else reads, "not_checked": [], "not_checked_why": {}}
+    f.update(kw)
+    return f
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def kvl(self, rows):
+        k = kvfake_merge.kvl(rows)
+        self.addCleanup(k.loop.close)
+        return k
+
+    def file(self, obj, name="7-aaaaaaaa.json"):
+        p = os.path.join(self.tmp.name, name)
+        Path(p).write_text(obj if isinstance(obj, str) else json.dumps(obj))
+        return p
+
+
+class Reads(Base):
+    def test_comments_of_a_facts_file_become_read_record_entries(self):
+        e, notes = read_tick.entries_of("7", facts(reads=[comment(2, at=T1), comment(1, at=T0)]))
+        self.assertEqual(notes, [])
+        self.assertEqual([x["comment"]["id"] for x in e], [1, 2])      # oldest first
+        self.assertEqual(e[0], {"ticket": "7", "pr": 12, "pr_author": "Builder",
+                                "comment": {"id": 1, "user": {"login": "Reader"}, "body": comment()["body"], "created_at": T0}})
+        k = self.kvl({"7": row()})
+        out, rc = cli.run(k, [self.file({"7": facts()})], apply=True)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(k.bucket.row("7")["read_record"], {"sha8": H8, "verdict": "APPROVE", "by": "Reader", "commenter": "Reader", "at": 1577836800})
+
+    def test_the_commenter_is_the_comment_login_never_a_caller_field(self):
+        c = comment(login="Poster", commenter="Reader", at_by="Reader")      # extra fields beside the comment are dropped
+        e, _ = read_tick.entries_of("7", facts(reads=[c]))
+        self.assertNotIn("commenter", e[0])
+        self.assertNotIn("commenter", e[0]["comment"])
+        k = self.kvl({"7": row()})
+        out, rc = cli.run(k, [self.file({"7": facts(reads=[c])})], apply=True)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(k.bucket.row("7")["read_record"]["commenter"], "Poster")      # stored as posted; the gate compares it with `by`
+        self.assertEqual(k.bucket.row("7")["read_record"]["by"], "Reader")
+
+    def test_author_repost_and_wrong_pr_comments_are_refused(self):
+        for body, why in (("READ 12 %s APPROVE (Builder, mine)" % H8, "PR's author"),
+                          ("READ 12 %s APPROVE (Owner-x, mine)" % H8, "row's owner"),
+                          ("READ 12 %s APPROVE (repost, copy)" % H8, "repost"),
+                          ("READ 99 %s APPROVE (Reader, x)" % H8, "PR is 12")):
+            k = self.kvl({"7": row()})
+            out, rc = cli.run(k, [self.file({"7": facts(reads=[comment(body=body)])})], apply=True)
+            self.assertEqual(rc, 1, (body, out))
+            self.assertTrue(any("REFUSED" in x and why.split()[0] in x for x in out), (body, out))
+            self.assertEqual(k.bucket.updates, [])
+
+    def test_a_read_on_another_head_is_skipped_and_a_non_read_comment_is_ignored(self):
+        e, notes = read_tick.entries_of("7", facts(reads=[comment(1, body="READ 12 bbbbbbbb APPROVE (Reader, x)"), comment(2, body="looks fine")]))
+        self.assertEqual(e, [])
+        self.assertEqual(notes, ["7: skipped: 1 READ comment(s) on another head"])
+
+    def test_a_bad_comment_object_is_not_checked_by_the_writer(self):
+        k = self.kvl({"7": row()})
+        c = comment()
+        c["user"] = None
+        out, rc = cli.run(k, [self.file({"7": facts(reads=[c])})], apply=True)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(k.bucket.updates, [])
+
+
+class Facts(Base):
+    def test_partial_comments_are_not_checked_for_that_pr_no_entry(self):
+        for f in (facts(reads="not checked", not_checked=["reads"], not_checked_why={"reads": "only the last 3 of 5 comments were read"}),
+                  facts(not_checked=["reads"]), facts(reads=None) | {"reads": None}):
+            e, notes = read_tick.entries_of("7", f)
+            self.assertEqual(e, [])
+            self.assertTrue(notes[0].startswith("7: NOT CHECKED: the PR comments were not read in full"), notes)
+        self.assertIn("only the last 3 of 5", read_tick.entries_of("7", facts(reads="not checked", not_checked=["reads"], not_checked_why={"reads": "only the last 3 of 5 comments were read"}))[1][0])
+        k = self.kvl({"7": row()})
+        out, rc = cli.run(k, [self.file({"7": facts(reads="not checked", not_checked=["reads"])})], apply=True)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(k.bucket.updates, [])
+
+    def test_a_ticket_key_that_the_facts_do_not_name_is_not_checked(self):
+        e, notes = read_tick.entries_of("8", facts())
+        self.assertEqual(e, [])
+        self.assertIn("NOT CHECKED", notes[0])
+
+    def test_a_pr_author_that_is_not_a_name_gives_no_pass(self):
+        k = self.kvl({"7": row()})
+        out, rc = cli.run(k, [self.file({"7": facts(pr_author="not checked")})], apply=True)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(k.bucket.updates, [])
+
+    def test_a_row_at_stage_1_or_5_is_skipped_and_2_to_4_are_written(self):
+        for st, written in ((0, 0), (1, 0), (2, 1), (3, 1), (4, 1), (5, 0), (6, 0)):
+            k = self.kvl({"7": row(stage=st)})
+            out, rc = cli.run(k, [self.file({"7": facts()})], apply=True)
+            self.assertEqual((rc, len(k.bucket.updates)), (0, written), (st, out))
+            if not written:
+                self.assertIn("skipped: KV stage %s is not 2 to 4" % st, out[0])
+
+    def test_facts_for_another_head_than_the_row_are_skipped(self):
+        k = self.kvl({"7": row(gh_state=dict(head_sha="b" * 40))})
+        out, rc = cli.run(k, [self.file({"7": facts()})], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (0, []), out)
+        self.assertIn("skipped: facts are for head aaaaaaaa, the row's head is bbbbbbbb", out[0])
+
+    def test_read_record_becomes_a_qa_read_with_a_made_id(self):
+        rr = {"sha8": H8, "verdict": "APPROVE", "by": "Reader", "commenter": "Reader", "at": 1577836800}
+        got = read_tick.qa_reads_of(row(read_record=rr))
+        self.assertEqual(got, [{"sha8": H8, "verdict": "APPROVE", "reader": "Reader", "id": "rr:%s:1577836800" % H8, "ts": 1577836800}])
+        self.assertEqual(qa_reads._good(got[0], ("APPROVE", "CHANGES")), None)      # qa_reads takes it
+        self.assertEqual(read_tick.qa_reads_of(row(read_record=dict(rr, at="2020-01-01T00:00:00Z")))[0]["ts"], 1577836800)
+        self.assertEqual(read_tick.qa_reads_of(row(read_record=dict(rr, at=1577836800.9)))[0]["id"], "rr:%s:1577836800" % H8)
+
+    def test_no_read_record_or_a_bad_at_gives_an_empty_list(self):
+        rr = {"sha8": H8, "verdict": "APPROVE", "by": "Reader", "commenter": "Reader", "at": 5}
+        for bad in (None, "x", [], {}, dict(rr, at=None), dict(rr, at="soon"), dict(rr, at=0), dict(rr, at=-5), dict(rr, at=True), dict(rr, at=float("nan")),
+                    dict(rr, verdict="MAYBE"), dict(rr, by=""), dict(rr, by=None), dict(rr, sha8="")):
+            self.assertEqual(read_tick.qa_reads_of(row(read_record=bad)), [], bad)
+        self.assertEqual(read_tick.qa_reads_of(row()), [])
+        self.assertEqual(read_tick.qa_reads_of(None), [])
+
+
+class Tick(Base):
+    def test_dry_run_writes_nothing_and_apply_writes_once_then_zero(self):
+        k = self.kvl({"7": row()})
+        p = self.file({"7": facts()})
+        out, rc = cli.run(k, [p])
+        self.assertEqual((rc, k.bucket.updates), (0, []))
+        self.assertTrue(out[0].startswith("entry {"))
+        self.assertIn("7: would write read_record APPROVE on %s" % H8, out)
+        out, rc = cli.run(k, [p], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (0, ["7"]), out)
+        out, rc = cli.run(k, [p], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (0, ["7"]), out)      # the second apply writes 0
+        self.assertIn("no change", out[0])
+
+    def test_a_failed_read_for_one_pr_does_not_stop_the_others(self):
+        k = self.kvl({"7": row(), "8": row(pr=13), "9": row()})
+        bad = self.file("{not json", "6-aaaaaaaa.json")
+        good8 = self.file({"8": facts("8", pr=13, reads=[comment(body="READ 13 %s APPROVE (Reader, x)" % H8)])}, "8-aaaaaaaa.json")
+        nc9 = self.file({"9": facts("9", reads="not checked", not_checked=["reads"])}, "9-aaaaaaaa.json")
+        missing = os.path.join(self.tmp.name, "nope.json")
+        out, rc = cli.run(k, [bad, missing, nc9, good8, self.file({"7": facts()})], apply=True)
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(sorted(k.bucket.updates), ["7", "8"])
+        self.assertTrue(any("6-aaaaaaaa.json: NOT CHECKED: facts file" in x for x in out))
+
+    def test_a_ticket_with_no_kv_row_is_not_checked_and_the_rest_goes_on(self):
+        k = self.kvl({"7": row()})
+        out, rc = cli.run(k, [self.file({"5": facts("5")}, "5-aaaaaaaa.json"), self.file({"7": facts()})], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (2, ["7"]), out)
+        self.assertIn("5: NOT CHECKED: no KV row", out)
+
+    def test_a_kv_read_that_raises_is_that_ticket_only(self):
+        k = self.kvl({"7": row(), "8": row()})
+        real = k.get
+
+        def get(t):
+            if t == "8":
+                raise RuntimeError("boom")
+            return real(t)
+        k.get = get
+        out, rc = cli.run(k, [self.file({"8": facts("8")}, "8-aaaaaaaa.json"), self.file({"7": facts()})], apply=True)
+        self.assertEqual((rc, k.bucket.updates), (2, ["7"]), out)
+
+    def test_main_needs_kv_and_opens_the_kv_only_through_the_one_way_in(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main([]), 2)
+        k = self.kvl({"7": row()})
+        k.close = lambda: None
+        out = io.StringIO()
+        with mock.patch.object(kv_ledger, "cli_open", lambda by: k), contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["--kv", "--facts", self.file({"7": facts()}), "--apply"]), 0)
+        self.assertEqual(k.bucket.updates, ["7"])
+        with mock.patch.object(kv_ledger, "cli_open", lambda by: None), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["--kv", "--facts", "x.json"]), 2)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main(["--kv", "--facts-dir", os.path.join(self.tmp.name, "none")]), 2)
+
+    def test_no_github_client_or_network_is_imported(self):
+        root = Path(HERE, "..", "..")
+        for f in (root / "engine" / "bifrost" / "read_tick.py", root / "tools" / "read_tick.py"):
+            src = f.read_text()
+            imports = re.findall(r"^\s*(?:from|import)\s+([\w.]+)", src, re.M)
+            for bad in ("dume", "dume_client", "gh_facts_collect", "subprocess", "urllib", "requests", "http", "socket", "nats"):
+                self.assertFalse([i for i in imports if i.split(".")[0] == bad], (f.name, bad))
+            self.assertNotRegex(src, r"\bgh\s|subprocess|dume\s")
+
+
+if __name__ == "__main__":
+    unittest.main()
