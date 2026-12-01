@@ -47,9 +47,12 @@ def at(h, m=0):
     return lambda: datetime.datetime(2026, 12, 1, h, m, tzinfo=datetime.timezone.utc)
 
 
-def run(args, client, now=at(10), **kw):
+ROWS = {"1881": {"stage": 3, "pr": 7}}
+
+
+def run(args, client, now=at(10), rows=None, **kw):
     lines = []
-    rc = c.main(args, client=client, now=now, out=lines.append, **kw)
+    rc = c.main(args, client=client, now=now, out=lines.append, rows=lambda: ROWS if rows is None else rows, **kw)
     return rc, lines
 
 
@@ -65,7 +68,7 @@ class Collect(unittest.TestCase):
         rc, lines = run(["--prs", "7", "--out-dir", self.d], fk)
         self.assertEqual((rc, self.files()), (0, []))
         self.assertIn("dry run, nothing written", lines[0])
-        self.assertEqual(json.loads(lines[1])["head_sha"], H)
+        self.assertEqual(json.loads(lines[1])["1881"]["head_sha"], H)
         self.assertEqual([x[0] for x in fk.calls], ["pr", "checks", "comments"])
         rc, _ = run(["--prs", "7", "--out-dir", os.path.join(self.d, "new")], fk)
         self.assertFalse(os.path.exists(os.path.join(self.d, "new")))     # dry: not even the folder
@@ -91,6 +94,8 @@ class Collect(unittest.TestCase):
         rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake())
         self.assertEqual((rc, self.files()), (0, ["1881-%s.json" % H[:8]]))
         f = json.load(open(os.path.join(self.d, self.files()[0])))
+        self.assertEqual(list(f), ["1881"])      # {ticket: facts}
+        f = f["1881"]
         self.assertEqual((f["ticket"], f["read_at"]), ("1881", "2026-12-01T10:00:00Z"))
         self.assertEqual(run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(), now=at(11))[0], 0)     # same head: replaced
 
@@ -102,7 +107,7 @@ class Collect(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("REFUSED", lines[0])
         self.assertEqual(self.files(), ["1881-%s.json" % H[:8]])
-        self.assertEqual(json.load(open(os.path.join(self.d, self.files()[0])))["read_at"], "2026-12-01T12:00:00Z")
+        self.assertEqual(json.load(open(os.path.join(self.d, self.files()[0])))["1881"]["read_at"], "2026-12-01T12:00:00Z")
         rc, _ = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(pr=old), now=at(13))     # a later read of another head is newer
         self.assertEqual((rc, len(self.files())), (0, 2))
         open(os.path.join(self.d, "1881-deadbeef.json"), "w").write("{broken")
@@ -130,7 +135,7 @@ class Collect(unittest.TestCase):
         rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(checks=LIMITED, comments=None))
         self.assertEqual(rc, 0)
         self.assertIn("not checked: approvals.read_approve_head", lines[0])
-        f = json.load(open(os.path.join(self.d, self.files()[0])))
+        f = json.load(open(os.path.join(self.d, self.files()[0])))["1881"]
         self.assertEqual((f["checks"], f["reads"], f["approvals"]["tests"]), ("not checked",) * 3)
 
     def test_ap3_pr_read_failed_or_raising_is_listed_not_written(self):
@@ -160,6 +165,125 @@ class Collect(unittest.TestCase):
         finally:
             os.environ["HOME"] = old
         self.assertEqual(os.listdir(os.path.join(self.d, "wo", "state", "gh-facts")), ["1881-%s.json" % H[:8]])
+
+    # ---- row 1881 rework: shape, KV tickets, pages, checks sha
+    def test_file_is_ticket_keyed_and_keeps_the_sub_keys(self):
+        run(["--prs", "7", "--out-dir", self.d, "--write"], Fake())
+        f = json.load(open(os.path.join(self.d, self.files()[0])))
+        self.assertEqual(list(f), ["1881"])
+        self.assertEqual(sorted(k for k in ("gh_state", "merge", "approvals") if k in f["1881"]), ["approvals", "gh_state", "merge"])
+
+    def test_old_flat_file_counts_as_not_readable_and_refuses(self):
+        flat = {"ticket": "1881", "head_sha": H2, "head8": H2[:8], "read_at": "2026-12-01T01:00:00Z"}
+        json.dump(flat, open(os.path.join(self.d, "1881-%s.json" % H2[:8]), "w"))
+        rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(), now=at(12))
+        self.assertEqual((rc, self.files()), (1, ["1881-%s.json" % H2[:8]]))
+        self.assertIn("REFUSED", lines[0])
+        self.assertIn("not readable", lines[0])
+
+    def test_ticket_comes_from_the_kv_row_not_the_title(self):
+        pr = copy.deepcopy(PR)
+        pr["detail"]["title"] = "Row 1881: collector"
+        rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(pr=pr), rows={"2000": {"stage": 3, "pr": 7}})
+        self.assertEqual((rc, self.files()), (1, []))
+        self.assertEqual(lines, ["PR 7: NOT CHECKED: PR title says Row 1881, KV row says 2000"])
+        nt = copy.deepcopy(PR)
+        nt["detail"]["title"] = "Fix things"
+        rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(pr=nt))
+        self.assertEqual((rc, self.files()), (1, []))
+        self.assertEqual(lines, ["PR 7: NOT CHECKED: no 'Row N' in the PR title to cross-check KV ticket 1881"])
+
+    def test_pr_without_kv_row_or_outside_stage_2_to_6_is_listed_not_written_and_not_read(self):
+        for rows, want in (({}, "PR 7: NOT CHECKED: no KV row has this PR"),
+                           ({"1881": {"stage": 7, "pr": 7}}, "PR 7: NOT CHECKED: KV row 1881 is at KV stage 7, not 2 to 6"),
+                           ({"1881": {"stage": 1, "pr": 7}}, "PR 7: NOT CHECKED: KV row 1881 is at KV stage 1, not 2 to 6"),
+                           ({"1881": {"stage": 3, "pr": 7}, "1882": {"stage": 3, "pr": "7"}}, "PR 7: NOT CHECKED: 2 KV rows have this PR (1881, 1882)"),
+                           ({"1881": {"stage": 99, "pr": 7}}, None)):
+            fk = Fake()
+            rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], fk, rows=rows)
+            self.assertEqual((rc, self.files(), fk.calls), (1, [], []))
+            self.assertEqual(len(lines), 1)
+            if want:
+                self.assertEqual(lines[0], want)
+            else:
+                self.assertTrue(lines[0].startswith("PR 7: NOT CHECKED: ticket 1881: KV stage 99"))
+
+    def test_kv_stage_numbers_2_to_6_are_the_kv_numbers(self):
+        for st, sub in ((2, None), (3, "qa"), (4, "ready_to_merge"), (6, "ready_to_merge")):
+            d = tempfile.mkdtemp()
+            rc, _ = run(["--prs", "7", "--out-dir", d, "--write"], Fake(), rows={"1881": {"stage": st, "sub_state": sub, "pr": 7}})
+            self.assertEqual((st, rc, len(os.listdir(d))), (st, 0, 1))
+
+    def test_rows_not_read_exits_2(self):
+        def bad():
+            raise RuntimeError("kv down")
+        lines = []
+        self.assertEqual(c.main(["--prs", "7", "--out-dir", self.d], client=Fake(), now=at(10), out=lines.append, rows=bad), 2)
+        self.assertEqual(self.files(), [])
+
+    def test_checks_are_requested_for_the_pr_head_sha(self):
+        fk = Fake()
+        run(["--prs", "7", "--out-dir", self.d], fk)
+        self.assertIn(("checks", H), fk.calls)
+        other = copy.deepcopy(PR)
+        other["detail"]["head"]["sha"] = H2
+        fk = Fake(pr=other)
+        run(["--prs", "7", "--out-dir", self.d], fk)
+        self.assertEqual([x for x in fk.calls if x[0] == "checks"], [("checks", H2)])
+
+    def test_pages_signs_make_the_key_not_checked(self):
+        runs = [{"name": "n%d" % i, "status": "completed", "conclusion": "success", "completed_at": "2026-12-01T08:00:00Z"} for i in range(30)]
+        cases = [dict(CHECKS, next="https://x/page2"),
+                 {"status": "done", "detail": dict(CHECKS["detail"], truncated=True)},
+                 {"status": "done", "detail": dict(CHECKS["detail"], total_count=99)},
+                 {"status": "done", "detail": {"check_runs": runs, "statuses": []}}]       # equals the per-page limit
+        for ck in cases:
+            rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(checks=ck))
+            f = json.load(open(os.path.join(self.d, self.files()[0])))["1881"]
+            self.assertEqual((f["checks"], f["approvals"]["tests"]), ("not checked",) * 2)
+            self.assertIn("checks", f["not_checked"])
+        full = {"status": "done", "detail": {"comments": [{"body": "x", "created_at": "2026-12-01T08:00:00Z"}] * 100}}
+        run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(comments=full), now=at(11))
+        self.assertEqual(json.load(open(os.path.join(self.d, self.files()[0])))["1881"]["reads"], "not checked")
+
+    def test_open_list_with_pages_sign_is_not_read(self):
+        class Paged(Fake):
+            def open_prs(self):
+                return {"status": "done", "detail": {"prs": [{"number": 7}], "next_page": 2}}
+
+        class Full(Fake):
+            def open_prs(self):
+                return {"status": "done", "detail": [{"number": i} for i in range(30)]}
+        self.assertEqual(run(["--open", "--out-dir", self.d], Paged())[0], 2)
+        self.assertEqual(run(["--open", "--out-dir", self.d], Full())[0], 2)
+
+
+class RoundTrip(unittest.TestCase):
+    """The file the collector writes is read by tools/live_gates_write.py (PR 623, on main)."""
+
+    def test_collector_file_feeds_live_gates_write(self):
+        import live_gates_write as lgw
+        from bifrost import live_gates
+        d = tempfile.mkdtemp()
+        pr = copy.deepcopy(PR)
+        pr["detail"].update(merged=False, merged_at=None, merge_commit_sha=None, state="open")
+        rc, _ = run(["--prs", "7", "--out-dir", d, "--write"], Fake(pr=pr))
+        self.assertEqual(rc, 0)
+        facts = json.load(open(os.path.join(d, os.listdir(d)[0])))
+        self.assertEqual(list(facts), ["1881"])
+
+        class KV:
+            def get(self, t):
+                return ({"stage": 3, "pr": 7, "owner": "owner1"}, 5) if t == "1881" else None
+        out, rc = lgw.lines(KV(), facts, apply=False)
+        self.assertEqual(rc, 0)
+        self.assertTrue(out[0].startswith("1881: would write live_gates"), out)
+        r = live_gates.write_live_gates(KV(), "1881", facts["1881"], by="t", cmd="t", reason="t")
+        self.assertTrue(r["changed"] and not r["refused"])
+        self.assertEqual((r["new"]["live_gates"]["pr"], r["new"]["live_gates"]["head_sha"]), (7, H))
+        self.assertEqual(r["new"]["live_gates"]["gates"]["ci"], "pass")
+        flat, _ = lgw.lines(KV(), {"1881": {"ticket": "1881"}}, apply=False)      # a facts dict without the PR is not a gate pass
+        self.assertNotIn("would write live_gates ci_scan=pass", flat[0])
 
 
 if __name__ == "__main__":

@@ -4,7 +4,8 @@ Input: each result is a dume result object {status, detail} (status done|noop = 
   checks:   {check_runs: [{name, status, conclusion, completed_at|started_at}], statuses: [{context, state, updated_at}]}
   comments: {comments: [...]} or a list of issue-comment objects {body, created_at, user.login}
 LIMIT: the exact detail layout of the real dume results was not read from a live run (NOT CHECKED); a layout that does not fit gives NOT CHECKED keys, never a pass.
-The ticket is the 'Row N' of the PR title (the branch name is never read). A fact not read is the text NC ("not checked", the text merge_event and live_gates use) in the live-gates keys, and None/absent inside `gh_state`
+The ticket here is the 'Row N' of the PR title (the branch name is never read); the collector takes the real ticket from the KV row of the PR and uses the title only as a cross-check.
+PAGES: a checks, comments or open-list read with any sign of more pages (more_pages) is NOT CHECKED, never complete. A fact not read is the text NC ("not checked", the text merge_event and live_gates use) in the live-gates keys, and None/absent inside `gh_state`
 (gh_state_writer records a present merged_at as a merge, so a marker text must never sit there). `not_checked` lists the keys that were not read.
 Facts keys -> consumer:
   ticket                     merge_event.py:62 (ticket_of reads facts.ticket)
@@ -29,6 +30,23 @@ def detail_of(res):
         return None
     d = res.get("detail")
     return d if isinstance(d, (dict, list)) else None
+
+
+PAGE_LIMITS = (30, 100)      # per-page sizes GitHub uses (default 30, max 100): a list of exactly this length may have more pages
+MORE_KEYS = ("next", "next_page", "nextPage", "next_url", "next_cursor", "cursor", "page", "pages", "page_count", "truncated", "has_more", "hasMore", "more", "incomplete_results", "incomplete")
+
+
+def more_pages(res, detail, list_keys=()):
+    """-> True when a read result shows ANY sign of more pages: a next/page/truncated marker (any MORE_KEYS key with a set value) on the result or its detail, a total_count that is not the length of a list read, or a list whose length equals a per-page limit. The real dume payload layout was not seen, so True means NOT CHECKED, never complete."""
+    lists = [detail] if isinstance(detail, list) else [detail[k] for k in list_keys if isinstance(detail, dict) and isinstance(detail.get(k), list)]
+    for d in (res, detail):
+        if isinstance(d, dict):
+            if any(d.get(k) not in (None, False, "", 0, [], {}) for k in MORE_KEYS):
+                return True
+            tc = d.get("total_count")
+            if isinstance(tc, int) and not isinstance(tc, bool) and lists and tc not in [len(x) for x in lists]:
+                return True
+    return any(len(x) in PAGE_LIMITS for x in lists)
 
 
 def _get(d, *path):
@@ -117,8 +135,12 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None):
     ms = pr.get("mergeable_state")
     ms = ms.upper() if isinstance(ms, str) else None
     cd = detail_of(checks_res)
+    if cd is not None and more_pages(checks_res, cd, ("check_runs", "statuses")):
+        cd = None      # maybe more pages: NOT CHECKED
     runs, sts = _runs(cd)
     rd = detail_of(comments_res)
+    if rd is not None and more_pages(comments_res, rd, ("comments",)):
+        rd = None      # maybe more pages: NOT CHECKED
     reads = _reads(rd, number) if rd is not None else None
     author = _get(pr, "user", "login")
     f = {"ticket": need("ticket", ticket), "pr": number, "head_sha": head, "head8": head[:8], "read_at": read_at,

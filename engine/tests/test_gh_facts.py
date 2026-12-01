@@ -89,6 +89,23 @@ class Map(unittest.TestCase):
         f = gh_facts.facts_of(PR, ck, cm, AT)
         self.assertEqual((f["approvals"]["read_approve_head"], f["approvals"]["tests"]), ("CHANGES", "fail"))
 
+    def test_pages_sign_or_page_sized_list_is_not_checked_never_complete(self):
+        for extra in ({"next": "u"}, {"next_page": 2}, {"page": 1}, {"truncated": True}, {"has_more": True}, {"incomplete_results": True}, {"total_count": 99}):
+            ck = copy.deepcopy(CHECKS)
+            ck["detail"].update(extra)
+            self.assertEqual(gh_facts.facts_of(PR, ck, COMMENTS, AT)["checks"], gh_facts.NC, extra)
+            cm = copy.deepcopy(COMMENTS)
+            cm["detail"].update(extra)
+            self.assertEqual(gh_facts.facts_of(PR, CHECKS, cm, AT)["reads"], gh_facts.NC, extra)
+        top = dict(CHECKS, next_page=2)      # marker on the result, not the detail
+        self.assertEqual(gh_facts.facts_of(PR, top, COMMENTS, AT)["checks"], gh_facts.NC)
+        for n in (30, 100):
+            lst = {"status": "done", "detail": [{"body": "x", "created_at": AT}] * n}
+            self.assertEqual(gh_facts.facts_of(PR, CHECKS, lst, AT)["reads"], gh_facts.NC, n)
+        ok = {"status": "done", "detail": [{"body": "x", "created_at": AT}] * 29}
+        self.assertEqual(gh_facts.facts_of(PR, CHECKS, ok, AT)["reads"], [])
+        self.assertEqual(gh_facts.facts_of(PR, dict(CHECKS, next=None), COMMENTS, AT)["checks"]["runs"][0][0], "Tests passed")
+
     def test_pure_inputs_unchanged(self):
         a = copy.deepcopy((PR, CHECKS, COMMENTS))
         gh_facts.facts_of(PR, CHECKS, COMMENTS, AT)
