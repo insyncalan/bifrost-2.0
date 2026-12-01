@@ -68,7 +68,7 @@ def kv_ledger_facts(rows, t):
         w = NC + "no row for the ticket in the KV"
         return {"state": w, "last_events": w, "body_hash": w}, w, w
     nev = NC + "the KV row holds no event log"
-    state = kv_ledger.STAGE_NAMES_KV[row["stage"]] + (" (%s)" % row["sub_state"] if row.get("sub_state") else "")
+    state = kv_ledger.kv_stage_name(row) + (" (%s)" % row["sub_state"] if row.get("sub_state") else "")
     rh = row.get("ready_hash")
     return {"state": state, "last_events": nev, "body_hash": nev}, nev, rh if rh not in (None, "") else NC + "the KV row has no ready_hash"
 

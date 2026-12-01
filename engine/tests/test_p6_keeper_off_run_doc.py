@@ -65,7 +65,7 @@ class RunDoc(unittest.TestCase):
 
     def test_exit_codes_are_listed(self):
         t = doc()
-        for pat in (r"exit 0\b", r"exit 1\b", r"exit 2\b", "rollback.*not (built|implemented)"):
+        for pat in (r"exit 0\b", r"exit 1\b", r"exit 2\b", "board-cron-pattern"):
             self.assertRegex(t, pat)
 
 
