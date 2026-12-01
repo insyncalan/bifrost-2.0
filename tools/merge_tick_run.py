@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""merge_tick_run: the one hourly entry that turns a poll into KV merge records and a board sweep (G11 row R1, plan row 1886). It decides nothing about WHICH pr merges (the queue label and the merge queue do that); it records merges that already happened.
+
+    python3 tools/merge_tick_run.py --repo OWNER/NAME --state-dir DIR [--plan-repo OWNER/NAME] [--requester NAME] [--board-json FILE] [--options FILE] [--status-field ID] [--send] [--max-board-age-min N]
+    python3 tools/merge_tick_run.py --print-cron --repo OWNER/NAME --state-dir DIR [--python PATH] [--logs-dir DIR] [--checkout DIR]
+
+One run: (1) lock (a held lock = one line, exit 0, nothing done); (2) tools/poll_events.main with its state in DIR/poll.json: each event line is put into DIR/merge-events.json (a json list, dedup on event_id, newest 500 kept, atomic tmp + os.replace) AT THE MOMENT it is printed, i.e. before poll_events saves its own state, so a crash never loses an event;
+(3) tools/merge_tick.main --kv --events DIR/merge-events.json [--board-json ...] (a merge already on the KV writes 0, a merge the KV refused is offered again); (4) the pending file is pruned: a MERGED event whose (ticket, merge sha) the KV rows show as merged AFTER the tick (just recorded, or recorded earlier = no change) is DROPPED, so a later run can never write it again (a row sent back to stage 2 for rework stays at 2); a CI_RESULT event is dropped only when its head sha belongs to a dropped merge and to no kept one (otherwise kept: it may arrive before its MERGED); every other event name (nothing reads it) is dropped; KEPT = a MERGED event the KV did not take (refused, not checked, bad fields); the KV not readable after the tick drops nothing; (5) one run line:
+    merge-tick-run <ts Dubai> poll=<status> events=<n> written=<n> sweep_orders=<n> sent=<n> exit=<code>
+The board sweep is DRY unless --send is given. The field id and the option ids are never in this file: --status-field and --options (default DIR/board-options.json); the items list is DIR/items.json (--board-json), filled by whoever reads the board (this tool never calls the board).
+There is no way to send except the explicit --send flag; the printed cron line never carries --send (sending is a decision typed into the crontab by a person). A send problem (--send with no --status-field, an options file that is missing, empty or not a json object) NEVER stops the merge recording: the run still polls and records merges, skips only the board sweep, prints "REFUSED: sweep not sent ..." and exits 2.
+With --send the items file must be fresh: its mtime older than --max-board-age-min (default 90) skips the sweep (merges still recorded), prints "NOT CHECKED: board items file is <n> min old (max <m>): sweep skipped, merges still recorded" and exits 2. A dry sweep (no --send) still reads an old file and prints "board items file is <n> min old (dry sweep, no max applied)".
+--print-cron only PRINTS two lines, a comment line with the `mkdir -p LOGS` to run once by hand and the hourly crontab line (logs default DIR/logs); it installs nothing, opens nothing, writes nothing. A normal run creates DIR/logs (os.makedirs, exist_ok) and nothing else outside DIR; --logs-dir is never created by the runner.
+An empty first poll writes no event and never touches an existing pending file; it says "poll returned no events" and records 0.
+Exit 0 = ok (or lock held), 1 = REFUSED before anything is polled or written (bad arguments, --state-dir not a folder), 2 = anything NOT CHECKED (poll failed or gap, board items not read, the KV not reachable, a merge refused). A part that fails is NOT CHECKED for that part only; the others still run.
+LIMIT: not run against the live KV, the live poll or the live board (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED."""
+import argparse
+import contextlib
+import datetime
+import fcntl
+import io
+import json
+import os
+import re
+import shlex
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+sys.path.insert(0, HERE)
+from bifrost import merge_event  # noqa: E402
+import merge_tick  # noqa: E402
+import poll_events  # noqa: E402
+import shadow_daily  # noqa: E402
+
+DUBAI = datetime.timezone(datetime.timedelta(hours=4))
+KEEP = 500          # newest events kept in the pending file
+CRON_MINUTE = 7     # the feed uses 3,8,13,...: this one is off its minutes
+
+
+def atomic_write(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def _key(e):
+    return e.get("event_id") if isinstance(e, dict) and e.get("event_id") is not None else json.dumps(e, sort_keys=True)
+
+
+def load_pending(path):
+    """-> the list, [] when the file is not there yet; raises ValueError when it is there and not a json list (never overwritten then)."""
+    if not os.path.isfile(path):
+        return []
+    with open(path) as f:
+        v = json.load(f)
+    if not isinstance(v, list):
+        raise ValueError("not a list")
+    return v
+
+
+def add_event(pending, ev):
+    """dedup on the event id (a repeat replaces nothing); keep the newest KEEP. True when it was new."""
+    if any(_key(x) == _key(ev) for x in pending):
+        return False
+    pending.append(ev)
+    del pending[:-KEEP]
+    return True
+
+
+class _Probe:
+    """Wraps the KV the tick opened: at close it reads the rows once more (after the tick's writes) and keeps which (ticket, merge sha) are merged; everything else goes to the real KV object. None stays None."""
+    def __new__(cls, kvl, probe):
+        if kvl is None:
+            return None
+        return super().__new__(cls)
+
+    def __init__(self, kvl, probe):
+        self._kvl, self._probe = kvl, probe
+
+    def __getattr__(self, name):
+        return getattr(self._kvl, name)
+
+    def close(self):
+        try:
+            rows = self._kvl.rows()
+            self._probe["done"] = merge_event.kv_done(rows)
+            self._probe["merged"] = merged_tickets(rows)
+        except Exception:      # noqa: BLE001  (KV not readable after the tick: nothing is dropped)
+            self._probe["done"] = None
+        return self._kvl.close()
+
+
+def merged_tickets(rows):
+    """{ticket} of the KV rows now at engine 5/6, with or without a merge sha (kv_done needs the sha; an older merge has none). The writer never writes a MERGED event onto such a row, so the event is dead weight and, once the row is sent back, a wrong write."""
+    from bifrost import kv_ledger
+    out = set()
+    for t, r in rows.items():
+        try:
+            if kv_ledger.row_engine_stage(r, t)[0] in (5, 6):
+                out.add(str(t).strip())
+        except kv_ledger.NotChecked:
+            continue
+    return out
+
+
+def _is_merged(e):
+    return isinstance(e, dict) and e.get("name") == "MERGED" and e.get("source") == "github"
+
+
+def prune(pending, done, merged_rows=()):
+    """-> the events still pending, or None when `done` is None (KV not read after the tick: drop nothing). Dropped: a MERGED event whose (ticket, evidence sha) is in done (the KV shows it merged: recorded now or earlier), or whose ticket row is merged now with no merge sha (`merged_rows`); a CI_RESULT whose head sha belongs to such a dropped merge and to no kept one; every other event name (nothing reads it). Kept: a MERGED event the KV did not take, and every other CI_RESULT (it may arrive before its MERGED)."""
+    if done is None:
+        return None
+    merged = [e for e in pending if _is_merged(e)]
+    kept = [e for e in merged if (str(e.get("ticket")).strip(), e.get("evidence")) not in done and str(e.get("ticket")).strip() not in merged_rows]
+    gone = {e.get("head_sha") for e in merged if e not in kept} - {e.get("head_sha") for e in kept}
+    ci = [e for e in pending if isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github" and e.get("head_sha") not in gone]
+    keep = set(map(id, kept + ci))
+    return [e for e in pending if id(e) in keep]
+
+
+def logs_dir(a):
+    return a.logs_dir or os.path.join(a.state_dir, "logs")
+
+
+def cron_lines(a):
+    """-> [comment line with the one-time mkdir, the crontab line]."""
+    return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)), cron_line(a)]
+
+
+def cron_line(a):
+    lock = os.path.join(a.state_dir, "merge-tick.cron.lock")
+    logs = logs_dir(a)
+    tool = os.path.join(a.checkout or os.path.dirname(HERE), "tools", "merge_tick_run.py")
+    cmd = "%s %s --repo %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.repo), shlex.quote(a.state_dir))
+    return "%d * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "merge-tick.out")))
+
+
+def counters(text):
+    w = re.search(r"merge tick written=(\d+)", text)
+    s = re.search(r"board sweep (?:send|dry-run) orders=(\d+) sent=(\d+)", text)
+    return (w.group(1) if w else "-", s.group(1) if s else "-", s.group(2) if s else "-")
+
+
+def main(argv=None, fetch=None, opener=None, client=None, out=print, now=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--repo", required=True, help="the repo whose events are polled")
+    ap.add_argument("--state-dir", required=True)
+    ap.add_argument("--plan-repo")
+    ap.add_argument("--requester", default="poller")
+    ap.add_argument("--board-json", help="default STATE/items.json")
+    ap.add_argument("--options", help="default STATE/board-options.json")
+    ap.add_argument("--status-field", type=int)
+    ap.add_argument("--send", action="store_true")
+    ap.add_argument("--max-board-age-min", type=int, default=90, help="with --send: the oldest items file (minutes) a sweep may use")
+    ap.add_argument("--print-cron", action="store_true")
+    ap.add_argument("--python", default="python3")
+    ap.add_argument("--logs-dir")
+    ap.add_argument("--checkout")
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return 1
+    if a.max_board_age_min < 1:
+        out("REFUSED: --max-board-age-min must be 1 or more")
+        return 1
+    if a.print_cron:
+        for ln in cron_lines(a):
+            out(ln)
+        return 0
+    sd = a.state_dir
+    pend_p, board_p = os.path.join(sd, "merge-events.json"), a.board_json or os.path.join(sd, "items.json")
+    opt_p = a.options or os.path.join(sd, "board-options.json")
+    if not os.path.isdir(sd):
+        out("REFUSED: --state-dir %s is not a folder" % sd)
+        return 1
+    if not a.logs_dir:
+        os.makedirs(os.path.join(sd, "logs"), exist_ok=True)      # the default logs dir only; --logs-dir is never created here
+    lock = open(os.path.join(sd, "merge-tick.lock"), "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        out("merge-tick-run busy: another run holds the lock, nothing done")
+        lock.close()
+        return 0
+    try:
+        return _run(a, a.send, pend_p, board_p, opt_p, fetch, opener, client, out, now)
+    finally:
+        lock.close()
+
+
+def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
+    sd = a.state_dir
+    rc = 0
+    sweep_on = True
+    if send:      # a send problem never stops the merge recording: it only switches the sweep off
+        opts = shadow_daily.load_json(opt_p) if os.path.isfile(opt_p) else None
+        if a.status_field is None or not isinstance(opts, dict) or not opts:
+            out("REFUSED: sweep not sent: --send needs --status-field and a readable, non-empty options file %s (merges are still recorded, board sweep skipped, NOT CHECKED)" % opt_p)
+            sweep_on, rc = False, 2
+    if sweep_on and os.path.isfile(board_p):
+        try:
+            age = max(0, int(((now or datetime.datetime.now(DUBAI)).timestamp() - os.path.getmtime(board_p)) // 60))
+        except OSError:
+            age = None
+        if age is not None and not send:
+            out("board items file is %d min old (dry sweep, no max applied)" % age)
+        elif age is not None and age > a.max_board_age_min:
+            out("NOT CHECKED: board items file is %d min old (max %d): sweep skipped, merges still recorded" % (age, a.max_board_age_min))
+            sweep_on, rc = False, 2
+    try:
+        pending = load_pending(pend_p)
+    except (OSError, ValueError) as e:
+        out("NOT CHECKED: pending events file %s: %s (not overwritten, nothing polled, nothing written)" % (pend_p, e))
+        out("merge-tick-run %s poll=- events=- written=- sweep_orders=- sent=- exit=2" % datetime.datetime.now(DUBAI).strftime("%Y-%m-%d %H:%M"))
+        return 2
+    # 1. poll: every event line goes into the pending file BEFORE poll_events saves its state
+    status = {"v": "not_checked"}
+
+    def take(line):
+        if line.startswith("{"):
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                out("NOT CHECKED: one poll line is not json, that event skipped")
+                return
+            if isinstance(ev, dict) and add_event(pending, ev):
+                atomic_write(pend_p, pending)
+        elif line.startswith("poll "):
+            status["v"] = line.split()[1]
+    pargv = ["--repo", a.repo, "--state-file", os.path.join(sd, "poll.json"), "--requester", a.requester] + (["--plan-repo", a.plan_repo] if a.plan_repo else [])
+    try:
+        prc = poll_events.main(pargv, fetch=fetch, out=take)
+    except Exception as e:      # noqa: BLE001  (a crashed poll is NOT CHECKED, the pending file still runs)
+        out("NOT CHECKED: poll crashed (%s)" % type(e).__name__)
+        prc = 2
+    if prc != 0:
+        out("NOT CHECKED: poll %s (exit %s): this run's new events may be missing; the pending file is still processed" % (status["v"], prc))
+        rc = 2
+    if not os.path.isfile(pend_p):
+        atomic_write(pend_p, pending)
+    if prc == 0 and not pending:
+        out("poll returned no events: nothing recorded")
+    # 2. tick, with the board only when its items are readable (a bad board file must not stop the merges)
+    targv = ["--kv", "--events", pend_p]
+    items = shadow_daily.load_json(board_p) if os.path.isfile(board_p) else None
+    if not sweep_on:
+        pass
+    elif shadow_daily.board_from_items(items) is None:
+        out("NOT CHECKED: board items not read, sweep skipped")
+        rc = 2
+    else:
+        targv += ["--board-json", board_p]
+        if os.path.isfile(opt_p):
+            targv += ["--options", opt_p]
+        if a.status_field is not None:
+            targv += ["--status-field", str(a.status_field)]
+        if send:
+            targv.append("--send")
+    buf = io.StringIO()
+    probe = {"done": None, "merged": ()}
+    with contextlib.redirect_stdout(buf):
+        trc = merge_tick.main(targv, opener=lambda name: _Probe((opener or merge_tick.kv_ledger.cli_open)(name), probe), client=client)
+    text = buf.getvalue()
+    kept = prune(pending, probe["done"], probe["merged"])
+    if kept is not None and len(kept) != len(pending):
+        atomic_write(pend_p, kept)
+    if text:
+        out(text.rstrip("\n"))
+    if trc == 1:
+        rc = max(rc, 1)
+    elif trc != 0:
+        rc = 2
+    w, so, sn = counters(text)
+    ts = (now or datetime.datetime.now(DUBAI)).strftime("%Y-%m-%d %H:%M")
+    out("merge-tick-run %s poll=%s events=%d written=%s sweep_orders=%s sent=%s exit=%d" % (ts, status["v"], len(pending), w, so, sn, rc))
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
