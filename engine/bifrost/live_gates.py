@@ -1,12 +1,13 @@
 """live_gates: the gate values of a row whose PR is OPEN (stages 2 to 6), kept IN the KV row as the optional field `live_gates` = {pr, head_sha, at, gates, basis}, the same evidence pattern as gh_state (stage 7) and read_record.
 open_gates / live_gates_patch are PURE; write_live_gates is the guarded write helper (dry by default; the row's stage and every other field stay as they are). Nothing here calls GitHub: the caller supplies the facts of the row's open PR.
 facts = {pr, head_sha, merge_state, checks: {runs: [[name, conclusion_or_status, ts]], statuses: [[name, state, ts]]}, reads: [GitHub issue-comment objects], pr_author (optional), repo (optional)}.
-A gate with no evidence is the string NC; there is never a pass without evidence.
+A gate with no evidence is the string NC; a login (dume, insyncalan) or the NC text as owner or pr_author is NOT a name: the COMMENT path of the read gate is then NOT CHECKED (only a read_record can decide); there is never a pass without evidence.
 LIMITATION: a READ comment edited after posting keeps its created_at and the facts carry no updated_at, so an APPROVE edited into a CHANGES (or the reverse) is judged by the time of the FIRST post."""
 import copy
 import math
 import re
 import time
+import unicodedata
 
 from . import gh_state_writer, kv_ledger, read_record
 
@@ -66,16 +67,38 @@ def _last(items, names, now):
     return w, "'%s' is %s" % (names[0], last[vals.index(w)][1])
 
 
+def _fold(text):
+    """PURE. The form a name is compared in, ONE path: NFKC (a fullwidth letter or parenthesis becomes its plain form), every format character (category Cf) removed, trimmed, casefolded."""
+    t = unicodedata.normalize("NFKC", "".join(c for c in text if unicodedata.category(c) != "Cf"))
+    return "".join(c for c in t if unicodedata.category(c) != "Cf").strip().casefold()
+
+
+def _cut(text):
+    """PURE. (whole, head) of the FOLDED text: head is the part before the first '(' (the role in parentheses is cut AFTER the fold, so a fullwidth parenthesis cuts too)."""
+    f = _fold(text)
+    return f, f.split("(", 1)[0].strip()
+
+
+_NOT_NAMES = frozenset(_fold(x) for x in RELAY_LOGINS + (NC,))
+
+
+def _usable(text):
+    """PURE. True when `text` (one owner or author entry) can be a person's NAME: a non-blank str that is not the NC marker and not a bot account login of RELAY_LOGINS, compared after _fold, as a whole AND before a '(' (cut after the fold). A login (with or without a role in parentheses) or the text 'not checked' is never an owner or author name."""
+    if not isinstance(text, str) or not _fold(text):
+        return False
+    return not any(t in _NOT_NAMES for t in _cut(text))
+
+
 def _names(owner):
-    """-> set of casefolded names of an owner given as a text, a 'Name (role)' text or a list of those; None when no name can be read."""
+    """-> set of folded names of an owner given as a text, a 'Name (role)' text or a list of those; None when no name can be read. An entry that is not a usable name (_usable: blank, not a text, the NC text, a relay login) gives no name; a login or the NC text is never an owner/author name."""
     out = set()
     for o in (owner if isinstance(owner, (list, tuple)) else [owner]):
-        if not isinstance(o, str) or not o.strip():
+        if not _usable(o):
             continue
-        out.add(read_record.norm_name(o) or o.strip().casefold())
-        head = o.split("(", 1)[0].strip()
+        whole, head = _cut(o)
+        out.add(whole)
         if head:
-            out.add(read_record.norm_name(head) or head.casefold())
+            out.add(head)
     return out or None
 
 
