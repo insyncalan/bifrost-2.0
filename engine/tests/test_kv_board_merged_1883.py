@@ -173,5 +173,74 @@ class Sweeper(Base):
         self.assertEqual((k.bucket.updates, len(c.calls), sw["sent"]), ([], 1, 1))
 
 
+GH = {"merge_sha": SHA, "pr": 7, "pr_state": "merged"}
+
+
+class Ahead(Base):
+    """the sweeper never moves a card backwards: a card whose Status maps through seed_stage.DIRECT to engine 5 or more gets no order and no call (old and live names)"""
+
+    def one(self, status, row=None, send=True):
+        k = fk.kvl({"1": row or krow(stage=7, sub=None, gh_state=GH)})
+        c = Client()
+        rc, out = self.run_tick(k, [], [item(1, status)], c, send=send)
+        return rc, out, c
+
+    def test_a_card_at_6_released_with_an_engine_5_row_is_not_moved_and_listed(self):
+        rc, out, c = self.one("6 Released")
+        self.assertEqual((rc, c.calls), (2, []))
+        self.assertIn("NOT CHECKED: ticket 1: the board card is ahead of 5 Merged (6 Released); never moved", out)
+        self.assertIn("board sweep send orders=0 sent=0 same=0 not_checked=1", out)
+
+    def test_a_card_at_the_old_name_8_released_with_an_engine_5_row_is_not_moved_and_listed(self):
+        rc, out, c = self.one("8 Released")
+        self.assertEqual((rc, c.calls), (2, []))
+        self.assertIn("NOT CHECKED: ticket 1: the board card is ahead of 5 Merged (8 Released); never moved", out)
+
+    def test_a_card_at_the_old_name_7_merged_is_the_same_stage_no_call_counted_same(self):
+        rc, out, c = self.one("7 Merged")
+        self.assertEqual((rc, c.calls), (0, []))
+        self.assertIn("board sweep send orders=0 sent=0 same=1 not_checked=0", out)
+
+    def test_a_card_at_5_merged_no_call(self):
+        rc, out, c = self.one("5 Merged")
+        self.assertEqual((rc, c.calls), (0, []))
+        self.assertIn("same=1 not_checked=0", out)
+
+    def test_cards_below_5_get_one_order_live_and_old_names(self):
+        for status in ("4 Ready to Merge", "2 Build", "6 Merge ready"):
+            rc, out, c = self.one(status)
+            self.assertEqual((status, rc, len(c.calls)), (status, 0, 1))
+
+    def test_an_unmapped_status_text_keeps_the_order(self):
+        rc, out, c = self.one("Some Other Column")
+        self.assertEqual((rc, len(c.calls)), (0, 1))
+
+    def test_a_dry_run_lists_the_ahead_card_and_calls_nothing(self):
+        rc, out, c = self.one("6 Released", send=False)
+        self.assertEqual((rc, c.calls), (2, []))
+        self.assertIn("NOT CHECKED: ticket 1: the board card is ahead of 5 Merged (6 Released); never moved", out)
+
+    def test_an_engine_6_row_with_a_card_at_6_released_or_8_released_is_the_same_no_line(self):
+        for status in ("6 Released", "8 Released"):
+            rc, out, c = self.one(status, krow(stage=8, sub=None, gh_state=GH))
+            self.assertEqual((status, rc, c.calls), (status, 0, []))
+            self.assertIn("same=1 not_checked=0", out)
+
+    def test_an_engine_6_row_with_a_lagging_card_gets_no_merged_order(self):
+        """pins the to-vs-want guard: kv_plan plans '6 Released' for this row; the sweeper only orders '5 Merged'"""
+        rc, out, c = self.one("4 Ready to Merge", krow(stage=8, sub=None, gh_state=GH))
+        self.assertEqual((rc, c.calls), (0, []))
+        self.assertIn("orders=0 sent=0", out)
+
+    def test_a_row_below_5_not_on_the_board_adds_no_line(self):
+        """pins the stage filter: without it kv_plan lists a not-on-board row of any stage"""
+        k = fk.kvl({"1": krow(stage=7, sub=None, gh_state=GH), "2": krow(stage=1, sub=None, pr=8)})
+        c = Client()
+        rc, out = self.run_tick(k, [], [item(1, "5 Merged")], c)
+        self.assertEqual((rc, c.calls), (0, []))
+        self.assertNotIn("ticket 2", out)
+        self.assertIn("same=1 not_checked=0", out)
+
+
 if __name__ == "__main__":
     unittest.main()

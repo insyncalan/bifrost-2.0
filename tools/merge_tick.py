@@ -3,7 +3,7 @@
 (merge_event.kv_merge_tick, live=True: one compare-and-set write per ticket, KV stage 7 + gh_state, never a raw overwrite, never sqlite). A merge the KV refuses (numbering-2 row, a stage the table cannot take to 5,
 a guard refusal, a pr that is not the row's) is listed as not checked and retried next run; a ticket already merged writes 0. Exit 0 = every event written or already there, 2 = anything NOT CHECKED or the KV not reachable.
 The KV is opened with kv_ledger.cli_open('merge-tick') (tower python); no KV = one line, exit 2, no fallback. Never calls GitHub.
-BOARD SWEEPER (row 1883): with --board-json FILE (the Dum-E read project.items.3) the tick, after the merges, re-derives the board orders from the KV rows at engine 5/6 (KV 7) whose board Status is not '5 Merged' (board_apply.kv_plan), key BOARD_SET:<ticket>:status:merged:<merge_sha8>, payload board_writer.payload(item id, --status-field, option id of '5 Merged' in --options {"status": {text: id}}). Dry by default (lists the orders, sends nothing); --send calls Dum-E project.field.set through board_apply.live_client (Dum-E dedups by key); a lost order is derived again at the next run. A row with no merge sha, an unknown option id, a failed or raising client is NOT CHECKED (exit 2), the rest go on. The sweeper reads the KV rows only: it never writes the KV. LIMIT: live Dum-E, the real field and option ids are NOT CHECKED here. LIMIT: not run against the live KV (NOT CHECKED); shadow exists only as a test hook of kv_merge_tick."""
+BOARD SWEEPER (row 1883; a card whose Status maps through seed_stage.DIRECT to engine 5 or more is never moved: no order, no call; ahead of the row = NOT CHECKED): with --board-json FILE (the Dum-E read project.items.3) the tick, after the merges, re-derives the board orders from the KV rows at engine 5/6 (KV 7) whose board Status is not '5 Merged' (board_apply.kv_plan), key BOARD_SET:<ticket>:status:merged:<merge_sha8>, payload board_writer.payload(item id, --status-field, option id of '5 Merged' in --options {"status": {text: id}}). Dry by default (lists the orders, sends nothing); --send calls Dum-E project.field.set through board_apply.live_client (Dum-E dedups by key); a lost order is derived again at the next run. A row with no merge sha, an unknown option id, a failed or raising client is NOT CHECKED (exit 2), the rest go on. The sweeper reads the KV rows only: it never writes the KV. LIMIT: live Dum-E, the real field and option ids are NOT CHECKED here. LIMIT: not run against the live KV (NOT CHECKED); shadow exists only as a test hook of kv_merge_tick."""
 import argparse
 import json
 import os
@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import board_writer, drift, kv_ledger, merge_event  # noqa: E402
+from bifrost import board_writer, drift, kv_ledger, merge_event, seed_stage  # noqa: E402
 import board_apply  # noqa: E402
 import shadow_daily  # noqa: E402
 
@@ -36,10 +36,20 @@ def sweep(rows, board, item_by_ticket, status_field, options, client, send):
             st = kv_ledger.row_engine_stage(r, t)[0]
         except kv_ledger.NotChecked:
             continue      # board_apply.kv_plan would list it too; the KV tick lists a bad row
-        if st in (5, 6):
-            merged[t] = r
+        if st not in (5, 6):
+            continue
+        b = board.get(t) if isinstance(board, dict) else None
+        bs = b.get("status") if isinstance(b, dict) else None
+        cs = seed_stage.DIRECT.get(bs) if isinstance(bs, str) else None      # the card's engine stage through seed_stage.DIRECT (old and live names); an unmapped text = None = the order is built as before
+        if cs is not None and cs >= 5:      # a card already at 5 Merged or beyond (old '7 Merged', '8 Released' too): never moved, no order, no call
+            if cs > st:
+                out["not_checked"].append("NOT CHECKED: ticket %s: the board card is ahead of 5 Merged (%s); never moved" % (t, bs))
+            else:
+                out["same"] += 1
+            continue
+        merged[t] = r
     plan = board_apply.kv_plan(merged, board, item_by_ticket)
-    out["same"] = plan["same"]
+    out["same"] += plan["same"]
     out["not_checked"] += plan["not_checked"]
     want = drift.STATUS["5"]
     for o in plan["orders"]:
