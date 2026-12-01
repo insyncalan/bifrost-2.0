@@ -10,7 +10,7 @@ fix_ticket(ticket, body, *, fixer, lint, write_body, keep, restamp, escalate, st
   fixer(ticket, body, reasons) -> new body (str); anything else, or a raise, is a failed try
   lint(body) -> (ok, ..., codes): the first item is the verdict, the last the failing codes (ready.ready_lint fits, so does a 2-tuple)
   write_body(ticket, new_body, expected_sha=sha_of_old) -> True when written; False or StaleBody = REFUSED (nothing written, no retry, the ticket is read again next sweep)
-  keep(ticket, old_body, old_sha): history in the KV (key per ticket+sha, kept before any write); called with the OLD sha, before the fixer and before write_body
+  keep(ticket, old_body, old_sha, new_sha=None, try_no=None): history in the KV; called with the OLD sha before the fixer (the original, no new_sha, no try_no) and again, per write, just before write_body with the new body's sha and the try number (1 = first try, 2 and 3 = the retries), so the stored row is (ticket, old sha, old body, new sha, try number, time)
   restamp(ticket, five_items_hash): called once, only on a lint-clean body
   escalate(ticket, reasons, tries, last_body_sha): called once per body sha
   stamp_state  "current" | "stale" | "none" | None (None = not given: only the lint decides, nothing is restamped for a clean body)
@@ -151,6 +151,12 @@ def fix_ticket(ticket, body, *, fixer, lint, write_body, keep, restamp, escalate
         if not nok:
             res["notes"].append("try %d: the new body still fails: %s" % (n + 1, ",".join(ncodes)))
             continue
+        try:
+            kept = keep(ticket, body, sha, sha_of(new), n + 1)      # the row of this write, with its try number, before the write
+        except Exception as e:
+            return end("not_checked", "the history row of the write was not kept, so nothing was written: %s: %s" % (type(e).__name__, e))
+        if kept is False:
+            return end("not_checked", "the history row of the write was not kept (keep returned False), so nothing was written")
         try:
             wrote = write_body(ticket, new, expected_sha=sha)
         except StaleBody:

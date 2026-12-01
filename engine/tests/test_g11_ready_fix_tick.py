@@ -328,7 +328,7 @@ class Exits(unittest.TestCase):
 
 
 class ReadyHashPin(unittest.TestCase):
-    """Row 1884 (the proof Jarvis asked for): ready_hash is NOT the board REVIEW stamp. See docs/ready-fix-install.md, section 'ready_hash vs the board review stamp'."""
+    """Row 1884 (the proof the ticket asks for): ready_hash is NOT the board REVIEW stamp. See docs/ready-fix-install.md, section 'ready_hash vs the board review stamp'."""
 
     def test_the_kv_restamp_changes_only_the_kv_field_and_sends_no_comment(self):
         r = Rig(STAMPED)

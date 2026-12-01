@@ -1,5 +1,6 @@
-"""Row 1884: the board review stamp hash, ported PURE from the tower board lint (~/wo/gates/ticket_lint.py, read 01-12: SECTION_KEYS :28, heading_key :68, split_sections :86, AP_ROW / split_cells / is_table_header :121-138, norm :159, collapse :163, norm_points :167, _tail :192, points_hash :207).
+"""Row 1884: the board review stamp hash, ported PURE from the tower board lint (~/wo/gates/ticket_lint.py as of 28-11, with the 23-11 rule that a bare numbered line is not a heading: SECTION_KEYS 29, heading_key 81, split_sections 102, AP_ROW 132, split_cells 137, is_table_header 150, norm 175, collapse 179, norm_points 183, _tail 208, points_hash 223; the cites move when that file changes).
 points_hash(body) = sha1 of "NORMALISED-POINTS-v1\\n" + the normalised numbered points + "\\n" + the words section + (when a DoD section exists) "\\n" + the DoD section: the value a `REVIEW APPROVE <name> v<hex>` line carries (a prefix of it, 6-40 hex).
+Serves row 1884 (clark-plan #1884) AP5 (restamp only after a clean re-lint, on the new body) and DoD-5: the hash a stamp carries is this one.
 Not the ready_hash of the KV row (ready.five_items_hash, sha256 of the five-item section). The legacy raw-text hash and hash-migrations.tsv of the tower are NOT ported. tests pin this against the tower function and literal vectors; any change of the tower file must be copied here."""
 import hashlib
 import re
@@ -26,6 +27,8 @@ def heading_key(line):
     m = re.match(r"^(#{1,6}\s*|\*\*|__)?\s*(\d+[.)]\s*)?\**_*([A-Za-z][A-Za-z /-]{1,40}?)\**_*\s*[:?]?\**\s*(?:[:(].*)?$", s)
     if not m:
         return None
+    if m.group(2) and not m.group(1):
+        return None      # a bare numbered line ("2. Words") is a list item, never a heading (tower fix 23-11)
     if not (m.group(1) or m.group(2)):
         if not re.match(r"^[A-Z /-]{3,40}[:?]?$", s):
             return None
