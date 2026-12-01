@@ -94,13 +94,18 @@ class Base(unittest.TestCase):
         return code, out.getvalue(), err.getvalue(), stub
 
     def apply_refused(self, prs, rows, failed=None):
-        """main --kv --apply: the tool refuses (exit 2, empty stdout, the NOT CHECKED line on stderr) and the KV opener is never called. The opener is a mock that is handed
-        back a stub, so what is proved is the refusal and that nothing is opened; the stub is returned only so a caller can read its rows. -> the stub."""
-        stub = Stub(rows, failed)
-        opener = mock.Mock(return_value=stub)
+        """main --kv --apply: the tool refuses (exit 2, empty stdout, the NOT CHECKED line on stderr). Two runs: with an opener MOCK the opener is never called; with the opener
+        that hands back the REAL stub of the scenario's rows, the stub records no call at all (a tool that opened and read it would leave "rows" in .calls) and its rows equal a
+        deep copy taken before. -> that stub."""
+        before = copy.deepcopy(rows)
+        opener = mock.Mock(return_value=Stub(rows, failed))
         code, out, err, _ = self.raw(prs, extra=["--apply"], rows=rows, failed=failed, opener=opener)
         self.assertEqual((code, out, err.strip()), (2, "", b.NOAPPLY))
         self.assertEqual(opener.call_count, 0)
+        code, out, err, stub = self.raw(prs, extra=["--apply"], rows=rows, failed=failed)
+        self.assertEqual((code, out, err.strip()), (2, "", b.NOAPPLY))
+        self.assertEqual(stub.calls, [])
+        self.assertEqual(rows, before)
         return stub
 
     def go(self, prs, extra=(), rows=None):
