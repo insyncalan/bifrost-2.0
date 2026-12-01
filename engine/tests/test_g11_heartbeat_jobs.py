@@ -465,6 +465,19 @@ class Hostile(Base):
         self.assertEqual(list(got), ["rework_tick"])
         self.assertEqual(got["rework_tick"]["ts"], DAY1 - 951)
 
+    def test_a_file_over_the_size_cap_is_not_checked_and_one_at_the_cap_is_read(self):
+        self.silent("rework_tick")
+        with open(self.beats, "ab") as f:
+            f.truncate(heartbeat_notify.MAX_BYTES)                 # a sparse file exactly at the cap (NUL bytes make one skipped line)
+        self.assertEqual(len(heartbeat_notify.missed(self.beats, DAY1, self.jobs)), 1)
+        with open(self.beats, "ab") as f:
+            f.truncate(heartbeat_notify.MAX_BYTES + 1)
+        with self.assertRaises(heartbeat_notify.FileUnreadable):
+            heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+        rc, out = self.run_tool("--file", str(self.beats), jobs=self.jobs, unscheduled=())
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED: rework_tick: beat file unreadable", out)
+
     def test_ts_zero_is_a_real_beat(self):
         self.beats.write_text('{"job": "rework_tick", "ts": 0, "result": "ok"}\n')
         self.assertEqual(heartbeat_notify.missed(self.beats, DAY1, self.jobs), [{"job": "rework_tick", "last_ts": 0, "age": DAY1, "limit": 1200}])

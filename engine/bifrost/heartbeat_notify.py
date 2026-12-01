@@ -1,6 +1,6 @@
 """G11: which watched jobs are silent, and the one note per missed job per Dubai day to the lead.
 missed() is pure: it reads the heartbeat file through its own checked reader, writes nothing, sends nothing. send_missed() is dry by default; live it needs con (the notifier outbox) and an injected sender and goes through notifier.notify only: the once-a-day dedupe is the notifier's own key (ticket, lead, job, Dubai day) in its outbox, no other store.
-The file is read here (not through heartbeat._lines): undecodable bytes, a non-regular file, a too deeply nested line and a list or object job are NOT CHECKED (BeatsUnreadable), never a traceback. A missing beat file leaves no file but the tool's own <FILE>.lock. A beat with ts 0 is a real beat (only a negative ts or one more than 300 s ahead of now is refused).
+The file is read here (not through heartbeat._lines): undecodable bytes, a non-regular file, a too deeply nested line and a list or object job are NOT CHECKED (BeatsUnreadable), never a traceback. The beat file has a size cap of 64 MB (larger = NOT CHECKED). send_missed puts the job name into the note text and key unchanged: the names come from the fixed JOBS table in the tool, a caller of the API passing other names must sanitise them. A missing beat file leaves no file but the tool's own <FILE>.lock. A beat with ts 0 is a real beat (only a negative ts or one more than 300 s ahead of now is refused).
 A job is missed when its newest beat is older than LATE_AFTER of its own intervals (exactly that age is not missed); a fail beat is a beat; a job with no beat at all is not listed here (see heartbeat.never_seen)."""
 import json
 import math
@@ -18,6 +18,7 @@ class BeatsUnreadable(Exception):
     """The beat file exists but cannot be read (a directory, no permission): NOT CHECKED, never "nothing missed". A file that does not exist is no beats."""
 
 
+MAX_BYTES = 64 * 1024 * 1024    # a beat file larger than this is NOT CHECKED (no rotation exists in the repo: past this size the tick needs a follow-up)
 FUTURE_SLACK = 300      # a beat this far ahead of now is a clock fault, not a beat
 
 
@@ -35,6 +36,8 @@ def _read(path):
         raise FileUnreadable("%s: %s" % (path, e.strerror or type(e).__name__))
     if not stat.S_ISREG(st.st_mode):
         raise FileUnreadable("%s: not a regular file" % path)
+    if st.st_size > MAX_BYTES:
+        raise FileUnreadable("%s: too large" % path)
     try:
         with open(path, encoding="utf-8") as f:
             for x in f:
