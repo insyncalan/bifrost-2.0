@@ -352,13 +352,16 @@ class KVLedger:
         """KV stage for an engine step (see plan); 4R needs `cur`."""
         return cls.plan(step, cur)[0]
 
-    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, if_rev=None):
+    def move(self, ticket, step, cmd, reason, apply=False, sub_state=None, fields=None, if_rev=None):
         """I/O: read the row, decide with the pure plan_move, write through guard.write when apply. -> dict(ticket, frm, to, sub, applied, rev).
-        if_rev (compare-and-set): when given and the revision read is not if_rev, NotChecked and nothing is written."""
+        fields: optional {name: value} set on the row in the SAME write as the move (one compare-and-set); it never makes a write by itself (an unchanged stage and sub_state stays 0 writes).
+        if_rev: when given, the revision the read must still be at; another revision raises NotChecked and nothing is written (the guard's `last` then holds the same revision for the write)."""
         got = self.get(ticket)
         if if_rev is not None and (got is None or got[1] != if_rev):
-            raise NotChecked("NOT CHECKED: ticket %s changed since it was read (revision %s, wanted %s): nothing written" % (ticket, got[1] if got else None, if_rev))
+            raise NotChecked("NOT CHECKED: ticket %s changed since the read (revision), nothing written" % ticket)
         p = plan_move(got[0] if got else None, ticket, step, sub_state)
+        if p["changed"] and fields:
+            p["new"] = dict(p["new"], **fields)
         res = dict(ticket=p["ticket"], frm=p["frm"], to=p["to"], sub=p["sub"], applied=False, rev=None)
         if p["changed"] and apply:
             res["rev"] = self._run(self.guard.write(self.b, str(ticket), p["new"], by=self.by, cmd=cmd, mode="update", last=got[1], old=got[0], reason=reason, log_path=self.log_path))
