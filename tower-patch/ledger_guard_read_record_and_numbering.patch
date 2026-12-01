@@ -1,6 +1,6 @@
 --- a/ledger_guard.py
 +++ b/ledger_guard.py
-@@ -120,11 +120,36 @@
+@@ -120,11 +120,38 @@
      bad = [n for n in ("Tests passed", "Scan") if st(n) != "success"]
      if bad: return False, "done-check marker present but %s not success on PR %s (%s)" % (" and ".join(bad), pr, ", ".join("%s=%s" % (n, st(n)) for n in bad))
      return True, who   # 26-11: on success the second value is the signer's name
@@ -14,6 +14,7 @@
 +    """1-12 (row 1878): does the stage 7 gate apply to this write? 'yes' = the NEW row ends at engine stage Merged or Released (numbering 1: stage 7 or 8; numbering 2: stage 5 or 6) and the OLD row is below it (numbering 1: stage < 7; numbering 2: stage < 5); 'no' = not a move into Merged/Released, or the old row is already there; 'unknown' = a numbering that is not 1 or 2 on a row that could end at Merged or Released (refused, not checked). Numbering 1 on both rows decides exactly as before."""
 +    if not (isinstance(old, dict) and isinstance(old.get("stage"), int)): return "no"
 +    on, nn, ns = stage_numbering_of(old), stage_numbering_of(nd), nd.get("stage")
++    if nn == 2 and ns in (7, 8): return "invalid"   # numbering 2 ends at 6 Released: a raw 7/8 is no valid target, refused (never skipped)
 +    if not (ns in (7, 8) if nn == 1 else ns in (5, 6) if nn == 2 else ns in (5, 6, 7, 8)): return "no"
 +    if nn is None or on is None: return "unknown"
 +    return ("yes" if old["stage"] < 7 else "no") if on == 1 else ("yes" if old["stage"] < 5 else "no" if old["stage"] <= 6 else "unknown")
@@ -35,16 +36,24 @@
 -    if nd.get("stage") not in (7, 8): return None, None
 +    gate = merge_gate(old, nd)   # 1-12: by ENGINE stage and the rows' stage_numbering, not by the raw number
 +    if gate == "no": return None, None
++    if gate == "invalid": return None, ["stage %r under stage_numbering 2 is not a valid target (numbering 2 ends at 6 Released): refused" % nd.get("stage")]
 +    if gate == "unknown": return None, ["stage_numbering %r (old row) / %r (new row) is not 1 or 2: a move that could end at Merged or Released is not checked, so it is refused" % ((old or {}).get("stage_numbering"), nd.get("stage_numbering"))]
      g = dict(old.get("gh_state") or {}); g.update(nd.get("gh_state") or {}); pr = nd.get("pr") or old.get("pr") or g.get("pr")
      disp = nd.get("disposition") or old.get("disposition")
      if not pr:
-@@ -156,10 +181,14 @@
+@@ -150,16 +177,20 @@
+     sha = None; verdict = None; rule20 = None; donecheck = None
+     if ks is None: miss.append("read APPROVE: Keeper data not readable (not checked)")
+     else:
+-        hs = (head or "")[:8]; rs = []; owner = str(nd.get("owner") or old.get("owner") or "").lower()   # rs: (rank, order, sha8, verdict)
++        g0 = old.get("gh_state") if isinstance(old.get("gh_state"), dict) else {}; hs = (head or "")[:8]; rs = []; owner = str(old.get("owner") or "").lower(); authors = {a for a in (rr_name(old.get("lead")), rr_name(old.get("owner")), rr_name(g0.get("pr_author")), rr_name(g0.get("author"))) if a}   # 1-12: the owner/lead/author are taken from the STORED row (old) ONLY, never from the write (nd): an owner swap in the same write must not make the author a reader. rs: (rank, order, sha8, verdict)
+         for cid, ls in ((ks.get("reads") or {}).get("by_cid") or {}).items():
+             for l in ls or []:
                  if isinstance(l, (list, tuple)) and len(l) >= 3 and str(l[0]) == str(pr): rs.append((0, int(cid) if str(cid).isdigit() else 0, str(l[1])[:8], l[2]))
          for ts, s8, v, who in (wo if wo is not None else ([] if ks_given else wo_reads(pr))):   # 23-11: reads posted as WO lines count like Keeper reads; the row owner never reads his own PR
              if who.lower() != owner: rs.append((1, ts, s8, v))
 +        rr = old.get("read_record")   # 30-11: the READ verdict kept IN the row (engine/bifrost/read_record.py), taken from the OLD row ONLY (the row as it stood before this write; never nd: the row being written must not carry its own APPROVE). Same rank as a WO read (1), ordered by the numeric `at` like their ts. KEEPER CHANGES RULE as implemented: among the rank-1 reads on the head (WO lines and this record) the LATEST `at` decides, EQUAL at: CHANGES sorts after APPROVE so CHANGES wins; an APPROVE therefore counts only while no CHANGES by any such reader has at >= its at. keeper state reads (rank 0) carry no time and never beat a rank-1 read by order, BUT (ruling (a), safe side, no time needed) ANY rank-0 keeper CHANGES on the same final head (same sha8) blocks a record APPROVE whatever its `at`: the row does not pass stage 7 on the strength of a record APPROVE (a keeper APPROVE still counts for nothing newer than a rank-1 CHANGES). Counts only per rr_counts: `by` and `commenter` valid names (rr_name) and equal, not the owner, `at` finite, > 0 and <= now
-+        rrt = (1, rr["at"] if isinstance(rr.get("at"), (int, float)) and not isinstance(rr.get("at"), bool) and rr["at"] == rr["at"] and 0 < rr["at"] <= (now if now is not None else time.time()) else float("inf"), rr["sha8"], rr["verdict"]) if rr_counts(rr, owner, now) else None
++        rrt = (1, rr["at"] if isinstance(rr.get("at"), (int, float)) and not isinstance(rr.get("at"), bool) and rr["at"] == rr["at"] and 0 < rr["at"] <= (now if now is not None else time.time()) else float("inf"), rr["sha8"], rr["verdict"]) if rr_counts(rr, owner, now) and (rr.get("verdict") != "APPROVE" or (rr_name(rr.get("by")) not in authors and rr_name(rr.get("commenter")) not in authors)) else None
 +        if rrt: rs.append(rrt)
          last = lambda s8: (sorted(r for r in rs if r[2] == s8) or [None])[-1]
          lh = last(hs) if hs else None; rule20 = None
