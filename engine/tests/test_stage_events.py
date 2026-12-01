@@ -32,12 +32,12 @@ class Store:
 
 
 def ev(ticket="1233", frm=2, to=3, rev=5, ts=T0, **kw):
-    return dict(dict(ticket=ticket, **{"from": frm}, to=to, ts=ts, actor="writer-x", role="lead", basis="ledger write rev %d" % rev, pr=7, source_rev=rev), **kw)
+    return dict(dict(ticket=ticket, **{"from": frm}, to=to, ts=ts, actor="writer-x", role="role-x", basis="ledger write rev %d" % rev, pr=7, source_rev=rev), **kw)
 
 
 class TheWriter(unittest.TestCase):
     def test_one_move_one_event(self):
-        e = se.event_of("1233", {"stage": 2}, {"stage": 3, "pr": 7}, 5, "writer-x", "lead", T0)
+        e = se.event_of("1233", {"stage": 2}, {"stage": 3, "pr": 7}, 5, "writer-x", "role-x", T0)
         self.assertEqual(e, ev(rev=5))
         s = Store()
         self.assertEqual((se.record(s, e), se.record(s, e)), ("written", "duplicate"))      # the same revision twice: one event
