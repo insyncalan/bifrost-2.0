@@ -1,0 +1,26 @@
+--- a/ledger_guard.py
++++ b/ledger_guard.py
+@@ -118,2 +118,15 @@
+     return True, who   # 26-11: on success the second value is the signer's name
++def stage_numbering_of(row):
++    """1-12 (row 1878): the stage numbering a KV row is read by: 1 = the OLD numbers (field `stage_numbering` absent or 1: 7 Merged, 8 Released), 2 = the NEW numbers (stage = engine stage: 5 Merged, 6 Released), None = not checked (not a dict, or any other value). Same rule as kv_ledger.numbering_of in the engine."""
++    if not isinstance(row, dict): return None
++    if "stage_numbering" not in row: return 1
++    n = row["stage_numbering"]
++    return n if isinstance(n, int) and not isinstance(n, bool) and n in (1, 2) else None
++def merge_gate(old, nd):
++    """1-12 (row 1878): does the stage 7 gate apply to this write? 'yes' = the NEW row ends at engine stage Merged or Released (numbering 1: stage 7 or 8; numbering 2: stage 5 or 6) and the OLD row is below it (numbering 1: stage < 7; numbering 2: stage < 5); 'no' = not a move into Merged/Released, or the old row is already there; 'unknown' = a numbering that is not 1 or 2 on a row that could end at Merged or Released (refused, not checked). Numbering 1 on both rows decides exactly as before."""
++    if not (isinstance(old, dict) and isinstance(old.get("stage"), int)): return "no"
++    on, nn, ns = stage_numbering_of(old), stage_numbering_of(nd), nd.get("stage")
++    if not (ns in (7, 8) if nn == 1 else ns in (5, 6) if nn == 2 else ns in (5, 6, 7, 8)): return "no"
++    if nn is None or on is None: return "unknown"
++    return ("yes" if old["stage"] < 7 else "no") if on == 1 else ("yes" if old["stage"] < 5 else "no" if old["stage"] <= 6 else "unknown")
+ def stage7_check(old, nd, ks=None, by="?", now=None, wo=None, commits=None):
+@@ -121,4 +134,5 @@
+     Returns (None, None) when the gate does not apply, else (record or None, [missing items]). PR path: the row has a PR that is merged AND the PR's Tests (run 'Tests passed' in gh_state.checks, for the head sha) is success AND a read APPROVE exists on that head (Keeper reads; the latest verdict for that head is APPROVE) AND the merge commit sha is recorded (gh_state.merge_sha or Keeper closed_prs). No-PR path: an explicit disposition not-planned|duplicate|superseded with a reason, never 'merged'. Cancelled/null/pending Tests = 'not checked' = refused."""
+-    if not (isinstance(old, dict) and isinstance(old.get("stage"), int) and old["stage"] < 7): return None, None
+-    if nd.get("stage") not in (7, 8): return None, None
++    gate = merge_gate(old, nd)   # 1-12: by ENGINE stage and the rows' stage_numbering, not by the raw number
++    if gate == "no": return None, None
++    if gate == "unknown": return None, ["stage_numbering %r (old row) / %r (new row) is not 1 or 2: a move that could end at Merged or Released is not checked, so it is refused" % ((old or {}).get("stage_numbering"), nd.get("stage_numbering"))]
+     g = dict(old.get("gh_state") or {}); g.update(nd.get("gh_state") or {}); pr = nd.get("pr") or old.get("pr") or g.get("pr")
