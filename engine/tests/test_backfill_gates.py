@@ -2,6 +2,7 @@
 the merged PR whose ticket field names the row (PR number, head at merge, merge commit sha), the READ APPROVE on that head, the CI result (Tests) on that head.
 Every event goes through ledger.submit; idempotent by source_id; a fact GitHub does not give stays "not checked": no event, never a pass by default."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -9,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
@@ -323,7 +325,7 @@ class MultiPr(Base):
 
     def test_dry_run_counts_both_prs_and_writes_nothing(self):
         code, rep = self.go(two())
-        self.assertEqual((code, rep["would_write"], rep["dry_run"]["accepted"]), (0, 6, 6))
+        self.assertEqual((code, rep["would_write"], len(rep["would_record"])), (0, 6, 6))
         self.assertEqual(len(self.kinds()), 6)
 
     def test_the_stage_stays_5_and_events_stay_github_facts_outside_the_pipeline(self):
@@ -337,6 +339,79 @@ class MultiPr(Base):
         code, rep = self.go(three, apply=True)
         self.assertEqual(rep["tickets"]["1500"]["prs"], [101, 102, 103])
         self.assertEqual(self.kinds()[6:].count("MERGED"), 3)
+
+
+class NoCopy(Base):
+    def sha(self):
+        with open(self.path, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+
+    def test_the_tool_source_makes_no_ledger_copy(self):
+        src = (Path(__file__).resolve().parents[2] / "tools" / "backfill_gates.py").read_text()
+        for word in (".backup(", ":memory:", "_copy"):
+            self.assertNotIn(word, src)
+
+    def test_a_dry_run_leaves_the_ledger_file_unchanged(self):
+        self.con.close()
+        before = self.sha()
+        code, rep = self.go([FULL()])
+        self.assertEqual((code, rep["would_write"], self.sha()), (0, 3, before))
+
+    def test_the_db_dry_run_plan_equals_the_kv_plan(self):
+        prs = [FULL()]
+        code, rep = self.go(prs)
+        jobs, _ = b.plan_for(["1500"], prs)
+        self.assertEqual(rep["would_record"], b.would_record_lines(jobs))
+        self.assertEqual(len(rep["would_record"]), 3)
+
+    def test_a_dry_run_says_refusals_are_only_known_on_apply(self):
+        self.go([FULL()], apply=True)
+        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Reader)")], checks=[run_(9)])])
+        self.assertEqual((code, rep["not_checked"]), (0, [b.NOREFUSAL]))
+        self.assertEqual([x["source_id"] for x in rep["would_refused"]], ["pr:101:read:aaaaaaaa:7"])
+        self.assertNotIn("dry_run", rep)
+
+    def count(self):
+        return self.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0]
+
+    def collide(self):
+        """The read event of FULL() is already in the ledger under its id with other content (CHANGES instead of APPROVE)."""
+        jobs, _ = b.plan_for(["1500"], [pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Reader)")], checks=[run_(9)])])
+        e = [x for x in jobs[0][1] if x["event"]["type"] == "QA_CHECK_RESULT"][0]
+        self.assertEqual(ledger.submit(self.con, e, now=e["ts"])["status"], "accepted")
+
+    def test_apply_with_one_refused_envelope_writes_nothing(self):
+        self.collide()
+        n, rej = self.count(), self.con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0]
+        code, rep = self.go([FULL()], apply=True)
+        self.assertEqual((code, rep["applied"]), (1, False))
+        self.assertEqual([(x["ticket"], x["source_id"]) for x in rep["refused"]], [("1500", "pr:101:read:aaaaaaaa:7")])
+        self.assertIn("other content", rep["refused"][0]["reason"])
+        self.assertEqual((self.count(), self.con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0]), (n, rej))
+        self.assertEqual(self.kinds()[6:], ["QA_CHECK_RESULT"])
+
+    def test_apply_with_a_problem_envelope_writes_nothing(self):
+        real = ledger._problem
+        n = self.count()
+        with mock.patch.object(ledger, "_problem", lambda e: "forced problem" if isinstance(e, dict) and e["event"]["type"] == "CI_RESULT" else real(e)):
+            code, rep = self.go([FULL()], apply=True)
+        self.assertEqual((code, rep["applied"], self.count()), (1, False, n))
+        self.assertEqual([(x["source_id"], x["reason"]) for x in rep["refused"]], [("pr:101:ci:9", "forced problem")])
+
+    def test_the_probe_a_new_pr_and_a_changed_pr_writes_nothing(self):
+        def p102(verdict):
+            return pr(102, head=HEAD2, merged_at="2026-11-20T11:00:00Z", comments=[cm(8, "READ 102 bbbbbbbb %s (Reader)" % verdict)], checks=[run_(10, head=HEAD2)])
+        self.assertEqual(self.go([p102("APPROVE")], apply=True)[0], 0)
+        self.assertEqual(self.count(), 9)
+        code, rep = self.go([FULL(), p102("CHANGES")], apply=True)
+        self.assertEqual((code, rep["applied"], self.count()), (1, False, 9))
+        self.assertEqual([(x["ticket"], x["source_id"]) for x in rep["refused"]], [("1500", "pr:102:read:bbbbbbbb:8")])
+
+    def test_a_duplicate_with_the_same_content_is_not_a_refusal_and_apply_still_works(self):
+        self.assertEqual(self.go([FULL()], apply=True)[0], 0)
+        n = self.count()
+        code, rep = self.go([FULL()], apply=True)
+        self.assertEqual((code, rep["applied"], rep["written"]["duplicate"], rep["written"]["accepted"], self.count()), (0, True, 3, 0, n))
 
 
 class Door(Base):
