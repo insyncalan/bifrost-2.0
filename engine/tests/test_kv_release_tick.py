@@ -161,7 +161,8 @@ class Cli(unittest.TestCase):
     def test_apply_with_kv_is_not_built(self):
         with mock.patch.object(kv_ledger, "open_live", boom), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--apply", "--published", self.pub])
-        self.assertEqual((rc, out, err.strip()), (2, [], "NOT CHECKED: --apply is not built for --kv"))
+        self.assertEqual((rc, out, err.strip()), (2, [], "NOT CHECKED: --kv --apply needs --cut, --state and --send FILE, nothing opened"))      # CHANGED (row 1890 piece B): the text; a --published run is still refused
+        self.assertFalse(os.path.exists(self.state))
 
     def test_clean_run_is_dry_exit_0_and_writes_no_state(self):
         stub = Stub({"1": row(7)})

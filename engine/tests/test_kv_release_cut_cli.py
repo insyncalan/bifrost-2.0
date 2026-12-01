@@ -129,7 +129,8 @@ class Cli(unittest.TestCase):
     def test_apply_and_db_are_refused_with_kv(self):
         with mock.patch.object(kv_ledger, "open_live", boom), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--apply", "--cut", self.cut()])
-            self.assertEqual((rc, out, err.strip()), (2, [], "NOT CHECKED: --apply is not built for --kv"))
+            self.assertEqual((rc, out, err.strip()), (2, [], "NOT CHECKED: --kv --apply needs --cut, --state and --send FILE, nothing opened"))      # CHANGED (row 1890 piece B): the text; --apply without --state and --send is still refused
+            self.assertFalse(os.path.exists(self.state))
             rc, out, err = self.run_main(["--kv", "--db", "x.db", "--cut", self.cut()])
             self.assertEqual((rc, out, err.strip()), (2, [], kv_ledger.REFUSAL))
 

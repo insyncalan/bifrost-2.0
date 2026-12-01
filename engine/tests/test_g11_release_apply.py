@@ -1,0 +1,263 @@
+"""Row 1890 piece B: tools/release_tick.py --kv --cut --state --send --apply is the live writer of release_driver.drive_release on the KV.
+A fake bucket and a fake guard stand in for the live KV (nothing is opened for real, no git, no GitHub): the rows move only through KVLedger.move (one guarded write each),
+the publish request, the filing and the alert are only appended to the send file for the head."""
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+from bifrost import kv_ledger, release_driver  # noqa: E402
+import release_tick as rt  # noqa: E402
+
+SHA1, SHA2, SHA3, TAG = "a" * 40, "b" * 40, "c" * 40, "v2.0.1"
+CUT = {"tag": TAG, "ubuntu": "pass", "macos": "pass", "published": False, "skipped": False, "actor": "bot", "when": "2026-12-01T00:00:00+04:00"}
+
+
+def row(stage=7, sha=SHA1, **kw):
+    r = {"stage": stage, **kw}
+    if sha is not None:
+        r["gh_state"] = {"merge_sha": sha}
+    return r
+
+
+class Entry:
+    def __init__(self, v, rev):
+        self.value, self.revision = json.dumps(v).encode(), rev
+
+
+class Bucket:
+    def __init__(self, rows):
+        self.rows, self.rev = {str(k): v for k, v in rows.items()}, 7
+
+    async def keys(self):
+        return list(self.rows)
+
+    async def get(self, k):
+        return Entry(self.rows[k], self.rev)
+
+
+class Guard:
+    """Records every write and applies it to the bucket, so a second run sees the moved row."""
+    def __init__(self):
+        self.writes = []
+
+    async def write(self, b, key, new, **kw):
+        self.writes.append((key, new, kw))
+        b.rows[key] = new
+        b.rev += 1
+        return b.rev
+
+
+class Git:
+    """returncode by merge sha: 0 = in the tag, 1 = not in the tag."""
+    def __init__(self, notin=()):
+        self.notin, self.calls = set(notin), []
+
+    def run(self, cmd, **kw):
+        self.calls.append(cmd)
+        return type("R", (), {"returncode": 1 if cmd[5] in self.notin else 0})()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.addCleanup(self.d.cleanup)
+        self.state = os.path.join(self.d.name, "s.json")
+        self.send = os.path.join(self.d.name, "send.jsonl")
+
+    def cut(self, **kw):
+        path = os.path.join(self.d.name, "cut.json")
+        with open(path, "w") as f:
+            json.dump({**CUT, **kw}, f)
+        return path
+
+    def kvl(self, rows):
+        self.guard, self.bucket = Guard(), Bucket(rows)
+        self.live = kv_ledger.KVLedger(self.bucket, self.guard, by="release-tick")
+        return self.live
+
+    def reopen(self):
+        """a new KVLedger over the same bucket and guard (the tool closes its ledger after each run)"""
+        self.live = kv_ledger.KVLedger(self.bucket, self.guard, by="release-tick")
+
+    def apply(self, git=None, cut=None, extra=(), kvl=None):
+        out, err = [], io.StringIO()
+        kvl = kvl or self.live
+        args = ["--kv", "--cut", cut or self.cut(), "--state", self.state, "--send", self.send, "--apply"] + list(extra)
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: kvl), contextlib.redirect_stderr(err):
+            rc = rt.main(args, out=out.append, git=git or Git())
+        return rc, out, err.getvalue()
+
+    def sent(self):
+        if not os.path.exists(self.send):
+            return []
+        with open(self.send) as f:
+            return [json.loads(x) for x in f]
+
+    def stages(self):
+        return {k: v["stage"] for k, v in self.bucket.rows.items()}
+
+
+class Events(Base):
+    def test_gate_pass_moves_each_stage_5_row_to_6_and_a_shut_gate_moves_none(self):
+        self.kvl({"1": row(7), "2": row(7, sha=SHA2), "3": row(3)})
+        rc, out, err = self.apply()
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertEqual(self.stages(), {"1": 8, "2": 8, "3": 3})
+        self.assertEqual([(k, kw["cmd"], kw["reason"], kw["mode"]) for k, new, kw in self.guard.writes],
+                         [("1", "release-tick", "RELEASE_CHECK_PASSED " + TAG, "update"), ("2", "release-tick", "RELEASE_CHECK_PASSED " + TAG, "update")])
+        self.assertTrue(all(kw["by"] == "release-tick" and isinstance(kw["last"], int) and kw["old"]["stage"] == 7 for k, new, kw in self.guard.writes))
+        self.assertIn("moves=2", out[-1])
+        for ubuntu in ("fail", None, ""):
+            self.kvl({"1": row(7), "2": row(7, sha=SHA2)})
+            git = Git()
+            os.path.exists(self.state) and os.remove(self.state)
+            rc, out, err = self.apply(git, cut=self.cut(ubuntu=ubuntu))
+            self.assertEqual((self.guard.writes, self.stages(), git.calls), ([], {"1": 7, "2": 7}, []), ubuntu)
+            self.assertIn("not_checked: 1 the Ubuntu gate did not pass: no event, no board move, no close", out)
+            self.assertIn("moves=0", out[-1])
+
+    def test_not_in_tag_and_no_sha_stay_at_5(self):
+        self.kvl({"1": row(7), "2": row(7, sha=SHA2), "3": row(7, sha=None)})
+        rc, out, err = self.apply(Git(notin=[SHA2]))
+        self.assertEqual(self.stages(), {"1": 8, "2": 7, "3": 7})
+        self.assertEqual([k for k, new, kw in self.guard.writes], ["1"])
+        self.assertIn("DONE event: 2 RELEASE_CHECK_FAILED " + TAG, out)
+        self.assertIn("NOT CHECKED: ticket 3: no merge sha", out)
+        self.assertEqual(rc, 2)
+        self.kvl({"1": row(7, sha=None), "2": row(7, sha=SHA2)})      # the only row in the tag has no sha, the other is not in the tag: no row moves
+        os.remove(self.state)
+        rc, out, err = self.apply(Git(notin=[SHA2]))
+        self.assertEqual((self.guard.writes, self.stages()), ([], {"1": 7, "2": 7}))
+        self.assertTrue(all("RELEASE_CHECK_PASSED" not in x for x in out), out)
+
+    def test_rerun_writes_nothing(self):
+        self.kvl({"1": row(7), "2": row(7, sha=SHA2)})
+        git = Git(notin=[SHA2])
+        rc, out, err = self.apply(git)
+        first_writes, first_sent = len(self.guard.writes), self.sent()
+        self.assertEqual((first_writes, len(first_sent)), (1, 1))      # the publish request is asked once
+        with open(self.state) as f:
+            st = json.load(f)
+        self.assertEqual(st["done"], [["1", TAG], ["2", TAG]])
+        self.assertEqual(st["decided"], [["publish", TAG]])
+        self.reopen()
+        rc, out, err = self.apply(git)      # same state file, same rows
+        self.assertEqual((len(self.guard.writes), self.sent()), (first_writes, first_sent))
+        self.assertIn("writes=0 moves=0 sent=0", out[-1])
+        os.remove(self.state)      # state lost: the moved row is at Released and is not stage 5 any more, nothing is moved twice
+        self.reopen()
+        self.apply(git)
+        self.assertEqual(len(self.guard.writes), first_writes)
+
+    def test_a_row_that_left_merged_between_read_and_write_is_not_moved(self):
+        kvl = self.kvl({"1": row(7)})
+        with mock.patch.object(kvl, "get", lambda t: ({"stage": 3}, 9)):
+            rc, out, err = self.apply()
+        self.assertEqual(self.guard.writes, [])
+        self.assertIn("not_checked: 1 the event was not written: RuntimeError: the row is no longer at Merged, nothing written", out)
+        with open(self.state) as f:
+            self.assertEqual(json.load(f)["done"], [])      # a failed write is not marked done: taken again next run
+
+
+class Items(Base):
+    def test_publish_filing_and_alert_go_to_the_head_and_macos_never_blocks(self):
+        self.kvl({"1": row(7)})
+        rc, out, err = self.apply(cut=self.cut(macos="fail"))
+        sent = self.sent()
+        self.assertEqual([x["kind"] for x in sent], ["publish", "filing"])
+        self.assertEqual(sent[0]["tag"], TAG)
+        self.assertEqual((sent[1]["board_release"], sent[1]["release"], sent[1]["macos"]), ("Tech Debt - Priority", "none", "fail"))
+        self.assertEqual(self.stages(), {"1": 8})      # the macOS failure blocked nothing
+        self.assertEqual(len(self.guard.writes), 1)      # the only guarded write is the row: nothing else was executed
+        self.assertIn("sent=2", out[-1])
+        self.kvl({"1": row(7)})      # macOS not run (no result): filed as "not run"
+        os.remove(self.state)
+        os.remove(self.send)
+        rc, out, err = self.apply(cut=self.cut(macos=None))
+        self.assertEqual([(x["kind"], x.get("macos")) for x in self.sent()], [("publish", None), ("filing", "not run")])
+        self.assertEqual(self.stages(), {"1": 8})
+        self.kvl({"1": row(7)})      # macOS pass: no filing
+        os.remove(self.state)
+        os.remove(self.send)
+        self.apply(cut=self.cut(macos="pass"))
+        self.assertEqual([x["kind"] for x in self.sent()], ["publish"])
+        self.kvl({"1": row(7)})      # a shut gate: one alert for the head, no publish, the row stays
+        os.remove(self.state)
+        os.remove(self.send)
+        self.apply(cut=self.cut(ubuntu="fail"))
+        al = self.sent()
+        self.assertEqual([(x["kind"], x["reason"], x["to"]) for x in al], [("alert", "cut_failed", release_driver.TO)])
+        self.assertEqual((self.stages(), self.guard.writes), ({"1": 7}, []))
+        self.reopen()
+        self.apply(cut=self.cut(ubuntu="fail"))      # the same cut again: the alert is not asked twice
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_a_published_cut_asks_for_no_publish(self):
+        self.kvl({"1": row(7)})
+        self.apply(cut=self.cut(published=True))
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.stages(), {"1": 8})
+
+
+class Cli(Base):
+    def test_apply_needs_cut_state_and_the_send_file(self):
+        def boom(*a, **k):
+            raise AssertionError("opened")
+        msg = "NOT CHECKED: --kv --apply needs --cut, --state and --send FILE, nothing opened"
+        cut = self.cut()
+        for args in (["--kv", "--apply", "--state", self.state, "--send", self.send],
+                     ["--kv", "--apply", "--cut", cut, "--send", self.send],
+                     ["--kv", "--apply", "--cut", cut, "--state", self.state],
+                     ["--kv", "--apply", "--published", cut, "--state", self.state, "--send", self.send]):
+            err = io.StringIO()
+            with mock.patch.object(kv_ledger, "open_live", boom), contextlib.redirect_stderr(err):
+                rc = rt.main(args, out=boom)
+            self.assertEqual((rc, err.getvalue().strip()), (2, msg), args)
+        self.assertFalse(os.path.exists(self.state) or os.path.exists(self.send))
+        err = io.StringIO()      # --send without --apply, and a cut without a read time, are refused too
+        with mock.patch.object(kv_ledger, "open_live", boom), contextlib.redirect_stderr(err):
+            self.assertEqual(rt.main(["--kv", "--cut", cut, "--send", self.send], out=boom), 2)
+        self.assertIn("--send is only used with --apply", err.getvalue())
+        nowhen = self.cut(when=None)
+        out = []
+        with mock.patch.object(kv_ledger, "open_live", boom):
+            rc = rt.main(["--kv", "--cut", nowhen, "--state", self.state, "--send", self.send, "--apply"], out=out.append)
+        self.assertEqual((rc, out), (2, ["NOT CHECKED: the --cut file has no read time (when): nothing written"]))
+        self.kvl({"1": row(7)})      # all three given: it runs, exit 0
+        rc, out, err = self.apply()
+        self.assertEqual((rc, self.stages()), (0, {"1": 8}))
+        self.assertIn("release_cut kv applied", out[-1])
+
+    def test_dry_is_the_default_and_writes_nothing(self):
+        self.kvl({"1": row(7)})
+        out = []
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: self.live):
+            rc = rt.main(["--kv", "--cut", self.cut(), "--state", self.state], out=out.append, git=Git())
+        self.assertEqual((rc, self.guard.writes, os.path.exists(self.state), os.path.exists(self.send)), (0, [], False, False))
+        self.assertIn("dry-run", out[-1])
+
+    def test_a_failed_move_is_not_checked_listed_and_not_done(self):
+        kvl = self.kvl({"1": row(7), "2": row(7, sha=SHA2)})
+
+        async def write(b, key, new, **kw):
+            if key == "1":
+                raise RuntimeError("refused")
+            return await Guard.write(self.guard, b, key, new, **kw)
+        self.guard.write = write
+        rc, out, err = self.apply()
+        self.assertEqual(self.stages(), {"1": 7, "2": 8})
+        self.assertTrue(any(x.startswith("not_checked: 1 the event was not written: RuntimeError") for x in out), out)
+        self.assertEqual(rc, 1)
+        with open(self.state) as f:
+            self.assertEqual(json.load(f)["done"], [["2", TAG]])
+
+
+if __name__ == "__main__":
+    unittest.main()
