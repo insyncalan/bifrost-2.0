@@ -206,5 +206,32 @@ class TheCut(unittest.TestCase):
             self.assertFalse(se.old_files_deletable(*bad), bad)
 
 
+class TheMode(unittest.TestCase):
+    def test_only_file_and_log_change_the_mode_everything_else_is_dual(self):
+        self.assertEqual([se.mode_of(x) for x in ("file", " file\n", "log", "log\n", "", None, "FILE", "dual", "logs", 7)], ["file", "file", "log", "log", "dual", "dual", "dual", "dual", "dual", "dual"])
+
+    def test_prev_is_the_newest_event_of_each_ticket(self):
+        evs = [se.event_of("1", None, {"stage": 0}, 1, "a", None, T0), se.event_of("1", {"stage": 0}, {"stage": 1}, 2, "a", None, T0 + 60), se.event_of("2", None, {"stage": 3}, 1, "a", None, T0 + 5)]
+        p = se.prev_of(evs)
+        self.assertEqual((p["1"]["stage"], p["1"]["since"], p["2"]["stage"]), (1, T0 + 60, 3))
+        self.assertTrue(p["1"]["since_src"].endswith("(event log)"))
+        self.assertEqual(se.prev_of([]), {})
+
+    def test_the_daily_report_counts_both_sides_keeps_prior_days_and_the_last_run_of_a_day_wins(self):
+        a, b = [{"row": 1, "to": 2, "t": T0}], [{"row": 2, "to": 3, "t": T0}]
+        r1 = se.compare_report(a, b, "01-12", {"start": T0 - 5, "daily": {"30-11": 0}}, now=T0 + 5000)
+        self.assertEqual((r1["diffs"], r1["daily"], r1["start"]), (2, {"30-11": 0, "01-12": 2}, T0 - 5))
+        r2 = se.compare_report(a, a, "01-12", r1, now=T0 + 5000)
+        self.assertEqual((r2["diffs"], r2["daily"]["01-12"], r2["daily"]["30-11"], r2["matched"]), (0, 0, 0, 1))
+        self.assertEqual(se.compare_report(a, a, "d", "junk", now=T0)["daily"], {"d": 0})
+
+    def test_the_first_run_opens_the_window_and_pending_and_collapsed_are_never_counted(self):
+        old = [{"row": 9, "to": 1, "t": T0 - 100}]              # before the first dual run: left out
+        r = se.compare_report(old, [{"row": 1, "to": 2, "t": T0 + 10}], "d", None, now=T0 + 20)
+        self.assertEqual((r["start"], r["diffs"], r["pending"], r["only_old"]), (T0 + 20, 0, [], []))     # the log move is also before the start: left out
+        r = se.compare_report([], [{"row": 1, "to": 2, "t": T0 + 30}], "d", {"start": T0}, now=T0 + 40)
+        self.assertEqual((r["diffs"], r["pending"]), (0, [("1", 2, T0 + 30)]))
+
+
 if __name__ == "__main__":
     unittest.main()
