@@ -1,6 +1,6 @@
 """W5-1b, Ready for Build -> Build entry check (design v2.0, "Stage 1 Ready for Build -> 2 Build"). Scripts only: nothing here asks a model, reads git or the board, or writes the ledger.
 The caller (Dum-E) gathers the facts after PICKUP_REQUESTED and hands them in; the check decides and `build_event` makes the BUILD_ENTRY_CHECKED body for ledger.submit.
-Checks: (1) the pickup came from Alan or from a logged Jarvis relay that quotes Alan, (2) queue order: the ticket is the top of the queue (with `queue_rows`, the top is the first queue row that passes its other gates; a row failing its own gate is skipped), (3) every ticket it depends on has merged,
+Checks: (1) the pickup came from Alan or from a logged Jarvis relay that quotes Alan, (2) queue order: the ticket is the top of the queue (with `queue_rows`, the top is the first queue row that passes its other gates; a row failing its own gate is skipped), (3) every ticket it depends on has merged (a dependency that was not read is NOT CHECKED, never "not merged"),
 (4) file clash: no ticket in stages 2-4 touches a file this ticket names, (5) the claim names exactly one owner, (6) the five-item hash equals the one recorded at the Ready check, (7) the ready lint passed, (8) the REVIEW stamp is current, (9) the ticket names tests, (10) no file it adds is already on main (the last four give reason blocked).
 A fact that was not gathered fails its check as "not checked": never a pass. A failing check (2)(3)(4)(5)(6) gives reason "blocked", a clash (4) gives "clash" (the two reasons row T05 takes; clash wins).
 
@@ -93,9 +93,14 @@ def entry_check(f, _queue_gate=True):
     if not isinstance(deps, list):
         no("dependencies", NC + "the dependencies were not read")
     else:
-        open_ = [str(d.get("ticket")) for d in deps if not (isinstance(d, dict) and d.get("merged") is True)]
+        def is_unread(d):      # entry_facts writes a dependency it could not read as "not checked: ...": never "not merged"
+            return isinstance(d, dict) and isinstance(d.get("merged"), str) and d["merged"].startswith(NC)
+        unread = [str(d["ticket"]) for d in deps if is_unread(d)]
+        open_ = [str(d.get("ticket")) for d in deps if not is_unread(d) and not (isinstance(d, dict) and d.get("merged") is True)]
         if open_:
             no("dependencies", "not merged: " + ", ".join(open_))
+        if unread:
+            no("dependencies", NC + "the dependencies were not read: " + ", ".join(unread))
     files, busy = f.get("files"), f.get("busy")
     clash = []
     if not isinstance(files, list) or not isinstance(busy, list):
