@@ -20,7 +20,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import kv_ledger, notifier, poller, ready_driver, ready_fix_live  # noqa: E402
+from bifrost import kv_ledger, notifier, poller, ready_driver, ready_fix_live, review_stamp  # noqa: E402
 
 REQUESTER_DEFAULT = "jarvis"
 BY = "ready-fix-tick"
@@ -205,7 +205,9 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
         return ready_driver.drive(tickets, now(), live=False, open_jobs=()), nc + more, None
     reader = Reader(dume, hist, a.requester, a.wait, clock)
     tickets, more = gather(rows, reader.doc, board_of)
-    live = ready_fix_live.Live(dume, hist, items, BY, now, state=state, requester=a.requester, wait=a.wait, fresh_body=reader.fresh_body, notify=make_notify(a.outbox, sender, now))
+    notify = make_notify(a.outbox, sender, now)
+    live = ready_fix_live.Live(dume, hist, items, BY, now, state=state, requester=a.requester, wait=a.wait, fresh_body=reader.fresh_body, notify=notify)
+    live.ad = review_stamp.StampAdapters(dume, hist, items, BY, now, a.requester, a.wait, reader.fresh_body, notify=notify)      # the restamp also writes the board REVIEW stamp (PM ruling 01-12)
     rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=not_wired_move, open_jobs=(), fix=live.fix)
     return rep, nc + more, live
 

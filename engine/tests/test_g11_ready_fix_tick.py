@@ -14,6 +14,7 @@ from bifrost import kv_ledger, notifier, ready, ready_fix_live as live  # noqa: 
 from test_ready_fix_live import BROKEN, GOOD, UNFIXABLE, Dume, Handle  # noqa: E402
 import ready_fix_tick as tick  # noqa: E402
 
+STAMPED = BROKEN + "\n## Review\nREVIEW APPROVE some-person v12345678\n"      # a body that already holds a REVIEW APPROVE line: the restamp may write
 NONE_STAMP = {"pass": True, "codes": [], "stamp": "none"}
 CURRENT = {"pass": True, "codes": [], "stamp": "current"}
 
@@ -95,7 +96,7 @@ class DryRun(unittest.TestCase):
 
 class Apply(unittest.TestCase):
     def test_apply_needs_state_and_calls_drive_live(self):
-        r = Rig(BROKEN)
+        r = Rig(STAMPED)
         with clean_env(), self.assertRaises(SystemExit) as cm:
             r.run(["--kv", "--apply"])
         self.assertEqual(cm.exception.code, 2)
@@ -262,14 +263,14 @@ class Exits(unittest.TestCase):
 class ReadyHashPin(unittest.TestCase):
     """Row 1884 (the proof Jarvis asked for): ready_hash is NOT the board REVIEW stamp. See docs/ready-fix-install.md, section 'ready_hash vs the board review stamp'."""
 
-    def test_the_restamp_changes_only_the_kv_field_and_writes_no_review_line(self):
-        r = Rig(BROKEN)
+    def test_the_kv_restamp_changes_only_the_kv_field_and_sends_no_comment(self):
+        r = Rig(STAMPED)
         before = dict(r.items.b.d["7"][0])
         with clean_env():
             r.run(["--kv", "--apply", "--state", r.state_file()])
         after = r.items.b.d["7"][0]
         self.assertEqual({k for k in after if after[k] != before.get(k)}, {"ready_hash"})
-        self.assertEqual({c[0] for c in r.dume.calls}, {"issue.body.edit"})        # no issue.comment: no REVIEW APPROVE line is made
+        self.assertEqual({c[0] for c in r.dume.calls}, {"issue.body.edit"})        # no issue.comment (the board line is written by the body edit, see test_g11_review_stamp)
 
     def test_ready_hash_is_sha256_of_the_section_the_board_stamp_is_sha1_of_other_text(self):
         wo = os.environ.get("BIFROST_WO") or os.path.expanduser("~/wo")
