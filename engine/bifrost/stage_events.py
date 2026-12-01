@@ -8,6 +8,7 @@ import datetime
 import hashlib
 import inspect
 import json
+import math
 from zoneinfo import ZoneInfo
 
 NC = "stage moves not checked"
@@ -25,8 +26,8 @@ def _whole(x, lo=0):
 
 
 def _stamp(x):
-    """True for a clock time: an int or a float (the feed passes time.time()), not a bool, finite, above 0."""
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and x not in (float("inf"), float("-inf")) and x > 0
+    """True for a clock time in epoch seconds: an int or a float (the feed passes time.time()), not a bool, finite, from 1 to 1e11 (the year 5138): a tiny float (1e-9, stored as 0) and a huge int are no time."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and 1 <= x < 1e11
 
 
 def key_of(ev):
@@ -205,7 +206,10 @@ def cut_ready_report(daily, today, start, days=3, window=7):
         return False, "today is not a dd-mm-YYYY day"
     if not _stamp(start) or not isinstance(daily, dict):
         return False, "no start of the dual run or no daily results: not checked"
-    sd = datetime.datetime.fromtimestamp(start, DUBAI).date()
+    try:
+        sd = datetime.datetime.fromtimestamp(start, DUBAI).date()
+    except (OverflowError, OSError, ValueError):
+        return False, "the start is not a clock time: not checked"
     if (end - sd).days < window:
         return False, "the dual run started on %s: %d days are needed, %d passed" % (sd.strftime("%d-%m-%Y"), window, (end - sd).days)
     n_days = (end - sd).days

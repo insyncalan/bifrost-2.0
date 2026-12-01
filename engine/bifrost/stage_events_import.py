@@ -42,7 +42,7 @@ async def run(store, reader, lines, swap_ts, apply=False, window_s=WINDOW_S):
     rep = {"swap": swap_ts, "apply": bool(apply)}
     if not inspect.iscoroutinefunction(getattr(store, "append", None)):
         return 1, dict(rep, why="REFUSED: the appender's append is not a coroutine function: it would store nothing")
-    if isinstance(swap_ts, bool) or not isinstance(swap_ts, (int, float)) or swap_ts <= 0:
+    if not se._stamp(swap_ts):
         return 1, dict(rep, why="REFUSED: no usable swap time")
     evs, why = await asyncio.to_thread(se.read_events, reader)      # the live reader runs its own event loop: in a thread
     if evs is None:
@@ -108,7 +108,7 @@ def main(argv=None, store=None, reader=None):
         window = float(opt("--window-s", WINDOW_S))
     except ValueError:
         path, swap, window = None, None, WINDOW_S
-    if len(mode) != 1 or not path or swap is None:
+    if len(mode) != 1 or not path or swap is None or not se._stamp(swap):
         print("usage: stage_events_import.py --movements FILE --swap TS (--dry | --apply) [--window-s N]")
         return 2
     try:
