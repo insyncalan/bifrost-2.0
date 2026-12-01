@@ -1,0 +1,73 @@
+--- a/dume_queue.py
++++ b/dume_queue.py
+@@ -35,6 +35,7 @@
+ PENDING = "github_done_ledger_pending"
+ LEDGER_OPS = ("ledger.release", "ledger.own", "ledger.correct", "ledger.sizereason", "ledger.mirrorpr", "ledger.epic_split")
+ TEAM = ("cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker", "tower")
++OWNERS = TEAM[:-1] + ("hawkeye",)   # names ledger.own accepts as a row owner; hawkeye is not in TEAM, so no default requester list changes
+ ALLOW_DEFAULT = {op: TEAM for op in ("git.fetch", "pr.diff") + LEDGER_OPS}   # per-requester allow list for the new ops; state/dume-allow.json {"op": ["requester", ...]} replaces an entry
+ ALLOW_DEFAULT["ruleset.get"] = TEAM
+ ALLOW_DEFAULT["git.commit.files"] = ("jarvis", "wanda")   # 24-11
+@@ -198,7 +199,7 @@
+     if r["op"] in LEDGER_OPS:   # D2: same checks as the ledger CLI (ledger_cmds.plan repeats them against the row); target = ledger row
+         if r["repo"] != REPOS["plan"]: raise Invalid("ledger ops take repo clark-plan (the ledger rows are plan issues)")
+         if r["op"] == "ledger.release" and not re.fullmatch(r"none|\d+(\.\d+)*", str(p.get("release") or "")): raise Invalid("ledger.release needs payload.release: a version like 1.3.5, or none")
+-        if r["op"] == "ledger.own" and str(p.get("owner") or "").lower() not in TEAM[:-1]: raise Invalid("ledger.own needs payload.owner: " + "|".join(TEAM[:-1]))
++        if r["op"] == "ledger.own" and str(p.get("owner") or "").lower() not in OWNERS: raise Invalid("ledger.own needs payload.owner: " + "|".join(OWNERS))
+         if r["op"] == "ledger.correct":
+             if not isinstance(p.get("stage"), int) or isinstance(p.get("stage"), bool) or not 0 <= p["stage"] <= 8: raise Invalid("ledger.correct needs payload.stage 0..8")
+             if not str(p.get("reason") or r.get("reason") or "").strip(): raise Invalid("ledger.correct needs a reason (payload.reason or the request reason)")
+--- a/ledger_verify.py
++++ b/ledger_verify.py
+@@ -20,7 +20,7 @@
+ OPT = dict(parent=None, children=[], lint=None, ap_count=None, dod=None, pin=None, disposition=None, verdict=None, hold_reason=None, fix_log=[], size_reason=None)
+ def opt(d, k): return d.get(k) if d.get(k) is not None else (list(OPT[k]) if isinstance(OPT[k], list) else OPT[k])
+ ORDER = ["I%d" % i for i in range(1, 23) if i not in (18, 21)]  # I18 and I21 retired (W9-4d, Keeper off): they read only _keeper_prs / _keeper_meta
+-LEADS = {"cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker"}
++LEADS = {"cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker", "hawkeye"}
+ GRACE = 7200  # board_cleanup closes Merged issues hourly (plan I8): stage 7 + open issue is a failure only after this many seconds
+ def iso(s):
+     try: return int(time.mktime(time.strptime(s, "%Y-%m-%dT%H:%M:%SZ"))) - time.timezone
+@@ -32,11 +32,11 @@
+ def labels(d): return [l for l in (G(d).get("labels") or []) if isinstance(l, str)]
+ def v13_open(d): return G(d).get("issue_state") == "open" and any(re.match(r"v1\.3(\.|$)", l) for l in labels(d))
+ def has_owner(r, d, keys):
+-    """I15: owner = ledger owner, or state/rows_owner.json entry, or gh_state.head_ref team-<cap|banner|stark>-<row>[-<row>...]-..."""
++    """I15: owner = ledger owner, or state/rows_owner.json entry, or gh_state.head_ref team-<cap|banner|stark|hawkeye>-<row>[-<row>...]-..."""
+     if (d.get("owner") or "").strip(): return True
+     ro = keys.get("_rows_owner")
+     if isinstance(ro, dict) and str(ro.get(str(r)) or "").strip(): return True
+-    m = re.match(r"team-(?:cap|banner|stark)-((?:\d+-)*\d+)(?:-|$)", G(d).get("head_ref") or "")
++    m = re.match(r"team-(?:cap|banner|stark|hawkeye)-((?:\d+-)*\d+)(?:-|$)", G(d).get("head_ref") or "")
+     return bool(m) and str(r) in m.group(1).split("-")
+ def t134(keys):
+     for r in ((keys.get("_keeper_rel") or {}).get("releases") or []):
+@@ -193,7 +193,7 @@
+     if inv == "I12": return ["ledger.py verdict %s DONE|PARTIAL --by Romanoff --ref gates/<check>.md --apply" % r, "ledger.py correct %s 2 --reason \"PARTIAL\" --pin --by Jarvis --apply   (only if PARTIAL)" % r]
+     if inv == "I13": return ["ledger.py release %s <rel> --by Jarvis --apply   (Jarvis rules the release)" % r]
+     if inv == "I14": return ["ledger.py release %s <rel> --by Jarvis --apply   (or fix the label on GitHub later: release %s, labels %s)" % (r, d.get("release"), labels(d))]
+-    if inv == "I15": return ["ledger.py own %s <cap|banner|stark> --by Jarvis --apply" % r]
++    if inv == "I15": return ["ledger.py own %s <cap|banner|stark|hawkeye> --by Jarvis --apply" % r]
+     if inv == "I16": return ["ledger.py hold %s clear" % r]
+     if inv == "I17": return ["ledger.py dispose %s duplicate --ref <other row> --reason \"duplicate title\" --by Jarvis --apply" % r]
+     if inv == "I19": return ["fix parent/children of row %s (a link must name an existing row, not itself)" % r]
+--- a/web/stage_hist.py
++++ b/web/stage_hist.py
+@@ -3,7 +3,7 @@
+ import datetime, re
+ try: from zoneinfo import ZoneInfo; DUBAI = ZoneInfo("Asia/Dubai")
+ except Exception: DUBAI = datetime.timezone(datetime.timedelta(hours=4))
+-PEOPLE = {"alan": "Alan", "jarvis": "Jarvis", "romanoff": "Romanoff", "wanda": "Wanda", "friday": "Friday", "cap": "Cap", "banner": "Banner", "stark": "Stark"}
++PEOPLE = {"alan": "Alan", "jarvis": "Jarvis", "romanoff": "Romanoff", "wanda": "Wanda", "friday": "Friday", "cap": "Cap", "banner": "Banner", "stark": "Stark", "hawkeye": "Hawkeye"}
+ NOT_REC = "actor not recorded"
+ def dt_full(t):
+     """23-11 00:01:12 Dubai, or 'time not recorded'."""
+@@ -20,7 +20,7 @@
+     r = str(reason or ""); o = None
+     if re.search(r"\bAlan\b", r) and actor != "Alan": o = "Alan"
+     else:
+-        m = re.match(r"\s*(Romanoff|Wanda|Jarvis|Cap|Banner|Stark|Friday)\b(?=\s*[:\d])", r)
++        m = re.match(r"\s*(Romanoff|Wanda|Jarvis|Cap|Banner|Stark|Friday|Hawkeye)\b(?=\s*[:\d])", r)
+         if m and m.group(1) != actor: o = m.group(1)
+     v = re.search(r"\bvia (\w+)", r); v = person(v.group(1)) if v else None
+     return o, (v if v and v != actor else None)

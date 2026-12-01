@@ -57,9 +57,10 @@ def claim_lead(f):
 
 def plan(rows, queue, facts, lead, have, limit, failed=()):
     """PURE (rows = {ticket: KV row dict}; nothing is read or put here). failed = the NOT CHECKED lines of the keys that could not be read."""
+    facts = facts if isinstance(facts, dict) else {}     # a facts input that is not a dict reads as no facts
     st, nc = stops_of_rows(rows)
     bad_stop = set(_stops_and_bad(rows)[1])
-    st = [(t, at, claim_lead((facts or {}).get(t))) for t, at in st]
+    st = [(t, at, claim_lead(facts.get(t))) for t, at in st]
     nc = nc + list(failed)
     q = pickup.reentry_queue(st, [str(t) for t in queue])
     not_ready = {}
@@ -76,12 +77,12 @@ def plan(rows, queue, facts, lead, have, limit, failed=()):
             not_ready[t] = ["not in Ready for Build in the KV (engine stage %s)" % (es[0],)]
     for t in q:     # a malformed stop is not read as "not stopped": the ticket is not checked for every lead
         if t in bad_stop:
-            not_ready[t] = ["not checked: the stopped field of the KV row is malformed"]
+            not_ready[t] = ["not checked: the stopped field of the KV row is malformed", pickup._lead_name(claim_lead(facts.get(t)))]     # the owner name follows the check names
 
     def ok(t, _lead):
         if t in not_ready:
             return {"result": "fail", "failing": [{"check": w} for w in not_ready[t]]}
-        f = (facts or {}).get(t)
+        f = facts.get(t)
         if not isinstance(f, dict):
             raise LookupError("no entry facts")
         return entry_check.entry_check(f)
@@ -131,4 +132,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import os  # noqa: E402
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("reentry_tick", main, os.environ.get("BIFROST_HEARTBEATS")))

@@ -40,6 +40,34 @@ class T(unittest.TestCase):
         _, miss = self.gate(row(read_record=rr(sha8="c" * 8))); self.assertTrue(any("read on the final head" in m and "none recorded" in m for m in miss), miss)
     def test_reader_is_owner_refused(self):
         _, miss = self.gate(row(read_record=rr(by="owner-x"))); self.assertTrue(any("none recorded" in m for m in miss), miss)
+    def test_relay_login_as_reader_refused(self):      # row 1892: a record signed by a relay login (by == commenter) is not a read
+        for by in ("dume", "insyncalan", "DUME", "dume[bot]", "insyncalan[bot]"):
+            _, miss = self.gate(row(read_record=rr(by=by, commenter=by))); self.assertTrue(any("none recorded" in m for m in miss), (by, miss))
+    def test_relay_signed_changes_record_still_blocks(self):      # row 1892: only an APPROVE by a relay login is refused; a CHANGES by one still counts as the latest read
+        for by in ("dume", "insyncalan", "DUME"):
+            _, miss = self.gate(row(read_record=rr(by=by, commenter=by, verdict="CHANGES", at=300)), wo=[(200, H8, "APPROVE", "reviewer-b")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), (by, miss))
+    def test_changes_record_by_a_name_that_is_not_a_plain_login_blocks(self):      # row 1892: any CHANGES blocks, also by dume[bot], 'the dume', fullwidth, zero-width
+        for by in ("dume[bot]", "insyncalan[bot]", "Dume[BOT]", "the dume", "\uff44\uff55\uff4d\uff45[bot]", "du\u200bme[bot]", "Re ader"):
+            _, miss = self.gate(row(read_record=rr(by=by, commenter=by, verdict="CHANGES", at=300)), wo=[(200, H8, "APPROVE", "reviewer-b")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), (by, miss))
+            self.assertEqual(self.gate(row(read_record=rr(by=by, commenter=by, verdict="CHANGES", at=100)), wo=[(200, H8, "APPROVE", "reviewer-b")])[1], [], by)      # an older CHANGES: the newer APPROVE stands, like a person's
+            _, miss = self.gate(row(read_record=rr(by=by, commenter=by, verdict="APPROVE", at=300))); self.assertTrue(any("none recorded" in m for m in miss), (by, miss))      # an APPROVE by such a name never counts
+    def test_changes_record_by_a_relay_login_blocks_whatever_the_commenter(self):      # row 1892
+        for by in ("dume", "insyncalan", "DUME", "\uff44\uff55\uff4d\uff45", "du\u200bme"):
+            _, miss = self.gate(row(read_record=rr(by=by, commenter="Poster", verdict="CHANGES", at=300)), wo=[(200, H8, "APPROVE", "reviewer-b")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), (by, miss))
+            self.assertEqual(self.gate(row(read_record=rr(by=by, commenter="Poster", verdict="CHANGES", at=100)), wo=[(200, H8, "APPROVE", "reviewer-b")])[1], [], by)
+            _, miss = self.gate(row(read_record=rr(by=by, commenter="Poster", verdict="APPROVE", at=300))); self.assertTrue(any("none recorded" in m for m in miss), (by, miss))
+        _, miss = self.gate(row(read_record=rr(by="Reader", commenter="Poster", verdict="CHANGES", at=300)), wo=[(200, H8, "APPROVE", "reviewer-b")]); self.assertFalse(any("is CHANGES, not APPROVE" in m for m in miss), miss)      # a person's CHANGES keeps by == commenter
+    def test_changes_record_with_no_readable_time_blocks_a_wo_approve(self):      # row 1892: a stored CHANGES with at None, 0, -1, text, nan, bool or in the future is a BLOCKER; its signer rule is unchanged
+        wo = [(200, H8, "APPROVE", "reviewer-b")]
+        for at in (None, 0, -1, "x", float("nan"), 5e12, True):
+            for by, com in (("dume", "dume"), ("dume", "Poster"), ("dume[bot]", "dume[bot]"), ("the dume", "the dume"), ("Reader", "Reader")):
+                _, miss = self.gate(row(read_record=rr(by=by, commenter=com, verdict="CHANGES", at=at)), wo=wo); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), (at, by, com, miss))
+        for by, com in (("Reader", "Poster"), ("owner-x", "owner-x")):      # a person with another commenter, or the owner: unchanged, does not count
+            _, miss = self.gate(row(read_record=rr(by=by, commenter=com, verdict="CHANGES", at=None)), wo=wo); self.assertEqual(miss, [], (by, com))
+        self.assertEqual(self.gate(row(read_record=rr(by="dume", commenter="dume", verdict="CHANGES", at=100)), wo=wo)[1], [])      # a good-time older CHANGES: the APPROVE stands
+    def test_approve_record_with_no_readable_time_is_unchanged(self):
+        for at in (None, 0, -1, "x", float("nan"), 5e12):
+            _, miss = self.gate(row(read_record=rr(verdict="APPROVE", at=at))); self.assertTrue(any("none recorded" in m for m in miss), (at, miss))
     def test_no_read_record_refused_as_before(self):
         _, miss = self.gate(row()); self.assertTrue(any("none recorded" in m for m in miss), miss)
     def test_malformed_record_not_counted(self):
@@ -118,6 +146,6 @@ class T(unittest.TestCase):
         _, miss = self.gate(row(), ks=self.KCH(), wo=[(5, H8, "APPROVE", "Reader")]); self.assertEqual(miss, [])
     def test_patch_changes_only_the_read_source(self):
         a = open(os.path.join(REF, "ledger_guard.py")).read().splitlines(); b = open(self.f).read().splitlines()
-        self.assertFalse([x for x in a if x not in b]); self.assertEqual(len([x for x in b if x not in a]), 15)      # nothing of the gate removed; added: the two helper defs rr_name and rr_counts (with docstrings, 11 lines) + 4 gate lines (read_record comment, rrt, append, the ruling (a) elif)
+        self.assertFalse([x for x in a if x not in b]); self.assertEqual(len([x for x in b if x not in a]), 42)      # nothing of the gate removed; added 42: rr_fold 5 + rr_owner_names 22 + the helper defs rr_name and rr_counts (with docstrings, 11 lines) + 4 gate lines (read_record comment, rrt, append, the ruling (a) elif)
         self.assertTrue(any("read_record" in x for x in b if x not in a))
 if __name__ == "__main__": unittest.main()
