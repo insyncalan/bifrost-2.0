@@ -412,6 +412,15 @@ class Tick(unittest.TestCase):
         r["read_record"] = rec(by=" READER-B ", commenter="reader-b")      # the record's `by` is normalised too
         self.assertEqual(len(self.go({"1": r}, fake, live=True)[1].labels()), 1)
 
+    def test_a_space_before_the_colon_is_still_the_colon_form(self):
+        """'CHANGES :' (spaces or a tab before the colon) is the colon form: reader None, an older one blocks even when the text after the colon looks like the record's own reader; the proper paren form of that reader still clears."""
+        def labels(body):
+            c = dict(cm("x", at=AT - 10), body=body, id=5)
+            return len(self.go({"1": row(owner="owner-o")}, Fake(comments={7: [c]}), live=True)[1].labels())
+        for body in ("READ 7 CHANGES : (reader-b, x)", "READ 7 %s CHANGES : (reader-b, x)" % HEAD[:8], "READ 7 CHANGES\t: (reader-b, x)", "READ 7 %s CHANGES \t : (reader-b, x)" % HEAD[:8], "READ 7 CHANGES : x"):
+            self.assertEqual(labels(body), 0, repr(body))
+        self.assertEqual(labels("READ 7 %s CHANGES (Reader-B)" % HEAD[:8]), 1)
+
     def test_a_changes_naming_no_head_blocks_when_newer_than_the_approve(self):
         """Round 8 (Jarvis 18:14): 'READ <PR> CHANGES text' (no sha8) blocks; older does not; another PR does not; an APPROVE without a head never counts."""
         nohead = lambda mk, **k: dict(mk(**k), body="READ 7 CHANGES not the right fix")
