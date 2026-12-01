@@ -157,13 +157,27 @@ class LookAlike(unittest.TestCase):
         oks, notes = self.run_ok("Own\u0435r-x")                                  # Cyrillic е in the owner's name
         self.assertEqual(oks, [])
         self.assertTrue(any("REFUSED" in n for n in notes), notes)
-        oks, notes = self.run_ok("\u0440\u0430\u0440\u0430")                    # a whole-Cyrillic name that reads 'papa' is a look-alike word, not matched to anyone: kept
-        self.assertEqual(len(oks), 1)
+        oks, notes = self.run_ok("\u0440\u0430\u0440\u0430")                    # a whole-Cyrillic name is not a login (the READ name rule): refused
+        self.assertEqual(oks, [])
+        self.assertTrue(any("REFUSED" in n for n in notes), notes)
 
     def test_a_name_in_two_scripts_is_refused_even_when_nobody_matches(self):
         oks, notes = self.run_ok("Loo\u043aer")                                   # Latin with one Cyrillic к
         self.assertEqual(oks, [])
-        self.assertTrue(any("more than one script" in n for n in notes), notes)
+        self.assertTrue(any("REFUSED" in n for n in notes), notes)
+
+    def test_ap4_a_phrase_a_marker_or_a_bot_suffix_is_no_login_and_no_ok(self):
+        for name in ("nobody looked", "not checked", "NOT CHECKED", "no one looked", "dume[bot]", "Dume[bot]", "Alpha Bravo", "unchecked", "notchecked"):
+            oks, notes = self.run_ok(name)
+            self.assertEqual(oks, [], name)
+            self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
+
+    def test_ap4_the_looker_name_goes_through_clean_name_like_a_read_reader(self):
+        for name in ("Alp\u00e9ha", "Alpha_x", "Alpha.x"):                        # accent, underscore, dot: not a GitHub login
+            self.assertIsNone(read_record.clean_name(name), name)
+            self.assertEqual(self.run_ok(name)[0], [], name)
+        for name in ("Alpha", "Alpha-2", "alpha"):
+            self.assertEqual(len(self.run_ok(name)[0]), 1, name)
 
     def test_nobody_is_no_looker(self):
         for name in ("nobody", "Nobody", "no one", "None", "n/a", "NOBODY", "n\u043ebody", "unknown", "someone"):
