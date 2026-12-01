@@ -1,4 +1,4 @@
-"""a login (dume, insyncalan) or the NC text is never an owner/author name (owner side, relay logins, table); stacked on the pr_author NC rule of test_live_gates_author_nc."""
+"""a login (dume, insyncalan) or the NC text is never an owner/author name (owner side, relay logins, table); builds on the pr_author NC rule of test_live_gates_author_nc."""
 import os
 import sys
 import unittest

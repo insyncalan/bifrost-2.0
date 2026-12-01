@@ -83,6 +83,14 @@ class Norm(unittest.TestCase):
     def test_a_kelvin_or_long_s_that_folds_to_ascii_is_taken_as_ascii_by_nfkc(self):
         self.assertEqual(r.norm_name("\u212aeeper"), "keeper")
 
+    def test_fold_text_is_the_one_fold_clean_name_is_built_on(self):
+        for t in ("Reader", "Rea" + ZW + "der", FULL, "\ufeffReader\u200c", "  Reader ", "\u212aeeper"):
+            self.assertEqual(r.fold_text(t), r.clean_name(t), repr(t))
+        for t in ("r\u00e9ader", "re ader", "Reader,x", "caf\u00e9 au lait"):
+            self.assertIsNone(r.clean_name(t), repr(t))
+            self.assertEqual(r.fold_text(t), t, repr(t))
+        self.assertEqual(r.fold_text(" a" + ZW + " b "), "a b")
+
 
 class Patch(unittest.TestCase):
     def test_accepts_and_stores_the_five_fields(self):      # CHANGED by design (was test_accepts_and_stores_the_four_fields {sha8, verdict, by, at}): the record also stores `commenter`, the poster of the READ comment, which the gate compares with `by`
