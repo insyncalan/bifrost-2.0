@@ -94,14 +94,16 @@ class Base(unittest.TestCase):
         return code, out.getvalue(), err.getvalue(), stub
 
     def apply_refused(self, prs, rows, failed=None):
-        """main --kv --apply on a KV stub whose rows are REAL (the scenario's data): the tool refuses (exit 2, empty stdout, the NOT CHECKED line on stderr), the KV is never opened,
-        the stub records NO call at all and its rows dict equals a deep copy taken before. -> the stub."""
+        """main --kv --apply: the tool refuses (exit 2, empty stdout, the NOT CHECKED line on stderr). Two runs: with an opener MOCK the opener is never called; with the opener
+        that hands back the REAL stub of the scenario's rows, the stub records no call at all (a tool that opened and read it would leave "rows" in .calls) and its rows equal a
+        deep copy taken before. -> that stub."""
         before = copy.deepcopy(rows)
-        stub = Stub(rows, failed)
-        opener = mock.Mock(return_value=stub)
+        opener = mock.Mock(return_value=Stub(rows, failed))
         code, out, err, _ = self.raw(prs, extra=["--apply"], rows=rows, failed=failed, opener=opener)
         self.assertEqual((code, out, err.strip()), (2, "", b.NOAPPLY))
         self.assertEqual(opener.call_count, 0)
+        code, out, err, stub = self.raw(prs, extra=["--apply"], rows=rows, failed=failed)
+        self.assertEqual((code, out, err.strip()), (2, "", b.NOAPPLY))
         self.assertEqual(stub.calls, [])
         self.assertEqual(rows, before)
         return stub
@@ -434,7 +436,6 @@ class NoCopy(Base):
         self.assertEqual((code, len(rep["bad_prs"]), rep["bad_prs"][0]["index"]), (0, 1, 0))
         self.assertEqual(len(rep["would_record"]), 3)                         # the good PR is still planned
         rows = {"1500": {"stage": 7}, "1501": {"stage": 7}}
-        self.apply_refused(prs, rows)
         stub = self.apply_refused(prs, rows)
         self.assertEqual(sorted(stub._rows), ["1500", "1501"])
         with self.subTest("with --skip"):
