@@ -47,7 +47,8 @@ def pickup_plan(ledger_state, leads, queue, limit=10, entry_ok=None, stopped_lea
                     skipped.append((t, codes))
                 continue
             used.add(t)
-            skipped[:] = [x for x in skipped if x[0] != t]
+            if t in sl:     # only a stopped ticket can have been listed for another lead first; without a claim map the list is left as it was
+                skipped[:] = [x for x in skipped if x[0] != t]
             entries.append((lead, t))
             got += 1
         if got < need:

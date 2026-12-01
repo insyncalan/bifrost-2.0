@@ -68,6 +68,74 @@ class Order(unittest.TestCase):
         self.assertEqual(len(pickup.pickup_plan({"A": 0}, ["A"], q, 10, OK)["entries"]), 10)
 
 
+def old_pickup_plan(ledger_state, leads, queue, limit=10, entry_ok=None):
+    """The body of pickup_plan before the claim map existed (copied, not imported)."""
+    entries, shortfall, skipped, used = [], [], [], set()
+    seen_skip = set()
+    state = ledger_state if isinstance(ledger_state, dict) else {}
+    for lead in leads:
+        have = state.get(lead)
+        if not isinstance(have, int) or isinstance(have, bool):
+            shortfall.append((lead, None, None, pickup.NC + ": the Build count of this lead was not read"))
+            continue
+        need = limit - have
+        if need <= 0:
+            continue
+        got = 0
+        for t in queue:
+            if got >= need:
+                break
+            if t in used:
+                continue
+            try:
+                r = entry_ok(t, lead)
+                passed = r is True or (isinstance(r, dict) and r.get("result") == "pass")
+                codes = [] if passed else [str(f.get("check")) for f in (r.get("failing") or []) if isinstance(f, dict)] if isinstance(r, dict) else []
+            except Exception as e:
+                passed, codes = False, [pickup.NC + ": " + type(e).__name__]
+            if not passed:
+                if t not in seen_skip:
+                    seen_skip.add(t)
+                    skipped.append((t, codes))
+                continue
+            used.add(t)
+            entries.append((lead, t))
+            got += 1
+        if got < need:
+            shortfall.append((lead, have, need - got, "no enterable ticket in the queue" if queue else "the queue is empty"))
+    return {"entries": entries, "shortfall": shortfall, "skipped": skipped}
+
+
+class WithoutMap(unittest.TestCase):
+    def check_same(self, state, leads, queue, limit, ok, **kw):
+        self.assertEqual(pickup.pickup_plan(state, leads, queue, limit, ok, **kw), old_pickup_plan(state, leads, queue, limit, ok))
+
+    def test_a_ticket_skipped_for_one_lead_and_entered_for_the_next_keeps_both_lists(self):
+        ok = lambda t, lead: {"result": "pass" if lead == "B" else "fail", "failing": [{"check": "c"}]}  # noqa: E731
+        self.check_same({"A": 0, "B": 0}, ["A", "B"], ["7"], 10, ok)
+        self.check_same({"A": 0, "B": 0}, ["A", "B"], ["7"], 10, ok, stopped_leads=None)
+        self.check_same({"A": 0, "B": 0}, ["A", "B"], ["7"], 10, ok, stopped_leads={})
+
+    def test_seeded_random_cases_match_the_old_function(self):
+        import random
+        rnd = random.Random(1897)
+        for _ in range(2000):
+            leads = rnd.sample(["A", "B", "C", "D"], rnd.randint(1, 4))
+            state = {l: rnd.choice([0, 3, 9, 10, 12, None, "x"]) for l in leads if rnd.random() < 0.9}
+            queue = [str(i) for i in rnd.sample(range(8), rnd.randint(0, 8))]
+            verdict = {(t, l): rnd.choice(["pass", "fail", "raise", "true"]) for t in queue for l in leads}
+
+            def ok(t, lead, verdict=verdict):
+                v = verdict[(t, lead)]
+                if v == "raise":
+                    raise ValueError("x")
+                if v == "true":
+                    return True
+                return {"result": v, "failing": [{"check": "c" + t}, "junk"]}
+            kw = rnd.choice([{}, {"stopped_leads": None}, {"stopped_leads": {}}, {"stopped_leads": []}])
+            self.check_same(state, leads, queue, rnd.choice([1, 2, 5, 10]), ok, **kw)
+
+
 class Tick(unittest.TestCase):
     ROWS = {"7": {"row": 7, "stage": 1, "stopped": {"at": 1, "reason": "r", "by": "x"}}}
 
