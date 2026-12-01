@@ -20,7 +20,7 @@ Inputs: rows-in.json from `ledger.py list --json` (read), merged.json from `gh p
 - W9-4i: b7bb8f3 W9-4i: board writer (project.field.set) for after Keeper stops (#470)
 
 ## Not run
-- E to I (Keeper off, --apply, verifier, first checks, rollback): need Alan's go; the tool has no real adapter (--go and --rollback exit 2).
+- E to I (Keeper off, --apply, verifier, first checks, rollback): not run by this dry run, and the tool has no real adapter (--go and --rollback exit 2). docs/plan-v2.0.md:108 records W9-4 Keeper off as done 29-11 01:32:54 (a tower fact from Jarvis, not re-checked here), so E to I ran then; a new run would need Alan's go, relayed by Jarvis.
 - B and C need the tower crontab and feed logs; D on the real ledger needs the tower sqlite or the live NATS bucket.
 
 ## Output
@@ -30,10 +30,11 @@ B: not_checked | no keeper.py line in the crontab | crontab -l (tower), keeper.p
 {"applied": false, "created": 792, "duplicate": 0, "old_merged": 392, "refused": [], "rows": 792, "stages": {"0": 792}}
 NOT CHECKED: live KV not reachable: ledger.py / ledger_guard.py not found in /home/creaite/wo
 ```
+(the B line above is this host's crontab, which is not the tower's; the tower's keeper line is in the next section)
 
 ## Tower facts (Jarvis, `crontab -l` on the tower, 01-12 04:42 Dubai; relayed to me, I did not run it)
 
 - B: the tower `keeper.py` crontab line is `#PAUSED-23-11` (commented out since 23-11), so no live Keeper cron is running.
 - C: the v2 feed lines are `#STOPPED-SQLITE-01-12`; their logs were last written 01:33 and 00:19.
 - The live feed is `bifrost_feed.py`, every 15 minutes.
-- Steps B and C therefore read: B paused, C v2 feed stopped, live feed running. Still NOT CHECKED by me: the cron lines themselves and the log tails.
+- Steps B and C therefore read: B paused, C v2 feed stopped, live feed running. B agrees with docs/plan-v2.0.md:108 (the keeper cron paused, done 29-11). The B line in Output (NOT CHECKED) came from this host, not the tower, and is superseded by this tower fact. Still NOT CHECKED by me: the cron lines themselves and the log tails.
