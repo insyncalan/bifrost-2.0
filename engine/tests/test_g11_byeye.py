@@ -143,5 +143,48 @@ class Line(unittest.TestCase):
         self.assertIsNone(qa_reads.by_eye_line("7", HEAD, [], "Builder")["line"])
 
 
+class LookAlike(unittest.TestCase):
+    def line(self, name): return "BYEYE 12 %s OK (%s, widths 1400 900)" % (H8, name)
+
+    def run_ok(self, name, owner="Owner-x", **kw):
+        return byeye.oks_of("7", facts([cm(1, self.line(name))], **kw), owner=owner)
+
+    def test_a_cyrillic_twin_of_the_author_or_the_owner_is_refused(self):
+        for name in ("B\u0443ilder", "Bu\u0456lder", "\u0412uilder"):          # Cyrillic у, і, В in 'Builder'
+            oks, notes = self.run_ok(name)
+            self.assertEqual(oks, [], name)
+            self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
+        oks, notes = self.run_ok("Own\u0435r-x")                                  # Cyrillic е in the owner's name
+        self.assertEqual(oks, [])
+        self.assertTrue(any("REFUSED" in n for n in notes), notes)
+        oks, notes = self.run_ok("\u0440\u0430\u0440\u0430")                    # a whole-Cyrillic name that reads 'papa' is a look-alike word, not matched to anyone: kept
+        self.assertEqual(len(oks), 1)
+
+    def test_a_name_in_two_scripts_is_refused_even_when_nobody_matches(self):
+        oks, notes = self.run_ok("Loo\u043aer")                                   # Latin with one Cyrillic к
+        self.assertEqual(oks, [])
+        self.assertTrue(any("more than one script" in n for n in notes), notes)
+
+    def test_nobody_is_no_looker(self):
+        for name in ("nobody", "Nobody", "no one", "None", "n/a", "NOBODY", "n\u043ebody", "unknown", "someone"):
+            oks, notes = self.run_ok(name)
+            self.assertEqual(oks, [], name)
+            self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
+
+    def test_no_owner_given_is_not_checked_never_a_pass(self):
+        f = facts([cm(1, self.line("Looker"))])
+        oks, notes = byeye.oks_of("7", f)                                          # owner left out
+        self.assertEqual(oks, [])
+        self.assertTrue(any("NOT CHECKED" in n and "owner" in n for n in notes), notes)
+        for bad in (None, "", 5):
+            oks, notes = byeye.oks_of("7", f, owner=bad)
+            self.assertEqual(oks, [], repr(bad))
+            self.assertTrue(any("NOT CHECKED" in n for n in notes), (bad, notes))
+        self.assertEqual(len(byeye.oks_of("7", f, owner="Owner-x")[0]), 1)       # a readable owner who is not the looker: a pass
+
+    def test_a_plain_looker_is_still_kept(self):
+        oks, _ = self.run_ok("Hawkeye-x")
+        self.assertEqual([o["reader"] for o in oks], ["Hawkeye-x"])
+
 if __name__ == "__main__":
     unittest.main()
