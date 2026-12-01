@@ -367,7 +367,7 @@ class NoCopy(Base):
     def test_a_dry_run_says_refusals_are_only_known_on_apply(self):
         self.go([FULL()], apply=True)
         code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Reader)")], checks=[run_(9)])])
-        self.assertEqual((code, rep["not_checked"]), (0, [b.NOREFUSAL]))
+        self.assertEqual((code, rep["not_checked"]), (1, [b.NOREFUSAL]))
         self.assertEqual([x["source_id"] for x in rep["would_refused"]], ["pr:101:read:aaaaaaaa:7"])
         self.assertNotIn("dry_run", rep)
 
@@ -412,6 +412,76 @@ class NoCopy(Base):
         n = self.count()
         code, rep = self.go([FULL()], apply=True)
         self.assertEqual((code, rep["applied"], rep["written"]["duplicate"], rep["written"]["accepted"], self.count()), (0, True, 3, 0, n))
+
+
+class Engine(Base):
+    """Row 1873: the pre-check asks the engine (decide_batch) per ticket, over the ticket's stored events then the planned ones, read-only."""
+    def setUp(self):
+        super().setUp()
+        seed(self.con, "1501")
+        seed(self.con, "1502")
+
+    def count(self):
+        return self.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0]
+
+    def bad(self, t, sid):
+        """An envelope the engine really refuses at stage 5: QA_PASSED has no row there and is no GitHub fact."""
+        return {"ticket": t, "source": "backfill", "source_id": sid, "actor": "dume", "role": "Dum-E", "ts": TS + 500, "event": {"type": "QA_PASSED", "evidence": {"x": "y"}, "pr": 101}}
+
+    def planned(self, bad_tickets):
+        """The real plan for three tickets, with one engine-refused envelope added to each ticket of `bad_tickets`."""
+        prs = [pr(101 + i, ticket=t, head=chr(ord("a") + i) * 40) for i, t in enumerate(("1500", "1501", "1502"))]
+        jobs, rep = b.plan_for(["1500", "1501", "1502"], prs)
+        return [(t, envs + ([self.bad(t, "bad:" + t)] if t in bad_tickets else [])) for t, envs in jobs], rep
+
+    def go_planned(self, bad_tickets, apply=False):
+        jobs, rep = self.planned(bad_tickets)
+        f = os.path.join(self.d, "gh.json")
+        with open(f, "w") as fh:
+            json.dump({"prs": []}, fh)
+        out = io.StringIO()
+        with mock.patch.object(b, "plan", lambda con, prs, skip=(): (jobs, rep)), contextlib.redirect_stdout(out):
+            code = b.main(["--db", self.path, "--github-json", f, *(["--apply"] if apply else [])])
+        return code, json.loads(out.getvalue())
+
+    def test_an_engine_refusal_under_apply_writes_nothing(self):
+        self.con.close()
+        self.con = db.connect(self.path)
+        n = self.count()
+        code, rep = self.go_planned(["1501"], apply=True)
+        self.assertEqual((code, rep["applied"], self.count()), (1, False, n))
+        self.assertEqual([(x["ticket"], x["source_id"]) for x in rep["refused"]], [("1501", "bad:1501")])
+        self.assertIn("no row for state", rep["refused"][0]["reason"])
+
+    def test_a_dry_run_with_would_refused_exits_1(self):
+        n = self.count()
+        code, rep = self.go_planned(["1501"])
+        self.assertEqual((code, rep["applied"], self.count()), (1, False, n))
+        self.assertEqual([(x["ticket"], x["source_id"]) for x in rep["would_refused"]], [("1501", "bad:1501")])
+        self.assertIn("no row for state", rep["would_refused"][0]["reason"])
+
+    def test_a_clean_dry_run_exits_0_and_names_only_the_expect_seq_gap(self):
+        code, rep = self.go([FULL()])
+        self.assertEqual((code, rep["would_refused"]), (0, []))
+        self.assertEqual(rep["not_checked"], ["NOT CHECKED: an expect_seq conflict is only known at write time (--apply)"])
+        self.assertEqual(rep["not_checked"], [b.NOREFUSAL])
+
+    def test_refusals_are_per_ticket_and_all_listed(self):
+        code, rep = self.go_planned(["1500", "1502"])
+        self.assertEqual(code, 1)
+        self.assertEqual([(x["ticket"], x["source_id"]) for x in rep["would_refused"]], [("1500", "bad:1500"), ("1502", "bad:1502")])
+
+    def test_an_engine_that_cannot_run_is_not_checked_and_writes_nothing(self):
+        self.con.close()
+        self.con = db.connect(self.path)
+        n = self.count()
+        with mock.patch.dict(os.environ, {"PATH": "/nonexistent"}):
+            code, rep = self.go([FULL()], apply=True)
+        self.assertEqual((code, rep["applied"], self.count()), (2, False, n))
+        self.assertTrue(rep["not_checked"][0].startswith("NOT CHECKED: the engine did not run"), rep)
+        with mock.patch.dict(os.environ, {"PATH": "/nonexistent"}):
+            code, rep = self.go([FULL()])
+        self.assertEqual((code, self.count()), (2, n))
 
 
 class Door(Base):
