@@ -53,7 +53,7 @@ class KvWrite(unittest.TestCase):
         rev = k.bucket.rev
         again = me.kv_merge_tick(k, [col()])
         self.assertEqual((again["writes"], again["not_checked"], k.bucket.rev, again["events"], again["checked"]), (0, [], rev, [], []))
-        self.assertEqual(me.kv_done(k.rows()), {("1", SHA)})
+        self.assertEqual(me.kv_done(k.rows()), {("1", SHA), ("1", 7, "2026-12-01T10:00:00Z", SHA)})      # the old pair plus the merge_event marker of the row
         # the writer alone: a merged row is a no-op, applied False, not counted as a write
         w = me.kv_writer(k)
         env = me.drive_collector_merges([col()])["events"][0]
@@ -120,6 +120,101 @@ class KvWrite(unittest.TestCase):
         self.assertNotIn(".put(", body)
         self.assertIn("mode=\"update\"", body)
         self.assertIn("last=rev", body)
+
+
+class MergeMarker(unittest.TestCase):
+    """Row 1886 marker A: the top-level KV field merge_event {pr, merged_at, sha}, written in the SAME guarded write as the move to Merged, never cleared.
+    The fake bucket runs the real tower-ref ledger_guard.write, which has NO field whitelist (any top-level key passes), like the live guard: a fake that rejects unknown keys is NOT used here."""
+
+    AT = "2026-12-01T10:00:00Z"
+
+    def send_back(self, k, t="1", stage=2):
+        r = k.bucket.row(t)
+        r["stage"] = stage      # by hand: a numbering-1 stage, every other key kept (as kv_ledger.plan_move keeps them)
+        r.pop("sub_state", None)
+        k.bucket.d[t] = (json.dumps(r).encode(), k.bucket.rev + 1)
+        k.bucket.rev += 1
+
+    def test_the_marker_is_written_with_the_move_pr_merged_at_sha(self):
+        k = fk.kvl({"1": krow()})
+        me.kv_merge_tick(k, [col()])
+        r = k.bucket.row("1")
+        self.assertEqual((r["stage"], r["merge_event"]), (7, {"pr": 7, "merged_at": self.AT, "sha": SHA}))
+        self.assertEqual(k.bucket.updates, ["1"])      # one write: the move and the marker together
+
+    def test_a_hand_merge_with_no_sha_on_the_row_writes_the_marker_too(self):
+        k = fk.kvl({"1": krow(stage=2, sub=None)})      # no gh_state.merge_sha on the row
+        rep = me.kv_merge_tick(k, [col(by="human", outside=True)])
+        r = k.bucket.row("1")
+        self.assertEqual((rep["writes"], r["stage"], r["merge_event"]["pr"], r["merge_event"]["merged_at"]), (1, 7, 7, self.AT))
+        self.assertEqual(r["merge_event"]["sha"], SHA)
+
+    def test_a_row_merged_then_sent_back_to_2_keeps_the_marker_and_a_second_offer_writes_nothing(self):
+        k = fk.kvl({"1": krow(stage=2, sub=None)})
+        me.kv_merge_tick(k, [col(by="human", outside=True)])
+        self.send_back(k)
+        before, rev = k.bucket.row("1"), k.bucket.rev
+        self.assertEqual((before["stage"], before["merge_event"]["pr"]), (2, 7))      # never cleared
+        again = me.kv_merge_tick(k, [col(by="human", outside=True)])
+        self.assertEqual((again["writes"], again["not_checked"], again["events"], k.bucket.rev, k.bucket.row("1")), (0, [], [], rev, before))
+        env = me.drive_collector_merges([col(by="human", outside=True)])["events"][0]
+        self.assertEqual(me.kv_plan(before, env, me.back_move.load_rules()), (None, ["already recorded: no change"]))
+        self.assertEqual(me.kv_writer(k)(env), {"applied": False, "rev": None, "notes": ["already recorded: no change"]})
+        self.assertEqual(k.bucket.rev, rev)
+
+    def test_the_real_plan_move_send_back_keeps_the_marker(self):
+        k = fk.kvl({"1": krow(stage=2, sub=None)})
+        me.kv_merge_tick(k, [col(by="human", outside=True)])
+        mv = kv_ledger.plan_move(k.bucket.row("1"), "1", "2")      # the ledger's own send-back step
+        self.assertEqual((mv["changed"], mv["new"]["stage"], mv["new"]["merge_event"]), (True, 2, {"pr": 7, "merged_at": self.AT, "sha": SHA}))
+
+    def test_a_rework_merge_with_a_new_pr_after_the_send_back_still_writes_and_replaces_the_marker(self):
+        k = fk.kvl({"1": krow(stage=2, sub=None)})
+        me.kv_merge_tick(k, [col(by="human", outside=True)])
+        self.send_back(k)
+        later = "2026-12-01T11:00:00+00:00"
+        ev = dict(col(pr=8, sha="b" * 40, by="human", outside=True), time=later)
+        k.bucket.d["1"] = (json.dumps(dict(k.bucket.row("1"), pr=8)).encode(), k.bucket.rev + 1)      # the row now names the rework PR
+        k.bucket.rev += 1
+        rep = me.kv_merge_tick(k, [ev])
+        r = k.bucket.row("1")
+        self.assertEqual((rep["writes"], rep["not_checked"], r["stage"]), (1, [], 7))
+        self.assertEqual(r["merge_event"], {"pr": 8, "merged_at": "2026-12-01T11:00:00Z", "sha": "b" * 40})
+
+    def test_same_ticket_and_pr_with_a_different_merged_at_is_a_new_identity(self):
+        k = fk.kvl({"1": krow(stage=2, sub=None)})
+        me.kv_merge_tick(k, [col(by="human", outside=True)])
+        self.send_back(k)
+        ev = dict(col(by="human", outside=True), time="2026-12-01T12:00:00+00:00")
+        rep = me.kv_merge_tick(k, [ev])
+        self.assertEqual((rep["writes"], k.bucket.row("1")["merge_event"]["merged_at"]), (1, "2026-12-01T12:00:00Z"))
+
+    def test_same_pr_and_merged_at_with_a_different_sha_is_a_new_identity(self):
+        k = fk.kvl({"1": krow(stage=2, sub=None)})
+        me.kv_merge_tick(k, [col(by="human", outside=True)])
+        self.send_back(k)
+        rep = me.kv_merge_tick(k, [col(sha="b" * 40, by="human", outside=True)])
+        self.assertEqual((rep["writes"], k.bucket.row("1")["merge_event"]["sha"]), (1, "b" * 40))
+
+    def test_a_marker_or_event_with_no_sha_matches_on_pr_and_merged_at(self):
+        self.assertTrue(me.same_identity((7, "t", None), (7, "t", SHA)))
+        self.assertTrue(me.same_identity((7, "t", SHA), (7, "t", None)))
+        self.assertFalse(me.same_identity((7, "t", SHA), (7, "t", "b" * 40)))
+        self.assertFalse(me.same_identity((7, "t", None), (8, "t", None)))
+        self.assertFalse(me.same_identity((7, "t", None), (7, "u", None)))
+
+    def test_kv_done_reads_the_marker_at_any_stage_and_a_row_with_no_marker_is_as_before(self):
+        rows = {"1": krow(stage=2, sub=None, merge_event={"pr": 7, "merged_at": self.AT, "sha": None}), "2": krow(stage=4), "3": krow(stage=7, sub=None, gh_state={"merge_sha": SHA})}
+        self.assertEqual(me.kv_done(rows), {("1", 7, self.AT, None), ("3", SHA)})
+        self.assertTrue(me.marker_recorded(me.kv_done(rows), "1", 7, self.AT, SHA))
+        self.assertFalse(me.marker_recorded(me.kv_done(rows), "1", 8, self.AT, SHA))
+        self.assertFalse(me.marker_recorded(me.kv_done(rows), "2", 7, self.AT, SHA))
+
+    def test_a_row_with_no_marker_is_written_as_before_when_the_offer_is_new(self):
+        k = fk.kvl({"1": krow(stage=2, sub=None)})
+        rep = me.kv_merge_tick(k, [col(by="human", outside=True)])
+        self.assertEqual(rep["writes"], 1)
+        self.assertNotIn("merge_event", krow())
 
 
 class Stage7Gate(unittest.TestCase):
