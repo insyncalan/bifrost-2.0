@@ -3,19 +3,23 @@ The line is the FIRST line of a PR comment: `BYEYE <PR> <sha8> OK (<Name>, width
 oks_of(ticket, facts, owner) -> (oks, notes): oks = [{sha8, reader, id, ts}] for the facts' own head, the shape qa_reads.by_eye_line takes; qa_reads makes the `by_eye` check line, and qa_apply stores it in the row's qa[head8] list (no new KV field, Q2 a).
 LIMIT: the shared account posts every comment, so the commenter proves nothing; only the NAMED reader is checked (same as READ, ruling 17:53).
 LIMIT: only the line is read here. That a fresh Sonnet reader looked at the screens at widths 1400 and 900 (Q3 a) is the reader's word, not checked by this code.
+LIMIT: look-alikes are matched by accent, a small table of Cyrillic/Greek/Latin-extended twins and a '[bot]' suffix only: a digit swap ('b0b' for 'Bob') passes; the table is not all of Unicode.
+LIMIT: a name whose letters come from two scripts is refused, so a Japanese name that mixes Hiragana and CJK is refused too; a pure Cyrillic, Greek or Arabic name is kept.
+LIMIT: the words for nobody (NOBODY, one closed list) also refuse a real name 'Me', 'I', 'Na' or 'Nil'.
 LIMIT: the line carries no verdict but OK; a failed by-eye is a READ CHANGES or no line, so a missing line stays an owed check, never a pass."""
 import unicodedata
 
 from . import read_record, read_tick
 
 NOBODY = ("nobody", "noone", "no one", "none", "nil", "n/a", "na", "unknown", "anyone", "anybody", "someone", "somebody", "tbd", "nothing", "me", "i")      # words, not a looker: "nobody looked" is not a by-eye
-LOOKALIKE = {"а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y", "і": "i", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d", "ԛ": "q", "ԝ": "w", "ӏ": "l", "к": "k", "м": "m", "н": "h", "т": "t", "в": "b", "ο": "o", "α": "a", "ν": "v", "ρ": "p", "τ": "t", "υ": "u", "ι": "i", "κ": "k", "ε": "e", "β": "b", "η": "n", "χ": "x", "ω": "w", "ɑ": "a", "ɡ": "g", "ǀ": "l", "ⅼ": "l", "ı": "i"}      # Cyrillic/Greek/Latin-extended letters drawn like a Latin one
+LOOKALIKE = {"а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y", "і": "i", "ј": "j", "ѕ": "s", "һ": "h", "ԁ": "d", "ԛ": "q", "ԝ": "w", "ӏ": "l", "к": "k", "м": "m", "н": "h", "т": "t", "в": "b", "ο": "o", "α": "a", "ν": "v", "ρ": "p", "τ": "t", "υ": "u", "ι": "i", "κ": "k", "ε": "e", "β": "b", "η": "n", "χ": "x", "ω": "w", "ɑ": "a", "ɡ": "g", "ǀ": "l", "ⅼ": "l", "ı": "i", "ø": "o", "ł": "l", "đ": "d", "ħ": "h", "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ɢ": "g", "ʜ": "h", "ɪ": "i", "ᴊ": "j", "ᴋ": "k", "ʟ": "l", "ᴍ": "m", "ɴ": "n", "ᴏ": "o", "ᴘ": "p", "ʀ": "r", "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w", "ʏ": "y", "ᴢ": "z"}      # Cyrillic/Greek/Latin-extended letters drawn like a Latin one
 
 
 def _skeleton(name):
-    """PURE. The fold of a name with every look-alike letter written as its Latin twin and a word separator dropped: 'Аlan' (Cyrillic А) and 'Alan' have one skeleton."""
+    """PURE. The fold of a name with every accent removed (NFKD, combining marks dropped), a trailing '[bot]' dropped, every look-alike letter written as its Latin twin and every separator dropped: 'Аlan' (Cyrillic А), 'Alán' and 'alan[bot]' all have the skeleton of 'Alan'."""
     t = read_record.fold_text(name).casefold()
-    return "".join(LOOKALIKE.get(c, c) for c in t if c.isalnum() or c in "/")
+    t = unicodedata.normalize("NFKD", t[:-5] if t.endswith("[bot]") else t)
+    return "".join(LOOKALIKE.get(c, c) for c in t if (c.isalnum() or c in "/") and unicodedata.category(c) != "Mn")
 
 
 def _mixed(name):

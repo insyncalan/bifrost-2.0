@@ -182,6 +182,30 @@ class LookAlike(unittest.TestCase):
             self.assertTrue(any("NOT CHECKED" in n for n in notes), (bad, notes))
         self.assertEqual(len(byeye.oks_of("7", f, owner="Owner-x")[0]), 1)       # a readable owner who is not the looker: a pass
 
+    def test_an_accented_or_small_cap_twin_is_refused_as_looker(self):
+        for name, kw, owner in (("B\u00f3b", {}, "Bob"), ("B\u00f6b", {}, "Bob"), ("Bo\u0301b", {}, "Bob"), ("\u0299ob", {}, "Bob"),
+                                ("Alic\u00e9", dict(pr_author="Alice"), "Owner-x"), ("alice[bot]", dict(pr_author="Alice"), "Owner-x")):
+            oks, notes = byeye.oks_of("7", facts([cm(1, self.line(name))], **kw), owner=owner)
+            self.assertEqual(oks, [], name)
+            self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
+
+    def test_a_list_author_or_owner_refuses_a_twin_of_every_name_in_it(self):
+        for kw, owner in ((dict(pr_author="Cap and Stark"), "Owner-x"), (dict(), "Cap, Stark")):
+            for name in ("Stark", "Stаrk", "Stárk"):          # plain, Cyrillic а, accented
+                oks, notes = byeye.oks_of("7", facts([cm(1, self.line(name))], **kw), owner=owner)
+                self.assertEqual(oks, [], (kw, owner, name))
+                self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
+
+    def test_a_relay_login_is_never_the_looker(self):
+        for name in ("dume", "Dume", "insyncalan"):
+            oks, notes = self.run_ok(name)
+            self.assertEqual(oks, [], name)
+            self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
+
+    def test_a_digit_swap_passes_as_the_named_limit(self):
+        oks, _ = byeye.oks_of("7", facts([cm(1, self.line("b0b"))]), owner="Bob")
+        self.assertEqual(len(oks), 1)
+
     def test_a_plain_looker_is_still_kept(self):
         oks, _ = self.run_ok("Hawkeye-x")
         self.assertEqual([o["reader"] for o in oks], ["Hawkeye-x"])
