@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent.parent / "tools"))
 from bifrost import kv_ledger, notifier, points_hash, ready, ready_fix_live as live  # noqa: E402
@@ -337,7 +338,7 @@ class ReadyHashPin(unittest.TestCase):
             r.run(["--kv", "--apply", "--state", r.state_file()])
         after = r.items.b.d["7"][0]
         self.assertEqual({k for k in after if after[k] != before.get(k)}, {"ready_hash"})
-        self.assertEqual({c[0] for c in r.dume.calls}, {"issue.body.edit"})        # no issue.comment (the board line is written by the body edit, see test_g11_review_stamp)
+        self.assertEqual({c[0] for c in r.dume.calls}, {"issue.body.edit"})        # no issue.comment: this tool never writes a board line, only the guarded body edit
 
     def test_ready_hash_is_sha256_of_the_section_the_board_stamp_is_sha1_of_other_text(self):
         wo = os.environ.get("BIFROST_WO") or os.path.expanduser("~/wo")
