@@ -1,0 +1,11 @@
+--- a/ledger_cmds.py
++++ b/ledger_cmds.py
+@@ -16,7 +16,7 @@
+ import ledger_guard
+ H = os.path.expanduser("~")
+ LOG = H + "/wo/state/ledger-fixes.log"
+-LEADS = {"cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker"}
++LEADS = {"cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker", "hawkeye"}
+ KINDS = ("superseded", "not-planned", "duplicate", "shipped")
+ STAGES = ["Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"]
+ class Refused(Exception): pass
