@@ -32,7 +32,7 @@ def comment(cid=1, login="Reader", body="READ 12 %s APPROVE (Reader, looked)" % 
 
 
 def facts(ticket="7", reads=None, **kw):
-    f = {"ticket": ticket, "pr": 12, "head_sha": HEAD, "head8": H8, "read_at": T1, "pr_author": "Builder", "pr_login": "builder-gh",
+    f = {"ticket": ticket, "pr": 12, "head_sha": HEAD, "head8": H8, "read_at": T1, "pr_author": "Builder",
          "reads": [comment()] if reads is None else reads, "not_checked": [], "not_checked_why": {}}
     f.update(kw)
     return f
@@ -103,13 +103,16 @@ class Reads(Base):
 
 
 class Commenter(Base):
-    """AP2: who posted the READ comment (the commenter login) is checked in the tick, not only the reader named in the line."""
+    """Ruling 17:53: the shared account posts every comment, so the commenter login proves nothing; only the NAMED reader is checked."""
     OLD = {"sha8": H8, "verdict": "CHANGES", "by": "Other", "commenter": "Other", "at": 1577836000}
 
     def run_one(self, c, rows=None, **fkw):
         k = self.kvl({"7": rows or row(read_record=dict(self.OLD))})
         out, rc = cli.run(k, [self.file({"7": facts(reads=[c], **fkw)})], apply=True)
         return k, out, rc
+
+    def line(self, who):
+        return "READ 12 %s APPROVE (%s, x)" % (H8, who)
 
     def assert_refused(self, c, why="REFUSED", rows=None, **fkw):
         k, out, rc = self.run_one(c, rows, **fkw)
@@ -118,53 +121,62 @@ class Commenter(Base):
         self.assertEqual(k.bucket.updates, [])
         self.assertEqual(k.bucket.row("7")["read_record"], self.OLD)      # the real CHANGES stays
 
-    def test_a_pr_author_comment_naming_another_reader_is_refused_and_keeps_changes(self):
-        self.assert_refused(comment(login="Builder", at=T1))
+    def assert_writes(self, c, commenter, **fkw):
+        k, out, rc = self.run_one(c, **fkw)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(k.bucket.row("7")["read_record"]["commenter"], commenter)
+        self.assertEqual(k.bucket.row("7")["read_record"]["verdict"], "APPROVE")
 
-    def test_the_opener_login_and_the_owner_as_commenter_are_refused(self):
-        self.assert_refused(comment(login="builder-gh", at=T1))
-        self.assert_refused(comment(login="Owner-x", at=T1))
+    def test_a_pr_author_owner_or_relay_login_as_commenter_now_writes(self):
+        for lg in ("Builder", "builder-gh", "Owner-x", "dume", "DUME", "insyncalan"):
+            self.assert_writes(comment(login=lg, at=T1), lg)      # the named reader (Reader) differs: only the name is checked
 
-    def test_a_relay_login_as_commenter_is_refused(self):
-        for lg in ("dume", "DUME", "insyncalan"):
-            self.assert_refused(comment(login=lg, at=T1), "relay/bot")
+    def test_a_named_reader_that_is_the_pr_author_is_refused_and_keeps_changes(self):
+        for who in ("Builder", "BUILDER", "\uff22\uff55\uff49\uff4c\uff44\uff45\uff52", "Build\u200ber"):
+            self.assert_refused(comment(login="insyncalan", body=self.line(who), at=T1), "the PR's author")
+        self.assert_refused(comment(login="Third", body=self.line("Builder"), at=T1), "the PR's author", pr_author="Builder (Sonnet)")
+
+    def test_a_named_reader_that_is_the_row_owner_is_refused(self):
+        for who in ("Owner-x", "OWNER-X"):
+            self.assert_refused(comment(login="insyncalan", body=self.line(who), at=T1), "the row's owner")
 
     def test_a_relay_login_as_the_named_reader_is_refused(self):
-        for who in ("dume", "InSyncAlan"):
-            self.assert_refused(comment(login="Third", body="READ 12 %s APPROVE (%s, x)" % (H8, who), at=T1), "relay/bot")
-
-    def test_case_and_fullwidth_variants_of_the_author_name_are_refused(self):
-        for lg in ("BUILDER", "builder", "\uff22\uff55\uff49\uff4c\uff44\uff45\uff52", "Build\u200ber", "BUILDER-GH"):
-            self.assert_refused(comment(login=lg, at=T1))
+        for who in ("dume", "DUME", "insyncalan", "InSyncAlan", "\uff49\uff4e\uff53\uff59\uff4e\uff43\uff41\uff4c\uff41\uff4e"):
+            self.assert_refused(comment(login="Third", body=self.line(who), at=T1), "relay/bot")
 
     def test_one_refused_comment_does_not_stop_the_rest(self):
         k = self.kvl({"7": row()})
-        out, rc = cli.run(k, [self.file({"7": facts(reads=[comment(1, login="Builder", body="READ 12 %s APPROVE (Other, x)" % H8), comment(2)])})], apply=True)
+        out, rc = cli.run(k, [self.file({"7": facts(reads=[comment(1, login="insyncalan", body=self.line("Builder")), comment(2, login="insyncalan")])})], apply=True)
         self.assertEqual(rc, 1, out)
         self.assertEqual(k.bucket.row("7")["read_record"]["by"], "Reader")
+        self.assertEqual(k.bucket.row("7")["read_record"]["commenter"], "insyncalan")
         self.assertEqual(len(k.bucket.updates), 1)
 
-    def test_a_normal_third_party_commenter_still_writes(self):
-        k, out, rc = self.run_one(comment(login="Third", at=T1))
-        self.assertEqual(rc, 0, out)
-        self.assertEqual(k.bucket.row("7")["read_record"]["commenter"], "Third")
-        self.assertEqual(k.bucket.row("7")["read_record"]["verdict"], "APPROVE")
+    def test_a_shared_account_commenter_naming_a_normal_reader_writes(self):
+        self.assert_writes(comment(login="insyncalan", at=T1), "insyncalan")
+        k, out, rc = self.run_one(comment(login="insyncalan", at=T1), **{})
+        self.assertEqual(k.bucket.row("7")["read_record"]["by"], "Reader")      # read_record_patch takes commenter != reader
 
-    def test_an_unreadable_author_login_or_owner_is_not_checked_and_writes_nothing(self):
-        for fkw, r in (({"pr_author": "not checked"}, None), ({"pr_login": "not checked"}, None), ({"pr_login": None}, None), ({}, row(owner=None, read_record=dict(self.OLD))), ({}, row(owner="not checked", read_record=dict(self.OLD)))):
-            k, out, rc = self.run_one(comment(login="Third", at=T1), r, **fkw)
+    def test_a_facts_file_without_pr_login_works(self):
+        f = facts(reads=[comment(login="insyncalan")])
+        self.assertNotIn("pr_login", f)
+        e, notes = read_tick.entries_of("7", f, owner="Owner-x")
+        self.assertEqual((len(e), notes), (1, []))
+
+    def test_an_unreadable_author_or_owner_is_not_checked_and_writes_nothing(self):
+        for fkw, r in (({"pr_author": "not checked"}, None), ({"pr_author": None}, None), ({}, row(owner=None, read_record=dict(self.OLD))), ({}, row(owner="not checked", read_record=dict(self.OLD)))):
+            k, out, rc = self.run_one(comment(login="insyncalan", at=T1), r, **fkw)
             self.assertEqual(rc, 2, (fkw, out))
             self.assertTrue(any("NOT CHECKED" in x for x in out), out)
             self.assertEqual(k.bucket.updates, [])
             self.assertEqual(k.bucket.row("7")["read_record"], self.OLD)
 
     def test_entries_of_without_owner_does_not_compare_the_owner(self):
-        e, notes = read_tick.entries_of("7", facts(reads=[comment(login="Owner-x")]))
+        e, notes = read_tick.entries_of("7", facts(reads=[comment(body=self.line("Owner-x"))]))
         self.assertEqual((len(e), notes), (1, []))
-        e, notes = read_tick.entries_of("7", facts(reads=[comment(login="Owner-x")]), owner="Owner-x")
+        e, notes = read_tick.entries_of("7", facts(reads=[comment(body=self.line("Owner-x"))]), owner="Owner-x")
         self.assertEqual(e, [])
         self.assertIn("REFUSED", notes[0])
-
 
 
 class Facts(Base):
