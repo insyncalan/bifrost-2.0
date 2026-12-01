@@ -1,4 +1,4 @@
-"""Trimmed copies of REAL dume results (pr get, commit checks, comments list, pr list; clark repo, repo code). Comment bodies, links and request metadata dropped; counts adjusted to the trimmed lists."""
+"""Samples for gh_facts tests. Source: trimmed copies of live dume reads of clark PR 2722 at head 3aac56e2 on 01-12 ~13:2x Dubai (files were prget.json, checks.json, comments.json, prlist.json). Counts hand-adjusted to the trimmed lists, comment user/body removed: so the layout (keys, nesting, flags) is real, the values are not. Clark repo only (repo code); comment bodies, links and request metadata dropped."""
 REAL_PRGET = {'status': 'done',
  'detail': {'pr': {'number': 2722,
                    'title': 'Row 1743: the Ask panel reads a picture to text on this Mac',

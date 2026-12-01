@@ -6,6 +6,7 @@ The ticket of a PR comes from the KV rows (the row whose pr field is the PR numb
 A file whose head differs from an existing file of the same ticket with a read_at equal or later is REFUSED (listed, nothing written); an existing file that cannot be read (an old flat file included) is refused too.
 Real dume layouts (detail.pr.head_sha, check_runs with complete flags, comments last-vs-count, pr list complete): see engine/bifrost/gh_facts.py. A checks, comments or open-list read that is not shown complete, or has an unexpected layout, is NOT CHECKED. dume reads only the clark repo ('code'): after the read the PR title must carry the KV row's 'Row N', else NOT CHECKED (bifrost-2.0 PRs are not readable through dume).
 A read that is queued, failed, rate limited or raises is that fact NOT CHECKED (the key says "not checked"); the ticket is still written. A PR whose own read failed has no head and is listed, not written.
+Dum-E reads only the clark repo (repo code), so this collector cannot read bifrost-2.0 PRs; a bifrost PR needs another read path.
 Reads only: the KV rows, dume pr get, dume commit checks, dume comments list, dume pr list. Never a dume write op, no ledger, nothing outside --out-dir.
 Exit 0 = ok, 1 = something refused or not written, 2 = could not run (bad arguments, the open list not read, the folder not usable)."""
 import argparse

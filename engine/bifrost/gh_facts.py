@@ -5,6 +5,8 @@ Input: each result is a dume result object {status, detail} (status done|noop = 
                  a run counts as read only when its status is completed; complete and statuses_complete must be True and len(check_runs) == check_total, else the checks are NOT CHECKED
   comments list: {issue, count, pages, complete, last: [{id, user, created_at, body, ...}]}  only the LAST few comments are inlined: complete not True or len(last) < count = reads NOT CHECKED
   pr list:       {state, count, pages, complete, prs [...], result_rows_cut}  complete must be True and result_rows_cut False
+A real-layout read that also carries a next/truncated style marker (more_marker, the page counters excluded) is a contradiction: NOT CHECKED. A checks payload whose sha is not the PR head sha (or has none) is NOT CHECKED. A bare [] for comments or checks is NOT CHECKED (no flags: not proof of none).
+Dum-E reads only the clark repo (repo code), so this collector cannot read bifrost-2.0 PRs; a bifrost PR needs another read path.
 Old guessed layouts (head.sha, {check_runs, statuses} without complete flags, {comments: [...]} or a bare list) stay as a FALLBACK only where the real fields are absent, with the old more_pages rule.
 The ticket here is the 'Row N' of the PR title (the branch name is never read); the collector takes the real ticket from the KV row of the PR and uses the title only as a cross-check.
 PAGES: a checks, comments or open-list read that is not shown complete (real flags, or in the fallback layout any sign of more pages, more_pages) is NOT CHECKED, never complete. A fact not read is the text NC ("not checked", the text merge_event and live_gates use) in the live-gates keys, and None/absent inside `gh_state`
@@ -49,6 +51,17 @@ def more_pages(res, detail, list_keys=()):
             if isinstance(tc, int) and not isinstance(tc, bool) and lists and tc not in [len(x) for x in lists]:
                 return True
     return any(len(x) in PAGE_LIMITS for x in lists)
+
+
+COUNTER_KEYS = ("page", "pages", "page_count")      # real dume payloads carry pages: 1 (a count, not a marker)
+
+
+def more_marker(res, detail):
+    """-> True when the result or its detail carries a next/truncated/has_more style marker (MORE_KEYS without the page counters). Used as an ALWAYS-on veto on top of the real completeness flags: complete True together with next_page 2 or truncated True is a contradiction = NOT CHECKED."""
+    for d in (res, detail):
+        if isinstance(d, dict) and any(d.get(k) not in (None, False, "", 0, [], {}) for k in MORE_KEYS if k not in COUNTER_KEYS):
+            return True
+    return False
 
 
 def _get(d, *path):
@@ -97,7 +110,9 @@ def checks_why(res, cd):
             return "the check list is not complete (complete %s, statuses_complete %s)" % (cd.get("complete"), cd.get("statuses_complete"))
         if not isinstance(runs, list) or isinstance(tot, bool) or not isinstance(tot, int) or len(runs) != tot:
             return "only %s of %s check runs were read" % (len(runs) if isinstance(runs, list) else "?", tot)
-        return None
+        return "the checks show more pages although they say complete" if more_marker(res, cd) else None
+    if isinstance(cd, list) and not cd:
+        return "an empty answer with no flags is not proof of no checks"
     return "the checks may have more pages" if more_pages(res, cd, ("check_runs", "statuses")) else None
 
 
@@ -113,7 +128,9 @@ def comments_why(res, rd):
             return "only the last %d of %d comments were read" % (len(last), cnt)
         if rd.get("complete") is not True:
             return "the comment list is not complete (complete %s)" % rd.get("complete")
-        return None
+        return "the comments show more pages although they say complete" if more_marker(res, rd) else None
+    if isinstance(rd, list) and not rd:
+        return "an empty answer with no flags is not proof of no comments"
     return "the comments may have more pages" if more_pages(res, rd, ("comments",)) else None
 
 
@@ -127,7 +144,7 @@ def pr_list_why(res, d):
             return "the open PR list is not complete (complete %s, result_rows_cut %s)" % (d.get("complete"), d.get("result_rows_cut"))
         if not isinstance(prs, list) or (isinstance(cnt, int) and not isinstance(cnt, bool) and cnt != len(prs)):
             return "the open PR list was not read in full"
-        return None
+        return "the open PR list shows more pages although it says complete" if more_marker(res, d) else None
     return "the open PR list may have more pages" if more_pages(res, d, ("prs",)) else None
 
 
@@ -188,6 +205,11 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None):
     if w:
         why["checks"] = w
         cd = None      # not shown complete: NOT CHECKED
+    if cd is not None:
+        psha = cd.get("sha") if isinstance(cd, dict) else None
+        if psha != head:
+            why["checks"] = "the checks are for another commit (payload sha %s, PR head %s)" % (psha, head)
+            cd = None
     runs, sts = _runs(cd)
     rd = detail_of(comments_res)
     w = comments_why(comments_res, rd)

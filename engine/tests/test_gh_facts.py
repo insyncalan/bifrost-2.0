@@ -24,7 +24,7 @@ COMMENT_ITEMS = [
     {"body": "READ 8 %s APPROVE (reader1)" % H[:8], "created_at": "2026-12-01T08:32:00Z"}]
 COMMENTS = {"status": "done", "detail": {"issue": 7, "count": 3, "pages": 1, "complete": True, "store": "comments.clark.7", "last": COMMENT_ITEMS}}
 # the OLD guessed layouts, used only to test the fallback (real flags absent)
-OLD_CHECKS = {"status": "done", "detail": {k: v for k, v in CHECKS["detail"].items() if k in ("check_runs", "statuses")}}
+OLD_CHECKS = {"status": "done", "detail": {k: v for k, v in CHECKS["detail"].items() if k in ("sha", "check_runs", "statuses")}}
 OLD_COMMENTS = {"status": "done", "detail": {"comments": COMMENT_ITEMS}}
 LIMITED = {"status": "queued", "detail": {"error": "rate limit"}}
 
@@ -196,6 +196,48 @@ class RealLayout(unittest.TestCase):
         cm["detail"]["last"][0]["body"] = "READ 2722 %s APPROVE (reader1, ok)" % REAL_H[:8]
         f = gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, cm, AT)
         self.assertEqual((len(f["reads"]), f["approvals"]["read_approve_head"]), (1, "APPROVE"))
+
+
+class Contradiction(unittest.TestCase):
+    """row 1881 rework 2: real flags say complete AND a next/truncated marker is set = NOT CHECKED; sha of the checks must be the PR head; bare [] is no proof."""
+
+    def test_complete_flag_plus_more_marker_is_not_checked_for_checks_comments_and_open_list(self):
+        for extra in ({"next_page": 2}, {"truncated": True}):
+            ck = copy.deepcopy(REAL_CHECKS)
+            ck["detail"].update(extra)
+            f = gh_facts.facts_of(REAL_PRGET, ck, REAL_COMMENTS, AT)
+            self.assertEqual(f["checks"], gh_facts.NC, extra)
+            self.assertEqual(f["not_checked_why"]["checks"], "the checks show more pages although they say complete")
+            cm = copy.deepcopy(REAL_COMMENTS)
+            cm["detail"].update(extra)
+            f = gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, cm, AT)
+            self.assertEqual((f["reads"], f["not_checked_why"]["reads"]), (gh_facts.NC, "the comments show more pages although they say complete"), extra)
+            pl = {"status": "done", "detail": {"state": "open", "count": 1, "pages": 1, "complete": True, "result_rows_cut": False, "prs": [{"number": 1}]}}
+            self.assertIsNone(gh_facts.pr_list_why(pl, pl["detail"]))
+            pl["detail"].update(extra)
+            self.assertEqual(gh_facts.pr_list_why(pl, pl["detail"]), "the open PR list shows more pages although it says complete", extra)
+        top = dict(copy.deepcopy(REAL_CHECKS), next_page=2)      # marker on the result
+        self.assertEqual(gh_facts.facts_of(REAL_PRGET, top, REAL_COMMENTS, AT)["checks"], gh_facts.NC)
+        self.assertNotEqual(gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, REAL_COMMENTS, AT)["checks"], gh_facts.NC)      # pages: 1 is a counter, no veto
+
+    def test_checks_for_another_commit_are_not_checked(self):
+        ck = copy.deepcopy(REAL_CHECKS)
+        ck["detail"]["sha"] = "b" * 40
+        f = gh_facts.facts_of(REAL_PRGET, ck, REAL_COMMENTS, AT)
+        self.assertEqual((f["checks"], f["approvals"]["tests"]), (gh_facts.NC, gh_facts.NC))
+        self.assertEqual(f["not_checked_why"]["checks"], "the checks are for another commit (payload sha %s, PR head %s)" % ("b" * 40, REAL_H))
+        del ck["detail"]["sha"]
+        f = gh_facts.facts_of(REAL_PRGET, ck, REAL_COMMENTS, AT)
+        self.assertEqual(f["checks"], gh_facts.NC)
+        self.assertEqual(f["not_checked_why"]["checks"], "the checks are for another commit (payload sha None, PR head %s)" % REAL_H)
+        self.assertNotEqual(gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, REAL_COMMENTS, AT)["checks"], gh_facts.NC)      # match
+
+    def test_bare_empty_list_is_not_checked_for_comments_and_checks(self):
+        empty = {"status": "done", "detail": []}
+        f = gh_facts.facts_of(PR, empty, empty, AT)
+        self.assertEqual((f["checks"], f["reads"]), (gh_facts.NC, gh_facts.NC))
+        self.assertEqual(f["not_checked_why"]["checks"], "an empty answer with no flags is not proof of no checks")
+        self.assertEqual(f["not_checked_why"]["reads"], "an empty answer with no flags is not proof of no comments")
 
 
 if __name__ == "__main__":
