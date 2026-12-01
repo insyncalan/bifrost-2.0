@@ -621,6 +621,38 @@ class Runner(unittest.TestCase):
         bad = JobsReader([job("ubuntu-24.04 (1/10)", conclusion="failure")])
         self.assertEqual(cut_run.read_gates(bad, "v1.3.5")["ubuntu"], "fail")
 
+    def test_every_shard_group_of_a_running_run_must_be_complete(self):
+        def names(group, ids, n):
+            return [job("ubuntu-24.04 %s (%d/%d)" % (group, i, n)) for i in ids]
+        full = names("3.x", range(1, 11), 10) + names("3.9", range(1, 4), 3)
+        self.assertEqual(cut_run.read_gates(JobsReader(full), "v1.3.5")["ubuntu"], "pass")
+        no_3x = names("3.x", range(4, 11), 10) + names("3.9", range(1, 4), 3)           # 3.x shards 1-3 missing
+        self.assertEqual(cut_run.read_gates(JobsReader(no_3x), "v1.3.5")["ubuntu"], cut_run.PENDING)
+        no_39 = names("3.x", range(1, 11), 10) + names("3.9", [1], 3)                    # 3.9 shards 2-3 missing
+        self.assertEqual(cut_run.read_gates(JobsReader(no_39), "v1.3.5")["ubuntu"], cut_run.PENDING)
+
+    def test_a_missed_slot_alert_is_retried_on_every_check_until_it_is_sent(self):
+        d = tempfile.mkdtemp(dir=self.state)
+        seen = []
+        mode = {"ok": False}
+
+        def send(why, slot, kind):
+            seen.append(slot)
+            return {"status": "sent" if mode["ok"] else "failed"}
+        t0 = NOW.replace(minute=10)
+        cut_run.check_slot(d, t0, send, self.lines.append)                               # slot 00 fails
+        cut_run.check_slot(d, t0.replace(hour=12), send, self.lines.append)              # 00 and 12 fail
+        cut_run.check_slot(d, t0.replace(day=3), send, self.lines.append)                # 00, 12 and the new 00 fail
+        mode["ok"] = True
+        seen.clear()
+        cut_run.check_slot(d, t0.replace(day=3, hour=12), send, self.lines.append)
+        for slot in ("2026-12-02-00", "2026-12-02-12", "2026-12-03-00", "2026-12-03-12"):
+            self.assertTrue(os.path.exists(os.path.join(d, "missed." + slot)), slot)
+        self.assertEqual([f for f in os.listdir(d) if f.startswith("missed-failed")], [])
+        n = len(seen)
+        cut_run.check_slot(d, t0.replace(day=3, hour=12), send, self.lines.append)       # nothing is sent twice
+        self.assertEqual(len(seen), n)
+
 
 if __name__ == "__main__":
     unittest.main()

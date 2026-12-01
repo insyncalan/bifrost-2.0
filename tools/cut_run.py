@@ -131,15 +131,15 @@ def job_gate(jobs, prefix):
 
 
 def shards_missing(jobs):
-    """True when the ubuntu jobs name shards 'i/N' and not every shard 1..N is listed (a run still going, no total_count in the reply: how GitHub lists part of a matrix is NOT CHECKED)"""
-    seen, size = set(), 0
+    """True when the ubuntu jobs name shards 'i/N' and, in ANY matrix group (the job name with the 'i/N' part removed, same N), not every shard 1..N is listed (a run still going, no total_count in the reply: how GitHub lists part of a matrix is NOT CHECKED)"""
+    groups = {}
     for j in jobs:
         if j["name"].lower().startswith("ubuntu"):
             m = re.search(r"(\d+)/(\d+)", j["name"])
             if m:
-                seen.add(int(m.group(1)))
-                size = max(size, int(m.group(2)))
-    return bool(size) and any(i not in seen for i in range(1, size + 1))
+                key = (j["name"][:m.start()] + "#" + j["name"][m.end():], int(m.group(2)))
+                groups.setdefault(key, set()).add(int(m.group(1)))
+    return any(i not in seen for (_, n), seen in groups.items() for i in range(1, n + 1))
 
 
 def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None):
@@ -262,19 +262,24 @@ def slot_started(state, slot, cut_when):
 
 
 def check_slot(state, now, slot_alert=None, out=print):
-    """a small check a few minutes after each start: the slot has run when <STATE>/started.<slot> or held.<slot> exists, or the cut file's `when` is in the slot; otherwise one alert for the slot. A missed-slot alert whose send failed (file missed-failed.<slot>) is sent again by the next check, which also looks at the previous slot -> 0"""
+    """a small check a few minutes after each start: the slot has run when <STATE>/started.<slot> or held.<slot> exists, or the cut file's `when` is in the slot; otherwise one alert for the slot. A missed-slot alert whose send failed (file missed-failed.<slot>) is sent again by every later check until a send works -> 0"""
     slot = slot_of(now)
-    prev = slot_of(now - datetime.timedelta(hours=12))
-    cut_when = None
+        cut_when = None
     try:
         with open(os.path.join(state, "cut.json")) as f:
             cut_when = json.load(f).get("when")
     except (OSError, ValueError, AttributeError):
         pass
-    failed = os.path.join(state, "missed-failed." + prev)
-    if os.path.exists(failed) and not os.path.exists(os.path.join(state, "missed." + prev)) and not slot_started(state, prev, None):
-        res = alert_once_per_slot(state, prev, "missed", "the cut slot %s never started: no run line, no cut file, no held marker" % prev, slot_alert)
-        out("CUT SLOT %s: NEVER STARTED; alert=%s (sent again)" % (prev, res))
+    for name in sorted(os.listdir(state)):                                  # every earlier failed slot is retried on every check until a send works
+        if not name.startswith("missed-failed.") or name == "missed-failed." + slot:
+            continue
+        old = name[len("missed-failed."):]
+        failed = os.path.join(state, name)
+        if os.path.exists(os.path.join(state, "missed." + old)) or slot_started(state, old, None):
+            os.remove(failed)
+            continue
+        res = alert_once_per_slot(state, old, "missed", "the cut slot %s never started: no run line, no cut file, no held marker" % old, slot_alert)
+        out("CUT SLOT %s: NEVER STARTED; alert=%s (sent again)" % (old, res))
         if res in SENT:
             os.remove(failed)
     if slot_started(state, slot, cut_when):
