@@ -69,7 +69,7 @@ Test cases:
 2. a keep verdict is a derived read-only view and a primary store is retire or convert | test: engine/tests/test_g11_row_state_stores.py::Verdicts::test_keep_means_derived_read_only_and_primary_means_retire_or_convert
 3. a new file that opens sqlite fails the scanner until it is read and listed | test: engine/tests/test_g11_row_state_stores.py::Scanner::test_sqlite_openers_are_exactly_the_allow_list
 4. a new json or jsonl state writer fails the scanner, and a stale list entry fails too | test: engine/tests/test_g11_row_state_stores.py::Scanner::test_state_file_writers_are_exactly_the_allow_list
-5. no new code writes rows_owner.json, orders.db or notifier.db | test: engine/tests/test_g11_row_state_stores.py::Scanner::test_the_known_second_stores_are_not_written_by_new_code
+5. no new code writes rows_owner.json (the tower writer rows_truth.py:61 is the known one), orders.db or notifier.db | test: engine/tests/test_g11_row_state_stores.py::Scanner::test_the_known_second_stores_are_not_written_by_new_code
 6. rows_owner.json is convert or retire and the feed shows the ledger owner only | test: engine/tests/test_g11_row_state_stores.py::Owner::test_rows_owner_json_is_convert_or_retire_and_the_feed_owner_is_the_ledger_owner
 7. every write to the ISSUEBODY bucket here is a history or wrote key, never a state key | test: engine/tests/test_g11_row_state_stores.py::OpenClosed::test_issuebody_writes_here_are_history_and_wrote_keys_only
 8. the gates_push open/closed follow-up is listed with an owner | test: engine/tests/test_g11_row_state_stores.py::OpenClosed::test_inventory_names_the_gates_push_follow_up_with_an_owner
