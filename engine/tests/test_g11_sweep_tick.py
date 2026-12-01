@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -334,6 +335,40 @@ class Raises(Base):
             self.assertEqual(self.go({"1": row(0, entered=NOW)}), 2)
             self.assertEqual(len(self.lines), 1)
             self.assertTrue(self.lines[0].startswith("NOT CHECKED: the sweep raised "), self.lines)
+
+
+class Hang(Base):
+    def test_a_fifo_as_the_state_file_is_refused_and_does_not_hang(self):
+        fifo = os.path.join(self.sd, "s.fifo")
+        os.mkfifo(fifo)
+        res = []
+        t = threading.Thread(target=lambda: res.append(self.go({}, "--apply", "--state", fifo)), daemon=True)
+        t.start()
+        t.join(10)
+        self.assertFalse(t.is_alive(), "the run blocked on a FIFO")
+        self.assertEqual((res, self.lines), ([1], ["REFUSED: --state %s is not a json object file" % fifo]))
+        v, why = sweep_tick.read_json(fifo, 100)
+        self.assertEqual((v, why), (None, "not a regular file"))
+        self.assertEqual(sweep_tick.read_json(self.sd, 100)[1], "not a regular file")
+
+    def test_rows_that_are_not_objects_are_not_checked_and_counted_and_a_close_that_raises_is_too(self):
+        rows = {"1": 5, "2": None, "3": "x", "4": {"stage": 2}}
+        self.assertEqual(self.go(rows), 2)
+        for t, c in (("1", "int"), ("2", "NoneType"), ("3", "str")):
+            self.assertIn("NOT CHECKED: ticket %s: row is not an object (%s)" % (t, c), self.lines)
+        self.assertIn("NOT CHECKED: ticket 4: no stage clock start for stage 2", self.lines)
+        self.assertIn("not_checked=4 ", self.lines[-1])
+        self.lines.clear()
+        self.assertEqual(self.go({"1": 5}), 2)                                                 # the only row: still exit 2
+        kv = Stub({})
+
+        def bad():
+            raise RuntimeError("x")
+        kv.close = bad
+        self.lines.clear()
+        self.assertEqual(self.go(None, kv=kv), 2)
+        self.assertEqual(self.lines[-1], "NOT CHECKED: closing the KV raised RuntimeError")
+        self.assertIn("sweep tick visits=0 ", self.lines[-2])
 
 
 class Conflict(Base):

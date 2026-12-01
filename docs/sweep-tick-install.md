@@ -56,7 +56,7 @@ Every write goes through `guard.write` of the one opened ledger, once per key. T
 | Code | Meaning |
 | --- | --- |
 | 0 | swept, or the lock was held, or nothing in scope |
-| 1 | REFUSED before anything ran: bad arguments, `--state-dir` not a folder, `--state` not a json object file (too big or too deeply nested is the same) |
+| 1 | REFUSED before anything ran: bad arguments, `--state-dir` not a folder, `--state` not a json object file (too big, too deeply nested or not a regular file is the same) |
 | 2 | anything NOT CHECKED: KV not reachable, an unread gather, a missing clock, a row outside the rules, a failed write, anything that raises (the KV, the rows, the runner), `--apply` without `--state` |
 
 ## NOT CHECKED

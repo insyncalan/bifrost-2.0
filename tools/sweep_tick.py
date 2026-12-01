@@ -13,7 +13,7 @@ KILL SWITCH: the file STATE/sweep-tick.off or the env BIFROST_SWEEP_OFF=1 forces
 FIELD NOT RULED: the row field `sweep` that an allowed write sets is an invented default (one marker per ticket); ALLOWED ships EMPTY so nothing is written; it needs a ruling and an owner.
 Even a dry run creates STATE/sweep-tick.lock (a local file). A state dir the run cannot write is NOT CHECKED, exit 2.
 LOCK: a non-blocking flock on STATE/sweep-tick.lock; a held lock = one line, exit 0, the KV is not opened.
-Exit 0 = swept (or lock held, or nothing in scope), 1 = REFUSED before anything ran (bad arguments, --state-dir not a folder, --state not a json object file: also too big or too deeply nested), 2 = anything NOT CHECKED (KV not reachable, an unread gather, a missing clock, a failed write). No fallback store: an unreachable KV is exit 2.
+Exit 0 = swept (or lock held, or nothing in scope), 1 = REFUSED before anything ran (bad arguments, --state-dir not a folder, --state not a json object file: also too big, too deeply nested or not a regular file), 2 = anything NOT CHECKED (KV not reachable, an unread gather, a missing clock, a failed write). No fallback store: an unreachable KV is exit 2.
 --print-cron prints two lines and writes nothing; the line never carries --apply or --state.
 LIMIT: not run against the live KV; the tower python, crontab and timezone are NOT CHECKED."""
 import argparse
@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
 import time
 
@@ -42,6 +43,7 @@ def tickets_from_rows(rows, events=None, closed=()):
     for t in sorted(rows, key=lambda x: (len(x), x)):
         r = rows[t]
         if not isinstance(r, dict):
+            notes.append("NOT CHECKED: ticket %s: row is not an object (%s)" % (t, type(r).__name__))
             continue
         try:
             st = kv_ledger.row_engine_stage(r, t)[0]
@@ -128,7 +130,10 @@ def line_of(it):
 def read_json(path, limit):
     """-> (value, None) or (None, why); why "missing" when the file is not there. Read only, at most `limit` bytes, a too deep nesting is a why, never a traceback."""
     try:
-        if os.path.getsize(path) > limit:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode):      # a FIFO or a device would block the open for ever, with the lock held
+            return None, "not a regular file"
+        if st.st_size > limit:
             return None, "larger than %d bytes" % limit
         with open(path) as f:
             return json.load(f), None
@@ -214,25 +219,32 @@ def _run(a, kill, opener, gather, verify, now, out, events):
         return 2
     if kv is None:
         return 2
+    code = _with_kv(a, kv, rc, live, gather, verify, now, out, events)
     try:
-        try:
-            rows = kv.rows()
-        except kv_ledger.NotChecked as e:
-            out(str(e))
-            return 2
-        except Exception as e:      # noqa: BLE001
-            out("NOT CHECKED: reading the rows raised %s" % type(e).__name__)
-            return 2
-        if not isinstance(rows, dict):
-            out("NOT CHECKED: the rows are not a table (%s)" % type(rows).__name__)
-            return 2
-        try:
-            return max(rc, _sweep(a, kv, rows, live, gather, verify, now, out, events))
-        except Exception as e:      # noqa: BLE001
-            out("NOT CHECKED: the sweep raised %s" % type(e).__name__)
-            return 2
-    finally:
         kv.close()
+    except Exception as e:      # noqa: BLE001  (a close that raises is NOT CHECKED, never a traceback)
+        out("NOT CHECKED: closing the KV raised %s" % type(e).__name__)
+        code = 2
+    return code
+
+
+def _with_kv(a, kv, rc, live, gather, verify, now, out, events):
+    try:
+        rows = kv.rows()
+    except kv_ledger.NotChecked as e:
+        out(str(e))
+        return 2
+    except Exception as e:      # noqa: BLE001
+        out("NOT CHECKED: reading the rows raised %s" % type(e).__name__)
+        return 2
+    if not isinstance(rows, dict):
+        out("NOT CHECKED: the rows are not a table (%s)" % type(rows).__name__)
+        return 2
+    try:
+        return max(rc, _sweep(a, kv, rows, live, gather, verify, now, out, events))
+    except Exception as e:      # noqa: BLE001
+        out("NOT CHECKED: the sweep raised %s" % type(e).__name__)
+        return 2
 
 
 def _sweep(a, kv, rows, live, gather, verify, now, out, events):
