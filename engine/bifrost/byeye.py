@@ -1,4 +1,4 @@
-"""byeye: PURE glue for the by-eye line of row 1891 part B (Alan 17:20: "R6B by-eye: Q1 a; Q2 a; Q3 a"). No clock, no file, no network.
+"""byeye: PURE glue for the by-eye line of row 1891 part B (ruling 17:20: "R6B by-eye: Q1 a; Q2 a; Q3 a"). No clock, no file, no network.
 The line is the FIRST line of a PR comment: `BYEYE <PR> <sha8> OK (<Name>, widths 1400 900)`, posted by the agent that looked at the screens. The name rules are the READ rules (read_tick.entries_and_cancelled): the named reader is never the PR author, never the row owner, never a relay/bot login; a name that cannot be read is NOT CHECKED, never counted.
 oks_of(ticket, facts, owner) -> (oks, notes): oks = [{sha8, reader, id, ts}] for the facts' own head, the shape qa_reads.by_eye_line takes; qa_reads makes the `by_eye` check line, and qa_apply stores it in the row's qa[head8] list (no new KV field, Q2 a).
 LIMIT: the shared account posts every comment, so the commenter proves nothing; only the NAMED reader is checked (same as READ, ruling 17:53).
