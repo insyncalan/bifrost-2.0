@@ -276,7 +276,7 @@ class ReadyHashPin(unittest.TestCase):
         path = os.path.join(wo, "gates", "ticket_lint.py")
         h = ready.five_items_hash(GOOD)
         self.assertEqual(len(h), 64)
-        self.assertNotEqual(h, ready.five_items_hash(GOOD + "\n## Words\nx\n"))      # a section outside the five items does not change it (the board stamp covers points, words and DoD)
+        self.assertEqual(h, ready.five_items_hash(GOOD + "\n## Words\nx\n"))      # text outside the five items does not change it (the board stamp covers points, words and DoD)
         if not os.path.isfile(path):
             return      # NOT CHECKED on a box without the tower file (said in docs/ready-fix-install.md); the checks above are repo-only
         sys.path.insert(0, os.path.dirname(path))
