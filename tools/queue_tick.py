@@ -260,7 +260,7 @@ def _no_head_changes(body):
     return m.group(1) if m else None
 
 
-_CHG = re.compile(r"^READ (\d+)(?:[ \t]+\*{0,2}([0-9A-Fa-f]{7,40})\*{0,2})?[ \t]+CHANGES(?::|[ \t]|$)[:\s]*([^\n]*)$")      # tolerant sibling used for BLOCKING only: colon after CHANGES, head of 7 to 40 hex, bold head; an APPROVE never comes from here
+_CHG = re.compile(r"^READ (\d+)(?:[ \t]+\*{0,2}([0-9A-Fa-f]{7,40})\*{0,2})?[ \t]+CHANGES(?:(:)|[ \t]|$)[:\s]*([^\n]*)$")      # tolerant sibling used for BLOCKING only: colon after CHANGES, head of 7 to 40 hex, bold head; an APPROVE never comes from here
 
 
 def _tolerant_changes(body):
@@ -268,7 +268,7 @@ def _tolerant_changes(body):
     m = _CHG.match(body.strip().split("\n", 1)[0].rstrip()) if isinstance(body, str) else None
     if not m:
         return None
-    n = read_record.NAME.match(m.group(3))
+    n = None if m.group(3) else read_record.NAME.match(m.group(4))      # ruling 2: after the colon the text is a comment, never a reader name
     return m.group(1), (m.group(2) or "").lower() or None, (n.group(1).strip() if n else None) or None
 
 
@@ -277,7 +277,7 @@ def _newer_changes(row, comments, head):
     rr = row.get("read_record")
     rat = read_record.at_value(rr.get("at")) if isinstance(rr, dict) else None
     rby = rr.get("by") if isinstance(rr, dict) else None
-    rby = rby.casefold() if isinstance(rby, str) and rby.strip() else None
+    rby = read_record.norm_name(rby)
     for c in comments:
         p = _read_line(c.get("body"))
         tc = _tolerant_changes(c.get("body"))
@@ -292,7 +292,7 @@ def _newer_changes(row, comments, head):
         t = read_record.at_value(c.get("created_at"))
         if rat is None or t is None or t >= rat:
             return True, c.get("id")
-        if by is None or rby is None or by.casefold() != rby:      # AP2: an older CHANGES by another (or unreadable) reader blocks; only the record reader's own older CHANGES is cleared by that reader's APPROVE
+        if by is None or rby is None or read_record.norm_name(by) != rby:      # AP2: an older CHANGES by another (or unreadable) reader blocks; only the record reader's own older CHANGES is cleared by that reader's APPROVE
             return True, c.get("id")
     return False, None
 
