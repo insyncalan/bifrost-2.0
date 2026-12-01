@@ -158,6 +158,20 @@ class Runner(unittest.TestCase):
                 rc, out = self.run_it(fetch=Fake([], per_page=30))
                 self.assertEqual((rc, self.kv.bucket.row("7")), (0, before))
 
+    def test_a_hand_merge_event_for_a_row_merged_without_a_merge_sha_is_dropped_and_not_written_after_a_send_back(self):
+        base = {"source": "github", "actor": "m", "time": "2026-12-01T10:00:00+00:00", "result": "pass", "outside_pipeline": True}
+        hand = dict(base, event_id="h1", name="MERGED", ticket="7", pr=11, evidence=SHA8, source_id="a", head_sha="%040x" % 7)
+        self.kv = fk.kvl({"7": krow(stage=7, sub=None, pr=11)})      # merged (KV 7), no gh_state.merge_sha
+        self.put("merge-events.json", [hand])
+        rc, out = self.run_it(fetch=Fake([], per_page=30))
+        self.assertIn("written=0", out)
+        self.assertEqual(self.pending(), [])      # the row is merged: the event is dropped though no merge sha is on the row
+        self.send_back(2, None)
+        before = self.kv.bucket.row("7")
+        rc, out = self.run_it(fetch=Fake([], per_page=30))
+        self.assertIn("written=0", out)
+        self.assertEqual(self.kv.bucket.row("7"), before)
+
     def test_the_pending_file_keeps_only_what_the_kv_did_not_take(self):
         sha = lambda n: "%040x" % n      # noqa: E731
         base = {"source": "github", "actor": "m", "time": "2026-12-01T10:00:00+00:00", "result": "pass", "outside_pipeline": False}

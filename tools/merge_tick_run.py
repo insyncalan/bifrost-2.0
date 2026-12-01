@@ -84,22 +84,37 @@ class _Probe:
 
     def close(self):
         try:
-            self._probe["done"] = merge_event.kv_done(self._kvl.rows())
+            rows = self._kvl.rows()
+            self._probe["done"] = merge_event.kv_done(rows)
+            self._probe["merged"] = merged_tickets(rows)
         except Exception:      # noqa: BLE001  (KV not readable after the tick: nothing is dropped)
             self._probe["done"] = None
         return self._kvl.close()
+
+
+def merged_tickets(rows):
+    """{ticket} of the KV rows now at engine 5/6, with or without a merge sha (kv_done needs the sha; an older merge has none). The writer never writes a MERGED event onto such a row, so the event is dead weight and, once the row is sent back, a wrong write."""
+    from bifrost import kv_ledger
+    out = set()
+    for t, r in rows.items():
+        try:
+            if kv_ledger.row_engine_stage(r, t)[0] in (5, 6):
+                out.add(str(t).strip())
+        except kv_ledger.NotChecked:
+            continue
+    return out
 
 
 def _is_merged(e):
     return isinstance(e, dict) and e.get("name") == "MERGED" and e.get("source") == "github"
 
 
-def prune(pending, done):
-    """-> the events still pending, or None when `done` is None (KV not read after the tick: drop nothing). Dropped: a MERGED event whose (ticket, evidence sha) is in done (the KV shows it merged: recorded now or earlier); a CI_RESULT whose head sha belongs to such a dropped merge and to no kept one; every other event name (nothing reads it). Kept: a MERGED event the KV did not take, and every other CI_RESULT (it may arrive before its MERGED)."""
+def prune(pending, done, merged_rows=()):
+    """-> the events still pending, or None when `done` is None (KV not read after the tick: drop nothing). Dropped: a MERGED event whose (ticket, evidence sha) is in done (the KV shows it merged: recorded now or earlier), or whose ticket row is merged now with no merge sha (`merged_rows`); a CI_RESULT whose head sha belongs to such a dropped merge and to no kept one; every other event name (nothing reads it). Kept: a MERGED event the KV did not take, and every other CI_RESULT (it may arrive before its MERGED)."""
     if done is None:
         return None
     merged = [e for e in pending if _is_merged(e)]
-    kept = [e for e in merged if (str(e.get("ticket")).strip(), e.get("evidence")) not in done]
+    kept = [e for e in merged if (str(e.get("ticket")).strip(), e.get("evidence")) not in done and str(e.get("ticket")).strip() not in merged_rows]
     gone = {e.get("head_sha") for e in merged if e not in kept} - {e.get("head_sha") for e in kept}
     ci = [e for e in pending if isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github" and e.get("head_sha") not in gone]
     keep = set(map(id, kept + ci))
@@ -245,11 +260,11 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
         if send:
             targv.append("--send")
     buf = io.StringIO()
-    probe = {"done": None}
+    probe = {"done": None, "merged": ()}
     with contextlib.redirect_stdout(buf):
         trc = merge_tick.main(targv, opener=lambda name: _Probe((opener or merge_tick.kv_ledger.cli_open)(name), probe), client=client)
     text = buf.getvalue()
-    kept = prune(pending, probe["done"])
+    kept = prune(pending, probe["done"], probe["merged"])
     if kept is not None and len(kept) != len(pending):
         atomic_write(pend_p, kept)
     if text:
