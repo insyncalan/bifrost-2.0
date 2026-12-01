@@ -8,11 +8,12 @@ import math
 import re
 import time
 
-from . import gh_state_writer, read_record
+from . import gh_state_writer, kv_ledger, read_record
 
 NC = "not checked"
 GATE_IDS = ("ci_scan", "pointmap", "ci", "read", "merge", "argos")
-STAGES = (2, 3, 4, 5, 6)
+STAGES = (2, 3, 4, 5, 6)      # the raw KV stages of the OLD numbering (stage_numbering absent or 1) that have an open PR
+OPEN_ENGINE_STAGES = (2, 3, 4)      # the same rows by ENGINE stage (Build, QA, Ready to Merge); under stage_numbering 2 the raw 5 and 6 are Merged and Released and have no open PR
 MERGE_STATES = ("CLEAN", "DIRTY", "BEHIND", "BLOCKED", "UNKNOWN", "UNSTABLE", "DRAFT", "HAS_HOOKS")   # GitHub's mergeStateStatus values; all but CLEAN, DIRTY and BEHIND read as wait (not mergeable yet, not proven bad); only CLEAN can pass
 RELAY_LOGINS = ("dume", "insyncalan")      # casefolded: the bot accounts that post a READ line for a lead; a comment from one of them counts for the reader named in the line (the owner and the PR author never count, relayed or not)
 REFRESH_S = 600      # unchanged facts still refresh `at` once the stored one is this old, so a quiet PR stays under the feed's 1800 s limit
@@ -21,6 +22,19 @@ _PASS = ("success",)
 _FAIL = ("failure", "cancelled", "timed_out", "action_required", "startup_failure", "error")
 _WAIT = ("queued", "in_progress", "pending", "waiting", "requested")
 CI_NAME, SCAN_NAME, MAP_NAME, ARGOS_NAME = "Tests passed", "Scan", "bifrost-point-map", "argos"
+
+
+def open_stage(row):
+    """PURE. The stage value the live gates are decided by, or None when the row is not one with an open PR (row 1878): numbering 1 (stage_numbering absent or 1) = the raw KV stage when it is in STAGES, exactly as before (a bool never counts);
+    numbering 2 = the ENGINE stage of the row when it is 2, 3 or 4 (a raw 5 or 6 is Merged or Released there, never an open PR); any other numbering, or no row = None."""
+    n = kv_ledger.numbering_of(row)
+    if n == 1:
+        s = row.get("stage")
+        return s if s in STAGES and not isinstance(s, bool) else None
+    if n == 2:
+        e = kv_ledger.engine_view(row)[0]
+        return e if e in OPEN_ENGINE_STAGES else None
+    return None
 
 
 def _val(s):
@@ -151,7 +165,8 @@ def open_gates(row, facts, now=None):
     """PURE. {gates: {ci_scan, pointmap, ci, read, merge, argos}, basis: {gate: one-line reason}} for a row of stage 2 to 6 from the facts of its OPEN PR; {} for any other stage.
     Every gate is NC when its fact is missing, the facts name another PR than the row's, or the head is not a full 40 character sha."""
     now = time.time() if now is None else now
-    if not isinstance(row, dict) or row.get("stage") not in STAGES or isinstance(row.get("stage"), bool):
+    stage = open_stage(row)
+    if stage is None:
         return {}
     if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(now):
         return dict(gates={g: NC for g in GATE_IDS}, basis={g: "not checked: the time now is not a finite number" for g in GATE_IDS})
@@ -175,7 +190,7 @@ def open_gates(row, facts, now=None):
     for gid, src, names in (("ci_scan", runs, (SCAN_NAME,)), ("pointmap", runs, (MAP_NAME,)), ("ci", runs, ci_names), ("argos", sts, (ARGOS_NAME,))):
         g[gid], why = _last(src, names, now)
         b[gid] = why if g[gid] != NC else "not checked: " + why
-    g["read"], why = _read(row, facts, head, row["stage"], now)
+    g["read"], why = _read(row, facts, head, stage, now)
     b["read"] = why if g["read"] != NC else "not checked: " + why
     ms = facts.get("merge_state")
     if ms not in MERGE_STATES:
@@ -199,7 +214,11 @@ def live_gates_patch(row, facts, now=None):
         return None, [read_record.NC + "the ticket has no row"]
     if not isinstance(facts, dict):
         return None, [read_record.NC + "facts are not an object"]
-    if row.get("stage") not in STAGES or isinstance(row.get("stage"), bool):
+    if open_stage(row) is None:
+        if kv_ledger.numbering_of(row) is None:
+            return None, [read_record.NC + "stage_numbering %r is not 1 or 2" % (row.get("stage_numbering"),)]
+        if kv_ledger.numbering_of(row) == 2:
+            return None, [read_record.REF + "the row's stage is %r under stage_numbering 2, live gates are for the engine stages 2 to 4" % (row.get("stage"),)]
         return None, [read_record.REF + "the row's stage is %r, live gates are for stages 2 to 6" % (row.get("stage"),)]
     if row.get("pr") in (None, ""):
         return None, [read_record.NC + "the row has no pr"]
