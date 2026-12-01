@@ -11,7 +11,7 @@
    `sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True`
 5. A gather or verify that raises is listed `NOT CHECKED: ticket T: ... raised ...`; that ticket is skipped, the next is still swept.
 
-**Release 1: every stage is NOT CHECKED.** The KV row has no event log and the command line has no event source, so the stage clocks of stages 1 to 5 are missing. Stage 0 would count from the row field `entered`, but no tool writes `entered`, so stage 0 is NOT CHECKED too. Every gather and every verify also returns "not read" (each reader is its own row). The shadow output lists them; nothing is ever a pass.
+**Release 1: every stage is NOT CHECKED.** The KV row has no event log and the command line has no event source, so the stage clocks of stages 1 to 5 are missing. Stage 0 would count from the row field `entered`, but no tool writes `entered`, so stage 0 is NOT CHECKED too. Every gather and every verify also returns "not read" (each reader is its own row). The shadow output lists them (the first 50 lines of each kind, then a count and the reasons; `--verbose` prints every ticket); nothing is ever a pass.
 
 Even a dry run creates `sweep-tick.lock` in the state dir (a local file made by flock). A state dir the run cannot write is `NOT CHECKED: cannot take the lock ...`, exit 2.
 
@@ -39,7 +39,7 @@ The line never carries `--apply` or `--state`. Minute 17 is off the feed's minut
 
 ## Shadow phase
 
-Install the line above, with no `--apply`. Read `sweep-tick.out` for 3 clean runs in a row: exit 0, no NOT CHECKED line the code could have read, and the `would_write` items match what a person expects at that hour. A person rules the switch to live.
+Install the line above, with no `--apply`. Read `sweep-tick.out` for 3 clean runs in a row: exit 0, no NOT CHECKED line the code could have read, and the `would_write` items match what a person expects at that hour. A person rules the switch to live. Shadow is the whole of release 1: a person rules the switch to live.
 
 ## The single live command
 
@@ -47,7 +47,7 @@ Typed by a person into the crontab, never printed by the tool:
 
     python3 tools/sweep_tick.py --state-dir STATE --apply --state STATE/sweep-state.json >> LOGS/sweep-tick.out 2>&1
 
-The kill switch is read first: with it set no state file is read or created and no write happens (the lock file is still created). `--apply` without `--state` prints `NOT CHECKED: --apply needs --state`, exit 2, nothing written. **FIELD NOT RULED (invented default; ALLOWED ships EMPTY so nothing is written): needs a ruling and an owner.** The row field `sweep` that an allowed write would set has no other user and holds one marker per ticket.
+The kill switch is read first, and the state file is read or created only after the lock is held: with the switch set no state file is read or created and no write happens (the lock file is still created). `--apply` without `--state` prints `NOT CHECKED: --apply needs --state`, exit 2, nothing written. **FIELD NOT RULED (invented default; ALLOWED ships EMPTY so nothing is written): needs a ruling and an owner.** The row field `sweep` that an allowed write would set has no other user and holds one marker per ticket.
 
 Every write goes through `guard.write` of the one opened ledger, once per key. The set of writes allowed is `ALLOWED` in the tool and ships EMPTY: any item it does not cover (and every `fail` item) is listed NOT CHECKED and not written. Filling it is a decision for a person, with the row field the write sets. Roll back: create `STATE/sweep-tick.off`, or remove the line.
 

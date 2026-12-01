@@ -6,7 +6,7 @@
 
 DRY (shadow) by default: run(live=False), no writer, nothing written; one line per ticket and a last line
     sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True
-A fact this tool cannot read is None and is listed NOT CHECKED, never a pass: the KV row has no event log, so the stage clocks of stages 1 to 5 are NOT CHECKED; only stage 0 could count, from the row field `entered` when it is a whole number, but no tool writes `entered`, so in release 1 EVERY stage is NOT CHECKED. Every gather and verify here returns None until a reader exists (each is its own row).
+A fact this tool cannot read is None and is listed NOT CHECKED, never a pass: the KV row has no event log, so the stage clocks of stages 1 to 5 are NOT CHECKED; only stage 0 could count, from the row field `entered` when it is a whole number, but no tool writes `entered`, so in release 1 EVERY stage is NOT CHECKED. Output is bounded (SHOW lines of each kind, a count and the reasons for the rest) unless --verbose. Every gather and verify here returns None until a reader exists (each is its own row).
 The rework row is made "4R" from sub_state; a row with a truthy closed_by_hand is skipped by the runner. A gather or verify that raises skips that ticket only. `events` ({ticket: [{event, ts}]}) is the one place a stage clock can come from; the command line has no events source yet, so main gets none.
 LIVE needs --apply AND --state FILE (a json file of the keys already written). Writes go only through guard.write of the one opened ledger, once per key ticket:hour:kind:value; ALLOWED lists the writes that may happen, an item it does not cover is listed NOT CHECKED and not written (ALLOWED ships empty).
 KILL SWITCH: the file STATE/sweep-tick.off or the env BIFROST_SWEEP_OFF=1 forces dry for that run even with --apply; it is read FIRST, so with it set no --state file is read or created (the lock file is still created by flock).
@@ -20,6 +20,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -31,10 +32,11 @@ from bifrost import kv_ledger, sweep_runner  # noqa: E402
 CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
 ALLOWED = frozenset()      # writes the live run may make, as "act:<name>", "log:<name>"; a "fail" item is never written
 KILL_ENV = "BIFROST_SWEEP_OFF"
+SHOW = 50      # ticket lines printed per kind without --verbose
 
 
 def tickets_from_rows(rows, events=None, closed=()):
-    """PURE. ({ticket: sweep ticket dict}, [NOT CHECKED line]) from {ticket: KV row}. stage = the engine stage, "4R" for sub_state rework; events = {ticket: [{event, ts}]} (none = no stage clock); entered = the row field of that name when a whole number; closed_by_hand = in `closed` or truthy on the row."""
+    """PURE. ({ticket: sweep ticket dict}, [NOT CHECKED line]) from {ticket: KV row}. stage = the engine stage, "4R" for sub_state rework; events = {ticket: [{event, ts}]} (none = no stage clock); entered = the row field of that name when a whole number of 0 or more; closed_by_hand = in `closed` or truthy on the row."""
     out, notes = {}, []
     for t in sorted(rows, key=lambda x: (len(x), x)):
         r = rows[t]
@@ -48,7 +50,7 @@ def tickets_from_rows(rows, events=None, closed=()):
         if r.get("sub_state") == "rework":
             st = "4R"
         ent = r.get("entered")
-        out[t] = {"stage": st, "events": list((events or {}).get(t, [])), "entered": ent if isinstance(ent, int) and not isinstance(ent, bool) else None,
+        out[t] = {"stage": st, "events": list((events or {}).get(t, [])), "entered": ent if isinstance(ent, int) and not isinstance(ent, bool) and ent >= 0 else None,
                   "closed_by_hand": bool(r.get("closed_by_hand")) or t in closed}
     return out, notes
 
@@ -122,12 +124,35 @@ def line_of(it):
     return "sweep %s stage %s hour %s rung %s %s" % (it["ticket"], it["stage"], it["hour"], it["rung"]["gather"], it["result"])
 
 
+def prep_state(path, out):
+    """-> None when the state file is a json object (created as {} when missing), else the exit code (1 refused, 2 not checked)."""
+    try:
+        with open(path) as f:
+            ok = isinstance(json.load(f), dict)
+    except FileNotFoundError:
+        ok = None
+    except (OSError, ValueError):
+        ok = False
+    if ok is False:
+        out("REFUSED: --state %s is not a json object file" % path)
+        return 1
+    if ok is None:
+        try:
+            with open(path, "w") as f:
+                f.write("{}")
+        except OSError as e:
+            out("NOT CHECKED: --state %s cannot be created: %s" % (path, type(e).__name__))
+            return 2
+    return None
+
+
 def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, env=None, events=None):
     env = os.environ if env is None else env
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--state")
+    ap.add_argument("--verbose", action="store_true", help="print every ticket line (default: the first %d of each kind, then a count)" % SHOW)
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--python", default="python3")
     ap.add_argument("--logs-dir")
@@ -145,27 +170,9 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
         out("REFUSED: --state-dir %s is not a folder" % sd)
         return 1
     kill = a.apply and (os.path.exists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1")
-    if a.apply and not kill:      # the kill switch is read first: with it set no state file is read or created
-        if a.state is None:
-            out("NOT CHECKED: --apply needs --state")
-            return 2
-        try:
-            with open(a.state) as f:
-                ok = isinstance(json.load(f), dict)
-        except FileNotFoundError:
-            ok = None
-        except (OSError, ValueError):
-            ok = False
-        if ok is False:
-            out("REFUSED: --state %s is not a json object file" % a.state)
-            return 1
-        if ok is None:
-            try:
-                with open(a.state, "w") as f:
-                    f.write("{}")
-            except OSError as e:
-                out("NOT CHECKED: --state %s cannot be created: %s" % (a.state, type(e).__name__))
-                return 2
+    if a.apply and not kill and a.state is None:      # the kill switch is read first
+        out("NOT CHECKED: --apply needs --state")
+        return 2
     try:
         lk = lock(sd)
     except OSError as e:
@@ -175,6 +182,10 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
         out("sweep-tick busy: another run holds the lock, nothing done")
         return 0
     try:
+        if a.apply and not kill:      # the state file is read or created only now: kill switch read, lock held
+            rc = prep_state(a.state, out)
+            if rc is not None:
+                return rc
         return _run(a, kill, opener, gather, verify, now, out, events)
     finally:
         lk.close()
@@ -218,12 +229,21 @@ def _run(a, kill, opener, gather, verify, now, out, events):
             hours = {t: sweep_runner.hour_of(sw, d, t_now) for t, d in tickets.items()}
             wr = Writer(kv, a.state, hours)
         rep = sweep_runner.run(tickets, t_now, lambda n, t: safe(g, "gather", n, t), (lambda n, t, d: safe(v, "verify", n, t, d)), sweep=sw, writer=wr, live=live)
-        for it in rep["items"]:
-            out(line_of(it))
-        for ln in raised:
-            out(ln)
-        for n in rep["not_checked"]:
-            out("NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]))
+        kinds = [("sweep lines", [line_of(it) for it in rep["items"]]), ("NOT CHECKED lines", raised + ["NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]) for n in rep["not_checked"]])]
+        cut = False
+        for what, lines in kinds:
+            for ln in (lines if a.verbose else lines[:SHOW]):
+                out(ln)
+            if len(lines) > SHOW and not a.verbose:
+                out("and %d more %s not shown (--verbose prints them)" % (len(lines) - SHOW, what))
+                cut = True
+        if cut:      # a bounded print still counts every reason
+            why = {}
+            for ln in kinds[1][1] + notes:
+                k = re.sub(r"ticket [^\s:]+", "ticket T", ln)
+                why[k] = why.get(k, 0) + 1
+            for k in sorted(why):
+                out("%d x %s" % (why[k], k))
         its = rep["items"]
         res = [i["result"] for i in its if i["rung"] is not None]
         out("sweep tick visits=%d waiting=%d pass=%d fail=%d not_checked=%d would_write=%d shadow=%s" % (
