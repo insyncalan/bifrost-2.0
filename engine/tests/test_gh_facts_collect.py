@@ -304,6 +304,94 @@ class Collect(unittest.TestCase):
         self.assertEqual(run(["--open", "--out-dir", self.d], L(REAL_PRLIST))[0], 1)      # complete list read; both PRs have no KV row
 
 
+BF = "insyncalan/bifrost-2.0"
+
+
+class RepoOption(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def _cmds(self, **kw):
+        seen = []
+
+        class R:
+            returncode, stdout = 0, '{"status": "done", "detail": {}}'
+        cl = c.DumeClient(run=lambda cmd, **k: seen.append(cmd) or R(), **kw)
+        cl.pr(7), cl.checks(H), cl.comments(7), cl.open_prs()
+        return seen
+
+    def test_every_read_carries_the_asked_repo(self):
+        seen = self._cmds(repo=BF)
+        self.assertEqual(len(seen), 4)
+        for x in seen:
+            self.assertEqual(x[x.index("--repo") + 1], BF)
+            self.assertEqual(x.count("--repo"), 1)
+
+    def test_every_read_defaults_to_code(self):
+        for x in self._cmds():
+            self.assertEqual(x[x.index("--repo") + 1], "code")
+
+    def test_main_builds_the_client_with_the_repo(self):
+        built = []
+        orig = c.DumeClient
+        c.DumeClient = lambda **kw: built.append(kw) or Fake()
+        try:
+            run(["--prs", "7", "--out-dir", self.d, "--repo", BF], None)
+            run(["--prs", "7", "--out-dir", self.d], None)
+        finally:
+            c.DumeClient = orig
+        self.assertEqual(built, [{"repo": BF}, {"repo": "code"}])
+
+    def test_facts_name_the_bifrost_repo(self):
+        rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write", "--repo", BF], Fake())
+        self.assertEqual(rc, 0)
+        f = json.load(open(os.path.join(self.d, os.listdir(self.d)[0])))["1881"]
+        self.assertEqual((f["repo"], f["gh_state"]["repo"]), (BF, BF))
+
+    def test_facts_of_default_name_the_clark_repo(self):
+        rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake())
+        f = json.load(open(os.path.join(self.d, os.listdir(self.d)[0])))["1881"]
+        self.assertEqual((f["repo"], f["gh_state"]["repo"]), ("insyncalan/clark", "insyncalan/clark"))
+
+    def test_default_argv_is_pinned(self):
+        self.assertEqual(self._cmds(), [
+            ["dume", "pr", "get", "7", "--repo", "code", "--json"],
+            ["dume", "commit", "checks", H, "--repo", "code", "--json"],
+            ["dume", "comments", "list", "7", "--repo", "code", "--json"],
+            ["dume", "pr", "list", "--state", "open", "--repo", "code", "--json"]])
+
+    def test_repo_is_one_argv_element(self):
+        for x in self._cmds(repo=BF):
+            self.assertIn(BF, x)
+            self.assertEqual(x.index(BF), x.index("--repo") + 1)
+
+    def test_repo_refused_forms_exit_2_plain_message(self):
+        import contextlib
+        import io
+        msg = "NOT CHECKED: --repo must be a repo name such as code or insyncalan/bifrost-2.0"
+        for bad in ("-x", "a b", "a;b", "../x", "", "--repo", "a..b", "a/b/c", "$(x)", "a\nb", "/x", "code\n", "a/b\n", "./x", ".", "a/-b", "a/.", "x" * 101):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                c.main(["--prs", "7", "--out-dir", self.d, "--repo=" + bad], client=Fake(), rows=lambda: ROWS)
+            self.assertEqual((cm.exception.code, err.getvalue()), (2, msg + "\n"), bad)
+        err = io.StringIO()      # missing value
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            c.main(["--prs", "7", "--repo"], client=Fake(), rows=lambda: ROWS)
+        self.assertEqual((cm.exception.code, err.getvalue()), (2, msg + "\n"))
+
+    def test_repo_accepted_forms(self):
+        for ok in ("code", BF, "a.b_c-d"):
+            self.assertEqual(c.repo_arg(ok), ok)
+
+    def test_guard_wording_split(self):
+        args = dict(rows={"1500": {"stage": 3, "pr": 614}})
+        fk = lambda: Fake(pr=REAL_PRGET, checks=REAL_CHECKS, comments=REAL_COMMENTS)
+        rc, lines = run(["--prs", "614", "--out-dir", self.d], fk(), **args)
+        self.assertIn("is a clark PR with another Row", lines[0])
+        rc, lines = run(["--prs", "614", "--out-dir", self.d, "--repo", BF], fk(), **args)
+        self.assertEqual((rc, lines), (1, ["PR 614: NOT CHECKED: PR title says Row 1743, KV row says 1500"]))
+
+
 class RoundTrip(unittest.TestCase):
     """The file the collector writes is read by tools/live_gates_write.py (PR 623, on main)."""
 
