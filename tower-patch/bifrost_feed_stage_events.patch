@@ -52,10 +52,10 @@
 +        for ln in open(ST + "/movements.jsonl"): hist.append(json.loads(ln))
 +    except Exception: pass
  import shutil
-+if SE_MODE == "dual" and SE_LOG_MOVES is not None:      # AP8: every move in one list and not the other, by row, to and minute; one result a day for the cut rule (0 differences 3 days running)
++if SE_MODE == "dual" and SE_LOG_MOVES is not None:      # AP8 (ruling 01-12): row and to one to one, feed t 1 min before to 20 min after the log ts, pending, collapsed, from the first dual run; one result a day for the cut rule (0 differences 3 days running)
 +    try:
 +        _cd = datetime.datetime.fromtimestamp(NOW, DUBAI).strftime("%d-%m-%Y"); _pc = jl(ST + "/stage_events_compare.json", {}) or {}
-+        jsave(ST + "/stage_events_compare.json", stage_events.compare_report(hist, SE_LOG_MOVES, _cd, _pc.get("daily")))
++        jsave(ST + "/stage_events_compare.json", stage_events.compare_report(hist, SE_LOG_MOVES, _cd, _pc, NOW))
 +    except Exception: pass
  try:
 -    open(OUT + "/movements.jsonl", "w").write("".join(json.dumps(m) + "\n" for m in hist[-3000:]))

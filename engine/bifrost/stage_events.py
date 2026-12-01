@@ -213,10 +213,12 @@ def prev_of(events):
     return out
 
 
-def compare_report(old_moves, log_moves, day, prior=None):
-    """-> {'day', 'diffs', 'only_old', 'only_log', 'daily'}: compare() of the two lists, with 'daily' = prior daily results {day text: diff count} plus this day (a day is overwritten by its last run, so the count is the day's latest). cut_ready(list(daily.values()) ordered by day) is the AP8 cut rule. A prior that is not a dict is dropped, never trusted."""
-    c = compare(old_moves, log_moves)
+def compare_report(old_moves, log_moves, day, prior=None, now=None):
+    """-> {'day', 'diffs', 'only_old', 'only_log', 'pending', 'collapsed', 'matched', 'start', 'daily'}: compare() of the two lists from the first dual run on (`start` = prior['start'], else now: the first run opens the window), with 'daily' = prior['daily'] {day text: diff count} plus this day (the last run of a day wins). Differences = only_old + only_log; pending and collapsed are listed, never counted. cut_ready(list(daily.values()) ordered by day) is the AP8 cut rule. A prior that is not a dict is dropped, never trusted."""
+    pr = prior if isinstance(prior, dict) else {}
+    start = pr.get("start") if _whole(pr.get("start")) else (int(now) if _whole(now) else None)
+    c = compare(old_moves, log_moves, now, start)
     n = len(c["only_old"]) + len(c["only_log"])
-    daily = dict(prior) if isinstance(prior, dict) else {}
+    daily = dict(pr.get("daily")) if isinstance(pr.get("daily"), dict) else {}
     daily[str(day)] = n
-    return {"day": str(day), "diffs": n, "only_old": c["only_old"][:50], "only_log": c["only_log"][:50], "daily": daily}
+    return {"day": str(day), "diffs": n, "only_old": c["only_old"][:50], "only_log": c["only_log"][:50], "pending": c["pending"][:50], "collapsed": c["collapsed"][:50], "matched": c["matched"], "start": start, "daily": daily}

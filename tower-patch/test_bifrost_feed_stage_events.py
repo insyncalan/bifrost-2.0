@@ -71,10 +71,10 @@ class Blocks(unittest.TestCase):
         mod = types.ModuleType("stage_events_store"); mod.open_reader = lambda: store; sys.modules["stage_events_store"] = mod; self.addCleanup(sys.modules.pop, "stage_events_store", None)
         ns = dict(jl=jl, ST=self.ST, os=os, **extra); exec(self.top, ns); return ns
 
-    def persist_run(self, mode, events, items=None, moves=()):
+    def persist_run(self, mode, events, items=None, moves=(), now=T0 + 100):
         items = items or [{"row": 1, "title": "T" * 100, "release": "2.0", "stage": 2, "since": T0, "since_src": "s"}]
         sh = types.SimpleNamespace(dt_full=lambda t: "DT")
-        ns = dict(SE_MODE=mode, SE_EVENTS=events, items=items, moves=list(moves), ST=self.ST, OUT=self.OUT, jl=jl, jsave=jsave, json=json, os=os, datetime=datetime, NOW=T0 + 100, DUBAI=DUBAI,
+        ns = dict(SE_MODE=mode, SE_EVENTS=events, items=items, moves=list(moves), ST=self.ST, OUT=self.OUT, jl=jl, jsave=jsave, json=json, os=os, datetime=datetime, NOW=now, DUBAI=DUBAI,
                   stage_hist=sh, hm=lambda t: "HM", stage_events=se); exec(self.persist, ns); return ns
 
     def test_mode_file_missing_unknown_and_the_log_is_not_read_in_file_mode(self):
@@ -110,14 +110,16 @@ class Blocks(unittest.TestCase):
         self.assertIn("stage_events.NC", self.mv)      # the 2.0 feed adds "stage moves not checked" to not_checked in that case
 
     def test_dual_mode_writes_the_old_files_and_one_compare_result_a_day(self):
-        old = {"t": T0 // 60 * 60, "row": 1, "to": 2, "from": 1}
-        open(self.ST + "/movements.jsonl", "w").write(json.dumps(old) + "\n")
-        self.persist_run("dual", [ev("1", 1, 2, 7, T0), ev("9", 3, 4, 8, T0)])
+        open(self.ST + "/movements.jsonl", "w").write(json.dumps({"t": T0 + 5, "row": 1, "to": 2, "from": 1}) + "\n")
+        jsave(self.ST + "/stage_events_compare.json", {"start": T0 - 10, "daily": {"30-11-2026": 0}})
+        evs = [ev("1", 1, 2, 7, T0), ev("9", 3, 4, 8, T0)]                                  # the feed saw row 1 five seconds later; row 9 is 100 s old: pending
+        self.persist_run("dual", evs)
         c = json.load(open(self.ST + "/stage_events_compare.json"))
-        self.assertEqual((c["diffs"], c["only_log"]), (1, [["9", 4, T0 // 60]]))
-        self.assertTrue(os.path.exists(self.ST + "/prev.json")); self.assertEqual(len(c["daily"]), 1)
-        self.persist_run("dual", [ev("1", 1, 2, 7, T0)])      # a second run the same day replaces that day, never adds one
-        self.assertEqual(json.load(open(self.ST + "/stage_events_compare.json"))["daily"], {list(c["daily"])[0]: 0})
+        self.assertEqual((c["matched"], c["diffs"], c["start"], c["pending"]), (1, 0, T0 - 10, [["9", 4, T0]]))
+        self.assertTrue(os.path.exists(self.ST + "/prev.json")); self.assertEqual(len(c["daily"]), 2); self.assertEqual(c["daily"]["30-11-2026"], 0)
+        self.persist_run("dual", evs, now=T0 + 5000)                                         # 20 minutes passed, still no feed move for row 9: a difference
+        c = json.load(open(self.ST + "/stage_events_compare.json"))
+        self.assertEqual((c["diffs"], c["only_log"], len(c["daily"]), c["pending"]), (1, [["9", 4, T0]], 2, []))      # the same day is replaced, not added
 
     def test_flag_back_to_file_restores_the_old_path_and_touches_no_log(self):
         self.persist_run("file", None, moves=[{"t": 1, "row": 1, "to": 2, "from": 1}])
