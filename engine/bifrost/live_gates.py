@@ -1,6 +1,7 @@
 """live_gates: the gate values of a row whose PR is OPEN (stages 2 to 6), kept IN the KV row as the optional field `live_gates` = {pr, head_sha, at, gates, basis}, the same evidence pattern as gh_state (stage 7) and read_record.
 open_gates / live_gates_patch are PURE; write_live_gates is the guarded write helper (dry by default; the row's stage and every other field stay as they are). Nothing here calls GitHub: the caller supplies the facts of the row's open PR.
 facts = {pr, head_sha, merge_state, checks: {runs: [[name, conclusion_or_status, ts]], statuses: [[name, state, ts]]}, reads: [GitHub issue-comment objects], pr_author (optional), repo (optional)}.
+An owner or pr_author written as one text with ',' ';' or ' and ' is split into names (after the fold; a comma inside a '(role)' does not split); a READ line signed with a relay login names no reader.
 A gate with no evidence is the string NC; a login (dume, insyncalan) or the NC text as owner or pr_author is NOT a name: the COMMENT path of the read gate is then NOT CHECKED (only a read_record can decide); there is never a pass without evidence.
 LIMITATION: a READ comment edited after posting keeps its created_at and the facts carry no updated_at, so an APPROVE edited into a CHANGES (or the reverse) is judged by the time of the FIRST post."""
 import copy
@@ -89,22 +90,47 @@ def _usable(text):
     return not any(t in _NOT_NAMES for t in _cut(text))
 
 
+_SPLIT = re.compile(r",|;|(?<!\S)and(?!\S)")      # the separators of a list written as one text (after the fold, so a fullwidth comma is a comma and AND is and)
+
+
+def _pieces(text):
+    """PURE. The folded entries of a text that lists several names with ',' ';' or ' and ': split at those marks OUTSIDE parentheses (a comma inside a role in parentheses does not split), after the fold. An empty piece is dropped."""
+    f, out, depth, cur = _fold(text), [], 0, []
+    i = 0
+    while i < len(f):
+        c = f[i]
+        m = _SPLIT.match(f, i) if depth == 0 else None
+        if m:
+            out.append("".join(cur))
+            cur, i = [], m.end()
+            continue
+        depth = depth + 1 if c == "(" else max(depth - 1, 0) if c == ")" else depth
+        cur.append(c)
+        i += 1
+    out.append("".join(cur))
+    return [p.strip() for p in out if p.strip()]
+
+
 def _names(owner):
-    """-> set of folded names of an owner given as a text, a 'Name (role)' text or a list of those; None when no name can be read. An entry that is not a usable name (_usable: blank, not a text, the NC text, a relay login) gives no name; a login or the NC text is never an owner/author name."""
+    """-> set of folded names of an owner given as a text, a 'Name (role)' text, a text that lists names ('A, B', 'A and B', 'A; B', 'A, B and C': split after the fold, see _pieces) or a list of those; None when no name can be read. A piece that is not a usable name (_usable: blank, not a text, the NC text, a relay login) gives no name, and neither does a piece with nothing before its '(' (a role alone, '(dume)'); a login or the NC text is never an owner/author name. Each piece gives its folded whole and the folded part before its '('. A '(' never closed keeps the rest of the text in its piece."""
     out = set()
     for o in (owner if isinstance(owner, (list, tuple)) else [owner]):
-        if not _usable(o):
+        if not isinstance(o, str):
             continue
-        whole, head = _cut(o)
-        out.add(whole)
-        if head:
+        for piece in _pieces(o):
+            if not _usable(piece):
+                continue
+            whole, head = _cut(piece)
+            if not head:
+                continue
+            out.add(whole)
             out.add(head)
     return out or None
 
 
 def _read(row, facts, head, stage, now):
     """-> (value, why) of the READ gate. Only reads on the EXACT head decide: the row's read_record (read_record_write.py) and the READ comments in facts.reads are both candidates, the NEWEST BY TIME wins (record `at`, comment created_at; equal time: CHANGES wins). A read of another head never beats a read on this head; with no read on this head at all it gives fail 'stale (head moved)'.
-    A comment counts only when (a) its commenter login equals the reader named in the line OR is one of RELAY_LOGINS, (b) neither the named reader nor the commenter is the row owner or the PR author (relayed or not), (c) the named reader is not a repost marker and has a plain name, (d) its time is readable and not after now; the row must have an owner and the facts a PR author, else no comment counts. A READ line 'READ <PR> <sha8> RETRACTED (Name, ...)' on this head, by that named reader himself or a relay login, at or after his APPROVE (equal time: the retraction wins) cancels that APPROVE; when every read on the head is cancelled the gate is not checked; a CHANGES or a fresh APPROVE after the retraction counts; a retraction on another head is ignored. A read_record whose `at` is not readable cannot be ordered and is not used (alone: not checked). A READ line that does not count = not checked; no READ at all = wait at stage 3/4, else not checked."""
+    A comment counts only when (a) its commenter login equals the reader named in the line OR is one of RELAY_LOGINS, (b) neither the named reader nor the commenter is the row owner or the PR author (relayed or not), (c) the named reader is not a repost marker, not a relay login (a bot account is not a person) and has a plain name, (d) its time is readable and not after now; the row must have an owner and the facts a PR author, else no comment counts. A READ line 'READ <PR> <sha8> RETRACTED (Name, ...)' on this head, by that named reader himself or a relay login, at or after his APPROVE (equal time: the retraction wins) cancels that APPROVE; when every read on the head is cancelled the gate is not checked; a CHANGES or a fresh APPROVE after the retraction counts; a retraction on another head is ignored. A read_record whose `at` is not readable cannot be ordered and is not used (alone: not checked). A READ line that does not count = not checked; no READ at all = wait at stage 3/4, else not checked."""
     on, other, retracted, skipped = [], [], [], 0
     rr = row.get("read_record")
     if isinstance(rr, dict) and isinstance(rr.get("sha8"), str) and rr.get("sha8") and (rr.get("pr") in (None, "") or str(rr["pr"]) == str(row.get("pr"))):
@@ -138,7 +164,7 @@ def _read(row, facts, head, stage, now):
         if p["pr"] != str(row.get("pr")):
             continue
         by = read_record.clean_name(p["by"])
-        ok = by is not None and login is not None and by.casefold() not in read_record.NOT_READERS and bool(owners) and bool(authors) and at is not None and 0 < at <= now
+        ok = by is not None and login is not None and by.casefold() not in read_record.NOT_READERS and by.casefold() not in _NOT_NAMES and bool(owners) and bool(authors) and at is not None and 0 < at <= now
         if ok:
             ok = (login.casefold() == by.casefold() or login.casefold() in RELAY_LOGINS) and not ({by.casefold(), login.casefold()} & (owners | authors))
         if not ok:
