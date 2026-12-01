@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""queue_tick --kv [--state DIR] [--check-name NAME] [--repo REPO] [--reader-rule exact|same_name] [--apply]: the live caller of queue_label.label_queue_if_ready (row 1887, G11 R2).
-For every KV row at engine stage 4 (Ready to Merge) with an integer `pr`, not in rework and not held, the row's `read_record` is turned into ONE read and handed to label_queue_if_ready, which reads the PR and its checks and adds the `queue` label only with a READ APPROVE on the CURRENT head and a green check of that name. A head that changed since the read voids it (the read's sha8 no longer matches).
+"""queue_tick --kv [--state DIR] [--check-name NAME] [--repo REPO] [--reader-rule exact|same_name] [--apply]: the live caller of the `queue` label (row 1887, G11 R2).
+For every KV row at engine stage 4 (Ready to Merge) with an integer `pr`, not in rework and not held, the tick reads the PR (pr.get), its checks (commit.checks) and its comments (issue.comments.list) through the injected send and decides the READ with live_gates.open_gates: the row's read_record plus the READ and RETRACTED comments, owner and PR author excluded, newest read wins (CHANGES wins a tie), a retraction withdraws the APPROVE, a read on another head is stale. The `queue` label is added only when that read gate is pass AND the check of --check-name is green on the head. Right before issue.label.add (--apply) the head is read AGAIN with pr.get; a head that moved = not_ready, no label.
+The KV holds ONE read (read_record); the other reads and the retractions come from issue.comments.list. A comments read not shown complete = NOT CHECKED (never a pass). A reader who is the row owner, or the PR author by --reader-rule, loses the record (comments may still decide).
 Held = a truthy `hold`, a `stopped` field or work == 'hold'. A stage-4 row without an integer pr is not touched. A row outside the stage rules or a key whose read failed = NOT CHECKED (exit 2). A row with no read_record is not_ready without any call.
 Dry by default: the PR and the checks are read through the injected send, the label call is NOT made (the line says `would label`). --apply calls issue.label.add through the injected send and remembers the key queue:<pr>:<head8> in <STATE>/queue-done.json; a rerun skips a key in that file without any call. --apply needs --state. The tick never writes the KV, never writes a ledger event and never removes a label.
 Output: one line per row `queue <ticket> pr <n> <done|would label|not_ready|not_checked|REFUSED> <reason>` and a last line `queue tick labelled=N would=N not_ready=N not_checked=N refused=N`.
 Exit 0 = every row done or not ready, 1 = a rule refused a read_record (REFUSED), 2 = anything NOT CHECKED (a row, the KV, the done file, a client that failed).
-LIMIT: the real reply shapes of pr.get, commit.checks and issue.label.add, and whether Dum-E takes REPO as its repo argument, are NOT CHECKED here (no live run)."""
+LIMIT: the real reply shapes of pr.get, commit.checks, issue.comments.list and issue.label.add, the op name issue.comments.list, and whether Dum-E takes REPO as its repo argument, are NOT CHECKED here (no live run)."""
 import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import kv_ledger, qa_reads, queue_label, read_record  # noqa: E402
+from bifrost import gh_facts, kv_ledger, live_gates, qa_reads, queue_label, read_record  # noqa: E402
 
 NAME = "queue-tick"
 REQUESTER = "queue_tick"
@@ -97,10 +99,111 @@ def _author(res):
     return u.get("login") if isinstance(u, dict) else (p.get("author") if isinstance(p, dict) else None)
 
 
-def run(rows, send, apply=False, check_name=DEFAULT_CHECK, repo=DEFAULT_REPO, done=(), reader_rule=READER_RULE, label=queue_label.DEFAULT_LABEL, failed=()):
+def _body(res):
+    d = (res or {}).get("detail")
+    return d if isinstance(d, (dict, list)) else res
+
+
+def _ok(res):
+    return (res or {}).get("status") in ("done", "noop")
+
+
+def _pr_view(res):
+    """PURE. (head, author, why_not_open, why_unread): head = the 40-hex sha of the PR read, author = its login or None, why_not_open = text when draft or not open, why_unread = text when the read cannot be used."""
+    p = _body(res)
+    if not _ok(res) or not isinstance(p, dict):
+        return None, None, None, "pr.get failed: %s" % str((res or {}).get("status"))[:40]
+    p = p["pr"] if isinstance(p.get("pr"), dict) else p
+    head = (p.get("head") or {}).get("sha") if isinstance(p.get("head"), dict) else p.get("head_sha")
+    if not isinstance(head, str) or not queue_label._HEX40.match(head):
+        return None, None, None, "pr.get gave no 40-hex head"
+    user = p.get("user")
+    author = user.get("login") if isinstance(user, dict) else p.get("author")
+    author = author if isinstance(author, str) and author else None
+    state = "PR is a draft or not open" if p.get("draft") or p.get("state") not in (None, "open") else None
+    return head, author, state, None
+
+
+def _comments(res):
+    """PURE. (list of every issue-comment object, None) | (None, why). Every comment is kept (a RETRACTED line is not a READ line and must reach live_gates); a read not shown complete is not usable."""
+    rd = gh_facts.detail_of(res)
+    why = gh_facts.comments_why(res, rd)
+    if why:
+        return None, why
+    items = rd.get("last") if isinstance(rd, dict) and "last" in rd else rd.get("comments") if isinstance(rd, dict) else rd
+    if not isinstance(items, list):
+        return None, "the comments layout is not readable"
+    return [c for c in items if isinstance(c, dict)], None
+
+
+def _record_excluded(row, author, reader_rule):
+    """PURE. why text when the reader of the row's read_record may not read this row, else None: the row owner (always, folded as live_gates folds names) or the PR author (reader_rule: exact = same text, same_name = whole word). open_gates does not apply these to a read_record, only to comments."""
+    rr = row.get("read_record")
+    by = read_record.clean_name(rr.get("by")) if isinstance(rr, dict) else None
+    if by is None:
+        return None
+    owners = live_gates._names(row.get("owner")) or set()
+    if by.casefold() in owners:
+        return "the reader %s is the row owner" % by
+    if author and (qa_reads.same_name(by, author) if reader_rule == "same_name" else by == author):
+        return "the reader %s is the PR author" % by
+    return None
+
+
+def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, apply, label=queue_label.DEFAULT_LABEL):
+    """-> (status, reason, head): status done | not_ready | not_checked. The reader gate is live_gates.open_gates over the facts of the PR (pr.get, commit.checks, issue.comments.list through send) and the row (read_record, owner); the check of check_name must also be green on that head (queue_label.should_label); with apply the head is read AGAIN with pr.get right before issue.label.add and a head that moved gives not_ready, no label."""
+    call = lambda op, payload, key: send(op, repo, pr, payload, REQUESTER, key)
+    out = lambda st, why, head=None: (st, why, head)
+    head, author, closed, why = _pr_view(call("pr.get", {}, "queue-read:%s:%d" % (pr, nonce)))
+    if why:
+        return out("not_checked", why)
+    if closed:
+        return out("not_ready", closed, head)
+    if author is None:
+        return out("not_checked", "pr.get gave no PR author: the non-author rule cannot be proven", head)
+    r = call("commit.checks", {"sha": head}, "queue-checks:%s:%s:%d" % (pr, head[:8], nonce))
+    c = _body(r)
+    runs = c.get("check_runs") if isinstance(c, dict) else c
+    if not _ok(r) or not isinstance(runs, list):
+        return out("not_checked", "commit.checks failed or gave no check_runs list", head)
+    comments, why = _comments(call("issue.comments.list", {}, "queue-comments:%s:%s:%d" % (pr, head[:8], nonce)))
+    if why:
+        return out("not_checked", "issue.comments.list: " + why, head)
+    bad = _record_excluded(row, author, reader_rule)
+    rowx = dict(row)
+    if bad:
+        rowx.pop("read_record", None)      # an excluded reader's record is not a read; comments may still decide
+    facts = dict(pr=pr, head_sha=head, pr_author=author, reads=comments, checks={"runs": [], "statuses": []})
+    g = live_gates.open_gates(rowx, facts, now)
+    if not g:
+        return out("not_checked", "the row has no open-PR stage for live_gates", head)
+    rg, basis = g["gates"]["read"], g["basis"]["read"]
+    if rg != "pass":
+        basis = basis[len("not checked: "):] if basis.startswith("not checked: ") else basis
+        st = "not_checked" if rg == live_gates.NC and not bad and "was retracted" not in basis else "not_ready"      # a retracted APPROVE = no read yet, not a read that failed
+        return out(st, ("%s; %s" % (bad, basis)) if bad else basis, head)
+    go, why = queue_label.should_label([{"sha8": head[:8], "verdict": "APPROVE", "reader": "live_gates"}], runs, head, check_name=check_name, author=author)
+    if not go:
+        return out("not_ready", why, head)
+    why = "%s; check %r success" % (basis, check_name)
+    if not apply:
+        return out("done", why, head)
+    head2, _, _, why2 = _pr_view(call("pr.get", {}, "queue-reread:%s:%s:%d" % (pr, head[:8], nonce)))
+    if why2:
+        return out("not_checked", "re-read before the label: " + why2, head)
+    if head2 != head:
+        return out("not_ready", "head moved %s -> %s after the read, no label" % (head[:8], head2[:8]), head)
+    r = call("issue.label.add", {"labels": [label]}, "queue:%s:%s" % (pr, head[:8]))
+    if not _ok(r):
+        return out("not_checked", "issue.label.add failed: %s" % str((r or {}).get("status"))[:40], head)
+    return out("done", why, head)
+
+
+def run(rows, send, apply=False, check_name=DEFAULT_CHECK, repo=DEFAULT_REPO, done=(), reader_rule=READER_RULE, label=queue_label.DEFAULT_LABEL, failed=(), now=None):
     """-> {lines, rc, labelled, would, not_ready, not_checked, refused, keys}. send is the injected Dum-E function send(op, repo, target, payload, requester, key): the ONLY way out; no GitHub client here.
-    Dry (apply not exactly True): issue.label.add is answered here, never sent. keys = the new done keys (apply only). Never writes the KV."""
+    Dry (apply not exactly True): issue.label.add is never sent and the head is not re-read. keys = the new done keys (apply only). Never writes the KV."""
     apply = apply is True
+    now = time.time() if now is None else now
     cands, nc = candidates(rows)
     lines, keys = [], set()
     cnt = dict(labelled=0, would=0, not_ready=0, not_checked=0, refused=0)
@@ -122,32 +225,23 @@ def run(rows, send, apply=False, check_name=DEFAULT_CHECK, repo=DEFAULT_REPO, do
         if "queue:%s:%s" % (pr, reads[0]["sha8"]) in done:
             lines.append(head + "done already labelled (done file), no call")
             continue
-
-        def wrapped(op, _repo, target, payload, requester, key, *a, **k):
-            if op == "issue.label.add" and not apply:
-                return {"status": "done", "detail": {}}      # dry: the label call is never made
-            res = send(op, repo, target, payload, requester, key)
-            if op == "pr.get" and reader_rule == "same_name":
-                reads[:] = [r for r in reads if not qa_reads.same_name(r["reader"], _author(res))]
-            return res
         try:
-            res = queue_label.label_queue_if_ready(pr, reads, send=wrapped, requester=REQUESTER, check_name=check_name, label=label)
+            st, reason, hsha = decide(row, pr, send, repo, check_name, reader_rule, now, int(now), apply, label)
         except Exception as e:  # a client that raises: this ticket only
-            res = {"status": "not_checked", "reason": "the client raised %s" % type(e).__name__, "head": None, "labeled": False}
-        st = res["status"]
+            st, reason, hsha = "not_checked", "the client raised %s" % type(e).__name__, None
         if st == "done" and apply:
             cnt["labelled"] += 1
-            keys.add("queue:%s:%s" % (pr, res["head"][:8]))
-            lines.append(head + "done " + res["reason"])
+            keys.add("queue:%s:%s" % (pr, hsha[:8]))
+            lines.append(head + "done " + reason)
         elif st == "done":
             cnt["would"] += 1
-            lines.append(head + "would label " + res["reason"])
+            lines.append(head + "would label " + reason)
         elif st == "not_ready":
             cnt["not_ready"] += 1
-            lines.append(head + "not_ready " + res["reason"])
+            lines.append(head + "not_ready " + reason)
         else:
             cnt["not_checked"] += 1
-            lines.append(head + "not_checked " + res["reason"])
+            lines.append(head + "not_checked " + reason)
     lines.append("queue tick labelled=%(labelled)d would=%(would)d not_ready=%(not_ready)d not_checked=%(not_checked)d refused=%(refused)d" % cnt)
     rc = 2 if cnt["not_checked"] else (1 if cnt["refused"] else 0)
     return dict(cnt, lines=lines, rc=rc, keys=keys)

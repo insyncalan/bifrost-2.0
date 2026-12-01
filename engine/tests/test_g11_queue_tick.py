@@ -29,21 +29,35 @@ def row(pr=7, stage=6, **kw):
     return d
 
 
+def cm(by, verdict="APPROVE", sha8=HEAD[:8], login=None, at=AT + 10, pr=7, line=None):
+    """One issue comment: a READ line (or the whole line given) by login (default: the named reader)."""
+    return {"user": {"login": login or by}, "created_at": at, "body": line or "READ %d %s %s (%s, test)" % (pr, sha8, verdict, by)}
+
+
 def run_obj(sha=HEAD, name="engine", conclusion="success"):
     return {"name": name, "head_sha": sha, "status": "completed", "conclusion": conclusion, "completed_at": "2026-12-01T10:00:00Z"}
 
 
 class Fake:
     """An injected Dum-E send: records every call; heads, checks and label replies per PR."""
-    def __init__(self, heads=None, checks=None, label_reply=None, author="author-x"):
+    def __init__(self, heads=None, checks=None, label_reply=None, author="author-x", comments=None, comments_reply=None):
         self.calls, self.heads, self.author = [], heads or {}, author
+        self.comments, self.comments_reply = comments or {}, comments_reply
         self.checks = checks if checks is not None else {}
         self.label_reply = label_reply or {"status": "done", "detail": {}}
 
     def __call__(self, op, repo, target, payload, requester, key, *a, **k):
         self.calls.append((op, repo, target, payload, requester, key))
         if op == "pr.get":
-            return {"status": "done", "detail": {"head": {"sha": self.heads.get(target, HEAD)}, "draft": False, "state": "open", "user": {"login": self.author}}}
+            h = self.heads.get(target, HEAD)
+            if isinstance(h, list):      # one head per pr.get call, the last one stays
+                h = h.pop(0) if len(h) > 1 else h[0]
+            return {"status": "done", "detail": {"head": {"sha": h}, "draft": False, "state": "open", "user": {"login": self.author}}}
+        if op == "issue.comments.list":
+            if self.comments_reply is not None:
+                return self.comments_reply
+            cs = self.comments.get(target, [])
+            return {"status": "done", "detail": {"count": len(cs), "complete": True, "last": cs}}
         if op == "commit.checks":
             return {"status": "done", "detail": {"check_runs": self.checks.get(target, [run_obj(payload["sha"])])}}
         return self.label_reply
@@ -103,7 +117,7 @@ class Tick(unittest.TestCase):
         rows = {"1": row(pr=1), "2": row(pr=2, read_record=rec(verdict="CHANGES")), "3": row(pr=3)}
         fake = Fake(checks={3: "not a list"})
         rep, _ = self.go(rows, fake, apply=True)
-        self.assertEqual(rep["lines"][0][:24], "queue 1 pr 1 done APPROV")
+        self.assertEqual(rep["lines"][0][:24], "queue 1 pr 1 done READ A")
         self.assertTrue(rep["lines"][1].startswith("queue 2 pr 2 not_ready "))
         self.assertTrue(rep["lines"][2].startswith("queue 3 pr 3 not_checked "))
         self.assertEqual((rep["labelled"], rep["not_ready"], rep["not_checked"], rep["rc"]), (1, 1, 1, 2))
@@ -121,7 +135,8 @@ class Tick(unittest.TestCase):
 
     def test_a_changed_head_voids_the_read(self):
         rep, fake = self.go({"1": row()}, Fake(heads={7: NEW}), apply=True)
-        self.assertIn("not_ready no read on head " + NEW[:8], rep["lines"][0])
+        self.assertIn("not_ready stale (head moved)", rep["lines"][0])
+        self.assertIn("the head is " + NEW[:8], rep["lines"][0])
         self.assertEqual(fake.labels(), [])
 
     def test_a_red_check_is_not_ready(self):
@@ -155,7 +170,7 @@ class Tick(unittest.TestCase):
     def test_dry_run_makes_no_label_call(self):
         rep, fake = self.go({"1": row()})
         self.assertEqual(fake.labels(), [])
-        self.assertEqual({c[0] for c in fake.calls}, {"pr.get", "commit.checks"})
+        self.assertEqual({c[0] for c in fake.calls}, {"pr.get", "commit.checks", "issue.comments.list"})
         self.assertIn("would label", rep["lines"][0])
         self.assertEqual((rep["would"], rep["labelled"], rep["keys"]), (1, 0, set()))
         rep2, fake2 = self.go({"1": row()}, apply="yes")      # only exactly True is live
@@ -182,6 +197,69 @@ class Tick(unittest.TestCase):
         self.assertIn("not_ready", self.go(rows, reader_rule="same_name")[0]["lines"][0])        # whole word, case-insensitive
         rows = {"1": row(read_record=rec(by="reader-b"))}
         self.assertIn("would label", self.go(rows, reader_rule="same_name")[0]["lines"][0])
+
+    def test_the_owner_is_excluded_as_a_reader(self):
+        fake = Fake(comments={7: [cm("owner-o")]})
+        rep, _ = self.go({"1": row(owner="owner-o", read_record=rec(by="owner-o"))}, fake, apply=True)
+        self.assertIn("not_ready the reader owner-o is the row owner", rep["lines"][0])
+        self.assertEqual(fake.labels(), [])
+        fake = Fake(comments={7: [cm("owner-o", at=AT + 50)]})      # an owner APPROVE in a comment never counts either
+        rep, _ = self.go({"1": row(owner="Owner-O (lead)", read_record=rec(verdict="CHANGES"))}, fake, apply=True)
+        self.assertIn("not_ready", rep["lines"][0])
+        self.assertEqual(fake.labels(), [])
+        self.assertEqual(len(self.go({"1": row(owner="owner-o")})[1].labels()), 0)
+        rep, fake = self.go({"1": row(owner="owner-o")}, apply=True)      # control: another reader labels
+        self.assertEqual(len(fake.labels()), 1)
+
+    def test_the_pr_author_is_excluded_as_a_reader(self):
+        fake = Fake(comments={7: [cm("author-x", at=AT + 50)]})
+        rep, _ = self.go({"1": row(owner="owner-o", read_record=rec(verdict="CHANGES"))}, fake, apply=True)      # a later APPROVE by the author does not beat the CHANGES
+        self.assertIn("not_ready", rep["lines"][0])
+        self.assertEqual(fake.labels(), [])
+        fake = Fake()
+        rep, _ = self.go({"1": row(owner="owner-o", read_record=rec(by="author-x"))}, fake, apply=True, reader_rule="exact")
+        self.assertIn("the reader author-x is the PR author", rep["lines"][0])
+        self.assertEqual(fake.labels(), [])
+
+    def test_the_newest_read_wins(self):
+        fake = Fake(comments={7: [cm("reader-c", "CHANGES")]})      # a later CHANGES beats the earlier record APPROVE
+        rep, _ = self.go({"1": row(owner="owner-o")}, fake, apply=True)
+        self.assertIn("not_ready READ CHANGES by reader-c", rep["lines"][0])
+        self.assertEqual(fake.labels(), [])
+        fake = Fake(comments={7: [cm("reader-c", "CHANGES", at=AT - 10)]})      # an older CHANGES loses to the record APPROVE
+        rep, _ = self.go({"1": row(owner="owner-o")}, fake, apply=True)
+        self.assertEqual(len(fake.labels()), 1)
+        fake = Fake(comments={7: [cm("reader-c", "CHANGES", at=AT + 5), cm("reader-d", "APPROVE", at=AT + 9)]})
+        self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, apply=True)[1].labels()), 1)
+
+    def test_a_retracted_read_does_not_label(self):
+        line = "READ 7 %s RETRACTED (reader-b, test)" % HEAD[:8]
+        fake = Fake(comments={7: [cm("reader-b", line=line)]})
+        rep, _ = self.go({"1": row(owner="owner-o")}, fake, apply=True)
+        self.assertIn("retracted", rep["lines"][0])
+        self.assertEqual(fake.labels(), [])
+        fake = Fake(comments={7: [cm("reader-z", line=line)]})      # a stranger cannot retract another reader's read
+        self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, apply=True)[1].labels()), 1)
+
+    def test_a_head_that_moves_before_the_label_gets_no_label(self):
+        fake = Fake(heads={7: [HEAD, NEW]})
+        rep, _ = self.go({"1": row()}, fake, apply=True)
+        self.assertIn("not_ready head moved %s -> %s" % (HEAD[:8], NEW[:8]), rep["lines"][0])
+        self.assertEqual((fake.labels(), rep["labelled"], rep["keys"], rep["rc"]), ([], 0, set(), 0))
+        self.assertEqual([c[0] for c in fake.calls][-1], "pr.get")      # the re-read is the last call before the (absent) label
+        fake = Fake()
+        rep, _ = self.go({"1": row()}, fake, apply=True)
+        ops = [c[0] for c in fake.calls]
+        self.assertEqual(ops[-2:], ["pr.get", "issue.label.add"])      # same head: re-read, then label
+        fake = Fake(heads={7: [HEAD, NEW]})
+        self.assertIn("would label", self.go({"1": row()}, fake)[0]["lines"][0])      # dry never re-reads and never labels
+
+    def test_comments_not_read_is_not_checked_and_never_labels(self):
+        for reply in ({"status": "failed"}, {"status": "done", "detail": {"count": 3, "complete": True, "last": []}}):
+            fake = Fake(comments_reply=reply)
+            rep, _ = self.go({"1": row()}, fake, apply=True)
+            self.assertIn("not_checked issue.comments.list", rep["lines"][0])
+            self.assertEqual((fake.labels(), rep["rc"]), ([], 2))
 
     def test_no_kv_write_and_no_ledger_write(self):
         k = kvfake_merge.kvl({"1": row()})
