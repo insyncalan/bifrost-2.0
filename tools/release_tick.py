@@ -22,6 +22,7 @@ LIMIT: the live KV path is NOT CHECKED here (no NATS access in the build); the l
 import argparse
 import datetime
 import fcntl
+import io
 import json
 import os
 import re
@@ -274,6 +275,8 @@ def kv_writer(kvl, send_path, counts, tickets=None):
             if not want or not isinstance(gh, dict) or gh.get("merge_sha") != want:
                 raise RuntimeError("the merge sha of the row changed since the in-tag check, nothing written")
         counts["ttried"].setdefault(ev["tag"], set()).add(str(item["ticket"]))      # recorded (fsync) BEFORE the write: a lost reply is known on a rerun
+        gh_in = kv_ledger.field_of(got[0], "gh_state")
+        counts.setdefault("tsha", {}).setdefault(ev["tag"], {})[str(item["ticket"])] = gh_in.get("merge_sha") if isinstance(gh_in, dict) else None      # the sha this tool saw: a row Released with another sha is not ours
         counts.setdefault("cuts", {})[ev["tag"]] = counts.get("cut_macos") or "not run"      # with the intent: the filing a rerun may owe for this tag
         if counts.get("persist"):
             counts["persist"]()
@@ -346,13 +349,36 @@ def kv_writer(kvl, send_path, counts, tickets=None):
 
 
 def append_send(send_path, items):
-    """Append one item (or a list of items) as json lines to the send file and fsync."""
+    """Append one item (or a list of items) as json lines to the send file and fsync. ONE helper for every line (requests, publish, filing, alert).
+    A partial last line (a kill or a full disk in the middle of a write) is cut off first, so a fragment never stays and never glues to the next line.
+    A line that is already in the file is not written again (a kill between the append and the state save never repeats it). If the write fails, the file is cut back to its size before the write: whole lines or nothing."""
     items = items if isinstance(items, list) else [items]
-    with open(send_path, "a") as f:
-        for item in items:
-            f.write(json.dumps(item, sort_keys=True) + "\n")
-        f.flush()
-        os.fsync(f.fileno())
+    size, have = 0, set()
+    if os.path.exists(send_path):
+        with io.open(send_path, "rb") as f:
+            raw = f.read()
+        if raw and not raw.endswith(b"\n"):
+            raw = raw[:raw.rfind(b"\n") + 1]
+            os.truncate(send_path, len(raw))
+        size, have = len(raw), set(raw.decode("utf-8", "replace").split("\n"))
+    lines = []
+    for item in items:
+        j = json.dumps(item, sort_keys=True)
+        if j not in have and j not in lines:
+            lines.append(j)
+    if not lines:
+        return
+    try:
+        with open(send_path, "a") as f:
+            f.write("".join(j + "\n" for j in lines))
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        try:
+            os.truncate(send_path, size)
+        except OSError:
+            pass
+        raise
 
 
 def resend_owed(owed, send_path, decided, counts, blocked_ok=None):
@@ -422,17 +448,17 @@ def drive_live(c, tickets, checked, done, decided, write):
     return release_driver.drive_release(tickets, cut, checked, live=True, write=write, done=done, skipped=got["state"] == "skip", decided=decided)
 
 
-def save_state(path, done, moved, decided, owed=(), requests_sent=(), released_tags=None, tried=None, cuts=None):
+def save_state(path, done, moved, decided, owed=(), requests_sent=(), released_tags=None, tried=None, cuts=None, tsha=None):
     """The whole state file, written through a temp file and fsynced."""
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
-        json.dump({"tried": {t: sorted(v) for t, v in (tried or {}).items() if v}, "done": sorted(done), "moved": sorted(moved), "decided": sorted(decided), "owed": list(owed), "requests_sent": sorted(requests_sent), "released_tags": {t: sorted(v) for t, v in (released_tags or {}).items()}, "cuts": dict(cuts or {})}, f)
+        json.dump({"tried": {t: sorted(v) for t, v in (tried or {}).items() if v}, "done": sorted(done), "moved": sorted(moved), "decided": sorted(decided), "owed": list(owed), "requests_sent": sorted(requests_sent), "released_tags": {t: sorted(v) for t, v in (released_tags or {}).items()}, "cuts": dict(cuts or {}), "tsha": {g: {t: v for t, v in d.items() if t in (tried or {}).get(g, ())} for g, d in (tsha or {}).items()}}, f)
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
 
 
-def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=(), rsent=(), rtags=None, tried=None, cuts=None):
+def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=(), rsent=(), rtags=None, tried=None, cuts=None, tsha=None):
     """The cut tick on the KV rows. Without --apply SHADOW: one kvl.rows() read, writes 0. With --apply (needs --state and --send, checked by main_kv): live. -> exit code."""
     rtags = rtags or {}
     owed = dedupe_owed(owed)
@@ -459,7 +485,7 @@ def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=(), rsent=(), rtag
             except Exception as e:      # noqa: BLE001  (not gathered = NOT CHECKED, never a guess)
                 nc.append("NOT CHECKED: the in-tag check was not gathered (%s)" % type(e).__name__)
         gates = {"ubuntu": c.get("ubuntu"), "macos": c.get("macos"), "published": c.get("published")}
-        counts = {"moves": 0, "sent": 0, "requests": 0, "failed": 0, "block": 0, "owed": [], "blocked_items": [], "req_sent": set(), "send_failed": set(), "tried": set(), "rtags": {t: set(v) for t, v in rtags.items()}, "ttried": {t: set(v) for t, v in (tried or {}).items()}, "unknown_tags": set(), "moved_lost": [], "sent_keys": set(), "tickets": tickets, "cuts": dict(cuts or {}), "cut_macos": c.get("macos")}
+        counts = {"moves": 0, "sent": 0, "requests": 0, "failed": 0, "block": 0, "owed": [], "blocked_items": [], "req_sent": set(), "send_failed": set(), "tried": set(), "rtags": {t: set(v) for t, v in rtags.items()}, "ttried": {t: set(v) for t, v in (tried or {}).items()}, "unknown_tags": set(), "moved_lost": [], "sent_keys": set(), "tickets": tickets, "cuts": dict(cuts or {}), "cut_macos": c.get("macos"), "tsha": {g: dict(d) for g, d in (tsha or {}).items()}}
         owed_left = []
         if a.apply:
             decided, rsent = set(decided), set(rsent)
@@ -470,12 +496,23 @@ def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=(), rsent=(), rtag
                 dd = decided | counts["sent_keys"]
                 rs = rsent | {("request", t, g) for t, g in counts["req_sent"]}
                 ow = [x for x in dedupe_owed(list(owed) + counts["owed"] + counts["blocked_items"]) if owed_key(x) not in dd | rs]
-                save_state(a.state, done, moved | set(counts["moved_lost"]), dd, ow, rs, counts["rtags"], counts["ttried"], counts["cuts"])
+                save_state(a.state, done, moved | set(counts["moved_lost"]), dd, ow, rs, counts["rtags"], counts["ttried"], counts["cuts"], counts["tsha"])
             counts["persist"] = snapshot
+            untried = set()
+            if c.get("published") is True and c.get("skipped") is not True and isinstance(c.get("tag"), str):      # the cut file proves the publish is done: recorded and saved FIRST, so a kill later in this run never lets a later tag ask for it again
+                decided.add(("publish", c["tag"]))
+                if c.get("macos") == "pass":
+                    decided.add(("filing", c["tag"]))
+                snapshot()
             for tg, ts in counts["ttried"].items():
                 for t in sorted(ts):
                     stg = (tickets.get(str(t)) or {}).get("stage")
-                    if stg == 6:      # a tried move whose row is now Released: this tool wrote it (killed or reply lost last run)
+                    seen_sha = counts["tsha"].get(tg, {}).get(str(t))
+                    if stg == 6 and seen_sha is not None and (tickets.get(str(t)) or {}).get("merge_sha") != seen_sha:      # Released with ANOTHER sha than this tool saw: not ours, no publish, no requests
+                        ts.discard(t)
+                        untried.add(tg)
+                        nc.append("NOT CHECKED: ticket %s: released with another merge sha than this tool saw, not by this tool: no publish, no requests for it" % t)
+                    elif stg == 6:      # a tried move whose row is now Released: this tool wrote it (killed or reply lost last run)
                         counts["rtags"].setdefault(tg, set()).add(str(t))
                         counts["moved_lost"].append((str(t), tg, "applied, reply lost"))
                         ts.discard(t)
@@ -489,6 +526,10 @@ def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=(), rsent=(), rtag
                         owed = dedupe_owed(list(owed) + [{**x, "blocked": True} for x in new])
                     elif stg is not None:      # a readable row that is not Released: the move did not land, it is not tried any more (a later foreign release is never ours)
                         ts.discard(t)
+                        untried.add(tg)
+            for tg in untried:      # a tag whose every tried row proved not released has no ticket: its kept publish and filing are cleared, never held for ever
+                if not counts["rtags"].get(tg) and not counts["ttried"].get(tg):
+                    owed = [x for x in owed if not (x.get("kind") in ("publish", "filing") and x.get("tag") == tg and x.get("blocked"))]
             tag = c.get("tag")
             counts["block"] = len(nc)      # the first read had not-checked lines: no publish or filing is sent this run, they are kept owed as blocked
             owed_left, dall, more = resend_owed(owed, a.send, decided | rsent, counts)
@@ -571,7 +612,7 @@ def main_kv_cut(a, out, git, done, decided=(), moved=(), owed=(), rsent=(), rtag
         kvl.close()
     if a.apply:
         try:
-            save_state(a.state, done, moved, decided, owed_left, rsent, counts["rtags"], counts["ttried"], counts["cuts"])
+            save_state(a.state, done, moved, decided, owed_left, rsent, counts["rtags"], counts["ttried"], counts["cuts"], counts["tsha"])
         except OSError:
             nc.append("NOT CHECKED: the --state file was not written: a rerun may repeat the send file items")
     elif not a.state:
@@ -616,7 +657,7 @@ def main_kv(a, out, git):
         out("NOT CHECKED: no --cut file (and no --published file): the cut and the published tag are not in the KV, nothing evaluated")
         return 2
     done = moved = decided = set()
-    owed, rsent, rtags, tried, cuts = [], set(), {}, {}, {}
+    owed, rsent, rtags, tried, cuts, tsha = [], set(), {}, {}, {}, {}
     pub = None
     try:
         if a.state and os.path.isfile(a.state):
@@ -631,11 +672,12 @@ def main_kv(a, out, git):
             rtags = {str(t): {str(x) for x in v} for t, v in (st.get("released_tags") or {}).items()}
             tried = {str(t): {str(x) for x in v} for t, v in (st.get("tried") or {}).items()}
             cuts = {str(t): str(v) for t, v in (st.get("cuts") or {}).items()}
+            tsha = {str(g): {str(t): v for t, v in d.items()} for g, d in (st.get("tsha") or {}).items()}
     except (OSError, ValueError, TypeError):
         out("release_tick not_checked (the state file is not readable)")
         return 2
     if a.cut:
-        return main_kv_cut(a, out, git, done, decided, moved, owed, rsent, rtags, tried, cuts)
+        return main_kv_cut(a, out, git, done, decided, moved, owed, rsent, rtags, tried, cuts, tsha)
     if a.published:
         try:
             with open(a.published) as f:

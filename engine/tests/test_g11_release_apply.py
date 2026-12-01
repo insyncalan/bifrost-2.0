@@ -1048,10 +1048,130 @@ class Decides(Base):
             for applied in ((False, True) if full[k - 1] == "write" else (False,)):
                 run(k, applied)
                 got = tally()
-                window = full[k - 1] == "save" and k > 1 and full[k - 2] == "append"      # the one allowed double: between an fsynced append and the state write that records it
                 for key, w in want.items():
-                    self.assertTrue(got[key] == w or (window and got[key] == w + (3 if isinstance(key, tuple) else 1)), (k, applied, full[k - 1], key, got))
+                    self.assertEqual(got[key], w, (k, applied, full[k - 1], key, got))      # no allowed double: a line already in the send file is never written again
                 self.assertEqual(self.stages(), {"1": 8, "2": 8}, (k, applied))
+
+    def test_a_kill_between_an_append_and_the_state_save_never_repeats_a_line(self):
+        for kind in ("publish", "request", "filing"):
+            for f in (self.state, self.send):
+                if os.path.exists(f):
+                    os.remove(f)
+            self.kvl({"1": row(7)})
+            cut = self.cut(macos="fail")
+            with self.kill_on_append(kind, after=True):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.apply(cut=cut)
+            self.rerun_until_stable(cut=cut)
+            got = (self.count("publish"), self.count("request", "1"), self.count("filing"))
+            self.assertEqual(got, (1, 3, 1), (kind, got))
+
+    def test_a_kill_after_the_alert_line_is_written_does_not_send_the_alert_again(self):
+        self.kvl({"1": row(7)})
+        cut = self.cut(ubuntu="fail")
+        with self.kill_on_append("alert", after=True):
+            with self.assertRaises(KeyboardInterrupt):
+                self.apply(cut=cut)
+        self.assertEqual(self.count("alert"), 1)
+        self.rerun_until_stable(cut=cut)
+        self.assertEqual(self.count("alert"), 1)
+
+    def test_a_disk_full_in_the_middle_of_a_line_leaves_no_fragment_and_the_publish_is_sent_once_later(self):
+        import errno
+        self.kvl({"1": row(7)})
+        real_open, send = open, self.send
+
+        class Half:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self.f.close()
+
+            def write(self, data):
+                if '"kind": "publish"' in data:
+                    self.f.write(data[:len(data) // 2])
+                    self.f.flush()
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                return self.f.write(data)
+
+            def __getattr__(self, name):
+                return getattr(self.f, name)
+
+        def fake_open(path, mode="r", *a, **k):
+            f = real_open(path, mode, *a, **k)
+            return Half(f) if path == send and mode == "a" else f
+        with mock.patch.object(rt, "open", fake_open, create=True):
+            rc, out, err = self.apply()
+        self.assertEqual(rc, 2)
+        with open(self.send) as f:
+            text = f.read()
+        self.assertTrue(text.endswith("\n"), text)
+        self.assertEqual([json.loads(x)["kind"] for x in text.splitlines()], ["request"] * 3)
+        self.rerun_until_stable()
+        with open(self.send) as f:
+            self.assertEqual([json.loads(x)["kind"] for x in f.read().splitlines()].count("publish"), 1)
+        with open(self.state) as f:
+            self.assertEqual(json.load(f)["owed"], [])
+
+    def test_a_fragment_already_in_the_send_file_is_cut_off_before_the_next_line(self):
+        with open(self.send, "w") as f:
+            f.write(json.dumps({"kind": "publish", "tag": "v0.0.1"}) + '\n{"kind": "publ')
+        rt.append_send(self.send, [{"kind": "publish", "tag": TAG}])
+        with open(self.send) as f:
+            self.assertEqual([json.loads(x)["tag"] for x in f.read().splitlines()], ["v0.0.1", TAG])
+
+    def test_a_row_released_with_another_sha_than_this_tool_saw_is_not_ours(self):
+        self.kvl({"1": row(7)})
+        self.kill_at_key("1", False)
+        with self.assertRaises(KeyboardInterrupt):
+            self.apply()
+        self.bucket.rows["1"] = row(8, sha=SHA2)      # released by someone else, with another merge sha
+        self.rerun_until_stable()
+        self.assertEqual((self.count("publish"), self.count("request", "1")), (0, 0))
+        with open(self.state) as f:
+            st = json.load(f)
+        self.assertEqual((st["tried"], st["owed"]), ({}, []))
+
+    def test_a_later_tag_never_asks_the_publish_of_a_cut_already_published(self):
+        self.kvl({"1": row(7)})
+        self.kill_at_key("1", True)
+        with self.assertRaises(KeyboardInterrupt):
+            self.apply(cut=self.cut(published=True))      # the cut file says the publish is done; the process is killed after the move
+        self.bucket.rows["2"] = row(7, sha=SHA2)
+        self.rerun_until_stable(cut=self.cut(tag="v2.0.2"))
+        self.assertEqual([k[3] for k in self.kinds() if k[0] == "publish"], ["v2.0.2"])
+        self.assertEqual(self.count("request", "1"), 3)
+
+    def test_an_owed_publish_of_a_tag_whose_rows_proved_not_released_is_cleared_not_held_for_ever(self):
+        kvl = self.kvl({"1": row(7)})
+
+        async def write(b, key, new, **kw):
+            raise TimeoutError("lost, nothing written")
+        self.guard.write = write
+        real, calls = kvl.get, []
+
+        def get(t):
+            calls.append(t)
+            if len(calls) >= 3:
+                raise kv_ledger.NotChecked("NOT CHECKED: read of ticket 1 failed: X")
+            return real(t)
+        with mock.patch.object(kvl, "get", get):
+            self.apply()
+        with open(self.state) as f:
+            self.assertIn("publish", [x["kind"] for x in json.load(f)["owed"]])
+        self.bucket.rows["1"] = row(3)
+        rcs = []
+        for _ in range(2):
+            self.reopen()
+            rcs.append(self.apply(Git(notin=[SHA1]))[0])
+        self.assertLessEqual(max(rcs), 1, rcs)
+        with open(self.state) as f:
+            self.assertEqual(json.load(f)["owed"], [])
+        self.assertEqual(self.kinds(), [])
 
     def test_move_with_if_rev_refuses_a_changed_revision(self):
         kvl = self.kvl({"1": row(7)})
