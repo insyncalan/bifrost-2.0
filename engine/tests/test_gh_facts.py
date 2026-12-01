@@ -204,6 +204,16 @@ class RealLayout(unittest.TestCase):
         f = gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, cm, AT)
         self.assertEqual((len(f["reads"]), f["approvals"]["read_approve_head"]), (1, "APPROVE"))
 
+    def test_a_retracted_line_of_this_pr_is_kept_whole_and_other_prs_or_talk_are_not(self):
+        cm = copy.deepcopy(REAL_COMMENTS)
+        last = cm["detail"]["last"]
+        keep = dict(last[0], body="READ 2722 %s RETRACTED (reader1, took it back)" % REAL_H[:8])
+        last[0] = keep
+        last[1] = dict(last[1], body="READ 2723 %s RETRACTED (reader1)" % REAL_H[:8])
+        last[2] = dict(last[2], body="just talk RETRACTED")
+        f = gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, cm, AT)
+        self.assertEqual(f["reads"], [keep])
+
 
 class Contradiction(unittest.TestCase):
     """row 1881 rework 2: real flags say complete AND a next/truncated marker is set = NOT CHECKED; sha of the checks must be the PR head; bare [] is no proof."""
