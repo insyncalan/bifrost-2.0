@@ -315,6 +315,68 @@ class Pins(unittest.TestCase):
             self.assertIs(r.live.ad.write_body("7", new, expected_sha=sha), False, st)
 
 
+class Reads(unittest.TestCase):
+    """The two fresh_body reads: a non-text or failed read is NOT CHECKED (no send before, no restamp after)."""
+
+    NEW = BROKEN.replace("Size : m", "Size: M")
+
+    def _reader(self, r, first, second):
+        n = []
+
+        def rd(t):
+            n.append(t)
+            v = first if len(n) == 1 else second
+            if isinstance(v, Exception):
+                raise v
+            return BROKEN if v == "TEXT" else v
+        r.live.ad.fresh_body = rd
+
+    def test_second_read_not_text_or_failing_is_not_written(self):
+        for bad in (None, 5, {"body": "x"}, ["x"], RuntimeError("read failed")):
+            r = Rig(BROKEN)
+            self._reader(r, "TEXT", bad)
+            self.assertIs(r.live.ad.write_body("7", self.NEW, expected_sha=live.body_sha(BROKEN)), False, repr(bad))
+            self.assertEqual(r.live.ad.write_reason, "not_checked")
+            r = Rig(BROKEN)
+            self._reader(r, "TEXT", bad)
+            with clean_env():
+                rep = r.drive({"7": r.tk(BROKEN, stamp="none")})
+            self.assertEqual(r.items.b.d["7"][0]["ready_hash"], "old", repr(bad))
+            self.assertEqual(len(r.sent), 1)
+
+    def test_first_read_not_text_or_failing_sends_nothing(self):
+        for bad in (None, 5, {"body": BROKEN}, b"bytes", RuntimeError("read failed")):
+            r = Rig(BROKEN)
+            self._reader(r, bad, "TEXT")
+            self.assertIs(r.live.ad.write_body("7", self.NEW, expected_sha=live.body_sha(BROKEN)), False, repr(bad))
+            self.assertEqual(r.dume.calls, [], repr(bad))
+            r = Rig(BROKEN)
+            self._reader(r, bad, "TEXT")
+            with clean_env():
+                rep = r.drive({"7": r.tk(BROKEN, stamp="none")})
+            self.assertEqual((r.dume.calls, rep["fixes"][0]["state"], len(r.sent)), ([], "not_checked", 1), repr(bad))
+
+    def test_fresh_body_returning_the_whole_reply_is_not_checked(self):
+        r = Rig(BROKEN)
+        r.live.ad.fresh_body = lambda t: {"_data": {"7": {"body": BROKEN, "body_sha": live.body_sha(BROKEN)}}}
+        with clean_env():
+            rep = r.drive({"7": r.tk(BROKEN, stamp="none")})
+        self.assertEqual((r.dume.calls, rep["fixes"][0]["state"], len(r.sent)), ([], "not_checked", 1))
+
+
+class Crlf(unittest.TestCase):
+    def test_crlf_body_is_sent_as_lf_and_history_keeps_lf(self):
+        crlf = BROKEN.replace("\n", "\r\n")
+        r = Rig(crlf)
+        with clean_env():
+            r.drive({"7": r.tk(crlf, stamp="none")})
+        self.assertEqual(len(r.dume.calls), 1)
+        sent = r.dume.calls[0][1]["body"]
+        self.assertNotIn("\r", sent)
+        self.assertEqual(sent, GOOD)                       # the independent expected text: the LF template body
+        self.assertEqual(r.hist.b.d["history.7.%s" % live.body_sha(BROKEN)][0]["body"], BROKEN)      # the LF form of the old body
+
+
 class Resume(unittest.TestCase):
     def _after_failed_restamp(self):
         r = Rig(BROKEN)
