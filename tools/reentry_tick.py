@@ -40,9 +40,19 @@ def stops_of_rows(rows):
     return out, [BAD_STOP % t for t in sorted(set(bad), key=str)]
 
 
+def claim_lead(f):
+    """The one claim owner of a ticket's entry facts (claim.owners, as entry_check reads it), else None (not read, several owners, blank)."""
+    c = f.get("claim") if isinstance(f, dict) else None
+    o = c.get("owners") if isinstance(c, dict) else None
+    if isinstance(o, list) and len(set(map(str, o))) == 1 and all(isinstance(x, str) for x in o) and o[0].strip():
+        return o[0]
+    return None
+
+
 def plan(rows, queue, facts, lead, have, limit, failed=()):
     """PURE (rows = {ticket: KV row dict}; nothing is read or put here). failed = the NOT CHECKED lines of the keys that could not be read."""
     st, nc = stops_of_rows(rows)
+    st = [(t, at, claim_lead((facts or {}).get(t))) for t, at in st]
     nc = nc + list(failed)
     q = pickup.reentry_queue(st, [str(t) for t in queue])
     not_ready = {}
@@ -65,9 +75,9 @@ def plan(rows, queue, facts, lead, have, limit, failed=()):
         if not isinstance(f, dict):
             raise LookupError("no entry facts")
         return entry_check.entry_check(f)
-    got = pickup.pickup_plan({lead: have}, [lead], q, limit, ok)
-    return {"dry": True, "lead": lead, "stopped": [t for t, _ in st], "queue": q,
-            "enter": [{"lead": l, "ticket": t, "re_entry": t in {s for s, _ in st}} for l, t in got["entries"]],
+    got = pickup.pickup_plan({lead: have}, [lead], q, limit, ok, {t: ld for t, _, ld in st})
+    return {"dry": True, "lead": lead, "stopped": [t for t, _, _ in st], "queue": q,
+            "enter": [{"lead": l, "ticket": t, "re_entry": t in {s[0] for s in st}} for l, t in got["entries"]],
             "skipped": [{"ticket": t, "why": c or ["entry check failed"]} for t, c in got["skipped"]],
             "shortfall": [{"lead": l, "have": h, "short": s, "why": w} for l, h, s, w in got["shortfall"]],
             "not_checked": nc}

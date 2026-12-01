@@ -9,8 +9,14 @@ A ticket enters once per sweep, for one lead only. A lead at or over the limit g
 NC = "not checked"
 
 
-def pickup_plan(ledger_state, leads, queue, limit=10, entry_ok=None):
+def _lead_name(lead):
+    return NC + ": the claim lead was not read" if lead is None else "a stopped ticket re-enters only for its claim lead " + str(lead)
+
+
+def pickup_plan(ledger_state, leads, queue, limit=10, entry_ok=None, stopped_leads=None):
+    """stopped_leads (optional) {stopped ticket: claim lead or None}: a ticket in it is stopped and is entered only for its claim lead (exact text); None = not checked. Without it nothing changes."""
     entries, shortfall, skipped, used = [], [], [], set()
+    sl = stopped_leads if isinstance(stopped_leads, dict) else {}
     seen_skip = set()
     state = ledger_state if isinstance(ledger_state, dict) else {}
     for lead in leads:
@@ -33,24 +39,31 @@ def pickup_plan(ledger_state, leads, queue, limit=10, entry_ok=None):
                 codes = [] if passed else [str(f.get("check")) for f in (r.get("failing") or []) if isinstance(f, dict)] if isinstance(r, dict) else []
             except Exception as e:     # a check that could not run is a skip, never an entry
                 passed, codes = False, [NC + ": " + type(e).__name__]
+            if t in sl and lead != sl[t]:
+                passed, codes = False, codes + [_lead_name(sl[t])]
             if not passed:
                 if t not in seen_skip:
                     seen_skip.add(t)
                     skipped.append((t, codes))
                 continue
             used.add(t)
+            skipped[:] = [x for x in skipped if x[0] != t]
             entries.append((lead, t))
             got += 1
         if got < need:
             shortfall.append((lead, have, need - got, "no enterable ticket in the queue" if queue else "the queue is empty"))
+    for t in queue:     # a stopped ticket whose own lead was never asked (full, count not read) is still listed, once, naming that lead
+        if t in sl and t not in used and t not in seen_skip:
+            seen_skip.add(t)
+            skipped.append((t, [_lead_name(sl[t])]))
     return {"entries": entries, "shortfall": shortfall, "skipped": skipped}
 
 
 def reentry_queue(stopped, queue):
     """Row 1812 (plan C12): the pickup queue with the stopped tickets of one lead first, oldest stop first, then the Ready queue (a ticket in both appears once, at its stopped place).
-    stopped: [(ticket, time of BUILD_STOPPED)] as red_marker.stopped_tickets gives it. Pure; pickup_plan then enters each one whose own entry check passes and skips the rest with their
+    stopped: [(ticket, time of BUILD_STOPPED)] or [(ticket, time, claim lead)] (the lead is not used here; the caller builds pickup_plan's stopped_leads from it) as red_marker.stopped_tickets gives it. Pure; pickup_plan then enters each one whose own entry check passes and skips the rest with their
     failing check names, so a stopped ticket is never forced and back_move stays for operator repair only. The limit and the entry facts are not touched here."""
-    first = [t for t, _ in sorted(stopped, key=lambda kv: (kv[1], kv[0]))]
+    first = [e[0] for e in sorted(stopped, key=lambda kv: (kv[1], kv[0]))]
     return first + [t for t in queue if t not in set(first)]
 
 
