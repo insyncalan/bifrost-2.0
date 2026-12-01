@@ -87,15 +87,16 @@ def _drive(items, live, write, done):
                 rep["hand_not_checked"] += 1
             continue
         key = (ticket, ev["sha"])
-        if key in seen:
-            continue                                                  # written already: 0 writes
+        if key in seen or marker_recorded(seen, ticket, *env_identity(env)):
+            continue                                                  # written already (by merge sha, or by the row's merge_event marker): 0 writes
         if live is True:
             try:
-                write(env)
+                out = write(env)
             except Exception as e:                                    # not added to done: the next sweep takes it again
                 rep["not_checked"].append({"ticket": ticket, "why": "the event was not written: %s: %s" % (type(e).__name__, e)})
                 continue
-            rep["writes"] += 1
+            if not (isinstance(out, dict) and out.get("applied") is False):       # a writer that says applied=False (the KV row is merged already) wrote nothing
+                rep["writes"] += 1
         seen.add(key)
         rep["events"].append(env)
         rep["checked"].append(key)
@@ -193,7 +194,7 @@ def drive_external_merges(rows, facts_of, stage_of, live=False, write=None, done
 
 
 def ledger_writer(con, now=1):
-    """The live writer: one ledger.submit; a rejected envelope raises, so it is listed as not checked and retried (not in done)."""
+    """TEST ONLY since the KV order (no shadow): no live path and not drift_daily --apply calls it; the live writer is kv_writer. One ledger.submit; a rejected envelope raises, so it is listed as not checked and retried (not in done)."""
     def write(env):
         out = ledger.submit(con, env, now)
         if out["status"] == "rejected":
@@ -207,6 +208,116 @@ def ledger_stage_of(con):
         r = con.execute("SELECT stage, sub_state FROM ticket_state WHERE ticket = ?", (str(ticket),)).fetchone()
         return "none" if r is None else "4R" if r["sub_state"] == "Rework" else str(r["stage"])
     return stage
+
+
+# ---- the KV writer (no shadow: a merge is written to the KV, not to sqlite)
+
+MERGE_STEP = "merged"      # engine 5; plan_move writes KV 7 on a numbering-1 row and refuses a numbering-2 row (row 1878: waits for the stage 7 gate piece)
+
+
+def merge_allowed(rules, stage, hand):
+    """PURE. True when the transition table has a MERGED row to 5 from engine `stage` (T26 from 4; T27 from 1, 2, 3 only for a hand merge)."""
+    return any(r["event"] == "MERGED" and r["to"] == "5" and str(stage) in r["from"] and (not r["effect"].get("outside_pipeline") or hand) for r in rules["rows"])
+
+
+def _merged_at(ts):
+    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).isoformat().replace("+00:00", "Z") if _int(ts) and ts > 0 else None
+
+
+def env_identity(env):
+    """PURE. (pr, merged_at, sha) of a merge envelope: what kv_plan writes into the row's merge_event marker and what a marker is compared with."""
+    ev = env["event"]
+    f = ev.get("gh_state_facts") or {"pr": ev.get("pr"), "merged_at": _merged_at(env.get("ts"))}
+    pr = f.get("pr") if _int(f.get("pr")) else ev.get("pr")
+    return (pr if _int(pr) else None, f.get("merged_at") if _text(f.get("merged_at")) else None, ev.get("sha") if _text(ev.get("sha")) else None)
+
+
+def marker_of(row):
+    """PURE. (pr, merged_at, sha) of the row's top-level merge_event marker, or None when the row has none (or it is not an object)."""
+    m = row.get("merge_event") if isinstance(row, dict) else None
+    if not isinstance(m, dict):
+        return None
+    pr, at, sha = m.get("pr"), m.get("merged_at"), m.get("sha")
+    return (pr if _int(pr) else None, at if _text(at) else None, sha if _text(sha) else None)
+
+
+def same_identity(a, b):
+    """PURE. Two (pr, merged_at, sha): pr and merged_at equal; the sha too when both carry one (a missing sha on either side is no mismatch)."""
+    return a[0] == b[0] and a[1] == b[1] and (a[2] is None or b[2] is None or a[2] == b[2])
+
+
+def marker_recorded(done, ticket, pr, merged_at, sha):
+    """PURE. True when `done` holds a marker entry (ticket, pr, merged_at, sha) of kv_done with this identity (any stage of the row)."""
+    return any(len(d) == 4 and d[0] == str(ticket) and same_identity(d[1:], (pr, merged_at, sha)) for d in done)
+
+
+def kv_plan(row, env, rules):
+    """PURE. (the row to write or None = no-op, [notes]). Raises kv_ledger.NotChecked for a refusal: no row, stage outside the rules, a stage the table cannot take to 5, numbering 2, a pr that is not the row's."""
+    from . import gh_state_writer, kv_ledger
+    t = env["ticket"]
+    st = kv_ledger.row_engine_stage(row, t)[0]
+    if st is None:
+        raise kv_ledger.NotChecked("ticket %s has no row in the KV" % t)
+    if st in (5, 6):
+        return None, []                                           # merged already: idempotent, same PR or not
+    ev = env["event"]
+    ident = env_identity(env)
+    mk = marker_of(row)
+    if mk is not None and same_identity(mk, ident):
+        return None, ["already recorded: no change"]              # a row sent back after this very merge (the marker is never cleared): the old event is not written again
+    if not merge_allowed(rules, st, ev.get("hand_merge") is True):
+        raise kv_ledger.NotChecked("ticket %s: the transition table has no MERGED row from engine stage %s%s" % (t, st, " for a queued merge" if st in (1, 2, 3) else ""))
+    mv = kv_ledger.plan_move(row, t, MERGE_STEP)                  # numbering 2: NotChecked, kept
+    new = mv["new"]
+    facts = ev.get("gh_state_facts") or {"pr": ev.get("pr"), "merged_at": _merged_at(env.get("ts")), "merge_sha": ev.get("sha")}
+    gp = gh_state_writer.plan(new, facts)
+    if gp["refused"]:
+        raise kv_ledger.NotChecked("ticket %s: %s" % (t, "; ".join(gp["notes"])))
+    out = gp["new"] if gp["changed"] else new
+    return dict(out, merge_event={"pr": ident[0], "merged_at": ident[1], "sha": ident[2]}), gp["notes"]      # the marker: one top-level key, written with the move, never cleared (a rework merge replaces it)
+
+
+def kv_writer(kvl, by="merge-event", cmd="merge-event", rules=None):
+    """The live writer: ONE compare-and-set write through kvl.guard.write (the row's revision read with kvl.get), the stage move and the gh_state facts in one row. Returns {"applied": bool, "rev", "notes"}; a refusal raises (listed by _drive, retried)."""
+    rules = rules if rules is not None else back_move.load_rules()
+
+    def write(env):
+        got = kvl.get(env["ticket"])
+        row, rev = got if got else (None, None)
+        new, notes = kv_plan(row, env, rules)
+        if new is None:
+            return {"applied": False, "rev": None, "notes": notes}
+        r = kvl._run(kvl.guard.write(kvl.b, str(env["ticket"]), new, by=by, cmd=cmd, mode="update", last=rev, old=row, reason="merge of PR %s (%s)" % (env["event"].get("pr"), env["event"].get("sha")), log_path=kvl.log_path))
+        return {"applied": True, "rev": r, "notes": notes}
+    return write
+
+
+def kv_done(rows):
+    """PURE. Hand it back as `done`: {(ticket, merge_sha)} of the KV rows at engine 5/6 with a gh_state.merge_sha, PLUS (ticket, pr, merged_at, sha) of every row's merge_event marker at ANY stage (the marker is additive: a row sent back for rework keeps it; see marker_recorded)."""
+    from . import kv_ledger
+    out = set()
+    for t, r in rows.items():
+        mk = marker_of(r)
+        if mk is not None:
+            out.add((str(t),) + mk)
+        try:
+            st = kv_ledger.row_engine_stage(r, t)[0]
+        except kv_ledger.NotChecked:
+            continue
+        g = r.get("gh_state") if isinstance(r, dict) else None
+        if st in (5, 6) and isinstance(g, dict) and _text(g.get("merge_sha")):
+            out.add((str(t), g["merge_sha"]))
+    return out
+
+
+def kv_merge_tick(kvl, col_events, shadow=False, write=None, facts_of=None):
+    """The live tick call: collector events -> drive_collector_merges with live=True and the KV writer. shadow=True is the test hook only (nothing written). `write` replaces the default kv_writer(kvl) (tests). done = what the KV rows already carry."""
+    done = kv_done(kvl.rows()) if kvl is not None else set()
+    w = write if write is not None else (kv_writer(kvl) if kvl is not None else None)
+    rep = drive_collector_merges(col_events, live=shadow is not True, write=w, done=done, facts_of=facts_of)
+    if kvl is not None and hasattr(kvl, "failed_lines"):
+        rep["not_checked"] = [{"ticket": None, "why": x} for x in kvl.failed_lines()] + rep["not_checked"]
+    return rep
 
 
 # ---- stage 2: read the collector's MERGED event (collector._ev shape), then drive_merge_events

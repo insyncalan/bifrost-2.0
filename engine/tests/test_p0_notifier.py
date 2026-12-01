@@ -400,7 +400,7 @@ class Fix1792Reader(Base):
     def test_cut_alert_digest_shows_the_error(self):
         with tempfile.TemporaryDirectory() as d:
             self._alert(d, 1, "ERR-ONE")
-            con = db.migrate(db.connect(os.path.join(d, "notifier.db")))
+            con = notifier.open_outbox(os.path.join(d, "notifier.db"))
             ds = Sender()
             notifier.digest(con, NOW + 7200, ds)
             con.close()

@@ -9,9 +9,41 @@ import hashlib
 import json
 from zoneinfo import ZoneInfo
 
-from . import ledger
+from . import db, ledger
 
 ESCALATE_TO = ("Jarvis", "Wanda")
+
+# The notifier's own file holds the outbox and nothing else: the same columns, checks and index as migration 0002.
+_OUTBOX_DDL = """
+CREATE TABLE IF NOT EXISTS outbox (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket      TEXT    NOT NULL,
+  kind        TEXT    NOT NULL,
+  payload     TEXT    NOT NULL CHECK (json_valid(payload)),
+  idem_key    TEXT    NOT NULL UNIQUE,
+  status      TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'failed')),
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  created_ts  INTEGER NOT NULL,
+  updated_ts  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS outbox_status ON outbox (status, id);
+"""
+
+
+def open_outbox(path):
+    """Open (or make) the notifier file with the outbox table only; safe to call again. A file made earlier by the full migrations keeps its extra empty tables and works the same."""
+    con = db.connect(path)
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        for stmt in _OUTBOX_DDL.split(";"):
+            if stmt.strip():
+                con.execute(stmt)
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        con.close()
+        raise
+    return con
 
 
 def _day(now):

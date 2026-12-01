@@ -25,7 +25,7 @@ BASE = f"{STATE}/keeper-cron-7"
 
 class FakeFs:
     def __init__(self, files=None):
-        self.files, self.writes = dict(files or {}), []
+        self.files, self.writes, self.appends, self.replaces = dict(files or {}), [], [], []
 
     def exists(self, p): return p in self.files
     def read(self, p): return self.files[p]
@@ -37,6 +37,24 @@ class FakeFs:
             raise PermissionError(p)
         self.files[p] = t
         self.writes.append(p)
+
+
+    def append(self, p, t):
+        if not p.startswith(STATE + "/"):
+            raise PermissionError(p)
+        self.files[p] = self.files.get(p, "") + t
+        self.appends.append(p)
+
+    def rename(self, a, b):
+        if b in self.files or a not in self.files or not (a.startswith(STATE + "/") and b.startswith(STATE + "/")):
+            raise PermissionError(a)
+        self.files[b] = self.files.pop(a)
+
+    def replace(self, p, t):
+        if p not in self.files or not p.startswith(STATE + "/"):
+            raise PermissionError(p)
+        self.files[p] = t
+        self.replaces.append(p)
 
 
 class FakeRunner:
@@ -144,11 +162,13 @@ class Adapters(unittest.TestCase):
         self.assertEqual(fs.writes, [])
 
     def test_go_and_rollback_still_exit_2_and_run_nothing(self):
-        for argv in (["--go", "Alan: go"] + RUN, ["--rollback", "--go", "x"], ["--go", "Alan: go"]):
+        # the old intent kept: --go and --rollback without what they need still exit 2 and run nothing (now: --kv is needed, --db refused, --ts and --expect needed)
+        for argv in (["--go", "Alan: go"] + RUN, ["--go", "Alan: go", "--db", "x.sqlite"] + RUN, ["--go", "Alan: go", "--kv", "--db", "x.sqlite"] + RUN, ["--rollback", "--go", "x"],
+                     ["--rollback", "--go", "x", "--ts", "7"], ["--rollback", "--go", "x", "--ts", "7", "--db", "x.sqlite"], ["--go", "Alan: go"], ["--go", "Alan: go", "--expect", "5"], ["--go", "  ", "--kv"] + RUN, ["--rollback", "--ts", "7"]):
             rc, out, r, f = cli(argv)
-            self.assertEqual(rc, 2)
-            self.assertEqual(r.calls, [])
-            self.assertEqual(f.writes, [])
+            self.assertEqual(rc, 2, argv)
+            self.assertEqual(r.calls, [], argv)
+            self.assertEqual(f.writes, [], argv)
         self.assertEqual(cli(["--run"])[0], 2)  # no --expect/--ts
 
     def test_real_fs_write_new_never_overwrites_an_existing_file(self):
@@ -186,9 +206,17 @@ class Adapters(unittest.TestCase):
         self.assertEqual(cli(RUN, cron=(1, ""))[0], 2)
 
     def test_e_to_i_not_built(self):
+        # old intent kept (steps E to I cannot act without --go); the adapters ARE built now, so the pin is: without allow_apply nothing past D acts
         env, r, f = make()
-        with self.assertRaises(NotImplementedError):
-            env.ps_keeper()
+        with self.assertRaises(PermissionError):
+            env.cutover(["rows.json", "--ts", "1", "--apply"])
+        with self.assertRaises(PermissionError):
+            env.cutover_kv(["rows.json", "--ts", "1", "--kv", "--apply"])
+        self.assertEqual(env.move_test_ticket(), {"not_checked": "no test ticket given"})
+        env.test_ticket = "9001"
+        self.assertEqual(env.move_test_ticket(), {"not_checked": "moving the test ticket needs --go"})
+        self.assertEqual(env.stop_board_writes()["status"], "not_checked")  # the default crontab has no board line
+        self.assertEqual((f.writes, r.calls), ([], [(["crontab", "-l"], None)]))
 
 
 if __name__ == "__main__":

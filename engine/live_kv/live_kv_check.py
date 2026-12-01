@@ -31,15 +31,24 @@ def check_pickup(kvl, tickets, quote="live_kv_check", head=None, inputs=None):
     return out
 
 
-def stage_table(rows):
-    """Pure. {ticket: row} -> sorted list of (KV stage, engine stage or None, provisional, count) over the rows with an int stage."""
+def stage_table_n(rows):
+    """Pure. {ticket: row} -> sorted list of (KV stage, engine stage or None, provisional, numbering, count) over the rows with an int stage; numbering is 1 (old numbers, `stage_numbering` absent or 1), 2 (new numbers) or None (an unknown numbering: NOT CHECKED)."""
     c = {}
     for r in rows.values():
         s = r.get("stage") if isinstance(r, dict) else None
         if not isinstance(s, int) or isinstance(s, bool):
             continue
         e, prov = kv_ledger.engine_view(r)
-        c[(s, e, prov)] = c.get((s, e, prov), 0) + 1
+        k = (s, e, prov, kv_ledger.numbering_of(r))
+        c[k] = c.get(k, 0) + 1
+    return [k + (n,) for k, n in sorted(c.items(), key=lambda x: (x[0][0], -1 if x[0][1] is None else x[0][1], x[0][2], str(x[0][3])))]
+
+
+def stage_table(rows):
+    """Pure. {ticket: row} -> sorted list of (KV stage, engine stage or None, provisional, count) over the rows with an int stage (the numbering is stage_table_n's)."""
+    c = {}
+    for s, e, p, _n, k in stage_table_n(rows):
+        c[(s, e, p)] = c.get((s, e, p), 0) + k
     return [(s, e, p, n) for (s, e, p), n in sorted(c.items(), key=lambda x: (x[0][0], -1 if x[0][1] is None else x[0][1], x[0][2]))]
 
 
@@ -58,8 +67,9 @@ def missing_r2(rows):
 def summary_lines(rows):
     """Pure. The printed summary of the rows."""
     L = ["rows: %d" % len(rows), "KV stage -> engine view (engine stage, provisional):"]
-    for s, e, p, n in stage_table(rows):
-        L.append("  KV %d (%s) -> %s%s: %d" % (s, kv_ledger.STAGE_NAMES_KV.get(s, "?"), "NOT CHECKED (outside the rules)" if e is None else "engine %d" % e, " provisional" if p else "", n))
+    for s, e, p, num, n in stage_table_n(rows):
+        name = kv_ledger.STAGE_NAMES_KV.get(s, "?") if num == 1 else kv_ledger.STAGE_NAMES_NUM2.get(s, "?") + ", stage_numbering 2" if num == 2 else "?, stage_numbering unknown"
+        L.append("  KV %d (%s) -> %s%s: %d" % (s, name, "NOT CHECKED (outside the rules)" if e is None else "engine %d" % e, " provisional" if p else "", n))
     bad = outside_rules(rows)
     L.append("rows outside the stage rules (NOT CHECKED): %d" % len(bad))
     L += ["  %s: stage %r sub_state %r" % b for b in bad]

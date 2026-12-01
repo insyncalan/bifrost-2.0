@@ -29,8 +29,8 @@ CHAIN = {                  # the events that walk a ticket from 0 Backlog up to 
     5: ("READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED", "QA_PASSED", "MERGED"),
     6: ("READY_CHECK_PASSED", "BUILD_ENTRY_CHECKED", "BUILD_EXIT_CHECKED", "QA_PASSED", "MERGED", "RELEASE_CHECK_PASSED"),
 }
-READY_NAMES = ("1 Not started", "1 Ready for Build")      # the old board name and the live one (rules/transitions.json); both need the same proof
-DIRECT = {"6 Merge ready": 4, "7 Merged": 5, "8 Released": 6,      # the old board names
+READY_NAMES = ("1 Not started", "1 Ready for Build")      # the old board name and the live one (rules/transitions.json); both need the same proof; the old board name is read on purpose (a board item may still carry it)
+DIRECT = {"6 Merge ready": 4, "7 Merged": 5, "8 Released": 6,      # the old board names, read on purpose: an item may still carry one, so each maps to its engine stage next to the live names
           "2 Build": 2, "3 QA": 3, "4 Ready to Merge": 4, "5 Merged": 5, "6 Released": 6}      # the live names = the stage list of rules/transitions.json
 NO_HASH = "not checked: no body, no hash"      # a ticket whose chain has a READY_CHECK_PASSED step needs a stored body with a five-item section: the event carries its hash, never none (ledger.py refuses a hashless one)
 STAMPS = ("current", "stale", "none")
@@ -149,8 +149,7 @@ def plan_kv(rows, items, prs, bodies, skip=(), lint=None, old_merged=()):
         if t not in rows:
             missing.append(t)
             continue
-        s = rows[t].get("stage") if isinstance(rows[t], dict) else None
-        stage = s if isinstance(s, int) and 0 <= s <= 8 else None
+        stage = kv_ledger.kv_stage_of(rows[t])
         if stage != 0:
             refused.append((t, "the ticket is at KV stage %s, not 0 Backlog" % stage))
         elif t in skip:

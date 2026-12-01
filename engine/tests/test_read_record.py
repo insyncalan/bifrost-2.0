@@ -83,6 +83,14 @@ class Norm(unittest.TestCase):
     def test_a_kelvin_or_long_s_that_folds_to_ascii_is_taken_as_ascii_by_nfkc(self):
         self.assertEqual(r.norm_name("\u212aeeper"), "keeper")
 
+    def test_fold_text_is_the_one_fold_clean_name_is_built_on(self):
+        for t in ("Reader", "Rea" + ZW + "der", FULL, "\ufeffReader\u200c", "  Reader ", "\u212aeeper"):
+            self.assertEqual(r.fold_text(t), r.clean_name(t), repr(t))
+        for t in ("r\u00e9ader", "re ader", "Reader,x", "caf\u00e9 au lait"):
+            self.assertIsNone(r.clean_name(t), repr(t))
+            self.assertEqual(r.fold_text(t), t, repr(t))
+        self.assertEqual(r.fold_text(" a" + ZW + " b "), "a b")
+
 
 class Patch(unittest.TestCase):
     def test_accepts_and_stores_the_five_fields(self):      # CHANGED by design (was test_accepts_and_stores_the_four_fields {sha8, verdict, by, at}): the record also stores `commenter`, the poster of the READ comment, which the gate compares with `by`
@@ -175,6 +183,21 @@ class Patch(unittest.TestCase):
         old = dict(sha8=H8, verdict="APPROVE", by="Other", at="2026-12-01T00:00:00Z")
         self.assertIsNone(r.read_record_patch(row(read_record=old), rd(at=1.0))[0])
         self.assertIsNotNone(r.read_record_patch(row(read_record=old), rd(at="2026-12-02T00:00:00Z"), now=2e9)[0])
+
+    def test_retracted_exact_match_replaces_an_older_read_and_nothing_else_does(self):
+        old = dict(sha8=H8, verdict="APPROVE", by="Other", commenter="Other", at=200)
+        x = rd(verdict="CHANGES", at=100)
+        self.assertIsNone(r.read_record_patch(row(read_record=old), x)[0])      # without `retracted` the older read never replaces (as before)
+        self.assertEqual(r.read_record_patch(row(read_record=old), x, retracted=[("other", H8, 200)])[0]["verdict"], "CHANGES")
+        for bad in ([("Other", H8, 201)], [("Other", "cccccccc", 200)], [("Third", H8, 200)], [], None):
+            self.assertIsNone(r.read_record_patch(row(read_record=old), x, retracted=bad)[0], bad)
+        chg = dict(old, verdict="CHANGES")      # a stored CHANGES is never a retracted APPROVE
+        self.assertIsNone(r.read_record_patch(row(read_record=chg), x, retracted=[("Other", H8, 200)])[0])
+
+    def test_retracted_replace_still_runs_every_other_rule(self):
+        old = dict(sha8=H8, verdict="APPROVE", by="Other", commenter="Other", at=200)
+        new, notes = r.read_record_patch(row(read_record=old), rd(by="Owner-x", at=100), retracted=[("Other", H8, 200)])      # the reader is the row owner
+        self.assertEqual((new, notes[0][:7]), (None, "REFUSED"))
 
     def test_newer_at_overwrites_same_head(self):
         old = dict(sha8=H8, verdict="CHANGES", by="Other", at=50)

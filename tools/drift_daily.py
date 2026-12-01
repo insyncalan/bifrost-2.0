@@ -6,7 +6,7 @@
 It is Dum-E's job (the ledger's one writer): run_daily writes only the OUTBOX (one BOARD_SET order per ticket, field and day, so a retry never doubles). Without --apply it runs on a COPY of the ledger and the file is not touched.
 Closed by hand: the list is drift.closed_by_hand(): the ledger's ISSUE_CLOSED / ISSUE_REOPENED events decide (the last one of a ticket); the feed's closed-by-hand.jsonl (--closed-log) only speaks for a ticket the ledger has no such event for.
 A --closed-log that cannot be read is NOT CHECKED: the line says closed_log=not_read and "not_checked: closed log", the run is a dry run even with --apply (nothing is ordered, because a hand-closed ticket the ledger does not know could get a board fix), exit 2. Board: --board-json (a list of project items, as shadow_daily reads it) or the live Dum-E read of shadow_daily (requester 'shadow'); no board = exit 2.
---merged-json FILE (C15, row 1824): a list of merged PRs GitHub shows, [{ticket, pr, sha, merged_by, ts, title, approvals}]. Where the ledger has no MERGED for the ticket, the merge event is written through merge_event.drive_merge_events (the ledger move to 5; ledger.submit queues the board move to "5 Merged") BEFORE run_daily; without --apply it is shadow (listed, nothing written; the run is on a copy anyway); an entry that cannot be read or whose write raises is not_checked and the rest go on; a second --apply writes 0 (the ledger has the MERGED). The line adds merged=N merge_written=N merge_not_checked=N. A --merged-json that cannot be read is NOT CHECKED, exit 2.
+--merged-json FILE (C15, row 1824): a list of merged PRs GitHub shows, [{ticket, pr, sha, merged_by, ts, title, approvals}]. Where the ledger has no MERGED for the ticket, the merge event goes through merge_event.drive_merge_events BEFORE run_daily; without --apply it is shadow (listed, nothing written; the run is on a copy anyway). With --apply (no shadow) the merge is written to the KV (kv_ledger.cli_open('drift-daily'; tower python) through merge_event.kv_writer: one compare-and-set write, KV stage 7 + gh_state; NOT sqlite); a KV that cannot be reached is one line, exit 2, nothing written, no fallback. A numbering-2 row, a stage the table cannot take to 5 or a guard refusal is not_checked and the rest go on; a second --apply writes 0 (the KV row is merged). The run_daily outbox orders stay in the ledger file. The board move "5 Merged" is not made by the KV write nor by this tool: tools/merge_tick.py --board-json sweeps it (NOT CHECKED here). The line adds merged=N merge_written=N merge_not_checked=N. A --merged-json that cannot be read is NOT CHECKED, exit 2.
 GitHub events are not read here (github=not checked): the feed (W9-4e) takes them in. Exit 0 = ran, 2 = NOT CHECKED (no ledger, no board, a failed read, a closed log that cannot be read).
 --kv: the live KV (bucket ITEMS, kv_ledger.cli_open('drift-daily'); tower python) instead of --db, READ ONLY: nothing is written to the ledger, no copy, no outbox order (the fixes are listed). --kv with --db is REFUSED (exit 2); --kv with --apply or --merged-json is NOT CHECKED (exit 2). A KV that cannot be reached: one line, exit 2, no fallback to --db.
 In --kv the status of a ticket is its engine stage by name (kv_ledger.engine_view), the release is the row's `release` of a Released ticket. A key whose read failed, a stage outside 0..8 and a (stage, sub_state) pair outside the rules are NOT CHECKED (exit 2). The KV holds no ISSUE_CLOSED/ISSUE_REOPENED events: --closed-log alone speaks for closed by hand (without it: NOT CHECKED, exit 2).
@@ -40,12 +40,27 @@ def line(day, out, closed_log, applied):      # closed_log: "none" (not asked), 
         "not_read" if closed_log is None else "ledger_only" if closed_log == "none" else "%d_lines" % len(closed_log), len(out["not_checked"]), "applied" if applied else "dry-run") + (" not_checked: closed log not read" if closed_log is None else "")
 
 
-def merge_step(con, rows, apply, now):
-    """-> (the merge_event report, rows read). Only a ticket with no MERGED/MERGED_EXTERNAL in the ledger is taken; shadow unless apply."""
-    todo = [r for r in rows if isinstance(r, dict) and not merge_event.ledger_has_merged(con, r.get("ticket"))]
+def kv_merged(kvl, ticket):
+    """True when the KV row of `ticket` is at engine 5/6; a row that is missing or not readable is False (the writer then lists it as NOT CHECKED)."""
+    try:
+        got = kvl.get(str(ticket))
+        return got is not None and kv_ledger.row_engine_stage(got[0], ticket)[0] in (5, 6)
+    except kv_ledger.NotChecked:
+        return False
+
+
+def merge_step(con, rows, apply, now, kvl=None, write=None):
+    """-> (the merge_event report, rows read). Dry (apply False): shadow, only a ticket with no MERGED/MERGED_EXTERNAL in the ledger copy `con` is taken, nothing is written.
+    --apply (no shadow): the merge is written to the KV through merge_event.kv_writer(kvl) (write replaces it in tests); sqlite is not written; a ticket whose KV row is merged already is not taken; no KV = DriverError."""
+    if apply and kvl is None and write is None:
+        raise merge_event.DriverError("--apply needs the KV (kvl)")
+    if apply:
+        todo = [r for r in rows if isinstance(r, dict) and not (kvl is not None and kv_merged(kvl, r.get("ticket")))]
+    else:
+        todo = [r for r in rows if isinstance(r, dict) and not merge_event.ledger_has_merged(con, r.get("ticket"))]
     by_sha = {(r.get("pr"), r.get("sha")): r for r in todo}
     evs = [dict(r, merged_by=r.get("merged_by"), outside_pipeline=r.get("outside_pipeline") is True) for r in todo]
-    return merge_event.drive_merge_events(evs, lambda e: by_sha.get((e.get("pr"), e.get("sha"))), live=apply, write=merge_event.ledger_writer(con, now) if apply else None)
+    return merge_event.drive_merge_events(evs, lambda e: by_sha.get((e.get("pr"), e.get("sha"))), live=apply, write=(write or merge_event.kv_writer(kvl)) if apply else None)
 
 
 def kv_row_status(row, ticket):
@@ -202,6 +217,19 @@ def main(argv=None, read_board=None, clock=None):
             return 2
     closed = drift.read_closed_log(a.closed_log) if a.closed_log else "none"
     apply = a.apply and closed is not None      # no fallback list: write nothing
+    kvl = None
+    if apply and merged is not None:      # the merge goes to the KV, never to sqlite; no KV = nothing written, exit 2, no fallback
+        kvl = kv_ledger.cli_open("drift-daily")
+        if kvl is None:
+            return 2
+    try:
+        return _run_db(a, board, merged, closed, apply, kvl, now, day)
+    finally:
+        if kvl is not None:
+            kvl.close()
+
+
+def _run_db(a, board, merged, closed, apply, kvl, now, day):
     with tempfile.TemporaryDirectory() as d:
         path = a.db
         if not apply:
@@ -210,7 +238,7 @@ def main(argv=None, read_board=None, clock=None):
         try:
             con = db.migrate(db.connect(path))
             try:
-                mrep = merge_step(con, merged, apply, int(now.timestamp())) if merged is not None else None
+                mrep = merge_step(con, merged, apply, int(now.timestamp()), kvl=kvl) if merged is not None else None
                 out = drift.run_daily(con, board, None, day, int(now.timestamp()), closed=None if closed == "none" else closed or [])
             finally:
                 con.close()

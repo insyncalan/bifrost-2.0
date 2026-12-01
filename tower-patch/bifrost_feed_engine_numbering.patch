@@ -1,0 +1,48 @@
+--- a/bifrost_feed.py
++++ b/bifrost_feed.py
+@@ -137,4 +137,18 @@
+ 
+ # ---------- merged / released gates
++def stage_numbering_of(d):
++    """1-12 (row 1878): the stage numbering a ledger row is read by: 1 = the OLD numbers (field `stage_numbering` absent or 1: 7 Merged, 8 Released), 2 = the NEW numbers (stage = engine stage: 5 Merged, 6 Released), None = not checked (any other value). Same rule as kv_ledger.numbering_of in the engine."""
++    if not isinstance(d, dict): return None
++    if "stage_numbering" not in d: return 1
++    n = d["stage_numbering"]
++    return n if isinstance(n, int) and not isinstance(n, bool) and n in (1, 2) else None
++def eng_of(d):
++    """1-12 (row 1878): -> (5 or 6 or None, released): the ENGINE stage when the row is Merged (5) or Released (6), else None, and whether it is Released. Numbering 1: stage 7 = 5, stage 8 = 6, released = stage >= 8 (as before); numbering 2: stage 5 = 5, stage 6 = 6; a numbering that is not 1 or 2 is not checked: (None, False)."""
++    ls = int(d["stage"]); nn = stage_numbering_of(d)
++    if nn == 1: return {7: 5, 8: 6}.get(ls), ls >= 8
++    if nn == 2: return (ls if ls in (5, 6) else None), ls == 6
++    return None, False
++ENG_MERGE = {}; ENG_REL = {}   # row -> engine Merged/Released class and the released flag, filled once per row in the derive loop
++def is_released(i): return ENG_REL.get(i["row"], i["stage"] >= 8)
+ def merged_gates(rec, pr, stage):
+     """Wanda 26-11: gates of a stage 7/8 row from ledger evidence only (gate7 + gh_state). {} unless gate7.pr is the row's PR; a gate with no recorded evidence is left out (stays not checked)."""
+@@ -161,5 +175,5 @@
+     out = ["point-map, Argos, done-check and tag check on rows below stage 7 (computed for merged rows only)"]
+     if not LEDROWS: return out + ["all gates of stage 7 and 8 rows from merge evidence (full ledger rows not read this run)"]
+-    by = {s: [i for i in items if i["stage"] == s] for s in (7, 8)}
++    by = {s: [i for i in items if ENG_MERGE.get(i["row"]) == e] for s, e in ((7, 5), (8, 6))}   # 1-12: by ENGINE stage (Merged 5 / Released 6) and the row numbering, not by the raw number
+     miss = {s: sum(1 for i in v if not (i["pr"] and str(((LEDROWS.get(i["row"]) or {}).get("gate7") or {}).get("pr")) == str(i["pr"]))) for s, v in by.items()}
+     out.append("rows without a gate7 record matching the row's PR (no merge evidence used): stage 7 %d of %d, stage 8 %d of %d" % (miss[7], len(by[7]), miss[8], len(by[8])))
+@@ -177,4 +191,5 @@
+ for d in rows:
+     n = d["row"]; ls = int(d["stage"]); title = d.get("title") or ""
++    ENG_MERGE[n], ENG_REL[n] = eng_of(d)   # 1-12: engine stage of the row by its stage_numbering
+     if ls == 0 and (((d.get("gh") or d.get("gh_state")) or {}).get("issue_state") or "").lower() == "closed": excluded_closed0.append(n); continue
+     lpr = d.get("pr")
+@@ -295,5 +310,5 @@
+ lines = {}
+ for i in items:
+-    L = line_of(i["release"]); x = lines.setdefault(L, {"id": L, "total": 0, "open": 0}); x["total"] += 1; x["open"] += 1 if i["stage"] < 8 else 0
++    L = line_of(i["release"]); x = lines.setdefault(L, {"id": L, "total": 0, "open": 0}); x["total"] += 1; x["open"] += 0 if is_released(i) else 1
+ pub_by_line = {}
+ for x in published: pub_by_line.setdefault(line_of(x["tag"]), []).append(x["tag"] + (" (pre-release)" if x["pre"] else ""))
+@@ -306,5 +321,5 @@
+     for g in BOARD_GROUPS:
+         _rows = [i for i in items if i.get("board_release") == g]
+-        REL_SHOW.append({"id": g, "total": len(_rows), "open": sum(1 for i in _rows if i["stage"] < 8), "published": [], "board": True})
++        REL_SHOW.append({"id": g, "total": len(_rows), "open": sum(1 for i in _rows if not is_released(i)), "published": [], "board": True})
+ S7 = stage7.from_items(items)  # {total, checked, groups:[{id,name,desc,count,rows}]}; the three counts sum to total
+ feed = {"at": round(NOW), "asOf": hm(NOW) + " Dubai", "baseline": baseline, "stages": [{"n": a, "name": b, "desc": c} for a, b, c in STAGES],
