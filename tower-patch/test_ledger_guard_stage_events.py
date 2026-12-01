@@ -57,7 +57,8 @@ class TheWrite(unittest.TestCase):
         c.d = tempfile.mkdtemp(); f = os.path.join(c.d, "ledger_guard.py"); shutil.copy(FIX, f); shutil.copy(ENGINE, os.path.join(c.d, "stage_events.py"))
         subprocess.run(["patch", "-s", "-p1", f], cwd=c.d, stdin=open(PATCH), check=True)
         for n in ("ledger_guard", "stage_events"): sys.modules.pop(n, None)
-        sys.path.insert(0, c.d); c.m = importlib.import_module("ledger_guard")
+        open(os.path.join(c.d, "stage_events_store.py"), "w").write("class LazyAppender:\n    pass\n")      # a stand-in of engine/bifrost/stage_events_store.py: only the name the guard builds
+        sys.path.insert(0, c.d); c.m = importlib.import_module("ledger_guard"); c.at_import = c.m.STAGE_EVENT_STORE
     @classmethod
     def tearDownClass(c):
         sys.path.remove(c.d); [sys.modules.pop(n, None) for n in ("ledger_guard", "stage_events")]; shutil.rmtree(c.d, ignore_errors=True)
@@ -74,6 +75,22 @@ class TheWrite(unittest.TestCase):
         self.assertEqual(len(s.msgs), 1); subj, ev = s.msgs[0]
         self.assertEqual((subj, ev["ticket"], ev["from"], ev["to"], ev["source_rev"], ev["actor"], ev["pr"]), ("ENGINE_EVENTS.stage.1233", "1233", 2, 3, rev, "writer-x", 7))
         self.assertEqual(self.flagged(), [])
+
+    def run_py(self, code):
+        r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\n%s" % (self.d, code)], capture_output=True, text=True, cwd=self.d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_the_store_is_wired_on_the_tower_and_off_under_unittest_and_pytest(self):
+        self.assertIsNone(self.at_import)                                    # imported here, under unittest: off
+        self.assertEqual(self.run_py("import ledger_guard; print(type(ledger_guard.STAGE_EVENT_STORE).__name__)"), "LazyAppender")
+        self.assertEqual(self.run_py("sys.modules['pytest'] = object()\nimport ledger_guard; print(ledger_guard.STAGE_EVENT_STORE)"), "None")
+        self.assertEqual(self.run_py("import unittest, ledger_guard; print(ledger_guard.STAGE_EVENT_STORE)"), "None")
+
+    def test_a_missing_or_broken_store_module_leaves_it_off_and_the_import_works(self):
+        os.rename(os.path.join(self.d, "stage_events_store.py"), os.path.join(self.d, "stage_events_store.py.off"))
+        self.addCleanup(os.rename, os.path.join(self.d, "stage_events_store.py.off"), os.path.join(self.d, "stage_events_store.py"))
+        self.assertEqual(self.run_py("import ledger_guard; print(ledger_guard.STAGE_EVENT_STORE)"), "None")
 
     def test_no_store_publishes_nothing_and_the_write_is_unchanged(self):
         b = KV({"1233": {"stage": 2}}); self.assertEqual(self.w(b, "1233", {"stage": 3}), 11)
