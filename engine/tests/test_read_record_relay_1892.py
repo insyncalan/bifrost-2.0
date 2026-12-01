@@ -144,11 +144,11 @@ class Patch(unittest.TestCase):
 
     def test_patch_relay_names_equal_the_shared_set(self):
         import re
-        with open(os.path.join(HERE, "..", "..", "tower-patch", "stage7_read_record.patch")) as fh:
-            txt = fh.read()
-        line = [l for l in txt.splitlines() if l.startswith("+") and "by not in (" in l]
-        self.assertEqual(len(line), 1)
-        self.assertEqual(tuple(re.search(r"by not in \(([^)]*)\)", line[0]).group(1).replace('"', "").replace(" ", "").split(",")), r.RELAY_LOGINS)
+        for name in ("stage7_read_record.patch", "ledger_guard_read_record_and_numbering.patch"):
+            with open(os.path.join(HERE, "..", "..", "tower-patch", name)) as fh:
+                line = [l for l in fh.read().splitlines() if l.startswith("+") and "by not in (" in l]
+            self.assertEqual(len(line), 1, name)
+            self.assertEqual(tuple(re.search(r"by not in \(([^)]*)\)", line[0]).group(1).replace('"', "").replace(" ", "").split(",")), r.RELAY_LOGINS, name)
 
 
 class Comments(unittest.TestCase):
