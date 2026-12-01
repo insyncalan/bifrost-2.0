@@ -134,6 +134,29 @@ def notify(con, flag, now, sender, deadline=None, key=None):
     return {"status": "failed", "escalated": done, "escalation_failed": bad}
 
 
+def escalate_ready_fix(con, ticket, text, now, sender, key=None):
+    """Row 1884 AP7: the same text to EACH of ESCALATE_TO, once per (ticket, key, Dubai day) and recipient; key defaults to a hash of the text. A sent row is a duplicate (no resend); a failed send leaves its row pending and the next call tries only that recipient again.
+    -> {status: sent|duplicate|failed, sent: [to ...], pending: [to ...]}; sent = every recipient has the note (now or before), 'duplicate' = nothing went out this call, 'failed' = at least one recipient is still pending. A ledger error counts as pending and sends nothing."""
+    day = _day(now)
+    k = key or hashlib.sha256(str(text).encode()).hexdigest()[:12]
+    done, bad, went = [], [], 0
+    for to in ESCALATE_TO:
+        ekey = f"READYFIX:{ticket}:{to}:{k}:{day}"
+        try:
+            st = _put(con, str(ticket), "NOTIFY_READY_FIX", {"to": to, "reason": text}, ekey, now)
+        except Exception:
+            bad.append(to)
+            continue
+        if st == "sent":
+            done.append(to)
+        elif _send(con, sender, to, text, ekey, now):
+            done.append(to)
+            went += 1
+        else:
+            bad.append(to)
+    return {"status": "failed" if bad else ("sent" if went else "duplicate"), "sent": done, "pending": bad}
+
+
 def digest(con, now, sender):
     """One message a day to Jarvis: the escalations and no-lead flags of the last 24 h, one line each (ticket, reason). -> {status: sent|duplicate|failed|empty}."""
     rows = con.execute("SELECT ticket, kind, payload FROM outbox WHERE kind IN ('NOTIFY_ESCALATION', 'NOTIFY_NOLEAD') AND created_ts > ? AND created_ts <= ? ORDER BY id",
