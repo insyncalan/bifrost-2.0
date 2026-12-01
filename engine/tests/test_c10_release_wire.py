@@ -197,6 +197,29 @@ class C107EventShape(unittest.TestCase):
             self.assertIsNone(r["events"][0]["item"], kw)
 
 
+class C108Gate(unittest.TestCase):
+    """Events, board/close requests and the publish need ubuntu == pass AND the in-tag check gathered; otherwise only the alert and NOT CHECKED."""
+
+    def test_no_in_tag_check_means_no_publish_nothing_decided_and_not_checked(self):
+        rep = release_driver.drive_release({"1": tk()}, cut(), None)
+        self.assertEqual((rep["publish"], rep["events"], rep["requests"], rep["decided"], rep["filings"]), (None, [], [], [], []))
+        self.assertTrue(rep["not_checked"])
+
+    def test_a_failed_ubuntu_gate_gives_no_event_and_no_request_for_a_released_ticket(self):
+        for bad in ("fail", None, "not run"):
+            rep = release_driver.drive_release({"1": tk()}, cut(ubuntu=bad), chk(released=["1"]))
+            self.assertEqual((rep["events"], rep["requests"], rep["publish"], rep["checked"]), ([], [], None, []), bad)
+            self.assertEqual([a["kind"] for a in rep["alerts"]], ["cut_failed"], bad)
+
+    def test_a_failed_ubuntu_gate_gives_no_failed_event_either(self):
+        rep = release_driver.drive_release({"1": tk()}, cut(ubuntu="fail"), chk(not_in_tag=["1"]))
+        self.assertEqual((rep["events"], rep["listed"], rep["requests"]), ([], [], []))
+
+    def test_both_gates_open_still_gives_the_event_and_requests(self):
+        rep = release_driver.drive_release({"1": tk()}, cut(), chk(released=["1"]))
+        self.assertEqual((len(rep["events"]), len(rep["requests"]), rep["publish"]), (1, 3, {"tag": TAG}))
+
+
 class DriverHostile(unittest.TestCase):
     def test_a_stage_5_ticket_without_a_40_hex_sha_is_not_checked(self):
         for sha in (None, "", "abc", 5, True, "g" * 40):

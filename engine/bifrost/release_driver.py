@@ -41,11 +41,15 @@ def drive_release(tickets, cut, checked, live=False, write=None, done=(), skippe
     dec = {x for x in decided if isinstance(x, tuple) and all(isinstance(y, str) for y in x)} if isinstance(decided, (set, frozenset, list, tuple)) else set()
     actor = cut.get("actor") if isinstance(cut.get("actor"), str) and cut.get("actor") else "github-actions[bot]"
     when = cut.get("when") if isinstance(cut.get("when"), str) and cut.get("when") else None
+    gate = cut.get("ubuntu") == "pass"           # events, requests and the publish need a passing Ubuntu gate AND the in-tag check gathered
     released = set(checked.get("released", ())) if isinstance(checked, dict) else None
     missing = {x.get("ticket") for x in checked.get("not_in_tag", ())} if isinstance(checked, dict) else None
     for tk in sorted(tickets, key=str):
         t = tickets[tk]
         if not isinstance(t, dict) or t.get("stage") != STAGE or (tk, tag) in seen:
+            continue
+        if not gate:
+            rep["not_checked"].append({"ticket": tk, "why": "the Ubuntu gate did not pass: no event, no board move, no close"})
             continue
         sha = t.get("merge_sha")
         if not (isinstance(sha, str) and _SHA.fullmatch(sha)):
@@ -60,7 +64,9 @@ def drive_release(tickets, cut, checked, live=False, write=None, done=(), skippe
         else:
             rep["not_checked"].append({"ticket": tk, "why": "the in-tag check gave no result for this ticket"})
     if cut.get("published") is not True:
-        if cut.get("ubuntu") == "pass":
+        if gate and not isinstance(checked, dict):
+            rep["not_checked"].append({"ticket": None, "why": "the in-tag check was not gathered: no publish asked, nothing decided"})
+        elif gate:
             if ("publish", tag) not in dec:
                 rep["publish"] = {"tag": tag}
                 items.append({"kind": "publish", "tag": tag})
