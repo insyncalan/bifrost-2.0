@@ -105,24 +105,91 @@ class Runner(unittest.TestCase):
         self.assertIn("written=0", out)
         self.assertEqual(self.kv.bucket.rev, rev)
 
-    def test_no_send_flag_without_the_send_file_and_send_with_it(self):
+    def test_no_send_flag_is_dry_and_a_stray_send_file_does_nothing(self):
         rc, out = self.run_it(["--status-field", str(FIELD)])
         self.assertEqual((rc, self.client.calls), (0, []))
         self.assertIn("board sweep dry-run orders=1 sent=0", out)
         self.kv = fk.kvl({"7": krow(pr=11)})
-        Path(self.sd, "merge-tick.send").write_text("")
+        Path(self.sd, "merge-tick.send").write_text("")      # the send file is gone as a switch: still dry, still exit 0, merges recorded
         rc, out = self.run_it(["--status-field", str(FIELD)])
+        self.assertEqual((rc, self.client.calls), (0, []))
+        self.assertIn("board sweep dry-run orders=1 sent=0", out)
+        self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+        rc, out = self.run_it()      # (a) a send file and no --status-field: not refused, merges recorded, exit 0
         self.assertEqual(rc, 0, out)
-        self.assertEqual([c[2] for c in self.client.calls], ["BOARD_SET:7:status:merged:" + SHA8[:8]])
+        self.assertEqual(self.client.calls, [])
+        self.assertEqual(merge_tick_run.main(["--repo", PLAN, "--state-dir", self.sd, "--send-file", "x"], out=lambda x: None), 1)      # the flag is removed: argparse refuses
+
+    def test_the_send_flag_sends_with_field_and_options(self):
+        rc, out = self.run_it(["--send", "--status-field", str(FIELD)])
+        self.assertEqual((rc, [c[2] for c in self.client.calls]), (0, ["BOARD_SET:7:status:merged:" + SHA8[:8]]))
         self.assertIn("board sweep send orders=1 sent=1", out)
 
-    def test_the_send_flag_alone_sends_and_a_send_with_no_field_is_refused_before_anything(self):
+    def test_a_send_with_no_field_still_records_merges_skips_the_sweep_exit_2(self):
         rc, out = self.run_it(["--send"])
-        self.assertEqual((rc, self.client.calls, self.fetch.calls), (1, [], []))
-        self.assertIn("REFUSED", out)
-        self.assertFalse(os.path.exists(os.path.join(self.sd, "merge-events.json")))
-        rc, out = self.run_it(["--send", "--status-field", str(FIELD)])
-        self.assertEqual((rc, len(self.client.calls)), (0, 1))
+        self.assertEqual((rc, self.client.calls), (2, []))
+        self.assertIn("REFUSED: sweep not sent", out)
+        self.assertNotIn("board sweep dry-run", out)
+        self.assertIn("written=1", out)
+        self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+        self.assertEqual(len(self.fetch.calls) > 0, True)      # it did poll
+
+    def test_a_send_with_an_empty_or_missing_options_file_records_merges_and_skips_the_sweep(self):
+        for opts in ({}, "[1]", None):
+            self.kv = fk.kvl({"7": krow(pr=11)})
+            if opts is None:
+                os.remove(os.path.join(self.sd, "board-options.json"))
+            else:
+                self.put("board-options.json", opts)
+            rc, out = self.run_it(["--send", "--status-field", str(FIELD)])
+            self.assertEqual((rc, self.client.calls), (2, []), out)
+            self.assertIn("REFUSED: sweep not sent", out)
+            self.assertIn("written=1", out)
+            self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+
+    def test_bad_usage_is_still_refused_before_anything(self):
+        gone = os.path.join(self.sd, "nope")
+        lines = []
+        rc = merge_tick_run.main(["--repo", PLAN, "--state-dir", gone, "--send"], fetch=self.fetch, opener=self.reopen, client=self.client, out=lines.append)
+        self.assertEqual((rc, self.fetch.calls, self.client.calls), (1, [], []))
+        self.assertIn("REFUSED: --state-dir", lines[0])
+        self.assertFalse(os.path.exists(gone))
+        self.assertEqual(merge_tick_run.main(["--state-dir", self.sd], out=lines.append), 1)      # no --repo
+
+    def test_a_poll_that_raises_is_not_checked_and_the_pending_file_still_records(self):
+        ev = {"event_id": "x", "source": "github", "source_id": "pr:11:merged:%s" % SHA8, "name": "MERGED", "ticket": "7", "pr": 11, "evidence": SHA8,
+              "actor": "m", "time": "2026-12-01T10:00:00+00:00", "head_sha": "%040x" % 7, "result": "pass", "outside_pipeline": False}
+        self.put("merge-events.json", [ev])
+        before = Path(self.sd, "merge-events.json").read_text()
+
+        def boom(argv, fetch=None, out=print):
+            raise RuntimeError("boom")
+        with mock.patch.object(merge_tick_run.poll_events, "main", boom):
+            rc, out = self.run_it()
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED: poll crashed (RuntimeError)", out)
+        self.assertEqual(Path(self.sd, "merge-events.json").read_text(), before)
+        self.assertIn("written=1", out)
+        self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+
+    def test_an_empty_first_poll_writes_nothing_and_says_so(self):
+        rev = self.kv.bucket.rev
+        rc, out = self.run_it(fetch=Fake([], per_page=30))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("poll returned no events: nothing recorded", out)
+        self.assertIn("events=0 written=0", out)
+        self.assertEqual((self.kv.bucket.rev, self.pending()), (rev, []))
+        keep = [{"event_id": "k1", "name": "CI_RESULT", "source": "github"}]
+        self.put("merge-events.json", keep)      # an empty poll never wipes an existing pending file
+        self.run_it(fetch=Fake([], per_page=30))
+        self.assertEqual(self.pending(), keep)
+
+    def test_the_default_logs_dir_is_made_and_a_given_one_is_not(self):
+        self.run_it()
+        self.assertTrue(os.path.isdir(os.path.join(self.sd, "logs")))
+        other = os.path.join(self.sd, "elsewhere")
+        merge_tick_run.main(["--repo", PLAN, "--state-dir", self.sd, "--logs-dir", other], fetch=self.fetch, opener=self.reopen, client=self.client, out=lambda x: None)
+        self.assertFalse(os.path.exists(other))
 
     def test_failed_board_read_still_writes_merges_and_exits_2(self):
         os.remove(os.path.join(self.sd, "items.json"))
@@ -180,7 +247,12 @@ class Runner(unittest.TestCase):
         lines = []
         before = sorted(os.listdir(self.sd))
         rc = merge_tick_run.main(["--print-cron", "--repo", "o/r", "--state-dir", "/s", "--checkout", "/c", "--logs-dir", "/l"], out=lines.append)
-        self.assertEqual((rc, lines), (0, ["7 * * * * flock -n /s/merge-tick.cron.lock python3 /c/tools/merge_tick_run.py --repo o/r --state-dir /s >> /l/merge-tick.out 2>&1"]))
+        self.assertEqual((rc, lines), (0, ["# once, by hand, before installing the line below: mkdir -p /l", "7 * * * * flock -n /s/merge-tick.cron.lock python3 /c/tools/merge_tick_run.py --repo o/r --state-dir /s >> /l/merge-tick.out 2>&1"]))
+        self.assertNotIn("--send", lines[1])
+        lines.clear()
+        merge_tick_run.main(["--print-cron", "--repo", "o/r", "--state-dir", "/s", "--checkout", "/c"], out=lines.append)      # default logs dir = STATE/logs, named in the mkdir comment
+        self.assertTrue(lines[0].endswith("mkdir -p /s/logs") and ">> /s/logs/merge-tick.out 2>&1" in lines[1])
+        lines.clear()
         self.assertEqual(sorted(os.listdir(self.sd)), before)
         self.assertEqual(merge_tick_run.main(["--bogus"], out=lines.append), 1)
 
