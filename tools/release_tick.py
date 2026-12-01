@@ -268,6 +268,9 @@ def resend_owed(owed, send_path, decided, counts, blocked_tag=None):
         grp = groups[key]
         if key in decided:
             continue
+        if key in counts["send_failed"]:      # one attempt per key and run
+            left.extend(grp)
+            continue
         if any(x.get("blocked") for x in grp) and (blocked_tag is None or key[-1] != blocked_tag):
             left.extend(grp)
             continue
