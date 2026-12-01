@@ -1,7 +1,7 @@
 """live_gates: the gate values of a row whose PR is OPEN (stages 2 to 6), kept IN the KV row as the optional field `live_gates` = {pr, head_sha, at, gates, basis}, the same evidence pattern as gh_state (stage 7) and read_record.
 open_gates / live_gates_patch are PURE; write_live_gates is the guarded write helper (dry by default; the row's stage and every other field stay as they are). Nothing here calls GitHub: the caller supplies the facts of the row's open PR.
 facts = {pr, head_sha, merge_state, checks: {runs: [[name, conclusion_or_status, ts]], statuses: [[name, state, ts]]}, reads: [GitHub issue-comment objects], pr_author (optional), repo (optional)}.
-A gate with no evidence is the string NC; there is never a pass without evidence.
+A gate with no evidence is the string NC; a login (dume, insyncalan) or the NC text as owner or pr_author is NOT a name: the COMMENT path of the read gate is then NOT CHECKED (only a read_record can decide); there is never a pass without evidence.
 LIMITATION: a READ comment edited after posting keeps its created_at and the facts carry no updated_at, so an APPROVE edited into a CHANGES (or the reverse) is judged by the time of the FIRST post."""
 import copy
 import math
@@ -66,11 +66,22 @@ def _last(items, names, now):
     return w, "'%s' is %s" % (names[0], last[vals.index(w)][1])
 
 
+def _usable(text):
+    """PURE. True when `text` (one owner or author entry) can be a person's NAME: a non-blank str that is not the NC marker and not a bot account login of RELAY_LOGINS, whole or before a '(' . A login or the text 'not checked' is never an owner or author name."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    for t in (text, text.split("(", 1)[0]):
+        k = t.strip().casefold()
+        if k == NC or k in RELAY_LOGINS:
+            return False
+    return True
+
+
 def _names(owner):
-    """-> set of casefolded names of an owner given as a text, a 'Name (role)' text or a list of those; None when no name can be read."""
+    """-> set of casefolded names of an owner given as a text, a 'Name (role)' text or a list of those; None when no name can be read. An entry that is not a usable name (_usable: blank, not a text, the NC text, a relay login) gives no name; a login or the NC text is never an owner/author name."""
     out = set()
     for o in (owner if isinstance(owner, (list, tuple)) else [owner]):
-        if not isinstance(o, str) or not o.strip():
+        if not _usable(o):
             continue
         out.add(read_record.norm_name(o) or o.strip().casefold())
         head = o.split("(", 1)[0].strip()
