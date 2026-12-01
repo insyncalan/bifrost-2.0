@@ -303,6 +303,51 @@ class Retract(Base):
         self.assertEqual((rc, k.bucket.updates, k.bucket.row("7")["read_record"]), (2, [], old), out)
         self.assertTrue(any("left as it is" in x for x in out))
 
+    def test_entries_and_cancelled_lists_the_cancelled_approve_identity_and_entries_of_is_its_front(self):
+        f = self.seq(self.hc(), self.ra(), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
+        e, notes, gone = read_tick.entries_and_cancelled("7", f)
+        self.assertEqual((e, notes), read_tick.entries_of("7", f))
+        self.assertEqual(gone, [("Reader-R", H8, T1, comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2), "Reader-R")])
+        self.assertEqual(read_tick.entries_and_cancelled("7", self.seq(self.hc()))[2], [])
+        self.assertEqual(read_tick.entries_and_cancelled("8", f)[2], [])
+
+    def test_stored_record_matching_the_retracted_approve_with_a_survivor_is_replaced_in_the_tick(self):
+        old = {"sha8": H8, "verdict": "APPROVE", "by": "Reader-R", "commenter": "Reader-R", "at": 1577837400}      # = T1
+        k = self.kvl({"7": row(read_record=old)})
+        f = self.seq(self.hc(), self.ra(), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
+        out, rc = cli.run(k, [self.file({"7": f})], apply=True)
+        self.assertEqual((rc, k.bucket.row("7")["read_record"]["by"]), (0, "Reader-H"), out)
+        self.assertFalse(any("nothing replaces it" in x for x in out))
+
+    def test_retraction_entry_is_a_changes_by_the_retracter_only_for_the_exact_stored_approve(self):
+        f = self.seq(self.ra(), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
+        _, _, gone = read_tick.entries_and_cancelled("7", f)
+        stored = {"sha8": H8, "verdict": "APPROVE", "by": "Reader-R", "commenter": "Reader-R", "at": 1577837400}
+        e, line = read_tick.retraction_entry("7", f, gone, stored)
+        self.assertEqual((e["comment"]["id"], e["comment"]["created_at"], e["comment"]["user"], e["comment"]["body"]), (3, self.T2, {"login": "Reader-R"}, "READ 12 %s CHANGES (Reader-R, retracted APPROVE)" % H8))
+        self.assertEqual(line, "7: retracted: APPROVE of Reader-R replaced by a CHANGES record by Reader-R (retraction comment 3)")
+        for bad in (dict(stored, at=1577837401), dict(stored, by="Reader-C"), dict(stored, verdict="CHANGES"), dict(stored, sha8="bbbbbbbb"), None):
+            self.assertEqual(read_tick.retraction_entry("7", f, gone, bad), (None, None), bad)
+
+    def test_no_survivor_stored_retracted_approve_becomes_a_changes_by_the_retracter_rc_0(self):
+        old = {"sha8": H8, "verdict": "APPROVE", "by": "Reader-R", "commenter": "Reader-R", "at": 1577837400}
+        k = self.kvl({"7": row(read_record=old)})
+        f = self.seq(self.ra(), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
+        out, rc = cli.run(k, [self.file({"7": f})], apply=True)
+        rr = k.bucket.row("7")["read_record"]
+        self.assertEqual((rc, rr["verdict"], rr["by"], rr["commenter"], rr["at"], rr["sha8"]), (0, "CHANGES", "Reader-R", "Reader-R", 1577837400 + 600, H8), out)
+        self.assertIn("7: retracted: APPROVE of Reader-R replaced by a CHANGES record by Reader-R (retraction comment 3)", out)
+        self.assertFalse(any("NOT CHECKED" in x for x in out), out)
+        out, rc = cli.run(k, [self.file({"7": f})], apply=True)      # second tick: the stored CHANGES is not the retracted APPROVE, nothing more is written
+        self.assertEqual((rc, len(k.bucket.updates)), (2, 1), out)
+
+    def test_no_survivor_and_a_stored_record_that_is_not_the_retracted_one_writes_nothing(self):
+        other = {"sha8": H8, "verdict": "APPROVE", "by": "Reader-C", "commenter": "Reader-C", "at": 1577837400}
+        k = self.kvl({"7": row(read_record=other)})
+        f = self.seq(self.ra(), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
+        out, rc = cli.run(k, [self.file({"7": f})], apply=True)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("7")["read_record"]), (2, [], other), out)
+
     def test_a_retracted_from_a_reader_who_never_approved_is_harmless(self):
         f = self.seq(self.hc(), comment(3, login="Reader-R", body=self.rb("Reader-R"), at=self.T2))
         e, notes = read_tick.entries_of("7", f)

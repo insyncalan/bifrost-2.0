@@ -55,8 +55,18 @@ def run(kvl, paths, apply=False):
             if not read_tick.stage_ok(row):
                 out.append("%s: skipped: KV stage %s is not 2 to 6" % (t, row.get("stage")))
                 continue
-            entries, notes = read_tick.entries_of(t, facts, owner=row.get("owner"))
-            out.extend(notes)
+            entries, notes, cancelled = read_tick.entries_and_cancelled(t, facts, owner=row.get("owner"))
+            if cancelled and not entries:
+                e_, ln_ = read_tick.retraction_entry(t, facts, cancelled, row.get("read_record"))
+                if e_ is not None:      # the stored record IS the retracted APPROVE: a CHANGES by the retracter replaces it (no "left as it is" note then)
+                    entries = [e_]
+                    notes = [n for n in notes if "no standing read" not in n]
+                    out.extend(notes)
+                    out.append(ln_)
+                else:
+                    out.extend(notes)
+            else:
+                out.extend(notes)
             if any(": REFUSED" in n for n in notes):
                 bump(1)
             if any(": NOT CHECKED" in n for n in notes):
@@ -67,7 +77,7 @@ def run(kvl, paths, apply=False):
                 continue
             if not apply:
                 out.extend("entry " + json.dumps(e, sort_keys=True) for e in entries)
-            ls, c = read_record_write.lines(kvl, entries, apply=apply)
+            ls, c = read_record_write.lines(kvl, entries, apply=apply, retracted=cancelled)
             out.extend(ls)
             bump(c)
     return out, rc

@@ -40,21 +40,27 @@ def _name_set(v):
 
 
 def entries_of(ticket, facts, owner=_NOT_GIVEN):
-    """PURE. (entries, notes) for one ticket's facts dict. notes are lines '<ticket>: NOT CHECKED: ...' (nothing written for that PR), '<ticket>: REFUSED: ...' (that one comment is dropped, the rest go on) or '<ticket>: skipped: ...'.
+    """PURE. (entries, notes): entries_and_cancelled without the cancelled list."""
+    return entries_and_cancelled(ticket, facts, owner)[:2]
+
+
+def entries_and_cancelled(ticket, facts, owner=_NOT_GIVEN):
+    """PURE. (entries, notes, cancelled): cancelled = [(by as written, sha8, created_at, retraction comment object, retracter's name)] of the APPROVE comments a RETRACTED cancelled (the first three are what read_record.is_retracted_record matches a stored record against). Else as the text below.
+    (entries, notes) for one ticket's facts dict. notes are lines '<ticket>: NOT CHECKED: ...' (nothing written for that PR), '<ticket>: REFUSED: ...' (that one comment is dropped, the rest go on) or '<ticket>: skipped: ...'.
 Named-reader rule (ruling 17:53): a READ comment whose NAMED reader (the name after the paren, fold_text, casefolded) is the PR author ('Built by' names: every name of the text, split as the read gate splits it), the row owner (owner= the KV row's owner; left out = not compared here) or a relay/bot login is REFUSED for that comment only; a pr_author or given owner that is not a name = NOT CHECKED for the READ comments on the head (none written). The commenter login is not checked and is kept as the comment object gives it. A facts file whose comments were not read in full (reads not a list, 'reads' in not_checked) gives no entry. Only comments on the facts' own head become entries; the pr_author that is not a name is passed as None (the writer then says NOT CHECKED)."""
     t = str(ticket)
     if not isinstance(facts, dict):
-        return [], ["%s: NOT CHECKED: the facts are not an object" % t]
+        return [], ["%s: NOT CHECKED: the facts are not an object" % t], []
     if facts.get("ticket") != t:
-        return [], ["%s: NOT CHECKED: the facts name ticket %s" % (t, facts.get("ticket"))]
+        return [], ["%s: NOT CHECKED: the facts name ticket %s" % (t, facts.get("ticket"))], []
     reads = facts.get("reads")
     nc = facts.get("not_checked")
     if not isinstance(reads, list) or (isinstance(nc, list) and "reads" in nc):
         why = (facts.get("not_checked_why") or {}).get("reads") if isinstance(facts.get("not_checked_why"), dict) else None
-        return [], ["%s: NOT CHECKED: the PR comments were not read in full%s" % (t, ": " + why if isinstance(why, str) else "")]
+        return [], ["%s: NOT CHECKED: the PR comments were not read in full%s" % (t, ": " + why if isinstance(why, str) else "")], []
     pr, head8 = facts.get("pr"), facts.get("head8")
     if isinstance(pr, bool) or not isinstance(pr, int) or not isinstance(head8, str):
-        return [], ["%s: NOT CHECKED: the facts have no PR number or head" % t]
+        return [], ["%s: NOT CHECKED: the facts have no PR number or head" % t], []
     author = facts.get("pr_author")
     author = author if isinstance(author, str) and author != "not checked" else None
     banned = [_name_set(author)] + ([] if owner is _NOT_GIVEN else [_name_set(owner)])
@@ -80,7 +86,7 @@ Named-reader rule (ruling 17:53): a READ comment whose NAMED reader (the name af
                 elif at_ is None or not (login == rby or login in live_gates.RELAY_LOGINS):
                     notes_x.append("%s: skipped: RETRACTED comment %s is not by its named reader or a relay login, or has no readable time" % (t, cid_))
                 else:
-                    cancels.append((at_, rby, cid_))
+                    cancels.append((at_, rby, cid_, _comment(c), t_["by"]))
             continue
         if p["sha8"] != head8:
             skipped += 1
@@ -98,13 +104,15 @@ Named-reader rule (ruling 17:53): a READ comment whose NAMED reader (the name af
             ref.append("%s: REFUSED: comment %s names %s as the reader, the PR's author or the row's owner" % (t, cid, p["by"]))
         else:
             out.append(e)
-    live, gone = [], 0
+    live, gone, gone_l = [], 0, []
     for e in out:      # a RETRACTED of the same named reader, not older than his APPROVE (equal time: the retraction wins), cancels that APPROVE (the rule of live_gates._read); a CHANGES is never cancelled
         pe = read_record.parse_read_line(e["comment"]["body"])
         k = _fold(pe["by"]) if pe["by"] else None
         a = read_record.at_value(e["comment"]["created_at"])
-        if pe["verdict"] == "APPROVE" and k is not None and a is not None and any(ck == k and cat >= a for cat, ck, _ in cancels):
+        if pe["verdict"] == "APPROVE" and k is not None and a is not None and any(ck == k and cat >= a for cat, ck, *_ in cancels):
             gone += 1
+            rt = min((x for x in cancels if x[1] == k and x[0] >= a), key=lambda x: x[0])      # the earliest retraction that cancels it
+            gone_l.append((pe["by"], pe["sha8"], e["comment"]["created_at"], rt[3], rt[4]))
         else:
             live.append(e)
     out = live
@@ -115,7 +123,19 @@ Named-reader rule (ruling 17:53): a READ comment whose NAMED reader (the name af
     notes = notes + notes_x
     if gone and not out:
         notes.append("%s: NOT CHECKED: %d APPROVE retracted, no standing read: stored record, if any, is left as it is" % (t, gone))
-    return out, notes + ref
+    return out, notes + ref, gone_l
+
+
+def retraction_entry(ticket, facts, cancelled, stored):
+    """PURE. (entry, line) or (None, None). When no read stands and the STORED read_record is exactly one of the retracted APPROVEs (read_record.is_retracted_record), the entry of a CHANGES by the retracting reader on the retraction comment (its id, commenter and time as given), which replaces the stored APPROVE (a newer-or-equal CHANGES; nothing is ever deleted); else (None, None): nothing is written for a stored record that is not the retracted one."""
+    if not cancelled or not read_record.is_retracted_record(stored, cancelled):
+        return None, None
+    b, s, a = stored.get("by"), stored.get("sha8"), read_record.at_value(stored.get("at"))
+    x = next(x for x in cancelled if read_record.is_retracted_record(stored, [x]))
+    c, who = x[3], x[4]
+    body = "READ %s %s CHANGES (%s, retracted APPROVE)" % (facts.get("pr"), s, who)
+    e = {"ticket": str(ticket), "pr": facts.get("pr"), "comment": dict(c, body=body), "pr_author": facts.get("pr_author") if isinstance(facts.get("pr_author"), str) and facts.get("pr_author") != "not checked" else None}
+    return e, "%s: retracted: APPROVE of %s replaced by a CHANGES record by %s (retraction comment %s)" % (ticket, b, who, c.get("id"))
 
 
 def qa_reads_of(row):
