@@ -284,7 +284,7 @@ def cut_mark(state_dir, mode, now):
 
 
 def cut_time(state_dir):
-    """-> (ts, None) or (None, why): the cut time of the cut file; a missing or unreadable file or a bad time is NOT CHECKED, never a time."""
+    """-> (ts, None) or (None, why): the cut time of the cut file; a missing or unreadable file, a corrupt one (not json, or json that is not an object) or a bad time is NOT CHECKED, never a time."""
     try:
         with open(os.path.join(state_dir, CUT_FILE)) as f:
             ts = json.load(f).get("ts")
