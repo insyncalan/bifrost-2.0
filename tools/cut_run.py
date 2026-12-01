@@ -5,7 +5,7 @@
 
 It runs engine/tower/daily_cut.py with --min 1 (the install doc names the flock cron line). WITHOUT the file <STATE>/cut.apply it runs WITHOUT --apply (dry); with it, --apply (the cut itself creates the branch and the tag, the runner adds no write).
 With the file <STATE>/cut.version (one line X.Y.Z) it passes --version X.Y.Z; without it daily_cut decides. The runner never publishes, signs or tags, and never calls GitHub directly: the cut goes through daily_cut.py, the gate runs are read with the Dum-E READ op run.list.
-The printed cut text becomes the --cut file of tools/release_tick.py (default <STATE>/cut.json): {tag, ubuntu, macos, published, actor, when}. ubuntu and macos come from the runs of branch release-v<ver> (a workflow whose name holds "ubuntu" or "macos", the newest run of each; override with --ubuntu-workflow / --macos-workflow):
+The printed cut text becomes the --cut file of tools/release_tick.py (default <STATE>/cut.json): {tag, ubuntu, macos, published, actor, when}. ubuntu and macos come from the runs of branch release-v<ver> (the newest run of the workflow named exactly Tests, and of the one named by --macos-workflow; with no --macos-workflow macos is "not run"):
 ubuntu is "pass", "fail" or None (not read = NOT CHECKED); macos is "pass", "fail" or "not run". The gates are read again every --poll seconds (default 300) for up to --wait seconds (default 5400) while one is not final (ubuntu not read or queued/in progress, macos queued/in progress); a gate still not final then is NOT DONE: no cut file, one alert, exit 2. WITHOUT cut.apply (dry) nothing is written: the cut JSON is printed and the file that would be written is named.
 A text with NOT CHECKED, NO GREEN COMMIT, NOT DONE or REPORT ONLY, a failed run or a missing DAILY CUT line writes NO cut file (an older file is left as it is), and one message a day goes out through daily_cut.alert_jarvis.
 A cut with no user-visible item is a skip: no file, no alert. The last printed lines: one CUT RUN line (what was run, the state, the file), then the text of the cut. Exit 0 the run went through (also a skip), 1 a cut was not made or not read (alerted), 2 the gates were not final when the wait ended (alerted)."""
@@ -28,8 +28,8 @@ import daily_cut  # noqa: E402
 DAILY_CUT = os.path.join(ENGINE, "tower", "daily_cut.py")
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 ACTOR = "cut-run"
-UBUNTU_GATE = "Ubuntu gate"   # the exact workflow name of the Ubuntu test gate (NOT CHECKED against the real repo; --ubuntu-workflow names it)
-MACOS_GATE = "macOS smoke"    # the exact workflow name of the macOS run
+UBUNTU_GATE = "Tests"         # the exact workflow name of the test gate (the one engine/tower/daily_cut.py calls green with Scan); --ubuntu-workflow overrides
+MACOS_GATE = None             # no macOS workflow is named in the repo: macos is "not run" until --macos-workflow names one
 LOCK_NAME = "daily_cut.lock"  # the one lock file of every cut start, in the state folder (daily_cut.py itself takes none)
 PENDING = "pending"          # a run exists but is queued or in progress: the gate is not final
 POLL = 300
@@ -75,6 +75,8 @@ def cut_text(out):
 def gate_of(runs, key, fallback, workflow=None):
     """newest run of the workflow whose name is EXACTLY `workflow` (a run of any other workflow, lint or scan, never counts) -> pass | fail | PENDING | fallback (no run read)"""
     workflow = workflow or key
+    if workflow is None:
+        return fallback
     best = None
     for r in runs if isinstance(runs, list) else ():
         n = r.get("name") if isinstance(r, dict) else None

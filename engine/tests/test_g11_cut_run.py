@@ -106,7 +106,7 @@ class Runner(unittest.TestCase):
     def go(self, text=CUT_TXT, rc=0, reader=None, alert=None, extra=()):
         run = run_of(rc, text)
         alerts = []
-        rc_out = cut_run.main(["--state", self.state, *extra], run=run, reader=reader or Reader([wf("Ubuntu gate"), wf("macOS smoke")]),
+        rc_out = cut_run.main(["--state", self.state, "--macos-workflow", "macOS smoke", *extra], run=run, reader=reader or Reader([wf("Tests"), wf("macOS smoke")]),
                               alert=alert or (lambda why: alerts.append(why) or {"status": "sent"}), now=NOW, out=self.lines.append,
                               sleep=self.clock.sleep, clock=self.clock.now)
         return rc_out, run, alerts
@@ -133,7 +133,7 @@ class Runner(unittest.TestCase):
 
     def test_cut_text_becomes_the_cut_file_and_not_checked_text_gives_no_cut(self):
         self.touch("cut.apply")                                          # the cut file is written only with cut.apply
-        rc, _, alerts = self.go(reader=Reader([wf("Ubuntu gate"), wf("macOS smoke", "failure"), wf("Tests", "failure")]))
+        rc, _, alerts = self.go(reader=Reader([wf("Tests"), wf("macOS smoke", "failure"), wf("Scan", "failure")]))
         path = os.path.join(self.state, "cut.json")
         with open(path) as f:
             cut = json.load(f)
@@ -149,7 +149,7 @@ class Runner(unittest.TestCase):
         got_ub = read_gates_of(Reader(fail=True))
         self.assertEqual((got_ub["ubuntu"], got_ub["macos"]), (None, "not run"))
         # the gate runs are read from the branch the cut creates
-        r = Reader([wf("Ubuntu gate")])
+        r = Reader([wf("Tests")])
         self.go(reader=r)
         self.assertEqual(r.calls[0][0], "run.list")
         self.assertEqual(r.calls[0][2]["branch"], "release-v1.3.5")
@@ -220,8 +220,8 @@ class Runner(unittest.TestCase):
 
     def test_gates_are_reread_until_final(self):
         self.touch("cut.apply")
-        pend = [wf("Ubuntu gate", status="in_progress", conclusion=None), wf("macOS smoke")]
-        done = [wf("Ubuntu gate"), wf("macOS smoke")]
+        pend = [wf("Tests", status="in_progress", conclusion=None), wf("macOS smoke")]
+        done = [wf("Tests"), wf("macOS smoke")]
         r = SeqReader([pend, pend, done])
         rc, _, alerts = self.go(reader=r)
         self.assertEqual((rc, len(r.calls), self.clock.sleeps), (0, 3, [300, 300]))
@@ -229,13 +229,13 @@ class Runner(unittest.TestCase):
             self.assertEqual(json.load(f)["ubuntu"], "pass")
         # a macOS run still going is waited for too
         os.remove(os.path.join(self.state, "cut.json"))
-        r = SeqReader([[wf("Ubuntu gate"), wf("macOS smoke", status="queued", conclusion=None)], done])
+        r = SeqReader([[wf("Tests"), wf("macOS smoke", status="queued", conclusion=None)], done])
         self.go(reader=r)
         self.assertEqual(len(r.calls), 2)
 
     def test_gates_pending_forever_give_no_cut_file_and_rc_2(self):
         self.touch("cut.apply")
-        pend = [wf("Ubuntu gate", status="queued", conclusion=None)]
+        pend = [wf("Tests", status="queued", conclusion=None)]
         r = SeqReader([pend])
         rc, _, alerts = self.go(reader=r, extra=("--poll", "100", "--wait", "450"))
         self.assertEqual(rc, 2)
@@ -265,6 +265,8 @@ class Runner(unittest.TestCase):
     def test_install_doc_is_utc_safe_and_says_do_not_install_both(self):
         with open(DOC) as f:
             doc = f.read()
+        self.assertIn("named exactly `Tests`", doc)
+        self.assertIn("until `--macos-workflow` names one", doc)
         for need in ("Do not install both", "daily_cut", "crontab -l | grep -E 'daily_cut|cut_run'", "Asia/Dubai", "env -u TZ date +%z", "must never both be active"):
             self.assertIn(need, doc)
         self.assertNotIn("date +%Z", doc)
@@ -273,7 +275,7 @@ class Runner(unittest.TestCase):
 
     def test_macos_never_blocks_the_cut(self):
         self.touch("cut.apply")
-        ub = wf("Ubuntu gate")
+        ub = wf("Tests")
         mq = wf("macOS smoke", status="queued", conclusion=None)
         r = SeqReader([[ub, mq]])
         rc, _, alerts = self.go(reader=r, extra=("--poll", "100", "--wait", "450"))
@@ -292,9 +294,15 @@ class Runner(unittest.TestCase):
 
     def test_the_gate_is_the_exact_ubuntu_workflow(self):
         t1, t2 = "2026-12-02T00:10:00Z", "2026-12-02T00:20:00Z"
-        g = cut_run.read_gates(Reader([wf("Ubuntu gate", "failure", at=t1), wf("Lint (ubuntu)", "success", at=t2), wf("Scan", "success", at=t2)]), "v1.3.5")
+        g = cut_run.read_gates(Reader([wf("Tests", "failure", at=t1), wf("Lint (ubuntu)", "success", at=t2), wf("Scan", "success", at=t2)]), "v1.3.5")
         self.assertEqual(g["ubuntu"], "fail")
-        g = cut_run.read_gates(Reader([wf("Ubuntu gate", "failure", at=t1), wf("Ubuntu gate", "success", at=t2)]), "v1.3.5")
+        g = cut_run.read_gates(Reader([wf("Ubuntu gate", "success"), wf("Tests (ubuntu)", "success")]), "v1.3.5")       # another name never counts
+        self.assertIsNone(g["ubuntu"])
+        g = cut_run.read_gates(Reader([wf("Tests"), wf("macOS smoke")]), "v1.3.5")                                     # no macOS workflow named: not run
+        self.assertEqual(g["macos"], "not run")
+        g = cut_run.read_gates(Reader([wf("Tests"), wf("macOS smoke", "failure")]), "v1.3.5", macos_workflow="macOS smoke")
+        self.assertEqual(g["macos"], "fail")
+        g = cut_run.read_gates(Reader([wf("Tests", "failure", at=t1), wf("Tests", "success", at=t2)]), "v1.3.5")
         self.assertEqual(g["ubuntu"], "pass")
         g = cut_run.read_gates(Reader([wf("Lint (ubuntu)", "success")]), "v1.3.5")          # no gate run read: never a pass
         self.assertIsNone(g["ubuntu"])
@@ -305,7 +313,7 @@ class Runner(unittest.TestCase):
         first = cut_run.take_lock(self.state)
         self.assertIsNotNone(first)
         self.addCleanup(first.close)
-        r = Reader([wf("Ubuntu gate")])
+        r = Reader([wf("Tests")])
         run = run_of(0, CUT_TXT)
         rc = cut_run.main(["--state", self.state], run=run, reader=r, now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now)
         self.assertEqual((rc, r.calls, run.calls), (0, [], []))
