@@ -136,4 +136,9 @@ class Both(_Setup, unittest.TestCase):
     def test_C_a_wo_read_by_the_stored_owner_does_not_count_after_an_owner_swap(self):
         old = _rr_t.row(); old["stage"] = 6
         r, miss = self.go(old, {"stage": 7, "owner": "someone-else"}, wo=[(100, self.H8, "APPROVE", "Owner-x")]); self.assertIsNone(r); self.assertTrue(miss, miss)
+    def test_C_a_record_by_any_listed_stored_owner_or_lead_is_refused(self):   # 1892 + C: the stored owner/lead may be a list or a list text; every listed name is excluded, taken from the stored row only
+        for fld, val in (("owner", ["Alpha & Beta", "Gamma"]), ("owner", "Alpha, Beta"), ("lead", "Alpha and Beta"), ("lead", ["Alpha", "Beta"])):
+            for by in ("alpha", "beta"):
+                old = _rr_t.row(read_record=_rr_t.rr(by=by, commenter=by)); old["stage"] = 6; old[fld] = val
+                r, miss = self.go(old, {"stage": 7, fld: "someone-else"}); self.assertIsNone(r, (fld, val, by)); self.assertTrue(miss, (fld, val, by))
 if __name__ == "__main__": unittest.main()

@@ -1,0 +1,55 @@
+--- a/ledger_guard.py
++++ b/ledger_guard.py
+@@ -168,14 +168,10 @@
+             for s8 in sorted({r[2] for r in rs}):
+                 lr = last(s8); ch = merge_only_chain(commits, head, s8) if lr[3] == "APPROVE" else None
+                 if ch: verdict = "APPROVE"; rule20 = dict(read_sha=s8, chain=ch, note="Rule 20: every commit after the read is a two-parent merge of main; other parent on main and conflict-free: not verified"); break
+-            drow = nd.get("row") or old.get("row"); alt = g.get("merge_sha") or ((ks.get("closed_prs") or {}).get(str(pr)) or {}).get("merge_sha"); newer = None
+-            try:
+-                import ledger_cmds
+-                mine = g.get("merged_at") or ((ks.get("closed_prs") or {}).get(str(pr)) or {}).get("merged_at") or ""
+-                newer = next((n for n, x in sorted((ks.get("closed_prs") or {}).items()) if str(n) != str(pr) and x.get("merged_at") and mine and str(x["merged_at"]) > str(mine) and drow in ledger_cmds.pr_names_rows(x)), None)
+-            except Exception: newer = None
++            drow = nd.get("row") or old.get("row"); alt = g.get("merge_sha") or ((ks.get("closed_prs") or {}).get(str(pr)) or {}).get("merge_sha")
++            newer, nwhy = (None, None) if rule20 else newer_merged_pr(pr, drow, g, ck, by)   # 1-12 row 1910: a newer merged PR that names the row is looked for in a LIVE Dum-E read (nothing from the stale Keeper file); a read that is not complete or an error = not checked, never "no newer PR"
+             rel = old.get("release") if nd.get("release", old.get("release")) == old.get("release") else None   # 26-11: the release of the STORED row; a write that changes the release in the same step gets no exception
+-            dc_ok, dc_why = (False, "") if rule20 else donecheck_approve(drow, head, ck, pr, alt, newer, rel)
++            dc_ok, dc_why = (False, "") if rule20 else (False, "done-check: the newer merged PR check is not checked (%s)" % nwhy) if nwhy else donecheck_approve(drow, head, ck, pr, alt, newer, rel)
+             if dc_ok: verdict = "APPROVE"; rule20 = None; donecheck = dict(file="donechecks-23-11/%s.md" % (nd.get("row") or old.get("row")), head8=hs, by=dc_why, note="done-check APPROVE by %s on the final head, Tests passed and Scan success (Alan 23-11 ~19:19%s)" % (dc_why, "" if dc_why == "Romanoff" else "; %s" % donecheck_cap_reason(rel, drow)))
+             elif not rule20:
+                 if dc_why: miss.append(dc_why)
+@@ -187,6 +183,34 @@
+     if rule20: rec["rule20"] = rule20
+     if donecheck: rec["donecheck"] = donecheck
+     return rec, []
++NEWER_ISO = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"); NEWER_MAX_READS = 30
++def newer_rows(x):
++    """1-12 row 1910: the rows a PR (title, body) names, the same rule as ledger.prrows plus every number of a title list like 'rows 3, 5 and 9' (as ledger_cmds.pr_names_rows); a row number of 1 to 4 digits."""
++    t = x.get("title") or ""; m = re.search(r"(?im)^\s*rows?\s*:\s*([#\d ,;and&-]+)", x.get("body") or "")
++    out = {int(n) for n in re.findall(r"\d{1,4}", m.group(1))} if m else {int(g) for u in re.findall(r"(?i)(?:\brows?|\bitems?)\s*#?(\d{1,4})|#(\d{3,4})\b|^(\d{3,4})\b", t) for g in u if g}
++    for m in re.finditer(r"(?i)\brows?\s*#?(\d{1,4}(?:\s*(?:,|and|&)\s*#?\d{1,4})*)", t): out |= {int(n) for n in re.findall(r"\d{1,4}", m.group(1))}
++    return out
++def newer_merged_pr(pr, row, g, ck, by):
++    """1-12 row 1910: -> (number of the first PR merged AFTER PR `pr` that names `row`, None), (None, None) when a COMPLETE live read finds none, or (None, why) = NOT CHECKED. The read is made now through Dum-E (ledger_pr_read.py, tower file): `pr list --state closed` of the row's repo (insyncalan/bifrost-2.0 when gh_state.repo or checks.repo names it, else insyncalan/clark), then each PR merged after `pr` is read in full (title and body) to see whether it names the row. state/keeper-state.json is not read. A failed, queued, incomplete, truncated or unknown-shape answer, more than NEWER_MAX_READS candidates, or any error is NOT CHECKED."""
++    try:
++        import ledger_pr_read as R
++        repo = BIFROST_REPO if bf_repo(g, ck) else "insyncalan/clark"; mine = g.get("merged_at")
++        if not (isinstance(mine, str) and NEWER_ISO.fullmatch(mine)): return None, "the merge time of PR %s is not known" % pr
++        if not str(row).isdigit(): return None, "the row number %r is not a number" % (row,)
++        rc, r, last = R._call(["pr", "list", "--repo", repo, "--state", "closed", "--max-pages", "10", "--by", by, "--reason", "ledger guard: newer merged PR check", "--wait", str(R.WAIT), "--json"], None)
++        d = r.get("detail") if r else None; d = d if isinstance(d, dict) else {}; prs = d.get("prs")
++        if rc != 0 or not r or r.get("status") != "done": return None, "the PR list of %s was not read (Dum-E exit %s: %s)" % (repo, rc, str(d.get("error") or last)[:120])
++        if d.get("complete") is not True or d.get("result_rows_cut") is not False: return None, "the PR list of %s is not complete (complete %s, result_rows_cut %s)" % (repo, d.get("complete"), d.get("result_rows_cut"))
++        name = repo.partition("/")[2]
++        if not (d.get("state") == "closed" and isinstance(prs, list) and type(d.get("count")) is int and d["count"] == len(prs) and r.get("repo", repo) == repo and r.get("op", "pr.list") == "pr.list" and d.get("store", "prs.%s.closed" % name) == "prs.%s.closed" % name
++                and all(isinstance(x, dict) and type(x.get("number")) is int and (x.get("merged_at") is None or (isinstance(x["merged_at"], str) and NEWER_ISO.fullmatch(x["merged_at"]))) for x in prs)): return None, "the PR list of %s has an unknown shape" % repo
++        cand = sorted(x["number"] for x in prs if x["number"] != int(pr) and x.get("merged_at") and x["merged_at"] > mine)
++        if len(cand) > NEWER_MAX_READS: return None, "%d PRs of %s were merged after PR %s: too many to read" % (len(cand), repo, pr)
++        for n in cand:
++            x = R.read_pr(repo, n, by)
++            if x["merged_at"] and x["merged_at"] > mine and int(row) in newer_rows(x): return n, None
++        return None, None
++    except Exception as e: return None, "%s: %s" % (type(e).__name__, str(e)[:160])
+ LAST_LINT_OUT = ""
+ def gate_needed(old, nd):
+     """23-11 (Alan: row 1516 went straight to building): the Stage 0 gate covers EVERY move from stage 0 to stage 1, 2 or 3 and higher. Only a stage-0 row that is closed on GitHub and carries a disposition may go to 7/8 without it (closed as not planned / shipped)."""
