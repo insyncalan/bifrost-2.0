@@ -64,13 +64,19 @@
  except Exception: pass
  hist = hist[-60:]
  
-@@ -406,6 +427,9 @@
+@@ -406,6 +427,8 @@
      try: _mv = moves_from({str(i["row"]): i for i in _items}, _hist)
      except Exception as _e3:
          feed["not_checked"] = list(feed.get("not_checked", [])) + ["stage moves (KV history read failed: %s)" % type(_e3).__name__]
 +    if SE_MODE == "log":      # row 1879: the moves come from the event log; unreadable = the KV-history moves stay and the feed says so, never an empty list
 +        if SE_LOG_MOVES is not None: _mv = [dict(m, **{"from": None if m["from"] is None else KV_MAP.get(m["from"]), "to": KV_MAP[m["to"]]}) for m in SE_LOG_MOVES if m["to"] in KV_MAP and (m["from"] is None or KV_MAP.get(m["from"]) != KV_MAP[m["to"]])]      # the log holds KV stages; the board shows display stages (KV_MAP), and a move inside one display stage (KV 3 to 4) is no move, as in moves_from
-+        else: feed["not_checked"] = list(feed.get("not_checked", [])) + [stage_events.NC]
      # release dropdown (29-11, Alan): the GitHub board Release values from the last board cache (keeper-state.json snap.project, no gh call); tickets not in the ledger carry stage -1 = "not in ledger"
      _bc = {}; _bt = None
      try:
+@@ -442,5 +465,6 @@
+         feed["counts"] = {B2_STAGES[n][1]: sum(1 for i in _items if i["stage"] == n) for n in range(7)}  # Wanda 30-11 (Alan): ALL ledger rows by stage, sums to ledger row count
+ except Exception as _e:
+     feed["not_checked"] = list(feed.get("not_checked", [])) + ["Bifrost 2.0 ledger read failed: %s (page shows the old feed)" % str(_e)[:80]]
++if SE_MODE == "log" and SE_LOG_MOVES is None and stage_events.NC not in feed.get("not_checked", []): feed["not_checked"] = list(feed.get("not_checked", [])) + [stage_events.NC]   # row 1879 AP9: the last word on not_checked (the 2.0 block above REPLACES the list), so an unreadable log always shows on the page
+ jsave(OUT + "/feed.json", feed)
+ print(hm(NOW), "rows", len(items), "moves", len(moves), "default", default, "baseline" if baseline else "")
