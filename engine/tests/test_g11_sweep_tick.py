@@ -341,11 +341,7 @@ class Events(Base):
     def test_ap2_a_fifo_as_the_events_file_is_not_checked_and_does_not_hang(self):
         fifo = os.path.join(self.sd, "ev.fifo")
         os.mkfifo(fifo)
-        res = []
-        t = threading.Thread(target=lambda: res.append(self.go({"1": row(3)}, "--events", fifo)), daemon=True)
-        t.start()
-        t.join(10)
-        self.assertFalse(t.is_alive(), "the run blocked on a FIFO")
+        res = self.within(lambda: self.go({"1": row(3)}, "--events", fifo))
         self.assertEqual(res, [2])
         self.assertIn("NOT CHECKED: --events %s: not a regular file" % fifo, self.lines)
 
