@@ -30,3 +30,10 @@ B: not_checked | no keeper.py line in the crontab | crontab -l (tower), keeper.p
 {"applied": false, "created": 792, "duplicate": 0, "old_merged": 392, "refused": [], "rows": 792, "stages": {"0": 792}}
 NOT CHECKED: live KV not reachable: ledger.py / ledger_guard.py not found in /home/creaite/wo
 ```
+
+## Tower facts (Jarvis, `crontab -l` on the tower, 01-12 04:42 Dubai; relayed to me, I did not run it)
+
+- B: the tower `keeper.py` crontab line is `#PAUSED-23-11` (commented out since 23-11), so no live Keeper cron is running.
+- C: the v2 feed lines are `#STOPPED-SQLITE-01-12`; their logs were last written 01:33 and 00:19.
+- The live feed is `bifrost_feed.py`, every 15 minutes.
+- Steps B and C therefore read: B paused, C v2 feed stopped, live feed running. Still NOT CHECKED by me: the cron lines themselves and the log tails.
