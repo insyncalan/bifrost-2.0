@@ -61,7 +61,7 @@ class Events(unittest.TestCase):
 
 class Publish(unittest.TestCase):
     def test_publish_is_asked_only_when_the_ubuntu_gate_passed(self):
-        rep = release_driver.drive_release({}, cut(), chk())
+        rep = release_driver.drive_release({"1": tk()}, cut(), chk(released=["1"]))
         self.assertEqual(rep["publish"], {"tag": TAG})
         self.assertEqual(rep["alerts"], [])
         for bad in ("fail", None):
@@ -69,18 +69,18 @@ class Publish(unittest.TestCase):
             self.assertIsNone(rep["publish"])
             self.assertEqual(len(rep["alerts"]), 1)
             self.assertEqual(rep["alerts"][0]["to"], "Jarvis")
-        rep = release_driver.drive_release({}, cut(published=True), chk())
+        rep = release_driver.drive_release({"1": tk()}, cut(published=True), chk(released=["1"]))
         self.assertIsNone(rep["publish"])
 
     def test_a_macos_failure_or_not_run_files_and_never_blocks(self):
         for m in ("fail", "not_run", None):
-            rep = release_driver.drive_release({}, cut(macos=m), chk())
+            rep = release_driver.drive_release({"1": tk()}, cut(macos=m), chk(released=["1"]))
             self.assertEqual(rep["publish"], {"tag": TAG})
             self.assertEqual(len(rep["filings"]), 1)
             self.assertEqual(rep["filings"][0]["release"], "none")
             self.assertEqual(rep["filings"][0]["board_release"], "Tech Debt - Priority")
             self.assertEqual(rep["alerts"], [])
-        self.assertEqual(release_driver.drive_release({}, cut(macos="pass"), chk())["filings"], [])
+        self.assertEqual(release_driver.drive_release({"1": tk()}, cut(macos="pass"), chk(released=["1"]))["filings"], [])
 
 
 class Alerts(unittest.TestCase):
