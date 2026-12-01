@@ -259,16 +259,51 @@ def slot_alert_default(why, slot, kind):
     return daily_cut.alert_jarvis(why, ticket="cut-slot-" + kind, key="cut-slot-%s:%s" % (kind, slot))
 
 
-def alert_once_per_slot(state, slot, kind, why, slot_alert=None):
-    """-> the alert result text: one alert per slot and kind (a marker file <STATE>/<kind>.<slot>), a rerun of the same slot sends none"""
+CLAIM_STALE = 600     # seconds: a claim older than this belongs to a sender that died mid-send and is taken over
+
+
+def claim_send(path):
+    """claim the right to send one alert: an atomic create (O_EXCL) of `path`; -> True when this caller won, False when another sender holds a fresh claim"""
+    for _ in range(2):
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            return True
+        except FileExistsError:
+            try:
+                if time.time() - os.stat(path).st_mtime < CLAIM_STALE:
+                    return False
+                os.remove(path)                          # a sender that died mid-send
+            except OSError:
+                pass
+    return False
+
+
+def settled_res(res):
+    """a result after which nothing is left to send: sent, duplicate, ok, or a marker already there"""
+    return res in SENT or res.startswith("already sent")
+
+
+def alert_once_per_slot(state, slot, kind, why, slot_alert=None, call=None):
+    """-> the alert result text: one alert per slot and kind (a marker file <STATE>/<kind>.<slot>), a rerun of the same slot sends none. The send is claimed first (<kind>.<slot>.claim, O_EXCL): a start and a check that meet send it once, the other one returns 'being sent'"""
     marker = os.path.join(state, "%s.%s" % (kind, slot))
     if os.path.exists(marker):
         return "already sent for slot " + slot
-    res = alert_result(lambda: (slot_alert or slot_alert_default)(why, slot, kind))
-    if res in SENT:
-        with open(marker, "w") as f:                     # the marker only after a sent or duplicate result: a failed send is tried again by the next run or check
-            f.write(why)
-    return res
+    claim = marker + ".claim"
+    if not claim_send(claim):
+        return "being sent by another start or check for slot " + slot
+    try:
+        if os.path.exists(marker):
+            return "already sent for slot " + slot
+        res = alert_result(call or (lambda: (slot_alert or slot_alert_default)(why, slot, kind)))
+        if res in SENT:
+            with open(marker, "w") as f:                 # the marker only after a sent or duplicate result: a failed send is tried again by the next run or check
+                f.write(why)
+        return res
+    finally:
+        try:
+            os.remove(claim)
+        except OSError:
+            pass
 
 
 def slot_of_text(when_iso):
@@ -298,10 +333,24 @@ def retry_pending(state, slot_alert=None, out=print):
                 why = f.read()
         except OSError:
             continue
-        res = alert_once_per_slot(state, parts[1], "cutfail-" + parts[2], why, slot_alert)
+        res = alert_once_per_slot(state, parts[1], "held" if parts[2] == "held" else "cutfail-" + parts[2], why, slot_alert)
         out("CUT ALERT retry for slot %s: %s" % (parts[1], res))
-        if res in SENT or res.startswith("already sent"):
-            os.remove(path)
+        if settled_res(res):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
+def pid_alive(text):
+    """True when `text` (the content of started.<slot>) is the pid of a live process; anything else is not a live run"""
+    try:
+        os.kill(int(text), 0)
+    except PermissionError:
+        return True
+    except (TypeError, ValueError, OSError):
+        return False
+    return True
 
 
 def check_slot(state, now, slot_alert=None, out=print, cut_file=None):
@@ -314,17 +363,14 @@ def check_slot(state, now, slot_alert=None, out=print, cut_file=None):
     except (OSError, ValueError, AttributeError):
         pass
     retry_pending(state, slot_alert, out)
-    lock = take_lock(state)
-    if lock is not None:
-        lock.close()                                                         # nobody runs: a start without a result is a killed run
-        for name in sorted(os.listdir(state)):
-            if not name.startswith("started."):
-                continue
-            old = name[len("started."):]
-            if os.path.exists(os.path.join(state, "done." + old)) or os.path.exists(os.path.join(state, "killed." + old)) or slot_of_text(cut_when) == old:
-                continue
-            res = alert_once_per_slot(state, old, "killed", "the cut slot %s started but never finished: no result marker, no cut file, no run holds the lock (a killed run?)" % old, slot_alert)
-            out("CUT SLOT %s: STARTED, NEVER FINISHED; alert=%s" % (old, res))
+    for name in sorted(os.listdir(state)):                                  # a start without a result whose own process is gone is a killed run, whatever a later run holds
+        if not name.startswith("started."):
+            continue
+        old = name[len("started."):]
+        if os.path.exists(os.path.join(state, "done." + old)) or os.path.exists(os.path.join(state, "killed." + old)) or slot_of_text(cut_when) == old or pid_alive(read_line(os.path.join(state, name))):
+            continue
+        res = alert_once_per_slot(state, old, "killed", "the cut slot %s started but never finished: no result marker, no cut file, and the process of that run (the pid in started.%s) is gone (a killed run?)" % (old, old), slot_alert)
+        out("CUT SLOT %s: STARTED, NEVER FINISHED; alert=%s" % (old, res))
     for name in sorted(os.listdir(state)):                                  # every earlier failed slot is retried on every check until a send works
         if not name.startswith("missed-failed.") or name == "missed-failed." + slot:
             continue
@@ -341,7 +387,7 @@ def check_slot(state, now, slot_alert=None, out=print, cut_file=None):
         out("CUT SLOT %s: started" % slot)
         return 0
     res = alert_once_per_slot(state, slot, "missed", "the cut slot %s never started: no run line, no cut file, no held marker" % slot, slot_alert)
-    if res not in SENT and not res.startswith("already sent"):
+    if not settled_res(res) and not res.startswith("being sent"):
         with open(os.path.join(state, "missed-failed." + slot), "w") as f:
             f.write(res)
     out("CUT SLOT %s: NEVER STARTED; alert=%s" % (slot, res))
@@ -381,11 +427,20 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     lock = take_lock(a.state)
     slot = slot_of(now or datetime.datetime.now(DUBAI))
     if lock is None:
+        retry_pending(a.state, slot_alert, out)
         res = alert_once_per_slot(a.state, slot, "held", "a second start found the cut lock %s held (a cut is running; this is not a failed cut)" % os.path.join(a.state, LOCK_NAME), slot_alert)
+        if not settled_res(res) and not res.startswith("being sent"):
+            with open(os.path.join(a.state, "cutpending.%s.held" % slot), "w") as f:      # kept until a send works: every later start and check sends it again
+                f.write("a second start found the cut lock %s held (a cut is running; this is not a failed cut)" % os.path.join(a.state, LOCK_NAME))
         out("CUT RUN held: another cut start holds %s; nothing read, nothing written; alert=%s" % (os.path.join(a.state, LOCK_NAME), res))
         return 0
+    for old in ("done.", "killed."):                                        # a rerun of a slot is a new run: the old run's end marker must not hide it
+        try:
+            os.remove(os.path.join(a.state, old + slot))
+        except OSError:
+            pass
     with open(os.path.join(a.state, "started." + slot), "w") as f:
-        f.write("started")
+        f.write(str(os.getpid()))                                           # the pid of this run: the check asks whether it is still alive
     retry_pending(a.state, slot_alert, out)
     cmd = command(a.state, a.min)
     code, text_out = (run or run_cut)(cmd)
@@ -446,14 +501,16 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     alerted = "no"
     if why is not None:
         reason = "the daily cut did not make a cut: " + why
-        pend = os.path.join(a.state, "cutpending.%s.%s" % (slot, cause_of(reason)))
+        cause = cause_of(reason)
+        pend = os.path.join(a.state, "cutpending.%s.%s" % (slot, cause))
         with open(pend, "w") as f:                                          # kept until a send works: the next start or check sends it again
             f.write(reason)
-        alerted = alert_result(lambda: (alert or daily_cut.alert_jarvis)(reason))
-        if alerted in SENT:
-            with open(os.path.join(a.state, "cutfail-%s.%s" % (cause_of(reason), slot)), "w") as f:
-                f.write(reason)
-            os.remove(pend)
+        alerted = alert_once_per_slot(a.state, slot, "cutfail-" + cause, reason, call=lambda: (alert or daily_cut.alert_jarvis)(reason))
+        if settled_res(alerted):
+            try:
+                os.remove(pend)
+            except OSError:
+                pass
     out("CUT RUN %s: %s; state=%s; cut_file=%s; alert=%s%s" % ("apply" if "--apply" in cmd else "dry", " ".join(cmd[2:]), state,
                                                               cut_file if wrote else "none", alerted, "; " + why if why else "") + ("; " + macos_note if macos_note else ""))
     if would:

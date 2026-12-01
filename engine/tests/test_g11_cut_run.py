@@ -231,7 +231,7 @@ class Runner(unittest.TestCase):
                 mock.patch.object(daily_cut.subprocess, "run", side_effect=sub):
             for text in ("DAILY CUT (no cut) NOT CHECKED: one", "DAILY CUT (no cut) NO GREEN COMMIT: two"):
                 run = run_of(0, text)
-                with mock.patch.object(cut_run.os.path, "exists", side_effect=lambda p: False if p.endswith(("cut.apply",)) else True):
+                with mock.patch.object(cut_run.os.path, "exists", side_effect=lambda p: False if p.endswith(("cut.apply", ".claim")) or "cutfail-" in p else True):
                     self.assertEqual(cut_run.main(["--state", self.state], run=run, reader=Reader(), now=NOW, out=self.lines.append), 1)
         self.assertEqual(len(sent), 1)
         self.assertIn("alert=", self.lines[-2])
@@ -563,7 +563,7 @@ class Runner(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(empty, "missed.2026-12-02-00")))
         # a failed NOT DONE alert prints the same
         self.go(rc=3, text="Traceback", alert=lambda why: {"status": "failed"})
-        self.assertIn("alert=failed (status failed) (will retry)", self.lines[-2])
+        self.assertTrue(any("alert=failed (status failed) (will retry)" in x for x in self.lines[-3:]))
 
     def test_a_sent_slot_alert_writes_the_marker_once(self):
         for status in ("sent", "duplicate"):
@@ -693,6 +693,7 @@ class Runner(unittest.TestCase):
             raise RuntimeError("killed")
         with self.assertRaises(RuntimeError):
             cut_run.main(["--state", self.state], run=killed, reader=Reader(), now=NOW, out=self.lines.append, slot_alert=self.slot_alert)
+        self.touch("started.2026-12-02-00", str(self.dead_pid()))                                        # the pid of the killed run is gone
         self.assertTrue(os.path.exists(os.path.join(self.state, "started.2026-12-02-00")))
         self.assertFalse(os.path.exists(os.path.join(self.state, "done.2026-12-02-00")))
         sent = []
@@ -701,13 +702,10 @@ class Runner(unittest.TestCase):
         self.assertEqual(sent, [("killed", "2026-12-02-00")])                                            # one alert, the second check sends none
 
     def test_a_run_that_holds_the_lock_is_not_a_killed_run_and_a_finished_run_with_an_out_folder_is_not_alerted(self):
-        self.touch("started.2026-12-02-00")
-        lock = cut_run.take_lock(self.state)
-        self.addCleanup(lock.close)
+        self.touch("started.2026-12-02-00", str(os.getpid()))                                            # a live run: its pid is alive
         sent = []
         cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(minute=10), out=self.lines.append, slot_alert=lambda w, s, k: sent.append(k) or {"status": "sent"})
         self.assertEqual(sent, [])                                                                       # still running
-        lock.close()
         other = tempfile.mkdtemp(dir=self.state)
         self.touch("cut.apply")
         out_file = os.path.join(other, "sub", "cut.json")
@@ -733,6 +731,68 @@ class Runner(unittest.TestCase):
         self.assertEqual(cut_run.sha_of(CUT_TXT), "deadbeef")
         old, new = wf("Tests", sha="f" * 40, at="2026-12-02T00:20:00Z"), wf("Tests", at="2026-12-02T00:10:00Z")
         self.assertEqual(cut_run.read_gates(Reader([old, new]), "v1.3.5", sha="deadbeef")["ubuntu"], "pass")   # the run of the cut commit counts, a newer run of another commit does not
+
+    def dead_pid(self):
+        p = subprocess.Popen([sys.executable, "-c", "pass"])
+        p.wait()
+        return p.pid
+
+    def test_a_killed_run_is_alerted_even_while_a_later_run_holds_the_lock(self):
+        def killed(argv):
+            raise RuntimeError("killed")
+        with self.assertRaises(RuntimeError):
+            cut_run.main(["--state", self.state], run=killed, reader=Reader(), now=NOW, out=self.lines.append, slot_alert=self.slot_alert)
+        self.touch("started.2026-12-02-00", str(self.dead_pid()))                                        # the run of slot 00 is dead
+        self.touch("started.2026-12-02-12", str(os.getpid()))                                            # the run of slot 12 is alive and holds the lock
+        lock = cut_run.take_lock(self.state)
+        self.addCleanup(lock.close)
+        sent = []
+        for minute in (10, 20):
+            cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(hour=12, minute=minute), out=self.lines.append, slot_alert=lambda w, s, k: sent.append((k, s)) or {"status": "sent"})
+        self.assertEqual(sent, [("killed", "2026-12-02-00")])                                            # once, for the dead run only
+
+    def test_a_failed_held_alert_is_sent_again_once_by_the_next_start_or_check(self):
+        lock = cut_run.take_lock(self.state)
+        self.addCleanup(lock.close)
+        cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), reader=Reader(), now=NOW, out=self.lines.append, slot_alert=lambda w, s, k: {"status": "failed"})
+        self.assertFalse(os.path.exists(os.path.join(self.state, "held.2026-12-02-00")))
+        self.assertEqual(len([n for n in os.listdir(self.state) if n.startswith("cutpending.")]), 1)    # the failed held alert stays pending
+        sent = []
+        for hour in (12, 13):
+            cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(hour=hour, minute=10), out=self.lines.append, slot_alert=lambda w, s, k: sent.append((k, s)) or {"status": "sent"})
+        self.assertEqual([x for x in sent if x[0] == "held"], [("held", "2026-12-02-00")])
+        self.assertTrue(os.path.exists(os.path.join(self.state, "held.2026-12-02-00")))
+        self.assertEqual([n for n in os.listdir(self.state) if n.startswith("cutpending.")], [])
+
+    def test_a_check_during_the_send_of_an_alert_does_not_send_it_twice_and_nothing_dies(self):
+        checked = []
+        mine = []
+
+        def alert(why):
+            mine.append(why)
+            cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(minute=10), out=checked.append,
+                         slot_alert=lambda w, s, k: checked.append(("SENT BY CHECK", k)) or {"status": "sent"})
+            return {"status": "sent"}
+        rc = cut_run.main(["--state", self.state], run=run_of(3, "Traceback"), reader=Reader(), now=NOW, out=self.lines.append, alert=alert, slot_alert=self.slot_alert)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(mine), 1)
+        self.assertFalse([x for x in checked if isinstance(x, tuple)])                                  # the check sent nothing: the start had claimed the send
+        self.assertEqual([n for n in os.listdir(self.state) if n.startswith("cutpending.") or n.endswith(".claim")], [])
+        self.assertEqual(len([n for n in os.listdir(self.state) if n.startswith("cutfail-")]), 1)
+        self.assertTrue(cut_run.claim_send(os.path.join(self.state, "x.claim")))
+        self.assertFalse(cut_run.claim_send(os.path.join(self.state, "x.claim")))                       # one sender wins
+
+    def test_an_old_done_marker_does_not_hide_a_killed_rerun(self):
+        cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), reader=Reader([wf("Tests")]), now=NOW, out=self.lines.append, slot_alert=self.slot_alert)
+        self.assertTrue(os.path.exists(os.path.join(self.state, "done.2026-12-02-00")))                  # the first run of the slot finished
+        def killed(argv):
+            raise RuntimeError("killed")
+        with self.assertRaises(RuntimeError):
+            cut_run.main(["--state", self.state], run=killed, reader=Reader(), now=NOW.replace(minute=30), out=self.lines.append, slot_alert=self.slot_alert)
+        self.touch("started.2026-12-02-00", str(self.dead_pid()))
+        sent = []
+        cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(minute=40), out=self.lines.append, slot_alert=lambda w, s, k: sent.append((k, s)) or {"status": "sent"})
+        self.assertEqual(sent, [("killed", "2026-12-02-00")])
 
     def apply_run(self, runs, reader=None):
         alerts = []
@@ -765,7 +825,7 @@ class Runner(unittest.TestCase):
     def test_the_install_doc_says_what_resends_a_failed_alert_and_what_a_start_without_a_result_does(self):
         with open(DOC) as f:
             doc = f.read()
-        for need in ("cutpending.<slot>.<cause>", "every later start (after it took the lock) and every `--check-slot` sends it again", "done.<slot>", "killed.<slot>", "head_sha"):
+        for need in ("cutpending.<slot>.held", "cutpending.<slot>.<cause>", "pid", "<kind>.<slot>.claim", "every later start (after it took the lock) and every `--check-slot` sends it again", "done.<slot>", "killed.<slot>", "head_sha"):
             self.assertIn(need, doc)
         with open(os.path.join(ROOT, "tools", "cut_run.py")) as f:
             code = f.read()
