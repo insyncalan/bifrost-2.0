@@ -111,6 +111,9 @@ def saved(env):
     return [p for p in env.files if "keeper-cron-saved" in p]
 
 
+W = "; this tool stopped no writer"
+
+
 class KeeperOff(unittest.TestCase):
     def test_dry_run_and_the_go_flag_write_nothing_and_stop_after_step_d(self):
         env = FakeEnv()
@@ -239,9 +242,14 @@ class KeeperOff(unittest.TestCase):
     def test_step_i_rollback_restores_the_saved_line(self):
         env = FakeEnv()
         go(env)
+        stops_before = env.calls.count("stop_board_writes")
         r = k.rollback(env, state_dir=STATE, go="Alan: go")
         self.assertEqual(env.restored.splitlines(), KEEPER + ["5 * * * * board_autofix.py"])  # the Keeper lines and the board line the go paused
         self.assertEqual(env.calls.count("stop_board_writes"), 1)  # only the go's stop; rollback never stops the board itself
+        self.assertEqual(env.calls.count("stop_board_writes") - stops_before, 0)  # 0 board stop calls by rollback
+        self.assertEqual(env.record["I"]["seen"].count("this tool stopped no writer"), 1)
+        self.assertIn("saved board lines put back; this tool stopped no writer", env.record["I"]["seen"])
+        self.assertNotIn("board writes stopped", env.record["I"]["seen"])
         self.assertIn("cutover events stay in the ledger", env.record["I"]["seen"])
         self.assertEqual(env.record["I"]["status"], "ok")
         self.assertEqual(json.loads(env.files[INSIDE])["enabled"], True)  # the keeper switch is back on
@@ -561,14 +569,14 @@ class KeeperOff(unittest.TestCase):
         for g in (None, "", "  "):
             env = FakeEnv()
             r = k.rollback(env, state_dir=STATE, go=g)
-            self.assertEqual((r["status"], r["seen"], r["command"], r["time"]), ("refused", "needs --go with the text of Alan's word", k.STEPS["I"], NOW))
+            self.assertEqual((r["status"], r["seen"], r["command"], r["time"]), ("refused", "needs --go with the text of Alan's word" + W, k.STEPS["I"], NOW))
             self.assertEqual(env.calls, ["save_record"])
         env = FakeEnv()
         env.files[CRON_PATH], env.files[CRON_PATH + ".md5"] = BODY, f"{MD5(BODY)}  {CRON_PATH}\n"  # no record of B: the default path
         env.record = {"A": {"status": "ok"}}
         r = k.rollback(env, state_dir=STATE, go="  x ")
         self.assertEqual(r["status"], "not_checked")
-        self.assertEqual(r["seen"], f"put back {CRON_PATH} (md5 {MD5(BODY)}); board: no saved board file: nothing touched; keeper switch: no saved copy of the inside file in the record: not checked; cutover events stay in the ledger (not removed)")
+        self.assertEqual(r["seen"], f"put back {CRON_PATH} (md5 {MD5(BODY)}); board: no saved board file: nothing touched; keeper switch: no saved copy of the inside file in the record: not checked; cutover events stay in the ledger (not removed)" + W)
         self.assertEqual((r["command"], r["time"], env.restored), (k.STEPS["I"], NOW, BODY))
         self.assertEqual(env.record["A"], {"status": "ok"})
         self.assertEqual(env.record["I"], r)
@@ -582,7 +590,7 @@ class KeeperOff(unittest.TestCase):
         env = FakeEnv()  # md5 file missing
         env.files[CRON_PATH] = BODY
         r = k.rollback(env, state_dir=STATE, go="go")
-        self.assertEqual((r["status"], r["seen"]), ("not_checked", f"saved file {CRON_PATH} does not match its md5: nothing put back"))
+        self.assertEqual((r["status"], r["seen"]), ("not_checked", f"saved file {CRON_PATH} does not match its md5: nothing put back" + W))
         self.assertEqual(r["command"], k.STEPS["I"])
         self.assertNotIn("restore_cron_line", env.calls)
         env = FakeEnv()  # saved file gone: any error is recorded, not raised
@@ -592,7 +600,7 @@ class KeeperOff(unittest.TestCase):
         env = FakeEnv(boom="restore_cron_line", boom_type=ValueError)
         env.files[CRON_PATH], env.files[CRON_PATH + ".md5"] = BODY, f"{MD5(BODY)}  {CRON_PATH}\n"
         r = k.rollback(env, state_dir=STATE, go="go")
-        self.assertEqual((r["status"], r["seen"]), ("not_checked", "ValueError: boom restore_cron_line"))
+        self.assertEqual((r["status"], r["seen"]), ("not_checked", "ValueError: boom restore_cron_line" + W))
 
 
 if __name__ == "__main__":

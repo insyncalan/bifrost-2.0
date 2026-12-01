@@ -13,6 +13,7 @@ Every KV write goes through hist.guard.write / items.guard.write (the guarded pa
 
 Keys in the ISSUEBODY bucket:
   history.<ticket>.<old_sha>   {ticket, old_sha, body, at, by, reason}: the full old body, created BEFORE the edit is sent (a repeat of the same body is a no-op)
+  history.<ticket>.<old_sha>.<new_sha>   {ticket, old_sha, body, new_sha, try, at, by, reason}: the row of one write with its try number (1 = first try, 2 and 3 = retries), created BEFORE the edit is sent
   wrote.<ticket>.<new_sha>     {ticket, new_sha, old_sha, at, by}: created BEFORE the edit is sent; it is the proof that the fixer wrote that exact body.
 The resume guard: a lint-clean body with a stale or missing stamp is restamped ONLY when wrote.<ticket>.<sha of the body now> exists. Any other body (a human edit after the fix) is NOT restamped: the one job to the lead goes out.
 sha = sha256 of the FULL body with CRLF turned into LF (the compare-and-set token Dum-E compares with the live GitHub body).
@@ -36,6 +37,20 @@ ON = ("on", "1", "true", "yes")
 OP = "issue.body.edit"
 FIXABLE = ("READY_LINT", "STAMP_STALE", "STAMP_NONE", "HASH_DIFFERS")
 DUME_OK = ("done", "noop")
+# AP7 texts (approved wording of the row). A code that names a fact only the ticket owner can supply (no size, a case without a test name, a wrong number of cases) gives the NOT CHECKED text; every other code gives the FAILED text.
+MISSING_FACT = {"SIZE": "no valid size", "CASE_TEST": "no test name for a case", "CASES_COUNT": "the number of test cases is not allowed"}
+FAILED_TEXT = ("READY FIX FAILED: ticket %s body still fails the Ready template after 1 try and 2 retries. Failing codes: %s. "
+               "The body was left as the last lint-clean version (or unchanged). Nothing was invented. The ticket needs a human edit; it stays in Backlog. Original body kept (sha %s).")
+UNCHECKED_TEXT = "READY FIX NOT CHECKED: ticket %s: %s. Needs the owner to supply it."
+
+
+def escalation_text(ticket, codes, last_body_sha):
+    """The one note text: NOT CHECKED when any code is in MISSING_FACT (the facts are named, in code order), else FAILED with the codes joined by a comma; sha = the first 8 characters of the body sha."""
+    codes = [str(c) for c in codes]
+    miss = [MISSING_FACT[c] for c in codes if c in MISSING_FACT]
+    if miss:
+        return UNCHECKED_TEXT % (ticket, "; ".join(miss))
+    return FAILED_TEXT % (ticket, ", ".join(codes), str(last_body_sha)[:8])
 
 
 def live_enabled(env=None, config=None):
@@ -85,9 +100,14 @@ class Adapters:
         except Exception:
             return False
 
-    def keep(self, ticket, old_body, old_sha):
+    def keep(self, ticket, old_body, old_sha, new_sha=None, try_no=None):
         if not isinstance(old_body, str) or old_sha != body_sha(old_body):
             return False
+        if new_sha is not None or try_no is not None:      # the row of one write: old sha, old body, new sha, try number, time
+            if not (isinstance(new_sha, str) and new_sha) or not (isinstance(try_no, int) and not isinstance(try_no, bool) and try_no >= 1):
+                return False
+            rec = {"ticket": str(ticket), "old_sha": old_sha, "body": norm(old_body), "new_sha": new_sha, "try": try_no, "at": self._at(), "by": self.by, "reason": "ready fix: original body kept before the edit, try %d" % try_no}
+            return self._create("history.%s.%s.%s" % (ticket, old_sha, new_sha), rec, lambda d: isinstance(d, dict) and d.get("body") == norm(old_body) and d.get("try") == try_no, "ready_fix.keep", rec["reason"]) is True
         rec = {"ticket": str(ticket), "old_sha": old_sha, "body": norm(old_body), "at": self._at(), "by": self.by, "reason": "ready fix: original body kept before the edit"}
         return self._create("history.%s.%s" % (ticket, old_sha), rec, lambda d: isinstance(d, dict) and d.get("body") == norm(old_body), "ready_fix.keep", rec["reason"]) is True
 
@@ -176,6 +196,14 @@ class Adapters:
         except Exception:
             return False
 
+    def escalate_note(self, ticket, reasons, last_body_sha, notify):
+        """AP7: notify(ticket, text) -> the dict of notifier.escalate_ready_fix (the caller binds con, sender and now). True only when no recipient is pending and the status is sent or duplicate; anything else, or a raise, is False (the escalation is tried again next sweep)."""
+        try:
+            r = notify(ticket, escalation_text(ticket, reasons, last_body_sha))
+            return isinstance(r, dict) and r.get("status") in ("sent", "duplicate") and not r.get("pending")
+        except Exception:
+            return False
+
     def wrote(self, ticket, sha):
         try:
             got = self.hist.get("wrote.%s.%s" % (ticket, sha))
@@ -187,7 +215,8 @@ class Adapters:
 class Live:
     """live = Live(dume, hist, items, by, now, fresh_body=reader); drive(..., fix=live.fix). live.state = {ticket: store} is the caller's to keep between sweeps (escalated_sha); live.ad has the adapters."""
 
-    def __init__(self, dume, hist, items, by, now, state=None, requester=None, wait=90, fresh_body=None):
+    def __init__(self, dume, hist, items, by, now, state=None, requester=None, wait=90, fresh_body=None, notify=None):
+        self.notify = notify          # None = the one job to the lead (as before); else notify(ticket, text) -> escalate_ready_fix result
         self.ad = Adapters(dume, hist, items, by, now, requester, wait, fresh_body)
         self.state = state if state is not None else {}
         self.by, self.now = by, now
@@ -215,10 +244,14 @@ class Live:
             if ok and stamp == "current":
                 out["notes"].append("lint clean and stamp current: nothing for the fixer")
                 return out
+            if callable(self.notify):
+                esc = lambda tk, reasons, tries, s: ad.escalate_note(tk, reasons, s, self.notify)
+            else:
+                esc = lambda tk, reasons, tries, s: ad.escalate(tk, lead, reasons, send, "ready fix failed after %d tries, body sha %s" % (tries, s[:8]))
             st0 = dict(self.state.get(ticket) or {})
             res = ready_fix.fix_ticket(ticket, body, fixer=ready_fixer.deterministic_fixer, lint=ready.ready_lint,
                                        write_body=ad.write_body, keep=ad.keep, restamp=ad.restamp,
-                                       escalate=lambda tk, reasons, tries, s: ad.escalate(tk, lead, reasons, send, "ready fix failed after %d tries, body sha %s" % (tries, s[:8])),
+                                       escalate=esc,
                                        stage=stage, stamp_state=stamp, state=st0, now=ad._at())
             self.state[ticket] = res["store"]
             out.update(state=res["state"], tries=res["tries"], notes=res["notes"])

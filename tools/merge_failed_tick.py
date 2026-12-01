@@ -5,13 +5,14 @@ that field is the only way the lead hears of the job (tools/rework_tick.py --kv 
 
   python3 tools/merge_failed_tick.py --kv --events FILE [--apply]     (no --apply: dry, prints `would move <ticket> 4 -> 4R`, writes nothing)
 
-Same event twice: the row is 4R after the first, the second finds it and writes 0. A row at another stage is listed (`outside stage 4`, exit 0). A ticket-less event, no full-sha head, a pr that is not a number, a ticket with no KV row,
+Same event twice: the row is 4R after the first, the second finds it and writes 0. A move that writes no new rework_job (no builder, an open job kept) sets merge_failed_seen {at}; an event not after `at` moves nothing. An event whose pr is not the row's, or whose head is not gh_state.head_sha of the row's pr, is NOT CHECKED (plan and write time). A row at another stage is listed (`outside stage 4`, exit 0). A ticket-less event, no full-sha head, a pr that is not a number, a ticket with no KV row,
 an unreadable rework_job: `NOT CHECKED: ...`, no move, exit 2. A row with no builder still moves (no job record), listed NOT CHECKED. A job that is already open on the row is kept (the move happens, no second record).
 Exit: 0 done or nothing to do, 1 a write was refused or lost its compare-and-set (the row is unchanged, the next run takes it again), 2 anything NOT CHECKED or the KV not reachable (2 wins over 1).
 No halving: this tool does not import merge_driver. The KV is opened with kv_ledger.cli_open('merge-failed-tick') (tower python); no KV = one line, exit 2, no fallback. Never calls GitHub.
 LIMIT: not run against the live KV, whether the tower guard accepts the rework_job field, and the real name of the Mergify queue check are NOT CHECKED."""
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -48,6 +49,53 @@ def _when(v):
 def _ev_time(ev):
     """The collector's `time` (ISO text with +04:00, collector.dubai); None when absent or unreadable."""
     return _when(ev.get("time")) if isinstance(ev, dict) else None
+
+
+_HEX40 = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _recorded_head(row):
+    """The row's head: gh_state.head_sha, only when str(gh_state.pr) equals str(row pr) and it is 40 lowercase hex. None = NOT CHECKED, never a fallback to another field."""
+    g = row.get("gh_state") if isinstance(row, dict) else None
+    if not isinstance(g, dict) or row.get("pr") is None or g.get("pr") is None or str(g["pr"]) != str(row["pr"]):
+        return None
+    h = g.get("head_sha")
+    return h if isinstance(h, str) and _HEX40.match(h) else None
+
+
+def _refuse_pr(row, pr):
+    """PURE. Why an event of `pr` is not the row's, or None: compared as text, either one absent = refused."""
+    if pr is None or row.get("pr") is None:
+        return "the event pr or the row pr is missing, no move"
+    if str(pr) != str(row["pr"]):
+        return "the event is of pr %s, the row holds pr %s, no move" % (pr, row["pr"])
+    return None
+
+
+def _refuse(row, pr, head):
+    """PURE. Why an event of `pr` and `head` is not the row's, or None when it is; the head must equal the recorded head exactly."""
+    no = _refuse_pr(row, pr)
+    if no:
+        return no
+    rec = _recorded_head(row)
+    if rec is None:
+        return "the row has no recorded head for its pr (gh_state), no move"
+    if head != rec:
+        return "the event head %s is not the row's head %s, no move" % (head[:8], rec[:8])
+    return None
+
+
+def _seen_says(row, evt):
+    """PURE. What the row's merge_failed_seen says about an event at time `evt`: (why, not_checked). Only a row that holds the field is checked; an event not after `at` is already handled."""
+    if "merge_failed_seen" not in row:
+        return None, False
+    s = row["merge_failed_seen"]
+    at = _when(s.get("at")) if isinstance(s, dict) else None
+    if at is None or evt is None:
+        return "merge_failed_seen or the event time is missing or unreadable, no move", True
+    if evt <= at:
+        return "event not after merge_failed_seen, no move", False
+    return None, False
 
 
 def judge(rj, head, evt):
@@ -105,6 +153,17 @@ def plan(rows, events, now):
             out["outside"].append("outside stage 4: ticket %s is at stage %s, MERGE_FAILED moves nothing" % (t, state))
             continue
         hd = chk["jobs"][0]["head"]
+        no = _refuse_pr(row, ev.get("pr"))
+        if no:
+            out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, no))
+            continue
+        why, nc = _seen_says(row, _ev_time(ev))
+        if nc:
+            out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, why))
+            continue
+        if why:
+            out["outside"].append("already handled: ticket %s: %s" % (t, why))
+            continue
         why, keep, nc = judge(row.get("rework_job"), hd, _ev_time(ev))
         if nc:
             out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, why))
@@ -112,14 +171,19 @@ def plan(rows, events, now):
         if why:
             out["outside"].append("already handled: ticket %s: %s" % (t, why) if why.startswith("closed") else "ticket %s: %s" % (t, why))
             continue
+        no = _refuse(row, ev.get("pr"), hd)
+        if no:
+            out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, no))
+            continue
         builder = kv_ledger.field_of(row, "builder")
         rep = rework_feed.feed_merge_failed([ev], lambda x: builder, open_jobs=opened)
         job = None
         if rep["jobs"] and not keep:
             job = {"head": rep["jobs"][0]["head"], "lead": rep["jobs"][0]["lead"], "opened_at": _iso(now), "closed_at": None}
         out["not_checked"] += ["NOT CHECKED: ticket %s: %s" % (x["ticket"], x["why"]) for x in rep["not_checked"]]
-        work[t] = dict(p["new"], **({"rework_job": job} if job else {}))
-        out["moves"].append(dict(ticket=t, run_id=ev.get("run_id"), time=_ev_time(ev), head=chk["jobs"][0]["head"], lead=job["lead"] if job else None, job=job))
+        seen = None if job else {"at": _iso(now)}      # a move that writes no new rework_job remembers the event it handled
+        work[t] = dict(p["new"], **({"rework_job": job} if job else {"merge_failed_seen": seen}))
+        out["moves"].append(dict(ticket=t, run_id=ev.get("run_id"), time=_ev_time(ev), head=chk["jobs"][0]["head"], pr=ev.get("pr"), seen=seen, lead=job["lead"] if job else None, job=job))
     return out
 
 
@@ -149,6 +213,13 @@ def run(kvl, events, apply=False, now=None):
                 if any(kv_ledger.field_of(fresh, f) != kv_ledger.field_of(seen, f) for f in ("pr", "gh_state")):
                     out["not_checked"].append("NOT CHECKED: ticket %s: pr changed since the read, nothing written" % t)
                     continue
+                no = _refuse(fresh, m.get("pr"), m["head"])
+                if no:
+                    out["not_checked"].append("NOT CHECKED: ticket %s: %s, nothing written" % (t, no))
+                    continue
+                if fresh.get("merge_failed_seen") != seen.get("merge_failed_seen"):
+                    out["not_checked"].append("NOT CHECKED: ticket %s: merge_failed_seen changed since the read, nothing written" % t)
+                    continue
                 job = dict(m["job"], lead=fb) if m["job"] and fb else None      # the lead is the FRESH row's builder
                 rj = fresh.get("rework_job")
                 why, keep, nc = judge(rj, m["head"], m.get("time"))
@@ -162,7 +233,8 @@ def run(kvl, events, apply=False, now=None):
                     job = None
                     out["outside"].append("ticket %s: an open rework_job is on the row, kept, no new job" % t)
                 m["job"], m["lead"] = job, job["lead"] if job else None
-                res = kvl.move(t, "4R", "merge-failed-tick", "MERGE_FAILED run %s" % m["run_id"], apply=True, fields={"rework_job": job} if job else None, if_rev=got[1])
+                fields = {"rework_job": job} if job else {"merge_failed_seen": {"at": _iso(now)}}
+                res = kvl.move(t, "4R", "merge-failed-tick", "MERGE_FAILED run %s" % m["run_id"], apply=True, fields=fields, if_rev=got[1])
                 if res.get("applied") is True:
                     out["applied"].append(t)
                 else:
