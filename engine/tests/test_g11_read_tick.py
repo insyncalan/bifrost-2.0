@@ -140,6 +140,26 @@ class Commenter(Base):
         for who in ("Owner-x", "OWNER-X"):
             self.assert_refused(comment(login="insyncalan", body=self.line(who), at=T1), "the row's owner")
 
+    def test_an_owner_text_naming_several_people_refuses_each_of_them(self):
+        for owner in ("Owner-x, Other", "Owner-x and Other", "Other; Owner-x (PM)", "Owner-x\uff0cOther", "Owner-x AND Other"):
+            for who in ("Other", "Owner-x"):
+                self.assert_refused(comment(login="Third", body=self.line(who), at=T1), "row's owner", rows=row(owner=owner, read_record=dict(self.OLD)))
+
+    def test_an_author_text_naming_several_people_refuses_each_of_them(self):
+        for author in ("Builder and Helper", "Builder, Helper", "Helper\uff0cBuilder (x)"):
+            for who in ("Helper", "Builder"):
+                self.assert_refused(comment(login="Third", body=self.line(who), at=T1), "PR's author", pr_author=author)
+
+    def test_a_reader_not_in_the_owner_or_author_list_still_writes(self):
+        k, out, rc = self.run_one(comment(login="Third", at=T1), row(owner="Owner-x, Other", read_record=dict(self.OLD)), pr_author="Builder and Helper")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(k.bucket.row("7")["read_record"]["verdict"], "APPROVE")
+
+    def test_an_unreadable_owner_list_is_still_not_checked(self):
+        k, out, rc = self.run_one(comment(login="Third", at=T1), row(owner=" , and ;", read_record=dict(self.OLD)))
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(k.bucket.updates, [])
+
     def test_a_relay_login_as_the_named_reader_is_refused(self):
         for who in ("dume", "DUME", "insyncalan", "InSyncAlan", "\uff49\uff4e\uff53\uff59\uff4e\uff43\uff41\uff4c\uff41\uff4e"):
             self.assert_refused(comment(login="Third", body=self.line(who), at=T1), "relay/bot")

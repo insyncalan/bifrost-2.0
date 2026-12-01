@@ -34,16 +34,13 @@ def _fold(s):
 
 
 def _name_set(v):
-    """PURE. frozenset of the folded forms of one author/login/owner text (the whole and the part before '('), or None when it is not a name (not a text, blank, or the 'not checked' text)."""
-    if not isinstance(v, str) or not _fold(v) or _fold(v) == _fold(read_record.NC.strip(": ")):
-        return None
-    f = _fold(v)
-    return frozenset({f, f.split("(", 1)[0].strip()} - {""})
+    """PURE. The folded names of one author/owner text, by the SAME name rule as the read gate (live_gates._names, a private helper imported on purpose: a text that lists names 'A, B' / 'A and B' / 'A; B' is a LIST, each piece gives its whole and its part before '('); None when no name can be read."""
+    return live_gates._names(v)
 
 
 def entries_of(ticket, facts, owner=_NOT_GIVEN):
     """PURE. (entries, notes) for one ticket's facts dict. notes are lines '<ticket>: NOT CHECKED: ...' (nothing written for that PR), '<ticket>: REFUSED: ...' (that one comment is dropped, the rest go on) or '<ticket>: skipped: ...'.
-Named-reader rule (ruling 17:53): a READ comment whose NAMED reader (the name after the paren, fold_text, casefolded) is the PR author ('Built by' name: the whole text or the part before '('), the row owner (owner= the KV row's owner; left out = not compared here) or a relay/bot login is REFUSED for that comment only; a pr_author or given owner that is not a name = NOT CHECKED for the READ comments on the head (none written). The commenter login is not checked and is kept as the comment object gives it. A facts file whose comments were not read in full (reads not a list, 'reads' in not_checked) gives no entry. Only comments on the facts' own head become entries; the pr_author that is not a name is passed as None (the writer then says NOT CHECKED)."""
+Named-reader rule (ruling 17:53): a READ comment whose NAMED reader (the name after the paren, fold_text, casefolded) is the PR author ('Built by' names: every name of the text, split as the read gate splits it), the row owner (owner= the KV row's owner; left out = not compared here) or a relay/bot login is REFUSED for that comment only; a pr_author or given owner that is not a name = NOT CHECKED for the READ comments on the head (none written). The commenter login is not checked and is kept as the comment object gives it. A facts file whose comments were not read in full (reads not a list, 'reads' in not_checked) gives no entry. Only comments on the facts' own head become entries; the pr_author that is not a name is passed as None (the writer then says NOT CHECKED)."""
     t = str(ticket)
     if not isinstance(facts, dict):
         return [], ["%s: NOT CHECKED: the facts are not an object" % t]
