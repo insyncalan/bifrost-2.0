@@ -62,4 +62,31 @@ class Fix(unittest.TestCase):
         for p in (T.FIX, T.LIVE): self.assertEqual(hashlib.sha256(open(p, "rb").read()).hexdigest(), LIVE_SHA, p)
         self.assertEqual(os.path.basename(T.FIX), "ledger_guard.live-01-12-41a07ef8.py")
         t = T.Apply.test_applies_and_reverses_on_the_live_base; self.assertFalse(getattr(t, "__unittest_skip__", False), getattr(t, "__unittest_skip_why__", ""))
+class Sorted(unittest.TestCase):
+    """The cut-list rule relies on the order of the shown rows: sorted by update time, newest first, 300 rows shown of up to 1000 (`op_pr_list_state` of dume_consumer.py, a tower file, not in this repo). The guard checks the order itself."""
+    setUpClass = Fix.__dict__["setUpClass"]; tearDownClass = Fix.__dict__["tearDownClass"]; row, go, not_checked, merged = Fix.row, Fix.go, Fix.not_checked, Fix.merged
+    def run_with(self, rows):
+        f = T.Fake({**T.prs(), **self.merged(2990, "Row 7: later")}, edit_list=cut(rows)); return self.go(f, old=self.row())
+    def test_rows_that_are_not_sorted_newest_first_are_not_checked(self):
+        good = window(3000, 300, merged={2990}); swapped = list(good); swapped[5], swapped[6] = swapped[6], swapped[5]
+        bumped = [dict(r) for r in good]; bumped[100]["updated_at"] = iso(0)   # one row from the middle is newer than the rows before it
+        older_first = good[:1] + good[1:][::-1][:0] + sorted(good[1:], key=lambda r: r["updated_at"])
+        for name, rows in {"two rows swapped": swapped, "one row newer than its predecessors": bumped, "older rows first": older_first}.items():
+            with self.subTest(name):
+                rec, miss = self.run_with(rows); self.assertIsNone(rec); self.assertTrue(self.not_checked(miss), miss); self.assertFalse(any("newer merged PR 2990" in m for m in miss), miss)
+    def test_missing_or_non_text_update_times_are_not_checked(self):
+        good = window(3000, 300, merged={2990})
+        for name, bad in {"missing": None, "none": None, "a number": 5, "empty": "", "no time part": "2026-11-18"}.items():
+            rows = [dict(r) for r in good]
+            if name == "missing": rows[150].pop("updated_at")
+            else: rows[150]["updated_at"] = bad
+            with self.subTest(name): rec, miss = self.run_with(rows); self.assertIsNone(rec); self.assertTrue(self.not_checked(miss), miss)
+    def test_the_oldest_shown_row_at_the_merge_time_is_accepted_and_one_second_later_is_not(self):
+        def rows(last):
+            end = datetime.datetime.strptime(last, "%Y-%m-%dT%H:%M:%SZ")   # row i is updated (299 - i) hours after the oldest one
+            return [dict(r, updated_at=(end + datetime.timedelta(hours=299 - i)).strftime("%Y-%m-%dT%H:%M:%SZ")) for i, r in enumerate(window(3000, 300, merged={2990}))]
+        later = (datetime.datetime.strptime(MINE, "%Y-%m-%dT%H:%M:%SZ") + datetime.timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ"); earlier = (datetime.datetime.strptime(MINE, "%Y-%m-%dT%H:%M:%SZ") - datetime.timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for last in (MINE, earlier):
+            with self.subTest(last): rec, miss = self.run_with(rows(last)); self.assertIsNone(rec); self.assertTrue(any("newer merged PR 2990 names row 7" in m for m in miss), miss)
+        with self.subTest(later): rec, miss = self.run_with(rows(later)); self.assertIsNone(rec); self.assertTrue(self.not_checked(miss), miss); self.assertFalse(any("newer merged PR 2990" in m for m in miss), miss)
 if __name__ == "__main__": unittest.main()
