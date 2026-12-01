@@ -1,0 +1,47 @@
+--- a/ledger_guard.py
++++ b/ledger_guard.py
+@@ -223,6 +223,25 @@
+     ok = "READY-FOR-REVIEW" in out and "REVIEW stamp: CURRENT" in out
+     global LAST_LINT_OUT; LAST_LINT_OUT = out
+     return ok, ("" if ok else " | ".join(l.strip() for l in out.splitlines() if ("FAIL" in l or "REVIEW stamp" in l or "fetched" in l or "READY" in l))[:400])
++STAGE_EVENT_STORE = None   # row 1879 AP4: the tower sets an object with an async append(subject, payload, msg_id) -> True stored / False duplicate (the ENGINE_EVENTS stream); None = no event log yet, nothing is published
++async def _stage_event(key, old, known, nd, rev, by, now):
++    """one stage event per stage move, published AFTER the write succeeded. NEVER raises and never fails the write: a failure leaves one FLAGGED line in the guard log (no 'rev N' ending, so logged() does not count it as logged) that audit can find."""
++    why = None
++    try:
++        import stage_events
++        ev = stage_events.event_of(key, old, nd, rev, by, None, now if now is not None else time.time()) if known else False
++        if ev is False: why = "the row before the write could not be read"
++        elif ev is not None:
++            r = await stage_events.arecord(STAGE_EVENT_STORE, ev)
++            if r.startswith("FLAGGED"): why = r
++    except Exception as e: why = "%s: %s" % (type(e).__name__, str(e)[:80])
++    if why:
++        try:
++            os.makedirs(os.path.dirname(LOG), exist_ok=True)
++            fd = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
++            try: os.write(fd, ("%s\tFLAGGED stage event\trow %s\trevision %s\t%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), key, rev, why)).encode())
++            finally: os.close(fd)
++        except Exception: pass
+ async def write(b, key, new, *, by, cmd, mode="update", last=None, old=None, reason="", desc=None, log_path=None, now=None):
+     """the single ledger write. new = dict (or bytes). mode update needs last (CAS); put overwrites; create only if absent. Returns the new revision (True when the store gives none).
+     Store exceptions (wrong last sequence ...) propagate unchanged so the callers' retry loops keep working; nothing is logged for a failed write."""
+@@ -241,6 +260,10 @@
+         rec7, miss7 = stage7_check(old, nd, by=by, now=now)   # 23-11 stage 7 gate (Alan: never from 6 to 7 unless 100% ready)
+         if miss7: raise Stage7GateRefused("row %s stays below stage 7: the stage 7 gate is not met, missing: %s" % (key, "; ".join(miss7)))
+         if rec7: nd["gate7"] = rec7; data = json.dumps(nd).encode()
++    se_old, se_known = old, old is not None or mode == "create"   # row 1879 AP4: the row as it was before this write (the event's from)
++    if STAGE_EVENT_STORE is not None and key.isdigit() and not se_known:
++        try: se_old = json.loads((await rb.get(key)).value); se_known = True
++        except Exception: pass
+     if mode == "update":
+         if last is None: raise DirectWriteRefused("update needs the revision read (compare-and-set), row %s" % key)
+         rev = await rb.update(key, data, last=last)
+@@ -256,6 +279,7 @@
+             try: os.write(fd, (line(key, cmd, by, desc, reason, rev if isinstance(rev, int) and not isinstance(rev, bool) else None, now) + "\n").encode())
+             finally: os.close(fd)
+         except Exception: pass
++    if STAGE_EVENT_STORE is not None and key.isdigit(): await _stage_event(key, se_old, se_known, nd, rev, by, now)
+     return rev if rev is not None else True
+ TEST_TITLE = "check_moves test key"
+ def test_key_refusal(key, by, reason, row):
