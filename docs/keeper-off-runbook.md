@@ -11,7 +11,7 @@ GO-LIVE ORDER (the human, 28-11 ~23:55, via the product lead, the Head logs it: 
  F. Cutover `--apply`, once (a hand step, the Head): exit 0, created count = rows. Seen = ______ . A second `--apply` is refused by design.
  G. Tower `ledger_verify.py`: I18 and I21 retired, then run; it must finish without them (gate 10). Seen = ______
  H. First checks, in this order: the W9-1 drift check with `not_checked` empty; one `shadow_daily` run (informational now); a hand-made test ticket moved one stage and seen in the engine ledger. Seen = ______
- I. ROLLBACK (the Head): put the saved Keeper cron line back (step B), stop the engine's board writes, and note that cutover events stay in the ledger (they are not removed). Between E and F is the only window where neither side writes: keep it to minutes.
+ I. ROLLBACK (the Head): stop the new board writer by hand first, then restore saved cron lines; this tool stops no writer; events stay in ledger. Between E and F is the only window where neither side writes: keep it to minutes.
 The engine's real board writer (the shadow's writes are would-be only) is row W9-4i, owner Cap; it must be on main and tested before E (add it to step A's list). Keeper is turned off and Dum-E is fixed in live, as the human ruled.
 
 Gates before Keeper is switched off (each a measured fact, written with the command and the time):

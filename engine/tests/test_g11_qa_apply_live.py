@@ -12,7 +12,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
-from bifrost import kv_ledger, qa_apply, qa_record as rec  # noqa: E402
+from bifrost import kv_ledger, qa, qa_apply, qa_record as rec  # noqa: E402
 from tests import kvfake_merge as fk  # noqa: E402
 import qa_tick as cli  # noqa: E402
 
@@ -204,6 +204,26 @@ class FinishedAt(unittest.TestCase):
         for v in (AT, 1_800_000_000, 1.5):
             k = fk.kvl({"1": row()})
             self.assertEqual(put(k, o=order([ln("test_honesty"), ln("scope", finished_at=v), ln("ci")]))["verdict"], "QA_PASSED", v)
+
+
+    def test_a_finished_at_of_10_pow_400_is_not_checked_never_an_exception(self):
+        cl = Cli("main")                                                                      # the Cli helper: main() with the fake KV
+        cl.setUp()
+        self.addCleanup(cl.tmp.cleanup)
+        for v in (10**400, "1" * 400, 1e400):
+            k = fk.kvl({"1": row(), "2": row()})
+            lines = ALL3 + [dict(ln("scope", "fail", run_id=2), finished_at=v)]
+            code, out, _ = cl.main(k, {"1": facts(lines=lines), "2": facts()}, "--apply", "--state", os.path.join(cl.tmp.name, "s%s.json" % len(str(v))))
+            if v == "1" * 400:
+                continue                                                                      # parses as a date text, not a huge number: only no exception is owed
+            self.assertEqual((code, k.bucket.updates), (2, ["2"]), v)
+            self.assertEqual(k.bucket.row("1"), row(), v)
+            self.assertIn("NOT CHECKED: ticket 1: no readable finished_at on a line of scope in the facts", out)
+        for v in (10**400, 1e400):
+            self.assertEqual(qa._when({"finished_at": v})[0], float("-inf"), v)
+            self.assertFalse(rec._readable_at(v), v)
+        qa._when({"finished_at": "1" * 400})
+        rec._readable_at("1" * 400)
 
 
 class Apply(unittest.TestCase):
@@ -496,6 +516,13 @@ class Cli(unittest.TestCase):
             self.assertIn("NOT CHECKED: ticket 1: no readable finished_at on a line of scope in the facts: no verdict, nothing moved", out)
             self.assertEqual(k.bucket.row("2")["qa_events"][0]["type"], "QA_PASSED")
             self.assertEqual([x.split("|")[0] for x in json.loads(Path(self.state).read_text())["apply_done"]], ["2"])
+
+    def test_a_held_ticket_counts_in_the_summary_not_checked_number(self):
+        k = fk.kvl({"1": row()})
+        bad = ALL3 + [dict(ln("scope", "fail", run_id=2), finished_at="garbage")]
+        code, out, _ = self.main(k, {"1": facts(lines=bad)}, "--apply", "--state", self.state)
+        self.assertEqual(code, 2)
+        self.assertIn("QA tick (live): seen 0, started 0, applied 0, not checked 1: 1 apply", out.splitlines()[0])
 
     def test_a_pass_only_with_readable_times_still_passes_and_an_unneeded_bad_line_is_ignored(self):
         k = fk.kvl({"1": row(), "2": row()})
