@@ -142,6 +142,12 @@ class Patch(unittest.TestCase):
         self.assertTrue(self.m.rr_counts(rr(commenter="Reader"), "Owner-x", 1000))
 
 
+    def test_rr_counts_keeps_a_relay_signed_changes(self):
+        rr = lambda **kw: dict(dict(sha8=H8, verdict="CHANGES", by="dume", commenter="dume", at=100), **kw)
+        for by in ("dume", "insyncalan", "DUME"):
+            self.assertTrue(self.m.rr_counts(rr(by=by, commenter=by), "Owner-x", 1000), by)
+        self.assertFalse(self.m.rr_counts(rr(verdict="APPROVE"), "Owner-x", 1000))
+
     def test_patch_relay_names_equal_the_shared_set(self):
         import re
         for name in ("stage7_read_record.patch", "ledger_guard_read_record_and_numbering.patch"):
@@ -204,6 +210,41 @@ class Comments(unittest.TestCase):
         self.assertEqual(self.gate([self.c("APPROVE", "Reader", "Reader", self.OLD, 1), self.c("CHANGES", "dume", "dume", self.OLD, 2)])[0], "fail")
 
 
+class NonPersonChanges(unittest.TestCase):
+    """F1: ANY CHANGES whose named reader or poster is a relay, [bot] or non-plain name blocks; F2: a CHANGES with no usable time never lets an APPROVE pass."""
+    OLD, NEW, c, gate = Comments.OLD, Comments.NEW, Comments.c, Comments.gate
+
+    def test_any_non_person_changes_comment_newer_than_an_approve_blocks(self):
+        person = self.c("APPROVE", "Reader", "Reader", self.OLD, 1)
+        cases = [("ci-helper[bot]", "ci-helper[bot]"), ("the dume", "Reader"), ("Reader", "ci-helper[bot]"), ("Reader", "dume[bot]"), ("dume", "dume"), ("Dume[BOT]", "x"), ("Re ader", "Re ader")]
+        for by, login in cases:
+            self.assertEqual(self.gate([person, self.c("CHANGES", by, login, self.NEW, 2)])[0], "fail", (by, login))
+            self.assertEqual(self.gate([self.c("CHANGES", by, login, self.NEW, 2)])[0], "fail", (by, login))
+            self.assertEqual(self.gate([person, self.c("CHANGES", by, login, self.OLD, 2)])[0], "fail", (by, login))      # equal time: CHANGES wins
+            self.assertEqual(self.gate([self.c("APPROVE", "Reader", "Reader", self.NEW, 1), self.c("CHANGES", by, login, self.OLD, 2)])[0], "pass", (by, login))      # an older CHANGES does not block a newer APPROVE
+
+    def test_a_changes_with_no_usable_time_never_lets_an_approve_pass(self):
+        person = self.c("APPROVE", "Reader", "Reader", self.OLD, 1)
+        times = ("not a time", "", None, "2099-01-01T00:00:00Z", "1970-01-01T00:00:00Z")
+        for by, login in (("Other", "Other"), ("dume", "dume"), ("ci-helper[bot]", "ci-helper[bot]"), ("Other", "dume[bot]")):
+            for t in times:
+                v, why = self.gate([person, self.c("CHANGES", by, login, t, 2)])
+                self.assertNotEqual(v, "pass", (by, login, t))
+                self.assertIn("has no readable time", why) if v == "not checked" else None
+        v, why = self.gate([person, self.c("CHANGES", "Other", "Other", "bad", 2)])
+        self.assertEqual((v, why), ("not checked", "not checked: READ CHANGES by Other has no readable time: not checked"))
+        for by in ("Other", "dume", "ci-helper[bot]"):
+            for at in ("bad", None, 0, -5):
+                rec = dict(sha8=H8, verdict="CHANGES", by=by, commenter=by, at=at)
+                v, _ = self.gate([person], rec)
+                self.assertNotEqual(v, "pass", (by, at))
+
+    def test_a_changes_with_no_time_on_another_head_does_not_matter(self):
+        person = self.c("APPROVE", "Reader", "Reader", self.OLD, 1)
+        other = dict(id=2, user=dict(login="Other"), body="READ 12 bbbbbbbb CHANGES (Other, x)", created_at="bad")
+        self.assertEqual(self.gate([person, other])[0], "pass")
+
+
 class Split(unittest.TestCase):
     def names(self, t):
         return lg._names(t)
@@ -231,7 +272,7 @@ class Split(unittest.TestCase):
             self.assertEqual(self.names(t), w, t)
 
     def test_cost_is_linear(self):
-        for text in (",;&/" * 250000, "a," * 100000, "(" * 1000000, "x (" + ", a" * 300000, " and" * 250000):
+        for text in (",;&/" * 250000, "(," * 500000, "(," * 1000000, "a," * 100000, "(" * 1000000, "x (" + ", a" * 300000, " and" * 250000):
             t0 = time.time()
             lg._names(text)
             self.assertLess(time.time() - t0, 3, text[:8])

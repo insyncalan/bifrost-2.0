@@ -43,6 +43,9 @@ class T(unittest.TestCase):
     def test_relay_login_as_reader_refused(self):      # row 1892: a record signed by a relay login (by == commenter) is not a read
         for by in ("dume", "insyncalan", "DUME", "dume[bot]", "insyncalan[bot]"):
             _, miss = self.gate(row(read_record=rr(by=by, commenter=by))); self.assertTrue(any("none recorded" in m for m in miss), (by, miss))
+    def test_relay_signed_changes_record_still_blocks(self):      # row 1892: only an APPROVE by a relay login is refused; a CHANGES by one still counts as the latest read
+        for by in ("dume", "insyncalan", "DUME"):
+            _, miss = self.gate(row(read_record=rr(by=by, commenter=by, verdict="CHANGES", at=300)), wo=[(200, H8, "APPROVE", "reviewer-b")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), (by, miss))
     def test_no_read_record_refused_as_before(self):
         _, miss = self.gate(row()); self.assertTrue(any("none recorded" in m for m in miss), miss)
     def test_malformed_record_not_counted(self):
