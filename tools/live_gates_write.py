@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""live_gates_write --kv --facts FILE [--apply]: store the gate values of a stage 2 to 6 row with an OPEN PR on the KV row as live_gates = {pr, head_sha, at, gates, basis}, from a caller-made facts file {ticket: {repo, pr, head_sha, merge_state, checks: {runs, statuses}, reads, pr_author}}. reads = the GitHub issue-comment objects of the PR's READ lines. Dry by default; KV only; never calls GitHub; never moves a stage; writes nothing when only `at` would change.
+"""live_gates_write --kv --facts FILE [--apply]: store the gate values of a stage 2 to 6 row with an OPEN PR on the KV row as live_gates = {pr, head_sha, at, gates, basis}, from a caller-made facts file {ticket: {repo, pr, head_sha, merge_state, checks: {runs, statuses}, reads, pr_author}}. reads = the GitHub issue-comment objects of the PR's READ lines. Dry by default; KV only; never calls GitHub; never moves a stage; writes nothing when only `at` would change and it is under 600 s old.
 Exit 0 = every ticket done or unchanged, 1 = a rule refused (REFUSED: PR differs from the row's, stage not 2 to 6), 2 = anything NOT CHECKED."""
 import argparse
 import json

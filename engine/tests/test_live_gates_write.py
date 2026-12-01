@@ -92,10 +92,22 @@ class Helper(unittest.TestCase):
     def test_a_second_apply_with_the_same_facts_writes_nothing_even_when_at_moved(self):
         k = Kvl(row())
         lg.write_live_gates(k, "1", facts(), by="b", cmd="c", reason="r", apply=True, now=1700000000)
-        res = lg.write_live_gates(k, "1", facts(), by="b", cmd="c", reason="r", apply=True, now=1700000999)
+        res = lg.write_live_gates(k, "1", facts(), by="b", cmd="c", reason="r", apply=True, now=1700000599)
         self.assertEqual((len(k.guard.write.calls), res["changed"]), (1, False))
-        res = lg.write_live_gates(k, "1", facts(merge_state="DIRTY"), by="b", cmd="c", reason="r", apply=True, now=1700001000)
+        res = lg.write_live_gates(k, "1", facts(merge_state="DIRTY"), by="b", cmd="c", reason="r", apply=True, now=1700000600)
         self.assertEqual((len(k.guard.write.calls), res["changed"]), (2, True))
+
+    def test_unchanged_facts_refresh_at_once_it_is_ten_minutes_old(self):
+        # CHANGED (rule changed: the feed shows gates only while at is under 1800 s old, so a quiet PR needs its at renewed): the old assert said 'unchanged facts never write, even at +999 s'; now: no write under 600 s, one write from 600 s, then quiet again
+        k = Kvl(row())
+        lg.write_live_gates(k, "1", facts(), by="b", cmd="c", reason="r", apply=True, now=1700000000)
+        lg.write_live_gates(k, "1", facts(), by="b", cmd="c", reason="r", apply=True, now=1700000599)
+        self.assertEqual(len(k.guard.write.calls), 1)
+        res = lg.write_live_gates(k, "1", facts(), by="b", cmd="c", reason="r", apply=True, now=1700000600)
+        self.assertEqual((len(k.guard.write.calls), res["changed"], k.r["live_gates"]["at"]), (2, True, 1700000600))
+        self.assertEqual(k.guard.write.calls[1][2]["live_gates"]["gates"], k.guard.write.calls[0][2]["live_gates"]["gates"])
+        lg.write_live_gates(k, "1", facts(), by="b", cmd="c", reason="r", apply=True, now=1700000700)
+        self.assertEqual(len(k.guard.write.calls), 2)
 
 
 class Cli(unittest.TestCase):
@@ -155,6 +167,7 @@ class Cli(unittest.TestCase):
         rc, out, _ = self.run_main(["--kv", "--apply", "--facts", self.facts_file({"1": facts(pr=13)})], kvl=k)
         self.assertEqual(rc, 1)
         self.assertIn("1: REFUSED", out)
+        self.assertEqual(k.guard.write.calls, [])
         k = Kvl(row(stage=7))
         rc, out, _ = self.run_main(["--kv", "--apply", "--facts", self.facts_file({"1": facts()})], kvl=k)
         self.assertEqual(rc, 1)

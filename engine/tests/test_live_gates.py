@@ -126,18 +126,129 @@ class ReadGate(unittest.TestCase):
         self.assertEqual(self.rg([comment("READ 99 aaaaaaaa APPROVE (Reader, x)")]), "wait")
 
     def test_a_read_that_is_not_a_line_of_its_own_is_not_counted(self):
-        for b in ("> READ 12 aaaaaaaa APPROVE (Reader, x)", "ok\nREAD 12 aaaaaaaa APPROVE (Reader, x)", "READ 12 aaaaaaaa APPROVE"):
+        for b in ("> READ 12 aaaaaaaa APPROVE (Reader, x)", "ok\nREAD 12 aaaaaaaa APPROVE (Reader, x)"):
             self.assertEqual(self.rg([comment(b)]), "wait", b)
+        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE")]), NC)      # a READ line with no reader name exists but cannot count
 
-    def test_the_reader_must_be_the_commenter_and_not_the_owner_or_the_author(self):
-        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (Someone, x)", login="Reader")]), "wait")      # commenter is not the named reader
-        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (Owner-x, x)", login="Owner-x")]), "wait")    # the row's owner
-        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (Builder, x)", login="Builder")]), "wait")    # the PR author
-        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (repost, x)", login="repost")]), "wait")
+    def test_the_named_reader_must_not_be_the_owner_the_author_or_a_repost_and_is_then_not_checked(self):
+        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (Owner-x, x)", login="Owner-x")]), NC)      # the row's owner
+        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (Builder, x)", login="Reader")]), NC)      # the PR author named in the line
+        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (repost, x)", login="Reader")]), NC)
+        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (Builder, x)")], r=row(stage=3)), NC)      # not wait: the line exists but does not count
 
-    def test_an_unreadable_or_future_time_is_not_counted(self):
-        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (Reader, x)", at=None)]), "wait")
-        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (Reader, x)", at="2099-01-01T00:00:00Z")]), "wait")
+    def test_a_shared_commenter_login_counts_when_the_named_reader_is_not_the_author(self):
+        # the commenter login is shared (one bot account): it is no longer compared with the named reader
+        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (Someone, x)", login="shared-bot")]), "pass")
+        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa CHANGES (Someone, x)", login="Builder")]), "fail")
+
+    def test_a_line_with_an_unreadable_or_future_time_is_not_checked(self):
+        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (Reader, x)", at=None)]), NC)
+        self.assertEqual(self.rg([comment("READ 12 aaaaaaaa APPROVE (Reader, x)", at="2099-01-01T00:00:00Z")]), NC)
+
+
+class ReadRecord(unittest.TestCase):
+    """the row's read_record (read_record_write.py) is taken FIRST."""
+    def rec(self, **kw):
+        return dict(dict(sha8="aaaaaaaa", verdict="APPROVE", by="Reader", commenter="shared-bot", at=100), **kw)
+
+    def rg(self, rr, reads=None, **kw):
+        f = facts(**({} if reads is None else dict(reads=reads)))
+        return lg.open_gates(row(read_record=rr, **kw), f, NOW)["gates"]["read"]
+
+    def test_approve_on_this_head_is_pass_changes_is_fail(self):
+        self.assertEqual(self.rg(self.rec()), "pass")
+        self.assertEqual(self.rg(self.rec(verdict="CHANGES")), "fail")
+
+    def test_it_wins_over_the_comments(self):
+        self.assertEqual(self.rg(self.rec(), reads=[comment("READ 12 aaaaaaaa CHANGES (Reader, x)")]), "pass")
+        self.assertEqual(self.rg(self.rec(verdict="CHANGES"), reads=[comment("READ 12 aaaaaaaa APPROVE (Reader, x)")]), "fail")
+
+    def test_a_record_for_another_head_is_fail_stale(self):
+        o = lg.open_gates(row(read_record=self.rec(sha8="bbbbbbbb")), facts(), NOW)
+        self.assertEqual(o["gates"]["read"], "fail")
+        self.assertIn("stale (head moved)", o["basis"]["read"])
+
+    def test_a_record_that_names_another_pr_is_not_used_and_the_comments_decide(self):
+        self.assertEqual(self.rg(self.rec(pr=99, verdict="CHANGES")), "pass")          # comments in facts() APPROVE
+        self.assertEqual(self.rg(self.rec(pr="12", verdict="CHANGES")), "fail")
+
+    def test_absent_or_unusable_record_goes_to_the_comment_path(self):
+        for rr in (None, {}, "x", dict(sha8="")):
+            self.assertEqual(self.rg(rr), "pass", rr)
+        self.assertEqual(self.rg(None, reads=[]), "wait")
+
+    def test_a_record_without_a_verdict_is_not_checked(self):
+        self.assertEqual(self.rg(self.rec(verdict="MAYBE")), NC)
+
+    def test_record_approve_gives_merge_pass(self):
+        self.assertEqual(lg.open_gates(row(read_record=self.rec()), facts(reads=[]), NOW)["gates"]["merge"], "pass")
+
+
+class OwnerAndAuthor(unittest.TestCase):
+    """the comment path compares the named reader with the owner like read_record.read_record_patch does."""
+    LINE = "READ 12 aaaaaaaa APPROVE (%s, x)"
+
+    def rg(self, name="Reader", r=None, f=None):
+        return lg.open_gates(r or row(), f or facts(reads=[comment(self.LINE % name, login="shared-bot")]), NOW)["gates"]["read"]
+
+    def test_owner_as_a_list_a_role_form_or_other_case(self):
+        self.assertEqual(self.rg("Reader"), "pass")
+        self.assertEqual(self.rg("Owner-x", row(owner=["Other", "Owner-x"])), NC)
+        self.assertEqual(self.rg("Owner-x", row(owner="Owner-x (QA lead)")), NC)
+        self.assertEqual(self.rg("OWNER-X", row(owner="owner-x")), NC)
+        self.assertEqual(self.rg("Reader", row(owner=["Other", "Owner-x (QA lead)"])), "pass")
+
+    def test_owner_missing_or_unusable_is_not_checked_no_read_pass(self):
+        for o in (None, "", "  ", [], [None, 5], 5):
+            r = row(owner=o)
+            self.assertEqual(self.rg("Reader", r), NC, o)
+        r = row()
+        del r["owner"]
+        self.assertEqual(self.rg("Reader", r), NC)
+
+    def test_a_record_needs_no_owner(self):
+        r = row(owner=None, read_record=dict(sha8="aaaaaaaa", verdict="APPROVE", by="Reader", commenter="Reader", at=1))
+        self.assertEqual(self.rg("Reader", r), "pass")
+
+    def test_author_missing_is_not_checked_on_the_comment_path_pass_or_fail(self):
+        for v in ("APPROVE", "CHANGES"):
+            f = facts(reads=[comment("READ 12 aaaaaaaa %s (Reader, x)" % v)])
+            for a in (None, "", "  ", 5):
+                self.assertEqual(self.rg(f=dict(f, pr_author=a)), NC, (v, a))
+            del f["pr_author"]
+            self.assertEqual(self.rg(f=f), NC)
+        f = facts(reads=[])
+        del f["pr_author"]
+        self.assertEqual(self.rg(f=f), "wait")      # no READ line at all: nothing to compare
+
+    def test_author_in_role_form_is_compared_too(self):
+        self.assertEqual(self.rg("Builder", f=facts(pr_author="Builder (dev)", reads=[comment("READ 12 aaaaaaaa APPROVE (Builder, x)")])), NC)
+
+
+class SameTimeAndFuture(unittest.TestCase):
+    def ci(self, *r, now=NOW):
+        return lg.open_gates(row(), facts(checks=runs(*r)), now)["gates"]["ci"]
+
+    def test_equal_newest_ts_takes_the_worst_state_in_either_order(self):
+        for a, b, want in (("success", "failure", "fail"), ("success", "in_progress", "wait"), ("in_progress", "failure", "fail"), ("success", "success", "pass")):
+            self.assertEqual(self.ci(["Tests passed", a, 5], ["Tests passed", b, 5]), want, (a, b))
+            self.assertEqual(self.ci(["Tests passed", b, 5], ["Tests passed", a, 5]), want, (b, a))
+
+    def test_equal_ts_with_a_state_not_read_is_not_checked(self):
+        self.assertEqual(self.ci(["Tests passed", "success", 5], ["Tests passed", "weird", 5]), NC)
+
+    def test_an_older_failure_does_not_beat_a_newer_success(self):
+        self.assertEqual(self.ci(["Tests passed", "failure", 4], ["Tests passed", "success", 5]), "pass")
+
+    def test_a_status_with_equal_ts_is_worst_too(self):
+        c = runs(statuses=[["argos", "success", 5], ["argos", "failure", 5]])
+        self.assertEqual(lg.open_gates(row(), facts(checks=c), NOW)["gates"]["argos"], "fail")
+
+    def test_an_entry_timed_after_now_is_ignored(self):
+        self.assertEqual(self.ci(["Tests passed", "failure", NOW + 100], ["Tests passed", "success", NOW - 5]), "pass")
+        self.assertEqual(self.ci(["Tests passed", "success", NOW + 100]), NC)
+        self.assertEqual(self.ci(["Tests passed", "success", "2099-01-01T00:00:00Z"]), NC)
+        self.assertEqual(self.ci(["Tests passed", "success", NOW]), "pass")
 
 
 class MergeGate(unittest.TestCase):
@@ -150,8 +261,9 @@ class MergeGate(unittest.TestCase):
         self.assertNotEqual(self.mg(ci="queued"), "pass")
         self.assertNotEqual(self.mg(ci=None), "pass")
         self.assertNotEqual(self.mg(reads=[]), "pass")
-        for ms in ("BLOCKED", "UNKNOWN"):
+        for ms in ("BLOCKED", "UNKNOWN", "UNSTABLE", "DRAFT", "HAS_HOOKS"):      # GitHub's other mergeStateStatus values: not mergeable yet, not proven bad = wait
             self.assertEqual(self.mg(ms), "wait", ms)
+        self.assertEqual(self.mg("UNSTABLE", ci="failure"), "fail")
 
     def test_fail_on_dirty_behind_or_red_ci(self):
         self.assertEqual(self.mg("DIRTY"), "fail")
@@ -229,9 +341,28 @@ class Patch(unittest.TestCase):
         self.assertEqual((new["pr"], new["head_sha"], new["at"]), (12, HEAD, NOW))
         self.assertEqual(sorted(new), ["at", "basis", "gates", "head_sha", "pr"])
 
-    def test_unchanged_ignores_at(self):
+    def test_unchanged_ignores_at_under_ten_minutes(self):
+        # CHANGED (was test_unchanged_ignores_at, +500 only): the rule now is: unchanged and `at` under 600 s old = no change; from 600 s the same facts rewrite `at` so the feed's 1800 s limit is not hit by a quiet PR
         new, _ = lg.live_gates_patch(row(), facts(), NOW)
-        self.assertEqual(lg.live_gates_patch(row(live_gates=new), facts(), NOW + 500), (None, ["already recorded: no change"]))
+        self.assertEqual(lg.live_gates_patch(row(live_gates=new), facts(), NOW + 599), (None, ["already recorded: no change"]))
+        again, notes = lg.live_gates_patch(row(live_gates=new), facts(), NOW + 600)
+        self.assertEqual((notes, again["at"], again["gates"]), ([], NOW + 600, new["gates"]))
+        for bad in (None, "x", True, NOW + 100):      # an `at` that is not a time before now is rewritten
+            self.assertIsNotNone(lg.live_gates_patch(row(live_gates=dict(new, at=bad)), facts(), NOW)[0], bad)
+
+    def test_now_that_is_not_a_finite_number_is_not_checked_not_a_crash(self):
+        for n in (float("nan"), float("inf"), float("-inf"), "x", True):
+            new, notes = lg.live_gates_patch(row(), facts(), n)
+            self.assertEqual((new, notes[0][:13]), (None, "NOT CHECKED: "), n)
+            self.assertEqual(lg.open_gates(row(), facts(), n)["gates"], {k: NC for k in lg.GATE_IDS}, n)
+
+    def test_a_row_pr_none_text_is_not_the_pr_of_facts_without_one(self):
+        f = facts()
+        del f["pr"]
+        for r in (row(pr="None"), row(pr="")):
+            self.assertEqual(lg.open_gates(r, f, NOW)["gates"], {k: NC for k in lg.GATE_IDS})
+        self.assertTrue(lg.live_gates_patch(row(pr="None"), f, NOW)[1][0].startswith("REFUSED: "))
+        self.assertTrue(lg.live_gates_patch(row(), dict(f, pr=None), NOW)[1][0].startswith("REFUSED: "))
 
     def test_a_changed_gate_is_a_change(self):
         new, _ = lg.live_gates_patch(row(), facts(), NOW)
