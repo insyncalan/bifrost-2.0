@@ -28,11 +28,12 @@ def load_ratio(read_load, read_cores):
     """-> 1-minute load divided by cores, or None when either cannot be read."""
     try:
         load, cores = read_load(), read_cores()
-    except Exception:
+        if not _num(load) or not _num(cores) or cores < 1 or load < 0:
+            return None
+        ratio = load / cores
+        return ratio if math.isfinite(ratio) else None
+    except Exception:       # includes OverflowError, ZeroDivisionError, TypeError, ValueError
         return None
-    if not _num(load) or not _num(cores) or cores < 1 or load < 0:
-        return None
-    return load / cores
 
 
 def _entered(ev):
