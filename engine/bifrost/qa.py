@@ -52,9 +52,9 @@ def _when(r):
     at = r.get("finished_at")
     try:
         at = datetime.fromisoformat(at).timestamp() if isinstance(at, str) else float(at)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         at = float("-inf")
-    if at != at:
+    if at != at or at == float("inf"):
         at = float("-inf")
     run = r.get("run_id")
     try:

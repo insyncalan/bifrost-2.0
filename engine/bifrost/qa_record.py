@@ -38,7 +38,12 @@ def _at(v):
 def _readable_at(v):
     """True when a stored finished_at is a real time: whole seconds or an ISO text (a bool, None, a garbage text, nan or inf are not)."""
     v = _at(v)
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and v not in (float("inf"), float("-inf"))
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return float(v) not in (float("inf"), float("-inf")) and v == v
+    except OverflowError:
+        return False
 
 
 def _unreadable_winners(bodies, need):
