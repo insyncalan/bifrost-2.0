@@ -218,9 +218,9 @@ class KeeperOff(unittest.TestCase):
         go(env)
         r = k.rollback(env, state_dir=STATE, go="Alan: go")
         self.assertEqual(env.restored.splitlines(), KEEPER)
-        self.assertIn("stop_board_writes", env.calls)
+        self.assertNotIn("stop_board_writes", env.calls)  # rollback never stops the board itself
         self.assertIn("cutover events stay in the ledger", env.record["I"]["seen"])
-        self.assertEqual(env.record["I"]["status"], "ok")
+        self.assertEqual(env.record["I"]["status"], "not_checked")
         p = [x for x in env.files if "keeper-cron-saved" in x and not x.endswith(".md5")][0]
         env.files[p] += "tampered"  # the saved copy no longer matches its md5: nothing is put back
         env.restored = None
@@ -543,18 +543,18 @@ class KeeperOff(unittest.TestCase):
         env.files[CRON_PATH], env.files[CRON_PATH + ".md5"] = BODY, f"{MD5(BODY)}  {CRON_PATH}\n"  # no record of B: the default path
         env.record = {"A": {"status": "ok"}}
         r = k.rollback(env, state_dir=STATE, go="  x ")
-        self.assertEqual(r["status"], "ok")
-        self.assertEqual(r["seen"], f"put back {CRON_PATH} (md5 {MD5(BODY)}); board writes stopped; cutover events stay in the ledger (not removed)")
+        self.assertEqual(r["status"], "not_checked")
+        self.assertEqual(r["seen"], f"put back {CRON_PATH} (md5 {MD5(BODY)}); board: no saved board file: nothing touched; cutover events stay in the ledger (not removed)")
         self.assertEqual((r["command"], r["time"], env.restored), (k.STEPS["I"], NOW, BODY))
         self.assertEqual(env.record["A"], {"status": "ok"})
         self.assertEqual(env.record["I"], r)
-        self.assertEqual(env.calls.count("restore_cron_line") + env.calls.count("stop_board_writes"), 2)
+        self.assertEqual((env.calls.count("restore_cron_line"), env.calls.count("stop_board_writes")), (1, 0))
         other = "/elsewhere/saved.txt"  # the path B recorded wins over the default
         env = FakeEnv()
         env.files[other], env.files[other + ".md5"] = "x keeper.py", f"{MD5('x keeper.py')}  {other}\n"
         env.record = {"B": {"status": "ok", "path": other}}
         r = k.rollback(env, state_dir=STATE, go="go")
-        self.assertEqual((r["status"], env.restored), ("ok", "x keeper.py"))
+        self.assertEqual((r["status"], env.restored), ("not_checked", "x keeper.py"))
         env = FakeEnv()  # md5 file missing
         env.files[CRON_PATH] = BODY
         r = k.rollback(env, state_dir=STATE, go="go")
@@ -565,10 +565,10 @@ class KeeperOff(unittest.TestCase):
         r = k.rollback(env, state_dir=STATE, go="go")
         self.assertEqual((r["status"], r["time"], r["command"]), ("not_checked", NOW, k.STEPS["I"]))
         self.assertTrue(r["seen"].startswith("KeyError:"))
-        env = FakeEnv(boom="stop_board_writes", boom_type=ValueError)
+        env = FakeEnv(boom="restore_cron_line", boom_type=ValueError)
         env.files[CRON_PATH], env.files[CRON_PATH + ".md5"] = BODY, f"{MD5(BODY)}  {CRON_PATH}\n"
         r = k.rollback(env, state_dir=STATE, go="go")
-        self.assertEqual((r["status"], r["seen"]), ("not_checked", "ValueError: boom stop_board_writes"))
+        self.assertEqual((r["status"], r["seen"]), ("not_checked", "ValueError: boom restore_cron_line"))
 
 
 if __name__ == "__main__":

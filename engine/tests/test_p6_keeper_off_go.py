@@ -243,8 +243,11 @@ class GoRun(unittest.TestCase):
 
 
 class Rollback(unittest.TestCase):
-    def saved(self, body=ad.BODY, md5=None):
-        return {CRON_FILE: body, CRON_FILE + ".md5": (md5 or ad.MD5(ad.BODY)) + "  p\n"}
+    def saved(self, body=ad.BODY, md5=None, board=True):
+        f = {CRON_FILE: body, CRON_FILE + ".md5": (md5 or ad.MD5(ad.BODY)) + "  p\n"}
+        if board:  # the file an EARLIER board stop saved (its line is already live, so restore adds nothing)
+            f.update({STATE + "/board-cron-7.txt": ad.FEEDS[0], STATE + "/board-cron-7.txt.md5": ad.MD5(ad.FEEDS[0]) + "  p\n"})
+        return f
 
     def test_rollback_restores_the_saved_line_only_if_md5_matches(self):
         live = "\n".join(ad.FEEDS) + "\n"
@@ -263,13 +266,16 @@ class Rollback(unittest.TestCase):
         self.assertEqual((rc, w.texts), (2, []))
         self.assertEqual(record(fs)["I"]["status"], "not_checked")
 
-    def test_rollback_with_real_board_stop_and_no_matching_line_is_not_checked_keeper_still_back(self):
-        fs = fresh_fs(self.saved())
-        rc, out, r, _, w = cli(["--rollback", "--go", "Alan: go", "--ts", "7", "--state-dir", STATE], fs=fs, cls=ke.RealEnv, runner=GoRunner(live=""))
+    def test_rollback_with_no_saved_board_file_touches_nothing_of_the_board(self):
+        fs = fresh_fs(self.saved(board=False))
+        rc, out, r, _, w = cli(["--rollback", "--go", "Alan: go", "--ts", "7", "--state-dir", STATE], fs=fs, cls=ke.RealEnv, runner=GoRunner(live="\n".join(CRON_BOARD.splitlines()[2:]) + "\n"))
         self.assertEqual(rc, 2)
         self.assertEqual(record(fs)["I"]["status"], "not_checked")
-        self.assertIn("board writes NOT stopped", record(fs)["I"]["seen"])
-        self.assertIn(ad.KEEPER[0], w.texts[0])
+        self.assertIn("board: no saved board file: nothing touched", record(fs)["I"]["seen"])
+        self.assertEqual(len(w.texts), 1)  # only the Keeper restore wrote
+        self.assertNotIn("PAUSED-01-12-board", w.texts[0])
+        self.assertIn("5 * * * * cd ~/wo && venv/bin/python board_autofix.py >>state/a.out 2>&1", w.texts[0].splitlines())  # the active board line was not paused
+        self.assertEqual([p for p in fs.files if "board-cron" in p], [])
 
     def test_rollback_needs_go_text(self):
         fs = fresh_fs(self.saved())
@@ -463,19 +469,21 @@ class BoardStop(unittest.TestCase):
         env, r, w, fs = board_env(CRON_BOARD, board_pattern="(")
         self.assertEqual(env.stop_board_writes()["status"], "not_checked")
 
-    def test_rollback_puts_saved_board_lines_back_with_the_keeper_line(self):
-        fs = fresh_fs({CRON_FILE: ad.BODY, CRON_FILE + ".md5": f"{ad.MD5(ad.BODY)}  {CRON_FILE}\n"})
-        r = TicketRunner(live=CRON_BOARD)
+    def test_rollback_puts_back_board_lines_saved_by_an_earlier_stop(self):
+        paused = "\n".join(["#PAUSED-01-12-board " + ln for ln in LIVE_LINES.splitlines()]) + "\n"
+        fs = fresh_fs({CRON_FILE: ad.BODY, CRON_FILE + ".md5": f"{ad.MD5(ad.BODY)}  {CRON_FILE}\n", BASEF: LIVE_LINES, BASEF + ".md5": f"{ad.MD5(LIVE_LINES)}  {BASEF}\n"})
+        r = TicketRunner(live=paused)
 
         class LiveWriter(Writer):
             def __call__(self, text):
-                r.live = text  # the fake crontab follows what is written
+                r.live = text
                 return super().__call__(text)
         env, r, w = build(fs, cls=ke.RealEnv, runner=r, writer=LiveWriter(), ts=7)
         res = k.rollback(env, STATE, go="Alan: go", cron_base="keeper-cron-7")
-        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["status"], "ok", res)
         self.assertIn("board writes stopped", res["seen"])
-        self.assertTrue(any(LIVE_LINES.splitlines()[0] in t.splitlines() for t in w.texts[1:]))
+        self.assertTrue(all(ln in w.texts[-1].splitlines() for ln in LIVE_LINES.splitlines()))
+        self.assertEqual(fs.files[BASEF], LIVE_LINES)
 
     def test_rollback_board_md5_mismatch_refused_nothing_put_back(self):
         fs = fresh_fs({CRON_FILE: ad.BODY, CRON_FILE + ".md5": f"{ad.MD5(ad.BODY)}  {CRON_FILE}\n",
@@ -486,13 +494,6 @@ class BoardStop(unittest.TestCase):
         self.assertIn("board file", res["seen"])
         self.assertEqual(w.texts, [])
 
-    def test_rollback_board_not_checked_records_not_checked(self):
-        fs = fresh_fs({CRON_FILE: ad.BODY, CRON_FILE + ".md5": f"{ad.MD5(ad.BODY)}  {CRON_FILE}\n"})
-        env, r, w = build(fs, cls=ke.RealEnv, runner=TicketRunner(live="1 * * * * x\n"), ts=7)
-        res = k.rollback(env, STATE, go="Alan: go", cron_base="keeper-cron-7")
-        self.assertEqual(res["status"], "not_checked")
-        self.assertIn("board writes NOT stopped", res["seen"])
-
     def test_cli_args_reach_the_env(self):
         seen = {}
         def fac(n):
@@ -501,6 +502,97 @@ class BoardStop(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             k.main(["--run", "--expect", "5", "--ts", "7", "--test-ticket", "1", "--bodies", "b", "--test-to", "2", "--board-cron-pattern", "zz"], env_factory=fac)
         self.assertEqual(seen, {"t": "1", "b": "b", "to": "2", "p": "zz"})
+
+
+KS = STATE + "/keeper-state.json"
+KS_SAVED = STATE + "/keeper-state-saved-7.json"
+KS_RET = KS + ".retired-7"
+
+
+def retire_env(files=None, kv=None, **o):
+    fs = fresh_fs(dict({KS: '{"x": 1}'}, **(files or {})))
+    reads = []
+    store = {"_keeper_reads": '{"r": 1}', "_keeper_prs": '{"p": 2}'} if kv is None else kv
+
+    def reader(key):
+        reads.append(key)
+        return store.get(key)
+    env, r, w = build(fs, cls=ke.RealEnv, runner=TicketRunner(), ts=7, keeper_state=KS, kv_reader=reader, **o)
+    return env, fs, reads
+
+
+class KeeperRetire(unittest.TestCase):
+    def test_copy_with_md5_then_rename_original_and_kv_saved_not_removed(self):
+        env, fs, reads = retire_env()
+        res = env.retire_keeper_state()
+        self.assertEqual((res["status"], res["file"]), ("not_checked", "ok"))
+        self.assertEqual(fs.files[KS_SAVED], '{"x": 1}')
+        self.assertEqual(fs.files[KS_SAVED + ".md5"], f"{ad.MD5(chr(123) + chr(34) + 'x' + chr(34) + ': 1}')}  {KS_SAVED}\n")
+        self.assertNotIn(KS, fs.files)
+        self.assertEqual(fs.files[KS_RET], '{"x": 1}')
+        self.assertEqual(reads, ["_keeper_reads", "_keeper_prs", "_keeper_meta"])
+        self.assertEqual(fs.files[STATE + "/keeper-kv-_keeper_reads-7.json"], '{"r": 1}')
+        self.assertIn("_keeper_meta absent", res["seen"])
+        self.assertIn("KV keys saved, not removed: a real KV delete waits for Alan's word at cutover", res["seen"])
+
+    def test_no_path_given_is_not_checked_nothing_written(self):
+        env, fs, reads = retire_env()
+        env.keeper_state = None
+        res = env.retire_keeper_state()
+        self.assertEqual((res["status"], res["seen"]), ("not_checked", "no keeper state path given"))
+        self.assertEqual((fs.writes, reads), ([], []))
+
+    def test_rerun_on_retired_file_is_already_applied_no_new_save(self):
+        env, fs, _ = retire_env()
+        env.retire_keeper_state()
+        n = len(fs.writes)
+        res = env.retire_keeper_state()
+        self.assertEqual(res["file"], "already_applied")
+        self.assertEqual(len(fs.writes), n)
+        self.assertIn(KS_RET, fs.files)
+
+    def test_existing_different_copy_blocks_the_rename(self):
+        env, fs, _ = retire_env({KS_SAVED: "other"})
+        res = env.retire_keeper_state()
+        self.assertEqual(res["file"], "not_checked")
+        self.assertIn(KS, fs.files)
+        self.assertEqual(fs.files[KS_SAVED], "other")
+
+    def test_missing_file_not_retired_is_not_checked(self):
+        env, fs, _ = retire_env()
+        del fs.files[KS]
+        self.assertEqual(env.retire_keeper_state()["file"], "not_checked")
+
+    def test_step_g_records_it_and_does_not_block_h(self):
+        env, fs, _ = retire_env({RECORD: "".join(json.dumps({"step": s, "result": {"status": "ok"}}) + "\n" for s in "ABCDEF")})
+        res = k.run_step(env, "G", STATE, 5, 7, go="Alan: go")
+        self.assertEqual(res["status"], "ok")
+        self.assertIn("keeper state: not_checked:", res["seen"])
+        self.assertIn(KS_RET, fs.files)
+
+    def test_rollback_renames_back_only_if_md5_matches(self):
+        env, fs, _ = retire_env()
+        env.retire_keeper_state()
+        self.assertEqual(env.restore_keeper_state(), {"status": "ok", "seen": f"keeper state file renamed back to {KS}"})
+        self.assertEqual(fs.files[KS], '{"x": 1}')
+        self.assertNotIn(KS_RET, fs.files)
+        env, fs, _ = retire_env()
+        env.retire_keeper_state()
+        fs.files[KS_RET] = "tampered"
+        self.assertEqual(env.restore_keeper_state()["status"], "not_checked")
+        self.assertIn(KS_RET, fs.files)
+        self.assertNotIn(KS, fs.files)
+
+    def test_restore_with_nothing_retired_does_nothing(self):
+        env, fs, _ = retire_env()
+        self.assertIsNone(env.restore_keeper_state())
+
+    def test_full_rollback_renames_keeper_state_back(self):
+        env, fs, _ = retire_env({CRON_FILE: ad.BODY, CRON_FILE + ".md5": f"{ad.MD5(ad.BODY)}  {CRON_FILE}\n"})
+        env.retire_keeper_state()
+        res = k.rollback(env, STATE, go="Alan: go", cron_base="keeper-cron-7")
+        self.assertIn(f"keeper state file renamed back to {KS}", res["seen"])
+        self.assertIn(KS, fs.files)
 
 
 if __name__ == "__main__":

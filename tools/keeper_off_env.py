@@ -41,6 +41,21 @@ def _md5(t):
     return hashlib.md5(t.encode()).hexdigest()
 
 
+KV_KEYS = ("_keeper_reads", "_keeper_prs", "_keeper_meta")
+KV_NOT_REMOVED = "KV keys saved, not removed: a real KV delete waits for Alan's word at cutover"
+
+
+def real_kv_reader(key):
+    """The live KV value of a key as JSON text, None when the key is missing (kv_ledger.open_live; tower python; read only; NOT run by the tests)."""
+    from bifrost import kv_ledger
+    kvl = kv_ledger.open_live("keeper-retire")
+    try:
+        got = kvl.get(key)
+    finally:
+        kvl.close()
+    return None if got is None else json.dumps(got[0], sort_keys=True)
+
+
 class RealFs:
     def __init__(self, state_dir):
         self.root = os.path.realpath(os.path.expanduser(state_dir))
@@ -62,6 +77,14 @@ class RealFs:
         with open(os.path.expanduser(path), "x") as f:  # "x": FileExistsError if it exists, never overwritten
             f.write(text)
 
+
+    def rename(self, src, dst):
+        """Rename inside the state folder only; never over an existing file."""
+        if not (self._inside(src) and self._inside(dst)):
+            raise PermissionError(f"{src} or {dst} is outside the state folder {self.root}")
+        if os.path.exists(os.path.expanduser(dst)):
+            raise FileExistsError(dst)
+        os.rename(os.path.expanduser(src), os.path.expanduser(dst))
 
     def replace(self, path, text):
         """Atomic replace of an existing file (temp file in the same folder, then os.replace), inside the state folder only; the mode is kept."""
@@ -93,7 +116,7 @@ class RealFs:
 class RealEnv:
     def __init__(self, state_dir, repo, engine_dir, runner=real_runner, fs=None, clock=None, feed_logs=None, allow_apply=False, record_name="keeper-off-record",
                  crontab_writer=real_crontab_writer, sleeper=time.sleep, mtime=None, verifier="~/wo/ledger_verify.py",
-                 test_ticket=None, test_bodies=None, test_to=None, db="ledger.sqlite", ts=None, board_pattern=None):
+                 test_ticket=None, test_bodies=None, test_to=None, db="ledger.sqlite", ts=None, board_pattern=None, keeper_state=None, kv_reader=None):
         self.state_dir = os.path.expanduser(state_dir)
         self.repo, self.engine_dir, self.runner = repo, engine_dir, runner
         self.fs = fs if fs is not None else RealFs(state_dir)
@@ -102,6 +125,7 @@ class RealEnv:
         self.allow_apply, self.crontab_writer, self.sleeper, self.verifier = allow_apply, crontab_writer, sleeper, verifier
         self.mtime = mtime or (lambda p: os.path.getmtime(os.path.expanduser(p)))
         self.test_ticket, self.test_bodies, self.test_to, self.db, self.ts = test_ticket, test_bodies, test_to, db, ts
+        self.keeper_state, self.kv_reader = keeper_state, kv_reader or real_kv_reader
         self.board_pattern = board_pattern or BOARD_PATTERN
         self.board_base = f"{self.state_dir}/board-cron-{ts}"
         self.record_path = f"{self.state_dir}/{record_name}.jsonl"
@@ -271,6 +295,62 @@ class RealEnv:
             return {"status": "ok", "seen": f"paused {len(live)} board line(s), saved to {path} md5 {_md5(body)}", "path": path, "md5": _md5(body)}
         except Exception as e:  # noqa: BLE001 - never raises
             return {"status": "not_checked", "seen": f"{type(e).__name__}: {e}"}
+
+    def _save_new(self, path, text):
+        """Save text and its md5 beside it, never overwritten. True when saved or already saved with the same text; False when a different file is there."""
+        if self.fs.exists(path):
+            return self.fs.read(path) == text and _md5(text) in (self.fs.read(path + ".md5") if self.fs.exists(path + ".md5") else "")
+        self.fs.write_new(path, text)
+        self.fs.write_new(path + ".md5", f"{_md5(text)}  {path}\n")
+        return True
+
+    def retire_keeper_state(self):
+        """After the cutover apply: copy the Keeper state file aside (md5), rename the original to <name>.retired-<ts> (never deleted); save the three KV keys (md5), NOT removed.
+        -> {status, seen, file}: status is not_checked as long as the KV keys stay (always); `file` is ok, already_applied or not_checked. Never raises."""
+        try:
+            path = self.keeper_state
+            if not path:
+                return {"status": "not_checked", "file": "not_checked", "seen": "no keeper state path given"}
+            path = os.path.expanduser(path)
+            retired = f"{path}.retired-{self.ts}"
+            if not self.fs.exists(path):
+                f = "already_applied" if self.fs.exists(retired) else "not_checked"
+                part = f"keeper state file already renamed to {retired}" if f == "already_applied" else f"keeper state file {path} not found"
+            else:
+                body = self.fs.read(path)
+                if self.fs.exists(retired) or not self._save_new(f"{self.state_dir}/keeper-state-saved-{self.ts}.json", body):
+                    f, part = "not_checked", f"saved copy or {retired} already exists and differs: nothing renamed"
+                else:
+                    self.fs.rename(path, retired)
+                    f, part = "ok", f"keeper state file copied to {self.state_dir}/keeper-state-saved-{self.ts}.json md5 {_md5(body)}, renamed to {retired}"
+            kv = []
+            for key in KV_KEYS:
+                val = self.kv_reader(key)
+                if val is None:
+                    kv.append(f"{key} absent")
+                elif self._save_new(f"{self.state_dir}/keeper-kv-{key}-{self.ts}.json", val):
+                    kv.append(f"{key} saved md5 {_md5(val)}")
+                else:
+                    kv.append(f"{key} save file differs")
+            return {"status": "not_checked", "file": f, "seen": f"{part}; {'; '.join(kv)}; {KV_NOT_REMOVED}"}
+        except Exception as e:  # noqa: BLE001 - never raises
+            return {"status": "not_checked", "file": "not_checked", "seen": f"{type(e).__name__}: {e}"}
+
+    def restore_keeper_state(self):
+        """Rollback: rename <name>.retired-<ts> back, only if its md5 equals the saved copy's. -> None when there is nothing to do, else {status, seen}."""
+        if not self.keeper_state:
+            return None
+        path = os.path.expanduser(self.keeper_state)
+        retired, saved = f"{path}.retired-{self.ts}", f"{self.state_dir}/keeper-state-saved-{self.ts}.json"
+        if not self.fs.exists(retired):
+            return None
+        if self.fs.exists(path):
+            return {"status": "not_checked", "seen": f"{path} exists again: keeper state not renamed back"}
+        md = self.fs.read(saved + ".md5") if self.fs.exists(saved + ".md5") else ""
+        if _md5(self.fs.read(retired)) not in md:
+            return {"status": "not_checked", "seen": f"{retired} does not match its saved md5: keeper state not renamed back"}
+        self.fs.rename(retired, path)
+        return {"status": "ok", "seen": f"keeper state file renamed back to {path}"}
 
     def __getattr__(self, name):
         raise AttributeError(name)

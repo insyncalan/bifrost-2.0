@@ -186,7 +186,11 @@ def _g(env, c):
     v = env.run_verifier()
     if v.get("exit") != 0 or v.get("failing"):
         return _r("not_checked", f"verifier exit {v.get('exit')}, failing: {', '.join(v.get('failing') or []) or 'unnamed'}", cmd)
-    return _r("ok", f"retired {','.join(RETIRE)}, verifier ran clean", cmd)
+    seen = f"retired {','.join(RETIRE)}, verifier ran clean"
+    k = env.retire_keeper_state() if hasattr(env, "retire_keeper_state") else None  # informational like shadow_daily: its KV part stays not_checked and must not block H
+    if k:
+        return _r("ok", f"{seen}; keeper state: {k['status']}: {k['seen']}", cmd, keeper_state=k)
+    return _r("ok", seen, cmd)
 
 
 def _h(env, c):
@@ -267,21 +271,20 @@ def rollback(env, state_dir, go=None, cron_base="keeper-cron-saved"):
             if _md5(body) not in md:
                 res = _r("not_checked", f"saved file {path} does not match its md5: nothing put back", cmd)
             else:
-                board = env.stop_board_writes()  # first: never leave both sides writing
-                bst = board.get("status") if isinstance(board, dict) else "ok"  # a fake that returns nothing = ok
-                bpath = board.get("path") if isinstance(board, dict) and bst in ("ok", "already_applied") else None
-                bbody = env.read_file(bpath) if bpath else None
-                if bpath and _md5(bbody) not in (env.read_file(bpath + ".md5") if env.exists(bpath + ".md5") else ""):
+                bpath = state_dir + "/" + cron_base.replace("keeper-cron", "board-cron") + ".txt"  # saved by an EARLIER board stop; rollback never stops anything itself
+                bbody = env.read_file(bpath) if env.exists(bpath) else None
+                if bbody is not None and _md5(bbody) not in (env.read_file(bpath + ".md5") if env.exists(bpath + ".md5") else ""):
                     res = _r("not_checked", f"saved board file {bpath} does not match its md5: nothing put back", cmd)
                 else:
-                    env.restore_cron_line(body)
-                    if bbody:
-                        env.restore_cron_line(bbody)  # the paused board lines go back as saved
+                    env.restore_cron_line(body + ("\n" + bbody if bbody is not None else ""))  # one restore: the Keeper line and, if an earlier stop saved them, the board lines
+                    ks = env.restore_keeper_state() if hasattr(env, "restore_keeper_state") else None
                     tail = "cutover events stay in the ledger (not removed)"
-                    if bst in ("ok", "already_applied"):
-                        res = _r("ok", f"put back {path} (md5 {_md5(body)}); board writes stopped; {tail}", cmd)
+                    if bbody is None:
+                        res = _r("not_checked", f"put back {path} (md5 {_md5(body)}); board: no saved board file: nothing touched; {tail}", cmd)
                     else:
-                        res = _r("not_checked", f"put back {path} (md5 {_md5(body)}); board writes NOT stopped: {board.get('seen')}; {tail}", cmd)
+                        res = _r("ok", f"put back {path} (md5 {_md5(body)}); board writes stopped; {tail}", cmd)
+                    if ks:
+                        res["status"], res["seen"] = ("ok" if ks["status"] == "ok" and res["status"] == "ok" else "not_checked"), res["seen"] + "; " + ks["seen"]
     except Exception as e:  # noqa: BLE001
         res = _r("not_checked", f"{type(e).__name__}: {e}", cmd)
     res["time"] = env.now()
@@ -293,7 +296,7 @@ def rollback(env, state_dir, go=None, cron_base="keeper-cron-saved"):
 def real_env_factory(n):
     import keeper_off_env
     return keeper_off_env.RealEnv(n.state_dir, n.repo, n.engine_dir, allow_apply=bool((n.go or "").strip()), record_name=f"keeper-off-record-{n.ts}",
-                        test_ticket=getattr(n, "test_ticket", None), test_bodies=getattr(n, "bodies", None), test_to=getattr(n, "test_to", None), db=getattr(n, "db", None) or "ledger.sqlite", ts=getattr(n, "ts", None), board_pattern=getattr(n, "board_cron_pattern", None))
+                        test_ticket=getattr(n, "test_ticket", None), test_bodies=getattr(n, "bodies", None), test_to=getattr(n, "test_to", None), db=getattr(n, "db", None) or "ledger.sqlite", ts=getattr(n, "ts", None), keeper_state=getattr(n, "keeper_state", None), board_pattern=getattr(n, "board_cron_pattern", None))
 
 
 def main(argv=None, env_factory=None):
@@ -311,6 +314,7 @@ def main(argv=None, env_factory=None):
     a.add_argument("--bodies", help="step H: bodies file for back_move (JSON {ticket: body}), only for a test ticket at stage 0")
     a.add_argument("--test-to", help="step H: target stage of the test ticket (default: its next stage; ok needs from+1)")
     a.add_argument("--board-cron-pattern", help="steps E-after and I: regex of the legacy board-writer crontab lines to comment out (default board_autofix.py|board_cleanup.py|ledger.py publish)")
+    a.add_argument("--keeper-state", help="step G: path of the Keeper state file (inside the state folder) to copy aside and rename to <name>.retired-<ts>; --rollback renames it back (without it: no keeper state path given)")
     a.add_argument("--repo", default=".", help="git repo for step A")
     a.add_argument("--engine-dir", default="engine", help="cwd for the cutover dry run (step D)")
     n = a.parse_args(argv)

@@ -45,6 +45,11 @@ class FakeFs:
         self.files[p] = self.files.get(p, "") + t
         self.appends.append(p)
 
+    def rename(self, a, b):
+        if b in self.files or a not in self.files or not (a.startswith(STATE + "/") and b.startswith(STATE + "/")):
+            raise PermissionError(a)
+        self.files[b] = self.files.pop(a)
+
     def replace(self, p, t):
         if p not in self.files or not p.startswith(STATE + "/"):
             raise PermissionError(p)
