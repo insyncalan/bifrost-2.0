@@ -1,35 +1,123 @@
-"""Row 1884: the board REVIEW stamp and the REVIEW GATE (PM ruling 01-12, Q5 of clark-plan #1884; Jarvis 18:24): the driver restamps after its own re-lint passes, no new human read, but a machine line `REVIEW APPROVE ready-fix v<points_hash>` only CARRIES OVER a PRIOR HUMAN approval that matched the points hash of the body BEFORE the fix. Never a first approval, never chained from the fixer's own stamp, never over a stale stamp.
+"""Row 1884: the board REVIEW stamp and the REVIEW GATE (PM ruling Q5 of clark-plan #1884, relayed by Jarvis 18:24 and narrowed by Jarvis 18:44): the driver restamps after its own re-lint passes, no new human read, but a machine line `REVIEW APPROVE ready-fix v<points_hash>` only CARRIES OVER a PRIOR HUMAN approval that matched the points hash of the body BEFORE the fix. Never a first approval, never chained from the fixer's own stamp, never over a stale stamp.
 The stamp the tower reads is the LAST `REVIEW APPROVE <name> v<hex>` across the body, then the ticket comments in order (ticket_lint.review_status, :613, regex :489): last_stamp() does the same.
 The pre-fix facts (points hash, last stamp name and hex) are saved in the history store BEFORE the body edit (key stamppre.<ticket>.<old sha>, written in StampAdapters.keep) and found again on any later sweep through the wrote.<ticket>.<sha> chain: a failed stamp edit or a crash is finished by the next sweep from that copy.
 decide(pre, body, comments) -> ("keep"|"write"|"escalate", new body | None, why):
-  keep      the last stamp already matches the points hash now: 'stamp still valid, no write'
-  write     the last stamp is IN THE BODY, by a name other than ready-fix, equal to the saved pre-fix stamp, and its hex matches the saved pre-fix points hash: the line becomes `REVIEW APPROVE ready-fix v<points hash now>`
-  escalate  no stamp (a first approval), the fixer's own stamp not current (never chained), a stale stamp, no saved pre-fix facts, the last stamp changed since, or the last stamp is in a COMMENT (issue.body.edit cannot write a comment: the note carries the exact line for a person to post; no comment op is invented). One note per (ticket, body sha).
+  keep      the last stamp (any name) already matches the points hash now: 'stamp still valid, no write'
+  write     the last HUMAN line (a name other than ready-fix, plain ASCII) in the body's Review section is the one saved before the fix, its hex matches the saved pre-fix points hash, and the fix changed hashed text inside ## Five items ONLY (the text outside that section is unchanged: Ruling Jarvis 18:44, WO-M38973). The human line stays BYTE-IDENTICAL; ONE new line `REVIEW APPROVE ready-fix v<points hash now>` is appended directly below the last stamp line (Ruling Jarvis 18:44, WO-M38974).
+  escalate  no stamp (a first approval), the fixer's own stamp not current (never chained: the carry-over needs the saved last stamp to be the human line), a stale stamp, no saved pre-fix facts, a change outside ## Five items, a look-alike or non-ASCII name, a hash of fewer than 8 hex, or the last stamp in a COMMENT (no comment is written: the note carries the exact line to post). One note per (ticket, body sha).
 The write needs the board lint (every rule but L8, board_of -> {"pass": ...}) and the Ready lint to pass on the fixed body; a lint that did not run is no pass.
 StampAdapters = ready_fix_live.Adapters whose restamp ALSO does the write, through the same guarded path as the body fix (history -> wrote marker -> Dum-E issue.body.edit with the compare-and-set on the body sha -> fresh read), then the KV ready_hash bookkeeping of the parent (NOT the board stamp). Nothing here changes ready_fix_live.py or ready_fix.py."""
+import hashlib
 import re
+import unicodedata
 
 from . import points_hash as ph, ready, ready_fix_live as live
 
 NAME = "ready-fix"
-STAMP = re.compile(r"REVIEW APPROVE\s+(\S+)\s+v([0-9a-fA-F]{6,40})")      # the regex of ticket_lint.py:489, with the name captured
+STAMP = re.compile(r"^REVIEW APPROVE[ \t]+(\S+)[ \t]+v([0-9a-fA-F]+)(?=\s|$)")      # anchored at a LINE START (the tower regex, ticket_lint.py:489, matches anywhere; this one is stricter: a stamp it ignores is escalated, never written over)
 ESC_TEXT = "READY FIX NOT CHECKED: ticket %s: the board review stamp was not written (%s). Needs a human review."
+HEX_MIN, HEX_MAX = 8, 40      # the tower writes 8, a full 40 is also fine; shorter is refused
+ASCII_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+class _M:
+    def __init__(self, start, end, text):
+        self._s, self._e, self._t = start, end, text
+
+    def start(self):
+        return self._s
+
+    def end(self):
+        return self._e
+
+    def group(self, n=0):
+        return self._t
+
+
+def fold(name):
+    """NFKC, then casefold, then every format character (category Cf: zero width, joiners) and whitespace removed."""
+    n = unicodedata.normalize("NFKC", name)
+    n = "".join(c for c in n if unicodedata.category(c) != "Cf" and not c.isspace()).casefold()
+    return re.sub("[\u2010-\u2015\u2212\ufe58\ufe63]", "-", n)      # dash look-alikes that NFKC keeps apart from the hyphen
+
+
+def name_kind(name):
+    """'own' (folds to ready-fix) | 'human' (pure ASCII letters, digits, hyphen, underscore after the fold, and not ready-fix) | 'bad' (anything else: a confusable or odd name is never accepted as a human approval)."""
+    f = fold(name)
+    if f == NAME:
+        return "own"
+    if ASCII_NAME.match(f) and ASCII_NAME.match(name):
+        return "human"
+    return "bad"
+
+
+def _lines(text, review_only):
+    """(offset, line) of the lines that may hold a stamp: not in a fenced block, not a blockquote, not indented code; for the body only inside a Review section (heading_key == review, the tower's section logic)."""
+    pos, fence, sec = 0, False, False
+    for ln in text.split("\n"):
+        off, pos = pos, pos + len(ln) + 1
+        t = ln.strip()
+        if t.startswith("```") or t.startswith("~~~"):
+            fence = not fence
+            continue
+        k = ph.heading_key(ln) if not fence else None
+        if k is not None or (not fence and re.match(r"^#{1,6}\s", ln)):      # any markdown heading ends the section
+            sec = k == "review"
+            continue
+        if fence or t.startswith(">") or ln[:1] in (" ", "\t") or (review_only and not sec):
+            continue
+        yield off, ln
+
+
+def stamps_in(text, review_only):
+    for off, ln in _lines(text if isinstance(text, str) else "", review_only):
+        m = STAMP.match(ln)
+        if m:
+            yield m.group(1), m.group(2).lower(), _M(off, off + m.end(), m.group(0))
 
 
 def last_stamp(body, comments=()):
-    """(name, hex lower, where, match) of the LAST stamp across body then comments (where = -1 for the body, else the comment index), or None. Same order as ticket_lint.review_status."""
+    """(name, hex lower, where, match) of the LAST stamp across the body's Review section then the comments, or None. where = -1 for the body, else the comment index. Same order as ticket_lint.review_status."""
     last = None
-    for where, text in [(-1, body)] + list(enumerate(comments)):
-        for m in STAMP.finditer(text if isinstance(text, str) else ""):
-            last = (m.group(1), m.group(2).lower(), where, m)
+    for name, hx, m in stamps_in(body, True):
+        last = (name, hx, -1, m)
+    for i, c in enumerate(comments):
+        for name, hx, m in stamps_in(c, False):
+            last = (name, hx, i, m)
     return last
+
+
+FIVE = re.compile(r"^\s*(?:#{1,6}\s*|\*\*|__)?\s*five items\b", re.I)
+
+
+def outside_five_items(body):
+    """The body text with the Five items section removed (its heading, `## ` or bold, up to the next heading), CRLF as LF: what a fix of the five items must leave alone."""
+    out, on = [], False
+    for ln in body.replace("\r\n", "\n").split("\n"):
+        if FIVE.match(ln):
+            on = True
+            continue
+        if on and (ready.HEAD.match(ln) and not ready.PART.match(ln) or ph.heading_key(ln) is not None):
+            on = False
+        if not on:
+            out.append(ln.rstrip())
+    return hashlib.sha256("\n".join(out).encode("utf-8")).hexdigest()
 
 
 def pre_record(ticket, body, sha, comments):
     """The facts saved before the body edit. comments None = not read (the stamp is then unknown and decide escalates)."""
     st = last_stamp(body, comments) if comments is not None else None
-    return {"ticket": str(ticket), "old_sha": sha, "points_hash": ph.points_hash(body), "comments_read": comments is not None,
+    return {"ticket": str(ticket), "old_sha": sha, "points_hash": ph.points_hash(body), "outside": outside_five_items(body), "comments_read": comments is not None,
             "stamp_name": st[0] if st else None, "stamp_hex": st[1] if st else None, "stamp_line": st[3].group(0) if st else None}
+
+
+def append_below(body, m, line):
+    """The body with `line` as a new line directly below the line that ends the match m; every other byte unchanged."""
+    i = body.find("\n", m.end())
+    if i == -1:
+        return body + ("\r\n" if body.endswith("\r") else "\n") + line
+    eol = "\r\n" if body[i - 1:i] == "\r" else "\n"
+    return body[:i + 1] + line + eol + body[i + 1:]
 
 
 def decide(pre, body, comments):
@@ -38,20 +126,31 @@ def decide(pre, body, comments):
         return "escalate", None, "no REVIEW APPROVE line in the body or the comments: a first approval is a human act"
     name, hx, where, m = st
     hp = ph.points_hash(body)
+    line = "REVIEW APPROVE %s v%s" % (NAME, hp)
+    if not HEX_MIN <= len(hx) <= HEX_MAX:
+        return "escalate", None, "the last stamp hash v%s is not %d to %d hex digits" % (hx, HEX_MIN, HEX_MAX)
+    kind = name_kind(name)
     if hp.startswith(hx):
         return "keep", None, "stamp still valid, no write"
-    if name == NAME:
-        return "escalate", None, "the stamp is the fixer's own and not current: it is never chained"
-    if not isinstance(pre, dict) or not pre.get("comments_read"):
-        return "escalate", None, "the points hash and stamp before the fix are not saved: the approval cannot be tied to the body before the fix"
-    if (pre.get("stamp_name"), pre.get("stamp_hex")) != (name, hx):
-        return "escalate", None, "the last stamp is not the one that stood before the fix"
-    if not str(pre.get("points_hash")).startswith(hx):
-        return "escalate", None, "the human stamp was already stale on the points before the fix"
-    line = "REVIEW APPROVE %s v%s" % (NAME, hp)
     if where != -1:
-        return "escalate", None, "the last stamp is in a ticket comment and a body edit cannot write a comment: post this line as a comment: %s" % line
-    return "write", body[:m.start()] + line + body[m.end():], None
+        return "escalate", None, "the last stamp is in a ticket comment and no comment is written: post this line as a comment: %s" % line
+    if kind == "bad":
+        return "escalate", None, "the stamp name is not plain ASCII letters, digits, hyphen or underscore: not accepted as a human approval"
+    human = None
+    for n2, h2, m2 in stamps_in(body, True):
+        if name_kind(n2) == "human":
+            human = (n2, h2)
+    if human is None:
+        return "escalate", None, "the stamp is the fixer's own and not current, with no human line above it: it is never chained"
+    if not isinstance(pre, dict) or not pre.get("comments_read") or "outside" not in pre:
+        return "escalate", None, "the points hash and stamp before the fix are not saved: the approval cannot be tied to the body before the fix"
+    if (pre.get("stamp_name"), pre.get("stamp_hex")) != human:
+        return "escalate", None, "the last stamp before the fix was not the last human line (a stamp of the fixer is never chained)"
+    if not str(pre.get("points_hash")).startswith(human[1]):
+        return "escalate", None, "the human stamp was already stale on the points before the fix"
+    if pre["outside"] != outside_five_items(body):
+        return "escalate", None, "the fix changed text outside ## Five items (points, words, DoD or other): the human line cannot carry over"
+    return "write", append_below(body, m, line), None
 
 
 class StampAdapters(live.Adapters):
