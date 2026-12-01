@@ -18,11 +18,11 @@
              if dc_ok: verdict = "APPROVE"; rule20 = None; donecheck = dict(file="donechecks-23-11/%s.md" % (nd.get("row") or old.get("row")), head8=hs, by=dc_why, note="done-check APPROVE by %s on the final head, Tests passed and Scan success (Alan 23-11 ~19:19%s)" % (dc_why, "" if dc_why == "Romanoff" else "; %s" % donecheck_cap_reason(rel, drow)))
              elif not rule20:
                  if dc_why: miss.append(dc_why)
-@@ -187,6 +183,34 @@
+@@ -187,6 +183,38 @@
      if rule20: rec["rule20"] = rule20
      if donecheck: rec["donecheck"] = donecheck
      return rec, []
-+NEWER_ISO = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"); NEWER_MAX_READS = 30
++NEWER_ISO = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 +def newer_rows(x):
 +    """1-12 row 1910: the rows a PR (title, body) names, the same rule as ledger.prrows plus every number of a title list like 'rows 3, 5 and 9' (as ledger_cmds.pr_names_rows); a row number of 1 to 4 digits."""
 +    t = x.get("title") or ""; m = re.search(r"(?im)^\s*rows?\s*:\s*([#\d ,;and&-]+)", x.get("body") or "")
@@ -30,7 +30,7 @@
 +    for m in re.finditer(r"(?i)\brows?\s*#?(\d{1,4}(?:\s*(?:,|and|&)\s*#?\d{1,4})*)", t): out |= {int(n) for n in re.findall(r"\d{1,4}", m.group(1))}
 +    return out
 +def newer_merged_pr(pr, row, g, ck, by):
-+    """1-12 row 1910: -> (number of the first PR merged AFTER PR `pr` that names `row`, None), (None, None) when a COMPLETE live read finds none, or (None, why) = NOT CHECKED. The read is made now through Dum-E (ledger_pr_read.py, tower file): `pr list --state closed` of the row's repo (insyncalan/bifrost-2.0 when gh_state.repo or checks.repo names it, else insyncalan/clark), then each PR merged after `pr` is read in full (title and body) to see whether it names the row. state/keeper-state.json is not read. A failed, queued, incomplete, truncated or unknown-shape answer, more than NEWER_MAX_READS candidates, or any error is NOT CHECKED."""
++    """1-12 row 1910: -> (number of the first PR merged AFTER PR `pr` that names `row`, None), (None, None) when the live read finds none, or (None, why) = NOT CHECKED. The read is made now through Dum-E (ledger_pr_read.py, tower file): `pr list --state closed` of the row's repo (insyncalan/bifrost-2.0 when gh_state.repo or checks.repo names it, else insyncalan/clark), then each PR merged after `pr` is read in full (title and body) by its number to see whether it names the row. state/keeper-state.json is not read. The list is newest-updated first, and a PR merged after `pr` was updated at or after that merge: a list that is cut (complete False or result_rows_cut True) still holds every such PR when its last shown row was updated at or before the merge time of `pr`; otherwise, and for a failed, queued, unknown-shape or unordered answer or any error, it is NOT CHECKED. Every PR merged later is read (no cap): only a PR that names the row refuses."""
 +    try:
 +        import ledger_pr_read as R
 +        repo = BIFROST_REPO if bf_repo(g, ck) else "insyncalan/clark"; mine = g.get("merged_at")
@@ -39,12 +39,16 @@
 +        rc, r, last = R._call(["pr", "list", "--repo", repo, "--state", "closed", "--max-pages", "10", "--by", by, "--reason", "ledger guard: newer merged PR check", "--wait", str(R.WAIT), "--json"], None)
 +        d = r.get("detail") if r else None; d = d if isinstance(d, dict) else {}; prs = d.get("prs")
 +        if rc != 0 or not r or r.get("status") != "done": return None, "the PR list of %s was not read (Dum-E exit %s: %s)" % (repo, rc, str(d.get("error") or last)[:120])
-+        if d.get("complete") is not True or d.get("result_rows_cut") is not False: return None, "the PR list of %s is not complete (complete %s, result_rows_cut %s)" % (repo, d.get("complete"), d.get("result_rows_cut"))
-+        name = repo.partition("/")[2]
-+        if not (d.get("state") == "closed" and isinstance(prs, list) and type(d.get("count")) is int and d["count"] == len(prs) and r.get("repo", repo) == repo and r.get("op", "pr.list") == "pr.list" and d.get("store", "prs.%s.closed" % name) == "prs.%s.closed" % name
-+                and all(isinstance(x, dict) and type(x.get("number")) is int and (x.get("merged_at") is None or (isinstance(x["merged_at"], str) and NEWER_ISO.fullmatch(x["merged_at"]))) for x in prs)): return None, "the PR list of %s has an unknown shape" % repo
++        name = repo.partition("/")[2]; full = d.get("complete") is True and d.get("result_rows_cut") is False; part = full or (type(d.get("complete")) is bool and type(d.get("result_rows_cut")) is bool)
++        if not (part and d.get("state") == "closed" and isinstance(prs, list) and type(d.get("count")) is int and r.get("repo", repo) == repo and r.get("op", "pr.list") == "pr.list" and d.get("store", "prs.%s.closed" % name) == "prs.%s.closed" % name
++                and all(isinstance(x, dict) and type(x.get("number")) is int and (x.get("merged_at") is None or (isinstance(x["merged_at"], str) and NEWER_ISO.fullmatch(x["merged_at"]))) for x in prs)
++                and (d["count"] == len(prs) if not d["result_rows_cut"] else (type(d.get("rows_shown")) is int and d["rows_shown"] == len(prs) <= d["count"]))): return None, "the PR list of %s has an unknown shape" % repo
++        if not full:
++            # ASSUMPTION of this rule: Dum-E `pr list` rows come sorted by update time, newest first, 300 rows shown of up to 1000 (op_pr_list_state of dume_consumer.py, a TOWER file, NOT in this repo; no fixture or doc here shows the sort: not checked in the repo). So the order is checked here, never trusted.
++            ups = [x.get("updated_at") for x in prs]   # the last row is the oldest one shown
++            if not (prs and all(isinstance(u, str) and NEWER_ISO.fullmatch(u) for u in ups) and ups == sorted(ups, reverse=True) and ups[-1] <= mine):
++                return None, "the PR list of %s is not complete (complete %s, result_rows_cut %s)" % (repo, d.get("complete"), d.get("result_rows_cut"))
 +        cand = sorted(x["number"] for x in prs if x["number"] != int(pr) and x.get("merged_at") and x["merged_at"] > mine)
-+        if len(cand) > NEWER_MAX_READS: return None, "%d PRs of %s were merged after PR %s: too many to read" % (len(cand), repo, pr)
 +        for n in cand:
 +            x = R.read_pr(repo, n, by)
 +            if x["merged_at"] and x["merged_at"] > mine and int(row) in newer_rows(x): return n, None
