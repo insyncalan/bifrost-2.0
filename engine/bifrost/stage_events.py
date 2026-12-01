@@ -188,6 +188,50 @@ def cut_ready(daily_diffs, days=3):
     return len(d) == days and all(_whole(x, -1) and x == 0 for x in d)
 
 
+def cut_ready_report(daily, today, start, days=3, window=7):
+    """-> (ready, why). The cut rule (ruling 01-12: at least 7 days of dual write including 3 days with 0 differences), on the compare file, by CALENDAR day (dd-mm-YYYY, Dubai): ready only when (1) `today` is at least `window` days after the day the dual run started (`start`, epoch seconds), (2) EVERY day from the day after the start to `today` has a result in `daily` ({day: differences}; a run with an unreadable log records no day, so such a day is a gap and blocks the cut), (3) each of the `days` whole days before today is 0 and today as it stands is 0. A day not in the dd-mm-YYYY form, a missing start or a non-whole count = not ready, with the reason (not checked, never ready). cut_ready (a bare list of counts) is kept for the old callers; nothing cuts on it."""
+    try:
+        end = datetime.datetime.strptime(str(today), "%d-%m-%Y").date()
+    except ValueError:
+        return False, "today is not a dd-mm-YYYY day"
+    if not _whole(start) or not isinstance(daily, dict):
+        return False, "no start of the dual run or no daily results: not checked"
+    sd = datetime.datetime.fromtimestamp(start, DUBAI).date()
+    if (end - sd).days < window:
+        return False, "the dual run started on %s: %d days are needed, %d passed" % (sd.strftime("%d-%m-%Y"), window, (end - sd).days)
+    n_days = (end - sd).days
+    for i in range(1, n_days + 1):
+        d = (sd + datetime.timedelta(days=i)).strftime("%d-%m-%Y")
+        if not _whole(daily.get(d), -1):
+            return False, "no result for %s: not checked" % d
+    for i in range(days + 1):
+        d = (end - datetime.timedelta(days=days - i)).strftime("%d-%m-%Y")
+        if daily[d] != 0:
+            return False, "%d difference(s) on %s" % (daily[d], d)
+    return True, "%d days of dual write, the last %d at 0 differences" % (n_days, days)
+
+
+def day_counts(only_old, only_log):
+    """-> {dd-mm-YYYY: number of differences whose move time falls on that Dubai day}: a difference belongs to the day of its OWN move, so an old one never counts on a later day."""
+    out = {}
+    for x in list(only_old) + list(only_log):
+        t = x[2] if isinstance(x, (list, tuple)) and len(x) > 2 else None
+        if _whole(t, -1):
+            k = datetime.datetime.fromtimestamp(t, DUBAI).strftime("%d-%m-%Y")
+            out[k] = out.get(k, 0) + 1
+    return out
+
+
+def mode_gate(mode, compare):
+    """-> (mode, why). 'log' is honoured only when the compare file says cut_ready is True; otherwise the feed stays in 'dual' and `why` says so (the cut is not waived). Any other mode passes through with why None."""
+    if mode != "log":
+        return mode, None
+    if isinstance(compare, dict) and compare.get("cut_ready") is True:
+        return "log", None
+    why = compare.get("cut_why") if isinstance(compare, dict) and isinstance(compare.get("cut_why"), str) else "no compare result"
+    return "dual", "log mode refused, the cut rule is not met: %s" % why
+
+
 def source(flag, log_ok=True):
     """-> 'log' or 'file': which moves the feed reads. The ONE flag (AP10): 'file' (the exact text) reads movements.jsonl again; any other value, or none, reads the log; an unreadable log (log_ok False) reads NOTHING new: the caller keeps the last good copy, so this returns 'not checked'."""
     if flag == "file":
@@ -221,5 +265,9 @@ def compare_report(old_moves, log_moves, day, prior=None, now=None):
     c = compare(old_moves, log_moves, now, start)
     n = len(c["only_old"]) + len(c["only_log"])
     daily = dict(pr.get("daily")) if isinstance(pr.get("daily"), dict) else {}
-    daily[str(day)] = n
-    return {"day": str(day), "diffs": n, "only_old": c["only_old"][:50], "only_log": c["only_log"][:50], "pending": c["pending"][:50], "collapsed": c["collapsed"][:50], "matched": c["matched"], "start": start, "daily": daily}
+    per = day_counts(c["only_old"], c["only_log"])
+    for k, v in per.items():                                   # the compare runs over every move since `start`, so each day's count is recomputed whole; a difference counts on the day of its OWN move only
+        daily[k] = v
+    daily[str(day)] = per.get(str(day), 0)
+    ready, why = cut_ready_report(daily, day, start)
+    return {"day": str(day), "diffs": n, "only_old": c["only_old"][:50], "only_log": c["only_log"][:50], "pending": c["pending"][:50], "collapsed": c["collapsed"][:50], "matched": c["matched"], "start": start, "daily": daily, "cut_ready": ready, "cut_why": why}
