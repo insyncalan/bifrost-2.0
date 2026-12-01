@@ -319,6 +319,50 @@ class Unknown(Base):
         self.assertEqual((rc, out), (0, ["heartbeat-tick is off: the file %s.off exists, nothing done" % self.beats]))
 
 
+class BadBeats(Base):
+    def lines(self, *rows):
+        self.beats.write_text("\n".join(rows) + "\n")
+
+    def test_a_bad_ts_on_any_line_is_not_checked_never_a_traceback(self):
+        ok = lambda j: '{"job": "%s", "ts": %d, "result": "ok"}' % (j, DAY1 - 5)
+        for bad in ('"ts": null', '"ts": "x"', '"ts": true', '"ts": NaN', '"ts": Infinity', '"ts": -Infinity', '"ts": -5', '"ts": %d' % (DAY1 + 10 ** 6), '"x": 1'):
+            row = '{"job": "%s", %s, "result": "ok"}' % ("merge_tick_run", bad)
+            for rows in ((ok("rework_tick"), ok("merge_tick_run"), row), (ok("rework_tick"), row, ok("merge_tick_run")), (ok("merge_tick_run"), ok("rework_tick"), row)):
+                self.lines(*rows)
+                with self.assertRaises(heartbeat_notify.BeatsUnreadable, msg=bad):
+                    heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+                rc, out = self.run_tool("--file", str(self.beats), jobs=self.jobs, unscheduled=())
+                self.assertEqual(rc, 2, bad)
+                self.assertTrue(any("NOT CHECKED" in x and "beat unreadable" in x for x in out), bad)
+                self.assertFalse(any(x.startswith("missed:") for x in out), bad)
+
+    def test_a_future_or_nan_ts_never_hides_a_dead_job(self):
+        self.lines('{"job": "rework_tick", "ts": %d, "result": "ok"}' % (DAY1 - 100_000), '{"job": "rework_tick", "ts": NaN, "result": "ok"}')
+        with self.assertRaises(heartbeat_notify.BeatsUnreadable):
+            heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+        self.lines('{"job": "rework_tick", "ts": %d, "result": "ok"}' % (DAY1 + 3600))
+        with self.assertRaises(heartbeat_notify.BeatsUnreadable):
+            heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+        self.lines('{"job": "rework_tick", "ts": %d, "result": "ok"}' % (DAY1 + 60))       # within the slack: a normal beat
+        self.assertEqual(heartbeat_notify.missed(self.beats, DAY1, self.jobs), [])
+
+    def test_a_blank_file_is_refused_before_anything_is_created(self):
+        cwd = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            for blank in ("", "   "):
+                for extra in ([], ["--print-cron", "--outbox", "x"]):
+                    rc, out = self.run_tool("--file", blank, *extra)
+                    self.assertEqual(rc, 1)
+                    self.assertEqual(out, ["REFUSED: --file is blank"])
+            self.assertEqual(os.listdir(self.dir), [])
+        finally:
+            os.chdir(cwd)
+
+    def test_the_docstring_says_a_dry_run_is_not_write_free(self):
+        self.assertIn("NOT write-free", heartbeat_tick.__doc__)
+
+
 class Gate(unittest.TestCase):
     def test_missed_exit_1_when_only_missed(self):
         # a job set with nothing unscheduled cannot be built from the real table, so the pure counts are used

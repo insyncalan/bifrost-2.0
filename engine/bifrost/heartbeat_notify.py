@@ -1,6 +1,9 @@
 """G11: which watched jobs are silent, and the one note per missed job per Dubai day to the lead.
 missed() is pure: it reads the heartbeat file through heartbeat.last, writes nothing, sends nothing. send_missed() is dry by default; live it needs con (the notifier outbox) and an injected sender and goes through notifier.notify only: the once-a-day dedupe is the notifier's own key (ticket, lead, job, Dubai day) in its outbox, no other store.
 A job is missed when its newest beat is older than LATE_AFTER of its own intervals (exactly that age is not missed); a fail beat is a beat; a job with no beat at all is not listed here (see heartbeat.never_seen)."""
+import math
+import time
+
 from bifrost import heartbeat, notifier
 
 LEAD = notifier.ESCALATE_TO[0]
@@ -9,6 +12,20 @@ TICKET = "heartbeat"
 
 class BeatsUnreadable(Exception):
     """The beat file exists but cannot be read (a directory, no permission): NOT CHECKED, never "nothing missed". A file that does not exist is no beats."""
+
+
+FUTURE_SLACK = 300      # a beat this far ahead of now is a clock fault, not a beat
+
+
+def _beats(path, now):
+    """{job: newest beat} after EVERY beat line with a job was checked: its ts must be a finite number (not a bool), not negative and not more than FUTURE_SLACK ahead of now; anything else raises BeatsUnreadable (NOT CHECKED), so a bad or future ts never hides a dead job."""
+    for r in heartbeat.read(path):
+        if not r.get("job"):
+            continue
+        ts = r.get("ts")
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts) or ts < 0 or ts > now + FUTURE_SLACK:
+            raise BeatsUnreadable("%s: the beat of %s has no usable ts" % (path, r.get("job")))
+    return heartbeat.last(path)
 
 
 def missed(path, now, jobs=None):
@@ -20,13 +37,7 @@ def missed(path, now, jobs=None):
         return []
     except OSError as e:
         raise BeatsUnreadable("%s: %s" % (path, e.strerror or type(e).__name__))
-    try:
-        beats = heartbeat.last(path)
-        for b in beats.values():
-            if isinstance(b["ts"], bool) or not isinstance(b["ts"], (int, float)):
-                raise TypeError("ts")
-    except (KeyError, TypeError):
-        raise BeatsUnreadable("%s: a beat has no numeric ts" % path)
+    beats = _beats(path, now)
     out = []
     for job, iv in heartbeat.intervals(jobs).items():
         b = beats.get(job)
@@ -73,8 +84,7 @@ def not_checked(path, jobs=None, now=None, unscheduled=None):
             pass
         have = None
         try:
-            have = heartbeat.last(path)
-            missed(path, now if now is not None else 0, jobs)
+            have = _beats(path, now if now is not None else time.time())
         except BeatsUnreadable:
             out += ["NOT CHECKED: %s: beat unreadable" % j for j in names]
             have = None
