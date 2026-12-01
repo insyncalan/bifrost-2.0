@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -40,18 +41,21 @@ def run_(i, head=HEAD, name="Tests", concl="success", at="2026-11-20T09:30:00Z",
 
 
 class Stub:
-    def __init__(self, rows):
-        self._rows = rows
+    def __init__(self, rows, failed=None):
+        self._rows, self.failed = rows, failed or {}
         self.closed = False
 
     def rows(self):
         return self._rows
 
     def failed_lines(self):
-        return []
+        return kv_ledger.failed_lines(self.failed)
 
     def close(self):
         self.closed = True
+
+    def __getattr__(self, name):                                         # any write-like call on the KV handle fails the test
+        raise AssertionError("the dry run touched the KV handle: %s" % name)
 
 
 class Base(unittest.TestCase):
@@ -73,16 +77,21 @@ class Base(unittest.TestCase):
     def ev(self, prs, kind, t="1500"):
         return [e["event"] for e in self.envs(prs, t) if e["event"]["type"] == kind][0]
 
-    def go(self, prs, extra=(), rows=None):
-        """b.main --kv on the stub rows -> (exit code, the report)."""
+    def raw(self, prs, extra=(), rows=None, failed=None, opener=None):
+        """b.main --kv on the stub rows -> (exit code, stdout, stderr, the stub)."""
         f = os.path.join(self.d, "gh.json")
         with open(f, "w") as fh:
             json.dump({"prs": prs}, fh)
         out, err = io.StringIO(), io.StringIO()
-        stub = Stub(self.rows if rows is None else rows)
-        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        stub = Stub(self.rows if rows is None else rows, failed)
+        with mock.patch.object(kv_ledger, "open_live", opener or (lambda by, wo_dir=None: stub)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = b.main(["--kv", "--github-json", f, *extra])
-        return code, json.loads(out.getvalue())
+        return code, out.getvalue(), err.getvalue(), stub
+
+    def go(self, prs, extra=(), rows=None):
+        """b.main --kv on the stub rows -> (exit code, the report)."""
+        code, out, err, stub = self.raw(prs, extra, rows)
+        return code, json.loads(out)
 
 
 FULL = lambda: pr(comments=[cm(7, "READ 101 aaaaaaaa APPROVE (Zed)")], checks=[run_(9)])      # noqa: E731
@@ -191,7 +200,7 @@ class NotChecked(Base):
 
 
 class Name(Base):
-    """All READs post under one login, so the reader is the name in the READ line text."""
+    """All READs post under one login, so the name in the READ line text says who read."""
 
     def read(self, body, **kw):
         prs = [pr(comments=[cm(7, body)], **kw)]
@@ -355,28 +364,142 @@ class MultiPr(Base):
         self.assertEqual(self.kinds(three).count("MERGED"), 3)
 
 
+def boom(*a, **k):
+    raise AssertionError("opened")
+
+
 class NoCopy(Base):
     def test_the_tool_source_makes_no_ledger_copy(self):
         src = (Path(__file__).resolve().parents[2] / "tools" / "backfill_gates.py").read_text()
         for word in (".backup(", ":memory:", "_copy"):
             self.assertNotIn(word, src)
 
-    def test_the_kv_dry_run_plan_equals_the_pure_plan(self):                 # was test_the_db_dry_run_plan_equals_the_kv_plan: the db side is gone
+    def test_a_dry_run_leaves_the_ledger_file_unchanged(self):              # on the KV: the dry run makes no write call and opens no file
+        before, files = json.dumps(self.rows, sort_keys=True), None
+        with mock.patch.object(sqlite3, "connect", boom):
+            code, out, err, stub = self.raw([FULL()])
+        files = sorted(os.listdir(self.d))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.dumps(self.rows, sort_keys=True), before)       # the stub handle raises on any call but rows/failed_lines/close
+        self.assertTrue(stub.closed)
+        self.assertEqual(files, ["gh.json"])                                  # no ledger copy next to the facts
+        self.assertEqual(json.loads(out)["would_record"].__len__(), 3)
+
+    def test_the_db_dry_run_plan_equals_the_kv_plan(self):                 # the db side is gone: the --kv dry run equals the pure plan
         prs = [FULL()]
         code, rep = self.go(prs)
         jobs, _ = b.plan_for(["1500"], prs)
         self.assertEqual(rep["would_record"], b.would_record_lines(jobs))
         self.assertEqual(len(rep["would_record"]), 3)
 
+    def test_a_dry_run_says_refusals_are_only_known_on_apply(self):        # on the KV no refusal is tried at all: the report has none, and --apply is refused
+        self.go([FULL()])
+        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Yan)")], checks=[run_(9)])])
+        self.assertEqual((code, rep["not_checked"]), (0, []))
+        self.assertNotIn("would_refused", rep)
+        self.assertNotIn("dry_run", rep)
+        code, out, err, stub = self.raw([FULL()], extra=["--apply"], opener=boom)
+        self.assertEqual((code, out, err.strip()), (2, "", b.NOAPPLY))
+
+    def test_apply_with_one_refused_envelope_writes_nothing(self):          # the changed fact under the same id: --apply is refused before anything is opened
+        changed = [pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Yan)")], checks=[run_(9)])]
+        ids = lambda prs: [e["source_id"] for e in self.envs(prs)]       # noqa: E731
+        self.assertEqual(ids(changed), ids([FULL()]))                      # the same id ...
+        self.assertNotEqual(self.ev(changed, "QA_CHECK_RESULT"), self.ev([FULL()], "QA_CHECK_RESULT"))      # ... with other content
+        before = json.dumps(self.rows, sort_keys=True)
+        code, out, err, stub = self.raw([FULL()], extra=["--apply"], opener=boom)
+        self.assertEqual((code, out, err.strip()), (2, "", b.NOAPPLY))
+        self.assertEqual(json.dumps(self.rows, sort_keys=True), before)
+
+    def test_apply_with_a_problem_envelope_writes_nothing(self):
+        for extra in (["--apply"], ["--apply", "--skip", "1500"]):
+            with self.subTest(extra=extra):
+                code, out, err, stub = self.raw([FULL()], extra=extra, opener=boom)
+                self.assertEqual((code, out), (2, ""))
+                self.assertEqual(err.strip(), b.NOAPPLY)
+        self.assertEqual(self.rows, {"1500": {"stage": 7}})
+
+    def test_the_probe_a_new_pr_and_a_changed_pr_writes_nothing(self):
+        def p102(verdict):
+            return pr(102, head=HEAD2, merged_at="2026-11-20T11:00:00Z", comments=[cm(8, "READ 102 bbbbbbbb %s (Yan)" % verdict)], checks=[run_(10, head=HEAD2)])
+        self.assertEqual(self.go([p102("APPROVE")])[0], 0)
+        a, c = self.envs([p102("APPROVE")]), self.envs([FULL(), p102("CHANGES")])
+        self.assertEqual(len(a), 3)
+        self.assertEqual(len(c), 6)
+        self.assertEqual([e["event"]["result"] for e in a if e["event"]["type"] == "QA_CHECK_RESULT"], ["pass"])
+        self.assertEqual([(e["source_id"], e["event"]["result"]) for e in c if e["event"]["type"] == "QA_CHECK_RESULT" and e["event"]["pr"] == 102], [("pr:102:read:bbbbbbbb:8", "fail")])
+        code, out, err, stub = self.raw([FULL(), p102("CHANGES")], extra=["--apply"], opener=boom)
+        self.assertEqual((code, out, err.strip()), (2, "", b.NOAPPLY))
+
+    def test_a_duplicate_with_the_same_content_is_not_a_refusal_and_apply_still_works(self):      # on the KV: the same facts twice give the same dry report; --apply is not built
+        one, two_ = self.go([FULL()]), self.go([FULL()])
+        self.assertEqual(one, two_)
+        self.assertEqual((one[0], one[1]["applied"], len(one[1]["would_record"])), (0, False, 3))
+        code, out, err, stub = self.raw([FULL()], extra=["--apply"], opener=boom)
+        self.assertEqual((code, out, err.strip()), (2, "", b.NOAPPLY))
+
 
 class Engine(Base):
-    def test_a_clean_dry_run_exits_0_and_names_nothing_unchecked(self):         # was test_a_clean_dry_run_exits_0_and_names_only_the_expect_seq_gap: the expect_seq gap belonged to the sqlite apply path
+    """On the KV the engine is not asked per event; the rows are: a stage outside 0..8 or a pair outside the rules is NOT CHECKED, a failed read is NOT CHECKED."""
+    BAD = {"1500": {"stage": 7}, "1501": {"stage": 9}, "1502": {"stage": 1, "sub_state": "qa"}}
+
+    def test_an_engine_refusal_under_apply_writes_nothing(self):
+        before = json.dumps(self.BAD, sort_keys=True)
+        code, out, err, stub = self.raw([FULL()], extra=["--apply"], rows=self.BAD, opener=boom)
+        self.assertEqual((code, out, err.strip()), (2, "", b.NOAPPLY))
+        self.assertEqual(json.dumps(self.BAD, sort_keys=True), before)
+        jobs, rep, outside = self.plan([pr(n=102, ticket="1501", comments=[cm(7, "READ 102 aaaaaaaa APPROVE (Zed)")], checks=[run_(9)])], self.BAD)
+        self.assertNotIn("1501", dict(jobs))
+        self.assertEqual(sorted(outside), ["1501", "1502"])
+
+    def test_a_dry_run_with_would_refused_exits_1(self):                    # the KV answer to an event the engine cannot take: the row is NOT CHECKED, exit 2 (never 1, never a pass)
+        code, out, err, stub = self.raw([FULL()], rows=self.BAD)
+        rep = json.loads(out)
+        self.assertEqual((code, rep["applied"]), (2, False))
+        self.assertNotIn("would_refused", rep)
+        self.assertTrue(any("ticket 1501: KV stage 9" in x for x in rep["not_checked"]), rep["not_checked"])
+        self.assertEqual(len(rep["would_record"]), 3)                        # the good row is still planned
+
+    def test_a_clean_dry_run_exits_0_and_names_only_the_expect_seq_gap(self):      # on the KV there is no expect_seq gap: a clean dry run names nothing unchecked
         code, rep = self.go([FULL()])
         self.assertEqual((code, rep["not_checked"]), (0, []))
         self.assertNotIn("would_refused", rep)
+        self.assertNotIn("not checked as to expect_seq", json.dumps(rep))
+        self.assertEqual(rep["no_home"], b.NOHOME)
+
+    def test_refusals_are_per_ticket_and_all_listed(self):
+        rows = dict(self.BAD, **{"1503": {"stage": "x"}})
+        code, out, err, stub = self.raw([FULL()], rows=rows)
+        nc = json.loads(out)["not_checked"]
+        self.assertEqual(code, 2)
+        for t in ("1501", "1502", "1503"):
+            self.assertTrue(any("ticket %s" % t in x for x in nc), (t, nc))
+        self.assertEqual(len(nc), 3)
+        self.assertFalse(any("ticket 1500" in x for x in nc))
+
+    def test_an_engine_that_cannot_run_is_not_checked_and_writes_nothing(self):      # the KV: a key whose read failed, or a KV that is not reachable, is NOT CHECKED and nothing is written
+        code, out, err, stub = self.raw([FULL()], failed={"9": "ConnectionError"})
+        self.assertEqual(code, 2)
+        self.assertIn("NOT CHECKED: read of ticket 9 failed: ConnectionError", json.loads(out)["not_checked"])
+        self.assertTrue(stub.closed)
+        line = "NOT CHECKED: live KV not reachable: test"
+        code, out, err, stub = self.raw([FULL()], opener=mock.Mock(side_effect=kv_ledger.NotChecked(line)))
+        self.assertEqual((code, out, err.strip()), (2, "", line))
+        self.assertEqual(self.rows, {"1500": {"stage": 7}})
 
 
 class Door(Base):
+    def test_a_changed_fact_with_the_same_source_id_is_refused_not_overwritten(self):      # the KV has no event log: the changed fact is planned under the same id with its own content and the first plan is not touched
+        first = self.envs([FULL()])
+        changed = self.envs([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Yan)")], checks=[run_(9)])])
+        self.assertEqual([e["source_id"] for e in first], [e["source_id"] for e in changed])
+        r1 = [e["event"] for e in first if e["event"]["type"] == "QA_CHECK_RESULT"][0]
+        r2 = [e["event"] for e in changed if e["event"]["type"] == "QA_CHECK_RESULT"][0]
+        self.assertEqual((r1["result"], r2["result"]), ("pass", "fail"))
+        code, out, err, stub = self.raw([FULL()], extra=["--apply"], opener=boom)
+        self.assertEqual((code, out, err.strip()), (2, "", b.NOAPPLY))       # nothing can be written over it
+        self.assertEqual(self.ev([FULL()], "QA_CHECK_RESULT")["result"], "pass")
+
     def test_the_events_are_flagged_as_github_facts_outside_the_pipeline(self):
         envs = self.envs([FULL()])
         self.assertEqual((len(envs), sum(1 for e in envs if e["source"] == "backfill" and e["event"]["github_fact"] is True)), (3, 3))
@@ -392,6 +515,18 @@ class Door(Base):
         code, rep = self.go([FULL()], extra=["--skip", "1500"])
         self.assertEqual(self.kinds([FULL()]), ["MERGED", "QA_CHECK_RESULT", "CI_RESULT"])
         self.assertEqual((rep["would_record"], rep["tickets"]["1500"]["not_checked"]), ([], ["skipped by --skip"]))
+
+    def test_the_panel_shows_the_merged_pr_head_and_results(self):          # KEPT AS A REFUSAL PROOF: the panel reads a sqlite ledger file; no KV panel exists. The sqlite path is refused and no file is made
+        path = os.path.join(self.d, "l.sqlite")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), mock.patch.object(sqlite3, "connect", boom):
+            with self.assertRaises(SystemExit) as c:
+                b.main(["--db", path, "--github-json", os.path.join(self.d, "gh.json")])
+        self.assertEqual(c.exception.code, 2)
+        self.assertFalse(os.path.exists(path))
+        self.assertIn("this tool has no sqlite mode", err.getvalue())
+        rows = [(e["event"]["type"], e["event"]["head"], e["event"]["result"]) for e in self.envs([FULL()])]
+        self.assertEqual(rows, [("MERGED", HEAD, "pass"), ("QA_CHECK_RESULT", HEAD, "pass"), ("CI_RESULT", HEAD, "pass")])        # what a panel would show comes from the plan
 
 
 class NoSqliteMode(unittest.TestCase):
