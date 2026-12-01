@@ -1,7 +1,9 @@
 """G11 row R1 (plan row 1886): tools/merge_tick_run.py, the hourly entry poll -> pending events file -> merge_tick --kv -> board sweep. A fake events.list, a fake KV bucket under the real KVLedger, a fake board file and a fake client; nothing real is opened, sent or installed."""
+import datetime
 import fcntl
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -49,6 +51,11 @@ class Runner(unittest.TestCase):
     def put(self, name, data):
         Path(self.sd, name).write_text(json.dumps(data))
 
+    def again(self):
+        """the poll feed offers the two events once more (a fresh feed and a reset poll state), as a first run would see them"""
+        self.put("poll.json", {"last_id": 50})
+        self.fetch = Fake(EVENTS[:2], per_page=30)
+
     def pending(self):
         return json.loads(Path(self.sd, "merge-events.json").read_text())
 
@@ -57,22 +64,25 @@ class Runner(unittest.TestCase):
         n.bucket = self.kv.bucket
         return n
 
-    def run_it(self, extra=(), fetch=None):
+    def run_it(self, extra=(), fetch=None, now=None):
         lines = []
-        rc = merge_tick_run.main(["--repo", PLAN, "--state-dir", self.sd] + list(extra), fetch=fetch or self.fetch, opener=self.reopen, client=self.client, out=lines.append)
+        rc = merge_tick_run.main(["--repo", PLAN, "--state-dir", self.sd] + list(extra), fetch=fetch or self.fetch, opener=self.reopen, client=self.client, out=lines.append, now=now)
         return rc, "\n".join(lines)
 
     def test_poll_lines_become_a_list_and_the_status_line_is_dropped(self):
         rc, out = self.run_it()
-        p = self.pending()
-        self.assertIsInstance(p, list)
-        self.assertEqual(sorted(e["name"] for e in p), ["MERGED", "RELEASE_PUBLISHED"])
-        self.assertTrue(all(isinstance(e, dict) for e in p))
+        self.assertEqual(self.pending(), [])      # the recorded MERGED event and the event nothing reads are both dropped after the tick
         self.assertIn("poll=ok events=2 written=1", out)
-        self.run_it()      # the same poll again (etag unchanged) and the same events offered again: still 2, no duplicate
-        self.assertEqual(len(self.pending()), 2)
+        self.again()
+        rc, out = self.run_it()      # the same two events offered again: the row is merged, 0 written, nothing left over
+        self.assertIn("events=2 written=0", out)
+        self.assertEqual(self.pending(), [])
+        p = []
+        for e in EVENTS[:2]:
+            merge_tick_run.add_event(p, {"event_id": e.get("event_id", e.get("id")), "name": "X"})
+        n = len(p)
         merge_tick_run.add_event(p, dict(p[0]))
-        self.assertEqual(len(p), 2)      # dedup on event_id
+        self.assertEqual(len(p), n)      # dedup on event_id
         q = [{"event_id": "e%d" % i} for i in range(merge_tick_run.KEEP + 5)]
         r = []
         for e in q:
@@ -105,20 +115,114 @@ class Runner(unittest.TestCase):
         self.assertIn("written=0", out)
         self.assertEqual(self.kv.bucket.rev, rev)
 
-    def test_no_send_flag_is_dry_and_a_stray_send_file_does_nothing(self):
+    def test_no_send_flag_is_dry_and_a_stray_file_does_nothing(self):
         rc, out = self.run_it(["--status-field", str(FIELD)])
         self.assertEqual((rc, self.client.calls), (0, []))
         self.assertIn("board sweep dry-run orders=1 sent=0", out)
         self.kv = fk.kvl({"7": krow(pr=11)})
-        Path(self.sd, "merge-tick.send").write_text("")      # the send file is gone as a switch: still dry, still exit 0, merges recorded
+        self.again()
+        Path(self.sd, "merge-tick.send").write_text("")      # a stray file of that name is not read: still dry, still exit 0, merges recorded
         rc, out = self.run_it(["--status-field", str(FIELD)])
         self.assertEqual((rc, self.client.calls), (0, []))
         self.assertIn("board sweep dry-run orders=1 sent=0", out)
         self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
-        rc, out = self.run_it()      # (a) a send file and no --status-field: not refused, merges recorded, exit 0
+        rc, out = self.run_it()      # (a) no --send and no --status-field: not refused, exit 0
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.client.calls, [])
-        self.assertEqual(merge_tick_run.main(["--repo", PLAN, "--state-dir", self.sd, "--send-file", "x"], out=lambda x: None), 1)      # the flag is removed: argparse refuses
+        self.assertEqual(merge_tick_run.main(["--repo", PLAN, "--state-dir", self.sd, "--no-such-flag", "x"], out=lambda x: None), 1)      # an unknown flag: argparse refuses
+
+    def send_back(self, stage, sub):
+        row = self.kv.bucket.row("7")
+        row["stage"] = stage
+        row.pop("sub_state", None)
+        if sub:
+            row["sub_state"] = sub
+        self.kv.bucket.rev += 1
+        self.kv.bucket.d["7"] = (json.dumps(row).encode(), self.kv.bucket.rev)
+
+    def test_a_row_sent_back_after_its_merge_is_not_written_merged_again(self):
+        for stage, sub in ((6, "rework"), (2, None)):      # rework in Ready to Merge (engine 4: the table takes it to 5), and plain stage 2 (engine 2)
+            with self.subTest(stage=stage):
+                self.kv = fk.kvl({"7": krow(pr=11)})      # stage 4 row
+                self.again()
+                rc, out = self.run_it()      # the MERGED event is recorded
+                self.assertIn("written=1", out)
+                self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+                self.send_back(stage, sub)      # rework by hand
+                before = self.kv.bucket.row("7")
+                rc, out = self.run_it(fetch=Fake([], per_page=30))      # the next hour: the feed has nothing new
+                self.assertEqual(rc, 0, out)
+                self.assertIn("written=0", out)
+                self.assertEqual(self.kv.bucket.row("7"), before)      # not Merged again
+                self.assertEqual(self.pending(), [])
+                rc, out = self.run_it(fetch=Fake([], per_page=30))
+                self.assertEqual((rc, self.kv.bucket.row("7")), (0, before))
+
+    def test_the_pending_file_keeps_only_what_the_kv_did_not_take(self):
+        sha = lambda n: "%040x" % n      # noqa: E731
+        base = {"source": "github", "actor": "m", "time": "2026-12-01T10:00:00+00:00", "result": "pass", "outside_pipeline": False}
+        done = dict(base, event_id="m1", name="MERGED", ticket="7", pr=11, evidence=SHA8, source_id="a", head_sha=sha(7))
+        undone = dict(base, event_id="m2", name="MERGED", ticket="9", pr=12, evidence=sha(9), source_id="b", head_sha=sha(10))      # no KV row for ticket 9: not taken
+        ci_done, ci_undone, ci_early = (dict(base, event_id=i, name="CI_RESULT", head_sha=h, check="c") for i, h in (("c1", sha(7)), ("c2", sha(10)), ("c3", sha(99))))
+        other = {"event_id": "o1", "name": "RELEASE_PUBLISHED", "source": "github"}
+        self.put("merge-events.json", [done, undone, ci_done, ci_undone, ci_early, other])
+        rc, out = self.run_it(fetch=Fake([], per_page=30))
+        self.assertEqual(sorted(e["event_id"] for e in self.pending()), ["c2", "c3", "m2"])      # recorded merge, its CI and the unread event name go; the untaken merge, its CI and a CI that may be early stay
+        self.assertEqual(rc, 2)
+        rc, out = self.run_it(fetch=Fake([], per_page=30))      # nothing changes on the next run
+        self.assertEqual(sorted(e["event_id"] for e in self.pending()), ["c2", "c3", "m2"])
+
+    def test_a_kv_that_cannot_be_read_after_the_tick_drops_nothing(self):
+        rc, out = self.run_it()
+        self.again()
+        self.kv = fk.kvl({"7": krow(pr=11)})
+        real = merge_tick_run.merge_event.kv_done
+        calls = []
+
+        def flaky(rows):
+            calls.append(1)
+            if len(calls) > 1:      # the tick's own read works, the one after it fails
+                raise RuntimeError("kv gone")
+            return real(rows)
+        with mock.patch.object(merge_tick_run.merge_event, "kv_done", flaky):
+            rc, out = self.run_it()
+        self.assertEqual(sum(e["name"] == "MERGED" for e in self.pending()), 1)
+
+    def test_with_send_an_old_board_items_file_skips_the_sweep_and_a_fresh_one_does_not(self):
+        board = os.path.join(self.sd, "items.json")
+        now = datetime.datetime.now(merge_tick_run.DUBAI)
+        os.utime(board, (now.timestamp() - 91 * 60,) * 2)
+        rc, out = self.run_it(["--send", "--status-field", str(FIELD)], now=now)
+        self.assertEqual((rc, self.client.calls), (2, []))
+        self.assertIn("NOT CHECKED: board items file is 91 min old (max 90): sweep skipped, merges still recorded", out)
+        self.assertIn("written=1", out)
+        self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+        self.assertNotIn("board sweep", out)
+        self.kv = fk.kvl({"7": krow(pr=11)})
+        self.again()
+        os.utime(board, (now.timestamp() - 90 * 60,) * 2)      # exactly the max is still fresh
+        rc, out = self.run_it(["--send", "--status-field", str(FIELD)], now=now)
+        self.assertEqual((rc, len(self.client.calls)), (0, 1))
+        self.assertIn("board sweep send orders=1 sent=1", out)
+        self.kv = fk.kvl({"7": krow(pr=11)})
+        self.again()
+        os.utime(board, (now.timestamp() - 200 * 60,) * 2)      # a bigger flag lets the old file through
+        rc, out = self.run_it(["--send", "--status-field", str(FIELD), "--max-board-age-min", "300"], now=now)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(merge_tick_run.main(["--repo", PLAN, "--state-dir", self.sd, "--max-board-age-min", "0"], out=lambda x: None), 1)
+
+    def test_a_dry_sweep_reads_an_old_board_file_and_prints_its_age(self):
+        board = os.path.join(self.sd, "items.json")
+        now = datetime.datetime.now(merge_tick_run.DUBAI)
+        os.utime(board, (now.timestamp() - 30 * 24 * 60 * 60,) * 2)
+        rc, out = self.run_it(now=now)
+        self.assertEqual((rc, self.client.calls), (0, []))
+        self.assertIn("board items file is 43200 min old (dry sweep, no max applied)", out)
+        self.assertIn("board sweep dry-run orders=1 sent=0", out)
+
+    def test_no_text_about_a_file_switch_is_left_in_the_runner(self):
+        text = Path(merge_tick_run.__file__).read_text()
+        self.assertEqual([ln for ln in text.splitlines() if re.search(r"send.fil[e]|SEND_BY_FIL[E]", ln, re.I)], [])
 
     def test_the_send_flag_sends_with_field_and_options(self):
         rc, out = self.run_it(["--send", "--status-field", str(FIELD)])
@@ -137,6 +241,7 @@ class Runner(unittest.TestCase):
     def test_a_send_with_an_empty_or_missing_options_file_records_merges_and_skips_the_sweep(self):
         for opts in ({}, "[1]", None):
             self.kv = fk.kvl({"7": krow(pr=11)})
+            self.again()
             if opts is None:
                 os.remove(os.path.join(self.sd, "board-options.json"))
             else:
@@ -160,7 +265,6 @@ class Runner(unittest.TestCase):
         ev = {"event_id": "x", "source": "github", "source_id": "pr:11:merged:%s" % SHA8, "name": "MERGED", "ticket": "7", "pr": 11, "evidence": SHA8,
               "actor": "m", "time": "2026-12-01T10:00:00+00:00", "head_sha": "%040x" % 7, "result": "pass", "outside_pipeline": False}
         self.put("merge-events.json", [ev])
-        before = Path(self.sd, "merge-events.json").read_text()
 
         def boom(argv, fetch=None, out=print):
             raise RuntimeError("boom")
@@ -168,7 +272,7 @@ class Runner(unittest.TestCase):
             rc, out = self.run_it()
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: poll crashed (RuntimeError)", out)
-        self.assertEqual(Path(self.sd, "merge-events.json").read_text(), before)
+        self.assertEqual(self.pending(), [])      # recorded, so dropped
         self.assertIn("written=1", out)
         self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
 
