@@ -78,6 +78,16 @@ def main(argv=None, opener=None, client=None, out=print, now=None):
         lock.close()
 
 
+def duplicate_cards(items):
+    """{ticket} with more than one Issue card of the plan repo on the items list (the board dict keeps one: such a ticket gets no order)."""
+    seen, dup = set(), set()
+    for it in items if isinstance(items, list) else []:
+        c = it.get("content") if isinstance(it, dict) and isinstance(it.get("content"), dict) else {}
+        if it.get("type") == "Issue" and c.get("repository") == shadow_daily.PLAN_REPO and isinstance(c.get("number"), int):
+            (dup if str(c["number"]) in seen else seen).add(str(c["number"]))
+    return dup
+
+
 def _end(out, now, send, rep, sent, deferred, nc, rc):
     ts = (now or datetime.datetime.now(DUBAI)).strftime("%Y-%m-%d %H:%M")
     out("board-tick %s orders=%d sent=%d same=%d ahead=%d not_checked=%d deferred=%d exit=%d" % (ts, len(rep["orders"]) if rep else 0, sent, rep["same"] if rep else 0, rep["ahead"] if rep else 0, nc, deferred, rc))
@@ -112,10 +122,15 @@ def _run(a, opener, client, out, now):
         failed = dict(getattr(kvl, "failed", None) or {})
     except kv_ledger.NotChecked as e:
         out(str(e))
+        kvl.close()
         return _end(out, now, a.send, None, 0, 0, 1, 2)
+    def revision(t):      # read only: get(ticket) of the opened KV gives (row, revision)
+        got = kvl.get(t)
+        return got[1] if got else None
+    try:
+        rep = board_tick.plan(rows, board, board_apply.item_ids(items), skip=set(failed), revisions=revision, dups=duplicate_cards(items))
     finally:
         kvl.close()
-    rep = board_tick.plan(rows, board, board_apply.item_ids(items), skip=set(failed))
     nc = kv_ledger.failed_lines(failed) + rep["not_checked"]
     res = {"sent": 0, "deferred": 0, "failed": [], "states": {}}
     if a.send:

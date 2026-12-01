@@ -83,14 +83,14 @@ class Plan(Base):
         rows = {str(i + 1): row(i) for i in range(1, 7)}
         board = {str(i + 1): {"status": "0 Backlog"} for i in range(1, 7)}
         items = {str(i + 1): "PVTI_%d" % (i + 1) for i in range(1, 7)}
-        p = pure.plan(rows, board, items)
+        p = pure.plan(rows, board, items, revisions={t: 10 + int(t) for t in rows})
         self.assertEqual([(o["ticket"], o["to"]) for o in p["orders"]], [(str(i + 1), NAMES[i]) for i in range(1, 7)])
         self.assertEqual((p["same"], p["ahead"], p["not_checked"]), (0, 0, []))
         # stage 0: a card at the lowest rank is never behind it; the one stage-0 order is a card below 0, so 0 is covered by the name table instead
         for text, rank in (("0 Backlog", 0), ("0 Ticket review", 0), ("1 Ready for Build", 1), ("1 Not started", 1), ("4 Rework", 4), ("6 Merge ready", 4), ("7 Merged", 5), ("8 Released", 6)):
             self.assertEqual(pure.RANK[text], rank, text)
-        p = pure.plan({"9": row(4, sub="rework")}, {"9": {"status": "3 QA"}}, {"9": "PVTI_9"})
-        self.assertEqual([(o["to"], o["key"].split(":")[3]) for o in p["orders"]], [("4 Rework", "rework")])
+        p = pure.plan({"9": row(4, sub="rework")}, {"9": {"status": "3 QA"}}, {"9": "PVTI_9"}, revisions={"9": 5})
+        self.assertEqual([(o["to"], o["key"]) for o in p["orders"]], [("4 Rework", "BOARD_SET:9:status:rework:5")])
         p = pure.plan({"9": row(0)}, {"9": {"status": "0 Backlog"}}, {"9": "PVTI_9"})
         self.assertEqual((len(p["orders"]), p["same"]), (0, 1))
 
@@ -126,6 +126,52 @@ class Plan(Base):
         self.assertIn("exit=2", lines[-1])
 
 
+class Revision(Base):
+    def test_the_marker_for_stages_0_to_4_is_the_ledger_revision_not_ts(self):
+        args = ({"1": row(3)}, {"1": {"status": "2 Build"}}, {"1": "PVTI_1"})
+        a = pure.plan(*args, revisions={"1": 7})["orders"][0]["key"]
+        b = pure.plan(*args, revisions={"1": 8})["orders"][0]["key"]
+        c = pure.plan(*args, revisions=lambda t: 7)["orders"][0]["key"]
+        self.assertEqual((a, b, c), ("BOARD_SET:1:status:qa:7", "BOARD_SET:1:status:qa:8", a))      # two moves through one stage = two keys; one revision = one key
+        r = dict(row(3), ts="other text")
+        self.assertEqual(pure.plan({"1": r}, *args[1:], revisions={"1": 7})["orders"][0]["key"], a)      # ts plays no part
+        p = pure.plan({"5": row(5)}, {"5": {"status": "4 Ready to Merge"}}, {"5": "PVTI_5"}, revisions={"5": 99})
+        self.assertEqual(p["orders"][0]["key"], "BOARD_SET:5:status:merged:ab12cd34")      # 5 and 6 keep the merge sha8
+        for revs in (None, {}, {"1": None}, {"1": True}, {"1": "7"}, {"1": -1}, lambda t: 1 / 0):
+            p = pure.plan(*args, revisions=revs)
+            self.assertEqual(p["orders"], [])
+            self.assertEqual(p["not_checked"], ["NOT CHECKED: ticket 1: no ledger revision for the row (no order)"])
+
+    def test_a_ticket_that_revisits_a_stage_gets_a_new_key_through_the_tool(self):
+        self.setup({"1": row(3)}, [item(1, "2 Build")])
+        self.send()
+        first = self.client.calls[-1][2]
+        self.send()
+        self.assertEqual(self.client.calls[-1][2], first)      # a lost order: the same revision, the same key
+        self.kv.bucket.d["1"] = (self.kv.bucket.d["1"][0], 50)      # the row was written again (a rework and back): a new revision
+        self.send()
+        self.assertEqual((self.client.calls[-1][2] != first, self.kv.bucket.updates), (True, []))
+
+
+class Robust(Base):
+    def test_odd_input_is_not_checked_and_never_raises(self):
+        for args in ((None, {}, {}), ([], {}, {}), ({}, None, {}), ({"1": row(3)}, [], None), ({}, {}, [])):
+            p = pure.plan(*args)
+            self.assertEqual(p["orders"], [])
+        self.assertEqual(len(pure.plan(None, {}, {})["not_checked"]), 1)
+        p = pure.plan({"1": "text", "2": None, "3": row(3)}, {"1": {"status": "2 Build"}, "3": {"status": "2 Build"}}, {"3": "PVTI_3"}, revisions={"3": 1})
+        self.assertIn("NOT CHECKED: ticket 1: the KV row is not an object (no order)", p["not_checked"])
+        self.assertEqual(len(p["orders"]), 1)
+        p = pure.plan({"1": row(3)}, {"1": {"status": "2 Build"}}, {"1": "PVTI_1"}, revisions={"1": 1}, dups={"1"})
+        self.assertEqual((p["orders"], p["not_checked"]), ([], ["NOT CHECKED: ticket 1: more than one card on the board (no order)"]))
+
+    def test_two_cards_for_one_ticket_get_no_order(self):
+        self.setup({"1": row(3), "2": row(3)}, [item(1, "2 Build"), dict(item(1, "1 Ready for Build"), id="PVTI_X"), item(2, "2 Build")])
+        rc, out = self.send()
+        self.assertEqual((rc, [c[1]["item_id"] for c in self.client.calls]), (2, ["PVTI_2"]))
+        self.assertIn("NOT CHECKED: ticket 1: more than one card on the board (no order)", out)
+
+
 class Forward(Base):
     def test_a_card_ahead_is_not_checked_and_never_moved(self):
         self.setup({"1": row(2), "2": row(5), "3": row(4, sub="rework"), "4": row(5), "5": row(3)},
@@ -145,7 +191,7 @@ class Dry(Base):
         rc, out = self.run_it()
         self.assertEqual((rc, self.client.calls, self.kv.bucket.updates), (0, [], []))
         self.assertIn("board tick dry-run orders=1 sent=0 same=1 ahead=0 not_checked=0", out)
-        self.assertRegex(out, r"would send ticket 1 status '2 Build' -> '3 QA' key BOARD_SET:1:status:qa:[0-9a-f]{8}\b")
+        self.assertRegex(out, r"would send ticket 1 status '2 Build' -> '3 QA' key BOARD_SET:1:status:qa:\d+\b")
         rc, out = self.run_it(["--status-field", str(FIELD)])      # a field id alone is still dry
         self.assertEqual((rc, self.client.calls), (0, []))
         self.assertEqual(sorted(os.listdir(self.sd)), ["board-options.json", "board-tick.lock", "items.json"])
@@ -159,7 +205,7 @@ class Send(Base):
         got = {c[2].split(":")[1]: c for c in self.client.calls}
         self.assertEqual(sorted(got), ["1", "2", "3", "4"])
         self.assertEqual(got["1"][0:2], ("project.field.set", {"project": 3, "item_id": "PVTI_1", "field_id": FIELD, "value": "OPT_3"}))
-        self.assertRegex(got["1"][2], r"^BOARD_SET:1:status:qa:[0-9a-f]{8}$")
+        self.assertRegex(got["1"][2], r"^BOARD_SET:1:status:qa:\d+$")
         self.assertEqual(got["2"][2], "BOARD_SET:2:status:merged:ab12cd34")      # the merge sweep key
         self.assertEqual((got["3"][2], got["3"][1]["value"]), ("BOARD_SET:3:status:released:ab12cd34", "OPT_6"))
         self.assertIn("sent=4", out)

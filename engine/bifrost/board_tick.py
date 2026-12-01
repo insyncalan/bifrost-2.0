@@ -1,7 +1,7 @@
 """G11 row board tick (PURE): the plan that makes the board Status follow the ledger, forward only. Reads nothing, writes nothing; the one side effect is the injected client of send_orders.
 ONE name table (RANK): seed_stage.DIRECT (old and live names) + drift.STATUS inverted ('4 Rework' reads as 4) + seed_stage.READY_NAMES + '0 Ticket review' -> the engine stage the card text stands for.
 plan(): one order per card whose rank is LOWER than the ledger rank; same rank = same; a card AHEAD, an unknown text, a card missing, a board-only card = NOT CHECKED, never an order. The key is BOARD_SET:<ticket>:status:<word>:<marker>
-(word 'merged' for 5 as the merge sweep; marker = sha8 of the merge sha for 5 and 6, sha8 of the row's ts text for 0 to 4 and 4R). LIMIT: the live option names, ids and the Dum-E allow rule are NOT CHECKED."""
+(word 'merged' for 5 as the merge sweep; marker = sha8 of the merge sha for 5 and 6, the row's LEDGER REVISION (get(ticket) of the opened KVLedger) for 0 to 4 and 4R: a stage move does not rewrite ts, a revisit of one stage has a new revision). LIMIT: the live option names, ids and the Dum-E allow rule are NOT CHECKED."""
 import hashlib
 
 from . import board_writer, drift, kv_ledger, seed_stage
@@ -21,25 +21,39 @@ def ledger_status(row, stage):
     return drift.STATUS[k], WORD[k]
 
 
-def marker_of(row, stage):
-    """-> (marker, why): sha8 of the merge sha for engine 5 and 6, sha8 of the ts text otherwise; (None, why) when the row does not carry it."""
+def marker_of(row, stage, revision=None):
+    """-> (marker, why): the merge sha8 for engine 5 and 6, the row's ledger revision (a whole number) otherwise; (None, why) when the row does not carry it. revision = a callable ticket-free here: the caller passes the number or None."""
     if stage >= 5:
         g = row.get("gh_state") if isinstance(row.get("gh_state"), dict) else {}
         sha = g.get("merge_sha")
         return (sha[:8], None) if isinstance(sha, str) and len(sha) >= 8 else (None, "no merge sha on the row (no order)")
-    ts = row.get("ts")
-    return (hashlib.sha256(ts.encode()).hexdigest()[:8], None) if isinstance(ts, str) and ts.strip() else (None, "no ts text on the row (no order)")
+    if isinstance(revision, int) and not isinstance(revision, bool) and revision >= 0:
+        return str(revision), None
+    return None, "no ledger revision for the row (no order)"
+
+
+def _revision(revisions, t):
+    """The revision of ticket t from a map or a callable; None when it cannot be read (never raises)."""
+    try:
+        return revisions(t) if callable(revisions) else (revisions or {}).get(t)
+    except Exception:      # noqa: BLE001  (an unreadable revision is NOT CHECKED for that ticket)
+        return None
 
 
 def _sort(t):
     return (len(str(t)), str(t))
 
 
-def plan(rows, board, item_by_ticket, skip=()):
-    """rows {ticket: KV row}, board {ticket: {"status"}} (shadow_daily.board_from_items), item_by_ticket {ticket: item id} (board_apply.item_ids); skip = tickets whose KV read failed (not listed as board-only).
+def plan(rows, board, item_by_ticket, skip=(), revisions=None, dups=()):
+    """rows {ticket: KV row}, board {ticket: {"status"}} (shadow_daily.board_from_items), item_by_ticket {ticket: item id} (board_apply.item_ids); skip = tickets whose KV read failed (not listed as board-only); revisions = {ticket: ledger revision} or a callable ticket -> revision (read only; asked only for a card that would get an order at engine 0 to 4); dups = tickets with more than one card (no order).
     -> {"orders": [{ticket, key, frm, to, item}], "same": n, "ahead": n, "not_checked": [text]}. Never raises, never writes."""
     out = {"orders": [], "same": 0, "ahead": 0, "not_checked": []}
     nc = out["not_checked"]
+    if not isinstance(rows, dict) or not isinstance(board, dict):
+        nc.append("NOT CHECKED: the KV rows or the board are not readable (nothing planned)")
+        return out
+    if not isinstance(item_by_ticket, dict):
+        item_by_ticket = {}
     for t, r in sorted(rows.items(), key=lambda kv: _sort(kv[0])):
         try:
             st = kv_ledger.row_engine_stage(r, t)[0]
@@ -47,9 +61,13 @@ def plan(rows, board, item_by_ticket, skip=()):
             nc.append("NOT CHECKED: %s" % e)
             continue
         if st is None:
+            nc.append("NOT CHECKED: ticket %s: the KV row is not an object (no order)" % t)
             continue
         want, word = ledger_status(r, st)
-        b = board.get(t) if isinstance(board, dict) else None
+        b = board.get(t)
+        if t in dups:
+            nc.append("NOT CHECKED: ticket %s: more than one card on the board (no order)" % t)
+            continue
         if b is None:
             nc.append("NOT CHECKED: ticket %s: not on the board (no card is created)" % t)
             continue
@@ -75,12 +93,12 @@ def plan(rows, board, item_by_ticket, skip=()):
         if not board_writer.valid_item_id(item):
             nc.append("NOT CHECKED: ticket %s: bad item id %r (no order)" % (t, item))
             continue
-        mk, why = marker_of(r, st)
+        mk, why = marker_of(r, st, None if st >= 5 else _revision(revisions, t))
         if mk is None:
             nc.append("NOT CHECKED: ticket %s: %s" % (t, why))
             continue
         out["orders"].append({"ticket": t, "key": "BOARD_SET:%s:status:%s:%s" % (t, word, mk), "frm": text, "to": want, "item": item})
-    for t in sorted(board if isinstance(board, dict) else {}, key=_sort):
+    for t in sorted(board, key=_sort):
         if t not in rows and t not in skip:
             nc.append("NOT CHECKED: ticket %s: on the board, no KV row" % t)
     return out
