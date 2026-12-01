@@ -6,6 +6,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from bifrost import byeye, gh_facts, qa_reads, read_record  # noqa: E402
+import test_gh_facts as tg  # noqa: E402
 
 HEAD = "a" * 40
 H8 = "a" * 8
@@ -49,6 +50,43 @@ class Keep(unittest.TestCase):
     def test_comments_not_read_give_none(self):
         self.assertIsNone(gh_facts._byeyes(None, 12))
         self.assertEqual(gh_facts._byeyes({"last": []}, 12), [])
+
+
+    def test_a_blank_or_invisible_name_is_no_line_and_no_ok(self):
+        for name in (" ", "\xa0", "\u200b", "\u200b \xa0\ufeff", "\t"):
+            body = "BYEYE 12 %s OK (%s, widths 1400 900)" % (H8, name)
+            self.assertIsNone(byeye.parse_byeye_line(body), repr(name))
+            oks, _ = byeye.oks_of("7", facts([cm(1, body)]), owner="Owner-x")
+            self.assertEqual(oks, [], repr(name))
+
+    def test_the_name_is_folded_and_never_empty(self):
+        self.assertEqual(byeye.parse_byeye_line("BYEYE 12 %s OK (\u200bLooker\xa0, widths 1400 900)" % H8)["by"], "Looker")
+
+
+class FromFacts(unittest.TestCase):
+    """The facts key `byeyes` made by gh_facts.facts_of itself (a revert of the key fails here)."""
+
+    def comments(self):
+        h8 = tg.H[:8]
+        items = [{"id": 1, "user": {"login": "shared"}, "body": "BYEYE 7 %s OK (Looker, widths 1400 900)" % h8, "created_at": T0},
+                 {"id": 2, "user": {"login": "shared"}, "body": "BYEYE 8 %s OK (Looker, widths 1400 900)" % h8, "created_at": T0},
+                 {"id": 3, "user": {"login": "shared"}, "body": "READ 7 %s APPROVE (reader1, ok)" % h8, "created_at": T0},
+                 {"id": 4, "user": {"login": "shared"}, "body": "BYEYE 7 %s OK (Builder-b, widths 1400)" % h8, "created_at": T0}]
+        return {"status": "done", "detail": {"issue": 7, "count": 4, "pages": 1, "complete": True, "store": "comments.clark.7", "last": items}}
+
+    def test_facts_of_keeps_the_byeye_comments_of_this_pr_and_oks_follow(self):
+        f = gh_facts.facts_of(tg.PR, tg.CHECKS, self.comments(), tg.AT)
+        self.assertEqual([c["id"] for c in f["byeyes"]], [1])
+        oks, notes = byeye.oks_of(f["ticket"], f, owner="Owner-x")
+        self.assertEqual(([o["reader"] for o in oks], notes), (["Looker"], []))
+
+    def test_no_byeye_comment_is_an_empty_list_and_unread_comments_are_not_checked(self):
+        self.assertEqual(gh_facts.facts_of(tg.PR, tg.CHECKS, tg.COMMENTS, tg.AT)["byeyes"], [])
+        f = gh_facts.facts_of(tg.PR, tg.LIMITED, tg.LIMITED, tg.AT)
+        self.assertEqual(f["byeyes"], gh_facts.NC)
+        oks, notes = byeye.oks_of(f["ticket"], f, owner="Owner-x")
+        self.assertEqual(oks, [])
+        self.assertTrue(notes and "NOT CHECKED" in notes[0])
 
 
 class Oks(unittest.TestCase):

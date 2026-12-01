@@ -81,7 +81,8 @@ def parse_byeye_line(text):
     if not isinstance(text, str):
         return None
     m = BYEYE.match(text.strip().split("\n", 1)[0].rstrip())
-    return {"pr": m.group(1), "sha8": m.group(2), "by": m.group(3).strip()} if m else None
+    by = fold_text(m.group(3)) if m else ""      # fold_text also drops zero-width and other format characters, and str.strip drops a no-break space: a name that is only those is no name
+    return {"pr": m.group(1), "sha8": m.group(2), "by": by} if by else None
 
 
 def at_value(at):
