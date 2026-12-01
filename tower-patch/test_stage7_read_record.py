@@ -46,6 +46,11 @@ class T(unittest.TestCase):
     def test_relay_signed_changes_record_still_blocks(self):      # row 1892: only an APPROVE by a relay login is refused; a CHANGES by one still counts as the latest read
         for by in ("dume", "insyncalan", "DUME"):
             _, miss = self.gate(row(read_record=rr(by=by, commenter=by, verdict="CHANGES", at=300)), wo=[(200, H8, "APPROVE", "reviewer-b")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), (by, miss))
+    def test_changes_record_by_a_name_that_is_not_a_plain_login_blocks(self):      # row 1892: any CHANGES blocks, also by dume[bot], 'the dume', fullwidth, zero-width
+        for by in ("dume[bot]", "insyncalan[bot]", "Dume[BOT]", "the dume", "\uff44\uff55\uff4d\uff45[bot]", "du\u200bme[bot]", "Re ader"):
+            _, miss = self.gate(row(read_record=rr(by=by, commenter=by, verdict="CHANGES", at=300)), wo=[(200, H8, "APPROVE", "reviewer-b")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), (by, miss))
+            self.assertEqual(self.gate(row(read_record=rr(by=by, commenter=by, verdict="CHANGES", at=100)), wo=[(200, H8, "APPROVE", "reviewer-b")])[1], [], by)      # an older CHANGES: the newer APPROVE stands, like a person's
+            _, miss = self.gate(row(read_record=rr(by=by, commenter=by, verdict="APPROVE", at=300))); self.assertTrue(any("none recorded" in m for m in miss), (by, miss))      # an APPROVE by such a name never counts
     def test_no_read_record_refused_as_before(self):
         _, miss = self.gate(row()); self.assertTrue(any("none recorded" in m for m in miss), miss)
     def test_malformed_record_not_counted(self):

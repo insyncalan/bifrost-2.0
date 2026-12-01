@@ -115,13 +115,15 @@ class Gate(unittest.TestCase):
 
 
 class Patch(unittest.TestCase):
+    BASE, PATCH = ("..", "..", "tower-ref", "ledger_guard.py"), "stage7_read_record.patch"      # PatchCombined: the live-01-12 fixture and the combined patch
+
     @classmethod
     def setUpClass(c):
         c.tmp = tempfile.mkdtemp()
         ref = os.path.join(HERE, "..", "..", "tower-ref")
         f = os.path.join(c.tmp, "ledger_guard_rr.py")
-        shutil.copy(os.path.join(ref, "ledger_guard.py"), f)
-        subprocess.run(["patch", "-s", f, os.path.join(HERE, "..", "..", "tower-patch", "stage7_read_record.patch")], check=True)
+        shutil.copy(os.path.join(HERE, *c.BASE), f)
+        subprocess.run(["patch", "-s", f, os.path.join(HERE, "..", "..", "tower-patch", c.PATCH)], check=True)
         sys.path.insert(0, ref)
         try:
             spec = importlib.util.spec_from_file_location("ledger_guard_rr", f)
@@ -148,6 +150,29 @@ class Patch(unittest.TestCase):
             self.assertTrue(self.m.rr_counts(rr(by=by, commenter=by), "Owner-x", 1000), by)
         self.assertFalse(self.m.rr_counts(rr(verdict="APPROVE"), "Owner-x", 1000))
 
+    def test_rr_counts_a_changes_by_a_non_plain_login_blocks_an_approve_never_counts(self):
+        rr = lambda **kw: dict(dict(sha8=H8, verdict="CHANGES", by="dume[bot]", commenter="dume[bot]", at=100), **kw)
+        for by in ("dume[bot]", "insyncalan[bot]", "Dume[BOT]", "the dume", "\uff44\uff55\uff4d\uff45[bot]", "du\u200bme[bot]"):
+            self.assertTrue(self.m.rr_counts(rr(by=by, commenter=by), "Owner-x", 1000), by)
+            self.assertTrue(self.m.rr_counts(rr(by=by, commenter="Poster"), "Owner-x", 1000), by)
+            self.assertFalse(self.m.rr_counts(rr(by=by, commenter=by, verdict="APPROVE"), "Owner-x", 1000), by)
+            self.assertFalse(self.m.rr_counts(rr(by=by, commenter=by, at=5000), "Owner-x", 1000), by)      # a future time never counts
+        self.assertFalse(self.m.rr_counts(rr(by="Reader", commenter="Other"), "Owner-x", 1000))      # a person's CHANGES unchanged: by and commenter must be equal
+        self.assertTrue(self.m.rr_counts(rr(by="Reader", commenter="Reader"), "Owner-x", 1000))
+
+    def test_stage7_gate_with_the_applied_patch_a_non_plain_changes_blocks(self):
+        g = self.m
+        head = "a" * 40
+        gh = dict(pr=7, pr_state="merged", merged_at="t", head_sha=head, merge_sha="b" * 40, checks={"runs": [["Tests passed", "success", 1]]})
+        ks = {"reads": {"by_cid": {}}, "closed_prs": {}}
+        def miss(rec, wo):
+            old = dict(row=1, stage=6, pr=7, owner="Owner-x", gh_state=gh, read_record=rec)
+            return g.stage7_check(old, {"stage": 7}, ks=ks, by="x", now=None, wo=wo, commits={})[1]
+        rec = lambda **kw: dict(dict(sha8=H8, verdict="CHANGES", by="dume[bot]", commenter="dume[bot]", at=300), **kw)
+        self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss(rec(), [(200, H8, "APPROVE", "reviewer-b")])))
+        self.assertEqual(miss(rec(at=100), [(200, H8, "APPROVE", "reviewer-b")]), [])
+        self.assertTrue(any("none recorded" in m for m in miss(rec(verdict="APPROVE"), [])))
+
     def test_patch_relay_names_equal_the_shared_set(self):
         import re
         for name in ("stage7_read_record.patch", "ledger_guard_read_record_and_numbering.patch"):
@@ -155,6 +180,11 @@ class Patch(unittest.TestCase):
                 line = [l for l in fh.read().splitlines() if l.startswith("+") and "by not in (" in l]
             self.assertEqual(len(line), 1, name)
             self.assertEqual(tuple(re.search(r"by not in \(([^)]*)\)", line[0]).group(1).replace('"', "").replace(" ", "").split(",")), r.RELAY_LOGINS, name)
+
+
+class PatchCombined(Patch):
+    """the same tests against the combined patch (row 1878) applied to the live-01-12 fixture."""
+    BASE, PATCH = ("..", "..", "tower-patch", "fixtures", "ledger_guard.live-01-12.py"), "ledger_guard_read_record_and_numbering.patch"
 
 
 class Comments(unittest.TestCase):
