@@ -1,0 +1,44 @@
+# The cut runner: install and operate (row 1890, piece A)
+
+`tools/cut_run.py` runs the release cut (`engine/tower/daily_cut.py`) once per start and turns its text into the cut file that `tools/release_tick.py --kv --cut` reads. The cut STARTS at 00:00 and 12:00 Dubai, which is 20:00 and 08:00 UTC. The start time is the only thing the schedule fixes: a run takes as long as it takes, and a slow run never overlaps the next because of the lock.
+
+## Step 1: check the tower timezone
+
+The schedule is 00:00 and 12:00 Asia/Dubai (no daylight saving), which is 20:00 and 08:00 UTC. The cron line below states the hours in UTC (`8,20`) and is right ONLY when the tower clock is UTC. Check on the tower, with the shell's own TZ variable removed:
+
+    env -u TZ date +%z
+
+`+0000` means the tower is UTC and the line is right. Any other answer (NOT CHECKED here): change only the two hours to the tower's local time for 08:00 and 20:00 UTC. `CRON_TZ=Asia/Dubai` is not used: it is not documented for the cron of this tower (Debian/Ubuntu cron 3.0pl1) and was not shown to work, so the line does not depend on it.
+
+## Step 2: the one cron line
+
+    0 8,20 * * * python3 <REPO>/tools/cut_run.py --min 1 >> <LOGS>/cut.out 2>&1
+
+The line has NO `flock`: `cut_run.py` takes a non-blocking lock on `<STATE>/daily_cut.lock` itself (`daily_cut.py` takes none), and a second `flock` on the same file would always find it held, so no cut would ever run. A failed send (any status other than sent or duplicate, or an error) prints `alert=failed (...) (will retry)`. A second start while one holds the lock prints `CUT RUN held` and exits 0 without reading the gates. The name `daily_cut.lock` of any older tower line is NOT CHECKED (tower only). `python3 tools/cut_run.py --print-cron` prints this same line with the real paths. `python3` is explicit, so a lost mode bit on the file cannot stop it; the file is also mode 100755 in git.
+
+## Do not install both
+
+The tower's existing cron already cuts through `daily_cut.py`. Install the line above ONLY after the `daily_cut.py` cron entry is removed. Check with:
+
+    crontab -l | grep -E 'daily_cut|cut_run'
+
+Exactly 1 cut line may run (one of the two): the two must never both be active. The release owner chooses which release procedure document is the one (`docs/design-v2.0.md:202`). Two lines would cut twice a start (the Dum-E key stops a second tag of the same commit and version, not a second version).
+
+`<STATE>` is the folder daily_cut already uses (`~/wo/state` by default); `<REPO>` is the checkout of this repo; `<LOGS>` is any folder the cron user can write.
+
+## Files in `<STATE>` the owner sets
+
+- `cut.apply` (any content): present = the runner runs with `--apply` (creates branch `release-v<ver>` and tag `v<ver>-rc<n>`, only when the Dum-E switch `daily_cut` is on). Absent = dry: nothing is created. Remove the file to go back to dry.
+- `cut.version` (one line `X.Y.Z`): present = the runner passes `--version X.Y.Z`. Absent = daily_cut takes the newest published v1.3.x patch plus 1. Which line is right is NOT CHECKED.
+- `cut.json`: written by the runner (`--out` moves it): `{tag, ubuntu, macos, published, actor, when}`. Read by `tools/release_tick.py --kv --cut <STATE>/cut.json`.
+
+## What it writes and what it never does
+
+- Dry (no `cut.apply`): nothing is written, no `cut.json`; the cut JSON is printed after a `WOULD WRITE <file>` mark. With `cut.apply` the file is written atomically (temporary file, then rename).
+- The gates: the runner reads the runs of branch `release-v<ver>` with the Dum-E READ op `run.list`. The Ubuntu gate is the workflow named exactly `Tests` (checked against `engine/tower/daily_cut.py`, which calls a head green on its `Tests` and `Scan` runs; `--ubuntu-workflow` overrides): the newest run of THAT workflow counts, a green run of any other workflow (`Scan`, lint) never does. No macOS workflow is named in the repo, so macOS is "not run" until `--macos-workflow` names one (add the flag to the cron line when the tower has one). The runner reads them again every `--poll` seconds (default 300) up to `--wait` seconds (default 5400) while a gate is queued, in progress or not read. macOS never blocks: still queued or running when the wait ends, or no run found, is recorded "not run" (the cut file is still written; release_tick files it). The macOS workflow name on the tower is NOT CHECKED.
+- A cut text with NOT CHECKED, NO GREEN COMMIT, NOT DONE or REPORT ONLY writes no cut file (an older file is left as it is) and sends one message a day through the notifier. A cut with no user-visible item is a skip: with `cut.apply` the file `{skipped: true, published, actor, when}` is written (atomically), no message.
+- It never publishes, signs or tags by itself and never calls GitHub directly.
+
+## Reading a run
+
+The last line of `<LOGS>/cut.out` is the `DAILY CUT` text; the line before it is `CUT RUN dry|apply: ... state=... cut_file=... alert=...`. The first scheduled start on the tower is NOT CHECKABLE here (tower only).
