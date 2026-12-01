@@ -25,14 +25,63 @@ STEP_SUB = {"3": "qa", "4": "ready_to_merge", "4R": "rework"}      # engine step
 STAGE_NAMES_KV = {0: "Ticket review", 1: "Not started", 2: "Building", 3: "PR open", 4: "In reads", 5: "Reads passed", 6: "Merge ready", 7: "Merged", 8: "Released"}
 
 
-def engine_view(row):
-    """(engine stage, provisional) of a KV row dict by the rules above (same rules as engine_view in the tower's ledger.py patch); (None, False) for a stage not in 0..8 or a (stage, sub_state) pair outside the rules."""
+STAGE_NAMES_NUM2 = {0: "Backlog", 1: "Ready for Build", 2: "Build", 3: "QA", 4: "Ready to Merge", 5: "Merged", 6: "Released"}      # the names of the NEW numbering (stage_numbering 2); the writers do not write it yet (row 1878 steps 2..6)
+NEW_MAX = 6
+OLD_MAX = 8
+
+
+def numbering_of(row):
+    """PURE. The stage numbering a KV row is read by (row 1878 AP1): 1 = the OLD numbers (0..8; the field `stage_numbering` ABSENT or 1), 2 = the NEW numbers (stage = engine stage 0..6), None = NOT CHECKED (not a dict, or any other value: bool, 0, 3, a string, a null that is present).
+    The number of `stage` is never trusted alone: old 5 'Reads passed' and new 5 'Merged' are told apart only by this field."""
+    if not isinstance(row, dict):
+        return None
+    if "stage_numbering" not in row:
+        return 1
+    n = row["stage_numbering"]
+    return n if isinstance(n, int) and not isinstance(n, bool) and n in (1, 2) else None
+
+
+def kv_stage_of(row):
+    """PURE. The KV `stage` int of a row when it is readable under the row's numbering (old 0..8, new 0..6), else None (also for an unknown numbering)."""
+    n = numbering_of(row)
     s = row.get("stage") if isinstance(row, dict) else None
-    sub = row.get("sub_state") if isinstance(row, dict) else None
-    if not isinstance(s, int) or isinstance(s, bool) or not 0 <= s <= 8:
+    if n is None or not isinstance(s, int) or isinstance(s, bool):
+        return None
+    return s if 0 <= s <= (OLD_MAX if n == 1 else NEW_MAX) else None
+
+
+def kv_stage_name(row):
+    """PURE. The name of the row's KV stage under the row's numbering (STAGE_NAMES_KV for the old numbers, STAGE_NAMES_NUM2 for the new); NotChecked for an unknown numbering; the old numbers keep the plain dict lookup (a stage outside it is a KeyError as before)."""
+    n = numbering_of(row)
+    if n is None:
+        raise NotChecked("stage_numbering %r is not 1 or 2" % (row.get("stage_numbering") if isinstance(row, dict) else None))
+    if n == 2:
+        s = kv_stage_of(row)
+        if s is None:
+            raise NotChecked("KV stage %r is not in 0..%d under stage_numbering 2" % (row.get("stage"), NEW_MAX))
+        return STAGE_NAMES_NUM2[s]
+    return STAGE_NAMES_KV[row["stage"]]
+
+
+def engine_view(row):
+    """(engine stage, provisional) of a KV row dict by the rules above (same rules as engine_view in the tower's ledger.py patch), decided by the row's `stage_numbering` (numbering_of):
+    absent or 1 = the OLD numbers as above; 2 = the NEW numbers (0,1,2 same; 3 = QA with sub_state qa, provisional without; 4 = Ready to Merge with ready_to_merge or rework, provisional without; 5 = Merged, 6 = Released, no sub_state);
+    (None, False) for a stage not in the numbering's range, a (stage, sub_state) pair outside the rules, or an unknown numbering (also 7 or 8 under numbering 2)."""
+    n = numbering_of(row)
+    if n is None:
+        return None, False
+    s = kv_stage_of(row)
+    sub = row.get("sub_state")
+    if s is None:
         return None, False
     if sub is not None and sub not in SUB_STATES:
         return None, False
+    if n == 2:
+        if s in (0, 1, 2, 5, 6):
+            return (s, False) if sub is None else (None, False)
+        if s == 3:
+            return (3, sub is None) if sub in (None, "qa") else (None, False)
+        return (4, sub is None) if sub in (None, "ready_to_merge", "rework") else (None, False)
     if s in (0, 1, 2, 7, 8):
         return ({0: 0, 1: 1, 2: 2, 7: 5, 8: 6}[s], False) if sub is None else (None, False)
     if sub == "qa":
@@ -65,8 +114,10 @@ def row_engine_stage(row, ticket="?"):
     if not isinstance(row, dict):
         return None, False
     s = row.get("stage")
-    if not isinstance(s, int) or isinstance(s, bool) or not 0 <= s <= 8:
-        raise NotChecked("ticket %s: KV stage %r is not in 0..8" % (ticket, s))
+    if numbering_of(row) is None:
+        raise NotChecked("ticket %s: stage_numbering %r is not 1 or 2" % (ticket, row.get("stage_numbering")))
+    if kv_stage_of(row) is None:
+        raise NotChecked("ticket %s: KV stage %r is not in 0..%d" % (ticket, s, OLD_MAX if numbering_of(row) == 1 else NEW_MAX))
     v = engine_view(row)
     if v[0] is None:
         raise NotChecked("ticket %s: KV stage %r with sub_state %r is not in the stage rules" % (ticket, row.get("stage"), row.get("sub_state")))
@@ -113,7 +164,15 @@ def plan_move(row, ticket, step, sub_state=None):
     """PURE. The move of a row dict to engine `step`: dict(ticket, frm, to, sub, changed, new) where new is the row to write (None when nothing changes). NotChecked: no row (None), unmapped step, 4R outside KV 3..6, or a sub_state that is not the one the step implies."""
     if not isinstance(row, dict):
         raise NotChecked("ticket %s has no row in the KV" % ticket)
+    n = numbering_of(row)
+    if n is None:
+        raise NotChecked("ticket %s: stage_numbering %r is not 1 or 2, nothing written" % (ticket, row.get("stage_numbering")))
     to, sub = KVLedger.plan(step, row.get("stage"))
+    if n == 2 and to > 2:      # the writers still write the OLD numbers (row 1878 step 5 is later): a numbering 2 row is never written with them; the same engine stage is no move
+        want = {"3": 3, "4": 4, "4R": 4, "5": 5, "6": 6, "7": 5, "8": 6, "merged": 5, "released": 6}[{"4r": "4R"}.get(str(step).lower(), str(step).lower())]
+        if engine_view(row)[0] == want and sub == row.get("sub_state"):
+            return dict(ticket=str(ticket), frm=row.get("stage"), to=row.get("stage"), sub=row.get("sub_state"), changed=False, new=None)
+        raise NotChecked("ticket %s: stage_numbering 2 row: the writers do not write the new numbers yet, nothing written" % ticket)
     if sub_state is not None and sub_state != sub:
         raise NotChecked("engine stage %s implies sub_state %r, not %r" % (step, sub, sub_state))
     res = dict(ticket=str(ticket), frm=row.get("stage"), to=to, sub=sub, changed=False, new=None)
@@ -212,8 +271,7 @@ class KVLedger:
 
     def kv_stage(self, ticket):
         got = self.get(ticket)
-        s = got[0].get("stage") if got else None
-        return s if isinstance(s, int) and 0 <= s <= 8 else None
+        return kv_stage_of(got[0]) if got else None
 
     def engine_stage(self, ticket):
         """I/O wrapper of row_engine_stage over the stored row."""

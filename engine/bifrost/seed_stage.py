@@ -149,8 +149,7 @@ def plan_kv(rows, items, prs, bodies, skip=(), lint=None, old_merged=()):
         if t not in rows:
             missing.append(t)
             continue
-        s = rows[t].get("stage") if isinstance(rows[t], dict) else None
-        stage = s if isinstance(s, int) and 0 <= s <= 8 else None
+        stage = kv_ledger.kv_stage_of(rows[t])
         if stage != 0:
             refused.append((t, "the ticket is at KV stage %s, not 0 Backlog" % stage))
         elif t in skip:

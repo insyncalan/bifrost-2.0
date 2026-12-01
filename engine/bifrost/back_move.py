@@ -232,10 +232,14 @@ def plan_kv(ticket, row, to, done_check=None):
     if row is None:
         return dict(code=2, lines=["NOT CHECKED: %s: ticket has no row in the KV, nothing written" % ticket], move=None)
     cur = row.get("stage")
+    if kv_ledger.numbering_of(row) is None:
+        return dict(code=2, lines=["NOT CHECKED: %s: stage_numbering %r is not 1 or 2, nothing written" % (ticket, row.get("stage_numbering"))], move=None)
     try:
         want = kv_ledger.KVLedger.to_kv(to, cur)
     except kv_ledger.NotChecked as e:
         return dict(code=2, lines=["NOT CHECKED: %s: %s, nothing written" % (ticket, e)], move=None)
+    if kv_ledger.numbering_of(row) == 2:      # the KV numbers of a numbering 2 row are engine stages: the forward test compares engine stages, never a new number with an old one
+        cur, want = kv_ledger.engine_view(row)[0], {"4r": 4, "merged": 5, "released": 6, "7": 5, "8": 6}.get(to.lower(), int(to) if to.isdigit() else want)
     if isinstance(cur, int) and cur < want and not (isinstance(done_check, str) and done_check.strip()):
         return dict(code=2, lines=["NOT CHECKED: %s: a forward move (KV %s -> %s) needs --done-check TEXT, nothing written" % (ticket, cur, want)], move=None)
     reason = "back_move to %s" % to + (" done_check %s" % done_check if isinstance(done_check, str) and done_check.strip() else "")
