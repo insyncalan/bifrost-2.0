@@ -117,7 +117,7 @@ class Cli(unittest.TestCase):
             self.assertEqual(self.h._rows, ROWS)                       # the handle has no write method: a put would raise
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "s.json")))
 
-    def test_apply_without_state_is_not_checked_exit_2_and_writes_nothing(self):   # RENAMED (row 1889) from test_apply_is_not_checked_exit_2_and_writes_nothing: --apply is real now, only --apply with no --state stays NOT CHECKED
+    def test_apply_is_not_checked_exit_2_and_writes_nothing(self):   # RENAMED (row 1889) from test_apply_is_not_checked_exit_2_and_writes_nothing: --apply is real now, only --apply with no --state stays NOT CHECKED
         code, out = self.main({"1": facts()}, "--apply")
         self.assertEqual(code, 2)
         self.assertEqual(self.h._rows, ROWS)
