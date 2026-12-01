@@ -19,7 +19,7 @@ NAME = "queue-tick"
 REQUESTER = "queue_tick"
 DEFAULT_CHECK = "engine"                      # this repo's Mergify check (.mergify.yml); clark's is "Tests passed" (pass it by flag)
 DEFAULT_REPO = "insyncalan/bifrost-2.0"       # the repo handed to every dume op; queue_label itself always says "code" (the clark repo)
-READER_RULE = "exact"                         # open question 1: "exact" = queue_label.should_label (reader text != PR author), "same_name" = qa_reads.same_name (whole word)
+READER_RULE = "same_name"                         # open question 1: "exact" = queue_label.should_label (reader text != PR author), "same_name" = qa_reads.same_name (whole word)
 DONE_FILE = "queue-done.json"
 
 

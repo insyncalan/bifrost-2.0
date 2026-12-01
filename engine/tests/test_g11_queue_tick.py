@@ -176,7 +176,9 @@ class Tick(unittest.TestCase):
 
     def test_reader_rule_exact_or_same_name(self):
         rows = {"1": row(read_record=rec(by="Author-X"))}
-        self.assertIn("would label", self.go(rows)[0]["lines"][0])                                # exact: the case differs
+        self.assertIn("would label", self.go(rows, reader_rule="exact")[0]["lines"][0])          # exact: the case differs (self-approval risk, so not the default)
+        self.assertIn("not_ready", self.go(rows)[0]["lines"][0])                                    # the DEFAULT is same_name (Jarvis 17:07)
+        self.assertEqual(qt.READER_RULE, "same_name")
         self.assertIn("not_ready", self.go(rows, reader_rule="same_name")[0]["lines"][0])        # whole word, case-insensitive
         rows = {"1": row(read_record=rec(by="reader-b"))}
         self.assertIn("would label", self.go(rows, reader_rule="same_name")[0]["lines"][0])
