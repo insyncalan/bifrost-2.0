@@ -12,12 +12,15 @@ One line is printed (with --json the report json first). Exit 0 ran (also a no-o
 --kv: the live KV (bucket ITEMS, kv_ledger.cli_open('release-tick'); tower python) instead of --db, DRY ONLY: --kv with --db is REFUSED (exit 2, nothing opened), --kv with --apply is "NOT CHECKED: --apply is not built for --kv" (exit 2). Tickets and their engine stage come from the KV rows by name (kv_ledger.row_engine_stage: engine 5 Merged = KV 7); only engine 5 is wired.
 The merge sha is NOT in the KV row: it is read as a plain dict field row["gh_state"]["merge_sha"] when the row has one, else the ticket is "NOT CHECKED: no merge sha" (release_wire says it). The published tag is NOT in the KV: --published FILE (json {tag, actor, when}, made by the caller; the tool never calls GitHub), absent or unreadable = NOT CHECKED, exit 2.
 --state is optional with --kv (read for done/moved, never written); without it done/moved are taken as empty and the line says so. A key whose read failed and a row with a stage outside 0..8 or a pair outside the rules are NOT CHECKED (listed, exit 2). The tag-in-git check (--repo) is unchanged.
+--cut FILE (with --kv, the C10 cut tick, SHADOW): json {tag "vN.N.N", ubuntu, macos, published, skipped} (optional actor, when: the read time of the cut; without it the events are NOT CHECKED), made by the caller. The tickets {ticket: {stage, merge_sha}} come from the KV rows (KV 7 = engine 5, merge_sha = row gh_state.merge_sha), the in-tag check is in_tag.check_tag on --repo, then release_cut_tick.tick -> release_driver.drive_release (never live). Printed as WOULD lines: event, request (board release, board status, issue_close), publish, filing, alert; plus not_checked lines; writes 0.
+--kv with neither --cut nor --published, or an unreadable cut file, is NOT CHECKED exit 2 and nothing is opened or evaluated. A row at engine 5 without merge_sha is NOT CHECKED (exit 2), never released. --cut with --published is NOT CHECKED exit 2.
 LIMIT: the live KV path is NOT CHECKED here (no NATS access in the build); the live board, the issue close and the real git tag are NOT CHECKED here (tests stub them). The moved tickets leave stage 5, so release_tick does not redrive their board/close: the daily drift's release_fix covers the board."""
 import argparse
 import datetime
 import fcntl
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -27,6 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 from bifrost import db, feed, kv_ledger, ledger, release_trigger  # noqa: E402
 from bifrost.collector import Collector  # noqa: E402
+from bifrost import release_cut_tick  # noqa: E402
 from release import in_tag  # noqa: E402
 
 
@@ -97,9 +101,109 @@ def run_kv(kvl, pub, done, checked_for):
     return rep, nc
 
 
+def kv_cut_tickets(rows):
+    """PURE. rows = {ticket: KV row} -> ({ticket: {"stage": engine stage, "merge_sha": gh_state.merge_sha or None}}, [NOT CHECKED line]). A row outside the stage rules is NOT CHECKED and left out; an engine 5 row without a merge sha is NOT CHECKED too (the driver does not release it)."""
+    tickets, nc = {}, []
+    split, outside = kv_ledger.engine_stages_split(rows)
+    nc.extend(kv_ledger.outside_lines(outside))
+    for t in sorted(split, key=lambda x: (len(str(x)), str(x))):
+        gh = kv_ledger.field_of(rows[t], "gh_state")
+        sha = gh.get("merge_sha") if isinstance(gh, dict) else None
+        sha = sha if isinstance(sha, str) and sha else None
+        tickets[str(t)] = {"stage": split[t], "merge_sha": sha}
+        if split[t] == 5 and sha is None:
+            nc.append("NOT CHECKED: ticket %s: no merge sha" % t)
+    return tickets, nc
+
+
+def read_cut(path):
+    """-> (cut dict or None, NOT CHECKED line or None). The file is the caller's: json {tag, ubuntu, macos, published, skipped}."""
+    try:
+        with open(path) as f:
+            c = json.load(f)
+    except (OSError, ValueError):
+        return None, "NOT CHECKED: the --cut file is not readable"
+    skipped = isinstance(c, dict) and c.get("skipped") is True
+    if not isinstance(c, dict) or not (skipped or (isinstance(c.get("tag"), str) and re.fullmatch(r"v\d+\.\d+\.\d+", c["tag"]))):
+        return None, "NOT CHECKED: the --cut file has no tag vN.N.N and is not skipped"
+    return c, None
+
+
+def cut_dry_text(c):
+    """The text of the daily cut's dry run that release_cut_tick.cut_of_dry_run reads, made from the caller's cut facts."""
+    if c.get("skipped") is True:
+        return "(no cut) below this run's minimum"
+    return "would cut %s: branch main (cut possible)" % c["tag"]
+
+
+def would_lines(rep):
+    ls = []
+    for e in rep["events"]:
+        ls.append("WOULD event: %s %s %s" % (e["ticket"], e["event"]["type"], e["event"]["tag"]))
+    for r in rep["requests"]:
+        ls.append("WOULD request: %s %s" % (r["kind"], " ".join("%s=%s" % (k, r[k]) for k in sorted(r) if k != "kind")))
+    if rep["publish"]:
+        ls.append("WOULD publish: %s" % rep["publish"]["tag"])
+    for f in rep["filings"]:
+        ls.append("WOULD filing: %s" % json.dumps(f, sort_keys=True))
+    for al in rep["alerts"]:
+        ls.append("WOULD alert: %s" % json.dumps(al, sort_keys=True))
+    return ls
+
+
+def main_kv_cut(a, out, git, done):
+    """The cut tick on the KV rows, SHADOW: one kvl.rows() read, writes 0. -> exit code."""
+    c, why = read_cut(a.cut)
+    if why:
+        out(why)
+        return 2
+    kvl = kv_ledger.cli_open("release-tick")
+    if kvl is None:
+        return 2
+    try:
+        rows = kvl.rows()
+        nc = list(kvl.failed_lines())
+        tickets, more = kv_cut_tickets(rows)
+        nc += more
+        checked = None
+        if c.get("skipped") is not True and c.get("ubuntu") == "pass":
+            want = [{"ticket": t, "merge_sha": v["merge_sha"]} for t, v in tickets.items() if v["stage"] == 5 and v["merge_sha"]]
+            try:
+                checked = in_tag.check_tag(want, c["tag"], a.repo, run=git)
+            except Exception as e:      # noqa: BLE001  (not gathered = NOT CHECKED, never a guess)
+                nc.append("NOT CHECKED: the in-tag check was not gathered (%s)" % type(e).__name__)
+        gates = {"ubuntu": c.get("ubuntu"), "macos": c.get("macos"), "published": c.get("published")}
+        rep = release_cut_tick.tick(cut_dry_text(c), gates, tickets, checked, actor=c.get("actor"), when=c.get("when"), done=done)
+    except kv_ledger.NotChecked as e:
+        out(str(e))
+        return 2
+    finally:
+        kvl.close()
+    if not a.state:
+        nc.append("NOT CHECKED: --state not given: done/moved taken as empty")
+    if a.json:
+        out(json.dumps(rep, sort_keys=True, default=list))
+    for x in nc:
+        out(x)
+    for x in would_lines(rep):
+        out(x)
+    for n in rep["not_checked"]:
+        out("not_checked: %s %s" % (n.get("ticket"), n.get("why")))
+    out("release_cut kv dry-run tag=%s writes=%d events=%d requests=%d publish=%s filings=%d alerts=%d not_checked=%d kv_not_checked=%d" % (
+        c.get("tag"), rep["writes"], len(rep["events"]), len(rep["requests"]), rep["publish"]["tag"] if rep["publish"] else "none",
+        len(rep["filings"]), len(rep["alerts"]), len(rep["not_checked"]), len(nc)))
+    return 2 if nc else (1 if rep["not_checked"] else 0)
+
+
 def main_kv(a, out, git):
     if a.apply:
         print("NOT CHECKED: --apply is not built for --kv", file=sys.stderr)
+        return 2
+    if a.cut and a.published:
+        out("NOT CHECKED: --cut and --published are not used together")
+        return 2
+    if not a.cut and not a.published:
+        out("NOT CHECKED: no --cut file (and no --published file): the cut and the published tag are not in the KV, nothing evaluated")
         return 2
     done = moved = set()
     pub = None
@@ -113,6 +217,8 @@ def main_kv(a, out, git):
     except (OSError, ValueError, TypeError):
         out("release_tick not_checked (the state file is not readable)")
         return 2
+    if a.cut:
+        return main_kv_cut(a, out, git, done)
     if a.published:
         try:
             with open(a.published) as f:
@@ -175,6 +281,7 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
     ap.add_argument("--state")
     ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; dry only; tower python only")
     ap.add_argument("--published", help="with --kv: json {tag, actor, when} of the published release, made by the caller")
+    ap.add_argument("--cut", help="with --kv: json {tag, ubuntu, macos, published, skipped} of the cut, made by the caller; runs the cut tick in shadow")
     ap.add_argument("--repo", default=os.path.join(HERE, ".."))
     ap.add_argument("--lock-file")
     ap.add_argument("--apply", action="store_true")
@@ -185,8 +292,8 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
         return rc
     if not a.kv and not (a.db and a.state):
         ap.error("--db and --state are required (or --kv)")
-    if a.published and not a.kv:
-        ap.error("--published is for --kv")
+    if (a.published or a.cut) and not a.kv:
+        ap.error("--published and --cut are for --kv")
     lock = open(a.lock_file, "a") if a.lock_file else None
     try:
         if lock:
