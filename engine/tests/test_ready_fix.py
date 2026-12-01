@@ -88,8 +88,9 @@ class Fix(unittest.TestCase):
         self.assertEqual(r.n("fixer"), 3)
 
     def test_restamp_only_on_clean_lint(self):
-        r = Rig([BAD, BAD, BAD])
+        r = Rig([BAD + "note 1\n", BAD + "note 2\n", BAD + "note 3\n"])      # each differs, so each reaches the lint and fails it
         out = r.run(BAD, stamp_state="stale")
+        self.assertEqual(r.n("lint"), 4)
         self.assertEqual(r.n("restamp"), 0)
         self.assertFalse(out["restamped"])
         r2 = Rig([FIXED.replace("Size: M", "Size: S")])
@@ -221,6 +222,34 @@ class Stage(unittest.TestCase):
         self.assertLess(kinds.index("keep"), kinds.index("write"))
         self.assertEqual(r.calls[kinds.index("keep")][1], ready_fix.sha_of(AP_BODY))
         self.assertNotEqual(r.calls[kinds.index("keep")][1], ready_fix.sha_of(FIXED))
+
+
+class Gaps(unittest.TestCase):
+    def test_keep_returning_false_is_not_checked_no_fixer_no_write(self):
+        r = Rig([FIXED])
+        r.keep = lambda *a: False
+        out = r.run(AP_BODY, stamp_state="stale")
+        self.assertEqual((out["state"], r.n("fixer"), r.n("write"), r.n("restamp"), out["wrote"]), ("not_checked", 0, 0, 0, False))
+
+    def test_generic_write_error_is_not_checked_not_success(self):
+        r = Rig([FIXED], write_result=OSError("disk"))
+        out = r.run(AP_BODY, stamp_state="stale")
+        self.assertEqual((out["state"], out["wrote"], out["restamped"], r.n("restamp"), r.n("escalate")), ("not_checked", False, False, 0, 0))
+
+    def test_write_result_that_is_not_true_is_refused(self):
+        for res in (1, "ok", None, 0, ""):
+            r = Rig([FIXED], write_result=res)
+            out = r.run(AP_BODY, stamp_state="stale")
+            self.assertEqual((out["state"], out["wrote"], r.n("restamp")), ("refused", False, 0), repr(res))
+
+    def test_escalate_returning_false_is_not_sent(self):
+        r = Rig([BAD, BAD, BAD])
+        r.escalate = lambda *a: False
+        first = r.run(BAD)
+        self.assertEqual((first["state"], first["escalated"], first["store"]), ("not_checked", False, {}))
+        r2 = Rig([BAD, BAD, BAD])
+        second = r2.run(BAD, state=first["store"])
+        self.assertEqual((second["escalated"], r2.n("escalate")), (True, 1))
 
 
 class Types(unittest.TestCase):

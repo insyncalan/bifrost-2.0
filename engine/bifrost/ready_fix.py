@@ -121,9 +121,11 @@ def fix_ticket(ticket, body, *, fixer, lint, write_body, keep, restamp, escalate
     if store.get("escalated_sha") == sha:
         return end("escalated", "already escalated for this body: the fixer is not called again until the body changes")
     try:
-        keep(ticket, body, sha)                 # the original is saved before any write
+        kept = keep(ticket, body, sha)          # the original is saved before any write
     except Exception as e:
         return end("not_checked", "the original was not kept, so nothing was written: %s: %s" % (type(e).__name__, e))
+    if kept is False:
+        return end("not_checked", "the original was not kept (keep returned False), so nothing was written")
     for n in range(1 + max_retries):
         res["tries"] = n + 1
         try:
