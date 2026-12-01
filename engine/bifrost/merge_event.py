@@ -194,7 +194,7 @@ def drive_external_merges(rows, facts_of, stage_of, live=False, write=None, done
 
 
 def ledger_writer(con, now=1):
-    """TEST ONLY since the KV order (Alan via Wanda 14:21, no shadow): no live path and not drift_daily --apply calls it; the live writer is kv_writer. One ledger.submit; a rejected envelope raises, so it is listed as not checked and retried (not in done)."""
+    """TEST ONLY since the KV order (no shadow): no live path and not drift_daily --apply calls it; the live writer is kv_writer. One ledger.submit; a rejected envelope raises, so it is listed as not checked and retried (not in done)."""
     def write(env):
         out = ledger.submit(con, env, now)
         if out["status"] == "rejected":
@@ -210,7 +210,7 @@ def ledger_stage_of(con):
     return stage
 
 
-# ---- the KV writer (Alan via Wanda 14:21: NO SHADOW, a merge is written to the KV, not to sqlite)
+# ---- the KV writer (no shadow: a merge is written to the KV, not to sqlite)
 
 MERGE_STEP = "merged"      # engine 5; plan_move writes KV 7 on a numbering-1 row and refuses a numbering-2 row (row 1878: waits for the stage 7 gate piece)
 

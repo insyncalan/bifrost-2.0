@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""merge_tick --kv --events FILE: the live merge tick (Alan via Wanda 14:21, NO SHADOW). FILE is a json list of collector events (the shape collector._ev makes); every github MERGED event is written to the KV
-(merge_event.kv_merge_tick, live=True: one compare-and-set write per ticket, engine 5 + gh_state, never a raw overwrite, never sqlite). A merge the KV refuses (numbering-2 row, a stage the table cannot take to 5,
+"""merge_tick --kv --events FILE: the live merge tick (no shadow). FILE is a json list of collector events (the shape collector._ev makes); every github MERGED event is written to the KV
+(merge_event.kv_merge_tick, live=True: one compare-and-set write per ticket, KV stage 7 + gh_state, never a raw overwrite, never sqlite). A merge the KV refuses (numbering-2 row, a stage the table cannot take to 5,
 a guard refusal, a pr that is not the row's) is listed as not checked and retried next run; a ticket already merged writes 0. Exit 0 = every event written or already there, 2 = anything NOT CHECKED or the KV not reachable.
-The KV is opened with kv_ledger.cli_open('merge-tick') (tower python); no KV = one line, exit 2, no fallback. Never calls GitHub. LIMIT: not run against the live KV (NOT CHECKED); shadow exists only as a test hook of kv_merge_tick."""
+The KV is opened with kv_ledger.cli_open('merge-tick') (tower python); no KV = one line, exit 2, no fallback. Never calls GitHub.
+BOARD SWEEPER (row 1883): with --board-json FILE (the Dum-E read project.items.3) the tick, after the merges, re-derives the board orders from the KV rows at engine 5/6 (KV 7) whose board Status is not '5 Merged' (board_apply.kv_plan), key BOARD_SET:<ticket>:status:merged:<merge_sha8>, payload board_writer.payload(item id, --status-field, option id of '5 Merged' in --options {"status": {text: id}}). Dry by default (lists the orders, sends nothing); --send calls Dum-E project.field.set through board_apply.live_client (Dum-E dedups by key); a lost order is derived again at the next run. A row with no merge sha, an unknown option id, a failed or raising client is NOT CHECKED (exit 2), the rest go on. The sweeper reads the KV rows only: it never writes the KV. LIMIT: live Dum-E, the real field and option ids are NOT CHECKED here. LIMIT: not run against the live KV (NOT CHECKED); shadow exists only as a test hook of kv_merge_tick."""
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import kv_ledger, merge_event  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bifrost import board_writer, drift, kv_ledger, merge_event  # noqa: E402
+import board_apply  # noqa: E402
+import shadow_daily  # noqa: E402
 
 NAME = "merge-tick"
 
@@ -20,11 +25,75 @@ def lines(rep):
     return out
 
 
-def main(argv=None, opener=None):
+def sweep(rows, board, item_by_ticket, status_field, options, client, send):
+    """The board sweeper (row 1883). Re-derives the '5 Merged' Status orders from the KV rows at engine 5/6 (KV 7) whose board Status is not '5 Merged', through board_apply.kv_plan (its stage->status table is drift.STATUS; none is copied here).
+    key BOARD_SET:<ticket>:status:merged:<merge_sha8> (sha8 of the row's gh_state.merge_sha; no merge sha = NOT CHECKED, no order); order {field: status, value: '5 Merged'}; sent through board_writer.payload(item, status_field, option id) by client(op, payload, key) (Dum-E dedups by key). send False = dry: nothing is called.
+    Reads no KV, writes no KV, no sqlite; the only side effect is the injected client. -> {"orders": [{ticket, key, order, item, payload, state}], "sent", "same", "not_checked": [text]}; state is would_send | sent | failed. A lost order is derived again at the next run (the board still shows the old Status)."""
+    out = {"orders": [], "sent": 0, "same": 0, "not_checked": []}
+    merged = {}
+    for t, r in rows.items():
+        try:
+            st = kv_ledger.row_engine_stage(r, t)[0]
+        except kv_ledger.NotChecked:
+            continue      # board_apply.kv_plan would list it too; the KV tick lists a bad row
+        if st in (5, 6):
+            merged[t] = r
+    plan = board_apply.kv_plan(merged, board, item_by_ticket)
+    out["same"] = plan["same"]
+    out["not_checked"] += plan["not_checked"]
+    want = drift.STATUS["5"]
+    for o in plan["orders"]:
+        if o["to"] != want:      # a rework row plans another Status; this sweeper only orders the merge
+            continue
+        t = o["ticket"]
+        g = merged[t].get("gh_state") if isinstance(merged[t].get("gh_state"), dict) else {}
+        sha = g.get("merge_sha")
+        if not isinstance(sha, str) or len(sha) < 8:
+            out["not_checked"].append("NOT CHECKED: ticket %s: no merge sha on the row (no order)" % t)
+            continue
+        key = "BOARD_SET:%s:status:merged:%s" % (t, sha[:8])
+        fmap = (options or {}).get("status")
+        opt = fmap.get(want) if isinstance(fmap, dict) else None
+        e = {"ticket": t, "key": key, "order": {"field": "status", "value": want}, "item": o["item"], "state": "would_send"}
+        if send and status_field is None or send and (not isinstance(opt, str) or not opt):
+            out["not_checked"].append("NOT CHECKED: ticket %s: no %s for status %s (no order)" % (t, "status field id" if status_field is None else "option id", want))
+            continue
+        e["payload"] = board_writer.payload(o["item"], status_field, opt) if status_field is not None and isinstance(opt, str) and opt else None
+        if send:
+            try:
+                res = client("project.field.set", e["payload"], key)
+                ok = (res or {}).get("status") in ("done", "noop")
+                why = "client said %s" % ((res or {}).get("status"),)
+            except Exception as ex:      # noqa: BLE001  (a client that raises is listed, the rest go on)
+                ok, why = False, "client raised %s" % str(ex)[:100]
+            e["state"] = "sent" if ok else "failed"
+            if ok:
+                out["sent"] += 1
+            else:
+                out["not_checked"].append("NOT CHECKED: ticket %s: %s (retried at the next run)" % (t, why))
+        out["orders"].append(e)
+    return out
+
+
+def sweep_lines(sw, send):
+    out = ["board sweep %s orders=%d sent=%d same=%d not_checked=%d" % ("send" if send else "dry-run", len(sw["orders"]), sw["sent"], sw["same"], len(sw["not_checked"]))]
+    for e in sw["orders"]:
+        out.append("  %s ticket %s key %s value '%s' (item %s)" % ("sent" if e["state"] == "sent" else "FAILED" if e["state"] == "failed" else "would send", e["ticket"], e["key"], e["order"]["value"], e["item"]))
+    out += sw["not_checked"]
+    if not send:
+        out.append("dry: nothing was sent to the board (add --send)")
+    return out
+
+
+def main(argv=None, opener=None, client=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true")
     ap.add_argument("--db")
     ap.add_argument("--events")
+    ap.add_argument("--board-json", help="the project items list (Dum-E project.items.3); turns the board sweeper on")
+    ap.add_argument("--status-field", type=int, help="the Status field id (none hard-coded); needed with --send")
+    ap.add_argument("--options", help="JSON file {\"status\": {text: option id}}; needed with --send")
+    ap.add_argument("--send", action="store_true", help="send the sweeper orders through Dum-E project.field.set (default: dry)")
     a = ap.parse_args(argv)
     if not a.kv:
         print("usage: --kv is required (this tool has no sqlite mode)", file=sys.stderr)
@@ -42,18 +111,38 @@ def main(argv=None, opener=None):
     except (OSError, ValueError) as e:
         print("NOT CHECKED: events file: %s" % e, file=sys.stderr)
         return 2
+    board = items = options = None
+    if a.send and not a.board_json:
+        print("usage: --send needs --board-json", file=sys.stderr)
+        return 2
+    if a.board_json:
+        items = shadow_daily.load_json(a.board_json) if os.path.isfile(a.board_json) else None
+        board = shadow_daily.board_from_items(items)
+        if board is None:
+            print("NOT CHECKED: board sweep: the --board-json items are not there or not readable (nothing swept, nothing written)")
+            return 2
+        if a.options:
+            loaded = shadow_daily.load_json(a.options) if os.path.isfile(a.options) else None
+            options = loaded if isinstance(loaded, dict) else None
+        if a.send and (a.status_field is None or not options):
+            print("NOT CHECKED: board sweep: --send needs --status-field and a readable --options file (nothing sent, nothing written)")
+            return 2
     kvl = (opener or kv_ledger.cli_open)(NAME)
     if kvl is None:
         return 2
     try:
         rep = merge_event.kv_merge_tick(kvl, evs)
+        sw = sweep(kvl.rows(), board, board_apply.item_ids(items), a.status_field, options, client or board_apply.live_client, a.send) if board is not None else None
     except kv_ledger.NotChecked as e:
         print(str(e))
         return 2
     finally:
         kvl.close()
     print("\n".join(lines(rep)))
-    return 2 if rep["not_checked"] else 0
+    if sw is not None:
+        print("\n".join(sweep_lines(sw, a.send)))
+        rep["board_orders"] = sw["orders"]
+    return 2 if rep["not_checked"] or (sw is not None and sw["not_checked"]) else 0
 
 
 if __name__ == "__main__":
