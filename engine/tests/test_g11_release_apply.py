@@ -500,14 +500,17 @@ class Decides(Base):
         self.assertEqual([x["kind"] for x in self.sent()].count("publish"), 1)
 
     def test_an_owed_item_of_another_tag_stays_owed(self):
-        self.held_state()
+        st = self.held_state()
+        st["on"] = True      # the read of the later cut is not clean: the older tag's line stays owed
         rc, out, err = self.apply(cut=self.cut(tag="v2.0.2"))
         self.assertEqual([x for x in self.sent() if x["kind"] == "publish" and x["tag"] == TAG], [])
         self.assertEqual([x["tag"] for x in self.owed_publish()], [TAG])
-        self.assertTrue(any("is held, not sent: the owed tag is not this run's cut tag v2.0.2" in x for x in out), out)
+        self.assertTrue(any("is held, not sent: the read of this run is not clean" in x for x in out), out)
+        st["on"] = False
         self.reopen()
-        self.apply()
+        self.apply(cut=self.cut(tag="v2.0.2"))      # a clean read of a later tag sends the older tag's line once: a later tag never holds it
         self.assertEqual([x["tag"] for x in self.sent() if x["kind"] == "publish" and x["tag"] == TAG], [TAG])
+        self.assertEqual(self.owed_publish(), [])
 
     def test_an_unwritable_send_gives_one_publish_line_and_one_owed_entry(self):
         self.kvl({"1": row(7)})
@@ -680,12 +683,12 @@ class Decides(Base):
         self.kvl({"1": row(8)})
         self.seed(owed=[{"kind": "publish", "tag": TAG, "blocked": True}], tried={"v9.9.9": ["1"]})
         self.apply()
-        self.assertEqual(self.publish_lines(), 0)
+        self.assertEqual([x for x in self.sent() if x["kind"] == "publish" and x["tag"] == TAG], [])
         self.assertIn(TAG, [x["tag"] for x in self.owed_publish()])      # the tried ticket of another tag is credited to THAT tag only
         self.seed(owed=[{"kind": "publish", "tag": TAG, "blocked": True}], tried={TAG: ["2"]})
         self.reopen()
         self.apply()
-        self.assertEqual(self.publish_lines(), 0)
+        self.assertEqual([x for x in self.sent() if x["kind"] == "publish" and x["tag"] == TAG], [])
 
     def killed_after_the_write(self):
         real = self.guard.write
@@ -725,8 +728,10 @@ class Decides(Base):
         self.assertEqual(self.stages(), {"1": 8})
         with open(self.state) as f:
             st = json.load(f)
-        self.assertEqual((st["tried"], st.get("owed"), st.get("moved")), ({TAG: ["1"]}, None, None))
+        self.assertEqual(st["tried"], {TAG: ["1"]})      # the intent was saved before the write
         self.assertEqual((self.publish_lines(), self.requests()), (0, []))
+        with open(self.state, "w") as f:      # nothing but the intent survived the kill
+            json.dump({"tried": {TAG: ["1"]}}, f)
         for _ in range(3):
             self.reopen()
             self.guard.write = type(self.guard).write.__get__(self.guard)
@@ -776,6 +781,139 @@ class Decides(Base):
             self.reopen()
             self.apply()
         self.assertEqual((self.publish_lines(), self.requests()), (0, []))
+
+    def kinds(self):
+        """every line of the send file as (kind, request kind or None, ticket or None, tag)"""
+        if not os.path.exists(self.send):
+            return []
+        out = []
+        with open(self.send) as f:
+            for y in f:
+                x = json.loads(y)
+                r = x.get("request") or {}
+                out.append((x["kind"], r.get("kind"), r.get("ticket"), x.get("tag")))
+        return out
+
+    def count(self, kind, ticket=None):
+        return sum(1 for k in self.kinds() if k[0] == kind and (ticket is None or k[2] == ticket))
+
+    def kill_at_key(self, key, applied):
+        real = self.guard.write
+
+        async def write(b, k, new, **kw):
+            if k == key:
+                if applied:
+                    await real(b, k, new, **kw)
+                raise KeyboardInterrupt()
+            return await real(b, k, new, **kw)
+        self.guard.write = write
+
+    def test_a_not_applied_move_with_a_lost_reply_and_a_failed_reread_sends_nothing_for_a_row_not_released(self):
+        for variant in ("not in the tag", "at KV stage 3"):
+            for f in (self.state, self.send):
+                if os.path.exists(f):
+                    os.remove(f)
+            kvl = self.kvl({"1": row(7)})
+
+            async def write(b, key, new, **kw):
+                raise TimeoutError("reply lost, nothing written")
+            self.guard.write = write
+            real, calls = kvl.get, []
+
+            def get(t):
+                calls.append(t)
+                if len(calls) >= 3:
+                    raise kv_ledger.NotChecked("NOT CHECKED: read of ticket 1 failed: X")
+                return real(t)
+            with mock.patch.object(kvl, "get", get):
+                self.apply()
+            self.assertEqual(self.stages(), {"1": 7}, variant)
+            if variant == "at KV stage 3":
+                self.bucket.rows["1"] = row(3)
+            for _ in range(2):
+                self.reopen()
+                self.apply(Git(notin=[SHA1]))
+            self.assertEqual(self.kinds(), [], variant)
+
+    def test_a_kill_at_the_second_row_never_repeats_a_line_of_the_first(self):
+        for applied in (False, True):
+            for f in (self.state, self.send):
+                if os.path.exists(f):
+                    os.remove(f)
+            self.kvl({"1": row(7), "2": row(7, sha=SHA2)})
+            self.kill_at_key("2", applied)
+            with self.assertRaises(KeyboardInterrupt):
+                self.apply()
+            for _ in range(3):
+                self.reopen()
+                self.guard.write = type(self.guard).write.__get__(self.guard)
+                self.apply()
+            self.assertEqual(self.stages(), {"1": 8, "2": 8}, applied)
+            self.assertEqual((self.count("publish"), self.count("request", "1"), self.count("request", "2")), (1, 3, 3), applied)
+
+    def test_a_row_moved_but_killed_before_its_requests_and_a_second_kill_still_sends_them_once(self):
+        self.kvl({"1": row(7), "2": row(7, sha=SHA2)})
+        real = rt.append_send
+        state = {"die": True}
+
+        def append(path, items):
+            if state["die"] and isinstance(items, list) and items[0]["kind"] == "request":
+                state["die"] = False
+                raise KeyboardInterrupt()
+            return real(path, items)
+        with mock.patch.object(rt, "append_send", append):
+            with self.assertRaises(KeyboardInterrupt):
+                self.apply()
+        self.assertEqual(self.stages(), {"1": 8, "2": 7})
+        self.reopen()
+        self.kill_at_key("2", False)
+        with self.assertRaises(KeyboardInterrupt):
+            self.apply()
+        for _ in range(2):
+            self.reopen()
+            self.guard.write = type(self.guard).write.__get__(self.guard)
+            self.apply()
+        self.assertEqual((self.count("publish"), self.count("request", "1"), self.count("request", "2")), (1, 3, 3))
+
+    def test_published_with_a_macos_failure_files_the_tech_debt_row_once_and_holds_nothing(self):
+        self.kvl({"1": row(8)})
+        self.seed(tried={TAG: ["1"]})
+        cut = self.cut(published=True, macos="fail")
+        rcs = []
+        for _ in range(3):
+            self.reopen()
+            rcs.append(self.apply(cut=cut)[0])
+        self.assertEqual(rcs, [0, 0, 0])
+        self.assertEqual((self.count("publish"), self.count("filing"), self.count("request", "1")), (0, 1, 3))
+        with open(self.state) as f:
+            self.assertEqual(json.load(f)["owed"], [])
+
+    def test_a_later_tag_never_holds_the_old_tags_lines_after_a_kill_or_an_unwritable_send(self):
+        self.kvl({"1": row(7)})
+        self.kill_at_key("1", True)
+        with self.assertRaises(KeyboardInterrupt):
+            self.apply()
+        rcs = []
+        for _ in range(2):
+            self.reopen()
+            self.guard.write = type(self.guard).write.__get__(self.guard)
+            rcs.append(self.apply(cut=self.cut(tag="v2.0.2"))[0])
+        self.assertLessEqual(max(rcs), 1)      # 1 = the later cut has no row of its own at Merged; 2 would be a held line
+        self.assertEqual([(self.count("publish"), self.count("request", "1"))], [(1, 3)])
+        self.assertEqual({k[3] for k in self.kinds() if k[0] == "publish"}, {TAG})
+        with open(self.state) as f:
+            self.assertEqual(json.load(f)["owed"], [])
+        for f in (self.state, self.send):
+            os.remove(f)
+        self.kvl({"1": row(7)})
+        with mock.patch.object(rt, "append_send", mock.Mock(side_effect=OSError("disk"))):
+            self.apply()
+        for _ in range(2):
+            self.reopen()
+            self.apply(cut=self.cut(tag="v2.0.2"))
+        self.assertEqual((self.count("publish"), self.count("request", "1")), (1, 3))
+        with open(self.state) as f:
+            self.assertEqual(json.load(f)["owed"], [])
 
     def test_move_with_if_rev_refuses_a_changed_revision(self):
         kvl = self.kvl({"1": row(7)})
