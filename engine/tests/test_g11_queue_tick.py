@@ -298,7 +298,7 @@ class Tick(unittest.TestCase):
         bad = {
             "incomplete": self.store(complete=False),
             "len != count": self.store(self.store()["comments"][:3]),
-            "stale fetched_at": self.store(fetched_at=self.T0),
+            "stale fetched_at": self.store(fetched_at=self.T0 - 0.5),
             "older fetched_at": self.store(fetched_at=self.T0 - 1),
             "no fetched_at": {k: v for k, v in self.store().items() if k != "fetched_at"},
             "missing": None,
@@ -314,6 +314,48 @@ class Tick(unittest.TestCase):
         rep, fake, calls = self.tick4(self.store(), reply=dict(self.reply4(), detail=dict(self.reply4()["detail"], store=None)))
         self.assertIn("names no store", rep["lines"][0])
         self.assertEqual(calls, [])
+
+    SIGNERS = {
+        "pm": lambda **k: cm("pm-p", "CHANGES", **k),
+        "owner": lambda **k: cm("owner-o", "CHANGES", **k),
+        "shared login": lambda **k: cm("owner-o", "CHANGES", login="insyncalan", **k),
+        "[bot] name": lambda **k: cm("ci-helper[bot]", "CHANGES", **k),
+        "no name": lambda **k: cm("x", "CHANGES", line="READ 7 %s CHANGES" % HEAD[:8], **k),
+    }
+
+    def test_any_newer_changes_comment_blocks_the_label_whoever_signs_it(self):
+        """17:59 ruling: ANY CHANGES blocks (PM, owner, shared login, [bot] name, no name)."""
+        for name, mk in self.SIGNERS.items():
+            fake = Fake(comments={7: [dict(mk(at=AT + 10), id=41)]})
+            rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
+            self.assertRegex(rep["lines"][0], r"not_ready (a newer CHANGES comment \(id 41\) after the record APPROVE|READ CHANGES by pm-p)", name)      # the PM is a normal reader: the gate itself already fails
+            self.assertEqual(fake.labels(), [], name)
+            fake = Fake(comments={7: [dict(mk(at=AT - 10), id=41)]})      # older than the record APPROVE: no block
+            self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 1, name)
+            fake = Fake(comments={7: [mk(at=AT + 10)]})      # dry run blocks too
+            self.assertIn("not_ready", self.go({"1": row(owner="owner-o")}, fake)[0]["lines"][0], name)
+
+    def test_a_newer_changes_comment_in_the_full_store_list_also_blocks(self):
+        for name, mk in self.SIGNERS.items():
+            cs = self.store()["comments"]
+            c = mk(at=AT + 50)
+            if isinstance(c["user"], dict):
+                c["user"] = c["user"]["login"]
+            c["id"] = 3
+            cs[3] = c      # not among the last 3 the reply names
+            rep, fake, calls = self.tick4(self.store(cs))
+            self.assertEqual(calls, [self.KEY], name)
+            self.assertRegex(rep["lines"][0], r"not_ready (a newer CHANGES comment \(id 3\) after the record APPROVE|READ CHANGES by pm-p)", name)
+            self.assertEqual(fake.labels(), [], name)
+
+    def test_fetched_at_in_the_request_second_passes_and_one_second_earlier_is_refused(self):
+        calls = []
+        for v, n in ((1000, 1), ("1000", 1), (999, 0), ("999", 0)):
+            fake = Fake(comments_reply=self.reply4())
+            rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True, store_get=lambda k, v=v: self.store(fetched_at=v), clock=lambda: 1000.7)
+            self.assertEqual(len(fake.labels()), n, v)
+            if not n:
+                self.assertIn("the store is older than the request (fetched_at %s)" % v, rep["lines"][0])
 
     def test_fetched_at_as_iso_text_is_read(self):
         import datetime as _d
