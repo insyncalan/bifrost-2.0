@@ -1,0 +1,363 @@
+"""Row 1890 piece A (goal G11): the cut runner tools/cut_run.py and its install doc. Nothing here runs the real cut, calls GitHub or sends a message: the cut command, the Dum-E reader and the message sender are fakes."""
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, "..", "..")
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import cut_run  # noqa: E402
+import daily_cut  # noqa: E402
+
+DOC = os.path.join(ROOT, "docs", "cut-run-install.md")
+CUT_TXT = "DAILY CUT (cut possible) last release v1.3.4 (abc12345) | 3 merged PRs since v1.3.4; 2 user-visible: #7, #9 | would cut v1.3.5: branch release-v1.3.5 and tag v1.3.5-rc1 on deadbeef | dry run: nothing created."
+SKIP_TXT = "DAILY CUT (no cut) last release v1.3.4 (abc12345) | 2 merged PRs since v1.3.4; 0 user-visible:  | 0 user-visible, below this run's minimum 1: no cut now."
+DUBAI = datetime.timezone(datetime.timedelta(hours=4))
+NOW = datetime.datetime(2026, 12, 2, 0, 0, 7, tzinfo=DUBAI)
+FORBIDDEN = ("deadline", "by midnight", "finish by", "must end")
+
+
+def run_of(rc, text):
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        return rc, text + "\n"
+    run.calls = calls
+    return run
+
+
+class Clock:
+    """a fake clock and sleep: sleep(n) moves the clock n seconds, no real waiting"""
+    def __init__(self):
+        self.t, self.sleeps = 0.0, []
+
+    def now(self):
+        return self.t
+
+    def sleep(self, n):
+        self.sleeps.append(n)
+        self.t += n
+
+
+class SeqReader:
+    """a Dum-E reader that answers read k with the k-th list of runs (the last one repeats)"""
+    def __init__(self, seq):
+        self.seq, self.calls = seq, []
+
+    def read(self, op, target, payload):
+        self.calls.append((op, target, payload))
+        return {"runs": self.seq[min(len(self.calls) - 1, len(self.seq) - 1)]}
+
+
+class Reader:
+    """a Dum-E reader that answers run.list from a list of runs, or fails"""
+    def __init__(self, runs=None, fail=False):
+        self.runs, self.fail, self.calls = runs, fail, []
+
+    def read(self, op, target, payload):
+        self.calls.append((op, target, payload))
+        if self.fail:
+            raise daily_cut.ReadFailed(op, {"status": "error"})
+        return {"runs": self.runs or []}
+
+
+def read_gates_of(reader):
+    return cut_run.read_gates(reader, "v1.3.5")
+
+
+def wf(name, conclusion="success", status="completed", at="2026-12-02T00:10:00Z"):
+    return {"name": name, "conclusion": conclusion, "status": status, "created_at": at}
+
+
+class Schedule(unittest.TestCase):
+    def test_install_doc_lines_name_0800_and_2000_utc_and_no_deadline_words(self):
+        with open(DOC) as f:
+            doc = f.read()
+        lines = [x.strip() for x in doc.splitlines() if "cut_run.py" in x and x.strip().startswith("0 ")]
+        self.assertEqual(len(lines), 1, "exactly one cron line")
+        self.assertEqual(lines[0].split()[:5], ["0", "8,20", "*", "*", "*"])       # 08:00 and 20:00 UTC = 12:00 and 00:00 Dubai
+        self.assertNotIn("flock", lines[0])                                          # the runner takes the lock itself
+        self.assertIn("--min 1", lines[0])
+        for need in ("00:00 and 12:00 Dubai", "20:00 and 08:00 UTC", "NOT CHECKED", "Step 1: check the tower timezone", "Exactly 1 cut line", "takes as long as it takes"):
+            self.assertIn(need, doc)
+        self.assertLess(doc.index("Step 1"), doc.index("Step 2"))
+        with open(os.path.join(ROOT, "tools", "cut_run.py")) as f:
+            code = f.read()
+        for text in (doc, code):
+            for w in FORBIDDEN:
+                self.assertNotIn(w, text.lower())
+
+
+class Runner(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.state = self.d.name
+        self.addCleanup(self.d.cleanup)
+        self.lines = []
+        self.clock = Clock()
+        self.real_alert = daily_cut.alert_jarvis
+
+        def no_real(*a, **k):
+            raise AssertionError("real alert in a test")
+        p = mock.patch.object(daily_cut, "alert_jarvis", no_real)       # a missing alert= can never message anyone
+        p.start()
+        self.addCleanup(p.stop)
+
+    def go(self, text=CUT_TXT, rc=0, reader=None, alert=None, extra=()):
+        run = run_of(rc, text)
+        alerts = []
+        rc_out = cut_run.main(["--state", self.state, "--macos-workflow", "macOS smoke", *extra], run=run, reader=reader or Reader([wf("Tests"), wf("macOS smoke")]),
+                              alert=alert or (lambda why: alerts.append(why) or {"status": "sent"}), now=NOW, out=self.lines.append,
+                              sleep=self.clock.sleep, clock=self.clock.now)
+        return rc_out, run, alerts
+
+    def touch(self, name, text="x"):
+        with open(os.path.join(self.state, name), "w") as f:
+            f.write(text)
+
+    def test_apply_flag_only_with_the_apply_file(self):
+        _, run, _ = self.go()
+        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--min", "1"])
+        self.assertNotIn("--apply", run.calls[0])
+        self.touch("cut.apply")
+        _, run, _ = self.go()
+        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--apply", "--min", "1"])
+        self.touch("cut.version", "1.5.0\n")
+        _, run, _ = self.go()
+        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--apply", "--min", "1", "--version", "1.5.0"])
+        os.remove(os.path.join(self.state, "cut.apply"))
+        _, run, _ = self.go()
+        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--min", "1", "--version", "1.5.0"])
+        self.assertTrue(self.lines[0].startswith("CUT RUN dry:"))
+        self.assertTrue(os.path.isfile(cut_run.DAILY_CUT))
+
+    def test_cut_text_becomes_the_cut_file_and_not_checked_text_gives_no_cut(self):
+        self.touch("cut.apply")                                          # the cut file is written only with cut.apply
+        rc, _, alerts = self.go(reader=Reader([wf("Tests"), wf("macOS smoke", "failure"), wf("Scan", "failure")]))
+        path = os.path.join(self.state, "cut.json")
+        with open(path) as f:
+            cut = json.load(f)
+        self.assertEqual(cut, {"tag": "v1.3.5", "ubuntu": "pass", "macos": "fail", "published": False, "actor": "cut-run", "when": "2026-12-02T00:00:07+04:00"})
+        self.assertEqual((rc, alerts), (0, []))
+        import release_tick
+        self.assertEqual(release_tick.read_cut(path), (cut, None))      # the cut tick reads the file as written
+        self.assertEqual(self.lines[-1], CUT_TXT)                        # the cut text is the last line printed
+        # a gate that is not read is never final: no new cut file, rc 2 (the older file stays)
+        os.remove(path)
+        rc, _, alerts = self.go(reader=Reader(fail=True))
+        self.assertEqual((os.path.exists(path), rc), (False, 2))
+        got_ub = read_gates_of(Reader(fail=True))
+        self.assertEqual((got_ub["ubuntu"], got_ub["macos"]), (None, "not run"))
+        # the gate runs are read from the branch the cut creates
+        r = Reader([wf("Tests")])
+        self.go(reader=r)
+        self.assertEqual(r.calls[0][0], "run.list")
+        self.assertEqual(r.calls[0][2]["branch"], "release-v1.3.5")
+        # texts that are not a cut: no file, the old one stays, rc 1
+        with open(path) as f:
+            before = f.read()
+        for bad in ("DAILY CUT (no cut) last release unknown | NOT CHECKED: release.list is not complete", "DAILY CUT (no cut) NO GREEN COMMIT in the newest 60 commits",
+                    CUT_TXT.replace("dry run: nothing created.", "NOT DONE: the Dum-E switch for daily_cut is off"), CUT_TXT + " REPORT ONLY", "garbage"):
+            if os.path.exists(path):
+                os.remove(path)
+            rc, _, alerts = self.go(text=bad)
+            self.assertFalse(os.path.exists(path), bad)
+            self.assertEqual((rc, len(alerts)), (1, 1), bad)
+        with open(path, "w") as f:
+            f.write(before)
+        self.go(text="DAILY CUT (no cut) NO GREEN COMMIT")
+        with open(path) as f:
+            self.assertEqual(f.read(), before)
+        # a skip is no cut and no alert
+        os.remove(path)
+        rc, _, alerts = self.go(text=SKIP_TXT)
+        self.assertEqual((rc, alerts, os.path.exists(path)), (0, [], True))              # a skip is written as {skipped: true}
+        with open(path) as f:
+            self.assertEqual(json.load(f)["skipped"], True)
+
+    def test_a_failed_cut_alerts_once(self):
+        rc, _, alerts = self.go(rc=3, text="Traceback")
+        self.assertEqual((rc, len(alerts)), (1, 1))
+        self.assertIn("exited 3", alerts[0])
+        self.assertIn("alert=sent", self.lines[0])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json")))
+        rc, _, alerts = self.go(text="no cut line at all")                # rc 0 but no DAILY CUT line: also a failure
+        self.assertEqual((rc, len(alerts)), (1, 1))
+        # the real notifier of daily_cut: two failed runs the same day send one message
+        sent = []
+
+        def sub(argv, **k):
+            sent.append(argv)
+            return mock.Mock(returncode=0)
+        with mock.patch.object(daily_cut, "alert_jarvis", self.real_alert), mock.patch.object(daily_cut, "STATE", self.state), mock.patch.object(daily_cut.os.path, "exists", return_value=True), \
+                mock.patch.object(daily_cut.subprocess, "run", side_effect=sub):
+            for text in ("DAILY CUT (no cut) NOT CHECKED: one", "DAILY CUT (no cut) NO GREEN COMMIT: two"):
+                run = run_of(0, text)
+                with mock.patch.object(cut_run.os.path, "exists", side_effect=lambda p: False if p.endswith(("cut.apply",)) else True):
+                    self.assertEqual(cut_run.main(["--state", self.state], run=run, reader=Reader(), now=NOW, out=self.lines.append), 1)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("alert=", self.lines[-2])
+        # an alert that cannot be sent is said in the run line, never raised
+        def boom(why):
+            raise RuntimeError("down")
+        rc, _, _ = self.go(text="DAILY CUT (no cut) NOT CHECKED", alert=boom)
+        self.assertEqual(rc, 1)
+        self.assertIn("alert=failed (RuntimeError)", self.lines[-2])
+
+    def test_cron_line_runs_python3_explicitly_and_the_file_is_executable_in_git(self):
+        line = cut_run.cron_line("/r", "/s", "/l")
+        self.assertIn("python3 /r/tools/cut_run.py", line)
+        self.assertNotIn("flock", line)
+        self.assertTrue(line.split(" * * * ")[1].startswith("python3 /r/tools/cut_run.py"))
+        out = []
+        cut_run.main(["--print-cron", "--repo", "/r", "--state", "/s", "--logs", "/l"], out=out.append)
+        self.assertEqual(out, [line])
+        repo = os.path.abspath(ROOT)
+        ls = subprocess.run(["git", "ls-files", "-s", "tools/cut_run.py"], cwd=repo, capture_output=True, text=True).stdout
+        self.assertTrue(ls.startswith("100755 "), ls)
+        with open(os.path.join(ROOT, "tools", "cut_run.py")) as f:
+            self.assertEqual(f.readline().strip(), "#!/usr/bin/env python3")
+        with open(DOC) as f:
+            doc = f.read()
+        self.assertIn(cut_run.cron_line("<REPO>", "<STATE>", "<LOGS>"), doc)      # the doc line is what print-cron prints
+
+    def test_gates_are_reread_until_final(self):
+        self.touch("cut.apply")
+        pend = [wf("Tests", status="in_progress", conclusion=None), wf("macOS smoke")]
+        done = [wf("Tests"), wf("macOS smoke")]
+        r = SeqReader([pend, pend, done])
+        rc, _, alerts = self.go(reader=r)
+        self.assertEqual((rc, len(r.calls), self.clock.sleeps), (0, 3, [300, 300]))
+        with open(os.path.join(self.state, "cut.json")) as f:
+            self.assertEqual(json.load(f)["ubuntu"], "pass")
+        # a macOS run still going is waited for too
+        os.remove(os.path.join(self.state, "cut.json"))
+        r = SeqReader([[wf("Tests"), wf("macOS smoke", status="queued", conclusion=None)], done])
+        self.go(reader=r)
+        self.assertEqual(len(r.calls), 2)
+
+    def test_gates_pending_forever_give_no_cut_file_and_rc_2(self):
+        self.touch("cut.apply")
+        pend = [wf("Tests", status="queued", conclusion=None)]
+        r = SeqReader([pend])
+        rc, _, alerts = self.go(reader=r, extra=("--poll", "100", "--wait", "450"))
+        self.assertEqual(rc, 2)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json")))
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("NOT DONE", alerts[0])
+        self.assertEqual(len(r.calls), 5)                                  # reads at 0, 100, 200, 300, 400 seconds
+        self.assertLessEqual(self.clock.t, 450)
+        self.assertIn("state=not_checked", self.lines[0])
+
+    def test_dry_run_writes_nothing_and_apply_writes_atomically(self):
+        rc, _, alerts = self.go()
+        self.assertEqual((rc, alerts), (0, []))
+        self.assertEqual(sorted(os.listdir(self.state)), [cut_run.LOCK_NAME])   # lock and start marker only: no cut.json, no tmp file
+        shown = [x for x in self.lines if x.startswith("WOULD WRITE ")]
+        self.assertEqual(len(shown), 1)
+        self.assertEqual(json.loads(shown[0].split(": ", 1)[1])["tag"], "v1.3.5")
+        self.assertEqual(self.lines[-1], CUT_TXT)
+        self.touch("cut.apply")
+        with mock.patch.object(cut_run.os, "replace", wraps=os.replace) as rep:
+            self.go()
+        self.assertEqual(rep.call_count, 1)
+        self.assertTrue(rep.call_args[0][0].endswith(".tmp"))
+        self.assertTrue(os.path.isfile(os.path.join(self.state, "cut.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json.tmp")))
+
+    def test_install_doc_is_utc_safe_and_says_do_not_install_both(self):
+        with open(DOC) as f:
+            doc = f.read()
+        self.assertIn("named exactly `Tests`", doc)
+        self.assertIn("until `--macos-workflow` names one", doc)
+        for need in ("Do not install both", "daily_cut", "crontab -l | grep -E 'daily_cut|cut_run'", "Asia/Dubai", "env -u TZ date +%z", "must never both be active"):
+            self.assertIn(need, doc)
+        self.assertNotIn("date +%Z", doc)
+        self.assertNotIn("+04", doc)
+        self.assertNotIn("flock -n", doc)
+
+    def test_macos_never_blocks_the_cut(self):
+        self.touch("cut.apply")
+        ub = wf("Tests")
+        mq = wf("macOS smoke", status="queued", conclusion=None)
+        r = SeqReader([[ub, mq]])
+        rc, _, alerts = self.go(reader=r, extra=("--poll", "100", "--wait", "450"))
+        self.assertEqual((rc, alerts), (0, []))
+        with open(os.path.join(self.state, "cut.json")) as f:
+            got = json.load(f)
+        self.assertEqual((got["ubuntu"], got["macos"]), ("pass", "not run"))
+        self.assertEqual(len(r.calls), 5)                                  # both gates reread to the end of the wait
+        self.assertIn("recorded not run", self.lines[0])
+        os.remove(os.path.join(self.state, "cut.json"))
+        r = SeqReader([[ub, mq], [ub, mq], [ub, wf("macOS smoke")]])      # macOS final inside the wait: its result is used
+        self.go(reader=r)
+        with open(os.path.join(self.state, "cut.json")) as f:
+            self.assertEqual(json.load(f)["macos"], "pass")
+        self.assertEqual(len(r.calls), 3)
+
+    def test_the_gate_is_the_exact_ubuntu_workflow(self):
+        t1, t2 = "2026-12-02T00:10:00Z", "2026-12-02T00:20:00Z"
+        g = cut_run.read_gates(Reader([wf("Tests", "failure", at=t1), wf("Lint (ubuntu)", "success", at=t2), wf("Scan", "success", at=t2)]), "v1.3.5")
+        self.assertEqual(g["ubuntu"], "fail")
+        g = cut_run.read_gates(Reader([wf("Ubuntu gate", "success"), wf("Tests (ubuntu)", "success")]), "v1.3.5")       # another name never counts
+        self.assertIsNone(g["ubuntu"])
+        g = cut_run.read_gates(Reader([wf("Tests"), wf("macOS smoke")]), "v1.3.5")                                     # no macOS workflow named: not run
+        self.assertEqual(g["macos"], "not run")
+        g = cut_run.read_gates(Reader([wf("Tests"), wf("macOS smoke", "failure")]), "v1.3.5", macos_workflow="macOS smoke")
+        self.assertEqual(g["macos"], "fail")
+        g = cut_run.read_gates(Reader([wf("Tests", "failure", at=t1), wf("Tests", "success", at=t2)]), "v1.3.5")
+        self.assertEqual(g["ubuntu"], "pass")
+        g = cut_run.read_gates(Reader([wf("Lint (ubuntu)", "success")]), "v1.3.5")          # no gate run read: never a pass
+        self.assertIsNone(g["ubuntu"])
+
+    def test_one_lock_name_and_a_second_start_exits_held_without_reading(self):
+        self.assertNotIn("flock", cut_run.cron_line("/r", "/s", "/l"))
+        self.assertEqual(cut_run.LOCK_NAME, "daily_cut.lock")
+        first = cut_run.take_lock(self.state)
+        self.assertIsNotNone(first)
+        self.addCleanup(first.close)
+        r = Reader([wf("Tests")])
+        run = run_of(0, CUT_TXT)
+        rc = cut_run.main(["--state", self.state], run=run, reader=r, now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now)
+        self.assertEqual((rc, r.calls, run.calls), (0, [], []))
+        self.assertTrue(self.lines[0].startswith("CUT RUN held"))
+
+    def test_the_printed_cron_command_cuts(self):
+        import shlex
+        out = []
+        cut_run.main(["--print-cron", "--repo", "/r", "--state", self.state, "--logs", "/l"], out=out.append)
+        line = out[0]
+        self.assertNotIn("flock", line)                                       # a second lock on the same file made every start find it held
+        cmd = shlex.split(line.split(" * * * ", 1)[1].split(" >> ")[0])
+        self.assertEqual(cmd[:2], ["python3", "/r/tools/cut_run.py"])
+        args = ["--state", self.state] + cmd[2:]                              # the command form of the line, run with fakes
+        self.touch("cut.apply")
+        run = run_of(0, CUT_TXT)
+        rc = cut_run.main(args, run=run, reader=Reader([wf("Tests")]), now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(run.calls), 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.state, "cut.json")))
+        self.assertFalse(any(x.startswith("CUT RUN held") for x in self.lines))
+
+    def test_a_skipped_slot_is_written_atomically_only_with_apply(self):
+        rc, _, alerts = self.go(text=SKIP_TXT)
+        self.assertEqual((rc, alerts, os.path.exists(os.path.join(self.state, "cut.json"))), (0, [], False))
+        self.touch("cut.apply")
+        with mock.patch.object(cut_run.os, "replace", wraps=os.replace) as rep:
+            rc, _, alerts = self.go(text=SKIP_TXT)
+        self.assertEqual((rc, alerts, rep.call_count), (0, [], 1))
+        with open(os.path.join(self.state, "cut.json")) as f:
+            self.assertEqual(json.load(f), {"skipped": True, "published": False, "actor": "cut-run", "when": "2026-12-02T00:00:07+04:00"})
+        import release_tick
+        self.assertEqual(release_tick.read_cut(os.path.join(self.state, "cut.json"))[1], None)
+
+
+if __name__ == "__main__":
+    unittest.main()
