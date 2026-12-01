@@ -91,11 +91,12 @@ def _drive(items, live, write, done):
             continue                                                  # written already: 0 writes
         if live is True:
             try:
-                write(env)
+                out = write(env)
             except Exception as e:                                    # not added to done: the next sweep takes it again
                 rep["not_checked"].append({"ticket": ticket, "why": "the event was not written: %s: %s" % (type(e).__name__, e)})
                 continue
-            rep["writes"] += 1
+            if not (isinstance(out, dict) and out.get("applied") is False):       # a writer that says applied=False (the KV row is merged already) wrote nothing
+                rep["writes"] += 1
         seen.add(key)
         rep["events"].append(env)
         rep["checked"].append(key)
@@ -193,7 +194,7 @@ def drive_external_merges(rows, facts_of, stage_of, live=False, write=None, done
 
 
 def ledger_writer(con, now=1):
-    """The live writer: one ledger.submit; a rejected envelope raises, so it is listed as not checked and retried (not in done)."""
+    """TEST ONLY since the KV order (Alan via Wanda 14:21, no shadow): no live path and not drift_daily --apply calls it; the live writer is kv_writer. One ledger.submit; a rejected envelope raises, so it is listed as not checked and retried (not in done)."""
     def write(env):
         out = ledger.submit(con, env, now)
         if out["status"] == "rejected":
@@ -207,6 +208,81 @@ def ledger_stage_of(con):
         r = con.execute("SELECT stage, sub_state FROM ticket_state WHERE ticket = ?", (str(ticket),)).fetchone()
         return "none" if r is None else "4R" if r["sub_state"] == "Rework" else str(r["stage"])
     return stage
+
+
+# ---- the KV writer (Alan via Wanda 14:21: NO SHADOW, a merge is written to the KV, not to sqlite)
+
+MERGE_STEP = "merged"      # engine 5; plan_move writes KV 7 on a numbering-1 row and refuses a numbering-2 row (row 1878: waits for the stage 7 gate piece)
+
+
+def merge_allowed(rules, stage, hand):
+    """PURE. True when the transition table has a MERGED row to 5 from engine `stage` (T26 from 4; T27 from 1, 2, 3 only for a hand merge)."""
+    return any(r["event"] == "MERGED" and r["to"] == "5" and str(stage) in r["from"] and (not r["effect"].get("outside_pipeline") or hand) for r in rules["rows"])
+
+
+def _merged_at(ts):
+    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).isoformat().replace("+00:00", "Z") if _int(ts) and ts > 0 else None
+
+
+def kv_plan(row, env, rules):
+    """PURE. (the row to write or None = no-op, [notes]). Raises kv_ledger.NotChecked for a refusal: no row, stage outside the rules, a stage the table cannot take to 5, numbering 2, a pr that is not the row's."""
+    from . import gh_state_writer, kv_ledger
+    t = env["ticket"]
+    st = kv_ledger.row_engine_stage(row, t)[0]
+    if st is None:
+        raise kv_ledger.NotChecked("ticket %s has no row in the KV" % t)
+    if st in (5, 6):
+        return None, []                                           # merged already: idempotent, same PR or not
+    ev = env["event"]
+    if not merge_allowed(rules, st, ev.get("hand_merge") is True):
+        raise kv_ledger.NotChecked("ticket %s: the transition table has no MERGED row from engine stage %s%s" % (t, st, " for a queued merge" if st in (1, 2, 3) else ""))
+    mv = kv_ledger.plan_move(row, t, MERGE_STEP)                  # numbering 2: NotChecked, kept
+    new = mv["new"]
+    facts = ev.get("gh_state_facts") or {"pr": ev.get("pr"), "merged_at": _merged_at(env.get("ts")), "merge_sha": ev.get("sha")}
+    gp = gh_state_writer.plan(new, facts)
+    if gp["refused"]:
+        raise kv_ledger.NotChecked("ticket %s: %s" % (t, "; ".join(gp["notes"])))
+    return (gp["new"] if gp["changed"] else new), gp["notes"]
+
+
+def kv_writer(kvl, by="merge-event", cmd="merge-event", rules=None):
+    """The live writer: ONE compare-and-set write through kvl.guard.write (the row's revision read with kvl.get), the stage move and the gh_state facts in one row. Returns {"applied": bool, "rev", "notes"}; a refusal raises (listed by _drive, retried)."""
+    rules = rules if rules is not None else back_move.load_rules()
+
+    def write(env):
+        got = kvl.get(env["ticket"])
+        row, rev = got if got else (None, None)
+        new, notes = kv_plan(row, env, rules)
+        if new is None:
+            return {"applied": False, "rev": None, "notes": notes}
+        r = kvl._run(kvl.guard.write(kvl.b, str(env["ticket"]), new, by=by, cmd=cmd, mode="update", last=rev, old=row, reason="merge of PR %s (%s)" % (env["event"].get("pr"), env["event"].get("sha")), log_path=kvl.log_path))
+        return {"applied": True, "rev": r, "notes": notes}
+    return write
+
+
+def kv_done(rows):
+    """PURE. {(ticket, merge_sha)} of the KV rows at engine 5/6 with a gh_state.merge_sha: hand it back as `done`."""
+    from . import kv_ledger
+    out = set()
+    for t, r in rows.items():
+        try:
+            st = kv_ledger.row_engine_stage(r, t)[0]
+        except kv_ledger.NotChecked:
+            continue
+        g = r.get("gh_state") if isinstance(r, dict) else None
+        if st in (5, 6) and isinstance(g, dict) and _text(g.get("merge_sha")):
+            out.add((str(t), g["merge_sha"]))
+    return out
+
+
+def kv_merge_tick(kvl, col_events, shadow=False, write=None, facts_of=None):
+    """The live tick call: collector events -> drive_collector_merges with live=True and the KV writer. shadow=True is the test hook only (nothing written). `write` replaces the default kv_writer(kvl) (tests). done = what the KV rows already carry."""
+    done = kv_done(kvl.rows()) if kvl is not None else set()
+    w = write if write is not None else (kv_writer(kvl) if kvl is not None else None)
+    rep = drive_collector_merges(col_events, live=shadow is not True, write=w, done=done, facts_of=facts_of)
+    if kvl is not None and hasattr(kvl, "failed_lines"):
+        rep["not_checked"] = [{"ticket": None, "why": x} for x in kvl.failed_lines()] + rep["not_checked"]
+    return rep
 
 
 # ---- stage 2: read the collector's MERGED event (collector._ev shape), then drive_merge_events
