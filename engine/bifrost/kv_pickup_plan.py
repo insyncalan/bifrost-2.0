@@ -10,6 +10,45 @@ from bifrost import kv_ledger, pickup
 
 NC_READY = "NOT CHECKED: the KV row has no ready_hash"
 NC_HEAD = "NOT CHECKED: the KV row has no entry_head"
+NC_STOP_CLAIM = "NOT CHECKED: stopped: the claim lead was not read or is not one name"
+NC_STOP_FIELD = "NOT CHECKED: stopped: the `stopped` field of the KV row is malformed (needs at, reason, by)"
+
+
+def stop_state(row):
+    """PURE. None when the row has no `stopped` field (or it is null); 'ok' for a well-formed stop (at is a number, reason and by are set); 'bad' for any other present value."""
+    if not isinstance(row, dict) or row.get("stopped") is None:
+        return None
+    s = kv_ledger.stopped_of(row)
+    if s is None or isinstance(s["at"], bool):
+        return "bad"
+    try:
+        int(s["at"])
+    except (TypeError, ValueError, OverflowError):
+        return "bad"
+    return "ok"
+
+
+def claim_lead(owners):
+    """PURE. The one claim lead: the text every entry of `owners` has, when `owners` is a non-empty list of non-blank texts that are all the same text; else None (unread or malformed)."""
+    if isinstance(owners, list) and owners and all(isinstance(o, str) and o.strip() for o in owners) and len(set(owners)) == 1:
+        return owners[0]
+    return None
+
+
+def stopped_gate(row, owners, caller):
+    """PURE. The lead tie of a stopped ticket: None when the row is not stopped, else {"line": the words of the skip line, "allow": True only for the claim lead, "refused": True when the line is a refusal of a lead}.
+    A malformed stop wins over a bad claim; the lead is compared as exactly the same text with `caller`."""
+    st = stop_state(row)
+    if st is None:
+        return None
+    if st == "bad":
+        return {"line": NC_STOP_FIELD, "allow": False, "refused": False}
+    lead = claim_lead(owners)
+    if lead is None:
+        return {"line": NC_STOP_CLAIM, "allow": False, "refused": False}
+    if caller == lead:
+        return {"line": "stopped: claim lead %s" % lead, "allow": True, "refused": False}
+    return {"line": "stopped: only the claim lead %s may re-enter this ticket (caller %s)" % (lead, caller), "allow": False, "refused": True}
 
 
 def row_stage(row):

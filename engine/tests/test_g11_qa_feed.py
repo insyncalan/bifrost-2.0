@@ -322,5 +322,15 @@ class Cli(unittest.TestCase):
         self.assertIn("--gh-facts", out.getvalue())
 
 
+class TheJsxLimitIsGone(unittest.TestCase):
+    """Row 1906 AP5: qa.UI counts jsx now, so the old LIMIT line of qa_feed ('.jsx is not visible UI') must be gone, and no line of the docstring says it."""
+    def test_the_docstring_no_longer_says_jsx_is_not_visible_ui(self):
+        doc = qa_feed.__doc__
+        self.assertNotIn(".jsx` is not visible UI", doc)
+        self.assertNotIn("a separate row adds it", doc)
+        self.assertIn("a fresh reader looked at widths 1400 and 900", doc)      # the other LIMIT line stays
+        self.assertTrue(doc.rstrip().endswith("not checked here."))
+
+
 if __name__ == "__main__":
     unittest.main()
