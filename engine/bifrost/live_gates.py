@@ -16,7 +16,7 @@ GATE_IDS = ("ci_scan", "pointmap", "ci", "read", "merge", "argos")
 STAGES = (2, 3, 4, 5, 6)      # the raw KV stages of the OLD numbering (stage_numbering absent or 1) that have an open PR
 OPEN_ENGINE_STAGES = (2, 3, 4)      # the same rows by ENGINE stage (Build, QA, Ready to Merge); under stage_numbering 2 the raw 5 and 6 are Merged and Released and have no open PR
 MERGE_STATES = ("CLEAN", "DIRTY", "BEHIND", "BLOCKED", "UNKNOWN", "UNSTABLE", "DRAFT", "HAS_HOOKS")   # GitHub's mergeStateStatus values; all but CLEAN, DIRTY and BEHIND read as wait (not mergeable yet, not proven bad); only CLEAN can pass
-RELAY_LOGINS = ("dume", "insyncalan")      # casefolded: the bot accounts that post a READ line for a lead; a comment from one of them counts for the reader named in the line (the owner and the PR author never count, relayed or not)
+RELAY_LOGINS = read_record.RELAY_LOGINS      # casefolded: the bot accounts that relay a person's READ line; a comment from one of them counts for the reader named in the line (the owner and the PR author never count, relayed or not)
 REFRESH_S = 600      # unchanged facts still refresh `at` once the stored one is this old, so a quiet PR stays under the feed's 1800 s limit
 _SHA40 = re.compile(r"\A[0-9a-f]{40}\Z")
 _PASS = ("success",)
@@ -69,6 +69,8 @@ def _last(items, names, now):
 
 def _fold(text):
     """PURE. The form a name is compared in, ONE path: NFKC (a fullwidth letter or parenthesis becomes its plain form), every format character (category Cf) removed, trimmed, casefolded."""
+    if text.isascii():      # the same result as the fold below for ASCII (no composed form, no format character): skips the per-character pass
+        return text.strip().casefold()
     return read_record.fold_text(text).casefold()
 
 
@@ -88,29 +90,40 @@ def _usable(text):
     return not any(t in _NOT_NAMES for t in _cut(text))
 
 
-_SPLIT = re.compile(r",|;|(?<!\S)and(?!\S)")      # the separators of a list written as one text (after the fold, so a fullwidth comma is a comma and AND is and)
+_SEPS = frozenset(",;&/\u3001")      # the separators of a list written as one text (after the fold, so a fullwidth comma is a comma and AND is and)
 
 
 def _pieces(text):
-    """PURE. The folded entries of a text that lists several names with ',' ';' or ' and ': split at those marks OUTSIDE parentheses (a comma inside a role in parentheses does not split), after the fold. An empty piece is dropped."""
-    f, out, depth, cur = _fold(text), [], 0, []
+    """PURE. The folded entries of a text that lists several names with ',' ';' '&' '/' U+3001 or the word 'and' (also right after or before one of those): split at those marks OUTSIDE parentheses (a comma inside a role in parentheses does not split), after the fold. An empty piece is dropped. ONE pass, no regex per character: linear."""
+    f, out, depth, start = _fold(text), [], 0, 0
+    n, stack, matched = len(f), [], set()
+    for j, ch in enumerate(f):      # which '(' has its ')' (an unclosed one never opens a group, so it ends at the next separator)
+        if ch == "(":
+            stack.append(j)
+        elif ch == ")" and stack:
+            matched.add(stack.pop())
+    edge = lambda k: k < 0 or k >= n or f[k].isspace() or f[k] in _SEPS      # the character before / after the word 'and': a start, an end, a space or a separator
     i = 0
-    while i < len(f):
+    while i < n:
         c = f[i]
-        m = _SPLIT.match(f, i) if depth == 0 else None
-        if m:
-            out.append("".join(cur))
-            cur, i = [], m.end()
-            continue
-        depth = depth + 1 if c == "(" else max(depth - 1, 0) if c == ")" else depth
-        cur.append(c)
+        if depth == 0:
+            w = 1 if c in _SEPS else 3 if c == "a" and f.startswith("and", i) and edge(i - 1) and edge(i + 3) else 0
+            if w:
+                out.append(f[start:i])
+                i += w
+                start = i
+                continue
+        if c == "(" and i in matched:
+            depth += 1
+        elif c == ")" and depth:
+            depth -= 1
         i += 1
-    out.append("".join(cur))
+    out.append(f[start:])
     return [p.strip() for p in out if p.strip()]
 
 
 def _names(owner):
-    """-> set of folded names of an owner given as a text, a 'Name (role)' text, a text that lists names ('A, B', 'A and B', 'A; B', 'A, B and C': split after the fold, see _pieces) or a list of those; None when no name can be read. A piece that is not a usable name (_usable: blank, not a text, the NC text, a relay login) gives no name, and neither does a piece with nothing before its '(' (a role alone, '(dume)'); a login or the NC text is never an owner/author name. Each piece gives its folded whole and the folded part before its '('. A '(' never closed keeps the rest of the text in its piece."""
+    """-> set of folded names of an owner given as a text, a 'Name (role)' text, a text that lists names ('A, B', 'A and B', 'A; B', 'A, B and C': split after the fold, see _pieces) or a list of those; None when no name can be read. A piece that is not a usable name (_usable: blank, not a text, the NC text, a relay login) gives no name, and neither does a piece with nothing before its '(' (a role alone, '(dume)'); a login or the NC text is never an owner/author name. Each piece gives its folded whole and the folded part before its '('. A '(' never closed ends at the next separator."""
     out = set()
     for o in (owner if isinstance(owner, (list, tuple)) else [owner]):
         if not isinstance(o, str):
@@ -126,18 +139,40 @@ def _names(owner):
     return out or None
 
 
+def _bad_name(name):
+    """PURE. read_record.signer_kind: 'relay', 'plain' or None."""
+    return read_record.signer_kind(name)
+
+
+def _record_signer(rr):
+    """PURE. None when the stored record's `by` (and its `commenter`, when given) is a plain login that is not a relay login; 'relay' when `by` is a relay login or a relay login with a '[bot]' suffix (compared after the fold, any case); 'plain' when `by` or a given `commenter` is not a plain login (read_record.clean_name)."""
+    by = rr.get("by")
+    k = _bad_name(by)
+    if k:
+        return k
+    if rr.get("commenter") is not None and read_record.clean_name(rr.get("commenter")) is None:
+        return "plain"
+    return None
+
+
 def _read(row, facts, head, stage, now):
     """-> (value, why) of the READ gate. Only reads on the EXACT head decide: the row's read_record (read_record_write.py) and the READ comments in facts.reads are both candidates, the NEWEST BY TIME wins (record `at`, comment created_at; equal time: CHANGES wins). A read of another head never beats a read on this head; with no read on this head at all it gives fail 'stale (head moved)'.
     A comment counts only when (a) its commenter login equals the reader named in the line OR is one of RELAY_LOGINS, (b) neither the named reader nor the commenter is the row owner or the PR author (relayed or not), (c) the named reader is not a repost marker, not a relay login (a bot account is not a person) and has a plain name, (d) its time is readable and not after now; the row must have an owner and the facts a PR author, else no comment counts. A READ line 'READ <PR> <sha8> RETRACTED (Name, ...)' on this head, by that named reader himself or a relay login, at or after his APPROVE (equal time: the retraction wins) cancels that APPROVE; when every read on the head is cancelled the gate is not checked; a CHANGES or a fresh APPROVE after the retraction counts; a retraction on another head is ignored. A read_record whose `at` is not readable cannot be ordered and is not used (alone: not checked). A READ line that does not count = not checked; no READ at all = wait at stage 3/4, else not checked."""
-    on, other, retracted, skipped = [], [], [], 0
+    on, other, retracted, skipped, bad_rr, untimed = [], [], [], 0, None, []
     rr = row.get("read_record")
     if isinstance(rr, dict) and isinstance(rr.get("sha8"), str) and rr.get("sha8") and (rr.get("pr") in (None, "") or str(rr["pr"]) == str(row.get("pr"))):
         if rr["sha8"] != head[:8]:
             other.append((0, False, None, rr["sha8"], "read_record"))
         elif rr.get("verdict") in read_record.VERDICTS:
             at = read_record.at_value(rr.get("at"))
-            if at is None:      # no readable time: the record cannot be ordered against the comments, so it is not used (alone it gives not checked)
+            bad = _record_signer(rr) if rr["verdict"] == "APPROVE" else None      # only an APPROVE is ignored: a CHANGES by anybody still blocks (an ignored CHANGES is the unsafe direction)
+            if bad:
                 skipped += 1
+                bad_rr = bad
+            elif at is None or (rr["verdict"] == "CHANGES" and not 0 < at <= now):      # no readable time: the record cannot be ordered against the comments, so it is not used (alone it gives not checked); a CHANGES with a future, zero or negative time is the same (F2), and it never lets an APPROVE pass
+                skipped += 1
+                if rr["verdict"] == "CHANGES":
+                    untimed.append(str(rr.get("by")))
             else:
                 on.append((at, rr["verdict"] == "CHANGES", rr["verdict"], rr["sha8"], "read_record of %s" % rr.get("by"), _key(rr.get("by"))))
         else:
@@ -161,6 +196,12 @@ def _read(row, facts, head, stage, now):
             continue
         if p["pr"] != str(row.get("pr")):
             continue
+        if p["verdict"] == "CHANGES" and p["sha8"] == head[:8] and (at is None or not 0 < at <= now):      # a CHANGES with no readable (or a future) time can never be ordered: it must not let an APPROVE pass
+            untimed.append(p["by"] or "(no name)")
+        if p["verdict"] == "CHANGES" and at is not None and 0 < at <= now and (_bad_name(p["by"]) or login is None):      # ONE RULE: ANY CHANGES blocks when its named reader or its poster is a relay, [bot] or non-plain name (such a name never counts as an APPROVE)
+            nm = p["by"] or "(no name)"
+            (on if p["sha8"] == head[:8] else other).append((at, True, "CHANGES", p["sha8"], nm, _key(nm)))
+            continue
         by = read_record.clean_name(p["by"])
         ok = by is not None and login is not None and by.casefold() not in read_record.NOT_READERS and by.casefold() not in _NOT_NAMES and bool(owners) and bool(authors) and at is not None and 0 < at <= now
         if ok:
@@ -174,11 +215,15 @@ def _read(row, facts, head, stage, now):
         return NC, "the APPROVE on head %s was retracted by its reader" % head[:8]
     if live:
         at, _, verdict, _, by, _ = max(live, key=lambda x: (x[0], x[1]))     # newest by time; equal time: CHANGES wins
+        if verdict == "APPROVE" and untimed:
+            return NC, "READ CHANGES by %s has no readable time: not checked" % untimed[0]
         return ("pass" if verdict == "APPROVE" else "fail"), "READ %s by %s on head %s" % (verdict, by, head[:8])
     if other:
         return "fail", "stale (head moved): the newest READ is on head %s, the head is %s" % (max(other, key=lambda x: x[0])[3], head[:8])
     if not isinstance(reads, list) and not skipped:
         return NC, "no usable read_record on the row and no READ comments given"
+    if bad_rr:
+        return NC, ("read_record by %s (a relay login) does not count" if bad_rr == "relay" else "read_record by %s is not a plain login: does not count") % rr.get("by")
     if skipped:
         return NC, "%d READ line(s) or record not counted (reader is the owner or the PR author, commenter is neither the named reader nor a relay account, a missing owner or PR author, or a time not readable)" % skipped
     if stage in (3, 4):
