@@ -552,6 +552,81 @@ class Decides(Base):
         self.apply()
         self.assertEqual([x["kind"] for x in self.sent()], ["publish"])
 
+    def publish_lines(self):
+        if not os.path.exists(self.send):
+            return 0
+        with open(self.send) as f:
+            return sum(1 for y in f if json.loads(y)["kind"] == "publish")
+
+    def seed(self, **kw):
+        with open(self.state, "w") as f:
+            json.dump({"done": [], "moved": [], "decided": [], **kw}, f)
+
+    def test_a_changed_sha_that_is_not_in_the_tag_releases_nothing_and_asks_no_publish(self):
+        kvl = self.kvl({"1": row(7)})
+        real = kvl.get
+
+        def get(t):
+            r = real(t)
+            return {**r[0], "gh_state": {"merge_sha": SHA3}}, r[1]
+        with mock.patch.object(kvl, "get", get):
+            self.apply()
+        self.assertEqual((self.guard.writes, self.publish_lines()), ([], 0))
+        self.bucket.rows["1"] = row(7, sha=SHA3)
+        self.reopen()
+        rc, out, err = self.apply(Git(notin=[SHA3]))
+        self.assertEqual((self.stages(), self.publish_lines()), ({"1": 7}, 0))
+        self.reopen()
+        self.apply(Git(notin=[SHA3]))
+        self.assertEqual(self.publish_lines(), 0)
+
+    def test_a_row_that_left_merged_alone_asks_no_publish_and_a_rerun_does_not_either(self):
+        kvl = self.kvl({"1": row(7)})
+        with mock.patch.object(kvl, "get", lambda t: ({"stage": 3}, 9)):
+            self.apply()
+        self.bucket.rows["1"] = row(8)      # left Merged by someone else
+        for _ in range(2):
+            self.reopen()
+            rc, out, err = self.apply()
+            self.assertEqual((self.publish_lines(), self.guard.writes), (0, []))
+
+    def test_publish_needs_a_ticket_released_by_this_tool_for_the_tag(self):
+        self.kvl({"1": row(8)})
+        self.seed(owed=[{"kind": "publish", "tag": TAG}])
+        rc, out, err = self.apply()
+        self.assertEqual(self.publish_lines(), 0)
+        self.assertEqual(rc, 2)
+        self.assertTrue(any("no ticket of tag %s released: publish not asked" % TAG in x for x in out), out)
+        self.assertEqual(len(self.owed_publish()), 1)
+        self.seed(owed=[{"kind": "publish", "tag": TAG}], released_tags={TAG: ["1"]})
+        self.reopen()
+        self.apply()
+        self.assertEqual(self.publish_lines(), 1)
+        self.assertEqual(self.owed_publish(), [])
+        with open(self.state) as f:
+            self.assertEqual(json.load(f)["released_tags"], {TAG: ["1"]})
+
+    def test_two_identical_owed_entries_send_one_line(self):
+        self.kvl({"1": row(8)})
+        self.seed(owed=[{"kind": "publish", "tag": TAG}, {"kind": "publish", "tag": TAG, "blocked": True}, {"kind": "publish", "tag": TAG}], released_tags={TAG: ["1"]})
+        self.apply()
+        self.assertEqual(self.publish_lines(), 1)
+        self.assertEqual(self.owed_publish(), [])
+
+    def test_an_unwritable_send_then_a_fixed_one_gives_exactly_one_publish_line(self):
+        self.kvl({"1": row(7)})
+        self.seed(owed=[{"kind": "publish", "tag": TAG, "blocked": True}, {"kind": "publish", "tag": TAG}])
+        with mock.patch.object(rt, "append_send", mock.Mock(side_effect=OSError("disk"))):
+            self.apply()
+        self.assertEqual(len(self.owed_publish()), 1)
+        self.reopen()
+        self.apply()
+        self.assertEqual(self.publish_lines(), 1)
+        self.assertEqual(self.owed_publish(), [])
+        self.reopen()
+        self.apply()
+        self.assertEqual(self.publish_lines(), 1)
+
     def test_move_with_if_rev_refuses_a_changed_revision(self):
         kvl = self.kvl({"1": row(7)})
         with self.assertRaises(kv_ledger.NotChecked):
