@@ -1,11 +1,13 @@
 """ledger_pr_read.py + ledger_cmds_setpr_live.patch: setpr reads the PR live through Dum-E. A fake Dum-E runner with the output shapes read on the tower 01-12; no NATS, no GitHub, nothing written.
-The Setpr class applies the patch to the live ~/wo/ledger_cmds.py (or LEDGER_CMDS_BASE=FILE, same sha256) and is SKIPPED where that file is not present: the live file is not kept in this repo."""
+The Setpr class (and test_setpr_23_11.py) applies the patch to the live ~/wo/ledger_cmds.py (or LEDGER_CMDS_BASE=FILE, same sha256), or uses that file as it is once patched (the tower
+after apply). It is SKIPPED where neither file is present: the live file is not kept in this repo."""
 import asyncio, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, unittest
-HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); sys.path.append(os.path.dirname(HERE))   # the parent is ~/wo on the tower
 import ledger_pr_read as R
 PATCH = os.path.join(HERE, "ledger_cmds_setpr_live.patch"); REF = os.path.join(HERE, "..", "tower-ref")
 BASE = os.environ.get("LEDGER_CMDS_BASE") or os.path.expanduser("~/wo/ledger_cmds.py")
 BASE_SHA = "3c33a2db74b40d7b99476c2d6977aebaa915e1797a20315135c94e1477940570"
+PATCHED_SHA = "33d528db38f2f112feb3c008bccf609e1b30cf6e0c79a09e6e5ca2e00181ee44"
 BF, CLARK = "insyncalan/bifrost-2.0", "insyncalan/clark"; MERGED = "2026-12-01T16:07:14Z"
 class FakeDume:
     """prs {(repo, n): dict(title, body, merged_at, state)}; `edit` changes a result before it is printed, `edit_doc` a stored body"""
@@ -64,17 +66,25 @@ class KV:
     async def get(self, k): return type("E", (), dict(value=json.dumps(self.row).encode(), revision=1))()
     async def update(self, k, data, last=None): self.row = json.loads(data); self.writes += 1; return 2
     async def close(self): pass
-HAVE = os.path.isfile(BASE) and hashlib.sha256(open(BASE, "rb").read()).hexdigest() == BASE_SHA and shutil.which("patch")
-@unittest.skipUnless(HAVE, "the live ledger_cmds.py (sha256 %s) or the patch binary is not here: set LEDGER_CMDS_BASE" % BASE_SHA[:12])
+SHA = hashlib.sha256(open(BASE, "rb").read()).hexdigest() if os.path.isfile(BASE) else None
+HAVE = SHA == PATCHED_SHA or bool(SHA == BASE_SHA and shutil.which("patch"))
+SKIP = "no live ledger_cmds.py (sha256 %s, or %s once patched) or no patch binary: set LEDGER_CMDS_BASE" % (BASE_SHA[:12], PATCHED_SHA[:12])
+def applied():
+    """the patched ledger_cmds module, loaded from a copy: BASE patched, or BASE as it is when already patched"""
+    with tempfile.TemporaryDirectory() as tmp:
+        f = os.path.join(tmp, "ledger_cmds.py"); shutil.copy(BASE, f)
+        if SHA == BASE_SHA:
+            r = subprocess.run(["patch", "-p1", "-i", PATCH], cwd=tmp, capture_output=True, text=True); assert r.returncode == 0 and "fuzz" not in r.stdout and "offset" not in r.stdout, r.stdout + r.stderr
+        sys.path.append(REF)   # ledger and ledger_guard where there is no ~/wo
+        sp = importlib.util.spec_from_file_location("ledger_cmds_setpr_applied", f); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+    assert hashlib.sha256(open(BASE, "rb").read()).hexdigest() == SHA   # the base file is never changed
+    return m
+@unittest.skipUnless(HAVE, SKIP)
 class Setpr(unittest.TestCase):
     @classmethod
-    def setUpClass(c):
-        c.tmp = tempfile.mkdtemp(); f = os.path.join(c.tmp, "ledger_cmds.py"); shutil.copy(BASE, f)
-        r = subprocess.run(["patch", "-p1", "-i", PATCH], cwd=c.tmp, capture_output=True, text=True); assert r.returncode == 0 and "fuzz" not in r.stdout and "offset" not in r.stdout, r.stdout + r.stderr
-        c.path = list(sys.path); sys.path.append(REF)
-        sp = importlib.util.spec_from_file_location("ledger_cmds_setpr_applied", f); c.m = importlib.util.module_from_spec(sp); sp.loader.exec_module(c.m)
+    def setUpClass(c): c.tmp = tempfile.mkdtemp(); c.m = applied()
     @classmethod
-    def tearDownClass(c): sys.path[:] = c.path; shutil.rmtree(c.tmp, ignore_errors=True)
+    def tearDownClass(c): shutil.rmtree(c.tmp, ignore_errors=True)
     def go(self, args, d=None):
         kv, out, old = KV(dict(row=1765, stage=2, pr=None)), [], R.run; R.run = d or dume()
         async def opener(): return kv, kv
