@@ -59,7 +59,6 @@ def tickets_from_rows(rows, events=None, closed=()):
 
 
 def cron_lines(a):
-    """-> [comment with the one-time mkdir, the hourly line]."""
     logs = a.logs_dir or os.path.join(a.state_dir, "logs")
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs), cron_line(a, logs)]
 
@@ -72,7 +71,6 @@ def cron_line(a, logs=None):
 
 
 def lock(state_dir):
-    """-> the open lock file with the flock held, or None when another run holds it."""
     f = open(os.path.join(state_dir, "sweep-tick.lock"), "a")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -99,7 +97,6 @@ class Writer:
         self.allowed = ALLOWED if allowed is None else allowed
         with open(state_path) as f:
             self.done = json.load(f)
-        self.count = 0
 
     def write(self, w):
         kind, val, key = item_key(w, self.hours.get(w["ticket"]))
@@ -114,7 +111,6 @@ class Writer:
         new["sweep"] = {"kind": kind, "name": val, "hour": self.hours.get(w["ticket"])}
         self.kv._run(self.kv.guard.write(self.kv.b, str(w["ticket"]), new, by=self.kv.by, cmd="sweep-tick " + key, mode="update", last=got[1], old=got[0], reason="sweep tick " + key, log_path=self.kv.log_path))
         self.done[key] = True
-        self.count += 1
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
             json.dump(self.done, f, sort_keys=True)

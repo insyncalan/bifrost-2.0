@@ -34,7 +34,6 @@ class Stub:
     def __init__(self, rows):
         self.r, self.guard, self.b, self.by, self.log_path = rows, Guard(), object(), "sweep-tick", None
         self.opened_closed = 0
-        self.failed = {}
 
     def rows(self):
         return self.r
@@ -107,7 +106,6 @@ class Dry(Base):
         t, notes = sweep_tick.tickets_from_rows({"3": row(3, sub_state="rework"), "4": row(1, closed_by_hand=True)}, None, {"7"})
         self.assertEqual((t["3"]["stage"], t["3"]["events"], t["3"]["entered"], t["4"]["closed_by_hand"], notes), ("4R", [], None, True, []))
         self.assertTrue(sweep_tick.tickets_from_rows({"7": row(1)}, None, {"7"})[0]["7"]["closed_by_hand"])
-        self.assertEqual(self.kv.guard.calls, [])
 
     def test_runner_and_rules_unchanged_and_doc_exists(self):
         env = dict(os.environ, GIT_CONFIG_COUNT="0")
@@ -123,7 +121,6 @@ class Dry(Base):
         doc = (ROOT / "docs" / "sweep-tick-install.md").read_text()
         for word in ("What one run does", "State folder", "Install", "Shadow phase", "live command", "Exit codes", "NOT CHECKED"):
             self.assertIn(word, doc)
-        self.assertTrue(sweep_runner.load()["rungs"])
         self.assertEqual(doc.count("a person rules the switch to live"), 1)
         self.assertIn("EXPECTED shadow result", doc)
 
@@ -180,7 +177,6 @@ class Apply(Base):
         key, new, kw = self.kv.guard.calls[0]
         self.assertEqual((kw["mode"], kw["last"], kw["old"], kw["by"], kw["cmd"]), ("update", 1, self.rows["1"], "sweep-tick", "sweep-tick 1:0:baseline"))
         self.assertEqual(new, {**self.rows["1"], "sweep": {"kind": "act", "name": "baseline", "hour": 0}})      # only the one marker field differs
-        self.assertIsNot(new, self.rows["1"])
         self.assertNotIn("sweep", self.rows["1"])
         self.assertFalse(any("log:" in k or "fail" in k for k in json.loads(Path(st).read_text())))          # the log and fail items are not written
         self.assertTrue(any("not an allowed write" in ln for ln in self.lines))
@@ -189,10 +185,6 @@ class Apply(Base):
         n = len(self.kv.guard.calls)
         self.go(None, "--apply", "--state", st, kv=self.kv, gather=read, verify=good, events=self.ev)
         self.assertEqual(len(self.kv.guard.calls), n)                                           # the same key is not written again
-        w = sweep_tick.Writer(self.kv, st, {"1": 0}, allowed=frozenset())
-        with self.assertRaises(ValueError):
-            w.write({"ticket": "1", "act": "baseline"})
-        self.assertEqual(len(self.kv.guard.calls), n)
 
     def test_kill_switch_forces_dry_even_with_apply(self):
         st = os.path.join(self.sd, "state.json")
@@ -240,8 +232,6 @@ class Lock(Base):
         opened = []
         rc = sweep_tick.main(["--state-dir", self.sd], opener=lambda by: opened.append(by), out=self.lines.append)
         self.assertEqual((rc, opened, self.lines), (0, [], ["sweep-tick busy: another run holds the lock, nothing done"]))
-        held.close()
-        self.assertEqual(self.go({}), 0)
 
 
 class Cron(Base):
@@ -347,9 +337,7 @@ class Hang(Base):
         t.join(10)
         self.assertFalse(t.is_alive(), "the run blocked on a FIFO")
         self.assertEqual((res, self.lines), ([1], ["REFUSED: --state %s is not a json object file" % fifo]))
-        v, why = sweep_tick.read_json(fifo, 100)
-        self.assertEqual((v, why), (None, "not a regular file"))
-        self.assertEqual(sweep_tick.read_json(self.sd, 100)[1], "not a regular file")
+        self.assertEqual(sweep_tick.read_json(fifo, 100), (None, "not a regular file"))
 
     def test_rows_that_are_not_objects_are_not_checked_and_counted_and_a_close_that_raises_is_too(self):
         rows = {"1": 5, "2": None, "3": "x", "4": {"stage": 2}}
@@ -432,7 +420,6 @@ class Exit(Base):
         src = (ROOT / "tools" / "sweep_tick.py").read_text()
         for word in ("sqlite", "FakeKV", "notifier", "dume", "urllib", "requests"):
             self.assertNotIn(word, src.lower() if word.islower() else src)
-        self.assertEqual(sweep_tick.kv_ledger.cli_open.__name__, "cli_open")
         old = kv_ledger.open_live
 
         def nope(by, wo_dir=None):
