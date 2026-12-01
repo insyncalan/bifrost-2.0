@@ -126,6 +126,7 @@ class Runner(unittest.TestCase):
         self.lines = []
         self.clock = Clock()
         self.real_alert = daily_cut.alert_jarvis
+        self.slot_sent = []
 
         def no_real(*a, **k):
             raise AssertionError("real alert in a test")
@@ -133,12 +134,16 @@ class Runner(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def slot_alert(self, why, slot, kind):
+        self.slot_sent.append((kind, slot, why))
+        return {"status": "sent"}
+
     def go(self, text=CUT_TXT, rc=0, reader=None, alert=None, extra=()):
         run = run_of(rc, text)
         alerts = []
         rc_out = cut_run.main(["--state", self.state, "--macos-workflow", "macOS smoke", *extra], run=run, reader=reader or Reader([wf("Tests"), wf("macOS smoke")]),
                               alert=alert or (lambda why: alerts.append(why) or {"status": "sent"}), now=NOW, out=self.lines.append,
-                              sleep=self.clock.sleep, clock=self.clock.now)
+                              sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert)
         return rc_out, run, alerts
 
     def touch(self, name, text="x"):
@@ -282,7 +287,7 @@ class Runner(unittest.TestCase):
     def test_dry_run_writes_nothing_and_apply_writes_atomically(self):
         rc, _, alerts = self.go()
         self.assertEqual((rc, alerts), (0, []))
-        self.assertEqual(sorted(os.listdir(self.state)), [cut_run.LOCK_NAME])   # lock and start marker only: no cut.json, no tmp file
+        self.assertEqual(sorted(os.listdir(self.state)), [cut_run.LOCK_NAME, "started.2026-12-02-00"])   # lock and start marker only: no cut.json, no tmp file
         shown = [x for x in self.lines if x.startswith("WOULD WRITE ")]
         self.assertEqual(len(shown), 1)
         self.assertEqual(json.loads(shown[0].split(": ", 1)[1])["tag"], "v1.3.5")
@@ -348,11 +353,11 @@ class Runner(unittest.TestCase):
         self.addCleanup(first.close)
         r = Reader([wf("Tests")])
         run = run_of(0, CUT_TXT)
-        rc = cut_run.main(["--state", self.state], run=run, reader=r, now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now)
+        rc = cut_run.main(["--state", self.state], run=run, reader=r, now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert)
         self.assertEqual((rc, r.calls, run.calls), (0, [], []))
         self.assertTrue(self.lines[0].startswith("CUT RUN held"))
 
-    def test_the_printed_cron_command_cuts(self):
+    def test_the_printed_cron_command_cuts_and_a_held_slot_alerts_once(self):
         import shlex
         out = []
         cut_run.main(["--print-cron", "--repo", "/r", "--state", self.state, "--logs", "/l"], out=out.append)
@@ -363,11 +368,24 @@ class Runner(unittest.TestCase):
         args = ["--state", self.state] + cmd[2:]                              # the command form of the line, run with fakes
         self.touch("cut.apply")
         run = run_of(0, CUT_TXT)
-        rc = cut_run.main(args, run=run, reader=Reader([wf("Tests")]), now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now)
+        rc = cut_run.main(args, run=run, reader=Reader([wf("Tests")]), now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert)
         self.assertEqual(rc, 0)
         self.assertEqual(len(run.calls), 1)
         self.assertTrue(os.path.isfile(os.path.join(self.state, "cut.json")))
         self.assertFalse(any(x.startswith("CUT RUN held") for x in self.lines))
+        # a start while another holds the lock: exit 0, no read, one alert for the slot, none for the same slot again
+        first = cut_run.take_lock(self.state)
+        self.addCleanup(first.close)
+        sent = []
+        for _ in range(2):
+            r = Reader([wf("Tests")])
+            rc = cut_run.main(args, run=run_of(0, CUT_TXT), reader=r, slot_alert=lambda why, slot, kind: sent.append(slot + " " + why) or {"status": "sent"}, now=NOW, out=self.lines.append)
+            self.assertEqual((rc, r.calls), (0, []))
+        self.assertEqual(len(sent), 1)
+        self.assertIn("2026-12-02-00", sent[0])
+        later = NOW.replace(hour=12)                                          # the next slot alerts again
+        cut_run.main(args, run=run_of(0, CUT_TXT), reader=Reader([]), slot_alert=lambda why, slot, kind: sent.append(slot + " " + why) or {"status": "sent"}, now=later, out=self.lines.append)
+        self.assertEqual(len(sent), 2)
 
     def test_a_skipped_slot_is_written_atomically_only_with_apply(self):
         rc, _, alerts = self.go(text=SKIP_TXT)
@@ -417,7 +435,7 @@ class Runner(unittest.TestCase):
         # through the runner: the cut is written at once with macos not run
         r = JobReader([[job("ubuntu-latest"), job("macos-14", "queued", None)]])
         rc = cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), reader=r, alert=lambda why: self.fail(why), now=NOW, out=self.lines.append,
-                          sleep=self.clock.sleep, clock=self.clock.now)
+                          sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert)
         with open(os.path.join(self.state, "cut.json")) as f:
             got = json.load(f)
         self.assertEqual((rc, got["ubuntu"], got["macos"], self.clock.sleeps), (0, "pass", "not run", []))
@@ -428,6 +446,50 @@ class Runner(unittest.TestCase):
                     raise daily_cut.ReadFailed(op, {"status": "error"})
                 return super().read(op, target, payload)
         self.assertEqual(cut_run.read_gates(NoJobs([[run]]), "v1.3.5")["ubuntu"], cut_run.PENDING)
+
+    def test_a_second_start_never_uses_the_days_alert_and_a_never_started_slot_alerts(self):
+        # (a) the held alert has its own kind and key; a failure the same day is still sent
+        first = cut_run.take_lock(self.state)
+        alerts = []
+        kw = dict(reader=Reader([wf("Tests")]), now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert,
+                  alert=lambda why: alerts.append(why) or {"status": "sent"})
+        self.assertEqual(cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), **kw), 0)
+        first.close()
+        self.assertEqual((alerts, [x[:2] for x in self.slot_sent]), ([], [("held", "2026-12-02-00")]))
+        rc = cut_run.main(["--state", self.state], run=run_of(3, "Traceback"), **kw)
+        self.assertEqual((rc, len(alerts)), (1, 1))                           # the real failure of the same day is sent
+        # the real notifier: held, then a failure, both messages go out (two keys)
+        sent = []
+
+        def sub(argv, **k):
+            sent.append(argv)
+            return mock.Mock(returncode=0)
+        os.remove(os.path.join(self.state, "held.2026-12-02-00"))
+        with mock.patch.object(daily_cut, "alert_jarvis", self.real_alert), mock.patch.object(daily_cut, "STATE", self.state), \
+                mock.patch.object(daily_cut.os.path, "exists", return_value=True), mock.patch.object(daily_cut.subprocess, "run", side_effect=sub):
+            daily_cut.alert_jarvis("held", ticket="cut-slot-held", key="cut-slot-held:2026-12-02-00")
+            daily_cut.alert_jarvis("failed")
+        self.assertEqual(len(sent), 2)
+        # (b) a slot that never started alerts once; a started or held slot does not
+        out = []
+        later = NOW.replace(minute=10)
+        empty = tempfile.mkdtemp(dir=self.state)
+        self.assertEqual(cut_run.main(["--check-slot", "--state", empty], now=later, out=out.append, slot_alert=self.slot_alert), 0)
+        self.assertEqual(cut_run.main(["--check-slot", "--state", empty], now=later, out=out.append, slot_alert=self.slot_alert), 0)
+        self.assertEqual([x[:2] for x in self.slot_sent[-1:]], [("missed", "2026-12-02-00")])
+        self.assertEqual(len([x for x in self.slot_sent if x[0] == "missed"]), 1)
+        self.assertIn("NEVER STARTED", out[0])
+        n = len(self.slot_sent)
+        cut_run.main(["--check-slot", "--state", self.state], now=later, out=out.append, slot_alert=self.slot_alert)      # this state has started.<slot>
+        self.assertEqual(len(self.slot_sent), n)
+        nxt = NOW.replace(hour=12, minute=10)                                  # the next slot is a new slot
+        cut_run.main(["--check-slot", "--state", empty], now=nxt, out=out.append, slot_alert=self.slot_alert)
+        self.assertEqual(self.slot_sent[-1][:2], ("missed", "2026-12-02-12"))
+        o = []
+        cut_run.main(["--print-check-cron", "--repo", "/r", "--state", "/s", "--logs", "/l"], out=o.append)
+        self.assertEqual(o, ["10 8,20 * * * python3 /r/tools/cut_run.py --check-slot >> /l/cut.out 2>&1"])
+        with open(DOC) as f:
+            self.assertIn(o[0].replace("/r", "<REPO>").replace("/l", "<LOGS>"), f.read())
 
     def test_a_skipped_ubuntu_job_is_not_a_failure(self):
         # a dispatch run skips the PR-only jobs: they are left out, the green shards decide
@@ -472,6 +534,43 @@ class Runner(unittest.TestCase):
             g = cut_run.read_gates(JobsReader([job("ubuntu-24.04 shard 1"), job("macos-14", conclusion="failure")], status=status), "v1.3.5")
             self.assertEqual(g, {"ubuntu": "pass", "macos": "fail"}, status)
 
+    def test_a_failed_slot_alert_writes_no_marker_and_is_retried(self):
+        marker = os.path.join(self.state, "held.2026-12-02-00")
+        for answer in ({"status": "failed"}, {"status": "invalid"}, RuntimeError("down")):
+            def bad(why, slot, kind, a=answer):
+                if isinstance(a, Exception):
+                    raise a
+                return a
+            res = cut_run.alert_once_per_slot(self.state, "2026-12-02-00", "held", "w", bad)
+            self.assertIn("will retry", res)
+            self.assertFalse(os.path.exists(marker), str(answer))
+        # the next run tries again and the marker follows only the good answer
+        self.assertEqual(cut_run.alert_once_per_slot(self.state, "2026-12-02-00", "held", "w", self.slot_alert), "sent")
+        self.assertTrue(os.path.exists(marker))
+        # the check and the run line say it too
+        first = cut_run.take_lock(self.state)
+        self.addCleanup(first.close)
+        os.remove(marker)
+        cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), reader=Reader(), now=NOW, out=self.lines.append, slot_alert=lambda w, s, k: {"status": "failed"})
+        self.assertIn("(will retry)", self.lines[-1])
+        self.assertFalse(os.path.exists(marker))
+        empty = tempfile.mkdtemp(dir=self.state)
+        cut_run.main(["--check-slot", "--state", empty], now=NOW.replace(minute=10), out=self.lines.append, slot_alert=lambda w, s, k: {"status": "failed"})
+        self.assertFalse(os.path.exists(os.path.join(empty, "missed.2026-12-02-00")))
+        # a failed NOT DONE alert prints the same
+        self.go(rc=3, text="Traceback", alert=lambda why: {"status": "failed"})
+        self.assertIn("alert=failed (status failed) (will retry)", self.lines[-2])
+
+    def test_a_sent_slot_alert_writes_the_marker_once(self):
+        for status in ("sent", "duplicate"):
+            d = tempfile.mkdtemp(dir=self.state)
+            seen = []
+            fn = lambda w, s, k, st=status: seen.append(k) or {"status": st}
+            self.assertEqual(cut_run.alert_once_per_slot(d, "2026-12-02-12", "missed", "w", fn), status)
+            self.assertTrue(os.path.exists(os.path.join(d, "missed.2026-12-02-12")))
+            self.assertEqual(cut_run.alert_once_per_slot(d, "2026-12-02-12", "missed", "w", fn), "already sent for slot 2026-12-02-12")
+            self.assertEqual(seen, ["missed"])
+
     def test_a_tests_run_going_on_a_release_branch_with_a_queued_macos_job_is_not_done(self):
         self.touch("cut.apply")
         # run.list shows the workflow run only: while its macOS job is queued the run is in_progress and the Ubuntu job cannot be seen
@@ -482,6 +581,33 @@ class Runner(unittest.TestCase):
         self.assertEqual(len(alerts), 1)
         self.assertIn("NOT DONE", alerts[0])
         self.assertIn("run.jobs", alerts[0])
+
+    def test_a_failed_missed_slot_alert_is_sent_again_by_the_next_check(self):
+        d = tempfile.mkdtemp(dir=self.state)
+        seen = []
+
+        def bad(why, slot, kind):
+            seen.append(slot)
+            return {"status": "failed"}
+
+        def good(why, slot, kind):
+            seen.append(slot)
+            return {"status": "sent"}
+        cut_run.check_slot(d, NOW.replace(minute=10), bad, self.lines.append)             # 00:10, slot 00: the send fails
+        self.assertFalse(os.path.exists(os.path.join(d, "missed.2026-12-02-00")))
+        later = NOW.replace(hour=12, minute=10)                                          # 12:10 reads slot 12 and the previous slot 00
+        cut_run.check_slot(d, later, good, self.lines.append)
+        self.assertIn("2026-12-02-00", seen[1:])
+        self.assertTrue(os.path.exists(os.path.join(d, "missed.2026-12-02-00")))
+        n = len(seen)
+        cut_run.check_slot(d, later, good, self.lines.append)                            # already sent: not sent twice
+        self.assertEqual(seen.count("2026-12-02-00"), 2)
+        self.assertEqual(len(seen), n)
+        e = tempfile.mkdtemp(dir=self.state)                                             # a previous slot that started is never alerted
+        open(os.path.join(e, "started.2026-12-02-00"), "w").close()
+        got = []
+        cut_run.check_slot(e, later, lambda w, s, k: got.append(s) or {"status": "sent"}, self.lines.append)
+        self.assertEqual(got, ["2026-12-02-12"])
 
     def test_a_run_in_progress_with_one_shard_listed_is_not_final(self):
         one = JobsReader([job("ubuntu-24.04 (1/10)")])
@@ -504,6 +630,28 @@ class Runner(unittest.TestCase):
         self.assertEqual(cut_run.read_gates(JobsReader(no_3x), "v1.3.5")["ubuntu"], cut_run.PENDING)
         no_39 = names("3.x", range(1, 11), 10) + names("3.9", [1], 3)                    # 3.9 shards 2-3 missing
         self.assertEqual(cut_run.read_gates(JobsReader(no_39), "v1.3.5")["ubuntu"], cut_run.PENDING)
+
+    def test_a_missed_slot_alert_is_retried_on_every_check_until_it_is_sent(self):
+        d = tempfile.mkdtemp(dir=self.state)
+        seen = []
+        mode = {"ok": False}
+
+        def send(why, slot, kind):
+            seen.append(slot)
+            return {"status": "sent" if mode["ok"] else "failed"}
+        t0 = NOW.replace(minute=10)
+        cut_run.check_slot(d, t0, send, self.lines.append)                               # slot 00 fails
+        cut_run.check_slot(d, t0.replace(hour=12), send, self.lines.append)              # 00 and 12 fail
+        cut_run.check_slot(d, t0.replace(day=3), send, self.lines.append)                # 00, 12 and the new 00 fail
+        mode["ok"] = True
+        seen.clear()
+        cut_run.check_slot(d, t0.replace(day=3, hour=12), send, self.lines.append)
+        for slot in ("2026-12-02-00", "2026-12-02-12", "2026-12-03-00", "2026-12-03-12"):
+            self.assertTrue(os.path.exists(os.path.join(d, "missed." + slot)), slot)
+        self.assertEqual([f for f in os.listdir(d) if f.startswith("missed-failed")], [])
+        n = len(seen)
+        cut_run.check_slot(d, t0.replace(day=3, hour=12), send, self.lines.append)       # nothing is sent twice
+        self.assertEqual(len(seen), n)
 
 
 if __name__ == "__main__":

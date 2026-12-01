@@ -240,7 +240,7 @@ def report(out, cut, quiet=False, nosend=False):
                        cwd=os.path.dirname(wo), capture_output=True, timeout=60)
 
 
-def alert_jarvis(reason, now=None):
+def alert_jarvis(reason, now=None, ticket="daily-cut", key="daily-cut"):
     """1792 AP5: the failed daily cut goes to Jarvis through the notifier: one ledger note, one message a day keyed by ticket and day (explicit key), not by the error text (the hourly run does not repeat it),
     a failed send (non-zero return, timeout, no wo.py) stays pending, is escalated and is tried again by the next run. -> the notifier result."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -257,8 +257,8 @@ def alert_jarvis(reason, now=None):
     os.makedirs(STATE, exist_ok=True)
     con = notifier.open_outbox(os.path.join(STATE, "notifier.db"))
     try:
-        return notifier.notify(con, {"ticket": "daily-cut", "reason": reason[:600], "lead": "Jarvis"}, int(now if now is not None else time.time()), sender,
-                               deadline="before the next cut", key="daily-cut")
+        return notifier.notify(con, {"ticket": ticket, "reason": reason[:600], "lead": "Jarvis"}, int(now if now is not None else time.time()), sender,
+                               deadline="before the next cut", key=key)
     finally:
         con.close()
 

@@ -205,9 +205,20 @@ def take_lock(state):
     return f
 
 
+def check_cron_line(repo, logs):
+    """the second cron line: ten minutes after each start it checks that the slot started (no flock: it takes no lock)"""
+    return "10 8,20 * * * python3 %s/tools/cut_run.py --check-slot >> %s/cut.out 2>&1" % (repo, logs)
+
+
 def cron_line(repo, state, logs):
     """the one cron line: 08:00 and 20:00 UTC = 12:00 and 00:00 Dubai; python3 is explicit so a lost mode bit cannot break it. NO flock in the line: cut_run.py takes <STATE>/daily_cut.lock itself, a second flock on the same file would always find it held"""
     return "0 8,20 * * * python3 %s/tools/cut_run.py --min 1 >> %s/cut.out 2>&1" % (repo, logs)
+
+
+def slot_of(when):
+    """the start slot of a time in Dubai: <date>-00 or <date>-12"""
+    w = when.astimezone(DUBAI)
+    return "%s-%s" % (w.date().isoformat(), "00" if w.hour < 12 else "12")
 
 
 SENT = ("sent", "duplicate", "ok")
@@ -222,6 +233,66 @@ def alert_result(call):
     return st if st in SENT else "failed (status %s) (will retry)" % st
 
 
+def slot_alert_default(why, slot, kind):
+    """a slot alert has its own ticket and key (cut-slot-<kind>:<slot>): it never uses the day's one 'did not make a cut' message"""
+    return daily_cut.alert_jarvis(why, ticket="cut-slot-" + kind, key="cut-slot-%s:%s" % (kind, slot))
+
+
+def alert_once_per_slot(state, slot, kind, why, slot_alert=None):
+    """-> the alert result text: one alert per slot and kind (a marker file <STATE>/<kind>.<slot>), a rerun of the same slot sends none"""
+    marker = os.path.join(state, "%s.%s" % (kind, slot))
+    if os.path.exists(marker):
+        return "already sent for slot " + slot
+    res = alert_result(lambda: (slot_alert or slot_alert_default)(why, slot, kind))
+    if res in SENT:
+        with open(marker, "w") as f:                     # the marker only after a sent or duplicate result: a failed send is tried again by the next run or check
+            f.write(why)
+    return res
+
+
+def slot_of_text(when_iso):
+    try:
+        return slot_of(datetime.datetime.fromisoformat(when_iso))
+    except (TypeError, ValueError):
+        return None
+
+
+def slot_started(state, slot, cut_when):
+    return any(os.path.exists(os.path.join(state, "%s.%s" % (k, slot))) for k in ("started", "held")) or slot_of_text(cut_when) == slot
+
+
+def check_slot(state, now, slot_alert=None, out=print):
+    """a small check a few minutes after each start: the slot has run when <STATE>/started.<slot> or held.<slot> exists, or the cut file's `when` is in the slot; otherwise one alert for the slot. A missed-slot alert whose send failed (file missed-failed.<slot>) is sent again by every later check until a send works -> 0"""
+    slot = slot_of(now)
+    cut_when = None
+    try:
+        with open(os.path.join(state, "cut.json")) as f:
+            cut_when = json.load(f).get("when")
+    except (OSError, ValueError, AttributeError):
+        pass
+    for name in sorted(os.listdir(state)):                                  # every earlier failed slot is retried on every check until a send works
+        if not name.startswith("missed-failed.") or name == "missed-failed." + slot:
+            continue
+        old = name[len("missed-failed."):]
+        failed = os.path.join(state, name)
+        if os.path.exists(os.path.join(state, "missed." + old)) or slot_started(state, old, None):
+            os.remove(failed)
+            continue
+        res = alert_once_per_slot(state, old, "missed", "the cut slot %s never started: no run line, no cut file, no held marker" % old, slot_alert)
+        out("CUT SLOT %s: NEVER STARTED; alert=%s (sent again)" % (old, res))
+        if res in SENT:
+            os.remove(failed)
+    if slot_started(state, slot, cut_when):
+        out("CUT SLOT %s: started" % slot)
+        return 0
+    res = alert_once_per_slot(state, slot, "missed", "the cut slot %s never started: no run line, no cut file, no held marker" % slot, slot_alert)
+    if res not in SENT and not res.startswith("already sent"):
+        with open(os.path.join(state, "missed-failed." + slot), "w") as f:
+            f.write(res)
+    out("CUT SLOT %s: NEVER STARTED; alert=%s" % (slot, res))
+    return 0
+
+
 def write_cut(path, cut):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
@@ -229,7 +300,7 @@ def write_cut(path, cut):
     os.replace(tmp, path)
 
 
-def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, sleep=None, clock=None):
+def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, sleep=None, clock=None, slot_alert=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--min", type=int, default=1)
     ap.add_argument("--state", default=daily_cut.STATE, help="the state folder (cut.apply, cut.version, cut.json); daily_cut keeps its own files in the same folder")
@@ -239,16 +310,27 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     ap.add_argument("--poll", type=int, default=POLL, help="seconds between two reads of the gates")
     ap.add_argument("--wait", type=int, default=WAIT, help="seconds to wait for the gates to be final")
     ap.add_argument("--print-cron", action="store_true", help="print the cron line and exit")
+    ap.add_argument("--print-check-cron", action="store_true", help="print the slot-check cron line and exit")
+    ap.add_argument("--check-slot", action="store_true", help="check that this slot started; one alert for the slot if not")
     ap.add_argument("--repo", default=os.path.abspath(os.path.join(HERE, "..")))
     ap.add_argument("--logs", help="the log folder of the cron line (default the state folder)")
     a = ap.parse_args(argv)
     if a.print_cron:
         out(cron_line(a.repo, a.state, a.logs or a.state))
         return 0
-    lock = take_lock(a.state)
-    if lock is None:
-        out("CUT RUN held: another cut start holds %s; nothing read, nothing written" % os.path.join(a.state, LOCK_NAME))
+    if a.print_check_cron:
+        out(check_cron_line(a.repo, a.logs or a.state))
         return 0
+    if a.check_slot:
+        return check_slot(a.state, now or datetime.datetime.now(DUBAI), slot_alert, out)
+    lock = take_lock(a.state)
+    slot = slot_of(now or datetime.datetime.now(DUBAI))
+    if lock is None:
+        res = alert_once_per_slot(a.state, slot, "held", "a second start found the cut lock %s held (a cut is running; this is not a failed cut)" % os.path.join(a.state, LOCK_NAME), slot_alert)
+        out("CUT RUN held: another cut start holds %s; nothing read, nothing written; alert=%s" % (os.path.join(a.state, LOCK_NAME), res))
+        return 0
+    with open(os.path.join(a.state, "started." + slot), "w") as f:
+        f.write("started")
     cmd = command(a.state, a.min)
     code, text_out = (run or run_cut)(cmd)
     text = cut_text(text_out)

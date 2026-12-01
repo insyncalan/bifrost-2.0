@@ -14,7 +14,7 @@ The schedule is 00:00 and 12:00 Asia/Dubai (no daylight saving), which is 20:00 
 
     0 8,20 * * * python3 <REPO>/tools/cut_run.py --min 1 >> <LOGS>/cut.out 2>&1
 
-The line has NO `flock`: `cut_run.py` takes a non-blocking lock on `<STATE>/daily_cut.lock` itself (`daily_cut.py` takes none), and a second `flock` on the same file would always find it held, so no cut would ever run. A failed send (any status other than sent or duplicate, or an error) prints `alert=failed (...) (will retry)`. A second start while one holds the lock prints `CUT RUN held` and exits 0 without reading the gates. The name `daily_cut.lock` of any older tower line is NOT CHECKED (tower only). `python3 tools/cut_run.py --print-cron` prints this same line with the real paths. `python3` is explicit, so a lost mode bit on the file cannot stop it; the file is also mode 100755 in git.
+The line has NO `flock`: `cut_run.py` takes a non-blocking lock on `<STATE>/daily_cut.lock` itself (`daily_cut.py` takes none), and a second `flock` on the same file would always find it held, so no cut would ever run. A failed send (any status other than sent or duplicate, or an error) writes no marker and prints `alert=failed (...) (will retry)`: the next run or check sends again. A second start while one holds the lock prints `CUT RUN held`, sends one message for that slot (marker `<STATE>/held.<slot>`) and exits 0 without reading the gates. The name `daily_cut.lock` of any older tower line is NOT CHECKED (tower only). `python3 tools/cut_run.py --print-cron` prints this same line with the real paths. `python3` is explicit, so a lost mode bit on the file cannot stop it; the file is also mode 100755 in git.
 
 ## Do not install both
 
@@ -25,6 +25,14 @@ The tower's existing cron already cuts through `daily_cut.py`. Install the line 
 Exactly 1 cut line may run (one of the two): the two must never both be active. The release owner chooses which release procedure document is the one (`docs/design-v2.0.md:202`). Two lines would cut twice a start (the Dum-E key stops a second tag of the same commit and version, not a second version).
 
 `<STATE>` is the folder daily_cut already uses (`~/wo/state` by default); `<REPO>` is the checkout of this repo; `<LOGS>` is any folder the cron user can write.
+
+## Step 3: the slot check line (a never-started slot alerts)
+
+Ten minutes after each start a second line checks that the slot started. It takes no lock and no `flock`:
+
+    10 8,20 * * * python3 <REPO>/tools/cut_run.py --check-slot >> <LOGS>/cut.out 2>&1
+
+`python3 tools/cut_run.py --print-check-cron` prints it. A run writes `<STATE>/started.<slot>` when it starts (slot = Dubai date and `-00` or `-12`); a start that finds the lock held writes `held.<slot>` and sends its own message (own ticket and key, never the day's one "did not make a cut" message, so a real failure later the same day is still sent). The check finds neither marker nor a cut file whose `when` is in the slot: one message `never started` for that slot (marker `missed.<slot>`, no second message for the same slot). A failed send leaves `missed-failed.<slot>` and no marker: every later check sends every such message again (all earlier slots) until a send works, then clears that file; one already sent is not sent twice.
 
 ## Files in `<STATE>` the owner sets
 
