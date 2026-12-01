@@ -1,6 +1,6 @@
 """gh_facts (row 1881): PURE mapper from recorded Dum-E READ results to ONE facts dict per ticket and head. No clock (read_at is handed in), no network, no file.
 Input: each result is a dume result object {status, detail} (status done|noop = read; anything else, None or a detail that is not an object = NOT READ). REAL layout of detail (read from live dume samples, repo 'code' only):
-  pr get:        {pr: {number, title, state, draft, head_sha, head_ref, base_ref, mergeable, mergeable_state, merged, merged_at, merge_commit_sha}, store}  (head sha = detail.pr.head_sha; user.login, merged_by.login, base.repo.full_name are NOT in it: read only when present)
+  pr get:        {pr: {number, title, state, draft, head_sha, head_ref, base_ref, mergeable, mergeable_state, merged, merged_at, merge_commit_sha}, store}  (head sha = detail.pr.head_sha; also body_head/body_len, user_login, built_by when the tower gives them; user.login, merged_by.login, base.repo.full_name are NOT in it: read only when present)
   commit checks: {sha, check_runs [{name, status, conclusion, started_at, completed_at}], check_total, pages, complete, statuses [{context, state, updated_at}], status_total, statuses_complete}
                  a run counts as read only when its status is completed; complete and statuses_complete must be True and len(check_runs) == check_total, else the checks are NOT CHECKED
   comments list: {issue, count, pages, complete, last: [{id, user, created_at, body, ...}]}  only the LAST few comments are inlined: complete not True or len(last) < count = reads NOT CHECKED
@@ -12,7 +12,7 @@ The ticket here is the 'Row N' of the PR title (the branch name is never read); 
 PAGES: a checks, comments or open-list read that is not shown complete (real flags, or in the fallback layout any sign of more pages, more_pages) is NOT CHECKED, never complete. A fact not read is the text NC ("not checked", the text merge_event and live_gates use) in the live-gates keys, and None/absent inside `gh_state`
 (gh_state_writer records a present merged_at as a merge, so a marker text must never sit there). `not_checked` lists the keys that were not read.
 Facts keys -> consumer:
-  pr_author is read from detail.pr.user_login (older fallback user.login); check names of a repo go through CHECK_NAMES (bifrost: engine is recorded as 'Bifrost CI', original kept in check_source_names)
+  pr_author is the 'Built by:' line of the PR body: detail.pr.built_by (list of the values of every such line of the full body; exactly one = the author), else body_head only when body_len <= len(body_head), else NOT CHECKED with the reason. The GitHub login detail.pr.user_login is kept apart as pr_login and is never pr_author (user.login is not read at all). Check names of a repo go through CHECK_NAMES (bifrost: engine is recorded as 'Bifrost CI', original kept in check_source_names)
   ticket                     merge_event.py:62 (ticket_of reads facts.ticket)
   approvals {pr,sha,tests,scan,read_approve_head}  merge_event.py:55 (approvals_of; parts not listed become 'not checked' there)
   pr, head_sha, merge_state, checks {runs, statuses}, reads, pr_author, repo   live_gates.write_live_gates (origin/hawkeye-live-gates-2-6 engine/bifrost/live_gates.py:57-110 open_gates; tools/live_gates_write.py --facts)
@@ -180,6 +180,57 @@ def _last_value(runs, names):
     return NC if NC in val else "fail" if "fail" in val else "pass"
 
 
+_BUILT_LINE = re.compile(r"\ABuilt by:(.*)\Z", re.I | re.S)
+_NAME_END = re.compile(r"\(|,| and ", re.I)
+
+
+def _name_of_line(line):
+    """The name in one counted line: the text after 'Built by:' (case-insensitive) up to the first '(' or ',' or ' and ' (case-insensitive), stripped, case kept as written. An entry without the 'Built by:' prefix is an already-extracted name and is only stripped."""
+    t = line.strip()
+    m = _BUILT_LINE.match(t)
+    if not m:
+        return t
+    rest = m.group(1)
+    e = _NAME_END.search(rest)
+    return (rest[:e.start()] if e else rest).strip()
+
+
+def _body_lines(body):
+    """The counted lines of a whole body: a line counts only if it STARTS with 'Built by:' (case-insensitive, after trimming). Lines inside a fenced code block (``` or ~~~), quotes ('> Built by:') and mid-line text do not count."""
+    out, fence = [], None
+    for ln in body.splitlines():
+        t = ln.strip()
+        if t.startswith("```") or t.startswith("~~~"):
+            mark = t[:3]
+            fence = None if fence == mark else (fence or mark)
+            continue
+        if fence is None and _BUILT_LINE.match(t):
+            out.append(t)
+    return out
+
+
+def _built_by_author(pr):
+    """(pr_author or None, reason or None). The builder is the SELF-DECLARED text of the PR body ('Built by: NAME'): a builder can write another name, so this is ONE factor only; the KV row owner is the second. Exactly one counted line gives the name; none, or two or more (even equal), is NOT CHECKED. detail.pr.built_by = the RAW trimmed counted lines of the full body (bare names also accepted). The GitHub login (user_login, user.login) is never used here."""
+    def pick(lines):
+        lines = [v for v in lines if v.strip()]
+        if not lines:
+            return None, "the PR body has no Built by line"
+        if len(lines) > 1:
+            return None, "the PR body has %d Built by lines" % len(lines)
+        n = _name_of_line(lines[0])
+        return (n, None) if n else (None, "the PR body has a Built by line with no name")
+    if "built_by" in pr:
+        bb = pr["built_by"]
+        if not (isinstance(bb, list) and all(isinstance(v, str) for v in bb)):
+            return None, "the PR read built_by is not a list of strings"
+        return pick(bb)
+    head, blen = pr.get("body_head"), pr.get("body_len")
+    if isinstance(head, str) and isinstance(blen, int) and not isinstance(blen, bool) and blen <= len(head):
+        return pick(_body_lines(head))
+    return None, "the PR read does not give the whole body (body_len %s, head %s): built_by is missing" % (
+        blen if isinstance(blen, int) and not isinstance(blen, bool) else "not given", len(head) if isinstance(head, str) else 0)
+
+
 def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None):
     """PURE. -> ONE facts dict, or None when the PR itself was not read (no head, no ticket: nothing can be named). read_at = ISO time text of the read, given by the caller."""
     pr = detail_of(pr_res)
@@ -231,12 +282,9 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None):
         why["reads"] = w
         rd = None
     reads = _reads(rd, number) if rd is not None else None
-    author = pr.get("user_login")      # Dum-E pr get detail.pr.user_login (the tower; not on every box yet)
-    if not (isinstance(author, str) and author.strip()):
-        author = _get(pr, "user", "login")      # older layout, only when present
-    if not (isinstance(author, str) and author.strip()):
-        author = None
-        why["pr_author"] = "the PR read has no author field (keys: %s)" % ", ".join(sorted(pr))
+    author, aw = _built_by_author(pr)
+    if aw:
+        why["pr_author"] = aw
     f = {"ticket": need("ticket", ticket), "pr": number, "head_sha": head, "head8": head[:8], "read_at": read_at,
          "pr_state": "merged" if merged else pr.get("state") if pr.get("state") in ("open", "closed") else need("pr_state", None),
          "merge_state": need("merge_state", ms), "pr_author": need("pr_author", author if isinstance(author, str) else None),
@@ -244,6 +292,9 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None):
          "reads": reads if reads is not None else NC}
     if reads is None:
         nc.append("reads")
+    login = pr.get("user_login")      # the GitHub login (a shared account name): kept apart, never the builder
+    if isinstance(login, str) and login.strip():
+        f["pr_login"] = login.strip()
     if repo_name or _get(pr, "base", "repo", "full_name") == gh_state_writer.BIFROST_REPO:
         f["repo"] = repo_name or gh_state_writer.BIFROST_REPO
     if source:
