@@ -322,13 +322,21 @@ class Tick(unittest.TestCase):
         "[bot] name": lambda **k: cm("ci-helper[bot]", "CHANGES", **k),
         "no name": lambda **k: cm("x", "CHANGES", line="READ 7 %s CHANGES" % HEAD[:8], **k),
     }
+    QUEUE = r"a newer CHANGES comment \(id %d\) after the record APPROVE"      # the queue's own block (the gate does not count the owner's or a shared login's read)
+    WHY = {      # the expected wording per signer: no signer accepts another signer's wording
+        "pm": r"READ CHANGES by pm-p on head aaaaaaaa%.0s",
+        "owner": QUEUE,
+        "shared login": QUEUE,
+        "[bot] name": r"READ CHANGES by ci-helper\[bot\] on head aaaaaaaa%.0s",
+        "no name": r"READ CHANGES by \(no name\) on head aaaaaaaa%.0s",
+    }
 
     def test_any_newer_changes_comment_blocks_the_label_whoever_signs_it(self):
         """17:59 ruling: ANY CHANGES blocks (PM, owner, shared login, [bot] name, no name)."""
         for name, mk in self.SIGNERS.items():
             fake = Fake(comments={7: [dict(mk(at=AT + 10), id=41)]})
             rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
-            self.assertRegex(rep["lines"][0], r"not_ready (a newer CHANGES comment \(id 41\) after the record APPROVE|READ CHANGES by pm-p)", name)      # the PM is a normal reader: the gate itself already fails
+            self.assertRegex(rep["lines"][0], r"not_ready " + self.WHY[name] % 41, name)      # row 1892: the expected wording PER signer (the gate itself fails for a normal reader, a [bot] name and no name; the queue blocks the owner and the shared login)
             self.assertEqual(fake.labels(), [], name)
             fake = Fake(comments={7: [dict(mk(at=AT - 10), id=41)]})      # older than the record APPROVE, by another reader than the record's: blocks too (AP2)
             self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 0, name)
@@ -345,7 +353,7 @@ class Tick(unittest.TestCase):
             cs[3] = c      # not among the last 3 the reply names
             rep, fake, calls = self.tick4(self.store(cs))
             self.assertEqual(calls, [self.KEY], name)
-            self.assertRegex(rep["lines"][0], r"not_ready (a newer CHANGES comment \(id 3\) after the record APPROVE|READ CHANGES by pm-p)", name)
+            self.assertRegex(rep["lines"][0], r"not_ready " + self.WHY[name] % 3, name)      # row 1892: the expected wording PER signer
             self.assertEqual(fake.labels(), [], name)
 
     def test_a_changes_that_names_another_head_does_not_block_and_the_same_head_does(self):

@@ -14,6 +14,7 @@ NAME = re.compile(r"^\s*\(\s*([^,;)\n]+)")
 VERDICTS = ("APPROVE", "CHANGES")
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")      # a GitHub login: ASCII letters, digits and hyphen, at most 39
 NC, REF = "NOT CHECKED: ", "REFUSED: "
+RELAY_LOGINS = ("dume", "insyncalan")      # casefolded: the bot accounts that relay a person's READ line. Defined HERE (live_gates imports read_record, so the other way round would be a cycle); live_gates.RELAY_LOGINS is this tuple. A relay login is never a reader (a bot account is not a person), but may be the commenter who relays a person's READ.
 
 
 NOT_READERS = ("repost", "reposted", "correction", "re-read", "reread", "repeat", "copy")      # a marker after the paren is NOT a person: such a line is a repost of someone's read
@@ -37,6 +38,14 @@ def norm_name(s):
     """PURE. clean_name, casefolded: the form two names are compared in. None = not a valid login (NOT CHECKED, never counted)."""
     t = clean_name(s)
     return t.casefold() if t is not None else None
+
+
+def signer_kind(name):
+    """PURE. 'relay' when `name` is a relay login or a relay login with a '[bot]' suffix (after the fold, any case); 'plain' when it is not a plain login (clean_name); else None. The one rule the read gate (live_gates) and the operator tool (live_kv/check_read_record.py) share: an APPROVE by 'relay' or 'plain' never counts, a CHANGES by them still blocks."""
+    f = fold_text(name).casefold() if isinstance(name, str) else ""
+    if f in RELAY_LOGINS or (f.endswith("[bot]") and f[:-5].strip() in RELAY_LOGINS):
+        return "relay"
+    return "plain" if clean_name(name) is None else None
 
 
 def entry_fields(e):
@@ -139,6 +148,8 @@ def read_record_patch(row, read, now=None, retracted=None):
         return None, [NC + "the reader's name is not a plain GitHub login (format characters, mixed scripts or confusables are not folded)"]
     if by.lower() in NOT_READERS:
         return None, [REF + "'%s' is a repost/correction marker, not a reader: a repost line never enters the reads file" % by]
+    if fold_text(by).casefold() in RELAY_LOGINS:
+        return None, [REF + "'%s' is a relay login, not a reader: a record signed by it is not stored" % by]
     owner = row.get("owner")
     if owner in (None, "") or not isinstance(owner, str):
         return None, [NC + "the row has no owner: the reader cannot be compared with it"]
