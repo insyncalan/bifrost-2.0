@@ -246,8 +246,9 @@ class WriteTime(unittest.TestCase):
         rc, lines = tick(k, [ev()], "--apply")
         self.assertEqual(rc, 0)
         self.assertEqual(k.bucket.row("1")["rework_job"], done)      # not replaced by a second job for the head
-        self.assertEqual(k.bucket.row("1")["sub_state"], "rework")
-        self.assertTrue(any("exists already" in x for x in lines), lines)
+        self.assertEqual(k.bucket.row("1")["sub_state"], "ready_to_merge")      # the same head was handled: no move
+        self.assertEqual(k.bucket.updates, [])
+        self.assertTrue(any(x.startswith("already handled: ticket 1: closed rework job for head " + HEAD) for x in lines), lines)
         # a closed job of ANOTHER head is replaced by a job for the new head
         old = dict(done, head="e" * 40)
         k = kvl({"1": row4(rework_job=old)})
@@ -285,6 +286,32 @@ class WriteTime(unittest.TestCase):
         rc, lines = tick(k, [ev()], "--apply")
         self.assertEqual((rc, k.guard.calls), (2, []))
         self.assertIn("NOT CHECKED: ticket 1: pr changed since the read, nothing written", lines)
+
+    def test_a_replayed_event_after_the_job_closed_moves_nothing(self):
+        k = kvl({"1": row4()})
+        self.assertEqual(tick(k, [ev()], "--apply")[0], 0)
+        r = k.bucket.row("1")
+        r["rework_job"]["closed_at"] = "z"
+        r["sub_state"] = "ready_to_merge"      # the lead closed the job and the row went back to stage 4
+        k.bucket.d["1"] = (json.dumps(r).encode(), k.bucket.d["1"][1] + 1)
+        n = len(k.guard.calls)
+        rc, lines = tick(k, [ev()], "--apply")
+        self.assertEqual((rc, len(k.guard.calls)), (0, n))
+        self.assertEqual(k.bucket.row("1")["sub_state"], "ready_to_merge")
+        self.assertTrue(any(x.startswith("already handled: ticket 1: closed rework job for head") for x in lines), lines)
+        # the write-time re-read refuses it too
+        k = kvl({"1": row4()})
+        out = mft.run(k, [ev()], True, NOW)
+        self.assertEqual(out["applied"], ["1"])
+
+    def test_a_closed_job_for_another_head_still_moves(self):
+        old = {"head": "e" * 40, "lead": "dev-a", "opened_at": "x", "closed_at": "y"}
+        k = kvl({"1": row4(rework_job=old)})
+        rc, lines = tick(k, [ev()], "--apply")
+        self.assertEqual(rc, 0)
+        r = k.bucket.row("1")
+        self.assertEqual((r["sub_state"], r["rework_job"]["head"], r["rework_job"]["closed_at"]), ("rework", HEAD, None))
+        self.assertIn("moved ticket 1 4 -> 4R (job to dev-a, head cccccccc)", lines)
 
 
 if __name__ == "__main__":

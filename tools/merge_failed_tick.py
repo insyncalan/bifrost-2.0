@@ -31,6 +31,10 @@ def _iso(now):
     return datetime.fromtimestamp(now, timezone.utc).isoformat()
 
 
+def _handled(t, rj, head):
+    return "already handled: ticket %s: %s rework job for head %s, no move" % (t, "closed" if rj.get("closed_at") is not None else "open", head)
+
+
 def plan(rows, events, now):
     """PURE. rows = {ticket: KV row dict}, events = collector events in order. Nothing is written, `rows` is not changed (events of a ticket chain on a working copy).
     -> {moves: [{ticket, run_id, head, lead, job}], outside: [text], already: int, ignored: int, not_checked: [text]}; job is the rework_job record or None (no builder, or a job already open)."""
@@ -64,6 +68,11 @@ def plan(rows, events, now):
             continue
         if state != "4":
             out["outside"].append("outside stage 4: ticket %s is at stage %s, MERGE_FAILED moves nothing" % (t, state))
+            continue
+        hd = chk["jobs"][0]["head"]
+        rj = row.get("rework_job")
+        if isinstance(rj, dict) and rj.get("head") == hd:      # this head was handled (job open or closed): a replay moves nothing
+            out["outside"].append(_handled(t, rj, hd))
             continue
         builder = kv_ledger.field_of(row, "builder")
         rep = rework_feed.feed_merge_failed([ev], lambda x: builder, open_jobs=opened)
@@ -104,12 +113,12 @@ def run(kvl, events, apply=False, now=None):
                     continue
                 job = dict(m["job"], lead=fb) if m["job"] and fb else None      # the lead is the FRESH row's builder
                 rj = fresh.get("rework_job")
+                if isinstance(rj, dict) and m.get("head") == rj.get("head"):
+                    out["outside"].append(_handled(t, rj, m["head"]))
+                    continue
                 if isinstance(rj, dict) and rj.get("closed_at") is None:
                     job = None
                     out["outside"].append("ticket %s: an open rework_job is on the row, kept, no new job" % t)
-                elif isinstance(rj, dict) and job and rj.get("head") == job["head"]:
-                    job = None
-                    out["outside"].append("ticket %s: a job for this head exists already, no second job" % t)
                 m["job"], m["lead"] = job, job["lead"] if job else None
                 res = kvl.move(t, "4R", "merge-failed-tick", "MERGE_FAILED run %s" % m["run_id"], apply=True, fields={"rework_job": job} if job else None, if_rev=got[1])
                 if res.get("applied") is True:
