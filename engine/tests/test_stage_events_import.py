@@ -125,8 +125,10 @@ class TheRunner(unittest.TestCase):
         self.assertEqual((code, rep["unpaired"], rep["paired"], rep["written"], rep["duplicate"]), (0, 1, 0, 0, 1))
 
     def test_a_bad_swap_time_is_refused(self):
-        for sw in (None, True, 0, "x"):
-            self.assertEqual(go(Stream(), self.OLD, swap=sw)[0], 1, sw)
+        for sw in (None, True, 0, "x", float("nan"), float("inf"), float("-inf"), 1e-9, 10**30):
+            s = Stream()
+            self.assertEqual(go(s, self.OLD, swap=sw)[0], 1, sw)
+            self.assertEqual(s.msgs, [], sw)
 
 
 def run(store, ev):
@@ -176,6 +178,25 @@ class TheTimeAndTheSyncGuard(unittest.TestCase):
         self.assertEqual(se.compare_report([], [], "d", {"start": 1_800_000_000.5}, now=1_900_000_000.2)["start"], 1_800_000_000)
         self.assertTrue(se.old_files_deletable(1_800_000_000.5, 1_800_000_000.5 + 14 * 86400 + 0.1))
         self.assertFalse(se.old_files_deletable(True, 1_900_000_000))
+
+    def test_a_tiny_float_or_a_huge_number_is_no_clock_time_and_never_raises(self):
+        for bad in (1e-9, 0.4, 10**30, 1e12):
+            self.assertIsNone(se.compare_report([], [], "d", {}, now=bad)["start"], bad)
+            self.assertIsNone(se.compare_report([], [], "d", {"start": bad}, now=None)["start"], bad)
+        for bad in (10**30, 1e12, float("nan")):
+            ok, why = se.cut_ready_report({}, "09-12-2026", bad)
+            self.assertFalse(ok, bad)
+        self.assertEqual(se.cut_ready_report({}, "09-12-2026", 10**30)[1], "no start of the dual run or no daily results: not checked")
+
+    def test_the_cli_refuses_nan_and_inf_swap_with_exit_2_and_writes_nothing(self):
+        import contextlib
+        import io
+        p = TheCli.files(self, json.dumps(TheRunner.OLD[0]) + "\n")
+        for sw in ("nan", "inf", "-inf", "1e-9"):
+            s = Stream()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(im.main(["--movements", p, "--swap", sw, "--apply"], store=s, reader=s), 2, sw)
+            self.assertEqual(s.msgs, [], sw)
 
     def test_record_with_an_async_store_is_flagged_not_written(self):
         s = Stream()
