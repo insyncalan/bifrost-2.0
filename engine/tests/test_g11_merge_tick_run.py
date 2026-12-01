@@ -172,6 +172,27 @@ class Runner(unittest.TestCase):
         self.assertIn("written=0", out)
         self.assertEqual(self.kv.bucket.row("7"), before)
 
+    def test_a_hand_merge_event_for_a_row_merged_and_sent_back_to_2_is_dropped_and_writes_nothing_the_second_time(self):
+        """row 1886 marker A: the row's merge_event marker (never cleared) says the event was recorded, at stage 2 too."""
+        base = {"source": "github", "actor": "m", "time": "2026-12-01T10:00:00+00:00", "result": "pass", "outside_pipeline": True}
+        hand = dict(base, event_id="h1", name="MERGED", ticket="7", pr=11, evidence=SHA8, source_id="a", head_sha="%040x" % 7)
+        self.kv = fk.kvl({"7": krow(stage=2, sub=None, pr=11)})      # no merge sha on the row: the hand merge writes it
+        self.put("merge-events.json", [hand])
+        rc, out = self.run_it(fetch=Fake([], per_page=30))
+        self.assertIn("written=1", out)
+        self.assertEqual((self.kv.bucket.row("7")["stage"], self.pending()), (7, []))
+        self.send_back(2, None)
+        before = self.kv.bucket.row("7")
+        self.assertEqual(before["merge_event"]["pr"], 11)
+        self.put("merge-events.json", [hand])      # the same event offered again
+        rc, out = self.run_it(fetch=Fake([], per_page=30))
+        self.assertIn("written=0", out)
+        self.assertEqual((self.kv.bucket.row("7"), self.pending()), (before, []))
+        # prune alone: the marker equals the event at stage 2
+        done = merge_tick_run.merge_event.kv_done(self.kv.rows())
+        self.assertEqual(merge_tick_run.prune([hand], done, ()), [])
+        self.assertEqual(merge_tick_run.prune([dict(hand, pr=12)], done, ()), [dict(hand, pr=12)])      # a different pr is a new identity: kept
+
     def test_the_pending_file_keeps_only_what_the_kv_did_not_take(self):
         sha = lambda n: "%040x" % n      # noqa: E731
         base = {"source": "github", "actor": "m", "time": "2026-12-01T10:00:00+00:00", "result": "pass", "outside_pipeline": False}
