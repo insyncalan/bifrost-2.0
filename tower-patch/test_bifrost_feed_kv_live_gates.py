@@ -1,5 +1,5 @@
 """Row 1907: the 2.0 board view (KV items) shows the stored live gates of an open PR (tower-patch/bifrost_feed_kv_live_gates.patch). Run by hand: no CI run discovers tower-patch tests.
-Base = fixtures/bifrost_feed.live-01-12.py plus bifrost_feed_live_gates.patch (sha256 dcda93028f035012). Nothing here starts the tower, the KV or GitHub."""
+Base = fixtures/bifrost_feed.live-697a154a.py, the live tower feed file (sha256 697a154a...: it already holds the live_gates and stage_events patches; rebased 01-12 22:5x on the diff in clark-plan #1907, comment 7321298016). Nothing here starts the tower, the KV or GitHub."""
 import ast, datetime, hashlib, itertools, json, os, re, shutil, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
@@ -15,9 +15,8 @@ class T(unittest.TestCase):
     @classmethod
     def setUpClass(c):
         c.tmp = tempfile.mkdtemp(); c.f = os.path.join(c.tmp, "bifrost_feed.py")
-        shutil.copy(os.path.join(HERE, "fixtures", "bifrost_feed.live-01-12.py"), c.f)
-        subprocess.run(["patch", "-s", c.f, os.path.join(HERE, "bifrost_feed_live_gates.patch")], check=True)
-        c.base = open(c.f).read(); c.base_sha = hashlib.sha256(c.base.encode()).hexdigest()
+        shutil.copy(os.path.join(HERE, "fixtures", "bifrost_feed.live-697a154a.py"), c.f)
+        c.base = open(c.f).read(); open(os.path.join(c.tmp, "base.py"), "w").write(c.base); c.base_sha = hashlib.sha256(c.base.encode()).hexdigest()
         r = subprocess.run(["patch", "-s", c.f, os.path.join(HERE, "bifrost_feed_kv_live_gates.patch")]); c.rc = r.returncode
         c.src = open(c.f).read(); tree = ast.parse(c.src)
         want = {"open_gates_of", "iso", "kv_open_stage", "kv_facts_head8", "kv_live_gates"}
@@ -97,12 +96,13 @@ class T(unittest.TestCase):
         s.assertEqual(len(items), 3); s.assertNotIn("gates (not in the ledger yet", s.src)
     # AP7
     def test_applies_to_the_live_bytes_and_adds_no_write(s):
-        s.assertTrue(s.base_sha.startswith("dcda93028f035012"), s.base_sha); s.assertEqual(s.rc, 0)
+        s.assertTrue(s.base_sha.startswith("697a154a"), s.base_sha); s.assertEqual(s.rc, 0)
         diff = subprocess.run(["diff", os.path.join(s.tmp, "x"), "/dev/null"], capture_output=True) if False else None
         old, new = s.base.splitlines(), s.src.splitlines()
         s.assertEqual(len([l for l in old if l not in new]), 1)
         added = [l for l in new if l not in old]
         s.assertEqual([m for l in added for m in re.findall(r"\.(put|create|update|delete|publish)\(", l)], [])
-        for p in ("bifrost_feed_engine_numbering.patch", "bifrost_feed_stage_events.patch"):
-            r = subprocess.run(["patch", "--dry-run", "-s", s.f, os.path.join(HERE, p)], capture_output=True); s.assertEqual(r.returncode, 0, (p, r.stdout))
+        r = subprocess.run(["patch", "--dry-run", "-s", s.f, os.path.join(HERE, "bifrost_feed_engine_numbering.patch")], capture_output=True); s.assertEqual(r.returncode, 0, r.stdout)   # not in the live file yet
+        for p in ("bifrost_feed_live_gates.patch", "bifrost_feed_stage_events.patch"):      # already in the live bytes: the base holds them, reverse-applying them to the BASE works
+            r = subprocess.run(["patch", "-R", "--dry-run", "-s", "-o", os.devnull, os.path.join(s.tmp, "base.py"), os.path.join(HERE, p)], capture_output=True); s.assertEqual(r.returncode, 0, (p, r.stdout))
 if __name__ == "__main__": unittest.main()
