@@ -167,6 +167,19 @@ def _reads(d, pr):
     return out
 
 
+def _byeyes(d, pr):
+    """-> the issue-comment objects whose first line is a BYEYE line (row 1891 part B, read_record.parse_byeye_line) of this PR (empty list = read, none found), or None when the comments were not read."""
+    items = d.get("last") if isinstance(d, dict) and "last" in d else d.get("comments") if isinstance(d, dict) else d
+    if not isinstance(items, list):
+        return None
+    out = []
+    for c in items:
+        p = read_record.parse_byeye_line(c.get("body") if isinstance(c, dict) else None)
+        if p is not None and p["pr"] == str(pr):
+            out.append(c)
+    return out
+
+
 def _last_value(runs, names):
     """'pass'|'fail' of the newest completed run of one of names by ts (ties: the worst), or NC. Only for the approvals text."""
     rs = [r for r in (runs or []) if r[0] in names]
@@ -295,7 +308,8 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None):
          "pr_state": "merged" if merged else pr.get("state") if pr.get("state") in ("open", "closed") else need("pr_state", None),
          "merge_state": need("merge_state", ms), "pr_author": need("pr_author", author if isinstance(author, str) else None),
          "checks": need("checks", {"runs": runs, "statuses": sts} if runs is not None else None),
-         "reads": reads if reads is not None else NC}
+         "reads": reads if reads is not None else NC,
+         "byeyes": _byeyes(rd, number) if rd is not None else NC}
     if reads is None:
         nc.append("reads")
     login = pr.get("user_login")      # the GitHub login (a shared account name): kept apart, never the builder
