@@ -198,13 +198,6 @@ class Adapters(unittest.TestCase):
     def test_nonzero_crontab_not_checked(self):
         self.assertEqual(cli(RUN, cron=(1, ""))[0], 2)
 
-    def test_e_to_i_not_built(self):
-        env, r, f = make()
-        with self.assertRaises(NotImplementedError):
-            env.move_test_ticket()
-        with self.assertRaises(NotImplementedError):
-            env.stop_board_writes()
-
 
 if __name__ == "__main__":
     unittest.main()

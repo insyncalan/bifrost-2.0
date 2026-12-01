@@ -1,5 +1,5 @@
 """P6 (row 1825): the REAL env for tools/keeper_off.py, steps A to I. Steps A to D are READ-ONLY except step B's one save (file + md5) under the state folder.
-Steps E to I run only with `--go "<Alan's word>"` (allow_apply=True); every one of them goes through the same runner/fs/crontab_writer, so tests use fakes. Not built (raise NotImplementedError, the step is recorded not_checked): move_test_ticket, stop_board_writes; retire_invariants needs a hand marker file.
+Steps E to I run only with `--go "<Alan's word>"` (allow_apply=True); every one of them goes through the same runner/fs/crontab_writer, so tests use fakes. move_test_ticket runs engine/bifrost/back_move.py through the runner on a hand-made test ticket (--test-ticket); stop_board_writes comments out the legacy board-writer cron lines (default pattern BOARD_PATTERN, saved first with an md5); retire_invariants needs a hand marker file.
 The RECORD is a file under the state folder, `<record_name>.jsonl`, one JSON line {"step","result"} appended (flushed, fsynced) as each step result is saved; the last line of a step wins. A line that cannot be read raises RecordUnreadable: the run stops, never ok.
 Every subprocess and file call goes through two injected objects so tests use fakes (no crontab, no network, no disk):
   runner(argv, cwd=None) -> (exit_code, stdout_text)     real: subprocess.run, no shell
@@ -30,6 +30,15 @@ def real_crontab_writer(text):
 
 class RecordUnreadable(RuntimeError):
     pass
+
+BOARD_PATTERN = r'board_autofix\.py|board_cleanup\.py|ledger\.py publish'
+STAGE_SNIPPET = "import sys;from bifrost import db, ledger;c=db.connect(sys.argv[1]);s=ledger.load_state(c,sys.argv[2]);print(s['state'] if s else 'none')"
+
+import hashlib
+
+
+def _md5(t):
+    return hashlib.md5(t.encode()).hexdigest()
 
 
 class RealFs:
@@ -83,7 +92,8 @@ class RealFs:
 
 class RealEnv:
     def __init__(self, state_dir, repo, engine_dir, runner=real_runner, fs=None, clock=None, feed_logs=None, allow_apply=False, record_name="keeper-off-record",
-                 crontab_writer=real_crontab_writer, sleeper=time.sleep, mtime=None, verifier="~/wo/ledger_verify.py"):
+                 crontab_writer=real_crontab_writer, sleeper=time.sleep, mtime=None, verifier="~/wo/ledger_verify.py",
+                 test_ticket=None, test_bodies=None, test_to=None, db="ledger.sqlite", ts=None, board_pattern=None):
         self.state_dir = os.path.expanduser(state_dir)
         self.repo, self.engine_dir, self.runner = repo, engine_dir, runner
         self.fs = fs if fs is not None else RealFs(state_dir)
@@ -91,6 +101,9 @@ class RealEnv:
         self.feed_logs = feed_logs or FEED_LOGS
         self.allow_apply, self.crontab_writer, self.sleeper, self.verifier = allow_apply, crontab_writer, sleeper, verifier
         self.mtime = mtime or (lambda p: os.path.getmtime(os.path.expanduser(p)))
+        self.test_ticket, self.test_bodies, self.test_to, self.db, self.ts = test_ticket, test_bodies, test_to, db, ts
+        self.board_pattern = board_pattern or BOARD_PATTERN
+        self.board_base = f"{self.state_dir}/board-cron-{ts}"
         self.record_path = f"{self.state_dir}/{record_name}.jsonl"
         self.inside_path = f"{self.state_dir}/dume-keeper-inside.json"
 
@@ -201,7 +214,63 @@ class RealEnv:
             if have.get(step) != res:
                 self.fs.append(self.record_path, json.dumps({"step": step, "result": res}, sort_keys=True) + "\n")
 
+    def _stage(self):
+        """The ticket's stage in the engine ledger (ledger.load_state), read through the runner; None when it cannot be read."""
+        code, out = self.runner(["python3", "-c", STAGE_SNIPPET, self.db, str(self.test_ticket)], cwd=self.engine_dir)
+        lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+        return lines[-1] if code == 0 and lines else None
+
+    def move_test_ticket(self):
+        """Step H: move the hand-made test ticket with bifrost.back_move (--apply), read the ledger before and after. -> {from, to} or {not_checked: why}."""
+        if not self.test_ticket:
+            return {"not_checked": "no test ticket given"}
+        if not self.allow_apply:
+            return {"not_checked": "moving the test ticket needs --go"}
+        before = self._stage()
+        if before is None or not before.isdigit():
+            return {"not_checked": f"stage of ticket {self.test_ticket} before the move not read as a number: {before!r}"}
+        frm = int(before)
+        to = str(self.test_to if self.test_to is not None else frm + 1)
+        argv = ["python3", "-m", "bifrost.back_move", "--db", self.db, "--ts", str(self.ts), "--ticket", str(self.test_ticket), "--to", to, "--apply"]
+        if self.test_bodies:
+            argv += ["--bodies", self.test_bodies]
+        code, out = self.runner(argv, cwd=self.engine_dir)
+        last = ([ln for ln in out.splitlines() if ln.strip()] or [""])[-1]
+        if code != 0 or not last:
+            return {"not_checked": f"back_move exit {code}, output {last!r}; the ticket is not reported as moved"}
+        after = self._stage()
+        if after is None or not after.isdigit():
+            return {"not_checked": f"stage after the move not read as a number: {after!r}"}
+        return {"from": frm, "to": int(after)}
+
+    def stop_board_writes(self):
+        """Comment out (prefix '#PAUSED-<tag> ') the live crontab lines that match board_pattern, after saving them to <board_base>.txt + .md5 (never overwritten).
+        -> {status, seen[, path, md5]}: ok (lines paused), already_applied (every matching line is already commented out), not_checked (no match at all, a bad pattern, a save file that differs, a failed write). Never raises."""
+        try:
+            pat = re.compile(self.board_pattern)
+            cur = self.crontab()
+            hits = [ln for ln in cur.splitlines() if pat.search(ln)]
+            live = [ln for ln in hits if not ln.lstrip().startswith("#")]
+            path = self.board_base + ".txt"
+            if not hits:
+                return {"status": "not_checked", "seen": f"no crontab line matches {self.board_pattern!r}, commented or not: nothing was stopped"}
+            if not live:
+                extra = {"path": path} if self.fs.exists(path) else {}
+                return dict({"status": "already_applied", "seen": f"all {len(hits)} matching board lines are already commented out: nothing changed"}, **extra)
+            body = "\n".join(live)
+            if self.fs.exists(path):
+                if self.fs.read(path) != body or _md5(body) not in (self.fs.read(path + ".md5") if self.fs.exists(path + ".md5") else ""):
+                    return {"status": "not_checked", "seen": f"saved file {path} exists and differs or does not match its md5: not overwritten, nothing paused"}
+            else:
+                self.fs.write_new(path, body)
+                self.fs.write_new(path + ".md5", f"{_md5(body)}  {path}\n")
+            tag = "#PAUSED-" + self.now()[:5] + "-board "
+            new = "\n".join(tag + ln if ln in live else ln for ln in cur.splitlines()) + "\n"
+            if self.crontab_writer(new) != 0:
+                return {"status": "not_checked", "seen": "crontab - failed: nothing paused (the lines are saved)", "path": path}
+            return {"status": "ok", "seen": f"paused {len(live)} board line(s), saved to {path} md5 {_md5(body)}", "path": path, "md5": _md5(body)}
+        except Exception as e:  # noqa: BLE001 - never raises
+            return {"status": "not_checked", "seen": f"{type(e).__name__}: {e}"}
+
     def __getattr__(self, name):
-        if name in ("move_test_ticket", "stop_board_writes"):
-            raise NotImplementedError(f"{name}: not built, no mechanism for it is in this repo")
         raise AttributeError(name)

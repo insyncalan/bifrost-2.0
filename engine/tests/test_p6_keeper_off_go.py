@@ -263,11 +263,13 @@ class Rollback(unittest.TestCase):
         self.assertEqual((rc, w.texts), (2, []))
         self.assertEqual(record(fs)["I"]["status"], "not_checked")
 
-    def test_rollback_with_the_real_unbuilt_board_stop_puts_nothing_back(self):
+    def test_rollback_with_real_board_stop_and_no_matching_line_is_not_checked_keeper_still_back(self):
         fs = fresh_fs(self.saved())
         rc, out, r, _, w = cli(["--rollback", "--go", "Alan: go", "--ts", "7", "--state-dir", STATE], fs=fs, cls=ke.RealEnv, runner=GoRunner(live=""))
-        self.assertEqual((rc, w.texts), (2, []))
+        self.assertEqual(rc, 2)
         self.assertEqual(record(fs)["I"]["status"], "not_checked")
+        self.assertIn("board writes NOT stopped", record(fs)["I"]["seen"])
+        self.assertIn(ad.KEEPER[0], w.texts[0])
 
     def test_rollback_needs_go_text(self):
         fs = fresh_fs(self.saved())
@@ -325,6 +327,180 @@ class RealFsInTempDir(unittest.TestCase):
                 ke.RealFs(d).replace("/etc/passwd", "x")
             with self.assertRaises(PermissionError):
                 ke.RealFs(d).append(d + "/../x", "x")
+
+
+
+class TicketRunner(GoRunner):
+    """Fake ledger: `stages` is the list of stages the snippet read returns in turn; back_move gets `move`."""
+    def __init__(self, stages=("0", "1"), move=(0, "applied 9001: 1 step(s), now at 1\n"), **o):
+        super().__init__(**o)
+        self.stages, self.move = list(stages), move
+
+    def __call__(self, argv, cwd=None):
+        if argv[:2] == ["python3", "-c"]:
+            self.calls.append((list(argv), cwd))
+            return 0, self.stages.pop(0) + "\n"
+        if argv[:3] == ["python3", "-m", "bifrost.back_move"]:
+            self.calls.append((list(argv), cwd))
+            return self.move
+        return super().__call__(argv, cwd)
+
+
+def real(runner=None, **o):
+    return build(fresh_fs(), cls=ke.RealEnv, runner=runner or TicketRunner(), **o)[:2]
+
+
+class StepH(unittest.TestCase):
+    def test_h_ok_path_runs_back_move_once_and_reads_ledger_back(self):
+        env, r = real(test_ticket="9001", test_bodies="b.json", db="l.sqlite", ts=7)
+        self.assertEqual(env.move_test_ticket(), {"from": 0, "to": 1})
+        mv = [c for c, _ in r.calls if c[:3] == ["python3", "-m", "bifrost.back_move"]]
+        self.assertEqual(mv, [["python3", "-m", "bifrost.back_move", "--db", "l.sqlite", "--ts", "7", "--ticket", "9001", "--to", "1", "--apply", "--bodies", "b.json"]])
+        self.assertEqual(r.n(lambda c: c[:2] == ["python3", "-c"]), 2)
+        self.assertEqual({cwd for c, cwd in r.calls if c[:2] != ["python3", "-c"]}, {"/repo/engine"})
+
+    def test_h_full_step_ok_and_recorded(self):
+        fs = fresh_fs({RECORD: "".join(json.dumps({"step": s, "result": {"status": "ok"}}) + "\n" for s in "ABCD")})
+        env, r, _ = build(fs, cls=ke.RealEnv, runner=TicketRunner(), test_ticket="9001")
+        res = k.run_step(env, "H", STATE, 5, 7, go="Alan: go")
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(record(fs)["H"]["checks"]["test_ticket"], {"from": 0, "to": 1, "ok": True})
+
+    def test_h_refusal_is_not_checked(self):
+        for mv in ((1, "refused: no legal path\n"), (2, "not checked: x\n"), (0, "")):
+            env, r = real(runner=TicketRunner(move=mv, stages=("0", "1")), test_ticket="9001")
+            t = env.move_test_ticket()
+            self.assertIn("not_checked", t, mv)
+            self.assertNotIn("to", t)
+
+    def test_h_unmoved_ledger_is_not_ok(self):
+        fs = fresh_fs({RECORD: "".join(json.dumps({"step": s, "result": {"status": "ok"}}) + "\n" for s in "ABCD")})
+        env, r, _ = build(fs, cls=ke.RealEnv, runner=TicketRunner(stages=("0", "0")), test_ticket="9001")
+        res = k.run_step(env, "H", STATE, 5, 7, go="Alan: go")
+        self.assertEqual(res["status"], "not_checked")
+
+    def test_h_no_ticket_not_checked_nothing_run(self):
+        fs = fresh_fs({RECORD: "".join(json.dumps({"step": s, "result": {"status": "ok"}}) + "\n" for s in "ABCD")})
+        env, r, _ = build(fs, cls=ke.RealEnv, runner=TicketRunner())
+        res = k.run_step(env, "H", STATE, 5, 7, go="Alan: go")
+        self.assertEqual(res["status"], "not_checked")
+        self.assertIn("no test ticket given", res["seen"])
+        self.assertEqual(r.n(lambda c: c[:3] == ["python3", "-m", "bifrost.back_move"]), 0)
+
+    def test_h_without_go_adapter_does_not_move(self):
+        env, r, _ = build(fresh_fs(), cls=ke.RealEnv, runner=TicketRunner(), test_ticket="9001")
+        env.allow_apply = False
+        self.assertIn("not_checked", env.move_test_ticket())
+        self.assertEqual(r.n(lambda c: c[:3] == ["python3", "-m", "bifrost.back_move"]), 0)
+
+
+CRON_BOARD = "\n".join(ad.KEEPER + [
+    "5 * * * * cd ~/wo && venv/bin/python board_autofix.py >>state/a.out 2>&1",
+    "#PAUSED-29-11-x 7 * * * * cd ~/wo && python3 board_cleanup.py",
+    "*/5 * * * * cd ~/wo && python3 ledger.py publish",
+    "*/5 * * * * cd ~/wo && python3 board_poller.py",
+    "*/9 * * * * cd ~/wo && python3 board_releases_refresh.py"]) + "\n"
+BASEF = STATE + "/board-cron-7.txt"
+LIVE_LINES = "5 * * * * cd ~/wo && venv/bin/python board_autofix.py >>state/a.out 2>&1\n*/5 * * * * cd ~/wo && python3 ledger.py publish"
+
+
+def board_env(cron, fs=None, **o):
+    fs = fs or fresh_fs()
+    env, r, w = build(fs, cls=ke.RealEnv, runner=TicketRunner(live=cron), ts=7, **o)
+    return env, r, w, fs
+
+
+class BoardStop(unittest.TestCase):
+    def test_ok_saves_then_pauses_only_matching_live_lines(self):
+        env, r, w, fs = board_env(CRON_BOARD)
+        res = env.stop_board_writes()
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(fs.files[BASEF], LIVE_LINES)
+        self.assertEqual(fs.files[BASEF + ".md5"], f"{ad.MD5(LIVE_LINES)}  {BASEF}\n")
+        new = w.texts[0].splitlines()
+        self.assertEqual(len(new), len(CRON_BOARD.splitlines()))
+        self.assertEqual([ln for ln in new if "PAUSED-01-12-board" in ln], ["#PAUSED-01-12-board " + ln for ln in LIVE_LINES.splitlines()])
+        for keep in ("board_poller.py", "board_releases_refresh.py"):
+            self.assertIn([ln for ln in CRON_BOARD.splitlines() if keep in ln][0], new)  # not matched, left alone
+        self.assertIn("#PAUSED-29-11-x 7 * * * * cd ~/wo && python3 board_cleanup.py", new)  # not double-prefixed
+
+    def test_all_matching_already_commented_is_already_applied_no_write(self):
+        cron = "#PAUSED-29-11-x 1 * * * * board_autofix.py\n#RETIRED 2 * * * * ledger.py publish\n3 * * * * board_poller.py\n"
+        env, r, w, fs = board_env(cron)
+        res = env.stop_board_writes()
+        self.assertEqual(res["status"], "already_applied")
+        self.assertEqual((w.texts, fs.writes), ([], []))
+
+    def test_second_run_after_ok_is_already_applied(self):
+        env, r, w, fs = board_env(CRON_BOARD)
+        env.stop_board_writes()
+        env2, r2, w2, _ = board_env(w.texts[0], fs=fs)
+        res = env2.stop_board_writes()
+        self.assertEqual(res["status"], "already_applied")
+        self.assertEqual(len(w2.texts), 0)
+
+    def test_zero_matches_is_not_checked_and_writes_nothing(self):
+        env, r, w, fs = board_env("1 * * * * board_poller.py\n")
+        res = env.stop_board_writes()
+        self.assertEqual(res["status"], "not_checked")
+        self.assertIn("no crontab line matches", res["seen"])
+        self.assertEqual((w.texts, fs.writes), ([], []))
+
+    def test_pattern_arg_overrides_default(self):
+        env, r, w, fs = board_env("1 * * * * board_poller.py\n", board_pattern="board_poller")
+        self.assertEqual(env.stop_board_writes()["status"], "ok")
+        self.assertIn("#PAUSED-01-12-board 1 * * * * board_poller.py", w.texts[0])
+
+    def test_existing_different_save_file_not_overwritten_nothing_paused(self):
+        env, r, w, fs = board_env(CRON_BOARD, fs=fresh_fs({BASEF: "other", BASEF + ".md5": "x"}))
+        res = env.stop_board_writes()
+        self.assertEqual(res["status"], "not_checked")
+        self.assertEqual((w.texts, fs.files[BASEF]), ([], "other"))
+
+    def test_writer_failure_or_bad_pattern_is_not_checked_never_raises(self):
+        env, r, w, fs = board_env(CRON_BOARD, writer=lambda t: 1)
+        self.assertEqual(env.stop_board_writes()["status"], "not_checked")
+        env, r, w, fs = board_env(CRON_BOARD, board_pattern="(")
+        self.assertEqual(env.stop_board_writes()["status"], "not_checked")
+
+    def test_rollback_puts_saved_board_lines_back_with_the_keeper_line(self):
+        fs = fresh_fs({CRON_FILE: ad.BODY, CRON_FILE + ".md5": f"{ad.MD5(ad.BODY)}  {CRON_FILE}\n"})
+        r = TicketRunner(live=CRON_BOARD)
+
+        class LiveWriter(Writer):
+            def __call__(self, text):
+                r.live = text  # the fake crontab follows what is written
+                return super().__call__(text)
+        env, r, w = build(fs, cls=ke.RealEnv, runner=r, writer=LiveWriter(), ts=7)
+        res = k.rollback(env, STATE, go="Alan: go", cron_base="keeper-cron-7")
+        self.assertEqual(res["status"], "ok")
+        self.assertIn("board writes stopped", res["seen"])
+        self.assertTrue(any(LIVE_LINES.splitlines()[0] in t.splitlines() for t in w.texts[1:]))
+
+    def test_rollback_board_md5_mismatch_refused_nothing_put_back(self):
+        fs = fresh_fs({CRON_FILE: ad.BODY, CRON_FILE + ".md5": f"{ad.MD5(ad.BODY)}  {CRON_FILE}\n",
+                       BASEF: LIVE_LINES, BASEF + ".md5": "deadbeef  x\n"})
+        env, r, w = build(fs, cls=ke.RealEnv, runner=TicketRunner(live="#PAUSED-x board_autofix.py\n"), ts=7)
+        res = k.rollback(env, STATE, go="Alan: go", cron_base="keeper-cron-7")
+        self.assertEqual(res["status"], "not_checked")
+        self.assertIn("board file", res["seen"])
+        self.assertEqual(w.texts, [])
+
+    def test_rollback_board_not_checked_records_not_checked(self):
+        fs = fresh_fs({CRON_FILE: ad.BODY, CRON_FILE + ".md5": f"{ad.MD5(ad.BODY)}  {CRON_FILE}\n"})
+        env, r, w = build(fs, cls=ke.RealEnv, runner=TicketRunner(live="1 * * * * x\n"), ts=7)
+        res = k.rollback(env, STATE, go="Alan: go", cron_base="keeper-cron-7")
+        self.assertEqual(res["status"], "not_checked")
+        self.assertIn("board writes NOT stopped", res["seen"])
+
+    def test_cli_args_reach_the_env(self):
+        seen = {}
+        def fac(n):
+            seen.update(t=n.test_ticket, b=n.bodies, to=n.test_to, p=n.board_cron_pattern)
+            raise RuntimeError("stop")
+        with contextlib.redirect_stdout(io.StringIO()):
+            k.main(["--run", "--expect", "5", "--ts", "7", "--test-ticket", "1", "--bodies", "b", "--test-to", "2", "--board-cron-pattern", "zz"], env_factory=fac)
+        self.assertEqual(seen, {"t": "1", "b": "b", "to": "2", "p": "zz"})
 
 
 if __name__ == "__main__":
