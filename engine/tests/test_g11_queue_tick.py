@@ -396,6 +396,22 @@ class Tick(unittest.TestCase):
         fake = Fake(comments={7: [old("reader-b"), old("Reader-A")]})      # the own CHANGES is cleared, the other reader's still blocks
         self.assertEqual(len(self.go({"1": row(owner="owner-o")}, fake, live=True)[1].labels()), 0)
 
+    def test_a_name_after_changes_colon_is_not_a_reader_name(self):
+        """Ruling 2: after 'CHANGES:' the text is a comment, never a reader name (reader None, so an older one blocks, AP2); the paren form of the record's reader is cleared; names compare by read_record.norm_name."""
+        def labels(body):
+            c = dict(cm("x", at=AT - 10), body=body, id=5)
+            return len(self.go({"1": row(owner="owner-o")}, Fake(comments={7: [c]}), live=True)[1].labels())
+        for body in ("READ 7 CHANGES: reader-b looks wrong", "READ 7 CHANGES: (reader-b, looks wrong)", "READ 7 %s CHANGES: (reader-b, x)" % HEAD[:8], "READ 7 **%s** CHANGES: (reader-b)" % HEAD[:12]):
+            self.assertEqual(labels(body), 0, body)      # older, reader None: blocks
+        self.assertEqual(labels("READ 7 %s CHANGES (Reader-B)" % HEAD[:8]), 1)      # the record's own reader: cleared
+        for name in ("READER-B", "reader-b ", "Reader\u200b-B"):      # norm_name equates these with the record's `by`
+            self.assertEqual(labels("READ 7 %s CHANGES (%s)" % (HEAD[:8], name)), 1, repr(name))
+        self.assertEqual(labels("READ 7 %s CHANGES (reader-bb)" % HEAD[:8]), 0)
+        fake = Fake(comments={7: [dict(cm("x", at=AT - 10), body="READ 7 %s CHANGES (Reader-B)" % HEAD[:8], id=5)]})
+        r = row(owner="owner-o")
+        r["read_record"] = rec(by=" READER-B ", commenter="reader-b")      # the record's `by` is normalised too
+        self.assertEqual(len(self.go({"1": r}, fake, live=True)[1].labels()), 1)
+
     def test_a_changes_naming_no_head_blocks_when_newer_than_the_approve(self):
         """Round 8 (Jarvis 18:14): 'READ <PR> CHANGES text' (no sha8) blocks; older does not; another PR does not; an APPROVE without a head never counts."""
         nohead = lambda mk, **k: dict(mk(**k), body="READ 7 CHANGES not the right fix")
