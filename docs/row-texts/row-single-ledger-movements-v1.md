@@ -36,6 +36,8 @@ Drop statements, run ONLY for a table whose count is 0 (a table with rows: stop 
   DROP TABLE ticket_state; DROP TABLE event_log; DROP TABLE inbox; DROP TABLE watch_state; DROP TABLE tickets; DROP TABLE events; DROP TABLE gh_facts; DROP TABLE pins; DROP TABLE rulesets; DROP TABLE rejected;
 Keep: outbox, schema_migrations. Caveat: schema_migrations will still list 0001-0008, so the next db.migrate sees them as applied and will not recreate the tables, but a fresh file would: AP3 fixes that.
 
+ADDED 12:5x (single ledger audit, Wanda 12:2x): movements.jsonl has a SECOND writer: the tower's ledger_stage_log.py (source 'snapshot-diff'; it also writes state/ledger-stage-changes.jsonl, last line 01-12 01:29 Dubai: STOPPED); the live file has 3162 lines. Not in this repo: NOT CHECKED whether it is scheduled (Jarvis confirms). The engine event log replaces BOTH writers; the one-time import (AP4) reads both files; ledger_stage_log.py is retired with the cut. orders.db (pipeline) keeps a stage column: whether stage is read from KV or stored is NOT CHECKED (Jarvis).
+
 ## Guarded
 
 GUARDED: no for the plan text (engine and feed files; the tower files tower-ref/* are reference copies; the live feed and notifier.db are tower files, not checked against CODEOWNERS here).

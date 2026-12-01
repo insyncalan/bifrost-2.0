@@ -10,6 +10,8 @@ OUTSIDE THIS CLONE, NOT CHECKED: the tower's ~/wo files (ledger.py/ledger_guard.
 Out: moving rows between stages for a business reason (only the number of the same stage changes); the sqlite engine; the board Status names; running any step live (Jarvis on the tower, credential); a new gate rule.
 Facts: the read-only count of the local KV copy today (112 rows, not the live 792): (0,None) 8, (1,None) 57, (2,None) 27, (3,None) 1 (a provisional 3 without sub_state), (7,None) 19; no row at 4, 5, 6, 8 and no row has `stage_numbering` yet. The live count by (stage, sub_state) must be taken by the builder before step 3 (NOT CHECKED here). THE COLLISION: a KV `stage` 5 today means 'Reads passed' (engine_view: 3 provisional, or 3 with sub_state qa) and 6 'Merge ready' (4); in the new numbering 5 = Merged and 6 = Released. A reader that sees `stage: 5` cannot tell them apart from the number alone, and the ordering rules (`>` / `<` / `>= 7`) break too: Merge ready (old 6, engine 4) sorts above Merged (new 5). So the number is never trusted alone: see AP1.
 
+ADDED 12:5x (rename manifest, Wanda 12:2x): two more MUST DUAL-READ sites outside this clone, read by the stage_numbering field like the others: the sidecar readers.rs:639 STAGE_NAMES[9] (the index IS the legacy number: with Merged = 5 the index must be chosen by stage_numbering; guarded Tauri code, plus its tests) and www/bifrost/bifrost.js (stage === 7 and S7ORDER). Both NOT CHECKED (not on this box; Wanda's manifest lists them as phase 2). wo.py:49 (tower) is a value compare of the board name (class B): unaffected unless it compares a number: NOT CHECKED.
+
 ## Numbered points
 
 | AP | What must be true | Exact value | Widths | Themes | Source | Test |
