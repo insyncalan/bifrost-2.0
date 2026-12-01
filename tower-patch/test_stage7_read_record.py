@@ -146,6 +146,6 @@ class T(unittest.TestCase):
         _, miss = self.gate(row(), ks=self.KCH(), wo=[(5, H8, "APPROVE", "Reader")]); self.assertEqual(miss, [])
     def test_patch_changes_only_the_read_source(self):
         a = open(os.path.join(REF, "ledger_guard.py")).read().splitlines(); b = open(self.f).read().splitlines()
-        self.assertFalse([x for x in a if x not in b]); self.assertEqual(len([x for x in b if x not in a]), 15)      # nothing of the gate removed; added: the two helper defs rr_name and rr_counts (with docstrings, 11 lines) + 4 gate lines (read_record comment, rrt, append, the ruling (a) elif)
+        self.assertFalse([x for x in a if x not in b]); self.assertEqual(len([x for x in b if x not in a]), 42)      # nothing of the gate removed; added 42: rr_fold 5 + rr_owner_names 22 + the helper defs rr_name and rr_counts (with docstrings, 11 lines) + 4 gate lines (read_record comment, rrt, append, the ruling (a) elif)
         self.assertTrue(any("read_record" in x for x in b if x not in a))
 if __name__ == "__main__": unittest.main()
