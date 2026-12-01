@@ -126,13 +126,19 @@ class Facts(Base):
         self.assertEqual(rc, 2, out)
         self.assertEqual(k.bucket.updates, [])
 
-    def test_a_row_at_stage_1_or_5_is_skipped_and_2_to_4_are_written(self):
-        for st, written in ((0, 0), (1, 0), (2, 1), (3, 1), (4, 1), (5, 0), (6, 0)):
+    def test_a_row_at_stage_1_or_7_is_skipped_and_2_to_6_are_written(self):
+        for st, written in ((0, 0), (1, 0), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 0), (8, 0)):
             k = self.kvl({"7": row(stage=st)})
             out, rc = cli.run(k, [self.file({"7": facts()})], apply=True)
             self.assertEqual((rc, len(k.bucket.updates)), (0, written), (st, out))
             if not written:
-                self.assertIn("skipped: KV stage %s is not 2 to 4" % st, out[0])
+                self.assertIn("skipped: KV stage %s is not 2 to 6" % st, out[0])
+
+    def test_the_stage_set_equals_the_collectors(self):
+        src = open(os.path.join(HERE, "..", "..", "tools", "gh_facts_collect.py")).read()
+        m = re.search(r'rows\[t\]\["stage"\] not in \(([0-9, ]+)\)', src)
+        self.assertIsNotNone(m)
+        self.assertEqual(tuple(int(x) for x in m.group(1).split(",")), read_tick.STAGES)
 
     def test_facts_for_another_head_than_the_row_are_skipped(self):
         k = self.kvl({"7": row(gh_state=dict(head_sha="b" * 40))})

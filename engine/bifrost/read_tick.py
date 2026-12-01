@@ -1,14 +1,15 @@
 """read_tick: PURE glue between the facts files of tools/gh_facts_collect.py and the READ writer. No clock, no file, no network, no GitHub client.
 entries_of turns the READ comments held by one ticket's facts into the `--reads` entries tools/read_record_write.py takes ({ticket, pr, comment: {id, user: {login}, body, created_at}, pr_author}); the parse and every refusal stay in read_record (parse_read_line, entry_fields, read_record_patch). The commenter is the login of the comment object the facts hold, never a field a caller sets.
-qa_reads_of maps the KV read_record to the `reads` list of the QA facts (qa_reads.drive_reads)."""
+qa_reads_of maps the KV read_record to the `reads` list of the QA facts (qa_reads.drive_reads).
+Stage numbering caveat: kv_stage_of as stored under either numbering; 2 to 6 like the collector, ruling Jarvis 16:52."""
 from . import kv_ledger, read_record
 
 NC = read_record.NC
-STAGES = (2, 3, 4)      # the KV `stage` field of a row whose READ comments are written (under either numbering the number as stored)
+STAGES = (2, 3, 4, 5, 6)   # the KV `stage` of a row whose READ comments are written; same set as the collector's `rows[t]["stage"] not in (2, 3, 4, 5, 6)` in tools/gh_facts_collect.py ticket_for_pr (a test pins the two equal)
 
 
 def stage_ok(row):
-    """PURE. True when the row's KV stage (kv_ledger.kv_stage_of, as stored) is 2, 3 or 4."""
+    """PURE. True when the row's KV stage (kv_ledger.kv_stage_of, as stored) is 2 to 6 (STAGES)."""
     return kv_ledger.kv_stage_of(row) in STAGES
 
 

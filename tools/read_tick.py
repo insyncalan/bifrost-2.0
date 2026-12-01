@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""read_tick --kv [--facts-dir DIR | --facts FILE ...] [--apply]: turn the READ comments held by the facts files of tools/gh_facts_collect.py ({ticket: facts}, default folder ~/wo/state/gh-facts) into read_record entries and hand them to tools/read_record_write.py (the existing writer). Only rows at KV stage 2 to 4 are written. Dry by default: prints `entry` lines and what would be written. --apply writes through the guarded helper only. Reads local files and the KV; never calls GitHub.
+"""read_tick --kv [--facts-dir DIR | --facts FILE ...] [--apply]: turn the READ comments held by the facts files of tools/gh_facts_collect.py ({ticket: facts}, default folder ~/wo/state/gh-facts) into read_record entries and hand them to tools/read_record_write.py (the existing writer). Only rows at KV stage 2 to 6 are written (kv_stage_of as stored under either numbering; 2 to 6 like the collector, ruling Jarvis 16:52). Dry by default: prints `entry` lines and what would be written. --apply writes through the guarded helper only. Reads local files and the KV; never calls GitHub.
 A facts file that cannot be read, or whose comments were not read in full, is NOT CHECKED for that ticket only; the rest goes on.
 Exit 0 = every line done or unchanged, 1 = a rule refused a read (REFUSED), 2 = anything NOT CHECKED."""
 import argparse
@@ -53,7 +53,7 @@ def run(kvl, paths, apply=False):
                 bump(2)
                 continue
             if not read_tick.stage_ok(row):
-                out.append("%s: skipped: KV stage %s is not 2 to 4" % (t, row.get("stage")))
+                out.append("%s: skipped: KV stage %s is not 2 to 6" % (t, row.get("stage")))
                 continue
             entries, notes = read_tick.entries_of(t, facts)
             out.extend(notes)
