@@ -27,6 +27,19 @@ class AuthorNames(unittest.TestCase):
             self.assertEqual(v, NC, o)
             self.assertIn("a missing owner or PR author", why)
 
+    def test_login_or_nc_text_in_any_spelling_is_missing(self):
+        zw = "\u200b"
+        spellings = ["dume (bot)", "Dume (QA lead)", "\uff44\uff55\uff4d\uff45", "du" + zw + "me", "d\u200dume", "insyn\u00adcalan", "NOT" + zw + " CHECKED", "\uff4e\uff4f\uff54 \uff43\uff48\uff45\uff43\uff4b\uff45\uff44", "insyncalan (bot)", "not checked (x)"]
+        for t in spellings:
+            for owner, author in ((t, "builder-b"), ("owner-x", t)):
+                v, why = self.rd("reader-a", "dume", owner=owner, author=author)
+                self.assertEqual(v, NC, (t, owner, author))
+                self.assertIn("a missing owner or PR author", why)
+
+    def test_a_name_with_an_accent_is_still_a_name(self):
+        self.assertEqual(self.rd("reader-a", "dume", owner="owner-x", author="Dum\u00e9")[0], "pass")
+        self.assertEqual(self.rd("reader-a", "dume", owner="Dum\u00e9 (x)", author="builder-b")[0], "pass")
+
     def test_author_login_insyncalan_is_missing_not_a_silent_skip(self):
         v, why = self.rd("Gamma", "insyncalan", owner="Beta", author="insyncalan")
         self.assertEqual(v, NC)

@@ -7,6 +7,7 @@ import copy
 import math
 import re
 import time
+import unicodedata
 
 from . import gh_state_writer, kv_ledger, read_record
 
@@ -66,15 +67,23 @@ def _last(items, names, now):
     return w, "'%s' is %s" % (names[0], last[vals.index(w)][1])
 
 
+def _fold(text):
+    """PURE. The form a name is compared in: read_record.norm_name (NFKC, format characters removed, casefold) when the text is a plain login, else the same steps on any text (a name with an accent or a space stays comparable)."""
+    n = read_record.norm_name(text)
+    if n is not None:
+        return n
+    t = unicodedata.normalize("NFKC", "".join(c for c in text if unicodedata.category(c) != "Cf"))
+    return "".join(c for c in t if unicodedata.category(c) != "Cf").strip().casefold()
+
+
+_NOT_NAMES = frozenset(_fold(x) for x in RELAY_LOGINS + (NC,))
+
+
 def _usable(text):
-    """PURE. True when `text` (one owner or author entry) can be a person's NAME: a non-blank str that is not the NC marker and not a bot account login of RELAY_LOGINS, whole or before a '(' . A login or the text 'not checked' is never an owner or author name."""
-    if not isinstance(text, str) or not text.strip():
+    """PURE. True when `text` (one owner or author entry) can be a person's NAME: a non-blank str that is not the NC marker and not a bot account login of RELAY_LOGINS, compared after _fold (NFKC, no format characters, casefold), as a whole AND before a '(' . A login (with or without a role in parentheses) or the text 'not checked' is never an owner or author name."""
+    if not isinstance(text, str) or not _fold(text):
         return False
-    for t in (text, text.split("(", 1)[0]):
-        k = t.strip().casefold()
-        if k == NC or k in RELAY_LOGINS:
-            return False
-    return True
+    return not any(_fold(t) in _NOT_NAMES for t in (text, text.split("(", 1)[0]))
 
 
 def _names(owner):
