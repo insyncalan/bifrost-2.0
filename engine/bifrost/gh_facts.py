@@ -22,7 +22,7 @@ Facts keys -> consumer:
 qa_apply's lines (qa_apply.py:50) come from the QA server, not from GitHub: not collected here."""
 import re
 
-from . import gh_state_writer, read_record
+from . import gh_state_writer, live_gates, read_record
 
 NC = "not checked"
 _ROW = re.compile(r"\ARow (\d+)\b")
@@ -154,13 +154,14 @@ def pr_list_why(res, d):
 
 
 def _reads(d, pr):
-    """-> the issue-comment objects that are READ lines of this PR (empty list = read, none found), or None when the comments were not read."""
+    """-> the issue-comment objects that are READ lines (APPROVE, CHANGES or RETRACTED, the retraction by live_gates.parse_retraction) of this PR (empty list = read, none found), or None when the comments were not read. A RETRACTED comment is kept whole (same fields) so the tick can cancel the APPROVE it names; a consumer that cannot use it ignores it."""
     items = d.get("last") if isinstance(d, dict) and "last" in d else d.get("comments") if isinstance(d, dict) else d
     if not isinstance(items, list):
         return None
     out = []
     for c in items:
-        p = read_record.parse_read_line(c.get("body")) if isinstance(c, dict) else None
+        body = c.get("body") if isinstance(c, dict) else None
+        p = read_record.parse_read_line(body) or live_gates.parse_retraction(body)
         if p is not None and p["pr"] == str(pr):
             out.append(c)
     return out

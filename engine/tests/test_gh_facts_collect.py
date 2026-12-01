@@ -435,5 +435,126 @@ class RoundTrip(unittest.TestCase):
         self.assertNotIn("would write live_gates ci_scan=pass", flat[0])
 
 
+class RetractEndToEnd(unittest.TestCase):
+    """Facts file made by gh_facts_collect.main through a fake client, then read_tick (tools) on it: the RETRACTED comment must reach the facts file and the tick."""
+    H8 = H[:8]
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(self.cleanup)
+        import kvfake_merge
+        import read_tick as tick
+        self.kvfake, self.tick = kvfake_merge, tick
+
+    def cleanup(self):
+        import shutil
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def com(self, i, login, body, t):
+        return {"id": i, "user": {"login": login}, "body": body, "created_at": "2026-12-01T%s:00Z" % t}
+
+    def collect(self, items):
+        res = {"status": "done", "detail": {"issue": 7, "count": len(items), "pages": 1, "complete": True, "store": "comments.clark.7", "last": items}}
+        rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(comments=res))
+        self.assertEqual(rc, 0, lines)
+        return os.path.join(self.d, "1881-%s.json" % self.H8)
+
+    def kvl(self, **kw):
+        k = self.kvfake.kvl({"1881": dict({"stage": 4, "pr": 7, "owner": "Owner-x", "gh_state": {"head_sha": H}}, **kw)})
+        self.addCleanup(k.loop.close)
+        return k
+
+    def h_changes(self):
+        return self.com(1, "login-h", "READ 7 %s CHANGES (Reader-H, no)" % self.H8, "08:00")
+
+    def r_approve(self):
+        return self.com(2, "Reader-R", "READ 7 %s APPROVE (Reader-R, ok)" % self.H8, "08:10")
+
+    def r_retract(self):
+        return self.com(3, "Reader-R", "READ 7 %s RETRACTED (Reader-R, took it back)" % self.H8, "08:20")
+
+    def test_the_retracted_comment_reaches_the_facts_file_with_its_fields(self):
+        p = self.collect([self.h_changes(), self.r_approve(), self.r_retract(), self.com(4, "x", "READ 7 %s RETRACTED" % self.H8, "08:30"),
+                          self.com(5, "x", "READ 8 %s RETRACTED (Reader-R)" % self.H8, "08:31"), self.com(6, "x", "just talk", "08:32")])
+        reads = json.load(open(p))["1881"]["reads"]
+        self.assertEqual([r["id"] for r in reads], [1, 2, 3, 4])      # a RETRACTED of this PR is kept, another PR's and talk are not
+        self.assertEqual(reads[2], self.r_retract())
+
+    def test_changes_approve_retracted_through_main_stores_the_changes_rc_0(self):
+        p = self.collect([self.h_changes(), self.r_approve(), self.r_retract()])
+        k = self.kvl()
+        out, rc = self.tick.run(k, [p], apply=True)
+        self.assertEqual(rc, 0, out)
+        rr = k.bucket.row("1881")["read_record"]
+        self.assertEqual((rr["verdict"], rr["by"]), ("CHANGES", "Reader-H"))
+
+    def test_two_ticks_the_stored_approve_is_replaced_by_the_changes_after_the_retraction(self):
+        k = self.kvl()
+        p = self.collect([self.h_changes(), self.r_approve()])
+        out, rc = self.tick.run(k, [p], apply=True)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(k.bucket.row("1881")["read_record"]["verdict"], "APPROVE")      # tick 1: the newest read is R's APPROVE
+        p = self.collect([self.h_changes(), self.r_approve(), self.r_retract()])
+        out, rc = self.tick.run(k, [p], apply=True)
+        self.assertEqual(rc, 0, out)
+        rr = k.bucket.row("1881")["read_record"]
+        self.assertEqual((rr["verdict"], rr["by"]), ("CHANGES", "Reader-H"))
+        self.assertEqual(sorted(rr), ["at", "by", "commenter", "sha8", "verdict"])      # same shape as ever
+
+    def test_the_replace_is_refused_for_a_stored_record_that_is_not_the_retracted_one(self):
+        other = self.com(9, "login-c", "READ 7 %s APPROVE (Reader-C, ok)" % self.H8, "08:15")      # newer than the CHANGES, not retracted
+        k = self.kvl()
+        p = self.collect([self.h_changes(), self.r_approve(), other])
+        self.tick.run(k, [p], apply=True)
+        stored = dict(k.bucket.row("1881")["read_record"])
+        self.assertEqual(stored["by"], "Reader-C")
+        p = self.collect([self.h_changes(), self.r_approve(), other, self.r_retract()])
+        out, rc = self.tick.run(k, [p], apply=True)
+        self.assertEqual((rc, k.bucket.row("1881")["read_record"]), (0, stored), out)      # C's newer APPROVE stays
+
+    def test_no_survivor_and_stored_is_the_retracted_approve_writes_a_changes_by_the_retracter_rc_0(self):
+        k = self.kvl()
+        self.tick.run(k, [self.collect([self.r_approve()])], apply=True)
+        before = k.bucket.row("1881")["read_record"]
+        self.assertEqual((before["by"], before["verdict"]), ("Reader-R", "APPROVE"))
+        out, rc = self.tick.run(k, [self.collect([self.r_approve(), self.r_retract()])], apply=True)
+        rr = k.bucket.row("1881")["read_record"]
+        self.assertEqual((rc, rr["verdict"], rr["by"], rr["commenter"]), (0, "CHANGES", "Reader-R", "Reader-R"), out)
+        self.assertGreater(rr["at"], before["at"])
+        self.assertTrue(any("retracted: APPROVE of Reader-R replaced by a CHANGES record by Reader-R (retraction comment 3)" in x for x in out), out)
+
+    def test_no_survivor_and_stored_is_another_readers_record_writes_nothing_rc_2(self):
+        k = self.kvl()
+        self.tick.run(k, [self.collect([self.com(9, "login-c", "READ 7 %s APPROVE (Reader-C, ok)" % self.H8, "08:30")])], apply=True)
+        before = k.bucket.row("1881")["read_record"]
+        out, rc = self.tick.run(k, [self.collect([self.r_approve(), self.r_retract()])], apply=True)
+        self.assertEqual((rc, k.bucket.row("1881")["read_record"]), (2, before), out)
+
+    def test_survivors_that_are_only_other_readers_approves_replace_with_the_newest(self):
+        a1 = self.com(7, "login-c", "READ 7 %s APPROVE (Reader-C, ok)" % self.H8, "08:05")
+        a2 = self.com(8, "login-d", "READ 7 %s APPROVE (Reader-D, ok)" % self.H8, "08:07")
+        k = self.kvl()
+        self.tick.run(k, [self.collect([a1, a2, self.r_approve()])], apply=True)
+        self.assertEqual(k.bucket.row("1881")["read_record"]["by"], "Reader-R")
+        out, rc = self.tick.run(k, [self.collect([a1, a2, self.r_approve(), self.r_retract()])], apply=True)
+        self.assertEqual((rc, k.bucket.row("1881")["read_record"]["by"]), (0, "Reader-D"), out)
+
+    def test_stuck_retracted_approve_with_a_rejected_read_line_becomes_changes_and_the_qa_read_is_not_pass(self):
+        from bifrost import qa_reads, read_tick as bt
+        for why, body in (("repost marker", "READ 7 %s APPROVE (repost)"), ("no reader name", "READ 7 %s APPROVE"), ("name with a space", "READ 7 %s APPROVE (Reader X, ok)")):
+            k = self.kvl()
+            self.tick.run(k, [self.collect([self.r_approve()])], apply=True)
+            self.assertEqual(k.bucket.row("1881")["read_record"]["verdict"], "APPROVE")
+            bad = self.com(4, "login-x", body % self.H8, "08:15")
+            items = [self.r_approve(), bad, self.r_retract()]
+            for n in (2, 3, 4):
+                out, rc = self.tick.run(k, [self.collect(items)], apply=True)
+                rr = k.bucket.row("1881")["read_record"]
+                self.assertEqual((rr["verdict"], rr["by"]), ("CHANGES", "Reader-R"), (why, n, out))
+                self.assertEqual(len(k.bucket.updates), 2, (why, n, out))      # tick 1 + tick 2 only: ticks 3 and 4 write nothing
+            line = qa_reads.read_line("1881", H, bt.qa_reads_of(k.bucket.row("1881")), "Builder")["line"]
+            self.assertNotEqual(line["result"], "pass", why)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""read_tick --kv [--facts-dir DIR | --facts FILE ...] [--apply]: turn the READ comments held by the facts files of tools/gh_facts_collect.py ({ticket: facts}, default folder ~/wo/state/gh-facts) into read_record entries and hand them to tools/read_record_write.py (the existing writer). Only rows at KV stage 2 to 6 are written (kv_stage_of as stored under either numbering; 2 to 6 like the collector, ruling Jarvis 16:52). Dry by default: prints `entry` lines and what would be written. --apply writes through the guarded helper only. Reads local files and the KV; never calls GitHub.
+A facts file that cannot be read, or whose comments were not read in full, is NOT CHECKED for that ticket only; the rest goes on.
+Exit 0 = every line done or unchanged, 1 = a rule refused a read (REFUSED), 2 = anything NOT CHECKED."""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bifrost import kv_ledger, read_tick  # noqa: E402
+import read_record_write  # noqa: E402
+
+DEFAULT_DIR = "~/wo/state/gh-facts"
+
+
+def load(path):
+    """-> ({ticket: facts}, None) or (None, note)."""
+    try:
+        d = json.load(open(path))
+    except (OSError, ValueError) as e:
+        return None, "%s: NOT CHECKED: facts file: %s" % (os.path.basename(path), type(e).__name__)
+    if not isinstance(d, dict) or not d:
+        return None, "%s: NOT CHECKED: facts file is not a {ticket: facts} object" % os.path.basename(path)
+    return d, None
+
+
+def run(kvl, paths, apply=False):
+    """-> ([lines], exit code). One facts file or ticket never stops the others."""
+    out, rc = [], 0
+
+    def bump(c):
+        nonlocal rc
+        rc = 2 if 2 in (rc, c) else max(rc, c)
+    for p in paths:
+        d, note = load(p)
+        if d is None:
+            out.append(note)
+            bump(2)
+            continue
+        for t, facts in d.items():
+            try:
+                got = kvl.get(t)
+            except Exception as e:      # a failed read: this ticket only
+                out.append("%s: NOT CHECKED: KV read: %s" % (t, type(e).__name__))
+                bump(2)
+                continue
+            row = got[0] if got else None
+            if row is None:
+                out.append("%s: NOT CHECKED: no KV row" % t)
+                bump(2)
+                continue
+            if not read_tick.stage_ok(row):
+                out.append("%s: skipped: KV stage %s is not 2 to 6" % (t, row.get("stage")))
+                continue
+            entries, notes, cancelled = read_tick.entries_and_cancelled(t, facts, owner=row.get("owner"))
+            survivors = bool(entries)
+            if cancelled and not entries:
+                e_, ln_ = read_tick.retraction_entry(t, facts, cancelled, row.get("read_record"))
+                if e_ is not None:      # the stored record IS the retracted APPROVE: a CHANGES by the retracter replaces it (no "left as it is" note then)
+                    entries = [e_]
+                    notes = [n for n in notes if "no standing read" not in n]
+                    out.extend(notes)
+                    out.append(ln_)
+                else:
+                    out.extend(notes)
+            else:
+                out.extend(notes)
+            if any(": REFUSED" in n for n in notes):
+                bump(1)
+            if any(": NOT CHECKED" in n for n in notes):
+                bump(2)
+            hd = ((row.get("gh_state") or {}).get("head_sha") or "")[:8] if isinstance(row.get("gh_state"), dict) else ""
+            if entries and facts.get("head8") != hd:
+                out.append("%s: skipped: facts are for head %s, the row's head is %s" % (t, facts.get("head8"), hd or "not recorded"))
+                continue
+            if not apply:
+                out.extend("entry " + json.dumps(e, sort_keys=True) for e in entries)
+            ls, c = read_record_write.lines(kvl, entries, apply=apply, retracted=cancelled)
+            out.extend(ls)
+            bump(c)
+            if cancelled and survivors:      # the writer may have refused every survivor (repost marker, no reader name, a name with a space): the retracted APPROVE would stay stored, so it is retracted now
+                if apply:
+                    try:
+                        got2 = kvl.get(t)
+                    except Exception as e:
+                        out.append("%s: NOT CHECKED: KV read after the writes: %s" % (t, type(e).__name__))
+                        bump(2)
+                        continue
+                    stored = ((got2[0] if got2 else None) or {}).get("read_record")
+                else:
+                    stored = row.get("read_record") if not any(": would write read_record" in x for x in ls) else None      # dry: stuck only when no survivor line would write
+                e2, ln2 = read_tick.retraction_entry(t, facts, cancelled, stored)
+                if e2 is not None:
+                    out.append(ln2)
+                    if not apply:
+                        out.append("entry " + json.dumps(e2, sort_keys=True))
+                    ls, c = read_record_write.lines(kvl, [e2], apply=apply, retracted=cancelled)
+                    out.extend(ls)
+                    bump(c)
+    return out, rc
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--kv", action="store_true")
+    ap.add_argument("--db")
+    ap.add_argument("--facts-dir")
+    ap.add_argument("--facts", action="append")
+    ap.add_argument("--apply", action="store_true")
+    a = ap.parse_args(argv)
+    if not a.kv:
+        print("usage: --kv is required (this tool has no sqlite mode)", file=sys.stderr)
+        return 2
+    r = kv_ledger.refuse_cli(a.kv, a.db)
+    if r is not None:
+        return r
+    if a.facts:
+        paths = list(a.facts)
+    else:
+        d = Path(os.path.expanduser(a.facts_dir or DEFAULT_DIR))
+        if not d.is_dir():
+            print("NOT CHECKED: facts folder %s is not a folder" % d, file=sys.stderr)
+            return 2
+        paths = sorted(str(x) for x in d.glob("*-*.json"))
+    kvl = kv_ledger.cli_open(read_record_write.NAME)
+    if kvl is None:
+        return 2
+    try:
+        out, rc = run(kvl, paths, apply=a.apply)
+    finally:
+        kvl.close()
+    print("\n".join(out))
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
