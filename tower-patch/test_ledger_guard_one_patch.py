@@ -1,9 +1,9 @@
 """ledger_guard_read_record_and_numbering.patch (row 1878): ONE patch that installs stage7_read_record AND ledger_guard_stage_numbering on the LIVE guard.
-The base is the fixture fixtures/ledger_guard.live-01-12.py (live ~/wo/ledger_guard.py copied 01-12 17:49, sha256 9af0cd6053f7ef002c0acb860d152963ce606c6b920ce1cadf812d17ac7bcd84). The patch is applied with the `patch` binary (-p1, no fuzz, no offset), the result is compiled, imported, and
+The base is the fixture fixtures/ledger_guard.live-01-12-41a07ef8.py (live ~/wo/ledger_guard.py, with the row-1879 stage-event block, sha256 41a07ef80c549273cee84bb6a86318aa07dbf323cbe253cd489f15710918379b). The patch is applied with the `patch` binary (-p1, no fuzz, no offset), the result is compiled, imported, and
 every test of test_stage7_read_record.py and test_stage_numbering_gate.py runs again against it (subclasses with only the setup swapped); the reverse apply must give back the live bytes."""
 import hashlib, importlib.util, os, py_compile, shutil, subprocess, sys, tempfile, unittest
-HERE = os.path.dirname(os.path.abspath(__file__)); FIX = os.path.join(HERE, "fixtures", "ledger_guard.live-01-12.py"); PATCH = os.path.join(HERE, "ledger_guard_read_record_and_numbering.patch")
-LIVE_SHA = "9af0cd6053f7ef002c0acb860d152963ce606c6b920ce1cadf812d17ac7bcd84"
+HERE = os.path.dirname(os.path.abspath(__file__)); FIX = os.path.join(HERE, "fixtures", "ledger_guard.live-01-12-41a07ef8.py"); PATCH = os.path.join(HERE, "ledger_guard_read_record_and_numbering.patch")
+LIVE_SHA = "41a07ef80c549273cee84bb6a86318aa07dbf323cbe253cd489f15710918379b"
 HAVE_PATCH = shutil.which("patch") is not None
 SKIP = "the `patch` binary is not installed: this test cannot apply the patch (install patch to run it)"
 sys.path.insert(0, HERE)
