@@ -153,19 +153,33 @@ def main(argv=None):
         except (OSError, ValueError) as e:
             print("not checked: state file: %s" % e, file=sys.stderr)
             return 2
+        sdir = os.path.dirname(os.path.abspath(a.state))
+        if not (os.path.isdir(sdir) and os.access(sdir, os.W_OK | os.X_OK)):
+            print("NOT CHECKED: --state directory %s does not exist or is not writable, nothing written" % sdir)
+            return 2
     kvl = kv_ledger.cli_open("qa-tick")
     if kvl is None:
         return 2
     try:
         before = list(state["apply_done"]) if state is not None else None
+        lost = []                                                     # set when the state file could not be written: the keys of the writes just made
+
+        def save():
+            try:
+                _write_state(a.state, state)
+            except OSError as e:
+                lost.append("NOT CHECKED: state file not written: %s: the keys of the writes just made are %s" % (type(e).__name__, [k for k in state["apply_done"] if k not in before]))
+
         try:
             code, rep, lines = run_kv(kvl, facts, apply=a.apply, state=state)
         except BaseException:
             if state is not None and state["apply_done"] != before:
-                _write_state(a.state, state)                          # the pass stopped: keep the keys of the writes that returned, so a rerun neither double-writes nor loses
+                save()                                                # the pass stopped: keep the keys of the writes that returned, so a rerun neither double-writes nor loses
+                if lost:
+                    print(lost[0])
             raise
         if state is not None:
-            _write_state(a.state, state)
+            save()
     except (ValueError, kv_ledger.NotChecked, qa_tick.DriverError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
@@ -173,9 +187,12 @@ def main(argv=None):
         kvl.close()
     if rep is None:
         print("\n".join(lines))
-        return code
-    print(rep["line"])
-    print(json.dumps(rep, indent=1, sort_keys=True, default=str))
+    else:
+        print(rep["line"])
+        print(json.dumps(rep, indent=1, sort_keys=True, default=str))
+    if lost:
+        print(lost[0])
+        return 2
     return code
 
 

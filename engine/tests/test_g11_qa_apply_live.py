@@ -174,6 +174,32 @@ class FinishedAt(unittest.TestCase):
         r = put(k, o=order([ln("ci", "fail", finished_at=None)]))
         self.assertEqual((r["verdict"], r["moved_to"]), ("QA_FAILED", "2"))
 
+    def test_a_newer_stored_fail_with_a_bad_time_holds_the_pass(self):        # read point 1a: a bad-time fail sorts oldest and qa.latest ignored it
+        for v in ("garbage", None):
+            k = fk.kvl({"1": row(qa={H8: [ln("scope"), dict(ln("scope", "fail", run_id=2), finished_at=v)]})})
+            r = put(k, o=order([ln("test_honesty"), ln("ci")]))
+            self.assertEqual((r["verdict"], r["moved_to"], k.bucket.updates), (None, None, []), v)
+            self.assertEqual(r["notes"], ["NOT CHECKED: no readable finished_at on the stored line of scope: no verdict, nothing moved"], v)
+
+    def test_a_bad_time_line_after_a_readable_winner_in_the_list_holds_the_pass(self):
+        k = fk.kvl({"1": row(qa={H8: [ln("ci", run_id=5), dict(ln("ci", run_id=2), finished_at="garbage")]})})
+        r = put(k, o=order([ln("test_honesty"), ln("scope")]))
+        self.assertEqual((r["verdict"], k.bucket.updates), (None, []))
+        self.assertTrue(r["notes"][0].startswith("NOT CHECKED: no readable finished_at on the stored line of ci"))
+
+    def test_a_replaced_bad_time_pass_line_older_in_the_list_does_not_hold(self):
+        k = fk.kvl({"1": row(qa={H8: [dict(ln("ci", run_id=1), finished_at="garbage"), ln("ci", run_id=2)]})})
+        self.assertEqual(put(k, o=order([ln("test_honesty"), ln("scope")]))["verdict"], "QA_PASSED")
+
+    def test_a_read_required_by_extra_files_with_a_bad_time_holds_the_pass(self):   # read point 1b: need has read False, extra_files make it required
+        for v in ("garbage", None):
+            k = fk.kvl({"1": row()})
+            r = put(k, o=order([ln("test_honesty"), ln("scope", extra_files=["x.py"]), ln("ci"), dict(ln("read"), finished_at=v)]))
+            self.assertEqual((r["verdict"], r["moved_to"], k.bucket.updates), (None, None, []), v)
+            self.assertEqual(r["notes"], ["NOT CHECKED: no readable finished_at on the stored line of read: no verdict, nothing moved"], v)
+        k = fk.kvl({"1": row()})
+        self.assertEqual(put(k, o=order([ln("test_honesty"), ln("scope", extra_files=["x.py"]), ln("ci"), ln("read")]))["verdict"], "QA_PASSED")
+
     def test_iso_text_and_whole_seconds_are_readable(self):
         for v in (AT, 1_800_000_000, 1.5):
             k = fk.kvl({"1": row()})
@@ -434,6 +460,29 @@ class Cli(unittest.TestCase):
             code, out, err = self.main(k, {"1": facts()}, "--apply", "--state", self.state)
             self.assertEqual((code, k.bucket.updates), (2, []), bad)
             self.assertTrue(err.startswith("not checked: state file"), bad)
+
+    def test_state_in_a_missing_directory_is_not_checked_before_any_write(self):   # read point 2
+        k = fk.kvl({"1": row()})
+        bad = os.path.join(self.tmp.name, "nodir", "s.json")
+        code, out, err = self.main(k, {"1": facts()}, "--apply", "--state", bad)
+        self.assertEqual((code, k.bucket.updates), (2, []))
+        self.assertEqual(out.strip(), "NOT CHECKED: --state directory %s does not exist or is not writable, nothing written" % os.path.dirname(bad))
+        self.assertEqual(k.bucket.row("1"), row())
+
+    def test_state_in_a_read_only_directory_is_not_checked_before_any_write(self):
+        k = fk.kvl({"1": row()})
+        with mock.patch.object(os, "access", lambda p, m: False):
+            code, out, err = self.main(k, {"1": facts()}, "--apply", "--state", self.state)
+        self.assertEqual((code, k.bucket.updates), (2, []))
+        self.assertTrue(out.startswith("NOT CHECKED: --state directory "))
+
+    def test_a_state_file_write_that_fails_is_not_checked_exit_2_and_names_the_keys(self):
+        k = fk.kvl({"1": row()})
+        with mock.patch.object(cli, "_write_state", side_effect=PermissionError("no")):
+            code, out, err = self.main(k, {"1": facts()}, "--apply", "--state", self.state)
+        self.assertEqual((code, k.bucket.updates), (2, ["1"]))
+        last = out.strip().splitlines()[-1]
+        self.assertTrue(last.startswith("NOT CHECKED: state file not written: PermissionError: the keys of the writes just made are ['"), last)
 
     def test_no_secret_or_env_is_printed(self):
         k = fk.kvl({"1": row()})

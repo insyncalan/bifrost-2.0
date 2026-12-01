@@ -42,14 +42,21 @@ def _readable_at(v):
 
 
 def _unreadable_winners(bodies, need):
-    """-> checks whose NEWEST stored line (the one qa.latest uses) has no readable finished_at, for the checks the verdict needs. Such a line would sort as the oldest and could still make a pass."""
+    """-> checks the verdict needs (`need` = qa_results.need_with_extras, the same set qa.verdict uses, so a read that extra_files requires counts) that a bad time makes unsafe to pass: the NEWEST stored line (the one qa.latest uses) has no readable finished_at (it would sort as the oldest), or an unreadable line stands LATER in the stored list than that winner, or an unreadable line is a fail (it sorts as the oldest and would be ignored by qa.latest). A bad-time line that is older in the list than a readable winner and is no fail (a replaced line) holds nothing."""
     best = {}
-    for b in bodies:
+    for i, b in enumerate(bodies):
         c = b.get("check")
-        if c not in best or qa._when(b) > qa._when(best[c]):
-            best[c] = b
+        if c not in best or qa._when(b) > qa._when(bodies[best[c]]):
+            best[c] = i
     must = {"test_honesty", "scope", "ci"} | {c for c, v in need.items() if v is True}
-    return sorted(c for c in best if c in must and not _readable_at(best[c].get("finished_at")))
+    out = set()
+    for c in must:
+        if c not in best:
+            continue
+        for i, b in enumerate(bodies):
+            if b.get("check") == c and not _readable_at(b.get("finished_at")) and (i >= best[c] or b.get("result") == "fail"):
+                out.add(c)
+    return sorted(out)
 
 
 def server_run_id(lines, head):
@@ -127,9 +134,10 @@ def qa_patch(row, ticket, order, event, now, server_run=None):
     if ev is not None:
         verdict, cause = "QA_FAILED", "server"
     else:
-        verdict, cause = qa.verdict(qa_results.need_with_extras(order["need"], bodies), qa.latest(bodies), head), None
+        need_x = qa_results.need_with_extras(order["need"], bodies)
+        verdict, cause = qa.verdict(need_x, qa.latest(bodies), head), None
     if verdict == "QA_PASSED":
-        bad = _unreadable_winners(bodies, order["need"])
+        bad = _unreadable_winners(bodies, need_x)
         if bad:
             info["verdict"] = None
             return None, [NC + "no readable finished_at on the stored line of %s: no verdict, nothing moved" % ", ".join(bad)], info
