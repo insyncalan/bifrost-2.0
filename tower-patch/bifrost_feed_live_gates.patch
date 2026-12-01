@@ -1,0 +1,30 @@
+--- a/bifrost_feed.py	2026-12-01 12:09:53.591264838 +0400
++++ b/bifrost_feed.py	2026-12-01 12:09:53.594264915 +0400
+@@ -156,6 +156,17 @@
+     if stage == 7 and not gs.get("tag"): out["tag"] = "due before release"
+     return {k: v for k, v in out.items() if v}
+ 
++def open_gates_of(rec, pr, stage, head8):
++    """Live gates of a stage 2-6 row with an OPEN PR: the ledger row's live_gates (tools/live_gates_write.py), used ONLY when its pr is the row's PR, its head_sha starts with this PR's head8 and its `at` is under 1800 s old. -> (gates, basis text); gates is {} (the display values stay) when not used. Values pass|fail|wait|not checked, anything else reads as not checked."""
++    lgs = (rec or {}).get("live_gates")
++    if not isinstance(lgs, dict): return {}, "live gates not checked: no live_gates on the ledger row"
++    at = lgs.get("at")
++    fresh = isinstance(at, (int, float)) and not isinstance(at, bool) and 0 <= NOW - at < 1800
++    if not (pr and str(lgs.get("pr")) == str(pr) and head8 and str(lgs.get("head_sha") or "")[:8] == head8 and fresh): return {}, "live gates not checked: stale or other head"
++    gs = lgs.get("gates") if isinstance(lgs.get("gates"), dict) else {}
++    out = {k: (gs.get(k) if gs.get(k) in ("pass", "fail", "wait", NC) else NC) for k in ("ci_scan", "pointmap", "ci", "read", "merge", "argos")}
++    return out, "live gates from the ledger row (open PR #%s, head %s, %d s old)" % (pr, head8, NOW - at)
++
+ def nc_merged(items):
+     """Wanda 26-11: Sources panel lines for the stage 7/8 gates, counted from this run's cards."""
+     out = ["point-map, Argos, done-check and tag check on rows below stage 7 (computed for merged rows only)"]
+@@ -229,6 +240,9 @@
+             cr = (GR.get("ci_scan") or {}).get(str(pr["number"]))
+             if cr and cr.get("head") in (None, "", head8): gates["ci_scan"] = GMAP.get(cr.get("v"), NC)
+     if stage in (7, 8): gates.update(merged_gates((LEDROWS or {}).get(n), lpr, stage))
++    if 2 <= stage <= 6:   # live gates: open-PR evidence kept in the ledger row; the head is the open PR's own head (stage 2 rows do not look the PR up above)
++        lg_g, lg_note = open_gates_of((LEDROWS or {}).get(n) or (LEDROWS or {}).get(str(n)), lpr, stage, head8 or ((ops[0].get("headRefOid") or "")[:8] if ops else None))
++        gates.update(lg_g); basis += "; " + lg_note
+     bs = board.get(n); bnum = int(bs[0]) if bs and bs[:1].isdigit() else None
+     board_txt = bs if bs else NC
+     mismatch = ("board says %s; GitHub facts say %d %s" % (bs, stage, nm(stage))) if (bnum is not None and bnum != stage) else None
