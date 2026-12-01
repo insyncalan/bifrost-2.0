@@ -13,6 +13,7 @@ NC = "not checked"
 GATE_IDS = ("ci_scan", "pointmap", "ci", "read", "merge", "argos")
 STAGES = (2, 3, 4, 5, 6)
 MERGE_STATES = ("CLEAN", "DIRTY", "BEHIND", "BLOCKED", "UNKNOWN", "UNSTABLE", "DRAFT", "HAS_HOOKS")   # GitHub's mergeStateStatus values; all but CLEAN, DIRTY and BEHIND read as wait (not mergeable yet, not proven bad); only CLEAN can pass
+RELAY_LOGINS = ("dume", "insyncalan")      # casefolded: the bot accounts that post a READ line for a lead; a comment from one of them counts for the reader named in the line (the owner and the PR author never count, relayed or not)
 REFRESH_S = 600      # unchanged facts still refresh `at` once the stored one is this old, so a quiet PR stays under the feed's 1800 s limit
 _SHA40 = re.compile(r"\A[0-9a-f]{40}\Z")
 _PASS = ("success",)
@@ -64,49 +65,50 @@ def _names(owner):
 
 
 def _read(row, facts, head, stage, now):
-    """-> (value, why) of the READ gate. (1) The row's read_record (read_record_write.py) first: on this head APPROVE = pass, CHANGES = fail; on another head = fail 'stale (head moved)'; one that names another PR is not used.
-    (2) With no usable read_record: the READ comments in facts.reads. A line counts only when the reader NAMED in it is not the row's owner, not the PR author (when given) and not a repost marker (the commenter login is NOT compared: it is shared) and its time is readable and not in the future. The newest counted line on this head decides; only counted lines on another head = fail (stale); a READ line that is not counted = not checked; no READ line = wait at stage 3/4, else not checked."""
+    """-> (value, why) of the READ gate. Only reads on the EXACT head decide: the row's read_record (read_record_write.py) and the READ comments in facts.reads are both candidates, the NEWEST BY TIME wins (record `at`, comment created_at; equal time: CHANGES wins). A read of another head never beats a read on this head; with no read on this head at all it gives fail 'stale (head moved)'.
+    A comment counts only when (a) its commenter login equals the reader named in the line OR is one of RELAY_LOGINS, (b) neither the named reader nor the commenter is the row owner or the PR author (relayed or not), (c) the named reader is not a repost marker and has a plain name, (d) its time is readable and not after now; the row must have an owner and the facts a PR author, else no comment counts. A READ line that does not count = not checked; no READ at all = wait at stage 3/4, else not checked."""
+    on, other, skipped = [], [], 0
     rr = row.get("read_record")
     if isinstance(rr, dict) and isinstance(rr.get("sha8"), str) and rr.get("sha8") and (rr.get("pr") in (None, "") or str(rr["pr"]) == str(row.get("pr"))):
         if rr["sha8"] != head[:8]:
-            return "fail", "stale (head moved): the row's read_record is on head %s, the head is %s" % (rr["sha8"], head[:8])
-        if rr.get("verdict") in read_record.VERDICTS:
-            return ("pass" if rr["verdict"] == "APPROVE" else "fail"), "read_record %s by %s on head %s" % (rr["verdict"], rr.get("by"), head[:8])
-        return NC, "the row's read_record has no APPROVE or CHANGES verdict"
-    reads = facts.get("reads")
-    if not isinstance(reads, list):
-        return NC, "no read_record on the row and no READ comments given"
+            other.append((0, False, None, rr["sha8"], "read_record"))
+        elif rr.get("verdict") in read_record.VERDICTS:
+            at = read_record.at_value(rr.get("at"))
+            on.append((at if at is not None else 0, rr["verdict"] == "CHANGES", rr["verdict"], rr["sha8"], "read_record of %s" % rr.get("by")))
+        else:
+            skipped += 1
     owners = _names(row.get("owner"))
     author = facts.get("pr_author")
-    on, other, skipped = [], [], 0
-    for c in reads:
+    authors = _names(author) if isinstance(author, str) else None
+    reads = facts.get("reads")
+    for c in (reads if isinstance(reads, list) else []):
         body = c.get("body") if isinstance(c, dict) else None
         p = read_record.parse_read_line(body)
         if p is None or p["pr"] != str(row.get("pr")):
             continue
         by = read_record.clean_name(p["by"])
+        u = c.get("user")
+        login = read_record.clean_name(u.get("login")) if isinstance(u, dict) else None
         at = read_record.at_value(c.get("created_at"))
-        ok = (by is not None and by.casefold() not in read_record.NOT_READERS
-              and by.casefold() not in (owners or ()) and not (isinstance(author, str) and by.casefold() in (_names(author) or ()))
-              and at is not None and 0 < at <= now)
+        ok = by is not None and login is not None and by.casefold() not in read_record.NOT_READERS and bool(owners) and bool(authors) and at is not None and 0 < at <= now
+        if ok:
+            ok = (login.casefold() == by.casefold() or login.casefold() in RELAY_LOGINS) and not ({by.casefold(), login.casefold()} & (owners | authors))
         if not ok:
             skipped += 1
             continue
         (on if p["sha8"] == head[:8] else other).append((at, p["verdict"] == "CHANGES", p["verdict"], p["sha8"], by))
-    if (on or other) and not owners:
-        return NC, "the row has no owner: the reader cannot be compared with it"
-    if (on or other) and not (isinstance(author, str) and author.strip()):
-        return NC, "the PR author is not given: the reader cannot be compared with it"
     if on:
-        at, _, verdict, _, by = max(on, key=lambda x: (x[0], x[1]))     # equal time: CHANGES wins
+        at, _, verdict, _, by = max(on, key=lambda x: (x[0], x[1]))     # newest by time; equal time: CHANGES wins
         return ("pass" if verdict == "APPROVE" else "fail"), "READ %s by %s on head %s" % (verdict, by, head[:8])
     if other:
-        return "fail", "stale (head moved): the newest READ is on head %s, the head is %s" % (max(other)[3], head[:8])
+        return "fail", "stale (head moved): the newest READ is on head %s, the head is %s" % (max(other, key=lambda x: x[0])[3], head[:8])
+    if not isinstance(reads, list) and not skipped:
+        return NC, "no usable read_record on the row and no READ comments given"
     if skipped:
-        return NC, "%d READ line(s) not counted (the named reader is the owner, the PR author or a repost marker, or the time is not readable)" % skipped
+        return NC, "%d READ line(s) or record not counted (reader is the owner or the PR author, commenter is neither the named reader nor a relay account, a missing owner or PR author, or a time not readable)" % skipped
     if stage in (3, 4):
-        return "wait", "no READ line on head %s yet" % head[:8]
-    return NC, "no READ line on head %s" % head[:8]
+        return "wait", "no READ on head %s yet" % head[:8]
+    return NC, "no READ on head %s" % head[:8]
 
 
 def _same_pr(a, b):
