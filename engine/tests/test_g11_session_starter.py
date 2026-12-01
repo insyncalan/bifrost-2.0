@@ -30,7 +30,7 @@ class Fx:
         self.escalations.append((ticket, text))
 
     def run(self, events, live=True):
-        return ss.sweep(events, read_load=self.read_load, read_cores=self.read_cores, spawn=self.spawn, record=self.record, escalate=self.escalate, live=live, has_session=lambda t: False, escalated=set())
+        return ss.sweep(events, read_load=self.read_load, read_cores=self.read_cores, spawn=self.spawn, record=self.record, escalate=self.escalate, live=live, has_session=lambda t: False, escalated=set(), day="2026-12-01")
 
 
 ENTER = {"ticket": "1911", "from": 1, "to": 2, "owner": "box-a"}
@@ -90,7 +90,7 @@ class Starter(unittest.TestCase):
 
 
 def _kw(f, **more):
-    d = dict(read_load=f.read_load, read_cores=f.read_cores, spawn=f.spawn, record=f.record, escalate=f.escalate, live=True, has_session=lambda t: False, escalated=set())
+    d = dict(read_load=f.read_load, read_cores=f.read_cores, spawn=f.spawn, record=f.record, escalate=f.escalate, live=True, has_session=lambda t: False, escalated=set(), day="2026-12-01")
     d.update(more)
     return d
 

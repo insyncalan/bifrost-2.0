@@ -59,14 +59,21 @@ def sweep(events, read_load, read_cores, spawn=None, record=None, escalate=None,
         raise StarterError("live needs has_session")
     if live and not isinstance(escalated, set):
         raise StarterError("live needs the escalated set")
+    for n, v in (("max_starts", max_starts), ("per_owner", per_owner)):
+        if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+            raise StarterError("%s must be a whole number, 0 or more" % n)
     rep = {"shadow": not live, "starts": 0, "items": [], "started": [], "not_checked": []}
     seen, owners = set(), {}
     esc = escalated if escalated is not None else set()
 
     def nc(tk, why):
         rep["not_checked"].append({"ticket": tk, "why": why})
+    if not isinstance(events, list):
+        nc(None, NC + ": events is not a list, nothing started")
+        return rep
     for ev in events:
         if not isinstance(ev, dict):
+            nc(None, NC + ": an event is not a record, skipped")
             continue
         tk, owner = ev.get("ticket"), ev.get("owner")
         try:
@@ -75,7 +82,10 @@ def sweep(events, read_load, read_cores, spawn=None, record=None, escalate=None,
         except Exception as e:
             nc(tk, NC + ": stage not read: " + _line(e))
             continue
-        if not tk or tk in seen:
+        if not isinstance(tk, str) or not tk.strip():
+            nc(None, NC + ": a Build entry has no ticket id, no start")
+            continue
+        if tk in seen:
             continue
         seen.add(tk)
         if not isinstance(owner, str) or not owner.strip():
@@ -105,11 +115,15 @@ def sweep(events, read_load, read_cores, spawn=None, record=None, escalate=None,
             continue
         try:
             sid = spawn(spec)
+            if not isinstance(sid, str) or not sid.strip():
+                raise ValueError("no session id returned")
         except Exception as e:
-            if (tk, day) not in esc:
-                esc.add((tk, day))
+            if not isinstance(day, str) or not day.strip():
+                nc(tk, NC + ": no day, escalation not sent")
+            elif (tk, day) not in esc:
                 try:
                     escalate(tk, "start failed: " + _line(e))
+                    esc.add((tk, day))
                 except Exception as e2:
                     nc(tk, NC + ": escalation failed: " + _line(e2))
             continue
