@@ -7,7 +7,6 @@ import copy
 import math
 import re
 import time
-import unicodedata
 
 from . import gh_state_writer, kv_ledger, read_record
 
@@ -69,8 +68,7 @@ def _last(items, names, now):
 
 def _fold(text):
     """PURE. The form a name is compared in, ONE path: NFKC (a fullwidth letter or parenthesis becomes its plain form), every format character (category Cf) removed, trimmed, casefolded."""
-    t = unicodedata.normalize("NFKC", "".join(c for c in text if unicodedata.category(c) != "Cf"))
-    return "".join(c for c in t if unicodedata.category(c) != "Cf").strip().casefold()
+    return read_record.fold_text(text).casefold()
 
 
 def _cut(text):
