@@ -20,7 +20,9 @@ NOW = 1_800_000_000
 READ_AT = 1_799_990_000
 CM_AT = "2026-12-01T10:00:00Z"
 BODY = "DoD-1 | x | engine/tests/test_p3_x.py::A::test_one\n\n## Five items\nSize: %s\nSplit: one piece\nRisk: %s\nTest cases:\n1. a | test: t1\n"
-DIFF = {"web/page.html": "6\t4\tweb/page.html\n", "tools/x.py": "6\t4\ttools/x.py\n"}
+DIFF = {
+    "quoted": '3\t1\t"web/caf\\303\\251.html"\n',
+    "accent": "3\t1\tweb/caf\u00e9.html\0","web/page.html": "6\t4\tweb/page.html\n", "tools/x.py": "6\t4\ttools/x.py\n"}
 
 
 def lines3(head=H, ticket="1"):
@@ -147,6 +149,46 @@ class Need(unittest.TestCase):
         f = facts()
         (nf, nc, ref, notes), _ = feed(f=f, env=Env(diff="tools/x.py"))                                         # the ticket that can be made still is
         self.assertEqual(sorted(k for k in nf), ["apply", "named", "order", "reads", "start"])
+
+
+class QuotedPaths(unittest.TestCase):
+    """Done-check 1904 at 055df378: git quotes a non-ASCII path ("web/caf\\303\\251.html"), so the risk list was empty and --apply passed a UI change unread."""
+    def test_a_quoted_path_is_not_readable_and_the_need_is_not_made(self):
+        with self.assertRaises(ValueError):
+            qa_feed.parse_numstat('3\t1\t"web/caf\\303\\251.html"\n')
+        env = Env(diff="quoted")
+        (f, nc, ref, notes), _ = feed(env=env)
+        self.assertTrue(any("need not made" in n for n in nc), nc)
+        for step in ("reads", "order", "apply"):
+            self.assertNotIn(step, f)
+
+    def test_the_null_separated_form_keeps_the_path_as_it_is(self):
+        self.assertEqual(qa_feed.parse_numstat("3\t1\tweb/caf\u00e9.html\0-\t-\timg/a.png\0"), (4, ["web/caf\u00e9.html", "img/a.png"]))
+        self.assertEqual(qa_feed.parse_numstat(""), (0, []))
+        (f, nc, ref, notes), _ = feed(env=Env(diff="accent"))
+        self.assertEqual((f["order"]["need"]["read"], f["order"]["need"]["by_eye"]), (True, True))      # web/café.html is visible UI: read and by-eye are needed
+
+    def test_the_real_git_call_asks_for_z_and_a_real_diff_of_an_accented_ui_file_is_read_as_ui(self):
+        import subprocess
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+
+        def g(*a):
+            return subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t"] + list(a), capture_output=True, text=True, check=True).stdout.strip()
+        g("init", "-q")
+        open(os.path.join(d, "a.txt"), "w").write("x\n")
+        g("add", "."), g("commit", "-q", "-m", "a")
+        base = g("rev-parse", "HEAD")
+        os.makedirs(os.path.join(d, "web"))
+        open(os.path.join(d, "web", "caf\u00e9.html"), "w").write("<p>x</p>\n")
+        g("add", "."), g("commit", "-q", "-m", "b")
+        head = g("rev-parse", "HEAD")
+        text = cli.git_numstat(d, base, head)
+        self.assertIn("\0", text)
+        self.assertEqual(qa_feed.parse_numstat(text), (1, ["web/caf\u00e9.html"]))
+        need = qa_feed.qa.computed(*qa_feed.parse_numstat(text))
+        self.assertTrue(need["risk"], need)                                         # the path is seen as UI: the risk list is not empty
 
 
 class Lines(unittest.TestCase):

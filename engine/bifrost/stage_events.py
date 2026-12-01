@@ -6,6 +6,7 @@ LIMIT: the tower files (ledger_guard.py publish call, bifrost_feed.py reading) a
 LIMIT: `dt` of a movement line is made by the feed's own stage_hist.dt_full (not on this box): the caller passes it in; the default is a stand-in and is NOT CHECKED against the live text."""
 import datetime
 import hashlib
+import inspect
 import json
 from zoneinfo import ZoneInfo
 
@@ -21,6 +22,11 @@ DUBAI = ZoneInfo("Asia/Dubai")
 
 def _whole(x, lo=0):
     return isinstance(x, int) and not isinstance(x, bool) and x > lo
+
+
+def _stamp(x):
+    """True for a clock time: an int or a float (the feed passes time.time()), not a bool, finite, above 0."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and x not in (float("inf"), float("-inf")) and x > 0
 
 
 def key_of(ev):
@@ -55,6 +61,9 @@ def record(store, ev):
         return "FLAGGED: the event has no ticket or no source_rev"
     try:
         stored = store.append(SUBJECT % ev["ticket"], json.dumps(ev, sort_keys=True).encode(), k)
+        if inspect.isawaitable(stored):                       # an async store called without await stores NOTHING and a coroutine is truthy: never 'written'
+            getattr(stored, "close", lambda: None)()
+            return "FLAGGED: the store's append is a coroutine: use arecord (nothing was stored)"
     except Exception as e:
         return "FLAGGED: %s: %s" % (type(e).__name__, str(e)[:80])
     return "written" if stored else "duplicate"
@@ -188,6 +197,50 @@ def cut_ready(daily_diffs, days=3):
     return len(d) == days and all(_whole(x, -1) and x == 0 for x in d)
 
 
+def cut_ready_report(daily, today, start, days=3, window=7):
+    """-> (ready, why). The cut rule (ruling 01-12: at least 7 days of dual write including 3 days with 0 differences), on the compare file, by CALENDAR day (dd-mm-YYYY, Dubai): ready only when (1) `today` is at least `window` days after the day the dual run started (`start`, epoch seconds), (2) EVERY day from the day after the start to `today` has a result in `daily` ({day: differences}; a run with an unreadable log records no day, so such a day is a gap and blocks the cut), (3) each of the `days` whole days before today is 0 and today as it stands is 0. A day not in the dd-mm-YYYY form, a missing start or a non-whole count = not ready, with the reason (not checked, never ready). cut_ready (a bare list of counts) is kept for the old callers; nothing cuts on it."""
+    try:
+        end = datetime.datetime.strptime(str(today), "%d-%m-%Y").date()
+    except ValueError:
+        return False, "today is not a dd-mm-YYYY day"
+    if not _stamp(start) or not isinstance(daily, dict):
+        return False, "no start of the dual run or no daily results: not checked"
+    sd = datetime.datetime.fromtimestamp(start, DUBAI).date()
+    if (end - sd).days < window:
+        return False, "the dual run started on %s: %d days are needed, %d passed" % (sd.strftime("%d-%m-%Y"), window, (end - sd).days)
+    n_days = (end - sd).days
+    for i in range(1, n_days + 1):
+        d = (sd + datetime.timedelta(days=i)).strftime("%d-%m-%Y")
+        if not _whole(daily.get(d), -1):
+            return False, "no result for %s: not checked" % d
+    for i in range(days + 1):
+        d = (end - datetime.timedelta(days=days - i)).strftime("%d-%m-%Y")
+        if daily[d] != 0:
+            return False, "%d difference(s) on %s" % (daily[d], d)
+    return True, "%d days of dual write, the last %d at 0 differences" % (n_days, days)
+
+
+def day_counts(only_old, only_log):
+    """-> {dd-mm-YYYY: number of differences whose move time falls on that Dubai day}: a difference belongs to the day of its OWN move, so an old one never counts on a later day."""
+    out = {}
+    for x in list(only_old) + list(only_log):
+        t = x[2] if isinstance(x, (list, tuple)) and len(x) > 2 else None
+        if _whole(t, -1):
+            k = datetime.datetime.fromtimestamp(t, DUBAI).strftime("%d-%m-%Y")
+            out[k] = out.get(k, 0) + 1
+    return out
+
+
+def mode_gate(mode, compare):
+    """-> (mode, why). 'log' is honoured only when the compare file says cut_ready is True; otherwise the feed stays in 'dual' and `why` says so (the cut is not waived). Any other mode passes through with why None."""
+    if mode != "log":
+        return mode, None
+    if isinstance(compare, dict) and compare.get("cut_ready") is True:
+        return "log", None
+    why = compare.get("cut_why") if isinstance(compare, dict) and isinstance(compare.get("cut_why"), str) else "no compare result"
+    return "dual", "log mode refused, the cut rule is not met: %s" % why
+
+
 def source(flag, log_ok=True):
     """-> 'log' or 'file': which moves the feed reads. The ONE flag (AP10): 'file' (the exact text) reads movements.jsonl again; any other value, or none, reads the log; an unreadable log (log_ok False) reads NOTHING new: the caller keeps the last good copy, so this returns 'not checked'."""
     if flag == "file":
@@ -197,7 +250,7 @@ def source(flag, log_ok=True):
 
 def old_files_deletable(cut_ts, now):
     """-> True only when now is at least KEEP_DAYS days after the cut (AP10: the three old state files stay until then). No cut time = False."""
-    return _whole(cut_ts) and _whole(now) and now - cut_ts >= KEEP_DAYS * 86400
+    return _stamp(cut_ts) and _stamp(now) and now - cut_ts >= KEEP_DAYS * 86400
 
 
 def mode_of(text):
@@ -217,9 +270,13 @@ def prev_of(events):
 def compare_report(old_moves, log_moves, day, prior=None, now=None):
     """-> {'day', 'diffs', 'only_old', 'only_log', 'pending', 'collapsed', 'matched', 'start', 'daily'}: compare() of the two lists from the first dual run on (`start` = prior['start'], else now: the first run opens the window), with 'daily' = prior['daily'] {day text: diff count} plus this day (the last run of a day wins). Differences = only_old + only_log; pending and collapsed are listed, never counted. cut_ready(list(daily.values()) ordered by day) is the AP8 cut rule. A prior that is not a dict is dropped, never trusted."""
     pr = prior if isinstance(prior, dict) else {}
-    start = pr.get("start") if _whole(pr.get("start")) else (int(now) if _whole(now) else None)
+    start = int(pr["start"]) if _stamp(pr.get("start")) else (int(now) if _stamp(now) else None)
     c = compare(old_moves, log_moves, now, start)
     n = len(c["only_old"]) + len(c["only_log"])
     daily = dict(pr.get("daily")) if isinstance(pr.get("daily"), dict) else {}
-    daily[str(day)] = n
-    return {"day": str(day), "diffs": n, "only_old": c["only_old"][:50], "only_log": c["only_log"][:50], "pending": c["pending"][:50], "collapsed": c["collapsed"][:50], "matched": c["matched"], "start": start, "daily": daily}
+    per = day_counts(c["only_old"], c["only_log"])
+    for k, v in per.items():                                   # the compare runs over every move since `start`, so each day's count is recomputed whole; a difference counts on the day of its OWN move only
+        daily[k] = v
+    daily[str(day)] = per.get(str(day), 0)
+    ready, why = cut_ready_report(daily, day, start)
+    return {"day": str(day), "diffs": n, "only_old": c["only_old"][:50], "only_log": c["only_log"][:50], "pending": c["pending"][:50], "collapsed": c["collapsed"][:50], "matched": c["matched"], "start": start, "daily": daily, "cut_ready": ready, "cut_why": why}

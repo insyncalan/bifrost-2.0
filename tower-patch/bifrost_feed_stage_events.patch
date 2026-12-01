@@ -1,22 +1,35 @@
 --- a/bifrost_feed.py
 +++ b/bifrost_feed.py
-@@ -171,6 +171,15 @@
+@@ -170,7 +170,19 @@
+ 
  # ---------- derive
  rows = led.get("rows") or []
- prev = jl(ST + "/prev.json", None); baseline = prev is None; prev = prev or {}
+-prev = jl(ST + "/prev.json", None); baseline = prev is None; prev = prev or {}
 +try: import stage_events, stage_events_store   # row 1879: pure module + the JetStream reader (stage_events_store.open_reader() -> read_all()), both copied to ~/wo; a missing one = mode file
 +except Exception: stage_events = None
 +try: SE_MODE = stage_events.mode_of(open(ST + "/stage_events.mode").read()) if stage_events else "file"   # one mode file: 'file' = old path only, 'log' = the event log only, anything else = dual (old files AND log, compared)
 +except Exception: SE_MODE = "dual" if stage_events else "file"
++SE_GATE = None
++try: SE_MODE, SE_GATE = stage_events.mode_gate(SE_MODE, jl(ST + "/stage_events_compare.json", {}))   # row 1879 cut rule: 'log' is honoured only when the compare file says cut_ready; else the feed stays dual and says why
++except Exception: pass
 +SE_EVENTS = None   # the engine event log, oldest first; None = not read or unreadable: "stage moves not checked", never an empty list
 +if SE_MODE != "file":
 +    try: SE_EVENTS, _se_why = stage_events.read_events(stage_events_store.open_reader())
 +    except Exception: SE_EVENTS = None
-+if SE_MODE == "log" and SE_EVENTS is not None: prev = stage_events.prev_of(SE_EVENTS); baseline = False   # no state file: what prev.json held comes from the log, and no row is invented as first seen
++prev = None if SE_MODE == "log" else jl(ST + "/prev.json", None); baseline = prev is None; prev = prev or {}   # row 1879 AP5: log mode opens NO state file
++if SE_MODE == "log": prev, baseline = (stage_events.prev_of(SE_EVENTS), False) if SE_EVENTS is not None else ({}, True)   # prev comes from the log, no row is invented as first seen; an unreadable log gives NO prev (never a stale prev.json) and the feed says "stage moves not checked"
  moves = []; items = []
  excluded_closed0 = []   # Alan 22-11 ~00:00: Stage 0 counts skip rows whose GitHub issue is closed
  def nm(s): return STAGES[s][1]
-@@ -254,22 +263,34 @@
+@@ -235,6 +247,7 @@
+     pv = prev.get(str(n)); mv = {"t": round(NOW), "hm": hm(NOW), "dt": stage_hist.dt_full(NOW), "row": n, "title": title[:90], "release": d.get("release"), "to": stage, "basis": basis, "pr": pr["number"] if pr else None}
+     if pv and pv["stage"] == stage: since = pv["since"]; since_src = pv.get("since_src", since_src)
+     elif pv: since = NOW; since_src = "moved %s (recorded by this feed)" % stage_hist.dt_full(NOW); moves.append(dict(mv, **{"from": pv["stage"]}))
++    elif SE_MODE == "log": since_src = "no event in the log (" + since_src + ")"   # row 1879: in log mode a row with no event is NOT a first sighting: no move is made up and since keeps the ledger time, said so
+     elif not baseline: since = NOW; since_src = "first seen %s" % stage_hist.dt_full(NOW); moves.append(dict(mv, **{"from": None}))
+     age = round(NOW - since) if since else None
+     if stage in (3, 4, 5) and not blocked and age and age > 86400: blocked = {"why": "over 24 h in stage %d (approved threshold, Alan 21-11)" % stage, "since": since}
+@@ -254,22 +267,34 @@
  
  # ---------- persist state, movements, snapshots
  newprev = {str(i["row"]): {"stage": i["stage"], "since": i["since"], "since_src": i["since_src"]} for i in items}
@@ -64,7 +77,7 @@
  except Exception: pass
  hist = hist[-60:]
  
-@@ -406,6 +427,8 @@
+@@ -406,6 +431,8 @@
      try: _mv = moves_from({str(i["row"]): i for i in _items}, _hist)
      except Exception as _e3:
          feed["not_checked"] = list(feed.get("not_checked", [])) + ["stage moves (KV history read failed: %s)" % type(_e3).__name__]
@@ -73,10 +86,11 @@
      # release dropdown (29-11, Alan): the GitHub board Release values from the last board cache (keeper-state.json snap.project, no gh call); tickets not in the ledger carry stage -1 = "not in ledger"
      _bc = {}; _bt = None
      try:
-@@ -442,5 +465,6 @@
+@@ -442,5 +469,7 @@
          feed["counts"] = {B2_STAGES[n][1]: sum(1 for i in _items if i["stage"] == n) for n in range(7)}  # Wanda 30-11 (Alan): ALL ledger rows by stage, sums to ledger row count
  except Exception as _e:
      feed["not_checked"] = list(feed.get("not_checked", [])) + ["Bifrost 2.0 ledger read failed: %s (page shows the old feed)" % str(_e)[:80]]
++if SE_GATE and SE_GATE not in feed.get("not_checked", []): feed["not_checked"] = list(feed.get("not_checked", [])) + [SE_GATE]   # row 1879: log mode asked for and refused
 +if SE_MODE == "log" and SE_LOG_MOVES is None and stage_events.NC not in feed.get("not_checked", []): feed["not_checked"] = list(feed.get("not_checked", [])) + [stage_events.NC]   # row 1879 AP9: the last word on not_checked (the 2.0 block above REPLACES the list), so an unreadable log always shows on the page
  jsave(OUT + "/feed.json", feed)
  print(hm(NOW), "rows", len(items), "moves", len(moves), "default", default, "baseline" if baseline else "")

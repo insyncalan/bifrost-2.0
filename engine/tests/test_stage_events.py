@@ -1,4 +1,5 @@
 """Row 1879 AP4 to AP10, the engine side (bifrost/stage_events.py): the writer, the feed's moves from the log, the one-time import, the compare, the NOT CHECKED text and the flag. The store is a fake with JetStream's msg-id dedup; nothing is live (the tower patches are a later piece)."""
+import datetime
 import json
 import os
 import sys
@@ -219,10 +220,10 @@ class TheMode(unittest.TestCase):
 
     def test_the_daily_report_counts_both_sides_keeps_prior_days_and_the_last_run_of_a_day_wins(self):
         a, b = [{"row": 1, "to": 2, "t": T0}], [{"row": 2, "to": 3, "t": T0}]
-        r1 = se.compare_report(a, b, "01-12", {"start": T0 - 5, "daily": {"30-11": 0}}, now=T0 + 5000)
-        self.assertEqual((r1["diffs"], r1["daily"], r1["start"]), (2, {"30-11": 0, "01-12": 2}, T0 - 5))
-        r2 = se.compare_report(a, a, "01-12", r1, now=T0 + 5000)
-        self.assertEqual((r2["diffs"], r2["daily"]["01-12"], r2["daily"]["30-11"], r2["matched"]), (0, 0, 0, 1))
+        r1 = se.compare_report(a, b, "15-01-2027", {"start": T0 - 5, "daily": {"30-11": 0}}, now=T0 + 5000)      # T0 is 15-01-2027 in Dubai: a difference counts on the day of its own move
+        self.assertEqual((r1["diffs"], r1["daily"], r1["start"]), (2, {"30-11": 0, "15-01-2027": 2}, T0 - 5))
+        r2 = se.compare_report(a, a, "15-01-2027", r1, now=T0 + 5000)
+        self.assertEqual((r2["diffs"], r2["daily"]["15-01-2027"], r2["daily"]["30-11"], r2["matched"]), (0, 0, 0, 1))
         self.assertEqual(se.compare_report(a, a, "d", "junk", now=T0)["daily"], {"d": 0})
 
     def test_the_first_run_opens_the_window_and_pending_and_collapsed_are_never_counted(self):
@@ -231,6 +232,75 @@ class TheMode(unittest.TestCase):
         self.assertEqual((r["start"], r["diffs"], r["pending"], r["only_old"]), (T0 + 20, 0, [], []))     # the log move is also before the start: left out
         r = se.compare_report([], [{"row": 1, "to": 2, "t": T0 + 30}], "d", {"start": T0}, now=T0 + 40)
         self.assertEqual((r["diffs"], r["pending"]), (0, [("1", 2, T0 + 30)]))
+
+
+class TheCutRule(unittest.TestCase):
+    """Row 1879 follow-up 3: at least 7 days of dual write, no gap day, the last 3 whole days and today at 0, each difference on the day of its own move, the answer in the compare file, and 'log' mode refused until it holds."""
+    START = int(datetime.datetime(2026, 12, 1, 21, 0, tzinfo=se.DUBAI).timestamp())
+
+    def full(self, upto, **over):
+        d = {}
+        day = datetime.date(2026, 12, 2)
+        while day <= upto:
+            d[day.strftime("%d-%m-%Y")] = 0
+            day += datetime.timedelta(days=1)
+        d.update(over)
+        return d
+
+    def test_seven_days_with_the_last_three_at_zero_is_ready_on_the_8th_and_not_before(self):
+        self.assertEqual(se.cut_ready_report(self.full(datetime.date(2026, 12, 8)), "08-12-2026", self.START), (True, "7 days of dual write, the last 3 at 0 differences"))
+        ok, why = se.cut_ready_report(self.full(datetime.date(2026, 12, 5)), "05-12-2026", self.START)      # three clean days after the start were enough before
+        self.assertFalse(ok)
+        self.assertIn("7 days are needed, 4 passed", why)
+        self.assertFalse(se.cut_ready_report(self.full(datetime.date(2026, 12, 7)), "07-12-2026", self.START)[0])
+
+    def test_a_gap_day_blocks_the_cut_even_with_three_clean_days(self):
+        d = self.full(datetime.date(2026, 12, 11))
+        for gone in ("02-12-2026", "04-12-2026", "06-12-2026"):                      # 01, 05, 09 to 12 recorded only: the days between have no result
+            del d[gone]
+        ok, why = se.cut_ready_report(d, "11-12-2026", self.START)
+        self.assertEqual((ok, why), (False, "no result for 02-12-2026: not checked"))
+        d = self.full(datetime.date(2026, 12, 11))
+        del d["10-12-2026"]
+        self.assertFalse(se.cut_ready_report(d, "11-12-2026", self.START)[0])
+
+    def test_a_difference_in_the_last_three_whole_days_or_today_is_not_ready(self):
+        for day, n in (("05-12-2026", 0), ("06-12-2026", 1), ("07-12-2026", 1), ("08-12-2026", 3), ("09-12-2026", 1)):
+            d = self.full(datetime.date(2026, 12, 9), **{day: n})
+            self.assertEqual(se.cut_ready_report(d, "09-12-2026", self.START)[0], n == 0 or day == "05-12-2026", (day, n))
+        d = self.full(datetime.date(2026, 12, 9), **{"02-12-2026": 4})
+        self.assertTrue(se.cut_ready_report(d, "09-12-2026", self.START)[0])       # an old day with differences, three clean days after it
+
+    def test_bad_input_is_not_checked_never_ready(self):
+        good = self.full(datetime.date(2026, 12, 9))
+        for args in ((good, "d", self.START), (good, "09-12-2026", None), ("junk", "09-12-2026", self.START), (good, None, self.START), (good, "09-12-2026", True)):
+            self.assertFalse(se.cut_ready_report(*args)[0], args)
+        self.assertFalse(se.cut_ready_report(dict(good, **{"09-12-2026": True}), "09-12-2026", self.START)[0])      # True is no count
+
+    def test_an_old_difference_counts_on_its_own_day_and_not_on_later_days(self):
+        one_old = [{"row": 7, "to": 2, "t": self.START + 3600}]                       # 01-12, the start day, feed only
+        r = se.compare_report(one_old, [], "01-12-2026", {"start": self.START}, now=self.START + 7200)
+        self.assertEqual(r["daily"]["01-12-2026"], 1)
+        r = se.compare_report(one_old, [], "09-12-2026", dict(r, daily=dict(r["daily"], **self.full(datetime.date(2026, 12, 8)))), now=self.START + 8 * 86400)
+        self.assertEqual((r["daily"]["09-12-2026"], r["daily"]["01-12-2026"], r["diffs"]), (0, 1, 1))      # today is 0: the old difference stays on the 1st
+        self.assertTrue(r["cut_ready"], r["cut_why"])
+
+    def test_the_compare_report_carries_the_answer_and_a_fresh_one_is_not_ready(self):
+        a = [{"row": 1, "to": 2, "t": T0}]
+        r = se.compare_report(a, a, "d", None, now=T0)
+        self.assertEqual((r["cut_ready"], r["cut_why"]), (False, "today is not a dd-mm-YYYY day"))
+        r = se.compare_report([], [], "02-12-2026", {"start": self.START}, now=self.START + 86400)
+        self.assertFalse(r["cut_ready"])
+
+    def test_log_mode_is_refused_until_the_cut_is_ready_and_other_modes_pass(self):
+        self.assertEqual(se.mode_gate("log", {"cut_ready": True}), ("log", None))
+        for cmp in (None, {}, {"cut_ready": False, "cut_why": "x"}, {"cut_ready": "yes"}, "junk"):
+            m, why = se.mode_gate("log", cmp)
+            self.assertEqual(m, "dual", cmp)
+            self.assertIn("log mode refused", why)
+        self.assertIn("x", se.mode_gate("log", {"cut_ready": False, "cut_why": "x"})[1])
+        for mode in ("file", "dual"):
+            self.assertEqual(se.mode_gate(mode, {}), (mode, None))
 
 
 if __name__ == "__main__":
