@@ -29,6 +29,7 @@ STEPS = {
     "H": "First checks: drift check with not_checked empty, one shadow_daily, one test ticket moved one stage",
     "I": "ROLLBACK: put the saved Keeper cron line back, stop the engine board writes, cutover events stay in the ledger",
 }
+STEP_CMDS = dict(STEPS, E2="Board stop: comment out the Keeper-era board writers in the crontab (lines saved first with their md5), before step E")
 BLOCKERS = ["W9-4a", "W9-4b", "W9-4c", "W9-4i"]
 FEEDS = [("clark-plan", "run-feed.sh"), ("clark", "run-feed-clark.sh")]
 RETIRE = ["I18", "I21"]
@@ -135,8 +136,37 @@ def _d(env, c):
     return _r("ok", f"exit 0, count {j['rows']} = expect {c['expect']}", cmd)
 
 
+def _saved_ok(env, path):
+    """True when the saved file and its .md5 exist and the md5 matches the text."""
+    return bool(path) and env.exists(path) and env.exists(path + ".md5") and _md5(env.read_file(path)) in env.read_file(path + ".md5")
+
+
+def _e2(env, c):
+    """The board stop, run before E (after A to D). Its result is recorded as its own line E2; not_checked here stops the run before E."""
+    r = env.stop_board_writes() or {}
+    extra = {k: r[k] for k in ("path", "md5") if k in r}
+    return _r(r.get("status", "not_checked"), r.get("seen", "board stop gave no result"), STEP_CMDS["E2"], **extra)
+
+
+def _e_gate(env, c):
+    """E runs only when the board stop is recorded ok or already_applied and every saved file exists with its md5; else the reason (a string), nothing is changed."""
+    rec = env.load_record()
+    e2 = rec.get("E2", {})
+    if e2.get("status") not in ("ok", "already_applied"):
+        return f"board stop not recorded ok or already_applied (E2: {e2.get('status', 'not run')}): Keeper not switched off"
+    cron = rec.get("B", {}).get("path")
+    if not _saved_ok(env, cron):
+        return f"saved cron file {cron} missing or does not match its md5: Keeper not switched off"
+    if e2["status"] == "ok" and not _saved_ok(env, e2.get("path")):
+        return f"saved board file {e2.get('path')} missing or does not match its md5: Keeper not switched off"
+    return None
+
+
 def _e(env, c):
     cmd, inside = "set enabled false in state/dume-keeper-inside.json", c["state_dir"] + "/dume-keeper-inside.json"
+    why = _e_gate(env, c)
+    if why:
+        return _r("not_checked", why, cmd)
     old = env.read_file(inside)
     j = _json(old)
     if j is None:
@@ -146,6 +176,8 @@ def _e(env, c):
         return _r("not_checked", f"{saved} exists, not overwritten", cmd)
     env.write_file(saved, old)
     env.write_file(saved + ".md5", f"{_md5(old)}  {saved}\n")
+    if not _saved_ok(env, saved):
+        return _r("not_checked", f"saved copy {saved} does not match its md5: inside file not changed", cmd)
     j["enabled"] = False
     env.write_file(inside, json.dumps(j))
     now = _json(env.read_file(inside))
@@ -177,6 +209,8 @@ def _f_kv(env, c):
     m = re.match(r"applied: (\d+) moved, (\d+) already at 0, (\d+) not checked, (\d+) refused$", last[0])
     if code == 0 and m and int(m.group(1)) + int(m.group(2)) == c["expect"] and not int(m.group(3)) and not int(m.group(4)):
         return _r("ok", f"exit 0, {last[0]}", cmd)
+    if "already has events" in out:
+        return _r("already_applied", f"refused by the cutover, exit {code}: {out}", cmd)
     return _r("not_checked", f"exit {code}, output {out!r}", cmd)
 
 
@@ -204,7 +238,7 @@ def _h(env, c):
     return _r("ok" if ok else "not_checked", json.dumps(checks, sort_keys=True), cmd, checks=checks)
 
 
-FUNCS = {"A": _a, "B": _b, "C": _c, "D": _d, "E": _e, "F": _f, "G": _g, "H": _h}
+FUNCS = {"E2": _e2, "A": _a, "B": _b, "C": _c, "D": _d, "E": _e, "F": _f, "G": _g, "H": _h}
 
 
 def _context(state_dir, expect, ts, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-saved", kv=False):
@@ -214,11 +248,11 @@ def _context(state_dir, expect, ts, rows="rows.json", db="ledger.sqlite", cron_b
 def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-saved", kv=False):
     """Run one step, record its result (time in Dubai) and return it. An error is recorded not_checked."""
     rec = env.load_record()
-    if step in "EFGH":
+    if step in ("E2", "E", "F", "G", "H"):
         if not (go or "").strip():
-            res = _r("refused", "needs --go with the text of Alan's word", STEPS[step])
+            res = _r("refused", "needs --go with the text of Alan's word", STEP_CMDS[step])
         elif any(rec.get(s, {}).get("status") != "ok" for s in "ABCD"):
-            res = _r("refused", "steps A to D are not all recorded ok", STEPS[step])
+            res = _r("refused", "steps A to D are not all recorded ok", STEP_CMDS[step])
         else:
             res = None
     else:
@@ -228,7 +262,7 @@ def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="le
         if prev in ("ok", "already_applied"):
             return rec["F"]
         if prev == "started":
-            res = _r("not_checked", "step F was started and no result was recorded: check the ledger by hand, not run again", STEPS["F"])
+            res = _r("not_checked", "step F was started and no result was recorded: check the ledger by hand, not run again", STEP_CMDS["F"])
         else:
             rec["F"] = _r("started", "cutover --apply is starting", STEPS["F"], time=env.now())
             env.save_record(rec)
@@ -236,7 +270,7 @@ def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="le
         try:
             res = FUNCS[step](env, _context(state_dir, expect, ts, rows, db, cron_base, kv))
         except Exception as e:  # noqa: BLE001 - any failure is "not checked", never "no change"
-            res = _r("not_checked", f"{type(e).__name__}: {e}", STEPS[step])
+            res = _r("not_checked", f"{type(e).__name__}: {e}", STEP_CMDS[step])
     res["time"] = env.now()
     rec[step] = res
     env.save_record(rec)
@@ -245,21 +279,22 @@ def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="le
 
 def run(env, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite", cron_base="keeper-cron-saved", kv=False):
     """Steps A to H in order. Skips steps already recorded ok. Stops at the first step that is not ok, and before E without the go text."""
-    for step in "ABCDEFGH":
+    for step in ("A", "B", "C", "D", "E2", "E", "F", "G", "H"):
         st = env.load_record().get(step, {}).get("status")
-        if st == "ok":
+        if st == "ok" or (step == "E2" and st == "already_applied"):
             continue
         if st == "already_applied":
             return {"stopped_at": step, "record": env.load_record()}
-        if step in "EFGH" and not (go or "").strip():
-            return {"stopped_at": step, "record": env.load_record(), "why": "no --go text: nothing past step D"}
-        if run_step(env, step, state_dir, expect, ts, go, rows, db, cron_base, kv)["status"] != "ok":
+        if step in ("E2", "E", "F", "G", "H") and not (go or "").strip():
+            return {"stopped_at": "E" if step == "E2" else step, "record": env.load_record(), "why": "no --go text: nothing past step D"}
+        if run_step(env, step, state_dir, expect, ts, go, rows, db, cron_base, kv)["status"] not in ("ok",) + (("already_applied",) if step == "E2" else ()):
             return {"stopped_at": step, "record": env.load_record()}
     return {"stopped_at": None, "record": env.load_record()}
 
 
 def rollback(env, state_dir, go=None, cron_base="keeper-cron-saved"):
-    """Step I: the saved Keeper cron line back (only if its md5 still matches), engine board writes stopped, cutover events stay in the ledger."""
+    """Step I: the saved Keeper cron line back (only if its md5 still matches), the board lines an earlier stop saved back (only if their md5 matches), dume-keeper-inside.json restored from the copy step E saved (only if its md5 matches); cutover events stay in the ledger.
+    ok only when ALL of these hold: board lines put back with md5 OR the go record says the board stop was already_applied, the inside file restored, the Keeper cron line back. Anything not restored: not_checked. Never pauses a board line."""
     rec, cmd = env.load_record(), STEPS["I"]
     try:
         if not (go or "").strip():
@@ -271,22 +306,42 @@ def rollback(env, state_dir, go=None, cron_base="keeper-cron-saved"):
             if _md5(body) not in md:
                 res = _r("not_checked", f"saved file {path} does not match its md5: nothing put back", cmd)
             else:
-                bpath = state_dir + "/" + cron_base.replace("keeper-cron", "board-cron") + ".txt"  # saved by an EARLIER board stop; rollback never stops anything itself
+                e2 = rec.get("E2", {})
+                bpath = (e2.get("path") if e2.get("status") == "ok" else None) or state_dir + "/" + cron_base.replace("keeper-cron", "board-cron") + ".txt"  # saved by an EARLIER board stop; rollback never stops anything itself
                 bbody = env.read_file(bpath) if env.exists(bpath) else None
-                if bbody is not None and _md5(bbody) not in (env.read_file(bpath + ".md5") if env.exists(bpath + ".md5") else ""):
-                    res = _r("not_checked", f"saved board file {bpath} does not match its md5: nothing put back", cmd)
+                if bbody is not None and not _saved_ok(env, bpath):
+                    return _finish(env, rec, _r("not_checked", f"saved board file {bpath} does not match its md5: nothing put back", cmd))
+                inside, spath = state_dir + "/dume-keeper-inside.json", rec.get("E", {}).get("saved")
+                sbody = None
+                if spath and env.exists(spath):
+                    if not _saved_ok(env, spath):
+                        return _finish(env, rec, _r("not_checked", f"saved inside file {spath} does not match its md5: nothing put back", cmd))
+                    sbody = env.read_file(spath)
+                env.restore_cron_line(body + ("\n" + bbody if bbody is not None else ""))  # one restore: the Keeper line and, if an earlier stop saved them, the board lines
+                ks = env.restore_keeper_state() if hasattr(env, "restore_keeper_state") else None
+                tail = "cutover events stay in the ledger (not removed)"
+                if bbody is not None:
+                    board, board_ok = "board writes stopped", True
+                elif e2.get("status") == "already_applied":
+                    board, board_ok = "no board line was paused by the go: nothing to put back", True
                 else:
-                    env.restore_cron_line(body + ("\n" + bbody if bbody is not None else ""))  # one restore: the Keeper line and, if an earlier stop saved them, the board lines
-                    ks = env.restore_keeper_state() if hasattr(env, "restore_keeper_state") else None
-                    tail = "cutover events stay in the ledger (not removed)"
-                    if bbody is None:
-                        res = _r("not_checked", f"put back {path} (md5 {_md5(body)}); board: no saved board file: nothing touched; {tail}", cmd)
-                    else:
-                        res = _r("ok", f"put back {path} (md5 {_md5(body)}); board writes stopped; {tail}", cmd)
-                    if ks:
-                        res["status"], res["seen"] = ("ok" if ks["status"] == "ok" and res["status"] == "ok" else "not_checked"), res["seen"] + "; " + ks["seen"]
+                    board, board_ok = "board: no saved board file: nothing touched", False
+                if sbody is None:
+                    sw, sw_ok = "keeper switch: no saved copy of the inside file in the record: not checked", False
+                else:
+                    if _json(env.read_file(inside)) != _json(sbody):
+                        env.write_file(inside, sbody)
+                    sw_ok = _json(env.read_file(inside)) == _json(sbody)
+                    sw = f"keeper switch put back from {spath} (md5 {_md5(sbody)})" if sw_ok else f"keeper switch not put back: {inside} differs from {spath} after the write"
+                res = _r("ok" if board_ok and sw_ok else "not_checked", f"put back {path} (md5 {_md5(body)}); {board}; {sw}; {tail}", cmd)
+                if ks:
+                    res["status"], res["seen"] = ("ok" if ks["status"] == "ok" and res["status"] == "ok" else "not_checked"), res["seen"] + "; " + ks["seen"]
     except Exception as e:  # noqa: BLE001
         res = _r("not_checked", f"{type(e).__name__}: {e}", cmd)
+    return _finish(env, rec, res)
+
+
+def _finish(env, rec, res):
     res["time"] = env.now()
     rec["I"] = res
     env.save_record(rec)
@@ -296,7 +351,7 @@ def rollback(env, state_dir, go=None, cron_base="keeper-cron-saved"):
 def real_env_factory(n):
     import keeper_off_env
     return keeper_off_env.RealEnv(n.state_dir, n.repo, n.engine_dir, allow_apply=bool((n.go or "").strip()), record_name=f"keeper-off-record-{n.ts}",
-                        test_ticket=getattr(n, "test_ticket", None), test_bodies=getattr(n, "bodies", None), test_to=getattr(n, "test_to", None), db=getattr(n, "db", None) or "ledger.sqlite", ts=getattr(n, "ts", None), keeper_state=getattr(n, "keeper_state", None), board_pattern=getattr(n, "board_cron_pattern", None))
+                        test_ticket=getattr(n, "test_ticket", None), test_bodies=getattr(n, "bodies", None), test_to=getattr(n, "test_to", None), db=getattr(n, "db", None) or "ledger.sqlite", ts=getattr(n, "ts", None), kv=bool(getattr(n, "kv", False)), keeper_state=getattr(n, "keeper_state", None), board_pattern=getattr(n, "board_cron_pattern", None))
 
 
 def main(argv=None, env_factory=None):
@@ -333,6 +388,9 @@ def main(argv=None, env_factory=None):
         return 2
     if not goes and (n.expect is None or n.ts is None):
         print("keeper_off: NOT CHECKED: the real adapters need --run with --expect N and --ts N; nothing was run.")
+        return 2
+    if goes and (not n.kv or n.db):
+        print("keeper_off: REFUSED: --go and --rollback need --kv and do not take --db (the sqlite ledger is not used on a live apply); nothing was run.")
         return 2
     base = f"keeper-cron-{n.ts}"
     try:

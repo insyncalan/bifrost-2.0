@@ -56,6 +56,17 @@ def real_kv_reader(key):
     return None if got is None else json.dumps(got[0], sort_keys=True)
 
 
+def real_kv_stage(ticket):
+    """The engine stage of a ticket in the live KV (kv_ledger.engine_view over the stored row), None when missing or outside the rules (tower python; read only; NOT run by the tests)."""
+    from bifrost import kv_ledger
+    kvl = kv_ledger.open_live("keeper-off-h")
+    try:
+        got = kvl.get(ticket)
+    finally:
+        kvl.close()
+    return kv_ledger.engine_view(got[0])[0] if got else None
+
+
 class RealFs:
     def __init__(self, state_dir):
         self.root = os.path.realpath(os.path.expanduser(state_dir))
@@ -116,7 +127,7 @@ class RealFs:
 class RealEnv:
     def __init__(self, state_dir, repo, engine_dir, runner=real_runner, fs=None, clock=None, feed_logs=None, allow_apply=False, record_name="keeper-off-record",
                  crontab_writer=real_crontab_writer, sleeper=time.sleep, mtime=None, verifier="~/wo/ledger_verify.py",
-                 test_ticket=None, test_bodies=None, test_to=None, db="ledger.sqlite", ts=None, board_pattern=None, keeper_state=None, kv_reader=None):
+                 test_ticket=None, test_bodies=None, test_to=None, db="ledger.sqlite", ts=None, board_pattern=None, keeper_state=None, kv_reader=None, kv=False, kv_stage_reader=None):
         self.state_dir = os.path.expanduser(state_dir)
         self.repo, self.engine_dir, self.runner = repo, engine_dir, runner
         self.fs = fs if fs is not None else RealFs(state_dir)
@@ -126,6 +137,7 @@ class RealEnv:
         self.mtime = mtime or (lambda p: os.path.getmtime(os.path.expanduser(p)))
         self.test_ticket, self.test_bodies, self.test_to, self.db, self.ts = test_ticket, test_bodies, test_to, db, ts
         self.keeper_state, self.kv_reader = keeper_state, kv_reader or real_kv_reader
+        self.kv, self.kv_stage_reader = kv, kv_stage_reader or real_kv_stage
         self.board_pattern = board_pattern or BOARD_PATTERN
         self.board_base = f"{self.state_dir}/board-cron-{ts}"
         self.record_path = f"{self.state_dir}/{record_name}.jsonl"
@@ -250,6 +262,8 @@ class RealEnv:
             return {"not_checked": "no test ticket given"}
         if not self.allow_apply:
             return {"not_checked": "moving the test ticket needs --go"}
+        if self.kv:
+            return self._move_test_ticket_kv()
         before = self._stage()
         if before is None or not before.isdigit():
             return {"not_checked": f"stage of ticket {self.test_ticket} before the move not read as a number: {before!r}"}
@@ -266,6 +280,22 @@ class RealEnv:
         if after is None or not after.isdigit():
             return {"not_checked": f"stage after the move not read as a number: {after!r}"}
         return {"from": frm, "to": int(after)}
+
+    def _move_test_ticket_kv(self):
+        """Step H on the KV ledger: stage read through kv_ledger.engine_view before and after, the move is bifrost.back_move --kv --apply (no --db, no --ts)."""
+        before = self.kv_stage_reader(str(self.test_ticket))
+        if not isinstance(before, int) or isinstance(before, bool):
+            return {"not_checked": f"stage of ticket {self.test_ticket} before the move not read from the KV as a number: {before!r}"}
+        to = str(self.test_to if self.test_to is not None else before + 1)
+        argv = ["python3", "-m", "bifrost.back_move", "--kv", "--ticket", str(self.test_ticket), "--to", to, "--apply"]
+        code, out = self.runner(argv, cwd=self.engine_dir)
+        last = ([ln for ln in out.splitlines() if ln.strip()] or [""])[-1]
+        if code != 0 or not last:
+            return {"not_checked": f"back_move --kv exit {code}, output {last!r}; the ticket is not reported as moved"}
+        after = self.kv_stage_reader(str(self.test_ticket))
+        if not isinstance(after, int) or isinstance(after, bool):
+            return {"not_checked": f"stage after the move not read from the KV as a number: {after!r}"}
+        return {"from": before, "to": after}
 
     def stop_board_writes(self):
         """Comment out (prefix '#PAUSED-<tag> ') the live crontab lines that match board_pattern, after saving them to <board_base>.txt + .md5 (never overwritten).

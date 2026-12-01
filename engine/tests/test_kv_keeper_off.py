@@ -105,10 +105,12 @@ class KvRefusals(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn(["python3", "-m", "bifrost.cutover", "rows.json", "--ts", "7", "--expect", "5", "--db", "ledger.sqlite"], [c for c, _ in r.calls])
 
-    def test_go_with_kv_without_ts_runs_nothing(self):
-        rc, out, err, r = cli(["--go", "x", "--kv", "--expect", "5"])
-        self.assertEqual(rc, 2)
-        self.assertEqual(r.calls, [])
+    def test_go_with_kv_still_not_built(self):
+        # old intent kept (--go with --kv did not run); now it runs only with --ts and --expect and never with --db; without --kv it is refused
+        for argv in (["--go", "x", "--kv", "--expect", "5"], ["--go", "x"] + RUN + ["--db", "x.sqlite"], ["--go", "x"] + ad.RUN):
+            rc, out, err, r = cli(argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertEqual(r.calls, [], argv)
 
 
 if __name__ == "__main__":

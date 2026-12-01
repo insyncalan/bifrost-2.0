@@ -33,6 +33,7 @@ class FakeEnv:
         self.boom, self.boom_type = o.get("boom"), o.get("boom_type", OSError)
         self.feed_lines, self.feed_asked, self.all_args = o.get("feed_lines", {}), [], []
         self.freeze_inside, self.inside_after = o.get("freeze_inside", False), o.get("inside_after")
+        self.board = o.get("board", "ok")
 
     def _c(self, name, *a):
         self.calls.append(name)
@@ -61,7 +62,12 @@ class FakeEnv:
     def shadow_daily(self): self._c("shadow_daily"); return self.shadow
     def move_test_ticket(self): self._c("move_test_ticket"); return self.ticket
     def restore_cron_line(self, text): self._c("restore_cron_line"); self.restored = text
-    def stop_board_writes(self): self._c("stop_board_writes")
+    def stop_board_writes(self):
+        self._c("stop_board_writes")
+        if self.board == "ok":  # saves the lines with their md5 first, like the real stop
+            self.files[BOARD_PATH], self.files[BOARD_PATH + ".md5"] = "5 * * * * board_autofix.py", f"{hashlib.md5(b'5 * * * * board_autofix.py').hexdigest()}  {BOARD_PATH}\n"
+            return {"status": "ok", "seen": "paused 1 board line(s)", "path": BOARD_PATH}
+        return {"status": self.board, "seen": "board stop " + self.board}
     def load_record(self): return json.loads(json.dumps(self.record))
     def save_record(self, r): self._c("save_record"); self.record = json.loads(json.dumps(r))
 
@@ -72,6 +78,7 @@ CUT = "python3 -m bifrost.cutover rows.json --ts 1 --expect 5 --db ledger.sqlite
 SAVED_E = STATE + "/dume-keeper-inside.saved-30-11_2030_Dubai.json"
 CRON_PATH = STATE + "/keeper-cron-saved.txt"
 BODY = "\n".join(KEEPER)
+BOARD_PATH = STATE + "/board-cron-saved.txt"
 
 
 def main_out(argv):
@@ -85,6 +92,10 @@ def ready(**o):
     """An env whose record has A to D ok (the state before E)."""
     env = FakeEnv(**o)
     env.record = {s: {"status": "ok"} for s in "ABCD"}
+    env.record["B"]["path"] = CRON_PATH
+    env.files[CRON_PATH], env.files[CRON_PATH + ".md5"] = BODY, f"{MD5(BODY)}  {CRON_PATH}\n"
+    env.files[BOARD_PATH], env.files[BOARD_PATH + ".md5"] = "5 * * * * board_autofix.py", f"{MD5('5 * * * * board_autofix.py')}  {BOARD_PATH}\n"
+    env.record["E2"] = {"status": "ok", "path": BOARD_PATH}
     return env
 
 
@@ -176,6 +187,18 @@ class KeeperOff(unittest.TestCase):
         go(env4)
         self.assertEqual(env4.record["E"]["status"], "not_checked")
 
+    def test_step_e_needs_the_board_stop_recorded_ok_or_already_applied(self):
+        for st in ("not_checked", "refused", None):
+            env = ready()
+            env.record["E2"] = {"status": st} if st else {}
+            r = step(env, "E")
+            self.assertEqual(r["status"], "not_checked", st)
+            self.assertIn("board stop not recorded ok or already_applied", r["seen"])
+            self.assertEqual(json.loads(env.files[INSIDE]), {"enabled": True})
+        env = ready()
+        env.record["E2"] = {"status": "already_applied"}
+        self.assertEqual(step(env, "E")["status"], "ok")
+
     def test_step_f_applies_once_and_a_second_run_is_refused(self):
         env = FakeEnv()
         go(env)
@@ -217,10 +240,11 @@ class KeeperOff(unittest.TestCase):
         env = FakeEnv()
         go(env)
         r = k.rollback(env, state_dir=STATE, go="Alan: go")
-        self.assertEqual(env.restored.splitlines(), KEEPER)
-        self.assertNotIn("stop_board_writes", env.calls)  # rollback never stops the board itself
+        self.assertEqual(env.restored.splitlines(), KEEPER + ["5 * * * * board_autofix.py"])  # the Keeper lines and the board line the go paused
+        self.assertEqual(env.calls.count("stop_board_writes"), 1)  # only the go's stop; rollback never stops the board itself
         self.assertIn("cutover events stay in the ledger", env.record["I"]["seen"])
-        self.assertEqual(env.record["I"]["status"], "not_checked")
+        self.assertEqual(env.record["I"]["status"], "ok")
+        self.assertEqual(json.loads(env.files[INSIDE])["enabled"], True)  # the keeper switch is back on
         p = [x for x in env.files if "keeper-cron-saved" in x and not x.endswith(".md5")][0]
         env.files[p] += "tampered"  # the saved copy no longer matches its md5: nothing is put back
         env.restored = None
@@ -407,7 +431,7 @@ class KeeperOff(unittest.TestCase):
             r = step(env, "E")
             self.assertEqual((r["status"], r["seen"]), ("not_checked", "inside file unreadable"))
             self.assertEqual(env.files[INSIDE], bad)
-            self.assertEqual([p for p in env.files if "saved" in p], [])
+            self.assertEqual([p for p in env.files if "dume-keeper-inside.saved" in p], [])
         env = ready()
         env.files[SAVED_E] = "earlier copy"
         r = step(env, "E")
@@ -479,11 +503,11 @@ class KeeperOff(unittest.TestCase):
             self.assertNotIn("Error", r["seen"])
 
     def test_run_step_gates_for_f_g_h_and_whitespace_go(self):
-        for s in "EFGH":
+        for s in ("E2", "E", "F", "G", "H"):
             for g in (None, "", "   ", "\t\n"):
                 env = ready()
                 r = step(env, s, go=g)
-                self.assertEqual((r["status"], r["seen"], r["command"]), ("refused", "needs --go with the text of Alan's word", k.STEPS[s]), (s, g))
+                self.assertEqual((r["status"], r["seen"], r["command"]), ("refused", "needs --go with the text of Alan's word", k.STEP_CMDS[s]), (s, g))
                 self.assertEqual(env.calls, ["save_record"])
                 self.assertEqual(r["time"], NOW)
             for missing in "ABCD":
@@ -513,8 +537,8 @@ class KeeperOff(unittest.TestCase):
         env = FakeEnv()
         r = go(env)
         self.assertEqual(r, {"stopped_at": None, "record": env.record})
-        self.assertEqual(sorted(env.record), list("ABCDEFGH"))
-        for s in "ABCDEFGH":
+        self.assertEqual(sorted(env.record), ["A", "B", "C", "D", "E", "E2", "F", "G", "H"])
+        for s in ["A", "B", "C", "D", "E", "E2", "F", "G", "H"]:
             self.assertEqual(env.record[s]["time"], NOW, s)
         env = FakeEnv(git="x")
         self.assertEqual(go(env), {"stopped_at": "A", "record": env.record})
@@ -544,7 +568,7 @@ class KeeperOff(unittest.TestCase):
         env.record = {"A": {"status": "ok"}}
         r = k.rollback(env, state_dir=STATE, go="  x ")
         self.assertEqual(r["status"], "not_checked")
-        self.assertEqual(r["seen"], f"put back {CRON_PATH} (md5 {MD5(BODY)}); board: no saved board file: nothing touched; cutover events stay in the ledger (not removed)")
+        self.assertEqual(r["seen"], f"put back {CRON_PATH} (md5 {MD5(BODY)}); board: no saved board file: nothing touched; keeper switch: no saved copy of the inside file in the record: not checked; cutover events stay in the ledger (not removed)")
         self.assertEqual((r["command"], r["time"], env.restored), (k.STEPS["I"], NOW, BODY))
         self.assertEqual(env.record["A"], {"status": "ok"})
         self.assertEqual(env.record["I"], r)

@@ -161,12 +161,14 @@ class Adapters(unittest.TestCase):
         self.assertEqual(go(env)["stopped_at"], "E")
         self.assertEqual(fs.writes, [])
 
-    def test_go_and_rollback_without_their_arguments_exit_2_and_run_nothing(self):
-        for argv in (["--go", "Alan: go"], ["--go", "Alan: go", "--expect", "5"], ["--go", "  "] + RUN, ["--rollback", "--ts", "7"], ["--rollback", "--go", "x"]):
+    def test_go_and_rollback_still_exit_2_and_run_nothing(self):
+        # the old intent kept: --go and --rollback without what they need still exit 2 and run nothing (now: --kv is needed, --db refused, --ts and --expect needed)
+        for argv in (["--go", "Alan: go"] + RUN, ["--go", "Alan: go", "--db", "x.sqlite"] + RUN, ["--go", "Alan: go", "--kv", "--db", "x.sqlite"] + RUN, ["--rollback", "--go", "x"],
+                     ["--rollback", "--go", "x", "--ts", "7"], ["--rollback", "--go", "x", "--ts", "7", "--db", "x.sqlite"], ["--go", "Alan: go"], ["--go", "Alan: go", "--expect", "5"], ["--go", "  ", "--kv"] + RUN, ["--rollback", "--ts", "7"]):
             rc, out, r, f = cli(argv)
-            self.assertEqual(rc, 2)
-            self.assertEqual(r.calls, [])
-            self.assertEqual(f.writes, [])
+            self.assertEqual(rc, 2, argv)
+            self.assertEqual(r.calls, [], argv)
+            self.assertEqual(f.writes, [], argv)
         self.assertEqual(cli(["--run"])[0], 2)  # no --expect/--ts
 
     def test_real_fs_write_new_never_overwrites_an_existing_file(self):
@@ -202,6 +204,19 @@ class Adapters(unittest.TestCase):
 
     def test_nonzero_crontab_not_checked(self):
         self.assertEqual(cli(RUN, cron=(1, ""))[0], 2)
+
+    def test_e_to_i_not_built(self):
+        # old intent kept (steps E to I cannot act without --go); the adapters ARE built now, so the pin is: without allow_apply nothing past D acts
+        env, r, f = make()
+        with self.assertRaises(PermissionError):
+            env.cutover(["rows.json", "--ts", "1", "--apply"])
+        with self.assertRaises(PermissionError):
+            env.cutover_kv(["rows.json", "--ts", "1", "--kv", "--apply"])
+        self.assertEqual(env.move_test_ticket(), {"not_checked": "no test ticket given"})
+        env.test_ticket = "9001"
+        self.assertEqual(env.move_test_ticket(), {"not_checked": "moving the test ticket needs --go"})
+        self.assertEqual(env.stop_board_writes()["status"], "not_checked")  # the default crontab has no board line
+        self.assertEqual((f.writes, r.calls), ([], [(["crontab", "-l"], None)]))
 
 
 if __name__ == "__main__":
