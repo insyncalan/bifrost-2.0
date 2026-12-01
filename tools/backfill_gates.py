@@ -10,7 +10,8 @@ A fact GitHub does not give writes no event and is listed as "not checked": no m
 The engine has no row for these events at stage 5, so each carries github_fact: true (transitions.mjs: recorded, flagged outside_pipeline, the stage stays 5). The ticket's stage never changes here.
 Input (--github-json, no network): {"prs": [{number, ticket?, title, body?, head: {sha, ref}, user: {login}, merged, merged_by: {login}, merge_commit_sha, merged_at, comments: [{id, user: {login}, body, created_at}],
 check_runs: [{id, name, head_sha, status, conclusion, completed_at, html_url}]}]}. Getting those facts from GitHub is the caller's (gh api); this tool does not call the network.
-Dry run is the default (the ledger is opened read-only and planned as the --kv path plans, no copy). NO PARTIAL APPLY: before the first write both modes pre-check every envelope read-only (ledger._problem; an event id already in the ledger with other content = refused; same content = duplicate, fine). The refusals known are listed (dry: would_refused); on --apply any refusal means NOTHING is written, exit 1, applied false. Engine refusals (decide) cannot be known without running the engine: NOT CHECKED until the write (then exit 1 + written.rejected). --apply writes. Exit 0 ok, 1 an event was refused (--apply), 2 bad input or the engine failed (not checked).
+Dry run is the default (the ledger is opened read-only and planned as the --kv path plans, no copy). NO PARTIAL APPLY: before the first write both modes pre-check every envelope read-only (ledger._problem; an event id already in the ledger with other content = refused; same content = duplicate, fine). The refusals known are listed (dry: would_refused, exit 1); on --apply any refusal means NOTHING is written, exit 1, applied false. The engine is asked too: per ticket decide_batch runs over the stored events (event_log, read-only) then the planned ones; a refused event is listed like the others. Only an expect_seq conflict is NOT CHECKED until the write. --apply writes.
+Exit 0 ok, 1 an event is refused (--apply: nothing written; dry run: would_refused not empty), 2 bad input or the engine could not run (NOT CHECKED, nothing written).
 --kv: the live KV (bucket ITEMS, kv_ledger.cli_open('backfill-gates'); tower python) instead of --db, DRY ONLY: the stage-5 tickets are the rows at engine stage 5 (KV 7), read once; no copy of any ledger. --kv with --db is REFUSED (exit 2, nothing opened); --kv with --apply is
 "NOT CHECKED: --apply is not built for --kv" (exit 2). A key whose read failed, a stage outside 0..8 and a (stage, sub_state) pair outside the rules are NOT CHECKED (exit 2). The events it would write have no field in the KV row: they are listed as "would record" lines and said NOT CHECKED as to their home;
 the KV has no event log, so a duplicate or a refused event is not tried (not checked). The GitHub facts stay the caller's file (--github-json).
@@ -28,7 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import db, kv_ledger, ledger, qa_reads  # noqa: E402
 from bifrost.collector import _FAIL, _PASS, row_of  # noqa: E402
-from bifrost.decide import EngineError  # noqa: E402
+from bifrost.decide import EngineError, decide_batch  # noqa: E402
 
 SOURCE, ACTOR, ROLE, CI_NAME, NC = "backfill", "dume", "Dum-E", "Tests", "not checked"
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -218,9 +219,12 @@ def run(con, jobs):
 
 def precheck(look, jobs):
     """Every planned envelope tried WITHOUT a copy and without a write, `look` = the ledger opened read-only. -> [{ticket, source_id, reason}] of the envelopes ledger.submit would refuse for (1) ledger._problem, (2) its event id
-    source:source_id already in the ledger (or earlier in this plan) with another content_sha (the same content is a duplicate, no refusal). The id and the sha are made as ledger.submit makes them. Engine refusals (decide) are NOT known here."""
+    source:source_id already in the ledger (or earlier in this plan) with another content_sha (the same content is a duplicate, no refusal), (3) the ENGINE: per ticket decide_batch runs over the ticket's stored events (event_log, seq order)
+    then the planned events that submit would hand to the engine (not a duplicate, not refused above), in order; the answers of the planned ones that are refused are listed with the engine reason. The id and the sha are made as ledger.submit makes them.
+    An expect_seq conflict is NOT known here (only at write time). Raises EngineError when the engine cannot run: nothing was checked."""
     out, seen = [], {}
     for t, envs in jobs:
+        feed = []                                                          # the envelopes submit would hand to the engine, in order
         for e in envs:
             why = ledger._problem(e)
             if not why:
@@ -230,9 +234,15 @@ def precheck(look, jobs):
                 prev = row[0] if row else seen.get(eid)
                 if prev is not None and prev != sha:
                     why = "event id %s was used before with other content" % eid
+                elif prev is None:
+                    feed.append(e)
                 seen.setdefault(eid, sha)
             if why:
                 out.append({"ticket": t, "source_id": e["source_id"], "reason": why})
+        if feed:
+            stored = [json.loads(r[0]) for r in look.execute("SELECT body FROM event_log WHERE ticket = ? ORDER BY seq", (t,))]
+            results, _ = decide_batch(None, stored + [e["event"] for e in feed])
+            out += [{"ticket": t, "source_id": e["source_id"], "reason": r["refused"]} for e, r in zip(feed, results[len(stored):]) if not r["ok"]]
     return out
 
 
@@ -241,7 +251,8 @@ def _look(path):
     return sqlite3.connect("file:%s?mode=ro" % path, uri=True)
 
 
-NOREFUSAL = "NOT CHECKED: engine refusals other than _problem and id collision are only known at write time (--apply)"
+NOREFUSAL = "NOT CHECKED: an expect_seq conflict is only known at write time (--apply)"
+NOENGINE = "NOT CHECKED: the engine did not run, nothing was checked and nothing is written"
 
 
 def main(argv=None):
@@ -272,7 +283,11 @@ def main(argv=None):
         look = _look(n.db)
         try:
             jobs, rep = plan(look, data["prs"], skip)
-            refused = precheck(look, jobs)
+            try:
+                refused = precheck(look, jobs)
+            except EngineError as e:                                       # the engine could not run: not checked, nothing is written
+                print(json.dumps({"applied": False, "not_checked": ["%s: %s" % (NOENGINE, e)]}))
+                return 2
         finally:
             look.close()
         if n.apply:
@@ -289,7 +304,7 @@ def main(argv=None):
         return 2
     rep.update(applied=False, would_write=sum(len(e) for _, e in jobs), would_record=would_record_lines(jobs), would_refused=refused, not_checked=[NOREFUSAL])
     print(json.dumps(rep, sort_keys=True))
-    return 0
+    return 1 if refused else 0
 
 
 if __name__ == "__main__":
