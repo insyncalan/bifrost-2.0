@@ -320,6 +320,72 @@ class ReviewRound2(unittest.TestCase):
         doc = m.__doc__
         self.assertTrue(any("LIMIT" in ln and "halving" in ln and "done" in ln for ln in doc.splitlines()))
 
+class SweepAndLedgerDedup(unittest.TestCase):
+    def test_the_same_ticket_twice_in_one_sweep_writes_and_labels_once(self):
+        f = table({"1": facts("1", 11)})
+        r = Rec()
+        rep = m.drive_merge(["1", "1"], f, live=True, write=r.write, label=r.label)
+        self.assertEqual([c[0] for c in r.calls], ["write", "label"])
+        self.assertEqual((rep["written"], rep["labeled"], rep["skipped"]), (["1"], [11], ["1"]))
+        self.assertEqual(rep["done"], ["1|11|%s|queued" % H])
+
+    def test_the_same_ticket_twice_in_one_sweep_with_a_raising_label_writes_once_and_retries_the_label(self):
+        f = table({"1": facts("1", 11)})
+        calls, tries = [], []
+
+        def label(pr, name):
+            tries.append(pr)
+            if len(tries) == 1:
+                raise RuntimeError("label down")
+        rep = m.drive_merge(["1", "1"], f, live=True, write=calls.append, label=label)
+        self.assertEqual(len(calls), 1)                                  # the in-sweep written mark stops a second write
+        self.assertEqual((tries, rep["labeled"], rep["skipped"]), ([11, 11], [11], []))
+        self.assertEqual(len(rep["not_checked"]), 1)
+        self.assertEqual(rep["done"], ["1|11|%s|written" % H, "1|11|%s|queued" % H])
+        calls2, tries2 = [], []
+
+        def always_down(pr, name):
+            tries2.append(pr)
+            raise RuntimeError("label down")
+        rep2 = m.drive_merge(["1", "1"], f, live=True, write=calls2.append, label=always_down)
+        self.assertEqual((len(calls2), tries2, rep2["labeled"]), (1, [11, 11], []))
+        self.assertEqual((len(rep2["not_checked"]), rep2["done"]), (2, ["1|11|%s|written" % H]))
+
+    def test_merge_failed_in_shadow_records_no_done_and_calls_no_rework(self):
+        called = []
+        ev = {"type": "MERGE_FAILED", "ticket": "1819", "head": H, "run_id": 900}
+        rep = m.drive_merge_failed([ev, ev], table({"1819": facts()}), live=False, rework=lambda t, h: called.append((t, h)))
+        self.assertEqual((called, rep["done"], rep["reworked"], rep["skipped"], rep["not_checked"]), ([], [], [], [], []))
+        self.assertTrue(rep["shadow"])
+        live = m.drive_merge_failed([ev, ev], table({"1819": facts()}), live=True, rework=lambda t, h: called.append((t, h)))
+        self.assertEqual((called, live["reworked"], live["skipped"]), ([("1819", H)], ["1819"], ["1819"]))
+
+    def test_halving_twice_gives_identical_envelopes_and_the_ledger_dedups_them(self):
+        from tests.p0_helpers import mem
+        pf = {n: facts(str(n * 10), n, head=chr(96 + n) * 40) for n in (1, 2)}
+        runs = {(1, 2): {"status": "completed", "conclusion": "failure", "run_id": 60}, (1,): {"status": "completed", "conclusion": "success", "run_id": 61}, (2,): {"status": "completed", "conclusion": "failure", "run_id": 62}}
+        sweeps = []
+        for _ in range(2):
+            got = []
+            rep = m.drive_halving([1, 2], lambda g: runs.get(tuple(g)), lambda n: pf[n], live=True, write=got.append)
+            self.assertTrue(rep["settled"])
+            sweeps.append(got)
+        self.assertEqual(sweeps[0], sweeps[1])                           # no done set: the second sweep writes the same envelopes again
+        self.assertEqual([e["source_id"] for e in sweeps[0]], ["pr:1:merged-run:61", "mergefail:62"])
+        con = mem()
+        merged, failed = sweeps[0]
+        first = ledger.submit(con, failed)
+        again = ledger.submit(con, dict(failed))
+        self.assertEqual(again["status"], "duplicate", (first, again))
+        if first["status"] == "accepted":
+            self.assertEqual(again["seq"], first["seq"])
+        other = dict(failed, ts=failed["ts"] + 1)                        # same id, other content
+        self.assertEqual(ledger.submit(con, other)["status"], "rejected")
+        m1 = ledger.submit(con, merged)
+        m2 = ledger.submit(con, dict(merged))
+        self.assertEqual(m2["status"], "duplicate", (m1, m2))
+        self.assertEqual(m2["seq"], m1["seq"])
+
 
 if __name__ == "__main__":
     unittest.main()
