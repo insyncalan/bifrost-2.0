@@ -6,7 +6,7 @@ decide(pre, body, comments) -> ("keep"|"write"|"escalate", new body | None, why)
   write     the last HUMAN line (a name other than ready-fix, plain ASCII) in the body's Review section is the one saved before the fix, its hex matches the saved pre-fix points hash, and the fix changed hashed text inside ## Five items ONLY (the text outside that section is unchanged: Ruling 01-12 18:44, WO-M38973). The human line stays BYTE-IDENTICAL; ONE new line `REVIEW APPROVE ready-fix v<points hash now>` is appended directly below the last stamp line (Ruling 01-12 18:44, WO-M38974).
   escalate  no stamp (a first approval), the fixer's own stamp not current (never chained: the carry-over needs the saved last stamp to be the human line), a stale stamp, no saved pre-fix facts, a change outside ## Five items, a look-alike or non-ASCII name, a hash of fewer than 8 hex, or the last stamp in a COMMENT (no comment is written: the note carries the exact line to post). One note per (ticket, body sha).
 The write needs the board lint (every rule but L8, board_of -> {"pass": ...}) and the Ready lint to pass on the fixed body; a lint that did not run is no pass.
-StampAdapters = ready_fix_live.Adapters whose restamp ALSO does the write, through the same guarded path as the body fix (history -> wrote marker -> Dum-E issue.body.edit with the compare-and-set on the body sha -> fresh read), then the KV ready_hash bookkeeping of the parent (NOT the board stamp). Nothing here changes ready_fix_live.py or ready_fix.py."""
+StampAdapters = ready_fix_live.Adapters whose restamp ALSO does the write, through the same guarded path as the body fix (backup of the body, the try row history.<ticket>.<old sha>.<new sha> stored first, wrote marker -> Dum-E issue.body.edit with the compare-and-set on the body sha -> fresh read), then the KV ready_hash bookkeeping of the parent (NOT the board stamp). Nothing here changes ready_fix_live.py or ready_fix.py."""
 import hashlib
 import re
 import unicodedata
@@ -87,21 +87,32 @@ def last_stamp(body, comments=()):
     return last
 
 
-FIVE = re.compile(r"^\s*(?:#{1,6}\s*|\*\*|__)?\s*five items\b", re.I)
+FIVE = re.compile(r"^\s*(?:#{1,6}\s*|\*\*|__)?\s*five items\b", re.I)                      # any line that starts with the words
+FIVE_HEAD = re.compile(r"^\s*(?:#{1,6}\s*|\*\*\s*|__\s*)five items\s*[*_]*\s*:?\s*[*_]*\s*$", re.I)      # a heading: a marker, the words, nothing else
+BLOCK = re.compile(r"^\s*(?:[-*]\s+)?[*_]*(?:size|split|risk|test cases)\b|^\s*\d+[.)]\s", re.I)      # the lines of the block: Size, Split, Risk, Test cases, numbered cases
 
 
 def outside_five_items(body):
-    """The body text with the Five items section removed (its heading, `## ` or bold, up to the next heading), CRLF as LF: what a fix of the five items must leave alone."""
-    out, on = [], False
-    for ln in body.replace("\r\n", "\n").split("\n"):
-        if FIVE.match(ln):
-            on = True
+    """sha256 of the body text with the Five items block removed, CRLF as LF and every other byte as it is (no trailing-space trimming). The block is the ONE heading line (`## ` or bold) plus the contiguous lines after it that are Size, Split, Risk, Test cases or numbered; the first other line, a blank one included, is OUTSIDE. None (= unknown, the caller escalates) when there is not exactly one Five items heading outside fenced blocks, or when a prose line also starts with those words."""
+    lines = body.replace("\r\n", "\n").split("\n")
+    heads, fence = [], False
+    for i, ln in enumerate(lines):
+        t = ln.strip()
+        if t.startswith("```") or t.startswith("~~~"):
+            fence = not fence
             continue
-        if on and (ready.HEAD.match(ln) and not ready.PART.match(ln) or ph.heading_key(ln) is not None):
-            on = False
-        if not on:
-            out.append(ln.rstrip())
-    return hashlib.sha256("\n".join(out).encode("utf-8")).hexdigest()
+        if fence or not FIVE.match(ln):
+            continue
+        if not FIVE_HEAD.match(ln):
+            return None
+        heads.append(i)
+    if len(heads) != 1:
+        return None
+    i = heads[0]
+    j = i + 1
+    while j < len(lines) and BLOCK.match(lines[j]):
+        j += 1
+    return hashlib.sha256("\n".join(lines[:i] + lines[j:]).encode("utf-8")).hexdigest()
 
 
 def pre_record(ticket, body, sha, comments):
@@ -148,7 +159,12 @@ def decide(pre, body, comments):
         return "escalate", None, "the last stamp before the fix was not the last human line (a stamp of the fixer is never chained)"
     if not str(pre.get("points_hash")).startswith(human[1]):
         return "escalate", None, "the human stamp was already stale on the points before the fix"
-    if pre["outside"] != outside_five_items(body):
+    if len(human[1]) < HEX_MIN:
+        return "escalate", None, "the human stamp hash v%s is not %d to %d hex digits" % (human[1], HEX_MIN, HEX_MAX)
+    now_out = outside_five_items(body)
+    if pre["outside"] is None or now_out is None:
+        return "escalate", None, "the ## Five items block cannot be told apart from the rest (not exactly one heading, or a prose line that starts with those words): the human line cannot carry over"
+    if pre["outside"] != now_out:
         return "escalate", None, "the fix changed text outside ## Five items (points, words, DoD or other): the human line cannot carry over"
     return "write", append_below(body, m, line), None
 
@@ -198,6 +214,19 @@ class StampAdapters(live.Adapters):
             pass
         return None
 
+    def _try_no(self, ticket, sha):
+        """The try number of the carry-over write: one more than the try number of the row that wrote the body now live (history.<ticket>.<its old sha>.<sha>, found through wrote.<ticket>.<sha>), else 1. The same body gives the same number on every sweep, so a repeat of a half-done write finds its own row again (the same pair with another number is refused by keep)."""
+        try:
+            w = self.hist.get("wrote.%s.%s" % (ticket, sha))
+            if w is not None and isinstance(w[0], dict) and w[0].get("old_sha"):
+                row = self.hist.get("history.%s.%s.%s" % (ticket, w[0]["old_sha"], sha))
+                t = row[0].get("try") if row is not None and isinstance(row[0], dict) else None
+                if isinstance(t, int) and not isinstance(t, bool) and t >= 1:
+                    return t + 1
+        except Exception:
+            pass
+        return 1
+
     def _escalate_once(self, ticket, sha, why):
         """One note per (ticket, body sha): the marker is created only after the note went out, so a failed note is tried again next sweep."""
         self.stamp_note = why
@@ -239,8 +268,8 @@ class StampAdapters(live.Adapters):
                 if why:
                     self._escalate_once(ticket, sha, why)
                     return False
-                if not live.Adapters.keep(self, ticket, cur, sha) or not self.write_body(ticket, new, expected_sha=sha):
-                    return False
+                if not live.Adapters.keep(self, ticket, cur, sha) or not self.keep(ticket, cur, sha, live.body_sha(new), self._try_no(ticket, sha)) or not self.write_body(ticket, new, expected_sha=sha):
+                    return False      # the backup of the body, then the try row of THIS write (stored first); either failing = no write
                 new_hash = ready.five_items_hash(new) or new_hash
             return super().restamp(ticket, new_hash)
         except Exception:

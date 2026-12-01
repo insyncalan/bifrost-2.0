@@ -9,6 +9,7 @@ from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent.parent / "tools"))
 from bifrost import notifier, points_hash as ph, ready, ready_fix, ready_fix_live as live, review_stamp  # noqa: E402
@@ -292,6 +293,44 @@ class Stamp(unittest.TestCase):
             how, new, why = review_stamp.decide(pre, post, [])
             self.assertEqual((how, new), ("escalate", None), k)
 
+    def five(self, *edit):
+        a = BASE.replace("**Five items**", "## Five items", 1)
+        if edit:
+            a = a.replace(*edit)
+        return a + "\n## Review\nREVIEW APPROVE some-person v%s\n" % ph.points_hash(a)
+
+    def verdict(self, pre_body, post):
+        pre = review_stamp.pre_record("7", pre_body, "s", [])
+        return review_stamp.decide(pre, post, [])[0]
+
+    def test_a_prose_line_that_starts_with_five_items_is_not_the_section_and_escalates(self):
+        pb = self.five("## Scope", "## Words\nFive items are below the table.\nold words\n\n## Scope")
+        self.assertEqual(self.verdict(pb, pb.replace("old words", "new words")), "escalate")
+
+    def test_a_second_five_items_block_escalates(self):
+        pb = self.five("## Source of truth", "## Five items\nSize: M\n\n## Source of truth")
+        self.assertEqual(self.verdict(pb, pb.replace("Size: M\n\n## Source", "Size: S\n\n## Source").replace("Size : m", "Size : s")), "escalate")      # both blocks change, the hash moves
+
+    def test_text_after_the_five_items_block_is_outside_it_even_under_an_unknown_bold_heading(self):
+        pb = self.five("\n\n## Scope", "\n\n**Rollback**\nold plan\n\n## Scope")
+        self.assertEqual(self.verdict(pb, pb.replace("old plan", "new plan")), "escalate")
+        pb2 = self.five("\n\n## Scope", "\nstray line after the block\n\n## Scope")
+        self.assertEqual(self.verdict(pb2, pb2.replace("stray line", "other line")), "escalate")
+
+    def test_a_trailing_space_change_outside_the_section_escalates(self):
+        pb = self.five()
+        self.assertEqual(self.verdict(pb, pb.replace("in: the box", "in: the box ").replace("Size : m", "Size : s")), "escalate")      # the hash moves through the five items, and a space is added outside
+
+    def test_the_human_line_needs_eight_hex_too(self):
+        a = BASE.replace("**Five items**", "## Five items", 1)
+        short = ph.points_hash(a)[:4]
+        post = a + "\n## Review\nREVIEW APPROVE some-person v%s\nREVIEW APPROVE ready-fix v%s\n" % (short, "deadbeef")
+        pre = {"comments_read": True, "outside": review_stamp.outside_five_items(post), "stamp_name": "some-person", "stamp_hex": short, "points_hash": ph.points_hash(a)}
+        self.assertEqual(review_stamp.decide(pre, post, [])[0], "escalate")
+        ok = post.replace("v" + short, "v" + ph.points_hash(a)[:8])
+        pre.update(stamp_hex=ph.points_hash(a)[:8], outside=review_stamp.outside_five_items(ok))
+        self.assertEqual(review_stamp.decide(pre, ok, [])[0], "write")      # the same with 8 hex: the gate itself works
+
     def test_the_stamp_name_is_never_a_person(self):
         self.assertEqual(review_stamp.NAME, "ready-fix")
         self.assertEqual({n for n, _h in NAMES.findall(run(HUMAN).dume.live)} - {"some-person"}, {"ready-fix"})      # the machine only ever adds its own name
@@ -342,6 +381,50 @@ class Keep(unittest.TestCase):
         self.assertEqual(len(edits(r)) >= 1, True)
         self.assertTrue(any(k.startswith("history.7.%s." % live.body_sha(HUMAN)) for k in r.hist.b.d))      # the row of the write
         self.assertEqual(NAMES.findall(r.dume.live)[-1][0], "ready-fix")
+
+
+class TryRow(unittest.TestCase):
+    """PM ruling (AP13): every body write, the fix and the stamp carry-over, has exactly one try row history.<ticket>.<old sha>.<new sha> (old body, new sha, try number, time), stored BEFORE the write."""
+
+    def rows(self, r):
+        return {k: v[0] for k, v in r.hist.b.d.items() if k.startswith("history.7.") and k.count(".") == 3}
+
+    def test_the_carry_over_write_has_its_own_try_row_stored_before_the_edit(self):
+        r = run(HUMAN)
+        final = r.dume.live
+        rows = self.rows(r)
+        self.assertEqual(len(rows), 2, sorted(rows))
+        first = [v for v in rows.values() if v["old_sha"] == live.body_sha(HUMAN)][0]
+        second = [v for v in rows.values() if v["old_sha"] != live.body_sha(HUMAN)][0]
+        self.assertEqual(second["new_sha"], live.body_sha(final))
+        self.assertEqual(second["old_sha"], first["new_sha"])
+        self.assertEqual(second["body"], live.norm(r.dume.calls[0][1]["body"]))      # the old body of this write: the fixed body
+        self.assertTrue(isinstance(second["try"], int) and second["at"])
+        self.assertNotEqual(first["try"], second["try"])
+        ev = r.events
+        kv = [i for i, e in enumerate(ev) if e[0] == "kv" and e[2] == "history.7.%s.%s" % (second["old_sha"], second["new_sha"])]
+        ed = [i for i, e in enumerate(ev) if e[0] == "dume" and e[1] == "issue.body.edit"]
+        self.assertEqual((len(kv), len(ed)), (1, 2))
+        self.assertTrue(ed[0] < kv[0] < ed[1], (kv, ed))
+
+    def test_a_failing_try_row_for_the_carry_over_means_no_write(self):
+        fixed = run(HUMAN).dume.calls[0][1]["body"]
+        r = Rig(HUMAN)
+        r.hist.guard.refuse = lambda key, mode: key.startswith("history.7.%s." % live.body_sha(fixed))
+        with clean_env():
+            r.run(["--kv", "--apply", "--state", r.state_file()])
+        self.assertEqual(len(edits(r)), 1)
+        self.assertEqual(NAMES.findall(r.dume.live), [("some-person", H0)])
+
+    def test_the_same_pair_with_another_try_number_is_still_refused(self):
+        r = run(HUMAN)
+        (old, new), = [(v["old_sha"], v["new_sha"]) for v in self.rows(r).values() if v["old_sha"] != live.body_sha(HUMAN)]
+        reader = tick.Reader(r.dume, r.hist, "req-test", 0, lambda: 1000)
+        ad = review_stamp.StampAdapters(r.dume, r.hist, r.items, "t", lambda: 1000, "req-test", 0, reader.fresh_body, notify=lambda t, x: True, doc_of=reader.doc, board_of=r.board_of)
+        body = r.hist.b.d["history.7.%s.%s" % (old, new)][0]["body"]
+        tn = r.hist.b.d["history.7.%s.%s" % (old, new)][0]["try"]
+        self.assertIs(ad.keep("7", body, old, new, tn), True)
+        self.assertIs(ad.keep("7", body, old, new, tn + 1), False)
 
 
 if __name__ == "__main__":
