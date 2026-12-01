@@ -2,7 +2,7 @@
 
 The KV row has no event log (kv_ledger.py), so the QA record lives IN the row, in two optional fields:
   qa        = {head sha8: [{check, head, result, run_id, finished_at[, extra_files]}, ...]}   the lines of each check, read back by kv_ledger.qa_results_of. One line a (check, run_id) on a head: the dedup key is "<check>:<head8>:<run_id>" (as qa_submit's source_id). The full `head` is kept in each line because qa.latest and qa.verdict key by the full head.
-  qa_events = [{type, head8, ts, results: ["<check>:<run_id>", ...][, cause]}, ...]   the verdicts, newest last, the last KEEP_EVENTS kept. cause "server" marks a QA_FAILED that came from a QA server fail (that line is NOT in the ledger or in qa, only the event).
+  qa_events = [{type, head8, ts, results: ["<check>:<run_id>", ...][, cause, server_run_id]}, ...]   the verdicts, newest last, the last KEEP_EVENTS kept. cause "server" marks a QA_FAILED that came from a QA server fail, server_run_id is the run_id of the newest server line of that head in the facts (that line is NOT in the ledger or in qa, only the event).
 SCHEMA ROOM FOR A LATER by_eye LINE: qa[head8] is a plain list of lines whose `check` is any of qa_order.ALL_CHECKS, and the verdict is made from whatever lines are stored, so a later line with check "by_eye" (ruling 17:21, Q2 a: by-eye OK is a line in qa[head8]) is added to the same list with no schema change. Nothing here writes or reads a by_eye line specially; a by_eye line that is handed in is stored like any other check line.
 
 qa_patch(row, ticket, order, event, now) is PURE. write_qa_record(kvl, ...) is the guarded write (dry by default; ONE write carries the results, the verdict log and the stage move, compare-and-set on the revision, as read_record.write_read_record). make_apply(...) gives the callable for drive_apply(apply=...).
@@ -35,6 +35,32 @@ def _at(v):
     return v
 
 
+def _readable_at(v):
+    """True when a stored finished_at is a real time: whole seconds or an ISO text (a bool, None, a garbage text, nan or inf are not)."""
+    v = _at(v)
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and v not in (float("inf"), float("-inf"))
+
+
+def _unreadable_winners(bodies, need):
+    """-> checks whose NEWEST stored line (the one qa.latest uses) has no readable finished_at, for the checks the verdict needs. Such a line would sort as the oldest and could still make a pass."""
+    best = {}
+    for b in bodies:
+        c = b.get("check")
+        if c not in best or qa._when(b) > qa._when(best[c]):
+            best[c] = b
+    must = {"test_honesty", "scope", "ci"} | {c for c, v in need.items() if v is True}
+    return sorted(c for c in best if c in must and not _readable_at(best[c].get("finished_at")))
+
+
+def server_run_id(lines, head):
+    """The run_id of the newest `server` line of `head` in the facts lines (qa._when order, as qa.latest), or None. A bool or empty id is none."""
+    srv = [x for x in lines if isinstance(x, dict) and x.get("check") == "server" and x.get("head") == head]
+    if not srv:
+        return None
+    rid = max(srv, key=qa._when).get("run_id")
+    return None if rid in (None, "") or isinstance(rid, bool) else rid
+
+
 def _body(ln):
     b = {k: ln.get(k) for k in ("check", "head", "result", "run_id")}
     b["finished_at"] = _at(ln.get("finished_at"))
@@ -47,9 +73,9 @@ def _sorted_ids(bodies):
     return sorted("%s:%s" % (b.get("check"), b.get("run_id")) for b in bodies)
 
 
-def qa_patch(row, ticket, order, event, now):
+def qa_patch(row, ticket, order, event, now, server_run=None):
     """PURE. (new row dict or None, [notes], info). new is None when nothing changes or a note refuses. info = {verdict, moved_to, stored, stale}.
-    order = {ticket, need, lines} (qa_order.build_order); event = {type, ticket, head_sha} or None (a server fail from drive_apply)."""
+    order = {ticket, need, lines} (qa_order.build_order); event = {type, ticket, head_sha} or None (a server fail from drive_apply). server_run = the run_id of the newest server line of the head (server_run_id()), logged as server_run_id on the QA_FAILED entry of a server fail."""
     info = {"verdict": None, "moved_to": None, "stored": 0, "stale": 0}
     if not isinstance(row, dict):
         return None, [NC + "the ticket has no row"], info
@@ -102,6 +128,11 @@ def qa_patch(row, ticket, order, event, now):
         verdict, cause = "QA_FAILED", "server"
     else:
         verdict, cause = qa.verdict(qa_results.need_with_extras(order["need"], bodies), qa.latest(bodies), head), None
+    if verdict == "QA_PASSED":
+        bad = _unreadable_winners(bodies, order["need"])
+        if bad:
+            info["verdict"] = None
+            return None, [NC + "no readable finished_at on the stored line of %s: no verdict, nothing moved" % ", ".join(bad)], info
     info["verdict"] = verdict
     ids = _sorted_ids(bodies)
     logged = (old_ev or [])
@@ -122,16 +153,18 @@ def qa_patch(row, ticket, order, event, now):
     entry = {"type": verdict, "head8": h8, "ts": now, "results": ids}
     if cause:
         entry["cause"] = cause
+        if server_run is not None:
+            entry["server_run_id"] = server_run
     new["qa_events"] = (logged + [entry])[-KEEP_EVENTS:]
     info["moved_to"] = to
     return new, [], info
 
 
-def write_qa_record(kvl, ticket, order, event, now, by="qa-tick", cmd="qa-tick", apply=False):
+def write_qa_record(kvl, ticket, order, event, now, by="qa-tick", cmd="qa-tick", apply=False, server_run=None):
     """I/O: read the row and its revision, patch, and (apply only) write once through kvl.guard.write, compare-and-set on that revision. -> dict(ticket, changed, applied, rev, notes, new, refused, verdict, moved_to, stored). Dry by default."""
     got = kvl.get(ticket)
     old, rev = got if got else (None, None)
-    new, notes, info = qa_patch(old, ticket, order, event, now)
+    new, notes, info = qa_patch(old, ticket, order, event, now, server_run)
     res = dict(ticket=str(ticket), changed=new is not None, applied=False, rev=None, notes=notes, new=new, refused=any(n.startswith((NC, REF)) for n in notes), **info)
     if new is not None and apply:
         why = "QA %s %s" % (info["verdict"] or "results", (new.get("gh_state") or {}).get("head_sha", "")[:8])
@@ -140,10 +173,10 @@ def write_qa_record(kvl, ticket, order, event, now, by="qa-tick", cmd="qa-tick",
     return res
 
 
-def make_apply(kvl, now, outcomes, by="qa-tick", cmd="qa-tick"):
-    """-> apply(ticket, order, event) for qa_apply.drive_apply. Every call appends its result dict to `outcomes`. A refusal or a missing input raises (drive_apply lists it as not checked and does not mark the key done)."""
+def make_apply(kvl, now, outcomes, by="qa-tick", cmd="qa-tick", server_run_of=None):
+    """-> apply(ticket, order, event) for qa_apply.drive_apply. Every call appends its result dict to `outcomes`. server_run_of(ticket) -> run_id or None (the caller reads it from the facts with server_run_id). A refusal or a missing input raises (drive_apply lists it as not checked and does not mark the key done)."""
     def apply(ticket, order, event):
-        r = write_qa_record(kvl, ticket, order, event, now, by=by, cmd=cmd, apply=True)
+        r = write_qa_record(kvl, ticket, order, event, now, by=by, cmd=cmd, apply=True, server_run=server_run_of(ticket) if server_run_of and event else None)
         outcomes.append(r)
         if r["refused"]:
             raise RuntimeError("; ".join(r["notes"]))

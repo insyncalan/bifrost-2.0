@@ -148,7 +148,65 @@ class Verdict(unittest.TestCase):
         self.assertEqual(r["verdict"], "QA_PASSED")
 
 
+class FinishedAt(unittest.TestCase):
+    def test_a_line_with_no_readable_finished_at_never_gives_a_pass(self):
+        bad = {"missing": None, "garbage": "not a time", "bool": True, "nan": float("nan")}
+        for name, v in bad.items():
+            k = fk.kvl({"1": row()})
+            lines = [ln("test_honesty"), ln("scope", finished_at=v), ln("ci")]
+            if name == "missing":
+                lines[1].pop("finished_at")
+            r = put(k, o=order(lines))
+            self.assertEqual((r["verdict"], r["moved_to"], r["changed"], r["refused"], k.bucket.updates), (None, None, False, True, []), name)
+            self.assertEqual(r["notes"], ["NOT CHECKED: no readable finished_at on the stored line of scope: no verdict, nothing moved"], name)
+            self.assertEqual(k.bucket.row("1"), row(), name)                 # nothing stored, no move
+
+    def test_a_stored_line_with_no_readable_finished_at_holds_the_pass_until_a_newer_run_replaces_it(self):
+        k = fk.kvl({"1": row(qa={H8: [dict(ln("scope"), finished_at="garbage")]})})
+        r = put(k, o=order([ln("test_honesty"), ln("ci")]))
+        self.assertEqual((r["verdict"], r["moved_to"], k.bucket.updates), (None, None, []))
+        self.assertTrue(r["notes"][0].startswith("NOT CHECKED: no readable finished_at on the stored line of scope"))
+        r = put(k, o=order([ln("test_honesty"), ln("scope", run_id=2), ln("ci")]))      # a newer run of scope with a real time wins
+        self.assertEqual((r["verdict"], r["moved_to"]), ("QA_PASSED", "4"))
+
+    def test_a_bad_finished_at_does_not_hide_a_fail(self):
+        k = fk.kvl({"1": row()})
+        r = put(k, o=order([ln("ci", "fail", finished_at=None)]))
+        self.assertEqual((r["verdict"], r["moved_to"]), ("QA_FAILED", "2"))
+
+    def test_iso_text_and_whole_seconds_are_readable(self):
+        for v in (AT, 1_800_000_000, 1.5):
+            k = fk.kvl({"1": row()})
+            self.assertEqual(put(k, o=order([ln("test_honesty"), ln("scope", finished_at=v), ln("ci")]))["verdict"], "QA_PASSED", v)
+
+
 class Apply(unittest.TestCase):
+    def test_qa_record_numbers_its_moves_through_plan_move(self):
+        for to_stage, o, ev in ((4, order(), None), (2, order([ln("test_honesty")]), {"type": "QA_FAILED", "ticket": "1", "head_sha": H})):
+            k = fk.kvl({"1": row(stage_numbering=2)})
+            put(k, o=o, ev=ev)
+            new = k.bucket.row("1")
+            self.assertEqual((new["stage"], new.get("sub_state"), new["stage_numbering"]), (to_stage, "ready_to_merge" if to_stage == 4 else None, 2))   # the new numbers, the marker kept
+        old = fk.kvl({"1": row()})
+        put(old)
+        self.assertEqual(old.bucket.row("1")["stage"], 6)                    # no marker: the old number, as every other writer
+
+    def test_a_server_fail_logs_the_run_id_of_the_newest_server_line_of_the_head(self):
+        ev = {"type": "QA_FAILED", "ticket": "1", "head_sha": H}
+        k = fk.kvl({"1": row()})
+        put_ = rec.write_qa_record(k, "1", order([]), ev, NOW, apply=True, server_run=7)
+        self.assertEqual(k.bucket.row("1")["qa_events"][0], {"type": "QA_FAILED", "head8": H8, "ts": NOW, "results": [], "cause": "server", "server_run_id": 7})
+        self.assertTrue(put_["applied"])
+        lines = [ln("server", "pass", run_id=3, finished_at="2026-11-30T01:00:00+00:00"), ln("server", "fail", run_id=9, finished_at="2026-11-30T03:00:00+00:00"),
+                 ln("server", "fail", run_id=12, head=H2, finished_at="2026-12-01T03:00:00+00:00"), ln("ci")]
+        self.assertEqual(rec.server_run_id(lines, H), 9)                     # the newest of THIS head, not run 12 of another head
+        self.assertIsNone(rec.server_run_id([ln("ci")], H))
+        self.assertIsNone(rec.server_run_id([ln("server", run_id=True)], H))
+        # a QA_PASSED entry never carries it
+        k2 = fk.kvl({"1": row()})
+        rec.write_qa_record(k2, "1", order(), None, NOW, apply=True, server_run=7)
+        self.assertNotIn("server_run_id", k2.bucket.row("1")["qa_events"][0])
+
     def test_a_server_fail_moves_the_row_to_2(self):
         k = fk.kvl({"1": row()})
         ev = {"type": "QA_FAILED", "ticket": "1", "head_sha": H}
@@ -278,6 +336,54 @@ class Cli(unittest.TestCase):
         self.assertEqual(len(rep["plan"]["order"]), 2)
         self.assertEqual(rep["plan"]["apply"], [])                         # the apply step wrote instead of recording
         self.assertEqual(len(json.loads(Path(self.state).read_text())["apply_done"]), 2)
+
+    def test_the_server_run_id_of_the_facts_is_in_the_qa_events_entry(self):
+        k = fk.kvl({"1": row()})
+        lines = ALL3 + [ln("server", "pass", run_id=3, finished_at="2026-11-30T01:00:00+00:00"), ln("server", "fail", run_id=9, finished_at="2026-11-30T03:00:00+00:00")]
+        code, out, _ = self.main(k, {"1": facts(lines=lines)}, "--apply", "--state", self.state)
+        self.assertEqual(code, 0)
+        self.assertEqual(k.bucket.row("1")["qa_events"][0]["server_run_id"], 9)
+        self.assertEqual(k.bucket.row("1")["qa_events"][0]["cause"], "server")
+
+    def test_one_bad_row_is_not_checked_for_that_ticket_only_no_exception_other_tickets_written_state_exact(self):
+        k = fk.kvl({"1": row(), "2": row(), "7": row()})
+        k.bucket.d["7"] = (json.dumps({"row": 7, "stage": 99}).encode(), 2)          # a row outside the stage range
+        k.bucket.d["8"] = (json.dumps("not a row").encode(), 2)                      # a row that is not an object
+        code, out, _ = self.main(k, {"1": facts(), "2": facts()}, "--apply", "--state", self.state)
+        self.assertEqual((code, sorted(k.bucket.updates)), (2, ["1", "2"]))
+        rep = json.loads(out.split("\n", 1)[1])
+        self.assertTrue(any(isinstance(n, str) and "7" in n and n.startswith("NOT CHECKED") for n in rep["not_checked"]), rep["not_checked"])
+        self.assertEqual(sorted(w["ticket"] for w in rep["writes"]), ["1", "2"])
+        done = json.loads(Path(self.state).read_text())["apply_done"]
+        self.assertEqual(sorted(x.split("|")[0] for x in done), ["1", "2"])           # exactly what was written
+        code, out, _ = self.main(k, {"1": facts(), "2": facts()}, "--apply", "--state", self.state)   # a rerun neither double-writes nor loses
+        self.assertEqual(sorted(k.bucket.updates), ["1", "2"])
+        self.assertEqual(sorted(x.split("|")[0] for x in json.loads(Path(self.state).read_text())["apply_done"]), ["1", "2"])
+
+    def test_bad_facts_of_one_ticket_do_not_stop_the_others(self):
+        k = fk.kvl({"1": row(), "2": row(), "3": row()})
+        bad_line, bad_need = facts(lines=ALL3 + ["x"]), facts(need=[1])
+        code, out, _ = self.main(k, {"1": bad_line, "2": facts(), "3": bad_need}, "--apply", "--state", self.state)
+        self.assertEqual((code, k.bucket.updates), (2, ["2"]))
+        self.assertEqual([x.split("|")[0] for x in json.loads(Path(self.state).read_text())["apply_done"]], ["2"])
+
+    def test_a_pass_that_stops_in_the_middle_keeps_the_keys_of_the_writes_that_returned(self):
+        k = fk.kvl({"1": row(), "2": row()})
+        real = rec.write_qa_record
+
+        class Stop(BaseException):
+            pass
+
+        def second_stops(kvl, t, *a, **kw):
+            if t == "2":
+                raise Stop()
+            return real(kvl, t, *a, **kw)
+        with mock.patch.object(rec, "write_qa_record", second_stops), self.assertRaises(Stop):
+            self.main(k, {"1": facts(), "2": facts()}, "--apply", "--state", self.state)
+        self.assertEqual(k.bucket.updates, ["1"])
+        self.assertEqual([x.split("|")[0] for x in json.loads(Path(self.state).read_text())["apply_done"]], ["1"])
+        code, _, _ = self.main(k, {"1": facts(), "2": facts()}, "--apply", "--state", self.state)
+        self.assertEqual((code, k.bucket.updates), (0, ["1", "2"]))                  # ticket 1 not written twice, ticket 2 not lost
 
     def test_a_second_apply_writes_nothing(self):
         k = fk.kvl({"1": row()})

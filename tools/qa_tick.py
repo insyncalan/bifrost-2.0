@@ -75,15 +75,24 @@ def apply_run(kvl, rows, facts, state, now, failed=()):
     tickets, nc = _tickets(rows)
     nc = list(failed) + nc
     outcomes = []
-    rep = _plan(tickets, facts, qa_record.make_apply(kvl, now, outcomes), {"start_done": [], "apply_done": list(state.get("apply_done", []))})
-    state["apply_done"] = list(rep["state"]["apply_done"])
+    def server_run_of(t):
+        a = (facts.get(t) or {}).get("apply")
+        ls = a.get("lines") if isinstance(a, dict) else None
+        h = a.get("head") if isinstance(a, dict) else None
+        return qa_record.server_run_id(ls, h) if isinstance(ls, list) else None
+
+    st = {"start_done": [], "apply_done": list(state.get("apply_done", []))}
+    try:
+        rep = _plan(tickets, facts, qa_record.make_apply(kvl, now, outcomes, server_run_of=server_run_of), st)
+    finally:
+        state["apply_done"] = list(st["apply_done"])                  # the keys of every write that returned, even when the pass stops
     refused = [o for o in outcomes if o["refused"]]
     rt = {o["ticket"] for o in refused}
     rep["not_checked"] = [n for n in rep["not_checked"] if not (n["step"] == "apply" and n["ticket"] in rt and str(n["why"]).startswith("apply failed: " + qa_record.REF))] + nc
     rep["refused"] = ["%s: %s" % (o["ticket"], "; ".join(o["notes"])) for o in refused]
     rep["writes"] = [{"ticket": o["ticket"], "verdict": o["verdict"], "moved_to": o["moved_to"], "stored": o["stored"], "rev": o["rev"], "notes": o["notes"]} for o in outcomes if not o["refused"]]
     rep["shadow"], rep["applied"] = False, True
-    rep["line"] = qa_tick.tick_line({**rep, "applied": [w["ticket"] for w in rep["writes"] if w["rev"] is not None]})
+    rep["line"] = qa_tick.tick_line({**rep, "not_checked": [n for n in rep["not_checked"] if isinstance(n, dict)], "applied": [w["ticket"] for w in rep["writes"] if w["rev"] is not None]})      # the row-level NOT CHECKED lines are text, not {ticket, step}; they stay in the report
     return (2 if rep["not_checked"] else 1 if rep["refused"] else 0), rep, []
 
 
@@ -148,8 +157,14 @@ def main(argv=None):
     if kvl is None:
         return 2
     try:
-        code, rep, lines = run_kv(kvl, facts, apply=a.apply, state=state)
-        if state is not None and rep is not None:
+        before = list(state["apply_done"]) if state is not None else None
+        try:
+            code, rep, lines = run_kv(kvl, facts, apply=a.apply, state=state)
+        except BaseException:
+            if state is not None and state["apply_done"] != before:
+                _write_state(a.state, state)                          # the pass stopped: keep the keys of the writes that returned, so a rerun neither double-writes nor loses
+            raise
+        if state is not None:
             _write_state(a.state, state)
     except (ValueError, kv_ledger.NotChecked, qa_tick.DriverError) as e:
         print("not checked: %s" % e, file=sys.stderr)
