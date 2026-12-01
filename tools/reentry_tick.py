@@ -131,4 +131,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import os  # noqa: E402
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("reentry_tick", main, os.environ.get("BIFROST_HEARTBEATS")))

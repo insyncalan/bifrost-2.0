@@ -15,7 +15,12 @@ JOBS = {
     "drift_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
     "ledger_recompute_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
     "board_apply": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
+    "merge_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 7"),
+    "cut_run": dict(interval=43200, at=None, tz="UTC", schedule="08:00 and 20:00 UTC"),
+    "rework_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
 }
+# Ticks that run the wrapper but name no cron line anywhere in the repo: their interval is NOT KNOWN, so they are not in JOBS.
+UNSCHEDULED = ("queue_tick", "qa_tick", "read_tick", "release_tick", "merge_failed_tick", "reentry_tick")
 
 
 def intervals(jobs=None):
