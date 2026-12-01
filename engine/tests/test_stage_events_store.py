@@ -214,13 +214,54 @@ class TheStream(unittest.TestCase):
             run(st.ensure_stream(Boom(), self.Api))                       # any other error is not read as 'absent'
 
     def test_the_cli_dry_run_connects_to_nothing_and_needs_the_word_ensure(self):
+        import builtins
         import contextlib
         import io
+        from unittest import mock
+        calls = []
+
+        def spy(name):
+            async def boom(*a, **k):
+                calls.append(name)
+                raise AssertionError("%s was called" % name)
+            return boom
+        real_import = builtins.__import__
+
+        def no_nats(name, *a, **k):
+            if name == "nats" or name.startswith("nats."):
+                calls.append("import " + name)
+                raise AssertionError("nats was imported")
+            return real_import(name, *a, **k)
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with mock.patch.object(st, "connect", spy("connect")), mock.patch.object(st, "ensure_stream", spy("ensure_stream")), mock.patch.object(st.asyncio, "run", side_effect=lambda c: calls.append("asyncio.run")), \
+                mock.patch.object(builtins, "__import__", no_nats), contextlib.redirect_stdout(out):
             self.assertEqual(st.main(["ensure", "--dry"]), 0)
             self.assertEqual(st.main([]), 2)
+            self.assertEqual(st.main(["ensure", "--dry", "--x"]), 0)
+        self.assertEqual(calls, [])
         self.assertIn("ENGINE_EVENTS.>", out.getvalue())
+
+    def test_the_cli_without_dry_does_connect_and_ensure(self):
+        """The spy of the dry test would be useless if main never reached them: without --dry both are called."""
+        import contextlib
+        import io
+        from unittest import mock
+        js = FakeJS(exists=False)
+        nc = FakeNC(js)
+        seen = []
+
+        async def conn():
+            seen.append("connect")
+            return nc, js
+
+        async def ens(j):
+            seen.append("ensure_stream")
+            return "created"
+        with mock.patch.object(st, "connect", conn), mock.patch.object(st, "ensure_stream", ens), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(st.main(["ensure"]), 0)
+        self.assertEqual(seen, ["connect", "ensure_stream"])
+        self.assertTrue(nc.closed)
+        self.assertIn("created", out.getvalue())
 
 
 if __name__ == "__main__":
