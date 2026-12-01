@@ -286,4 +286,6 @@ def _run(a, send, pend_p, board_p, opt_p, fetch, opener, client, out, now):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import os  # noqa: E402
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("merge_tick_run", main, os.environ.get("BIFROST_HEARTBEATS")))

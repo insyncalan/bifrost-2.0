@@ -117,6 +117,82 @@ def is_retracted_record(rr, retracted):
     return b is not None and a is not None and any(norm_name(t[0]) == b and t[1] == rr.get("sha8") and at_value(t[2]) == a for t in retracted)
 
 
+NC_TEXT = "not checked"      # the text 'not checked' written in an owner or author field: never a name
+
+
+def _fold(text):
+    """PURE. The form a name is compared in, ONE path: NFKC (a fullwidth letter or parenthesis becomes its plain form), every format character (category Cf) removed, trimmed, casefolded."""
+    if text.isascii():      # the same result as the fold below for ASCII (no composed form, no format character): skips the per-character pass
+        return text.strip().casefold()
+    return fold_text(text).casefold()
+
+
+def _cut(text, fold=True):
+    """PURE. (whole, head) of the FOLDED text: head is the part before the first '(' (the role in parentheses is cut AFTER the fold, so a fullwidth parenthesis cuts too)."""
+    f = _fold(text) if fold else fold_text(text)
+    return f, f.split("(", 1)[0].strip()
+
+
+_NOT_NAMES = frozenset(_fold(x) for x in RELAY_LOGINS + (NC_TEXT,))
+
+
+def _usable(text):
+    """PURE. True when `text` (one owner or author entry) can be a person's NAME: a non-blank str that is not the NC marker and not a bot account login of RELAY_LOGINS, compared after _fold, as a whole AND before a '(' (cut after the fold). A login (with or without a role in parentheses) or the text 'not checked' is never an owner or author name."""
+    if not isinstance(text, str) or not _fold(text):
+        return False
+    return not any(t in _NOT_NAMES for t in _cut(text))
+
+
+_SEPS = frozenset(",;&/\u3001")      # the separators of a list written as one text (after the fold, so a fullwidth comma is a comma and AND is and)
+
+
+def _pieces(text, fold=True):
+    """PURE. The folded entries of a text that lists several names with ',' ';' '&' '/' U+3001 or the word 'and' (also right after or before one of those): split at those marks OUTSIDE parentheses (a comma inside a role in parentheses does not split), after the fold. An empty piece is dropped. ONE pass, no regex per character: linear."""
+    f, out, depth, start = (_fold(text) if fold else fold_text(text)), [], 0, 0      # fold=False: NFKC and no format characters but the CASE is kept (the exact reader rule)
+    g = f if fold else "".join(c.lower() if len(c.lower()) == 1 else c for c in f)      # same length as f: the word and the separators are found whatever the case
+    n, stack, matched = len(f), [], set()
+    for j, ch in enumerate(f):      # which '(' has its ')' (an unclosed one never opens a group, so it ends at the next separator)
+        if ch == "(":
+            stack.append(j)
+        elif ch == ")" and stack:
+            matched.add(stack.pop())
+    edge = lambda k: k < 0 or k >= n or f[k].isspace() or f[k] in _SEPS      # the character before / after the word 'and': a start, an end, a space or a separator
+    i = 0
+    while i < n:
+        c = f[i]
+        if depth == 0:
+            w = 1 if c in _SEPS else 3 if c in "aA" and g.startswith("and", i) and edge(i - 1) and edge(i + 3) else 0
+            if w:
+                out.append(f[start:i])
+                i += w
+                start = i
+                continue
+        if c == "(" and i in matched:
+            depth += 1
+        elif c == ")" and depth:
+            depth -= 1
+        i += 1
+    out.append(f[start:])
+    return [p.strip() for p in out if p.strip()]
+
+
+def owner_names(owner, fold=True):
+    """fold=False keeps the case of every name (only the exact reader rule uses it). -> set of folded names of an owner given as a text, a 'Name (role)' text, a text that lists names ('A, B', 'A and B', 'A; B', 'A, B and C': split after the fold, see _pieces) or a list of those; None when no name can be read. A piece that is not a usable name (_usable: blank, not a text, the NC text, a relay login) gives no name, and neither does a piece with nothing before its '(' (a role alone, '(dume)'); a login or the NC text is never an owner/author name. Each piece gives its folded whole and the folded part before its '('. A '(' never closed ends at the next separator."""
+    out = set()
+    for o in (owner if isinstance(owner, (list, tuple)) else [owner]):
+        if not isinstance(o, str):
+            continue
+        for piece in _pieces(o, fold):
+            if not _usable(piece):
+                continue
+            whole, head = _cut(piece, fold)
+            if not head:
+                continue
+            out.add(whole)
+            out.add(head)
+    return out or None
+
+
 def read_record_patch(row, read, now=None, retracted=None):
     """PURE. (new read_record dict or None, [notes]); every note starts 'REFUSED: ' (a rule says no) or 'NOT CHECKED: ' (an input is missing). None with no note of those kinds = no change.
     read = {pr, sha8, verdict, by, commenter, at, pr_author}; commenter missing = NOT CHECKED (never defaulted to by). Names go through clean_name/norm_name (NFKC, no format characters, ASCII login only; anything else = NOT CHECKED).
@@ -153,12 +229,12 @@ def read_record_patch(row, read, now=None, retracted=None):
     owner = row.get("owner")
     if owner in (None, "") or not isinstance(owner, str):
         return None, [NC + "the row has no owner: the reader cannot be compared with it"]
-    if by.casefold() == (norm_name(owner) or owner.strip().casefold()):
+    if by.casefold() in ((owner_names(owner) or ()) if verdict == "APPROVE" else (norm_name(owner) or owner.strip().casefold(),)):      # row 1892: an APPROVE by any name listed in an owner text is refused (the one splitter of the read gate); a CHANGES keeps the whole-text compare of main
         return None, [REF + "reader %s is the row's owner" % by]
     author = read.get("pr_author")
     if not isinstance(author, str) or not author.strip():
         return None, [NC + "the PR author is not given: the reader cannot be compared with it"]
-    if by.casefold() == (norm_name(author) or author.strip().casefold()):
+    if by.casefold() in ((owner_names(author) or ()) if verdict == "APPROVE" else (norm_name(author) or author.strip().casefold(),)):
         return None, [REF + "reader %s is the PR's author" % by]
     commenter = read.get("commenter")
     if not isinstance(commenter, str) or not commenter.strip():
