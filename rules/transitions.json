@@ -345,6 +345,28 @@
    "design": ""
   },
   {
+   "id": "T25",
+   "from": [
+    "4R"
+   ],
+   "event": "DECISION_RECORDED",
+   "when": {
+    "route": "drop",
+    "actor": [
+     "Wanda",
+     "Alan"
+    ]
+   },
+   "ctx": {
+    "work": "hold"
+   },
+   "to": "1",
+   "effect": {
+    "work": "active"
+   },
+   "design": "drop: a held rework ticket goes back to Ready for Build (decided by Wanda or Alan)"
+  },
+  {
    "id": "T26",
    "from": [
     "4"
