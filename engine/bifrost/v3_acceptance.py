@@ -27,8 +27,22 @@ def _payload(row):
     return p if isinstance(p, dict) else {}
 
 
-def _blank(x):
-    return x is None or not str(x).strip()
+def _lead_ok(x):
+    """A lead is a non-blank text that is not '0'. '', ' ', '0', False, 0, None are no lead."""
+    return isinstance(x, str) and x.strip() not in ("", "0")
+
+
+def _norm(label, rows, why):
+    """(rows, bad). None stays None (not read, handled by the caller). A list of dicts passes. Anything else (not a list, or an item that is not a dict) is NOT CHECKED: returns (None, True) and adds a why line."""
+    if rows is None:
+        return None, False
+    if not isinstance(rows, list):
+        why.append(NC + ": %s are not a list" % label)
+        return None, True
+    if any(not isinstance(r, dict) for r in rows):
+        why.append(NC + ": %s have an item that is not a dict" % label)
+        return None, True
+    return rows, False
 
 
 def _mine(rows, ticket):
@@ -52,15 +66,20 @@ def check(ticket, ledger_events, board_rows, notifier_events, messages, read_at=
     ticket = str(ticket)
     why, fail = [], False
     moves, hand = [], []
+    ledger_events, l_bad = _norm("ledger events", ledger_events, why)
+    board_rows, b_bad = _norm("board rows", board_rows, why)
+    notifier_events, n_bad = _norm("notifier events", notifier_events, why)
+    messages, m_bad = _norm("messages", messages, why)
     if ledger_events is None:
-        why.append(NC + ": ledger events were not read")
+        if not l_bad:
+            why.append(NC + ": ledger events were not read")
         evs = None
     else:
         evs = sorted(_mine(ledger_events, ticket), key=lambda e: e["seq"] if isinstance(e.get("seq"), int) and not isinstance(e.get("seq"), bool) else 10 ** 12)
         if any(not isinstance(e.get("seq"), int) or isinstance(e.get("seq"), bool) for e in evs):
             why.append(NC + ": a ledger event of the ticket has no whole seq")
             evs = None
-    if board_rows is None:
+    if board_rows is None and not b_bad:
         why.append(NC + ": board rows were not read")
     if evs is not None:
         if not evs:
@@ -74,6 +93,11 @@ def check(ticket, ledger_events, board_rows, notifier_events, messages, read_at=
             for e in evs:
                 st = e.get("stage")
                 if not isinstance(st, int) or isinstance(st, bool):
+                    why.append(NC + ": a ledger event has a stage that is not a whole number")
+                    continue
+                if st not in PATH:
+                    why.append("FAIL: stage %d is outside 0..6" % st)
+                    fail = True
                     continue
                 if cur is not None and st != cur:
                     if st == cur + 1 and st not in seen:
@@ -103,7 +127,8 @@ def check(ticket, ledger_events, board_rows, notifier_events, messages, read_at=
                     hand.append({"ticket": ticket, "type": "ledger_event", "seq": e["seq"], "source": e.get("source"), "role": e.get("role")})
     pm = list(hand)
     if messages is None:
-        why.append(NC + ": person messages were not read")
+        if not m_bad:
+            why.append(NC + ": person messages were not read")
     else:
         pm += [dict(m, type=m.get("type", "message")) for m in _mine(messages, ticket)]
     if pm:
@@ -118,9 +143,10 @@ def check(ticket, ledger_events, board_rows, notifier_events, messages, read_at=
             fn = "no failure"
         elif notifier_events is None:
             fn = NC
-            why.append(NC + ": notifier events were not read")
+            if not n_bad:
+                why.append(NC + ": notifier events were not read")
         else:
-            sent = [r for r in _mine(notifier_events, ticket) if r.get("kind") == "NOTIFY" and r.get("status") == "sent" and not _blank(_payload(r).get("lead"))]
+            sent = [r for r in _mine(notifier_events, ticket) if r.get("kind") == "NOTIFY" and r.get("status") == "sent" and _lead_ok(_payload(r).get("lead"))]
             if not sent:
                 fn = "no"
                 fail = True
