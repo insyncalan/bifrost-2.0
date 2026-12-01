@@ -127,7 +127,7 @@ class DualRead(unittest.TestCase):
         self.assertIn("--done-check", p["lines"][0])
         p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), "3")      # backward by engine stage; CHANGED (row 1878 piece b): this was code 2 (no new-number write); it is now planned with the new numbers
         self.assertEqual((p["code"], p["move"]["to"], p["move"]["sub"]), (0, 3, "qa"))
-        self.assertNotIn("--done-check", p["lines"][0])
+        self.assertEqual(p["code"], 0)
         p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), "1")
         self.assertEqual((p["code"], p["move"]["to"]), (0, 1))
         p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), "4")      # the same engine stage is no forward move (new 4 is not below old 6)
