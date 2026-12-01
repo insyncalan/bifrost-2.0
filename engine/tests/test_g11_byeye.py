@@ -190,8 +190,8 @@ class LookAlike(unittest.TestCase):
             self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
 
     def test_a_list_author_or_owner_refuses_a_twin_of_every_name_in_it(self):
-        for kw, owner in ((dict(pr_author="Cap and Stark"), "Owner-x"), (dict(), "Cap, Stark")):
-            for name in ("Stark", "Stаrk", "Stárk"):          # plain, Cyrillic а, accented
+        for kw, owner in ((dict(pr_author="Alpha and Bravo"), "Owner-x"), (dict(), "Alpha, Bravo")):
+            for name in ("Bravo", "Br\u0430vo", "Br\u00e1vo"):          # plain, Cyrillic а, accented
                 oks, notes = byeye.oks_of("7", facts([cm(1, self.line(name))], **kw), owner=owner)
                 self.assertEqual(oks, [], (kw, owner, name))
                 self.assertTrue(any("REFUSED" in n for n in notes), (name, notes))
@@ -207,8 +207,8 @@ class LookAlike(unittest.TestCase):
         self.assertEqual(len(oks), 1)
 
     def test_a_plain_looker_is_still_kept(self):
-        oks, _ = self.run_ok("Hawkeye-x")
-        self.assertEqual([o["reader"] for o in oks], ["Hawkeye-x"])
+        oks, _ = self.run_ok("Looker-x")
+        self.assertEqual([o["reader"] for o in oks], ["Looker-x"])
 
 if __name__ == "__main__":
     unittest.main()
