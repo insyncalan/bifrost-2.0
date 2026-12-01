@@ -21,7 +21,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import kv_ledger, notifier, poller, ready_driver, ready_fix_live  # noqa: E402
+from bifrost import kv_ledger, notifier, poller, ready_driver, ready_fix_live, review_stamp  # noqa: E402
 
 DRY_REQUESTER = "dry-run"      # the placeholder of a dry run: nothing is sent under it
 STORE_SLACK = 1      # fetched_at is whole seconds
@@ -227,6 +227,7 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
     tickets, more = gather(rows, reader.doc, board_of)
     notify = make_notify(a.outbox, sender, now)
     live = ready_fix_live.Live(dume, hist, items, BY, now, state=state, requester=a.requester, wait=a.wait, fresh_body=reader.fresh_body, notify=notify)
+    live.ad = review_stamp.StampAdapters(dume, hist, items, BY, now, a.requester, a.wait, reader.fresh_body, notify=notify, doc_of=reader.doc, board_of=board_of)      # the restamp also writes the board REVIEW stamp (PM ruling 01-12)
     rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=not_wired_move, open_jobs=(), fix=live.fix)
     return rep, nc + more, live
 
