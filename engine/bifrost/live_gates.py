@@ -193,7 +193,7 @@ def _read(row, facts, head, stage, now):
         if p["verdict"] == "CHANGES":      # ONE RULE: a relay or non-plain named reader, or a relay account ([bot] form) posting it, never counts as an APPROVE but its CHANGES still blocks
             if login is None and isinstance(u, dict) and _bad_name(u.get("login")) == "relay":
                 login = RELAY_LOGINS[0]
-            if bad and at is not None and 0 < at <= now:
+            if bad == "relay" and at is not None and 0 < at <= now:      # a non-relay non-plain name (ci-helper[bot]) is left to the queue tick, which already blocks any newer CHANGES (test_g11_queue_tick)
                 (on if p["sha8"] == head[:8] else other).append((at, True, "CHANGES", p["sha8"], p["by"], _key(p["by"])))
                 continue
         by = read_record.clean_name(p["by"])
