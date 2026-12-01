@@ -2,7 +2,9 @@
 import fcntl
 import io
 import os
+import random
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -373,6 +375,80 @@ class BadBeats(Base):
 
     def test_the_docstring_says_a_dry_run_is_not_write_free(self):
         self.assertIn("NOT write-free", heartbeat_tick.__doc__)
+
+
+class Hostile(Base):
+    def tool(self, *args, timeout=30):
+        return subprocess.run([sys.executable, str(ROOT / "tools" / "heartbeat_tick.py"), *args], capture_output=True, text=True, timeout=timeout)
+
+    def test_invalid_utf8_is_not_checked_exit_2(self):
+        self.beats.write_bytes(b'{"job": "rework_tick", "ts": 1, "result": "ok"}\n\xff\xfe\x80 not utf8\n')
+        with self.assertRaises(heartbeat_notify.BeatsUnreadable):
+            heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+        rc, out = self.run_tool("--file", str(self.beats), jobs=self.jobs, unscheduled=())
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED: rework_tick: beat file unreadable", out)
+
+    def test_a_list_or_object_job_is_not_checked_exit_2(self):
+        for job in ("[1]", "{}", '{"a": 1}'):
+            self.beats.write_text('{"job": %s, "ts": 1, "result": "ok"}\n' % job)
+            with self.assertRaises(heartbeat_notify.BeatsUnreadable, msg=job):
+                heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+            rc, out = self.run_tool("--file", str(self.beats), jobs=self.jobs, unscheduled=())
+            self.assertEqual(rc, 2, job)
+        self.beats.write_text('{"job": 5, "ts": 1, "result": "ok"}\n{"job": null, "ts": 1}\n')        # an int or null job stays as before: ignored
+        self.assertEqual(heartbeat_notify.missed(self.beats, DAY1, self.jobs), [])
+
+    def test_deep_nesting_is_not_checked_exit_2(self):
+        for depth in (100_000, 3_000_000):
+            self.beats.write_text("[" * depth + "\n")
+            with self.assertRaises(heartbeat_notify.BeatsUnreadable, msg=depth):
+                heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+            rc, out = self.run_tool("--file", str(self.beats), jobs=self.jobs, unscheduled=())
+            self.assertEqual(rc, 2)
+
+    def test_a_fifo_never_hangs_and_makes_no_lock(self):
+        fifo = self.dir / "fifo"
+        os.mkfifo(fifo)
+        r = self.tool("--file", str(fifo), timeout=20)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("NOT CHECKED: rework_tick: beat file unreadable", r.stdout)
+        self.assertEqual(sorted(os.listdir(self.dir)), ["fifo"])
+        with self.assertRaises(heartbeat_notify.BeatsUnreadable):
+            heartbeat_notify.missed(fifo, DAY1, self.jobs)
+
+    def test_a_symlink_to_a_regular_file_works_and_a_directory_is_unreadable(self):
+        self.silent("rework_tick")
+        link = self.dir / "link.jsonl"
+        os.symlink(self.beats, link)
+        self.assertEqual([m["job"] for m in heartbeat_notify.missed(link, DAY1, self.jobs)], ["rework_tick"])
+        rc, out = self.run_tool("--file", str(self.dir))
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED: rework_tick: beat file unreadable", out)
+
+    def test_ts_zero_is_a_real_beat(self):
+        self.beats.write_text('{"job": "rework_tick", "ts": 0, "result": "ok"}\n')
+        self.assertEqual(heartbeat_notify.missed(self.beats, DAY1, self.jobs), [{"job": "rework_tick", "last_ts": 0, "age": DAY1, "limit": 1200}])
+
+    def test_the_own_read_matches_heartbeat_last_on_good_files(self):
+        rnd = random.Random(1916)
+        for n in range(200):
+            rows = []
+            for _ in range(rnd.randint(0, 12)):
+                k = rnd.random()
+                job = rnd.choice(["a", "b", "rework_tick", "merge_tick_run"])
+                if k < 0.6:
+                    rows.append('{"job": "%s", "ts": %d, "result": "%s"}' % (job, rnd.randint(0, 5000), rnd.choice(["ok", "fail"])))
+                elif k < 0.75:
+                    rows.append('{"kind": "escalation", "job": "%s", "since": 1, "ts": %d}' % (job, rnd.randint(0, 5000)))
+                elif k < 0.85:
+                    rows.append("not json {")
+                elif k < 0.92:
+                    rows.append("[1, 2]")
+                else:
+                    rows.append("")
+            self.beats.write_text("\n".join(rows) + ("\n" if rnd.random() < 0.5 else ""))
+            self.assertEqual(heartbeat_notify._beats(self.beats, 10 ** 6), heartbeat.last(self.beats), rows)
 
 
 class Gate(unittest.TestCase):
