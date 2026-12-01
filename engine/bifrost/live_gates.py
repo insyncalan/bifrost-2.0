@@ -1,7 +1,8 @@
 """live_gates: the gate values of a row whose PR is OPEN (stages 2 to 6), kept IN the KV row as the optional field `live_gates` = {pr, head_sha, at, gates, basis}, the same evidence pattern as gh_state (stage 7) and read_record.
 open_gates / live_gates_patch are PURE; write_live_gates is the guarded write helper (dry by default; the row's stage and every other field stay as they are). Nothing here calls GitHub: the caller supplies the facts of the row's open PR.
 facts = {pr, head_sha, merge_state, checks: {runs: [[name, conclusion_or_status, ts]], statuses: [[name, state, ts]]}, reads: [GitHub issue-comment objects], pr_author (optional), repo (optional)}.
-A gate with no evidence is the string NC; there is never a pass without evidence."""
+A gate with no evidence is the string NC; there is never a pass without evidence.
+LIMITATION: a READ comment edited after posting keeps its created_at and the facts carry no updated_at, so an APPROVE edited into a CHANGES (or the reverse) is judged by the time of the FIRST post."""
 import copy
 import math
 import re
@@ -66,15 +67,18 @@ def _names(owner):
 
 def _read(row, facts, head, stage, now):
     """-> (value, why) of the READ gate. Only reads on the EXACT head decide: the row's read_record (read_record_write.py) and the READ comments in facts.reads are both candidates, the NEWEST BY TIME wins (record `at`, comment created_at; equal time: CHANGES wins). A read of another head never beats a read on this head; with no read on this head at all it gives fail 'stale (head moved)'.
-    A comment counts only when (a) its commenter login equals the reader named in the line OR is one of RELAY_LOGINS, (b) neither the named reader nor the commenter is the row owner or the PR author (relayed or not), (c) the named reader is not a repost marker and has a plain name, (d) its time is readable and not after now; the row must have an owner and the facts a PR author, else no comment counts. A READ line that does not count = not checked; no READ at all = wait at stage 3/4, else not checked."""
-    on, other, skipped = [], [], 0
+    A comment counts only when (a) its commenter login equals the reader named in the line OR is one of RELAY_LOGINS, (b) neither the named reader nor the commenter is the row owner or the PR author (relayed or not), (c) the named reader is not a repost marker and has a plain name, (d) its time is readable and not after now; the row must have an owner and the facts a PR author, else no comment counts. A READ line 'READ <PR> <sha8> RETRACTED (Name, ...)' on this head, by that named reader himself or a relay login, at or after his APPROVE (equal time: the retraction wins) cancels that APPROVE; when every read on the head is cancelled the gate is not checked; a CHANGES or a fresh APPROVE after the retraction counts; a retraction on another head is ignored. A read_record whose `at` is not readable cannot be ordered and is not used (alone: not checked). A READ line that does not count = not checked; no READ at all = wait at stage 3/4, else not checked."""
+    on, other, retracted, skipped = [], [], [], 0
     rr = row.get("read_record")
     if isinstance(rr, dict) and isinstance(rr.get("sha8"), str) and rr.get("sha8") and (rr.get("pr") in (None, "") or str(rr["pr"]) == str(row.get("pr"))):
         if rr["sha8"] != head[:8]:
             other.append((0, False, None, rr["sha8"], "read_record"))
         elif rr.get("verdict") in read_record.VERDICTS:
             at = read_record.at_value(rr.get("at"))
-            on.append((at if at is not None else 0, rr["verdict"] == "CHANGES", rr["verdict"], rr["sha8"], "read_record of %s" % rr.get("by")))
+            if at is None:      # no readable time: the record cannot be ordered against the comments, so it is not used (alone it gives not checked)
+                skipped += 1
+            else:
+                on.append((at, rr["verdict"] == "CHANGES", rr["verdict"], rr["sha8"], "read_record of %s" % rr.get("by"), _key(rr.get("by"))))
         else:
             skipped += 1
     owners = _names(row.get("owner"))
@@ -84,21 +88,31 @@ def _read(row, facts, head, stage, now):
     for c in (reads if isinstance(reads, list) else []):
         body = c.get("body") if isinstance(c, dict) else None
         p = read_record.parse_read_line(body)
-        if p is None or p["pr"] != str(row.get("pr")):
-            continue
-        by = read_record.clean_name(p["by"])
         u = c.get("user")
         login = read_record.clean_name(u.get("login")) if isinstance(u, dict) else None
         at = read_record.at_value(c.get("created_at"))
+        if p is None:
+            t = parse_retraction(body)
+            if t is not None and t["pr"] == str(row.get("pr")) and t["sha8"] == head[:8]:
+                rby = read_record.clean_name(t["by"])
+                if rby is not None and login is not None and at is not None and 0 < at <= now and (login.casefold() == rby.casefold() or login.casefold() in RELAY_LOGINS):
+                    retracted.append((at, _key(rby)))      # a retraction by the named reader himself or a relay for him; owner and author rules are not needed to cancel
+            continue
+        if p["pr"] != str(row.get("pr")):
+            continue
+        by = read_record.clean_name(p["by"])
         ok = by is not None and login is not None and by.casefold() not in read_record.NOT_READERS and bool(owners) and bool(authors) and at is not None and 0 < at <= now
         if ok:
             ok = (login.casefold() == by.casefold() or login.casefold() in RELAY_LOGINS) and not ({by.casefold(), login.casefold()} & (owners | authors))
         if not ok:
             skipped += 1
             continue
-        (on if p["sha8"] == head[:8] else other).append((at, p["verdict"] == "CHANGES", p["verdict"], p["sha8"], by))
-    if on:
-        at, _, verdict, _, by = max(on, key=lambda x: (x[0], x[1]))     # newest by time; equal time: CHANGES wins
+        (on if p["sha8"] == head[:8] else other).append((at, p["verdict"] == "CHANGES", p["verdict"], p["sha8"], by, _key(by)))
+    live = [x for x in on if not (x[2] == "APPROVE" and any(k == x[5] and rat >= x[0] for rat, k in retracted))]      # a retraction on this head by the same named reader, not older than the APPROVE (equal time: the retraction wins), cancels it
+    if on and not live:
+        return NC, "the APPROVE on head %s was retracted by its reader" % head[:8]
+    if live:
+        at, _, verdict, _, by, _ = max(live, key=lambda x: (x[0], x[1]))     # newest by time; equal time: CHANGES wins
         return ("pass" if verdict == "APPROVE" else "fail"), "READ %s by %s on head %s" % (verdict, by, head[:8])
     if other:
         return "fail", "stale (head moved): the newest READ is on head %s, the head is %s" % (max(other, key=lambda x: x[0])[3], head[:8])
@@ -109,6 +123,22 @@ def _read(row, facts, head, stage, now):
     if stage in (3, 4):
         return "wait", "no READ on head %s yet" % head[:8]
     return NC, "no READ on head %s" % head[:8]
+
+
+RETRACT = re.compile(r"^READ (\d+) ([0-9a-f]{8}) RETRACTED(?:[ \t]+([^\n]*))?$")
+
+
+def parse_retraction(text):
+    """PURE. {pr, sha8, by} from a 'READ <PR> <sha8> RETRACTED (Name, ...)' line (first line, anchored like a READ line), or None. The feed treats RETRACTED as cancelling an APPROVE; read_record.READ matches only APPROVE and CHANGES, so the verb is read here."""
+    m = RETRACT.match(text.strip().split("\n", 1)[0].rstrip()) if isinstance(text, str) else None
+    if not m:
+        return None
+    n = read_record.NAME.match(m.group(3) or "")
+    return dict(pr=m.group(1), sha8=m.group(2), by=(n.group(1).strip() or None) if n else None)
+
+
+def _key(name):
+    return (read_record.norm_name(name) or str(name).strip().casefold()) if isinstance(name, str) and name.strip() else None
 
 
 def _same_pr(a, b):
