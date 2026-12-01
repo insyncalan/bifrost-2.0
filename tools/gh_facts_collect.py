@@ -4,8 +4,9 @@
 Dry by default: prints the facts, writes nothing. --write writes (temp file in the same folder, then os.replace). Default --out-dir: ~/wo/state/gh-facts (expanded when the tool runs).
 The ticket of a PR comes from the KV rows (the row whose pr field is the PR number, at KV stage 2 to 6); the 'Row N' of the PR title is only a cross-check. A PR with no such row, a row outside stage 2 to 6, two rows for one PR, or a title that does not agree is NOT CHECKED: listed, not written.
 A file whose head differs from an existing file of the same ticket with a read_at equal or later is REFUSED (listed, nothing written); an existing file that cannot be read (an old flat file included) is refused too.
-A checks, comments or open-list read with a sign of more pages, or an unexpected layout, is NOT CHECKED (the real dume layout was never seen).
+Real dume layouts (detail.pr.head_sha, check_runs with complete flags, comments last-vs-count, pr list complete): see engine/bifrost/gh_facts.py. A checks, comments or open-list read that is not shown complete, or has an unexpected layout, is NOT CHECKED. dume reads only the clark repo ('code'): after the read the PR title must carry the KV row's 'Row N', else NOT CHECKED (bifrost-2.0 PRs are not readable through dume).
 A read that is queued, failed, rate limited or raises is that fact NOT CHECKED (the key says "not checked"); the ticket is still written. A PR whose own read failed has no head and is listed, not written.
+Dum-E reads only the clark repo (repo code), so this collector cannot read bifrost-2.0 PRs; a bifrost PR needs another read path.
 Reads only: the KV rows, dume pr get, dume commit checks, dume comments list, dume pr list. Never a dume write op, no ledger, nothing outside --out-dir.
 Exit 0 = ok, 1 = something refused or not written, 2 = could not run (bad arguments, the open list not read, the folder not usable)."""
 import argparse
@@ -43,7 +44,7 @@ class DumeClient:
         return self._call(["pr", "get", str(n), "--repo", "code"])
 
     def checks(self, sha):
-        return self._call(["commit", "checks", sha])
+        return self._call(["commit", "checks", sha, "--repo", "code"])
 
     def comments(self, n):
         return self._call(["comments", "list", str(n), "--repo", "code"])
@@ -54,8 +55,9 @@ class DumeClient:
 
 def _numbers(res):
     d = gh_facts.detail_of(res)
-    if d is not None and gh_facts.more_pages(res, d, ("prs",)):
-        raise ValueError("the open PR list may have more pages")
+    why = gh_facts.pr_list_why(res, d)
+    if why:
+        raise ValueError(why)
     items = d.get("prs") if isinstance(d, dict) and isinstance(d.get("prs"), list) else d if isinstance(d, list) else None
     if items is None:
         raise ValueError("the open PR list was not read")
@@ -102,7 +104,7 @@ def collect_one(client, n, read_at, ticket):
     """-> (facts or None, why when None). The PR read decides the head; checks need the head. ticket = the KV row's ticket; the PR title's Row N must agree."""
     pr = _safe(client.pr, n)
     head = gh_facts.detail_of(pr)
-    sha = head.get("head", {}).get("sha") if isinstance(head, dict) and isinstance(head.get("head"), dict) else None
+    sha = head["pr"].get("head_sha") if isinstance(head, dict) and isinstance(head.get("pr"), dict) else None
     chk = _safe(client.checks, sha) if isinstance(sha, str) and len(sha) == 40 else None
     f = gh_facts.facts_of(pr, chk, _safe(client.comments, n), read_at)
     if f is None:
@@ -110,7 +112,7 @@ def collect_one(client, n, read_at, ticket):
     if f["ticket"] == gh_facts.NC:
         return None, "PR %s: NOT CHECKED: no 'Row N' in the PR title to cross-check KV ticket %s" % (n, ticket)
     if f["ticket"] != ticket:
-        return None, "PR %s: NOT CHECKED: PR title says Row %s, KV row says %s" % (n, f["ticket"], ticket)
+        return None, "PR %s: NOT CHECKED: the PR read through dume is a clark PR with another Row, bifrost-2.0 PRs are not readable through dume (title says Row %s, KV row says %s)" % (n, f["ticket"], ticket)
     return f, None
 
 
@@ -195,7 +197,8 @@ def main(argv=None, client=None, now=None, out=print, replace=os.replace, rows=N
             rc = 1
             continue
         name = "%s-%s.json" % (f["ticket"], f["head8"])
-        nc = ("; not checked: " + ", ".join(f["not_checked"])) if f["not_checked"] else ""
+        why = f.get("not_checked_why") or {}
+        nc = ("; not checked: " + ", ".join(k + (" (%s)" % why[k] if k in why else "") for k in f["not_checked"])) if f["not_checked"] else ""
         bad = stale_why(out_dir, f)
         if bad:
             out("%s: %s" % (name, bad))
