@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""queue_tick --kv [--state DIR] [--check-name NAME] [--repo REPO] [--reader-rule exact|same_name] [--apply]: the live caller of the `queue` label (row 1887, G11 R2).
-For every KV row at engine stage 4 (Ready to Merge) with an integer `pr`, not in rework and not held, the tick reads the PR (pr.get), its checks (commit.checks) and its comments (issue.comments.list) through the injected send and decides the READ with live_gates.open_gates: the row's read_record plus the READ and RETRACTED comments, owner and PR author excluded, newest read wins (CHANGES wins a tie), a retraction withdraws the APPROVE, a read on another head is stale. The `queue` label is added only when that read gate is pass AND the check of --check-name is green on the head. Right before issue.label.add (--apply) the head is read AGAIN with pr.get; a head that moved = not_ready, no label.
+"""queue_tick --kv --check-name NAME [--state DIR] [--repo REPO] [--reader-rule exact|same_name] [--send]: the live caller of the `queue` label (row 1887, G11 R2).
+For every KV row at engine stage 4 (Ready to Merge) with an integer `pr`, not in rework and not held, the tick reads the PR (pr.get), its checks (commit.checks) and its comments (issue.comments.list) through the injected send and decides the READ with live_gates.open_gates: the row's read_record plus the READ and RETRACTED comments, owner and PR author excluded, newest read wins (CHANGES wins a tie), a retraction withdraws the APPROVE, a read on another head is stale. The `queue` label is added only when that read gate is pass AND the check of --check-name is green on the head. --check-name is REQUIRED (no default: e.g. --check-name engine for insyncalan/bifrost-2.0, --check-name 'Tests passed' --repo code for clark); missing = usage error, exit 2, nothing called. Right before issue.label.add (--send) the head is read AGAIN with pr.get; a head that moved = not_ready, no label.
 The KV holds ONE read (read_record); the other reads and the retractions come from issue.comments.list. A comments read not shown complete = NOT CHECKED (never a pass). A reader who is the row owner, or the PR author by --reader-rule, loses the record (comments may still decide).
 Held = a truthy `hold`, a `stopped` field or work == 'hold'. A stage-4 row without an integer pr is not touched. A row outside the stage rules or a key whose read failed = NOT CHECKED (exit 2). A row with no read_record is not_ready without any call.
-Dry by default: the PR and the checks are read through the injected send, the label call is NOT made (the line says `would label`). --apply calls issue.label.add through the injected send and remembers the key queue:<pr>:<head8> in <STATE>/queue-done.json; a rerun skips a key in that file without any call. --apply needs --state. The tick never writes the KV, never writes a ledger event and never removes a label.
+Dry by default: the PR and the checks are read through the injected send, the label call is NOT made (the line says `would label`). --send calls issue.label.add through the injected send and remembers the key queue:<pr>:<head8> in <STATE>/queue-done.json; a rerun skips a key in that file without any call. --send needs --state. The tick never writes the KV, never writes a ledger event and never removes a label.
 Output: one line per row `queue <ticket> pr <n> <done|would label|not_ready|not_checked|REFUSED> <reason>` and a last line `queue tick labelled=N would=N not_ready=N not_checked=N refused=N`.
 Exit 0 = every row done or not ready, 1 = a rule refused a read_record (REFUSED), 2 = anything NOT CHECKED (a row, the KV, the done file, a client that failed).
-LIMIT: the real reply shapes of pr.get, commit.checks, issue.comments.list and issue.label.add, the op name issue.comments.list, and whether Dum-E takes REPO as its repo argument, are NOT CHECKED here (no live run)."""
+REPLY SHAPES (read through engine/bifrost/gh_facts.py, samples in engine/tests/gh_facts_samples.py): pr.get = detail.pr {state, draft, head_sha, built_by | body_head+body_len}; the PR author is the Built by line (gh_facts._built_by_author), never a GitHub login; commit.checks = detail {sha, check_runs [{name, status, conclusion, completed_at}], check_total, complete, statuses_complete} with sha equal to the PR head (a run carries no head_sha of its own: it takes the payload sha); issue.comments.list = detail {count, complete, last [...]}. A reply of any other shape = NOT CHECKED, never a label.
+KEYS: every read key carries a per-run nonce (time_ns) and the checks, comments, re-read and label keys carry the head8 they act on; Dum-E dedups a key (same key = the earlier result, JetStream Nats-Msg-Id), so a run at another head or time never gets an old result and a new head is a new label key.
+LIMIT: the shape of issue.label.add, the user/body fields of the comments in `last` (the sample has them trimmed), a built_by on a real PR read, and whether Dum-E takes REPO as its repo argument, are NOT CHECKED here (no live run)."""
 import argparse
 import json
 import os
@@ -19,7 +21,6 @@ from bifrost import gh_facts, kv_ledger, live_gates, qa_reads, queue_label, read
 
 NAME = "queue-tick"
 REQUESTER = "queue_tick"
-DEFAULT_CHECK = "engine"                      # this repo's Mergify check (.mergify.yml); clark's is "Tests passed" (pass it by flag)
 DEFAULT_REPO = "insyncalan/bifrost-2.0"       # the repo handed to every dume op; queue_label itself always says "code" (the clark repo)
 READER_RULE = "same_name"                         # open question 1: "exact" = queue_label.should_label (reader text != PR author), "same_name" = qa_reads.same_name (whole word)
 DONE_FILE = "queue-done.json"
@@ -92,36 +93,36 @@ def save_done(state, keys):
     os.replace(tmp, p)
 
 
-def _author(res):
-    d = (res or {}).get("detail")
-    p = d if isinstance(d, dict) else res
-    u = p.get("user") if isinstance(p, dict) else None
-    return u.get("login") if isinstance(u, dict) else (p.get("author") if isinstance(p, dict) else None)
-
-
-def _body(res):
-    d = (res or {}).get("detail")
-    return d if isinstance(d, (dict, list)) else res
-
-
 def _ok(res):
     return (res or {}).get("status") in ("done", "noop")
 
 
 def _pr_view(res):
-    """PURE. (head, author, why_not_open, why_unread): head = the 40-hex sha of the PR read, author = its login or None, why_not_open = text when draft or not open, why_unread = text when the read cannot be used."""
-    p = _body(res)
-    if not _ok(res) or not isinstance(p, dict):
-        return None, None, None, "pr.get failed: %s" % str((res or {}).get("status"))[:40]
-    p = p["pr"] if isinstance(p.get("pr"), dict) else p
-    head = (p.get("head") or {}).get("sha") if isinstance(p.get("head"), dict) else p.get("head_sha")
+    """PURE. (head, author, why_not_open, why_unread). Real layout only: detail.pr {state, draft, head_sha, built_by | body_head + body_len}. head = the 40-hex head_sha, author = the Built by name (gh_facts._built_by_author) or None, why_not_open = text when draft or not open, why_unread = text when the read cannot be used (any other shape)."""
+    d = gh_facts.detail_of(res)
+    p = d.get("pr") if isinstance(d, dict) else None
+    if not isinstance(p, dict):
+        return None, None, None, "pr.get failed or has no detail.pr: %s" % str((res or {}).get("status") if isinstance(res, dict) else None)[:40]
+    head = p.get("head_sha")
     if not isinstance(head, str) or not queue_label._HEX40.match(head):
-        return None, None, None, "pr.get gave no 40-hex head"
-    user = p.get("user")
-    author = user.get("login") if isinstance(user, dict) else p.get("author")
-    author = author if isinstance(author, str) and author else None
-    state = "PR is a draft or not open" if p.get("draft") or p.get("state") not in (None, "open") else None
+        return None, None, None, "pr.get gave no 40-hex head_sha"
+    author, _ = gh_facts._built_by_author(p)
+    state = "PR is a draft or not open" if p.get("draft") is not False or p.get("state") != "open" else None
     return head, author, state, None
+
+
+def _checks(res, head):
+    """PURE. (runs, None) | (None, why). Real layout: detail {sha, check_runs, check_total, complete, statuses_complete}; usable only when shown complete and for this head. A run has no head_sha of its own: it takes the payload sha."""
+    cd = gh_facts.detail_of(res)
+    why = gh_facts.checks_why(res, cd)
+    if why:
+        return None, why
+    if not isinstance(cd, dict) or cd.get("sha") != head:
+        return None, "the checks are for another commit (payload sha %s, PR head %s)" % ((cd or {}).get("sha") if isinstance(cd, dict) else None, head[:8])
+    runs = cd.get("check_runs")
+    if not all(isinstance(r, dict) for r in runs):
+        return None, "the check_runs layout is not readable"
+    return [dict(r, head_sha=head) for r in runs], None
 
 
 def _comments(res):
@@ -130,7 +131,7 @@ def _comments(res):
     why = gh_facts.comments_why(res, rd)
     if why:
         return None, why
-    items = rd.get("last") if isinstance(rd, dict) and "last" in rd else rd.get("comments") if isinstance(rd, dict) else rd
+    items = rd.get("last") if isinstance(rd, dict) else None
     if not isinstance(items, list):
         return None, "the comments layout is not readable"
     return [c for c in items if isinstance(c, dict)], None
@@ -150,23 +151,22 @@ def _record_excluded(row, author, reader_rule):
     return None
 
 
-def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, apply, label=queue_label.DEFAULT_LABEL):
-    """-> (status, reason, head): status done | not_ready | not_checked. The reader gate is live_gates.open_gates over the facts of the PR (pr.get, commit.checks, issue.comments.list through send) and the row (read_record, owner); the check of check_name must also be green on that head (queue_label.should_label); with apply the head is read AGAIN with pr.get right before issue.label.add and a head that moved gives not_ready, no label."""
+def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label=queue_label.DEFAULT_LABEL):
+    """-> (status, reason, head): status done | not_ready | not_checked. The reader gate is live_gates.open_gates over the facts of the PR (pr.get, commit.checks, issue.comments.list through send) and the row (read_record, owner); the check of check_name must also be green on that head (queue_label.should_label); with live (--send) the head is read AGAIN with pr.get right before issue.label.add and a head that moved gives not_ready, no label."""
     call = lambda op, payload, key: send(op, repo, pr, payload, REQUESTER, key)
     out = lambda st, why, head=None: (st, why, head)
-    head, author, closed, why = _pr_view(call("pr.get", {}, "queue-read:%s:%d" % (pr, nonce)))
+    head, author, closed, why = _pr_view(call("pr.get", {}, "queue-read:%s:%s" % (pr, nonce)))
     if why:
         return out("not_checked", why)
     if closed:
         return out("not_ready", closed, head)
     if author is None:
         return out("not_checked", "pr.get gave no PR author: the non-author rule cannot be proven", head)
-    r = call("commit.checks", {"sha": head}, "queue-checks:%s:%s:%d" % (pr, head[:8], nonce))
-    c = _body(r)
-    runs = c.get("check_runs") if isinstance(c, dict) else c
-    if not _ok(r) or not isinstance(runs, list):
-        return out("not_checked", "commit.checks failed or gave no check_runs list", head)
-    comments, why = _comments(call("issue.comments.list", {}, "queue-comments:%s:%s:%d" % (pr, head[:8], nonce)))
+    r = call("commit.checks", {"sha": head}, "queue-checks:%s:%s:%s" % (pr, head[:8], nonce))
+    runs, why = _checks(r, head)
+    if why:
+        return out("not_checked", "commit.checks: " + why, head)
+    comments, why = _comments(call("issue.comments.list", {}, "queue-comments:%s:%s:%s" % (pr, head[:8], nonce)))
     if why:
         return out("not_checked", "issue.comments.list: " + why, head)
     bad = _record_excluded(row, author, reader_rule)
@@ -186,23 +186,24 @@ def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, apply, labe
     if not go:
         return out("not_ready", why, head)
     why = "%s; check %r success" % (basis, check_name)
-    if not apply:
+    if not live:
         return out("done", why, head)
-    head2, _, _, why2 = _pr_view(call("pr.get", {}, "queue-reread:%s:%s:%d" % (pr, head[:8], nonce)))
+    head2, _, _, why2 = _pr_view(call("pr.get", {}, "queue-reread:%s:%s:%s" % (pr, head[:8], nonce)))
     if why2:
         return out("not_checked", "re-read before the label: " + why2, head)
     if head2 != head:
         return out("not_ready", "head moved %s -> %s after the read, no label" % (head[:8], head2[:8]), head)
-    r = call("issue.label.add", {"labels": [label]}, "queue:%s:%s" % (pr, head[:8]))
+    r = call("issue.label.add", {"labels": [label]}, "queue:%s:%s" % (pr, head2[:8]))      # the head of the FRESH re-read (equal to head here) names the key
     if not _ok(r):
         return out("not_checked", "issue.label.add failed: %s" % str((r or {}).get("status"))[:40], head)
     return out("done", why, head)
 
 
-def run(rows, send, apply=False, check_name=DEFAULT_CHECK, repo=DEFAULT_REPO, done=(), reader_rule=READER_RULE, label=queue_label.DEFAULT_LABEL, failed=(), now=None):
+def run(rows, send, check_name, live=False, repo=DEFAULT_REPO, done=(), reader_rule=READER_RULE, label=queue_label.DEFAULT_LABEL, failed=(), now=None, nonce=None):
     """-> {lines, rc, labelled, would, not_ready, not_checked, refused, keys}. send is the injected Dum-E function send(op, repo, target, payload, requester, key): the ONLY way out; no GitHub client here.
-    Dry (apply not exactly True): issue.label.add is never sent and the head is not re-read. keys = the new done keys (apply only). Never writes the KV."""
-    apply = apply is True
+    Dry (live not exactly True; the CLI flag is --send): issue.label.add is never sent and the head is not re-read. keys = the new done keys (--send only). Never writes the KV."""
+    live = live is True
+    nonce = time.time_ns() if nonce is None else nonce      # one per run: a key of this run is never a key of an earlier run
     now = time.time() if now is None else now
     cands, nc = candidates(rows)
     lines, keys = [], set()
@@ -226,10 +227,10 @@ def run(rows, send, apply=False, check_name=DEFAULT_CHECK, repo=DEFAULT_REPO, do
             lines.append(head + "done already labelled (done file), no call")
             continue
         try:
-            st, reason, hsha = decide(row, pr, send, repo, check_name, reader_rule, now, int(now), apply, label)
+            st, reason, hsha = decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label)
         except Exception as e:  # a client that raises: this ticket only
             st, reason, hsha = "not_checked", "the client raised %s" % type(e).__name__, None
-        if st == "done" and apply:
+        if st == "done" and live:
             cnt["labelled"] += 1
             keys.add("queue:%s:%s" % (pr, hsha[:8]))
             lines.append(head + "done " + reason)
@@ -251,20 +252,23 @@ def main(argv=None, send=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true")
     ap.add_argument("--db")
-    ap.add_argument("--state", help="directory of queue-done.json (needed for --apply)")
-    ap.add_argument("--check-name", default=DEFAULT_CHECK)
+    ap.add_argument("--state", help="directory of queue-done.json (needed for --send)")
+    ap.add_argument("--check-name", required=True, help="the check that must be green on the head; no default (engine for insyncalan/bifrost-2.0, 'Tests passed' with --repo code for clark)")
     ap.add_argument("--repo", default=DEFAULT_REPO)
     ap.add_argument("--reader-rule", choices=("exact", "same_name"), default=READER_RULE)
-    ap.add_argument("--apply", action="store_true")
-    a = ap.parse_args(argv)
+    ap.add_argument("--send", action="store_true", help="call issue.label.add (dry without it)")
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit as e:      # usage error (e.g. no --check-name): exit 2, nothing called
+        return e.code if isinstance(e.code, int) else 2
     if not a.kv:
         print("usage: --kv is required (this tool has no sqlite mode)", file=sys.stderr)
         return 2
     r = kv_ledger.refuse_cli(a.kv, a.db)
     if r is not None:
         return r
-    if a.apply and not a.state:
-        print("usage: --apply needs --state DIR (the done file)", file=sys.stderr)
+    if a.send and not a.state:
+        print("usage: --send needs --state DIR (the done file)", file=sys.stderr)
         return 2
     try:
         done = load_done(a.state)
@@ -289,9 +293,9 @@ def main(argv=None, send=None):
         return 2
     finally:
         kvl.close()
-    rep = run(rows, send, apply=a.apply, check_name=a.check_name, repo=a.repo, done=done, reader_rule=a.reader_rule, failed=failed)
+    rep = run(rows, send, a.check_name, live=a.send, repo=a.repo, done=done, reader_rule=a.reader_rule, failed=failed)
     print("\n".join(rep["lines"]))
-    if a.apply and rep["keys"]:
+    if a.send and rep["keys"]:
         try:
             save_done(a.state, done | rep["keys"])
         except OSError as e:
