@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""G11 row 1888: the merge failed tick. FILE (--events) is a json list of collector events; every MERGE_FAILED event (key `name`, `type` also read) of a row at engine stage 4 (not rework) moves the KV row 4 -> 4R (rule T20)
+and opens the rework job on the row, in ONE guarded write (KVLedger.move with fields: stage, sub_state rework and rework_job {head, lead, opened_at, closed_at: null}). The lead of the job is the row's `builder`;
+that field is the only way the lead hears of the job (tools/rework_tick.py --kv reads it). The job and its checks (ticket, full-sha head, pr a number, one job per ticket and head) are rework_feed.feed_merge_failed's.
+
+  python3 tools/merge_failed_tick.py --kv --events FILE [--apply]     (no --apply: dry, prints `would move <ticket> 4 -> 4R`, writes nothing)
+
+Same event twice: the row is 4R after the first, the second finds it and writes 0. A row at another stage is listed (`outside stage 4`, exit 0). A ticket-less event, no full-sha head, a pr that is not a number, a ticket with no KV row,
+an unreadable rework_job: `NOT CHECKED: ...`, no move, exit 2. A row with no builder still moves (no job record), listed NOT CHECKED. A job that is already open on the row is kept (the move happens, no second record).
+Exit: 0 done or nothing to do, 1 a write was refused or lost its compare-and-set (the row is unchanged, the next run takes it again), 2 anything NOT CHECKED or the KV not reachable (2 wins over 1).
+No halving: this tool does not import merge_driver. The KV is opened with kv_ledger.cli_open('merge-failed-tick') (tower python); no KV = one line, exit 2, no fallback. Never calls GitHub.
+LIMIT: not run against the live KV, whether the tower guard accepts the rework_job field, and the real name of the Mergify queue check are NOT CHECKED."""
+import argparse
+import json
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bifrost import kv_ledger, rework_feed  # noqa: E402
+import feed_events  # noqa: E402
+import rework_tick  # noqa: E402
+
+NAME = "merge-failed-tick"
+LEAD = "lead"      # stands in for the lead while an event is only checked, so a missing builder is told apart from a bad event
+
+
+def _iso(now):
+    return datetime.fromtimestamp(now, timezone.utc).isoformat()
+
+
+def _when(v):
+    """epoch seconds of a number or an ISO text, None when it is neither (then the time rule does not apply)."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        try:
+            return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def _ev_time(ev):
+    """The collector's `time` (ISO text with +04:00, collector.dubai); None when absent or unreadable."""
+    return _when(ev.get("time")) if isinstance(ev, dict) else None
+
+
+def judge(rj, head, evt):
+    """PURE. What the row's rework_job says about an event of `head` at time `evt`: (why, keep_job, not_checked). The open/closed rule is rework_tick.job_state (closed_at None, absent or "" = open).
+    Same head closed = already handled, no move; same head open = move and keep the job. Another head: the event time or the job's opened_at missing or unreadable = NOT CHECKED, no move; an event before opened_at = no move;
+    else move (a new job when the old one is closed, the open one kept)."""
+    if not isinstance(rj, dict):
+        return None, False, False
+    state, bad = rework_tick.job_state(rj, "")
+    if bad:
+        return "the rework_job cannot be read, no move", False, True
+    open_ = state == "open"
+    if rj.get("head") == head:
+        return (None, True, False) if open_ else ("closed rework job for head %s, no move" % head, False, False)
+    opened = _when(rj.get("opened_at"))
+    if evt is None or opened is None:
+        return "the event time or the rework job opened_at is missing or unreadable, no move", False, True
+    if evt < opened:
+        return "event older than the rework job, no move", False, False
+    return None, open_, False
+
+
+def plan(rows, events, now):
+    """PURE. rows = {ticket: KV row dict}, events = collector events in order. Nothing is written, `rows` is not changed (events of a ticket chain on a working copy).
+    -> {moves: [{ticket, run_id, head, lead, job}], outside: [text], already: int, ignored: int, not_checked: [text]}; job is the rework_job record or None (no builder, or a job already open)."""
+    out = dict(moves=[], outside=[], already=0, ignored=0, not_checked=[])
+    work = {str(t): r for t, r in rows.items()}
+    for ev in sorted(events, key=lambda e: (_ev_time(e) is None, _ev_time(e) or 0)):      # oldest first, stable; no time = after the timed ones, file order
+        if not isinstance(ev, dict) or "MERGE_FAILED" not in (ev.get("type"), ev.get("name")):
+            out["ignored"] += 1
+            continue
+        chk = rework_feed.feed_merge_failed([ev], lambda t: LEAD)
+        if not chk["jobs"]:      # no ticket, no full-sha head or a pr that is not a number: no move
+            out["not_checked"] += ["NOT CHECKED: %s%s" % ("ticket %s: " % x["ticket"] if x["ticket"] else "", x["why"]) for x in chk["not_checked"]]
+            continue
+        t = chk["jobs"][0]["ticket"]
+        row = work.get(t)
+        if row is None:
+            out["not_checked"].append("NOT CHECKED: ticket %s: MERGE_FAILED has no KV row" % t)
+            continue
+        try:
+            state = feed_events._state_of(row, t)
+            opened, bad = rework_tick.open_jobs_kv({t: row})
+            if t in bad:
+                out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, bad[t]))
+                continue
+            p = kv_ledger.plan_move(row, t, "4R") if state == "4" else None
+        except kv_ledger.NotChecked as x:
+            out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, x))
+            continue
+        if state == "4R":
+            out["already"] += 1
+            continue
+        if state != "4":
+            out["outside"].append("outside stage 4: ticket %s is at stage %s, MERGE_FAILED moves nothing" % (t, state))
+            continue
+        hd = chk["jobs"][0]["head"]
+        why, keep, nc = judge(row.get("rework_job"), hd, _ev_time(ev))
+        if nc:
+            out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, why))
+            continue
+        if why:
+            out["outside"].append("already handled: ticket %s: %s" % (t, why) if why.startswith("closed") else "ticket %s: %s" % (t, why))
+            continue
+        builder = kv_ledger.field_of(row, "builder")
+        rep = rework_feed.feed_merge_failed([ev], lambda x: builder, open_jobs=opened)
+        job = None
+        if rep["jobs"] and not keep:
+            job = {"head": rep["jobs"][0]["head"], "lead": rep["jobs"][0]["lead"], "opened_at": _iso(now), "closed_at": None}
+        out["not_checked"] += ["NOT CHECKED: ticket %s: %s" % (x["ticket"], x["why"]) for x in rep["not_checked"]]
+        work[t] = dict(p["new"], **({"rework_job": job} if job else {}))
+        out["moves"].append(dict(ticket=t, run_id=ev.get("run_id"), time=_ev_time(ev), head=chk["jobs"][0]["head"], lead=job["lead"] if job else None, job=job))
+    return out
+
+
+def run(kvl, events, apply=False, now=None):
+    """I/O: one read (kvl.rows()), then the plan; with apply=True ONE kvl.move per planned row (stage, sub_state and rework_job in one guarded write). A move that raises is listed and the rest go on.
+    -> plan dict plus applied: [ticket], failed: [text]."""
+    now = int(time.time()) if now is None else now
+    rows = kvl.rows()
+    out = plan(rows, events, now)
+    out["not_checked"] = kvl.failed_lines() + out["not_checked"]
+    out["applied"], out["failed"] = [], []
+    if apply is True:
+        for m in out["moves"]:
+            t = m["ticket"]
+            try:
+                got = kvl.get(t)       # decide at write time, from this read and not from the earlier rows()
+                seen = rows.get(t) if t in rows else rows.get(str(t))
+                fresh = got[0] if got else None
+                if (not isinstance(fresh, dict) or feed_events._state_of(fresh, t) != "4" or fresh.get("rework_job") != seen.get("rework_job")
+                        or (fresh.get("stage"), fresh.get("sub_state")) != (seen.get("stage"), seen.get("sub_state"))):
+                    out["not_checked"].append("NOT CHECKED: ticket %s: row changed since the read, nothing written" % t)
+                    continue
+                fb, sb = kv_ledger.field_of(fresh, "builder"), kv_ledger.field_of(seen, "builder")
+                if fb != sb:
+                    out["not_checked"].append("NOT CHECKED: ticket %s: builder changed since the read, nothing written" % t)
+                    continue
+                if any(kv_ledger.field_of(fresh, f) != kv_ledger.field_of(seen, f) for f in ("pr", "gh_state")):
+                    out["not_checked"].append("NOT CHECKED: ticket %s: pr changed since the read, nothing written" % t)
+                    continue
+                job = dict(m["job"], lead=fb) if m["job"] and fb else None      # the lead is the FRESH row's builder
+                rj = fresh.get("rework_job")
+                why, keep, nc = judge(rj, m["head"], m.get("time"))
+                if nc:
+                    out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, why))
+                    continue
+                if why:
+                    out["outside"].append("already handled: ticket %s: %s" % (t, why) if why.startswith("closed") else "ticket %s: %s" % (t, why))
+                    continue
+                if keep:
+                    job = None
+                    out["outside"].append("ticket %s: an open rework_job is on the row, kept, no new job" % t)
+                m["job"], m["lead"] = job, job["lead"] if job else None
+                res = kvl.move(t, "4R", "merge-failed-tick", "MERGE_FAILED run %s" % m["run_id"], apply=True, fields={"rework_job": job} if job else None, if_rev=got[1])
+                if res.get("applied") is True:
+                    out["applied"].append(t)
+                else:
+                    out["not_checked"].append("NOT CHECKED: ticket %s: move returned not applied, 0 writes" % t)
+            except kv_ledger.NotChecked as e:
+                out["not_checked"].append("NOT CHECKED: ticket %s: row changed since the read, nothing written (%s)" % (t, str(e)[:100]))
+            except Exception as e:      # noqa: BLE001  (a refused or lost write leaves the row as it was; the next run takes it again)
+                out["failed"].append("write of ticket %s failed: %s: %s" % (t, type(e).__name__, str(e)[:100]))
+    return out
+
+
+def main(argv=None, opener=None, out=print, clock=time.time):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--kv", action="store_true")
+    ap.add_argument("--db")
+    ap.add_argument("--events")
+    ap.add_argument("--apply", action="store_true", help="write the moves (default: dry)")
+    a = ap.parse_args(argv)
+    if not a.kv:
+        print("usage: --kv is required (this tool has no sqlite mode)", file=sys.stderr)
+        return 2
+    r = kv_ledger.refuse_cli(a.kv, a.db)
+    if r is not None:
+        return r
+    try:
+        if not a.events:
+            raise KeyError("--events not given")
+        with open(a.events) as f:
+            events = json.load(f)
+        if not isinstance(events, list):
+            raise ValueError("not a list of events")
+    except KeyError:
+        out("NOT CHECKED: --events not given (the tool never polls GitHub)")
+        return 2
+    except (OSError, ValueError):
+        out("NOT CHECKED: the events file could not be read")
+        return 2
+    kvl = (opener or kv_ledger.cli_open)(NAME)
+    if kvl is None:
+        return 2
+    try:
+        res = run(kvl, events, a.apply, int(clock()))
+    except kv_ledger.NotChecked as x:
+        out(str(x))
+        return 2
+    finally:
+        kvl.close()
+    out("merge failed tick moves=%d applied=%d already=%d outside=%d ignored=%d failed=%d not_checked=%d moved=%d %s" % (
+        len(res["moves"]), len(res["applied"]), res["already"], len(res["outside"]), res["ignored"], len(res["failed"]), len(res["not_checked"]), len(res["applied"]), "applied" if a.apply else "dry-run"))
+    for x in res["not_checked"] + res["outside"] + res["failed"]:
+        out(x)
+    for m in res["moves"]:
+        job = "job to %s, head %s" % (m["lead"], m["head"][:8]) if m["job"] else "no job record"
+        if a.apply:
+            out("%s ticket %s 4 -> 4R (%s)" % ("moved" if m["ticket"] in res["applied"] else "NOT moved", m["ticket"], job))
+        else:
+            out("would move %s 4 -> 4R (%s)" % (m["ticket"], job))
+    return 2 if res["not_checked"] else 1 if res["failed"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

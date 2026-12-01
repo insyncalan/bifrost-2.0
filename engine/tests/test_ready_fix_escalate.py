@@ -78,6 +78,14 @@ class Escalate(Base):
         self.assertEqual(s.sent, [("Jarvis", FAILED), ("Wanda", FAILED)])        # Jarvis was not sent twice
         self.assertEqual([tuple(x) for x in self.rows()], [("sent", 1), ("sent", 2)])
 
+    def test_a_ledger_error_is_pending_and_sends_nothing(self):
+        s = Sender()
+        self.con.close()      # every outbox read and write now raises
+        r = notifier.escalate_ready_fix(self.con, 7, FAILED, DAY1, s)
+        self.assertEqual((r["status"], r["sent"], r["pending"]), ("failed", [], ["Jarvis", "Wanda"]))
+        self.assertEqual(s.sent, [])
+        self.con = notifier.open_outbox(os.path.join(self.d.name, "n.db"))      # for tearDown
+
     def test_no_table_beyond_the_outbox(self):
         tabs = {r[0] for r in self.con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
         notifier.escalate_ready_fix(self.con, 7, FAILED, DAY1, Sender())

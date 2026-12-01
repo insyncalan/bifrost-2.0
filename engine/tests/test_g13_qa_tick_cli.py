@@ -1,5 +1,5 @@
 """C7: tools/qa_tick.py, the caller of bifrost.qa_tick, on the live KV ledger (KVLedger; the tests pass plain row dicts, no fake KV). No second ledger copy, no sqlite. Dry by default = plan only from the recording callbacks:
-zero puts on the KV. --apply is NOT CHECKED (the KV row holds no event log, as qa_submit --kv): exit 2, zero puts. Only tickets at engine stage 3 are looked at."""
+zero puts on the KV. --apply without --state is NOT CHECKED (G11 R4, row 1889: with --state it writes, see test_g11_qa_apply_live): exit 2, zero puts. Only tickets at engine stage 3 are looked at."""
 import contextlib
 import io
 import json
@@ -110,7 +110,14 @@ class Cli(unittest.TestCase):
         for text in ("not json", "[1]", json.dumps({"1": "x"})):
             self.assertEqual(self.main(text)[0], 2, text)
 
-    def test_apply_is_not_checked_exit_2_and_writes_nothing(self):
+    def test_dry_run_makes_zero_puts(self):                           # AP8 (row 1889): the dry run, and --state alone, stay plan-only
+        for extra in ((), ("--state", os.path.join(self.tmp.name, "s.json"))):
+            code, out = self.main({"1": facts()}, *extra)
+            self.assertEqual(code, 0)
+            self.assertEqual(self.h._rows, ROWS)                       # the handle has no write method: a put would raise
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "s.json")))
+
+    def test_apply_is_not_checked_exit_2_and_writes_nothing(self):   # RENAMED (row 1889) from test_apply_is_not_checked_exit_2_and_writes_nothing: --apply is real now, only --apply with no --state stays NOT CHECKED
         code, out = self.main({"1": facts()}, "--apply")
         self.assertEqual(code, 2)
         self.assertEqual(self.h._rows, ROWS)

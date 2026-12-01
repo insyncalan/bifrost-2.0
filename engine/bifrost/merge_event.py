@@ -87,8 +87,8 @@ def _drive(items, live, write, done):
                 rep["hand_not_checked"] += 1
             continue
         key = (ticket, ev["sha"])
-        if key in seen:
-            continue                                                  # written already: 0 writes
+        if key in seen or marker_recorded(seen, ticket, *env_identity(env)):
+            continue                                                  # written already (by merge sha, or by the row's merge_event marker): 0 writes
         if live is True:
             try:
                 out = write(env)
@@ -224,6 +224,33 @@ def _merged_at(ts):
     return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).isoformat().replace("+00:00", "Z") if _int(ts) and ts > 0 else None
 
 
+def env_identity(env):
+    """PURE. (pr, merged_at, sha) of a merge envelope: what kv_plan writes into the row's merge_event marker and what a marker is compared with."""
+    ev = env["event"]
+    f = ev.get("gh_state_facts") or {"pr": ev.get("pr"), "merged_at": _merged_at(env.get("ts"))}
+    pr = f.get("pr") if _int(f.get("pr")) else ev.get("pr")
+    return (pr if _int(pr) else None, f.get("merged_at") if _text(f.get("merged_at")) else None, ev.get("sha") if _text(ev.get("sha")) else None)
+
+
+def marker_of(row):
+    """PURE. (pr, merged_at, sha) of the row's top-level merge_event marker, or None when the row has none (or it is not an object)."""
+    m = row.get("merge_event") if isinstance(row, dict) else None
+    if not isinstance(m, dict):
+        return None
+    pr, at, sha = m.get("pr"), m.get("merged_at"), m.get("sha")
+    return (pr if _int(pr) else None, at if _text(at) else None, sha if _text(sha) else None)
+
+
+def same_identity(a, b):
+    """PURE. Two (pr, merged_at, sha): pr and merged_at equal; the sha too when both carry one (a missing sha on either side is no mismatch)."""
+    return a[0] == b[0] and a[1] == b[1] and (a[2] is None or b[2] is None or a[2] == b[2])
+
+
+def marker_recorded(done, ticket, pr, merged_at, sha):
+    """PURE. True when `done` holds a marker entry (ticket, pr, merged_at, sha) of kv_done with this identity (any stage of the row)."""
+    return any(len(d) == 4 and d[0] == str(ticket) and same_identity(d[1:], (pr, merged_at, sha)) for d in done)
+
+
 def kv_plan(row, env, rules):
     """PURE. (the row to write or None = no-op, [notes]). Raises kv_ledger.NotChecked for a refusal: no row, stage outside the rules, a stage the table cannot take to 5, numbering 2, a pr that is not the row's."""
     from . import gh_state_writer, kv_ledger
@@ -234,6 +261,10 @@ def kv_plan(row, env, rules):
     if st in (5, 6):
         return None, []                                           # merged already: idempotent, same PR or not
     ev = env["event"]
+    ident = env_identity(env)
+    mk = marker_of(row)
+    if mk is not None and same_identity(mk, ident):
+        return None, ["already recorded: no change"]              # a row sent back after this very merge (the marker is never cleared): the old event is not written again
     if not merge_allowed(rules, st, ev.get("hand_merge") is True):
         raise kv_ledger.NotChecked("ticket %s: the transition table has no MERGED row from engine stage %s%s" % (t, st, " for a queued merge" if st in (1, 2, 3) else ""))
     mv = kv_ledger.plan_move(row, t, MERGE_STEP)                  # numbering 2: NotChecked, kept
@@ -242,7 +273,8 @@ def kv_plan(row, env, rules):
     gp = gh_state_writer.plan(new, facts)
     if gp["refused"]:
         raise kv_ledger.NotChecked("ticket %s: %s" % (t, "; ".join(gp["notes"])))
-    return (gp["new"] if gp["changed"] else new), gp["notes"]
+    out = gp["new"] if gp["changed"] else new
+    return dict(out, merge_event={"pr": ident[0], "merged_at": ident[1], "sha": ident[2]}), gp["notes"]      # the marker: one top-level key, written with the move, never cleared (a rework merge replaces it)
 
 
 def kv_writer(kvl, by="merge-event", cmd="merge-event", rules=None):
@@ -261,10 +293,13 @@ def kv_writer(kvl, by="merge-event", cmd="merge-event", rules=None):
 
 
 def kv_done(rows):
-    """PURE. {(ticket, merge_sha)} of the KV rows at engine 5/6 with a gh_state.merge_sha: hand it back as `done`."""
+    """PURE. Hand it back as `done`: {(ticket, merge_sha)} of the KV rows at engine 5/6 with a gh_state.merge_sha, PLUS (ticket, pr, merged_at, sha) of every row's merge_event marker at ANY stage (the marker is additive: a row sent back for rework keeps it; see marker_recorded)."""
     from . import kv_ledger
     out = set()
     for t, r in rows.items():
+        mk = marker_of(r)
+        if mk is not None:
+            out.add((str(t),) + mk)
         try:
             st = kv_ledger.row_engine_stage(r, t)[0]
         except kv_ledger.NotChecked:

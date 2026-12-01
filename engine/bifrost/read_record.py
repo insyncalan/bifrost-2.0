@@ -88,7 +88,15 @@ def at_value(at):
     return None
 
 
-def read_record_patch(row, read, now=None):
+def is_retracted_record(rr, retracted):
+    """PURE. True when the stored read_record rr is exactly one of the retracted APPROVEs: retracted = [(by, sha8, at, ...)] (extra items ignored) (by as written in the READ line, at a number or ISO time); same reader (norm_name), same sha8, same at, verdict APPROVE. None/empty/unreadable = False."""
+    if not isinstance(rr, dict) or not retracted or rr.get("verdict") != "APPROVE":
+        return False
+    b, a = norm_name(rr.get("by")), at_value(rr.get("at"))
+    return b is not None and a is not None and any(norm_name(t[0]) == b and t[1] == rr.get("sha8") and at_value(t[2]) == a for t in retracted)
+
+
+def read_record_patch(row, read, now=None, retracted=None):
     """PURE. (new read_record dict or None, [notes]); every note starts 'REFUSED: ' (a rule says no) or 'NOT CHECKED: ' (an input is missing). None with no note of those kinds = no change.
     read = {pr, sha8, verdict, by, commenter, at, pr_author}; commenter missing = NOT CHECKED (never defaulted to by). Names go through clean_name/norm_name (NFKC, no format characters, ASCII login only; anything else = NOT CHECKED).
     at must be a finite number > 0 and <= now (like the gate): else REFUSED. Which read is kept on the same head (the stage 7 gate, keeper CHANGES rule among reads that carry an `at`: the latest `at` decides, on EQUAL at CHANGES wins): a newer at replaces the stored record; an older at never; an equal at replaces it only when the new one is CHANGES and the stored one is APPROVE. So an APPROVE counts only while no CHANGES (any reader) has at >= its at. Not decided here but by the gate (ruling (a)): a keeper-state CHANGES (rank 0, no `at`) on the same final head blocks a record APPROVE whatever its `at`; this writer does not see keeper state and still stores the record."""
@@ -142,6 +150,8 @@ def read_record_patch(row, read, now=None):
         return None, [REF + "at %s is not a time above 0 and not after now" % at]
     new = dict(sha8=sha8, verdict=verdict, by=by, commenter=commenter, at=int(at) if at == int(at) else at)      # stored as a NUMBER (epoch seconds): the gate orders reads by a numeric ts (rank 1, like the WO reads)
     old = row.get("read_record")
+    if is_retracted_record(old, retracted) and old.get("sha8") == sha8:
+        return new, []      # ONLY the tick passes `retracted`: the stored record IS a retracted APPROVE (exact by, sha8, at), so a standing read replaces it whatever its time
     if isinstance(old, dict) and old.get("sha8") == sha8:
         oat = at_value(old.get("at"))
         completes = at == oat and verdict == old.get("verdict") and norm_name(old.get("by")) == norm_name(by) and norm_name(old.get("commenter")) is None      # an old four-field record (no commenter, so the gate does not count it) is completed by the same read
@@ -152,11 +162,11 @@ def read_record_patch(row, read, now=None):
     return new, []
 
 
-def write_read_record(kvl, ticket, read, by, cmd, reason, apply=False):
+def write_read_record(kvl, ticket, read, by, cmd, reason, apply=False, retracted=None):
     """I/O: read the row and its revision, patch, and (apply only) write through kvl.guard.write, compare-and-set on that revision, logged. -> dict(ticket, changed, applied, rev, notes, new, refused). Dry by default."""
     got = kvl.get(ticket)
     old, rev = got if got else (None, None)
-    rec, notes = read_record_patch(old, read)
+    rec, notes = read_record_patch(old, read, retracted=retracted)
     refused = any(n.startswith((NC, REF)) for n in notes)
     new = dict(copy.deepcopy(old), read_record=rec) if rec is not None else None
     res = dict(ticket=str(ticket), changed=rec is not None, applied=False, rev=None, notes=notes, new=new, refused=refused)
