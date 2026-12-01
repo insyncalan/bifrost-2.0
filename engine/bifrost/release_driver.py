@@ -44,6 +44,7 @@ def drive_release(tickets, cut, checked, live=False, write=None, done=(), skippe
     gate = cut.get("ubuntu") == "pass"           # events, requests and the publish need a passing Ubuntu gate AND the in-tag check gathered
     released = set(checked.get("released", ())) if isinstance(checked, dict) else None
     missing = {x.get("ticket") for x in checked.get("not_in_tag", ())} if isinstance(checked, dict) else None
+    verdict = _verdict(tickets, checked, released, missing) if gate and released is not None else None
     for tk in sorted(tickets, key=str):
         t = tickets[tk]
         if not isinstance(t, dict) or t.get("stage") != STAGE or (tk, tag) in seen:
@@ -66,6 +67,8 @@ def drive_release(tickets, cut, checked, live=False, write=None, done=(), skippe
     if cut.get("published") is not True:
         if gate and not isinstance(checked, dict):
             rep["not_checked"].append({"ticket": None, "why": "the in-tag check was not gathered: no publish asked, nothing decided"})
+        elif gate and verdict:
+            rep["not_checked"].append({"ticket": None, "why": verdict})
         elif gate:
             if ("publish", tag) not in dec:
                 rep["publish"] = {"tag": tag}
@@ -77,6 +80,18 @@ def drive_release(tickets, cut, checked, live=False, write=None, done=(), skippe
             rep["alerts"].append({"to": TO, "kind": "cut_failed", "tag": tag, "text": "the cut %s has no passing Ubuntu gate (%s), publish not asked" % (tag, cut.get("ubuntu") or "not read")})
             items.append(_alert_item(rep["alerts"][0]))
     return _write_all(rep, items, live, write)
+
+
+def _verdict(tickets, checked, released, missing):
+    """Row 1872: None when every stage-5 ticket of the cut has an in-tag result (valid merge sha, released or not_in_tag) and at least one is released; else the NOT CHECKED text."""
+    st5 = [t for t in tickets.values() if isinstance(t, dict) and t.get("stage") == STAGE]
+    ok = [(tk, t) for tk, t in tickets.items() if isinstance(t, dict) and t.get("stage") == STAGE and isinstance(t.get("merge_sha"), str) and _SHA.fullmatch(t["merge_sha"])]
+    nores = len(st5) - sum(1 for tk, _ in ok if tk in released or tk in missing)
+    if nores:
+        return "NOT CHECKED: no publish asked: %d of %d tickets have no in-tag result" % (nores, len(st5))
+    if not any(tk in released for tk, _ in ok):
+        return "NOT CHECKED: no publish asked: no ticket of the cut is released"
+    return None
 
 
 def _write_all(rep, items, live, write):
