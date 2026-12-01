@@ -5,9 +5,9 @@
 ## What one run does
 
 1. Takes a lock (`merge-tick.lock`). A held lock: one line, exit 0, nothing done.
-2. Polls the plan repo's events (`tools/poll_events.py`, its state in `poll.json`). Each event goes into `merge-events.json` the moment it is printed.
+2. Polls the events of the CODE repo given by `--repo` (required, no default; the repo whose PRs merge, for example `insyncalan/bifrost-2.0`) through `tools/poll_events.py`, its state in `poll.json`. `--plan-repo` (default `insyncalan/clark-plan`) only names the repo whose new issues are tickets; it is not polled. Each event goes into `merge-events.json` the moment it is printed.
 3. Runs `tools/merge_tick.py --kv --events merge-events.json`: every MERGED event is written to the KV (stage 7, merge facts), one compare-and-set write per ticket. A merge already on the KV writes 0. A merge the KV refuses is listed NOT CHECKED and offered again next run.
-4. After the tick the runner reads the KV rows once more and DROPS from `merge-events.json` every MERGED event whose (ticket, merge sha) the KV shows as merged (recorded now, or recorded earlier). So a row later sent back for rework is never written Merged again by an old event. Kept: a MERGED event the KV did not take, and CI_RESULT events (they can arrive before their MERGED; one is dropped only when its merge was dropped). Other event names are dropped. If the KV cannot be read after the tick, nothing is dropped. File limit: newest 500.
+4. After the tick the runner reads the KV rows once more and DROPS from `merge-events.json` every MERGED event whose (ticket, merge sha) the KV shows as merged (recorded now, or recorded earlier), and every MERGED event whose ticket row is merged now (KV 7/8) even when that row carries no merge sha (an older merge). So a row later sent back for rework is never written Merged again by an old event. Kept: a MERGED event the KV did not take, and CI_RESULT events (they can arrive before their MERGED; one is dropped only when its merge was dropped). Other event names are dropped. If the KV cannot be read after the tick, nothing is dropped. File limit: newest 500.
 5. Board sweep (see below), then one run line:
    `merge-tick-run <date time Dubai> poll=<status> events=<n> written=<n> sweep_orders=<n> sent=<n> exit=<code>`
 
@@ -62,7 +62,7 @@ Missing field or options: `REFUSED: sweep not sent ...`, exit 2. Old items file:
 
 1. `--print-cron` and read the lines.
 2. Run once by hand without `--send` (it records merges, sweep dry) and read the output: `merge tick written=...` and `board sweep dry-run orders=...`.
-3. Only then, if the Head rules it, add `--send --status-field ID` by typing it into the crontab line.
+3. Only then add `--send --status-field ID` by typing it into the crontab line. Ruled rule: 3 clean dry runs before `--send` goes live, and the Head rules the switch. What clean means: NOT CHECKED, ask the Head (the row draft does not state it; the run line to read is `merge-tick-run ... exit=<code>`).
 
 For a read that writes nothing at all, use `python3 tools/poll_events.py --repo OWNER/NAME --dry-run` (poll only).
 
@@ -74,4 +74,4 @@ For a read that writes nothing at all, use `python3 tools/poll_events.py --repo 
 
 ## NOT CHECKED
 
-Not run against the live KV, the live poll or the live board. The tower crontab, its timezone and its python (the one that opens the KV) are not checked. The Dum-E allow rule for `project.field.set` is not checked. The first run after an upgrade can write once an old event that an earlier version kept in `merge-events.json` for a row since sent back for rework.
+Not run against the live KV, the live poll or the live board. The tower crontab, its timezone and its python (the one that opens the KV) are not checked. The Dum-E allow rule for `project.field.set` is not checked. The first run after an upgrade can write once an old event that an earlier version kept in `merge-events.json` for a row since sent back for rework. Also open: a row merged without a merge sha that was sent back to stage 2 before any run saw it merged still has nothing in the KV that says it was merged, so a hand-merge (outside_pipeline) MERGED event for it is written again; closing that needs a change in `merge_event.py`, not in the runner.
