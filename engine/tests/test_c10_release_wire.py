@@ -84,9 +84,9 @@ class C102BoardAndClose(unittest.TestCase):
 
 class C103Dedupe(unittest.TestCase):
     def test_the_second_sweep_has_no_publish_filing_or_alert(self):
-        a = release_driver.drive_release({}, cut(macos="fail"), chk())
+        a = release_driver.drive_release({"1": tk()}, cut(macos="fail"), chk(released=["1"]))
         self.assertEqual((a["publish"], len(a["filings"])), ({"tag": TAG}, 1))
-        b = release_driver.drive_release({}, cut(macos="fail"), chk(), decided=a["decided"])
+        b = release_driver.drive_release({"1": tk()}, cut(macos="fail"), chk(released=["1"]), decided=a["decided"])
         self.assertEqual((b["publish"], b["filings"], b["alerts"]), (None, [], []))
         c = release_driver.drive_release({}, cut(ubuntu="fail"), chk())
         self.assertEqual(len(c["alerts"]), 1)
@@ -94,26 +94,26 @@ class C103Dedupe(unittest.TestCase):
         self.assertEqual(d["alerts"], [])
 
     def test_another_tag_is_not_deduped_and_a_failed_write_is_taken_again(self):
-        a = release_driver.drive_release({}, cut(macos="fail"), chk())
-        b = release_driver.drive_release({}, cut(macos="fail", tag="v1.3.6"), chk(), decided=a["decided"])
+        a = release_driver.drive_release({"1": tk()}, cut(macos="fail"), chk(released=["1"]))
+        b = release_driver.drive_release({"1": tk()}, cut(macos="fail", tag="v1.3.6"), chk(released=["1"]), decided=a["decided"])
         self.assertEqual(b["publish"], {"tag": "v1.3.6"})
 
         def write(item):
             raise OSError("down")
-        f = release_driver.drive_release({}, cut(), chk(), live=True, write=write)
+        f = release_driver.drive_release({"1": tk()}, cut(), chk(released=["1"]), live=True, write=write)
         self.assertEqual((f["publish"], f["decided"]), (None, []))
 
     def test_hostile_decided_is_ignored_not_a_crash(self):
         for dec in (None, 5, "x", [None], [("publish",)], [[]]):
             try:
-                r = release_driver.drive_release({}, cut(), chk(), decided=dec)
+                r = release_driver.drive_release({"1": tk()}, cut(), chk(released=["1"]), decided=dec)
             except Exception as e:      # noqa: BLE001
                 self.fail("%r crashed: %r" % (dec, e))
             self.assertEqual(r["publish"], {"tag": TAG}, dec)
 
     def test_the_tick_carries_decided_between_sweeps(self):
-        a = rct.tick(CUT_TXT, GATES, {}, chk(), actor="a", when=WHEN)
-        b = rct.tick(CUT_TXT, GATES, {}, chk(), actor="a", when=WHEN, decided=a["decided"])
+        a = rct.tick(CUT_TXT, GATES, {"1": tk()}, chk(released=["1"]), actor="a", when=WHEN)
+        b = rct.tick(CUT_TXT, GATES, {"1": tk()}, chk(released=["1"]), actor="a", when=WHEN, decided=a["decided"])
         self.assertEqual((a["publish"], b["publish"]), ({"tag": TAG}, None))
 
 
@@ -159,7 +159,7 @@ class C106RealMergeShape(unittest.TestCase):
     def test_a_short_or_missing_sha_gives_no_event_and_is_not_checked(self):
         tickets = rct.tickets_of_merges([_merged_pr("11", 101, "abc")], None)
         self.assertEqual(tickets["11"]["merge_sha"], None)
-        r = rct.tick(CUT_TXT, GATES, tickets, chk(released=["11"]), actor="a", when=WHEN)
+        r = rct.tick(CUT_TXT, dict(GATES, published=True), tickets, chk(released=["11"]), actor="a", when=WHEN)
         self.assertEqual(r["events"], [])
         self.assertEqual([n["ticket"] for n in r["not_checked"]], ["11"])
 
@@ -223,9 +223,46 @@ class C108Gate(unittest.TestCase):
 class DriverHostile(unittest.TestCase):
     def test_a_stage_5_ticket_without_a_40_hex_sha_is_not_checked(self):
         for sha in (None, "", "abc", 5, True, "g" * 40):
-            r = release_driver.drive_release({"1": tk(sha)}, cut(), chk(released=["1"]))
+            r = release_driver.drive_release({"1": tk(sha)}, cut(published=True), chk(released=["1"]))
             self.assertEqual(r["events"], [], sha)
             self.assertEqual([n["ticket"] for n in r["not_checked"]], ["1"], sha)
+
+
+class C109Verified(unittest.TestCase):
+    """Row 1872: the publish (and the macOS filing that rides with it) is asked only when every stage-5 ticket of the cut has an in-tag result AND at least one is released."""
+
+    def _none_asked(self, rep, text):
+        self.assertEqual((rep["publish"], rep["filings"], rep["decided"]), (None, [], []))
+        lines = [n["why"] for n in rep["not_checked"] if n["ticket"] is None]
+        self.assertEqual(lines, ["NOT CHECKED: no publish asked: " + text])
+
+    def test_a_check_with_no_result_for_any_ticket_asks_no_publish(self):
+        rep = release_driver.drive_release({"1": tk(), "2": tk()}, cut(macos="fail"), chk())
+        self._none_asked(rep, "2 of 2 tickets have no in-tag result")
+        self.assertEqual(rep["events"], [])
+
+    def test_one_ticket_without_a_result_stops_the_publish(self):
+        rep = release_driver.drive_release({"1": tk(), "2": tk(), "3": tk()}, cut(), chk(released=["1"], not_in_tag=["2"]))
+        self._none_asked(rep, "1 of 3 tickets have no in-tag result")
+        self.assertEqual(len(rep["events"]), 2)       # the tickets with a result follow the Ubuntu gate unchanged
+
+    def test_every_ticket_with_a_result_and_one_released_publishes_as_before(self):
+        rep = release_driver.drive_release({"1": tk(), "2": tk()}, cut(macos="fail"), chk(released=["1"], not_in_tag=["2"]))
+        self.assertEqual((rep["publish"], len(rep["filings"]), len(rep["events"]), len(rep["requests"])), ({"tag": TAG}, 1, 2, 3))
+        self.assertEqual(rep["decided"], [("publish", TAG), ("filing", TAG)])
+
+    def test_a_cut_with_no_merged_ticket_asks_no_publish(self):
+        for tks in ({}, {"1": tk(stage=4)}):
+            self._none_asked(release_driver.drive_release(tks, cut(), chk()), "no ticket of the cut is released")
+
+    def test_all_tickets_not_in_the_tag_ask_no_publish(self):
+        rep = release_driver.drive_release({"1": tk(), "2": tk()}, cut(), chk(not_in_tag=["1", "2"]))
+        self._none_asked(rep, "no ticket of the cut is released")
+        self.assertEqual(len(rep["events"]), 2)
+
+    def test_tickets_without_a_merge_sha_only_not_checked_ask_no_publish(self):
+        rep = release_driver.drive_release({"1": tk(None), "2": tk("abc")}, cut(), chk(released=["1", "2"]))
+        self._none_asked(rep, "2 of 2 tickets have no in-tag result")
 
 
 if __name__ == "__main__":
