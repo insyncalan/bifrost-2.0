@@ -12,7 +12,8 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 sys.path.insert(0, HERE)
 import gh_facts_collect as c  # noqa: E402
-from test_gh_facts import PR, CHECKS, COMMENTS, LIMITED, H  # noqa: E402
+from test_gh_facts import PR, CHECKS, COMMENTS, OLD_CHECKS, LIMITED, H  # noqa: E402
+from gh_facts_samples import REAL_PRGET, REAL_CHECKS, REAL_COMMENTS, REAL_PRLIST  # noqa: E402
 
 H2 = "c" * 40
 
@@ -102,7 +103,7 @@ class Collect(unittest.TestCase):
     def test_ap2_stale_head_refused_never_overwrites_a_newer_head(self):
         run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(), now=at(12))
         old = copy.deepcopy(PR)
-        old["detail"]["head"]["sha"] = H2
+        old["detail"]["pr"]["head_sha"] = H2
         rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(pr=old), now=at(10))
         self.assertEqual(rc, 1)
         self.assertIn("REFUSED", lines[0])
@@ -183,12 +184,12 @@ class Collect(unittest.TestCase):
 
     def test_ticket_comes_from_the_kv_row_not_the_title(self):
         pr = copy.deepcopy(PR)
-        pr["detail"]["title"] = "Row 1881: collector"
+        pr["detail"]["pr"]["title"] = "Row 1881: collector"
         rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(pr=pr), rows={"2000": {"stage": 3, "pr": 7}})
         self.assertEqual((rc, self.files()), (1, []))
-        self.assertEqual(lines, ["PR 7: NOT CHECKED: PR title says Row 1881, KV row says 2000"])
+        self.assertEqual(lines, ["PR 7: NOT CHECKED: the PR read through dume is a clark PR with another Row, bifrost-2.0 PRs are not readable through dume (title says Row 1881, KV row says 2000)"])
         nt = copy.deepcopy(PR)
-        nt["detail"]["title"] = "Fix things"
+        nt["detail"]["pr"]["title"] = "Fix things"
         rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(pr=nt))
         self.assertEqual((rc, self.files()), (1, []))
         self.assertEqual(lines, ["PR 7: NOT CHECKED: no 'Row N' in the PR title to cross-check KV ticket 1881"])
@@ -226,16 +227,16 @@ class Collect(unittest.TestCase):
         run(["--prs", "7", "--out-dir", self.d], fk)
         self.assertIn(("checks", H), fk.calls)
         other = copy.deepcopy(PR)
-        other["detail"]["head"]["sha"] = H2
+        other["detail"]["pr"]["head_sha"] = H2
         fk = Fake(pr=other)
         run(["--prs", "7", "--out-dir", self.d], fk)
         self.assertEqual([x for x in fk.calls if x[0] == "checks"], [("checks", H2)])
 
     def test_pages_signs_make_the_key_not_checked(self):
         runs = [{"name": "n%d" % i, "status": "completed", "conclusion": "success", "completed_at": "2026-12-01T08:00:00Z"} for i in range(30)]
-        cases = [dict(CHECKS, next="https://x/page2"),
-                 {"status": "done", "detail": dict(CHECKS["detail"], truncated=True)},
-                 {"status": "done", "detail": dict(CHECKS["detail"], total_count=99)},
+        cases = [dict(OLD_CHECKS, next="https://x/page2"),
+                 {"status": "done", "detail": dict(OLD_CHECKS["detail"], truncated=True)},
+                 {"status": "done", "detail": dict(OLD_CHECKS["detail"], total_count=99)},
                  {"status": "done", "detail": {"check_runs": runs, "statuses": []}}]       # equals the per-page limit
         for ck in cases:
             rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(checks=ck))
@@ -257,6 +258,51 @@ class Collect(unittest.TestCase):
         self.assertEqual(run(["--open", "--out-dir", self.d], Paged())[0], 2)
         self.assertEqual(run(["--open", "--out-dir", self.d], Full())[0], 2)
 
+    # ---- row 1881 real-layout rework
+    def test_real_sample_read_prints_the_why_and_asks_checks_for_the_real_head(self):
+        fk = Fake(pr=REAL_PRGET, checks=REAL_CHECKS, comments=dict(REAL_COMMENTS, detail=dict(REAL_COMMENTS["detail"], count=4)))
+        rc, lines = run(["--prs", "2722", "--out-dir", self.d], fk, rows={"1743": {"stage": 3, "pr": 2722}})
+        self.assertEqual(rc, 0)
+        self.assertEqual(fk.calls[1], ("checks", REAL_PRGET["detail"]["pr"]["head_sha"]))
+        self.assertIn("not checked: approvals.read_approve_head, approvals.scan, approvals.tests, pr_author, reads (only the last 3 of 4 comments were read)", lines[0])
+
+    def test_pr_without_detail_pr_head_sha_is_not_read(self):
+        bad = copy.deepcopy(REAL_PRGET)
+        del bad["detail"]["pr"]["head_sha"]
+        fk = Fake(pr=bad)
+        rc, lines = run(["--prs", "2722", "--out-dir", self.d], fk, rows={"1743": {"stage": 3, "pr": 2722}})
+        self.assertEqual((rc, lines, [x[0] for x in fk.calls]), (1, ["PR 2722: NOT CHECKED: the PR was not read (no head sha)"], ["pr", "comments"]))
+
+    def test_clark_pr_with_another_row_is_the_dume_repo_guard(self):
+        rc, lines = run(["--prs", "614", "--out-dir", self.d, "--write"], Fake(pr=REAL_PRGET, checks=REAL_CHECKS, comments=REAL_COMMENTS), rows={"1500": {"stage": 3, "pr": 614}})
+        self.assertEqual((rc, self.files(), len(lines)), (1, [], 1))
+        self.assertIn("the PR read through dume is a clark PR with another Row, bifrost-2.0 PRs are not readable through dume", lines[0])
+
+    def test_real_client_asks_checks_in_repo_code(self):
+        seen = []
+
+        class R:
+            returncode, stdout = 0, '{"status": "done", "detail": {}}'
+        c.DumeClient(run=lambda cmd, **kw: seen.append(cmd) or R()).checks(H)
+        self.assertEqual(seen[0][:6], ["dume", "commit", "checks", H, "--repo", "code"])
+
+    def test_real_open_list_must_be_complete_and_not_cut(self):
+        class L(Fake):
+            def __init__(self, res):
+                Fake.__init__(self)
+                self.res = res
+
+            def open_prs(self):
+                return self.res
+        self.assertEqual(c._numbers(REAL_PRLIST), [2723, 2722])
+        for key, val in (("complete", False), ("complete", None), ("result_rows_cut", True), ("result_rows_cut", None), ("count", 3)):
+            bad = copy.deepcopy(REAL_PRLIST)
+            bad["detail"][key] = val
+            with self.assertRaises(ValueError, msg=(key, val)):
+                c._numbers(bad)
+            self.assertEqual(run(["--open", "--out-dir", self.d], L(bad))[0], 2)
+        self.assertEqual(run(["--open", "--out-dir", self.d], L(REAL_PRLIST))[0], 1)      # complete list read; both PRs have no KV row
+
 
 class RoundTrip(unittest.TestCase):
     """The file the collector writes is read by tools/live_gates_write.py (PR 623, on main)."""
@@ -266,7 +312,7 @@ class RoundTrip(unittest.TestCase):
         from bifrost import live_gates
         d = tempfile.mkdtemp()
         pr = copy.deepcopy(PR)
-        pr["detail"].update(merged=False, merged_at=None, merge_commit_sha=None, state="open")
+        pr["detail"]["pr"].update(merged=False, merged_at=None, merge_commit_sha=None, state="open")
         rc, _ = run(["--prs", "7", "--out-dir", d, "--write"], Fake(pr=pr))
         self.assertEqual(rc, 0)
         facts = json.load(open(os.path.join(d, os.listdir(d)[0])))

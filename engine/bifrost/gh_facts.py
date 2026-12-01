@@ -1,11 +1,13 @@
 """gh_facts (row 1881): PURE mapper from recorded Dum-E READ results to ONE facts dict per ticket and head. No clock (read_at is handed in), no network, no file.
-Input: each result is a dume result object {status, detail} (status done|noop = read; anything else, None or a detail that is not an object = NOT READ). detail is read as the GitHub payload:
-  pr:       {number, title, state, merged, merged_at, merge_commit_sha, mergeable_state, user.login, merged_by.login, head.sha, base.repo.full_name}
-  checks:   {check_runs: [{name, status, conclusion, completed_at|started_at}], statuses: [{context, state, updated_at}]}
-  comments: {comments: [...]} or a list of issue-comment objects {body, created_at, user.login}
-LIMIT: the exact detail layout of the real dume results was not read from a live run (NOT CHECKED); a layout that does not fit gives NOT CHECKED keys, never a pass.
+Input: each result is a dume result object {status, detail} (status done|noop = read; anything else, None or a detail that is not an object = NOT READ). REAL layout of detail (read from live dume samples, repo 'code' only):
+  pr get:        {pr: {number, title, state, draft, head_sha, head_ref, base_ref, mergeable, mergeable_state, merged, merged_at, merge_commit_sha}, store}  (head sha = detail.pr.head_sha; user.login, merged_by.login, base.repo.full_name are NOT in it: read only when present)
+  commit checks: {sha, check_runs [{name, status, conclusion, started_at, completed_at}], check_total, pages, complete, statuses [{context, state, updated_at}], status_total, statuses_complete}
+                 a run counts as read only when its status is completed; complete and statuses_complete must be True and len(check_runs) == check_total, else the checks are NOT CHECKED
+  comments list: {issue, count, pages, complete, last: [{id, user, created_at, body, ...}]}  only the LAST few comments are inlined: complete not True or len(last) < count = reads NOT CHECKED
+  pr list:       {state, count, pages, complete, prs [...], result_rows_cut}  complete must be True and result_rows_cut False
+Old guessed layouts (head.sha, {check_runs, statuses} without complete flags, {comments: [...]} or a bare list) stay as a FALLBACK only where the real fields are absent, with the old more_pages rule.
 The ticket here is the 'Row N' of the PR title (the branch name is never read); the collector takes the real ticket from the KV row of the PR and uses the title only as a cross-check.
-PAGES: a checks, comments or open-list read with any sign of more pages (more_pages) is NOT CHECKED, never complete. A fact not read is the text NC ("not checked", the text merge_event and live_gates use) in the live-gates keys, and None/absent inside `gh_state`
+PAGES: a checks, comments or open-list read that is not shown complete (real flags, or in the fallback layout any sign of more pages, more_pages) is NOT CHECKED, never complete. A fact not read is the text NC ("not checked", the text merge_event and live_gates use) in the live-gates keys, and None/absent inside `gh_state`
 (gh_state_writer records a present merged_at as a merge, so a marker text must never sit there). `not_checked` lists the keys that were not read.
 Facts keys -> consumer:
   ticket                     merge_event.py:62 (ticket_of reads facts.ticket)
@@ -75,7 +77,8 @@ def _runs(d):
     for r in d["check_runs"]:
         if not isinstance(r, dict) or not r.get("name"):
             return None, None
-        runs.append([r["name"], r.get("conclusion") or r.get("status"), r.get("completed_at") or r.get("started_at")])
+        st = r.get("status")
+        runs.append([r["name"], st if isinstance(st, str) and st != "completed" else r.get("conclusion") or st, r.get("completed_at") or r.get("started_at")])
     sts = d.get("statuses")
     if sts is None:
         sts = []
@@ -84,9 +87,53 @@ def _runs(d):
     return runs, [[s["context"], s.get("state"), s.get("updated_at") or s.get("created_at")] for s in sts]
 
 
+def checks_why(res, cd):
+    """-> None when the checks read is usable, else the reason text. Real layout (any of complete, statuses_complete, check_total present): all three must hold. Else the fallback more_pages rule."""
+    if cd is None:
+        return "the checks were not read"
+    if isinstance(cd, dict) and any(k in cd for k in ("complete", "statuses_complete", "check_total")):
+        runs, tot = cd.get("check_runs"), cd.get("check_total")
+        if cd.get("complete") is not True or cd.get("statuses_complete") is not True:
+            return "the check list is not complete (complete %s, statuses_complete %s)" % (cd.get("complete"), cd.get("statuses_complete"))
+        if not isinstance(runs, list) or isinstance(tot, bool) or not isinstance(tot, int) or len(runs) != tot:
+            return "only %s of %s check runs were read" % (len(runs) if isinstance(runs, list) else "?", tot)
+        return None
+    return "the checks may have more pages" if more_pages(res, cd, ("check_runs", "statuses")) else None
+
+
+def comments_why(res, rd):
+    """-> None when the comments read is usable, else the reason text. Real layout (last present): complete True and len(last) == count (a READ line older than the inlined ones cannot be excluded, so a partial read is never proven). Else the fallback more_pages rule."""
+    if rd is None:
+        return "the comments were not read"
+    if isinstance(rd, dict) and "last" in rd:
+        last, cnt = rd.get("last"), rd.get("count")
+        if not isinstance(last, list) or isinstance(cnt, bool) or not isinstance(cnt, int):
+            return "the comments layout is not readable"
+        if len(last) < cnt:
+            return "only the last %d of %d comments were read" % (len(last), cnt)
+        if rd.get("complete") is not True:
+            return "the comment list is not complete (complete %s)" % rd.get("complete")
+        return None
+    return "the comments may have more pages" if more_pages(res, rd, ("comments",)) else None
+
+
+def pr_list_why(res, d):
+    """-> None when an open-PR list read is complete, else the reason text."""
+    if d is None:
+        return "the open PR list was not read"
+    if isinstance(d, dict) and any(k in d for k in ("complete", "result_rows_cut")):
+        prs, cnt = d.get("prs"), d.get("count")
+        if d.get("complete") is not True or d.get("result_rows_cut") is not False:
+            return "the open PR list is not complete (complete %s, result_rows_cut %s)" % (d.get("complete"), d.get("result_rows_cut"))
+        if not isinstance(prs, list) or (isinstance(cnt, int) and not isinstance(cnt, bool) and cnt != len(prs)):
+            return "the open PR list was not read in full"
+        return None
+    return "the open PR list may have more pages" if more_pages(res, d, ("prs",)) else None
+
+
 def _reads(d, pr):
     """-> the issue-comment objects that are READ lines of this PR (empty list = read, none found), or None when the comments were not read."""
-    items = d.get("comments") if isinstance(d, dict) else d
+    items = d.get("last") if isinstance(d, dict) and "last" in d else d.get("comments") if isinstance(d, dict) else d
     if not isinstance(items, list):
         return None
     out = []
@@ -98,7 +145,7 @@ def _reads(d, pr):
 
 
 def _last_value(runs, names):
-    """'pass'|'fail'|'wait' of the newest run of one of names by ts (ties: the worst), or NC. Only for the approvals text."""
+    """'pass'|'fail' of the newest completed run of one of names by ts (ties: the worst), or NC. Only for the approvals text."""
     rs = [r for r in (runs or []) if r[0] in names]
     ts = [gh_state_writer._ts(r[2]) for r in rs]
     if not rs or any(t is None for t in ts):
@@ -107,8 +154,8 @@ def _last_value(runs, names):
     val = []
     for r, t in zip(rs, ts):
         if t == top:
-            val.append("pass" if r[1] == "success" else "wait" if r[1] in ("queued", "in_progress", "pending", "waiting", "requested") else "fail" if r[1] else NC)
-    return NC if NC in val else "fail" if "fail" in val else "wait" if "wait" in val else "pass"
+            val.append("pass" if r[1] == "success" else NC if r[1] in ("queued", "in_progress", "pending", "waiting", "requested") else "fail" if r[1] else NC)      # a run that is not completed is not read
+    return NC if NC in val else "fail" if "fail" in val else "pass"
 
 
 def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None):
@@ -123,7 +170,8 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None):
             nc.append(key)
             return NC
         return val
-    head = pr.get("head", {}).get("sha") if isinstance(pr.get("head"), dict) else None
+    pr = pr.get("pr") if isinstance(pr.get("pr"), dict) else {}
+    head = pr.get("head_sha")
     head = head if isinstance(head, str) and _SHA40.match(head) else None
     number = pr.get("number")
     if head is None or isinstance(number, bool) or not isinstance(number, int):
@@ -134,15 +182,20 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None):
     msha = pr.get("merge_commit_sha") if merged and isinstance(pr.get("merge_commit_sha"), str) and _SHA40.match(pr.get("merge_commit_sha")) else None
     ms = pr.get("mergeable_state")
     ms = ms.upper() if isinstance(ms, str) else None
+    why = {}
     cd = detail_of(checks_res)
-    if cd is not None and more_pages(checks_res, cd, ("check_runs", "statuses")):
-        cd = None      # maybe more pages: NOT CHECKED
+    w = checks_why(checks_res, cd)
+    if w:
+        why["checks"] = w
+        cd = None      # not shown complete: NOT CHECKED
     runs, sts = _runs(cd)
     rd = detail_of(comments_res)
-    if rd is not None and more_pages(comments_res, rd, ("comments",)):
-        rd = None      # maybe more pages: NOT CHECKED
+    w = comments_why(comments_res, rd)
+    if w:
+        why["reads"] = w
+        rd = None
     reads = _reads(rd, number) if rd is not None else None
-    author = _get(pr, "user", "login")
+    author = _get(pr, "user", "login")      # not in the real pr get layout: only when present
     f = {"ticket": need("ticket", ticket), "pr": number, "head_sha": head, "head8": head[:8], "read_at": read_at,
          "pr_state": "merged" if merged else pr.get("state") if pr.get("state") in ("open", "closed") else need("pr_state", None),
          "merge_state": need("merge_state", ms), "pr_author": need("pr_author", author if isinstance(author, str) else None),
@@ -165,4 +218,5 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None):
         if v == NC:
             nc.append("approvals." + k)
     f["not_checked"] = sorted(set(nc))
+    f["not_checked_why"] = {k: v for k, v in why.items() if k in f["not_checked"]}
     return f

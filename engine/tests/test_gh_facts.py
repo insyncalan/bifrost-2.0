@@ -5,21 +5,27 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bifrost import gh_facts, gh_state_writer, merge_event  # noqa: E402
+from gh_facts_samples import REAL_PRGET, REAL_CHECKS, REAL_COMMENTS  # noqa: E402
 
 H = "a" * 40
 M = "b" * 40
 AT = "2026-12-01T10:00:00Z"
-PR = {"status": "done", "detail": {"number": 7, "title": "Row 1881: collector", "state": "closed", "merged": True, "merged_at": "2026-12-01T09:00:00Z", "merge_commit_sha": M,
-                                    "mergeable_state": "clean", "user": {"login": "author1"}, "merged_by": {"login": "mergerbot"}, "head": {"sha": H}, "base": {"repo": {"full_name": "insyncalan/clark"}}}}
-CHECKS = {"status": "done", "detail": {"check_runs": [
+PR = {"status": "done", "detail": {"pr": {"number": 7, "title": "Row 1881: collector", "state": "closed", "merged": True, "merged_at": "2026-12-01T09:00:00Z", "merge_commit_sha": M,
+                                           "mergeable_state": "clean", "head_sha": H, "user": {"login": "author1"}, "merged_by": {"login": "mergerbot"}, "base": {"repo": {"full_name": "insyncalan/clark"}}}, "store": "pr.clark.7"}}
+CHECKS = {"status": "done", "detail": {"sha": H, "check_total": 3, "pages": 1, "complete": True, "status_total": 1, "statuses_complete": True, "check_runs": [
     {"name": "Tests passed", "status": "completed", "conclusion": "success", "completed_at": "2026-12-01T08:00:00Z"},
     {"name": "Scan", "status": "completed", "conclusion": "success", "completed_at": "2026-12-01T08:01:00Z"},
     {"name": "argos", "status": "in_progress", "conclusion": None, "started_at": "2026-12-01T08:02:00Z"}], "statuses": [{"context": "argos", "state": "success", "updated_at": "2026-12-01T08:03:00Z"}]}}
-COMMENTS = {"status": "done", "detail": {"comments": [
+COMMENT_ITEMS = [
     {"body": "READ 7 %s APPROVE (reader1, ok)" % H[:8], "created_at": "2026-12-01T08:30:00Z"},
     {"body": "just talk", "created_at": "2026-12-01T08:31:00Z"},
-    {"body": "READ 8 %s APPROVE (reader1)" % H[:8], "created_at": "2026-12-01T08:32:00Z"}]}}
+    {"body": "READ 8 %s APPROVE (reader1)" % H[:8], "created_at": "2026-12-01T08:32:00Z"}]
+COMMENTS = {"status": "done", "detail": {"issue": 7, "count": 3, "pages": 1, "complete": True, "store": "comments.clark.7", "last": COMMENT_ITEMS}}
+# the OLD guessed layouts, used only to test the fallback (real flags absent)
+OLD_CHECKS = {"status": "done", "detail": {k: v for k, v in CHECKS["detail"].items() if k in ("check_runs", "statuses")}}
+OLD_COMMENTS = {"status": "done", "detail": {"comments": COMMENT_ITEMS}}
 LIMITED = {"status": "queued", "detail": {"error": "rate limit"}}
 
 
@@ -47,8 +53,8 @@ class Map(unittest.TestCase):
 
     def test_ap1_open_pr_has_no_merge_and_bifrost_repo_is_named(self):
         pr = copy.deepcopy(PR)
-        pr["detail"].update(merged=False, merged_at=None, merge_commit_sha=None, state="open")
-        pr["detail"]["base"]["repo"]["full_name"] = gh_state_writer.BIFROST_REPO
+        pr["detail"]["pr"].update(merged=False, merged_at=None, merge_commit_sha=None, state="open")
+        pr["detail"]["pr"]["base"]["repo"]["full_name"] = gh_state_writer.BIFROST_REPO
         f = gh_facts.facts_of(pr, CHECKS, COMMENTS, AT)
         self.assertEqual((f["pr_state"], f["repo"], "merge" in f, f["gh_state"]["merged_at"]), ("open", gh_state_writer.BIFROST_REPO, False, None))
 
@@ -74,16 +80,17 @@ class Map(unittest.TestCase):
 
     def test_no_row_in_title_is_not_checked_and_a_self_read_is_not_an_approval(self):
         pr = copy.deepcopy(PR)
-        pr["detail"]["title"] = "Fix things"
+        pr["detail"]["pr"]["title"] = "Fix things"
         self.assertEqual(gh_facts.facts_of(pr, CHECKS, COMMENTS, AT)["ticket"], gh_facts.NC)
         self.assertNotIn("merge", gh_facts.facts_of(pr, CHECKS, COMMENTS, AT))
         pr2 = copy.deepcopy(PR)
-        pr2["detail"]["user"]["login"] = "reader1"
+        pr2["detail"]["pr"]["user"]["login"] = "reader1"
         self.assertEqual(gh_facts.facts_of(pr2, CHECKS, COMMENTS, AT)["approvals"]["read_approve_head"], gh_facts.NC)
 
     def test_changes_beats_approve_and_a_failed_check_is_not_a_pass(self):
         cm = copy.deepcopy(COMMENTS)
-        cm["detail"]["comments"].append({"body": "READ 7 %s CHANGES (reader2)" % H[:8], "created_at": "2026-12-01T08:40:00Z"})
+        cm["detail"]["last"].append({"body": "READ 7 %s CHANGES (reader2)" % H[:8], "created_at": "2026-12-01T08:40:00Z"})
+        cm["detail"]["count"] = 4
         ck = copy.deepcopy(CHECKS)
         ck["detail"]["check_runs"][0]["conclusion"] = "failure"
         f = gh_facts.facts_of(PR, ck, cm, AT)
@@ -91,25 +98,104 @@ class Map(unittest.TestCase):
 
     def test_pages_sign_or_page_sized_list_is_not_checked_never_complete(self):
         for extra in ({"next": "u"}, {"next_page": 2}, {"page": 1}, {"truncated": True}, {"has_more": True}, {"incomplete_results": True}, {"total_count": 99}):
-            ck = copy.deepcopy(CHECKS)
+            ck = copy.deepcopy(OLD_CHECKS)
             ck["detail"].update(extra)
-            self.assertEqual(gh_facts.facts_of(PR, ck, COMMENTS, AT)["checks"], gh_facts.NC, extra)
-            cm = copy.deepcopy(COMMENTS)
+            self.assertEqual(gh_facts.facts_of(PR, ck, OLD_COMMENTS, AT)["checks"], gh_facts.NC, extra)
+            cm = copy.deepcopy(OLD_COMMENTS)
             cm["detail"].update(extra)
-            self.assertEqual(gh_facts.facts_of(PR, CHECKS, cm, AT)["reads"], gh_facts.NC, extra)
-        top = dict(CHECKS, next_page=2)      # marker on the result, not the detail
-        self.assertEqual(gh_facts.facts_of(PR, top, COMMENTS, AT)["checks"], gh_facts.NC)
+            self.assertEqual(gh_facts.facts_of(PR, OLD_CHECKS, cm, AT)["reads"], gh_facts.NC, extra)
+        top = dict(OLD_CHECKS, next_page=2)      # marker on the result, not the detail
+        self.assertEqual(gh_facts.facts_of(PR, top, OLD_COMMENTS, AT)["checks"], gh_facts.NC)
         for n in (30, 100):
             lst = {"status": "done", "detail": [{"body": "x", "created_at": AT}] * n}
-            self.assertEqual(gh_facts.facts_of(PR, CHECKS, lst, AT)["reads"], gh_facts.NC, n)
+            self.assertEqual(gh_facts.facts_of(PR, OLD_CHECKS, lst, AT)["reads"], gh_facts.NC, n)
         ok = {"status": "done", "detail": [{"body": "x", "created_at": AT}] * 29}
-        self.assertEqual(gh_facts.facts_of(PR, CHECKS, ok, AT)["reads"], [])
-        self.assertEqual(gh_facts.facts_of(PR, dict(CHECKS, next=None), COMMENTS, AT)["checks"]["runs"][0][0], "Tests passed")
+        self.assertEqual(gh_facts.facts_of(PR, OLD_CHECKS, ok, AT)["reads"], [])
+        self.assertEqual(gh_facts.facts_of(PR, dict(OLD_CHECKS, next=None), OLD_COMMENTS, AT)["checks"]["runs"][0][0], "Tests passed")
 
     def test_pure_inputs_unchanged(self):
         a = copy.deepcopy((PR, CHECKS, COMMENTS))
         gh_facts.facts_of(PR, CHECKS, COMMENTS, AT)
         self.assertEqual(a, (PR, CHECKS, COMMENTS))
+
+
+REAL_H = REAL_PRGET["detail"]["pr"]["head_sha"]
+
+
+def named(ck, name, i=0):
+    """a copy of the real checks sample with run i renamed to name"""
+    ck = copy.deepcopy(ck)
+    ck["detail"]["check_runs"][i]["name"] = name
+    return ck
+
+
+class RealLayout(unittest.TestCase):
+    """row 1881 rework: the layouts of the REAL dume results (trimmed copies in gh_facts_samples.py)."""
+
+    def test_real_pr_get_head_is_detail_pr_head_sha(self):
+        f = gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, REAL_COMMENTS, AT)
+        self.assertEqual((f["ticket"], f["pr"], f["head_sha"], f["pr_state"], f["merge_state"]), ("1743", 2722, REAL_H, "open", "BLOCKED"))
+        self.assertNotIn("merge", f)          # open: merge_commit_sha is present in the payload but is not a merge
+        self.assertIsNone(f["gh_state"]["merge_sha"])
+        old = copy.deepcopy(REAL_PRGET)
+        old["detail"]["pr"]["head"] = {"sha": REAL_H}
+        del old["detail"]["pr"]["head_sha"]
+        self.assertIsNone(gh_facts.facts_of(old, REAL_CHECKS, REAL_COMMENTS, AT))      # the old head.sha place is not read
+
+    def test_real_merged_pr_takes_merge_sha_from_detail_pr(self):
+        pr = copy.deepcopy(REAL_PRGET)
+        pr["detail"]["pr"].update(merged=True, state="closed", merged_at="2026-12-01T09:00:00Z")
+        f = gh_facts.facts_of(pr, REAL_CHECKS, REAL_COMMENTS, AT)
+        self.assertEqual((f["pr_state"], f["gh_state"]["merge_sha"], f["gh_state"]["merged_at"]), ("merged", pr["detail"]["pr"]["merge_commit_sha"], "2026-12-01T09:00:00Z"))
+        self.assertNotIn("merge", f)          # merged_by is not in the real payload: not collected, never guessed
+        self.assertEqual(f["pr_author"], gh_facts.NC)
+
+    def test_real_checks_complete_are_read_and_unfinished_runs_are_not_a_pass(self):
+        f = gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, REAL_COMMENTS, AT)
+        self.assertEqual([r[1] for r in f["checks"]["runs"]], ["skipped", "in_progress", "success"])
+        self.assertEqual(f["checks"]["statuses"][0][:2], ["argos", "success"])
+        self.assertNotIn("checks", f["not_checked"])
+        ok = named(REAL_CHECKS, "Tests passed", 2)
+        self.assertEqual(gh_facts.facts_of(REAL_PRGET, ok, REAL_COMMENTS, AT)["approvals"]["tests"], "pass")
+        run = named(REAL_CHECKS, "Tests passed", 1)          # in_progress: not read for that name
+        self.assertEqual(gh_facts.facts_of(REAL_PRGET, run, REAL_COMMENTS, AT)["approvals"]["tests"], gh_facts.NC)
+        for st in ("queued", "in_progress"):          # a conclusion on a run that is not completed does not count either
+            odd = named(REAL_CHECKS, "Scan", 2)
+            odd["detail"]["check_runs"][2].update(status=st, conclusion="success")
+            self.assertEqual(gh_facts.facts_of(REAL_PRGET, odd, REAL_COMMENTS, AT)["approvals"]["scan"], gh_facts.NC, st)
+
+    def test_real_checks_not_shown_complete_are_not_checked(self):
+        for key, val in (("complete", False), ("complete", None), ("statuses_complete", False), ("statuses_complete", "yes"), ("check_total", 4), ("check_total", None), ("check_total", True)):
+            ck = copy.deepcopy(REAL_CHECKS)
+            ck["detail"][key] = val
+            f = gh_facts.facts_of(REAL_PRGET, ck, REAL_COMMENTS, AT)
+            self.assertEqual((f["checks"], f["approvals"]["tests"]), (gh_facts.NC, gh_facts.NC), (key, val))
+            self.assertIn("checks", f["not_checked"])
+            self.assertIn("checks", f["not_checked_why"])
+        ck = copy.deepcopy(REAL_CHECKS)
+        del ck["detail"]["complete"]          # a real-layout read with one flag gone is not the old layout
+        self.assertEqual(gh_facts.facts_of(REAL_PRGET, ck, REAL_COMMENTS, AT)["checks"], gh_facts.NC)
+
+    def test_real_comments_last_vs_count(self):
+        f = gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, REAL_COMMENTS, AT)
+        self.assertEqual(f["reads"], [])
+        self.assertNotIn("reads", f["not_checked"])
+        part = copy.deepcopy(REAL_COMMENTS)
+        part["detail"]["count"] = 4
+        f = gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, part, AT)
+        self.assertEqual((f["reads"], f["approvals"]["read_approve_head"]), (gh_facts.NC, gh_facts.NC))
+        self.assertIn("reads", f["not_checked"])
+        self.assertEqual(f["not_checked_why"]["reads"], "only the last 3 of 4 comments were read")
+        for key, val in (("complete", False), ("count", None), ("count", "3")):
+            cm = copy.deepcopy(REAL_COMMENTS)
+            cm["detail"][key] = val
+            self.assertEqual(gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, cm, AT)["reads"], gh_facts.NC, (key, val))
+
+    def test_real_comments_read_line_in_last_counts_for_the_head(self):
+        cm = copy.deepcopy(REAL_COMMENTS)
+        cm["detail"]["last"][0]["body"] = "READ 2722 %s APPROVE (reader1, ok)" % REAL_H[:8]
+        f = gh_facts.facts_of(REAL_PRGET, REAL_CHECKS, cm, AT)
+        self.assertEqual((len(f["reads"]), f["approvals"]["read_approve_head"]), (1, "APPROVE"))
 
 
 if __name__ == "__main__":
