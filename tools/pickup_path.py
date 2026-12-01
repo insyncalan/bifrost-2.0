@@ -13,6 +13,7 @@ stages 2-4); --open-prs {row: {"pr": N, "files": [paths]}} (the open pull reques
 Dry run is the DEFAULT: the same steps run on a temporary copy of the ledger, nothing is written, no Dum-E call is made; the facts and the entry-check result are printed. --submit writes.
 --kv: the LIVE KV (bucket ITEMS, opened by kv_ledger.open_live(by='pickup-path'); run with the tower python): the stage (engine stage by name, KV 7 = 5, KV 8 = 6; KV 3..6 provisional without sub_state), the tickets in stages 2-4, the queue skip, the Ready hash (row field ready_hash) and the entry head of a stage 2 ticket (row field entry_head) are read from the rows. A row without the field says 'NOT CHECKED: the KV row has no ready_hash' (or entry_head) for that ticket only; the others go on. A failed or not checked ticket is skipped with its reason and never blocks the queue (the queue top leaves out the tickets already planned that passed their entry check or truly failed a gate; a planned ticket with only unread gates, a failed KV key or no KV row stays in the walk: the top is NOT CHECKED). The planning is pure: bifrost.kv_pickup_plan. A --ready-hash file still counts as the explicit override.
 Dry is the DEFAULT in --kv: nothing is written. --kv --apply writes ONE guarded stage move 1 -> 2 per passing ticket (KVLedger.move) and orders the branch through Dum-E. A KV that cannot be reached prints its one NOT CHECKED line and exits 2: no fallback to --db.
+A STOPPED ticket in --kv (its KV row has a `stopped` field that is not null) is picked (stage 1) or resumed (stage 2, branch order) only for its claim lead: the one owner of the ticket in the --claims file, the same text as --actor. Any other caller gets a skip line naming the lead and nothing is written (it is a skipped ticket in the exit code and uses no free slot). An unread or malformed claim, or a malformed `stopped` field (needs at as a number, reason, by), is NOT CHECKED: nothing is written. The ticket keeps its `stopped` field and its owner.
 Exit: 0 every ticket passed, 1 a ticket failed or was skipped, 2 not checked: an input or the ledger could not be read, or the engine failed."""
 import argparse
 import datetime
@@ -133,7 +134,7 @@ def gather(con, ticket, head, pickup, data, kv=None, _row=False):
     already = sorted(set(adds) & set(on_main)) if isinstance(adds, list) and isinstance(on_main, list) else None
     facts = {**extra, "lint": lint, "stamp": stamp, "tests": tests, "already_on_main": already,
             "ticket": ticket, "head": head, "pickup": pickup, "queue_top": top, "depends_on": _get(deps, ticket), "files": _get(files, ticket), "busy": busy,
-            "claim": {"owners": own} if own is not None else None,
+            "claim": {"owners": own} if own is not None and not (kv and kv_plan.stop_state(kv["rows"].get(ticket)) and isinstance(own, list) and any(isinstance(o, (list, dict)) for o in own)) else None,      # a stopped ticket with a list or a record as owner: the claim is NOT CHECKED, never a traceback
             "five_hash": {"now": five_items_hash(body) if isinstance(body, str) else None,
                           "ready": _get(ready, ticket) or (kv_plan.row_field(kv["rows"].get(ticket), "ready_hash") if kv else ledger_ready_hash(con, ticket))}}
     rows = None if _row else queue_rows(con, ticket, head, pickup, data, dict(facts), kv)
@@ -168,6 +169,15 @@ def one_kv(rows, ticket, head, pickup, data, passed=(), failed=()):
         check = row["check"] = entry_check.entry_check(facts)
         row["queue_skipped"] = check.get("skipped") or []      # NOT the string key "skipped"; [] when none
     p = kv_plan.plan_row(ticket, r, check, hashes_ok_note=_get(data.get("ready_hash"), ticket))
+    gate = kv_plan.stopped_gate(r, _get(data.get("claims"), ticket), pickup.get("actor")) if s in (1, 2) else None
+    if gate:      # a stopped ticket is picked or resumed only for its claim lead; no other line changes
+        if p["action"] in ("pick", "resume"):
+            if not gate["allow"]:
+                p = {k: v for k, v in p.items() if k not in ("head", "reason")}
+                p.update(action="skip", reason=gate["line"])
+        else:
+            p["reason"] = "%s; %s" % (p["reason"], gate["line"])
+        row["lead_refused"] = bool(gate["refused"] and p["action"] == "skip")
     row.update(stage=p["stage"], action=p["action"])
     for k in ("provisional", "not_checked"):
         if k in p:
@@ -287,7 +297,7 @@ def kv_exit(out):
         return 2
     if any(r.get("not_checked") or "not checked" in r.get("skipped", "") or "NOT CHECKED" in r.get("skipped", "") for r in rows):
         return 2
-    return 0 if all((r.get("check", {}).get("result") == "pass" or "resumed" in r) and "NOT DONE" not in r.get("note", "") for r in rows) else 1
+    return 0 if all((r.get("check", {}).get("result") == "pass" or "resumed" in r) and not r.get("lead_refused") and "NOT DONE" not in r.get("note", "") for r in rows) else 1
 
 
 def _env(ticket, sid, ev, actor, role, ts):
