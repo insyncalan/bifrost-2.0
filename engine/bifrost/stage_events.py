@@ -8,6 +8,7 @@ import datetime
 import hashlib
 import inspect
 import json
+import os
 from zoneinfo import ZoneInfo
 
 NC = "stage moves not checked"
@@ -251,6 +252,41 @@ def source(flag, log_ok=True):
 def old_files_deletable(cut_ts, now):
     """-> True only when now is at least KEEP_DAYS days after the cut (AP10: the three old state files stay until then). No cut time = False."""
     return _stamp(cut_ts) and _stamp(now) and now - cut_ts >= KEEP_DAYS * 86400
+
+
+CUT_FILE = "stage_events_cut.json"
+
+
+def cut_mark(state_dir, mode, now):
+    """-> 'marked' | 'kept' | 'removed' | 'none' | 'FLAGGED: why'. The cut time of AP10, kept in <state_dir>/stage_events_cut.json as {"ts": int}: written by the FIRST feed run in mode 'log' and never changed after (the 14 days count from it); removed on any run in another mode (the flag went back: there is no cut). NEVER raises: a failure is a FLAGGED line and the old files stay (nothing deletes them without this file)."""
+    path = os.path.join(state_dir, CUT_FILE)
+    try:
+        if mode == "log":
+            if os.path.exists(path):
+                return "kept"
+            if not _stamp(now):
+                return "FLAGGED: no clock time for the cut"
+            tmp = path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump({"ts": int(now)}, f)
+            os.replace(tmp, path)
+            return "marked"
+        if os.path.exists(path):
+            os.remove(path)
+            return "removed"
+        return "none"
+    except Exception as e:
+        return "FLAGGED: %s: %s" % (type(e).__name__, str(e)[:80])
+
+
+def cut_time(state_dir):
+    """-> (ts, None) or (None, why): the cut time of the cut file; a missing or unreadable file or a bad time is NOT CHECKED, never a time."""
+    try:
+        with open(os.path.join(state_dir, CUT_FILE)) as f:
+            ts = json.load(f).get("ts")
+    except Exception as e:
+        return None, "the cut file could not be read: %s" % type(e).__name__
+    return (ts, None) if _stamp(ts) else (None, "the cut file holds no clock time")
 
 
 def mode_of(text):
