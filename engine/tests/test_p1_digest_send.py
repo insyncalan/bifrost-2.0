@@ -39,6 +39,27 @@ class Dry(Base):
         self.assertEqual(self.rows(), [])
 
 
+class Refused(Base):
+    def test_a_live_call_without_con_or_sender_is_refused_before_any_send(self):
+        s = Sender()
+        with self.assertRaises(ValueError):
+            digest_send.send_digest(DL, NOW, entry=ENTRY, con=None, sender=s, dry=False)
+        with self.assertRaises(ValueError):
+            digest_send.send_digest(DL, NOW, entry=ENTRY, con=self.con, sender=None, dry=False)
+        self.assertEqual((s.sent, self.rows()), ([], []))
+
+    def test_a_blank_deadline_is_refused_dry_and_live(self):
+        s = Sender()
+        for bad in (None, "", "  "):
+            for dry in (True, False):
+                with self.assertRaises(ValueError):
+                    digest_send.send_digest(bad, NOW, entry=ENTRY, con=self.con, sender=s, dry=dry)
+        self.assertEqual((s.sent, self.rows()), ([], []))
+
+    def test_the_recipient_is_the_notifier_first_escalation_name(self):
+        self.assertEqual(digest_send.LEAD, notifier.ESCALATE_TO[0])
+
+
 class Entry(Base):
     def test_each_entry_line_is_one_notify_to_jarvis(self):
         s = Sender()
