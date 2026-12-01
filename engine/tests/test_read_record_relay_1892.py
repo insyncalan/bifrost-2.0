@@ -160,6 +160,14 @@ class Patch(unittest.TestCase):
         self.assertFalse(self.m.rr_counts(rr(by="Reader", commenter="Other"), "Owner-x", 1000))      # a person's CHANGES unchanged: by and commenter must be equal
         self.assertTrue(self.m.rr_counts(rr(by="Reader", commenter="Reader"), "Owner-x", 1000))
 
+    def test_rr_counts_a_relay_by_changes_counts_whatever_the_commenter(self):
+        rr = lambda **kw: dict(dict(sha8=H8, verdict="CHANGES", by="dume", commenter="Poster", at=100), **kw)
+        for by in ("dume", "insyncalan", "DUME", "\uff44\uff55\uff4d\uff45", "du\u200bme"):
+            self.assertTrue(self.m.rr_counts(rr(by=by), "Owner-x", 1000), by)
+            self.assertFalse(self.m.rr_counts(rr(by=by, verdict="APPROVE"), "Owner-x", 1000), by)
+            self.assertFalse(self.m.rr_counts(rr(by=by, at=5000), "Owner-x", 1000), by)
+        self.assertFalse(self.m.rr_counts(rr(by="Reader"), "Owner-x", 1000))
+
     def test_stage7_gate_with_the_applied_patch_a_non_plain_changes_blocks(self):
         g = self.m
         head = "a" * 40
@@ -269,6 +277,15 @@ class NonPersonChanges(unittest.TestCase):
                 v, _ = self.gate([person], rec)
                 self.assertNotEqual(v, "pass", (by, at))
 
+    def test_a_changes_record_with_a_future_time_is_not_checked_and_never_lets_an_approve_pass(self):
+        person = self.c("APPROVE", "Reader", "Reader", self.OLD, 1)
+        for by in ("Other", "dume", "dume[bot]"):
+            rec = dict(sha8=H8, verdict="CHANGES", by=by, commenter=by, at=4000000000)
+            v, why = self.gate([person], rec)
+            self.assertEqual(v, "not checked", by)
+            self.assertIn("READ CHANGES by %s has no readable time: not checked" % by, why)
+            self.assertEqual(self.gate([], rec)[0], "not checked", by)
+
     def test_a_changes_with_no_time_on_another_head_does_not_matter(self):
         person = self.c("APPROVE", "Reader", "Reader", self.OLD, 1)
         other = dict(id=2, user=dict(login="Other"), body="READ 12 bbbbbbbb CHANGES (Other, x)", created_at="bad")
@@ -280,24 +297,24 @@ class Split(unittest.TestCase):
         return lg._names(t)
 
     def test_ampersand_slash_ideographic_comma_and_comma_and_split(self):
-        for t in ("Cap&Stark", "Cap & Stark", "Cap/Stark", "Cap、Stark", "Cap,and Stark", "Cap;and Stark", "Cap&and Stark", "Cap/and Stark", "Cap、and Stark", "Cap,and,Stark"):
-            self.assertEqual(self.names(t), {"cap", "stark"}, t)
-            for who in ("Cap", "Stark"):
+        for t in ("Alpha&Beta", "Alpha & Beta", "Alpha/Beta", "Alpha、Beta", "Alpha,and Beta", "Alpha;and Beta", "Alpha&and Beta", "Alpha/and Beta", "Alpha、and Beta", "Alpha,and,Beta"):
+            self.assertEqual(self.names(t), {"alpha", "beta"}, t)
+            for who in ("Alpha", "Beta"):
                 v = lg.open_gates(_gate_row(owner=t), _facts(reads=[dict(id=1, user=dict(login=who), body="READ 12 aaaaaaaa APPROVE (%s, x)" % who, created_at="2033-05-18T03:00:00Z")]), NOW)["gates"]["read"]
                 self.assertEqual(v, "not checked", (t, who))
                 v = lg.open_gates(_gate_row(), _facts(pr_author=t, reads=[dict(id=1, user=dict(login=who), body="READ 12 aaaaaaaa APPROVE (%s, x)" % who, created_at="2033-05-18T03:00:00Z")]), NOW)["gates"]["read"]
                 self.assertEqual(v, "not checked", (t, who))
 
     def test_unclosed_paren_does_not_swallow_the_next_name(self):
-        self.assertEqual(self.names("Cap (x, Stark"), {"cap", "stark", "cap (x"})
-        self.assertIn("stark", self.names("Cap (x; Stark"))
-        self.assertIn("stark", self.names("Cap (x & Stark"))
-        self.assertEqual(self.names("Cap (x, Stark (lead)"), {"cap", "cap (x", "stark", "stark (lead)"})      # a later ')' belongs to the later '('
-        self.assertEqual(self.names("Cap (lead, qa), Stark"), {"cap", "cap (lead, qa)", "stark"})      # a closed paren still holds its comma
+        self.assertEqual(self.names("Alpha (x, Beta"), {"alpha", "beta", "alpha (x"})
+        self.assertIn("beta", self.names("Alpha (x; Beta"))
+        self.assertIn("beta", self.names("Alpha (x & Beta"))
+        self.assertEqual(self.names("Alpha (x, Beta (role)"), {"alpha", "alpha (x", "beta", "beta (role)"})      # a later ')' belongs to the later '('
+        self.assertEqual(self.names("Alpha (x, y), Beta"), {"alpha", "alpha (x, y)", "beta"})      # a closed paren still holds its comma
 
     def test_plain_names_unchanged(self):
-        want = {"Cap": {"cap"}, "Cap (lead)": {"cap", "cap (lead)"}, "A, B": {"a", "b"}, "A and B": {"a", "b"}, "A; B": {"a", "b"}, "A, B and C": {"a", "b", "c"},
-                "Sandra": {"sandra"}, "Andy": {"andy"}, "Anderson": {"anderson"}, "brand": {"brand"}, "Cap (a, b)": {"cap", "cap (a, b)"}, "Sandra and Andy": {"sandra", "andy"}}
+        want = {"Alpha": {"alpha"}, "Alpha (role)": {"alpha", "alpha (role)"}, "A, B": {"a", "b"}, "A and B": {"a", "b"}, "A; B": {"a", "b"}, "A, B and C": {"a", "b", "c"},
+                "Sandra": {"sandra"}, "Andy": {"andy"}, "Anderson": {"anderson"}, "brand": {"brand"}, "Alpha (a, b)": {"alpha", "alpha (a, b)"}, "Sandra and Andy": {"sandra", "andy"}}
         for t, w in want.items():
             self.assertEqual(self.names(t), w, t)
 

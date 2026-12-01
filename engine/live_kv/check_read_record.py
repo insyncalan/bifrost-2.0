@@ -45,14 +45,18 @@ def report(row, now=None, others=(), keeper_changes=False):
         return head, rr, False, "record is not well-formed"
     if at > now:
         return head, rr, False, "at is in the future"
-    by_n, com_n = read_record.norm_name(rr["by"]), read_record.norm_name(rr.get("commenter"))
-    if by_n is None or com_n is None:
-        return head, rr, False, "by or commenter is missing or is not a plain GitHub login (NFKC, format characters stripped, ASCII only)"
-    if com_n != by_n:
-        return head, rr, False, "commenter is missing or is not the reader (by)"
-    owner = str(row.get("owner") or "")
-    if by_n == (read_record.norm_name(owner) or owner.strip().casefold()):
-        return head, rr, False, "reader is the row's owner"
+    kind = read_record.signer_kind(rr["by"])      # row 1892: the gate's rule: an APPROVE by a relay login (any spelling, [bot] form) never counts, a CHANGES by a relay or non-plain name still blocks
+    if kind == "relay" and rr["verdict"] == "APPROVE":
+        return head, rr, False, "read_record by %s (a relay login) does not count" % rr["by"]
+    if not (kind and rr["verdict"] == "CHANGES"):
+        by_n, com_n = read_record.norm_name(rr["by"]), read_record.norm_name(rr.get("commenter"))
+        if by_n is None or com_n is None:
+            return head, rr, False, "by or commenter is missing or is not a plain GitHub login (NFKC, format characters stripped, ASCII only)"
+        if com_n != by_n:
+            return head, rr, False, "commenter is missing or is not the reader (by)"
+        owner = str(row.get("owner") or "")
+        if by_n == (read_record.norm_name(owner) or owner.strip().casefold()):
+            return head, rr, False, "reader is the row's owner"
     if head is None or rr["sha8"] != head:
         return head, rr, False, "record is on head %s, the row's head is %s" % (rr["sha8"], head)
     if latest([(at, rr["verdict"])] + list(others)) != rr["verdict"]:

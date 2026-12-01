@@ -16,7 +16,7 @@ GATE_IDS = ("ci_scan", "pointmap", "ci", "read", "merge", "argos")
 STAGES = (2, 3, 4, 5, 6)      # the raw KV stages of the OLD numbering (stage_numbering absent or 1) that have an open PR
 OPEN_ENGINE_STAGES = (2, 3, 4)      # the same rows by ENGINE stage (Build, QA, Ready to Merge); under stage_numbering 2 the raw 5 and 6 are Merged and Released and have no open PR
 MERGE_STATES = ("CLEAN", "DIRTY", "BEHIND", "BLOCKED", "UNKNOWN", "UNSTABLE", "DRAFT", "HAS_HOOKS")   # GitHub's mergeStateStatus values; all but CLEAN, DIRTY and BEHIND read as wait (not mergeable yet, not proven bad); only CLEAN can pass
-RELAY_LOGINS = read_record.RELAY_LOGINS      # casefolded: the bot accounts that post a READ line for a lead; a comment from one of them counts for the reader named in the line (the owner and the PR author never count, relayed or not)
+RELAY_LOGINS = read_record.RELAY_LOGINS      # casefolded: the bot accounts that relay a person's READ line; a comment from one of them counts for the reader named in the line (the owner and the PR author never count, relayed or not)
 REFRESH_S = 600      # unchanged facts still refresh `at` once the stored one is this old, so a quiet PR stays under the feed's 1800 s limit
 _SHA40 = re.compile(r"\A[0-9a-f]{40}\Z")
 _PASS = ("success",)
@@ -140,11 +140,8 @@ def _names(owner):
 
 
 def _bad_name(name):
-    """PURE. 'relay' when `name` is a relay login or a relay login with a '[bot]' suffix (after the fold, any case); 'plain' when it is not a plain login (read_record.clean_name); else None."""
-    f = read_record.fold_text(name).casefold() if isinstance(name, str) else ""
-    if f in RELAY_LOGINS or (f.endswith("[bot]") and f[:-5].strip() in RELAY_LOGINS):
-        return "relay"
-    return "plain" if read_record.clean_name(name) is None else None
+    """PURE. read_record.signer_kind: 'relay', 'plain' or None."""
+    return read_record.signer_kind(name)
 
 
 def _record_signer(rr):
@@ -172,13 +169,11 @@ def _read(row, facts, head, stage, now):
             if bad:
                 skipped += 1
                 bad_rr = bad
-            elif at is None:      # no readable time: the record cannot be ordered against the comments, so it is not used (alone it gives not checked)
+            elif at is None or (rr["verdict"] == "CHANGES" and not 0 < at <= now):      # no readable time: the record cannot be ordered against the comments, so it is not used (alone it gives not checked); a CHANGES with a future, zero or negative time is the same (F2), and it never lets an APPROVE pass
                 skipped += 1
                 if rr["verdict"] == "CHANGES":
                     untimed.append(str(rr.get("by")))
             else:
-                if rr["verdict"] == "CHANGES" and not at > 0:
-                    untimed.append(str(rr.get("by")))
                 on.append((at, rr["verdict"] == "CHANGES", rr["verdict"], rr["sha8"], "read_record of %s" % rr.get("by"), _key(rr.get("by"))))
         else:
             skipped += 1
