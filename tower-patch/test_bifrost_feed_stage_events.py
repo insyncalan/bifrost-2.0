@@ -180,16 +180,30 @@ class Blocks(unittest.TestCase):
         self.assertTrue(replace_at < last < save_at)
         self.assertEqual(t.count("stage_events.NC"), 2)      # the one condition and the one append, nowhere before the replace
         self.assertTrue(all(i > replace_at for i in [m for m in range(len(t)) if t.startswith("stage_events.NC", m)]))
-        line = textwrap.dedent(between(t, 'if SE_MODE == "log" and SE_LOG_MOVES is None', 'jsave(OUT + "/feed.json", feed)'))
+        line = textwrap.dedent(between(t, 'if SE_GATE and SE_GATE not in feed.get("not_checked", [])', "if stage_events: stage_events.cut_mark"))
         for feed, mode, moves, want in (({"not_checked": ["other"]}, "log", None, ["other", "stage moves not checked"]),
                                         ({"not_checked": ["other", "stage moves not checked"]}, "log", None, ["other", "stage moves not checked"]),
                                         ({}, "log", None, ["stage moves not checked"]),
                                         ({"not_checked": ["other"]}, "log", [], ["other"]),
                                         ({"not_checked": ["other"]}, "dual", None, ["other"]),
                                         ({"not_checked": ["other"]}, "file", None, ["other"])):
-            ns = dict(feed=dict(feed), SE_MODE=mode, SE_LOG_MOVES=moves, stage_events=se)
+            ns = dict(feed=dict(feed), SE_MODE=mode, SE_LOG_MOVES=moves, SE_GATE=None, stage_events=se)
             exec(line, ns)
             self.assertEqual(ns["feed"].get("not_checked", []), want, (feed, mode, moves))
+
+    def test_the_cut_time_is_marked_by_the_last_step_of_the_feed_after_the_mode_is_known(self):
+        t = patched_text()
+        mark = t.index("stage_events.cut_mark(ST, SE_MODE, NOW)")
+        self.assertTrue(t.index("SE_MODE, SE_GATE = stage_events.mode_gate") < mark < t.index('jsave(OUT + "/feed.json", feed)'))
+        self.assertEqual(t.count("cut_mark"), 1)
+        line = textwrap.dedent(between(t, "if stage_events: stage_events.cut_mark", 'jsave(OUT + "/feed.json", feed)'))
+        for mode, marked in (("log", True), ("dual", False), ("file", False)):
+            shutil.rmtree(self.ST, True); os.makedirs(self.ST)
+            exec(line, dict(stage_events=se, ST=self.ST, SE_MODE=mode, NOW=T0 + 7.5))
+            self.assertEqual(os.path.exists(self.ST + "/stage_events_cut.json"), marked, mode)
+        exec(line, dict(stage_events=se, ST=self.ST, SE_MODE="dual", NOW=T0 + 9))      # the flag went back: the cut file goes
+        self.assertFalse(os.path.exists(self.ST + "/stage_events_cut.json"))
+        exec(line, dict(stage_events=None, ST=self.ST, SE_MODE="log", NOW=T0))         # no module: nothing happens, nothing raises
 
     def test_flag_back_to_file_restores_the_old_path_and_touches_no_log(self):
         self.persist_run("file", None, moves=[{"t": 1, "row": 1, "to": 2, "from": 1}])
