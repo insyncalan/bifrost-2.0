@@ -36,15 +36,21 @@ def _checked(body, h, lint_results, expected_codes):
         raise _nc("the hash is not the five_items_hash of the body")
     if not isinstance(lint_results, list) or not all(isinstance(r, dict) for r in lint_results):
         raise _nc("lint results must be a list of {code, ok}")
-    if not isinstance(expected_codes, (list, tuple)) or not [c for c in expected_codes if c != SKIP]:
+    if not isinstance(expected_codes, (list, tuple)) or not all(isinstance(c, str) for c in expected_codes):
+        raise _nc("expected lint codes must be a list of strings")
+    if not [c for c in expected_codes if c != SKIP]:
         raise _nc("no expected lint codes")
+    if not all(isinstance(r.get("code"), str) for r in lint_results):
+        raise _nc("every lint result needs a string code")
     got = {}
     for r in lint_results:
         if r.get("skipped") or not isinstance(r.get("ok"), bool):
             if r.get("code") != SKIP:
                 raise _nc("lint code %s was skipped or has no verdict" % r.get("code"))
             continue
-        got[r.get("code")] = r["ok"]
+        if r["code"] in got and got[r["code"]] != r["ok"]:
+            raise _nc("lint code %s has conflicting results" % r["code"])
+        got[r["code"]] = r["ok"]
     for c in list(expected_codes) + [READY]:
         if c != SKIP and c not in got:
             raise _nc("lint code %s has no result" % c)
@@ -78,7 +84,7 @@ def drive(tickets, live=False, write=None, send=None, done=()):
             f = f if isinstance(f, dict) else {}
             body = f.get("body")
             d = stamp_decision(body, ready.five_items_hash(body) if isinstance(body, str) else None, f.get("lint"), f.get("expected"), ticket=str(t), lead=f.get("lead"))
-        except ValueError as e:
+        except Exception as e:
             rep["not_checked"].append({"ticket": t, "why": str(e)[:120]})
             continue
         rep["items"].append({"ticket": t, **d})

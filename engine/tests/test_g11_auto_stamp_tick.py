@@ -106,6 +106,13 @@ class Tick(unittest.TestCase):
         self.assertEqual(r, 2)
         self.assertTrue(any(l.startswith("not checked 9") for l in self.lines))
 
+    def test_one_bad_ticket_does_not_kill_the_sweep(self):
+        bad = fact("8", lint=lint() + [{"code": ["L1"], "ok": True}])
+        r = self.run_tick("--facts", self.facts([bad, fact("9")]))
+        self.assertEqual(r, 2)
+        self.assertTrue(any(l.startswith("stamp 9") for l in self.lines))
+        self.assertTrue(any(l.startswith("not checked 8") for l in self.lines))
+
     def test_duplicate_ticket_is_exit_2(self):
         self.assertEqual(self.run_tick("--facts", self.facts([fact(), fact()])), 2)
 

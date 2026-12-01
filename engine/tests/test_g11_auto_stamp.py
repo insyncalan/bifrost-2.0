@@ -97,6 +97,29 @@ class Hostile(unittest.TestCase):
             decide(res="ok")
 
 
+    def test_duplicate_code_fail_then_pass_is_not_checked(self):
+        with self.assertRaisesRegex(ValueError, "not checked: lint code L2 has conflicting results"):
+            decide([{"code": "L2", "ok": False}] + results())
+
+    def test_duplicate_code_pass_then_fail_is_not_checked(self):
+        with self.assertRaisesRegex(ValueError, "not checked: lint code L2 has conflicting results"):
+            decide(results() + [{"code": "L2", "ok": False}])
+
+    def test_identical_duplicate_pass_is_one_stamp(self):
+        d = decide(results() + [{"code": "L2", "ok": True}])
+        self.assertEqual(len(d["stamps"]), 1)
+
+    def test_non_str_code_in_lint_is_not_checked_not_typeerror(self):
+        for bad in (["L1"], {"a": 1}, None, 5):
+            with self.assertRaisesRegex(ValueError, "not checked"):
+                decide(results() + [{"code": bad, "ok": True}])
+
+    def test_non_str_code_in_expected_is_not_checked_not_typeerror(self):
+        for bad in (["L1"], {"a": 1}, None, 5):
+            with self.assertRaisesRegex(ValueError, "not checked"):
+                auto_stamp.stamp_decision(BODY, H, results(), CODES + [bad], ticket="9", lead="lead-a")
+
+
 class Drive(unittest.TestCase):
     def tick(self, **kw):
         return {"9": dict({"body": BODY, "lint": results(), "expected": CODES, "lead": "lead-a"}, **kw)}
