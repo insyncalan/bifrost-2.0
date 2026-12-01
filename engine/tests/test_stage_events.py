@@ -1,0 +1,157 @@
+"""Row 1879 AP4 to AP10, the engine side (bifrost/stage_events.py): the writer, the feed's moves from the log, the one-time import, the compare, the NOT CHECKED text and the flag. The store is a fake with JetStream's msg-id dedup; nothing is live (the tower patches are a later piece)."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from bifrost import stage_events as se  # noqa: E402
+
+T0 = 1_800_000_000
+
+
+class Store:
+    def __init__(self, fail_append=False, fail_read=False, junk=None):
+        self.msgs, self.ids, self.fail_append, self.fail_read, self.junk = [], set(), fail_append, fail_read, junk
+
+    def append(self, subject, payload, msg_id):
+        if self.fail_append:
+            raise ConnectionError("down")
+        if msg_id in self.ids:
+            return False
+        self.ids.add(msg_id)
+        self.msgs.append((subject, payload))
+        return True
+
+    def read_all(self):
+        if self.fail_read:
+            raise ConnectionError("down")
+        return list(self.msgs) + ([("x", self.junk)] if self.junk is not None else [])
+
+
+def ev(ticket="1233", frm=2, to=3, rev=5, ts=T0, **kw):
+    return dict(dict(ticket=ticket, **{"from": frm}, to=to, ts=ts, actor="writer-x", role="lead", basis="ledger write rev %d" % rev, pr=7, source_rev=rev), **kw)
+
+
+class TheWriter(unittest.TestCase):
+    def test_one_move_one_event(self):
+        e = se.event_of("1233", {"stage": 2}, {"stage": 3, "pr": 7}, 5, "writer-x", "lead", T0)
+        self.assertEqual(e, ev(rev=5))
+        s = Store()
+        self.assertEqual((se.record(s, e), se.record(s, e)), ("written", "duplicate"))      # the same revision twice: one event
+        self.assertEqual(len(s.msgs), 1)
+        self.assertEqual(s.msgs[0][0], "ENGINE_EVENTS.stage.1233")
+        self.assertEqual(se.record(s, ev(rev=6, frm=3, to=4)), "written")                   # another revision is another event
+
+    def test_a_write_that_keeps_the_stage_is_no_event_and_a_new_row_has_from_none(self):
+        self.assertIsNone(se.event_of("1", {"stage": 3}, {"stage": 3, "owner": "x"}, 9, "a", "r", T0))
+        self.assertIsNone(se.event_of("1", {"stage": 3}, {"stage": 3}, 9, "a", "r", T0))
+        self.assertIsNone(se.event_of("1", {"stage": 0}, {"stage": 0}, 9, "a", "r", T0))
+        self.assertEqual(se.event_of("1", None, {"stage": 0}, 1, "a", "r", T0)["from"], None)
+
+    def test_a_write_that_cannot_give_an_event_is_refused_not_guessed(self):
+        for args in (("1", {"stage": 1}, {"stage": "x"}, 5, "a", "r", T0), ("1", {"stage": 1}, {"stage": 2}, 0, "a", "r", T0), ("1", {"stage": 1}, {"stage": 2}, True, "a", "r", T0),
+                     ("1", {"stage": 1}, {"stage": 2}, 5, " ", "r", T0), ("1", {"stage": 1}, None, 5, "a", "r", T0)):
+            with self.assertRaises(ValueError):
+                se.event_of(*args)
+
+    def test_a_failed_publish_is_flagged_and_never_raises(self):
+        r = se.record(Store(fail_append=True), ev())
+        self.assertTrue(r.startswith("FLAGGED: ConnectionError"), r)
+        self.assertTrue(se.record(Store(), ev(rev=0)).startswith("FLAGGED"))
+        self.assertTrue(se.record(Store(), dict(ev(), ticket="")).startswith("FLAGGED"))
+
+
+class TheFeed(unittest.TestCase):
+    def feed(self, **kw):
+        s = Store()
+        for e in (ev("1233", 2, 3, 5, T0 + 60), ev("1100", 0, 1, 2, T0)):
+            se.record(s, e)
+        return se.feed_moves(s, titles={"1233": "T" * 120}, releases={"1233": "1.3"}, **kw)
+
+    def test_feed_with_no_state_files_is_the_same(self):
+        a, why = self.feed()
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:          # an empty folder: no movements.jsonl, no prev.json, no snapshots/
+            os.chdir(d)
+            try:
+                b, _ = self.feed()
+                self.assertEqual(os.listdir(d), [])      # and the feed made none
+            finally:
+                os.chdir(cwd)
+        self.assertEqual((a, why), (b, None))
+        self.assertEqual([m["row"] for m in a], [1100, 1233])      # oldest first
+
+    def test_out_copy_keeps_its_shape(self):
+        moves, _ = self.feed(dt_full=lambda t: "DT", hm=lambda t: "HM")
+        self.assertEqual(sorted(moves[1]), sorted(se.MOVE_KEYS))
+        self.assertEqual(len(moves[1]["title"]), 90)
+        self.assertEqual((moves[1]["release"], moves[1]["from"], moves[1]["to"], moves[1]["pr"], moves[1]["dt"], moves[1]["hm"]), ("1.3", 2, 3, 7, "DT", "HM"))
+        many = [dict(moves[0], t=i) for i in range(se.OUT_LAST + 5)]
+        lines = se.out_text(many).splitlines()
+        self.assertEqual((len(lines), json.loads(lines[0])["t"], json.loads(lines[-1])["t"]), (se.OUT_LAST, 5, se.OUT_LAST + 4))
+
+    def test_unreadable_log_is_not_checked_not_empty(self):
+        for s in (Store(fail_read=True), Store(junk=b"not json"), Store(junk=b'{"ticket": "1"}')):
+            self.assertEqual(se.feed_moves(s), (None, "stage moves not checked"))
+        self.assertEqual(se.feed_moves(Store()), ([], None))          # an empty, readable log is empty, not NOT CHECKED
+
+
+class TheImport(unittest.TestCase):
+    LINES = [{"t": T0 + i, "row": 1000 + i, "from": i, "to": i + 1, "title": "x", "pr": 5} for i in range(4)]
+
+    def test_import_once_and_never_twice(self):
+        s = Store()
+        r1, r2 = se.import_lines(s, self.LINES), se.import_lines(s, self.LINES)
+        self.assertEqual((r1["in"], r1["written"], r2["written"], r2["duplicate"]), (4, 4, 0, 4))
+        self.assertEqual(len(s.msgs), 4)
+        evs, _ = se.read_events(s)
+        self.assertEqual({(e["ticket"], e["from"], e["to"], e["ts"], e["basis"]) for e in evs}, {(str(l["row"]), l["from"], l["to"], l["t"], "imported movements.jsonl") for l in self.LINES})
+
+    def test_a_bad_line_is_counted_and_a_first_seen_line_with_from_none_is_kept(self):
+        r = se.import_lines(Store(), [{"t": 1}, "x", None, {"t": T0, "row": 5, "from": None, "to": 2}, {"t": "9", "row": 1, "from": 0, "to": 1}])
+        self.assertEqual((r["in"], r["written"], r["bad"]), (5, 1, 4))
+
+    def test_the_same_row_moving_twice_in_one_second_is_two_events_only_when_the_lines_differ(self):
+        s = Store()
+        r = se.import_lines(s, [{"t": T0, "row": 1, "from": 0, "to": 1}, {"t": T0, "row": 1, "from": 1, "to": 2}])
+        self.assertEqual(r["written"], 2)
+
+
+class TheCompare(unittest.TestCase):
+    def test_a_move_in_one_only_is_listed(self):
+        a = [{"row": 1, "to": 2, "t": T0}, {"row": 2, "to": 3, "t": T0}]
+        b = [{"row": 1, "to": 2, "t": T0 + 20}, {"row": 3, "to": 4, "t": T0}]
+        c = se.compare(a, b)
+        self.assertEqual(c["only_old"], [("2", 3, T0 // 60)])
+        self.assertEqual(c["only_log"], [("3", 4, T0 // 60)])
+        self.assertEqual(se.compare(a, a), {"only_old": [], "only_log": []})
+
+    def test_two_moves_in_one_minute_count_twice(self):
+        m = {"row": 1, "to": 2, "t": T0}
+        self.assertEqual(len(se.compare([m, m], [m])["only_old"]), 1)
+
+    def test_the_cut_needs_three_days_of_zero_not_two_not_a_day_unchecked(self):
+        self.assertTrue(se.cut_ready([5, 0, 0, 0]))
+        for bad in ([0, 0], [0, None, 0], [0, 0, 1], [0, 0, True], None, []):
+            self.assertFalse(se.cut_ready(bad), bad)
+
+
+class TheCut(unittest.TestCase):
+    def test_flag_back_reads_the_old_file(self):
+        self.assertEqual((se.source("file"), se.source(None), se.source("log"), se.source("anything")), ("file", "log", "log", "log"))
+        self.assertEqual(se.source("file", log_ok=False), "file")           # the way back works with the log down
+        self.assertEqual(se.source(None, log_ok=False), "not checked")
+
+    def test_the_old_files_stay_14_days_after_the_cut(self):
+        d = 86400
+        self.assertFalse(se.old_files_deletable(T0, T0 + 14 * d - 1))
+        self.assertTrue(se.old_files_deletable(T0, T0 + 14 * d))
+        for bad in ((None, T0), (T0, None), (0, T0), (True, T0)):
+            self.assertFalse(se.old_files_deletable(*bad), bad)
+
+
+if __name__ == "__main__":
+    unittest.main()
