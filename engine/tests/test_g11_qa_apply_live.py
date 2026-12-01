@@ -1,0 +1,340 @@
+"""G11 row R4 (plan row 1889): the QA results log on the KV row (qa[head8], qa_events), the verdict move 3 -> 4 / 3 -> 2 and `tools/qa_tick.py --apply`. Fake KV only (tests/kvfake_merge.py): nothing real is opened or written."""
+import contextlib
+import copy
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+from bifrost import kv_ledger, qa_apply, qa_record as rec  # noqa: E402
+from tests import kvfake_merge as fk  # noqa: E402
+import qa_tick as cli  # noqa: E402
+
+H, H2 = "a" * 40, "b" * 40
+H8 = H[:8]
+NEED = {"test_honesty": True, "scope": True, "ci": True, "read": False, "by_eye": False}
+AT = "2026-11-30T01:00:00+00:00"
+NOW = 1_800_000_000
+
+
+def ln(check, result="pass", head=H, run_id=1, **kw):
+    return dict({"check": check, "ticket": "1", "head": head, "result": result, "run_id": run_id, "finished_at": AT}, **kw)
+
+
+ALL3 = [ln(c) for c in ("test_honesty", "scope", "ci")]
+
+
+def order(lines=None, need=NEED):
+    return {"ticket": "1", "need": dict(need), "lines": list(ALL3 if lines is None else lines)}
+
+
+def row(**kw):
+    return dict({"row": 1, "stage": 3, "sub_state": "qa", "gh_state": {"head_sha": H}}, **kw)
+
+
+def put(k, apply=True, o=None, ev=None, now=NOW):
+    return rec.write_qa_record(k, "1", o or order(), ev, now, apply=apply)
+
+
+class Results(unittest.TestCase):
+    def test_lines_are_stored_by_head8_and_a_repeat_is_stored_once(self):
+        k = fk.kvl({"1": row()})
+        r = put(k)
+        self.assertEqual((r["applied"], r["stored"]), (True, 3))
+        got = k.bucket.row("1")["qa"][H8]
+        self.assertEqual(sorted(x["check"] for x in got), ["ci", "scope", "test_honesty"])
+        self.assertEqual(set(got[0]), {"check", "head", "result", "run_id", "finished_at"})
+        self.assertEqual(k.qa_results("1", H8), got)                       # the existing reader finds them
+        # a repeat of one line (same check, same run id): stored once, even when it comes with a new line
+        k2 = fk.kvl({"1": row()})
+        put(k2, o=order([ln("test_honesty"), ln("test_honesty")]))
+        self.assertEqual(len(k2.bucket.row("1")["qa"][H8]), 1)
+        put(k2, o=order([ln("test_honesty"), ln("scope")]))
+        self.assertEqual(sorted(x["check"] for x in k2.bucket.row("1")["qa"][H8]), ["scope", "test_honesty"])
+        self.assertEqual(k2.bucket.row("1")["stage"], 3)                  # no verdict yet (ci owed): no move, no event
+        self.assertNotIn("qa_events", k2.bucket.row("1"))
+
+    def test_a_new_run_of_a_check_is_a_new_line(self):
+        k = fk.kvl({"1": row()})
+        put(k, o=order([ln("test_honesty", "not checked", run_id=1)]))
+        put(k, o=order([ln("test_honesty", "pass", run_id=2)]))
+        self.assertEqual(len(k.bucket.row("1")["qa"][H8]), 2)
+
+    def test_a_stale_head_line_is_never_stored(self):
+        k = fk.kvl({"1": row()})
+        r = put(k, o=order([ln("test_honesty"), ln("scope", head=H2)]))
+        self.assertEqual((r["stored"], r["stale"]), (1, 1))
+        self.assertEqual([x["check"] for x in k.bucket.row("1")["qa"][H8]], ["test_honesty"])
+        self.assertNotIn(H2[:8], k.bucket.row("1")["qa"])
+        k2 = fk.kvl({"1": row()})
+        r = put(k2, o=order([ln("scope", head=H2)]))                       # only stale lines: refused, nothing written
+        self.assertTrue(r["refused"] and not r["applied"])
+        self.assertTrue(r["notes"][0].startswith("REFUSED: the facts are for another head"))
+        self.assertEqual(k2.bucket.updates, [])
+
+    def test_a_server_line_or_an_unknown_check_is_refused_never_stored(self):
+        k = fk.kvl({"1": row()})
+        r = put(k, o=order(ALL3 + [ln("server", "fail")]))
+        self.assertTrue(r["notes"][0].startswith("REFUSED: a server line never reaches the row"))
+        r = put(k, o=order(ALL3 + [ln("mac")]))
+        self.assertTrue(r["notes"][0].startswith("NOT CHECKED: unknown check"))
+        self.assertEqual(k.bucket.updates, [])
+
+    def test_a_later_by_eye_line_goes_in_the_same_list_without_a_schema_change(self):
+        need = dict(NEED, by_eye=True)
+        k = fk.kvl({"1": row()})
+        r = put(k, o=order(need=need))
+        self.assertEqual((r["verdict"], r["moved_to"]), (None, None))     # by_eye owed: waits
+        put(k, o=order([ln("by_eye")], need=need))
+        r = k.bucket.row("1")
+        self.assertEqual(sorted(x["check"] for x in r["qa"][H8]), ["by_eye", "ci", "scope", "test_honesty"])
+        self.assertEqual((r["stage"], r["qa_events"][-1]["type"]), (6, "QA_PASSED"))
+
+    def test_a_qa_field_of_the_wrong_shape_is_not_checked_and_left(self):
+        for bad in ({"qa": [1]}, {"qa": {H8: "x"}}, {"qa_events": {"a": 1}}):
+            k = fk.kvl({"1": row(**bad)})
+            r = put(k)
+            self.assertTrue(r["notes"][0].startswith("NOT CHECKED: the row's qa"), bad)
+            self.assertEqual(k.bucket.updates, [])
+
+
+class Verdict(unittest.TestCase):
+    def test_pass_needs_every_required_check_on_the_same_head(self):
+        k = fk.kvl({"1": row()})
+        r = put(k, o=order(ALL3[:2]))
+        self.assertEqual((r["verdict"], r["moved_to"]), (None, None))
+        r = put(k, o=order(ALL3[2:]))
+        self.assertEqual((r["verdict"], r["moved_to"]), ("QA_PASSED", "4"))
+        k2 = fk.kvl({"1": row()})
+        r = put(k2, o=order(ALL3, need=dict(NEED, read=True)))            # a needed read that is owed holds the pass
+        self.assertEqual(r["verdict"], None)
+        k3 = fk.kvl({"1": row()})
+        r = put(k3, o=order([ln("test_honesty"), ln("scope"), ln("ci", "not checked")]))
+        self.assertEqual(r["verdict"], None)                              # not checked is never a pass
+
+    def test_a_scope_pass_with_extra_files_makes_the_read_required(self):
+        k = fk.kvl({"1": row()})
+        r = put(k, o=order([ln("test_honesty"), ln("scope", extra_files=["x.py"]), ln("ci")]))
+        self.assertEqual(r["verdict"], None)
+        self.assertEqual(k.bucket.row("1")["qa"][H8][1]["extra_files"], ["x.py"])
+
+    def test_a_result_of_an_old_head_never_counts(self):
+        old = [dict(ln(c), head=H2) for c in ("test_honesty", "scope", "ci")]
+        k = fk.kvl({"1": row(qa={H8: old})})                              # stored lines under this head8 that belong to another full head
+        r = put(k, o=order([ln("test_honesty")]))
+        self.assertEqual(r["verdict"], None)
+        self.assertEqual(k.bucket.row("1")["stage"], 3)
+        # an old head's scope line that carried extra files must not demand a read of the new head
+        k2 = fk.kvl({"1": row(qa={H8: [dict(ln("scope", head=H2, extra_files=["x.py"]))]})})
+        self.assertEqual(put(k2)["verdict"], "QA_PASSED")
+
+    def test_a_failed_check_fails_even_when_others_are_owed(self):
+        k = fk.kvl({"1": row()})
+        r = put(k, o=order([ln("scope", "fail")]))
+        self.assertEqual((r["verdict"], r["moved_to"]), ("QA_FAILED", "2"))
+
+    def test_a_newer_pass_of_the_same_check_replaces_an_older_fail(self):
+        k = fk.kvl({"1": row()})
+        put(k, o=order([ln("test_honesty", "fail", run_id=1, finished_at="2026-11-30T01:00:00+00:00")]))
+        # the first fail already failed the row; a rerun on a row that was moved back is a different row state: here the row is rebuilt at 3
+        k2 = fk.kvl({"1": row(qa={H8: [dict(ln("test_honesty", "fail", run_id=1), finished_at=100)]})})
+        r = put(k2, o=order([ln("test_honesty", run_id=2, finished_at="2026-12-01T00:00:00+00:00"), ln("scope"), ln("ci")]))
+        self.assertEqual(r["verdict"], "QA_PASSED")
+
+
+class Apply(unittest.TestCase):
+    def test_a_server_fail_moves_the_row_to_2(self):
+        k = fk.kvl({"1": row()})
+        ev = {"type": "QA_FAILED", "ticket": "1", "head_sha": H}
+        r = put(k, o=order([ln("test_honesty")]), ev=ev)
+        new = k.bucket.row("1")
+        self.assertEqual((r["verdict"], r["moved_to"], new["stage"]), ("QA_FAILED", "2", 2))
+        self.assertNotIn("sub_state", new)
+        self.assertEqual(new["qa_events"][0], {"type": "QA_FAILED", "head8": H8, "ts": NOW, "results": ["test_honesty:1"], "cause": "server"})
+        self.assertNotIn("server", json.dumps(new["qa"]))                  # the server line is in no list
+        # a server fail on a row with no ledger line at all
+        k2 = fk.kvl({"1": row()})
+        r = put(k2, o=order([]), ev=ev)
+        self.assertEqual((r["moved_to"], k2.bucket.row("1")["qa_events"][0]["results"]), ("2", []))
+        # an event of another head is dropped, never a fail
+        k3 = fk.kvl({"1": row()})
+        r = put(k3, o=order([]), ev=dict(ev, head_sha=H2))
+        self.assertTrue(r["refused"])
+        self.assertEqual(k3.bucket.updates, [])
+
+    def test_pass_moves_3_to_4_and_a_row_not_at_3_is_not_moved(self):
+        k = fk.kvl({"1": row()})
+        r = put(k)
+        new = k.bucket.row("1")
+        self.assertEqual((r["verdict"], new["stage"], new["sub_state"]), ("QA_PASSED", 6, "ready_to_merge"))   # engine 4 = KV 6 under the old numbers
+        self.assertEqual(kv_ledger.row_engine_stage(new)[0], 4)
+        for bad in (row(stage=2, sub_state=None), row(stage=2), row(stage=0)):
+            bad.pop("sub_state", None)
+            k2 = fk.kvl({"1": bad})
+            r = put(k2)
+            self.assertTrue(r["refused"] and r["notes"][0].startswith("REFUSED: the row is at engine stage"), bad)
+            self.assertEqual(k2.bucket.updates, [])
+        k3 = fk.kvl({"1": row(stage=3, stage_numbering=2, sub_state="qa")})   # new numbering: engine 3 -> engine 4 = stage 4
+        self.assertEqual(put(k3)["moved_to"], "4")
+        self.assertEqual(k3.bucket.row("1")["stage"], 4)
+
+    def test_a_row_head_that_is_missing_or_not_a_sha_is_not_checked(self):
+        for g in ({}, {"head_sha": "abc"}, {"head_sha": 5}):
+            k = fk.kvl({"1": row(gh_state=g)})
+            r = put(k)
+            self.assertTrue(r["notes"][0].startswith("NOT CHECKED: the row's head sha"), g)
+        self.assertTrue(put(fk.kvl({"1": row()}), o={"ticket": "1", "need": {"ci": True}, "lines": []})["notes"][0].startswith("NOT CHECKED: the order needs"))
+
+    def test_verdict_is_logged_in_the_same_write_as_the_move(self):
+        k = fk.kvl({"1": row()})
+        r = put(k)
+        self.assertEqual(k.bucket.updates, ["1"])                          # ONE guarded update carries results, verdict log and move
+        new = k.bucket.row("1")
+        self.assertEqual((new["stage"], len(new["qa"][H8])), (6, 3))
+        self.assertEqual(new["qa_events"], [{"type": "QA_PASSED", "head8": H8, "ts": NOW, "results": ["ci:1", "scope:1", "test_honesty:1"]}])
+        self.assertEqual(r["rev"], k.bucket.rev)
+
+    def test_the_write_is_compare_and_set_on_the_revision_read(self):
+        k = fk.kvl({"1": row()})
+        k.bucket.before_update = lambda key: k.bucket.d.__setitem__(key, (json.dumps(row(title="moved")).encode(), 99))   # someone else wrote first
+        with self.assertRaises(fk.WrongLast):
+            put(k)
+        self.assertEqual(k.bucket.row("1")["title"], "moved")             # nothing of ours was written
+
+    def test_dry_writes_nothing_and_says_what_it_would_write(self):
+        k = fk.kvl({"1": row()})
+        r = put(k, apply=False)
+        self.assertEqual((r["changed"], r["applied"], r["moved_to"], k.bucket.updates), (True, False, "4", []))
+        self.assertEqual(k.bucket.row("1"), row())
+
+    def test_rerun_writes_nothing(self):
+        for o, ev in ((order(), None), (order([ln("test_honesty")]), {"type": "QA_FAILED", "ticket": "1", "head_sha": H})):
+            k = fk.kvl({"1": row()})
+            put(k, o=o, ev=ev)
+            after = k.bucket.row("1")
+            r = put(k, o=o, ev=ev)
+            self.assertEqual((r["changed"], r["applied"], r["refused"]), (False, False, False))
+            self.assertEqual(r["notes"], ["already recorded: no change"])
+            self.assertEqual((k.bucket.updates, k.bucket.row("1")), (["1"], after))
+
+    def test_a_row_that_failed_and_was_rebuilt_logs_a_new_event_and_keeps_the_last_10(self):
+        k = fk.kvl({"1": row(qa_events=[{"type": "QA_FAILED", "head8": "%08d" % i, "ts": i, "results": []} for i in range(10)])})
+        put(k)
+        ev = k.bucket.row("1")["qa_events"]
+        self.assertEqual((len(ev), ev[0]["head8"], ev[-1]["type"]), (10, "00000001", "QA_PASSED"))
+
+    def test_drive_apply_marks_the_key_done_only_after_the_write(self):
+        k = fk.kvl({"1": row()})
+        out = []
+        facts = lambda t: {"head": H, "need": NEED, "lines": ALL3}          # noqa: E731
+        rep = qa_apply.drive_apply(["1"], facts, live=True, apply=rec.make_apply(k, NOW, out), done=[])
+        self.assertEqual((rep["applied"], len(rep["done"]), out[0]["moved_to"]), (["1"], 1, "4"))
+        rep2 = qa_apply.drive_apply(["1"], facts, live=True, apply=rec.make_apply(k, NOW, out), done=rep["done"])
+        self.assertEqual((rep2["applied"], rep2["skipped"], k.bucket.updates), ([], ["1"], ["1"]))
+        k2 = fk.kvl({"1": row(stage=2)})
+        rep3 = qa_apply.drive_apply(["1"], facts, live=True, apply=rec.make_apply(k2, NOW, []), done=[])
+        self.assertEqual((rep3["applied"], rep3["done"], len(rep3["not_checked"])), ([], [], 1))
+
+
+def facts(head=H, lines=None, need=NEED):
+    f = {"head": head, "need": need, "lines": ALL3 if lines is None else lines}
+    return {"start": {"repo": "/r", "head": head, "base": "c" * 40, "verdict_heads": [], "facts_verdict": False},
+            "named": {"body": "DoD-1 | x | engine/tests/test_p3_x.py::A::test_one\n", "added": ["tests/test_p3_x.py::test_one"]},
+            "reads": {"head": head, "need": need, "reads": [], "oks": [], "author": "x"},
+            "order": dict(f), "apply": dict(f)}
+
+
+class Cli(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = os.path.join(self.tmp.name, "state.json")
+
+    def main(self, k, facts_obj, *args):
+        fp = os.path.join(self.tmp.name, "f.json")
+        Path(fp).write_text(json.dumps(facts_obj))
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: k), mock.patch.object(k, "close", lambda: None), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(["--kv", "--facts", fp, *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_apply_writes_results_and_moves_only_the_apply_step(self):
+        k = fk.kvl({"1": row(), "2": row(stage=2, sub_state=None), "3": row()})
+        k.bucket.d["2"] = (json.dumps({"row": 2, "stage": 2}).encode(), 2)
+        code, out, _ = self.main(k, {"1": facts(), "3": facts(lines=ALL3 + [ln("server", "fail")])}, "--apply", "--state", self.state)
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(k.bucket.updates), ["1", "3"])             # one write per ticket in QA, none for the ticket at 2
+        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("1")["qa_events"][0]["type"]), (6, "QA_PASSED"))
+        self.assertEqual((k.bucket.row("3")["stage"], k.bucket.row("3")["qa_events"][0]["type"]), (2, "QA_FAILED"))
+        rep = json.loads(out.split("\n", 1)[1])
+        self.assertEqual(sorted(w["ticket"] for w in rep["writes"]), ["1", "3"])
+        self.assertEqual(len(rep["plan"]["start"]), 2)                     # start, named, reads and order only RECORD
+        self.assertEqual(len(rep["plan"]["order"]), 2)
+        self.assertEqual(rep["plan"]["apply"], [])                         # the apply step wrote instead of recording
+        self.assertEqual(len(json.loads(Path(self.state).read_text())["apply_done"]), 2)
+
+    def test_a_second_apply_writes_nothing(self):
+        k = fk.kvl({"1": row()})
+        self.main(k, {"1": facts()}, "--apply", "--state", self.state)
+        self.assertEqual(k.bucket.updates, ["1"])
+        k.bucket.d["1"] = (json.dumps(dict(k.bucket.row("1"), stage=3, sub_state="qa")).encode(), 50)   # even with the row back at 3 the state keys hold
+        code, out, _ = self.main(k, {"1": facts()}, "--apply", "--state", self.state)
+        self.assertEqual((code, k.bucket.updates), (0, ["1"]))
+        # and with no state kept, the row at 4 is not at stage 3 any more: still no write
+        k2 = fk.kvl({"1": row()})
+        self.main(k2, {"1": facts()}, "--apply", "--state", self.state + "2")
+        self.main(k2, {"1": facts()}, "--apply", "--state", self.state + "3")
+        self.assertEqual(k2.bucket.updates, ["1"])
+
+    def test_apply_without_state_is_not_checked_exit_2_zero_puts(self):
+        k = fk.kvl({"1": row()})
+        code, out, _ = self.main(k, {"1": facts()}, "--apply")
+        self.assertEqual((code, out.strip(), k.bucket.updates), (2, "1: " + cli.KV_LINE, []))
+
+    def test_dry_run_makes_zero_puts(self):
+        k = fk.kvl({"1": row()})
+        code, out, _ = self.main(k, {"1": facts()})
+        self.assertEqual((code, k.bucket.updates), (0, []))
+        self.assertFalse(os.path.exists(self.state))
+        code, out, _ = self.main(k, {"1": facts()}, "--state", self.state)   # --state without --apply is still a dry run
+        self.assertEqual((code, k.bucket.updates, os.path.exists(self.state)), (0, [], False))
+
+    def test_a_stale_head_is_refused_exit_1_and_the_other_ticket_goes_on(self):
+        k = fk.kvl({"1": row(), "2": row()})
+        code, out, _ = self.main(k, {"1": facts(head=H2, lines=[ln("test_honesty", head=H2)] + [ln(c, head=H2) for c in ("scope", "ci")]), "2": facts()}, "--apply", "--state", self.state)
+        self.assertEqual((code, k.bucket.updates), (1, ["2"]))
+        rep = json.loads(out.split("\n", 1)[1])
+        self.assertTrue(rep["refused"][0].startswith("1: REFUSED: the facts are for another head"))
+        self.assertEqual(rep["not_checked"], [])
+        self.assertEqual(len(json.loads(Path(self.state).read_text())["apply_done"]), 1)   # the refused key is not done
+
+    def test_a_failed_write_is_not_checked_exit_2_and_the_key_is_not_done(self):
+        k = fk.kvl({"1": row()})
+        k.bucket.before_update = lambda key: k.bucket.d.__setitem__(key, (json.dumps(row()).encode(), 99))
+        code, out, _ = self.main(k, {"1": facts()}, "--apply", "--state", self.state)
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(Path(self.state).read_text())["apply_done"], [])
+
+    def test_a_bad_state_file_is_not_checked_exit_2(self):
+        k = fk.kvl({"1": row()})
+        for bad in ("not json", "[1]", json.dumps({"apply_done": [1]})):
+            Path(self.state).write_text(bad)
+            code, out, err = self.main(k, {"1": facts()}, "--apply", "--state", self.state)
+            self.assertEqual((code, k.bucket.updates), (2, []), bad)
+            self.assertTrue(err.startswith("not checked: state file"), bad)
+
+    def test_no_secret_or_env_is_printed(self):
+        k = fk.kvl({"1": row()})
+        with mock.patch.dict(os.environ, {"NATS_URL": "nats://secret-host:1"}):
+            code, out, err = self.main(k, {"1": facts()}, "--apply", "--state", self.state)
+        self.assertNotIn("secret-host", out + err)
+
+
+if __name__ == "__main__":
+    unittest.main()

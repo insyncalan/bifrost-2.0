@@ -2,21 +2,25 @@
 """C7: the caller of bifrost.qa_tick.qa_tick, on the one ledger, the NATS KV (KVLedger, Alan 30-11 00:00: never a second ledger copy: no sqlite, json or snapshot copy). It reads the tickets at engine
 stage 3 (QA) from the KV (kvl.engine_stages()) and the facts of each from a json file (nothing is read from GitHub or the QA server), runs the five QA steps (start, named, reads, order, apply) in one pass
 and prints the tick line and the report as json. Dry by default and always plan only: the steps run with RECORDING callbacks (they only list what they would do; the KV is never written, so the dry mode
-needs no copy of anything). --apply is NOT CHECKED: the apply step submits QA_CHECK_RESULT events and the KV row holds no event log (the same as qa_submit --kv), so nothing can be written; exit 2, zero puts.
+needs no copy of anything). --apply (G11 R4, row 1889) makes ONLY the apply step real: through bifrost.qa_record it stores the check lines in the row's qa[head8] and the verdict in qa_events, and moves the row 3 -> 4 (QA_PASSED) or 3 -> 2
+(QA_FAILED, also from a server fail) in ONE guarded compare-and-set write; start, named, reads and order stay recording (no qa_run.sh, no GitHub). --apply needs --state FILE (the json {"apply_done": [...]} of the keys already applied, read first, written after;
+a missing file is a first run): without it, NOT CHECKED, exit 2, zero puts.
 
-  python3 tools/qa_tick.py --kv --facts facts.json [--apply]       (opens kv_ledger.cli_open('qa-tick'); a KV that cannot be reached prints its one NOT CHECKED line, exit 2)
+  python3 tools/qa_tick.py --kv --facts facts.json [--apply --state state.json]       (opens kv_ledger.cli_open('qa-tick'); a KV that cannot be reached prints its one NOT CHECKED line, exit 2)
 --facts: {"<ticket>": {"start": {...}, "named": {...}, "reads": {...}, "order": {...}, "apply": {...}}}, each the facts dict of that driver (see engine/bifrost/qa_tick.py); a missing one is NOT CHECKED.
-Exit: 0 done (or nothing to do), 2 any NOT CHECKED (bad facts, --apply, no live KV, a failed-read key, a row outside the stage rules, missing facts for a ticket)."""
+Exit: 0 done (or nothing to do), 1 a rule REFUSED a write (stale head, row not at stage 3; the other tickets still go on) and nothing was NOT CHECKED, 2 any NOT CHECKED (bad facts, --apply without --state, no live KV, a failed-read key, a row outside the stage rules, missing facts for a ticket, a failed write)."""
 import argparse
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import kv_ledger, qa_tick  # noqa: E402
+from bifrost import kv_ledger, qa_record, qa_tick  # noqa: E402
 
 STEPS = qa_tick.STEPS
-KV_LINE = "NOT CHECKED: the KV ledger holds no events (no QA_CHECK_RESULT per head): the apply step has nothing to write to, nothing written"
+KV_LINE = "NOT CHECKED: --apply needs --state FILE (the apply_done keys of the apply step), nothing written"
 
 
 def _tickets(rows):
@@ -36,8 +40,8 @@ def _tickets(rows):
     return out, nc
 
 
-def _plan(tickets, facts):
-    """One qa_tick pass with recording callbacks only: nothing is written anywhere."""
+def _plan(tickets, facts, apply_cb=None, state=None):
+    """One qa_tick pass with recording callbacks only: nothing is written anywhere. With apply_cb (--apply) the apply step calls it instead (live apply only; the other four stay recording)."""
     plan = {s: [] for s in STEPS}
 
     def rec(step):
@@ -47,18 +51,40 @@ def _plan(tickets, facts):
         plan["apply"].append({"ticket": ticket, "order": order, "event": event, "verdict": None})
 
     steps = {s: rec(s) for s in STEPS}
-    steps["apply"] = apply
-    rep = qa_tick.qa_tick(tickets, lambda t: facts.get(t), live=True, steps=steps)
+    steps["apply"] = apply_cb or apply
+    rep = qa_tick.qa_tick(tickets, lambda t: facts.get(t), live=True, steps=steps, state=state)
     rep["plan"] = plan
     rep["refused"] = []
     return rep
 
 
-def run_kv(kvl, facts, apply=False):
-    """I/O wrapper: the one read is kvl.rows(), then kv_run. Never writes the KV."""
+def run_kv(kvl, facts, apply=False, state=None, now=None):
+    """I/O wrapper: the one read is kvl.rows(), then kv_run (never writes) or, with apply and a state dict, apply_run (writes only through qa_record's guarded write)."""
     rows = kvl.rows()
     f = getattr(kvl, "failed_lines", None)
-    return kv_run(rows, facts, apply, failed=list(f()) if callable(f) else [])
+    failed = list(f()) if callable(f) else []
+    if apply and state is not None:
+        return apply_run(kvl, rows, facts, state, int(time.time()) if now is None else now, failed=failed)
+    return kv_run(rows, facts, apply, failed=failed)
+
+
+def apply_run(kvl, rows, facts, state, now, failed=()):
+    """--apply: one live qa_tick pass where only `apply` is real (qa_record.make_apply). state = {"apply_done": [...]}, changed in place. -> (exit code, report, []). Exit 2 for any NOT CHECKED (incl. a write that raised), else 1 when a rule REFUSED a write, else 0."""
+    if not isinstance(facts, dict) or not all(isinstance(v, dict) for v in facts.values()):
+        raise ValueError("not checked: the facts file must be an object of ticket -> facts (an object)")
+    tickets, nc = _tickets(rows)
+    nc = list(failed) + nc
+    outcomes = []
+    rep = _plan(tickets, facts, qa_record.make_apply(kvl, now, outcomes), {"start_done": [], "apply_done": list(state.get("apply_done", []))})
+    state["apply_done"] = list(rep["state"]["apply_done"])
+    refused = [o for o in outcomes if o["refused"]]
+    rt = {o["ticket"] for o in refused}
+    rep["not_checked"] = [n for n in rep["not_checked"] if not (n["step"] == "apply" and n["ticket"] in rt and str(n["why"]).startswith("apply failed: " + qa_record.REF))] + nc
+    rep["refused"] = ["%s: %s" % (o["ticket"], "; ".join(o["notes"])) for o in refused]
+    rep["writes"] = [{"ticket": o["ticket"], "verdict": o["verdict"], "moved_to": o["moved_to"], "stored": o["stored"], "rev": o["rev"], "notes": o["notes"]} for o in outcomes if not o["refused"]]
+    rep["shadow"], rep["applied"] = False, True
+    rep["line"] = qa_tick.tick_line({**rep, "applied": [w["ticket"] for w in rep["writes"] if w["rev"] is not None]})
+    return (2 if rep["not_checked"] else 1 if rep["refused"] else 0), rep, []
 
 
 def kv_run(rows, facts, apply=False, failed=()):
@@ -80,11 +106,28 @@ def kv_run(rows, facts, apply=False, failed=()):
     return (2 if rep["not_checked"] else 0), rep, []
 
 
+def _read_state(path):
+    """-> {"apply_done": [str, ...]}; a missing file is a first run; anything else unreadable raises ValueError."""
+    if not os.path.exists(path):
+        return {"apply_done": []}
+    d = json.loads(Path(path).read_text())
+    if not isinstance(d, dict) or not isinstance(d.get("apply_done", []), list) or not all(isinstance(x, str) for x in d.get("apply_done", [])):
+        raise ValueError("the state file must be {\"apply_done\": [text, ...]}")
+    return {"apply_done": list(d.get("apply_done", []))}
+
+
+def _write_state(path, state):
+    tmp = path + ".tmp"
+    Path(tmp).write_text(json.dumps({"apply_done": state["apply_done"]}, indent=1))
+    os.replace(tmp, path)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kv", action="store_true", required=True, help="the ledger is the KV (the only ledger)")
     ap.add_argument("--facts", required=True)
-    ap.add_argument("--apply", action="store_true", help="NOT CHECKED on the KV (no event log): exit 2, nothing written")
+    ap.add_argument("--apply", action="store_true", help="write the QA results and the verdict move (needs --state); default is a dry plan with zero puts")
+    ap.add_argument("--state", help="json file {\"apply_done\": [...]} of the keys already applied; read before, written after --apply (a missing file is a first run)")
     a = ap.parse_args(argv)
     rc = kv_ledger.refuse_cli(a.kv, None)
     if rc is not None:
@@ -94,11 +137,20 @@ def main(argv=None):
     except (OSError, ValueError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
+    state = None
+    if a.apply and a.state:
+        try:
+            state = _read_state(a.state)
+        except (OSError, ValueError) as e:
+            print("not checked: state file: %s" % e, file=sys.stderr)
+            return 2
     kvl = kv_ledger.cli_open("qa-tick")
     if kvl is None:
         return 2
     try:
-        code, rep, lines = run_kv(kvl, facts, apply=a.apply)
+        code, rep, lines = run_kv(kvl, facts, apply=a.apply, state=state)
+        if state is not None and rep is not None:
+            _write_state(a.state, state)
     except (ValueError, kv_ledger.NotChecked, qa_tick.DriverError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
