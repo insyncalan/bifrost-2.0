@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import kv_ledger, read_tick  # noqa: E402
+from bifrost import gh_facts, kv_ledger, read_tick  # noqa: E402
 import read_record_write  # noqa: E402
 
 DEFAULT_DIR = "~/wo/state/gh-facts"
@@ -27,6 +27,36 @@ def load(path):
     return d, None
 
 
+def _superseding(kvl, paths):
+    """-> {(path, ticket): (old head8, new head8)} for a facts file whose head8 differs from the KV row's gh_state.head_sha AND another file of the same ticket in this run has a later read_at (row 1902). Anything unreadable is not superseded: it counts as before."""
+    facts = {}
+    for p in paths:
+        d, _ = load(p)
+        for t, f in (d or {}).items():
+            if isinstance(f, dict) and isinstance(f.get("head8"), str):
+                facts.setdefault(t, []).append((p, f))
+    out = {}
+    for t, fs in facts.items():
+        if len(fs) < 2:
+            continue
+        try:
+            got = kvl.get(t)
+        except Exception:      # the per-file loop reports the failed read
+            continue
+        gs = (got[0] or {}).get("gh_state") if got else None
+        hd = (gs.get("head_sha") or "")[:8] if isinstance(gs, dict) and isinstance(gs.get("head_sha"), str) else ""
+        if not hd:
+            continue
+        for p, f in fs:
+            mine = gh_facts._epoch(f.get("read_at"))
+            if f["head8"] == hd or mine is None:
+                continue
+            newer = [g for q, g in fs if g is not f and (gh_facts._epoch(g.get("read_at")) or -1) > mine]
+            if newer:
+                out[(p, t)] = (f["head8"], max(newer, key=lambda g: gh_facts._epoch(g["read_at"]))["head8"])
+    return out
+
+
 def run(kvl, paths, apply=False):
     """-> ([lines], exit code). One facts file or ticket never stops the others."""
     out, rc = [], 0
@@ -34,6 +64,7 @@ def run(kvl, paths, apply=False):
     def bump(c):
         nonlocal rc
         rc = 2 if 2 in (rc, c) else max(rc, c)
+    later = _superseding(kvl, paths)
     for p in paths:
         d, note = load(p)
         if d is None:
@@ -41,6 +72,9 @@ def run(kvl, paths, apply=False):
             bump(2)
             continue
         for t, facts in d.items():
+            if (p, t) in later:
+                out.append("%s: skipped: facts file for head %s is older than the file for head %s" % (t, later[(p, t)][0], later[(p, t)][1]))
+                continue
             try:
                 got = kvl.get(t)
             except Exception as e:      # a failed read: this ticket only

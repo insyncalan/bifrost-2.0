@@ -18,6 +18,8 @@ def migrate(con, folder=None):
     """Apply, in name order, every *.sql of the folder that this file does not have yet; the names applied are kept in schema_migrations, so a saved file opens again unchanged.
     Each file and its name are ONE transaction that holds the write lock: a process that is killed, and a second process that migrates at the same time, leave no half (D4, 25-11). A migration that fails raises,
     leaves nothing and is not recorded. A file the code before this left half way (a kill in the middle) is reported, never repaired."""
+    if _is_notifier_file(con):
+        raise sqlite3.DatabaseError("this file holds a notifier outbox and no ledger tables: nothing was written")
     if not _applied(con):
         con.execute("BEGIN IMMEDIATE")
         try:
@@ -32,6 +34,12 @@ def migrate(con, folder=None):
         if f.name not in _applied(con):
             _apply(con, f)
     return con
+
+
+def _is_notifier_file(con):
+    """A file with the table outbox, no table events and no name in schema_migrations (table absent or empty) is a notifier file (row 1900). Reads only."""
+    has = lambda name: con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+    return has("outbox") and not has("events") and not _applied(con)
 
 
 def _applied(con):

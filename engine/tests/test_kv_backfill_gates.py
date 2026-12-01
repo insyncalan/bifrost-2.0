@@ -182,5 +182,25 @@ class Cli(unittest.TestCase):
             self.run_main(["--github-json", self.gh])
 
 
+class TheKvOnlyTool(unittest.TestCase):
+    """AP11 of row 1879: --db is refused with exit 2 and writes nothing, and the tool imports no sqlite3."""
+
+    def test_db_is_refused_and_no_sqlite_is_imported(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, gh = os.path.join(d, "x.sqlite"), os.path.join(d, "gh.json")
+            for args in (["--db", path, "--github-json", gh], ["--kv", "--db", path, "--github-json", gh]):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()) as out:
+                    try:
+                        rc = b.main(args)
+                    except SystemExit as e:
+                        rc = e.code
+                self.assertEqual(rc, 2, args)
+                self.assertEqual(out.getvalue(), "", args)
+                self.assertEqual(os.listdir(d), [], args)                 # nothing created: no database file, no github file
+        self.assertNotIn("sqlite3", vars(b))
+        self.assertNotIn("sqlite3", open(b.__file__).read())
+
+
 if __name__ == "__main__":
     unittest.main()

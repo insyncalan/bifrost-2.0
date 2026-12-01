@@ -1,0 +1,76 @@
+--- a/bifrost_feed.py
++++ b/bifrost_feed.py
+@@ -171,6 +171,15 @@
+ # ---------- derive
+ rows = led.get("rows") or []
+ prev = jl(ST + "/prev.json", None); baseline = prev is None; prev = prev or {}
++try: import stage_events, stage_events_store   # row 1879: pure module + the JetStream reader (stage_events_store.open_reader() -> read_all()), both copied to ~/wo; a missing one = mode file
++except Exception: stage_events = None
++try: SE_MODE = stage_events.mode_of(open(ST + "/stage_events.mode").read()) if stage_events else "file"   # one mode file: 'file' = old path only, 'log' = the event log only, anything else = dual (old files AND log, compared)
++except Exception: SE_MODE = "dual" if stage_events else "file"
++SE_EVENTS = None   # the engine event log, oldest first; None = not read or unreadable: "stage moves not checked", never an empty list
++if SE_MODE != "file":
++    try: SE_EVENTS, _se_why = stage_events.read_events(stage_events_store.open_reader())
++    except Exception: SE_EVENTS = None
++if SE_MODE == "log" and SE_EVENTS is not None: prev = stage_events.prev_of(SE_EVENTS); baseline = False   # no state file: what prev.json held comes from the log, and no row is invented as first seen
+ moves = []; items = []
+ excluded_closed0 = []   # Alan 22-11 ~00:00: Stage 0 counts skip rows whose GitHub issue is closed
+ def nm(s): return STAGES[s][1]
+@@ -254,22 +263,34 @@
+ 
+ # ---------- persist state, movements, snapshots
+ newprev = {str(i["row"]): {"stage": i["stage"], "since": i["since"], "since_src": i["since_src"]} for i in items}
+-if moves:
+-    with open(ST + "/movements.jsonl", "a") as f:
+-        for m in moves: f.write(json.dumps(m) + "\n")
+-jsave(ST + "/prev.json", newprev)
+-snap = {k: v["stage"] for k, v in newprev.items()}
+-last_snap = sorted(os.listdir(ST + "/snapshots"))[-1:] or [None]
+-ls_ = jl(ST + "/snapshots/" + last_snap[0], None) if last_snap[0] else None
+-if ls_ != snap: jsave(ST + "/snapshots/" + datetime.datetime.fromtimestamp(NOW, DUBAI).strftime("%Y%m%d-%H%M") + ".json", snap)
+-for f in sorted(os.listdir(ST + "/snapshots"))[:-400]: os.remove(ST + "/snapshots/" + f)
++if SE_MODE != "log":      # row 1879: in log mode the feed keeps no state file; the three old files stay untouched (kept 14 days after the cut)
++    if moves:
++        with open(ST + "/movements.jsonl", "a") as f:
++            for m in moves: f.write(json.dumps(m) + "\n")
++    jsave(ST + "/prev.json", newprev)
++    snap = {k: v["stage"] for k, v in newprev.items()}
++    last_snap = sorted(os.listdir(ST + "/snapshots"))[-1:] or [None]
++    ls_ = jl(ST + "/snapshots/" + last_snap[0], None) if last_snap[0] else None
++    if ls_ != snap: jsave(ST + "/snapshots/" + datetime.datetime.fromtimestamp(NOW, DUBAI).strftime("%Y%m%d-%H%M") + ".json", snap)
++    for f in sorted(os.listdir(ST + "/snapshots"))[:-400]: os.remove(ST + "/snapshots/" + f)
+ hist = []
+-try:
+-    for ln in open(ST + "/movements.jsonl"): hist.append(json.loads(ln))
+-except Exception: pass
++SE_TT = {str(i["row"]): i["title"] for i in items}; SE_RR = {str(i["row"]): i["release"] for i in items}
++SE_LOG_MOVES = [stage_events.movement_of(e, SE_TT.get(e["ticket"], ""), SE_RR.get(e["ticket"]), stage_hist.dt_full, hm) for e in SE_EVENTS] if SE_EVENTS is not None else None   # the moves of the log (dual and log mode)
++if SE_MODE == "log":
++    if SE_LOG_MOVES is not None: hist = SE_LOG_MOVES
++else:
++    try:
++        for ln in open(ST + "/movements.jsonl"): hist.append(json.loads(ln))
++    except Exception: pass
+ import shutil
++if SE_MODE == "dual" and SE_LOG_MOVES is not None:      # AP8 (ruling 01-12): row and to one to one, feed t 1 min before to 20 min after the log ts, pending, collapsed, from the first dual run; one result a day for the cut rule (0 differences 3 days running)
++    try:
++        _cd = datetime.datetime.fromtimestamp(NOW, DUBAI).strftime("%d-%m-%Y"); _pc = jl(ST + "/stage_events_compare.json", {}) or {}
++        jsave(ST + "/stage_events_compare.json", stage_events.compare_report(hist, SE_LOG_MOVES, _cd, _pc, NOW))
++    except Exception: pass
+ try:
+-    open(OUT + "/movements.jsonl", "w").write("".join(json.dumps(m) + "\n" for m in hist[-3000:]))
++    if not (SE_MODE == "log" and SE_LOG_MOVES is None):      # AP9: an unreadable log leaves the last good OUT copy as it is
++        open(OUT + "/movements.jsonl", "w").write(stage_events.out_text(hist) if SE_MODE == "log" else "".join(json.dumps(m) + "\n" for m in hist[-3000:]))
+ except Exception: pass
+ hist = hist[-60:]
+ 
+@@ -406,6 +427,9 @@
+     try: _mv = moves_from({str(i["row"]): i for i in _items}, _hist)
+     except Exception as _e3:
+         feed["not_checked"] = list(feed.get("not_checked", [])) + ["stage moves (KV history read failed: %s)" % type(_e3).__name__]
++    if SE_MODE == "log":      # row 1879: the moves come from the event log; unreadable = the KV-history moves stay and the feed says so, never an empty list
++        if SE_LOG_MOVES is not None: _mv = [dict(m, **{"from": None if m["from"] is None else KV_MAP.get(m["from"]), "to": KV_MAP[m["to"]]}) for m in SE_LOG_MOVES if m["to"] in KV_MAP and (m["from"] is None or KV_MAP.get(m["from"]) != KV_MAP[m["to"]])]      # the log holds KV stages; the board shows display stages (KV_MAP), and a move inside one display stage (KV 3 to 4) is no move, as in moves_from
++        else: feed["not_checked"] = list(feed.get("not_checked", [])) + [stage_events.NC]
+     # release dropdown (29-11, Alan): the GitHub board Release values from the last board cache (keeper-state.json snap.project, no gh call); tickets not in the ledger carry stage -1 = "not in ledger"
+     _bc = {}; _bt = None
+     try:

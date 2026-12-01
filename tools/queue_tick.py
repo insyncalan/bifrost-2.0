@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """queue_tick --kv --check-name NAME [--state DIR] [--repo REPO] [--reader-rule exact|same_name] [--send]: the live caller of the `queue` label (row 1887, G11 R2).
 For every KV row at engine stage 4 (Ready to Merge) with an integer `pr`, not in rework and not held, the tick reads the PR (pr.get), its checks (commit.checks) and its comments (issue.comments.list) through the injected send and decides the READ with live_gates.open_gates: the row's read_record plus the READ and RETRACTED comments, owner and PR author excluded, newest read wins (CHANGES wins a tie), a retraction withdraws the APPROVE, a read on another head is stale. The `queue` label is added only when that read gate is pass AND the check of --check-name is green on the head. --check-name is REQUIRED (no default: e.g. --check-name engine for insyncalan/bifrost-2.0, --check-name 'Tests passed' --repo code for clark); missing = usage error, exit 2, nothing called. Right before issue.label.add (--send) the head is read AGAIN with pr.get; a head that moved = not_ready, no label.
-The KV holds ONE read (read_record); the other reads and the retractions come from issue.comments.list. A comments read not shown complete = NOT CHECKED (never a pass). The reply shows only the last 3 comments: when count == shown the reply suffices (no store call); when count > shown the tick reads the store the reply names (detail.store, key like comments.bifrost-2.0.648) through the injectable store_get(key) -> dict|None (default: the wo venv python runs ~/wo/dume_store.py get KEY; see STORE_PYTHONS): complete true in the reply AND the store, len(store.comments) == count, store.fetched_at not before the request second (>= int(request time): the store stamps whole seconds), else NOT CHECKED 'N comments, M shown: full list not read: <reason>', no label. A reader who is the row owner, or the PR author by --reader-rule, loses the record (comments may still decide).
+The KV holds ONE read (read_record); the other reads and the retractions come from issue.comments.list. A comments read not shown complete = NOT CHECKED (never a pass). The reply shows only the last comments: when count == shown the reply suffices (no store call); when count > shown the full list is read from the store the reply names (full_list_raw: detail.store, key like comments.bifrost-2.0.648) through the injectable store_get(key) -> dict|None (default: the wo venv python runs ~/wo/dume_store.py get KEY; see STORE_PYTHONS): complete true in the reply AND the store, len(store.comments) == count, store.fetched_at not before the request second (>= int(request time): the store stamps whole seconds), else NOT CHECKED 'N comments, M shown: full list not read: <reason>', no label. A reader who is the row owner, or the PR author by --reader-rule, loses the record (comments may still decide).
 Held = a truthy `hold`, a `stopped` field or work == 'hold'. A stage-4 row without an integer pr is not touched. A row outside the stage rules or a key whose read failed = NOT CHECKED (exit 2). A row with no read_record is not_ready without any call.
 Dry by default: the PR and the checks are read through the injected send, the label call is NOT made (the line says `would label`). --send calls issue.label.add through the injected send and remembers the key queue:<pr>:<head8> in <STATE>/queue-done.json; a rerun skips a key in that file without any call. --send needs --state. The tick never writes the KV, never writes a ledger event and never removes a label.
 Output: one line per row `queue <ticket> pr <n> <done|would label|not_ready|not_checked|REFUSED> <reason>` and a last line `queue tick labelled=N would=N not_ready=N not_checked=N refused=N`.
@@ -191,8 +191,8 @@ def default_store_get(key, runner=None, exists=None, environ=None):
     return json.loads(r.stdout)
 
 
-def _full_list(rd, store_get, asked_at):
-    """(comment objects, None) | (None, why). rd = the list reply detail with count > shown. Ruling 18:00: read the store object the reply names; needs complete True in the reply AND in the store, len(store.comments) == count, fetched_at not before the request second (fetched_at >= int(asked_at); the store's fetched_at is whole seconds)."""
+def full_list_raw(rd, store_get, asked_at):
+    """(raw comment objects, None) | (None, why): the ONE store reader (also used by tools/gh_facts_collect.py, row 1902). rd = the list reply detail with count > shown. Ruling 18:00: read the store object the reply names; needs complete True in the reply AND in the store, len(store.comments) == count, fetched_at not before the request second (fetched_at >= int(asked_at); the store's fetched_at is whole seconds)."""
     if rd.get("complete") is not True:
         return None, "the reply is not complete (complete %s)" % rd.get("complete")
     key = rd.get("store")
@@ -216,7 +216,13 @@ def _full_list(rd, store_get, asked_at):
         return None, "the store has no readable fetched_at"
     if not at >= int(asked_at):
         return None, "the store is older than the request (fetched_at %s)" % doc.get("fetched_at")
-    return _clean(items), None
+    return items, None
+
+
+def _full_list(rd, store_get, asked_at):
+    """(comment objects as live_gates reads them, None) | (None, why): full_list_raw, then _clean."""
+    items, why = full_list_raw(rd, store_get, asked_at)
+    return (None, why) if why else (_clean(items), None)
 
 
 def _comments(res, store_get=None, asked_at=0.0):
@@ -260,20 +266,39 @@ def _no_head_changes(body):
     return m.group(1) if m else None
 
 
+_CHG = re.compile(r"^READ (\d+)(?:[ \t]+\*{0,2}([0-9A-Fa-f]{7,40})\*{0,2})?[ \t]+CHANGES(?:[ \t]*(:)|[ \t]|$)[:\s]*([^\n]*)$")      # tolerant sibling used for BLOCKING only: colon after CHANGES (spaces or tabs may sit before the colon), head of 7 to 40 hex, bold head; an APPROVE never comes from here
+
+
+def _tolerant_changes(body):
+    """PURE. (pr text, head hex lower-cased or None, reader name or None) of a first line READ <PR> [head] CHANGES in the tolerant forms, else None. The reader is read as read_record.parse_read_line reads it, except that a colon after CHANGES (directly or after spaces/tabs) makes it the colon form: reader None."""
+    m = _CHG.match(body.strip().split("\n", 1)[0].rstrip()) if isinstance(body, str) else None
+    if not m:
+        return None
+    n = None if m.group(3) else read_record.NAME.match(m.group(4))      # ruling 2: after the colon the text is a comment, never a reader name
+    return m.group(1), (m.group(2) or "").lower() or None, (n.group(1).strip() if n else None) or None
+
+
 def _newer_changes(row, comments, head):
-    """PURE. (True, comment id) of the first comment whose first line is a READ CHANGES line (parse_read_line: any reader name, none, the owner, a relay or [bot] name, the PR author, the shared login) on this PR AND on this head (its sha8 equals the first 8 characters of `head`, case-folded) OR naming NO head ('READ <PR> CHANGES ...', _no_head_changes; Jarvis 18:14); a CHANGES that names another head is a read of that head and does not block this one and whose time is not before the record APPROVE's `at` (equal time: CHANGES wins, as in live_gates); a time that cannot be read, or a record `at` that cannot be read, also blocks (the order is not known). 17:59 ruling: ANY CHANGES blocks the label, whoever signs it. (False, None) = none. An older CHANGES does not block. Other verbs (RETRACTED) are not looked at here."""
+    """PURE. (True, comment id) of the first comment whose first line is a READ CHANGES line for this PR (any signer, the owner and the PR author included) that names this head (its sha8 or a 7 to 40 hex head, bold allowed, is a prefix of `head`, case-folded) or names no head, and that either is not older than the record's `at` (equal time: CHANGES wins, as in live_gates), or has a time or record `at` that cannot be read, or is older but its reader is not the record's `by` (norm_name compare). A colon after CHANGES (also after spaces or tabs) or an unreadable name gives no reader, so such an older CHANGES blocks. A CHANGES that names another head or another PR is skipped. (False, None) = none. Other verbs (RETRACTED, APPROVE) are not looked at here."""
     rr = row.get("read_record")
     rat = read_record.at_value(rr.get("at")) if isinstance(rr, dict) else None
+    rby = rr.get("by") if isinstance(rr, dict) else None
+    rby = read_record.norm_name(rby)
     for c in comments:
         p = _read_line(c.get("body"))
-        if p is None:
-            pr = _no_head_changes(c.get("body"))      # Jarvis 18:14: a CHANGES naming no head blocks too
-            if pr != str(row.get("pr")):
-                continue
-        elif p.get("verdict") != "CHANGES" or p["pr"] != str(row.get("pr")) or p["sha8"] != head[:8].lower():
+        tc = _tolerant_changes(c.get("body"))
+        if p is not None and p.get("verdict") == "CHANGES":
+            pr, hd, by = p["pr"], p["sha8"], p.get("by")
+        elif p is None and tc is not None:
+            pr, hd, by = tc
+        else:
+            continue
+        if pr != str(row.get("pr")) or (hd is not None and not head.lower().startswith(hd)):
             continue
         t = read_record.at_value(c.get("created_at"))
         if rat is None or t is None or t >= rat:
+            return True, c.get("id")
+        if by is None or rby is None or read_record.norm_name(by) != rby:      # AP2: an older CHANGES by another (or unreadable) reader blocks; only the record reader's own older CHANGES is cleared by that reader's APPROVE
             return True, c.get("id")
     return False, None
 

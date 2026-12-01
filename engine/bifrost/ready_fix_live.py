@@ -13,6 +13,7 @@ Every KV write goes through hist.guard.write / items.guard.write (the guarded pa
 
 Keys in the ISSUEBODY bucket:
   history.<ticket>.<old_sha>   {ticket, old_sha, body, at, by, reason}: the full old body, created BEFORE the edit is sent (a repeat of the same body is a no-op)
+  history.<ticket>.<old_sha>.<new_sha>   {ticket, old_sha, body, new_sha, try, at, by, reason}: the row of one write with its try number (1 = first try, 2 and 3 = retries), created BEFORE the edit is sent
   wrote.<ticket>.<new_sha>     {ticket, new_sha, old_sha, at, by}: created BEFORE the edit is sent; it is the proof that the fixer wrote that exact body.
 The resume guard: a lint-clean body with a stale or missing stamp is restamped ONLY when wrote.<ticket>.<sha of the body now> exists. Any other body (a human edit after the fix) is NOT restamped: the one job to the lead goes out.
 sha = sha256 of the FULL body with CRLF turned into LF (the compare-and-set token Dum-E compares with the live GitHub body).
@@ -99,9 +100,14 @@ class Adapters:
         except Exception:
             return False
 
-    def keep(self, ticket, old_body, old_sha):
+    def keep(self, ticket, old_body, old_sha, new_sha=None, try_no=None):
         if not isinstance(old_body, str) or old_sha != body_sha(old_body):
             return False
+        if new_sha is not None or try_no is not None:      # the row of one write: old sha, old body, new sha, try number, time
+            if not (isinstance(new_sha, str) and new_sha) or not (isinstance(try_no, int) and not isinstance(try_no, bool) and try_no >= 1):
+                return False
+            rec = {"ticket": str(ticket), "old_sha": old_sha, "body": norm(old_body), "new_sha": new_sha, "try": try_no, "at": self._at(), "by": self.by, "reason": "ready fix: original body kept before the edit, try %d" % try_no}
+            return self._create("history.%s.%s.%s" % (ticket, old_sha, new_sha), rec, lambda d: isinstance(d, dict) and d.get("body") == norm(old_body) and d.get("try") == try_no, "ready_fix.keep", rec["reason"]) is True
         rec = {"ticket": str(ticket), "old_sha": old_sha, "body": norm(old_body), "at": self._at(), "by": self.by, "reason": "ready fix: original body kept before the edit"}
         return self._create("history.%s.%s" % (ticket, old_sha), rec, lambda d: isinstance(d, dict) and d.get("body") == norm(old_body), "ready_fix.keep", rec["reason"]) is True
 
