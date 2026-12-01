@@ -13,6 +13,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -239,13 +240,24 @@ def _comments(res, store_get=None, asked_at=0.0):
     return _clean(items), None
 
 
-def _newer_changes(row, comments):
-    """PURE. (True, comment id) of the first comment whose first line is a READ CHANGES line (parse_read_line: any reader name, none, the owner, a relay or [bot] name, the PR author, the shared login) on this PR and whose time is not before the record APPROVE's `at` (equal time: CHANGES wins, as in live_gates); a time that cannot be read, or a record `at` that cannot be read, also blocks (the order is not known). 17:59 ruling: ANY CHANGES blocks the label, whoever signs it. (False, None) = none. An older CHANGES does not block. Other verbs (RETRACTED) are not looked at here."""
+def _read_line(body):
+    """PURE. read_record.parse_read_line of the body with the 8-hex sha of its first line lower-cased first (parse_read_line itself takes lowercase hex only; an uppercase sha8 names the same head and must not slip past the block)."""
+    if not isinstance(body, str):
+        return None
+    first, sep, rest = body.strip().partition("\n")
+    return read_record.parse_read_line(_SHA_UP.sub(lambda m: m.group(1) + m.group(2).lower(), first) + sep + rest)
+
+
+_SHA_UP = re.compile(r"^(READ \d+ )([0-9A-Fa-f]{8})(?= )")
+
+
+def _newer_changes(row, comments, head):
+    """PURE. (True, comment id) of the first comment whose first line is a READ CHANGES line (parse_read_line: any reader name, none, the owner, a relay or [bot] name, the PR author, the shared login) on this PR AND on this head (its sha8 equals the first 8 characters of `head`, case-folded; a CHANGES that names another head is a read of that head and does not block this one) and whose time is not before the record APPROVE's `at` (equal time: CHANGES wins, as in live_gates); a time that cannot be read, or a record `at` that cannot be read, also blocks (the order is not known). 17:59 ruling: ANY CHANGES blocks the label, whoever signs it. (False, None) = none. An older CHANGES does not block. Other verbs (RETRACTED) are not looked at here."""
     rr = row.get("read_record")
     rat = read_record.at_value(rr.get("at")) if isinstance(rr, dict) else None
     for c in comments:
-        p = read_record.parse_read_line(c.get("body"))
-        if p is None or p.get("verdict") != "CHANGES" or p["pr"] != str(row.get("pr")):
+        p = _read_line(c.get("body"))
+        if p is None or p.get("verdict") != "CHANGES" or p["pr"] != str(row.get("pr")) or p["sha8"] != head[:8].lower():
             continue
         t = read_record.at_value(c.get("created_at"))
         if rat is None or t is None or t >= rat:
@@ -299,7 +311,7 @@ def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label
         basis = basis[len("not checked: "):] if basis.startswith("not checked: ") else basis
         st = "not_checked" if rg == live_gates.NC and not bad and "was retracted" not in basis else "not_ready"      # a retracted APPROVE = no read yet, not a read that failed
         return out(st, ("%s; %s" % (bad, basis)) if bad else basis, head)
-    found, cid = _newer_changes(rowx, comments)
+    found, cid = _newer_changes(rowx, comments, head)
     if found:
         return out("not_ready", "a newer CHANGES comment (id %s) after the record APPROVE" % cid, head)
     go, why = queue_label.should_label([{"sha8": head[:8], "verdict": "APPROVE", "reader": "live_gates"}], runs, head, check_name=check_name, author=author)

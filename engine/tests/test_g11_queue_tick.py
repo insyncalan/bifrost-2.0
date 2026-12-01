@@ -348,6 +348,25 @@ class Tick(unittest.TestCase):
             self.assertRegex(rep["lines"][0], r"not_ready (a newer CHANGES comment \(id 3\) after the record APPROVE|READ CHANGES by pm-p)", name)
             self.assertEqual(fake.labels(), [], name)
 
+    def test_a_changes_that_names_another_head_does_not_block_and_the_same_head_does(self):
+        """Round 7: a read counts only for the head it names (sha8 compared case-folded)."""
+        for name, mk in self.SIGNERS.items():
+            for sha, blocks in ((NEW[:8], False), (HEAD[:8].upper(), True), (HEAD[:8], True)):
+                c = mk(at=AT + 10)
+                c["body"] = c["body"].replace(HEAD[:8], sha)
+                self.assertIn(sha, c["body"], name)
+                fake = Fake(comments={7: [c]})
+                rep, _ = self.go({"1": row(owner="owner-o")}, fake, live=True)
+                self.assertEqual(len(fake.labels()), 0 if blocks else 1, (name, sha, rep["lines"][0]))
+        cs = self.store()["comments"]      # a different head in the full store list: labels
+        c = self.SIGNERS["owner"](at=AT + 50)
+        c["user"], c["id"] = "owner-o", 3
+        c["body"] = c["body"].replace(HEAD[:8], NEW[:8])
+        cs[3] = c
+        self.assertEqual(len(self.tick4(self.store(cs))[1].labels()), 1)
+        c["body"] = c["body"].replace(NEW[:8], HEAD[:8].upper())      # uppercase sha8 of the same head in the store list: blocks
+        self.assertEqual(len(self.tick4(self.store(cs))[1].labels()), 0)
+
     def test_fetched_at_in_the_request_second_passes_and_one_second_earlier_is_refused(self):
         calls = []
         for v, n in ((1000, 1), ("1000", 1), (999, 0), ("999", 0)):
