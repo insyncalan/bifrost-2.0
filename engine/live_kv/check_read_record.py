@@ -38,12 +38,14 @@ def report(row, now=None, others=(), keeper_changes=False):
     if not isinstance(rr, dict):
         return head, None, False, "no read_record"
     at = rr.get("at")
+    good_at = isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) and 0 < at
+    blocker = rr.get("verdict") == "CHANGES" and not (good_at and at <= now)      # row 1892: like the tower patch, a CHANGES with no readable (or a future, zero, negative) time is a BLOCKER, never 'does not count'
     ok = (isinstance(rr.get("sha8"), str) and len(rr["sha8"]) == 8 and rr.get("verdict") in read_record.VERDICTS
           and isinstance(rr.get("by"), str) and bool(rr["by"].strip())
-          and isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) and 0 < at)
+          and (good_at or blocker))
     if not ok:
         return head, rr, False, "record is not well-formed"
-    if at > now:
+    if at is not None and good_at and at > now and not blocker:
         return head, rr, False, "at is in the future"
     kind = read_record.signer_kind(rr["by"])      # row 1892: the gate's rule: an APPROVE by a relay login (any spelling, [bot] form) never counts, a CHANGES by a relay or non-plain name still blocks
     if kind == "relay" and rr["verdict"] == "APPROVE":
@@ -59,6 +61,8 @@ def report(row, now=None, others=(), keeper_changes=False):
             return head, rr, False, "reader is the row's owner"
     if head is None or rr["sha8"] != head:
         return head, rr, False, "record is on head %s, the row's head is %s" % (rr["sha8"], head)
+    if blocker:
+        return head, rr, True, "READ CHANGES by %s has no readable time: blocks stage 7" % rr["by"]
     if latest([(at, rr["verdict"])] + list(others)) != rr["verdict"]:
         return head, rr, False, "a later read (or an equal-time CHANGES) decides instead"
     if keeper_changes and rr["verdict"] == "APPROVE":

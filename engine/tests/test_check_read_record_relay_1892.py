@@ -44,7 +44,7 @@ class Report(unittest.TestCase):
             self.assertIn("CHANGES", why)
 
     def test_a_blocking_changes_still_follows_head_time_and_order(self):
-        self.assertFalse(c.report(row("dume", "CHANGES", at=5000), now=1000)[2])      # a future time
+        self.assertTrue(c.report(row("dume", "CHANGES", at=5000), now=1000)[2])      # a future time: a blocker (round 5), like the tower patch
         self.assertFalse(c.report(row("dume", "CHANGES"), now=1000, others=[(200, "APPROVE")])[2])      # a newer read decides
         self.assertTrue(c.report(row("dume", "CHANGES", at=300), now=1000, others=[(200, "APPROVE")])[2])
         r = row("dume", "CHANGES")
@@ -56,6 +56,22 @@ class Report(unittest.TestCase):
         self.assertTrue(rep("Reader", "CHANGES")[2])
         self.assertFalse(rep("Reader", "APPROVE", commenter="Other")[2])      # unchanged: by and commenter must be equal
         self.assertFalse(rep("owner-a", "APPROVE")[2])
+
+    def test_a_changes_with_no_readable_time_is_reported_as_blocking_like_the_tower_patch(self):
+        for at in (None, 0, -1, "x", float("nan"), 5000, True):
+            for by in ("Reader", "dume", "dume[bot]", "the dume"):
+                _, _, counts, why = rep(by, "CHANGES", at=at)
+                self.assertTrue(counts, (at, by))
+                self.assertEqual(why, "READ CHANGES by %s has no readable time: blocks stage 7" % by)
+        self.assertFalse(rep("Reader", "CHANGES", commenter="Other", at=None)[2])      # a person with another commenter: unchanged
+        self.assertFalse(rep("owner-a", "CHANGES", at=None)[2])
+        r = row("dume", "CHANGES", at=None)
+        r["gh_state"]["head_sha"] = "b" * 40
+        self.assertFalse(c.report(r, now=1000)[2])      # on another head it blocks nothing
+
+    def test_an_approve_with_no_readable_time_does_not_count(self):
+        for at in (None, 0, -1, "x", float("nan"), 5000, True):
+            self.assertFalse(rep("Reader", "APPROVE", at=at)[2], at)
 
     def test_the_tool_and_the_gate_agree_on_the_signer_kind(self):
         for by in RELAY + BOT + NONPLAIN + ("Reader",):
