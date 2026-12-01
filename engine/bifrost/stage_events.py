@@ -1,0 +1,188 @@
+"""stage_events: the engine event log of row 1879 (AP4 to AP10), PURE over a store the caller hands in. The log replaces the feed's own movements.jsonl, prev.json and snapshots: the NATS KV bucket ITEMS stays the one ledger and the feed keeps no ticket state.
+Where it lives (ruling 01-12, Q1 a): a JetStream stream ENGINE_EVENTS, one subject per ticket (SUBJECT % ticket). Who writes (Q2): ledger_guard.write, after a successful update, with the new KV revision. Only stage events (Q3). `hist` stays on fix_log (Q4).
+The store is any object with append(subject, payload_bytes, msg_id) -> True when stored, False when the stream already holds msg_id (JetStream Nats-Msg-Id dedup), and read_all() -> [(subject, payload_bytes)]; either may raise. This module opens no file, no network and no clock.
+EVENT: {ticket, from, to, ts, actor, role, basis, pr, source_rev}. The key is ticket + source_rev (the KV revision of the write): one event per revision, never two. An import line has source_rev 'imp:<hash of its own t, row, from, to>'.
+LIMIT: the tower files (ledger_guard.py publish call, bifrost_feed.py reading) are patched in a later piece against copies of the LIVE files; this module is what those patches call. Nothing here is live.
+LIMIT: `dt` of a movement line is made by the feed's own stage_hist.dt_full (not on this box): the caller passes it in; the default is a stand-in and is NOT CHECKED against the live text."""
+import datetime
+import hashlib
+import json
+from zoneinfo import ZoneInfo
+
+NC = "stage moves not checked"
+SUBJECT = "ENGINE_EVENTS.stage.%s"
+IMPORT_BASIS = "imported movements.jsonl"
+KEYS = ("ticket", "from", "to", "ts", "actor", "role", "basis", "pr", "source_rev")
+MOVE_KEYS = ("t", "hm", "dt", "row", "title", "release", "from", "to", "basis", "pr")
+OUT_LAST = 3000
+KEEP_DAYS = 14
+DUBAI = ZoneInfo("Asia/Dubai")
+
+
+def _whole(x, lo=0):
+    return isinstance(x, int) and not isinstance(x, bool) and x > lo
+
+
+def key_of(ev):
+    """-> 'ticket:source_rev' or None when the event has no usable ticket or source_rev."""
+    if not isinstance(ev, dict) or not isinstance(ev.get("ticket"), str) or not ev["ticket"].strip():
+        return None
+    r = ev.get("source_rev")
+    if _whole(r) or (isinstance(r, str) and r.startswith("imp:") and len(r) > 4):
+        return "%s:%s" % (ev["ticket"], r)
+    return None
+
+
+def event_of(ticket, old, new, rev, by, role, now):
+    """-> the stage event of one successful KV write, or None when the stage did not change (an update of another field is no move). old is None for a new row (from = None). Raises ValueError when the write cannot give an event: no stage in the new row, no revision above 0, no writer."""
+    if not isinstance(new, dict) or not _whole(new.get("stage"), -1):
+        raise ValueError("not checked: the new row has no whole stage")
+    if not _whole(rev):
+        raise ValueError("not checked: no KV revision above 0, so no event key")
+    if not isinstance(by, str) or not by.strip():
+        raise ValueError("not checked: no writer")
+    frm = old.get("stage") if isinstance(old, dict) and _whole(old.get("stage"), -1) else None
+    if frm == new["stage"]:
+        return None
+    return {"ticket": str(ticket), "from": frm, "to": new["stage"], "ts": int(now), "actor": by.strip(), "role": role if isinstance(role, str) else None,
+            "basis": "ledger write rev %d" % rev, "pr": new.get("pr") if _whole(new.get("pr")) else None, "source_rev": rev}
+
+
+def record(store, ev):
+    """-> 'written' | 'duplicate' | 'FLAGGED: <why>'. NEVER raises: a failed publish must not fail the ledger write; it is flagged (ledger_guard.audit finds the revision with no log line). A duplicate (same ticket + source_rev) is not stored twice."""
+    k = key_of(ev)
+    if k is None:
+        return "FLAGGED: the event has no ticket or no source_rev"
+    try:
+        stored = store.append(SUBJECT % ev["ticket"], json.dumps(ev, sort_keys=True).encode(), k)
+    except Exception as e:
+        return "FLAGGED: %s: %s" % (type(e).__name__, str(e)[:80])
+    return "written" if stored else "duplicate"
+
+
+def read_events(store):
+    """-> (events oldest first, None) or (None, why). Any read failure, or a stored line that is not an event, is NOT CHECKED: never an empty list. Order: ts, then ticket, then source_rev text."""
+    try:
+        raw = store.read_all()
+    except Exception as e:
+        return None, "the event log could not be read: %s" % type(e).__name__
+    out, seen = [], set()
+    for _, b in raw:
+        try:
+            ev = json.loads(b)
+        except Exception:
+            return None, "a stored line is not JSON"
+        k = key_of(ev)
+        if k is None or not all(x in ev for x in KEYS) or not _whole(ev.get("ts"), -1) or not _whole(ev.get("to"), -1):
+            return None, "a stored line is not a stage event"
+        if k in seen:
+            continue                                           # the stream keeps one per key; a second copy is read once
+        seen.add(k)
+        out.append(ev)
+    out.sort(key=lambda e: (e["ts"], e["ticket"], str(e["source_rev"])))
+    return out, None
+
+
+def _hm(ts):
+    return datetime.datetime.fromtimestamp(ts, DUBAI).strftime("%H:%M")
+
+
+def _dt(ts):
+    return datetime.datetime.fromtimestamp(ts, DUBAI).strftime("%d-%m-%Y %H:%M")
+
+
+def movement_of(ev, title="", release=None, dt_full=None, hm=None):
+    """-> the OUT movements.jsonl line of one event: exactly MOVE_KEYS. row is the ticket as the feed writes it (int when whole digits)."""
+    t = ev["ts"]
+    row = int(ev["ticket"]) if ev["ticket"].isdigit() else ev["ticket"]
+    return {"t": t, "hm": (hm or _hm)(t), "dt": (dt_full or _dt)(t), "row": row, "title": str(title or "")[:90], "release": release, "from": ev["from"], "to": ev["to"], "basis": ev["basis"], "pr": ev["pr"]}
+
+
+def feed_moves(store, titles=None, releases=None, dt_full=None, hm=None):
+    """-> (moves, None) or (None, NC). The feed's moves come from the log ONLY: no file is opened here, so a feed run with movements.jsonl, prev.json and snapshots/ deleted gives the same moves (AP5). A log that cannot be read gives NC and the caller keeps the last good OUT copy (AP9)."""
+    evs, why = read_events(store)
+    if evs is None:
+        return None, NC
+    titles, releases = titles or {}, releases or {}
+    return [movement_of(e, titles.get(e["ticket"], ""), releases.get(e["ticket"]), dt_full, hm) for e in evs], None
+
+
+def out_text(moves):
+    """-> the text of OUT/movements.jsonl: the last OUT_LAST moves, one JSON line each (the old rule)."""
+    return "".join(json.dumps(m) + "\n" for m in moves[-OUT_LAST:])
+
+
+def import_event(line):
+    """-> the event of one movements.jsonl line (a dict with t, row, from, to), basis IMPORT_BASIS, or None when the line lacks one of them. source_rev = 'imp:' + the first 16 hex of sha256 over t, row, from, to: the same line is the same key."""
+    if not isinstance(line, dict) or not _whole(line.get("t"), -1) or line.get("row") in (None, "") or "to" not in line or "from" not in line:
+        return None
+    h = hashlib.sha256(json.dumps([line["t"], str(line["row"]), line["from"], line["to"]]).encode()).hexdigest()[:16]
+    return {"ticket": str(line["row"]), "from": line["from"], "to": line["to"], "ts": line["t"], "actor": "import", "role": None, "basis": IMPORT_BASIS,
+            "pr": line.get("pr") if _whole(line.get("pr")) else None, "source_rev": "imp:" + h}
+
+
+def import_lines(store, lines):
+    """-> {'in': N lines given, 'written': n, 'duplicate': n, 'bad': n, 'flagged': [why]}. A second import of the same lines writes 0. A line that is not an object with t, row, from, to is counted bad and left out, never guessed."""
+    rep = {"in": 0, "written": 0, "duplicate": 0, "bad": 0, "flagged": []}
+    for ln in lines:
+        rep["in"] += 1
+        ev = import_event(ln)
+        if ev is None:
+            rep["bad"] += 1
+            continue
+        r = record(store, ev)
+        if r in ("written", "duplicate"):
+            rep[r] += 1
+        else:
+            rep["flagged"].append(r)
+    return rep
+
+
+FEED_BEFORE_S, FEED_AFTER_S, PENDING_S = 60, 1200, 1200      # the feed stamps a move when it DETECTS it: its t is from 1 minute before to 20 minutes after the log's ts (ruling 01-12)
+
+
+def compare(old_moves, log_moves, now=None, start=None):
+    """-> {'only_old', 'only_log', 'pending', 'collapsed', 'matched'}; the first four are sorted lists of (row text, to, t), matched is a count.
+    Rule (ruling 01-12, AP8): only moves from `start` on (the first dual run) are compared, on both sides. A feed move and a log move are ONE pair when row (as text) and to are equal and the feed t is from FEED_BEFORE_S before to FEED_AFTER_S after the log ts; a move is in at most one pair (the oldest log move takes the earliest feed move still free). A feed move with no log move is only_old. A log move with no feed move is: pending when it is younger than PENDING_S at `now` (the feed has not had its 20 minutes yet); collapsed when the same row has a LATER log move within PENDING_S that is itself matched or collapsed (checked newest to oldest; the feed saw only the later one: listed, never a difference); else only_log. Only only_old and only_log are differences. now=None: nothing is pending."""
+    def keep(ms):
+        return [m for m in ms if start is None or m["t"] >= start]
+    feed, log = keep(old_moves), sorted(keep(log_moves), key=lambda m: (m["t"], str(m["row"])))
+    free = sorted(range(len(feed)), key=lambda i: feed[i]["t"])
+    used, ok, rest = set(), [], []
+    for lm in log:
+        hit = next((i for i in free if i not in used and str(feed[i]["row"]) == str(lm["row"]) and feed[i]["to"] == lm["to"] and lm["t"] - FEED_BEFORE_S <= feed[i]["t"] <= lm["t"] + FEED_AFTER_S), None)
+        if hit is None:
+            rest.append(lm)
+        else:
+            used.add(hit)
+            ok.append(lm)
+    matched = len(ok)
+    pending, collapsed, only_log, seen = [], [], [], list(ok)          # seen = log moves already known as matched or collapsed
+    for lm in sorted(rest, key=lambda m: (m["t"], str(m["row"])), reverse=True):          # newest to oldest: a move is collapsed only by a LATER move that is matched or collapsed itself
+        k = (str(lm["row"]), lm["to"], lm["t"])
+        if now is not None and now - lm["t"] < PENDING_S:
+            pending.append(k)
+        elif any(str(o["row"]) == str(lm["row"]) and 0 < o["t"] - lm["t"] <= PENDING_S for o in seen):
+            collapsed.append(k); seen.append(lm)
+        else:
+            only_log.append(k)
+    return {"only_old": sorted((str(feed[i]["row"]), feed[i]["to"], feed[i]["t"]) for i in range(len(feed)) if i not in used), "only_log": sorted(only_log),
+            "pending": sorted(pending), "collapsed": sorted(collapsed), "matched": matched}
+
+
+def cut_ready(daily_diffs, days=3):
+    """-> True only when the last `days` daily compare results are all 0 differences. daily_diffs = [int count per day, oldest first, a day with no result is None]. A None or too few days is False (never a cut on a day not checked)."""
+    d = daily_diffs[-days:] if isinstance(daily_diffs, list) else []
+    return len(d) == days and all(_whole(x, -1) and x == 0 for x in d)
+
+
+def source(flag, log_ok=True):
+    """-> 'log' or 'file': which moves the feed reads. The ONE flag (AP10): 'file' (the exact text) reads movements.jsonl again; any other value, or none, reads the log; an unreadable log (log_ok False) reads NOTHING new: the caller keeps the last good copy, so this returns 'not checked'."""
+    if flag == "file":
+        return "file"
+    return "log" if log_ok else "not checked"
+
+
+def old_files_deletable(cut_ts, now):
+    """-> True only when now is at least KEEP_DAYS days after the cut (AP10: the three old state files stay until then). No cut time = False."""
+    return _whole(cut_ts) and _whole(now) and now - cut_ts >= KEEP_DAYS * 86400
