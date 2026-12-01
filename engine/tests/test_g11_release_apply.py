@@ -915,6 +915,144 @@ class Decides(Base):
         with open(self.state) as f:
             self.assertEqual(json.load(f)["owed"], [])
 
+    def kill_on_append(self, kind, after=True):
+        """patch rt.append_send: the append of the first item of `kind` lands (after) or not, then the process is killed; yields the patcher"""
+        real = rt.append_send
+        state = {"die": True}
+
+        def append(path, items):
+            its = items if isinstance(items, list) else [items]
+            if state["die"] and its[0]["kind"] == kind:
+                state["die"] = False
+                if after:
+                    real(path, items)
+                raise KeyboardInterrupt()
+            return real(path, items)
+        return mock.patch.object(rt, "append_send", append)
+
+    def rerun_until_stable(self, n=4, **kw):
+        for _ in range(n):
+            self.reopen()
+            self.guard.write = type(self.guard).write.__get__(self.guard)
+            self.apply(**kw)
+
+    def test_a_kill_after_the_requests_and_before_the_publish_still_sends_the_publish_once(self):
+        self.kvl({"1": row(7)})
+        with self.kill_on_append("publish", after=False):
+            with self.assertRaises(KeyboardInterrupt):
+                self.apply()
+        self.assertEqual((self.count("request", "1"), self.count("publish")), (3, 0))
+        self.rerun_until_stable()
+        self.assertEqual((self.count("request", "1"), self.count("publish")), (3, 1))
+        with open(self.state) as f:
+            st = json.load(f)
+        self.assertEqual((st["tried"], st["owed"]), ({}, []))
+
+    def test_a_kill_before_the_filing_still_files_it_once(self):
+        self.kvl({"1": row(7)})
+        with self.kill_on_append("filing", after=False):
+            with self.assertRaises(KeyboardInterrupt):
+                self.apply(cut=self.cut(macos="fail"))
+        self.assertEqual((self.count("publish"), self.count("filing")), (1, 0))
+        self.rerun_until_stable(cut=self.cut(macos="fail"))
+        self.assertEqual((self.count("publish"), self.count("filing"), self.count("request", "1")), (1, 1, 3))
+        self.rerun_until_stable(cut=self.cut(tag="v2.0.2"))      # a later tag changes nothing
+        self.assertEqual((self.count("publish"), self.count("filing")), (1, 1))
+
+    def test_published_with_a_macos_failure_and_a_no_sha_row_files_it_when_the_next_tag_reads_clean(self):
+        self.kvl({"1": row(7), "2": row(7, sha=None)})
+        rc, out, err = self.apply(cut=self.cut(published=True, macos="fail"))
+        self.assertEqual((self.stages(), self.count("filing"), self.count("request", "1")), ({"1": 8, "2": 7}, 0, 3))
+        self.bucket.rows["2"] = row(7, sha=SHA2)
+        for _ in range(3):
+            self.reopen()
+            self.apply(cut=self.cut(tag="v2.0.2"))
+        self.assertEqual([k[3] for k in self.kinds() if k[0] == "filing"], [TAG])
+        self.assertEqual(self.count("publish"), 1)      # the tag of the cut file was published already: only the next tag's publish
+        with open(self.state) as f:
+            self.assertEqual(json.load(f)["owed"], [])
+
+    def test_a_kill_after_the_filing_is_recorded_does_not_file_it_twice(self):
+        self.kvl({"1": row(7)})
+        real_save, state = rt.save_state, {"filed": False, "saves": 0}
+        real_append = rt.append_send
+
+        def append(path, items):
+            real_append(path, items)
+            its = items if isinstance(items, list) else [items]
+            if its[0]["kind"] == "filing":
+                state["filed"] = True
+
+        def save(*a, **k):
+            if state["filed"]:
+                state["saves"] += 1
+                if state["saves"] == 2:      # the first save after the append records it; the process dies at the next one
+                    raise KeyboardInterrupt()
+            return real_save(*a, **k)
+        with mock.patch.object(rt, "append_send", append), mock.patch.object(rt, "save_state", save):
+            with self.assertRaises(KeyboardInterrupt):
+                self.apply(cut=self.cut(macos="fail", published=True))
+        self.assertEqual(self.count("filing"), 1)
+        self.rerun_until_stable(cut=self.cut(macos="fail", published=True))
+        self.assertEqual(self.count("filing"), 1)
+
+    def test_a_kill_at_every_effect_never_loses_and_never_repeats_a_line(self):
+        rows = {"1": row(7), "2": row(7, sha=SHA2)}
+        cut = self.cut(macos="fail")
+        want = {"publish": 1, "filing": 1, ("request", "1"): 3, ("request", "2"): 3}
+
+        def tally():
+            return {"publish": self.count("publish"), "filing": self.count("filing"), ("request", "1"): self.count("request", "1"), ("request", "2"): self.count("request", "2")}
+
+        def run(kill_at, applied):
+            for f in (self.state, self.send):
+                if os.path.exists(f):
+                    os.remove(f)
+            self.kvl(rows)
+            log = []
+            real_write, real_append, real_save = self.guard.write, rt.append_send, rt.save_state
+
+            def hit(kind):
+                log.append(kind)
+                return kill_at is not None and len(log) == kill_at
+
+            async def write(b, k, new, **kw):
+                if hit("write") and not applied:
+                    raise KeyboardInterrupt()
+                await real_write(b, k, new, **kw)
+                if log and log[-1] == "write" and kill_at == len(log) and applied:
+                    raise KeyboardInterrupt()
+
+            def append(path, items):
+                if hit("append"):
+                    raise KeyboardInterrupt()
+                return real_append(path, items)
+
+            def save(*a, **k):
+                if hit("save"):
+                    raise KeyboardInterrupt()
+                return real_save(*a, **k)
+            self.guard.write = write
+            with mock.patch.object(rt, "append_send", append), mock.patch.object(rt, "save_state", save):
+                try:
+                    self.apply(cut=cut)
+                except KeyboardInterrupt:
+                    pass
+            self.rerun_until_stable(cut=cut)
+            return log
+        full = run(None, False)
+        n = len(full)
+        self.assertGreater(n, 10)
+        self.assertEqual(tally(), want)
+        for k in range(1, n + 1):
+            for applied in ((False, True) if full[k - 1] == "write" else (False,)):
+                run(k, applied)
+                got = tally()
+                window = full[k - 1] == "save" and k > 1 and full[k - 2] == "append"      # the one allowed double: between an fsynced append and the state write that records it
+                for key, w in want.items():
+                    self.assertTrue(got[key] == w or (window and got[key] == w + (3 if isinstance(key, tuple) else 1)), (k, applied, full[k - 1], key, got))
+                self.assertEqual(self.stages(), {"1": 8, "2": 8}, (k, applied))
+
     def test_move_with_if_rev_refuses_a_changed_revision(self):
         kvl = self.kvl({"1": row(7)})
         with self.assertRaises(kv_ledger.NotChecked):
