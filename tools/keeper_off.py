@@ -27,12 +27,13 @@ STEPS = {
     "F": "Cutover --apply, once: exit 0, created = rows; a second run is refused and recorded",
     "G": "Tower ledger_verify.py: I18 and I21 retired, then run; a failing invariant is named",
     "H": "First checks: drift check with not_checked empty, one shadow_daily, one test ticket moved one stage",
-    "I": "ROLLBACK: put the saved Keeper cron line back, stop the engine board writes, cutover events stay in the ledger",
+    "I": "ROLLBACK: stop the new board writer by hand first, then restore saved cron lines; this tool stops no writer; events stay in ledger",
 }
 STEP_CMDS = dict(STEPS, E2="Board stop: comment out the Keeper-era board writers in the crontab (lines saved first with their md5), before step E")
 BLOCKERS = ["W9-4a", "W9-4b", "W9-4c", "W9-4i"]
 FEEDS = [("clark-plan", "run-feed.sh"), ("clark", "run-feed-clark.sh")]
 RETIRE = ["I18", "I21"]
+NO_WRITER = "this tool stopped no writer"
 
 
 def plan_text():
@@ -330,7 +331,7 @@ def rollback(env, state_dir, go=None, cron_base="keeper-cron-saved"):
                 ks = env.restore_keeper_state() if hasattr(env, "restore_keeper_state") else None
                 tail = "cutover events stay in the ledger (not removed)"
                 if bbody is not None:
-                    board, board_ok = "board writes stopped", True
+                    board, board_ok = "saved board lines put back; this tool stopped no writer", True
                 elif e2.get("status") == "already_applied":
                     board, board_ok = "no board line was paused by the go: nothing to put back", True
                 else:
@@ -351,6 +352,8 @@ def rollback(env, state_dir, go=None, cron_base="keeper-cron-saved"):
 
 
 def _finish(env, rec, res):
+    if NO_WRITER not in res.get("seen", ""):
+        res["seen"] = (res.get("seen", "") + "; " if res.get("seen") else "") + NO_WRITER  # every step I result says it
     res["time"] = env.now()
     rec["I"] = res
     env.save_record(rec)
