@@ -39,7 +39,7 @@ def pickup_plan(ledger_state, leads, queue, limit=10, entry_ok=None, stopped_lea
                 codes = [] if passed else [str(f.get("check")) for f in (r.get("failing") or []) if isinstance(f, dict)] if isinstance(r, dict) else []
             except Exception as e:     # a check that could not run is a skip, never an entry
                 passed, codes = False, [NC + ": " + type(e).__name__]
-            if t in sl and lead != sl[t]:
+            if t in sl and (lead != sl[t] or not passed):
                 passed, codes = False, codes + [_lead_name(sl[t])]
             if not passed:
                 if t not in seen_skip:

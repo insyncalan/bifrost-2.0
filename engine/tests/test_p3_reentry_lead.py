@@ -49,6 +49,15 @@ class Lead(unittest.TestCase):
         self.assertEqual(p["skipped"][0][1][0], "hash_matches")
         self.assertIn("B", p["skipped"][0][1][1])
 
+    def test_the_listing_does_not_depend_on_the_order_of_the_leads(self):
+        bad = lambda t, lead: {"result": "fail", "failing": [{"check": "hash_matches"}]}  # noqa: E731
+        got = [pickup.pickup_plan({"A": 0, "B": 0, "C": 0}, ls, ["7"], 10, bad, {"7": "B"})["skipped"]
+               for ls in (["A", "B", "C"], ["B", "A", "C"], ["C", "B", "A"])]
+        self.assertEqual(got[0], got[1])
+        self.assertEqual(got[0], got[2])
+        self.assertEqual(got[0][0][1][0], "hash_matches")
+        self.assertIn("B", got[0][0][1][1])
+
 
 class Order(unittest.TestCase):
     def test_the_order_and_the_limit_are_unchanged(self):
