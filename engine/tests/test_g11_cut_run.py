@@ -95,8 +95,11 @@ def read_gates_of(reader):
     return cut_run.read_gates(reader, "v1.3.5")
 
 
-def wf(name, conclusion="success", status="completed", at="2026-12-02T00:10:00Z"):
-    return {"name": name, "conclusion": conclusion, "status": status, "created_at": at}
+CUT_SHA = "deadbeef" + "0" * 32      # the commit CUT_TXT cuts on ("on deadbeef")
+
+
+def wf(name, conclusion="success", status="completed", at="2026-12-02T00:10:00Z", sha=CUT_SHA):
+    return {"name": name, "conclusion": conclusion, "status": status, "created_at": at, "head_sha": sha}
 
 
 class Schedule(unittest.TestCase):
@@ -287,7 +290,7 @@ class Runner(unittest.TestCase):
     def test_dry_run_writes_nothing_and_apply_writes_atomically(self):
         rc, _, alerts = self.go()
         self.assertEqual((rc, alerts), (0, []))
-        self.assertEqual(sorted(os.listdir(self.state)), [cut_run.LOCK_NAME, "started.2026-12-02-00"])   # lock and start marker only: no cut.json, no tmp file
+        self.assertEqual(sorted(os.listdir(self.state)), [cut_run.LOCK_NAME, "done.2026-12-02-00", "started.2026-12-02-00"])   # lock, start and end markers only: no cut.json, no tmp file
         shown = [x for x in self.lines if x.startswith("WOULD WRITE ")]
         self.assertEqual(len(shown), 1)
         self.assertEqual(json.loads(shown[0].split(": ", 1)[1])["tag"], "v1.3.5")
@@ -606,6 +609,7 @@ class Runner(unittest.TestCase):
         self.assertEqual(len(seen), n)
         e = tempfile.mkdtemp(dir=self.state)                                             # a previous slot that started is never alerted
         open(os.path.join(e, "started.2026-12-02-00"), "w").close()
+        open(os.path.join(e, "done.2026-12-02-00"), "w").close()                          # started and finished
         got = []
         cut_run.check_slot(e, later, lambda w, s, k: got.append(s) or {"status": "sent"}, self.lines.append)
         self.assertEqual(got, ["2026-12-02-12"])
@@ -653,6 +657,119 @@ class Runner(unittest.TestCase):
         n = len(seen)
         cut_run.check_slot(d, t0.replace(day=3, hour=12), send, self.lines.append)       # nothing is sent twice
         self.assertEqual(len(seen), n)
+
+
+    def failing_start(self, now=NOW, sent=None, state=None):
+        """a start whose cut fails (rc 3) and whose cut alert send fails"""
+        return cut_run.main(["--state", state or self.state], run=run_of(3, "Traceback"), reader=Reader(), now=now, out=self.lines.append,
+                            alert=lambda why: {"status": "failed"}, slot_alert=lambda w, s, k: (sent.append((k, s, w)) if sent is not None else None) or {"status": "sent"})
+
+    def test_a_failed_cut_alert_is_sent_again_by_the_next_run_once(self):
+        self.failing_start()
+        self.assertEqual(len([n for n in os.listdir(self.state) if n.startswith("cutpending.")]), 1)      # the failed alert stays pending
+        sent = []
+        nxt = NOW.replace(hour=12)
+        cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), reader=Reader([wf("Tests")]), now=nxt, out=self.lines.append, slot_alert=lambda w, s, k: sent.append((k, s, w)) or {"status": "sent"})
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0][0].startswith("cutfail-"))
+        self.assertEqual(sent[0][1], "2026-12-02-00")
+        self.assertIn("did not make a cut", sent[0][2])
+        self.assertEqual([n for n in os.listdir(self.state) if n.startswith("cutpending.")], [])
+        cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), reader=Reader([wf("Tests")]), now=nxt.replace(day=3), out=self.lines.append, slot_alert=lambda w, s, k: sent.append((k, s, w)) or {"status": "sent"})
+        self.assertEqual(len(sent), 1)                                                                   # once only
+
+    def test_a_failed_cut_alert_is_sent_again_by_the_next_check_and_a_down_sender_keeps_it_pending(self):
+        self.failing_start()
+        out = []
+        cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(minute=10), out=out.append, slot_alert=lambda w, s, k: {"status": "failed"})
+        self.assertEqual(len([n for n in os.listdir(self.state) if n.startswith("cutpending.")]), 1)    # sender still down: pending stays
+        sent = []
+        cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(hour=12, minute=10), out=out.append, slot_alert=lambda w, s, k: sent.append(k) or {"status": "sent"})
+        self.assertEqual(len([k for k in sent if k.startswith("cutfail-")]), 1)
+        self.assertEqual([n for n in os.listdir(self.state) if n.startswith("cutpending.")], [])
+
+    def test_a_killed_run_is_alerted_once_by_the_check(self):
+        def killed(argv):
+            raise RuntimeError("killed")
+        with self.assertRaises(RuntimeError):
+            cut_run.main(["--state", self.state], run=killed, reader=Reader(), now=NOW, out=self.lines.append, slot_alert=self.slot_alert)
+        self.assertTrue(os.path.exists(os.path.join(self.state, "started.2026-12-02-00")))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "done.2026-12-02-00")))
+        sent = []
+        for minute in (10, 20):
+            cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(minute=minute), out=self.lines.append, slot_alert=lambda w, s, k: sent.append((k, s)) or {"status": "sent"})
+        self.assertEqual(sent, [("killed", "2026-12-02-00")])                                            # one alert, the second check sends none
+
+    def test_a_run_that_holds_the_lock_is_not_a_killed_run_and_a_finished_run_with_an_out_folder_is_not_alerted(self):
+        self.touch("started.2026-12-02-00")
+        lock = cut_run.take_lock(self.state)
+        self.addCleanup(lock.close)
+        sent = []
+        cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(minute=10), out=self.lines.append, slot_alert=lambda w, s, k: sent.append(k) or {"status": "sent"})
+        self.assertEqual(sent, [])                                                                       # still running
+        lock.close()
+        other = tempfile.mkdtemp(dir=self.state)
+        self.touch("cut.apply")
+        out_file = os.path.join(other, "sub", "cut.json")
+        cut_run.main(["--state", self.state, "--out", out_file], run=run_of(0, CUT_TXT), reader=Reader([wf("Tests")]), now=NOW.replace(hour=12), out=self.lines.append, slot_alert=self.slot_alert, sleep=self.clock.sleep, clock=self.clock.now)
+        self.assertTrue(os.path.isfile(out_file))
+        os.remove(os.path.join(self.state, "started.2026-12-02-00"))
+        cut_run.main(["--check-slot", "--state", self.state, "--out", out_file], now=NOW.replace(hour=12, minute=10), out=self.lines.append, slot_alert=lambda w, s, k: sent.append(k) or {"status": "sent"})
+        self.assertEqual(sent, [])
+
+    def test_a_gate_of_another_commit_is_not_a_pass_and_a_missing_head_sha_is_not_checked(self):
+        self.touch("cut.apply")
+        other = [wf("Tests", sha="f" * 40)]
+        rc, alerts, _ = self.apply_run(other)
+        self.assertEqual(rc, 2)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json")))
+        nosha = wf("Tests")
+        del nosha["head_sha"]
+        rc, alerts, _ = self.apply_run([nosha])
+        self.assertEqual(rc, 2)
+        self.assertEqual(cut_run.read_gates(Reader([wf("Tests")]), "v1.3.5", sha="deadbeef")["ubuntu"], "pass")
+        self.assertEqual(cut_run.read_gates(Reader([wf("Tests", sha="f" * 40)]), "v1.3.5", sha="deadbeef")["ubuntu"], cut_run.PENDING)
+        self.assertIsNone(cut_run.read_gates(Reader([wf("Tests")]), "v1.3.5", sha=None)["ubuntu"])       # the cut text names no commit
+        self.assertEqual(cut_run.sha_of(CUT_TXT), "deadbeef")
+        old, new = wf("Tests", sha="f" * 40, at="2026-12-02T00:20:00Z"), wf("Tests", at="2026-12-02T00:10:00Z")
+        self.assertEqual(cut_run.read_gates(Reader([old, new]), "v1.3.5", sha="deadbeef")["ubuntu"], "pass")   # the run of the cut commit counts, a newer run of another commit does not
+
+    def apply_run(self, runs, reader=None):
+        alerts = []
+        rc = cut_run.main(["--state", self.state, "--poll", "300", "--wait", "900"], run=run_of(0, CUT_TXT), reader=reader or Reader(runs), now=NOW, out=self.lines.append,
+                          alert=lambda why: alerts.append(why) or {"status": "sent"}, sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert)
+        return rc, alerts, self.lines
+
+    def test_a_proved_ubuntu_pass_is_kept_when_a_later_read_fails_and_macos_is_still_waiting(self):
+        self.touch("cut.apply")
+
+        class Flaky:
+            def __init__(self):
+                self.n = 0
+
+            def read(self, op, target, payload):
+                self.n += 1
+                if self.n == 1:
+                    return {"runs": [wf("Tests"), wf("macOS Tests", status="in_progress", conclusion=None)]}
+                raise daily_cut.ReadFailed(op, {"status": "error"})
+        r = Flaky()
+        alerts = []
+        rc = cut_run.main(["--state", self.state, "--poll", "300", "--wait", "900", "--macos-workflow", "macOS Tests"], run=run_of(0, CUT_TXT), reader=r, now=NOW, out=self.lines.append,
+                          alert=lambda why: alerts.append(why) or {"status": "sent"}, sleep=self.clock.sleep, clock=self.clock.now, slot_alert=self.slot_alert)
+        self.assertEqual((rc, alerts), (0, []))
+        self.assertGreater(r.n, 1)                                                                       # macOS kept waiting after the failed read
+        with open(os.path.join(self.state, "cut.json")) as f:
+            cut = json.load(f)
+        self.assertEqual((cut["ubuntu"], cut["macos"]), ("pass", "not run"))
+
+    def test_the_install_doc_says_what_resends_a_failed_alert_and_what_a_start_without_a_result_does(self):
+        with open(DOC) as f:
+            doc = f.read()
+        for need in ("cutpending.<slot>.<cause>", "every later start (after it took the lock) and every `--check-slot` sends it again", "done.<slot>", "killed.<slot>", "head_sha"):
+            self.assertIn(need, doc)
+        with open(os.path.join(ROOT, "tools", "cut_run.py")) as f:
+            code = f.read()
+        self.assertIn('"cutpending.%s.%s"', code)
 
 
 if __name__ == "__main__":
