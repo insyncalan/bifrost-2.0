@@ -35,12 +35,44 @@ def _handled(t, rj, head):
     return "already handled: ticket %s: %s rework job for head %s, no move" % (t, "closed" if rj.get("closed_at") is not None else "open", head)
 
 
+def _when(v):
+    """epoch seconds of a number or an ISO text, None when it is neither (then the time rule does not apply)."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        try:
+            return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def _ev_time(ev):
+    return _when(ev.get("completed_at")) if isinstance(ev, dict) else None
+
+
+def judge(rj, head, evt):
+    """PURE. What the row's rework_job says about an event of `head` completed at `evt`: (skip text or None, keep_job). Same head closed = already handled, no move; same head open = move and keep the job;
+    another head: an event completed before the job was opened = no move; else move (a new job when the old one is closed, the open one kept)."""
+    if not isinstance(rj, dict):
+        return None, False
+    open_ = rj.get("closed_at") is None
+    if rj.get("head") == head:
+        return (None, True) if open_ else ("closed rework job for head %s, no move" % head, False)
+    opened = _when(rj.get("opened_at"))
+    if evt is not None and opened is not None and evt < opened:
+        return "event older than the rework job, no move", False
+    return None, open_
+
+
 def plan(rows, events, now):
     """PURE. rows = {ticket: KV row dict}, events = collector events in order. Nothing is written, `rows` is not changed (events of a ticket chain on a working copy).
     -> {moves: [{ticket, run_id, head, lead, job}], outside: [text], already: int, ignored: int, not_checked: [text]}; job is the rework_job record or None (no builder, or a job already open)."""
     out = dict(moves=[], outside=[], already=0, ignored=0, not_checked=[])
     work = {str(t): r for t, r in rows.items()}
-    for ev in events:
+    for ev in sorted(events, key=lambda e: (_ev_time(e) is None, _ev_time(e) or 0)):      # oldest first, stable; no time = after the timed ones, file order
         if not isinstance(ev, dict) or "MERGE_FAILED" not in (ev.get("type"), ev.get("name")):
             out["ignored"] += 1
             continue
@@ -70,18 +102,18 @@ def plan(rows, events, now):
             out["outside"].append("outside stage 4: ticket %s is at stage %s, MERGE_FAILED moves nothing" % (t, state))
             continue
         hd = chk["jobs"][0]["head"]
-        rj = row.get("rework_job")
-        if isinstance(rj, dict) and rj.get("head") == hd:      # this head was handled (job open or closed): a replay moves nothing
-            out["outside"].append(_handled(t, rj, hd))
+        why, keep = judge(row.get("rework_job"), hd, _ev_time(ev))
+        if why:
+            out["outside"].append("already handled: ticket %s: %s" % (t, why) if why.startswith("closed") else "ticket %s: %s" % (t, why))
             continue
         builder = kv_ledger.field_of(row, "builder")
         rep = rework_feed.feed_merge_failed([ev], lambda x: builder, open_jobs=opened)
         job = None
-        if rep["jobs"]:
+        if rep["jobs"] and not keep:
             job = {"head": rep["jobs"][0]["head"], "lead": rep["jobs"][0]["lead"], "opened_at": _iso(now), "closed_at": None}
         out["not_checked"] += ["NOT CHECKED: ticket %s: %s" % (x["ticket"], x["why"]) for x in rep["not_checked"]]
         work[t] = dict(p["new"], **({"rework_job": job} if job else {}))
-        out["moves"].append(dict(ticket=t, run_id=ev.get("run_id"), head=chk["jobs"][0]["head"], lead=job["lead"] if job else None, job=job))
+        out["moves"].append(dict(ticket=t, run_id=ev.get("run_id"), time=_ev_time(ev), head=chk["jobs"][0]["head"], lead=job["lead"] if job else None, job=job))
     return out
 
 
@@ -113,10 +145,11 @@ def run(kvl, events, apply=False, now=None):
                     continue
                 job = dict(m["job"], lead=fb) if m["job"] and fb else None      # the lead is the FRESH row's builder
                 rj = fresh.get("rework_job")
-                if isinstance(rj, dict) and m.get("head") == rj.get("head"):
-                    out["outside"].append(_handled(t, rj, m["head"]))
+                why, keep = judge(rj, m["head"], m.get("time"))
+                if why:
+                    out["outside"].append("already handled: ticket %s: %s" % (t, why) if why.startswith("closed") else "ticket %s: %s" % (t, why))
                     continue
-                if isinstance(rj, dict) and rj.get("closed_at") is None:
+                if keep:
                     job = None
                     out["outside"].append("ticket %s: an open rework_job is on the row, kept, no new job" % t)
                 m["job"], m["lead"] = job, job["lead"] if job else None

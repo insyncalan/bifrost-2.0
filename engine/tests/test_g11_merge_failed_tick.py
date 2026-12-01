@@ -313,6 +313,52 @@ class WriteTime(unittest.TestCase):
         self.assertEqual((r["sub_state"], r["rework_job"]["head"], r["rework_job"]["closed_at"]), ("rework", HEAD, None))
         self.assertIn("moved ticket 1 4 -> 4R (job to dev-a, head cccccccc)", lines)
 
+    def test_an_open_job_for_the_head_still_moves_the_row_and_keeps_the_job(self):
+        job = {"head": HEAD, "lead": "dev-a", "opened_at": "x", "closed_at": None}
+        k = kvl({"1": row4(rework_job=job)})
+        rc, lines = tick(k, [ev()], "--apply")
+        self.assertEqual(rc, 0)
+        r = k.bucket.row("1")
+        self.assertEqual((r["sub_state"], r["rework_job"]), ("rework", job))      # moved, the job as it was
+        self.assertEqual(k.bucket.updates, ["1"])
+        self.assertIn("moved ticket 1 4 -> 4R (no job record)", lines)
+
+    def test_an_event_older_than_the_rework_job_moves_nothing(self):
+        job = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW), "closed_at": "y"}
+        k = kvl({"1": row4(rework_job=job)})
+        rc, lines = tick(k, [ev(completed_at=NOW - 50)], "--apply")
+        self.assertEqual((rc, k.bucket.updates), (0, []))
+        self.assertEqual(k.bucket.row("1")["sub_state"], "ready_to_merge")
+        self.assertIn("ticket 1: event older than the rework job, no move", lines)
+        k = kvl({"1": row4(rework_job=dict(job, closed_at=None))})      # an open job of another head holds the same
+        tick(k, [ev(completed_at=NOW - 50)], "--apply")
+        self.assertEqual(k.bucket.updates, [])
+
+    def test_two_failures_after_both_jobs_closed_the_older_one_never_moves_the_row(self):
+        A, B = "a" * 40, "b" * 40
+        last = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW), "closed_at": "y"}
+        evs = [ev(head=B, run_id=2, completed_at=NOW + 100), ev(head=A, run_id=1, completed_at=NOW - 100)]      # file order B, A
+        k = kvl({"1": row4(rework_job=last)})
+        rc, lines = tick(k, evs, "--apply")
+        self.assertEqual(rc, 0)
+        self.assertEqual([c[2]["reason"] for c in k.guard.calls], ["MERGE_FAILED run 2"])      # only B writes, A never does
+        self.assertEqual(k.bucket.row("1")["rework_job"]["head"], B)
+        self.assertIn("ticket 1: event older than the rework job, no move", lines)
+        # both jobs closed, the row back at stage 4: neither event moves it again
+        r = k.bucket.row("1")
+        r["rework_job"]["closed_at"], r["sub_state"] = "z", "ready_to_merge"
+        k.bucket.d["1"] = (json.dumps(r).encode(), k.bucket.d["1"][1] + 1)
+        n = len(k.guard.calls)
+        tick(k, evs, "--apply")
+        self.assertEqual(len(k.guard.calls), n)
+
+    def test_a_newer_event_for_another_head_still_moves(self):
+        old = {"head": "e" * 40, "lead": "dev-a", "opened_at": mft._iso(NOW), "closed_at": "y"}
+        k = kvl({"1": row4(rework_job=old)})
+        rc, _ = tick(k, [ev(completed_at=NOW + 50)], "--apply")
+        r = k.bucket.row("1")
+        self.assertEqual((rc, r["sub_state"], r["rework_job"]["head"], r["rework_job"]["closed_at"]), (0, "rework", HEAD, None))
+
 
 if __name__ == "__main__":
     unittest.main()
