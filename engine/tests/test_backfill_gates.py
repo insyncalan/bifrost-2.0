@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
@@ -366,16 +367,59 @@ class NoCopy(Base):
     def test_a_dry_run_says_refusals_are_only_known_on_apply(self):
         self.go([FULL()], apply=True)
         code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Reader)")], checks=[run_(9)])])
-        self.assertEqual((code, rep["not_checked"]), (0, ["NOT CHECKED: refusals are only known on --apply"]))
+        self.assertEqual((code, rep["not_checked"]), (0, [b.NOREFUSAL]))
+        self.assertEqual([x["source_id"] for x in rep["would_refused"]], ["pr:101:read:aaaaaaaa:7"])
         self.assertNotIn("dry_run", rep)
+
+    def count(self):
+        return self.con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0]
+
+    def collide(self):
+        """The read event of FULL() is already in the ledger under its id with other content (CHANGES instead of APPROVE)."""
+        jobs, _ = b.plan_for(["1500"], [pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Reader)")], checks=[run_(9)])])
+        e = [x for x in jobs[0][1] if x["event"]["type"] == "QA_CHECK_RESULT"][0]
+        self.assertEqual(ledger.submit(self.con, e, now=e["ts"])["status"], "accepted")
+
+    def test_apply_with_one_refused_envelope_writes_nothing(self):
+        self.collide()
+        n, rej = self.count(), self.con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0]
+        code, rep = self.go([FULL()], apply=True)
+        self.assertEqual((code, rep["applied"]), (1, False))
+        self.assertEqual([(x["ticket"], x["source_id"]) for x in rep["refused"]], [("1500", "pr:101:read:aaaaaaaa:7")])
+        self.assertIn("other content", rep["refused"][0]["reason"])
+        self.assertEqual((self.count(), self.con.execute("SELECT COUNT(*) FROM rejected").fetchone()[0]), (n, rej))
+        self.assertEqual(self.kinds()[6:], ["QA_CHECK_RESULT"])
+
+    def test_apply_with_a_problem_envelope_writes_nothing(self):
+        real = ledger._problem
+        n = self.count()
+        with mock.patch.object(ledger, "_problem", lambda e: "forced problem" if isinstance(e, dict) and e["event"]["type"] == "CI_RESULT" else real(e)):
+            code, rep = self.go([FULL()], apply=True)
+        self.assertEqual((code, rep["applied"], self.count()), (1, False, n))
+        self.assertEqual([(x["source_id"], x["reason"]) for x in rep["refused"]], [("pr:101:ci:9", "forced problem")])
+
+    def test_the_probe_a_new_pr_and_a_changed_pr_writes_nothing(self):
+        def p102(verdict):
+            return pr(102, head=HEAD2, merged_at="2026-11-20T11:00:00Z", comments=[cm(8, "READ 102 bbbbbbbb %s (Reader)" % verdict)], checks=[run_(10, head=HEAD2)])
+        self.assertEqual(self.go([p102("APPROVE")], apply=True)[0], 0)
+        self.assertEqual(self.count(), 9)
+        code, rep = self.go([FULL(), p102("CHANGES")], apply=True)
+        self.assertEqual((code, rep["applied"], self.count()), (1, False, 9))
+        self.assertEqual([(x["ticket"], x["source_id"]) for x in rep["refused"]], [("1500", "pr:102:read:bbbbbbbb:8")])
+
+    def test_a_duplicate_with_the_same_content_is_not_a_refusal_and_apply_still_works(self):
+        self.assertEqual(self.go([FULL()], apply=True)[0], 0)
+        n = self.count()
+        code, rep = self.go([FULL()], apply=True)
+        self.assertEqual((code, rep["applied"], rep["written"]["duplicate"], rep["written"]["accepted"], self.count()), (0, True, 3, 0, n))
 
 
 class Door(Base):
     def test_a_changed_fact_with_the_same_source_id_is_refused_not_overwritten(self):
         self.go([FULL()], apply=True)
-        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Reader)")], checks=[run_(9)])], apply=True)
+        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Hawkeye)")], checks=[run_(9)])], apply=True)
         self.assertEqual(code, 1)
-        self.assertEqual((rep["applied"], rep["written"]["rejected"]), (True, 1))
+        self.assertEqual((rep["applied"], rep["dry_run"]["rejected"]), (False, 1))
         r = json.loads(self.con.execute("SELECT body FROM event_log WHERE kind='QA_CHECK_RESULT'").fetchone()[0])
         self.assertEqual(r["result"], "pass")
 
