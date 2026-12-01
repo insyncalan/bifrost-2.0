@@ -27,3 +27,28 @@ jobs:
         working-directory: engine/xstate
       - name: Engine tests (standard library, run_tests.py)
         run: python3 engine/run_tests.py
+  scan:
+    name: Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the change (tools/ci_scan.py; a refused scan fails the job)
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # A pull request is scanned at its own head (not the synthetic merge commit), from the base branch.
+          # A push to main is scanned from the commit before the push (a first push has none: the commit before HEAD).
+          if [ "$EVENT" = "pull_request" ]; then
+            BASE="origin/$BASE_REF"; HEAD_SHA="$PR_HEAD"
+          else
+            BASE="$PUSH_BEFORE"; HEAD_SHA="HEAD"
+            case "$BASE" in ""|0000000000000000000000000000000000000000) BASE="$(git rev-parse HEAD~1)";; esac
+          fi
+          python3 tools/ci_scan.py --repo . --base "$BASE" --head "$HEAD_SHA"
