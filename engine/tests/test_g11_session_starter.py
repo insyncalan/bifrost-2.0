@@ -169,5 +169,22 @@ class Gaps(unittest.TestCase):
         self.assertNotIn("\r", f2.escalations[0][1])
 
 
+class LiveNeeds(unittest.TestCase):
+    def test_live_without_has_session_is_refused(self):
+        f = Fx()
+        kw = _kw(f)
+        del kw["has_session"]
+        kw["escalated"] = set()
+        with self.assertRaises(ss.StarterError):
+            ss.sweep([ENTER], **kw)
+        self.assertEqual(f.spawned, [])
+
+    def test_live_without_the_escalated_set_is_refused(self):
+        f = Fx()
+        with self.assertRaises(ss.StarterError):
+            ss.sweep([ENTER], **_kw(f))
+        self.assertEqual(f.spawned, [])
+
+
 if __name__ == "__main__":
     unittest.main()
