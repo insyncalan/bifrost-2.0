@@ -5,7 +5,7 @@
 
 It runs engine/tower/daily_cut.py with --min 1 (the install doc names the cron line). WITHOUT the file <STATE>/cut.apply it runs WITHOUT --apply (dry); with it, --apply (the cut itself creates the branch and the tag, the runner adds no write).
 With the file <STATE>/cut.version (one line X.Y.Z) it passes --version X.Y.Z; without it daily_cut decides. The runner never publishes, signs or tags, and never calls GitHub directly: the cut goes through daily_cut.py, the gate runs are read with the Dum-E READ op run.list.
-Gates: the Ubuntu gate is read from the jobs (run.jobs) of the newest Tests run; the macOS jobs never block. A start finds the lock held: one slot message; --check-slot: one message for a slot that never started.
+Gates: the Ubuntu gate is read from the jobs (run.jobs) of the newest Tests run; the macOS jobs never block. A start finds the lock held: one slot message (a failed send leaves no marker and is tried again); --check-slot: one message for a slot that never started.
 The printed cut text becomes the --cut file of tools/release_tick.py (default <STATE>/cut.json): {tag, ubuntu, macos, published, actor, when}. ubuntu and macos come from the runs of branch release-v<ver> (the newest run of the workflow named exactly Tests, and of the one named by --macos-workflow; with no --macos-workflow macos is "not run"):
 ubuntu is "pass", "fail" or None (not read = NOT CHECKED); macos is "pass", "fail" or "not run". The gates are read again every --poll seconds (default 300) for up to --wait seconds (default 5400) while one is not final (ubuntu not read or queued/in progress, macos queued/in progress); a gate still not final then is NOT DONE: no cut file, one alert, exit 2. A slot with nothing to cut (no user-visible item) writes {skipped: true, ...} with cut.apply. A start that finds the lock held alerts once per slot (marker <STATE>/held.<slot>) and exits 0. WITHOUT cut.apply (dry) nothing is written: the cut JSON is printed and the file that would be written is named.
 A text with NOT CHECKED, NO GREEN COMMIT, NOT DONE or REPORT ONLY, a failed run or a missing DAILY CUT line writes NO cut file (an older file is left as it is), and one message a day goes out through daily_cut.alert_jarvis.
@@ -102,25 +102,31 @@ def gate_of(runs, key, fallback, workflow=None):
 
 
 def jobs_of(reader, run_id):
-    """the jobs of one run through the Dum-E READ op run.jobs (target = the run id, payload {}; reply {"run": id, "jobs": [{id, name, status, conclusion, ...}]}), or None when not read"""
+    """the jobs of one run through the Dum-E READ op run.jobs (target = the run id, payload {}; reply {"run": id, "jobs": [{id, name, status, conclusion, ...}]}, a total_count when the reply carries one) -> (jobs, total) or (None, None) when not read"""
     try:
         d = reader.read("run.jobs", str(run_id), {})
     except Exception:  # noqa: BLE001
-        return None
+        return None, None
     jobs = d.get("jobs") if isinstance(d, dict) else None
-    return [j for j in jobs if isinstance(j, dict) and isinstance(j.get("name"), str)] if isinstance(jobs, list) else None
+    if not isinstance(jobs, list):
+        return None, None
+    total = d.get("total_count")
+    return [j for j in jobs if isinstance(j, dict) and isinstance(j.get("name"), str)], total if isinstance(total, int) and not isinstance(total, bool) else None
+
+
+NOT_RUN = ("skipped", "neutral")     # a job that did not run by design (the PR-only jobs of a dispatch run): left out of the decision
 
 
 def job_gate(jobs, prefix):
-    """-> pass (all jobs whose name starts with prefix completed success) | fail (one completed with another conclusion) | PENDING (one not completed) | None (no such job)"""
+    """-> fail (one job completed with a conclusion other than success, skipped, neutral) | PENDING (one not completed, or no job of this name ran: all skipped) | pass (at least one completed success) | None (no job of this name)"""
     mine = [j for j in jobs if j["name"].lower().startswith(prefix)]
     if not mine:
         return None
-    if any(j.get("status") == "completed" and j.get("conclusion") != "success" for j in mine):
+    if any(j.get("status") == "completed" and j.get("conclusion") not in ("success",) + NOT_RUN for j in mine):
         return "fail"
     if any(j.get("status") != "completed" for j in mine):
         return PENDING
-    return "pass"
+    return "pass" if any(j.get("conclusion") == "success" for j in mine) else PENDING
 
 
 def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None):
@@ -134,19 +140,21 @@ def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None):
     macos = gate_of(runs, MACOS_GATE, "not run", macos_workflow)
     best = newest(runs, ubuntu_workflow or UBUNTU_GATE)
     if best is not None and best.get("id") is not None:
-        jobs = jobs_of(reader, best["id"])
-        if jobs is not None:
-            ub = job_gate(jobs, "ubuntu")
-            if ub is not None:
-                ubuntu = ub                      # the Ubuntu jobs decide; a macOS job inside the run is left out
-            if macos_workflow is None:
-                mine = [j for j in jobs if j["name"].lower().startswith("macos")]
-                if mine and all(j.get("status") == "completed" and j.get("conclusion") == "success" for j in mine):
-                    macos = "pass"
-                elif any(j.get("status") == "completed" and j.get("conclusion") == "failure" for j in mine):
-                    macos = "fail"
-                else:
-                    macos = "not run"                                    # queued, running, skipped or absent: never blocks
+        # the run has an id: the jobs decide, never the run-level conclusion (a macOS job inside the run moves it). Jobs not read, empty or partial = not final.
+        jobs, total = jobs_of(reader, best["id"])
+        if not jobs:
+            return {"ubuntu": PENDING, "macos": macos if macos_workflow else "not run"}
+        ub = job_gate(jobs, "ubuntu")
+        partial = total is not None and len(jobs) < total
+        ubuntu = PENDING if ub is None or (ub == "pass" and partial) else ub
+        if macos_workflow is None:
+            mine = [j for j in jobs if j["name"].lower().startswith("macos")]
+            if mine and all(j.get("status") == "completed" and j.get("conclusion") == "success" for j in mine):
+                macos = "pass"
+            elif any(j.get("status") == "completed" and j.get("conclusion") == "failure" for j in mine):
+                macos = "fail"
+            else:
+                macos = "not run"                                    # queued, running, skipped or absent: never blocks
     return {"ubuntu": ubuntu, "macos": macos}
 
 
@@ -200,6 +208,18 @@ def slot_of(when):
     return "%s-%s" % (w.date().isoformat(), "00" if w.hour < 12 else "12")
 
 
+SENT = ("sent", "duplicate", "ok")
+
+
+def alert_result(call):
+    """-> sent | duplicate | ok, or 'failed (...) (will retry)' for any other status or an exception"""
+    try:
+        st = (call() or {}).get("status", "sent")
+    except Exception as e:  # noqa: BLE001
+        return "failed (%s) (will retry)" % type(e).__name__
+    return st if st in SENT else "failed (status %s) (will retry)" % st
+
+
 def slot_alert_default(why, slot, kind):
     """a slot alert has its own ticket and key (cut-slot-<kind>:<slot>): it never uses the day's one 'did not make a cut' message"""
     return daily_cut.alert_jarvis(why, ticket="cut-slot-" + kind, key="cut-slot-%s:%s" % (kind, slot))
@@ -210,12 +230,10 @@ def alert_once_per_slot(state, slot, kind, why, slot_alert=None):
     marker = os.path.join(state, "%s.%s" % (kind, slot))
     if os.path.exists(marker):
         return "already sent for slot " + slot
-    try:
-        res = (slot_alert or slot_alert_default)(why, slot, kind).get("status", "sent")
-    except Exception as e:  # noqa: BLE001
-        return "failed (%s)" % type(e).__name__
-    with open(marker, "w") as f:
-        f.write(why)
+    res = alert_result(lambda: (slot_alert or slot_alert_default)(why, slot, kind))
+    if res in SENT:
+        with open(marker, "w") as f:                     # the marker only after a sent or duplicate result: a failed send is tried again by the next run or check
+            f.write(why)
     return res
 
 
@@ -339,10 +357,7 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
             would = json.dumps(skip, sort_keys=True)
     alerted = "no"
     if why is not None:
-        try:
-            alerted = (alert or daily_cut.alert_jarvis)("the daily cut did not make a cut: " + why).get("status", "sent")
-        except Exception as e:  # noqa: BLE001
-            alerted = "failed (%s)" % type(e).__name__
+        alerted = alert_result(lambda: (alert or daily_cut.alert_jarvis)("the daily cut did not make a cut: " + why))
     out("CUT RUN %s: %s; state=%s; cut_file=%s; alert=%s%s" % ("apply" if "--apply" in cmd else "dry", " ".join(cmd[2:]), state,
                                                               cut_file if wrote else "none", alerted, "; " + why if why else "") + ("; " + macos_note if macos_note else ""))
     if would:

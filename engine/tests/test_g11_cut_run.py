@@ -56,6 +56,29 @@ class SeqReader:
         return {"runs": self.seq[min(len(self.calls) - 1, len(self.seq) - 1)]}
 
 
+def job(name, status="completed", conclusion="success"):
+    return {"id": 1, "name": name, "status": status, "conclusion": conclusion}
+
+
+class JobsReader:
+    """run.list answers one Tests run with an id; run.jobs answers the given reply (the real shape {run, jobs}), or fails"""
+    def __init__(self, jobs=None, fail=False, total=None, status="in_progress"):
+        self.jobs, self.fail, self.total, self.status, self.calls = jobs, fail, total, status, []
+
+    def read(self, op, target, payload):
+        self.calls.append(op)
+        if op == "run.list":
+            r = wf("Tests", status=self.status, conclusion="success" if self.status == "completed" else None)
+            r["id"] = 777
+            return {"runs": [r]}
+        if self.fail:
+            raise daily_cut.ReadFailed(op, {"status": "error"})
+        d = {"run": 777, "jobs": self.jobs}
+        if self.total is not None:
+            d["total_count"] = self.total
+        return d
+
+
 class Reader:
     """a Dum-E reader that answers run.list from a list of runs, or fails"""
     def __init__(self, runs=None, fail=False):
@@ -467,6 +490,86 @@ class Runner(unittest.TestCase):
         self.assertEqual(o, ["10 8,20 * * * python3 /r/tools/cut_run.py --check-slot >> /l/cut.out 2>&1"])
         with open(DOC) as f:
             self.assertIn(o[0].replace("/r", "<REPO>").replace("/l", "<LOGS>"), f.read())
+
+    def test_a_skipped_ubuntu_job_is_not_a_failure(self):
+        # a dispatch run skips the PR-only jobs: they are left out, the green shards decide
+        g = cut_run.read_gates(JobsReader([job("ubuntu-24.04 shard 1"), job("ubuntu-24.04 · named tests", conclusion="skipped"), job("ubuntu-24.04 · compile", conclusion="skipped"),
+                                           job("macos-14", conclusion="skipped")]), "v1.3.5")
+        self.assertEqual(g, {"ubuntu": "pass", "macos": "not run"})
+        g = cut_run.read_gates(JobsReader([job("ubuntu-24.04 shard 1"), job("ubuntu-24.04 shard 2", conclusion="neutral")], status="completed"), "v1.3.5")
+        self.assertEqual(g["ubuntu"], "pass")
+        for bad in ("failure", "cancelled", "timed_out", "action_required"):
+            g = cut_run.read_gates(JobsReader([job("ubuntu-24.04 shard 1"), job("ubuntu-24.04 shard 2", conclusion=bad)]), "v1.3.5")
+            self.assertEqual(g["ubuntu"], "fail", bad)
+
+    def test_all_ubuntu_jobs_skipped_is_not_final_not_fail(self):
+        r = JobsReader([job("ubuntu-24.04 named", conclusion="skipped"), job("macos-14")], status="completed")
+        self.assertEqual(cut_run.read_gates(r, "v1.3.5")["ubuntu"], cut_run.PENDING)
+        self.touch("cut.apply")
+        rc, _, alerts = self.go(reader=JobsReader([job("ubuntu-24.04 named", conclusion="skipped")]), extra=("--poll", "100", "--wait", "200"))
+        self.assertEqual(rc, 2)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json")))
+        self.assertIn("NOT DONE", alerts[0])
+
+    def test_a_failed_jobs_read_is_not_final_never_the_run_level_pass(self):
+        for status in ("in_progress", "completed"):                           # a completed green run too: its jobs were not read
+            g = cut_run.read_gates(JobsReader(fail=True, status=status), "v1.3.5")
+            self.assertEqual(g["ubuntu"], cut_run.PENDING, status)
+        self.touch("cut.apply")
+        rc, _, alerts = self.go(reader=JobsReader(fail=True, status="completed"), extra=("--poll", "100", "--wait", "200"))
+        self.assertEqual((rc, os.path.exists(os.path.join(self.state, "cut.json"))), (2, False))
+        self.assertGreater(len(self.clock.sleeps), 0)                         # it kept reading until the wait ended
+
+    def test_an_empty_or_partial_jobs_list_is_not_final(self):
+        self.assertEqual(cut_run.read_gates(JobsReader([]), "v1.3.5")["ubuntu"], cut_run.PENDING)
+        self.assertEqual(cut_run.read_gates(JobsReader(None), "v1.3.5")["ubuntu"], cut_run.PENDING)
+        part = JobsReader([job("ubuntu-24.04 shard 1")], total=4)             # fewer jobs than the run reports
+        self.assertEqual(cut_run.read_gates(part, "v1.3.5")["ubuntu"], cut_run.PENDING)
+        full = JobsReader([job("ubuntu-24.04 shard 1")], total=1)
+        self.assertEqual(cut_run.read_gates(full, "v1.3.5")["ubuntu"], "pass")
+        self.assertEqual(cut_run.read_gates(JobsReader([job("ubuntu-1"), job("ubuntu-2", "in_progress", None)]), "v1.3.5")["ubuntu"], cut_run.PENDING)
+
+    def test_a_macos_only_failure_never_fails_the_ubuntu_gate(self):
+        for status in ("in_progress", "completed"):
+            g = cut_run.read_gates(JobsReader([job("ubuntu-24.04 shard 1"), job("macos-14", conclusion="failure")], status=status), "v1.3.5")
+            self.assertEqual(g, {"ubuntu": "pass", "macos": "fail"}, status)
+
+    def test_a_failed_slot_alert_writes_no_marker_and_is_retried(self):
+        marker = os.path.join(self.state, "held.2026-12-02-00")
+        for answer in ({"status": "failed"}, {"status": "invalid"}, RuntimeError("down")):
+            def bad(why, slot, kind, a=answer):
+                if isinstance(a, Exception):
+                    raise a
+                return a
+            res = cut_run.alert_once_per_slot(self.state, "2026-12-02-00", "held", "w", bad)
+            self.assertIn("will retry", res)
+            self.assertFalse(os.path.exists(marker), str(answer))
+        # the next run tries again and the marker follows only the good answer
+        self.assertEqual(cut_run.alert_once_per_slot(self.state, "2026-12-02-00", "held", "w", self.slot_alert), "sent")
+        self.assertTrue(os.path.exists(marker))
+        # the check and the run line say it too
+        first = cut_run.take_lock(self.state)
+        self.addCleanup(first.close)
+        os.remove(marker)
+        cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), reader=Reader(), now=NOW, out=self.lines.append, slot_alert=lambda w, s, k: {"status": "failed"})
+        self.assertIn("(will retry)", self.lines[-1])
+        self.assertFalse(os.path.exists(marker))
+        empty = tempfile.mkdtemp(dir=self.state)
+        cut_run.main(["--check-slot", "--state", empty], now=NOW.replace(minute=10), out=self.lines.append, slot_alert=lambda w, s, k: {"status": "failed"})
+        self.assertFalse(os.path.exists(os.path.join(empty, "missed.2026-12-02-00")))
+        # a failed NOT DONE alert prints the same
+        self.go(rc=3, text="Traceback", alert=lambda why: {"status": "failed"})
+        self.assertIn("alert=failed (status failed) (will retry)", self.lines[-2])
+
+    def test_a_sent_slot_alert_writes_the_marker_once(self):
+        for status in ("sent", "duplicate"):
+            d = tempfile.mkdtemp(dir=self.state)
+            seen = []
+            fn = lambda w, s, k, st=status: seen.append(k) or {"status": st}
+            self.assertEqual(cut_run.alert_once_per_slot(d, "2026-12-02-12", "missed", "w", fn), status)
+            self.assertTrue(os.path.exists(os.path.join(d, "missed.2026-12-02-12")))
+            self.assertEqual(cut_run.alert_once_per_slot(d, "2026-12-02-12", "missed", "w", fn), "already sent for slot 2026-12-02-12")
+            self.assertEqual(seen, ["missed"])
 
     def test_a_tests_run_going_on_a_release_branch_with_a_queued_macos_job_is_not_done(self):
         self.touch("cut.apply")
