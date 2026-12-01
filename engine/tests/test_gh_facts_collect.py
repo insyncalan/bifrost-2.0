@@ -369,7 +369,7 @@ class RepoOption(unittest.TestCase):
         import contextlib
         import io
         msg = "NOT CHECKED: --repo must be a repo name such as code or insyncalan/bifrost-2.0"
-        for bad in ("-x", "a b", "a;b", "../x", "", "--repo", "a..b", "a/b/c", "$(x)", "a\nb", "/x"):
+        for bad in ("-x", "a b", "a;b", "../x", "", "--repo", "a..b", "a/b/c", "$(x)", "a\nb", "/x", "code\n", "a/b\n", "./x", ".", "a/-b", "a/.", "x" * 101):
             err = io.StringIO()
             with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
                 c.main(["--prs", "7", "--out-dir", self.d, "--repo=" + bad], client=Fake(), rows=lambda: ROWS)

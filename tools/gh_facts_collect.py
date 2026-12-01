@@ -70,7 +70,7 @@ class _Parser(argparse.ArgumentParser):
 
 def repo_arg(v):
     """argparse type: a plain repo name only (code, or owner/name); anything else is refused with exit 2."""
-    if not REPO_RE.match(v) or v.startswith("-") or ".." in v:
+    if len(v) > 100 or not REPO_RE.fullmatch(v) or ".." in v or any(x.startswith("-") or x == "." for x in v.split("/")):
         raise argparse.ArgumentTypeError(REPO_MSG)
     return v
 
