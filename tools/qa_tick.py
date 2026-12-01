@@ -74,6 +74,15 @@ def apply_run(kvl, rows, facts, state, now, failed=()):
         raise ValueError("not checked: the facts file must be an object of ticket -> facts (an object)")
     tickets, nc = _tickets(rows)
     nc = list(failed) + nc
+    held = {}
+    for t in tickets:                                                  # the RAW lines of the facts, before qa_order keeps one a check: a bad-time fail dropped there never reaches qa_patch
+        a = (facts.get(t) or {}).get("apply")
+        bad = qa_record.unreadable_times(a.get("lines"), a.get("head"), a.get("need")) if isinstance(a, dict) else []
+        if bad:
+            held[t] = bad
+    for t, bad in held.items():
+        nc.append("NOT CHECKED: ticket %s: no readable finished_at on a line of %s in the facts: no verdict, nothing moved" % (t, ", ".join(bad)))
+    tickets = {t: v for t, v in tickets.items() if t not in held}     # that ticket is not run at all: zero writes; the others go on
     outcomes = []
     def server_run_of(t):
         a = (facts.get(t) or {}).get("apply")

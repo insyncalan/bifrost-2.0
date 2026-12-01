@@ -484,6 +484,33 @@ class Cli(unittest.TestCase):
         last = out.strip().splitlines()[-1]
         self.assertTrue(last.startswith("NOT CHECKED: state file not written: PermissionError: the keys of the writes just made are ['"), last)
 
+    def test_raw_bad_time_line_of_a_needed_check_is_not_checked_exit_2_zero_writes(self):    # read at b90f4455: scope pass run 1 + newer scope fail run 2 with a bad time
+        for v in ("garbage", None):
+            k = fk.kvl({"1": row(), "2": row()})
+            if os.path.exists(self.state):
+                os.remove(self.state)                                                          # a fresh state a round
+            lines = ALL3 + [dict(ln("scope", "fail", run_id=2), finished_at=v)]
+            code, out, _ = self.main(k, {"1": facts(lines=lines), "2": facts()}, "--apply", "--state", self.state)
+            self.assertEqual((code, k.bucket.updates), (2, ["2"]), v)                         # ticket 1: zero writes; ticket 2 still written
+            self.assertEqual(k.bucket.row("1"), row(), v)
+            self.assertIn("NOT CHECKED: ticket 1: no readable finished_at on a line of scope in the facts: no verdict, nothing moved", out)
+            self.assertEqual(k.bucket.row("2")["qa_events"][0]["type"], "QA_PASSED")
+            self.assertEqual([x.split("|")[0] for x in json.loads(Path(self.state).read_text())["apply_done"]], ["2"])
+
+    def test_a_pass_only_with_readable_times_still_passes_and_an_unneeded_bad_line_is_ignored(self):
+        k = fk.kvl({"1": row(), "2": row()})
+        extra = [dict(ln("read", run_id=4), finished_at="garbage"), dict(ln("by_eye", run_id=4), finished_at=None), dict(ln("scope", head=H2, run_id=7), finished_at="garbage")]
+        code, out, _ = self.main(k, {"1": facts(), "2": facts(lines=ALL3 + extra)}, "--apply", "--state", self.state)
+        self.assertEqual((code, sorted(k.bucket.updates)), (0, ["1", "2"]))
+        self.assertEqual([k.bucket.row(t)["qa_events"][0]["type"] for t in "12"], ["QA_PASSED", "QA_PASSED"])
+
+    def test_a_server_fail_or_a_needed_read_with_a_bad_time_is_not_checked(self):
+        for extra, need, word in ((ln("server", "fail", finished_at="garbage"), NEED, "server"), (dict(ln("read"), finished_at=None), dict(NEED, read=True), "read")):
+            k = fk.kvl({"1": row()})
+            code, out, _ = self.main(k, {"1": facts(lines=ALL3 + [extra], need=need)}, "--apply", "--state", self.state)
+            self.assertEqual((code, k.bucket.updates), (2, []), word)
+            self.assertIn("no readable finished_at on a line of %s in the facts" % word, out)
+
     def test_no_secret_or_env_is_printed(self):
         k = fk.kvl({"1": row()})
         with mock.patch.dict(os.environ, {"NATS_URL": "nats://secret-host:1"}):

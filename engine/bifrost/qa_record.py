@@ -59,6 +59,14 @@ def _unreadable_winners(bodies, need):
     return sorted(out)
 
 
+def unreadable_times(lines, head, need):
+    """-> sorted checks with a RAW facts line of `head` whose finished_at is not readable (see _readable_at). Looks at the lines BEFORE qa_order.build_order keeps one a check, so a bad-time fail that build_order dropped is still seen. Checks looked at: test_honesty, scope, ci, every check `need` (with extra_files, as qa_results.need_with_extras) requires, and a `server` line that failed. A line of another head, a non-object and a check that is not needed are ignored."""
+    ls = [x for x in lines if isinstance(x, dict) and x.get("head") == head] if isinstance(lines, list) else []
+    nx = qa_results.need_with_extras(need if isinstance(need, dict) else {}, ls)
+    must = {"test_honesty", "scope", "ci"} | {c for c, v in nx.items() if v is True}
+    return sorted({x.get("check") for x in ls if not _readable_at(x.get("finished_at")) and (x.get("check") in must or (x.get("check") == "server" and x.get("result") == "fail"))})
+
+
 def server_run_id(lines, head):
     """The run_id of the newest `server` line of `head` in the facts lines (qa._when order, as qa.latest), or None. A bool or empty id is none."""
     srv = [x for x in lines if isinstance(x, dict) and x.get("check") == "server" and x.get("head") == head]
