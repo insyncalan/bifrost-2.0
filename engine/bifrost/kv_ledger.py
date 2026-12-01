@@ -22,7 +22,7 @@ MERGE_NAMES = {"merged": 7, "released": 8}
 NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # the CLI --kv message of the tools that take a KVLedger from a function parameter only
 SUB_STATES = ("qa", "ready_to_merge", "rework")
 STEP_SUB = {"3": "qa", "4": "ready_to_merge", "4R": "rework"}      # engine steps that live in KV 3..6 as a sub_state
-STAGE_NAMES_KV = {0: "Ticket review", 1: "Not started", 2: "Building", 3: "PR open", 4: "In reads", 5: "Reads passed", 6: "Merge ready", 7: "Merged", 8: "Released"}
+STAGE_NAMES_KV = {0: "Ticket review", 1: "Not started", 2: "Building", 3: "PR open", 4: "In reads", 5: "Reads passed", 6: "Merge ready", 7: "Merged", 8: "Released"}      # the old board names, read on purpose: the KV ledger still stores the old stage numbers 0..8 (Merged 7, Released 8) while the engine numbers are 5 and 6; this table names the KV numbers; moving the KV numbers is a separate design row, not built
 
 
 def engine_view(row):
