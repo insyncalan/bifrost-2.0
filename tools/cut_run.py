@@ -523,4 +523,6 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import os  # noqa: E402
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("cut_run", main, os.environ.get("BIFROST_HEARTBEATS")))
