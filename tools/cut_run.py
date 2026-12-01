@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 import time
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.join(HERE, "..", "engine")
@@ -142,13 +143,28 @@ def shards_missing(jobs):
     return any(i not in seen for (_, n), seen in groups.items() for i in range(1, n + 1))
 
 
-def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None):
-    """-> {ubuntu, macos}: the runs of branch release-<tag> through the Dum-E READ op run.list. A read that fails is ubuntu None (NOT CHECKED) and macos "not run". A run not completed is PENDING."""
+def sha_of(text):
+    """the commit the cut is made on, from the DAILY CUT text ("... and tag v1.3.5-rc1 on deadbeef"), or None"""
+    m = re.search(r"\btag \S+ on ([0-9a-f]{7,40})\b", text or "")
+    return m.group(1) if m else None
+
+
+def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None, sha=False):
+    """-> {ubuntu, macos}: the runs of branch release-<tag> through the Dum-E READ op run.list. A read that fails is ubuntu None (NOT CHECKED) and macos "not run". A run not completed is PENDING.
+    sha (a str) = the cut commit: only a run whose head_sha starts with it counts (a run of another commit, or with no head_sha, is never a pass: not final); sha None = the cut commit is not known: ubuntu None (NOT CHECKED); sha False = no commit check (direct calls)"""
+    if sha is None:
+        return {"ubuntu": None, "macos": "not run"}
     try:
         d = reader.read("run.list", "", {"branch": "release-" + tag, "per_page": 100})
     except Exception:  # noqa: BLE001  (a gate that cannot be read is never a pass)
         return {"ubuntu": None, "macos": "not run"}
     runs = d.get("runs") if isinstance(d, dict) else None
+    other = None
+    if sha is not False:
+        other = newest(runs, ubuntu_workflow or UBUNTU_GATE)
+        runs = [r for r in runs if isinstance(r, dict) and isinstance(r.get("head_sha"), str) and r["head_sha"].lower().startswith(sha.lower())] if isinstance(runs, list) else []
+        if other is not None and newest(runs, ubuntu_workflow or UBUNTU_GATE) is None:
+            return {"ubuntu": PENDING, "macos": gate_of(runs, MACOS_GATE, "not run", macos_workflow)}
     ubuntu = gate_of(runs, UBUNTU_GATE, None, ubuntu_workflow)
     macos = gate_of(runs, MACOS_GATE, "not run", macos_workflow)
     best = newest(runs, ubuntu_workflow or UBUNTU_GATE)
@@ -181,13 +197,18 @@ def settled(gates):
     return final(gates) and gates["macos"] != PENDING
 
 
-def wait_gates(reader, tag, poll, wait, sleep, clock, ubuntu_workflow=None, macos_workflow=None):
-    """read the gates until they are final or `wait` seconds are used up -> (gates, reads)"""
+def wait_gates(reader, tag, poll, wait, sleep, clock, ubuntu_workflow=None, macos_workflow=None, sha=False):
+    """read the gates until they are final or `wait` seconds are used up -> (gates, reads). An Ubuntu pass once proved is kept: a later read that fails or is not final never drops it, and then only the macOS side keeps its last value and keeps waiting"""
     end = clock() + wait
     reads = 0
+    proven = None
     while True:
-        gates = read_gates(reader, tag, ubuntu_workflow, macos_workflow)
+        gates = read_gates(reader, tag, ubuntu_workflow, macos_workflow, sha)
         reads += 1
+        if proven is not None and gates["ubuntu"] not in ("pass", "fail"):
+            gates = {"ubuntu": "pass", "macos": proven["macos"]}
+        if gates["ubuntu"] == "pass":
+            proven = gates
         if settled(gates) or clock() + poll > end:
             return gates, reads
         sleep(poll)
@@ -205,9 +226,20 @@ def take_lock(state):
     return f
 
 
+def check_cron_line(repo, logs):
+    """the second cron line: ten minutes after each start it checks that the slot started (no flock: it takes no lock)"""
+    return "10 8,20 * * * python3 %s/tools/cut_run.py --check-slot >> %s/cut.out 2>&1" % (repo, logs)
+
+
 def cron_line(repo, state, logs):
     """the one cron line: 08:00 and 20:00 UTC = 12:00 and 00:00 Dubai; python3 is explicit so a lost mode bit cannot break it. NO flock in the line: cut_run.py takes <STATE>/daily_cut.lock itself, a second flock on the same file would always find it held"""
     return "0 8,20 * * * python3 %s/tools/cut_run.py --min 1 >> %s/cut.out 2>&1" % (repo, logs)
+
+
+def slot_of(when):
+    """the start slot of a time in Dubai: <date>-00 or <date>-12"""
+    w = when.astimezone(DUBAI)
+    return "%s-%s" % (w.date().isoformat(), "00" if w.hour < 12 else "12")
 
 
 SENT = ("sent", "duplicate", "ok")
@@ -222,6 +254,146 @@ def alert_result(call):
     return st if st in SENT else "failed (status %s) (will retry)" % st
 
 
+def slot_alert_default(why, slot, kind):
+    """a slot alert has its own ticket and key (cut-slot-<kind>:<slot>): it never uses the day's one 'did not make a cut' message"""
+    return daily_cut.alert_jarvis(why, ticket="cut-slot-" + kind, key="cut-slot-%s:%s" % (kind, slot))
+
+
+CLAIM_STALE = 600     # seconds: a claim older than this belongs to a sender that died mid-send and is taken over
+
+
+def claim_send(path):
+    """claim the right to send one alert: an atomic create (O_EXCL) of `path`; -> True when this caller won, False when another sender holds a fresh claim"""
+    for _ in range(2):
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            return True
+        except FileExistsError:
+            try:
+                if time.time() - os.stat(path).st_mtime < CLAIM_STALE:
+                    return False
+                os.remove(path)                          # a sender that died mid-send
+            except OSError:
+                pass
+    return False
+
+
+def settled_res(res):
+    """a result after which nothing is left to send: sent, duplicate, ok, or a marker already there"""
+    return res in SENT or res.startswith("already sent")
+
+
+def alert_once_per_slot(state, slot, kind, why, slot_alert=None, call=None):
+    """-> the alert result text: one alert per slot and kind (a marker file <STATE>/<kind>.<slot>), a rerun of the same slot sends none. The send is claimed first (<kind>.<slot>.claim, O_EXCL): a start and a check that meet send it once, the other one returns 'being sent'"""
+    marker = os.path.join(state, "%s.%s" % (kind, slot))
+    if os.path.exists(marker):
+        return "already sent for slot " + slot
+    claim = marker + ".claim"
+    if not claim_send(claim):
+        return "being sent by another start or check for slot " + slot
+    try:
+        if os.path.exists(marker):
+            return "already sent for slot " + slot
+        res = alert_result(call or (lambda: (slot_alert or slot_alert_default)(why, slot, kind)))
+        if res in SENT:
+            with open(marker, "w") as f:                 # the marker only after a sent or duplicate result: a failed send is tried again by the next run or check
+                f.write(why)
+        return res
+    finally:
+        try:
+            os.remove(claim)
+        except OSError:
+            pass
+
+
+def slot_of_text(when_iso):
+    try:
+        return slot_of(datetime.datetime.fromisoformat(when_iso))
+    except (TypeError, ValueError):
+        return None
+
+
+def slot_started(state, slot, cut_when):
+    return any(os.path.exists(os.path.join(state, "%s.%s" % (k, slot))) for k in ("started", "held", "done")) or slot_of_text(cut_when) == slot
+
+
+def cause_of(why):
+    return "%08x" % zlib.crc32(why.encode())
+
+
+def retry_pending(state, slot_alert=None, out=print):
+    """every failed cut alert still pending (file cutpending.<slot>.<cause>) is sent again, once: its own key per slot and cause; the marker cutfail-<cause>.<slot> is written only after a sent or duplicate result, then the pending file goes"""
+    for name in sorted(os.listdir(state)):
+        parts = name.split(".")
+        if len(parts) != 3 or parts[0] != "cutpending":
+            continue
+        path = os.path.join(state, name)
+        try:
+            with open(path) as f:
+                why = f.read()
+        except OSError:
+            continue
+        res = alert_once_per_slot(state, parts[1], "held" if parts[2] == "held" else "cutfail-" + parts[2], why, slot_alert)
+        out("CUT ALERT retry for slot %s: %s" % (parts[1], res))
+        if settled_res(res):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
+def pid_alive(text):
+    """True when `text` (the content of started.<slot>) is the pid of a live process; anything else is not a live run"""
+    try:
+        os.kill(int(text), 0)
+    except PermissionError:
+        return True
+    except (TypeError, ValueError, OSError):
+        return False
+    return True
+
+
+def check_slot(state, now, slot_alert=None, out=print, cut_file=None):
+    """a small check a few minutes after each start: the slot has run when <STATE>/done.<slot> (the run finished) or held.<slot> exists, or the cut file's `when` is in the slot; otherwise one alert for the slot. A slot with started.<slot> but no done.<slot> and no cut file `when` in it, while NO run holds the lock, is a killed run: one alert (marker killed.<slot>, a failed send is sent again by every later check). A missed-slot alert whose send failed (file missed-failed.<slot>) is sent again by every later check until a send works. A failed cut alert (cutpending.*) is sent again too -> 0"""
+    slot = slot_of(now)
+    cut_when = None
+    try:
+        with open(cut_file or os.path.join(state, "cut.json")) as f:
+            cut_when = json.load(f).get("when")
+    except (OSError, ValueError, AttributeError):
+        pass
+    retry_pending(state, slot_alert, out)
+    for name in sorted(os.listdir(state)):                                  # a start without a result whose own process is gone is a killed run, whatever a later run holds
+        if not name.startswith("started."):
+            continue
+        old = name[len("started."):]
+        if os.path.exists(os.path.join(state, "done." + old)) or os.path.exists(os.path.join(state, "killed." + old)) or pid_alive(read_line(os.path.join(state, name))):
+            continue
+        res = alert_once_per_slot(state, old, "killed", "the cut slot %s started but never finished: no end marker of that run, and the process of that run (the pid in started.%s) is gone (a killed run?)" % (old, old), slot_alert)
+        out("CUT SLOT %s: STARTED, NEVER FINISHED; alert=%s" % (old, res))
+    for name in sorted(os.listdir(state)):                                  # every earlier failed slot is retried on every check until a send works
+        if not name.startswith("missed-failed.") or name == "missed-failed." + slot:
+            continue
+        old = name[len("missed-failed."):]
+        failed = os.path.join(state, name)
+        if os.path.exists(os.path.join(state, "missed." + old)) or slot_started(state, old, None):
+            os.remove(failed)
+            continue
+        res = alert_once_per_slot(state, old, "missed", "the cut slot %s never started: no run line, no cut file, no held marker" % old, slot_alert)
+        out("CUT SLOT %s: NEVER STARTED; alert=%s (sent again)" % (old, res))
+        if res in SENT:
+            os.remove(failed)
+    if slot_started(state, slot, cut_when):
+        out("CUT SLOT %s: started" % slot)
+        return 0
+    res = alert_once_per_slot(state, slot, "missed", "the cut slot %s never started: no run line, no cut file, no held marker" % slot, slot_alert)
+    if not settled_res(res) and not res.startswith("being sent"):
+        with open(os.path.join(state, "missed-failed." + slot), "w") as f:
+            f.write(res)
+    out("CUT SLOT %s: NEVER STARTED; alert=%s" % (slot, res))
+    return 0
+
+
 def write_cut(path, cut):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
@@ -229,7 +401,7 @@ def write_cut(path, cut):
     os.replace(tmp, path)
 
 
-def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, sleep=None, clock=None):
+def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, sleep=None, clock=None, slot_alert=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--min", type=int, default=1)
     ap.add_argument("--state", default=daily_cut.STATE, help="the state folder (cut.apply, cut.version, cut.json); daily_cut keeps its own files in the same folder")
@@ -239,16 +411,37 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     ap.add_argument("--poll", type=int, default=POLL, help="seconds between two reads of the gates")
     ap.add_argument("--wait", type=int, default=WAIT, help="seconds to wait for the gates to be final")
     ap.add_argument("--print-cron", action="store_true", help="print the cron line and exit")
+    ap.add_argument("--print-check-cron", action="store_true", help="print the slot-check cron line and exit")
+    ap.add_argument("--check-slot", action="store_true", help="check that this slot started; one alert for the slot if not")
     ap.add_argument("--repo", default=os.path.abspath(os.path.join(HERE, "..")))
     ap.add_argument("--logs", help="the log folder of the cron line (default the state folder)")
     a = ap.parse_args(argv)
     if a.print_cron:
         out(cron_line(a.repo, a.state, a.logs or a.state))
         return 0
-    lock = take_lock(a.state)
-    if lock is None:
-        out("CUT RUN held: another cut start holds %s; nothing read, nothing written" % os.path.join(a.state, LOCK_NAME))
+    if a.print_check_cron:
+        out(check_cron_line(a.repo, a.logs or a.state))
         return 0
+    if a.check_slot:
+        return check_slot(a.state, now or datetime.datetime.now(DUBAI), slot_alert, out, a.out)
+    lock = take_lock(a.state)
+    slot = slot_of(now or datetime.datetime.now(DUBAI))
+    if lock is None:
+        retry_pending(a.state, slot_alert, out)
+        res = alert_once_per_slot(a.state, slot, "held", "a second start found the cut lock %s held (a cut is running; this is not a failed cut)" % os.path.join(a.state, LOCK_NAME), slot_alert)
+        if not settled_res(res) and not res.startswith("being sent"):
+            with open(os.path.join(a.state, "cutpending.%s.held" % slot), "w") as f:      # kept until a send works: every later start and check sends it again
+                f.write("a second start found the cut lock %s held (a cut is running; this is not a failed cut)" % os.path.join(a.state, LOCK_NAME))
+        out("CUT RUN held: another cut start holds %s; nothing read, nothing written; alert=%s" % (os.path.join(a.state, LOCK_NAME), res))
+        return 0
+    for old in ("done.", "killed."):                                        # a rerun of a slot is a new run: the old run's end marker must not hide it
+        try:
+            os.remove(os.path.join(a.state, old + slot))
+        except OSError:
+            pass
+    with open(os.path.join(a.state, "started." + slot), "w") as f:
+        f.write(str(os.getpid()))                                           # the pid of this run: the check asks whether it is still alive
+    retry_pending(a.state, slot_alert, out)
     cmd = command(a.state, a.min)
     code, text_out = (run or run_cut)(cmd)
     text = cut_text(text_out)
@@ -275,13 +468,13 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         reads = 1
         if apply_:
             gates, reads = wait_gates(reader or daily_cut.DumeReader(), got["cut"]["tag"], a.poll, a.wait, sleep or time.sleep, clock or time.monotonic,
-                                      a.ubuntu_workflow, a.macos_workflow)
+                                      a.ubuntu_workflow, a.macos_workflow, sha_of(text))
         else:
-            gates = read_gates(reader or daily_cut.DumeReader(), got["cut"]["tag"], a.ubuntu_workflow, a.macos_workflow)
+            gates = read_gates(reader or daily_cut.DumeReader(), got["cut"]["tag"], a.ubuntu_workflow, a.macos_workflow, sha_of(text))
         if apply_ and not final(gates):
             why = "NOT DONE: the gates are not final after %s reads and %s seconds (ubuntu=%s, macos=%s): NOT CHECKED, no cut file" % (reads, a.wait, gates["ubuntu"], gates["macos"])
             if gates["ubuntu"] == PENDING:
-                why += "; NOT CHECKED: the Ubuntu jobs of the Tests run could not be read as final through run.jobs (read failed, no job named ubuntu, or one still going)"
+                why += "; NOT CHECKED: the Ubuntu jobs of the Tests run could not be read as final through run.jobs (read failed, no job named ubuntu, or one still going), or no run of the cut commit was read"
             state, code2 = "not_checked", 2
         else:
             if gates["macos"] == PENDING:
@@ -307,13 +500,25 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
             would = json.dumps(skip, sort_keys=True)
     alerted = "no"
     if why is not None:
-        alerted = alert_result(lambda: (alert or daily_cut.alert_jarvis)("the daily cut did not make a cut: " + why))
+        reason = "the daily cut did not make a cut: " + why
+        cause = cause_of(reason)
+        pend = os.path.join(a.state, "cutpending.%s.%s" % (slot, cause))
+        with open(pend, "w") as f:                                          # kept until a send works: the next start or check sends it again
+            f.write(reason)
+        alerted = alert_once_per_slot(a.state, slot, "cutfail-" + cause, reason, call=lambda: (alert or daily_cut.alert_jarvis)(reason))
+        if settled_res(alerted):
+            try:
+                os.remove(pend)
+            except OSError:
+                pass
     out("CUT RUN %s: %s; state=%s; cut_file=%s; alert=%s%s" % ("apply" if "--apply" in cmd else "dry", " ".join(cmd[2:]), state,
                                                               cut_file if wrote else "none", alerted, "; " + why if why else "") + ("; " + macos_note if macos_note else ""))
     if would:
         out("WOULD WRITE %s (dry run, nothing written): %s" % (cut_file, would))
     if text:
         out(text)
+    with open(os.path.join(a.state, "done." + slot), "w") as f:              # the run reached its end: a start without this file is a killed run
+        f.write("done")
     return code2 or (1 if why is not None else 0)
 
 
