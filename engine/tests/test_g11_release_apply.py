@@ -627,6 +627,66 @@ class Decides(Base):
         self.apply()
         self.assertEqual(self.publish_lines(), 1)
 
+    def lose_reply(self):
+        """guard.write applies the move, then the reply is lost"""
+        real = self.guard.write
+
+        async def write(b, key, new, **kw):
+            await real(b, key, new, **kw)
+            raise TimeoutError("reply lost")
+        self.guard.write = write
+
+    def test_a_move_applied_then_a_lost_reply_still_sends_the_publish(self):
+        self.kvl({"1": row(7)})
+        self.lose_reply()
+        rc, out, err = self.apply()
+        self.assertEqual(self.stages(), {"1": 8})
+        self.assertEqual(self.publish_lines(), 1)
+        self.assertEqual(len(self.requests()), 3)
+        with open(self.state) as f:
+            st = json.load(f)
+        self.assertEqual(st["released_tags"], {TAG: ["1"]})
+        self.assertIn(["1", TAG, "applied, reply lost"], st["moved"])
+        self.reopen()
+        self.apply()
+        self.assertEqual(self.publish_lines(), 1)
+
+    def test_a_lost_reply_and_a_failed_reread_keeps_the_publish_owed_and_the_rerun_sends_it(self):
+        kvl = self.kvl({"1": row(7)})
+        self.lose_reply()
+        real, calls = kvl.get, []
+
+        def get(t):
+            calls.append(t)
+            if len(calls) >= 3:      # the writer read, the move read, then the re-read fails
+                raise kv_ledger.NotChecked("NOT CHECKED: read of ticket 1 failed: X")
+            return real(t)
+        with mock.patch.object(kvl, "get", get):
+            rc, out, err = self.apply()
+        self.assertEqual((self.stages(), self.publish_lines(), rc), ({"1": 8}, 0, 2))
+        self.assertTrue(any("move reply lost and the row could not be re-read: publish kept owed" in x for x in out), out)
+        with open(self.state) as f:
+            st = json.load(f)
+        self.assertEqual(st["tried"], {TAG: ["1"]})
+        self.assertEqual([x.get("blocked") for x in st["owed"] if x["kind"] == "publish"], [True])
+        self.reopen()
+        self.apply()
+        self.assertEqual(self.publish_lines(), 1)
+        self.reopen()
+        self.apply()
+        self.assertEqual(self.publish_lines(), 1)
+
+    def test_a_row_released_by_someone_else_still_asks_no_publish(self):
+        self.kvl({"1": row(8)})
+        self.seed(owed=[{"kind": "publish", "tag": TAG, "blocked": True}], tried={"v9.9.9": ["1"]})
+        self.apply()
+        self.assertEqual(self.publish_lines(), 0)
+        self.assertEqual(len(self.owed_publish()), 1)
+        self.seed(owed=[{"kind": "publish", "tag": TAG, "blocked": True}], tried={TAG: ["2"]})
+        self.reopen()
+        self.apply()
+        self.assertEqual(self.publish_lines(), 0)
+
     def test_move_with_if_rev_refuses_a_changed_revision(self):
         kvl = self.kvl({"1": row(7)})
         with self.assertRaises(kv_ledger.NotChecked):
