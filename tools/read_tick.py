@@ -55,8 +55,10 @@ def run(kvl, paths, apply=False):
             if not read_tick.stage_ok(row):
                 out.append("%s: skipped: KV stage %s is not 2 to 6" % (t, row.get("stage")))
                 continue
-            entries, notes = read_tick.entries_of(t, facts)
+            entries, notes = read_tick.entries_of(t, facts, owner=row.get("owner"))
             out.extend(notes)
+            if any(": REFUSED" in n for n in notes):
+                bump(1)
             if any(": NOT CHECKED" in n for n in notes):
                 bump(2)
             hd = ((row.get("gh_state") or {}).get("head_sha") or "")[:8] if isinstance(row.get("gh_state"), dict) else ""
