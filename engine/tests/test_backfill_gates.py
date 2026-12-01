@@ -365,7 +365,7 @@ class NoCopy(Base):
 
     def test_a_dry_run_says_refusals_are_only_known_on_apply(self):
         self.go([FULL()], apply=True)
-        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Hawkeye)")], checks=[run_(9)])])
+        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Reader)")], checks=[run_(9)])])
         self.assertEqual((code, rep["not_checked"]), (0, ["NOT CHECKED: refusals are only known on --apply"]))
         self.assertNotIn("dry_run", rep)
 
@@ -373,7 +373,7 @@ class NoCopy(Base):
 class Door(Base):
     def test_a_changed_fact_with_the_same_source_id_is_refused_not_overwritten(self):
         self.go([FULL()], apply=True)
-        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Hawkeye)")], checks=[run_(9)])], apply=True)
+        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Reader)")], checks=[run_(9)])], apply=True)
         self.assertEqual(code, 1)
         self.assertEqual((rep["applied"], rep["written"]["rejected"]), (True, 1))
         r = json.loads(self.con.execute("SELECT body FROM event_log WHERE kind='QA_CHECK_RESULT'").fetchone()[0])
