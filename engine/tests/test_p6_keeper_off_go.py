@@ -655,6 +655,52 @@ class Ask1InsideRestored(unittest.TestCase):
         self.assertEqual(fs.files[sp], '{"enabled": true}')
 
 
+class E622Retry(unittest.TestCase):
+    ROLL = ["--rollback", "--go", "Alan: go", "--kv", "--ts", "7", "--state-dir", STATE]
+
+    def first_e_not_checked(self):
+        fs = fresh_fs()
+        rc, out, r, _, w = cli(GO, fs=fs, runner=GoRunner(ps=(0, "9 keeper.py\n")))
+        self.assertEqual(record(fs)["E"]["status"], "not_checked")
+        self.assertEqual(json.loads(fs.files[INSIDE]), {"enabled": False})
+        return fs
+
+    def test_e_retry_then_rollback_restores_the_original_enabled_true(self):
+        fs = self.first_e_not_checked()
+        first = record(fs)["E"]["saved"]
+        rc, out, r, _, w = cli(GO, fs=fs, minute=45)
+        e = record(fs)["E"]
+        self.assertEqual((e["status"], e["saved"]), ("ok", first))
+        self.assertEqual([p for p in fs.files if "inside.saved" in p and not p.endswith(".md5")], [first])
+        rc, out, r, _, w = cli(self.ROLL, fs=fs, runner=GoRunner(live="\n".join(ad.FEEDS) + "\n"))
+        self.assertEqual(record(fs)["I"]["status"], "ok", record(fs)["I"])
+        self.assertEqual(json.loads(fs.files[INSIDE]), {"enabled": True})
+
+    def test_inside_already_off_and_no_saved_original_is_not_checked(self):
+        fs = self.first_e_not_checked()
+        fs.files.pop(record(fs)["E"]["saved"])  # the first saved file is gone
+        rc, out, r, _, w = cli(GO, fs=fs, minute=45)
+        e = record(fs)["E"]
+        self.assertEqual(e["status"], "not_checked")
+        self.assertIn("inside file already off and no saved original: nothing changed", e["seen"])
+        self.assertEqual([p for p in fs.files if "inside.saved" in p and not p.endswith(".md5")], [])
+        fs2 = fresh_fs({INSIDE: json.dumps({"enabled": False})})
+        cli(GO, fs=fs2)
+        self.assertIn("no saved original", record(fs2)["E"]["seen"])
+
+    def test_a_saved_file_that_is_off_is_refused_by_rollback(self):
+        sp = STATE + "/dume-keeper-inside.saved-x.json"
+        f = Rollback().saved()
+        f[sp] = '{"enabled": false}'
+        f[sp + ".md5"] = ad.MD5('{"enabled": false}') + "  p\n"
+        fs = fresh_fs(f)
+        rc, out, r, _, w = cli(self.ROLL, fs=fs, runner=GoRunner(live="\n".join(ad.FEEDS) + "\n"))
+        res = record(fs)["I"]
+        self.assertEqual(res["status"], "not_checked")
+        self.assertIn(f"saved inside file {sp} is already off: nothing put back", res["seen"])
+        self.assertEqual((w.texts, json.loads(fs.files[INSIDE])), ([], {"enabled": False}))
+
+
 class Ask2KvOnly(unittest.TestCase):
     def test_go_and_rollback_need_kv_and_refuse_db_nothing_run(self):
         base = ["--go", "Alan: go", "--expect", "5", "--ts", "7", "--state-dir", STATE]

@@ -171,15 +171,22 @@ def _e(env, c):
     j = _json(old)
     if j is None:
         return _r("not_checked", "inside file unreadable", cmd)
-    saved = f"{c['state_dir']}/dume-keeper-inside.saved-{env.now().replace(' ', '_').replace(':', '')}.json"
-    if env.exists(saved):
-        return _r("not_checked", f"{saved} exists, not overwritten", cmd)
-    env.write_file(saved, old)
-    env.write_file(saved + ".md5", f"{_md5(old)}  {saved}\n")
-    if not _saved_ok(env, saved):
-        return _r("not_checked", f"saved copy {saved} does not match its md5: inside file not changed", cmd)
-    j["enabled"] = False
-    env.write_file(inside, json.dumps(j))
+    if j.get("enabled") is False:  # a retry: never save an already-off file as "the original"
+        hist = env.record_history("E") if hasattr(env, "record_history") else [env.load_record().get("E", {})]
+        saved = next((h["saved"] for h in hist if h.get("saved") and _saved_ok(env, h["saved"]) and (_json(env.read_file(h["saved"])) or {}).get("enabled") is not False), None)
+        if saved is None:
+            return _r("not_checked", "inside file already off and no saved original: nothing changed", cmd)
+        old = env.read_file(saved)  # reuse the first saved file
+    else:
+        saved = f"{c['state_dir']}/dume-keeper-inside.saved-{env.now().replace(' ', '_').replace(':', '')}.json"
+        if env.exists(saved):
+            return _r("not_checked", f"{saved} exists, not overwritten", cmd)
+        env.write_file(saved, old)
+        env.write_file(saved + ".md5", f"{_md5(old)}  {saved}\n")
+        if not _saved_ok(env, saved):
+            return _r("not_checked", f"saved copy {saved} does not match its md5: inside file not changed", cmd)
+        j["enabled"] = False
+        env.write_file(inside, json.dumps(j))
     now = _json(env.read_file(inside))
     ps, (m1, m2) = env.ps_keeper(), env.keeper_state_mtimes()
     seen = f"old file {old!r} saved to {saved} md5 {_md5(old)}; enabled {now and now.get('enabled')}; ps {ps!r}; keeper-state mtimes {m1}, {m2}"
@@ -317,6 +324,8 @@ def rollback(env, state_dir, go=None, cron_base="keeper-cron-saved"):
                     if not _saved_ok(env, spath):
                         return _finish(env, rec, _r("not_checked", f"saved inside file {spath} does not match its md5: nothing put back", cmd))
                     sbody = env.read_file(spath)
+                    if (_json(sbody) or {}).get("enabled") is False:
+                        return _finish(env, rec, _r("not_checked", f"saved inside file {spath} is already off: nothing put back", cmd))
                 env.restore_cron_line(body + ("\n" + bbody if bbody is not None else ""))  # one restore: the Keeper line and, if an earlier stop saved them, the board lines
                 ks = env.restore_keeper_state() if hasattr(env, "restore_keeper_state") else None
                 tail = "cutover events stay in the ledger (not removed)"

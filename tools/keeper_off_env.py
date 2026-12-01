@@ -243,6 +243,20 @@ class RealEnv:
             raise RecordUnreadable(f"record file unreadable: {self.record_path} ({type(e).__name__})") from e
         return rec
 
+    def record_history(self, step):
+        """Every result line of one step in file order (retries included); [] when none."""
+        if not self.fs.exists(self.record_path):
+            return []
+        out = []
+        for ln in self.fs.read(self.record_path).splitlines():
+            try:
+                j = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(j, dict) and j.get("step") == step and isinstance(j.get("result"), dict):
+                out.append(j["result"])
+        return out
+
     def save_record(self, rec):
         """Append one line per step whose result is new or changed (never rewrites the file)."""
         have = self.load_record()
