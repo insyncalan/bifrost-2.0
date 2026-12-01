@@ -155,26 +155,27 @@ FEED_BEFORE_S, FEED_AFTER_S, PENDING_S = 60, 1200, 1200      # the feed stamps a
 
 def compare(old_moves, log_moves, now=None, start=None):
     """-> {'only_old', 'only_log', 'pending', 'collapsed', 'matched'}; the first four are sorted lists of (row text, to, t), matched is a count.
-    Rule (ruling 01-12, AP8): only moves from `start` on (the first dual run) are compared, on both sides. A feed move and a log move are ONE pair when row (as text) and to are equal and the feed t is from FEED_BEFORE_S before to FEED_AFTER_S after the log ts; a move is in at most one pair (the oldest log move takes the earliest feed move still free). A feed move with no log move is only_old. A log move with no feed move is: pending when it is younger than PENDING_S at `now` (the feed has not had its 20 minutes yet); collapsed when the same row has a LATER log move within PENDING_S (the feed saw only the later one: listed, never a difference); else only_log. Only only_old and only_log are differences. now=None: nothing is pending."""
+    Rule (ruling 01-12, AP8): only moves from `start` on (the first dual run) are compared, on both sides. A feed move and a log move are ONE pair when row (as text) and to are equal and the feed t is from FEED_BEFORE_S before to FEED_AFTER_S after the log ts; a move is in at most one pair (the oldest log move takes the earliest feed move still free). A feed move with no log move is only_old. A log move with no feed move is: pending when it is younger than PENDING_S at `now` (the feed has not had its 20 minutes yet); collapsed when the same row has a LATER log move within PENDING_S that is itself matched or collapsed (checked newest to oldest; the feed saw only the later one: listed, never a difference); else only_log. Only only_old and only_log are differences. now=None: nothing is pending."""
     def keep(ms):
         return [m for m in ms if start is None or m["t"] >= start]
     feed, log = keep(old_moves), sorted(keep(log_moves), key=lambda m: (m["t"], str(m["row"])))
     free = sorted(range(len(feed)), key=lambda i: feed[i]["t"])
-    used, matched, rest = set(), 0, []
+    used, ok, rest = set(), [], []
     for lm in log:
         hit = next((i for i in free if i not in used and str(feed[i]["row"]) == str(lm["row"]) and feed[i]["to"] == lm["to"] and lm["t"] - FEED_BEFORE_S <= feed[i]["t"] <= lm["t"] + FEED_AFTER_S), None)
         if hit is None:
             rest.append(lm)
         else:
             used.add(hit)
-            matched += 1
-    pending, collapsed, only_log = [], [], []
-    for lm in rest:
+            ok.append(lm)
+    matched = len(ok)
+    pending, collapsed, only_log, seen = [], [], [], list(ok)          # seen = log moves already known as matched or collapsed
+    for lm in sorted(rest, key=lambda m: (m["t"], str(m["row"])), reverse=True):          # newest to oldest: a move is collapsed only by a LATER move that is matched or collapsed itself
         k = (str(lm["row"]), lm["to"], lm["t"])
         if now is not None and now - lm["t"] < PENDING_S:
             pending.append(k)
-        elif any(str(o["row"]) == str(lm["row"]) and 0 < o["t"] - lm["t"] <= PENDING_S for o in log):
-            collapsed.append(k)
+        elif any(str(o["row"]) == str(lm["row"]) and 0 < o["t"] - lm["t"] <= PENDING_S for o in seen):
+            collapsed.append(k); seen.append(lm)
         else:
             only_log.append(k)
     return {"only_old": sorted((str(feed[i]["row"]), feed[i]["to"], feed[i]["t"]) for i in range(len(feed)) if i not in used), "only_log": sorted(only_log),
