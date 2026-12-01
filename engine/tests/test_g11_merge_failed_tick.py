@@ -271,6 +271,21 @@ class WriteTime(unittest.TestCase):
         rc, lines = tick(k, [ev()], "--apply")
         self.assertTrue(any(" moved=1 " in x for x in lines), lines)
 
+    def test_a_reassigned_builder_is_not_moved_to_the_old_lead(self):
+        k = kvl({"1": row4()})
+        change_after_rows(k, "1", builder="dev-b")
+        rc, lines = tick(k, [ev()], "--apply")
+        self.assertEqual((rc, k.guard.calls), (2, []))
+        self.assertEqual(k.bucket.row("1")["sub_state"], "ready_to_merge")
+        self.assertIn("NOT CHECKED: ticket 1: builder changed since the read, nothing written", lines)
+
+    def test_a_replaced_pr_is_not_moved(self):
+        k = kvl({"1": row4()})
+        change_after_rows(k, "1", pr=8)
+        rc, lines = tick(k, [ev()], "--apply")
+        self.assertEqual((rc, k.guard.calls), (2, []))
+        self.assertIn("NOT CHECKED: ticket 1: pr changed since the read, nothing written", lines)
+
 
 if __name__ == "__main__":
     unittest.main()

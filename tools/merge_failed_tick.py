@@ -95,7 +95,14 @@ def run(kvl, events, apply=False, now=None):
                         or (fresh.get("stage"), fresh.get("sub_state")) != (seen.get("stage"), seen.get("sub_state"))):
                     out["not_checked"].append("NOT CHECKED: ticket %s: row changed since the read, nothing written" % t)
                     continue
-                job = m["job"]
+                fb, sb = kv_ledger.field_of(fresh, "builder"), kv_ledger.field_of(seen, "builder")
+                if fb != sb:
+                    out["not_checked"].append("NOT CHECKED: ticket %s: builder changed since the read, nothing written" % t)
+                    continue
+                if any(kv_ledger.field_of(fresh, f) != kv_ledger.field_of(seen, f) for f in ("pr", "gh_state")):
+                    out["not_checked"].append("NOT CHECKED: ticket %s: pr changed since the read, nothing written" % t)
+                    continue
+                job = dict(m["job"], lead=fb) if m["job"] and fb else None      # the lead is the FRESH row's builder
                 rj = fresh.get("rework_job")
                 if isinstance(rj, dict) and rj.get("closed_at") is None:
                     job = None
