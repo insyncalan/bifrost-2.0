@@ -1,5 +1,5 @@
 """stage_events: the engine event log of row 1879 (AP4 to AP10), PURE over a store the caller hands in. The log replaces the feed's own movements.jsonl, prev.json and snapshots: the NATS KV bucket ITEMS stays the one ledger and the feed keeps no ticket state.
-Where it lives (ruling PM 01-12, Q1 a): a JetStream stream ENGINE_EVENTS, one subject per ticket (SUBJECT % ticket). Who writes (Q2): ledger_guard.write, after a successful update, with the new KV revision. Only stage events (Q3). `hist` stays on fix_log (Q4).
+Where it lives (ruling 01-12, Q1 a): a JetStream stream ENGINE_EVENTS, one subject per ticket (SUBJECT % ticket). Who writes (Q2): ledger_guard.write, after a successful update, with the new KV revision. Only stage events (Q3). `hist` stays on fix_log (Q4).
 The store is any object with append(subject, payload_bytes, msg_id) -> True when stored, False when the stream already holds msg_id (JetStream Nats-Msg-Id dedup), and read_all() -> [(subject, payload_bytes)]; either may raise. This module opens no file, no network and no clock.
 EVENT: {ticket, from, to, ts, actor, role, basis, pr, source_rev}. The key is ticket + source_rev (the KV revision of the write): one event per revision, never two. An import line has source_rev 'imp:<hash of its own t, row, from, to>'.
 LIMIT: the tower files (ledger_guard.py publish call, bifrost_feed.py reading) are patched in a later piece against copies of the LIVE files; this module is what those patches call. Nothing here is live.
@@ -150,16 +150,35 @@ def import_lines(store, lines):
     return rep
 
 
-def compare(old_moves, log_moves):
-    """-> {'only_old': [(row, to, minute)], 'only_log': [...]}: every move that is in one list and not the other, by row, to and minute (t // 60). Each side is compared as a multiset: two moves in the same minute count twice."""
-    def bag(ms):
-        b = {}
-        for m in ms:
-            k = (str(m["row"]), m["to"], int(m["t"]) // 60)
-            b[k] = b.get(k, 0) + 1
-        return b
-    a, b = bag(old_moves), bag(log_moves)
-    return {"only_old": sorted(k for k in a for _ in range(max(0, a[k] - b.get(k, 0)))), "only_log": sorted(k for k in b for _ in range(max(0, b[k] - a.get(k, 0))))}
+FEED_BEFORE_S, FEED_AFTER_S, PENDING_S = 60, 1200, 1200      # the feed stamps a move when it DETECTS it: its t is from 1 minute before to 20 minutes after the log's ts (ruling 01-12)
+
+
+def compare(old_moves, log_moves, now=None, start=None):
+    """-> {'only_old', 'only_log', 'pending', 'collapsed', 'matched'}; the first four are sorted lists of (row text, to, t), matched is a count.
+    Rule (ruling 01-12, AP8): only moves from `start` on (the first dual run) are compared, on both sides. A feed move and a log move are ONE pair when row (as text) and to are equal and the feed t is from FEED_BEFORE_S before to FEED_AFTER_S after the log ts; a move is in at most one pair (the oldest log move takes the earliest feed move still free). A feed move with no log move is only_old. A log move with no feed move is: pending when it is younger than PENDING_S at `now` (the feed has not had its 20 minutes yet); collapsed when the same row has a LATER log move within PENDING_S (the feed saw only the later one: listed, never a difference); else only_log. Only only_old and only_log are differences. now=None: nothing is pending."""
+    def keep(ms):
+        return [m for m in ms if start is None or m["t"] >= start]
+    feed, log = keep(old_moves), sorted(keep(log_moves), key=lambda m: (m["t"], str(m["row"])))
+    free = sorted(range(len(feed)), key=lambda i: feed[i]["t"])
+    used, matched, rest = set(), 0, []
+    for lm in log:
+        hit = next((i for i in free if i not in used and str(feed[i]["row"]) == str(lm["row"]) and feed[i]["to"] == lm["to"] and lm["t"] - FEED_BEFORE_S <= feed[i]["t"] <= lm["t"] + FEED_AFTER_S), None)
+        if hit is None:
+            rest.append(lm)
+        else:
+            used.add(hit)
+            matched += 1
+    pending, collapsed, only_log = [], [], []
+    for lm in rest:
+        k = (str(lm["row"]), lm["to"], lm["t"])
+        if now is not None and now - lm["t"] < PENDING_S:
+            pending.append(k)
+        elif any(str(o["row"]) == str(lm["row"]) and 0 < o["t"] - lm["t"] <= PENDING_S for o in log):
+            collapsed.append(k)
+        else:
+            only_log.append(k)
+    return {"only_old": sorted((str(feed[i]["row"]), feed[i]["to"], feed[i]["t"]) for i in range(len(feed)) if i not in used), "only_log": sorted(only_log),
+            "pending": sorted(pending), "collapsed": sorted(collapsed), "matched": matched}
 
 
 def cut_ready(daily_diffs, days=3):

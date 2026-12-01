@@ -32,12 +32,12 @@ class Store:
 
 
 def ev(ticket="1233", frm=2, to=3, rev=5, ts=T0, **kw):
-    return dict(dict(ticket=ticket, **{"from": frm}, to=to, ts=ts, actor="writer-x", role="lead", basis="ledger write rev %d" % rev, pr=7, source_rev=rev), **kw)
+    return dict(dict(ticket=ticket, **{"from": frm}, to=to, ts=ts, actor="writer-x", role="role-x", basis="ledger write rev %d" % rev, pr=7, source_rev=rev), **kw)
 
 
 class TheWriter(unittest.TestCase):
     def test_one_move_one_event(self):
-        e = se.event_of("1233", {"stage": 2}, {"stage": 3, "pr": 7}, 5, "writer-x", "lead", T0)
+        e = se.event_of("1233", {"stage": 2}, {"stage": 3, "pr": 7}, 5, "writer-x", "role-x", T0)
         self.assertEqual(e, ev(rev=5))
         s = Store()
         self.assertEqual((se.record(s, e), se.record(s, e)), ("written", "duplicate"))      # the same revision twice: one event
@@ -121,17 +121,59 @@ class TheImport(unittest.TestCase):
 
 
 class TheCompare(unittest.TestCase):
-    def test_a_move_in_one_only_is_listed(self):
-        a = [{"row": 1, "to": 2, "t": T0}, {"row": 2, "to": 3, "t": T0}]
-        b = [{"row": 1, "to": 2, "t": T0 + 20}, {"row": 3, "to": 4, "t": T0}]
-        c = se.compare(a, b)
-        self.assertEqual(c["only_old"], [("2", 3, T0 // 60)])
-        self.assertEqual(c["only_log"], [("3", 4, T0 // 60)])
-        self.assertEqual(se.compare(a, a), {"only_old": [], "only_log": []})
+    def mv(self, row, to, t): return {"row": row, "to": to, "t": t}
 
-    def test_two_moves_in_one_minute_count_twice(self):
-        m = {"row": 1, "to": 2, "t": T0}
-        self.assertEqual(len(se.compare([m, m], [m])["only_old"]), 1)
+    def test_a_move_in_one_only_is_listed(self):
+        a = [self.mv(1, 2, T0), self.mv(2, 3, T0)]
+        b = [self.mv(1, 2, T0 - 30), self.mv(3, 4, T0)]
+        c = se.compare(a, b)
+        self.assertEqual((c["only_old"], c["only_log"], c["matched"]), ([("2", 3, T0)], [("3", 4, T0)], 1))
+        self.assertEqual(se.compare(a, a)["only_old"] + se.compare(a, a)["only_log"], [])
+
+    def test_the_feed_time_may_be_one_minute_before_to_twenty_minutes_after_the_log_ts_and_no_more(self):
+        lm = self.mv(1, 2, T0)
+        for dt, paired in ((-60, True), (0, True), (1200, True), (-61, False), (1201, False)):
+            c = se.compare([self.mv(1, 2, T0 + dt)], [lm])
+            self.assertEqual(c["matched"], 1 if paired else 0, dt)
+            self.assertEqual(len(c["only_old"]) + len(c["only_log"]), 0 if paired else 2, dt)
+
+    def test_the_minute_edge_is_no_difference_any_more(self):
+        t = T0 // 60 * 60 + 59            # last second of a minute: the old minute bucket split a 20 s gap across the edge
+        c = se.compare([self.mv(1, 2, t + 20)], [self.mv(1, 2, t)])
+        self.assertEqual((c["matched"], c["only_old"], c["only_log"]), (1, [], []))
+
+    def test_row_and_to_must_both_be_equal_and_a_move_is_in_one_pair_only(self):
+        c = se.compare([self.mv("1", 3, T0)], [self.mv(1, 2, T0)])
+        self.assertEqual((len(c["only_old"]), len(c["only_log"])), (1, 1))
+        m = self.mv(1, 2, T0)
+        c = se.compare([m, m], [m])
+        self.assertEqual((c["matched"], len(c["only_old"])), (1, 1))          # two feed moves, one log move: one is left over
+        c = se.compare([m], [m, m])
+        self.assertEqual((c["matched"], len(c["only_log"])), (1, 1))
+        self.assertEqual(se.compare([self.mv("12", 2, T0)], [self.mv(12, 2, T0)])["matched"], 1)      # row as text on both sides
+
+    def test_a_log_move_younger_than_20_minutes_is_pending_not_a_difference(self):
+        lm = self.mv(1, 2, T0)
+        c = se.compare([], [lm], now=T0 + 1199)
+        self.assertEqual((c["pending"], c["only_log"]), ([("1", 2, T0)], []))
+        c = se.compare([], [lm], now=T0 + 1200)
+        self.assertEqual((c["pending"], c["only_log"]), ([], [("1", 2, T0)]))
+        self.assertEqual(se.compare([], [lm])["only_log"], [("1", 2, T0)])         # no clock given: nothing is pending
+
+    def test_a_move_overtaken_within_20_minutes_is_collapsed_listed_and_no_difference(self):
+        first, second = self.mv(1, 2, T0), self.mv(1, 3, T0 + 600)
+        c = se.compare([self.mv(1, 3, T0 + 700)], [first, second], now=T0 + 5000)
+        self.assertEqual((c["collapsed"], c["only_log"], c["only_old"], c["matched"]), ([("1", 2, T0)], [], [], 1))
+        c = se.compare([self.mv(1, 3, T0 + 700)], [first, self.mv(1, 3, T0 + 1201)], now=T0 + 5000)      # the next move came after 20 minutes: not collapsed
+        self.assertEqual(c["collapsed"], [])
+        self.assertEqual(c["only_log"], [("1", 2, T0), ("1", 3, T0 + 1201)])
+        c = se.compare([], [first, self.mv(2, 3, T0 + 10)], now=T0 + 5000)                          # another row does not collapse it
+        self.assertEqual((c["collapsed"], len(c["only_log"])), ([], 2))
+
+    def test_only_moves_from_the_dual_start_on_are_compared_on_both_sides(self):
+        c = se.compare([self.mv(1, 2, T0 - 10)], [self.mv(2, 3, T0 - 5), self.mv(4, 5, T0)], now=T0 + 5000, start=T0)
+        self.assertEqual((c["only_old"], c["only_log"]), ([], [("4", 5, T0)]))
+        self.assertEqual(len(se.compare([self.mv(1, 2, T0 - 10)], [], now=T0 + 5000)["only_old"]), 1)       # no start: all moves count
 
     def test_the_cut_needs_three_days_of_zero_not_two_not_a_day_unchecked(self):
         self.assertTrue(se.cut_ready([5, 0, 0, 0]))
