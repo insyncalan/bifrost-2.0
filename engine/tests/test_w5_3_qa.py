@@ -46,6 +46,10 @@ class Entry(unittest.TestCase):
         self.assertEqual(len(line), 1)
         self.assertIn("(html, css, js, jsx = visible UI;", line[0])
 
+    def test_the_qa_feed_note_no_longer_says_jsx_is_not_ui(self):
+        from bifrost import qa_feed
+        self.assertNotIn("jsx", qa_feed.__doc__)
+
     def test_a_bigger_size_than_declared_requires_read_and_a_data_path_needs_no_by_eye(self):
         big = qa.required(S_NONE, qa.computed(401, ["a.py"]))
         self.assertEqual((big["read"], big["by_eye"]), (True, True))                 # a raised size requires both (qa.py: raised)
