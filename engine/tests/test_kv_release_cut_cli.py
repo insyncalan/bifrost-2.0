@@ -146,6 +146,36 @@ class Cli(unittest.TestCase):
         self.assertNotIn(" 2 ", released + " ")
         self.assertNotIn(" 3 ", released + " ")
 
+    def no_publish(self, rows, git=None, **kw):
+        git = git or Git()
+        with self.opened(Stub(rows)), mock.patch.object(sqlite3, "connect", boom):
+            rc, out, err = self.run_main(["--kv", "--cut", self.cut(**kw), "--state", self.state], git)
+        self.assertEqual(self.would(out, "publish"), [], out)
+        self.assertFalse(any(x.startswith("WOULD publish") for x in out), out)
+        self.assertTrue(any("no publish asked" in x for x in out), out)
+        self.assertIn("publish=none", out[-1])
+        self.assertIn("writes=0", out[-1])
+        return rc, out
+
+    def test_no_stage_5_row_prints_no_would_publish(self):
+        for rows in ({}, {"1": row(3), "2": row(3, sha=SHA2)}):
+            rc, out = self.no_publish(rows)
+            self.assertEqual(self.would(out, "event") + self.would(out, "request"), [], out)
+            self.assertIn(rc, (1, 2))
+
+    def test_every_row_without_a_merge_sha_prints_no_would_publish(self):
+        rc, out = self.no_publish({"1": row(7, sha=None), "2": row(7, sha=None)})
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED: ticket 1: no merge sha", out)
+        self.assertIn("NOT CHECKED: ticket 2: no merge sha", out)
+
+    def test_every_ticket_not_in_the_tag_prints_no_would_publish(self):
+        git = Git(code=1)
+        rc, out = self.no_publish({"1": row(7), "2": row(7, sha=SHA2)}, git)
+        self.assertTrue(git.calls)
+        self.assertTrue(all("RELEASE_CHECK_FAILED" in x for x in self.would(out, "event")), out)
+        self.assertEqual(rc, 2 if any(x.startswith("NOT CHECKED") for x in out) else 1)
+
 
 if __name__ == "__main__":
     unittest.main()
