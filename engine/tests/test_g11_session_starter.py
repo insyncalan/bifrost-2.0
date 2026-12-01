@@ -89,5 +89,85 @@ class Starter(unittest.TestCase):
             ss.sweep([ENTER], read_load=f.read_load, read_cores=f.read_cores, live=True)
 
 
+def _kw(f, **more):
+    d = dict(read_load=f.read_load, read_cores=f.read_cores, spawn=f.spawn, record=f.record, escalate=f.escalate, live=True, has_session=lambda t: False)
+    d.update(more)
+    return d
+
+
+class Gaps(unittest.TestCase):
+    def test_stage_is_read_by_the_engine_helpers_in_both_numberings(self):
+        for mark in ({}, {"stage_numbering": 1}, {"stage_numbering": 2}):
+            f = Fx()
+            ev = {"ticket": "1", "owner": "b", "prev": dict({"stage": 1}, **mark), "row": dict({"stage": 2}, **mark)}
+            self.assertEqual(ss.sweep([ev], **_kw(f))["starts"], 1, mark)
+            f = Fx()
+            same = {"ticket": "1", "owner": "b", "prev": dict({"stage": 2}, **mark), "row": dict({"stage": 2}, **mark)}
+            self.assertEqual(ss.sweep([same], **_kw(f))["starts"], 0, mark)
+            f = Fx()
+            other = {"ticket": "1", "owner": "b", "prev": dict({"stage": 1}, **mark), "row": dict({"stage": 3}, **mark)}
+            self.assertEqual(ss.sweep([other], **_kw(f))["starts"], 0, mark)
+        f = Fx()
+        bad = {"ticket": "1", "owner": "b", "prev": {"stage": 1}, "row": {"stage": 2, "stage_numbering": 3}}
+        rep = ss.sweep([bad], **_kw(f))
+        self.assertEqual(rep["starts"], 0)
+        self.assertIn("NOT CHECKED", rep["not_checked"][0]["why"])
+
+    def test_the_same_entry_on_a_second_sweep_starts_nothing(self):
+        f = Fx()
+        live = set()
+        kw = _kw(f, has_session=lambda t: t in live)
+        self.assertEqual(ss.sweep([ENTER], **kw)["starts"], 1)
+        live.add("1911")
+        self.assertEqual(ss.sweep([ENTER], **kw)["starts"], 0)
+        self.assertEqual(len(f.spawned), 1)
+
+    def test_a_sweep_is_capped_and_the_rest_are_listed(self):
+        f = Fx()
+        evs = [{"ticket": str(i), "from": 1, "to": 2, "owner": "o%d" % (i % 50)} for i in range(1000)]
+        rep = ss.sweep(evs, **_kw(f))
+        self.assertEqual(rep["starts"], ss.MAX_STARTS)
+        self.assertEqual(len(f.spawned), ss.MAX_STARTS)
+        capped = [n for n in rep["not_checked"] if n["why"] == ss.CAP_TEXT]
+        self.assertEqual(len(capped), 1000 - ss.MAX_STARTS)
+        f = Fx()
+        rep = ss.sweep(evs[:200], **_kw(f, max_starts=7, per_owner=1))
+        self.assertEqual(rep["starts"], 7)
+        f = Fx()
+        same_owner = [{"ticket": str(i), "from": 1, "to": 2, "owner": "o"} for i in range(10)]
+        self.assertEqual(ss.sweep(same_owner, **_kw(f, max_starts=9, per_owner=2))["starts"], 2)
+
+    def test_a_raising_record_or_escalate_does_not_stop_the_sweep(self):
+        f = Fx()
+        def bad_record(t, k, d):
+            raise OSError("ledger down")
+        evs = [{"ticket": str(i), "from": 1, "to": 2, "owner": "o%d" % i} for i in range(3)]
+        rep = ss.sweep(evs, **_kw(f, record=bad_record))
+        self.assertEqual(len(f.spawned), 3)
+        self.assertEqual(len([n for n in rep["not_checked"] if "NOT CHECKED" in n["why"]]), 3)
+        f = Fx(fail=True)
+        def bad_escalate(t, x):
+            raise OSError("notifier down")
+        rep = ss.sweep(evs, **_kw(f, escalate=bad_escalate))
+        self.assertEqual(rep["starts"], 0)
+        self.assertEqual(len(rep["not_checked"]), 3)
+
+    def test_a_persistent_failure_escalates_once_per_ticket_per_day_without_newlines(self):
+        f = Fx(fail=True)
+        seen = set()
+        kw = _kw(f, escalated=seen, day="2026-12-01")
+        ss.sweep([ENTER], **kw)
+        ss.sweep([ENTER], **kw)
+        self.assertEqual(len(f.escalations), 1)
+        ss.sweep([ENTER], **dict(kw, day="2026-12-02"))
+        self.assertEqual(len(f.escalations), 2)
+        f2 = Fx()
+        def multi(spec):
+            raise RuntimeError("a\nb\r\nc")
+        ss.sweep([ENTER], **_kw(f2, spawn=multi))
+        self.assertNotIn("\n", f2.escalations[0][1])
+        self.assertNotIn("\r", f2.escalations[0][1])
+
+
 if __name__ == "__main__":
     unittest.main()
