@@ -1,0 +1,1 @@
+Live ~/wo/ledger_guard.py copied 01-12 17:49. Dry run on 01-12 17:4x: tower-patch ledger_guard_bifrost_ci and ledger_guard_test_cleanup reverse-apply (installed); stage7_read_record and ledger_guard_stage_numbering apply alone, not together. No install log read.
