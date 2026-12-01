@@ -1,0 +1,87 @@
+--- a/ledger_cmds.py
++++ b/ledger_cmds.py
+@@ -6,12 +6,12 @@
+   verdict <row> DONE|PARTIAL --ref <check file> --by NAME [--apply]                                           sets verdict (I12)
+   mirrorpr <row> --by NAME [--apply]    set pr = gh_state.pr (I10; refused if the row is pinned or gh_state.pr is empty)
+   sizereason <row> (--reason TEXT | --clear) --by NAME [--apply]   sets size_reason (--clear sets it to null) (rule 4: PR of 400 to 800 changed lines)
+-  setpr   <row> <pr> --by NAME --why TEXT [--body-verified-by NAME --evidence TEXT] [--replace-merged] [--apply]   set pr to a PR verified from Keeper data (state/keeper-state.json: open or merged, title/body names the row; old PR closed unmerged); stage unchanged (Wanda 23-11); --replace-merged (24-11) lets a merged old PR be replaced by a different PR, default still refuses
++  setpr   <row> <pr> --repo insyncalan/clark|insyncalan/bifrost-2.0 --by NAME --why TEXT [--body-verified-by NAME --evidence TEXT] [--replace-merged] [--apply]   set pr to a PR read live through Dum-E (ledger_pr_read.py: open or merged, title/body names the row; old PR closed unmerged); stage unchanged (Wanda 23-11); --replace-merged (24-11) lets a merged old PR be replaced by a different PR, default still refuses
+   (remove <row> lives in ledger_remove.py, no delete in this module)
+   own     <row> <lead> --by NAME [--apply]      (I15)          release <row> <rel|none> --by NAME [--apply]   (I13, I14)
+ Every command is a compare-and-set on ONE row (get -> change -> update(last=revision), retried up to 5 times on a fresh read, preconditions re-checked each time).
+ DRY RUN is the default: without --apply nothing is written (no row, no log). --apply writes the row (who/when/reason in the row's fix_log, last 10 entries, plus the field itself) and one line to the fixes log.
+-Exit: 0 done or dry run, 1 refused (nothing written), 2 ledger unreadable, 3 CAS conflict (nothing written). No GitHub call, no process spawn."""
++Exit: 0 done or dry run, 1 refused (nothing written), 2 ledger unreadable, 3 CAS conflict (nothing written). No GitHub call here; only setpr starts the Dum-E command line, in ledger_pr_read.py."""
+ import asyncio, json, os, re, sys, time
+ import ledger_guard
+ H = os.path.expanduser("~")
+@@ -53,11 +53,11 @@
+         except Exception: await asyncio.sleep(0.05 * (attempt + 1))
+     return "conflict"
+ def args(a, need_pos):
+-    """-> (positional list, options dict). Value flags --by --reason --ref; boolean --apply --pin."""
++    """-> (positional list, options dict). Value flags --by --reason --ref --repo; boolean --apply --pin."""
+     pos, o, i = [], dict(apply=False, pin=False, clear=False), 0
+     while i < len(a):
+         x = a[i]
+-        if x in ("--by", "--reason", "--ref", "--why", "--body-verified-by", "--evidence"):
++        if x in ("--by", "--reason", "--ref", "--repo", "--why", "--body-verified-by", "--evidence"):
+             if i + 1 >= len(a) or a[i + 1].startswith("--"): raise Refused("%s needs a value" % x)
+             o["reason" if x == "--why" else x[2:]] = a[i + 1]; i += 2; continue
+         if x in ("--apply", "--pin", "--clear", "--replace-merged"): o[x[2:]] = True
+@@ -69,15 +69,8 @@
+ def need(o, *names):
+     for n in names:
+         if not (o.get(n) or "").strip(): raise Refused("--%s is required" % n)
+-KEEPER_STATE = H + "/wo/state/keeper-state.json"
+-def keeper_prs():
+-    """(open dict, closed dict) of PR number (int) -> record, from the Keeper state file. Raises Refused when unreadable (NOT CHECKED)."""
+-    try: k = json.load(open(KEEPER_STATE))
+-    except Exception as e: raise Refused("Keeper data not readable, NOT CHECKED (%s)" % str(e)[:80])
+-    f = lambda m: {int(n): x for n, x in (m or {}).items()}
+-    return f(k.get("open_prs")), f(k.get("closed_prs"))
+ def pr_names_rows(x):
+-    """rows a Keeper PR record names: ledger.prrows (Row(s): line in the body, else the title) plus every number of a title list like 'rows 1353, 1285, 1347' (prrows keeps only the first of a title list)."""
++    """rows a PR record (title, body) names: ledger.prrows (Row(s): line in the body, else the title) plus every number of a title list like 'rows 1353, 1285, 1347' (prrows keeps only the first of a title list)."""
+     import ledger
+     x = dict(x, title=x.get("title") or "", body=x.get("body") or ""); out = set(ledger.prrows(x))
+     for m in re.finditer(r"(?i)\brows?\s*#?(\d{2,4}(?:\s*(?:,|and|&)\s*#?\d{2,4})*)", x["title"]): out |= {int(n) for n in re.findall(r"\d{2,4}", m.group(1))}
+@@ -122,29 +115,31 @@
+         if not gp: raise Refused("row %d has no PR in gh_state, nothing to mirror (use correct)" % d["row"])
+         if d.get("pr") == gp: raise Refused("row %d already has pr %s" % (d["row"], gp))
+         old["pr"] = d.get("pr"); new["pr"] = d["pr"] = gp; return finish(cmd, d, old, new, dict(o, reason="mirror gh_state.pr (I10)"), now)
+-    if cmd == "setpr":  # 23-11: set pr to a PR verified from Keeper data; stage untouched
+-        import ledger
++    if cmd == "setpr":  # 23-11: set pr to a verified PR; stage untouched. 1-12: the PR is read live through Dum-E (Keeper is off)
++        import ledger, ledger_pr_read
+         pos, o = args(a, 2); need(o, "reason", "by")
+         if not pos[1].isdigit(): raise Refused("pr must be a number")
+-        n = int(pos[1]); op, cl = keeper_prs(); row = d["row"]
++        n = int(pos[1]); row = d["row"]
+         if d.get("pin"): raise Refused("row %d is pinned (by %s): unpin it first" % (row, (d["pin"] or {}).get("by")))
++        try: op, cl = ledger_pr_read.pr_data(o.get("repo"), n, d, o["by"])
++        except ledger_pr_read.NotRead as e: raise Refused(str(e))
+         x = op.get(n) or cl.get(n)
+-        if not x: raise Refused("PR %d is not in the Keeper data (open_prs/closed_prs): NOT CHECKED" % n)
++        if not x: raise Refused("PR %d was not read: NOT CHECKED" % n)
+         if n not in op and not x.get("merged_at"): raise Refused("PR %d is closed and not merged" % n)
+         bv = (o.get("body-verified-by") or "").strip(); ev = (o.get("evidence") or "").strip()
+         if bool(bv) != bool(ev): raise Refused("--body-verified-by and --evidence must be given together")
+         if bv and row not in pr_names_rows(x): o = dict(o, reason="%s | title does not name row; body verified by %s: %s" % (o["reason"].strip(), bv, ev), verified_by=bv, evidence=ev)  # 23-11 override: skips ONLY the names-the-row check
+-        elif row not in pr_names_rows(x): raise Refused("PR %d does not name row %d (Keeper title/body: %r)" % (n, row, (x.get("title") or "")[:80]))
++        elif row not in pr_names_rows(x): raise Refused("PR %d does not name row %d (title: %r)" % (n, row, (x.get("title") or "")[:80]))
+         cur = d.get("pr")
+         if cur == n: raise Refused("row %d already has pr %d" % (row, n))
+         if cur:
+             if cur in op: raise Refused("old PR %s is still open: not replaced" % cur)
+             c = cl.get(cur)
+-            if c is None: raise Refused("old PR %s is not in the Keeper data: NOT CHECKED" % cur)
++            if c is None: raise Refused("old PR %s was not read: NOT CHECKED" % cur)
+             if c.get("merged_at"):
+                 if o.get("replace-merged"):
+                     o = dict(o, reason="replace-merged: old PR %s (merged) -> new PR %d | %s" % (cur, n, (o.get("reason") or "").strip()))   # 24-11: explicit opt-in --replace-merged; logged in fix_log and the fixes log
+-                elif n not in op and x.get("merged_at") and row in pr_names_rows(x) and str(x["merged_at"]) > str(c["merged_at"]):   # 26-11 (Wanda, Jarvis 13:17): a NEWER MERGED PR that names the row (Keeper title/body, no body override) replaces the merged one without the flag
++                elif n not in op and x.get("merged_at") and row in pr_names_rows(x) and str(x["merged_at"]) > str(c["merged_at"]):   # 26-11 (Wanda, Jarvis 13:17): a NEWER MERGED PR that names the row (title/body, no body override) replaces the merged one without the flag
+                     o = dict(o, reason="newer merged follow-up: old PR %s (merged %s) -> new PR %d (merged %s) | %s" % (cur, c["merged_at"], n, x["merged_at"], (o.get("reason") or "").strip()))
+                 else: raise Refused("old PR %s is merged: not replaced (only a newer merged PR that names row %d replaces it automatically)" % (cur, row))
+                 d["pr_history"] = list(d.get("pr_history") or []) + [cur]   # the old PR number is never lost
