@@ -249,7 +249,7 @@ class Runner(unittest.TestCase):
     def test_dry_run_writes_nothing_and_apply_writes_atomically(self):
         rc, _, alerts = self.go()
         self.assertEqual((rc, alerts), (0, []))
-        self.assertEqual(os.listdir(self.state), [])                      # no cut.json, no tmp file
+        self.assertEqual(os.listdir(self.state), [cut_run.LOCK_NAME])   # only the lock file: no cut.json, no tmp file
         shown = [x for x in self.lines if x.startswith("WOULD WRITE ")]
         self.assertEqual(len(shown), 1)
         self.assertEqual(json.loads(shown[0].split(": ", 1)[1])["tag"], "v1.3.5")
@@ -265,8 +265,51 @@ class Runner(unittest.TestCase):
     def test_install_doc_is_utc_safe_and_says_do_not_install_both(self):
         with open(DOC) as f:
             doc = f.read()
-        for need in ("Do not install both", "daily_cut", "crontab -l | grep -E 'daily_cut|cut_run'", "Asia/Dubai", "date +%Z", "must never both be active"):
+        for need in ("Do not install both", "daily_cut", "crontab -l | grep -E 'daily_cut|cut_run'", "Asia/Dubai", "env -u TZ date +%z", "must never both be active"):
             self.assertIn(need, doc)
+        self.assertNotIn("date +%Z", doc)
+        self.assertNotIn("+04", doc)
+        self.assertIn("flock -n <STATE>/" + cut_run.LOCK_NAME, doc)
+
+    def test_macos_never_blocks_the_cut(self):
+        self.touch("cut.apply")
+        ub = wf("Ubuntu gate")
+        mq = wf("macOS smoke", status="queued", conclusion=None)
+        r = SeqReader([[ub, mq]])
+        rc, _, alerts = self.go(reader=r, extra=("--poll", "100", "--wait", "450"))
+        self.assertEqual((rc, alerts), (0, []))
+        with open(os.path.join(self.state, "cut.json")) as f:
+            got = json.load(f)
+        self.assertEqual((got["ubuntu"], got["macos"]), ("pass", "not run"))
+        self.assertEqual(len(r.calls), 5)                                  # both gates reread to the end of the wait
+        self.assertIn("recorded not run", self.lines[0])
+        os.remove(os.path.join(self.state, "cut.json"))
+        r = SeqReader([[ub, mq], [ub, mq], [ub, wf("macOS smoke")]])      # macOS final inside the wait: its result is used
+        self.go(reader=r)
+        with open(os.path.join(self.state, "cut.json")) as f:
+            self.assertEqual(json.load(f)["macos"], "pass")
+        self.assertEqual(len(r.calls), 3)
+
+    def test_the_gate_is_the_exact_ubuntu_workflow(self):
+        t1, t2 = "2026-12-02T00:10:00Z", "2026-12-02T00:20:00Z"
+        g = cut_run.read_gates(Reader([wf("Ubuntu gate", "failure", at=t1), wf("Lint (ubuntu)", "success", at=t2), wf("Scan", "success", at=t2)]), "v1.3.5")
+        self.assertEqual(g["ubuntu"], "fail")
+        g = cut_run.read_gates(Reader([wf("Ubuntu gate", "failure", at=t1), wf("Ubuntu gate", "success", at=t2)]), "v1.3.5")
+        self.assertEqual(g["ubuntu"], "pass")
+        g = cut_run.read_gates(Reader([wf("Lint (ubuntu)", "success")]), "v1.3.5")          # no gate run read: never a pass
+        self.assertIsNone(g["ubuntu"])
+
+    def test_one_lock_name_and_a_second_start_exits_held_without_reading(self):
+        self.assertIn("/" + cut_run.LOCK_NAME + " ", cut_run.cron_line("/r", "/s", "/l"))
+        self.assertEqual(cut_run.LOCK_NAME, "daily_cut.lock")
+        first = cut_run.take_lock(self.state)
+        self.assertIsNotNone(first)
+        self.addCleanup(first.close)
+        r = Reader([wf("Ubuntu gate")])
+        run = run_of(0, CUT_TXT)
+        rc = cut_run.main(["--state", self.state], run=run, reader=r, now=NOW, out=self.lines.append, sleep=self.clock.sleep, clock=self.clock.now)
+        self.assertEqual((rc, r.calls, run.calls), (0, [], []))
+        self.assertTrue(self.lines[0].startswith("CUT RUN held"))
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ A text with NOT CHECKED, NO GREEN COMMIT, NOT DONE or REPORT ONLY, a failed run 
 A cut with no user-visible item is a skip: no file, no alert. The last printed lines: one CUT RUN line (what was run, the state, the file), then the text of the cut. Exit 0 the run went through (also a skip), 1 a cut was not made or not read (alerted), 2 the gates were not final when the wait ended (alerted)."""
 import argparse
 import datetime
+import fcntl
 import json
 import os
 import subprocess
@@ -27,6 +28,9 @@ import daily_cut  # noqa: E402
 DAILY_CUT = os.path.join(ENGINE, "tower", "daily_cut.py")
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 ACTOR = "cut-run"
+UBUNTU_GATE = "Ubuntu gate"   # the exact workflow name of the Ubuntu test gate (NOT CHECKED against the real repo; --ubuntu-workflow names it)
+MACOS_GATE = "macOS smoke"    # the exact workflow name of the macOS run
+LOCK_NAME = "daily_cut.lock"  # the one lock file of every cut start, in the state folder (daily_cut.py itself takes none)
 PENDING = "pending"          # a run exists but is queued or in progress: the gate is not final
 POLL = 300
 WAIT = 5400
@@ -69,11 +73,12 @@ def cut_text(out):
 
 
 def gate_of(runs, key, fallback, workflow=None):
-    """newest run of a workflow (name equal to `workflow`, else name holding `key`) -> pass | fail | fallback (not read or not finished)"""
+    """newest run of the workflow whose name is EXACTLY `workflow` (a run of any other workflow, lint or scan, never counts) -> pass | fail | PENDING | fallback (no run read)"""
+    workflow = workflow or key
     best = None
     for r in runs if isinstance(runs, list) else ():
         n = r.get("name") if isinstance(r, dict) else None
-        if not isinstance(n, str) or not (n == workflow if workflow else key in n.lower()):
+        if not isinstance(n, str) or n != workflow:
             continue
         if best is None or (r.get("created_at") or "") >= (best.get("created_at") or ""):
             best = r
@@ -91,12 +96,17 @@ def read_gates(reader, tag, ubuntu_workflow=None, macos_workflow=None):
     except Exception:  # noqa: BLE001  (a gate that cannot be read is never a pass)
         return {"ubuntu": None, "macos": "not run"}
     runs = d.get("runs") if isinstance(d, dict) else None
-    return {"ubuntu": gate_of(runs, "ubuntu", None, ubuntu_workflow), "macos": gate_of(runs, "macos", "not run", macos_workflow)}
+    return {"ubuntu": gate_of(runs, UBUNTU_GATE, None, ubuntu_workflow), "macos": gate_of(runs, MACOS_GATE, "not run", macos_workflow)}
 
 
 def final(gates):
-    """a gate read is final when ubuntu is pass or fail and macos is not pending (no macos run at all is "not run", final: a macOS shard never blocks)"""
-    return gates["ubuntu"] in ("pass", "fail") and gates["macos"] != PENDING
+    """the cut can be written when ubuntu is pass or fail; macOS never blocks it (still running at the end = "not run")"""
+    return gates["ubuntu"] in ("pass", "fail")
+
+
+def settled(gates):
+    """both gates final: no reason to read again"""
+    return final(gates) and gates["macos"] != PENDING
 
 
 def wait_gates(reader, tag, poll, wait, sleep, clock, ubuntu_workflow=None, macos_workflow=None):
@@ -106,14 +116,26 @@ def wait_gates(reader, tag, poll, wait, sleep, clock, ubuntu_workflow=None, maco
     while True:
         gates = read_gates(reader, tag, ubuntu_workflow, macos_workflow)
         reads += 1
-        if final(gates) or clock() + poll > end:
+        if settled(gates) or clock() + poll > end:
             return gates, reads
         sleep(poll)
 
 
+def take_lock(state):
+    """a non-blocking flock on <STATE>/daily_cut.lock (the file the cron line flocks too) -> the open file, or None when another start holds it"""
+    os.makedirs(state, exist_ok=True)
+    f = open(os.path.join(state, LOCK_NAME), "a")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
 def cron_line(repo, state, logs):
     """the one cron line: 08:00 and 20:00 UTC = 12:00 and 00:00 Dubai; python3 is explicit so a lost mode bit cannot break it"""
-    return "0 8,20 * * * flock -n %s/cut.cron.lock python3 %s/tools/cut_run.py --min 1 >> %s/cut.out 2>&1" % (state, repo, logs)
+    return "0 8,20 * * * flock -n %s/%s python3 %s/tools/cut_run.py --min 1 >> %s/cut.out 2>&1" % (state, LOCK_NAME, repo, logs)
 
 
 def write_cut(path, cut):
@@ -139,6 +161,10 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     if a.print_cron:
         out(cron_line(a.repo, a.state, a.logs or a.state))
         return 0
+    lock = take_lock(a.state)
+    if lock is None:
+        out("CUT RUN held: another cut start holds %s; nothing read, nothing written" % os.path.join(a.state, LOCK_NAME))
+        return 0
     cmd = command(a.state, a.min)
     code, text_out = (run or run_cut)(cmd)
     text = cut_text(text_out)
@@ -159,6 +185,7 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     wrote = False
     code2 = None
     would = None
+    macos_note = None
     if state == "cut" and why is None:
         apply_ = "--apply" in cmd
         reads = 1
@@ -171,6 +198,9 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
             why = "NOT DONE: the gates are not final after %s reads and %s seconds (ubuntu=%s, macos=%s): NOT CHECKED, no cut file" % (reads, a.wait, gates["ubuntu"], gates["macos"])
             state, code2 = "not_checked", 2
         else:
+            if gates["macos"] == PENDING:
+                gates["macos"] = "not run"
+                macos_note = "macos still queued or running when the wait ended: recorded not run"
             gates = {k: (None if v == PENDING else v) for k, v in gates.items()}
             when = (now or datetime.datetime.now(DUBAI)).astimezone(DUBAI).isoformat(timespec="seconds")
             cut = dict(got["cut"], ubuntu=gates["ubuntu"], macos=gates["macos"], published=False, actor=ACTOR, when=when)
@@ -187,7 +217,7 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         except Exception as e:  # noqa: BLE001
             alerted = "failed (%s)" % type(e).__name__
     out("CUT RUN %s: %s; state=%s; cut_file=%s; alert=%s%s" % ("apply" if "--apply" in cmd else "dry", " ".join(cmd[2:]), state,
-                                                              cut_file if wrote else "none", alerted, "; " + why if why else ""))
+                                                              cut_file if wrote else "none", alerted, "; " + why if why else "") + ("; " + macos_note if macos_note else ""))
     if would:
         out("WOULD WRITE %s (dry run, nothing written): %s" % (cut_file, would))
     if text:
