@@ -206,7 +206,7 @@ class Sites(unittest.TestCase):
             for f in sorted(os.listdir(os.path.join(ROOT, base))):
                 if f.endswith(".py") and re.search(r"guard\.write\(", open(os.path.join(ROOT, base, f)).read()):
                     w.append(base + "/" + f)
-        self.assertEqual(w, ["engine/bifrost/gh_state_writer.py", "engine/bifrost/kv_ledger.py", "engine/bifrost/live_gates.py", "engine/bifrost/merge_event.py", "engine/bifrost/qa_record.py", "engine/bifrost/read_record.py", "engine/bifrost/ready_fix_live.py"])
+        self.assertEqual(w, ["engine/bifrost/gh_state_writer.py", "engine/bifrost/kv_intake.py", "engine/bifrost/kv_ledger.py", "engine/bifrost/live_gates.py", "engine/bifrost/merge_event.py", "engine/bifrost/qa_record.py", "engine/bifrost/read_record.py", "engine/bifrost/ready_fix_live.py"])
 
 
 if __name__ == "__main__":
