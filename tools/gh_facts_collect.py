@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """gh_facts_collect (row 1881): read open PRs through Dum-E READ ops only and write ONE facts file per ticket and head, <ticket>-<head8>.json, holding {ticket: facts} (the shape tools/live_gates_write.py --facts reads; gh_state, merge and approvals stay inside the ticket's facts).
-    python3 tools/gh_facts_collect.py (--prs N[,N...] | --open) [--out-dir DIR] [--write]
+    python3 tools/gh_facts_collect.py (--prs N[,N...] | --open) [--out-dir DIR] [--write] [--repo REPO]
 Dry by default: prints the facts, writes nothing. --write writes (temp file in the same folder, then os.replace). Default --out-dir: ~/wo/state/gh-facts (expanded when the tool runs).
 The ticket of a PR comes from the KV rows (the row whose pr field is the PR number, at KV stage 2 to 6); the 'Row N' of the PR title is only a cross-check. A PR with no such row, a row outside stage 2 to 6, two rows for one PR, or a title that does not agree is NOT CHECKED: listed, not written.
 A file whose head differs from an existing file of the same ticket with a read_at equal or later is REFUSED (listed, nothing written); an existing file that cannot be read (an old flat file included) is refused too.
-Real dume layouts (detail.pr.head_sha, check_runs with complete flags, comments last-vs-count, pr list complete): see engine/bifrost/gh_facts.py. A checks, comments or open-list read that is not shown complete, or has an unexpected layout, is NOT CHECKED. dume reads only the clark repo ('code'): after the read the PR title must carry the KV row's 'Row N', else NOT CHECKED (bifrost-2.0 PRs are not readable through dume).
+Real dume layouts (detail.pr.head_sha, check_runs with complete flags, comments last-vs-count, pr list complete): see engine/bifrost/gh_facts.py. A checks, comments or open-list read that is not shown complete, or has an unexpected layout, is NOT CHECKED. --repo REPO (default 'code', the clark repo) is passed as `--repo REPO` to every dume read; the facts' `repo` key and gh_state.repo name the repo the facts were read from ('code' = insyncalan/clark, anything else as given, e.g. insyncalan/bifrost-2.0). After the read the PR title must carry the KV row's 'Row N', else NOT CHECKED.
 A read that is queued, failed, rate limited or raises is that fact NOT CHECKED (the key says "not checked"); the ticket is still written. A PR whose own read failed has no head and is listed, not written.
-Dum-E reads only the clark repo (repo code), so this collector cannot read bifrost-2.0 PRs; a bifrost PR needs another read path.
+With --repo insyncalan/bifrost-2.0 this collector reads bifrost-2.0 PRs through dume. ASSUMED: the layout of pr get, commit checks, comments list and pr list for that repo is the same as clark's. Only pr get on bifrost PR 632 was tested: NOT CHECKED the checks and comments layout for that repo. With --repo code (the default) a PR whose title Row differs from the KV row is a clark PR with another Row (the dume repo guard).
 Reads only: the KV rows, dume pr get, dume commit checks, dume comments list, dume pr list. Never a dume write op, no ledger, nothing outside --out-dir.
 Exit 0 = ok, 1 = something refused or not written, 2 = could not run (bad arguments, the open list not read, the folder not usable)."""
 import argparse
@@ -22,14 +22,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import gh_facts, kv_ledger  # noqa: E402
 
 DEFAULT_DIR = "~/wo/state/gh-facts"
+DEFAULT_REPO = "code"
+CLARK_REPO = "insyncalan/clark"      # what dume's 'code' repo is (the same string dume_client maps it to); gh_state_writer treats any value but BIFROST_REPO as the clark default
 READ_OPS = ("pr get", "commit checks", "comments list", "pr list")
 
 
 class DumeClient:
     """The real client: shells the dume read commands. Every method returns the dume result object, or {"status": "queued"|"failed"} when no final JSON came back; it may raise."""
 
-    def __init__(self, run=subprocess.run, timeout=120):
-        self.run, self.timeout = run, timeout
+    def __init__(self, run=subprocess.run, timeout=120, repo=DEFAULT_REPO):
+        self.run, self.timeout, self.repo = run, timeout, repo
 
     def _call(self, args):
         assert " ".join(args[:2]) in READ_OPS, "not a read op"
@@ -41,16 +43,16 @@ class DumeClient:
         return out if isinstance(out, dict) else {"status": "failed"}
 
     def pr(self, n):
-        return self._call(["pr", "get", str(n), "--repo", "code"])
+        return self._call(["pr", "get", str(n), "--repo", self.repo])
 
     def checks(self, sha):
-        return self._call(["commit", "checks", sha, "--repo", "code"])
+        return self._call(["commit", "checks", sha, "--repo", self.repo])
 
     def comments(self, n):
-        return self._call(["comments", "list", str(n), "--repo", "code"])
+        return self._call(["comments", "list", str(n), "--repo", self.repo])
 
     def open_prs(self):
-        return self._call(["pr", "list", "--state", "open", "--repo", "code"])
+        return self._call(["pr", "list", "--state", "open", "--repo", self.repo])
 
 
 def _numbers(res):
@@ -100,19 +102,23 @@ def _safe(fn, *a):
         return {"status": "failed", "detail": str(type(e).__name__)}
 
 
-def collect_one(client, n, read_at, ticket):
+def collect_one(client, n, read_at, ticket, repo=DEFAULT_REPO):
     """-> (facts or None, why when None). The PR read decides the head; checks need the head. ticket = the KV row's ticket; the PR title's Row N must agree."""
     pr = _safe(client.pr, n)
     head = gh_facts.detail_of(pr)
     sha = head["pr"].get("head_sha") if isinstance(head, dict) and isinstance(head.get("pr"), dict) else None
     chk = _safe(client.checks, sha) if isinstance(sha, str) and len(sha) == 40 else None
-    f = gh_facts.facts_of(pr, chk, _safe(client.comments, n), read_at)
+    repo_name = CLARK_REPO if repo == DEFAULT_REPO else repo
+    f = gh_facts.facts_of(pr, chk, _safe(client.comments, n), read_at, repo_name=repo_name)
     if f is None:
         return None, "PR %s: NOT CHECKED: the PR was not read (no head sha)" % n
     if f["ticket"] == gh_facts.NC:
         return None, "PR %s: NOT CHECKED: no 'Row N' in the PR title to cross-check KV ticket %s" % (n, ticket)
     if f["ticket"] != ticket:
-        return None, "PR %s: NOT CHECKED: the PR read through dume is a clark PR with another Row, bifrost-2.0 PRs are not readable through dume (title says Row %s, KV row says %s)" % (n, f["ticket"], ticket)
+        if repo == DEFAULT_REPO:
+            return None, "PR %s: NOT CHECKED: the PR read through dume is a clark PR with another Row, bifrost-2.0 PRs are not readable through dume (title says Row %s, KV row says %s)" % (n, f["ticket"], ticket)
+        return None, "PR %s: NOT CHECKED: PR title says Row %s, KV row says %s" % (n, f["ticket"], ticket)
+    f["repo"] = f["gh_state"]["repo"] = repo_name
     return f, None
 
 
@@ -161,11 +167,12 @@ def main(argv=None, client=None, now=None, out=print, replace=os.replace, rows=N
     ap.add_argument("--open", action="store_true")
     ap.add_argument("--out-dir")
     ap.add_argument("--write", action="store_true")
+    ap.add_argument("--repo", default=DEFAULT_REPO, help="the dume repo every read goes to (default code = the clark repo; insyncalan/bifrost-2.0 reads bifrost PRs, layout ASSUMED the same as clark's)")
     a = ap.parse_args(argv)
     if bool(a.prs) == bool(a.open):
         print("usage: give --prs N[,N...] or --open", file=sys.stderr)
         return 2
-    client = client or DumeClient()
+    client = client or DumeClient(repo=a.repo)
     read_at = (now or (lambda: datetime.datetime.now(datetime.timezone.utc)))().strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         nums = [int(x) for x in a.prs.split(",")] if a.prs else _numbers(_safe(client.open_prs))
@@ -191,7 +198,7 @@ def main(argv=None, client=None, now=None, out=print, replace=os.replace, rows=N
         ticket, why = ticket_for_pr(kvrows, n)
         f = None
         if ticket is not None:
-            f, why = collect_one(client, n, read_at, ticket)
+            f, why = collect_one(client, n, read_at, ticket, a.repo)
         if f is None:
             out(why)
             rc = 1
