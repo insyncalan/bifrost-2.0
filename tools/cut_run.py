@@ -264,7 +264,7 @@ def slot_started(state, slot, cut_when):
 def check_slot(state, now, slot_alert=None, out=print):
     """a small check a few minutes after each start: the slot has run when <STATE>/started.<slot> or held.<slot> exists, or the cut file's `when` is in the slot; otherwise one alert for the slot. A missed-slot alert whose send failed (file missed-failed.<slot>) is sent again by every later check until a send works -> 0"""
     slot = slot_of(now)
-        cut_when = None
+    cut_when = None
     try:
         with open(os.path.join(state, "cut.json")) as f:
             cut_when = json.load(f).get("when")
