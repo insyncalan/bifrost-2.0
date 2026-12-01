@@ -495,7 +495,7 @@ class BoardStop(unittest.TestCase):
         env, r, w = build(fs, cls=ke.RealEnv, runner=r, writer=LiveWriter(), ts=7)
         res = k.rollback(env, STATE, go="Alan: go", cron_base="keeper-cron-7")
         self.assertEqual(res["status"], "ok", res)
-        self.assertIn("board writes stopped", res["seen"])
+        self.assertIn("saved board lines put back; this tool stopped no writer", res["seen"])
         self.assertTrue(all(ln in w.texts[-1].splitlines() for ln in LIVE_LINES.splitlines()))
         self.assertEqual(fs.files[BASEF], LIVE_LINES)
 
@@ -818,7 +818,7 @@ class Ask4BoardStopBeforeE(unittest.TestCase):
         f[RECORD] = f[RECORD].replace('"already_applied"}', '"ok", "path": "%s"}' % (STATE + "/board-cron-7.txt"))
         res, fs, w = base.rb(f)
         self.assertEqual(res["status"], "ok", res)
-        self.assertIn("board writes stopped", res["seen"])
+        self.assertIn("saved board lines put back; this tool stopped no writer", res["seen"])
         # no record and no saved file: not_checked, nothing touched for the board
         f = base.files(board=False)
         f[RECORD] = f[RECORD].replace('"already_applied"', '"nothing"')

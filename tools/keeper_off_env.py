@@ -5,7 +5,7 @@ Every subprocess and file call goes through two injected objects so tests use fa
   runner(argv, cwd=None) -> (exit_code, stdout_text)     real: subprocess.run, no shell
   fs: exists(path), read(path), write_new(path, text)   real: RealFs(state_dir); write_new refuses an existing file and any path outside the state folder
 A runner/fs error (non-zero exit where one is required, missing file) raises: keeper_off.run_step records it "not_checked", never ok.
-Env methods for steps E to I (ps, state file, verifier, drift, rollback) are NOT built: calling one raises NotImplementedError."""
+Step I (rollback) only puts back lines an earlier stop saved: stop the new board writer by hand first; this tool stops no writer."""
 import datetime
 import json
 import os
