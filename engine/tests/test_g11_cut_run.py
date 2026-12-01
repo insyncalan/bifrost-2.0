@@ -357,7 +357,8 @@ class Runner(unittest.TestCase):
         self.assertEqual((rc, r.calls, run.calls), (0, [], []))
         self.assertTrue(self.lines[0].startswith("CUT RUN held"))
 
-    def test_the_printed_cron_command_cuts_and_a_held_slot_alerts_once(self):
+    def test_the_printed_cron_command_cuts(self):
+        """The printed cron command runs the cut; a second start while the lock is held exits 0 without a read and sends one alert for the slot, none for the same slot again."""
         import shlex
         out = []
         cut_run.main(["--print-cron", "--repo", "/r", "--state", self.state, "--logs", "/l"], out=out.append)
