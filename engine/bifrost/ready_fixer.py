@@ -5,13 +5,13 @@ It repairs FORMAT only, and only where the information is already in the body:
   heading        a variant of the Five items heading (other level, bold, colon, plain line) becomes `## Five items`
   Size/Split/Risk  `Size : m`, `size - M`, `Risk - None`, a bullet or bold marker become `Size: M`, `Split: ...`, `Risk: none`
   Test cases     a bullet or variant header becomes `Test cases:`; a missing header line is added before the first case; list markers become `1.`
-  `| test:`      a case line that has no `| test:` tail but names ONE test token (path.py::Class::test_x or test_x) gets ` | test: <that token>` appended;
+  `| test:`      a case line that has no `| test:` tail but names ONE test token (path.py::Class::test_x or test_x) gets ` | test: <that token>` appended, only when the line ENDS with one plain reference (path.py::[Class::]test_x or test_x; no backticks, quotes, URL or other path in the line);
                  trailing punctuation or quotes on an existing tail name are trimmed
 It NEVER invents a Size, Split, Risk, case text or test name, never deletes or reorders a line, never touches a line outside the five-item section
 (except one blank line before the heading, and the heading itself). Missing information (no size, fewer than 5 cases, no test name, two
 different test names in one line, two Size lines) leaves that part as it is: the lint still fails, fix_ticket retries and escalates.
 Lint codes it can repair when the information is present but misformatted: NO_SECTION (variant heading only), SIZE, SPLIT_L (Split line misformatted),
-CASES_COUNT (header or list markers), CASE_TEST (token elsewhere in the line), RISK. It cannot repair PART_SECTION or HOLD_TEXT (they need
+CASES_COUNT (header or list markers), CASE_TEST (a plain test reference at the end of the line), RISK. It cannot repair PART_SECTION or HOLD_TEXT (they need
 content edits) nor any code whose fact is absent: those always escalate.
 A body it does not understand (not a str, over MAX_CHARS, no or several Five items headings, a code fence in the section) is returned unchanged."""
 import re
@@ -30,16 +30,25 @@ BULLET = re.compile(r"^\s*(?:[-*+•]|\(\d+\)|case\s*\d+\s*[:.)-]|\d+\s*[:–-])
 NUMBERED = re.compile(r"^\s*(\d+[.)])\s+(.*\S)\s*$")
 PIPE_TEST = re.compile(r"\|\s*test\s*:", re.I)
 TAIL_NAME = re.compile(r"^(.*?\|\s*test\s*:\s*)[`'\"(]*([\w./:#\[\]-]+?)[`'\".,;)\s]*$", re.I)
-PATH_TOKEN = re.compile(r"[\w./-]+\.py::[\w:.\[\]-]*\w")
-FUNC_TOKEN = re.compile(r"\btest_\w+")
+PATH_TOKEN = re.compile(r"[\w./-]+\.py::(?:\w+::)*test_\w+")
+FUNC_TOKEN = re.compile(r"test_\w+")
+MAX_LINE = 2000
 
 
-def _tokens(text):
-    """The distinct test names in a text: path tokens if any, else bare test_x tokens. A token inside a path token is not another one."""
-    paths = list(dict.fromkeys(PATH_TOKEN.findall(text)))
-    if paths:
-        return paths
-    return list(dict.fromkeys(FUNC_TOKEN.findall(text)))
+def _test_ref(text):
+    """The ONE clear test reference at the end of a case text, or None. Clear = the last word is a path.py::[Class::]test_x token, or a bare test_x,
+    written plain (no backticks, quotes, URL or other path-like word in the line). Prose that merely mentions a name is left alone."""
+    if "`" in text or "'" in text or '"' in text:
+        return None
+    words = text.split()
+    if not words:
+        return None
+    core = words[-1].strip("()[].,;")
+    if not (PATH_TOKEN.fullmatch(core) or FUNC_TOKEN.fullmatch(core)):
+        return None
+    if any(("/" in w or "::" in w or ".py" in w or "://" in w) for w in words[:-1]):
+        return None
+    return core
 
 
 def _is_head(ln):
@@ -54,8 +63,17 @@ class _Doc:
     def raw(self, i):
         return self.lines[i].rstrip("\r")
 
+    def sq(self, i):
+        """The line with whitespace runs collapsed (so no regex backtracks over spaces), or "" when it is still over MAX_LINE: such a line is never read."""
+        out = " ".join(self.raw(i).split())
+        return out if len(out) <= MAX_LINE else ""
+
+    def indent(self, i):
+        r = self.raw(i)
+        return len(r) - len(r.lstrip(" "))
+
     def put(self, i, text):
-        if self.raw(i) != text:
+        if self.raw(i) != text and self.sq(i) != " ".join(text.split()):
             self.lines[i] = text + ("\r" if self.lines[i].endswith("\r") else "")
             return True
         return False
@@ -68,11 +86,11 @@ def _find_heading(doc):
     """Index of the one Five items heading candidate, or None (none, several, or inside a code fence)."""
     cands, fenced, in_fence = [], False, False
     for i in range(len(doc.lines)):
-        ln = doc.raw(i)
-        if FENCE.match(ln):
+        ln = doc.sq(i)
+        if doc.indent(i) <= 3 and FENCE.match(ln):
             in_fence = not in_fence
             continue
-        if HEAD_LIKE.match(ln):
+        if doc.indent(i) <= 3 and HEAD_LIKE.match(ln):
             cands.append(i)
             fenced = fenced or in_fence
     return cands[0] if len(cands) == 1 and not fenced else None
@@ -88,7 +106,7 @@ def _section_end(doc, start):
 def _fix_fields(doc, lo, hi):
     found = {"size": [], "split": [], "risk": []}
     for i in range(lo, hi):
-        ln = doc.raw(i)
+        ln = doc.sq(i)
         if NUMBERED.match(ln):
             continue
         m = FIELD_LOOSE.match(ln)
@@ -116,51 +134,61 @@ def _fix_fields(doc, lo, hi):
 
 
 def _case_form(text):
-    """-> the case text with a lint-clean `| test:` tail, or None when it cannot be made without guessing (or is already fine)."""
+    """-> the case text with a lint-clean `| test:` tail, or None when it cannot be made without guessing."""
     if ready.NAMED.search(text):
         return text
     if PIPE_TEST.search(text):
         m = TAIL_NAME.match(text)
         return (m.group(1) + m.group(2)) if m and ready.NAMED.search(m.group(1) + m.group(2)) else None
-    toks = _tokens(text)
-    if len(toks) == 1:
-        return text + " | test: " + toks[0]
-    return None
+    ref = _test_ref(text)
+    return text + " | test: " + ref if ref else None
+
+
+def _bullet_field(ln):
+    b = BULLET.match(ln)
+    f = FIELD_LOOSE.match(b.group(1)) if b else None
+    return bool(f and f.group(2))                  # a bulleted Size/Split/Risk line, not a case
 
 
 def _fix_cases(doc, lo, hi):
-    """lo..hi is the section body. Returns nothing; edits doc in place."""
-    flat = lambda i: " ".join(doc.raw(i).split())
-    head = next((i for i in range(lo, hi) if TEST_HEAD_LINT.match(flat(i)) or TEST_HEAD_LOOSE.match(doc.raw(i))), None)
-    if head is not None and not TEST_HEAD_LINT.match(flat(head)):
-        doc.put(head, "Test cases:")
-    cand = []                                      # (index, marker or None, text, new text)
-    for i in range(lo if head is None else head + 1, hi):
-        ln = doc.raw(i)
+    """lo..hi is the section body. Edits doc in place. Only the list block directly under the Test cases header (or, with no header, the first
+    list block when EVERY line of it carries its own `| test:`) is touched; a block ends at a blank line or a non-list line."""
+    head = next((i for i in range(lo, hi) if TEST_HEAD_LINT.match(doc.sq(i)) or TEST_HEAD_LOOSE.match(doc.sq(i))), None)
+    if head is not None:
+        if not TEST_HEAD_LINT.match(doc.sq(head)):
+            doc.put(head, "Test cases:")
+        start = head + 1
+    else:
+        start = next((i for i in range(lo, hi) if (NUMBERED.match(doc.sq(i)) or BULLET.match(doc.sq(i))) and not _bullet_field(doc.sq(i))), None)
+        if start is None:
+            return
+    block = []                                     # (index, marker or None, text)
+    for i in range(start, hi):
+        ln = doc.sq(i)
         n = NUMBERED.match(ln)
         b = None if n else BULLET.match(ln)
-        if not (n or b):
-            continue
-        if b:
-            f = FIELD_LOOSE.match(b.group(1))
-            if f and f.group(2):
-                continue                           # a bulleted Size/Split/Risk line, not a case
-        text = n.group(2) if n else b.group(1)
+        if not (n or b) or _bullet_field(ln):
+            break
+        block.append((i, n.group(1) if n else None, n.group(2) if n else b.group(1)))
+    if head is None and not (block and all(PIPE_TEST.search(t) and _case_form(t) is not None for _, _, t in block)):
+        return
+    cand = []
+    for i, marker, text in block:
+        if marker is None and not PIPE_TEST.search(text):
+            continue                               # a bullet with no `| test:` of its own is not a case
         new = _case_form(text)
         if new is None:
-            if n:
-                cand.append((i, n.group(1), text, text))   # numbered already, no name to give: stays as it is
-            continue
-        cand.append((i, n.group(1) if n else None, text, new))
+            if marker is None:
+                continue
+            new = text                             # numbered already, no name to give: stays as it is
+        cand.append((i, marker, new))
     if not cand:
         return
     if head is None:
-        if not any(PIPE_TEST.search(c[3]) for c in cand):
-            return
         doc.lines.insert(cand[0][0], "Test cases:" + ("\r" if doc.cr else ""))
-        cand = [(c[0] + 1, c[1], c[2], c[3]) for c in cand]
-    renumber = any(c[1] is None for c in cand)
-    for k, (i, marker, text, new) in enumerate(cand, 1):
+        cand = [(i + 1, m, t) for i, m, t in cand]
+    renumber = any(m is None for _, m, _ in cand)
+    for k, (i, marker, new) in enumerate(cand, 1):
         doc.put(i, ("%d. " % k if renumber else (marker + " ")) + new)
 
 
@@ -168,16 +196,16 @@ def _fix_heading_and_section(doc):
     h = _find_heading(doc)
     if h is None:
         return
-    if doc.raw(h).strip() != HEADING:
+    if doc.sq(h) != HEADING:
         doc.put(h, HEADING)
     if h > 0 and doc.raw(h - 1).strip():
         doc.lines.insert(h, "\r" if doc.cr else "")
         h += 1
     end = _section_end(doc, h)
-    if end < len(doc.lines) and TEST_HEAD_LOOSE.match(doc.raw(end)) and ready.HEAD.match(doc.raw(end)):
+    if end < len(doc.lines) and TEST_HEAD_LOOSE.match(doc.sq(end)) and ready.HEAD.match(doc.raw(end)):
         doc.put(end, "Test cases:")             # a heading that cut the section short: the cases below belong to it
         end = _section_end(doc, end)
-    if any(FENCE.match(doc.raw(i)) for i in range(h + 1, end)):
+    if any(FENCE.match(doc.sq(i)) for i in range(h + 1, end)):
         return
     _fix_fields(doc, h + 1, end)
     _fix_cases(doc, h + 1, end)

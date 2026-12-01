@@ -198,6 +198,67 @@ class Hostile(unittest.TestCase):
             self.assertEqual(fixer("1", out), out)
 
 
+class ReviewRound1(unittest.TestCase):
+    def five(self, case5):
+        c = CASES.split("\n")[:4] + ["5. " + case5]
+        return mk(cases="\n".join(c))
+
+    def test_prose_tokens_are_not_test_names(self):
+        for prose in ("the system is test_driven end to end", "see `test_foo` in code span", "link http://x.com/test_page works",
+                      "ends with tests/x.py::T::test_y but not a test ref", "uses file_test_helper.py::Foo",
+                      "mixed path tests/a.py::test_b and bare test_c"):
+            bad = self.five(prose)
+            out = fixer("1", bad)
+            self.assertEqual(out, bad, prose)
+            self.assertIn("CASE_TEST", ready.ready_lint(out)[2])
+
+    def test_clear_reference_at_the_end_is_still_named(self):
+        for line, name in (("case five tests/x.py::T::test_y", "tests/x.py::T::test_y"), ("case five (test_five).", "test_five")):
+            out = fixer("1", self.five(line))
+            self.assertIn("| test: " + name, out)
+            self.assertEqual(ready.ready_lint(out), (True, 5, []))
+
+    def test_notes_bullets_are_not_cases(self):
+        c = "\n".join(CASES.split("\n")[:3])
+        bad = mk(cases=c + "\nNotes:\n- run test_one nightly\n- see test_two")
+        self.assertEqual(fixer("1", bad), bad)
+        self.assertEqual(ready.ready_lint(fixer("1", bad))[1], 3)
+        bad2 = mk(cases=c + "\n\n- run test_one\n- see test_two")
+        self.assertEqual(fixer("1", bad2), bad2)
+
+    def test_no_header_prose_bullet_is_not_made_a_case(self):
+        four = "\n".join("- case %d | test: tests/test_x.py::test_c%d" % (i, i) for i in range(1, 5))
+        bad = mk(thead="", cases="- not a case but mentions test_n1\n" + four)
+        self.assertEqual(fixer("1", bad), bad)
+        self.assertNotIn("test: test_n1", fixer("1", bad))
+
+    def test_bullet_without_its_own_tail_stays_under_a_header(self):
+        bullets = "- a | test: tests/t.py::test_a\n- b mentions test_b\n- c | test: tests/t.py::test_c"
+        out = fixer("1", mk(cases=bullets))
+        self.assertIn("\n- b mentions test_b\n", out)
+        self.assertNotIn("test: test_b", out)
+
+    def test_whitespace_bombs_are_fast(self):
+        import time
+        n = 990000
+        for bad in ("Five items\n-" + " " * n + "x", "## Five items\n-" + " " * n + "x", "## Five items\nSize:" + " " * n, "## Five items\n" + " " * n,
+                    "## Five items\nTest cases:\n1." + " " * n + "|" * 10):
+            t = time.time()
+            for _ in range(3):
+                fixer("1", bad, [])
+            self.assertLess(time.time() - t, 2.0)
+
+    def test_fields_outside_the_section_stay_byte_identical(self):
+        around = "Size - M\nRisk - None\nsplit : x\n"
+        bad = around + mk(size="Size - M", risk="Risk - None") + around
+        out = fixer("1", bad)
+        self.assertTrue(out.startswith(around))
+        self.assertTrue(out.endswith(around))
+        self.assertEqual(out.count("Size - M"), 2)
+        self.assertEqual(out.count("Risk - None"), 2)
+        self.assertEqual(ready.ready_lint(out), (True, 10, []))
+
+
 class EndToEnd(unittest.TestCase):
     def run_fix(self, bad, fx=fixer, **kw):
         calls = []
