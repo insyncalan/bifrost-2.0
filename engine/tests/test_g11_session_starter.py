@@ -252,5 +252,21 @@ class Malformed(unittest.TestCase):
             self.assertEqual(len(f.escalations), 1, ret)
 
 
+class Repro(unittest.TestCase):
+    def test_an_unhashable_ticket_in_dry_mode_is_listed_and_does_not_abort(self):
+        rep = ss.sweep([{"ticket": ["a"], "from": 1, "to": 2, "owner": "b"}, ENTER], read_load=lambda: 1, read_cores=lambda: 4)
+        self.assertEqual(len(rep["not_checked"]), 1)
+        self.assertEqual(rep["not_checked"][0]["why"], "NOT CHECKED: a Build entry has no ticket id, no start")
+        self.assertEqual([i["ticket"] for i in rep["items"]], ["1911"])
+        rep = ss.sweep([{"ticket": ["a"], "from": 1, "to": 2, "owner": "b"}], read_load=lambda: 1, read_cores=lambda: 4)
+        self.assertEqual((rep["items"], len(rep["not_checked"])), ([], 1))
+
+    def test_a_list_day_in_the_failing_spawn_path_sends_no_escalation(self):
+        f = Fx(fail=True)
+        rep = ss.sweep([ENTER], **_kw(f, day=["x"]))
+        self.assertEqual(f.escalations, [])
+        self.assertTrue(any("NOT CHECKED" in n["why"] for n in rep["not_checked"]))
+
+
 if __name__ == "__main__":
     unittest.main()
