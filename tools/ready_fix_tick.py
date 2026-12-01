@@ -5,7 +5,7 @@
 
 Store: the live KV only. ITEMS (the ticket rows: stage, owner, ready_hash) and ISSUEBODY (Dum-E's copy of each issue: body and comments; the fixer's history.* and wrote.* keys) are opened through kv_ledger (open_live / open_issuebody; tower modules in env BIFROST_WO, default ~/wo). --kv is required; --db is REFUSED (exit 2, nothing opened).
 DRY is the default: live=False, nothing is written, nothing is sent to Dum-E or to anyone. The bodies are the ISSUEBODY copies as they are stored (no issue.get is asked); the report says what drive would do.
---apply (needs --state): live=True. Each ticket body is read fresh as Dum-E `issue.get` (repo plan, target the ticket; the reply's _data body, else the ISSUEBODY copy when its fetched_at is not older than the request; any failure = None = NOT CHECKED, nothing edited). The requester is --requester (default REQUESTER_DEFAULT). The fixer is ready_fix_live.Live with those handles, its call is
+--apply (needs --state): live=True. Each ticket body is read fresh as Dum-E `issue.get` (repo plan, target the ticket; the reply's _data body only; no body in the reply or any failure = None = NOT CHECKED, nothing edited; the stored copy is never a fallback inside the compare-and-set). The requester is --requester (default REQUESTER_DEFAULT). The fixer is ready_fix_live.Live with those handles, its call is
 ready_driver.drive(tickets, now, live=True, send=send, move=move, open_jobs=(), fix=live.fix). Live(notify=notify): the escalation note goes to each of notifier.ESCALATE_TO through notifier.escalate_ready_fix (con, sender, now bound in a closure, row 1884 AP7, PR 656). send(job) (kill switch off, or a ticket the fixer does not take) = the job to the owner of the row through bifrost.notifier.notify (outbox file --outbox) with the wo.py sender of engine/tower/daily_cut.alert_jarvis; move is NOT wired (raises: NOT CHECKED, the move is listed, not made).
 KILL SWITCH: ready_fix_live.live_enabled(): env BIFROST_READY_FIX_LIVE = 0 / off / false / no / stop turns the fix off (drive then only sends the one job to the owner as before). The summary line says fix=on|off.
 --state: json {"state": {ticket: store}} = Live.state, read before the sweep (missing = empty, unreadable = exit 2) and saved atomically after every --apply sweep, so the escalation stays once per body across runs.
@@ -61,21 +61,12 @@ class Reader:
 
     def doc(self, ticket):
         try:
-            started = self.clock()
             self.n += 1
             key = poller.dume_key("ready-fix-get", ticket, self.run, self.n)
             res = self.send(GET_OP, REPO, str(ticket), {}, self.requester, key, "ready fix: read the current body", wait=self.wait)
             if not isinstance(res, dict) or res.get("status") not in OK:
                 return None
-            d = _doc_in(res, ticket)
-            if d is not None:
-                return d
-            got = self.hist.get(str(ticket))
-            d = got[0] if got else None
-            at = d.get("fetched_at") if isinstance(d, dict) else None
-            if isinstance(d, dict) and isinstance(d.get("body"), str) and isinstance(at, (int, float)) and not isinstance(at, bool) and at >= started - 2:
-                return d
-            return None
+            return _doc_in(res, ticket)
         except Exception:
             return None
 

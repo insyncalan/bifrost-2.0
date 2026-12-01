@@ -10,11 +10,11 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent.parent / "tools"))
-from bifrost import kv_ledger, notifier, ready, ready_fix_live as live  # noqa: E402
+from bifrost import kv_ledger, notifier, points_hash, ready, ready_fix_live as live  # noqa: E402
 from test_ready_fix_live import BROKEN, GOOD, UNFIXABLE, Dume, Handle  # noqa: E402
 import ready_fix_tick as tick  # noqa: E402
 
-STAMPED = BROKEN + "\n## Review\nREVIEW APPROVE some-person v12345678\n"      # a body that already holds a REVIEW APPROVE line: the restamp may write
+STAMPED = BROKEN + "\n## Review\nREVIEW APPROVE some-person v%s\n" % points_hash.points_hash(BROKEN)      # a body that already holds a REVIEW APPROVE line: the restamp may write
 NONE_STAMP = {"pass": True, "codes": [], "stamp": "none"}
 CURRENT = {"pass": True, "codes": [], "stamp": "current"}
 
@@ -166,12 +166,20 @@ class Reading(unittest.TestCase):
         self.assertEqual({c[0] for c in r2.dume.calls}, {"issue.body.edit"})
 
     def test_the_store_copy_counts_only_when_fetched_after_the_request(self):
+        """No cache inside the compare-and-set: an issue.get reply with no _data body is None even when a fresh stored copy exists, and the fix is then NOT CHECKED with no edit."""
         r = Rig(BROKEN)
-        send = lambda *a, **k: {"status": "done"}      # no _data in the reply: the ISSUEBODY copy is read
-        r.hist.b.d["7"] = ({"body": BROKEN, "comments": [], "fetched_at": 500}, 1)
-        self.assertIsNone(tick.Reader(send, r.hist, "x", clock=lambda: 1000).fresh_body("7"))        # older than the request: NOT CHECKED
-        r.hist.b.d["7"] = ({"body": BROKEN, "comments": [], "fetched_at": 1001}, 2)
-        self.assertEqual(tick.Reader(send, r.hist, "x", clock=lambda: 1000).fresh_body("7"), BROKEN)
+        send = lambda *a, **k: {"status": "done"}
+        r.hist.b.d["7"] = ({"body": BROKEN, "comments": [], "fetched_at": 1001}, 1)      # fresh: newer than the request
+        self.assertIsNone(tick.Reader(send, r.hist, "x", clock=lambda: 1000).fresh_body("7"))
+        self.assertEqual(tick.Reader(lambda *a, **k: r.dume(*a, **k), r.hist, "x", clock=lambda: 1000).fresh_body("7"), BROKEN)      # a body in the reply is read
+        r2 = Rig(BROKEN)
+        r2.hist.b.d["7"] = ({"body": BROKEN, "comments": [], "fetched_at": 10 ** 9}, 1)
+        out = []
+        with clean_env():
+            rc = tick.main(["--kv", "--apply", "--state", r2.state_file(), "--outbox", os.path.join(r2.tmp, "o.db")], out=out.append, opener=lambda: (r2.items, r2.hist),
+                           dume_loader=lambda: send, sender=lambda *a: None, now=lambda: 1000, board_of=lambda d: NONE_STAMP, clock=lambda: 1000)
+        self.assertEqual((rc, r2.kv_writes(), r2.dume.calls), (1, [], []))
+        self.assertTrue(any("NOT CHECKED: ticket 7: the body was not read" in x for x in out), out)
 
 
 class Between(unittest.TestCase):
