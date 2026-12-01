@@ -4,7 +4,7 @@ rows   {ticket text: KV row dict} (the ITEMS bucket as read; fields stage, sub_s
 queue  ["1388", ...] ranked list, top first (or None)
 checks {ticket: entry check result dict {"result": "pass"|"fail", "failing": [...]}} (or missing: not checked)
 
-A ticket that fails, is skipped or is not checked is SKIPPED with its reason and the plan goes on with the next one: one bad row never blocks the queue.
+A ticket that fails, is skipped or is not checked is SKIPPED with its reason and the plan goes on with the next one: one bad row never blocks the queue. (A not checked ticket still counts in the queue walk of the tickets behind it: pickup_path leaves a planned ticket out of `passed` unless it passed or truly failed.)
 """
 from bifrost import kv_ledger, pickup
 
