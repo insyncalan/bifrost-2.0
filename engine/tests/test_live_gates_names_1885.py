@@ -74,7 +74,7 @@ class RelaySignedRead(unittest.TestCase):
                 v, why = rd(s, login)
                 self.assertEqual(v, NC, (s, login))
                 self.assertIn("not counted", why)
-            self.assertEqual(rd(s, "dume", verb="CHANGES")[0], NC, s)
+            self.assertEqual(rd(s, "dume", verb="CHANGES")[0], "fail", s)      # row 1892: a relay-signed CHANGES blocks (was not checked)
 
     def test_a_read_line_with_a_relay_login_and_no_comma_is_not_a_reader(self):
         for body in ("READ 12 aaaaaaaa APPROVE (Dume ok)", "READ 12 aaaaaaaa APPROVE (dume)", "READ 12 aaaaaaaa APPROVE (insyncalan)"):
@@ -89,7 +89,7 @@ class RelaySignedRead(unittest.TestCase):
 
     def test_a_real_read_beside_a_relay_signed_one_decides(self):
         f = facts(reads=[comment("READ 12 aaaaaaaa CHANGES (dume, x)", login="dume", at="2033-05-18T04:00:00Z", cid=2), comment("READ 12 aaaaaaaa APPROVE (Reader-a, x)", login="dume", at="2033-05-18T03:00:00Z", cid=1)])
-        self.assertEqual(lg.open_gates(row(), f, NOW)["gates"]["read"], "pass")
+        self.assertEqual(lg.open_gates(row(), f, NOW)["gates"]["read"], "fail")      # row 1892: a newer relay-signed CHANGES blocks an older real APPROVE (was pass)
 
 
 class FoldAndHead(unittest.TestCase):

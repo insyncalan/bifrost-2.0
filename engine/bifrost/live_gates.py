@@ -94,15 +94,20 @@ _SPLIT = re.compile(r"[,;&/\u3001]|(?<![^\s,;&/\u3001])and(?![^\s,;&/\u3001])") 
 def _pieces(text):
     """PURE. The folded entries of a text that lists several names with ',' ';' '&' '/' U+3001 or the word 'and' (also right after or before one of those): split at those marks OUTSIDE parentheses (a comma inside a role in parentheses does not split), after the fold. An empty piece is dropped."""
     f, out, depth, cur = _fold(text), [], 0, []
-    i, last_close = 0, f.rfind(")")
+    i, stack, matched = 0, [], set()
+    for j, ch in enumerate(f):      # one pass: which '(' has its ')' (an unclosed one never opens a group, so it ends at the next separator)
+        if ch == "(":
+            stack.append(j)
+        elif ch == ")" and stack:
+            matched.add(stack.pop())
     while i < len(f):
         c = f[i]
-        m = _SPLIT.match(f, i) if depth == 0 or i > last_close else None      # a '(' with no ')' after it ends at the next separator
+        m = _SPLIT.match(f, i) if depth == 0 else None
         if m:
             out.append("".join(cur))
             cur, i = [], m.end()
             continue
-        depth = depth + 1 if c == "(" else max(depth - 1, 0) if c == ")" else depth
+        depth = depth + 1 if c == "(" and i in matched else max(depth - 1, 0) if c == ")" else depth
         cur.append(c)
         i += 1
     out.append("".join(cur))
@@ -126,19 +131,39 @@ def _names(owner):
     return out or None
 
 
+def _bad_name(name):
+    """PURE. 'relay' when `name` is a relay login or a relay login with a '[bot]' suffix (after the fold, any case); 'plain' when it is not a plain login (read_record.clean_name); else None."""
+    f = read_record.fold_text(name).casefold() if isinstance(name, str) else ""
+    if f in RELAY_LOGINS or (f.endswith("[bot]") and f[:-5].strip() in RELAY_LOGINS):
+        return "relay"
+    return "plain" if read_record.clean_name(name) is None else None
+
+
+def _record_signer(rr):
+    """PURE. None when the stored record's `by` (and its `commenter`, when given) is a plain login that is not a relay login; 'relay' when `by` is a relay login or a relay login with a '[bot]' suffix (compared after the fold, any case); 'plain' when `by` or a given `commenter` is not a plain login (read_record.clean_name)."""
+    by = rr.get("by")
+    k = _bad_name(by)
+    if k:
+        return k
+    if rr.get("commenter") is not None and read_record.clean_name(rr.get("commenter")) is None:
+        return "plain"
+    return None
+
+
 def _read(row, facts, head, stage, now):
     """-> (value, why) of the READ gate. Only reads on the EXACT head decide: the row's read_record (read_record_write.py) and the READ comments in facts.reads are both candidates, the NEWEST BY TIME wins (record `at`, comment created_at; equal time: CHANGES wins). A read of another head never beats a read on this head; with no read on this head at all it gives fail 'stale (head moved)'.
     A comment counts only when (a) its commenter login equals the reader named in the line OR is one of RELAY_LOGINS, (b) neither the named reader nor the commenter is the row owner or the PR author (relayed or not), (c) the named reader is not a repost marker, not a relay login (a bot account is not a person) and has a plain name, (d) its time is readable and not after now; the row must have an owner and the facts a PR author, else no comment counts. A READ line 'READ <PR> <sha8> RETRACTED (Name, ...)' on this head, by that named reader himself or a relay login, at or after his APPROVE (equal time: the retraction wins) cancels that APPROVE; when every read on the head is cancelled the gate is not checked; a CHANGES or a fresh APPROVE after the retraction counts; a retraction on another head is ignored. A read_record whose `at` is not readable cannot be ordered and is not used (alone: not checked). A READ line that does not count = not checked; no READ at all = wait at stage 3/4, else not checked."""
-    on, other, retracted, skipped, relay_rr = [], [], [], 0, False
+    on, other, retracted, skipped, bad_rr = [], [], [], 0, None
     rr = row.get("read_record")
     if isinstance(rr, dict) and isinstance(rr.get("sha8"), str) and rr.get("sha8") and (rr.get("pr") in (None, "") or str(rr["pr"]) == str(row.get("pr"))):
         if rr["sha8"] != head[:8]:
             other.append((0, False, None, rr["sha8"], "read_record"))
         elif rr.get("verdict") in read_record.VERDICTS:
             at = read_record.at_value(rr.get("at"))
-            if isinstance(rr.get("by"), str) and read_record.fold_text(rr["by"]).casefold() in RELAY_LOGINS:      # a record signed by a relay login is not a person's read, even when by == commenter (written before the writer refused it)
+            bad = _record_signer(rr) if rr["verdict"] == "APPROVE" else None      # only an APPROVE is ignored: a CHANGES by anybody still blocks (an ignored CHANGES is the unsafe direction)
+            if bad:
                 skipped += 1
-                relay_rr = True
+                bad_rr = bad
             elif at is None:      # no readable time: the record cannot be ordered against the comments, so it is not used (alone it gives not checked)
                 skipped += 1
             else:
@@ -164,6 +189,13 @@ def _read(row, facts, head, stage, now):
             continue
         if p["pr"] != str(row.get("pr")):
             continue
+        bad = _bad_name(p["by"])
+        if p["verdict"] == "CHANGES":      # ONE RULE: a relay or non-plain named reader, or a relay account ([bot] form) posting it, never counts as an APPROVE but its CHANGES still blocks
+            if login is None and isinstance(u, dict) and _bad_name(u.get("login")) == "relay":
+                login = RELAY_LOGINS[0]
+            if bad and at is not None and 0 < at <= now:
+                (on if p["sha8"] == head[:8] else other).append((at, True, "CHANGES", p["sha8"], p["by"], _key(p["by"])))
+                continue
         by = read_record.clean_name(p["by"])
         ok = by is not None and login is not None and by.casefold() not in read_record.NOT_READERS and by.casefold() not in _NOT_NAMES and bool(owners) and bool(authors) and at is not None and 0 < at <= now
         if ok:
@@ -182,8 +214,8 @@ def _read(row, facts, head, stage, now):
         return "fail", "stale (head moved): the newest READ is on head %s, the head is %s" % (max(other, key=lambda x: x[0])[3], head[:8])
     if not isinstance(reads, list) and not skipped:
         return NC, "no usable read_record on the row and no READ comments given"
-    if relay_rr:
-        return NC, "read_record by %s (a relay login) does not count" % read_record.fold_text(rr["by"])
+    if bad_rr:
+        return NC, ("read_record by %s (a relay login) does not count" if bad_rr == "relay" else "read_record by %s is not a plain login: does not count") % rr.get("by")
     if skipped:
         return NC, "%d READ line(s) or record not counted (reader is the owner or the PR author, commenter is neither the named reader nor a relay account, a missing owner or PR author, or a time not readable)" % skipped
     if stage in (3, 4):

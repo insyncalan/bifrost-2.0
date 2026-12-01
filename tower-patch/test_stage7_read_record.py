@@ -40,6 +40,9 @@ class T(unittest.TestCase):
         _, miss = self.gate(row(read_record=rr(sha8="c" * 8))); self.assertTrue(any("read on the final head" in m and "none recorded" in m for m in miss), miss)
     def test_reader_is_owner_refused(self):
         _, miss = self.gate(row(read_record=rr(by="owner-x"))); self.assertTrue(any("none recorded" in m for m in miss), miss)
+    def test_relay_login_as_reader_refused(self):      # row 1892: a record signed by a relay login (by == commenter) is not a read
+        for by in ("dume", "insyncalan", "DUME", "dume[bot]", "insyncalan[bot]"):
+            _, miss = self.gate(row(read_record=rr(by=by, commenter=by))); self.assertTrue(any("none recorded" in m for m in miss), (by, miss))
     def test_no_read_record_refused_as_before(self):
         _, miss = self.gate(row()); self.assertTrue(any("none recorded" in m for m in miss), miss)
     def test_malformed_record_not_counted(self):

@@ -44,6 +44,12 @@ class Writer(unittest.TestCase):
             self.assertEqual(notes, [])
             self.assertEqual((new["by"], new["commenter"]), ("Reader", com))
 
+    def test_bot_suffixed_relay_login_is_not_stored(self):
+        for by in ("dume[bot]", "insyncalan[bot]", "Dume[BOT]"):
+            new, notes = r.read_record_patch(trr.row(), rd(by=by, commenter=by))
+            self.assertIsNone(new, by)
+            self.assertTrue(notes and notes[0].startswith(("REFUSED: ", "NOT CHECKED: ")), notes)
+
     def test_one_shared_relay_set(self):
         self.assertIs(lg.RELAY_LOGINS, r.RELAY_LOGINS)
 
@@ -79,12 +85,33 @@ class Gate(unittest.TestCase):
         return o["gates"]["read"], o["basis"]["read"]
 
     def test_stored_record_by_a_relay_login_does_not_count(self):
-        for by in ("dume", "insyncalan", "DUME", "ｄｕｍｅ", "du​me"):
+        for by in ("dume", "insyncalan", "DUME", "\uff44\uff55\uff4d\uff45", "du\u200bme"):
             v, why = self.read(dict(sha8=H8, verdict="APPROVE", by=by, commenter=by, at=100))
             self.assertEqual(v, "not checked", by)
-            self.assertEqual(why, "not checked: read_record by %s (a relay login) does not count" % r.fold_text(by), by)
+            self.assertEqual(why, "not checked: read_record by %s (a relay login) does not count" % by, by)
         v, _ = self.read(dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="dume", at=100))
         self.assertEqual(v, "pass")
+
+    BOTS = ("dume[bot]", "insyncalan[bot]", "Dume[BOT]", "\uff44\uff55\uff4d\uff45[bot]", "du\u200bme[b\u200bot]", "\uff24\uff55\uff4d\uff45\uff3b\uff22\uff2f\uff34\uff3d")
+
+    def test_stored_record_by_a_bot_suffixed_relay_login_does_not_count(self):
+        for by in self.BOTS:
+            for com in (by, "Reader"):
+                v, why = self.read(dict(sha8=H8, verdict="APPROVE", by=by, commenter=com, at=100))
+                self.assertEqual(v, "not checked", by)
+                self.assertEqual(why, "not checked: read_record by %s (a relay login) does not count" % by, by)
+
+    def test_stored_record_by_a_name_that_is_not_a_plain_login_does_not_count(self):
+        for by in ("Reader[bot]", "Re ader", "R\u00e9ader"):
+            v, why = self.read(dict(sha8=H8, verdict="APPROVE", by=by, commenter="Reader", at=100))
+            self.assertEqual((v, why), ("not checked", "not checked: read_record by %s is not a plain login: does not count" % by))
+        v, why = self.read(dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="x[bot]", at=100))
+        self.assertEqual(v, "not checked")
+
+    def test_a_changes_record_by_a_relay_or_bot_login_still_blocks(self):
+        for by in ("dume", "dume[bot]", "Reader[bot]"):
+            v, _ = self.read(dict(sha8=H8, verdict="CHANGES", by=by, commenter=by, at=100))
+            self.assertEqual(v, "fail", by)
 
 
 class Patch(unittest.TestCase):
@@ -115,6 +142,68 @@ class Patch(unittest.TestCase):
         self.assertTrue(self.m.rr_counts(rr(commenter="Reader"), "Owner-x", 1000))
 
 
+    def test_patch_relay_names_equal_the_shared_set(self):
+        import re
+        with open(os.path.join(HERE, "..", "..", "tower-patch", "stage7_read_record.patch")) as fh:
+            txt = fh.read()
+        line = [l for l in txt.splitlines() if l.startswith("+") and "by not in (" in l]
+        self.assertEqual(len(line), 1)
+        self.assertEqual(tuple(re.search(r"by not in \(([^)]*)\)", line[0]).group(1).replace('"', "").replace(" ", "").split(",")), r.RELAY_LOGINS)
+
+
+class Comments(unittest.TestCase):
+    """ONE RULE (row 1892): a relay / [bot] / non-plain APPROVE never counts; any CHANGES blocks (comment path and record path)."""
+    OLD, NEW = "2033-05-18T03:00:00Z", "2033-05-18T04:00:00Z"
+
+    def c(self, verb, by, login, at, cid):
+        return dict(id=cid, user=dict(login=login), body="READ 12 aaaaaaaa %s (%s, x)" % (verb, by), created_at=at)
+
+    def gate(self, reads, rr=None):
+        r_ = _gate_row(**(dict(read_record=rr) if rr else {}))
+        o = lg.open_gates(r_, _facts(reads=reads), NOW)
+        return o["gates"]["read"], o["basis"]["read"]
+
+    NAMES = ("dume", "insyncalan", "DUME", "dume[bot]", "insyncalan[bot]", "Dume[BOT]", "\uff44\uff55\uff4d\uff45[bot]", "du\u200bme[b\u200bot]")
+
+    def test_a_relay_changes_comment_alone_blocks(self):
+        for by in self.NAMES:
+            for login in ("dume", by):
+                self.assertEqual(self.gate([self.c("CHANGES", by, login, self.OLD, 1)])[0], "fail", (by, login))
+
+    def test_a_newer_relay_changes_comment_beats_an_older_person_approve(self):
+        person = self.c("APPROVE", "Reader", "Reader", self.OLD, 1)
+        for by in self.NAMES:
+            self.assertEqual(self.gate([person, self.c("CHANGES", by, "dume", self.NEW, 2)])[0], "fail", by)
+        rec = dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100)
+        self.assertEqual(self.gate([self.c("CHANGES", "dume", "dume", self.NEW, 2)], rec)[0], "fail")
+
+    def test_a_relay_changes_record_beats_an_older_person_approve_comment(self):
+        person = self.c("APPROVE", "Reader", "Reader", "2020-01-01T00:00:00Z", 1)
+        for by in self.NAMES:
+            rec = dict(sha8=H8, verdict="CHANGES", by=by, commenter=by, at=1893456000)
+            self.assertEqual(self.gate([person], rec)[0], "fail", by)
+            self.assertEqual(self.gate([], rec)[0], "fail", by)
+
+    def test_a_relay_account_posting_changes_for_a_person_blocks(self):
+        for login in ("dume[bot]", "insyncalan[bot]"):
+            self.assertEqual(self.gate([self.c("CHANGES", "Reader", login, self.OLD, 1)])[0], "fail", login)
+
+    def test_a_relay_approve_comment_never_counts(self):
+        for by in self.NAMES:
+            for login in ("dume", by):
+                self.assertEqual(self.gate([self.c("APPROVE", by, login, self.OLD, 1)])[0], "not checked", (by, login))
+        self.assertEqual(self.gate([self.c("APPROVE", "Reader", "dume[bot]", self.OLD, 1)])[0], "not checked")
+
+    def test_a_retraction_naming_a_relay_login_cancels_nothing(self):
+        person = self.c("APPROVE", "Reader", "Reader", self.OLD, 1)
+        for by in ("dume", "insyncalan", "dume[bot]"):
+            ret = dict(id=2, user=dict(login="dume"), body="READ 12 aaaaaaaa RETRACTED (%s, x)" % by, created_at=self.NEW)
+            self.assertEqual(self.gate([person, ret])[0], "pass", by)
+
+    def test_equal_time_changes_still_wins(self):
+        self.assertEqual(self.gate([self.c("APPROVE", "Reader", "Reader", self.OLD, 1), self.c("CHANGES", "dume", "dume", self.OLD, 2)])[0], "fail")
+
+
 class Split(unittest.TestCase):
     def names(self, t):
         return lg._names(t)
@@ -132,6 +221,7 @@ class Split(unittest.TestCase):
         self.assertEqual(self.names("Cap (x, Stark"), {"cap", "stark", "cap (x"})
         self.assertIn("stark", self.names("Cap (x; Stark"))
         self.assertIn("stark", self.names("Cap (x & Stark"))
+        self.assertEqual(self.names("Cap (x, Stark (lead)"), {"cap", "cap (x", "stark", "stark (lead)"})      # a later ')' belongs to the later '('
         self.assertEqual(self.names("Cap (lead, qa), Stark"), {"cap", "cap (lead, qa)", "stark"})      # a closed paren still holds its comma
 
     def test_plain_names_unchanged(self):
