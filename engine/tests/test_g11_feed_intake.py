@@ -27,7 +27,6 @@ class Refused(Exception):
 class RecGuard:
     """The write door: records every call; create stores only an absent key (like ledger_guard.write mode create)."""
     DirectWriteRefused = Refused
-
     def __init__(self, store, refuse=(), race=()):
         self.store, self.calls, self.refuse, self.race = store, [], set(refuse), set(race)
 
@@ -46,7 +45,6 @@ class RecGuard:
 
 class DirectBucket:
     """A direct bucket write is a defect: any use fails the test."""
-
     def __getattr__(self, n):
         raise AssertionError("direct bucket use: " + n)
 
@@ -56,21 +54,16 @@ class Kvl:
         self.store, self.failed, self.guard = store, failed or {}, guard or RecGuard(store)
         self.b, self.by, self.log_path, self.closed, self.get_fails = DirectBucket(), "x", None, False, set(get_fails)
         self.loop = asyncio.new_event_loop()
-
     def _run(self, c):
         return self.loop.run_until_complete(c)
-
     def rows(self):
         return copy.deepcopy(self.store)
-
     def failed_lines(self):
         return kv_ledger.failed_lines(self.failed)
-
     def get(self, t):
         if t in self.get_fails:
             raise kv_ledger.NotChecked("NOT CHECKED: read of ticket %s failed: X" % t)
         return (copy.deepcopy(self.store[t]), 1) if t in self.store else None
-
     def close(self):
         self.closed = True
 
@@ -112,31 +105,25 @@ class Env(unittest.TestCase):
         q = mock.patch.object(sqlite3, "connect", self.boom)
         q.start()
         self.addCleanup(q.stop)
-
     @staticmethod
     def boom(*a, **k):
         raise AssertionError("sqlite opened")
-
     def put(self, events):
         with open(self.ev, "w") as f:
             json.dump(events, f)
-
     def run_main(self, args, fetch=None, send=None):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = fe.main(args, fetch=fetch, send=send)
         return rc, out.getvalue(), err.getvalue()
-
     def fetch_of(self, items):
         def fetch(repo, etag, page, per_page=None):
             self.ops.append("events.list")
             return reply(items)
         return fetch
-
     def send_ok(self, op, repo, target, payload, requester, key, reason="", wait=90, **kw):
         self.ops.append(op)
         return doc_reply(target)
-
     def apply(self, items, send=None, fetch=None, last_id=1, extra=()):
         with open(self.state, "w") as f:
             json.dump({"last_id": last_id}, f)
@@ -152,7 +139,6 @@ class Dry(Env):
         self.assertEqual(self.store, {})
         self.assertEqual(os.listdir(self.d.name), ["ev.json"])      # no state file, no lock, no log
         self.assertIn("dry-run", out)
-
     def test_shadow_line_names_events_kinds_new_exists_and_the_first_tickets(self):
         self.store["3"] = {"stage": 2}
         self.put([tc("7"), tc("8"), tc("3"), dict(tc("9"), name="MERGED")])
@@ -160,7 +146,6 @@ class Dry(Env):
         line = [l for l in out.splitlines() if l.startswith("feed intake ")][0]
         for part in ("events=4", "kinds=MERGED:1,TICKET_CREATED:3", "new=2", "exists=1", "first_new=7,8", "dry-run"):
             self.assertIn(part, line)
-
     def test_kv_with_db_is_still_refused(self):
         rc, out, err = self.run_main(["--kv", "--db", "x.db", "--events", self.ev])
         self.assertEqual((rc, out, err.strip()), (2, "", kv_ledger.REFUSAL))
@@ -177,25 +162,21 @@ class Apply(Env):
         self.assertEqual(set(row), {"stage", "title", "src", "by", "ts"})
         self.assertIn("created KV row 7 stage 0 (rev 1); owner: NOT CHECKED", out)
         self.assertTrue(self.kvl.closed)
-
     def test_the_new_row_has_no_stage_numbering_and_no_owner_key(self):
         self.apply([opened(2, 7)])
         self.assertNotIn("stage_numbering", self.store["7"])
         self.assertNotIn("owner", self.store["7"])
         self.assertEqual(kv_ledger.row_engine_stage(self.store["7"], "7")[0], 0)
-
     def test_apply_without_state_file_is_not_checked_and_opens_nothing(self):
         with mock.patch.object(kv_ledger, "open_live", self.boom):
             rc, out, err = self.run_main(["--kv", "--apply"], fetch=self.boom, send=self.boom)
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: --apply needs --state-file", out)
-
     def test_apply_with_an_events_file_is_the_old_not_built_line(self):
         self.put([tc("7")])
         rc, out, err = self.run_main(["--kv", "--apply", "--events", self.ev])
         self.assertEqual((rc, out, err.strip()), (2, "", "NOT CHECKED: --apply is not built for --kv"))
         self.assertEqual(self.kvl.guard.calls, [])
-
     def test_kill_switch_refuses_before_anything_runs(self):
         for v in ("0", "off", "FALSE", "no", "stop"):
             with mock.patch.dict(os.environ, {fe.KILL_ENV: v}):
@@ -203,11 +184,9 @@ class Apply(Env):
             self.assertEqual(rc, 1, v)
             self.assertIn("REFUSED", out)
         self.assertEqual((self.ops, self.store), ([], {}))
-
     def test_state_file_advances_after_a_clean_run_and_a_second_run_reads_nothing_new(self):
         self.apply([opened(2, 7)])
         self.assertEqual(json.load(open(self.state))["last_id"], 2)
-
     def test_lock_held_does_nothing_exit_0(self):
         import fcntl
         lk = open(self.state + ".lock", "a")
@@ -217,7 +196,6 @@ class Apply(Env):
         self.assertEqual(rc, 0)
         self.assertIn("busy", out)
         self.assertEqual(self.store, {})
-
     def test_shadow_line_in_apply_has_the_counts(self):
         rc, out, err = self.apply([opened(2, 7), opened(3, 8)])
         line = [l for l in out.splitlines() if l.startswith("feed intake ")][0]
@@ -232,7 +210,6 @@ class Idem(Env):
         self.assertEqual(rc, 0, out)
         self.assertEqual(len(self.kvl.guard.calls), n)
         self.assertIn("exists: KV row 7, not touched", out)
-
     def test_lost_race_never_overwrites(self):
         self.kvl.guard.race.add("7")
         rc, out, err = self.apply([opened(2, 7)])
@@ -241,7 +218,6 @@ class Idem(Env):
         self.assertEqual([c["mode"] for c in self.kvl.guard.calls], ["create"])
         self.assertIn("exists: KV row 7, not touched", out)
         self.assertNotIn("created KV row", out)
-
     def test_existing_row_is_not_touched(self):
         rows = {"7": {"stage": 3, "title": "t", "owner": "o", "stage_numbering": 2}, "8": {"stage": 0, "src": "import-1.3"}, "9": "not a dict", "10": [1]}
         self.store.update(copy.deepcopy(rows))
@@ -250,12 +226,10 @@ class Idem(Env):
         self.assertEqual(self.kvl.guard.calls, [])
         self.assertEqual(json.dumps(self.store, sort_keys=True), json.dumps(rows, sort_keys=True))
         self.assertEqual(out.count("exists: KV row"), 4)
-
     def test_duplicate_events_of_one_ticket_create_once(self):
         rc, out, err = self.apply([opened(2, 7), opened(3, 7)])
         self.assertEqual(len(self.kvl.guard.calls), 1)
         self.assertEqual(self.ops.count("issue.get"), 1)
-
     def test_a_closed_issue_is_created_at_stage_0_like_any_other(self):
         closed = opened(3, 7)
         closed["payload"]["action"] = "closed"
@@ -273,7 +247,6 @@ class Skip(Env):
         self.assertIn("8", self.store)
         self.assertNotIn("7", self.store)
         self.assertEqual(json.load(open(self.state))["last_id"], 1)      # a failed ticket keeps the poll state: read again next run
-
     def test_failed_issue_get_is_listed_and_the_next_is_created(self):
         def send(op, repo, target, *a, **k):
             self.ops.append(op)
@@ -284,7 +257,6 @@ class Skip(Env):
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: ticket 7: issue.get raised RuntimeError", out)
         self.assertEqual(sorted(self.store), ["8"])
-
     def test_bad_issue_get_replies_are_not_checked_never_a_traceback(self):
         for bad in (None, [], "x", {"status": "queued"}, {"status": "done"}, {"status": "done", "detail": {"_data": {"7": {"title": None, "number": 7}}}},
                     {"status": "done", "detail": {"_data": {"7": {"title": 5, "number": 7}}}}, doc_reply("7", number=False) if False else {"status": "done", "detail": {"_data": {"7": {"title": "t", "number": 8}}}},
@@ -293,18 +265,15 @@ class Skip(Env):
             rc, out, err = self.apply([opened(2, 7)], send=lambda *a, **k: bad)
             self.assertEqual((rc, self.store), (2, {}), repr(bad))
             self.assertNotIn("Traceback", out + err)
-
     def test_the_kv_read_failing_is_not_checked(self):
         self.kvl.rows = mock.Mock(side_effect=kv_ledger.NotChecked("NOT CHECKED: read of the ticket keys failed: X"))
         rc, out, err = self.apply([opened(2, 7)])
         self.assertEqual(rc, 2)
         self.assertEqual(self.kvl.guard.calls, [])
-
     def test_an_unread_key_is_not_created(self):
         self.kvl.failed = {"7": "ConnectionError"}
         rc, out, err = self.apply([opened(2, 7)])
         self.assertEqual((rc, self.kvl.guard.calls), (2, []))
-
     def test_a_write_that_raises_and_a_key_that_cannot_be_read_again_is_not_checked(self):
         self.kvl.guard.refuse.add("7")
         self.kvl.get_fails.add("7")
@@ -325,18 +294,15 @@ class Malformed(Env):
         self.assertNotIn("plan: create", out)
         self.assertNotIn("Traceback", out + err)
         self.assertEqual(self.kvl.guard.calls, [])
-
     def test_polled_bad_input_creates_no_row(self):
         items = [opened(2, 7, repo="other/repo"), opened(3, 8, pr=True), {"id": "4", "type": "IssuesEvent"}, "junk", None, {"id": "5", "type": "IssuesEvent", "actor": {"login": "x"}, "repo": {"name": PLAN}, "payload": {"action": "opened", "issue": {"number": 0}}}]
         rc, out, err = self.apply(items)
         self.assertEqual(self.store, {})
         self.assertNotIn("Traceback", out + err)
-
     def test_a_missing_title_is_not_checked_no_row(self):
         rc, out, err = self.apply([opened(2, 7)], send=lambda *a, **k: doc_reply("7", title=None))
         self.assertEqual((rc, self.store), (2, {}))
         self.assertIn("issue.get gave no title", out)
-
     def test_hostile_files_are_not_checked_never_a_traceback(self):
         deep = "[" * 100000 + "]" * 100000
         for body in ("{not json", deep, "[1, 2]", "{}", '[{"name": "TICKET_CREATED", "ticket": {"a": 1}}]', '[{"name": ["x"]}, {"name": null}]'):
@@ -350,13 +316,11 @@ class Malformed(Env):
             self.assertEqual(rc, 2, body[:10])
             self.assertIn("state file is not readable", out)
         self.assertEqual(self.store, {})
-
     def test_events_list_replies_of_the_wrong_shape_are_not_checked(self):
         for r in (None, [], {"status": 500}, {"status": 200, "items": "x"}, {"status": 200, "items": [{"id": None}]}, {"status": 200, "items": [{"id": "1e9999"}]}):
             rc, out, err = self.apply([], fetch=lambda *a, r=r, **k: r)
             self.assertEqual((rc, self.store), (2, {}), repr(r))
             self.assertNotIn("Traceback", out + err)
-
     def test_a_fetch_that_raises_is_not_checked(self):
         def fetch(*a, **k):
             raise OSError("down")
@@ -392,14 +356,12 @@ class Reads(Env):
         rc, out, err = self.apply([], fetch=lambda *a, **k: None)
         self.assertEqual(rc, 2)
         self.assertIn("not_checked", out)
-
     def test_a_non_read_op_is_refused_before_it_leaves(self):
         sent = []
         g = fe._GetOnly(lambda *a, **k: sent.append(a))
         with self.assertRaises(PermissionError):
             g("issue.edit", "r", "1", {}, "x", "k")
         self.assertEqual(sent, [])
-
     def test_a_dry_run_makes_no_dume_call(self):
         self.put([tc("7")])
         rc, out, err = self.run_main(["--kv", "--events", self.ev], fetch=self.boom, send=self.boom)
@@ -413,7 +375,6 @@ class OneLedger(Env):
         op.assert_called_once_with(by="feed-intake")
         self.assertEqual(self.ops, [])      # nothing polled, nothing created
         self.assertEqual(sorted(os.listdir(self.d.name)), ["state.json", "state.json.lock"])
-
     def test_no_fake_kv_in_the_module_and_db_is_refused_with_apply(self):
         src = open(os.path.join(HERE, "..", "bifrost", "kv_intake.py")).read()
         self.assertNotIn("FakeKV", src)
@@ -437,11 +398,40 @@ class Scope(Env):
         self.assertEqual(self.kvl.guard.calls, [])
         self.assertEqual(json.dumps(self.store, sort_keys=True), before)
         self.assertNotIn("Traceback", out + err)
-
     def test_kv_plan_without_intake_keeps_the_old_not_checked(self):
         out = fe.kv_plan({}, [tc("5")])
         self.assertTrue(any("ticket 5" in x and "create" in x for x in out["not_checked"]))
         self.assertEqual(out["creates"], [])
+
+class Review(Env):
+    def test_an_unread_key_keeps_the_poll_state_and_the_next_run_creates_it(self):
+        self.kvl.failed = {"7": "TimeoutError"}
+        rc, out, err = self.apply([opened(5, 5), opened(6, 6), opened(7, 7)])
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED: ticket 7: its KV row could not be read, no create", out)
+        self.assertEqual(json.load(open(self.state))["last_id"], 1)
+        self.kvl.failed = {}
+        self.store.clear()
+        rc, out, err = self.apply([opened(5, 5), opened(6, 6), opened(7, 7)], last_id=1)
+        self.assertEqual((rc, sorted(self.store)), (0, ["5", "6", "7"]))
+    def test_dry_run_kv_failures_are_not_checked_never_a_traceback(self):
+        self.put([tc("7")])
+        for rows in (mock.Mock(side_effect=RuntimeError("x")), mock.Mock(return_value=[1]), mock.Mock(return_value=None), mock.Mock(return_value="s")):
+            self.kvl.rows = rows
+            rc, out, err = self.run_main(["--kv", "--events", self.ev])
+            self.assertEqual(rc, 2)
+            self.assertIn("NOT CHECKED: the KV read raised", out)
+        del self.kvl.rows
+        self.kvl.close = mock.Mock(side_effect=RuntimeError("c"))
+        rc, out, err = self.run_main(["--kv", "--events", self.ev])
+        self.assertEqual((rc, err), (0, ""), out)
+        rc, out, err = self.apply([opened(2, 7)])
+        self.assertEqual(rc, 0, out)
+    def test_a_bool_last_id_is_not_checked(self):
+        rc, out, err = self.apply([opened(2, 7)], last_id=True)
+        self.assertEqual((rc, self.store), (2, {}))
+        self.assertIn("state file is not readable", out)
+
 
 if __name__ == "__main__":
     unittest.main()

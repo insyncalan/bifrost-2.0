@@ -86,6 +86,7 @@ def intake_event(work, unread, ev, out, plan_repo=PLAN_REPO):
         return
     if t in unread:
         out["not_checked"].append("NOT CHECKED: ticket %s: its KV row could not be read, no create" % t)
+        out["unread_hit"] = True
         return
     if t in work:
         if t not in out["exists"] and t not in out["seen_new"]:

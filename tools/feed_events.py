@@ -63,7 +63,7 @@ def kv_plan(rows, events, intake=False, unread=(), plan_repo=kv_intake.PLAN_REPO
     """PURE. The dry plan of the Collector `events` (list of dicts, in order) over rows = {ticket: KV row dict}. Nothing is written, `rows` is not changed (events of a ticket chain on a working copy).
     intake=True (row 1918): a TICKET_CREATED is read by kv_intake (a new ticket is planned as a create, a key that is there is `exists`, a bad event is NOT CHECKED); intake=False (default) keeps the old text "no create path". `unread` = keys whose read failed.
     -> {moves: [{ticket, event, frm, to, sub}], no_move, outside, body_same, body_ignored, trigger, fact, not_in_list, ticket_less, closed_by_hand, not_checked: [text], creates: [(ticket, event)], exists: [ticket], seen_new}."""
-    out = dict(moves=[], no_move=0, outside=0, body_same=0, body_ignored={}, trigger={}, fact={}, not_in_list={}, ticket_less={}, closed_by_hand=[], not_checked=[], creates=[], exists=[], seen_new=set())
+    out = dict(moves=[], no_move=0, outside=0, body_same=0, body_ignored={}, trigger={}, fact={}, not_in_list={}, ticket_less={}, closed_by_hand=[], not_checked=[], creates=[], exists=[], seen_new=set(), unread_hit=False)
     work = {str(t): r for t, r in rows.items()}
     for ev in events:
         name = ev.get("name") if isinstance(ev, dict) else None
@@ -205,8 +205,11 @@ def main_kv(a, out, fetch=None, send=None, clock=time.time):
     except kv_ledger.NotChecked as x:
         out(str(x))
         return 2
+    except Exception as e:      # noqa: BLE001
+        out("NOT CHECKED: the KV read raised %s, nothing created" % type(e).__name__)
+        return 2
     finally:
-        kvl.close()
+        _close(kvl)
     out(kv_line(res))
     out(intake_line(len(events), _kinds(events), res, "", "dry-run (reads: the events file and the KV rows; 0 issue.get, 0 writes)"))
     _print_plan(res, out)
@@ -215,6 +218,13 @@ def main_kv(a, out, fetch=None, send=None, clock=time.time):
     for t in res["exists"]:
         out("exists: KV row %s, not touched" % t)
     return 2 if res["not_checked"] else 0
+
+
+def _close(kvl):
+    try:
+        kvl.close()
+    except Exception:      # noqa: BLE001  (a failed close is never a traceback)
+        pass
 
 
 class _GetOnly:
@@ -259,7 +269,7 @@ def main_kv_apply(a, out, fetch, send, clock):
 def _apply_locked(a, out, fetch, send, clock):
     try:
         state = json.load(open(a.state_file)) if os.path.isfile(a.state_file) else {}
-        if not isinstance(state, dict):
+        if not isinstance(state, dict) or isinstance(state.get("last_id"), bool):
             raise ValueError("state")
     except (OSError, ValueError, RecursionError):
         out("NOT CHECKED: the state file is not readable")
@@ -270,7 +280,7 @@ def _apply_locked(a, out, fetch, send, clock):
     try:
         return _apply_open(a, out, fetch, send, clock, kvl, state)
     finally:
-        kvl.close()
+        _close(kvl)
 
 
 def _apply_open(a, out, fetch, send, clock, kvl, state):
@@ -317,7 +327,7 @@ def _apply_open(a, out, fetch, send, clock, kvl, state):
         out("exists: KV row %s, not touched" % t)
     for x in nc + ap["not_checked"]:
         out(x)
-    if not ap["transient"]:      # a failed read or write keeps the poll state: the event is read again next run (a create is idempotent)
+    if not ap["transient"] and not res["unread_hit"]:      # a failed read or write, or an event skipped for an unread KV key, keeps the poll state: the event is read again next run (a create is idempotent)
         try:
             tmp = a.state_file + ".tmp"
             with open(tmp, "w") as f:
