@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""gh_facts_collect (row 1881): read open PRs through Dum-E READ ops only and write ONE facts file per ticket and head, <ticket>-<head8>.json, holding {ticket: facts} (the shape tools/live_gates_write.py --facts reads; gh_state, merge and approvals stay inside the ticket's facts).
+    python3 tools/gh_facts_collect.py (--prs N[,N...] | --open) [--out-dir DIR] [--write]
+Dry by default: prints the facts, writes nothing. --write writes (temp file in the same folder, then os.replace). Default --out-dir: ~/wo/state/gh-facts (expanded when the tool runs).
+The ticket of a PR comes from the KV rows (the row whose pr field is the PR number, at KV stage 2 to 6); the 'Row N' of the PR title is only a cross-check. A PR with no such row, a row outside stage 2 to 6, two rows for one PR, or a title that does not agree is NOT CHECKED: listed, not written.
+A file whose head differs from an existing file of the same ticket with a read_at equal or later is REFUSED (listed, nothing written); an existing file that cannot be read (an old flat file included) is refused too.
+A checks, comments or open-list read with a sign of more pages, or an unexpected layout, is NOT CHECKED (the real dume layout was never seen).
+A read that is queued, failed, rate limited or raises is that fact NOT CHECKED (the key says "not checked"); the ticket is still written. A PR whose own read failed has no head and is listed, not written.
+Reads only: the KV rows, dume pr get, dume commit checks, dume comments list, dume pr list. Never a dume write op, no ledger, nothing outside --out-dir.
+Exit 0 = ok, 1 = something refused or not written, 2 = could not run (bad arguments, the open list not read, the folder not usable)."""
+import argparse
+import datetime
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+from bifrost import gh_facts, kv_ledger  # noqa: E402
+
+DEFAULT_DIR = "~/wo/state/gh-facts"
+READ_OPS = ("pr get", "commit checks", "comments list", "pr list")
+
+
+class DumeClient:
+    """The real client: shells the dume read commands. Every method returns the dume result object, or {"status": "queued"|"failed"} when no final JSON came back; it may raise."""
+
+    def __init__(self, run=subprocess.run, timeout=120):
+        self.run, self.timeout = run, timeout
+
+    def _call(self, args):
+        assert " ".join(args[:2]) in READ_OPS, "not a read op"
+        r = self.run(["dume"] + args + ["--json"], capture_output=True, text=True, timeout=self.timeout)
+        try:
+            out = json.loads(r.stdout)
+        except ValueError:
+            return {"status": "queued" if r.returncode == 3 else "failed"}
+        return out if isinstance(out, dict) else {"status": "failed"}
+
+    def pr(self, n):
+        return self._call(["pr", "get", str(n), "--repo", "code"])
+
+    def checks(self, sha):
+        return self._call(["commit", "checks", sha])
+
+    def comments(self, n):
+        return self._call(["comments", "list", str(n), "--repo", "code"])
+
+    def open_prs(self):
+        return self._call(["pr", "list", "--state", "open", "--repo", "code"])
+
+
+def _numbers(res):
+    d = gh_facts.detail_of(res)
+    if d is not None and gh_facts.more_pages(res, d, ("prs",)):
+        raise ValueError("the open PR list may have more pages")
+    items = d.get("prs") if isinstance(d, dict) and isinstance(d.get("prs"), list) else d if isinstance(d, list) else None
+    if items is None:
+        raise ValueError("the open PR list was not read")
+    return [x["number"] for x in items if isinstance(x, dict) and isinstance(x.get("number"), int) and not isinstance(x["number"], bool)]
+
+
+def kv_rows():
+    """The real rows reader: {ticket: row dict} from the live KV (read only). Raises when it cannot be read."""
+    kvl = kv_ledger.open_live(by="gh-facts-collect")
+    try:
+        rows = kvl.rows()
+        if kvl.failed:
+            raise kv_ledger.NotChecked("; ".join(kv_ledger.failed_lines(kvl.failed)))
+        return rows
+    finally:
+        kvl.close()
+
+
+def ticket_for_pr(rows, n):
+    """-> (ticket, why). The ticket of the KV row whose pr field is n, only for KV stage 2 to 6; why = the NOT CHECKED line when none."""
+    hit = [t for t, r in rows.items() if isinstance(r, dict) and r.get("pr") not in (None, "") and not isinstance(r.get("pr"), bool) and str(r["pr"]) == str(n)]
+    if not hit:
+        return None, "PR %s: NOT CHECKED: no KV row has this PR" % n
+    if len(hit) > 1:
+        return None, "PR %s: NOT CHECKED: %d KV rows have this PR (%s)" % (n, len(hit), ", ".join(sorted(hit)))
+    t = hit[0]
+    try:
+        kv_ledger.row_engine_stage(rows[t], t)
+    except kv_ledger.NotChecked as e:
+        return None, "PR %s: NOT CHECKED: %s" % (n, e)
+    if rows[t]["stage"] not in (2, 3, 4, 5, 6):
+        return None, "PR %s: NOT CHECKED: KV row %s is at KV stage %s, not 2 to 6" % (n, t, rows[t]["stage"])
+    return t, None
+
+
+def _safe(fn, *a):
+    try:
+        return fn(*a)
+    except Exception as e:   # an errored read is NOT CHECKED, never a pass
+        return {"status": "failed", "detail": str(type(e).__name__)}
+
+
+def collect_one(client, n, read_at, ticket):
+    """-> (facts or None, why when None). The PR read decides the head; checks need the head. ticket = the KV row's ticket; the PR title's Row N must agree."""
+    pr = _safe(client.pr, n)
+    head = gh_facts.detail_of(pr)
+    sha = head.get("head", {}).get("sha") if isinstance(head, dict) and isinstance(head.get("head"), dict) else None
+    chk = _safe(client.checks, sha) if isinstance(sha, str) and len(sha) == 40 else None
+    f = gh_facts.facts_of(pr, chk, _safe(client.comments, n), read_at)
+    if f is None:
+        return None, "PR %s: NOT CHECKED: the PR was not read (no head sha)" % n
+    if f["ticket"] == gh_facts.NC:
+        return None, "PR %s: NOT CHECKED: no 'Row N' in the PR title to cross-check KV ticket %s" % (n, ticket)
+    if f["ticket"] != ticket:
+        return None, "PR %s: NOT CHECKED: PR title says Row %s, KV row says %s" % (n, f["ticket"], ticket)
+    return f, None
+
+
+def _read_at_of(path):
+    try:
+        d = json.load(open(path))
+        v = d[os.path.basename(path).split("-")[0]]["read_at"]      # {ticket: facts}; an old flat file has no such key = not readable
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return None
+    return gh_facts._epoch(v)
+
+
+def stale_why(out_dir, f):
+    """-> why text when an existing file of the same ticket records ANOTHER head with a read_at equal or later (or cannot be read), else None."""
+    mine = gh_facts._epoch(f["read_at"])
+    for p in sorted(Path(out_dir).glob("%s-*.json" % f["ticket"])) if Path(out_dir).is_dir() else []:
+        if p.name == "%s-%s.json" % (f["ticket"], f["head8"]):
+            continue
+        theirs = _read_at_of(p)
+        if theirs is None or mine is None or theirs >= mine:
+            return "REFUSED: %s: %s records another head with read_at %s (not older than this read): newer head never overwritten" % (f["ticket"], p.name, "not readable" if theirs is None else f["read_at"] if theirs == mine else "later")
+    return None
+
+
+def write_atomic(path, text, replace=os.replace):
+    """Temp file in the same folder, then replace. A failure removes the temp file and leaves any existing file as it was."""
+    d = os.path.dirname(path)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def main(argv=None, client=None, now=None, out=print, replace=os.replace, rows=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--prs")
+    ap.add_argument("--open", action="store_true")
+    ap.add_argument("--out-dir")
+    ap.add_argument("--write", action="store_true")
+    a = ap.parse_args(argv)
+    if bool(a.prs) == bool(a.open):
+        print("usage: give --prs N[,N...] or --open", file=sys.stderr)
+        return 2
+    client = client or DumeClient()
+    read_at = (now or (lambda: datetime.datetime.now(datetime.timezone.utc)))().strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        nums = [int(x) for x in a.prs.split(",")] if a.prs else _numbers(_safe(client.open_prs))
+    except ValueError as e:
+        print("NOT CHECKED: %s" % e, file=sys.stderr)
+        return 2
+    try:
+        kvrows = (rows or kv_rows)()
+        if not isinstance(kvrows, dict):
+            raise ValueError("not an object")
+    except Exception as e:
+        print("NOT CHECKED: KV rows not read (%s)" % type(e).__name__, file=sys.stderr)
+        return 2
+    out_dir = os.path.expanduser(a.out_dir or DEFAULT_DIR)
+    if a.write:
+        try:
+            os.makedirs(out_dir, exist_ok=True)
+        except OSError as e:
+            print("NOT CHECKED: out dir: %s" % e, file=sys.stderr)
+            return 2
+    rc = 0
+    for n in nums:
+        ticket, why = ticket_for_pr(kvrows, n)
+        f = None
+        if ticket is not None:
+            f, why = collect_one(client, n, read_at, ticket)
+        if f is None:
+            out(why)
+            rc = 1
+            continue
+        name = "%s-%s.json" % (f["ticket"], f["head8"])
+        nc = ("; not checked: " + ", ".join(f["not_checked"])) if f["not_checked"] else ""
+        bad = stale_why(out_dir, f)
+        if bad:
+            out("%s: %s" % (name, bad))
+            rc = 1
+        elif not a.write:
+            out("%s: dry run, nothing written%s" % (name, nc))
+            out(json.dumps({f["ticket"]: f}, indent=1, sort_keys=True))
+        else:
+            try:
+                write_atomic(os.path.join(out_dir, name), json.dumps({f["ticket"]: f}, indent=1, sort_keys=True) + "\n", replace)
+                out("%s: written%s" % (name, nc))
+            except OSError as e:
+                out("%s: NOT CHECKED: not written (%s)" % (name, type(e).__name__))
+                rc = 1
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
