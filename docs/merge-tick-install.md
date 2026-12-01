@@ -62,7 +62,7 @@ Missing field or options: `REFUSED: sweep not sent ...`, exit 2. Old items file:
 
 1. `--print-cron` and read the lines.
 2. Run once by hand without `--send` (it records merges, sweep dry) and read the output: `merge tick written=...` and `board sweep dry-run orders=...`.
-3. Only then add `--send --status-field ID` by typing it into the crontab line. Ruled rule: 3 clean dry runs before `--send` goes live, and the Head rules the switch. Clean dry run = rc 0, no NOT CHECKED/REFUSED line, planned writes match the board; 3 in a row (the lead's definition; the run line to read is `merge-tick-run ... exit=<code>`).
+3. Only then add `--send --status-field ID` by typing it into the crontab line. Ruled rule: 3 clean dry runs before `--send` goes live, and the Head rules the switch. Clean dry run = rc 0, no NOT CHECKED/REFUSED line, planned writes match the board; 3 in a row (ruled; the run line to read is `merge-tick-run ... exit=<code>`).
 
 For a read that writes nothing at all, use `python3 tools/poll_events.py --repo OWNER/NAME --dry-run` (poll only).
 
@@ -74,4 +74,4 @@ For a read that writes nothing at all, use `python3 tools/poll_events.py --repo 
 
 ## NOT CHECKED
 
-Not run against the live KV, the live poll or the live board. The tower crontab, its timezone and its python (the one that opens the KV) are not checked. The Dum-E allow rule for `project.field.set` is not checked. The first run after an upgrade can write once an old event that an earlier version kept in `merge-events.json` for a row since sent back for rework.
+Not run against the live KV, the live poll or the live board. The tower crontab, its timezone and its python (the one that opens the KV) are not checked. The Dum-E allow rule for `project.field.set` is not checked. The first run after an upgrade can write once an old event that an earlier version kept in `merge-events.json` for a row since sent back for rework. Also NOT CHECKED, still true for every row merged BEFORE the `merge_event` marker existed: such a row carries no marker, so a row merged without a sha and sent back (a hand merge sent back to 2, or an old row sent back to KV 6) is written Merged again when its event is offered again; only merges written after this change are protected.
