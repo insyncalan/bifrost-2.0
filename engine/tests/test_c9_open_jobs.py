@@ -66,6 +66,18 @@ class Db(unittest.TestCase):
         rep = rt.run(self.path, {"T1": facts(H)})
         self.assertEqual((rep["jobs"], rep["held"], [x["ticket"] for x in rep["not_checked"]]), ([], [], ["T1"]))
 
+    def test_a_closed_at_of_0_false_or_empty_list_is_not_checked_never_closed(self):
+        rt.run(self.path, {"T1": facts(H)}, apply=True, now=10)
+        for odd in (0, False, []):
+            with self.subTest(closed_at=odd):
+                self.con.execute("UPDATE outbox SET payload = ? WHERE kind = ?", (json.dumps({"ticket": "T1", "lead": "lead-a", "head": H, "closed_at": odd}), rt.JOB_KIND))
+                self.con.commit()
+                rep = rt.run(self.path, {"T1": facts(H2)}, apply=True, now=30)
+                self.assertEqual((rep["jobs"], rep["held"]), ([], []))
+                self.assertEqual([x["ticket"] for x in rep["not_checked"]], ["T1"])
+                self.assertIn("closed_at of the job record is not a string", rep["not_checked"][0]["why"])
+                self.assertEqual(len(self.jobs()), 1)
+
 
 class Stub:
     def __init__(self, rows, failed=None):
@@ -102,6 +114,14 @@ class Kv(unittest.TestCase):
         whys = [x["why"] for x in out["not_checked"]]
         self.assertIn("NOT CHECKED: read of ticket 1 failed: ConnectionError", whys)
         self.assertEqual([x["ticket"] for x in out["not_checked"] if x["ticket"]], ["2"])
+
+    def test_the_same_odd_closed_at_values_are_not_checked_on_the_kv_path(self):
+        for odd in (0, False, [], {}, 5):
+            with self.subTest(closed_at=odd):
+                out = rt.run_kv(Stub({"1": dict(R4, rework_job=job(closed_at=odd))}), {"1": facts(H2)})
+                self.assertEqual((out["jobs"], out["held"]), ([], []))
+                self.assertEqual([x["ticket"] for x in out["not_checked"]], ["1"])
+                self.assertIn("closed_at of the job record is not a string", out["not_checked"][0]["why"])
 
 
 class Cli(unittest.TestCase):

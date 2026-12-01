@@ -8,7 +8,7 @@ A write that fails is NOT CHECKED and listed; the ticket is still 4R, so the nex
 --prs: {"<ticket>": {"lead": str|null, "failed_head", "fixed_head", "pr_files": [..], "fix_files": [..], "proofs": {"honesty","named_tests","affected_tests": sha}, "read_head"}}   (a key open_job is REFUSED, NOT CHECKED exit 2: the open jobs come from a record, see below)
 Open jobs: --db: an outbox row of kind REWORK_JOB for the ticket (idem key REWORK_JOB:<ticket>:<head8>) whose payload has no closed_at (empty or absent) is an open job; a fail of that ticket goes to held (no second job).
   A closed job (closed_at set) does not hold: a new head makes a new job. An outbox that cannot be read, or a job payload that cannot be read, is NOT CHECKED, never 'no open job'. Nothing here sets closed_at.
-  --kv: the row field rework_job {head, lead, opened_at, closed_at}; open = closed_at empty; a rework_job that is not an object is NOT CHECKED for that ticket.
+  --kv: the row field rework_job {head, lead, opened_at, closed_at}; same rule as --db (one function): closed_at absent, None or "" = open; a non-empty string = closed; any other value (0, false, [], {}, a number) = that ticket NOT CHECKED. A rework_job that is not an object is NOT CHECKED too.
 --kv (instead of --db; dry only): the tickets at 4R are the KV rows with sub_state 'rework' (kv_ledger.engine_view gives engine 4), read once from the live KV (kv_ledger.cli_open('rework_tick')); the rework facts still come from --prs.
   A row with a `stopped` field or work == 'hold' is held (not chased); the KV holds no other work state. --kv with --db is REFUSED (exit 2); --kv with --apply: 'NOT CHECKED: --apply is not built for --kv' (exit 2: the PASS write 4R -> 4 would be a guarded KVLedger.move with a sub_state change, not built).
   A key whose read failed, a stage outside 0..8 and a (stage, sub_state) pair outside the rules are NOT CHECKED (exit 2).
@@ -61,8 +61,17 @@ def _empty(x):
     return x is None or (isinstance(x, str) and not x.strip())
 
 
+def job_state(rec, t):
+    """ONE rule for both sources. rec is the job record (an object). Returns (state, why): closed_at absent / None / '' = ('open', None); a non-empty string = ('closed', None);
+    anything else (0, false, [], {}, a number, a list) = (None, why): that ticket is NOT CHECKED, never 'closed', never 'open'."""
+    c = rec.get("closed_at")
+    if c is not None and not isinstance(c, str):
+        return None, "closed_at of the job record is not a string (ticket %s)" % t
+    return ("open" if _empty(c) else "closed"), None
+
+
 def open_jobs_db(con):
-    """(open tickets, {ticket: why unreadable}) over the outbox rows of kind REWORK_JOB, read only. A payload that is not an object is unreadable for its ticket;
+    """(open tickets, {ticket: why unreadable}) over the outbox rows of kind REWORK_JOB, read only. A payload that is not an object, or whose closed_at is not a string, is unreadable for its ticket;
     an unreadable ticket is never counted as 'no open job'. A read error of the outbox itself raises sqlite3.Error (the caller says NOT CHECKED)."""
     opened, bad = set(), {}
     for t, payload in con.execute("SELECT ticket, payload FROM outbox WHERE kind = ? ORDER BY id", (JOB_KIND,)).fetchall():
@@ -72,22 +81,29 @@ def open_jobs_db(con):
             p = None
         if not isinstance(p, dict):
             bad[t] = "the job row of ticket %s cannot be read" % t
-        elif _empty(p.get("closed_at")):
+            continue
+        state, why = job_state(p, t)
+        if why:
+            bad[t] = why
+        elif state == "open":
             opened.add(t)
     return opened, bad
 
 
 def open_jobs_kv(rows):
-    """PURE. (open tickets, {ticket: why unreadable}) over KV rows {ticket: row dict}: rework_job absent or None = no job; an object with closed_at empty = open; anything else is unreadable."""
+    """PURE. (open tickets, {ticket: why unreadable}) over KV rows {ticket: row dict}: rework_job absent or None = no job; an object is judged by job_state; anything else is unreadable."""
     opened, bad = set(), {}
     for t, r in rows.items():
         j = r.get("rework_job") if isinstance(r, dict) else None
         if j is None:
             continue
-        c = j.get("closed_at") if isinstance(j, dict) else 0
-        if not isinstance(j, dict) or not (c is None or isinstance(c, str)):
+        if not isinstance(j, dict):
             bad[str(t)] = "the rework_job of ticket %s cannot be read" % t
-        elif _empty(j.get("closed_at")):
+            continue
+        state, why = job_state(j, t)
+        if why:
+            bad[str(t)] = why
+        elif state == "open":
             opened.add(str(t))
     return opened, bad
 
