@@ -109,12 +109,18 @@ def _is_merged(e):
     return isinstance(e, dict) and e.get("name") == "MERGED" and e.get("source") == "github"
 
 
+def _marked(done, e):
+    """True when a row's merge_event marker (in `done`, any stage) has this event's identity (ticket, pr, merged_at, sha)."""
+    x = merge_event.event_of_collector(e)
+    return merge_event.marker_recorded(done, str(e.get("ticket")).strip(), x["pr"] if merge_event._int(x["pr"]) else None, x["merged_at"], x["sha"] if merge_event._text(x["sha"]) else None)
+
+
 def prune(pending, done, merged_rows=()):
-    """-> the events still pending, or None when `done` is None (KV not read after the tick: drop nothing). Dropped: a MERGED event whose (ticket, evidence sha) is in done (the KV shows it merged: recorded now or earlier), or whose ticket row is merged now with no merge sha (`merged_rows`); a CI_RESULT whose head sha belongs to such a dropped merge and to no kept one; every other event name (nothing reads it). Kept: a MERGED event the KV did not take, and every other CI_RESULT (it may arrive before its MERGED)."""
+    """-> the events still pending, or None when `done` is None (KV not read after the tick: drop nothing). Dropped: a MERGED event whose (ticket, evidence sha) is in done (the KV shows it merged: recorded now or earlier), or whose identity (ticket, pr, merged_at, sha) equals the merge_event marker of its row at any stage (a row sent back for rework keeps the marker), or whose ticket row is merged now with no merge sha (`merged_rows`); a CI_RESULT whose head sha belongs to such a dropped merge and to no kept one; every other event name (nothing reads it). Kept: a MERGED event the KV did not take, and every other CI_RESULT (it may arrive before its MERGED)."""
     if done is None:
         return None
     merged = [e for e in pending if _is_merged(e)]
-    kept = [e for e in merged if (str(e.get("ticket")).strip(), e.get("evidence")) not in done and str(e.get("ticket")).strip() not in merged_rows]
+    kept = [e for e in merged if (str(e.get("ticket")).strip(), e.get("evidence")) not in done and not _marked(done, e) and str(e.get("ticket")).strip() not in merged_rows]
     gone = {e.get("head_sha") for e in merged if e not in kept} - {e.get("head_sha") for e in kept}
     ci = [e for e in pending if isinstance(e, dict) and e.get("name") == "CI_RESULT" and e.get("source") == "github" and e.get("head_sha") not in gone]
     keep = set(map(id, kept + ci))
