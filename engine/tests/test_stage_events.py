@@ -153,5 +153,25 @@ class TheCut(unittest.TestCase):
             self.assertFalse(se.old_files_deletable(*bad), bad)
 
 
+class TheMode(unittest.TestCase):
+    def test_only_file_and_log_change_the_mode_everything_else_is_dual(self):
+        self.assertEqual([se.mode_of(x) for x in ("file", " file\n", "log", "log\n", "", None, "FILE", "dual", "logs", 7)], ["file", "file", "log", "log", "dual", "dual", "dual", "dual", "dual", "dual"])
+
+    def test_prev_is_the_newest_event_of_each_ticket(self):
+        evs = [se.event_of("1", None, {"stage": 0}, 1, "a", None, T0), se.event_of("1", {"stage": 0}, {"stage": 1}, 2, "a", None, T0 + 60), se.event_of("2", None, {"stage": 3}, 1, "a", None, T0 + 5)]
+        p = se.prev_of(evs)
+        self.assertEqual((p["1"]["stage"], p["1"]["since"], p["2"]["stage"]), (1, T0 + 60, 3))
+        self.assertTrue(p["1"]["since_src"].endswith("(event log)"))
+        self.assertEqual(se.prev_of([]), {})
+
+    def test_the_daily_report_counts_both_sides_keeps_prior_days_and_the_last_run_of_a_day_wins(self):
+        a, b = [{"row": 1, "to": 2, "t": T0}], [{"row": 2, "to": 3, "t": T0}]
+        r1 = se.compare_report(a, b, "01-12", {"30-11": 0})
+        self.assertEqual((r1["diffs"], r1["daily"]), (2, {"30-11": 0, "01-12": 2}))
+        r2 = se.compare_report(a, a, "01-12", r1["daily"])
+        self.assertEqual((r2["diffs"], r2["daily"]["01-12"], r2["daily"]["30-11"]), (0, 0, 0))
+        self.assertEqual(se.compare_report(a, a, "d", "junk")["daily"], {"d": 0})
+
+
 if __name__ == "__main__":
     unittest.main()
