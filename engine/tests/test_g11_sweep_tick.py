@@ -334,6 +334,17 @@ class Events(Base):
         self.assertEqual(self.go({"1": row(3)}, "--events", self.ev_file([{"ticket": "1", "event": "BUILD_EXIT_CHECKED", "ts": 1}])), 2)
         self.assertTrue(any("larger than 10 bytes" in ln for ln in self.lines), self.lines)
 
+    def test_ap2_a_fifo_as_the_events_file_is_not_checked_and_does_not_hang(self):
+        fifo = os.path.join(self.sd, "ev.fifo")
+        os.mkfifo(fifo)
+        res = []
+        t = threading.Thread(target=lambda: res.append(self.go({"1": row(3)}, "--events", fifo)), daemon=True)
+        t.start()
+        t.join(10)
+        self.assertFalse(t.is_alive(), "the run blocked on a FIFO")
+        self.assertEqual(res, [2])
+        self.assertIn("NOT CHECKED: --events %s: not a regular file" % fifo, self.lines)
+
     def test_ap3_apply_with_an_events_file_writes_once_through_the_guard(self):
         old = sweep_tick.ALLOWED
         sweep_tick.ALLOWED = frozenset({"act:baseline"})
