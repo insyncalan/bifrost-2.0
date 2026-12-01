@@ -1,4 +1,4 @@
-**Feature (Bifrost 2.0, Pipeline, release none, G11, Row ROW? number from Jarvis): the sweep runner gets its caller: `tools/sweep_tick.py` opens the KV ledger, loads the sweep rules and calls `sweep_runner.run` once per hour for the tickets in scope. It is dry (shadow) by default, prints `--print-cron`, and goes live only with `--apply --state`, through a guarded write and never a second ledger.**
+**Feature (Bifrost 2.0, Pipeline, release none, G11, Row 1915): the sweep runner gets its caller: `tools/sweep_tick.py` opens the KV ledger, loads the sweep rules and calls `sweep_runner.run` once per hour for the tickets in scope. It is dry (shadow) by default, prints `--print-cron`, and goes live only with `--apply --state`, through a guarded write and never a second ledger.**
 
 ## Scope in and out
 

@@ -1,4 +1,4 @@
-**Feature (Bifrost 2.0, Pipeline, release none, G11, Row ROW? number from Jarvis): the heartbeat watches the G11 ticks by their last-run beat and sends one note per missed job per Dubai day to the lead through the notifier, dry by default.**
+**Feature (Bifrost 2.0, Pipeline, release none, G11, Row 1916): the heartbeat watches the G11 ticks by their last-run beat and sends one note per missed job per Dubai day to the lead through the notifier, dry by default.**
 
 ## Scope in and out
 

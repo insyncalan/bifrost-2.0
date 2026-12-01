@@ -1,4 +1,4 @@
-**Feature (Bifrost 2.0, Pipeline, release none, G11, Row ROW? number from Jarvis): a board writer tick: a new tools/board_tick.py makes the GitHub board Status (project 3) follow the ledger for EVERY stage move, forward only, through Dum-E `project.field.set`, dry by default, with a `--print-cron` and an install doc.**
+**Feature (Bifrost 2.0, Pipeline, release none, G11, Row 1917): a board writer tick: a new tools/board_tick.py makes the GitHub board Status (project 3) follow the ledger for EVERY stage move, forward only, through Dum-E `project.field.set`, dry by default, with a `--print-cron` and an install doc.**
 
 ## Scope in and out
 

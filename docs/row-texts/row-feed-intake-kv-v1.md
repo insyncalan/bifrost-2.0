@@ -1,4 +1,4 @@
-**Feature (Bifrost 2.0, Pipeline, release none, G11, Row ROW? number from Jarvis): live ticket intake into the ledger: `feed_events --kv --apply` creates the KV row (stage 0 Backlog) of a NEW plan-repo ticket through the guarded write only, from GitHub evidence, with no human message.**
+**Feature (Bifrost 2.0, Pipeline, release none, G11, Row 1918): live ticket intake into the ledger: `feed_events --kv --apply` creates the KV row (stage 0 Backlog) of a NEW plan-repo ticket through the guarded write only, from GitHub evidence, with no human message.**
 
 ## Scope in and out
 

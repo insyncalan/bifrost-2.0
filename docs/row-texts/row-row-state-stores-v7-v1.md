@@ -1,4 +1,4 @@
-**Feature (Bifrost 2.0, Pipeline, release none, G11, Row ROW? number from Jarvis): V7 ONE LEDGER: every store of row state outside the NATS KV ITEMS bucket is listed in one checked inventory (docs/row-state-stores.md) and is derived read-only from the KV or is retired; a scanner test fails when a new store of row state appears in this repo.**
+**Feature (Bifrost 2.0, Pipeline, release none, G11, Row 1930): V7 ONE LEDGER: every store of row state outside the NATS KV ITEMS bucket is listed in one checked inventory (docs/row-state-stores.md) and is derived read-only from the KV or is retired; a scanner test fails when a new store of row state appears in this repo.**
 
 ## Scope in and out
 
