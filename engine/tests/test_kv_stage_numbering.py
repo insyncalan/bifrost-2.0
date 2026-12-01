@@ -80,8 +80,8 @@ class DualRead(unittest.TestCase):
         self.assertEqual(kv_ledger.KVLedger.plan("4"), (6, "ready_to_merge"))
         self.assertEqual(kv_ledger.STAGE_NAMES_KV[7], "Merged")
         # a move of a numbering 2 row to a stage that needs a number written: nothing is written with the old numbers
-        with self.assertRaises(NC):
-            kv_ledger.plan_move(row(4, "ready_to_merge", numbering=2), "1", "5")
+        m = kv_ledger.plan_move(row(4, "ready_to_merge", numbering=2), "1", "5")      # CHANGED (row 1878 piece b): this was a refusal; a numbering 2 row is now written with the NEW numbers (tests.test_kv_stage_dual_write)
+        self.assertEqual((m["to"], m["new"]["stage"], m["new"]["stage_numbering"]), (5, 5, 2))
         self.assertFalse(kv_ledger.plan_move(row(5, numbering=2), "1", "5")["changed"])
         self.assertFalse(kv_ledger.plan_move(row(4, "ready_to_merge", numbering=2), "1", "4")["changed"])
         m = kv_ledger.plan_move(row(4, "ready_to_merge", numbering=2), "1", "2")      # 0..2 are the same number in both: a plain move that keeps the marker
@@ -125,9 +125,8 @@ class DualRead(unittest.TestCase):
         p = back_move.plan_kv("1", row(3, "qa", numbering=2), "4")
         self.assertEqual(p["code"], 2)
         self.assertIn("--done-check", p["lines"][0])
-        p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), "3")      # backward by engine stage, but a write of the old numbers is not made
-        self.assertEqual(p["code"], 2)
-        self.assertNotIn("--done-check", p["lines"][0])
+        p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), "3")      # backward by engine stage; CHANGED (row 1878 piece b): this was code 2 (no new-number write); it is now planned with the new numbers
+        self.assertEqual((p["code"], p["move"]["to"], p["move"]["sub"]), (0, 3, "qa"))
         p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), "1")
         self.assertEqual((p["code"], p["move"]["to"]), (0, 1))
         p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), "4")      # the same engine stage is no forward move (new 4 is not below old 6)
