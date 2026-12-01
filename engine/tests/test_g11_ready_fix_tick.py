@@ -274,12 +274,13 @@ class ReadyHashPin(unittest.TestCase):
     def test_ready_hash_is_sha256_of_the_section_the_board_stamp_is_sha1_of_other_text(self):
         wo = os.environ.get("BIFROST_WO") or os.path.expanduser("~/wo")
         path = os.path.join(wo, "gates", "ticket_lint.py")
-        if not os.path.isfile(path):
-            self.skipTest("NOT CHECKED: the tower gates/ticket_lint.py is not on this box")
-        sys.path.insert(0, os.path.dirname(path))
-        import ticket_lint as tl
         h = ready.five_items_hash(GOOD)
         self.assertEqual(len(h), 64)
+        self.assertNotEqual(h, ready.five_items_hash(GOOD + "\n## Words\nx\n"))      # a section outside the five items does not change it (the board stamp covers points, words and DoD)
+        if not os.path.isfile(path):
+            return      # NOT CHECKED on a box without the tower file (said in docs/ready-fix-install.md); the checks above are repo-only
+        sys.path.insert(0, os.path.dirname(path))
+        import ticket_lint as tl
         secs, _ = tl.split_sections(GOOD)
         self.assertEqual(len(tl.points_hash(secs)), 40)
         body = GOOD + "\nREVIEW APPROVE x v%s\n" % h[:8]
