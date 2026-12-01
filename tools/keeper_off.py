@@ -3,7 +3,8 @@
 Every outside action (tower crontab, state/dume-keeper-inside.json, the tower verifier, git log, the cutover, ps, the drift check) goes through the injected `env`; the tests pass a fake.
 Order of Alan's word: `--run` does steps A to D (read, one save file under the state folder, the cutover dry run). Nothing past step D (E to H) runs without `--go "<text of Alan's word>"`. Step I is `--rollback --go "<text>"`.
 A step that errors is recorded "not_checked" and the run stops there; a re-run starts at the first step whose status is not "ok". Step F runs the cutover --apply once: a refusal ("already has events") is recorded as "already_applied", never retried.
-`main --run` runs A to D with the real adapters of tools/keeper_off_env.py (exit 0 all ok, 1 a step refused, 2 not checked). `--go` and `--rollback` (steps E to I) are NOT built: exit 2 "not checked".
+`main --run` runs A to D with the real adapters of tools/keeper_off_env.py (exit 0 all ok, 1 a step refused, 2 not checked). `--go "<text>"` runs A to H, `--rollback --go "<text>"` runs step I, both with the real adapters and both need --ts.
+The record is a file under the state folder (one line appended per step result): a re-run after a stop, even in a new process, resumes at the first step not recorded ok; a step F recorded ok, already_applied or started is never run again.
 Env functions: now, git_log, crontab, feed_last_line(which), exists, read_file, write_file, cutover(args)->(exit, text), ps_keeper, keeper_state_mtimes->(m1, m2 a minute apart), retire_invariants(ids), run_verifier->{exit, failing},
 drift_check->{not_checked}, shadow_daily->{exit}, move_test_ticket->{from, to}, restore_cron_line(text), stop_board_writes, load_record, save_record."""
 import argparse
@@ -155,6 +156,8 @@ def _e(env, c):
 
 
 def _f(env, c):
+    if c.get("kv"):
+        return _f_kv(env, c)
     args = _cut_args(c) + ["--apply"]
     cmd = "python3 -m bifrost.cutover " + " ".join(args)
     code, out = env.cutover(args)  # once; never retried
@@ -163,6 +166,17 @@ def _f(env, c):
         return _r("ok", f"exit 0, created {j['created']} = rows", cmd)
     if "already has events" in out:
         return _r("already_applied", f"refused by the cutover, exit {code}: {out}", cmd)
+    return _r("not_checked", f"exit {code}, output {out!r}", cmd)
+
+
+def _f_kv(env, c):
+    args = _kv_args(c) + ["--apply"]
+    cmd = "python3 -m bifrost.cutover " + " ".join(args)
+    code, out = env.cutover_kv(args)  # once; never retried
+    last = [ln for ln in out.splitlines() if ln.strip()][-1:] or [""]
+    m = re.match(r"applied: (\d+) moved, (\d+) already at 0, (\d+) not checked, (\d+) refused$", last[0])
+    if code == 0 and m and int(m.group(1)) + int(m.group(2)) == c["expect"] and not int(m.group(3)) and not int(m.group(4)):
+        return _r("ok", f"exit 0, {last[0]}", cmd)
     return _r("not_checked", f"exit {code}, output {out!r}", cmd)
 
 
@@ -203,6 +217,15 @@ def run_step(env, step, state_dir, expect, ts, go=None, rows="rows.json", db="le
             res = None
     else:
         res = None
+    if step == "F" and res is None:  # AP6/AP10: the apply runs once, also across a restart
+        prev = rec.get("F", {}).get("status")
+        if prev in ("ok", "already_applied"):
+            return rec["F"]
+        if prev == "started":
+            res = _r("not_checked", "step F was started and no result was recorded: check the ledger by hand, not run again", STEPS["F"])
+        else:
+            rec["F"] = _r("started", "cutover --apply is starting", STEPS["F"], time=env.now())
+            env.save_record(rec)
     if res is None:
         try:
             res = FUNCS[step](env, _context(state_dir, expect, ts, rows, db, cron_base, kv))
@@ -229,21 +252,21 @@ def run(env, state_dir, expect, ts, go=None, rows="rows.json", db="ledger.sqlite
     return {"stopped_at": None, "record": env.load_record()}
 
 
-def rollback(env, state_dir, go=None):
+def rollback(env, state_dir, go=None, cron_base="keeper-cron-saved"):
     """Step I: the saved Keeper cron line back (only if its md5 still matches), engine board writes stopped, cutover events stay in the ledger."""
     rec, cmd = env.load_record(), STEPS["I"]
     try:
         if not (go or "").strip():
             res = _r("refused", "needs --go with the text of Alan's word", cmd)
         else:
-            path = rec.get("B", {}).get("path") or state_dir + "/keeper-cron-saved.txt"
+            path = rec.get("B", {}).get("path") or state_dir + "/" + cron_base + ".txt"
             body = env.read_file(path)
             md = env.read_file(path + ".md5") if env.exists(path + ".md5") else ""
             if _md5(body) not in md:
                 res = _r("not_checked", f"saved file {path} does not match its md5: nothing put back", cmd)
             else:
+                env.stop_board_writes()  # first: never leave both sides writing
                 env.restore_cron_line(body)
-                env.stop_board_writes()
                 res = _r("ok", f"put back {path} (md5 {_md5(body)}); board writes stopped; cutover events stay in the ledger (not removed)", cmd)
     except Exception as e:  # noqa: BLE001
         res = _r("not_checked", f"{type(e).__name__}: {e}", cmd)
@@ -255,14 +278,14 @@ def rollback(env, state_dir, go=None):
 
 def real_env_factory(n):
     import keeper_off_env
-    return keeper_off_env.RealEnv(n.state_dir, n.repo, n.engine_dir)
+    return keeper_off_env.RealEnv(n.state_dir, n.repo, n.engine_dir, allow_apply=bool((n.go or "").strip()), record_name=f"keeper-off-record-{n.ts}")
 
 
 def main(argv=None, env_factory=None):
     a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     a.add_argument("--run", action="store_true", help="steps A to D, read only except step B's save")
-    a.add_argument("--go", help="the text of Alan's word: steps E to H (NOT built)")
-    a.add_argument("--rollback", action="store_true", help="step I (NOT built)")
+    a.add_argument("--go", help="the text of Alan's word: runs steps A to H (needs --expect and --ts)")
+    a.add_argument("--rollback", action="store_true", help="step I, with --go and --ts")
     a.add_argument("--expect", type=int)
     a.add_argument("--ts", type=int)
     a.add_argument("--state-dir", default="~/wo/state")
@@ -278,21 +301,36 @@ def main(argv=None, env_factory=None):
     if not (n.run or n.go is not None or n.rollback or n.expect is not None or n.ts is not None):
         print(plan_text())
         return 0
-    if not n.run or n.go is not None or n.rollback:
-        print("keeper_off: NOT CHECKED: the real adapters for --go and --rollback (steps E to I) are Alan's go and are not built; nothing was run.")
-        return 2
-    if n.expect is None or n.ts is None:
+    goes = n.go is not None or n.rollback
+    if not goes and not n.run:
         print("keeper_off: NOT CHECKED: the real adapters need --run with --expect N and --ts N; nothing was run.")
         return 2
+    if goes and (not (n.go or "").strip() or n.ts is None or (n.expect is None and not n.rollback)):
+        print("keeper_off: NOT CHECKED: --go needs the text of Alan's word, --expect N and --ts N; --rollback needs --go and --ts; nothing was run.")
+        return 2
+    if not goes and (n.expect is None or n.ts is None):
+        print("keeper_off: NOT CHECKED: the real adapters need --run with --expect N and --ts N; nothing was run.")
+        return 2
+    base = f"keeper-cron-{n.ts}"
     try:
         env = (env_factory or real_env_factory)(n)
-        res = run(env, n.state_dir, n.expect, n.ts, rows=n.rows, db=n.db or "ledger.sqlite", kv=n.kv, cron_base=f"keeper-cron-{n.ts}")
+        if n.rollback:
+            res = {"stopped_at": None, "record": {"I": rollback(env, n.state_dir, go=n.go, cron_base=base)}}
+            r = res["record"]["I"]
+            print(f"I: {r['status']} | {r['seen']} | {r['command']} | {r.get('time')}")
+            return 0 if r["status"] == "ok" else 1 if r["status"] == "refused" else 2
+        done = [s for s in "ABCDEFGH" if env.load_record().get(s, {}).get("status") == "ok"]
+        if done and len(done) < 8:
+            print(f"keeper_off: resuming after step {done[-1]}: steps recorded ok: {', '.join(done)}")
+        res = run(env, n.state_dir, n.expect, n.ts, go=n.go, rows=n.rows, db=n.db or "ledger.sqlite", kv=n.kv, cron_base=base)
     except Exception as e:  # noqa: BLE001
         print(f"keeper_off: NOT CHECKED: {type(e).__name__}: {e}")
         return 2
     for s, r in res["record"].items():
         print(f"{s}: {r['status']} | {r['seen']} | {r['command']} | {r.get('time')}")
-    if res["stopped_at"] is None or res["stopped_at"] == "E":
+    if res["stopped_at"] is None:
+        return 0
+    if res["stopped_at"] == "E" and not (n.go or "").strip():
         return 0 if all(res["record"].get(s, {}).get("status") == "ok" for s in "ABCD") else 2
     st = res["record"][res["stopped_at"]]["status"]
     return 1 if st == "refused" else 2

@@ -105,8 +105,8 @@ class KvRefusals(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn(["python3", "-m", "bifrost.cutover", "rows.json", "--ts", "7", "--expect", "5", "--db", "ledger.sqlite"], [c for c, _ in r.calls])
 
-    def test_go_with_kv_still_not_built(self):
-        rc, out, err, r = cli(["--go", "x"] + RUN)
+    def test_go_with_kv_without_ts_runs_nothing(self):
+        rc, out, err, r = cli(["--go", "x", "--kv", "--expect", "5"])
         self.assertEqual(rc, 2)
         self.assertEqual(r.calls, [])
 

@@ -253,11 +253,11 @@ class KeeperOff(unittest.TestCase):
         saved_argv = sys.argv
         try:
             sys.argv = ["keeper_off"]  # main must read the argv it is given, not sys.argv
-            rc, text = main_out(["--go", "Alan: go", "--expect", "5", "--ts", "1", "--state-dir", "/x"])  # --run is wired now (test_p6_keeper_off_adapters); --go is not
+            rc, text = main_out(["--go", "Alan: go", "--expect", "5", "--state-dir", "/x"])  # no --ts: refused before any env is built
         finally:
             sys.argv = saved_argv
         self.assertEqual(rc, 2)
-        self.assertTrue(text.startswith("keeper_off: NOT CHECKED: the real adapters"))
+        self.assertTrue(text.startswith("keeper_off: NOT CHECKED: --go needs"))
         self.assertIn("nothing was run.", text)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             k.main(["--bogus"])
@@ -266,7 +266,7 @@ class KeeperOff(unittest.TestCase):
         for argv in (["--go", ""], ["--go", "  "], ["--rollback", "--go", ""]):
             rc, text = main_out(argv)
             self.assertEqual(rc, 2, argv)
-            self.assertTrue(text.startswith("keeper_off: NOT CHECKED: the real adapters"), argv)
+            self.assertTrue(text.startswith("keeper_off: NOT CHECKED: --go needs"), argv)
         rc, text = main_out([])
         self.assertEqual(rc, 0)
         self.assertTrue(text.startswith("keeper_off: DRY plan"))

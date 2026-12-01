@@ -25,7 +25,7 @@ BASE = f"{STATE}/keeper-cron-7"
 
 class FakeFs:
     def __init__(self, files=None):
-        self.files, self.writes = dict(files or {}), []
+        self.files, self.writes, self.appends, self.replaces = dict(files or {}), [], [], []
 
     def exists(self, p): return p in self.files
     def read(self, p): return self.files[p]
@@ -37,6 +37,19 @@ class FakeFs:
             raise PermissionError(p)
         self.files[p] = t
         self.writes.append(p)
+
+
+    def append(self, p, t):
+        if not p.startswith(STATE + "/"):
+            raise PermissionError(p)
+        self.files[p] = self.files.get(p, "") + t
+        self.appends.append(p)
+
+    def replace(self, p, t):
+        if p not in self.files or not p.startswith(STATE + "/"):
+            raise PermissionError(p)
+        self.files[p] = t
+        self.replaces.append(p)
 
 
 class FakeRunner:
@@ -143,8 +156,8 @@ class Adapters(unittest.TestCase):
         self.assertEqual(go(env)["stopped_at"], "E")
         self.assertEqual(fs.writes, [])
 
-    def test_go_and_rollback_still_exit_2_and_run_nothing(self):
-        for argv in (["--go", "Alan: go"] + RUN, ["--rollback", "--go", "x"], ["--go", "Alan: go"]):
+    def test_go_and_rollback_without_their_arguments_exit_2_and_run_nothing(self):
+        for argv in (["--go", "Alan: go"], ["--go", "Alan: go", "--expect", "5"], ["--go", "  "] + RUN, ["--rollback", "--ts", "7"], ["--rollback", "--go", "x"]):
             rc, out, r, f = cli(argv)
             self.assertEqual(rc, 2)
             self.assertEqual(r.calls, [])
@@ -188,7 +201,9 @@ class Adapters(unittest.TestCase):
     def test_e_to_i_not_built(self):
         env, r, f = make()
         with self.assertRaises(NotImplementedError):
-            env.ps_keeper()
+            env.move_test_ticket()
+        with self.assertRaises(NotImplementedError):
+            env.stop_board_writes()
 
 
 if __name__ == "__main__":
