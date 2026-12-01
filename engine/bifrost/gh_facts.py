@@ -250,8 +250,20 @@ def _built_by_author(pr):
         blen if isinstance(blen, int) and not isinstance(blen, bool) else "not given", len(head) if isinstance(head, str) else 0)
 
 
-def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None):
-    """PURE. -> ONE facts dict, or None when the PR itself was not read (no head, no ticket: nothing can be named). read_at = ISO time text of the read, given by the caller."""
+def full_comments(res, rd, why, full_list):
+    """-> (rd, why). Row 1902: a reply that shows fewer comments than it counts is replaced by the full list full_list(rd) -> (items, why) reads from the store the reply names (injected; None = no reader, today's text stays). A reply not complete or with a next/truncated marker is not sent to the store. A failed read keeps the text and adds '; full list not read: <reason>'."""
+    if not (full_list and isinstance(rd, dict) and isinstance(rd.get("last"), list) and isinstance(rd.get("count"), int) and not isinstance(rd.get("count"), bool) and len(rd["last"]) < rd["count"]):
+        return rd, why
+    if rd.get("complete") is not True or more_marker(res, rd):
+        return rd, why
+    items, w = full_list(rd)
+    if w:
+        return rd, "%s; full list not read: %s" % (why, w)
+    return {"last": items, "count": len(items), "complete": True}, None
+
+
+def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None, full_list=None):
+    """PURE (full_list is the injected store reader, row 1902). -> ONE facts dict, or None when the PR itself was not read (no head, no ticket: nothing can be named). read_at = ISO time text of the read, given by the caller."""
     pr = detail_of(pr_res)
     if not isinstance(pr, dict):
         return None
@@ -296,7 +308,7 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None):
                 source[table[r[0]]] = r[0]
                 r[0] = table[r[0]]
     rd = detail_of(comments_res)
-    w = comments_why(comments_res, rd)
+    rd, w = full_comments(comments_res, rd, comments_why(comments_res, rd), full_list)
     if w:
         why["reads"] = w
         rd = None

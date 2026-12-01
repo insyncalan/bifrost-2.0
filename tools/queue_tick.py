@@ -191,8 +191,8 @@ def default_store_get(key, runner=None, exists=None, environ=None):
     return json.loads(r.stdout)
 
 
-def _full_list(rd, store_get, asked_at):
-    """(comment objects, None) | (None, why). rd = the list reply detail with count > shown. Ruling 18:00: read the store object the reply names; needs complete True in the reply AND in the store, len(store.comments) == count, fetched_at not before the request second (fetched_at >= int(asked_at); the store's fetched_at is whole seconds)."""
+def full_list_raw(rd, store_get, asked_at):
+    """(raw comment objects, None) | (None, why): the ONE store reader (also used by tools/gh_facts_collect.py, row 1902). rd = the list reply detail with count > shown. Ruling 18:00: read the store object the reply names; needs complete True in the reply AND in the store, len(store.comments) == count, fetched_at not before the request second (fetched_at >= int(asked_at); the store's fetched_at is whole seconds)."""
     if rd.get("complete") is not True:
         return None, "the reply is not complete (complete %s)" % rd.get("complete")
     key = rd.get("store")
@@ -216,7 +216,13 @@ def _full_list(rd, store_get, asked_at):
         return None, "the store has no readable fetched_at"
     if not at >= int(asked_at):
         return None, "the store is older than the request (fetched_at %s)" % doc.get("fetched_at")
-    return _clean(items), None
+    return items, None
+
+
+def _full_list(rd, store_get, asked_at):
+    """(comment objects as live_gates reads them, None) | (None, why): full_list_raw, then _clean."""
+    items, why = full_list_raw(rd, store_get, asked_at)
+    return (None, why) if why else (_clean(items), None)
 
 
 def _comments(res, store_get=None, asked_at=0.0):
