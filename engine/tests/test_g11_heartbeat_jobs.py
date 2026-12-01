@@ -1,4 +1,5 @@
 """G11 heartbeat, piece 1: the JOBS entries of the scheduled ticks, the unscheduled list, the run wrapper in each watched tick tool, and the missed list."""
+import os
 import re
 import tempfile
 import unittest
@@ -59,6 +60,70 @@ class Missed(unittest.TestCase):
         before = self.path.read_text()
         heartbeat_notify.missed(self.path, T0 + 10 ** 7, jobs)
         self.assertEqual(self.path.read_text(), before)
+
+
+    def test_an_unreadable_beat_file_is_not_checked_not_nothing_missed(self):
+        jobs = {"rework_tick": 600}
+        self.assertEqual(heartbeat_notify.missed(self.path, T0, jobs), [])                  # a file that does not exist: no beats
+        with self.assertRaises(heartbeat_notify.BeatsUnreadable):
+            heartbeat_notify.missed(self.path.parent, T0, jobs)                             # a directory
+        self.path.write_text("")
+        os.chmod(self.path, 0)
+        try:
+            if os.access(self.path, os.R_OK):
+                return                                                                      # a user that ignores modes: the directory case above is the proof
+            with self.assertRaises(heartbeat_notify.BeatsUnreadable):
+                heartbeat_notify.missed(self.path, T0, jobs)
+        finally:
+            os.chmod(self.path, 0o600)
+
+
+def _outcome(fn):
+    try:
+        return ("return", fn())
+    except SystemExit as e:
+        return ("exit", e.code)
+    except BaseException as e:
+        return ("raise", type(e).__name__)
+
+
+class RunWrapper(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = Path(d.name)
+
+    def bad_paths(self):
+        ro = self.dir / "ro.jsonl"
+        if not ro.exists():
+            ro.write_text("")
+            os.chmod(ro, 0o400)
+        return [str(self.dir / "no" / "such" / "beats.jsonl"), str(self.dir), str(ro), "/dev/full"]
+
+    def test_a_failed_beat_write_never_changes_the_ticks_outcome(self):
+        def sysexit3():
+            raise SystemExit(3)
+
+        def valerr():
+            raise ValueError("x")
+
+        def kbd():
+            raise KeyboardInterrupt()
+        for main in (lambda: 0, lambda: 2, lambda: None, valerr, sysexit3, kbd):
+            alone = _outcome(main)
+            for path in self.bad_paths():
+                self.assertEqual(_outcome(lambda: heartbeat.run("rework_tick", main, path)), alone, path)
+
+    def test_system_exit_zero_or_none_is_ok_other_codes_fail(self):
+        for code, result in ((0, "ok"), (None, "ok"), (3, "fail"), ("boom", "fail")):
+            path = self.dir / ("b%s.jsonl" % repr(code))
+
+            def main(code=code):
+                raise SystemExit(code)
+            with self.assertRaises(SystemExit) as cm:
+                heartbeat.run("rework_tick", main, path, clock=lambda: T0)
+            self.assertEqual(cm.exception.code, code)
+            self.assertEqual(heartbeat.read(path), [{"job": "rework_tick", "ts": T0, "result": result}])
 
 
 if __name__ == "__main__":

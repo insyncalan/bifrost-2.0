@@ -63,16 +63,26 @@ def last(path):
     return out
 
 
+def _beat(path, job, result, clock):
+    """Best effort: a beat that cannot be written (no dir, a directory, read-only, disk full) never changes what the job returned or raised."""
+    if path:
+        try:
+            write(path, job, int(clock()), result)
+        except OSError:
+            pass
+
+
 def run(job, fn, path, clock=time.time):
-    """Run fn() (returns an exit code, None = 0) and write one heartbeat: ok for 0, fail for any other code or a raise (which is re-raised). path None writes nothing (NOT CHECKED: the heartbeat file is not set)."""
+    """Run fn() (returns an exit code, None = 0) and write one heartbeat: ok for 0, fail for any other code or a raise (which is re-raised). A SystemExit with code 0 or None is ok (--help), any other SystemExit code is fail. path None writes nothing (NOT CHECKED: the heartbeat file is not set). The write is best effort (OSError only): the job's own exit code or exception always wins."""
     try:
         code = fn()
-    except BaseException:
-        if path:
-            write(path, job, int(clock()), "fail")
+    except SystemExit as e:
+        _beat(path, job, "ok" if e.code in (None, 0) else "fail", clock)
         raise
-    if path:
-        write(path, job, int(clock()), "ok" if code in (None, 0) else "fail")
+    except BaseException:
+        _beat(path, job, "fail", clock)
+        raise
+    _beat(path, job, "ok" if code in (None, 0) else "fail", clock)
     return code
 
 

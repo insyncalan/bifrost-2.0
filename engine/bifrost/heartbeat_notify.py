@@ -3,8 +3,19 @@ A job is missed when its newest beat is older than LATE_AFTER of its own interva
 from bifrost import heartbeat
 
 
+class BeatsUnreadable(Exception):
+    """The beat file exists but cannot be read (a directory, no permission): NOT CHECKED, never "nothing missed". A file that does not exist is no beats."""
+
+
 def missed(path, now, jobs=None):
     """-> [{job, last_ts, age, limit}] for the jobs whose newest beat is older than LATE_AFTER intervals; jobs is the JOBS table or a {job: seconds} map (default JOBS)."""
+    try:
+        with open(path):
+            pass
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        raise BeatsUnreadable("%s: %s" % (path, e.strerror or type(e).__name__))
     beats = heartbeat.last(path)
     out = []
     for job, iv in heartbeat.intervals(jobs).items():
