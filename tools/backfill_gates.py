@@ -10,7 +10,7 @@ A fact GitHub does not give writes no event and is listed as "not checked": no m
 The engine has no row for these events at stage 5, so each carries github_fact: true (transitions.mjs: recorded, flagged outside_pipeline, the stage stays 5). The ticket's stage never changes here.
 Input (--github-json, no network): {"prs": [{number, ticket?, title, body?, head: {sha, ref}, user: {login}, merged, merged_by: {login}, merge_commit_sha, merged_at, comments: [{id, user: {login}, body, created_at}],
 check_runs: [{id, name, head_sha, status, conclusion, completed_at, html_url}]}]}. Getting those facts from GitHub is the caller's (gh api); this tool does not call the network.
-Dry run is the default (the events are tried on a COPY of the ledger and counted); --apply writes. Exit 0 ok, 1 an event was refused, 2 bad input or the engine failed (not checked).
+Dry run is the default (the ledger is opened read-only and planned as the --kv path plans, no copy; a refusal is only known on --apply); --apply writes. Exit 0 ok, 1 an event was refused (--apply), 2 bad input or the engine failed (not checked).
 --kv: the live KV (bucket ITEMS, kv_ledger.cli_open('backfill-gates'); tower python) instead of --db, DRY ONLY: the stage-5 tickets are the rows at engine stage 5 (KV 7), read once; no copy of any ledger. --kv with --db is REFUSED (exit 2, nothing opened); --kv with --apply is
 "NOT CHECKED: --apply is not built for --kv" (exit 2). A key whose read failed, a stage outside 0..8 and a (stage, sub_state) pair outside the rules are NOT CHECKED (exit 2). The events it would write have no field in the KV row: they are listed as "would record" lines and said NOT CHECKED as to their home;
 the KV has no event log, so a duplicate or a refused event is not tried (not checked). The GitHub facts stay the caller's file (--github-json).
@@ -215,12 +215,12 @@ def run(con, jobs):
     return out
 
 
-def _copy(path):
-    src = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
-    mem = db.connect()
-    src.backup(mem)
-    src.close()
-    return mem
+def _look(path):
+    """The ledger file opened READ-ONLY (mode=ro): the dry run reads the stage-5 tickets from it and nothing else."""
+    return sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+
+
+NOREFUSAL = "NOT CHECKED: refusals are only known on --apply"
 
 
 def main(argv=None):
@@ -230,7 +230,7 @@ def main(argv=None):
     a.add_argument("--github-json", required=True, help="the GitHub facts as a JSON file (no network)")
     a.add_argument("--skip", default="", help="tickets to leave alone, comma separated")
     g = a.add_mutually_exclusive_group()
-    g.add_argument("--dry-run", action="store_true", help="the default: try on a copy, write nothing")
+    g.add_argument("--dry-run", action="store_true", help="the default: read the ledger read-only, plan, write nothing")
     g.add_argument("--apply", action="store_true")
     n = a.parse_args(argv)
     rc = kv_ledger.refuse_cli(n.kv, n.db)
@@ -245,22 +245,24 @@ def main(argv=None):
             data = json.load(fh)
         if not isinstance(data, dict) or not isinstance(data.get("prs"), list):
             raise ValueError('the facts need {"prs": [...]}')
-        look = _copy(n.db)
-        jobs, rep = plan(look, data["prs"], {x.strip() for x in n.skip.split(",") if x.strip()})
-        dry = run(look, jobs)
-        if n.apply and not dry["rejected"]:
+        skip = {x.strip() for x in n.skip.split(",") if x.strip()}
+        if n.apply:
+            jobs, rep = plan(db.migrate(db.connect(n.db)), data["prs"], skip)
             out = run(db.migrate(db.connect(n.db)), jobs)
             rep.update(applied=True, written=out)
             print(json.dumps(rep, sort_keys=True))
             return 1 if out["rejected"] else 0
+        look = _look(n.db)
+        try:
+            jobs, rep = plan(look, data["prs"], skip)
+        finally:
+            look.close()
     except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict) as e:
         print(json.dumps({"applied": False, "problems": ["input: %s: %s" % (type(e).__name__, e)]}))
         return 2
-    rep.update(applied=False, would_write=dry["accepted"], dry_run=dry)
-    if dry["rejected"]:
-        rep["problems"] = ["the ledger refused an event: nothing written"]
+    rep.update(applied=False, would_write=sum(len(e) for _, e in jobs), would_record=would_record_lines(jobs), not_checked=[NOREFUSAL])
     print(json.dumps(rep, sort_keys=True))
-    return 1 if dry["rejected"] else 0
+    return 0
 
 
 if __name__ == "__main__":

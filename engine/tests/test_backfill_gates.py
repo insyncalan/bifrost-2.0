@@ -2,6 +2,7 @@
 the merged PR whose ticket field names the row (PR number, head at merge, merge commit sha), the READ APPROVE on that head, the CI result (Tests) on that head.
 Every event goes through ledger.submit; idempotent by source_id; a fact GitHub does not give stays "not checked": no event, never a pass by default."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -323,7 +324,7 @@ class MultiPr(Base):
 
     def test_dry_run_counts_both_prs_and_writes_nothing(self):
         code, rep = self.go(two())
-        self.assertEqual((code, rep["would_write"], rep["dry_run"]["accepted"]), (0, 6, 6))
+        self.assertEqual((code, rep["would_write"], len(rep["would_record"])), (0, 6, 6))
         self.assertEqual(len(self.kinds()), 6)
 
     def test_the_stage_stays_5_and_events_stay_github_facts_outside_the_pipeline(self):
@@ -339,12 +340,42 @@ class MultiPr(Base):
         self.assertEqual(self.kinds()[6:].count("MERGED"), 3)
 
 
+class NoCopy(Base):
+    def sha(self):
+        with open(self.path, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+
+    def test_the_tool_source_makes_no_ledger_copy(self):
+        src = (Path(__file__).resolve().parents[2] / "tools" / "backfill_gates.py").read_text()
+        for word in (".backup(", ":memory:", "_copy"):
+            self.assertNotIn(word, src)
+
+    def test_a_dry_run_leaves_the_ledger_file_unchanged(self):
+        self.con.close()
+        before = self.sha()
+        code, rep = self.go([FULL()])
+        self.assertEqual((code, rep["would_write"], self.sha()), (0, 3, before))
+
+    def test_the_db_dry_run_plan_equals_the_kv_plan(self):
+        prs = [FULL()]
+        code, rep = self.go(prs)
+        jobs, _ = b.plan_for(["1500"], prs)
+        self.assertEqual(rep["would_record"], b.would_record_lines(jobs))
+        self.assertEqual(len(rep["would_record"]), 3)
+
+    def test_a_dry_run_says_refusals_are_only_known_on_apply(self):
+        self.go([FULL()], apply=True)
+        code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Hawkeye)")], checks=[run_(9)])])
+        self.assertEqual((code, rep["not_checked"]), (0, ["NOT CHECKED: refusals are only known on --apply"]))
+        self.assertNotIn("dry_run", rep)
+
+
 class Door(Base):
     def test_a_changed_fact_with_the_same_source_id_is_refused_not_overwritten(self):
         self.go([FULL()], apply=True)
         code, rep = self.go([pr(comments=[cm(7, "READ 101 aaaaaaaa CHANGES (Hawkeye)")], checks=[run_(9)])], apply=True)
         self.assertEqual(code, 1)
-        self.assertEqual((rep["applied"], rep["dry_run"]["rejected"]), (False, 1))
+        self.assertEqual((rep["applied"], rep["written"]["rejected"]), (True, 1))
         r = json.loads(self.con.execute("SELECT body FROM event_log WHERE kind='QA_CHECK_RESULT'").fetchone()[0])
         self.assertEqual(r["result"], "pass")
 
