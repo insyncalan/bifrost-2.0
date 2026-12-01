@@ -413,5 +413,11 @@ class BotLoginAsBuiltBy(unittest.TestCase):
         from bifrost import live_gates
         self.assertEqual({x.casefold() for x in gh_facts.BOT_LOGINS}, {x.casefold() for x in live_gates.RELAY_LOGINS})
 
+    def test_gh_facts_has_no_fold_of_its_own(self):
+        from bifrost import read_record
+        f = getattr(gh_facts, "_fold", None)
+        self.assertTrue(f is None or f is read_record.fold_text, "gh_facts must use read_record.fold_text, not a copy")
+        self.assertFalse(hasattr(gh_facts, "unicodedata"))
+
 if __name__ == "__main__":
     unittest.main()

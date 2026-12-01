@@ -19,12 +19,17 @@ NC, REF = "NOT CHECKED: ", "REFUSED: "
 NOT_READERS = ("repost", "reposted", "correction", "re-read", "reread", "repeat", "copy")      # a marker after the paren is NOT a person: such a line is a repost of someone's read
 
 
+def fold_text(s):
+    """PURE. The ONE shared fold of a name or text: NFKC, every format character (category Cf: ZWSP U+200B, ZWNJ, ZWJ, BOM, word joiner, soft hyphen ...) removed, trimmed. No login-shape or ASCII restriction (clean_name adds that); not casefolded (callers add .casefold() where they compare). gh_facts and live_gates use this, never a copy."""
+    t = unicodedata.normalize("NFKC", "".join(c for c in s if unicodedata.category(c) != "Cf"))
+    return "".join(c for c in t if unicodedata.category(c) != "Cf").strip()
+
+
 def clean_name(s):
-    """PURE. The name as stored: NFKC, every format character (category Cf: ZWSP U+200B, ZWNJ, ZWJ, BOM, word joiner, soft hyphen ...) removed, trimmed; None unless the result is ASCII and matches a GitHub login (so a mixed-script or confusable name is refused, never folded). The gate patch (rr_name in tower-patch/stage7_read_record.patch) and live_kv/check_read_record.py use the same rule."""
+    """PURE. The name as stored: fold_text (NFKC, Cf removed, trimmed); None unless the result is ASCII and matches a GitHub login (so a mixed-script or confusable name is refused, never folded). The gate patch (rr_name in tower-patch/stage7_read_record.patch) and live_kv/check_read_record.py use the same rule."""
     if not isinstance(s, str):
         return None
-    t = unicodedata.normalize("NFKC", "".join(c for c in s if unicodedata.category(c) != "Cf"))
-    t = "".join(c for c in t if unicodedata.category(c) != "Cf").strip()
+    t = fold_text(s)
     return t if t.isascii() and LOGIN.fullmatch(t) else None
 
 
