@@ -1,6 +1,6 @@
 """G11: which watched jobs are silent, and the one note per missed job per Dubai day to the lead.
 missed() is pure: it reads the heartbeat file through its own checked reader, writes nothing, sends nothing. send_missed() is dry by default; live it needs con (the notifier outbox) and an injected sender and goes through notifier.notify only: the once-a-day dedupe is the notifier's own key (ticket, lead, job, Dubai day) in its outbox, no other store.
-The file is read here (not through heartbeat._lines): undecodable bytes, a non-regular file, a too deeply nested line and a list or object job are NOT CHECKED (BeatsUnreadable), never a traceback. A beat with ts 0 is a real beat (only a negative ts or one more than 300 s ahead of now is refused).
+The file is read here (not through heartbeat._lines): undecodable bytes, a non-regular file, a too deeply nested line and a list or object job are NOT CHECKED (BeatsUnreadable), never a traceback. A missing beat file leaves no file but the tool's own <FILE>.lock. A beat with ts 0 is a real beat (only a negative ts or one more than 300 s ahead of now is refused).
 A job is missed when its newest beat is older than LATE_AFTER of its own intervals (exactly that age is not missed); a fail beat is a beat; a job with no beat at all is not listed here (see heartbeat.never_seen)."""
 import json
 import math
@@ -26,7 +26,7 @@ class FileUnreadable(BeatsUnreadable):
 
 
 def _read(path):
-    """The beat lines in file order (escalation lines left out), read here and not through heartbeat._lines, so hostile data is NOT CHECKED and never a traceback. A file that does not exist raises FileNotFoundError (no beats). A non-regular file is never opened (a fifo would block); bytes that are not UTF-8, a line nested too deep for json and a job that is a list or an object raise BeatsUnreadable. A line that is not json or not an object is skipped, as heartbeat.read does."""
+    """A generator (the file is streamed, nothing is kept) of the beat lines in file order (escalation lines left out), read here and not through heartbeat._lines, so hostile data is NOT CHECKED and never a traceback. A file that does not exist raises FileNotFoundError (no beats). A non-regular file is never opened (a fifo would block); bytes that are not UTF-8, a line nested too deep for json and a job that is a list or an object raise BeatsUnreadable. A line that is not json or not an object is skipped, as heartbeat.read does."""
     try:
         st = os.stat(path)
     except FileNotFoundError:
@@ -35,7 +35,6 @@ def _read(path):
         raise FileUnreadable("%s: %s" % (path, e.strerror or type(e).__name__))
     if not stat.S_ISREG(st.st_mode):
         raise FileUnreadable("%s: not a regular file" % path)
-    out = []
     try:
         with open(path, encoding="utf-8") as f:
             for x in f:
@@ -48,14 +47,25 @@ def _read(path):
                 if isinstance(r, dict) and r.get("kind") != "escalation":
                     if isinstance(r.get("job"), (list, dict)):
                         raise BeatsUnreadable("%s: a beat has a job that is not a name" % path)
-                    out.append(r)
+                    yield r
     except FileNotFoundError:
         raise
     except UnicodeDecodeError:
         raise FileUnreadable("%s: not UTF-8" % path)
     except OSError as e:
         raise FileUnreadable("%s: %s" % (path, e.strerror or type(e).__name__))
-    return out
+
+
+def _usable(ts, now):
+    """A finite real number (not a bool) from 0 up to now + FUTURE_SLACK; an int above 10**15 can never be a unix time. Any overflow is unusable, never a traceback."""
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+        return False
+    try:
+        if isinstance(ts, int) and abs(ts) > 10 ** 15:
+            return False
+        return math.isfinite(ts) and 0 <= ts <= now + FUTURE_SLACK
+    except (OverflowError, ValueError, TypeError):
+        return False
 
 
 def _beats(path, now):
@@ -65,7 +75,7 @@ def _beats(path, now):
         if not r.get("job"):
             continue
         ts = r.get("ts")
-        if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts) or ts < 0 or ts > now + FUTURE_SLACK:
+        if not _usable(ts, now):
             raise BeatsUnreadable("%s: the beat of %s has no usable ts" % (path, r.get("job")))
         if r["job"] not in out or ts >= out[r["job"]]["ts"]:
             out[r["job"]] = r

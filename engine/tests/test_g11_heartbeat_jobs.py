@@ -432,6 +432,39 @@ class Hostile(Base):
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: rework_tick: beat file unreadable", out)
 
+    def test_a_huge_int_ts_is_not_checked_on_any_line(self):
+        good = ['{"job": "merge_tick_run", "ts": %d, "result": "ok"}' % (DAY1 - 5), '{"job": "rework_tick", "ts": %d, "result": "ok"}' % (DAY1 - 5)]
+        for ts in (10 ** 400, -10 ** 400, 10 ** 308 + 1, 10 ** 309, 10 ** 15 + 1, 10 ** 15, 1e300):
+            bad = '{"job": "rework_tick", "ts": %s, "result": "ok"}' % (repr(ts) if isinstance(ts, float) else ts)
+            for rows in ([bad] + good, [good[0], bad, good[1]], good + [bad]):
+                self.beats.write_text("\n".join(rows) + "\n")
+                with self.assertRaises(heartbeat_notify.BeatsUnreadable, msg=str(ts)[:12]):
+                    heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+                rc, out = self.run_tool("--file", str(self.beats), jobs=self.jobs, unscheduled=())
+                self.assertEqual(rc, 2, str(ts)[:12])
+                self.assertIn("NOT CHECKED: rework_tick: beat unreadable", out)
+                self.assertFalse(any(x.startswith("missed:") for x in out))
+
+    def test_a_fifo_as_the_own_beat_path_never_hangs(self):
+        fifo = self.dir / "own-fifo"
+        os.mkfifo(fifo)
+        env = dict(os.environ, BIFROST_HEARTBEATS=str(fifo))
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "heartbeat_tick.py"), "--file", str(self.beats)], capture_output=True, text=True, timeout=20, env=env)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("NOT CHECKED: rework_tick: no beat file", r.stdout)
+        r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); from bifrost import heartbeat; print(heartbeat.run('x', lambda: 7, %r))" % (str(ROOT / "engine"), str(fifo))], capture_output=True, text=True, timeout=20)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "7"), r.stderr)
+
+    def test_the_reader_streams_lines_and_keeps_one_beat_per_job(self):
+        import types
+        self.silent("rework_tick")
+        self.assertIsInstance(heartbeat_notify._read(self.beats), types.GeneratorType)
+        for i in range(50):
+            heartbeat.write(self.beats, "rework_tick", DAY1 - 1000 + i, "ok")
+        got = heartbeat_notify._beats(self.beats, DAY1)
+        self.assertEqual(list(got), ["rework_tick"])
+        self.assertEqual(got["rework_tick"]["ts"], DAY1 - 951)
+
     def test_ts_zero_is_a_real_beat(self):
         self.beats.write_text('{"job": "rework_tick", "ts": 0, "result": "ok"}\n')
         self.assertEqual(heartbeat_notify.missed(self.beats, DAY1, self.jobs), [{"job": "rework_tick", "last_ts": 0, "age": DAY1, "limit": 1200}])
