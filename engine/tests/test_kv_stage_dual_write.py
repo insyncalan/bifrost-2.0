@@ -117,30 +117,36 @@ WORDS = "waits for the stage 7 gate piece, nothing written"
 class StageSevenGate(unittest.TestCase):
     def test_a_numbering_2_move_to_5_or_6_is_refused_and_writes_nothing_by_every_path(self):
         for step in GATED:
+            to = 5 if str(step).lower() in ("5", "7", "merged") else 6      # row 1965: 5 and 7 and merged are engine 5 (Merged), 6 and 8 and released are engine 6 (Released)
             for r in (row(2, numbering=2), row(4, "ready_to_merge", numbering=2), row(3, "qa", numbering=2)):
-                with self.assertRaises(NC):
-                    kv_ledger.plan_move(r, "1", step)
-                with self.assertRaises(NC):
-                    kv_ledger.plan_for_row(r, step)
+                m = kv_ledger.plan_move(r, "1", step)      # was assertRaises(NC): now planned, written with the new number and the marker
+                self.assertEqual((m["to"], m["sub"], m["changed"], m["new"]["stage"], m["new"]["stage_numbering"]), (to, None, True, to, 2), step)
+                self.assertEqual(kv_ledger.plan_for_row(r, step), (to, None))
             p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), step, done_check="c")
-            self.assertEqual((p["code"], p["move"]), (2, None), step)
+            self.assertEqual((p["code"], p["move"]["to"]), (0, to), step)
             g = FakeGuard()
             kvl = kv_ledger.KVLedger(FakeBucket({"1": row(4, "ready_to_merge", numbering=2)}), g, by="t", loop=asyncio.new_event_loop())
-            for apply in (True, False):
-                with self.assertRaises(NC):
-                    kvl.move("1", step, "cmd", "why", apply=apply)
+            self.assertFalse(kvl.move("1", step, "cmd", "why", apply=False)["applied"])      # a dry run writes nothing
             self.assertEqual(g.writes, [], step)
+            self.assertTrue(kvl.move("1", step, "cmd", "why", apply=True)["applied"])      # the live move writes once, stage to, marker kept
+            (_, new, _), = g.writes
+            self.assertEqual((new["stage"], new["stage_numbering"], new.get("sub_state")), (to, 2, None), step)
         # numbering 1 rows are unchanged: still written with 7 and 8
         self.assertEqual(kv_ledger.plan_move(row(2), "1", "5")["to"], 7)
-        # a row already at 5 or 6 is no write
+        # a row already at 5 or 6 is no write (unchanged)
         self.assertFalse(kv_ledger.plan_move(row(5, numbering=2), "1", "merged")["changed"])
         self.assertFalse(kv_ledger.plan_move(row(6, numbering=2), "1", "8")["changed"])
 
     def test_the_refusal_text_names_the_stage_7_gate_piece_and_the_step_as_given(self):
+        # row 1965: the temporary refusal is gone, so its text is gone: a move to 5 or 6 is planned (no NC), and the step "as given" is still named by the other refusals (an unknown step)
         for step in ("5", "MERGED", 6, "8"):
+            self.assertIn(kv_ledger.plan_for_row(row(4, "ready_to_merge", numbering=2), step)[0], (5, 6))
+        for step in ("9", "x"):
             with self.assertRaises(NC) as c:
                 kv_ledger.plan_for_row(row(4, "ready_to_merge", numbering=2), step)
-            self.assertEqual(str(c.exception), "engine stage %s on a stage_numbering 2 row %s" % (step, WORDS))
+            self.assertNotIn(WORDS, str(c.exception))
+            self.assertNotIn("stage 7 gate piece", str(c.exception))
+            self.assertEqual(str(c.exception), "engine stage %r is not in the stage map" % (step,))
 
     def test_steps_0_to_4r_are_still_written_with_the_new_numbers_by_every_path(self):
         want = {"0": (0, None), "1": (1, None), "2": (2, None), "3": (3, "qa"), "4": (4, "ready_to_merge"), "4R": (4, "rework"), "4r": (4, "rework")}
@@ -167,8 +173,8 @@ class Sites(unittest.TestCase):
         self.assertIn("--done-check", p["lines"][0])
         p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), "4R")
         self.assertEqual((p["code"], p["move"]["to"], p["move"]["sub"]), (0, 4, "rework"))
-        p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), "5", done_check="c")      # CHANGED (stage 7 gate): was planned to 5; refused now
-        self.assertEqual((p["code"], p["move"]), (2, None))
+        p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), "5", done_check="c")      # row 1965: planned to 5 again (the evidence gate is the guard's merge_gate)
+        self.assertEqual((p["code"], p["move"]["to"], p["move"]["sub"]), (0, 5, None))
         p = back_move.plan_kv("1", row(4, "ready_to_merge", numbering=2), "4")      # the same engine stage: no forward move, no done-check asked
         self.assertEqual((p["code"], p["move"]), (0, None))
         p = back_move.plan_kv("1", row(5, numbering=2), "5", done_check="c")
@@ -180,8 +186,8 @@ class Sites(unittest.TestCase):
         rows = {"1": row(0, numbering=2), "2": row(0)}
         items = {"1": {"status": "5 Merged"}, "2": {"status": "5 Merged"}}      # a board status that maps straight to engine stage 5
         code, out, todo = seed_stage.decide_kv(rows, items, {}, {})
-        self.assertEqual([(m["ticket"], m["to"]) for m in out["moves"]], [("2", 7)])      # CHANGED (stage 7 gate): the numbering 2 row to 5 is refused (not_checked), the unmarked one is planned with 7
-        self.assertEqual([t for t, _ in out["not_checked"]], ["1"])
+        self.assertEqual([(m["ticket"], m["to"]) for m in out["moves"]], [("1", 5), ("2", 7)])      # row 1965: the numbering 2 row is planned to 5 again, the unmarked one with 7
+        self.assertEqual([t for t, _ in out["not_checked"]], [])
         m = kv_ledger.plan_move(row(3, "qa", numbering=2), "1", 0)      # the cutover call: stage 0 keeps the marker and drops the sub_state
         self.assertEqual((m["new"]["stage"], m["new"]["stage_numbering"], "sub_state" in m["new"]), (0, 2, False))
         bad, entries = cutover.plan_kv([{"ticket": "1", "title": "t"}], {"1": row(3, "qa", numbering=2)})

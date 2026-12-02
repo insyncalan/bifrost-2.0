@@ -102,12 +102,19 @@ class Runner(unittest.TestCase):
         self.assertEqual([e["event_id"] for e in seen["file"]], ["z1"])      # already on disk when the process dies
 
     def test_a_refused_event_stays_and_a_merged_one_writes_zero(self):
-        self.kv = fk.kvl({"7": krow(stage=4, stage_numbering=2, pr=11)})      # a numbering-2 row: the KV refuses the merge
+        # row 1965: a numbering-2 row is no longer refused (written to stage 5, see below); the refusal is now shown by a row whose pr is not the event's
+        self.kv = fk.kvl({"7": krow(pr=99)})      # the KV refuses the merge: the pr does not name this row
         rc, out = self.run_it()
         self.assertEqual((rc, self.kv.bucket.updates), (2, []))
         self.assertIn("NOT CHECKED: ticket 7", out)
         self.assertEqual(sum(e["name"] == "MERGED" for e in self.pending()), 1)      # still offered next run
+        self.kv = fk.kvl({"7": krow(stage=4, stage_numbering=2, pr=11)})      # a numbering-2 row: written to stage 5 now, and the event is dropped
+        rc, out = self.run_it()
+        self.assertEqual((rc, self.kv.bucket.updates, self.kv.bucket.row("7")["stage"], self.kv.bucket.row("7")["stage_numbering"]), (0, ["7"], 5, 2))
+        self.assertNotIn("NOT CHECKED: ticket 7", out)
+        self.assertEqual(sum(e["name"] == "MERGED" for e in self.pending()), 0)
         self.kv = fk.kvl({"7": krow(pr=11)})
+        self.again()      # the poll offers the events once more
         rc, out = self.run_it()
         self.assertIn("written=1", out)
         rev = self.kv.bucket.rev

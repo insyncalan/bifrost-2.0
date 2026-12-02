@@ -63,9 +63,10 @@ class KvWrite(unittest.TestCase):
     def test_a_numbering_2_row_is_refused_listed_not_raised_and_not_written(self):
         k = fk.kvl({"1": krow(stage=4, stage_numbering=2)})
         rep = me.kv_merge_tick(k, [col()])
-        self.assertEqual((rep["writes"], len(rep["not_checked"]), k.bucket.updates, k.bucket.row("1")["stage"]), (0, 1, [], 4))
-        self.assertIn("stage 7 gate piece", rep["not_checked"][0]["why"])
-        self.assertEqual(rep["checked"], [])         # not in done: retried
+        # row 1965: the temporary refusal is gone; the same merge of a numbering 2 row at 4 is now written to stage 5 (the evidence gate is the guard's merge_gate)
+        self.assertEqual((rep["writes"], len(rep["not_checked"]), k.bucket.updates, k.bucket.row("1")["stage"]), (1, 0, ["1"], 5))
+        self.assertEqual(k.bucket.row("1")["stage_numbering"], 2)
+        self.assertEqual(rep["checked"], [("1", SHA)])         # in done: not retried
 
     def test_a_stage_the_table_cannot_take_is_refused_and_a_hand_merge_from_2_is_taken(self):
         k = fk.kvl({"1": krow(stage=2, sub=None), "2": krow(stage=2, sub=None, pr=8), "3": krow(stage=0, sub=None, pr=9)})
@@ -302,14 +303,15 @@ class Tick(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         f = os.path.join(d.name, "e.json")
-        Path(f).write_text(json.dumps([col("1"), col("2", pr=8, sha="b" * 40)]))
-        k = fk.kvl({"1": krow(), "2": krow(stage=4, stage_numbering=2, pr=8)})
+        Path(f).write_text(json.dumps([col("1"), col("2", pr=8, sha="b" * 40), col("3", pr=9, sha="d" * 40, by="human", outside=True)]))      # row 1965: the third is a hand merge of a row at stage 0, still refused, so the refusal list and exit 2 stay covered
+        k = fk.kvl({"1": krow(), "2": krow(stage=4, stage_numbering=2, pr=8), "3": krow(stage=0, sub=None, pr=9)})
         out = io.StringIO()
         with contextlib.redirect_stdout(out), mock.patch.object(sqlite3, "connect", boom):
             rc = merge_tick.main(["--kv", "--events", f], opener=lambda by: k)
         self.assertEqual(rc, 2)
-        self.assertEqual(out.getvalue().splitlines()[0], "merge tick written=1 checked=1 ignored=0 not_checked=1")
-        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("2")["stage"]), (7, 4))
+        # row 1965: the numbering 2 row is written to stage 5 (no longer a refusal); the only refusal left is the stage 0 hand merge
+        self.assertEqual(out.getvalue().splitlines()[0], "merge tick written=2 checked=2 ignored=0 not_checked=1")
+        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("2")["stage"], k.bucket.row("3")["stage"]), (7, 5, 0))
 
     def test_no_kv_and_db_with_kv_are_refused_without_a_write(self):
         err = io.StringIO()
