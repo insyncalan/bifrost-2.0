@@ -235,7 +235,7 @@ class Cron(Base):
         text = "\n".join(self.lines)
         self.assertEqual(text.count("--apply"), 0)
         self.assertIn("mkdir -p %s" % os.path.join(self.state, "logs"), self.lines[0])
-        self.assertRegex(self.lines[1], r"^\d+ \* \* \* \* flock -n ")
+        self.assertRegex(self.lines[1], r"^\*/5 \* \* \* \* flock -n ")
         self.assertIn("/x/py /x/co/tools/pickup_tick_run.py --state-dir %s" % self.state, self.lines[1])
         self.assertIn("--queue %s" % self.queue, self.lines[1])
         self.assertEqual(os.listdir(self.state), [])
