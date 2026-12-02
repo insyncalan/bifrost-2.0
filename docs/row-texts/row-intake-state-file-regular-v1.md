@@ -21,7 +21,7 @@ Out: the plain (non-kv) path state read in `main` (tools/feed_events.py:374 on m
 
 ## Words
 
-ONE new engine text: `REFUSED: --state-file <path> is not a regular file, nothing polled, nothing written`. It is in the family of two lines that exist: `REFUSED: --state <path> is not a json object file` (tools/sweep_tick.py:170) and `REFUSED: <name> is off, nothing polled, nothing written` (tools/feed_events.py:248 on main). Not reused as it stands, because the intake flag is `--state-file` and the sweep text says "json object", which this row does not check. No UI text.
+ONE new engine text: `REFUSED: --state-file <path> is not a regular file, nothing polled, nothing written`. It is in the family of two lines that exist: `REFUSED: --state <path> is not a json object file` (tools/sweep_tick.py:170) and `REFUSED: <name> is off, nothing polled, nothing written` (tools/feed_events.py:248 on main). Not reused as it stands, because the intake flag is `--state-file` and the sweep text says json object, which this row does not check. No UI text.
 
 ## Source of truth
 
@@ -33,11 +33,11 @@ GUARDED: not checked (no CODEOWNERS read here). The change adds a refusal before
 
 ## Open questions
 
-1. A symlink to a regular file is accepted for the read (as the sweep tick does), but the write `os.replace(tmp, state_file)` replaces the link with a regular file and leaves the old target stale; this is today's behaviour and the row does not change it. Owner: Jarvis; default: accept and document in the PR body, no change to the write. Default (proposed, Alan to confirm): accept the read, leave the write as it is, and say so; a stricter rule (refuse every symlink with `os.path.islink`) is a one-line change if Alan prefers it.
-2. The check runs before the lock is taken, so a race (the file is swapped for a FIFO between the check and the read) is not closed; the cron runs once a minute under one `flock` and the state dir belongs to the tower user. Owner: Jarvis; default: accept the race, no second check inside the lock. Default (proposed, Alan to confirm): accept; the tower owns the folder.
-3. The plain path (`feed_events.py` without --kv, state read at :374 on main with `--lock-file`) has the same blind spot. Owner: Jarvis; default: not in this row, file a separate small row only if that path is still in use. Default (proposed, Alan to confirm): out of scope; Row 1918 is the live intake path.
-4. The edit of the existing test (AP8: delete :414, replace :416). Owner: Wanda; default: no edit until Wanda gives a WO id in a message; the builder cites that id in the PR body and STOPS on AP8 without it (the other 7 APs do not need it). Default (proposed, Alan to confirm): hold AP8 for the WO id; the builder does not edit the file on his own reading of a grant.
-5. The new REFUSED text (the Words section). Owner: Jarvis; default: the text as written, with `--state-file` and "nothing polled, nothing written". Default (proposed, Alan to confirm): accept the text as written.
+1. A symlink to a regular file is accepted for the read (as the sweep tick does), but the write `os.replace(tmp, state_file)` replaces the link with a regular file and leaves the old target stale; this is today's behaviour and the row does not change it. Owner: Jarvis; default: accept and document in the PR body, no change to the write. Default (proposed, Alan to confirm): accept the read, leave the write as it is, and say so; a stricter rule (refuse every symlink with `os.path.islink`) is a one-line change if Alan prefers it. Ruling: Romanoff PM 02-12 12:15: the default stands.
+2. The check runs before the lock is taken, so a race (the file is swapped for a FIFO between the check and the read) is not closed; the cron runs once a minute under one `flock` and the state dir belongs to the tower user. Owner: Jarvis; default: accept the race, no second check inside the lock. Default (proposed, Alan to confirm): accept; the tower owns the folder. Ruling: Romanoff PM 02-12 12:15: the default stands.
+3. The plain path (`feed_events.py` without --kv, state read at :374 on main with `--lock-file`) has the same blind spot. Owner: Jarvis; default: not in this row, file a separate small row only if that path is still in use. Default (proposed, Alan to confirm): out of scope; Row 1918 is the live intake path. Ruling: Romanoff PM 02-12 12:15: the default stands.
+4. The edit of the existing test (AP8: delete :414, replace :416). Owner: Wanda; default: no edit until Wanda gives a WO id in a message; the builder cites that id in the PR body and STOPS on AP8 without it (the other 7 APs do not need it). Default (proposed, Alan to confirm): hold AP8 for the WO id; the builder does not edit the file on his own reading of a grant. Ruling: Romanoff PM 02-12 12:15: the default stands (AP8 waits for Wanda's WO id).
+5. The new REFUSED text (the Words section). Owner: Jarvis; default: the text as written, with `--state-file` and "nothing polled, nothing written". Default (proposed, Alan to confirm): accept the text as written. Ruling: Romanoff PM 02-12 12:15: the default stands (Jarvis approves the new line).
 
 ## Definition of done
 
