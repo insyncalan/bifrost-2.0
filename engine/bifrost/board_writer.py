@@ -22,7 +22,7 @@ def check(order):
         return None if isinstance(v, str) and v.strip() else "unknown team value %r" % (v,)
     if f == "release":
         return None if isinstance(v, str) and RELEASE_RE.fullmatch(v) else "unknown release value %r" % (v,)
-    if f == "marker":      # P0 1796: red on a ticket sent back at hour 5; "clear" when it re-enters Build. NOT CHECKED: which real board field holds it (Q1, Wanda adds it if none fits)
+    if f == "marker":      # P0 1796: red on a ticket sent back at hour 5; "clear" when it re-enters Build. NOT CHECKED: which real board field holds it (Q1: the board owner adds it if none fits)
         return None if v in MARKER_VALUES else "unknown marker value %r" % (v,)
     return "unknown field %r" % (f,)
 

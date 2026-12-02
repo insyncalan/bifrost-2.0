@@ -1,6 +1,8 @@
 """P0 piece 2 (AP3, AP4): the board Team field and the Released Status value.
 queue_team(): assigning a builder queues ONE BOARD_SET order {field: 'team', value: <builder>} (key BOARD_SET:<ticket>:team:<builder>, so the same assignment twice is one order). The Team option id comes from the caller's options ({'team': {text: option id}}), the field id from field_ids['team']; both NOT CHECKED against the live board: never guessed, never hard-coded; a missing one is a refused row with its reason (board_writer).
-Released: the Status text '6 Released' is already in the ledger's status list (drift.STATUS), so the stage-6 move queues it (board_queue). The board needs an option for it: missing_status_options(options) lists every Status text that has no option id, so a start-up check refuses to send while '6 Released' has none. Creating the option on the live board is NOT CHECKED (Dum-E, Alan's board)."""
+queue_team is called by tools/builder_assign_tick.py (--apply --outbox FILE): after the builder assignment (bifrost/builder_assign.py, the injected `team` callable, row 1959) wrote the row field `builder` in the KV, ONE BOARD_SET order goes to the outbox-only FILE; without --outbox no order is queued. `board_apply --kv --apply` (the KV side of the board orders) is not built.
+
+Released: the Status text '6 Released' is already in the ledger's status list (drift.STATUS), so the stage-6 move queues it (board_queue). The board needs an option for it. missing_status_options(options) lists every Status text that has no option id; it is NOT WIRED: nothing calls it, only tests. What refuses today is board_writer: a row whose Status text has no option id in the options file is a failed pending row with its reason, nothing sent for it. Creating the option on the live board is NOT CHECKED (Dum-E, Alan's board)."""
 from . import drift, ledger
 
 

@@ -101,7 +101,7 @@ def pipeline_rows(path, jobs=None):
         rows.append(dict(job=job, last_ran=ran, last_result=b.get("result", NC) if b else NC, scheduled_dubai=dubai_hhmm(at) if at else NC))
     return rows
 
-RED_CHIP = "Red"      # the word is decided (Parker, ticket 1796)
+RED_CHIP = "Red"      # the word is decided (ticket 1796)
 
 
 def chips(source):
