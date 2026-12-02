@@ -111,4 +111,5 @@ def _run(a, now, sender, out, jobs, unscheduled):
 
 
 if __name__ == "__main__":
+    from bifrost import heartbeat  # noqa: E402
     sys.exit(heartbeat.run("heartbeat_tick", main, os.environ.get("BIFROST_HEARTBEATS")))
