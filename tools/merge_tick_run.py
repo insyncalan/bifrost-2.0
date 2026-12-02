@@ -61,11 +61,15 @@ def load_pending(path):
 
 
 def add_event(pending, ev):
-    """dedup on the event id (a repeat replaces nothing); keep the newest KEEP. True when it was new."""
+    """dedup on the event id (a repeat replaces nothing); keep the newest KEEP events that are not MERGED. True when it was new.
+    A MERGED event is never dropped by the cap (row 1893 AP2): one still here is one the KV has not taken (refused); prune() drops it once the KV shows the merge."""
     if any(_key(x) == _key(ev) for x in pending):
         return False
     pending.append(ev)
-    del pending[:-KEEP]
+    rest = [i for i, x in enumerate(pending) if not _is_merged(x)]
+    drop = set(rest[:-KEEP]) if len(rest) > KEEP else set()
+    if drop:
+        pending[:] = [x for i, x in enumerate(pending) if i not in drop]
     return True
 
 

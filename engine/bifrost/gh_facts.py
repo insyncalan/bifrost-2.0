@@ -162,6 +162,9 @@ def _reads(d, pr):
     for c in items:
         body = c.get("body") if isinstance(c, dict) else None
         p = read_record.parse_read_line(body) or live_gates.parse_retraction(body)
+        if p is None and read_record.tolerant_changes(body) is not None:
+            tc = read_record.tolerant_changes(body)
+            p = {"pr": tc[0]}      # a tolerant CHANGES line (7 to 40 hex or bold head) is kept too: it labels the PR (row 1893 AP3)
         if p is not None and p["pr"] == str(pr):
             out.append(c)
     return out
@@ -337,8 +340,33 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None, full_lis
     ra = NC
     if reads is not None:
         # a line whose named reader is the PR author never counts (the row owner is not known here: live_gates compares it); on this head CHANGES beats APPROVE
-        ps = [p for p in (read_record.parse_read_line(c.get("body")) for c in reads) if p and p["sha8"] == head[:8] and not (isinstance(author, str) and (read_record.clean_name(p["by"] or "") or "").casefold() == author.casefold())]
-        ra = "CHANGES" if any(p["verdict"] == "CHANGES" for p in ps) else "APPROVE" if ps else NC
+        # CHANGES: read_record.tolerant_changes (7 to 40 hex or bold head, the queue tick's rule); APPROVE: the strict line, cancelled by a RETRACTED by its reader on this head (live_gates.retraction_entry / cancelled: one rule with the gate)
+        now = _epoch(read_at)
+        not_author = lambda by: not (isinstance(author, str) and (read_record.clean_name(by or "") or "").casefold() == author.casefold())
+        chg, apv, ret = False, [], []
+        for c in reads:
+            body = c.get("body")
+            tc = read_record.tolerant_changes(body)
+            if tc is not None:
+                if tc[1] is not None and head.lower().startswith(tc[1]) and not_author(tc[2]):
+                    chg = True
+                continue
+            p = read_record.parse_read_line(body)
+            if p is not None:
+                if p["sha8"] == head[:8] and not_author(p["by"]):
+                    if p["verdict"] == "CHANGES":
+                        chg = True
+                    else:
+                        apv.append((live_gates._key(p["by"]), read_record.at_value(c.get("created_at"))))
+                continue
+            t = live_gates.parse_retraction(body)
+            if t is not None and t["pr"] == str(number) and t["sha8"] == head[:8] and now is not None:
+                u = c.get("user")
+                r = live_gates.retraction_entry(t, read_record.clean_name(u.get("login")) if isinstance(u, dict) else None, read_record.at_value(c.get("created_at")), now)
+                if r is not None:
+                    ret.append(r)
+        live = [a for a in apv if not (a[1] is not None and live_gates.cancelled(a[0], a[1], ret))]
+        ra = "CHANGES" if chg else "APPROVE" if live else NC
     f["approvals"] = {"pr": number, "sha": head, "tests": _last_value(runs, ("Tests passed", gh_state_writer.BIFROST_CHECK)), "scan": _last_value(runs, ("Scan",)), "read_approve_head": ra}
     if f["approvals"]["scan"] == NC and runs is not None and repo == gh_state_writer.BIFROST_REPO and not any(r[0] == "Scan" for r in runs):
         why["approvals.scan"] = "no Scan check run on this commit (bifrost has only: %s)" % ", ".join(seen)
