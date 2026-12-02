@@ -3,6 +3,7 @@ Every call is a fake: no live KV, no GitHub, no Dum-E, no sender, no real clock,
 import datetime
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -115,6 +116,40 @@ class Caller(Base):
         self.run_tool(digest=lambda deadline, now, **kw: self.record(**kw), plan=False)
         self.assertEqual(self.calls, [])
         self.assertFalse([x for x in self.out if "digest" in x])
+
+    def test_a_bad_sender_result_is_one_not_checked_line(self):
+        for bad in (None, 5, "x", [1], {"messages": 5}, {"messages": None}, {}, {"messages": [1, 2]}):
+            self.out.clear()
+            self.run_tool(digest=lambda deadline, now, _b=bad, **kw: _b)
+            got = [x for x in self.out if x.startswith("NOT CHECKED: digest not sent")]
+            self.assertEqual(len(got), 1, repr(bad))
+
+    def test_refused_and_stopped_runs_send_no_digest(self):
+        s = Sender()
+        hook = lambda deadline, now, **kw: self.record(**kw)      # noqa: E731
+        self.run_tool(["--apply"], digest=hook, sender=s)      # no 3 clean dry runs: REFUSED
+        self.assertTrue([x for x in self.out if x.startswith("REFUSED")])
+        self.out.clear()
+        self.seed_clean()
+        with open(os.path.join(self.state, "pickup-tick.stop"), "w") as f:
+            f.write("")
+        self.run_tool(["--apply"], digest=hook, sender=s)      # stopped
+        self.assertTrue([x for x in self.out if "stopped" in x])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(s.sent, [])
+
+    def test_print_cron_emits_plan_and_deadline(self):
+        base = ["--print-cron", "--state-dir", self.state, "--checkout", "/x/co", "--python", "/x/py", "--queue", self.queue, "--quote", "q"]
+        out = []
+        tool().main(base + ["--plan", self.plan, "--digest-deadline", "dead line; $x"], out=out.append)
+        line = out[1]
+        self.assertIn("--plan " + shlex.quote(os.path.abspath(self.plan)), line)
+        self.assertIn("--digest-deadline " + shlex.quote("dead line; $x"), line)
+        self.assertNotIn("--apply", line)
+        out = []
+        tool().main(base, out=out.append)
+        self.assertNotIn("--plan", out[1])
+        self.assertNotIn("--digest-deadline", out[1])
 
 
 class Words(Base):
