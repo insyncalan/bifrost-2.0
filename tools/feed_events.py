@@ -26,6 +26,12 @@ with open(os.path.join(HERE, "..", "rules", "transitions.json")) as _f:
     _RULES = json.load(_f)
 
 
+def _read_json(path):
+    """The parsed JSON of a file; the handle is closed on every path."""
+    with open(path) as f:
+        return json.load(f)
+
+
 def append_closed(path, rows, now):
     """Append the plan issues closed by hand that the list does not hold yet (by event_id): a re-read after a crash adds nothing. One JSON line each: ticket, actor, time, event_id, evidence, seen_ts."""
     have = set()
