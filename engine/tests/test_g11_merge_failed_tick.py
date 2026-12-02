@@ -37,7 +37,7 @@ def ev(ticket="1", head=HEAD, pr=7, run_id=55, check="Merge queue: checks", key=
 
 
 def row4(**k):
-    r = dict(row=1, stage=6, sub_state="ready_to_merge", pr=7, title="t", owner="o", builder="dev-a", gh_state={"pr": 7, "head_sha": HEAD})
+    r = dict(row=1, stage=4, stage_numbering=2, sub_state="ready_to_merge", pr=7, title="t", owner="o", builder="dev-a", gh_state={"pr": 7, "head_sha": HEAD})
     r.update(k)
     return r
 
@@ -78,7 +78,7 @@ class Move(unittest.TestCase):
         rc, lines = tick(k, [ev(run_id=55)], "--apply")
         self.assertEqual(rc, 0)
         r = k.bucket.row("1")
-        self.assertEqual((r["stage"], r["sub_state"]), (6, "rework"))      # KV stage kept, sub_state rework = engine 4R
+        self.assertEqual((r["stage"], r["sub_state"]), (4, "rework"))      # KV stage kept, sub_state rework = engine 4R
         self.assertEqual(kv_ledger.row_engine_stage(r, "1")[0], 4)
         self.assertEqual(len(k.guard.calls), 1)
         key, new, kw = k.guard.calls[0]
@@ -98,7 +98,7 @@ class Move(unittest.TestCase):
         self.assertEqual(len(k2.guard.calls), 1)
 
     def test_other_stage_no_ticket_and_no_head_make_no_move(self):
-        rows = {"1": {"stage": 2, "title": "t", "builder": "B"}, "2": row4(), "3": row4(), "4": row4(), "5": row4()}
+        rows = {"1": {"stage": 2, "stage_numbering": 2, "title": "t", "builder": "B"}, "2": row4(), "3": row4(), "4": row4(), "5": row4()}
         k = kvl(rows)
         rc, lines = tick(k, [ev("1"), ev(None), ev("3", head="abc"), ev("4", pr="x"), ev("9")], "--apply")
         self.assertEqual(rc, 2)
@@ -109,7 +109,7 @@ class Move(unittest.TestCase):
         self.assertTrue(any("ticket 3: MERGE_FAILED has no full-sha head" in x for x in lines), lines)
         self.assertTrue(any("ticket 4: MERGE_FAILED has a pr that is not a number" in x for x in lines), lines)
         self.assertTrue(any("ticket 9: MERGE_FAILED has no KV row" in x for x in lines), lines)
-        k2 = kvl({"1": {"stage": 2, "builder": "B"}})      # a stage other than 4 alone is not an error: exit 0
+        k2 = kvl({"1": {"stage": 2, "stage_numbering": 2, "builder": "B"}})      # a stage other than 4 alone is not an error: exit 0
         self.assertEqual(tick(k2, [ev("1")], "--apply")[0], 0)
 
     def test_dry_run_writes_nothing(self):
@@ -185,7 +185,7 @@ class Job(unittest.TestCase):
         self.assertEqual(rc, 2)      # ticket 2 has no builder: NOT CHECKED
         self.assertEqual(len(k.guard.calls), 2)
         _, new, _ = k.guard.calls[0]
-        self.assertEqual((new["stage"], new["sub_state"]), (6, "rework"))
+        self.assertEqual((new["stage"], new["sub_state"]), (4, "rework"))
         self.assertEqual(new["rework_job"], {"head": HEAD, "lead": "dev-a", "opened_at": mft._iso(NOW), "closed_at": None})
         self.assertEqual(k.bucket.row("1"), new)      # the stored row is that one write: stage, sub_state and rework_job together
         self.assertEqual(k.bucket.updates, ["1", "2"])      # one write per row, no second write for the job

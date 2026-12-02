@@ -20,7 +20,7 @@ NEED = {"test_honesty": True, "scope": True, "ci": True, "read": False, "by_eye"
 BODY = "DoD-1 | x | engine/tests/test_p3_x.py::A::test_one\n"
 AT = "2026-11-30T01:00:00+00:00"
 LINES = [{"check": c, "ticket": "T1", "head": H, "result": "pass", "run_id": 1, "finished_at": AT} for c in ("test_honesty", "scope", "ci")]
-ROWS = {"1": {"row": 1, "stage": 3, "sub_state": "qa"}, "2": {"row": 2, "stage": 2}, "3": {"row": 3, "stage": 6, "sub_state": "ready_to_merge"}}
+ROWS = {"1": {"row": 1, "stage": 3, "stage_numbering": 2, "sub_state": "qa"}, "2": {"row": 2, "stage": 2, "stage_numbering": 2}, "3": {"row": 3, "stage": 4, "stage_numbering": 2, "sub_state": "ready_to_merge"}}
 
 
 def facts():
@@ -98,7 +98,7 @@ class Cli(unittest.TestCase):
         self.assertIn("NOT CHECKED: read of ticket 9 failed: TimeoutError", rep["not_checked"])
 
     def test_a_row_outside_the_rules_or_stage_range_is_not_checked_exit_2(self):
-        for bad in ({"row": 7, "stage": 3, "sub_state": "bogus"}, {"row": 7, "stage": 99}, {"row": 7, "stage": 0, "sub_state": "qa"}):
+        for bad in ({"row": 7, "stage": 3, "stage_numbering": 2, "sub_state": "bogus"}, {"row": 7, "stage": 99, "stage_numbering": 2}, {"row": 7, "stage": 0, "stage_numbering": 2, "sub_state": "qa"}):
             self.h = Handle({**ROWS, "7": bad})
             code, out = self.main({"1": facts()})
             rep = json.loads(out.split("\n", 1)[1])
