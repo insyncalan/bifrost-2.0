@@ -246,9 +246,12 @@ class Cron(Base):
         self.assertEqual(rc, 0)
         self.assertEqual(len(self.lines), 2)
         self.assertEqual(self.lines[0], "# once, by hand, before installing the line below: mkdir -p /s/logs")
-        self.assertEqual(self.lines[1], "17 * * * * flock -n /s/sweep-tick.cron.lock python3 /c/tools/sweep_tick.py --state-dir /s >> /s/logs/sweep-tick.out 2>&1")
+        self.assertEqual(self.lines[1], "17 * * * * flock -n /s/sweep-tick.cron.lock python3 /c/tools/sweep_tick.py --state-dir /s --events /s/sweep-events.json >> /s/logs/sweep-tick.out 2>&1")
         self.assertNotIn("--apply", self.lines[1])
         self.assertEqual((opened, os.listdir(self.sd)), ([], []))
+        self.lines.clear()
+        sweep_tick.main(["--print-cron", "--state-dir", "/s", "--checkout", "/c", "--events", "/e/ev.json"], out=self.lines.append)
+        self.assertIn("--state-dir /s --events /e/ev.json >> ", self.lines[1])
 
 
 class Skip(Base):
@@ -292,6 +295,68 @@ class Skip(Base):
 def put(path, text):
     Path(path).write_text(text if isinstance(text, str) else json.dumps(text))
     return path
+
+
+class Events(Base):
+    """AP1, AP2, AP3 and AP6 with the --events FILE the caller makes: the stage 1 to 5 clocks."""
+    def ev_file(self, evs):
+        return put(os.path.join(self.sd, "ev.json"), evs)
+
+    def test_ap1_a_stage_3_row_with_an_old_event_gives_the_item(self):
+        f = self.ev_file([{"ticket": "1", "event": "BUILD_EXIT_CHECKED", "ts": NOW - 3 * H}, {"ticket": 2, "event": "BUILD_EXIT_CHECKED", "ts": NOW - 3 * H}])
+        rc = self.go({"1": row(3), "2": row(3), "3": row(3)}, "--events", f, gather=read, verify=lambda n, t, d: False)
+        self.assertEqual(self.lines[:2], ["sweep 1 stage 3 hour 3 rung checks fail", "sweep 2 stage 3 hour 3 rung checks fail"])
+        self.assertIn("NOT CHECKED: ticket 3: no stage clock start for stage 3", self.lines)      # a row with no event
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.lines[-1], "sweep tick visits=3 waiting=0 pass=0 fail=2 not_checked=1 would_write=2 shadow=True")
+        self.assertEqual(self.kv.guard.calls, [])
+
+    def test_ap2_no_events_file_or_a_bad_one_is_not_checked_never_pass(self):
+        rows = {"1": row(3)}
+        for args, why in (([], None), (["--events", os.path.join(self.sd, "nope.json")], "missing")):
+            self.lines.clear()
+            self.assertEqual(self.go(rows, *args, gather=read, verify=good), 2)
+            self.assertIn("NOT CHECKED: ticket 1: no stage clock start for stage 3", self.lines)
+            self.assertFalse(any(" pass" in ln and ln.startswith("sweep 1") for ln in self.lines))
+            if why:
+                self.assertTrue(any(ln.endswith(": " + why) and ln.startswith("NOT CHECKED: --events") for ln in self.lines), self.lines)
+        for text, why in (("{}", "not a json list"), ("xx", "not readable json"), ("[1, {\"ticket\": \"1\", \"event\": \"BUILD_EXIT_CHECKED\", \"ts\": -1}]", "2 events skipped")):
+            self.lines.clear()
+            rc = self.go(rows, "--events", self.ev_file(text), gather=read, verify=good)
+            self.assertEqual(rc, 2)
+            self.assertTrue(any(why in ln and ln.startswith("NOT CHECKED: --events") for ln in self.lines), self.lines)
+            self.assertIn("NOT CHECKED: ticket 1: no stage clock start for stage 3", self.lines)
+
+    def test_ap2_a_deeply_nested_or_too_big_events_file_is_not_checked_no_traceback(self):
+        f = self.ev_file("[" * 3000000)
+        self.assertEqual(self.go({"1": row(3)}, "--events", f), 2)
+        self.assertTrue(any("too deeply nested" in ln for ln in self.lines), self.lines)
+        old = sweep_tick.MAX_EVENTS_BYTES
+        sweep_tick.MAX_EVENTS_BYTES = 10
+        self.addCleanup(setattr, sweep_tick, "MAX_EVENTS_BYTES", old)
+        self.lines.clear()
+        self.assertEqual(self.go({"1": row(3)}, "--events", self.ev_file([{"ticket": "1", "event": "BUILD_EXIT_CHECKED", "ts": 1}])), 2)
+        self.assertTrue(any("larger than 10 bytes" in ln for ln in self.lines), self.lines)
+
+    def test_ap2_a_fifo_as_the_events_file_is_not_checked_and_does_not_hang(self):
+        fifo = os.path.join(self.sd, "ev.fifo")
+        os.mkfifo(fifo)
+        res = self.within(lambda: self.go({"1": row(3)}, "--events", fifo))
+        self.assertEqual(res, [2])
+        self.assertIn("NOT CHECKED: --events %s: not a regular file" % fifo, self.lines)
+
+    def test_ap3_apply_with_an_events_file_writes_once_through_the_guard(self):
+        old = sweep_tick.ALLOWED
+        sweep_tick.ALLOWED = frozenset({"act:baseline"})
+        self.addCleanup(setattr, sweep_tick, "ALLOWED", old)
+        f = self.ev_file([{"ticket": "1", "event": "BUILD_ENTRY_CHECKED", "ts": NOW}])
+        st = os.path.join(self.sd, "state.json")
+        rows = {"1": row(2)}
+        self.go(rows, "--events", f, "--apply", "--state", st, gather=read, verify=good)
+        self.assertEqual([c[0] for c in self.kv.guard.calls], ["1"])
+        self.assertEqual(json.loads(Path(st).read_text()), {"1:0:baseline": True})
+        self.go(None, "--events", f, "--apply", "--state", st, kv=self.kv, gather=read, verify=good)
+        self.assertEqual(len(self.kv.guard.calls), 1)                                          # once per key
 
 
 class Raises(Base):
