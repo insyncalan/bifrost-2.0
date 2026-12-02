@@ -1,7 +1,11 @@
 """Row 1795 (AP1, strict reading): every event type of rules/transitions.json is written by a named file that exists and builds it, or is marked human-only.
-feed.WRITER says who ("feed", "engine", "human"); this file checks the claim against the tree: an "engine" type must have a file in feed.ENGINE_WRITERS that holds the type's name as a quoted word."""
+feed.WRITER says who ("feed", "engine", "human"); this file checks the claim against the tree: an "engine" type must have a file in feed.ENGINE_WRITERS that BUILDS the event.
+What counts as building it (Python by ast, so a comment or docstring never counts): a dict {"type"|"name": "X"}, type="X", or x["type"] = "X"; QA_PASSED/QA_FAILED and MERGED_EXTERNAL are built from a variable, so the file must build {"type": v|etype} and (QA) call verdict() with the word a literal of engine/bifrost/qa.py.
+LIMITS, stated: forms NOT recognised pass silently (never a proof that a type has no other writer): build_envelope(etype="X") as in merge_event.py (that file is held by its EXTERNAL constant instead), a type built by json.loads of a literal, an f-string, a constant T = "X" later used as {"type": T}, setdefault("type", "X").
+The whole-repo scans (human-only, waiting) read Python by ast and .json/.sh/.mjs/.js as text; they skip only node_modules, __pycache__, .git and the test folders engine/tests and tests (exact paths: a folder merely named tests elsewhere is scanned). sweep.json names QA_TIMEOUT under the key "event" (data), which the text form does not match; no exemption list exists."""
 import ast
 import functools
+import json
 import os
 import re
 import sys
@@ -32,7 +36,7 @@ def emits(text, name):
     try:
         tree = parsed(text)
     except SyntaxError:
-        return any(re.search(r"""["']?(type|name)["']?\s*[:=]\s*["']%s["']""" % re.escape(name), text) for _ in (0,))
+        return holds_text(text, name)      # not Python: the text form
     for n in ast.walk(tree):
         if isinstance(n, ast.Dict):
             if any(_str(k) in ("type", "name") and _str(v) == name for k, v in zip(n.keys, n.values)):
@@ -53,22 +57,27 @@ def has_literal(text, name):
     return any(isinstance(n, ast.Constant) and n.value == name and id(n) not in docs for n in ast.walk(tree))
 
 
+def calls(text, name):
+    """the code calls `name(` or `x.name(`"""
+    return any(isinstance(n, ast.Call) and (getattr(n.func, 'id', None) == name or getattr(n.func, 'attr', None) == name) for n in ast.walk(parsed(text)))
+
+
 def builds_from_variable(text, var):
     tree = parsed(text)
     return any(isinstance(n, ast.Dict) and any(_str(k) == "type" and isinstance(v, ast.Name) and v.id == var for k, v in zip(n.keys, n.values)) for n in ast.walk(tree))
 
 
 # types whose event is built from a variable: the file builds {"type": <var>}, and the word is reachable (VARIABLE_SOURCE holds it as a literal)
-VARIABLE_FORMS = {"QA_FAILED": ("v", "engine/bifrost/qa.py"), "QA_PASSED": ("v", "engine/bifrost/qa.py"), "MERGED_EXTERNAL": ("etype", None)}      # qa_glue.verdict_event and tools/qa_submit.py build from qa.verdict(); merge_event passes EXTERNAL
-EXEMPT = {("engine/rules/sweep.json", "QA_TIMEOUT"): "the sweep rung names the fail event as DATA; sweep_tick never writes a fail item, so it emits nothing (row 1958 builds the writer)"}
+VARIABLE_FORMS = {"QA_FAILED": ("v", "engine/bifrost/qa.py", "verdict"), "QA_PASSED": ("v", "engine/bifrost/qa.py", "verdict"), "MERGED_EXTERNAL": ("etype", None, None)}      # qa_glue.verdict_event and tools/qa_submit.py build from qa.verdict(); merge_event passes EXTERNAL
 OTHER_SUFFIXES = (".json", ".sh", ".mjs", ".js")
-SKIP_PARTS = ("tests", "node_modules", "__pycache__", ".git")      # a test builds fixtures, not events of the pipeline; the other three are not source
+SKIP_NAMES = ("node_modules", "__pycache__", ".git")      # not source
+SKIP_DIRS = ("engine/tests", "tests")      # the test folders by their exact path from the root (a folder that is merely NAMED tests elsewhere is scanned): tests build fixtures, not events of the pipeline
 
 
 def source_files():
-    """every Python file of the repo, and every .json/.sh/.mjs/.js, outside SKIP_PARTS (pruned while walking, so node_modules is never entered); feed.py is the list itself"""
+    """every Python file of the repo, and every .json/.sh/.mjs/.js, outside SKIP_NAMES and SKIP_DIRS (pruned while walking, so node_modules is never entered); feed.py is the list itself"""
     for d, dirs, files in os.walk(ROOT):
-        dirs[:] = sorted(x for x in dirs if x not in SKIP_PARTS)
+        dirs[:] = sorted(x for x in dirs if x not in SKIP_NAMES and str((Path(d) / x).relative_to(ROOT)) not in SKIP_DIRS)
         for f in sorted(files):
             if f != "feed.py" and Path(f).suffix in (".py",) + OTHER_SUFFIXES:
                 yield Path(d) / f
@@ -86,15 +95,14 @@ def read(p):
         return ""
 
 
-def holds(p, etype):
-    """an emission of etype in file p (the exemption list is explicit: file + type + reason)"""
-    rel = str(p.relative_to(ROOT))
-    if (rel, etype) in EXEMPT:
-        return False
-    text = read(p)
-    if p.suffix == ".py":
-        return emits(text, etype)
+def holds_text(text, etype):
     return re.search(r"""["']?(type|name)["']?\s*[:=]\s*["']%s["']""" % re.escape(etype), text) is not None
+
+
+def holds(p, etype):
+    """an emission of etype in file p: Python by ast, any other file type by the text form (no exemption list: a rung that names the type under another key is not an emission)"""
+    text = read(p)
+    return emits(text, etype) if p.suffix == ".py" else holds_text(text, etype)
 
 
 class Writers(unittest.TestCase):
@@ -111,8 +119,9 @@ class Writers(unittest.TestCase):
             self.assertNotEqual(p, Path(feed.__file__).resolve(), etype)          # feed.py only lists the type: it is no writer
             text = p.read_text()
             if etype in VARIABLE_FORMS:
-                var, source = VARIABLE_FORMS[etype]
+                var, source, caller = VARIABLE_FORMS[etype]
                 self.assertTrue(builds_from_variable(text, var), "%s: %s does not build {\"type\": %s}" % (etype, rel, var))
+                self.assertTrue(caller is None or calls(text, caller), "%s: %s never calls %s()" % (etype, rel, caller))
                 holder = text if source is None else (ROOT / source).read_text()
                 self.assertTrue(has_literal(holder, etype), "%s: the word is not reachable as a literal (%s)" % (etype, source or rel))
             else:
@@ -137,11 +146,18 @@ class Writers(unittest.TestCase):
         self.assertFalse(has_literal('def f():\n    "QA_PASSED"\n', "QA_PASSED"))      # a docstring is no literal of the code
         self.assertTrue(has_literal('def f():\n    return "QA_PASSED"\n', "QA_PASSED"))
 
-    def test_the_only_exemption_is_one_named_file_type_and_reason(self):
-        self.assertEqual(sorted(EXEMPT), [("engine/rules/sweep.json", "QA_TIMEOUT")])
-        self.assertTrue(all(len(r) > 30 for r in EXEMPT.values()))
-        self.assertTrue((ROOT / "engine/rules/sweep.json").is_file())
-        self.assertIn("QA_TIMEOUT", (ROOT / "engine/rules/sweep.json").read_text())      # the exemption still names a real thing
+    def test_the_sweep_rung_names_qa_timeout_as_data_not_as_an_event(self):
+        sweep = ROOT / "engine/rules/sweep.json"
+        rungs = [r for r in json.loads(sweep.read_text())["rungs"] if ((r.get("action") or {}).get("fail") or {}).get("event") == "QA_TIMEOUT"]
+        self.assertEqual(len(rungs), 1)                                    # the rung names the fail event under the key "event": data, not an event dict {"type": ...}
+        self.assertFalse(holds(sweep, "QA_TIMEOUT"))                      # so the scan finds nothing there, with no exemption list at all
+        self.assertTrue(holds_text('{"type": "QA_TIMEOUT"}', "QA_TIMEOUT"))      # and a real {"type": ...} key in a json file WOULD be found
+
+    def test_a_qa_glue_that_never_calls_verdict_is_refused(self):
+        self.assertTrue(calls("def f(x):\n    return qa.verdict(x)\n", "verdict"))
+        self.assertTrue(calls("def f(x):\n    return verdict(x)\n", "verdict"))
+        self.assertFalse(calls("def f(v):\n    return {'type': v}\n", "verdict"))
+        self.assertFalse(calls("# verdict(x)\nx = 1\n", "verdict"))
 
     def test_branch_created_is_written_by_the_pickup_path(self):
         self.assertEqual(getattr(feed, "ENGINE_WRITERS", {}).get("BRANCH_CREATED"), "tools/pickup_path.py")
