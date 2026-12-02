@@ -29,9 +29,9 @@ The live step needs the pickup words, relayed with their time, as `--quote`. Whi
 
     python3 tools/pickup_tick_run.py --print-cron --state-dir STATE --python PYTHON --checkout CHECKOUT --queue QUEUE.json --quote WORDS [input file flags] [--logs-dir LOGS]
 
-It prints a comment with `mkdir -p LOGS` (run it once by hand; the default is `STATE/logs`) and one crontab line at minute 25 of every hour:
+It prints a comment with `mkdir -p LOGS` (run it once by hand; the default is `STATE/logs`) and one crontab line that runs every 5 minutes:
 
-    25 * * * * flock -n STATE/pickup-tick.cron.lock timeout -k 10 600 PYTHON CHECKOUT/tools/pickup_tick_run.py --state-dir STATE --checkout CHECKOUT --quote WORDS ... >> LOGS/pickup-tick.out 2>&1
+    */5 * * * * flock -n STATE/pickup-tick.cron.lock timeout -k 10 600 PYTHON CHECKOUT/tools/pickup_tick_run.py --state-dir STATE --checkout CHECKOUT --quote WORDS ... >> LOGS/pickup-tick.out 2>&1
 
 The printed line never carries `--apply`. Going live is typing `--apply` into the crontab line by a person, after the quote and the 3 clean dry runs exist. Read the log with `tail -n 5 STATE/pickup-tick-runs.jsonl`.
 
