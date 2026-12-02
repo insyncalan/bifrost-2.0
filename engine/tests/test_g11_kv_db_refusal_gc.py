@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.dirname(HERE)
@@ -62,9 +63,9 @@ class GcLoop(unittest.TestCase):
 
     def test_honesty_check_passes_on_the_branch(self):
         # structural: the honesty check itself is a gate of the PR body; here the new file has no skipped test and the helper gained only the two granted lines
-        src = open(os.path.join(HERE, "test_g11_kv_db_refusal_gc.py"), encoding="utf-8").read()
+        src = Path(__file__).read_text(encoding="utf-8")
         self.assertEqual(len(re.findall("sk" + "ip(If|Unless|Test)?\\(", src)), 0)
-        helper = open(HELPER, encoding="utf-8").read()
+        helper = Path(HELPER).read_text(encoding="utf-8")
         self.assertEqual(helper.count("import weakref\n"), 1)
         self.assertEqual(helper.count("weakref.finalize(k, k.loop.close)"), 1)
 
