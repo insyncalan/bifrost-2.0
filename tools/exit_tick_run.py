@@ -157,6 +157,11 @@ def _main(argv, runner, now, out, ctx):
         a = ap.parse_args(argv)
     except SystemExit:
         return 2
+    # the tool runs with cwd = the checkout: a relative path would name another folder there, so each path is made absolute against THIS process's cwd first
+    a.state_dir = os.path.abspath(a.state_dir)
+    a.tickets = os.path.abspath(a.tickets) if a.tickets else a.tickets
+    a.facts = os.path.abspath(a.facts) if a.facts else a.facts
+    a.logs_dir = os.path.abspath(a.logs_dir) if a.logs_dir else a.logs_dir
     if a.print_cron:
         if a.apply:
             out("REFUSED: --print-cron never takes --apply")

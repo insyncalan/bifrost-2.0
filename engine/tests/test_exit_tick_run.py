@@ -120,6 +120,26 @@ class Run(unittest.TestCase):
         # a refused --apply with a bad state dir
         self.assertEqual(exit_tick_run.main(["--state-dir", self.p("nope")], runner=FakeRunner(), out=self.out.append), 2)
 
+    def test_a_relative_state_dir_is_made_absolute_against_the_wrappers_cwd(self):
+        # the tool runs with cwd = the checkout, so a relative path handed on as it is would name another folder: the wrapper resolves it first
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(os.path.dirname(self.sd))
+        rel = os.path.basename(self.sd)
+        runner = FakeRunner()
+        rc = exit_tick_run.main(["--state-dir", rel, "--tickets", "t.json"], runner=runner, now=lambda: NOW, out=self.out.append)
+        self.assertEqual(rc, 0, self.out)
+        cmd = runner.calls[0]
+        base = os.path.realpath(self.sd)
+        self.assertEqual(os.path.realpath(cmd[cmd.index("--done") + 1]), os.path.join(base, "exit-done.json"))
+        self.assertEqual(os.path.realpath(cmd[cmd.index("--facts") + 1]), os.path.join(base, "exit-facts.json"))
+        self.assertEqual(os.path.realpath(cmd[cmd.index("--tickets") + 1]), os.path.join(os.path.realpath(os.getcwd()), "t.json"))
+        self.assertTrue(all(os.path.isabs(cmd[cmd.index(f) + 1]) for f in ("--done", "--facts", "--tickets")), cmd)
+        self.assertTrue(os.path.isfile(os.path.join(self.sd, "exit-tick-runs.jsonl")))        # the log is in the folder named
+        out = []
+        self.assertEqual(exit_tick_run.main(["--print-cron", "--state-dir", rel], out=out.append), 0)
+        self.assertIn(" --state-dir " + os.path.join(os.getcwd(), rel), out[1])             # the printed cron line is absolute too
+
     def test_the_wrapper_never_starts_the_real_tool(self):
         cmd = exit_tick_run.build_command("python3", False, "S", "S/t.json", "S/f.json")
         self.assertEqual(cmd[:2], ["python3", exit_tick_run.TOOL])

@@ -22,7 +22,7 @@ The KV field that holds the Ready for QA signal is NOT CHECKED: no row field of 
 
 ## The wrapper (`exit_tick_run.py`)
 
-State folder `DIR` (`--state-dir`, must exist):
+State folder `DIR` (`--state-dir`, must exist). A relative `--state-dir`, `--tickets`, `--facts` or `--logs-dir` is made absolute against the working folder of the wrapper itself (`os.path.abspath`) before anything is done, because the tool is started with its working folder set to the checkout and would otherwise read another folder; the run line, the log, the lock and the printed cron line all use the absolute path. A folder that does not exist is REFUSED (exit 2). Cron should still be given an absolute path.
 
 | File | What |
 | --- | --- |
