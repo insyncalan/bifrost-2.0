@@ -99,7 +99,7 @@ def holds(p, etype):
 
 class Writers(unittest.TestCase):
     def engine_types(self):
-        return sorted(n for n, w in feed.WRITER.items() if w == "engine")
+        return sorted(n for n, w in feed.WRITER.items() if w == "engine" and n not in feed.WRITER_ROW)
 
     def test_every_engine_type_names_a_writer_file_that_builds_it(self):
         named = getattr(feed, "ENGINE_WRITERS", None)
@@ -127,6 +127,22 @@ class Writers(unittest.TestCase):
         for etype in ("BUILD_ROUND_LIMIT_HIT", "QA_TIMEOUT"):
             self.assertEqual(feed.ENGINE_WRITERS.get(etype), "engine/bifrost/event_writers.py", etype)
             self.assertTrue(emits((ROOT / feed.ENGINE_WRITERS[etype]).read_text(), etype), etype)
+
+    def test_a_comment_or_docstring_is_no_emission_and_a_variable_alone_is_no_word(self):
+        self.assertFalse(emits('# {"type": "BUILD_STOPPED"}\nx = 1\n', "BUILD_STOPPED"))
+        self.assertFalse(emits('def f():\n    "{\\"type\\": \\"BUILD_STOPPED\\"}"\n', "BUILD_STOPPED"))
+        self.assertTrue(emits('ev = {"type": "BUILD_STOPPED", "result": "fail"}\n', "BUILD_STOPPED"))
+        self.assertTrue(emits('ev = dict(type="BUILD_STOPPED")\n', "BUILD_STOPPED"))
+        self.assertTrue(emits('ev["type"] = "BUILD_STOPPED"\n', "BUILD_STOPPED"))
+        self.assertTrue(builds_from_variable('e = {"type": v}\n', "v"))
+        self.assertFalse(has_literal('def f():\n    "QA_PASSED"\n', "QA_PASSED"))      # a docstring is no literal of the code
+        self.assertTrue(has_literal('def f():\n    return "QA_PASSED"\n', "QA_PASSED"))
+
+    def test_the_only_exemption_is_one_named_file_type_and_reason(self):
+        self.assertEqual(sorted(EXEMPT), [("engine/rules/sweep.json", "QA_TIMEOUT")])
+        self.assertTrue(all(len(r) > 30 for r in EXEMPT.values()))
+        self.assertTrue((ROOT / "engine/rules/sweep.json").is_file())
+        self.assertIn("QA_TIMEOUT", (ROOT / "engine/rules/sweep.json").read_text())      # the exemption still names a real thing
 
     def test_branch_created_is_written_by_the_pickup_path(self):
         self.assertEqual(getattr(feed, "ENGINE_WRITERS", {}).get("BRANCH_CREATED"), "tools/pickup_path.py")
