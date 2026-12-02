@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from bifrost import heartbeat
+from test_g11_auto_stamp_tick import fact, lint
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "tools"
@@ -20,10 +21,34 @@ METHODS = (
     "test_an_unwritable_beat_file_is_not_checked_not_a_traceback",
     "test_the_result_field_stays_ok_or_fail",
     "test_honesty_check_passes_on_the_branch",
+    "test_exit_1_is_an_ok_beat_and_the_process_exits_1",
+    "test_exit_2_is_a_fail_beat_and_the_process_exits_2",
+    "test_the_helper_maps_codes_and_returns_the_real_code",
+    "test_each_tool_main_calls_the_helper",
 )
 
 
-BAD = ["--no-such-flag-1977"]      # every tool refuses it with a non-zero exit (1 or 2): a fail beat
+def bad_args(job, d):
+    """Arguments of a no-network run that ends with exit 2 (ruling A2: a fail beat)."""
+    if job == "sweep_tick":
+        return ["--state-dir", d, "--apply"]          # NOT CHECKED: --apply needs --state
+    if job == "board_tick":
+        return ["--state-dir", d, "--db", "x"]        # refused: no sqlite mode
+    if job == "ready_fix_tick":
+        return ["--kv", "--db", "x"]                  # refused: --db with --kv
+    return ["--no-such-flag-1977"]                    # auto_stamp_tick: a bad flag is exit 2
+
+
+def one_args(job, d):
+    """Arguments of a no-network run that ends with exit 1 (ruling A2: an ok beat), or None when the tool needs the network for it."""
+    if job in ("sweep_tick", "board_tick"):
+        return ["--state-dir", os.path.join(d, "no-such-folder")]      # REFUSED: not a folder
+    if job == "auto_stamp_tick":
+        facts = os.path.join(d, "facts1.json")
+        with open(facts, "w") as f:
+            json.dump([fact(lint=lint(L2=False))], f)                # a failing ticket is a job: exit 1
+        return ["--facts", facts]
+    return None             # ready_fix_tick exits 1 only after the live KV sweep: driven through the helper below
 
 
 def ok_args(job, d):
@@ -55,7 +80,7 @@ class Beats(unittest.TestCase):
             for ok, result in ((True, "ok"), (False, "fail")):
                 with tempfile.TemporaryDirectory() as d:
                     path = os.path.join(d, "beats.jsonl")
-                    args = ok_args(job, d) if ok else BAD
+                    args = ok_args(job, d) if ok else bad_args(job, d)
                     p = run_tool(job, args, path)
                     self.assertEqual(p.returncode == 0, ok, (job, args, p.stdout, p.stderr))
                     got = rows(path)
@@ -67,7 +92,7 @@ class Beats(unittest.TestCase):
             for job in FOUR:
                 for where in (os.path.join(d, "no", "such", "dir", "beats.jsonl"), d):
                     for ok in (True, False):
-                        args = ok_args(job, d) if ok else BAD
+                        args = ok_args(job, d) if ok else bad_args(job, d)
                         p = run_tool(job, args, where)
                         self.assertEqual(p.returncode == 0, ok, (job, where, args, p.stderr))
                         self.assertNotIn("Traceback", p.stderr, (job, where))
@@ -78,13 +103,76 @@ class Beats(unittest.TestCase):
         for job in FOUR:
             with tempfile.TemporaryDirectory() as d:
                 path = os.path.join(d, "beats.jsonl")
-                for args in (ok_args(job, d), BAD, ok_args(job, d)):
+                for args in (ok_args(job, d), bad_args(job, d), ok_args(job, d)):
                     run_tool(job, args, path)
                 got = rows(path)
                 self.assertEqual(len(got), 3, job)
                 for r in got:
                     self.assertEqual(sorted(r), ["job", "result", "ts"], r)
                     self.assertIn(r["result"], ("ok", "fail"), r)
+    def test_exit_1_is_an_ok_beat_and_the_process_exits_1(self):
+        for job in FOUR:
+            with tempfile.TemporaryDirectory() as d:
+                args = one_args(job, d)
+                if args is None:
+                    continue
+                path = os.path.join(d, "beats.jsonl")
+                p = run_tool(job, args, path)
+                self.assertEqual(p.returncode, 1, (job, args, p.stdout, p.stderr))
+                self.assertEqual([(r["job"], r["result"]) for r in rows(path)], [(job, "ok")], job)
+        # ready_fix_tick: exit 1 needs the live KV, so its __main__ path (the helper with its job name) runs with a fake fn
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "beats.jsonl")
+            self.assertEqual(heartbeat.run_exit1_ok("ready_fix_tick", lambda: 1, path, clock=lambda: 5), 1)
+            self.assertEqual(rows(path), [{"job": "ready_fix_tick", "ts": 5, "result": "ok"}])
+
+    def test_exit_2_is_a_fail_beat_and_the_process_exits_2(self):
+        for job in FOUR:
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "beats.jsonl")
+                p = run_tool(job, bad_args(job, d), path)
+                self.assertEqual(p.returncode, 2, (job, p.stdout, p.stderr))
+                self.assertEqual([(r["job"], r["result"]) for r in rows(path)], [(job, "fail")], job)
+
+    def test_the_helper_maps_codes_and_returns_the_real_code(self):
+        def beat(fn):
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "b.jsonl")
+                out = None
+                try:
+                    out = heartbeat.run_exit1_ok("j", fn, path, clock=lambda: 7)
+                except BaseException as e:
+                    out = ("raised", type(e).__name__, getattr(e, "code", None))
+                return out, [r["result"] for r in rows(path)]
+        def exits(code):
+            def f():
+                raise SystemExit(code)
+            return f
+        def crash():
+            raise RuntimeError("x")
+        self.assertEqual(beat(lambda: 0), (0, ["ok"]))
+        self.assertEqual(beat(lambda: None), (None, ["ok"]))
+        self.assertEqual(beat(lambda: 1), (1, ["ok"]))
+        self.assertEqual(beat(lambda: 2), (2, ["fail"]))
+        self.assertEqual(beat(lambda: 3), (3, ["fail"]))
+        self.assertEqual(beat(exits(0)), (("raised", "SystemExit", 0), ["ok"]))
+        self.assertEqual(beat(exits(None)), (("raised", "SystemExit", None), ["ok"]))
+        self.assertEqual(beat(exits(1)), (("raised", "SystemExit", 1), ["ok"]))
+        self.assertEqual(beat(exits(2)), (("raised", "SystemExit", 2), ["fail"]))
+        self.assertEqual(beat(exits("boom")), (("raised", "SystemExit", "boom"), ["fail"]))
+        self.assertEqual(beat(crash), (("raised", "RuntimeError", None), ["fail"]))
+        with tempfile.TemporaryDirectory() as d:      # path None writes nothing and still returns the code; heartbeat.run itself still beats exit 1 as fail
+            self.assertEqual(heartbeat.run_exit1_ok("j", lambda: 1, None), 1)
+            path = os.path.join(d, "b.jsonl")
+            heartbeat.run("j", lambda: 1, path, clock=lambda: 7)
+            self.assertEqual([r["result"] for r in rows(path)], ["fail"])
+
+    def test_each_tool_main_calls_the_helper(self):
+        for job in FOUR:
+            with open(TOOLS / (job + ".py")) as f:
+                tail = f.read().split('if __name__ == "__main__":')[-1]
+            self.assertIn('heartbeat.run_exit1_ok("%s", main, os.environ.get("BIFROST_HEARTBEATS"))' % job, tail, job)
+            self.assertNotIn("heartbeat.run(", tail, job)
 
     def test_honesty_check_passes_on_the_branch(self):
         names = sorted(n for n in vars(Beats) if n.startswith("test_"))
