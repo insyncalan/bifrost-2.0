@@ -156,7 +156,7 @@ class Extra(unittest.TestCase):
     def test_reads_only_the_dume_store_and_writes_atomically(self):
         job = {"pr": 7, "failed_head": OTHER, "fixed_head": HEAD}
         rd = lambda n: stored()      # noqa: E731
-        dn = lambda a, b, dots=2: ["a.py", "b/c.py"] if dots == 3 else ["x.py"]      # noqa: E731
+        dn = lambda a, b, dots=2: (["a.py", "b/c.py"] + (["x.py"] if b == HEAD else [])) if dots == 3 else ["x.py"]      # noqa: E731
         tip = lambda: THIRD      # noqa: E731
         want = {"pr_files": ["a.py", "b/c.py"], "fix_files": ["x.py"], "proofs": FULL}
         e = rework_extra.extra_entry(rd, dn, tip, "T1", job)

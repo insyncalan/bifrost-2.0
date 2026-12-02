@@ -4,6 +4,7 @@ The fixer writes three lines in the fix PR body, one per name: `honesty: <40-hex
 parse_proofs takes the sha as written (ruling WO-M41657, Romanoff); engine/bifrost/rework.py (PROOFS, submit) judges whether each sha is the fixed head: a different sha is a failed proof, the ticket stays in 4R with the reason "<name> not passed on the fixed head". Here NOT CHECKED is only a missing line, a malformed sha (not 40 lowercase hex), a name written twice with two shas, a body that is not text or an unreadable source: never an empty or partial dict. The stored head_sha of the PR is not compared here either.
 proofs_entry reads the stored PR body through an INJECTED reader (the dume stored layout {body, head_sha, ...}), so this module makes no call to GitHub and starts no process. The default reader is a stub: dume refuses the bifrost repo on this box.
 Part (a), the FILES, both from the tower mirror by sha (rulings WO-M41859 B, WO-M41867): pr_files(diff_names, main_tip, failed) = `git diff --name-only --no-renames -z <main tip>...<failed head>` (three dots, git takes the merge base); fix_files(diff_names, failed, fixed) = `git diff --name-only --no-renames -z <failed> <fixed>` (two dots). Every sha is 40 lowercase hex; an empty list, a diff error, a timeout or a sha that is not in the mirror = NotChecked. The default main_tip reads refs/mirror/heads/main in the mirror; this tool fetches nothing (the tower consumer fetched the shas). The default diff_names runs git --git-dir=<DUME_MIRROR or ~/wo/mirror>/insyncalan__bifrost-2.0.git (bare) and is the tower mirror's: on any other box it is NOT CHECKED (mirror dir not wired). extra_entry joins pr_files, fix_files and proofs; main writes the --extra file {ticket: {pr_files, fix_files, proofs}} atomically (a ticket with a NotChecked part is left out, so rework_prs lists it NOT CHECKED) and prints `rework-extra entries=<n> not_checked=<n> written=<abs path>`.
+fix_files is cut to the PR's own paths (row 1985): a path that is in neither PR list (failed head, fixed head) came only from a merge of main into the branch and is left out.
 Jobs file (--jobs): {ticket: {"pr": N, "failed_head": sha, "fixed_head": sha}} (no base key: the base is main's tip in the mirror); the failed PR and the fix PR are the same PR N. `dume pr diff` is not used. LIMIT: not run against a live dume or the live mirror (NOT CHECKED)."""
 import argparse
 import json
@@ -154,13 +155,23 @@ def fix_files(diff_names, failed_sha, fixed_sha):
     return names
 
 
+def own_fix_files(diff_names, main_tip, failed_sha, fixed_sha):
+    """-> fix_files cut to the PR's own paths (row 1985): the two-dot list leaves out a path that is in neither PR list, the failed-head list or the fixed-head list (three dots from the main tip), because it came only from a merge of main into the branch. Raises NotChecked (an unfetchable sha, or nothing left)."""
+    raw = fix_files(diff_names, failed_sha, fixed_sha)
+    own = set(pr_files(diff_names, main_tip, failed_sha)) | set(pr_files(diff_names, main_tip, fixed_sha))
+    kept = [f for f in raw if f in own]
+    if not kept:
+        raise NotChecked("the fix changed no file of the PR")
+    return kept
+
+
 def extra_entry(body_reader, diff_names, main_tip, ticket, job):
     """-> {"ticket", "extra": {pr_files, fix_files, proofs}} or {"ticket", "not_checked": [reason, ..]}."""
     if not isinstance(job, dict) or type(job.get("pr")) is not int:
         return {"ticket": ticket, "not_checked": ["the job has no PR number"]}
     why, extra = [], {}
     pr, failed, fixed = job["pr"], job.get("failed_head"), job.get("fixed_head")
-    for key, fn in (("pr_files", lambda: pr_files(diff_names, main_tip, failed)), ("fix_files", lambda: fix_files(diff_names, failed, fixed))):
+    for key, fn in (("pr_files", lambda: pr_files(diff_names, main_tip, failed)), ("fix_files", lambda: own_fix_files(diff_names, main_tip, failed, fixed))):
         try:
             extra[key] = fn()
         except NotChecked as e:
