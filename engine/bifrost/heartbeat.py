@@ -4,6 +4,8 @@ An escalation is a line {kind: escalation, job, since} in the same file, written
 The module reads no clock unless the caller omits one (run() takes clock=time.time); the notifier is injected: notify(["Jarvis", "Wanda"], text). Nothing here sends.
 JOBS: the jobs of tools/*.py and the schedules as constants. NOT CHECKED against the tower crontab (the box runs UTC). `at` is the box time of a daily job, None = NOT CHECKED."""
 import json
+import os
+import stat
 import time
 
 RECIPIENTS = ("Jarvis", "Wanda")
@@ -67,6 +69,8 @@ def _beat(path, job, result, clock):
     """Best effort: a beat that cannot be written (no dir, a directory, read-only, disk full) never changes what the job returned or raised."""
     if path:
         try:
+            if os.path.exists(path) and not stat.S_ISREG(os.stat(path).st_mode):
+                return                      # a fifo or a device is never opened for a beat: open() would block the tick
             write(path, job, int(clock()), result)
         except OSError:
             pass

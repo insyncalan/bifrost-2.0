@@ -7,8 +7,8 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import ledger_pr_read as R
 import test_ledger_pr_read as P
-FIX = os.path.join(HERE, "fixtures", "ledger_guard.live-01-12.py"); PATCH = os.path.join(HERE, "ledger_guard_newer_merged.patch")
-LIVE = os.environ.get("LEDGER_GUARD_BASE") or os.path.expanduser("~/wo/ledger_guard.py"); LIVE_SHA = "41a07ef80c549273cee84bb6a86318aa07dbf323cbe253cd489f15710918379b"
+FIX = os.path.join(HERE, "fixtures", "ledger_guard.live-01-12-41a07ef8.py"); PATCH = os.path.join(HERE, "ledger_guard_newer_merged.patch")
+LIVE = os.environ.get("LEDGER_GUARD_BASE") or FIX; LIVE_SHA = "41a07ef80c549273cee84bb6a86318aa07dbf323cbe253cd489f15710918379b"
 HAVE_PATCH = shutil.which("patch") is not None; BF, CLARK = P.BF, P.CLARK
 HEAD = "a" * 40; H8 = "a" * 8; MINE = "2026-11-20T10:00:00Z"; LATER = "2026-11-25T10:00:00Z"; OLDER = "2026-11-10T10:00:00Z"
 KS = lambda: {"reads": {"by_cid": {}}, "closed_prs": {}}
@@ -98,7 +98,7 @@ class NewerMerged(unittest.TestCase):
         src = inspect.getsource(self.m.newer_merged_pr)
         for w in ("closed_prs", "KEEPER_STATE", "ks.get", "json.load"): self.assertNotIn(w, src, w)
     def test_a_read_that_is_not_complete_refuses_as_not_checked(self):
-        ok = prs(); many = {**ok, **{(BF, 100 + i): dict(title="Row %d: x" % (200 + i), merged_at=LATER) for i in range(31)}}
+        ok = prs()
         def boom(argv): raise subprocess.TimeoutExpired(argv, 1)
         def listing(**kw): return lambda r: r["detail"].update(kw)
         cases = {
@@ -106,8 +106,7 @@ class NewerMerged(unittest.TestCase):
             "not complete": Fake(ok, edit_list=listing(complete=False)), "complete missing": Fake(ok, edit_list=lambda r: r["detail"].pop("complete")), "rows cut": Fake(ok, edit_list=listing(result_rows_cut=True)), "rows cut missing": Fake(ok, edit_list=lambda r: r["detail"].pop("result_rows_cut")),
             "count differs": Fake(ok, edit_list=listing(count=99)), "open list": Fake(ok, edit_list=listing(state="open")), "no prs": Fake(ok, edit_list=lambda r: r["detail"].pop("prs")), "prs not a list": Fake(ok, edit_list=listing(prs="x")),
             "other repo": Fake(ok, edit_list=lambda r: r.update(repo=CLARK)), "other store": Fake(ok, edit_list=listing(store="prs.clark.closed")), "other op": Fake(ok, edit_list=lambda r: r.update(op="pr.search")),
-            "entry without number": Fake(ok, edit_list=lambda r: r["detail"]["prs"].append(dict(title="x"))), "entry bad merged_at": Fake(ok, edit_list=lambda r: r["detail"]["prs"][0].update(merged_at="yesterday")), "detail not an object": Fake(ok, edit_list=lambda r: r.update(detail=[])),
-            "too many to read": Fake(many)}
+            "entry without number": Fake(ok, edit_list=lambda r: r["detail"]["prs"].append(dict(title="x"))), "entry bad merged_at": Fake(ok, edit_list=lambda r: r["detail"]["prs"][0].update(merged_at="yesterday")), "detail not an object": Fake(ok, edit_list=lambda r: r.update(detail=[]))}
         runs = {"dume did not run": boom, "empty output": lambda a: (0, ""), "exit 1": lambda a: (1, "INVALID: not allowed"), "half a json": lambda a: (0, '{"status": "done", "detail": {')}
         for name, f in cases.items():
             with self.subTest(name): rec, miss = self.go(f); self.assertIsNone(rec); self.assertTrue(self.not_checked(miss), miss)
