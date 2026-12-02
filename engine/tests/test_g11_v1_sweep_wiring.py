@@ -73,7 +73,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn(" pass", self.text().replace("pass=0", ""))
 
     def test_a_gathered_ticket_has_one_report_line(self):
-        self.go({"1": row(0, entered=NOW), "2": row(0, entered=NOW)})
+        self.go({"1": row(0, entered=NOW), "2": row(0, entered=NOW)}, "--verbose")
         mine = [ln for ln in self.lines if ln.startswith("sweep gather 1 ")]
         self.assertEqual(len(mine), 1, self.lines)
         self.assertIn("intake_check", mine[0])
@@ -87,19 +87,27 @@ class Wiring(unittest.TestCase):
                 raise RuntimeError("boom")
             return real(rows, bodies, board, tickets)
         with mock.patch.object(intake_check, "kv_decide", boom):
-            rc = self.go({"1": row(0, entered=NOW), "2": row(0, entered=NOW)})
+            rc = self.go({"1": row(0, entered=NOW), "2": row(0, entered=NOW)}, "--verbose")
         self.assertEqual(rc, 2)
         self.assertEqual(self.lines.count("NOT CHECKED: ticket 1: gather raised RuntimeError"), 1)
         self.assertEqual(len([ln for ln in self.lines if ln.startswith("sweep gather 2 ")]), 1)
         self.assertEqual(len([ln for ln in self.lines if ln.startswith("sweep gather 1 ")]), 0)
 
     def test_shadow_scope_writes_nothing(self):
-        rc = self.go({"1": row(0, entered=NOW)})
+        rc = self.go({"1": row(0, entered=NOW)}, "--verbose")
         self.assertEqual(rc, 2)
         self.assertEqual(self.kv.guard.calls, [])
         self.assertEqual(os.listdir(self.sd), ["sweep-tick.lock"])
         self.assertTrue(any(ln.startswith("sweep gather 1 ") for ln in self.lines))      # the real gather ran
         self.assertIn("would_write=0 shadow=True", self.lines[-1])
+
+    def test_gather_lines_print_only_with_verbose_so_the_output_stays_bounded(self):
+        """Wanda 21:33, option B: the gather lines are verbose-only; the run's output keeps its bound (test_g11_sweep_tick L142 stays 120)."""
+        self.go({"1": row(0, entered=NOW)})
+        self.assertEqual([ln for ln in self.lines if ln.startswith("sweep gather ")], [])
+        self.lines.clear()
+        self.go({"1": row(0, entered=NOW)}, "--verbose")
+        self.assertEqual(len([ln for ln in self.lines if ln.startswith("sweep gather ")]), 1)
 
     def test_honesty_check_passes_on_the_branch(self):
         env = dict(os.environ, GIT_CONFIG_COUNT="0")
