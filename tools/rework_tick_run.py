@@ -46,13 +46,20 @@ def cron_lines(a):
 
 
 def counts(text):
-    """-> (tickets, jobs, not_checked) as text from the one json document the tick prints; '-' where it cannot be read."""
-    try:
-        d = json.loads(text)
-        n = tuple(str(len(d[k])) for k in ("queue", "jobs", "not_checked") if isinstance(d.get(k), list))
-    except (ValueError, AttributeError, RecursionError):
-        return "-", "-", "-"
-    return n if len(n) == 3 else ("-", "-", "-")
+    """-> (tickets, jobs, not_checked) as text from the LAST json document in the output that is the tick summary (queue, jobs, not_checked lists);
+    a stderr line before or after it is skipped; '-' where none can be read."""
+    dec, lines, pos, found = json.JSONDecoder(), text.splitlines(keepends=True), 0, ("-", "-", "-")
+    for ln in lines:
+        if ln.startswith("{"):
+            try:
+                d, _ = dec.raw_decode(text, pos)
+                n = tuple(str(len(d[k])) for k in ("queue", "jobs", "not_checked") if isinstance(d.get(k), list))
+                if len(n) == 3:
+                    found = n
+            except (ValueError, AttributeError, RecursionError):
+                pass
+        pos += len(ln)
+    return found
 
 
 def log_line(path, entry):
@@ -88,7 +95,7 @@ def step(run, cmd):
         return 2, "", "%s timeout after %d s" % (os.path.basename(cmd[1]), STEP_TIMEOUT)
     except Exception as e:  # noqa: BLE001  (a call that raises is NOT CHECKED, never "no change")
         return 2, "", "%s raised %s" % (os.path.basename(cmd[1]), type(e).__name__)
-    return rc, text or "", None
+    return rc, (text or "").encode("utf-8", "replace")[:OUT_MAX].decode("utf-8", "ignore"), None    # the output of a step is capped to OUT_MAX bytes
 
 
 def _run(a, run, now, out):
@@ -135,6 +142,9 @@ def main(argv=None, run=None, now=None, out=print):
         a = ap.parse_args(argv)
     except SystemExit:
         return 2
+    a.state_dir, a.checkout = os.path.abspath(a.state_dir), os.path.abspath(a.checkout)
+    a.extra = os.path.abspath(a.extra) if a.extra else a.extra
+    a.logs_dir = os.path.abspath(a.logs_dir) if a.logs_dir else a.logs_dir
     if a.print_cron:
         for ln in cron_lines(a):
             out(ln)
