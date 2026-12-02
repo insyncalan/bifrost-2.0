@@ -177,9 +177,7 @@ def plan_for_row(row, step):
         raise NotChecked("engine stage %r is not in the stage map" % (step,))
     if k == "4R" and engine_view(row)[0] not in (3, 4):
         raise NotChecked("engine stage 4R needs the row at engine stage 3 or 4 (now KV stage %r), nothing written" % (row.get("stage"),))
-    if NEW_STEPS[k][0] in (5, 6):      # a write to Merged or Released waits for the stage 7 gate piece (ledger_guard only gates a new stage 7 or 8); a row already there is no write
-        if not (engine_view(row)[0] == NEW_STEPS[k][0] and row.get("sub_state") is None):
-            raise NotChecked("engine stage %s on a stage_numbering 2 row waits for the stage 7 gate piece, nothing written" % (step,))
+    # a write to Merged or Released (engine 5, 6) is allowed here: the evidence gate is ledger_guard's merge_gate (row 1965); a row already there is no write (plan_move)
     return NEW_STEPS[k]
 
 

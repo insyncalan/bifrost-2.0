@@ -97,7 +97,12 @@ class Sweeper(Base):
         evs = [col("2", pr=8, sha="b" * 40), col("3", pr=9, sha="d" * 40, by="human", outside=True), col("5", pr=3, sha="e" * 40), col("4", pr=4, sha="f" * 40)]
         c = Client()
         rc, out = self.run_tick(k, evs, [item(2, "4 In Review"), item(3, "0 Backlog"), item(4, "4 In Review")], c)
-        self.assertEqual((rc, c.calls, k.bucket.updates), (2, [], []))
+        # row 1965: the numbering 2 row (ticket 2) is no longer refused, it is written to 5 and its one order is sent; the three real refusals (3, 5, 4) still leave no order and no write
+        self.assertEqual((rc, [(x[1]["item_id"], x[1]["value"]) for x in c.calls], k.bucket.updates), (2, [("PVTI_2", "OPT_MERGED")], ["2"]))
+        self.assertEqual(k.bucket.row("2")["stage"], 5)
+        for t in ("3", "5", "4"):
+            self.assertIn("NOT CHECKED: ticket %s:" % t, out)
+        self.assertNotIn("ticket 2:", out.split("board sweep")[0])
 
     def test_a_guard_refusal_and_a_cas_conflict_leave_no_order(self):
         k = fk.kvl({"1": krow()})
