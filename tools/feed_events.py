@@ -12,6 +12,7 @@ import argparse
 import fcntl
 import json
 import os
+import stat
 import sys
 import time
 
@@ -239,6 +240,14 @@ class _GetOnly:
         return self.send(op, *args, **kw)
 
 
+def _state_ok(path):
+    """True when the state file is missing (first run) or is a regular file (a link to one too, as the sweep tick); a FIFO, a directory, a device or a dangling link is not. Checked before the lock is opened; a swap after the check is not closed (the state folder is the tower's)."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except OSError:
+        return not os.path.lexists(path)
+
+
 def main_kv_apply(a, out, fetch, send, clock):
     """--kv --apply --state-file FILE: poll events.list (GET), read the title with one issue.get per NEW ticket, create the stage 0 row through guard.write mode create ONLY. Exit 0 clean, 1 REFUSED before anything ran, 2 NOT CHECKED."""
     if not a.state_file:
@@ -246,6 +255,9 @@ def main_kv_apply(a, out, fetch, send, clock):
         return 2
     if str(os.environ.get(KILL_ENV, "")).strip().lower() in OFF:
         out("REFUSED: %s is off, nothing polled, nothing written" % KILL_ENV)
+        return 1
+    if not _state_ok(a.state_file):
+        out("REFUSED: --state-file %s is not a regular file, nothing polled, nothing written" % a.state_file)
         return 1
     try:
         lock = open(a.state_file + ".lock", "a")
