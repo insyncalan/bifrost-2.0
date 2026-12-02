@@ -7,13 +7,13 @@
 The list = the tickets of the KV rows that are ready to be picked, in the order the pickup uses. Ready = bifrost.kv_ledger.engine_view(row) says engine stage 1 (Ready for Build); there is no second rule here.
 Order = kv_pickup_plan.order: a ticket with a well-formed `stopped` field first (oldest stop first), then the others by ticket number. The KV holds no rank, so the number is the only order it can give.
 The KV is only READ (the one call kvl.rows(), through kv_ledger.open_live; run with the tower python). Nothing is written to the KV, no Dum-E, no wo.py, no process is started, no crontab is touched.
-A key whose read failed is named in a NOT CHECKED line and left out of the list; the others are listed.
+A key whose read failed (kvl.failed_lines()) is NOT CHECKED (ticket AP4): it is named in its own NOT CHECKED line and the run exits 2. The keys that read fine are still listed (printed). With --write and a failed key NOTHING is written: an existing queue file stays byte for byte, the good tickets are only printed. All keys failed: exit 2, nothing listed.
 
 Output: line 1 the json list, line 2  pickup-queue <ts Dubai> mode=<dry|write> ready=<n> listed=<n> written=<path|no>.
 Errors (a line "NOT CHECKED: pickup_queue did not run (<reason>)", exit 2, nothing written, an existing file left byte for byte): the KV cannot be read or answers a wrong shape, no ready row (an empty queue file is refused by the tick), the target is not a plain file, the write fails.
 --write: a relative path is made absolute (os.path.abspath). The target is lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO, folder, device or dangling link is refused: it never hangs). The write is atomic: a temp file in the same folder
 (opened O_EXCL|O_NOFOLLOW), fsync, os.replace; the temp file is removed on failure. A write that fails is NOT CHECKED, never swallowed.
-Reused, not copied: exit_tick.open_regular and exit_tick.safe_line (tools/exit_tick.py). Exit: 0 ok, 2 NOT CHECKED or REFUSED.
+Reused, not copied: exit_tick.open_regular and exit_tick.safe_line (tools/exit_tick.py). Exit: 0 ok (no failed key), 2 NOT CHECKED (a failed key included) or REFUSED.
 LIMIT: not run against the live KV (NOT CHECKED); which KV stage the live engine_view calls ready is NOT CHECKED here; who runs it on the tower is NOT CHECKED."""
 import argparse
 import datetime
@@ -124,20 +124,20 @@ def main(argv=None, reader=None, now=None, out=print):
         return 2
     except Exception as e:      # noqa: BLE001  (a reader that raises, RecursionError and bad UTF-8 included, is NOT CHECKED, never a traceback or "no change")
         return fail(out, "KV not read: %s" % type(e).__name__)
-    if not tickets:
-        return fail(out, "no ready row in the KV")
     for n in notes:
         out(safe_line(n)[:300])
+    if not tickets:
+        return fail(out, "no ready row in the KV")
     text = json.dumps(tickets)
     ts = (now or datetime.datetime.now(DUBAI)).strftime("%Y-%m-%d %H:%M")
-    if target:
+    if target and not notes:
         try:
             write_list(target, text + "\n")
         except OSError as e:
             return fail(out, "file %s not written: %s" % (target, type(e).__name__))
     out(text)
-    out("pickup-queue %s mode=%s ready=%d listed=%d written=%s" % (ts, "write" if target else "dry", n_ready, len(tickets), safe_line(target) if target else "no"))
-    return 0
+    out("pickup-queue %s mode=%s ready=%d listed=%d written=%s" % (ts, "write" if target else "dry", n_ready, len(tickets), safe_line(target) if target and not notes else "no"))
+    return 2 if notes else 0
 
 
 if __name__ == "__main__":
