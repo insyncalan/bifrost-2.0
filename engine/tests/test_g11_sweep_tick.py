@@ -106,7 +106,7 @@ class Dry(Base):
         self.assertNotIn(" pass\n", text + "\n")
         self.assertIn("pass=0 fail=0", text)
         self.assertIn("sweep 1 stage 0 hour 0 rung intake_check not checked", text)
-        self.assertIn("NOT CHECKED: ticket 1: gather intake_check was not read", text)
+        self.assertIn("NOT CHECKED: ticket 1: no verdict for intake_clean", text)
         self.assertIn("NOT CHECKED: ticket 2: no stage clock start for stage 2", text)
         self.assertIn("NOT CHECKED: ticket 3: no stage clock start for stage 4R", text)       # rework made 4R
         self.assertNotIn("ticket 4", text)                                                      # closed by hand: skipped
@@ -142,7 +142,7 @@ class Volume(Base):
         self.assertLess(len(self.lines), 120)
         self.assertIn("and 450 more sweep lines not shown (--verbose prints them)", self.lines)
         self.assertIn("and 450 more NOT CHECKED lines not shown (--verbose prints them)", self.lines)
-        self.assertIn("500 x NOT CHECKED: ticket T: gather intake_check was not read", self.lines)
+        self.assertIn("500 x NOT CHECKED: ticket T: no verdict for intake_clean", self.lines)
         self.assertTrue(self.lines[-1].startswith("sweep tick visits=500 "))
 
 
