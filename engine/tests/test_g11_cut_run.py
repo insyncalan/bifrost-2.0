@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -119,6 +120,12 @@ class Schedule(unittest.TestCase):
         for text in (doc, code):
             for w in FORBIDDEN:
                 self.assertNotIn(w, text.lower())
+
+    def test_the_install_document_names_the_crash_records(self):
+        with open(DOC) as f:
+            doc = f.read()
+        for need in ("pid and the start time of that process", "missed-failed.<slot>", "cutpending.<slot>.held", "600 seconds", "written before the send", "same ticket and key"):
+            self.assertIn(need, doc)
 
 
 class Runner(unittest.TestCase):
@@ -850,6 +857,139 @@ class Runner(unittest.TestCase):
         with open(os.path.join(ROOT, "tools", "cut_run.py")) as f:
             code = f.read()
         self.assertIn('"cutpending.%s.%s"', code)
+
+
+    def stat_of(self, pid):
+        """(state letter, start time in clock ticks) of a process, read from /proc"""
+        with open("/proc/%d/stat" % pid) as f:
+            rest = f.read().rsplit(")", 1)[1].split()
+        return rest[0], int(rest[19])
+
+    def child(self, body):
+        """run `body` in a child python process that is killed by a real SIGKILL inside it; the child shares the state folder; -> its return code"""
+        head = ("import sys, os, signal, datetime\nsys.path.insert(0, %r)\nsys.path.insert(0, %r)\nimport cut_run, daily_cut\n"
+                "NOW = datetime.datetime(2026, 12, 2, 0, 0, 7, tzinfo=cut_run.DUBAI)\nSTATE = %r\ndaily_cut.STATE = STATE\n"
+                "def die(*a, **k):\n    os.kill(os.getpid(), signal.SIGKILL)\n" % (os.path.join(ROOT, "tools"), os.path.join(ROOT, "engine", "tower"), self.state))
+        env = dict(os.environ, HOME=self.state)
+        return subprocess.run([sys.executable, "-c", head + body], env=env, timeout=120, capture_output=True).returncode
+
+    def age(self, name, seconds=700):
+        path = os.path.join(self.state, name)
+        old = os.stat(path).st_mtime - seconds
+        os.utime(path, (old, old))
+
+    def test_a_reused_or_zombie_pid_is_a_killed_run(self):
+        slot = "2026-12-02-00"
+        mk = lambda: tempfile.mkdtemp(dir=self.state)
+        chk = lambda st, sent, minute=10: cut_run.main(["--check-slot", "--state", st], now=NOW.replace(minute=minute), out=self.lines.append, slot_alert=lambda w, s, k: sent.append((k, s)) or {"status": "sent"})
+        # the run itself, still alive: its own started file holds its pid and start time and the check sends nothing
+        live, seen = [], []
+
+        def run(argv):
+            with open(os.path.join(st1, "started." + slot)) as f:
+                seen.append(f.read())
+            chk(st1, live)
+            return 0, CUT_TXT + "\n"
+        st1 = mk()
+        cut_run.main(["--state", st1], run=run, reader=Reader([wf("Tests")]), now=NOW, out=self.lines.append, slot_alert=self.slot_alert)
+        self.assertEqual(seen[0].split()[0], str(os.getpid()))
+        self.assertEqual(len(seen[0].split()), 2)
+        self.assertEqual(live, [])
+        # the id is now another process: a live id with another start time is a killed run, alerted once
+        st2, sent = mk(), []
+        with open(os.path.join(st2, "started." + slot), "w") as f:
+            f.write("%d %d" % (os.getpid(), self.stat_of(os.getpid())[1] + 1))
+        chk(st2, sent)
+        chk(st2, sent, 20)
+        self.assertEqual(sent, [("killed", slot)])
+        # the id belongs to an unreaped dead process (a zombie): a killed run too
+        z = subprocess.Popen([sys.executable, "-c", "pass"])
+        self.addCleanup(z.wait)
+        for _ in range(100):
+            try:
+                if self.stat_of(z.pid)[0] == "Z":
+                    break
+            except OSError:
+                pass
+            time.sleep(0.05)
+        self.assertEqual(self.stat_of(z.pid)[0], "Z")
+        st3, sent = mk(), []
+        with open(os.path.join(st3, "started." + slot), "w") as f:
+            f.write("%d %d" % (z.pid, self.stat_of(z.pid)[1]))
+        chk(st3, sent)
+        chk(st3, sent, 20)
+        self.assertEqual(sent, [("killed", slot)])
+        # a file written before this row holds the id only: read as before (a live id is a live run)
+        st4, sent = mk(), []
+        with open(os.path.join(st4, "started." + slot), "w") as f:
+            f.write(str(os.getpid()))
+        chk(st4, sent)
+        self.assertEqual(sent, [])
+
+    def stub_sender(self):
+        """a stub send command under HOME=<state>/wo/pipeline/wo.py: every message it is given is one line of sent.log; -> the log path"""
+        wo = os.path.join(self.state, "wo", "pipeline")
+        os.makedirs(wo)
+        log = os.path.join(self.state, "sent.log")
+        with open(os.path.join(wo, "wo.py"), "w") as f:
+            f.write("import sys\nopen(%r, 'a').write(sys.argv[-1][:60].replace(chr(10), ' ') + chr(10))\n" % log)
+        return log
+
+    def sent_lines(self, log):
+        try:
+            with open(log) as f:
+                return f.read().splitlines()
+        except OSError:
+            return []
+
+    def test_a_kill_after_the_first_cut_failure_send_sends_once(self):
+        log = self.stub_sender()
+        text = "DAILY CUT (no cut) NOT CHECKED: one"
+        # run 1: the default sender sends the message, then the run is killed before the marker is written
+        body = ("real = cut_run.alert_result\n"
+                "def after(call):\n    r = real(call)\n    os.kill(os.getpid(), signal.SIGKILL)\n"
+                "cut_run.alert_result = after\n"
+                "cut_run.main(['--state', STATE], run=lambda argv: (0, %r + '\\n'), reader=None, now=NOW)\n" % text)
+        self.assertEqual(self.child(body), -9)
+        self.assertEqual(len(self.sent_lines(log)), 1)
+        self.assertEqual([n for n in os.listdir(self.state) if n.startswith("cutfail-") and not n.endswith(".claim")], [])
+        self.age("cutfail-%s.2026-12-02-00.claim" % cut_run.cause_of("the daily cut did not make a cut: " + text))
+        # the next start and the next check: no second message for that slot and cause
+        with mock.patch.object(daily_cut, "alert_jarvis", self.real_alert), mock.patch.object(daily_cut, "STATE", self.state), mock.patch.dict(os.environ, {"HOME": self.state}):
+            cut_run.main(["--state", self.state], run=run_of(0, text), reader=Reader(), now=NOW.replace(minute=30), out=self.lines.append)
+            cut_run.main(["--check-slot", "--state", self.state], now=NOW.replace(minute=40), out=self.lines.append)
+            self.assertEqual(len(self.sent_lines(log)), 1)
+            # another slot with the same cause still gets its own message
+            cut_run.main(["--state", self.state], run=run_of(0, text), reader=Reader(), now=NOW.replace(hour=12), out=self.lines.append)
+        self.assertEqual(len(self.sent_lines(log)), 2)
+
+    def test_a_never_started_alert_survives_a_kill_during_the_send(self):
+        slot = "2026-12-02-00"
+        self.assertEqual(self.child("cut_run.main(['--check-slot', '--state', STATE], now=NOW.replace(minute=10), slot_alert=die)\n"), -9)
+        sent = []
+        chk = lambda now: cut_run.main(["--check-slot", "--state", self.state], now=now, out=self.lines.append, slot_alert=lambda w, s, k: sent.append((k, s)) or {"status": "sent"})
+        chk(NOW.replace(minute=15))                                       # less than 600 s later: the first send may still be running
+        self.assertEqual([x for x in sent if x[1] == slot], [])
+        self.age("missed.%s.claim" % slot)
+        chk(NOW.replace(hour=12, minute=10))                              # after 600 s, in a later slot: the lost slot is sent
+        self.assertEqual([x for x in sent if x[1] == slot], [("missed", slot)])
+        chk(NOW.replace(hour=12, minute=20))
+        self.assertEqual([x for x in sent if x[1] == slot], [("missed", slot)])
+
+    def test_a_held_alert_survives_a_kill_during_the_send(self):
+        slot = "2026-12-02-00"
+        lock = cut_run.take_lock(self.state)
+        self.addCleanup(lock.close)
+        self.assertEqual(self.child("cut_run.main(['--state', STATE], run=lambda argv: (0, ''), reader=None, now=NOW, slot_alert=die)\n"), -9)
+        sent = []
+        go = lambda now: cut_run.main(["--state", self.state], run=run_of(0, CUT_TXT), reader=Reader(), now=now, out=self.lines.append, slot_alert=lambda w, s, k: sent.append((k, s)) or {"status": "sent"})
+        go(NOW.replace(minute=5))                                         # less than 600 s later: the first send may still be running
+        self.assertEqual([x for x in sent if x[0] == "held"], [])
+        self.age("held.%s.claim" % slot)
+        go(NOW.replace(hour=12))                                          # after 600 s, from a later start that finds the lock held
+        self.assertEqual([x for x in sent if x[0] == "held" and x[1] == slot], [("held", slot)])
+        go(NOW.replace(hour=12, minute=20))
+        self.assertEqual([x for x in sent if x[0] == "held" and x[1] == slot], [("held", slot)])
 
 
 if __name__ == "__main__":
