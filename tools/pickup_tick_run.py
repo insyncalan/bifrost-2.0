@@ -2,7 +2,7 @@
 """pickup_tick_run (row 1925): one scheduled run of tools/pickup_path.py --kv, dry first, then one logged live command.
 
     python3 tools/pickup_tick_run.py --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--claims FILE] [--deps FILE] [--files FILE] [--bodies FILE] [--ready-hash FILE] [--stamps FILE] [--adds FILE] [--on-main FILE] [--open-prs FILE] [--plan FILE --digest-deadline TEXT] [--apply]
-    python3 tools/pickup_tick_run.py --print-cron --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--logs-dir DIR] [input files]
+    python3 tools/pickup_tick_run.py --print-cron --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--logs-dir DIR] [--plan FILE --digest-deadline TEXT] [input files]
 
 One run: (1) lock DIR/pickup-tick.lock (a held lock = one line, exit 0, nothing started, no log line); (2) the stop file DIR/pickup-tick.stop: present = one line, a json line with mode "stopped", exit 0, nothing started, for a dry and a live run;
 (3) with --apply: a blank or missing --quote is "REFUSED: --apply needs --quote", and a log without 3 clean dry runs in a row is "REFUSED: --apply needs 3 clean dry runs in a row", both exit 2, nothing started, nothing logged;
@@ -112,6 +112,10 @@ def cron_lines(a):
     lock = os.path.join(a.state_dir, "pickup-tick.cron.lock")
     tool = os.path.join(a.checkout, "tools", "pickup_tick_run.py")
     cmd = [a.python, tool, "--state-dir", a.state_dir, "--checkout", a.checkout, "--quote", a.quote or ""] + input_args(a)
+    if a.plan:
+        cmd += ["--plan", os.path.abspath(a.plan)]
+    if a.digest_deadline:
+        cmd += ["--digest-deadline", a.digest_deadline]
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)),
             "%d * * * * flock -n %s %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(lock), CRON_TIMEOUT, " ".join(shlex.quote(x) for x in cmd), shlex.quote(os.path.join(logs_dir(a), "pickup-tick.out")))]
 
@@ -273,11 +277,13 @@ def send_plan_digest(a, now, out, hooks):
             from bifrost import digest_send
             send = digest_send.send_digest
         res = send(a.digest_deadline, int(now.timestamp()), plan=plan, con=con, sender=sender, dry=not a.apply)
+        msgs = res["messages"]
+        if not isinstance(msgs, list) or not all(isinstance(m, str) for m in msgs):
+            raise ValueError("the sender returned no list of messages")
+        for m in msgs:
+            out(m)
     except Exception as e:      # noqa: BLE001  (a plan that cannot be read or a send that cannot start is NOT CHECKED, never "no change")
         out("NOT CHECKED: digest not sent (%s)" % (e if isinstance(e, ValueError) else type(e).__name__))
-        return
-    for m in res["messages"]:
-        out(m)
 
 
 def _run(a, run, now, out, hooks=(None, None, None)):
