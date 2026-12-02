@@ -53,7 +53,7 @@ class Team(bt.Base):
         rc, out = self.team_send(path, field=None)
         self.assertEqual((rc, self.client.calls), (2, []))
         self.assertIn("no field id for team", out)
-        self.setup({"1": bt.row(3)}, [bt.item(1, "3 QA")], options=TEAM_OPTIONS)
+        os.remove(path)
         path = self.queue(("1", "ghost"))
         rc, out = self.team_send(path)
         self.assertEqual((rc, self.client.calls), (2, []))
