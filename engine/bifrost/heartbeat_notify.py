@@ -7,7 +7,6 @@ import io
 import json
 import math
 import os
-import re
 import stat
 import time
 
@@ -30,19 +29,29 @@ class FileUnreadable(BeatsUnreadable):
 
 
 MAX_DEPTH = 100         # a beat line nests 1; more than this many open [ or { outside strings is NOT CHECKED before json is called (same depth rule as heartbeat._scan of #724)
-_TOKENS = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\]{}]')
 
 
 def _too_deep(line):
-    """True when the nesting depth of [ and { outside string literals passes MAX_DEPTH. A bounded linear scan of the text (no recursion, escaped quotes handled), so the answer does not depend on the json build."""
+    """True when the nesting depth of [ and { outside string literals passes MAX_DEPTH. ONE linear pass over the characters (no recursion, no regex): a string opens and closes at a double quote, inside a string a backslash skips the next character, a backslash outside a string means nothing, an unterminated string runs to the end of the line, a close never takes the depth below 0. A line with at most MAX_DEPTH openers in all is not scanned. The answer does not depend on the json build."""
+    if line.count("[") + line.count("{") <= MAX_DEPTH:
+        return False
     depth = 0
-    for m in _TOKENS.finditer(line):
-        c = m.group()
-        if c in "[{":
+    in_str = esc = False
+    for c in line:
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c == "[" or c == "{":
             depth += 1
             if depth > MAX_DEPTH:
                 return True
-        elif c in "]}" and depth:
+        elif (c == "]" or c == "}") and depth:
             depth -= 1
     return False
 
