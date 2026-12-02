@@ -134,6 +134,25 @@ class Wiring(unittest.TestCase):
             self.assertIn("NOT CHECKED: ticket %s: gather %s was not read" % (t, g), self.lines)
         self.assertIn("pass=0 ", self.lines[-1])
 
+    def branch_line(self, rw):
+        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H}]}
+        self.lines.clear()
+        self.go({"1": rw}, events=ev)
+        return [x for x in self.lines if "rung branch_exists" in x]
+
+    def test_the_top_level_pr_of_the_row_is_read_and_only_a_whole_number_above_0(self):      # Hawkeye 21:47
+        self.assertEqual(self.branch_line(row(2, pr=88)), ["sweep 1 stage 2 hour 1 rung branch_exists pass"])
+        self.assertEqual(self.branch_line(row(2, pr=88, gh_state={"pr": 88}, live_gates={"pr": 88})), ["sweep 1 stage 2 hour 1 rung branch_exists pass"])
+        for bad in (True, False, 0, -3, 88.0, "88", None, [88]):
+            self.assertEqual(self.branch_line(row(2, pr=bad)), ["sweep 1 stage 2 hour 1 rung branch_exists not checked"], repr(bad))
+
+    def test_a_pr_the_row_names_twice_with_two_numbers_is_not_read(self):      # Hawkeye 21:47: {pr: 88, gh_state: {pr: 77}} was a false pass on 77
+        off = ["sweep 1 stage 2 hour 1 rung branch_exists not checked"]
+        self.assertEqual(self.branch_line(row(2, pr=88, gh_state={"pr": 77})), off)
+        self.assertEqual(self.branch_line(row(2, pr=88, live_gates={"pr": 77})), off)
+        self.assertEqual(self.branch_line(row(2, gh_state={"pr": 77}, live_gates={"pr": 78})), off)
+        self.assertEqual(self.branch_line(row(2, pr=88, gh_state={"pr": 88}, live_gates={"pr": 77})), off)
+
 
 if __name__ == "__main__":
     unittest.main()

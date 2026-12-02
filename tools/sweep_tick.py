@@ -61,12 +61,15 @@ def tickets_from_rows(rows, events=None, closed=()):
 
 
 def pr_of(row):
-    """The PR number a KV row holds (gh_state.pr, else live_gates.pr), a whole number above 0, else None."""
-    for k in ("gh_state", "live_gates"):
-        v = (row.get(k) or {}).get("pr") if isinstance(row, dict) and isinstance(row.get(k), dict) else None
+    """The PR number a KV row holds: row["pr"], gh_state.pr and live_gates.pr, each only as a whole number above 0 (not a bool). One number, or the same number in several places, is that PR; two different numbers = not read (None): the row does not say which PR is meant."""
+    if not isinstance(row, dict):
+        return None
+    got = set()
+    for v in (row.get("pr"), (row.get("gh_state") or {}).get("pr") if isinstance(row.get("gh_state"), dict) else None,
+              (row.get("live_gates") or {}).get("pr") if isinstance(row.get("live_gates"), dict) else None):
         if isinstance(v, int) and not isinstance(v, bool) and v > 0:
-            return v
-    return None
+            got.add(v)
+    return got.pop() if len(got) == 1 else None
 
 
 def default_gather(rows, facts):
