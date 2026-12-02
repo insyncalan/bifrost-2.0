@@ -30,9 +30,12 @@ JOBS = {
     "merge_failed_run": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
     "release_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 20"),
     "drift_hourly": dict(interval=3600, at=None, tz="UTC", schedule="hourly"),
+    "qa_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 31"),
+    "read_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 37"),
+    "reentry_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 43"),
 }
 # Ticks that run the wrapper but name no cron line anywhere in the repo: their interval is NOT KNOWN, so they are not in JOBS. exit_tick_run and pickup_tick_run are in JOBS.
-UNSCHEDULED = ("qa_tick", "read_tick", "reentry_tick")
+UNSCHEDULED = ()
 
 
 def intervals(jobs=None):

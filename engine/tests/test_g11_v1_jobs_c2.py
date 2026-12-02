@@ -4,6 +4,7 @@ Nothing here writes the live KV, the live ledger or GitHub."""
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,7 +13,12 @@ from bifrost import heartbeat
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "tools" / "drift_hourly.py"
 HONESTY = ROOT / "tools" / "honesty_check.py"
-METHODS = {"test_drift_hourly_is_3600", "test_honesty_check_passes_on_the_branch"}
+METHODS = {"test_drift_hourly_is_3600", "test_honesty_check_passes_on_the_branch", "test_qa_read_reentry_are_hourly_at_their_minutes", "test_a_silent_job_is_late_after_two_intervals_once", "test_unscheduled_is_empty"}
+WANT = {      # Wanda WO-M41811 intervals: every hour, at minutes 31, 37, 43
+    "qa_tick": "hourly at minute 31",
+    "read_tick": "hourly at minute 37",
+    "reentry_tick": "hourly at minute 43",
+}
 
 
 def tool_text():
@@ -33,6 +39,26 @@ class Jobs(unittest.TestCase):
         self.assertIn("hourly", job["schedule"])
         self.assertEqual(set(job), {"interval", "at", "tz", "schedule"})
         self.assertNotIn("drift_hourly", heartbeat.UNSCHEDULED)
+
+    def test_qa_read_reentry_are_hourly_at_their_minutes(self):
+        for job, schedule in WANT.items():
+            self.assertEqual(heartbeat.JOBS[job], dict(interval=3600, at=None, tz="UTC", schedule=schedule), job)
+
+    def test_a_silent_job_is_late_after_two_intervals_once(self):
+        for job in list(WANT) + ["drift_hourly"]:
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d) / "beats.jsonl"
+                heartbeat.write(path, job, 1_000_000, "ok")
+                sent = []
+                late = lambda now: heartbeat.check(path, now, {job: heartbeat.JOBS[job]}, lambda to, text: sent.append(text), record=True)
+                self.assertEqual(late(1_000_000 + 2 * 3600), [], job)      # exactly two intervals: not late
+                self.assertEqual(late(1_000_000 + 2 * 3600 + 1), [job])
+                self.assertEqual(len(sent), 1, job)
+                late(1_000_000 + 3 * 3600)      # same stretch: no second escalation
+                self.assertEqual(len(sent), 1, job)
+
+    def test_unscheduled_is_empty(self):
+        self.assertEqual(tuple(heartbeat.UNSCHEDULED), ())
 
     def test_honesty_check_passes_on_the_branch(self):
         # the exact test names of this class: none removed, none added without a line here
