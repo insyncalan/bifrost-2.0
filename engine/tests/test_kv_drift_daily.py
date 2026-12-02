@@ -24,69 +24,69 @@ def drift(rows, board, closed=None, old=()):
 
 class Pure(unittest.TestCase):
     def test_a_board_that_matches_has_no_difference(self):
-        out = drift({"1": {"stage": 1}}, {"1": {"status": "1 Ready for Build", "release": None}})
+        out = drift({"1": {"stage": 1, "stage_numbering": 2}}, {"1": {"status": "1 Ready for Build", "release": None}})
         self.assertEqual((out["board"], out["diffs"], out["not_checked"]), ("checked", [], []))
 
     def test_kv_7_is_engine_5_merged_and_a_wrong_board_is_a_fix(self):
-        out = drift({"1": {"stage": 7}}, {"1": {"status": "2 Build", "release": None}}, old=["1"])
+        out = drift({"1": {"stage": 5, "stage_numbering": 2}}, {"1": {"status": "2 Build", "release": None}}, old=["1"])
         self.assertEqual([(d["kind"], d["ledger"], d["board"]) for d in out["diffs"]], [("fix", "5 Merged", "2 Build")])
 
     def test_kv_7_without_an_old_merged_entry_is_listed(self):
-        out = drift({"1": {"stage": 7}, "2": {"stage": 8, "release": "v1"}, "3": {"stage": 7}}, {}, old=["3"])
+        out = drift({"1": {"stage": 5, "stage_numbering": 2}, "2": {"stage": 6, "stage_numbering": 2, "release": "v1"}, "3": {"stage": 5, "stage_numbering": 2}}, {}, old=["3"])
         self.assertEqual(out["merged_unconfirmed"], ["1", "2"])
 
     def test_old_merged_ticket_below_engine_5_is_merge_missing(self):
-        out = drift({"1": {"stage": 2}, "2": {"stage": 7}}, {}, old=["1", "2", "9"])
+        out = drift({"1": {"stage": 2, "stage_numbering": 2}, "2": {"stage": 5, "stage_numbering": 2}}, {}, old=["1", "2", "9"])
         self.assertEqual((out["merge_missing"], out["merged_unconfirmed"]), (["1"], []))
 
     def test_old_merged_absent_says_not_checked_and_never_guesses(self):
-        out = drift({"1": {"stage": 7}, "2": {"stage": 2}}, {}, old=None)
+        out = drift({"1": {"stage": 5, "stage_numbering": 2}, "2": {"stage": 2, "stage_numbering": 2}}, {}, old=None)
         self.assertIn(OK_NOTE, " ".join(out["not_checked"]))
         self.assertEqual((out["merge_missing"], out["merged_unconfirmed"]), ([], []))
 
     def test_a_wrong_status_a_card_not_on_the_board_and_a_board_only_card(self):
-        out = drift({"1": {"stage": 1}}, {"X9": {"status": "2 Build", "release": None}})
+        out = drift({"1": {"stage": 1, "stage_numbering": 2}}, {"X9": {"status": "2 Build", "release": None}})
         self.assertEqual(sorted((d["ticket"], d["kind"]) for d in out["diffs"]), [("1", "fix"), ("X9", "board_only")])
 
     def test_a_board_that_could_not_be_read_is_not_checked(self):
-        out = dd.kv_drift({"1": {"stage": 1}}, None, DAY, [], [])
+        out = dd.kv_drift({"1": {"stage": 1, "stage_numbering": 2}}, None, DAY, [], [])
         self.assertEqual((out["board"], out["diffs"]), ("not checked", []))
 
     def test_rework_reads_as_the_rework_status(self):
-        out = drift({"1": {"stage": 4, "sub_state": "rework"}}, {"1": {"status": "4 Rework", "release": None}})
+        out = drift({"1": {"stage": 4, "stage_numbering": 2, "sub_state": "rework"}}, {"1": {"status": "4 Rework", "release": None}})
         self.assertEqual(out["diffs"], [])
 
     def test_release_matches_with_a_leading_v_and_a_wrong_one_is_a_release_fix(self):
-        ok = drift({"1": {"stage": 8, "release": "v1.2"}}, {"1": {"status": "6 Released", "release": "1.2"}})
+        ok = drift({"1": {"stage": 6, "stage_numbering": 2, "release": "v1.2"}}, {"1": {"status": "6 Released", "release": "1.2"}})
         self.assertEqual(ok["diffs"], [])
-        bad = drift({"1": {"stage": 8, "release": "v1.2"}}, {"1": {"status": "6 Released", "release": "v1.3"}})
+        bad = drift({"1": {"stage": 6, "stage_numbering": 2, "release": "v1.2"}}, {"1": {"status": "6 Released", "release": "v1.3"}})
         self.assertEqual([(d["kind"], d["ledger"], d["board"]) for d in bad["diffs"]], [("release_fix", "1.2", "1.3")])
 
     def test_release_that_cannot_be_read_is_not_checked(self):
-        out = drift({"1": {"stage": 8, "release": "  "}}, {"1": {"status": "6 Released", "release": "1.2"}})
+        out = drift({"1": {"stage": 6, "stage_numbering": 2, "release": "  "}}, {"1": {"status": "6 Released", "release": "1.2"}})
         self.assertEqual(out["diffs"], [])
         self.assertTrue(any("ticket 1: no readable release" in x for x in out["not_checked"]))
 
     def test_bad_board_entries_are_not_checked_and_never_raise(self):
-        out = drift({"1": {"stage": 1}, "2": {"stage": 1}}, {"1": {"status": None}, "2": "text"})
+        out = drift({"1": {"stage": 1, "stage_numbering": 2}, "2": {"stage": 1, "stage_numbering": 2}}, {"1": {"status": None}, "2": "text"})
         self.assertEqual(len([x for x in out["not_checked"] if "board entry" in x]), 2)
 
     def test_stage_out_of_range_and_pair_outside_the_rules_are_not_checked(self):
-        out = drift({"1": {"stage": 9}, "2": {"stage": 1, "sub_state": "qa"}, "3": {"stage": "x"}, "4": {"stage": 1}}, {"4": {"status": "1 Ready for Build", "release": None}})
+        out = drift({"1": {"stage": 9, "stage_numbering": 2}, "2": {"stage": 1, "stage_numbering": 2, "sub_state": "qa"}, "3": {"stage": "x", "stage_numbering": 2}, "4": {"stage": 1, "stage_numbering": 2}}, {"4": {"status": "1 Ready for Build", "release": None}})
         self.assertEqual(len([x for x in out["not_checked"] if x.startswith("NOT CHECKED: ticket")]), 3)
         self.assertEqual(out["diffs"], [])
 
     def test_closed_by_hand_from_the_log_only_for_a_ticket_below_5(self):
         recs = [{"ticket": "1", "actor": "a", "time": "t", "evidence": "u"}, {"ticket": "2", "actor": "a"}]
-        out = drift({"1": {"stage": 1}, "2": {"stage": 7}}, {"1": {"status": "0 Backlog", "release": None}, "2": {"status": "5 Merged", "release": None}}, closed=recs)
+        out = drift({"1": {"stage": 1, "stage_numbering": 2}, "2": {"stage": 5, "stage_numbering": 2}}, {"1": {"status": "0 Backlog", "release": None}, "2": {"status": "5 Merged", "release": None}}, closed=recs)
         self.assertEqual([(d["ticket"], d["kind"]) for d in out["diffs"]], [("1", "closed_by_hand")])
 
     def test_without_a_closed_log_closed_by_hand_is_not_checked(self):
-        out = dd.kv_drift({"1": {"stage": 1}}, {}, DAY, None, [])
+        out = dd.kv_drift({"1": {"stage": 1, "stage_numbering": 2}}, {}, DAY, None, [])
         self.assertTrue(any("closed by hand" in x for x in out["not_checked"]))
 
     def test_the_input_rows_are_not_changed(self):
-        rows = {"1": {"stage": 7}}
+        rows = {"1": {"stage": 5, "stage_numbering": 2}}
         before = json.dumps(rows)
         drift(rows, {})
         self.assertEqual(json.dumps(rows), before)
@@ -109,7 +109,7 @@ class Stub:
 
 class RunKv(unittest.TestCase):
     def test_failed_key_is_listed(self):
-        out = dd.run_kv(Stub({"1": {"stage": 1}}, {"2": "ConnectionError"}), {}, DAY, [], [])
+        out = dd.run_kv(Stub({"1": {"stage": 1, "stage_numbering": 2}}, {"2": "ConnectionError"}), {}, DAY, [], [])
         self.assertIn("NOT CHECKED: read of ticket 2 failed: ConnectionError", out["not_checked"])
 
 
@@ -151,7 +151,7 @@ class Cli(unittest.TestCase):
                 self.assertEqual(rc, 2)
 
     def test_full_run_lists_the_failed_key_old_merged_note_and_exits_2(self):
-        stub = Stub({"1": {"stage": 7}, "2": {"stage": 9}}, {"3": "X"})
+        stub = Stub({"1": {"stage": 5, "stage_numbering": 2}, "2": {"stage": 9, "stage_numbering": 2}}, {"3": "X"})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--board-json", self.board, "--day", DAY])
         self.assertEqual(rc, 2)
@@ -168,7 +168,7 @@ class Cli(unittest.TestCase):
         bd = os.path.join(self.d.name, "b2.json")
         with open(bd, "w") as f:
             json.dump([{"type": "Issue", "status": "5 Merged", "release": None, "content": {"repository": "insyncalan/clark-plan", "number": 1}}], f)
-        stub = Stub({"1": {"stage": 7}})
+        stub = Stub({"1": {"stage": 5, "stage_numbering": 2}})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub):
             rc, out, err = self.run_main(["--kv", "--board-json", bd, "--old-merged", om, "--closed-log", log, "--day", DAY])
         self.assertEqual((rc, err), (0, ""), out)

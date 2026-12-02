@@ -41,11 +41,11 @@ class Pure(unittest.TestCase):
         self.assertEqual(moves(plan({"1": {"stage": 7}}, [e("RELEASE_CHECK_PASSED")])), [("1", "RELEASE_CHECK_PASSED", 7, 8, None)])
 
     def test_merge_failed_is_rework_and_keeps_the_kv_stage(self):
-        self.assertEqual(moves(plan({"1": {"stage": 6, "sub_state": "ready_to_merge"}}, [e("MERGE_FAILED")])), [("1", "MERGE_FAILED", 6, 6, "rework")])
+        self.assertEqual(moves(plan({"1": {"stage": 4, "stage_numbering": 2, "sub_state": "ready_to_merge"}}, [e("MERGE_FAILED")])), [("1", "MERGE_FAILED", 4, 4, "rework")])
 
     def test_pr_reverted_depends_on_the_stage(self):
-        out = plan({"1": {"stage": 7}, "2": {"stage": 8, "release": "v1"}}, [e("PR_REVERTED", "1"), e("PR_REVERTED", "2")])
-        self.assertEqual(moves(out), [("1", "PR_REVERTED", 7, 2, None)])
+        out = plan({"1": {"stage": 5, "stage_numbering": 2}, "2": {"stage": 6, "stage_numbering": 2, "release": "v1"}}, [e("PR_REVERTED", "1"), e("PR_REVERTED", "2")])
+        self.assertEqual(moves(out), [("1", "PR_REVERTED", 5, 2, None)])
         self.assertEqual(out["no_move"], 1)
 
     def test_events_of_one_ticket_chain_on_the_working_copy_and_the_input_is_not_changed(self):
@@ -56,11 +56,11 @@ class Pure(unittest.TestCase):
         self.assertEqual(json.dumps(rows), before)
 
     def test_a_same_stage_event_is_no_move(self):
-        out = plan({"1": {"stage": 7}}, [e("RELEASE_PUBLISHED"), e("RELEASE_CHECK_FAILED"), e("HEAD_CHANGED")])
+        out = plan({"1": {"stage": 5, "stage_numbering": 2}}, [e("RELEASE_PUBLISHED"), e("RELEASE_CHECK_FAILED"), e("HEAD_CHANGED")])
         self.assertEqual((moves(out), out["no_move"], out["outside"]), ([], 2, 1))      # HEAD_CHANGED has no row at engine 5
 
     def test_an_event_with_no_matching_stage_is_outside_the_pipeline_and_moves_nothing(self):
-        out = plan({"1": {"stage": 1}}, [e("RELEASE_CHECK_PASSED"), e("MERGE_QUEUED", "9")])
+        out = plan({"1": {"stage": 1, "stage_numbering": 2}}, [e("RELEASE_CHECK_PASSED"), e("MERGE_QUEUED", "9")])
         self.assertEqual((moves(out), out["outside"]), ([], 2))
 
     def test_ticket_created_with_no_row_is_not_checked_there_is_no_create_path(self):
@@ -69,25 +69,25 @@ class Pure(unittest.TestCase):
         self.assertTrue(any("ticket 5" in x and "create" in x for x in out["not_checked"]))
 
     def test_triggers_facts_unknown_names_and_ticket_less_are_counted_never_planned(self):
-        out = plan({"1": {"stage": 3}}, [e("READY_FOR_QA"), e("PICKUP_REQUESTED"), e("CI_RESULT"), e("TAG_CREATED"), e("SOMETHING_NEW"), e("MERGED", None)])
+        out = plan({"1": {"stage": 3, "stage_numbering": 2}}, [e("READY_FOR_QA"), e("PICKUP_REQUESTED"), e("CI_RESULT"), e("TAG_CREATED"), e("SOMETHING_NEW"), e("MERGED", None)])
         self.assertEqual(moves(out), [])
         self.assertEqual((out["trigger"], out["fact"], out["not_in_list"], out["ticket_less"]), ({"READY_FOR_QA": 1, "PICKUP_REQUESTED": 1}, {"CI_RESULT": 1, "TAG_CREATED": 1}, {"SOMETHING_NEW": 1}, {"MERGED": 1}))
 
     def test_issue_closed_is_listed_for_the_closed_log_and_moves_nothing(self):
-        out = plan({"1": {"stage": 3}}, [e("ISSUE_CLOSED")])
+        out = plan({"1": {"stage": 3, "stage_numbering": 2}}, [e("ISSUE_CLOSED")])
         self.assertEqual((moves(out), [c["ticket"] for c in out["closed_by_hand"]], out["outside"]), ([], ["1"], 1))      # recorded outside the pipeline, state stays
 
     def test_body_changed_same_hash_is_body_same(self):
-        out = plan({"1": {"stage": 1, "ready_hash": "aa"}}, [e("BODY_CHANGED", body_hash="aa")])
+        out = plan({"1": {"stage": 1, "stage_numbering": 2, "ready_hash": "aa"}}, [e("BODY_CHANGED", body_hash="aa")])
         self.assertEqual((out["body_same"], moves(out)), (1, []))
 
     def test_body_changed_at_stage_1_goes_back_to_0_and_in_flight_does_not_move(self):
-        out = plan({"1": {"stage": 1, "ready_hash": "aa"}, "2": {"stage": 2, "ready_hash": "aa"}, "3": {"stage": 7, "ready_hash": "aa"}}, [e("BODY_CHANGED", t, body_hash="bb") for t in "123"])
+        out = plan({"1": {"stage": 1, "stage_numbering": 2, "ready_hash": "aa"}, "2": {"stage": 2, "stage_numbering": 2, "ready_hash": "aa"}, "3": {"stage": 5, "stage_numbering": 2, "ready_hash": "aa"}}, [e("BODY_CHANGED", t, body_hash="bb") for t in "123"])
         self.assertEqual(moves(out), [("1", "BODY_CHANGED", 1, 0, None)])
         self.assertEqual((out["no_move"], out["body_ignored"]), (1, {"stage_5": 1}))
 
     def test_body_changed_without_ready_hash_in_the_row_is_not_checked(self):
-        out = plan({"1": {"stage": 1}}, [e("BODY_CHANGED", body_hash="bb")])
+        out = plan({"1": {"stage": 1, "stage_numbering": 2}}, [e("BODY_CHANGED", body_hash="bb")])
         self.assertEqual(moves(out), [])
         self.assertTrue(any("ticket 1" in x and "ready_hash" in x for x in out["not_checked"]))
 
@@ -125,8 +125,8 @@ class RunKv(unittest.TestCase):
         self.assertEqual(len(out["moves"]), 1)
 
     def test_rows_are_read_once(self):
-        s = Stub({"1": {"stage": 3}})
-        s.rows = mock.Mock(return_value={"1": {"stage": 3}})
+        s = Stub({"1": {"stage": 3, "stage_numbering": 2}})
+        s.rows = mock.Mock(return_value={"1": {"stage": 3, "stage_numbering": 2}})
         fe.run_kv(s, [e("MERGED")])
         s.rows.assert_called_once_with()
 
