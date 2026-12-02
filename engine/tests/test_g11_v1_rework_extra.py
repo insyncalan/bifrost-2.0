@@ -400,6 +400,62 @@ class Extra(unittest.TestCase):
             self.assertEqual(sorted(rework_extra.default_diff_names(first, second, git_dir=bare)), ["new_name.py", "old_name.py"])
             self.assertEqual(sorted(rework_extra.default_diff_names(first, second, git_dir=bare, dots=3)), ["new_name.py", "old_name.py"])
 
+    def test_main_with_the_real_defaults_reads_the_mirror_by_keyword_dots(self):
+        """Parker B1: main() with the REAL default_diff_names and default_main_tip against a temp bare mirror (DUME_MIRROR) holding refs/mirror/heads/main: pr_files is the three-dot diff, never 'mirror dir not wired'."""
+        def git(*a, cwd=None, env=None):
+            p = subprocess.run(["git"] + list(a), cwd=cwd, capture_output=True, text=True, env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return p.stdout.strip()
+
+        def put(work, name, text):
+            with open(os.path.join(work, name), "w") as f:
+                f.write(text)
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(os.environ, HOME=d, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+            work, mirror = os.path.join(d, "w"), os.path.join(d, "mirror")
+            bare = os.path.join(mirror, "insyncalan__bifrost-2.0.git")
+            os.makedirs(work)
+            git("init", "-q", "-b", "main", cwd=work, env=env)
+            put(work, "base.py", "base one\n" * 20)
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "base", cwd=work, env=env)
+            git("checkout", "-q", "-b", "feat", cwd=work, env=env)
+            put(work, "feat.py", "feature text\n" * 20)
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "failed head", cwd=work, env=env)
+            failed = git("rev-parse", "HEAD", cwd=work, env=env)
+            put(work, "fix.py", "fix text, different\n" * 20)
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "fixed head", cwd=work, env=env)
+            fixed = git("rev-parse", "HEAD", cwd=work, env=env)
+            git("checkout", "-q", "main", cwd=work, env=env)
+            put(work, "later.py", "main moved on, other text\n" * 20)
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "main moves", cwd=work, env=env)
+            tip = git("rev-parse", "HEAD", cwd=work, env=env)
+            git("clone", "-q", "--bare", work, bare, env=env)
+            git("fetch", "-q", work, "feat", env=env, cwd=bare)
+            git("update-ref", "refs/mirror/heads/main", tip, cwd=bare, env=env)
+            jobs, outp = os.path.join(d, "jobs.json"), os.path.join(d, "extra.json")
+            with open(jobs, "w") as f:
+                json.dump({"T1": {"pr": 7, "failed_head": failed, "fixed_head": fixed}}, f)
+            body = "Built by: Stark.\n\n" + "".join("%s: %s\n" % (n, fixed) for n in NAMES)
+            old = os.environ.get("DUME_MIRROR")
+            os.environ["DUME_MIRROR"] = mirror
+            try:
+                lines = []
+                rc = rework_extra.main(["--jobs", jobs, "--out", outp], None, None, lines.append, body_reader=lambda n: stored(body))
+            finally:
+                if old is None:
+                    del os.environ["DUME_MIRROR"]
+                else:
+                    os.environ["DUME_MIRROR"] = old
+            self.assertEqual((rc, lines), (0, ["rework-extra entries=1 not_checked=0 written=%s" % os.path.abspath(outp)]))
+            with open(outp) as f:
+                got = json.load(f)
+            self.assertEqual(got["T1"]["pr_files"], ["feat.py"])      # three dots: main's later.py is not listed
+            self.assertEqual(got["T1"]["fix_files"], ["fix.py"])
+
     def test_honesty_check_passes_on_the_branch(self):
         names = sorted(n for n in dir(Extra) if n.startswith("test_"))
         self.assertEqual(names, [
@@ -408,6 +464,7 @@ class Extra(unittest.TestCase):
             "test_an_unread_source_is_not_checked",
             "test_fix_files_come_from_the_diff_of_the_fixed_head",
             "test_honesty_check_passes_on_the_branch",
+            "test_main_with_the_real_defaults_reads_the_mirror_by_keyword_dots",
             "test_pr_files_and_fix_files_come_from_the_real_git_diffs_in_a_bare_repo_after_main_moved",
             "test_pr_files_come_from_the_diff_of_the_failed_head",
             "test_proofs_come_from_the_pr_body_lines_on_the_fixed_head",
