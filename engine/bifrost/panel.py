@@ -3,6 +3,7 @@ The old sections are not rebuilt (design, Logging). Reads the ledger table event
 import datetime
 import json
 import sqlite3
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -88,13 +89,16 @@ def pipeline_rows(path, jobs=None):
     """P0 (AP5, AP6): one row per job of the table, in table order: {job, last_ran (Dubai "YYYY-MM-DD HH:MM"), last_result, scheduled_dubai}. A job with no heartbeat shows "not checked" for last ran and last result;
     scheduled_dubai is the Dubai time of a UTC job's daily box time, "not checked" when the table has none. Reads the heartbeat file only."""
     jobs = heartbeat.JOBS if jobs is None else jobs
-    beats = heartbeat.last(path)
+    try:
+        beats = heartbeat.last(path, time.time())
+    except heartbeat.BeatsUnreadable:
+        return [dict(job=job, last_ran=NC, last_result=NC, scheduled_dubai=NC) for job in jobs]      # a file that cannot be read: every row "not checked", never an exception
     rows = []
     for job, cfg in jobs.items():
         b = beats.get(job)
         ran = (datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=b["ts"]) + DUBAI).strftime("%Y-%m-%d %H:%M") if b else NC
         at = cfg.get("at") if isinstance(cfg, dict) and cfg.get("tz") == "UTC" else None
-        rows.append(dict(job=job, last_ran=ran, last_result=b["result"] if b else NC, scheduled_dubai=dubai_hhmm(at) if at else NC))
+        rows.append(dict(job=job, last_ran=ran, last_result=b.get("result", NC) if b else NC, scheduled_dubai=dubai_hhmm(at) if at else NC))
     return rows
 
 RED_CHIP = "Red"      # the word is decided (Parker, ticket 1796)

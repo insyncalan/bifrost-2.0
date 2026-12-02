@@ -4,6 +4,7 @@ An escalation is a line {kind: escalation, job, since} in the same file, written
 The module reads no clock unless the caller omits one (run() takes clock=time.time); the notifier is injected: notify(["Jarvis", "Wanda"], text). Nothing here sends.
 JOBS: the jobs of tools/*.py and the schedules as constants. NOT CHECKED against the tower crontab (the box runs UTC). `at` is the box time of a daily job, None = NOT CHECKED."""
 import json
+import math
 import os
 import stat
 import time
@@ -36,34 +37,108 @@ def write(path, job, ts, result):
         f.write(json.dumps({"job": job, "ts": ts, "result": result}, sort_keys=True) + "\n")
 
 
-def _lines(path):
+class BeatsUnreadable(Exception):
+    """The beat file exists but cannot be read, or holds a beat that cannot be trusted: NOT CHECKED, never "nothing missed". A file that does not exist is no beats."""
+
+
+class FileUnreadable(BeatsUnreadable):
+    """The beat file itself cannot be read: a directory, a fifo or other non-regular file, no permission, bytes that are not UTF-8, too large."""
+
+
+MAX_BYTES = 64 * 1024 * 1024    # a beat file larger than this is NOT CHECKED
+FUTURE_SLACK = 300      # a beat this far ahead of now is a clock fault, not a beat
+
+
+def _scan(path, escalations=False):
+    """THE shared safe reader: a generator (streamed) of the object lines in file order; escalation lines only when asked. A file that does not exist raises FileNotFoundError (no beats). A non-regular file is never opened (a fifo would block); bytes that are not UTF-8, a line nested too deep for json and a beat whose job is a list or an object raise BeatsUnreadable. A line that is not json or not an object is skipped."""
     try:
-        with open(path) as f:
-            out = []
+        st = os.stat(path)
+    except FileNotFoundError:
+        raise
+    except OSError as e:
+        raise FileUnreadable("%s: %s" % (path, e.strerror or type(e).__name__))
+    if not stat.S_ISREG(st.st_mode):
+        raise FileUnreadable("%s: not a regular file" % path)
+    if st.st_size > MAX_BYTES:
+        raise FileUnreadable("%s: too large" % path)
+    try:
+        with open(path, encoding="utf-8") as f:
             for x in f:
                 try:
                     r = json.loads(x)
                 except ValueError:
                     continue
-                if isinstance(r, dict):
-                    out.append(r)
-            return out
-    except OSError:
+                except RecursionError:
+                    raise BeatsUnreadable("%s: a beat line is nested too deep" % path)
+                if not isinstance(r, dict):
+                    continue
+                if r.get("kind") == "escalation":
+                    if escalations:
+                        yield r
+                    continue
+                if isinstance(r.get("job"), (list, dict)):
+                    raise BeatsUnreadable("%s: a beat has a job that is not a name" % path)
+                yield r
+    except FileNotFoundError:
+        raise
+    except UnicodeDecodeError:
+        raise FileUnreadable("%s: not UTF-8" % path)
+    except OSError as e:
+        raise FileUnreadable("%s: %s" % (path, e.strerror or type(e).__name__))
+
+
+def _usable(ts, now=None):
+    """A finite real number (not a bool) from 0 up to now + FUTURE_SLACK (no upper bound by the clock when now is None); an int above 10**15 can never be a unix time. Any overflow is unusable, never a traceback."""
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+        return False
+    try:
+        if abs(ts) > 10 ** 15:
+            return False
+        return math.isfinite(ts) and 0 <= ts and (now is None or ts <= now + FUTURE_SLACK)
+    except (OverflowError, ValueError, TypeError):
+        return False
+
+
+def _read(path, escalations=False):
+    return _scan(path, escalations)
+
+
+def _beats(path, now=None):
+    """{job: newest beat} after EVERY beat line with a job was checked: its ts must be usable (see _usable); anything else raises BeatsUnreadable (NOT CHECKED), so a bad or future ts never hides a dead job. One unreadable line for any job makes the whole file NOT CHECKED. A file that does not exist raises FileNotFoundError."""
+    out = {}
+    for r in _scan(path):
+        if not r.get("job"):
+            continue
+        ts = r.get("ts")
+        if not _usable(ts, now):
+            raise BeatsUnreadable("%s: the beat of %s has no usable ts" % (path, r.get("job")))
+        if r["job"] not in out or ts >= out[r["job"]]["ts"]:
+            out[r["job"]] = r
+    return out
+
+
+def _lines(path):
+    """Every object line of the file (escalations too); [] for a missing file; BeatsUnreadable for a file that cannot be read."""
+    try:
+        return list(_scan(path, True))
+    except FileNotFoundError:
         return []
 
 
 def read(path):
-    """The heartbeats in file order (escalation lines left out)."""
-    return [r for r in _lines(path) if r.get("kind") != "escalation"]
+    """The heartbeats in file order (escalation lines left out). BeatsUnreadable for a file that cannot be read."""
+    try:
+        return list(_scan(path))
+    except FileNotFoundError:
+        return []
 
 
-def last(path):
-    """{job: its newest heartbeat}."""
-    out = {}
-    for r in read(path):
-        if r.get("job") and (r["job"] not in out or r["ts"] >= out[r["job"]]["ts"]):
-            out[r["job"]] = r
-    return out
+def last(path, now=None):
+    """{job: its newest heartbeat}. Every beat with a job needs a usable ts, else BeatsUnreadable (a future ts is checked only when now is given)."""
+    try:
+        return _beats(path, now)
+    except FileNotFoundError:
+        return {}
 
 
 def _beat(path, job, result, clock):
@@ -93,7 +168,7 @@ def run(job, fn, path, clock=time.time):
 
 def check(path, now, jobs, notify, record=True):
     """-> the jobs missing now (last heartbeat older than two intervals), and ONE escalation each to Jarvis and Wanda via notify(recipients, text) the first time. A job with no heartbeat at all is not checked here: see never_seen."""
-    beats, lines = last(path), _lines(path)
+    beats, lines = last(path, now), _lines(path)
     missing = []
     for job, iv in intervals(jobs).items():
         b = beats.get(job)
