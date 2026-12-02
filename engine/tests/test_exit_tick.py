@@ -370,12 +370,15 @@ class ToolHostile(Guard):
                 self.assertEqual(w.items, [])                                     # no double write
 
     def test_a_state_dir_that_is_read_only_is_not_checked(self):
-        if os.geteuid() == 0:
-            self.skipTest("root ignores chmod")
         self.run_tool()                                            # makes the three files
-        os.chmod(self.sd, 0o555)
-        self.addCleanup(os.chmod, self.sd, 0o755)
-        rc = self.run_tool(extra=["--apply"], writer=Writer())
+        real_open = os.open
+
+        def read_only_dir(path, *a, **k):                          # the same refusal a chmod 555 folder gives, also to root
+            if str(path).endswith(".tmp"):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_open(path, *a, **k)
+        with mock.patch("os.open", side_effect=read_only_dir):
+            rc = self.run_tool(extra=["--apply"], writer=Writer())
         self.assertEqual(rc, 2, self.out)
         self.assertTrue(any(x.startswith("NOT CHECKED: done file not written") for x in self.out), self.out)
         self.assertTrue(self.out[-1].startswith("exit_tick tickets=1"))
