@@ -27,6 +27,12 @@ with open(os.path.join(HERE, "..", "rules", "transitions.json")) as _f:
     _RULES = json.load(_f)
 
 
+def _read_json(path):
+    """The parsed JSON of a file; the handle is closed on every path."""
+    with open(path) as f:
+        return json.load(f)
+
+
 def append_closed(path, rows, now):
     """Append the plan issues closed by hand that the list does not hold yet (by event_id): a re-read after a crash adds nothing. One JSON line each: ticket, actor, time, event_id, evidence, seen_ts."""
     have = set()
@@ -280,7 +286,7 @@ def main_kv_apply(a, out, fetch, send, clock):
 
 def _apply_locked(a, out, fetch, send, clock):
     try:
-        state = json.load(open(a.state_file)) if os.path.isfile(a.state_file) else {}
+        state = _read_json(a.state_file) if os.path.isfile(a.state_file) else {}
         if not isinstance(state, dict) or isinstance(state.get("last_id"), bool):
             raise ValueError("state")
     except (OSError, ValueError, RecursionError):
@@ -383,7 +389,7 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=N
             out("feed poll=not_checked (the ledger file is not there)")
             return 2
         try:
-            state = json.load(open(a.state_file)) if os.path.isfile(a.state_file) else {}
+            state = _read_json(a.state_file) if os.path.isfile(a.state_file) else {}
             if not isinstance(state, dict):
                 raise ValueError("state")
         except (OSError, ValueError):
