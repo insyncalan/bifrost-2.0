@@ -3,6 +3,7 @@ The ledger reader is an injected fake KV and the results come from a temp file: 
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,6 +17,11 @@ import build_progress_tick  # noqa: E402
 DOC = os.path.join(ROOT, "docs", "build-progress-install.md")
 NAMED = ["tests/t.py::A", "tests/t.py::B", "tests/t.py::C"]
 ROWS = {"10": {"stage": 2}, "20": {"stage": 2}, "30": {"stage": 1}, "40": {"stage": 2}}      # 3 at stage 2, 1 not
+
+
+def read_text(path):
+    with open(path) as f:
+        return f.read()
 
 
 def entry(passing, hour=2, history=(1,)):
@@ -58,28 +64,31 @@ class Caller(unittest.TestCase):
 
     def test_dry_default_and_apply_refused_without_a_writer(self):
         p = self.results({"10": entry(2), "20": entry(1), "40": entry(3)})
-        before = sorted(os.listdir(self.dir)), open(p).read()
+        before = sorted(os.listdir(self.dir)), read_text(p)
         rc = self.run_main(["--results", p, "--apply"])
         self.assertEqual(rc, 2)
         self.assertTrue([l for l in self.lines if l.startswith("REFUSED")], self.lines)
-        self.assertEqual((sorted(os.listdir(self.dir)), open(p).read()), before)
+        self.assertEqual((sorted(os.listdir(self.dir)), read_text(p)), before)
         self.assertEqual(build_progress_tick.WRITER, None)
         self.lines.clear()
         self.assertEqual(self.run_main(["--results", p]), 0)
         self.assertFalse([l for l in self.lines if l.startswith("REFUSED")])
 
     def test_honesty_check_passes_on_the_branch(self):
-        """No skip or expected failure in this file, and its 5 named tests are all here."""
-        src = open(os.path.join(HERE, "test_g11_v1_build_progress_cron.py")).read()
-        body = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
-        self.assertIsNone(re.search(r"@unittest\.(skip|expectedFailure)|\bskipTest\(|\bxfail\b", body))
-        self.assertEqual(len(re.findall(r"(?m)^    def test_", src)), 5)
+        """The real gate: tools/honesty_check.py against the base (origin/main, else main, else the parent commit): no test deleted, no skip or expected failure added."""
+        def ok(ref):
+            return subprocess.run(["git", "rev-parse", "--verify", "-q", ref + "^{commit}"], cwd=ROOT, capture_output=True).returncode == 0
+        base = next((r for r in ("origin/main", "main", "HEAD^") if ok(r)), None)
+        if base is None:      # a one-commit checkout: nothing to compare with, so read this file's own text
+            self.assertNotRegex(read_text(os.path.join(HERE, "test_g11_v1_build_progress_cron.py")), r"@unittest\.(skip|expectedFailure)|\.skipTest\(")
+            return
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "honesty_check.py"), "--base", base, "--head", "HEAD", "--repo", ROOT], capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
 
 class Doc(unittest.TestCase):
     def test_the_install_doc_has_one_cron_line_every_5_minutes(self):
-        with open(DOC) as f:
-            text = f.read()
+        text = read_text(DOC)
         cron = [l.strip() for l in text.splitlines() if re.match(r"\s*[\d*/,-]+\s+\*\s+\*\s+\*\s+\*\s", l)]
         self.assertEqual(len(cron), 1, cron)
         self.assertTrue(cron[0].startswith("*/5 * * * * "), cron[0])
