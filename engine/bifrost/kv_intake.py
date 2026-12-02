@@ -12,7 +12,10 @@ PLAN_REPO = "insyncalan/clark-plan"
 READ_OPS = ("events.list", "issue.get")      # the only Dum-E ops this run may send (GET-only)
 OK = ("done", "noop")
 MAX_TICKET_DIGITS = 9
-MAX_TITLE = 1000
+MAX_TITLE = 1000      # the longest issue.get title that is read at all (longer = no title, NOT CHECKED)
+STORED_TITLE = 256      # the longest title that is stored (a longer one is cut, with a note)
+DEFAULT_MAX_CREATES = 20
+_BAD_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]+")
 FIRST_N = 10      # how many ticket numbers the shadow line names
 
 def ticket_of(ev):
@@ -72,6 +75,11 @@ def _num_ok(n, ticket):
 def _title_ok(t):
     return isinstance(t, str) and bool(t.strip()) and len(t) <= MAX_TITLE
 
+def clean_title(text):
+    """PURE. The stored title: every run of control characters (C0, DEL, C1, U+2028/2029, bidi marks and overrides, lone surrogates) becomes one space, runs of spaces are collapsed, the result is cut at STORED_TITLE characters and stripped. May be ''."""
+    t = re.sub(" {2,}", " ", _BAD_CHARS.sub(" ", text)).strip()
+    return t[:STORED_TITLE].strip()
+
 def new_row(ev, title):
     """PURE. The stage 0 row of a new ticket: stage, title, src (the evidence link, else the event id), by, ts (the event time). Nothing else."""
     src = ev.get("evidence") if isinstance(ev.get("evidence"), str) else ev.get("event_id")
@@ -111,11 +119,15 @@ def create_row(kvl, ticket, row, reason):
         return "exists", None
     return "not_checked", "the create raised %s, nothing written" % err
 
-def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO):
+def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO, max_creates=DEFAULT_MAX_CREATES):
     """I/O. For each planned (ticket, event): one issue.get for the title (get_title(ticket) -> reply, may raise), then the guarded create. One bad ticket is listed, the next is still done.
-    -> {created: [(ticket, rev)], exists: [ticket], not_checked: [text], transient: bool} (transient = a read or write failed: the caller keeps its poll state so the event is read again)."""
-    res = {"created": [], "exists": [], "not_checked": [], "transient": False}
+    At most max_creates rows are created; the rest are `deferred` (no issue.get, no write) and the caller keeps its poll state so the next run reads them again.
+    -> {created: [(ticket, rev)], exists: [ticket], not_checked: [text], deferred: [ticket], transient: bool} (transient = a read or write failed: the caller keeps its poll state so the event is read again)."""
+    res = {"created": [], "exists": [], "not_checked": [], "deferred": [], "transient": False}
     for t, ev in creates:
+        if len(res["created"]) >= max_creates:
+            res["deferred"].append(t)
+            continue
         try:
             title = title_of(get_title(t), t)
         except Exception as e:      # noqa: BLE001
@@ -126,9 +138,15 @@ def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO):
             res["not_checked"].append("NOT CHECKED: ticket %s: issue.get gave no title" % t)
             res["transient"] = True
             continue
-        state, info = create_row(kvl, t, new_row(ev, title), "new plan ticket %s (GitHub issue opened)" % t)
+        clean = clean_title(title)
+        if not clean:
+            res["not_checked"].append("NOT CHECKED: ticket %s: issue.get gave no title" % t)      # same line as a missing title, but NOT transient: a title of only control characters never gets better, so the poll state must not be stuck on it
+            continue
+        state, info = create_row(kvl, t, new_row(ev, clean), "new plan ticket %s (GitHub issue opened)" % t)
         if state == "created":
             res["created"].append((t, info))
+            if clean != title:      # the row IS created; the note makes the exit 2, the poll state still advances (not transient)
+                res["not_checked"].append("NOT CHECKED: ticket %s: title changed (control characters removed / cut to 256)" % t)
         elif state == "exists":
             res["exists"].append(t)
         else:

@@ -5,7 +5,7 @@
 
 It is the ledger's writer's job (Dum-E identity on the tower): nothing else writes the ledger. The plan issues closed by hand (ISSUE_CLOSED, ruling B) are appended to closed-by-hand.jsonl next to the run log (--closed-log to move it), once each. One run line is printed and ONE JSON line (the counters + ts) is appended to --run-log for the shadow day job.
 A second run while the lock is held does nothing and says so (exit 0). Exit 0 ok/unchanged/skipped, 1 gap (events may be missed, the daily drift covers them), 2 not checked (a failed read or an engine failure).
---kv --apply --state-file FILE (row 1918, live ticket intake): polls events.list (GET) with the state file, reads the title with ONE issue.get per NEW ticket, and creates the stage 0 KV row (stage, title, src, by, ts; no owner, no stage_numbering) through the guarded write (mode create) ONLY, by feed-intake; a key that is there is `exists`, never touched; a failed read or write is NOT CHECKED for that ticket (the next is still done, exit 2, the poll state is kept so the event is read again); an events.list gap is NOT CHECKED. Kill switch: env BIFROST_FEED_INTAKE_LIVE=0/off/false/no/stop = REFUSED, exit 1. Lock: STATE.lock (held = nothing done, exit 0). --apply with --events is not built (exit 2). --repo defaults to --plan-repo. Reads on a dry run: the events file and the KV rows (0 issue.get, 0 writes); it prints one `feed intake` shadow line (events, kinds, new, exists, not_checked, the first new ticket numbers).
+--kv --apply --state-file FILE (row 1918, live ticket intake): polls events.list (GET) with the state file, reads the title with ONE issue.get per NEW ticket, and creates the stage 0 KV row (stage, title, src, by, ts; no owner, no stage_numbering) through the guarded write (mode create) ONLY, by feed-intake; a key that is there is `exists`, never touched; a failed read or write is NOT CHECKED for that ticket (the next is still done, exit 2, the poll state is kept so the event is read again); an events.list gap is NOT CHECKED. OPT-IN (row 1945): --apply creates rows ONLY when the env BIFROST_FEED_INTAKE_LIVE is exactly 1 (after strip); unset or any other text = dry: nothing polled, read or written, `intake: live switch not set, dry`, exit 0. No cron line with --apply is installed by anyone until this row is merged and the tower owner has set BIFROST_FEED_INTAKE_LIVE=1 on purpose. --max-creates N (default 20, below 1 is REFUSED, exit 1) caps the creates of one run: the rest are `deferred: ticket T` lines and the poll state is NOT advanced, so the next run reads them again. The stored title has control characters replaced by a space and is cut at 256 (NOT CHECKED note, the row is still created). The last line is `intake: created=N deferred=M not_checked=K`. KNOWN LIMIT (poison ticket): a ticket whose issue.get or write keeps failing keeps the poll state at the old last_id, so every run reads again from the same id and exits 2 until it is fixed; the tickets after it are still created (idempotent); a retry cap per ticket is a later row. Lock: STATE.lock (held = nothing done, exit 0). --apply with --events is not built (exit 2). --repo defaults to --plan-repo. Reads on a dry run: the events file and the KV rows (0 issue.get, 0 writes); it prints one `feed intake` shadow line (events, kinds, new, exists, not_checked, the first new ticket numbers).
 --kv without --apply: the live KV (bucket ITEMS, kv_ledger.cli_open('feed-events'); tower python) instead of --db, DRY ONLY: --kv --events FILE (a json list of Collector events, made by the caller from GitHub: the tool never polls or calls GitHub) prints the plan it would make as guarded KV moves, one `plan:` line each, and writes nothing (no ledger, no state file, no lock, no run log, no closed log, no refresh). --kv with --db is REFUSED (exit 2); no readable --events is NOT CHECKED (exit 2). A failed-read key and a row with a stage outside 0..8 or a pair outside the rules are NOT CHECKED (exit 2). The move of an event is read from rules/transitions.json by the engine stage of the row (kv_ledger.row_engine_stage; sub_state rework = 4R): one target = a move (kv_ledger.plan_move), '=' or the same stage = no move, no matching row stage = outside the pipeline (feed.py: github_fact, no move), several targets = NOT CHECKED. The KV holds no event log: the event record itself is not written, a BODY_CHANGED is compared with the row's ready_hash (absent = NOT CHECKED), a TICKET_CREATED with no row is planned as a stage 0 create (row 1918; kv_plan without intake= keeps the old NOT CHECKED).
 LIMIT: the live KV path is NOT CHECKED here (no NATS access); the live ledger path, the requester's allow rule and a real events.list reply are NOT CHECKED here (tests use fakes)."""
 import argparse
@@ -154,8 +154,8 @@ def run_kv(kvl, events, intake=False, plan_repo=kv_intake.PLAN_REPO):
     return out
 
 
-KILL_ENV = "BIFROST_FEED_INTAKE_LIVE"      # 0 / off / false / no / stop turns --apply off
-OFF = ("0", "off", "false", "no", "stop")
+KILL_ENV = "BIFROST_FEED_INTAKE_LIVE"      # the opt-in: --apply creates rows only when this is exactly 1
+LIVE_VALUE = "1"
 OWNER_NOTE = "owner: NOT CHECKED"
 
 
@@ -250,9 +250,12 @@ def main_kv_apply(a, out, fetch, send, clock):
     if not a.state_file:
         out("NOT CHECKED: --apply needs --state-file")
         return 2
-    if str(os.environ.get(KILL_ENV, "")).strip().lower() in OFF:
-        out("REFUSED: %s is off, nothing polled, nothing written" % KILL_ENV)
+    if a.max_creates < 1:
+        out("REFUSED: --max-creates must be 1 or more")
         return 1
+    if os.environ.get(KILL_ENV, "").strip() != LIVE_VALUE:
+        out("intake: live switch not set, dry")
+        return 0
     try:
         lock = open(a.state_file + ".lock", "a")
     except OSError:
@@ -323,7 +326,7 @@ def _apply_open(a, out, fetch, send, clock, kvl, state):
         run[0] += 1
         key = poller.dume_key("intake-get", a.plan_repo, t, now, run[0])
         return get_send("issue.get", a.plan_repo, str(t), {}, a.requester, key, "feed intake: the title of a new ticket", wait=90)
-    ap = kv_intake.apply_creates(kvl, res["creates"], get_title, a.plan_repo)
+    ap = kv_intake.apply_creates(kvl, res["creates"], get_title, a.plan_repo, a.max_creates)
     lines = nc + res["not_checked"] + ap["not_checked"]      # exit 2 when any
     out(intake_line(len(got), _kinds(got), res, " poll=%s polled=%d mapped=%d" % (r["status"], r["new"], r["mapped"]), "apply created=%d" % len(ap["created"])))
     _print_plan(res, out)
@@ -331,9 +334,12 @@ def _apply_open(a, out, fetch, send, clock, kvl, state):
         out("created KV row %s stage 0 (rev %s); %s" % (t, rev, OWNER_NOTE))
     for t in res["exists"] + ap["exists"]:
         out("exists: KV row %s, not touched" % t)
+    for t in ap["deferred"]:
+        out("deferred: ticket %s" % t)
     for x in nc + ap["not_checked"]:
         out(x)
-    if not ap["transient"] and not res["unread_hit"]:      # a failed read or write, or an event skipped for an unread KV key, keeps the poll state: the event is read again next run (a create is idempotent)
+    out("intake: created=%d deferred=%d not_checked=%d" % (len(ap["created"]), len(ap["deferred"]), len(lines)))
+    if not ap["transient"] and not res["unread_hit"] and not ap["deferred"]:      # a failed read or write, or an event skipped for an unread KV key, keeps the poll state: the event is read again next run (a create is idempotent)
         try:
             tmp = a.state_file + ".tmp"
             with open(tmp, "w") as f:
@@ -351,7 +357,8 @@ def main(argv=None, fetch=None, out=print, clock=time.time, refresh=None, send=N
         ap.add_argument(a)      # required without --kv (checked below)
     ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; DRY plan only; tower python only")
     ap.add_argument("--events", help="with --kv: json list of Collector events made by the caller")
-    ap.add_argument("--apply", action="store_true", help="with --kv: poll events.list (needs --state-file; --repo defaults to --plan-repo) and create the stage 0 KV row of each new ticket through the guarded write, create only; dry without it")
+    ap.add_argument("--apply", action="store_true", help="with --kv: poll events.list (needs --state-file; --repo defaults to --plan-repo) and create the stage 0 KV row of each new ticket through the guarded write, create only; needs the env BIFROST_FEED_INTAKE_LIVE=1, else dry; no cron line with --apply until the owner has set it; dry without it")
+    ap.add_argument("--max-creates", type=int, default=kv_intake.DEFAULT_MAX_CREATES, help="with --kv --apply: at most N rows created per run (default 20, below 1 is REFUSED); the rest are deferred and read again next run")
     ap.add_argument("--plan-repo", default="insyncalan/clark-plan", help="the repo whose new issues are tickets, not the polled repo")
     ap.add_argument("--closed-log", help="the closed-by-hand list, one JSON line per closed plan issue (default: closed-by-hand.jsonl next to --run-log)")
     ap.add_argument("--requester", default="poller")
