@@ -29,9 +29,9 @@ class Rework(unittest.TestCase):
         sys.path.remove(REF); sys.path.remove(c.tmp); sys.modules.pop("ledger", None); shutil.rmtree(c.tmp, ignore_errors=True)
     def setUp(self):
         self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d, True); self.log = os.path.join(self.d, "fixes.log")
-    def dc(self, r, first="NOT-COMPLETE-DONECHECK abc12345 by Romanoff"):
+    def dc(self, r, first="NOT-COMPLETE-DONECHECK abc12345 by Reviewer"):
         if first is not None:
-            with open(os.path.join(self.d, "%s.md" % r), "w") as f: f.write(first + "\nAPPROVE-DONECHECK 0000aaaa by Romanoff\n")
+            with open(os.path.join(self.d, "%s.md" % r), "w") as f: f.write(first + "\nAPPROVE-DONECHECK 0000aaaa by Reviewer\n")
     def run_cmd(self, kv, args, now=100):
         out = []
         try: asyncio.run(self.m.rework_run(kv, args, now, dc_dir=self.d, log_path=self.log, out=out.append)); code = 0
@@ -44,10 +44,10 @@ class Rework(unittest.TestCase):
     def test_a_stage_7_and_a_stage_8_row_end_at_2_with_the_log(self):
         for r, st in ((1788, 7), (1792, 8)):
             self.dc(r); kv = KV({r: row(stage=st, row=r)})
-            code, out = self.run_cmd(kv, [str(r), "--reason", "done-check withdrawn", "--by", "jarvis", "--apply"])
+            code, out = self.run_cmd(kv, [str(r), "--reason", "done-check withdrawn", "--by", "lead-a", "--apply"])
             self.assertEqual((code, kv.writes), (0, [str(r)]), out); new = kv.rows[str(r)]; old = row(stage=st, row=r)
             self.assertEqual(new["stage"], 2); self.assertNotIn("gate7", new)
-            self.assertEqual(new["rework_log"], dict(by="jarvis", ts=100, reason="done-check withdrawn", old_stage=st, old_pr=500, old_gate7=OLD_GATE7)); self.assertEqual(len(new["rework_log"]), 6)
+            self.assertEqual(new["rework_log"], dict(by="lead-a", ts=100, reason="done-check withdrawn", old_stage=st, old_pr=500, old_gate7=OLD_GATE7)); self.assertEqual(len(new["rework_log"]), 6)
             moved = {"stage", "gate7", "rework_log", "src", "by", "ts", "dirty"}
             self.assertEqual({k: v for k, v in new.items() if k not in moved}, {k: v for k, v in old.items() if k not in moved})
             self.assertIn("OK row %d reworked %d -> 2 (reason: done-check withdrawn)" % (r, st), out)
@@ -58,7 +58,7 @@ class Rework(unittest.TestCase):
         for name, (r, args, want) in cases.items():
             self.dc(1788); kv = KV({1788: r}); code, out = self.run_cmd(kv, args)
             self.assertEqual((code, kv.writes), (1, []), name); self.assertIn("REFUSED", out, name); self.assertIn(want, out, name)
-        self.dc(1788, first="APPROVE-DONECHECK abc12345 by Romanoff"); kv = KV({1788: row()}); code, out = self.run_cmd(kv, ["1788", "--reason", "r", "--apply"])
+        self.dc(1788, first="APPROVE-DONECHECK abc12345 by Reviewer"); kv = KV({1788: row()}); code, out = self.run_cmd(kv, ["1788", "--reason", "r", "--apply"])
         self.assertEqual((code, kv.writes), (1, [])); self.assertIn("done-check is not NOT-COMPLETE", out)
         os.remove(os.path.join(self.d, "1788.md")); kv = KV({1788: row()}); code, out = self.run_cmd(kv, ["1788", "--reason", "r", "--apply"])
         self.assertEqual((code, kv.writes), (1, [])); self.assertIn("done-check is not NOT-COMPLETE", out)
@@ -77,7 +77,7 @@ class Rework(unittest.TestCase):
         sys.path.insert(0, REF)
         import ledger_guard
         new = dict(kv.rows["1792"], stage=7, pr=501, gh_state=dict(pr=501, pr_state="merged", merged_at="x", head_sha="a" * 40, checks=None))
-        rec, miss = ledger_guard.stage7_check(kv.rows["1792"], new, by="jarvis", now=5)
+        rec, miss = ledger_guard.stage7_check(kv.rows["1792"], new, by="lead-a", now=5)
         self.assertIsNotNone(miss)   # the gate runs again for a move to 7 (it is not skipped because of an old gate7): it names what is missing for the new PR
         self.assertTrue(miss)
     def test_dry_by_default_and_apply_writes_once(self):
@@ -87,6 +87,6 @@ class Rework(unittest.TestCase):
     def test_one_log_line_per_applied_rework(self):
         self.dc(1788); kv = KV({1788: row()}); self.run_cmd(kv, ["1788", "--reason", "r"]); self.assertEqual(self.logged(), [])
         self.run_cmd(KV({1788: row(pin={"by": "w"})}), ["1788", "--reason", "r", "--apply"]); self.assertEqual(self.logged(), [])
-        self.run_cmd(kv, ["1788", "--reason", "why not complete", "--by", "jarvis", "--apply"]); lines = self.logged(); self.assertEqual(len(lines), 1, lines)
-        f = lines[0].split("\t"); self.assertEqual((f[1], f[2], f[3]), ("rework", "row 1788", "by jarvis")); self.assertIn("reason: why not complete", lines[0])
+        self.run_cmd(kv, ["1788", "--reason", "why not complete", "--by", "lead-a", "--apply"]); lines = self.logged(); self.assertEqual(len(lines), 1, lines)
+        f = lines[0].split("\t"); self.assertEqual((f[1], f[2], f[3]), ("rework", "row 1788", "by lead-a")); self.assertIn("reason: why not complete", lines[0])
 if __name__ == "__main__": unittest.main()
