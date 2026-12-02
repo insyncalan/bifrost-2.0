@@ -94,6 +94,7 @@ class Env(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
         self.addCleanup(self.d.cleanup)
+        self.enterContext(mock.patch.dict(os.environ, {fe.KILL_ENV: "1"}))
         self.ev = os.path.join(self.d.name, "ev.json")
         self.state = os.path.join(self.d.name, "state.json")
         self.ops = []
@@ -181,8 +182,8 @@ class Apply(Env):
         for v in ("0", "off", "FALSE", "no", "stop"):
             with mock.patch.dict(os.environ, {fe.KILL_ENV: v}):
                 rc, out, err = self.apply([opened(2, 7)], fetch=self.boom, send=self.boom)
-            self.assertEqual(rc, 1, v)
-            self.assertIn("REFUSED", out)
+            self.assertEqual(rc, 0, v)
+            self.assertIn("intake: live switch not set, dry", out)
         self.assertEqual((self.ops, self.store), ([], {}))
     def test_state_file_advances_after_a_clean_run_and_a_second_run_reads_nothing_new(self):
         self.apply([opened(2, 7)])
