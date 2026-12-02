@@ -1,0 +1,43 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -136,6 +136,32 @@
+     return writes, held
+ def too_many(n_writes, n_add, force, limit=20):
+     return (n_writes + n_add) > limit and not force
++async def rework_row(b, row, reason, by, apply=False, now=None, dc_dir=None, log_path=None, out=print):
++    """1956 `rework <row> --reason TEXT [--by NAME] [--apply]`: a row at stage 7 (Merged) or 8 (Released) whose newest done-check (line 1 of state/donechecks-23-11/<row>.md) is NOT-COMPLETE-DONECHECK goes back to stage 2 (Build).
++    Removes gate7 (the old value goes into rework_log with by, ts, reason, old_stage, old_pr), keeps every other field (release too). ONE write through ledger_guard.write (mode update, compare-and-set on the revision read); dry unless apply."""
++    now = int(now if now is not None else time.time()); by = (by or "").strip() or os.uname().nodename; row = int(row)
++    if not (reason or "").strip(): raise SystemExit("REFUSED: rework needs --reason TEXT")
++    rb = ledger_guard.raw(b)
++    try: e = await rb.get(str(row))
++    except Exception: raise SystemExit("REFUSED: row %d is not in the ledger" % row)
++    d = json.loads(e.value); rev = e.revision
++    if d.get("stage") not in (7, 8): raise SystemExit("REFUSED: row %d is at stage %s; rework needs 7 or 8" % (row, d.get("stage")))
++    if d.get("pin") or d.get("hold"): raise SystemExit("REFUSED: row %d is pinned or held" % row)
++    try:
++        with open("%s/%d.md" % (dc_dir or ledger_guard.DONECHECK_DIR, row), errors="replace") as fh: first = fh.readline()
++    except OSError: first = ""
++    if not first.startswith("NOT-COMPLETE-DONECHECK"): raise SystemExit("REFUSED: row %d done-check is not NOT-COMPLETE" % row)
++    old = json.loads(json.dumps(d)); g7 = d.pop("gate7", None)
++    d.update(stage=2, src="rework by " + by, by=by, ts=now, dirty=dict(fields=["stage"], rev=None, at=now), rework_log=dict(by=by, ts=now, reason=reason.strip(), old_stage=old["stage"], old_pr=old.get("pr"), old_gate7=g7))
++    if not apply: return out("PLAN row %d would go %d -> 2 (dry; add --apply)" % (row, old["stage"]))
++    try: await ledger_guard.write(b, str(row), d, by=by, cmd="rework", mode="update", last=rev, old=old, reason=reason.strip(), log_path=log_path)
++    except Exception as ex: raise SystemExit("REFUSED: row %d changed since it was read, nothing written (%s)" % (row, str(ex)[:80]))
++    out("OK row %d reworked %d -> 2 (reason: %s)" % (row, old["stage"], reason.strip()))
++async def rework_run(b, a, now=None, dc_dir=None, log_path=None, out=print):
++    """a = ['<row>', '--reason', TEXT, '--by', NAME, '--apply'] (after the word rework)"""
++    if not a or not a[0].isdigit(): raise SystemExit("usage: ledger.py rework <row> --reason TEXT [--by NAME] [--apply]")
++    arg = lambda k: a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else None
++    return await rework_row(b, a[0], arg("--reason"), arg("--by"), "--apply" in a, now, dc_dir, log_path, out)
+ async def main():
+     a = sys.argv[1:]; cmd = a[0] if a else "list"
+     if cmd in ("verify", "fixes"):  # read-only ledger self-check and dry-run fix list (ledger_verify.py, Wanda 21-11)
+@@ -184,6 +210,7 @@
+         if stage <= 2 and d["stage"] >= 3: raise SystemExit("REFUSED: row %d already has a PR (%s); do not set it back to %s" % (row, nm(d["stage"]), nm(stage)))
+         if stage in (4, 5, 6) and d["stage"] < 3: raise SystemExit("REFUSED: row %d has no open PR yet (%s); reads need a PR" % (row, nm(d["stage"])))
+         old = json.loads(json.dumps(d)); d.update(stage=stage, src="set by " + by, by=by, ts=now, dirty=dict(fields=["stage"], rev=None, at=now)); await put(b, row, d, by=by, cmd="set", old=old); print("OK row %d -> %d %s" % (row, stage, nm(stage)))
++    elif cmd == "rework": await rework_run(b, a[1:], now)   # 1956: stage 7/8 with a NOT-COMPLETE done-check back to 2, one guarded write, dry unless --apply
+     elif cmd == "hold":
+         row = int(a[1]); d = L.get(row)
+         if d is None: raise SystemExit("REFUSED: row %d is not in the ledger" % row)
