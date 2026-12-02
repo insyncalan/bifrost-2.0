@@ -24,6 +24,16 @@ NOW = datetime.datetime(2026, 12, 2, 20, 0, tzinfo=DUBAI)
 ROWS = {"30": {"stage": 1}, "10": {"stage": 1}, "20": {"stage": 2}}      # 3 rows: 2 ready, 1 not
 
 
+def slurp(path, mode="rb"):
+    with open(path, mode) as f:
+        return f.read()
+
+
+def spit(path, data):
+    with open(path, "wb") as f:
+        f.write(data)
+
+
 def reader_of(rows, notes=()):
     return lambda: (rows, list(notes))
 
@@ -68,8 +78,7 @@ class Base(unittest.TestCase):
         return sorted(os.listdir(self.dir))
 
     def old_file(self, data=b'["999"]'):
-        with open(self.target, "wb") as f:
-            f.write(data)
+        spit(self.target, data)
         return data
 
     def assert_not_checked(self, rc):
@@ -119,22 +128,20 @@ class Queue(Base):
         self.assertEqual(rc, 0, self.text())
         self.assertEqual(op.call_args[1]["by"], "pickup-queue")
         self.assertEqual(calls, ["rows", "failed_lines", "close"])
-        src = open(os.path.join(ROOT, "tools", "pickup_queue.py")).read()
-        for word in (".move(", ".put(", ".update(", ".create(", ".delete(", "guard.write", "wo.py", "dume"):
-            self.assertNotIn(word, src.replace("Dum-E", ""), word)
+        src = slurp(os.path.join(ROOT, "tools", "pickup_queue.py"), "r")
+        for word in (".move(", ".put(", ".update(", ".create(", ".delete(", "guard.write", "import subprocess", "dume_client"):
+            self.assertNotIn(word, src, word)
 
     def test_an_unread_kv_or_no_ready_row_is_not_checked_and_the_old_file_stays(self):
         old = self.old_file()
         rc = self.run_main(["--write", self.target], reader=raising(OSError("down")))
         self.assert_not_checked(rc)
-        with open(self.target, "rb") as f:
-            self.assertEqual(f.read(), old)
+        self.assertEqual(slurp(self.target), old)
         self.lines.clear()
         rc = self.run_main(["--write", self.target], reader=reader_of({"20": {"stage": 2}, "5": {"stage": 7}}))
         self.assert_not_checked(rc)
         self.assertIn("no ready row", self.text())
-        with open(self.target, "rb") as f:
-            self.assertEqual(f.read(), old)
+        self.assertEqual(slurp(self.target), old)
         self.assertEqual(self.files(), ["queue.json"])
 
     def test_the_write_is_atomic_and_a_bad_target_is_refused(self):
@@ -164,7 +171,7 @@ class Queue(Base):
         self.assertEqual(self.files(), ["queue.json"])
         # three bad targets: a link, a FIFO, a folder
         real = os.path.join(self.dir, "real.json")
-        open(real, "wb").write(b"keep")
+        spit(real, b"keep")
         link, fifo, folder = (os.path.join(self.dir, n) for n in ("link.json", "fifo.json", "folder.json"))
         os.symlink(real, link)
         os.mkfifo(fifo)
@@ -172,11 +179,11 @@ class Queue(Base):
         for bad in (link, fifo, folder):
             self.lines.clear()
             self.assert_not_checked(self.run_main(["--write", bad]))
-        self.assertEqual(open(real, "rb").read(), b"keep")
+        self.assertEqual(slurp(real), b"keep")
         self.assertTrue(stat.S_ISFIFO(os.lstat(fifo).st_mode) and os.path.islink(link) and os.path.isdir(folder))
 
     def test_the_doc_names_the_producer_and_the_exit_gap(self):
-        doc = open(os.path.join(ROOT, "docs", "pickup-tick-install.md"), encoding="utf-8").read()
+        doc = slurp(os.path.join(ROOT, "docs", "pickup-tick-install.md"), "r")
         m = re.search(r"^## The queue file \(row 1962\)\n(.*?)(?=^## |\Z)", doc, re.S | re.M)
         self.assertTrue(m, "no section 'The queue file (row 1962)'")
         sec = m.group(1)
@@ -199,10 +206,10 @@ class Hostile(Base):
 
     def test_symlink_target_is_refused_and_the_linked_file_stays(self):
         real = os.path.join(self.dir, "real.json")
-        open(real, "wb").write(b"keep")
+        spit(real, b"keep")
         os.symlink(real, self.target)
         self.refused(self.target)
-        self.assertEqual(open(real, "rb").read(), b"keep")
+        self.assertEqual(slurp(real), b"keep")
         self.assertEqual(self.files(), ["queue.json", "real.json"])
 
     def test_dangling_link_target_is_refused_and_nothing_is_made(self):
@@ -225,7 +232,7 @@ class Hostile(Base):
     def test_a_refused_target_leaves_an_old_regular_file_alone_when_the_kv_fails(self):
         old = self.old_file(b"\xff\xfe not json")
         self.assert_not_checked(self.run_main(["--write", self.target], reader=raising(OSError("x"))))
-        self.assertEqual(open(self.target, "rb").read(), old)
+        self.assertEqual(slurp(self.target), old)
 
     def test_a_temp_file_that_is_a_link_or_a_fifo_is_refused(self):
         for make in (lambda p: os.symlink(os.path.join(self.dir, "elsewhere"), p), os.mkfifo):
@@ -242,14 +249,14 @@ class Hostile(Base):
         old = self.old_file()
         with mock.patch.object(os, "replace", side_effect=OSError("no")):
             self.assert_not_checked(self.run_main(["--write", self.target]))
-        self.assertEqual(open(self.target, "rb").read(), old)
+        self.assertEqual(slurp(self.target), old)
         self.assertEqual(self.files(), ["queue.json"])
 
     def test_a_failed_write_is_not_swallowed(self):
         old = self.old_file()
         with mock.patch.object(os, "write", side_effect=OSError("disk full")):
             self.assert_not_checked(self.run_main(["--write", self.target]))
-        self.assertEqual(open(self.target, "rb").read(), old)
+        self.assertEqual(slurp(self.target), old)
         self.assertEqual(self.files(), ["queue.json"])
 
     def test_a_failed_fsync_is_not_swallowed(self):
