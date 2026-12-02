@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 
+GIT_TIMEOUT = 30  # seconds for the one git diff call; subprocess.run kills the child on timeout
 NAMES = ("honesty", "named_tests", "affected_tests")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 LINE = re.compile(r"\s*(?:-\s+)?(%s):(.*)\Z" % "|".join(NAMES))
@@ -102,10 +103,20 @@ def default_diff_names(failed, fixed, git_dir=None):
     gd = git_dir or os.path.join(os.environ.get("DUME_MIRROR") or os.path.expanduser("~/wo/mirror"), MIRROR_REPO)
     if not os.path.isdir(gd):
         raise NotChecked("mirror dir not wired")
-    p = subprocess.run(["git", "--git-dir=" + gd, "diff", "--name-only", failed, fixed], capture_output=True, text=True, timeout=60)
+    try:
+        p = subprocess.run(["git", "--git-dir=" + gd, "diff", "--name-only", "-z", failed, fixed], capture_output=True, timeout=GIT_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise NotChecked("git diff could not run: %s" % type(e).__name__)
     if p.returncode != 0:
         raise NotChecked("git diff failed in the mirror")
-    return [n for n in p.stdout.split("\n") if n]
+    try:
+        text = p.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        raise NotChecked("git diff names are not UTF-8")
+    parts = text.split("\0")
+    if parts and parts[-1] == "":
+        parts.pop()
+    return parts
 
 
 def fix_files(diff_names, failed_sha, fixed_sha):
