@@ -315,7 +315,7 @@ class Extra(unittest.TestCase):
 
         def put(work, name):
             with open(os.path.join(work, name), "w") as f:
-                f.write("1")
+                f.write("content of " + name + "\n" * 3)      # distinct text: no rename detection between the files
         with tempfile.TemporaryDirectory() as d:
             env = dict(os.environ, HOME=d, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
             work, bare = os.path.join(d, "w"), os.path.join(d, "mirror", "insyncalan__bifrost-2.0.git")
