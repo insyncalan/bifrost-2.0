@@ -57,4 +57,4 @@ The line never carries `--apply`. Going live (typing `--apply` into the crontab)
 
 ## NOT CHECKED
 
-Not run against the live KV, Dum-E, wo.py, GitHub or the tower crontab; the tower python, timezone and crontab line are not checked. The wrapper does not write a heartbeat (`heartbeat.JOBS` has no `exit_tick_run`).
+Not run against the live KV, Dum-E, wo.py, GitHub or the tower crontab; the tower python, timezone and crontab line are not checked. The wrapper writes a heartbeat (`heartbeat.run("exit_tick_run", ...)` in `tools/exit_tick_run.py`; `heartbeat.JOBS` lists `exit_tick_run`, hourly at minute 14).
