@@ -682,6 +682,16 @@ class TickBounds(Base):
         self.assertTrue(heartbeat_notify._too_deep('"\\\\"' + "[" * 101))
         self.assertFalse(heartbeat_notify._too_deep('"\\"' + "[" * 101))
 
+    def test_the_depth_scan_costs_linear_time_on_big_hostile_lines(self):
+        import time
+        cases = (('"\\' * 1_000_000, False, 2), ('"' * 5_000_000, False, 10), ("\\" * 2_500_000, False, 10), ('"[' * 2_500_000, True, 10),
+                 ('{"a":' * 1_000_000, True, 2), ('"' + "a" * 5_000_000, False, 10), ('\\"' * 1_000_000, False, 2), ("[]" * 2_500_000, False, 10))
+        for line, want, bound in cases:
+            t0 = time.time()
+            got = heartbeat_notify._too_deep(line)
+            self.assertEqual(got, want, line[:6])
+            self.assertLess(time.time() - t0, bound, line[:6])           # a bracket-dense line that is not deep costs one pass (about 0.5 microsecond a character)
+
     def test_the_depth_scan_agrees_with_a_reference_on_fuzzed_lines(self):
         def ref(line, bound=3):
             depth, i, n, quoted = 0, 0, len(line), False
