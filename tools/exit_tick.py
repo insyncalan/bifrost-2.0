@@ -11,8 +11,8 @@ Every input (--tickets, --facts, --done) must be a regular file: checked with ls
 --done: a json list of [ticket, head] pairs already checked (default: none). A pair in it is not checked again; --apply needs it (REFUSED without). Only a successful LIVE write adds a pair; a dry run never writes the file; a done file that cannot be read is NOT CHECKED (nothing is driven).
 Dry is the default: nothing is written. With no writer named (no --db, no injected writer) `--apply` writes nothing and exits 2 with "REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named" (WRITER stays None).
 --db LEDGER names the writer (row 1968): ledger_writer = the BUILD_EXIT_CHECKED event through ledger.submit (Dum-E, source exit_tick, source_id BUILD_EXIT_CHECKED:<ticket>:<head>, so once per ticket and head) and the builder job through outbox_job_writer (ledger outbox, one row per ticket and head, nothing sent). A run that names it prints `exit_tick writer=ledger-event+outbox-job` before the summary.
---runlog (with --db, instead of --tickets): the Ready for QA signal is the READY_FOR_QA event the Collector makes (collector.py _pr), kept by the feed in its run log (feed.run_once counter trigger_log: name, ticket, head_sha, actor, time, evidence; one json line per run, written by tools/feed_events.py --run-log). The
-latest event of each ticket at stage 2 in the LEDGER (ticket_state) is its signal: {head, pr (the number at the end of the evidence PR url), ticket, actor, time}; the builder is the latest BOARD_SET team order of the ledger outbox, else None. No row field is read or added. A stage 2 ticket with no event, an event whose head is not 40-hex or whose evidence is not a PR url, is NOT CHECKED, never driven; a run log line that is not json or a log that cannot be read is NOT CHECKED (nothing driven).
+--runlog (with --db, instead of --tickets): the Ready for QA signal is the READY_FOR_QA event the Collector makes (collector.py _pr), kept by the feed in its run log (feed.run_once counter trigger_log: name, ticket, head_sha, actor, time, evidence, event_id; one json line per run, written by tools/feed_events.py --run-log). The
+latest event of each ticket at stage 2 in the LEDGER (ticket_state) is its signal: {head, pr (the number in the event id github:pr:<n>:ready:..., cross-checked with the evidence PR url: a mismatch or no id is NOT CHECKED), ticket, actor, time}; the builder is the latest BOARD_SET team order of the ledger outbox, else None. No row field is read or added. A stage 2 ticket with no event, an event whose head is not 40-hex or whose evidence is not a PR url, is NOT CHECKED, never driven; a run log line that is not json or a log that cannot be read is NOT CHECKED (nothing driven).
 Output: a NOT CHECKED line per ticket not checked, one line per event and job, then ONE summary line (the wrapper reads only stdout):
     exit_tick tickets=<n> checked=<n> jobs=<n> written=<n> not_checked=<n>        ('-' for a count that cannot be read)
 Exit 0 = ok (or nothing to do), 2 = anything NOT CHECKED, a bad argument or REFUSED.
@@ -37,6 +37,7 @@ ACTOR, ROLE, SOURCE = "dume", "Dum-E", "exit_tick"
 WRITER_NAME = "ledger-event+outbox-job"
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 PR_URL = re.compile(r"/pull/(\d+)/?$")
+READY_ID = re.compile(r"^github:pr:(\d+):ready:")      # the READY_FOR_QA event id (collector.py:108): the PR number is in it
 NO_COUNTS = "exit_tick tickets=- checked=- jobs=- written=- not_checked=-"
 MAX_INPUT = 8 * 1024 * 1024      # an input file (tickets, facts, done) bigger than this is NOT CHECKED, never read whole
 
@@ -146,7 +147,7 @@ def _runlog_events(path):
 
 def tickets_from_runlog(path, con):
     """-> (tickets, not_checked): the --tickets input made from the READY_FOR_QA events of the feed run log (the Collector's event, no row field) and the ledger `con` (read only: ticket_state for the stage, the outbox BOARD_SET team order for the builder).
-    One entry per ticket at stage exit_driver.STAGE; ready_for_qa is {head, pr, ticket, actor, time} from the event, or None. not_checked: [{ticket, why}] for a stage 2 ticket with no event, no 40-hex head, or no PR number in the evidence."""
+    One entry per ticket at stage exit_driver.STAGE; ready_for_qa is {head, pr, ticket, actor, time} from the event, or None. not_checked: [{ticket, why}] for a stage 2 ticket with no event, no 40-hex head, or no PR number in the event id and the evidence url that agree."""
     events = _runlog_events(path)
     tickets, nc = {}, []
     for r in con.execute("SELECT ticket FROM ticket_state WHERE stage = ? ORDER BY ticket", (exit_driver.STAGE,)).fetchall():
@@ -167,10 +168,14 @@ def tickets_from_runlog(path, con):
             why = "no READY_FOR_QA event in the feed run log, the exit check was not run"
         elif not (isinstance(e.get("head_sha"), str) and SHA40.match(e["head_sha"])):
             why = "the READY_FOR_QA event has no 40-hex head, the exit check was not run"
+        elif not (isinstance(e.get("event_id"), str) and READY_ID.match(e["event_id"])):
+            why = "the READY_FOR_QA event has no pr:<n>:ready id, the exit check was not run"
         elif not (isinstance(e.get("evidence"), str) and PR_URL.search(e["evidence"])):
             why = "the READY_FOR_QA event names no PR (evidence is not a PR url), the exit check was not run"
+        elif int(PR_URL.search(e["evidence"]).group(1)) != int(READY_ID.match(e["event_id"]).group(1)):
+            why = "the READY_FOR_QA event id and its evidence url name different PRs, the exit check was not run"
         else:
-            sig = {"head": e["head_sha"], "pr": int(PR_URL.search(e["evidence"]).group(1)), "ticket": t, "actor": e.get("actor"), "time": e.get("time")}
+            sig = {"head": e["head_sha"], "pr": int(READY_ID.match(e["event_id"]).group(1)), "ticket": t, "actor": e.get("actor"), "time": e.get("time")}
         tickets[t] = {"stage": exit_driver.STAGE, "ready_for_qa": sig, "builder": builder}
         if why:
             nc.append({"ticket": t, "why": why})

@@ -29,7 +29,7 @@ def facts(ticket, head, scan="clean"):
 
 
 def trig(ticket, head, pr, actor="builder-login", time="2026-12-02T20:00:00+04:00"):
-    return {"name": "READY_FOR_QA", "ticket": ticket, "head_sha": head, "actor": actor, "time": time, "evidence": URL % pr}
+    return {"name": "READY_FOR_QA", "ticket": ticket, "head_sha": head, "actor": actor, "time": time, "evidence": URL % pr, "event_id": "github:pr:%d:ready:%s:%s" % (pr, head, time)}
 
 
 class Base(unittest.TestCase):
@@ -165,6 +165,49 @@ class Source(Base):
         self.assertEqual(self.main(["--runlog", self.p("runs.jsonl"), "--db", dbp, "--facts", fp]), 2)
         self.assertTrue(any(x.startswith("NOT CHECKED") for x in self.out), self.out)
         self.assertIn(exit_tick.NO_COUNTS, self.out)
+
+
+class PrNumber(Base):
+    """Romanoff 02-12 21:16: the PR number is the one in the event id pr:<n>:ready (collector.py:108); the evidence url is the cross-check; a mismatch or no id is NOT CHECKED."""
+
+    def drive(self, entry):
+        dbp = self.ledger_at_stage2(["1968"], {"1968": "Cap"})
+        fp = self.write_json("facts.json", {"1968": facts("1968", H1, "dirty")})
+        rc = self.main(["--runlog", self.runlog([entry]), "--db", dbp, "--facts", fp, "--done", self.p("done.json"), "--apply"])
+        return rc, [r[0] for r in self.rows("SELECT ticket FROM outbox WHERE kind = 'EXIT_CHECK_JOB'")]
+
+    def fresh(self):
+        self.tmp.cleanup()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out.clear()
+
+    def test_the_pr_number_comes_from_the_event_id_and_the_url_must_agree(self):
+        rc, jobs = self.drive(trig("1968", H1, 7))
+        self.assertEqual((rc, jobs), (0, ["1968"]), self.out)
+        self.fresh()
+        rc, jobs = self.drive(dict(trig("1968", H1, 7), evidence=URL % 8))      # the url names another PR than the id
+        self.assertEqual((rc, jobs), (2, []), self.out)
+        self.assertTrue(any(x.startswith("NOT CHECKED") and "1968" in x for x in self.out), self.out)
+
+    def test_an_event_with_no_id_or_an_id_that_is_not_a_ready_id_is_not_checked(self):
+        for bad in (None, "github:pr:7:queued:" + H1, "github:pr:x:ready:" + H1, "pr:7:ready:" + H1):
+            self.fresh()
+            rc, jobs = self.drive(dict(trig("1968", H1, 7), event_id=bad))
+            self.assertEqual((rc, jobs), (2, []), (bad, self.out))
+            self.assertTrue(any(x.startswith("NOT CHECKED") for x in self.out), (bad, self.out))
+
+    def test_the_feed_run_log_entry_carries_the_event_id(self):
+        from unittest import mock
+        from bifrost import feed
+        con = db.migrate(db.connect(self.p("feed.db")))
+        ev = dict(trig("1968", H1, 7), source="github", source_id="pr:7:ready:" + H1)
+        item = {"id": "106", "type": "PullRequestEvent", "created_at": "2026-12-02T08:00:00Z", "actor": {"login": "builder"}, "repo": {"name": "r/r"}, "payload": {}}
+        fetch = lambda repo, etag, page: {"status": 200, "etag": "e2", "poll_interval": 60, "items": [item] if page == 1 else [], "next_page": None}  # noqa: E731
+        with mock.patch.object(feed, "Collector") as K:
+            K.return_value.pr_row, K.return_value.skipped = {}, []
+            K.return_value.ingest.return_value = [ev]
+            c = feed.run_once(con, fetch, "r/r", {"last_id": 0, "etag": None}, 5000)
+        self.assertEqual([t.get("event_id") for t in c["trigger_log"]], [ev["event_id"]], c)
 
 
 class Honesty(unittest.TestCase):
