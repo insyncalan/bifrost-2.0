@@ -157,7 +157,7 @@ class Guards(Base):
         self.assertEqual(self.go(poll, kvl({"1": row4()})), 2)
         self.assertTrue(any(x.startswith("NOT CHECKED: events file") for x in self.lines), self.lines)
         self.assertEqual((poll.calls, self.ticks), ([], []))
-        self.assertEqual(os.listdir(self.state), ["merge-failed-events.json"])
+        self.assertEqual(sorted(os.listdir(self.state)), ["merge-failed-events.json", "merge-failed.lock"])
 
     def test_nested_json_events_file(self):
         self.refused(lambda path: open(path, "w").write("[" * 200000))
