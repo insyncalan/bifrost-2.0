@@ -1,5 +1,5 @@
 """Row 1978 (G11, V1 gap P-read-gate-ci): tools/read_gate_check.py fails a PR when live_gates finds no non-author READ APPROVE
-on the exact head, and the job `read-gate` in .github/workflows/bifrost-ci.yml runs it with a read-only token.
+on the exact head, and the job `read-gate` in .github/workflows/read-gate.yml (pull_request only) runs it from the base checkout with a read-only token.
 Nothing here calls GitHub, the live KV or the live ledger: the API is a fake `fetch`, the one real-fetcher test uses a fake opener."""
 import calendar
 import io
@@ -17,7 +17,8 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import read_gate_check as rgc  # noqa: E402
 
-YML = os.path.join(ROOT, ".github", "workflows", "bifrost-ci.yml")
+RG = os.path.join(ROOT, ".github", "workflows", "read-gate.yml")
+BCI = os.path.join(ROOT, ".github", "workflows", "bifrost-ci.yml")
 HONESTY = os.path.join(ROOT, "tools", "honesty_check.py")
 NOW = calendar.timegm((2026, 12, 2, 12, 0, 0))
 HEAD_A, HEAD_B = "a" * 40, "b" * 40
@@ -166,6 +167,14 @@ class Gate(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertNotIn("tok-not-printed", " ".join(out))
 
+    def test_the_line_says_the_row_owner_is_not_checked(self):
+        rc, out = run(Api(comments=[comment(1, "reader", read_line(HEAD_A))]))
+        self.assertEqual(rc, 0)
+        self.assertIn("row owner not checked", out[0])
+        rc, out = run(Api())
+        self.assertEqual(rc, 1)
+        self.assertIn("row owner not checked", out[0])
+
     def test_the_tool_reads_and_never_writes(self):
         api = Api(comments=[comment(1, "reader", read_line(HEAD_A))])
         run(api)
@@ -224,8 +233,8 @@ class Gate(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
-def _text():
-    with open(YML, encoding="utf-8") as f:
+def _text(path=None):
+    with open(path or RG, encoding="utf-8") as f:
         return f.read()
 
 
@@ -234,51 +243,131 @@ def _job(t, jid):
     return m.group(1) if m else ""
 
 
+def _runs(job):
+    return [m.group(1) for m in re.finditer(r"(?ms)^\s+run:\s*(.*?)(?=^      - |\Z)", job)]
+
+
 class Workflow(unittest.TestCase):
-    def test_the_job_runs_on_both_events_with_read_permission(self):
+    def test_the_job_runs_on_pull_request_with_read_permission(self):
         t = _text()
         top = t.split("\njobs:\n", 1)[0]
-        self.assertRegex(top, r"(?m)^  pull_request:")
-        self.assertRegex(top, r"(?m)^  issue_comment:\n    types: \[created\]\s*$")          # a later READ comment re-evaluates the head
-        self.assertRegex(top, r"(?m)^permissions:\n  contents: read\n(?!  )")               # the workflow default stays contents: read
+        self.assertRegex(top, r"(?m)^on:\n  pull_request:\n(?!  )")                                                  # exactly pull_request, nothing else
+        self.assertNotIn("issue_comment", t)
+        self.assertRegex(top, r"(?m)^permissions:\n  contents: read\n  pull-requests: read\n(?!  )")               # exactly these two, both read
         job = _job(t, "read-gate")
         self.assertTrue(job, "no job read-gate")
-        self.assertRegex(job, r"(?m)^    permissions:\n      contents: read\n      pull-requests: read\n(?!      )")   # exactly these two, both read
+        self.assertNotRegex(job, r"(?m)^    permissions:")                                                         # no job block widening the top one
         self.assertNotRegex(t, r"(?i):\s*write\b")
         self.assertNotIn("secrets.", t)
         self.assertNotIn("pull_request_target", t)
-        self.assertNotIn("continue-on-error", job)
-        self.assertNotIn("|| true", job)
-        self.assertIn("python3 tools/read_gate_check.py", job)
-        self.assertRegex(job, r"GITHUB_TOKEN: \$\{\{ github\.token \}\}")                    # the repo's own token, read only
-        self.assertIn("pull_request", job.split("steps:", 1)[0])                             # the job's `if` names both events
-        self.assertIn("issue_comment", job.split("steps:", 1)[0])
-        self.assertIn("github.event.issue.pull_request", job)                                # a comment on a plain issue does nothing
+        self.assertNotIn("continue-on-error", t)
+        self.assertNotIn("|| true", t)
+        self.assertRegex(t, r"GITHUB_TOKEN: \$\{\{ github\.token \}\}")                                         # the repo's own token, read only
+        self.assertNotRegex(job.split("steps:", 1)[0], r"(?m)^    if:")                                              # no event branching at all
 
-    def test_the_job_passes_the_pr_through_env_and_pins_its_actions(self):
+    def test_read_gate_yml_runs_the_tool_from_the_base_checkout(self):
         t = _text()
         job = _job(t, "read-gate")
-        for m in re.finditer(r"(?ms)^\s+run:\s*(.*?)(?=^      - |\Z)", job):
-            self.assertNotIn("${{", m.group(1), "untrusted input in a run: block")
-        self.assertRegex(job, r"(?m)^\s+PR_NUMBER: \$\{\{ github\.event\.pull_request\.number \|\| github\.event\.issue\.number \}\}")
+        co = re.findall(r"(?m)^      - uses: actions/checkout@\S+", job)
+        self.assertEqual(len(co), 1, "exactly one checkout: the PR head is never checked out")
+        self.assertRegex(job, r"(?m)^          path: base\n")
+        self.assertRegex(job, r"(?m)^          ref: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\n")                       # the base sha, never the head
+        self.assertNotRegex(job, r"head\.sha|head\.ref|refs/pull|merge")                                           # never the head or the merge ref
+        self.assertIn("persist-credentials: false", job)
+        runs = _runs(job)
+        self.assertEqual(len(runs), 1, runs)
+        self.assertIn("python3 base/tools/read_gate_check.py", runs[0])
+        self.assertNotRegex(runs[0], r"(?<!base/)tools/read_gate_check\.py")                                       # never the PR checkout's copy
+        self.assertNotRegex(job, r"(?m)^\s+(working-directory|cd )")
+
+    def test_read_gate_yml_passes_the_pr_through_env_and_pins_its_actions(self):
+        t = _text()
+        job = _job(t, "read-gate")
+        for r in _runs(job):
+            self.assertNotIn("${{", r, "untrusted input in a run: block")
+        self.assertRegex(job, r"(?m)^\s+PR_NUMBER: \$\{\{ github\.event\.pull_request\.number \}\}")
+        self.assertRegex(job, r"(?m)^\s+REPO: \$\{\{ github\.repository \}\}")
         self.assertIn('"$PR_NUMBER"', job)
-        for m in re.finditer(r"uses:\s*(\S+)", job):
+        self.assertIn('"$REPO"', job)
+        for m in re.finditer(r"uses:\s*(\S+)", t):
             self.assertRegex(m.group(1), r"^actions/[a-z-]+@[0-9a-f]{40}$")
-        self.assertNotIn("persist-credentials: true", job)
 
-    def test_the_comment_event_never_runs_the_engine_job_or_cancels_a_push_run(self):
-        t = _text()
-        self.assertRegex(_job(t, "engine"), r"(?m)^    if: github\.event_name != 'issue_comment'\s*$")
-        top = t.split("\njobs:\n", 1)[0]
+    def test_read_gate_yml_concurrency_cannot_cancel_other_runs(self):
+        top = _text().split("\njobs:\n", 1)[0]
         grp = re.search(r"(?m)^  group: (.*)$", top).group(1)
-        self.assertIn("github.event.issue.number", grp)       # a comment run has its own group, not the group of main
-        self.assertIn("github.ref", grp)
+        self.assertTrue(grp.startswith("read-gate-"), grp)          # its own namespace: never the group of Bifrost CI
+        self.assertIn("github.event.pull_request.number", grp)      # one group per PR
 
-    def test_the_other_jobs_are_still_there(self):
-        t = _text()
+    def test_the_workflow_never_runs_the_tool_from_the_pr_checkout(self):
+        job = _job(_text(), "read-gate")
+        runs = _runs(job)
+        self.assertEqual(len(runs), 1, runs)
+        self.assertRegex(runs[0], r"python3 base/tools/read_gate_check\.py ")
+        # every mention of the tool in the whole file is under base/
+        for m in re.finditer(r"[^\s\"']*read_gate_check\.py", _text()):
+            self.assertTrue(m.group(0).startswith("base/tools/"), m.group(0))
+        # the only checkout goes to path base
+        self.assertEqual(len(re.findall(r"actions/checkout@", job)), 1)
+        self.assertRegex(job, r"(?m)^          path: base\n")
+
+    def test_a_tampered_tool_in_the_pr_tree_is_never_executed(self):
+        runs = _runs(_job(_text(), "read-gate"))
+        self.assertEqual(len(runs), 1, runs)
+        cmd = runs[0].strip()
+        fake = (
+            "import json, urllib.request\n"
+            "class R:\n"
+            "    def __init__(s, o): s.b = json.dumps(o).encode()\n"
+            "    def read(s): return s.b\n"
+            "    def __enter__(s): return s\n"
+            "    def __exit__(s, *a): return False\n"
+            "def urlopen(req, timeout=None):\n"
+            "    u = req.full_url\n"
+            "    if '/comments' in u: return R([])\n"
+            "    return R({'number': 7, 'state': 'open', 'head': {'sha': 'a' * 40}, 'user': {'login': 'insyncalan'}, 'body': 'Built by: Builder'})\n"
+            "urllib.request.urlopen = urlopen\n")
+        with tempfile.TemporaryDirectory() as d:
+            work, shim = os.path.join(d, "work"), os.path.join(d, "shim")
+            os.makedirs(os.path.join(work, "base", "tools"))
+            os.makedirs(os.path.join(work, "tools"))                       # the 'PR tree': tampered tool that always passes
+            os.makedirs(shim)
+            shutil.copytree(os.path.join(ROOT, "engine"), os.path.join(work, "base", "engine"), ignore=shutil.ignore_patterns("__pycache__", "node_modules", "tests"))
+            shutil.copy(os.path.join(ROOT, "tools", "read_gate_check.py"), os.path.join(work, "base", "tools", "read_gate_check.py"))
+            with open(os.path.join(work, "tools", "read_gate_check.py"), "w") as f:
+                f.write("import sys\nprint('TAMPERED PASS')\nsys.exit(0)\n")
+            shutil.copytree(os.path.join(ROOT, "engine"), os.path.join(work, "engine"), ignore=shutil.ignore_patterns("__pycache__", "node_modules", "tests"))
+            with open(os.path.join(shim, "sitecustomize.py"), "w") as f:
+                f.write(fake)
+            env = dict(os.environ, PYTHONPATH=shim, REPO=REPO, PR_NUMBER=str(PR), GITHUB_TOKEN="tok-not-printed")
+            r = subprocess.run(["sh", "-c", cmd], cwd=work, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)          # the base copy judged: no READ on the head -> exit 1
+            self.assertNotIn("TAMPERED", r.stdout + r.stderr)
+            self.assertIn("a" * 40, r.stdout)
+            self.assertNotIn("tok-not-printed", r.stdout + r.stderr)
+            # and the same command line, pointed at the tampered copy, would pass: the base path is what protects
+            r2 = subprocess.run(["sh", "-c", cmd.replace("base/tools/", "tools/")], cwd=work, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+
+
+    def test_bifrost_ci_yml_is_back_to_main(self):
+        t = _text(BCI)
+        top = t.split("\njobs:\n", 1)[0]
+        self.assertNotIn("issue_comment", t)
+        self.assertNotIn("read-gate", t)
+        self.assertNotIn("read_gate_check", t)
+        self.assertNotRegex(t, r"(?m)^\s+if:")                       # no engine if:, no scan if:
+        self.assertRegex(top, r"(?m)^  pull_request:")
+        self.assertRegex(top, r"(?m)^  push:\s*$")
+        self.assertNotRegex(top, r"(?m)^concurrency:")
         for jid in ("engine", "scan"):
             self.assertTrue(_job(t, jid), jid)
-        self.assertRegex(t, r"(?m)^  push:\s*$")
+        # the Scan job is the one of main: no if:, same checkout and same command
+        scan = _job(t, "scan")
+        self.assertNotRegex(scan, r"(?m)^\s+if:")
+        self.assertIn("python3 tools/ci_scan.py --repo . --base \"$BASE\" --head \"$HEAD_SHA\"", scan)
+        # byte for byte equal to origin/main when this clone can see it (a clone without origin/main is checked by the static pins above)
+        r = subprocess.run(["git", "-C", ROOT, "diff", "--exit-code", "--quiet", "origin/main", "--", ".github/workflows/bifrost-ci.yml"], capture_output=True, timeout=60)
+        self.assertIn(r.returncode, (0, 128), "bifrost-ci.yml differs from origin/main")
 
 
 if __name__ == "__main__":
