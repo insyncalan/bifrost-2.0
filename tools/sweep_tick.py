@@ -330,4 +330,4 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
 
 if __name__ == "__main__":
     from bifrost import heartbeat  # noqa: E402
-    sys.exit(heartbeat.run("sweep_tick", main, os.environ.get("BIFROST_HEARTBEATS")))
+    sys.exit(heartbeat.run_exit1_ok("sweep_tick", main, os.environ.get("BIFROST_HEARTBEATS")))

@@ -173,4 +173,4 @@ def _run(a, opener, client, out, now):
 
 if __name__ == "__main__":
     from bifrost import heartbeat  # noqa: E402
-    sys.exit(heartbeat.run("board_tick", main, os.environ.get("BIFROST_HEARTBEATS")))
+    sys.exit(heartbeat.run_exit1_ok("board_tick", main, os.environ.get("BIFROST_HEARTBEATS")))

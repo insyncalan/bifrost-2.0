@@ -231,6 +231,20 @@ def run(job, fn, path, clock=time.time):
     return code
 
 
+def run_exit1_ok(job, fn, path, clock=time.time):
+    """Row 1977 (ruling A2, WO-M41803): as run(), but exit code 1 is an ok beat (the tool ran and reported its finding); 0, None and 1 are ok, any other code (2 = not checked) or a raise is fail. Returns (or re-raises) exactly what fn did: the process exit code is never changed. run() itself is unchanged."""
+    try:
+        code = fn()
+    except SystemExit as e:
+        _beat(path, job, "ok" if e.code in (None, 0, 1) else "fail", clock)
+        raise
+    except BaseException:
+        _beat(path, job, "fail", clock)
+        raise
+    _beat(path, job, "ok" if code in (None, 0, 1) else "fail", clock)
+    return code
+
+
 def check(path, now, jobs, notify, record=True):
     """-> the jobs missing now (last heartbeat older than two intervals), and ONE escalation each to Jarvis and Wanda via notify(recipients, text) the first time. A job with no heartbeat at all is not checked here: see never_seen."""
     esc = set()
