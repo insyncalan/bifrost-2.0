@@ -6,6 +6,7 @@ and only the `read` gate is looked at; a gate that has no evidence is never a pa
 Exit 0 = READ gate pass (one line, 'READ GATE PASS: head <sha>: ...'). Exit 1 = no counted READ APPROVE on the head (one line, 'READ GATE FAIL: head <sha>: ...'): no READ, a stale head, the author's own READ, a relay login without a named reader, a CHANGES after the APPROVE, a retraction.
 Exit 2 = the facts could not be read (HTTP or rate-limit error, bad JSON, missing head or token, no 'Built by' line, bad arguments): one line 'NOT CHECKED: ...'; never a pass."""
 import argparse
+import http.client
 import json
 import os
 import re
@@ -19,7 +20,7 @@ from bifrost import gh_facts, live_gates  # noqa: E402
 
 API = "https://api.github.com"
 PER_PAGE, MAX_PAGES, TIMEOUT = 100, 30, 30
-_REPO = re.compile(r"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+_REPO = re.compile(r"\A(?!\.{1,2}/)[A-Za-z0-9_.-]+/(?!\.{1,2}\Z)[A-Za-z0-9_.-]+\Z")      # OWNER/NAME, no segment is "." or ".." (the value goes into an API path)
 _SHA40 = re.compile(r"\A[0-9a-f]{40}\Z")
 
 
@@ -39,7 +40,7 @@ def http_fetcher(token, opener=urllib.request.urlopen):
                 e.close()
             finally:
                 raise ReadError("GitHub answered HTTP %s for %s" % (e.code, path.split("?")[0])) from None
-        except (urllib.error.URLError, OSError, ValueError) as e:      # URLError, timeouts, bad JSON or bad bytes
+        except (urllib.error.URLError, OSError, ValueError, RuntimeError, MemoryError, http.client.HTTPException) as e:      # URLError, timeouts, bad JSON or bad bytes, anything else the opener or the parser raises
             raise ReadError("%s for %s" % (type(e).__name__, path.split("?")[0])) from None
     return fetch
 
@@ -76,7 +77,7 @@ def check(repo, pr, fetch, now):
         reads = comments_of(fetch, repo, pr)
     except ReadError as e:
         return 2, "NOT CHECKED: %s" % e
-    except (urllib.error.URLError, OSError, ValueError, TypeError, KeyError, AttributeError) as e:      # a fetch that raised its own error: only the kind is printed, never its text
+    except (urllib.error.URLError, OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, MemoryError, http.client.HTTPException) as e:      # a fetch that raised its own error: only the kind is printed, never its text
         return 2, "NOT CHECKED: the PR facts could not be read (%s)" % type(e).__name__
     row = {"pr": pr, "owner": author, "stage": 3}
     facts = {"pr": pr, "head_sha": head, "merge_state": "UNKNOWN", "checks": {"runs": [], "statuses": []}, "reads": reads, "pr_author": author, "repo": repo}
