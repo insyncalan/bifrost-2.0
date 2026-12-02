@@ -241,4 +241,5 @@ def _main(argv, runner, now, out, ctx):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("exit_tick_run", main, os.environ.get("BIFROST_HEARTBEATS")))
