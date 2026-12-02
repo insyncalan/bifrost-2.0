@@ -1,0 +1,91 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -16,7 +16,18 @@
+ URL = os.environ.get("NATS_URL", "nats://100.65.54.105:4222"); NAMES = ["Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"]
+ STAGE0 = "Ticket review"   # stage 0 (22-11): below Not started; NAMES stays 1-based (NAMES[stage-1]) for old readers, use nm(stage) for any stage 0..8
+ def nm(s): return STAGE0 if s == 0 else NAMES[s - 1]
+-H = os.path.expanduser("~"); REL = H + "/wo/web/data/release.json"
++H = os.path.expanduser("~"); REL = H + "/wo/web/data/release.json"; REL_MAX_AGE = 1800   # 02-12 row 1939 (Romanoff): release.json older than 30 min is not read
++def read_release(path, now, max_age_s=REL_MAX_AGE):
++    """-> (release.json parsed, None) or (None, one NOT CHECKED line): missing, not JSON, rels not an object, no at, or older than max_age_s."""
++    try: rel = json.load(open(path))
++    except OSError: return None, "NOT CHECKED: release.json is not readable: %s" % path
++    except ValueError: return None, "NOT CHECKED: release.json is not usable: not JSON"
++    if not isinstance(rel, dict) or not isinstance(rel.get("rels"), dict): return None, "NOT CHECKED: release.json is not usable: rels is not an object"
++    at = rel.get("at")
++    if isinstance(at, bool) or not isinstance(at, (int, float)): return None, "NOT CHECKED: release.json has no at"
++    if now - at > max_age_s: return None, "NOT CHECKED: release.json is %d min old, the limit is %d min" % ((now - at) // 60, max_age_s // 60)
++    return rel, None
++def stage_of(r): return None if r.get("gh_stage") is None else int(r["gh_stage"])   # the one stage of a release.json row: gh_stage only; closed and tagged never make a stage
+ def creds():
+     u, _, w = open(H + "/wo/nats.cred").read().strip().partition(":"); return dict(user=u, password=w)
+ async def kv(create=False):
+@@ -84,27 +95,29 @@
+         if x.get("draft") or not (base == "main" or base.startswith("team-") or base in heads): continue
+         out += [(n, x["number"]) for n in sorted(prrows(x))]
+     return out
+-def facts():
++def facts(rel=None):
+     """{row: (stage, source)} from the facts file release.json, which facts_build.py rebuilds from the ledger (Keeper's gh_state, _keeper_prs, _keeper_rel) every 5 min.
+     NO GitHub call (Alan 22-11: Dum-E / Keeper is the only GitHub caller; was: live gh for open issues and PRs). New rows are created by Keeper (keeper.py new_issue_rows), not here.
+     A row with gh_stage None gives no fact. Row source = the row's own `src` (e.g. 'PR 12 merged') else 'release.json'."""
+-    rel = json.load(open(REL)); f = {}; meta = {}
++    if rel is None:
++        rel, why = read_release(REL, time.time())
++        if why: raise SystemExit(why)
++    f = {}; meta = {}
+     for key, rows in (rel.get("rels") or {}).items():
+         for r in rows:
+-            if r.get("gh_stage") is None: continue
+-            f[r["id"]] = (int(r["gh_stage"]), r.get("src") or "release.json"); meta[r["id"]] = dict(release=r.get("release") or key, title=(r.get("title") or "")[:100], owner=r.get("owner") or "", pr=r.get("pr") or None, board=int((r.get("status") or "0")[:1] or 0))
++            if stage_of(r) is None: continue
++            f[r["id"]] = (stage_of(r), r.get("src") or "release.json"); meta[r["id"]] = dict(release=r.get("release") or key, title=(r.get("title") or "")[:100], owner=r.get("owner") or "", pr=r.get("pr") or None, board=int((r.get("status") or "0")[:1] or 0))
+     return f, meta, rel.get("at")
+ 
+ # --- Wanda 20-11 23:2x: publisher safety (fixes 1-6 after the 23:00 overwrite of 187 board rows) ---
+ def read_nums(path):
+     return set(int(x) for x in open(path).read().split() if x.isdigit()) if os.path.exists(path) else set()
+ def rel_stages(rel):
+-    """{row: stage} from release.json exactly as facts() derives it (closed+tagged 8, closed 7, gh_stage reads 4-6)."""
++    """{row: stage} from release.json exactly as facts() derives it: stage_of, gh_stage only (row 1939; closed and tagged no longer make 7 and 8)."""
+     out = {}
+     for key, rows in (rel.get("rels") or {}).items():
+         for r in rows:
+-            if r.get("closed"): out[r["id"]] = 8 if r.get("tagged") else 7
+-            elif r.get("gh_stage") is not None: out[r["id"]] = int(r["gh_stage"])
++            if stage_of(r) is not None: out[r["id"]] = stage_of(r)
+     return out
+ def verify_row(row, ls, src, relmap, pr_lookup):
+     """Re-derive the ledger stage from GitHub evidence at write time. Returns (ok, reason).
+@@ -119,6 +132,7 @@
+         if x.get("merged_at") or x.get("merged"): return (ls <= 7), "PR %s merged" % m.group(1) if ls <= 7 else "PR %s merged supports at most 7, ledger says %d" % (m.group(1), ls)
+         if x.get("state") == "open" and not x.get("draft"): return (ls <= 3), "PR %s open" % m.group(1) if ls <= 3 else "PR %s open supports at most 3, ledger says %d" % (m.group(1), ls)
+         return False, "PR %s is neither merged nor open and ready" % m.group(1)
++    if relmap is None: return False, "NOT CHECKED: release.json was not read"
+     d = relmap.get(row)
+     if d is not None and d >= ls: return True, "release.json gives %d" % d
+     return False, "src '%s' not verifiable: release.json gives %s, ledger says %d" % ((src or "")[:30], d, ls)
+@@ -146,10 +160,13 @@
+         import ledger_remove; sys.exit(await ledger_remove.run(cmd, a[1:]))
+     if cmd == "init":
+         nc, b = await kv(True); print("ITEMS ready"); return await nc.close()
++    if cmd in ("seed", "sync", "publish"):   # row 1939: release.json is read once here; not read = one NOT CHECKED line, nothing written, exit 2
++        rel, why = read_release(REL, time.time())
++        if why: print(why); sys.exit(2)
+     nc, b = await kv(cmd == "seed")
+     L = await allrows(b); now = int(time.time())
+     if cmd in ("seed", "sync"):
+-        f, meta, relat = facts(); n_new = n_up = n_ahead = n_pin = 0
++        f, meta, relat = facts(rel); n_new = n_up = n_ahead = n_pin = 0
+         if cmd == "seed":
+             for it in board_items():
+                 c = it.get("content") or {}
+@@ -214,7 +231,7 @@
+             skip = read_nums(H + "/wo/state/ledger-skip.txt")
+             ARCH = H + "/wo/state/ledger-board-archived.txt"   # 24-11 Wanda: rows already on project 3 but archived (hidden from the listing); never re-add
+             miss = [r for r in miss if r not in read_nums(ARCH)]
+-            relmap = rel_stages(json.load(open(REL)))
++            relmap = rel_stages(rel)
+             pr_lookup = pr_lookup_from(await keeper_prs(b))   # D4: _keeper_prs, no GitHub call
+             writes, held = select_writes(adv, byn, L, skip, lambda r, ls, sr: verify_row(r, ls, sr, relmap, pr_lookup))
+             print("to write: %d (board behind ledger, verified at write time), held back: %d, to add: %d (open plan issues not on board: %s)%s" % (len(writes), len(held), len(miss), miss, "" if "--apply" in a else "  [dry run: add --apply]"))
