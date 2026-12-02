@@ -142,7 +142,7 @@ class Extra(unittest.TestCase):
                 rework_extra.fix_files(names, a, b)
             self.assertEqual(len(calls), before)
         with self.assertRaises(rework_extra.NotChecked) as c:
-            rework_extra.fix_files(rework_extra.default_diff_names, OTHER, HEAD)
+            rework_extra.fix_files(lambda a, b: rework_extra.default_diff_names(a, b, git_dir="/nonexistent/none.git"), OTHER, HEAD)
         self.assertIn("mirror dir not wired", str(c.exception))
 
     def test_reads_only_the_dume_store_and_writes_atomically(self):
@@ -158,7 +158,7 @@ class Extra(unittest.TestCase):
         self.assertNotIn("not_checked", rework_prs.entry(row, e["extra"]))      # the shape rework_prs accepts
         for bad in (dict(job, pr="7"), dict(job, failed_head="x"), {}, None):
             self.assertIn("not_checked", rework_extra.extra_entry(lambda n: rd("pr", n), lambda n: rd("diff", n), dn, "T1", bad))
-        self.assertIn("not_checked", rework_extra.extra_entry(lambda n: rd("pr", n), lambda n: rd("diff", n), rework_extra.default_diff_names, "T1", job))
+        self.assertIn("not_checked", rework_extra.extra_entry(lambda n: rd("pr", n), lambda n: rd("diff", n), lambda a, b: rework_extra.default_diff_names(a, b, git_dir="/nonexistent/none.git"), "T1", job))
         with tempfile.TemporaryDirectory() as d:
             jobs, outp = os.path.join(d, "jobs.json"), os.path.join(d, "extra.json")
             with open(jobs, "w") as f:
