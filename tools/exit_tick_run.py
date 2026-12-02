@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""exit_tick_run: the scheduled caller of tools/exit_tick.py (G11, plan row 1926), built like merge_tick_run and ready_tick_run. It builds the one command, runs it through an injected runner, and logs one run line and one json line. It decides nothing about WHICH ticket is checked.
+
+    python3 tools/exit_tick_run.py --state-dir DIR [--tickets FILE] [--facts FILE] [--apply] [--python PATH] [--timeout SECONDS]
+    python3 tools/exit_tick_run.py --print-cron --state-dir DIR [--python PATH] [--logs-dir DIR] [--checkout DIR]
+
+Dry (default) runs `tools/exit_tick.py --tickets DIR/exit-tickets.json --facts DIR/exit-facts.json --done DIR/exit-done.json` (the two input files are made by whoever reads the board and GitHub; this wrapper reads neither). --apply adds `--apply` and is refused unless the run log DIR/exit-tick-runs.jsonl ends with 3 clean dry runs in a row (clean = mode dry and rc 0).
+Order: (1) kill switch file DIR/exit-tick.stop present (any content): one line, one json line with mode 'stopped', exit 0, nothing run; (2) guard (--apply needs 3 clean dry runs): REFUSED, exit 2; (3) non-blocking lock DIR/exit-tick.lock (held: one line, exit 0); (4) the command; (5) the tool's own REFUSED and NOT CHECKED lines, then one run line
+    exit-tick-run <ts Dubai> tickets=<n> checked=<n> jobs=<n> written=<n> not_checked=<n> exit=<code>
+and one json line {ts, mode, rc, summary} in the run log. The counts are read from the summary line `exit_tick tickets=... ` the tool prints (the wrapper sees only its stdout); a count that cannot be read prints '-'.
+Every file opened (lock, run log, and the tool's inputs) is lstat + O_NONBLOCK|O_NOFOLLOW + fstat S_ISREG: a FIFO cannot hang a run, a symlink is refused. The log is read from the end, at most LOG_TAIL_BYTES. A log write that fails, an unwritable state folder or any other crash is NOT CHECKED, exit 2, with the run line, never a traceback.
+Exit: 0 = clean (or the lock was held, or stopped), 2 = REFUSED, or anything NOT CHECKED (a crash, a timeout, an exit code the tool does not use, no summary line: "NOT CHECKED: exit_tick did not run (<reason>)", never no change). In the first PR exit_tick has no writer, so even an allowed --apply ends REFUSED, exit 2.
+--print-cron only PRINTS two lines (the mkdir comment and the hourly crontab line, run under `timeout -k 10 600`, never --apply) and installs nothing.
+LIMIT: not run against the live KV, Dum-E, wo.py or the tower crontab (NOT CHECKED)."""
+import argparse
+import datetime
+import fcntl
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import exit_tick  # noqa: E402  (the one copy of open_regular and safe_line)
+from exit_tick import safe_line  # noqa: E402
+DUBAI = datetime.timezone(datetime.timedelta(hours=4))
+CRON_MINUTE = 14      # not the feed's 3,8,13,18,23,...; not 7, 11, 17, 20
+TOOL = "tools/exit_tick.py"
+SUMMARY = re.compile(r"^exit_tick tickets=(\d+|-) checked=(\d+|-) jobs=(\d+|-) written=(\d+|-) not_checked=(\d+|-)$")
+SUMMARY_MAX = 500
+LOG_TAIL_BYTES = 1 << 20      # the clean-run check reads at most this many bytes from the END of the log
+CLEAN_NEEDED = 3
+DEFAULT_TIMEOUT = 540         # inside the cron line's `timeout -k 10 600`
+CRON_TIMEOUT = "timeout -k 10 600"
+NO_COUNTS = ("-",) * 5
+
+
+def open_regular(path, flags):
+    """exit_tick.open_regular, but None (not an exception) unless it is a regular file: a FIFO, a symlink, a folder, a missing or unwritable path"""
+    try:
+        return exit_tick.open_regular(path, flags)
+    except OSError:
+        return None
+
+
+def clean_dry_runs(log_path):
+    """-> True when the last CLEAN_NEEDED lines of the log are all mode dry with rc 0. Only the last LOG_TAIL_BYTES are read. Anything unreadable or odd (a FIFO, a symlink, bad bytes, nested json) is not clean."""
+    fd = open_regular(log_path, os.O_RDONLY)
+    if fd is None:
+        return False
+    try:
+        size = os.fstat(fd).st_size
+        start = max(0, size - LOG_TAIL_BYTES)
+        os.lseek(fd, start, os.SEEK_SET)
+        data = b""
+        while len(data) < LOG_TAIL_BYTES:
+            chunk = os.read(fd, min(65536, LOG_TAIL_BYTES - len(data)))
+            if not chunk:
+                break
+            data += chunk
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    lines = data.decode("utf-8", "replace").split("\n")
+    if start > 0:
+        lines = lines[1:]      # the first line may be cut
+    lines = [x for x in lines if x.strip()]
+    if len(lines) < CLEAN_NEEDED:
+        return False
+    for ln in lines[-CLEAN_NEEDED:]:
+        try:
+            e = json.loads(ln)
+        except (ValueError, RecursionError):
+            return False
+        if not (isinstance(e, dict) and e.get("mode") == "dry" and type(e.get("rc")) is int and e["rc"] == 0):
+            return False
+    return True
+
+
+def append_log(log_path, entry):
+    """-> True only when the whole line was written; False for anything else (never swallowed: the caller says NOT CHECKED)"""
+    fd = open_regular(log_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+    if fd is None:
+        return False
+    try:
+        data = (json.dumps(entry, sort_keys=True) + "\n").encode("utf-8")
+        while data:
+            n = os.write(fd, data)
+            if not n or n < 0:
+                return False
+            data = data[n:]
+        return True
+    except (OSError, ValueError):
+        return False
+    finally:
+        os.close(fd)
+
+
+def build_command(python, apply, state_dir, tickets, facts):
+    cmd = [python, TOOL, "--tickets", tickets, "--facts", facts, "--done", os.path.join(state_dir, "exit-done.json")]
+    return cmd + ["--apply"] if apply else cmd
+
+
+def default_runner(python, checkout, timeout):
+    def run(cmd):
+        p = subprocess.run(cmd, cwd=checkout, capture_output=True, timeout=timeout)
+        return p.returncode, (p.stdout or b"").decode("utf-8", "replace")
+    return run
+
+
+def logs_dir(a):
+    return a.logs_dir or os.path.join(a.state_dir, "logs")
+
+
+def cron_lines(a):
+    lock = os.path.join(a.state_dir, "exit-tick.cron.lock")
+    tool = os.path.join(a.checkout or os.path.dirname(HERE), "tools", "exit_tick_run.py")
+    cmd = "%s %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.state_dir))
+    return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)),
+            "%d * * * * %s flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, CRON_TIMEOUT, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs_dir(a), "exit-tick.out")))]
+
+
+def main(argv=None, runner=None, now=None, out=print):
+    """a crash that is not a named case is NOT CHECKED, exit 2, with the run line: never a traceback"""
+    ctx = {}
+    raw, out = out, (lambda x: raw(safe_line(x)))
+    try:
+        return _main(argv, runner, now, out, ctx)
+    except Exception as e:      # noqa: BLE001
+        try:
+            out("NOT CHECKED: exit_tick did not run (%s)" % type(e).__name__)
+            line = "exit-tick-run %s tickets=- checked=- jobs=- written=- not_checked=- exit=2" % ctx.get("ts", "-")
+            out(line)
+            if ctx.get("log_p") and not append_log(ctx["log_p"], {"ts": ctx.get("ts", "-"), "mode": ctx.get("mode", "dry"), "rc": 2, "summary": line[:SUMMARY_MAX]}):
+                out("NOT CHECKED: run log %s not written" % ctx["log_p"])
+        except Exception:      # noqa: BLE001  (even the output failed: only the exit code is left)
+            pass
+        return 2
+
+
+def _main(argv, runner, now, out, ctx):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--state-dir", required=True)
+    ap.add_argument("--tickets", help="default DIR/exit-tickets.json")
+    ap.add_argument("--facts", help="default DIR/exit-facts.json")
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--print-cron", action="store_true")
+    ap.add_argument("--python", default=sys.executable or "python3")
+    ap.add_argument("--logs-dir")
+    ap.add_argument("--checkout")
+    ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return 2
+    # the tool runs with cwd = the checkout: a relative path would name another folder there, so each path is made absolute against THIS process's cwd first
+    a.state_dir = os.path.abspath(a.state_dir)
+    a.tickets = os.path.abspath(a.tickets) if a.tickets else a.tickets
+    a.facts = os.path.abspath(a.facts) if a.facts else a.facts
+    a.logs_dir = os.path.abspath(a.logs_dir) if a.logs_dir else a.logs_dir
+    if a.print_cron:
+        if a.apply:
+            out("REFUSED: --print-cron never takes --apply")
+            return 2
+        for ln in cron_lines(a):
+            out(ln)
+        return 0
+    sd = a.state_dir
+    if not os.path.isdir(sd):
+        out("REFUSED: --state-dir %s is not a folder" % sd)
+        return 2
+    stop, log_p = os.path.join(sd, "exit-tick.stop"), os.path.join(sd, "exit-tick-runs.jsonl")
+    mode = "apply" if a.apply else "dry"
+    ts = (now or (lambda: datetime.datetime.now(DUBAI)))().strftime("%Y-%m-%d %H:%M")
+    ctx.update(ts=ts, log_p=log_p, mode=mode)
+
+    def log(m, rc, summary):
+        if not append_log(log_p, {"ts": ts, "mode": m, "rc": rc, "summary": summary[:SUMMARY_MAX]}):
+            out("NOT CHECKED: run log %s not written" % log_p)
+            return False
+        return True
+    if os.path.lexists(stop):
+        line = "exit-tick-run stopped: %s is present, nothing run" % stop
+        out(line)
+        return 0 if log("stopped", 0, line) else 2
+    if a.apply and not clean_dry_runs(log_p):
+        out("REFUSED: --apply needs 3 clean dry runs in a row")
+        return 2
+    lock_fd = open_regular(os.path.join(sd, "exit-tick.lock"), os.O_RDWR | os.O_CREAT)
+    if lock_fd is None:
+        out("NOT CHECKED: exit_tick did not run (lock file cannot be opened)")
+        line = "exit-tick-run %s tickets=- checked=- jobs=- written=- not_checked=- exit=2" % ts
+        out(line)
+        log(mode, 2, line)
+        return 2
+    try:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            out("exit-tick-run busy: another run holds the lock, nothing done")
+            return 0
+        runner = runner or default_runner(a.python, a.checkout or os.path.dirname(HERE), a.timeout)
+        cmd = build_command(a.python, a.apply, sd, a.tickets or os.path.join(sd, "exit-tickets.json"), a.facts or os.path.join(sd, "exit-facts.json"))
+        try:
+            crc, text = runner(cmd)
+            err = None
+        except Exception as e:      # noqa: BLE001  (a crash or a timeout is NOT CHECKED, the lock is freed below)
+            crc, text, err = None, "", type(e).__name__
+        lines, counts = (text or "").splitlines(), None
+        for ln in lines:
+            m = SUMMARY.match(ln)
+            if m:
+                counts = m.groups()
+        if err is not None:
+            bad = err
+        elif type(crc) is not int or crc not in (0, 2):
+            bad = "rc %s" % (crc if type(crc) is int and abs(crc) < 10 ** 6 else "?")
+        elif counts is None:
+            bad = "no summary line"
+        else:
+            bad = None
+        if bad:
+            out("NOT CHECKED: exit_tick did not run (%s)" % bad)
+            counts, rc = ("-",) * 5, 2
+        else:
+            for ln in lines:
+                if ln.startswith(("REFUSED:", "NOT CHECKED:")):
+                    out(ln)
+            rc = crc
+        line = "exit-tick-run %s tickets=%s checked=%s jobs=%s written=%s not_checked=%s exit=%d" % ((ts,) + tuple(counts) + (rc,))
+        out(line)
+        if not log(mode, rc, line):
+            rc = 2
+        return rc
+    finally:
+        os.close(lock_fd)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
