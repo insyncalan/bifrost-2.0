@@ -137,7 +137,7 @@ class WithoutMap(unittest.TestCase):
 
 
 class Tick(unittest.TestCase):
-    ROWS = {"7": {"row": 7, "stage": 1, "stopped": {"at": 1, "reason": "r", "by": "x"}}}
+    ROWS = {"7": {"row": 7, "stage": 1, "stage_numbering": 2, "stopped": {"at": 1, "reason": "r", "by": "x"}}}
 
     def run_for(self, lead, owners):
         facts = {"7": {"claim": {"owners": owners}}}
@@ -159,7 +159,7 @@ class Tick(unittest.TestCase):
 
     def test_a_malformed_stop_is_entered_for_no_lead(self):
         for name, bad in self.BAD.items():
-            rows = {"7": {"row": 7, "stage": 1, "stopped": bad}}
+            rows = {"7": {"row": 7, "stage": 1, "stage_numbering": 2, "stopped": bad}}
             facts = {"7": {"claim": {"owners": ["B"]}}}
             for lead in ("A", "B"):
                 with mock.patch.object(reentry_tick.entry_check, "entry_check", return_value={"result": "pass", "failing": []}):

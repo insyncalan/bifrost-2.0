@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import reentry_tick  # noqa: E402
 
 PASS = {"result": "pass", "failing": []}
-ROWS = {"7": {"row": 7, "stage": 1, "stopped": {"at": 1, "reason": "r", "by": "x"}}}
+ROWS = {"7": {"row": 7, "stage": 1, "stage_numbering": 2, "stopped": {"at": 1, "reason": "r", "by": "x"}}}
 
 
 def run(rows, facts, lead="B"):
@@ -35,7 +35,7 @@ class Facts(unittest.TestCase):
 
 
 class Name(unittest.TestCase):
-    BADROWS = {"7": {"row": 7, "stage": 1, "stopped": {"at": "yesterday", "reason": "r", "by": "x"}}}
+    BADROWS = {"7": {"row": 7, "stage": 1, "stage_numbering": 2, "stopped": {"at": "yesterday", "reason": "r", "by": "x"}}}
 
     def test_a_stopped_ticket_with_a_malformed_stop_is_listed_with_its_owner_name(self):
         for lead in ("A", "B"):
