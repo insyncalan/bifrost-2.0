@@ -31,11 +31,11 @@ def code_part(line):
 
 def code_tokens(text):
     """every token but comments and layout, as (type name, text): a string literal, a number or a key shows up here"""
-    skip = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER}
+    layout = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER}
     toks = []
     try:
         for t in tokenize.generate_tokens(io.StringIO(text + "\n").readline):
-            if t.type not in skip:
+            if t.type not in layout:
                 toks.append((tokenize.tok_name[t.type], t.string))
     except tokenize.TokenError:          # a line that opens a bracket the next line closes: the tokens up to the end of the line are all there is
         pass
