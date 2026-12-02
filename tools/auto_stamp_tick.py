@@ -140,4 +140,5 @@ def main(argv=None, out=print):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("auto_stamp_tick", main, os.environ.get("BIFROST_HEARTBEATS")))

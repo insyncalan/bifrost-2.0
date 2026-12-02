@@ -8,6 +8,7 @@ import json
 import math
 import os
 import stat
+import sys
 import time
 
 RECIPIENTS = ("Jarvis", "Wanda")
@@ -205,14 +206,15 @@ def last(path, now=None):
 
 
 def _beat(path, job, result, clock):
-    """Best effort: a beat that cannot be written (no dir, a directory, read-only, disk full) never changes what the job returned or raised."""
+    """Best effort: a beat that cannot be written (no dir, a directory, read-only, disk full) never changes what the job returned or raised; it prints ONE NOT CHECKED line to stderr (never a traceback)."""
     if path:
         try:
             if os.path.exists(path) and not stat.S_ISREG(os.stat(path).st_mode):
+                print("NOT CHECKED: heartbeat of %s not written (%s is not a regular file)" % (job, path), file=sys.stderr)
                 return                      # a fifo or a device is never opened for a beat: open() would block the tick
             write(path, job, int(clock()), result)
-        except OSError:
-            pass
+        except OSError as e:
+            print("NOT CHECKED: heartbeat of %s not written (%s)" % (job, e.strerror or type(e).__name__), file=sys.stderr)
 
 
 def run(job, fn, path, clock=time.time):
