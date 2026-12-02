@@ -5,8 +5,9 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bifrost import notifier, ready_fix_live as live  # noqa: E402
-from test_ready_fix_live import Rig, UNFIXABLE, clean_env  # noqa: E402
+from test_ready_fix_live import GOOD, Rig, UNFIXABLE, clean_env  # noqa: E402
 
 DAY1 = 1_800_000_000                 # a Dubai day; 20:00 UTC is 00:00 Dubai
 MIDNIGHT = (DAY1 // 86400 + 1) * 86400 - 4 * 3600
@@ -60,6 +61,23 @@ class Escalate(Base):
         notifier.escalate_ready_fix(c2, 8, FAILED, MIDNIGHT, s2)
         self.assertEqual(len(s2.sent), 4)
 
+    def test_a_changed_body_with_the_same_codes_sends_once_a_day(self):
+        s = Sender()
+        t1, t2 = live.escalation_text(7, ["HOLD_TEXT"], "a" * 64), live.escalation_text(7, ["HOLD_TEXT"], "b" * 64)
+        self.assertNotEqual(t1, t2)
+        notifier.escalate_ready_fix(self.con, 7, t1, DAY1, s)
+        notifier.escalate_ready_fix(self.con, 7, t2, DAY1 + 60, s)             # one line added the same day: the same codes
+        self.assertEqual(s.sent, [("Jarvis", t1), ("Wanda", t1)])
+        notifier.escalate_ready_fix(self.con, 7, live.escalation_text(7, ["HOLD_TEXT", "RISK"], "b" * 64), DAY1 + 90, s)
+        self.assertEqual(len(s.sent), 4)                                        # another code list: 2 more
+        notifier.escalate_ready_fix(self.con, 7, t2, MIDNIGHT + 86400, s)
+        self.assertEqual(len(s.sent), 6)                                        # the next Dubai day: 2 more
+        p = Sender(fail=("Wanda",))
+        notifier.escalate_ready_fix(self.con, 8, t1, DAY1, p)
+        p.fail.clear()
+        r = notifier.escalate_ready_fix(self.con, 8, t2, DAY1 + 5, p)           # a pending recipient is still retried
+        self.assertEqual((r["status"], [to for to, _ in p.sent]), ("sent", ["Jarvis", "Wanda"]))
+
     def test_other_ticket_or_other_text_is_its_own_note(self):
         s = Sender()
         notifier.escalate_ready_fix(self.con, 7, FAILED, DAY1, s)
@@ -102,6 +120,21 @@ class Text(unittest.TestCase):
         t = live.escalation_text(7, ["SIZE", "HOLD_TEXT", "CASES_COUNT"], SHA)
         self.assertTrue(t.startswith("READY FIX NOT CHECKED: ticket 7: no valid size; the number of test cases is not allowed."), t)
         self.assertNotIn("FAILED", t)
+
+
+    def test_missing_risk_and_the_case_number_are_named(self):
+        no_risk = GOOD.replace("Risk: none\n", "")
+        r = Rig(no_risk)
+        calls = []
+        r.live.notify = lambda tk, text: (calls.append(text), {"status": "sent", "sent": [], "pending": []})[1]
+        with clean_env():
+            r.drive({"7": r.tk(no_risk, stamp="none")})
+        self.assertEqual(calls, ["READY FIX NOT CHECKED: ticket 7: no valid risk. Needs the owner to supply it."])
+        one = GOOD.replace("3. case 3 is true | test: tests/test_x.py::test_case_3", "3. case 3 is true")
+        two = one.replace("5. case 5 is true | test: tests/test_x.py::test_case_5", "5. case 5 is true")
+        self.assertEqual(live.escalation_text(7, ["CASE_TEST"], SHA, one), "READY FIX NOT CHECKED: ticket 7: no test name for case 3. Needs the owner to supply it.")
+        self.assertEqual(live.escalation_text(7, ["CASE_TEST"], SHA, two), "READY FIX NOT CHECKED: ticket 7: no test name for case 3; no test name for case 5. Needs the owner to supply it.")
+        self.assertEqual(live.escalation_text(7, ["CASE_TEST"], SHA), "READY FIX NOT CHECKED: ticket 7: no test name for a case. Needs the owner to supply it.")
 
 
 class Adapter(Base):

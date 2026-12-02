@@ -1,11 +1,14 @@
 """Row 1884, piece c: the live wiring of the ready fixer (ready_fix_live) with a fake Dum-E client and a fake guarded KV (create-once, compare-and-set on the revision)."""
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from bifrost import ready, ready_driver, ready_fix_live as live  # noqa: E402
+from bifrost import notifier, ready, ready_driver, ready_fix_live as live  # noqa: E402
 
 FX = Path(__file__).resolve().parent / "fixtures" / "ready"
 GOOD = (FX / "pass_ten.md").read_text()
@@ -421,6 +424,126 @@ class Resume(unittest.TestCase):
         with clean_env():
             r.drive({"7": r.tk(GOOD, stamp="stale")})
         self.assertEqual((r.items.b.d["7"][0]["ready_hash"], len(r.sent), r.dume.calls), ("old", 1, []))
+
+
+DAY = 1_800_000_000
+
+
+class Outbox:
+    """A temporary notifier outbox and a sender that can fail for chosen recipients; note(ticket, text) is what Live.notify takes."""
+
+    def __init__(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.con = notifier.open_outbox(os.path.join(self.d.name, "n.db"))
+        self.sent, self.fail = [], set()
+
+    def sender(self, to, text, key):
+        if to in self.fail:
+            raise RuntimeError("down")
+        self.sent.append(to)
+
+    def note(self, ticket, text):
+        return notifier.escalate_ready_fix(self.con, ticket, text, DAY, self.sender)
+
+    def close(self):
+        self.con.close()
+        self.d.cleanup()
+
+
+def board_ticket(r, body, stamp="none"):
+    t = r.tk(body, stamp=stamp)
+    t["lint"]["pass"] = False
+    return t
+
+
+class Held(unittest.TestCase):
+    def test_a_held_ticket_retries_the_note_and_the_restamp_with_no_second_job(self):
+        ob = Outbox()
+        self.addCleanup(ob.close)
+        r = Rig(UNFIXABLE)
+        r.live.notify = ob.note
+        ob.fail.add("Wanda")
+        with clean_env():
+            r.drive({"7": r.tk(UNFIXABLE, stamp="none")})
+        self.assertEqual((ob.sent, len(r.sent)), (["Jarvis"], 1))          # sweep 1: the second note failed, the one job went out
+        ob.fail.clear()
+        with clean_env():
+            rep = r.drive({"7": r.tk(UNFIXABLE, stamp="none")}, open_jobs={"7"})
+        self.assertEqual(ob.sent, ["Jarvis", "Wanda"])                      # the pending recipient got it, the first was not sent twice
+        self.assertEqual((len(r.sent), rep["jobs"], rep["held"]), (1, [], ["7"]))
+        r2 = Rig(BROKEN)
+        r2.items.guard.refuse = lambda key, mode: True                      # the body is written, the restamp is refused
+        with clean_env():
+            r2.drive({"7": r2.tk(BROKEN, stamp="none")})
+        r2.items.guard.refuse = None
+        fixed, n_calls, n_sent = r2.dume.live, len(r2.dume.calls), len(r2.sent)
+        with clean_env():
+            rep = r2.drive({"7": r2.tk(fixed, stamp="stale")}, open_jobs={"7"})
+        self.assertEqual(r2.items.b.d["7"][0]["ready_hash"], ready.five_items_hash(fixed))
+        self.assertEqual((len(r2.dume.calls), len(r2.sent), rep["held"]), (n_calls, n_sent, ["7"]))
+        for t in ({"lint": {"pass": False, "codes": [], "stamp": "current"}}, {"lead": None}):       # only BOARD_LINT, or no lead: the fixer is not called
+            r3 = Rig(GOOD)
+            tk = r3.tk(GOOD, stamp="current" if "lint" in t else "none", stored=ready.five_items_hash(GOOD))
+            tk.update(t)
+            calls = []
+            r3.live.fix = lambda *a: calls.append(a)
+            with clean_env():
+                ready_driver.drive({"7": tk}, now=10, live=True, send=r3.sent.append, move=r3.moved.append, fix=r3.live.fix, open_jobs={"7"})
+            self.assertEqual((calls, r3.sent), ([], []))
+        r4 = Rig(BROKEN)
+        r4.live.fix = lambda *a: calls.append(a)
+        calls.clear()
+        ready_driver.drive({"7": r4.tk(BROKEN, stamp="none")}, now=10, live=False, fix=r4.live.fix, open_jobs={"7"})
+        self.assertEqual(calls, [])                                         # shadow: 0 fix calls
+
+
+class Board(unittest.TestCase):
+    def test_an_unfixable_board_lint_ticket_still_gets_its_lead_job(self):
+        for with_note in (False, True):
+            ob = Outbox()
+            self.addCleanup(ob.close)
+            r = Rig(UNFIXABLE)
+            if with_note:
+                r.live.notify = ob.note
+            with clean_env():
+                r.drive({"7": board_ticket(r, UNFIXABLE)})
+            self.assertEqual(len(r.sent), 1, with_note)
+            self.assertIn("BOARD_LINT", r.sent[0]["reasons"])
+            self.assertEqual(ob.sent, ["Jarvis", "Wanda"] if with_note else [])
+            with clean_env():
+                r.drive({"7": board_ticket(r, UNFIXABLE)})                   # a later sweep, no open job: the job is kept
+            self.assertEqual(len(r.sent), 2, with_note)
+            with clean_env():
+                r.drive({"7": board_ticket(r, UNFIXABLE)}, open_jobs={"7"})  # an open job: no second one
+            self.assertEqual(len(r.sent), 2, with_note)
+        r = Rig(BROKEN)
+        with clean_env():
+            rep = r.drive({"7": board_ticket(r, BROKEN)})
+        self.assertEqual((rep["fixes"][0]["outcome"], r.sent), ("fixed", []))   # fixed or restamped removes the job as before
+
+
+class Invented(unittest.TestCase):
+    def _run(self, body, fake):
+        r = Rig(body)
+        notes = []
+        r.live.notify = lambda tk, text: (notes.append(text), {"status": "sent", "sent": [], "pending": []})[1]
+        with clean_env(), mock.patch.object(live.ready_fixer, "deterministic_fixer", fake):
+            rep = r.drive({"7": r.tk(body, stamp="none")})
+        self.assertEqual((r.dume.calls, r.items.b.d["7"][0]["ready_hash"], len(notes), rep["fixes"][0]["tries"]), ([], "old", 1, 3))
+
+    def test_made_up_facts_and_outside_changes_are_never_written(self):
+        from bifrost import ready_fixer
+        no_size = GOOD.replace("Size: M\n", "")
+        self._run(no_size, lambda t, b, reasons=None: b.replace("## Five items\n", "## Five items\nSize: M\n"))
+        self._run(BROKEN, lambda t, b, reasons=None: ready_fixer.deterministic_fixer(t, b).replace("tests/test_x.py::test_case_1\n", "tests/test_x.py::test_other\n"))
+        self._run(BROKEN, lambda t, b, reasons=None: ready_fixer.deterministic_fixer(t, b).replace("in: the box", "in: the whole world"))
+
+
+class Imports(unittest.TestCase):
+    def test_the_escalate_tests_import_without_pythonpath(self):
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        r = subprocess.run([sys.executable, "-W", "ignore", "-m", "unittest", "tests/test_ready_fix_escalate.py"], cwd=str(Path(__file__).resolve().parent.parent), env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
 
 
 if __name__ == "__main__":

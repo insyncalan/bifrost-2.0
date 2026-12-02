@@ -6,7 +6,7 @@ A fact that was not gathered (no body, no verdict, no lead, a failing write) is 
 
 tickets: {ticket: {"stage": int, "body": str|None, "lead": str|None, "lint": {"pass": bool, "codes": [..], "stamp": "current"|"stale"|"none"}|None, "stored_hash": str|None, "created": int}}
 LIVE FIX (row 1884 piece c): with live=True and fix=<callable> (ready_fix_live.Live.fix) and the kill switch on (ready_fix_live.live_enabled(), default ON), a failing ticket at stage 0-1 whose reasons the template can repair (READY_LINT, STAMP_STALE, STAMP_NONE, HASH_DIFFERS) goes to fix(ticket, t, job, send) BEFORE its job is sent:
-a fix that wrote, restamped or escalated it (or already escalated it) takes the job away; any other answer, a raise, or no fix / the switch off leaves the one job to the lead exactly as before. live=False never calls fix. The report adds "fixes": [{ticket, outcome, state, tries, notes}].
+a fix that wrote or restamped it takes the job away; one that escalated it (or already escalated it) does too, unless the ticket also fails the BOARD_LINT (the template cannot repair that: the lead keeps the job); any other answer, a raise, or no fix / the switch off leaves the one job to the lead exactly as before. live=False never calls fix. A held ticket (an open job already) is still sent to fix, when it has a lead and a repairable reason, so a failed note or restamp is retried; its fix gets a send that does nothing (no second job) and the ticket stays in held. The report adds "fixes": [{ticket, outcome, state, tries, notes}].
 
 -> {"shadow", "writes", "jobs": [{ticket, lead, kind, reasons, codes}], "moves": [ticket], "held": [ticket], "later": [ticket], "not_checked": [{ticket, why}]}"""
 from . import ready
@@ -49,6 +49,7 @@ def drive(tickets, now, live=False, send=None, move=None, open_jobs=(), fix=None
     """One sweep at `now`. live must be exactly True to write: send(job) for each job, move(ticket) for each move; a live run with no writers is refused. open_jobs: tickets that already hold an unanswered job (no second one)."""
     if live is True and not (callable(send) and callable(move)):
         raise DriverError("live needs both writers (send, move)")
+    held_jobs = []
     rep = {"shadow": live is not True, "writes": 0, "jobs": [], "moves": [], "held": [], "later": [], "not_checked": [], "fixes": []}
     for tk in sorted(tickets, key=str):
         t = tickets[tk]
@@ -66,6 +67,8 @@ def drive(tickets, now, live=False, send=None, move=None, open_jobs=(), fix=None
                 rep["moves"].append(tk)
         elif tk in open_jobs:
             rep["held"].append(tk)
+            if isinstance(t.get("lead"), str) and t["lead"].strip():
+                held_jobs.append({"ticket": tk, "lead": t["lead"], "kind": KIND, "reasons": reasons, "codes": codes})
         elif not (isinstance(t.get("lead"), str) and t["lead"].strip()):
             rep["not_checked"].append({"ticket": tk, "why": "no lead named, the job has nobody to go to"})
         else:
@@ -73,21 +76,24 @@ def drive(tickets, now, live=False, send=None, move=None, open_jobs=(), fix=None
     if live is True and callable(fix):
         from . import ready_fix_live      # lazy: ready_fix_live imports this module
         if ready_fix_live.live_enabled(config=fix_config):
-            for job in list(rep["jobs"]):
+            for job, kept in [(j, False) for j in rep["jobs"]] + [(j, True) for j in held_jobs]:
                 if not any(r in ready_fix_live.FIXABLE for r in job["reasons"]):
                     continue
                 try:
-                    r = fix(job["ticket"], tickets[job["ticket"]], job, send)
+                    r = fix(job["ticket"], tickets[job["ticket"]], job, (lambda _j: None) if kept else send)
                 except Exception as e:
                     rep["not_checked"].append({"ticket": job["ticket"], "why": "the fix layer failed, the job goes out: %s: %s" % (type(e).__name__, e)})
                     continue
                 if not isinstance(r, dict):
                     continue
                 rep["fixes"].append({"ticket": job["ticket"], "outcome": r.get("outcome"), "state": r.get("state"), "tries": r.get("tries"), "notes": r.get("notes", [])})
-                if r.get("outcome") in ("fixed", "restamped", "escalated", "held"):
+                out = r.get("outcome")
+                if out in ("fixed", "restamped", "escalated"):
+                    rep["writes"] += 1
+                if kept:
+                    continue
+                if out in ("fixed", "restamped") or (out in ("escalated", "held") and "BOARD_LINT" not in job["reasons"]):
                     rep["jobs"].remove(job)
-                    if r["outcome"] != "held":
-                        rep["writes"] += 1
     if live is True:
         for job in list(rep["jobs"]):
             try:

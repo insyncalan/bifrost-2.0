@@ -3,13 +3,14 @@ Pure: no file, no network, no store, no clock (now is handed in and only echoed)
 The fixer is never trusted: its claim of success is not read. Only `lint` (run here on the new body) decides, and a body that drops a numbered point, an AP line, a DoD line or a test statement of the old body is invalid.
 A fact that is wrong or missing (a type, a lint that raises, a keep that raises) is NOT CHECKED: the result says so, nothing is fixed, nothing raises.
 
-fix_ticket(ticket, body, *, fixer, lint, write_body, keep, restamp, escalate, stage=None, stamp_state=None, state=None, now=None, max_retries=2)
+fix_ticket(ticket, body, *, fixer, lint, write_body, keep, restamp, escalate, stage=None, stamp_state=None, state=None, now=None, max_retries=2, guard=None)
   stage        0 or 1 (a whole number, not a bool): the fixer works at stage 0-1 only; any other value is NOT CHECKED, nothing is called
   ticket       str (not empty) or int
   body         str, the body as read; its sha256 is the compare-and-set token
   fixer(ticket, body, reasons) -> new body (str); anything else, or a raise, is a failed try
   lint(body) -> (ok, ..., codes): the first item is the verdict, the last the failing codes (ready.ready_lint fits, so does a 2-tuple)
   write_body(ticket, new_body, expected_sha=sha_of_old) -> True when written; False or StaleBody = REFUSED (nothing written, no retry, the ticket is read again next sweep)
+  guard(old_body, new_body) -> list of problems, [] = ok; None = no check. Any problem (or a raise) is a failed try. ready_fix.invented is the guard Live.fix passes (Q5: not on by default)
   keep(ticket, old_body, old_sha, new_sha=None, try_no=None): history in the KV; called with the OLD sha before the fixer (the original, no new_sha, no try_no) and again, per write, just before write_body with the new body's sha and the try number (1 = first try, 2 and 3 = the retries), so the stored row is (ticket, old sha, old body, new sha, try number, time)
   restamp(ticket, five_items_hash): called once, only on a lint-clean body
   escalate(ticket, reasons, tries, last_body_sha): called once per body sha
@@ -20,7 +21,7 @@ fix_ticket(ticket, body, *, fixer, lint, write_body, keep, restamp, escalate, st
 import hashlib
 import re
 
-from . import ready
+from . import ready, ready_fixer
 
 STATES = ("untouched", "fixed", "restamped", "escalated", "not_checked", "refused")
 STAGES = (0, 1)
@@ -59,6 +60,45 @@ def dropped(old, new):
     return out
 
 
+_TEST_NAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)", re.I)
+
+
+def _field_values(lines, key):
+    out = set()
+    for ln in lines:
+        m = None if ready_fixer.NUMBERED.match(ln) else ready_fixer.FIELD_LOOSE.match(" ".join(ln.split()))
+        if m and m.group(1).lower() == key:
+            out.add(m.group(3).strip(" *_`").rstrip(".,;").strip().casefold())
+    return out
+
+
+def invented(old, new):
+    """The guard Live.fix passes as `guard`: -> the problems of a new body, [] when it only repairs format. Only the lines of the Five items section (from its heading, past a cut-short Test cases heading) may change, plus one blank line before the heading; a Size or Risk value and a test name of the new section must stand in the old section (letter case aside), so nothing a fixer made up is written."""
+    doc = ready_fixer._Doc(old)
+    h = ready_fixer._find_heading(doc)
+    if h is None:
+        return ["no Five items heading to repair"]
+    end = ready_fixer._section_end(doc, h)
+    if end < len(doc.lines) and ready_fixer.TEST_HEAD_LOOSE.match(doc.sq(end)) and ready.HEAD.match(doc.raw(end)):
+        end = ready_fixer._section_end(doc, end)
+    o, n = [x.rstrip("\r") for x in doc.lines], [x.rstrip("\r") for x in new.split("\n")]
+    pre, post = o[:h], o[end:]
+    if n[:h + 1] == pre + [""] and pre and pre[-1].strip():
+        mid = n[h + 1:len(n) - len(post)]
+    elif n[:h] == pre:
+        mid = n[h:len(n) - len(post)]
+    else:
+        return ["a line before the section changed"]
+    if len(n) < len(pre) + len(post) or (post and n[len(n) - len(post):] != post):
+        return ["a line after the section changed"]
+    bad = []
+    for key in ("size", "risk"):
+        new_v, old_v = _field_values(mid, key), _field_values(o[h:end], key)
+        bad += ["%s %r is not in the old body" % (key, v) for v in sorted(new_v - old_v)]
+    bad += ["test name %s is not in the old body" % t for t in _TEST_NAME.findall("\n".join(mid)) if t not in old]
+    return bad
+
+
 def _ticket_ok(t):
     return (isinstance(t, str) and bool(t.strip())) or (isinstance(t, int) and not isinstance(t, bool))
 
@@ -75,7 +115,7 @@ def _hash(body):
     return ready.five_items_hash(body) or sha_of(body)
 
 
-def fix_ticket(ticket, body, *, fixer, lint, write_body, keep, restamp, escalate, stage=None, stamp_state=None, state=None, now=None, max_retries=2):
+def fix_ticket(ticket, body, *, fixer, lint, write_body, keep, restamp, escalate, stage=None, stamp_state=None, state=None, now=None, max_retries=2, guard=None):
     res = {"ticket": ticket, "state": "not_checked", "tries": 0, "reasons": [], "wrote": False, "restamped": False, "escalated": False, "notes": [], "store": {}, "at": now}
 
     def end(st, note=None):
@@ -143,6 +183,14 @@ def fix_ticket(ticket, body, *, fixer, lint, write_body, keep, restamp, escalate
         if lost:
             res["notes"].append("try %d: the fixer dropped %d point(s): %s" % (n + 1, len(lost), lost[0][:60]))
             continue
+        if guard is not None:                   # an optional check that the new body only repairs format (invented)
+            try:
+                why = guard(body, new)
+            except Exception as e:
+                why = ["the guard did not run: %s" % type(e).__name__]
+            if why:
+                res["notes"].append("try %d: the new body is not a format repair: %s" % (n + 1, why[0][:80]))
+                continue
         try:
             nok, ncodes = _verdict(lint, new)   # the lint decides, never the fixer
         except Exception as e:

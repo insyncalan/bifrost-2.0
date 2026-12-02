@@ -7,6 +7,7 @@ LIMIT: if the ledger is down for both the status UPDATE and the sent-marker row 
 import datetime
 import hashlib
 import json
+import re
 from zoneinfo import ZoneInfo
 
 from . import db, ledger
@@ -134,11 +135,14 @@ def notify(con, flag, now, sender, deadline=None, key=None):
     return {"status": "failed", "escalated": done, "escalation_failed": bad}
 
 
+_SHA_TAIL = re.compile(r" Original body kept \(sha [0-9a-f]{8}\)\.$")
+
+
 def escalate_ready_fix(con, ticket, text, now, sender, key=None):
-    """Row 1884 AP7: the same text to EACH of ESCALATE_TO, once per (ticket, key, Dubai day) and recipient; key defaults to a hash of the text. A sent row is a duplicate (no resend); a failed send leaves its row pending and the next call tries only that recipient again.
+    """Row 1884 AP7: the same text to EACH of ESCALATE_TO, once per (ticket, key, Dubai day) and recipient; key defaults to a hash of the text without its body sha, so one ticket, one code list and one day send once. A sent row is a duplicate (no resend); a failed send leaves its row pending and the next call tries only that recipient again.
     -> {status: sent|duplicate|failed, sent: [to ...], pending: [to ...]}; sent = every recipient has the note (now or before), 'duplicate' = nothing went out this call, 'failed' = at least one recipient is still pending. A ledger error counts as pending and sends nothing."""
     day = _day(now)
-    k = key or hashlib.sha256(str(text).encode()).hexdigest()[:12]
+    k = key or hashlib.sha256(_SHA_TAIL.sub(".", str(text)).encode()).hexdigest()[:12]      # the body sha of the FAILED text is left out: a changed body with the same codes is the same note
     done, bad, went = [], [], 0
     for to in ESCALATE_TO:
         ekey = f"READYFIX:{ticket}:{to}:{k}:{day}"

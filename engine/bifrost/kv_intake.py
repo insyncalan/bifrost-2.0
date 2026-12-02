@@ -1,0 +1,137 @@
+"""kv_intake (row 1918): the KV row of a NEW plan-repo ticket, from the Collector's TICKET_CREATED event (GitHub evidence), stage 0 Backlog, created ONLY through guard.write(mode="create").
+Pure plan + one guarded create; the readers (events.list, issue.get) and the bucket are injected. No sqlite, no second store, no GitHub write.
+The row: {stage: 0, title, src, by, ts}. NOT set by this tool, ever: owner (NOT CHECKED, the lead sets it), stage_numbering (ruling Q8), release, pr, hold, ready_hash.
+The key is the plan issue number as text. A key that is already there (any stage, any value) is never written: it is counted as exists. A read or a write that fails is NOT CHECKED for that ticket, never a traceback, never 'nothing new'.
+NOT CHECKED here: the real issue.get reply (the title is read from _data[N].title or rows[].title, the shapes the other issue.get readers use), the live bucket, the real events.list reply."""
+import re
+from datetime import datetime
+
+BY = "feed-intake"
+CMD = "feed-intake"
+PLAN_REPO = "insyncalan/clark-plan"
+READ_OPS = ("events.list", "issue.get")      # the only Dum-E ops this run may send (GET-only)
+OK = ("done", "noop")
+MAX_TICKET_DIGITS = 9
+MAX_TITLE = 1000
+FIRST_N = 10      # how many ticket numbers the shadow line names
+
+def ticket_of(ev):
+    """PURE. The plan issue number text of an event, or None: only a text of ASCII digits without a leading zero, up to 9 digits (int, bool, float, list, None, huge numbers are not tickets)."""
+    t = ev.get("ticket") if isinstance(ev, dict) else None
+    if isinstance(t, str) and t.isascii() and t.isdigit() and not t.startswith("0") and len(t) <= MAX_TICKET_DIGITS:
+        return t
+    return None
+
+def check_event(ev, plan_repo=PLAN_REPO):
+    """PURE. (ticket, None) for a usable TICKET_CREATED event, else (None, reason text). Reasons: no ticket / not text digits, a pull request or another repo in the evidence, no actor, no readable time."""
+    if not isinstance(ev, dict):
+        return None, "the event is not an object"
+    t = ticket_of(ev)
+    if t is None:
+        return None, "the event has no ticket number as text digits (%s)" % type(ev.get("ticket")).__name__
+    ev_url = ev.get("evidence")
+    if ev_url is not None:
+        if not isinstance(ev_url, str):
+            return None, "the evidence is not text"
+        if "/pull/" in ev_url:
+            return None, "the evidence is a pull request, not a plan issue"
+        m = re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/(\d+)$", ev_url)
+        if m is None or m.group(1) != plan_repo or m.group(2) != t:
+            return None, "the evidence is not the plan issue %s of %s" % (t, plan_repo)
+    if not isinstance(ev.get("actor"), str) or not ev["actor"].strip():
+        return None, "the event has no actor"
+    when = ev.get("time")
+    if not isinstance(when, str) or not when.strip():
+        return None, "the event has no time"
+    try:
+        datetime.fromisoformat(when)
+    except ValueError:
+        return None, "the event time is not readable"
+    return t, None
+
+def title_of(res, ticket):
+    """PURE. The title text inside an issue.get reply (_data[N].title or rows[].title, at the top or under detail), or None. A document that names another issue number is not read."""
+    if not isinstance(res, dict) or res.get("status") not in OK:
+        return None
+    for box in (res, res.get("detail") if isinstance(res.get("detail"), dict) else None):
+        if not isinstance(box, dict):
+            continue
+        data = box.get("_data")
+        d = data.get(str(ticket)) if isinstance(data, dict) else None
+        if isinstance(d, dict) and _num_ok(d.get("number"), ticket) and _title_ok(d.get("title")):
+            return d["title"].strip()
+        rows = box.get("rows")
+        for r in rows if isinstance(rows, list) else ():
+            if isinstance(r, dict) and str(r.get("row")) == str(ticket) and _title_ok(r.get("title")):
+                return r["title"].strip()
+    return None
+
+def _num_ok(n, ticket):
+    return n is None or (type(n) is int and str(n) == str(ticket))
+
+def _title_ok(t):
+    return isinstance(t, str) and bool(t.strip()) and len(t) <= MAX_TITLE
+
+def new_row(ev, title):
+    """PURE. The stage 0 row of a new ticket: stage, title, src (the evidence link, else the event id), by, ts (the event time). Nothing else."""
+    src = ev.get("evidence") if isinstance(ev.get("evidence"), str) else ev.get("event_id")
+    return {"stage": 0, "title": title, "src": src if isinstance(src, str) else "github:issue:%s:opened" % ev.get("ticket"), "by": BY, "ts": ev["time"]}
+
+def intake_event(work, unread, ev, out, plan_repo=PLAN_REPO):
+    """PURE. One TICKET_CREATED event over `work` ({ticket: row}); updates out = {creates: [(ticket, ev)], exists: [ticket], not_checked: [text], seen_new: set}. Never raises."""
+    t, why = check_event(ev, plan_repo)
+    if t is None:
+        tn = ev.get("ticket") if isinstance(ev, dict) else None
+        out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (tn if isinstance(tn, (str, int)) and not isinstance(tn, bool) and len(str(tn)) < 40 else "?", why))
+        return
+    if t in unread:
+        out["not_checked"].append("NOT CHECKED: ticket %s: its KV row could not be read, no create" % t)
+        out["unread_hit"] = True
+        return
+    if t in work:
+        if t not in out["exists"] and t not in out["seen_new"]:
+            out["exists"].append(t)
+        return
+    work[t] = {"stage": 0}      # a second event of the same ticket in this run is not created again
+    out["seen_new"].add(t)
+    out["creates"].append((t, ev))
+
+def create_row(kvl, ticket, row, reason):
+    """I/O. The one write: kvl.guard.write(..., mode="create"). -> ("created", rev) or ("exists", None) (the key is there when the write is made: never overwritten) or ("not_checked", text). Never raises."""
+    try:
+        rev = kvl._run(kvl.guard.write(kvl.b, str(ticket), row, by=BY, cmd=CMD, mode="create", reason=reason, log_path=kvl.log_path))
+        return "created", rev
+    except Exception as e:      # noqa: BLE001  (a lost race, a refusal, a failed write: decided below, never a traceback)
+        err = type(e).__name__
+    try:
+        got = kvl.get(ticket)
+    except Exception:      # noqa: BLE001
+        return "not_checked", "the create raised %s and the key could not be read again" % err
+    if got is not None:
+        return "exists", None
+    return "not_checked", "the create raised %s, nothing written" % err
+
+def apply_creates(kvl, creates, get_title, plan_repo=PLAN_REPO):
+    """I/O. For each planned (ticket, event): one issue.get for the title (get_title(ticket) -> reply, may raise), then the guarded create. One bad ticket is listed, the next is still done.
+    -> {created: [(ticket, rev)], exists: [ticket], not_checked: [text], transient: bool} (transient = a read or write failed: the caller keeps its poll state so the event is read again)."""
+    res = {"created": [], "exists": [], "not_checked": [], "transient": False}
+    for t, ev in creates:
+        try:
+            title = title_of(get_title(t), t)
+        except Exception as e:      # noqa: BLE001
+            res["not_checked"].append("NOT CHECKED: ticket %s: issue.get raised %s" % (t, type(e).__name__))
+            res["transient"] = True
+            continue
+        if title is None:
+            res["not_checked"].append("NOT CHECKED: ticket %s: issue.get gave no title" % t)
+            res["transient"] = True
+            continue
+        state, info = create_row(kvl, t, new_row(ev, title), "new plan ticket %s (GitHub issue opened)" % t)
+        if state == "created":
+            res["created"].append((t, info))
+        elif state == "exists":
+            res["exists"].append(t)
+        else:
+            res["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, info))
+            res["transient"] = True
+    return res

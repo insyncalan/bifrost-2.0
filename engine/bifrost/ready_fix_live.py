@@ -28,6 +28,7 @@ The restamp writes the KV row field ready_hash (guarded, compare-and-set on the 
 Who calls it: nothing in this repo runs ready_driver.drive (the sweep runner only reports rungs; the writer of the job lives on the tower). Documented call: ready_driver.drive(tickets, now, live=True, send=send, move=move, open_jobs=open_jobs, fix=Live(...).fix)."""
 import hashlib
 import os
+import re
 
 from . import kv_ledger, poller, ready, ready_fix, ready_fixer, ready_driver
 
@@ -38,16 +39,29 @@ OP = "issue.body.edit"
 FIXABLE = ("READY_LINT", "STAMP_STALE", "STAMP_NONE", "HASH_DIFFERS")
 DUME_OK = ("done", "noop")
 # AP7 texts (approved wording of the row). A code that names a fact only the ticket owner can supply (no size, a case without a test name, a wrong number of cases) gives the NOT CHECKED text; every other code gives the FAILED text.
-MISSING_FACT = {"SIZE": "no valid size", "CASE_TEST": "no test name for a case", "CASES_COUNT": "the number of test cases is not allowed"}
+MISSING_FACT = {"SIZE": "no valid size", "RISK": "no valid risk", "CASE_TEST": "no test name for a case", "CASES_COUNT": "the number of test cases is not allowed"}
 FAILED_TEXT = ("READY FIX FAILED: ticket %s body still fails the Ready template after 1 try and 2 retries. Failing codes: %s. "
                "The body was left as the last lint-clean version (or unchanged). Nothing was invented. The ticket needs a human edit; it stays in Backlog. Original body kept (sha %s).")
 UNCHECKED_TEXT = "READY FIX NOT CHECKED: ticket %s: %s. Needs the owner to supply it."
 
 
-def escalation_text(ticket, codes, last_body_sha):
-    """The one note text: NOT CHECKED when any code is in MISSING_FACT (the facts are named, in code order), else FAILED with the codes joined by a comma; sha = the first 8 characters of the body sha."""
+def unnamed_cases(body):
+    """The numbers of the test cases of the body that have no test name, in order (the number each case line starts with)."""
+    lines = ready.section_lines(body) or []
+    start = next((i for i, ln in enumerate(lines) if re.match(r"^[#*_\s]*test cases", ln, re.I)), len(lines))
+    cases = [m for m in map(re.compile(r"^(\d+)[.)]\s+(.*\S)$").match, lines[start:]) if m]
+    return [m.group(1) for m in cases if not ready.NAMED.search(m.group(2))]
+
+
+def escalation_text(ticket, codes, last_body_sha, body=None):
+    """The one note text: NOT CHECKED when any code is in MISSING_FACT (the facts are named, in code order), else FAILED with the codes joined by a comma; sha = the first 8 characters of the body sha. With the body, CASE_TEST names each case without a test name by its number."""
     codes = [str(c) for c in codes]
-    miss = [MISSING_FACT[c] for c in codes if c in MISSING_FACT]
+    miss = []
+    for c in codes:
+        if c == "CASE_TEST" and isinstance(body, str) and unnamed_cases(body):
+            miss += ["no test name for case %s" % n for n in unnamed_cases(body)]
+        elif c in MISSING_FACT:
+            miss.append(MISSING_FACT[c])
     if miss:
         return UNCHECKED_TEXT % (ticket, "; ".join(miss))
     return FAILED_TEXT % (ticket, ", ".join(codes), str(last_body_sha)[:8])
@@ -196,10 +210,10 @@ class Adapters:
         except Exception:
             return False
 
-    def escalate_note(self, ticket, reasons, last_body_sha, notify):
+    def escalate_note(self, ticket, reasons, last_body_sha, notify, body=None):
         """AP7: notify(ticket, text) -> the dict of notifier.escalate_ready_fix (the caller binds con, sender and now). True only when no recipient is pending and the status is sent or duplicate; anything else, or a raise, is False (the escalation is tried again next sweep)."""
         try:
-            r = notify(ticket, escalation_text(ticket, reasons, last_body_sha))
+            r = notify(ticket, escalation_text(ticket, reasons, last_body_sha, body))
             return isinstance(r, dict) and r.get("status") in ("sent", "duplicate") and not r.get("pending")
         except Exception:
             return False
@@ -245,14 +259,16 @@ class Live:
                 out["notes"].append("lint clean and stamp current: nothing for the fixer")
                 return out
             if callable(self.notify):
-                esc = lambda tk, reasons, tries, s: ad.escalate_note(tk, reasons, s, self.notify)
+                esc = lambda tk, reasons, tries, s: ad.escalate_note(tk, reasons, s, self.notify, body)
+            elif "BOARD_LINT" in job.get("reasons", []):
+                esc = lambda tk, reasons, tries, s: True      # the driver keeps and sends the lead job, which names BOARD_LINT: no second one here
             else:
                 esc = lambda tk, reasons, tries, s: ad.escalate(tk, lead, reasons, send, "ready fix failed after %d tries, body sha %s" % (tries, s[:8]))
             st0 = dict(self.state.get(ticket) or {})
             res = ready_fix.fix_ticket(ticket, body, fixer=ready_fixer.deterministic_fixer, lint=ready.ready_lint,
                                        write_body=ad.write_body, keep=ad.keep, restamp=ad.restamp,
                                        escalate=esc,
-                                       stage=stage, stamp_state=stamp, state=st0, now=ad._at())
+                                       stage=stage, stamp_state=stamp, state=st0, now=ad._at(), guard=ready_fix.invented)
             self.state[ticket] = res["store"]
             out.update(state=res["state"], tries=res["tries"], notes=res["notes"])
             if res["state"] in ("fixed", "restamped"):
