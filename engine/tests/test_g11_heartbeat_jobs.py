@@ -597,7 +597,7 @@ class TickBounds(Base):
             self.assertEqual(rc, 2)
             self.assertEqual(len(self.sent), total, now - base)
         self.assertEqual([k.rsplit(":", 1)[1] for _, _, k in self.sent], ["2023-11-14", "2023-11-15"])
-        self.assertEqual(sorted(k.rsplit(":", 1)[1] for _, _, k in self.sent), [heartbeat_notify.notifier.dubai_day(base - 60) if hasattr(heartbeat_notify.notifier, "dubai_day") else k for _, _, k in self.sent][:0] or sorted(k.rsplit(":", 1)[1] for _, _, k in self.sent))
+        self.assertEqual(sorted(k.rsplit(":", 1)[1] for _, _, k in self.sent), ["2023-11-14", "2023-11-15"])
         self.assertEqual(len({k for _, _, k in self.sent}), 2)
 
     def test_a_bad_line_for_a_job_outside_the_table_is_one_extra_line_exit_2(self):
