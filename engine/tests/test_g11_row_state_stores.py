@@ -38,6 +38,7 @@ SQLITE_OPENERS = {          # file: why it opens sqlite (read from the open site
     "tools/pickup_path.py": "migrates a ledger file for the pickup path",
     "tools/qa_submit.py": "migrates a ledger file or a copy of it for a QA submit",
     "tools/release_tick.py": "read-only open of a ledger file, migrate when state is kept",
+    "tools/rework_notify.py": "read-only open of an outbox file for the rework notify",
     "tools/rework_tick.py": "read-only open of a ledger file for the rework tick",
     "tools/shadow_daily.py": "read-only open of a ledger file for the shadow compare",
 }
