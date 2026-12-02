@@ -1,5 +1,5 @@
 """Row 1977 (V1 gap P-jobs-c3, part without intervals): sweep_tick, board_tick, ready_fix_tick and auto_stamp_tick write ONE heartbeat per run (result ok or fail only).
-The JOBS entries (AP3) wait for the cron intervals from Jarvis: no entry is guessed here.
+The JOBS entries (AP3) carry the intervals ruled by Wanda (WO-M41811): sweep 600, board 3600 at minute 11, ready_fix 300, auto_stamp 600.
 Nothing here writes the live KV, the live ledger or GitHub: the tools run only with --help (ok) or a bad flag (exit 2, fail), in a temp folder."""
 import json
 import os
@@ -16,7 +16,14 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "tools"
 HONESTY = TOOLS / "honesty_check.py"
 FOUR = ("sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick")
+RULED = {
+    "sweep_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
+    "board_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 11"),
+    "ready_fix_tick": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
+    "auto_stamp_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
+}
 METHODS = (
+    "test_the_four_are_in_jobs_with_the_ruled_intervals",
     "test_each_tool_writes_one_beat_per_run",
     "test_an_unwritable_beat_file_is_not_checked_not_a_traceback",
     "test_the_result_field_stays_ok_or_fail",
@@ -166,6 +173,11 @@ class Beats(unittest.TestCase):
             path = os.path.join(d, "b.jsonl")
             heartbeat.run("j", lambda: 1, path, clock=lambda: 7)
             self.assertEqual([r["result"] for r in rows(path)], ["fail"])
+
+    def test_the_four_are_in_jobs_with_the_ruled_intervals(self):
+        for job, want in RULED.items():
+            self.assertEqual(heartbeat.JOBS[job], want, job)
+            self.assertNotIn(job, heartbeat.UNSCHEDULED, job)
 
     def test_each_tool_main_calls_the_helper(self):
         for job in FOUR:
