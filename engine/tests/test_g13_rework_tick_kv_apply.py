@@ -154,6 +154,16 @@ class Kv(unittest.TestCase):
         self.assertTrue(rep["not_checked"][0]["why"].startswith("NOT CHECKED:") and "1" in rep["not_checked"][0]["why"] and rep["not_checked"][0]["ticket"] == "1")
         self.assertEqual(rep["queue"], [])
 
+    def test_a_move_that_is_not_applied_queues_nothing(self):
+        self.write_prs({"1": facts()})
+        kv = FakeKV({"1": dict(OLD_NUM)})
+        kv.move = lambda ticket, step, cmd, reason, **k: dict(ticket=ticket, frm=5, to=6, sub="ready_to_merge", applied=False, rev=None)   # the row is already at the target: nothing was written
+        rc, out, err = self.apply(kv)
+        rep = json.loads(out)
+        self.assertEqual((rc, self.outbox(), rep["queue"]), (2, [], []))
+        self.assertEqual([x["ticket"] for x in rep["not_checked"]], ["1"])
+        self.assertTrue(rep["not_checked"][0]["why"].startswith("NOT CHECKED:"))
+
     def test_refusals_stay(self):
         self.write_prs({"1": facts()})
         kv = FakeKV({"1": dict(OLD_NUM)})
