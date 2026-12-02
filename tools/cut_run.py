@@ -342,14 +342,39 @@ def retry_pending(state, slot_alert=None, out=print):
                 pass
 
 
-def pid_alive(text):
-    """True when `text` (the content of started.<slot>) is the pid of a live process; anything else is not a live run"""
+def proc_stat(pid):
+    """(state letter, start time in clock ticks) of a process from /proc, or None when it cannot be read"""
     try:
-        os.kill(int(text), 0)
+        with open("/proc/%d/stat" % pid) as f:
+            rest = f.read().rsplit(")", 1)[1].split()
+        return rest[0], int(rest[19])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def run_id():
+    """what started.<slot> holds: the pid and the start time of this process (a pid alone where /proc cannot be read)"""
+    st = proc_stat(os.getpid())
+    return "%d %d" % (os.getpid(), st[1]) if st else str(os.getpid())
+
+
+def pid_alive(text):
+    """True when `text` (the content of started.<slot>: 'pid start-time', or the pid alone as an earlier run wrote it) is a live run. A pid that is gone, a zombie, or now another process (another start time) is not"""
+    parts = (text or "").split()
+    try:
+        pid = int(parts[0])
+        os.kill(pid, 0)
     except PermissionError:
-        return True
-    except (TypeError, ValueError, OSError):
+        pass
+    except (IndexError, ValueError, OSError):
         return False
+    if len(parts) > 1:
+        st = proc_stat(pid)
+        if st is not None:
+            if st[0] in ("Z", "X"):
+                return False
+            if str(st[1]) != parts[1]:
+                return False
     return True
 
 
@@ -386,9 +411,17 @@ def check_slot(state, now, slot_alert=None, out=print, cut_file=None):
     if slot_started(state, slot, cut_when):
         out("CUT SLOT %s: started" % slot)
         return 0
+    pend = os.path.join(state, "missed-failed." + slot)
+    with open(pend, "w") as f:                                              # the pending record is written before the send: a check killed in the send leaves it
+        f.write("pending")
     res = alert_once_per_slot(state, slot, "missed", "the cut slot %s never started: no run line, no cut file, no held marker" % slot, slot_alert)
-    if not settled_res(res) and not res.startswith("being sent"):
-        with open(os.path.join(state, "missed-failed." + slot), "w") as f:
+    if settled_res(res):
+        try:
+            os.remove(pend)
+        except OSError:
+            pass
+    else:
+        with open(pend, "w") as f:
             f.write(res)
     out("CUT SLOT %s: NEVER STARTED; alert=%s" % (slot, res))
     return 0
@@ -428,10 +461,16 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     slot = slot_of(now or datetime.datetime.now(DUBAI))
     if lock is None:
         retry_pending(a.state, slot_alert, out)
-        res = alert_once_per_slot(a.state, slot, "held", "a second start found the cut lock %s held (a cut is running; this is not a failed cut)" % os.path.join(a.state, LOCK_NAME), slot_alert)
-        if not settled_res(res) and not res.startswith("being sent"):
-            with open(os.path.join(a.state, "cutpending.%s.held" % slot), "w") as f:      # kept until a send works: every later start and check sends it again
-                f.write("a second start found the cut lock %s held (a cut is running; this is not a failed cut)" % os.path.join(a.state, LOCK_NAME))
+        why_held = "a second start found the cut lock %s held (a cut is running; this is not a failed cut)" % os.path.join(a.state, LOCK_NAME)
+        pend = os.path.join(a.state, "cutpending.%s.held" % slot)
+        with open(pend, "w") as f:                                          # written before the send, kept until a send works: every later start and check sends it again
+            f.write(why_held)
+        res = alert_once_per_slot(a.state, slot, "held", why_held, slot_alert)
+        if settled_res(res):
+            try:
+                os.remove(pend)
+            except OSError:
+                pass
         out("CUT RUN held: another cut start holds %s; nothing read, nothing written; alert=%s" % (os.path.join(a.state, LOCK_NAME), res))
         return 0
     for old in ("done.", "killed."):                                        # a rerun of a slot is a new run: the old run's end marker must not hide it
@@ -440,7 +479,7 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         except OSError:
             pass
     with open(os.path.join(a.state, "started." + slot), "w") as f:
-        f.write(str(os.getpid()))                                           # the pid of this run: the check asks whether it is still alive
+        f.write(run_id())                                                   # the pid and start time of this run: the check asks whether that process is still this run
     retry_pending(a.state, slot_alert, out)
     cmd = command(a.state, a.min)
     code, text_out = (run or run_cut)(cmd)
@@ -505,7 +544,7 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         pend = os.path.join(a.state, "cutpending.%s.%s" % (slot, cause))
         with open(pend, "w") as f:                                          # kept until a send works: the next start or check sends it again
             f.write(reason)
-        alerted = alert_once_per_slot(a.state, slot, "cutfail-" + cause, reason, call=lambda: (alert or daily_cut.alert_jarvis)(reason))
+        alerted = alert_once_per_slot(a.state, slot, "cutfail-" + cause, reason, call=(lambda: alert(reason)) if alert else None)   # the default sender is the slot sender: the same ticket and key as the retry, so a repeat after a kill is a duplicate
         if settled_res(alerted):
             try:
                 os.remove(pend)

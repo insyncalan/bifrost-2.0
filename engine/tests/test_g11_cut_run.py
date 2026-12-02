@@ -240,7 +240,7 @@ class Runner(unittest.TestCase):
                 run = run_of(0, text)
                 with mock.patch.object(cut_run.os.path, "exists", side_effect=lambda p: False if p.endswith(("cut.apply", ".claim")) or "cutfail-" in p else True):
                     self.assertEqual(cut_run.main(["--state", self.state], run=run, reader=Reader(), now=NOW, out=self.lines.append), 1)
-        self.assertEqual(len(sent), 1)
+        self.assertEqual(len(sent), 2)                                                                     # one message per slot AND cause (two causes, one slot)
         self.assertIn("alert=", self.lines[-2])
         # an alert that cannot be sent is said in the run line, never raised
         def boom(why):
