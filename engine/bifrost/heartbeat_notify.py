@@ -1,7 +1,8 @@
 """G11: which watched jobs are silent, and the one note per missed job per Dubai day to the lead.
 missed() is pure: it reads the heartbeat file through the shared checked reader (heartbeat._scan), writes nothing, sends nothing. send_missed() is dry by default; live it needs con (the notifier outbox) and an injected sender and goes through notifier.notify only: the once-a-day dedupe is the notifier's own key (ticket, lead, job, Dubai day) in its outbox, no other store.
-Hostile data in the file: undecodable bytes, a non-regular file, a too deeply nested line and a list or object job are NOT CHECKED (BeatsUnreadable), never a traceback. The beat file has a size cap of 64 MB (larger = NOT CHECKED). send_missed puts the job name into the note text and key unchanged: the names come from the fixed JOBS table in the tool, a caller of the API passing other names must sanitise them. A missing beat file leaves no file but the tool's own <FILE>.lock. A beat with ts 0 is a real beat (only a negative ts or one more than 300 s ahead of now is refused).
+Hostile data in the file: undecodable bytes, a non-regular file, a too deeply nested line and a list or object job are NOT CHECKED (BeatsUnreadable), never a traceback. The beat file has a size cap of 64 MB (larger = NOT CHECKED). send_missed puts the job name into the note text and key unchanged: the names come from the fixed JOBS table in the tool, a caller of the API passing other names must sanitise them. The shared reader (heartbeat._scan) also bounds the bytes it reads (a file that grows during the read is NOT CHECKED) and an int of more than 20 digits is never a ts. scan() gives the tick the same lines per job: a bad line for a job in the table makes only that job NOT CHECKED. A missing beat file leaves no file but the tool's own <FILE>.lock. A beat with ts 0 is a real beat (only a negative ts or one more than 300 s ahead of now is refused).
 A job is missed when its newest beat is older than LATE_AFTER of its own intervals (exactly that age is not missed); a fail beat is a beat; a job with no beat at all is not listed here (see heartbeat.never_seen)."""
+import collections
 import time
 
 from bifrost import heartbeat, notifier
@@ -27,19 +28,61 @@ def _beats(path, now):
     return heartbeat._beats(path, now)
 
 
-def missed(path, now, jobs=None):
-    """-> [{job, last_ts, age, limit}] for the jobs whose newest beat is older than LATE_AFTER intervals; jobs is the JOBS table or a {job: seconds} map (default JOBS)."""
+MAX_BAD_NAMES = 20      # more bad lines for names outside the table than this = the file is NOT CHECKED for every job (no flood of lines)
+
+Scan = collections.namedtuple("Scan", "beats bad wide")
+
+
+def scan(path, now, jobs=None):
+    """Reads the file once -> Scan(beats, bad, wide). beats = {job: newest beat} for the jobs whose every beat line is usable; bad = {job name: "beat unreadable"} for a job with a readable name (a non-empty string) and a line with no usable ts (null, string, bool, NaN, a number out of range, a huge int, missing); wide = None, or "no beat file", "beat file unreadable" or "beat unreadable" when no job can be told apart (a file that cannot be read, a nested or list or object job, a line with a truthy job that is not a string and no usable ts, more than MAX_BAD_NAMES bad names outside the table): then every job is NOT CHECKED. A line with no job at all is skipped, as in _beats."""
+    names = set(heartbeat.intervals(jobs))
+    beats, bad = {}, {}
     try:
-        beats = _beats(path, now)
+        for r in _read(path):
+            job = r.get("job")
+            if not job:
+                continue
+            ts = r.get("ts")
+            if _usable(ts, now):
+                if job not in beats or ts >= beats[job]["ts"]:
+                    beats[job] = r
+                continue
+            if not isinstance(job, str):
+                return Scan({}, {}, "beat unreadable")
+            bad[job] = "beat unreadable"
+            if len([j for j in bad if j not in names]) > MAX_BAD_NAMES:
+                return Scan({}, {}, "beat unreadable")
     except FileNotFoundError:
-        return []
+        return Scan({}, {}, "no beat file")
+    except FileUnreadable:
+        return Scan({}, {}, "beat file unreadable")
+    except BeatsUnreadable:
+        return Scan({}, {}, "beat unreadable")
+    for j in bad:
+        beats.pop(j, None)
+    return Scan(beats, bad, None)
+
+
+def missed_of(sc, now, jobs=None):
+    """-> the missed list of missed() from a Scan (a wide Scan has none); a job in sc.bad has no beats, so it is never missed."""
     out = []
+    if sc.wide:
+        return out
     for job, iv in heartbeat.intervals(jobs).items():
-        b = beats.get(job)
+        b = sc.beats.get(job)
         limit = heartbeat.LATE_AFTER * iv
         if b is not None and now - b["ts"] > limit:
             out.append({"job": job, "last_ts": b["ts"], "age": now - b["ts"], "limit": limit})
     return out
+
+
+def missed(path, now, jobs=None):
+    """-> [{job, last_ts, age, limit}] for the jobs whose newest beat is older than LATE_AFTER intervals; jobs is the JOBS table or a {job: seconds} map (default JOBS). One unreadable beat line raises BeatsUnreadable (the tool uses scan to scope it to its job)."""
+    try:
+        beats = _beats(path, now)
+    except FileNotFoundError:
+        return []
+    return missed_of(Scan(beats, {}, None), now, jobs)
 
 
 def reason(m):
@@ -58,7 +101,15 @@ def send_missed(deadline, now, path, jobs=None, con=None, sender=None, dry=True)
         raise ValueError("a deadline is required")
     if not dry and (con is None or sender is None):
         raise ValueError("a live send needs con and sender")
-    ms = missed(path, now, jobs)
+    return send_notes(missed(path, now, jobs), deadline, now, con, sender, dry)
+
+
+def send_notes(ms, deadline, now, con=None, sender=None, dry=True):
+    """The send of send_missed for a missed list already read (the tool's scoped path); the same checks, the same key per job."""
+    if deadline is None or not str(deadline).strip():
+        raise ValueError("a deadline is required")
+    if not dry and (con is None or sender is None):
+        raise ValueError("a live send needs con and sender")
     out = {"missed": ms, "messages": would_send(ms), "sent": [], "status": {}}
     if dry:
         return out
@@ -70,17 +121,24 @@ def send_missed(deadline, now, path, jobs=None, con=None, sender=None, dry=True)
     return out
 
 
-def not_checked(path, jobs=None, now=None, unscheduled=None):
-    """-> ['NOT CHECKED: <job>: <reason>'] for every job whose state cannot be known: no beat file, an unreadable file, a bad beat, no beat ever, and each unscheduled tick. Never a missed beat, never alive."""
-    out = []
+def _name(j):
+    """A job name from the file for a printed line: control characters and length cut."""
+    return "".join(c if c.isprintable() else "?" for c in j[:60])
+
+
+def not_checked_of(sc, jobs=None, unscheduled=None):
+    """-> the lines of not_checked() from a Scan: a wide Scan makes every job NOT CHECKED, a bad line only its own job (and a bad name outside the table gets one extra line)."""
     names = list(heartbeat.intervals(jobs))
-    try:
-        have = _beats(path, now if now is not None else time.time())
-        out += ["NOT CHECKED: %s: no beat ever" % j for j in names if j not in have]
-    except FileNotFoundError:
-        out += ["NOT CHECKED: %s: no beat file" % j for j in names]
-    except FileUnreadable:
-        out += ["NOT CHECKED: %s: beat file unreadable" % j for j in names]
-    except BeatsUnreadable:
-        out += ["NOT CHECKED: %s: beat unreadable" % j for j in names]
+    if sc.wide == "no beat file":
+        out = ["NOT CHECKED: %s: no beat file" % j for j in names]
+    elif sc.wide:
+        out = ["NOT CHECKED: %s: %s" % (j, sc.wide) for j in names]
+    else:
+        out = ["NOT CHECKED: %s: %s" % (j, sc.bad[j]) if j in sc.bad else "NOT CHECKED: %s: no beat ever" % j for j in names if j in sc.bad or j not in sc.beats]
+        out += ["NOT CHECKED: %s: %s" % (_name(j), sc.bad[j]) for j in sorted(sc.bad) if j not in names]
     return out + ["NOT CHECKED: %s: no schedule" % j for j in (heartbeat.UNSCHEDULED if unscheduled is None else unscheduled)]
+
+
+def not_checked(path, jobs=None, now=None, unscheduled=None):
+    """-> ['NOT CHECKED: <job>: <reason>'] for every job whose state cannot be known: no beat file, an unreadable file, a bad beat, no beat ever, and each unscheduled tick. Never a missed beat, never alive. A bad beat line makes only its own job NOT CHECKED; an unreadable file or job name makes every job NOT CHECKED."""
+    return not_checked_of(scan(path, now if now is not None else time.time(), jobs), jobs, unscheduled)

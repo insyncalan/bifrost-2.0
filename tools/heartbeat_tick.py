@@ -8,8 +8,8 @@ Dry by default: the notes are only printed ("would send"). --live needs an injec
 A non-blocking flock on <FILE>.lock (held = one line, exit 0); a file <FILE>.off switches the tick off (one line, exit 0).
 A dry run is NOT write-free: it creates <FILE>.lock and, when BIFROST_HEARTBEATS is set, appends its own beat (job heartbeat_tick); it writes no outbox row and sends nothing. A blank --file is refused (exit 1) before anything is created.
 Beats are read by the tool's own reader: bytes that are not UTF-8, a non-regular file (a fifo is never opened and gets no lock), a too deeply nested line and a job that is a list or an object are NOT CHECKED too. A beat with ts 0 is a real beat.
-One unreadable beat line for ANY job makes every job NOT CHECKED (exit 2, no missed note): fail-closed but wide; scoping it to the job's own line is a follow-up.
-Exit 0 nothing missed and nothing NOT CHECKED, 1 a missed beat, 2 anything NOT CHECKED or refused (2 wins over 1). --print-cron only prints, it installs and writes nothing."""
+One unreadable beat line makes only its own job NOT CHECKED (exit 2, the other jobs are still evaluated); a file that cannot be read, or a line with no readable job name, makes every job NOT CHECKED. The read is bounded: more than 64 MB read (a file that grows during the read) is NOT CHECKED, and an int of more than 20 digits as ts is an unreadable line.
+Exit 0 nothing missed and nothing NOT CHECKED, 1 a missed beat, 2 anything NOT CHECKED or refused (2 wins over 1). --print-cron only prints, it installs and writes nothing; its cron line runs the tool under a 120 s timeout inside the flock, so a stuck run is killed and frees the lock."""
 import argparse
 import fcntl
 import os
@@ -34,7 +34,7 @@ def cron_lines(a):
     lock = a.file + ".cron.lock"                  # not the tool's own <FILE>.lock: a second flock on that file would always find it held
     cmd = "%s %s --file %s --outbox %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.file), shlex.quote(a.outbox))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs),
-            "*/10 * * * * flock -n %s %s >> %s 2>&1" % (shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "heartbeat-tick.out")))]
+            "*/10 * * * * flock -n %s timeout -k 10 120 %s >> %s 2>&1" % (shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "heartbeat-tick.out")))]
 
 
 def main(argv=None, now=None, sender=None, out=print, jobs=None, unscheduled=None):
@@ -87,18 +87,16 @@ def main(argv=None, now=None, sender=None, out=print, jobs=None, unscheduled=Non
 
 
 def _run(a, now, sender, out, jobs, unscheduled):
-    nc = heartbeat_notify.not_checked(a.file, jobs, now, unscheduled)
-    try:
-        ms = heartbeat_notify.missed(a.file, now, jobs)
-    except heartbeat_notify.BeatsUnreadable:
-        ms = []
+    sc = heartbeat_notify.scan(a.file, now, jobs)
+    nc = heartbeat_notify.not_checked_of(sc, jobs, unscheduled)
+    ms = heartbeat_notify.missed_of(sc, now, jobs)
     sent = 0
     for m in ms:
         out("missed: %s last ts %d age %d s limit %d s" % (m["job"], m["last_ts"], m["age"], m["limit"]))
     if ms and a.live:
         con = notifier.open_outbox(a.outbox)
         try:
-            sent = len(heartbeat_notify.send_missed(a.deadline, now, a.file, jobs=jobs, con=con, sender=sender, dry=False)["sent"])
+            sent = len(heartbeat_notify.send_notes(ms, a.deadline, now, con=con, sender=sender, dry=False)["sent"])
         finally:
             con.close()
     else:

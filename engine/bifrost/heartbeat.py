@@ -3,6 +3,7 @@ A heartbeat is one JSON line {job, ts, result} appended to the heartbeat file (r
 An escalation is a line {kind: escalation, job, since} in the same file, written once per missed stretch; a newer heartbeat of the job re-arms it.
 The module reads no clock unless the caller omits one (run() takes clock=time.time); the notifier is injected: notify(["Jarvis", "Wanda"], text). Nothing here sends.
 JOBS: the jobs of tools/*.py and the schedules as constants. NOT CHECKED against the tower crontab (the box runs UTC). `at` is the box time of a daily job, None = NOT CHECKED."""
+import io
 import json
 import math
 import os
@@ -80,8 +81,32 @@ def _too_deep(line):
     return False
 
 
+class _Huge:
+    """What an int literal of more than 20 digits becomes (json.loads raises at 4301 digits and the line would be skipped as not json): never a number, so a ts like it is unusable."""
+
+
+def _parse_int(text):
+    return _Huge() if len(text) > 20 else int(text)
+
+
+class _Budget(io.RawIOBase):
+    """The raw file with a byte budget: more than MAX_BYTES read in total is FileUnreadable (too large), whatever the stat said before the open (a file that grows during the read)."""
+    def __init__(self, raw, path):
+        self._raw, self._path, self._n = raw, path, 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        n = self._raw.readinto(b) or 0
+        self._n += n
+        if self._n > MAX_BYTES:
+            raise FileUnreadable("%s: too large" % self._path)
+        return n
+
+
 def _scan(path, escalations=False):
-    """THE shared safe reader: a generator (streamed) of the object lines in file order; escalation lines only when asked. A file that does not exist raises FileNotFoundError (no beats). A non-regular file is never opened (a fifo would block); bytes that are not UTF-8, a line nested too deep for json and a beat whose job is a list or an object raise BeatsUnreadable. A line that is not json or not an object is skipped."""
+    """THE shared safe reader: a generator (streamed) of the object lines in file order; escalation lines only when asked. A file that does not exist raises FileNotFoundError (no beats). A non-regular file is never opened (a fifo would block); bytes that are not UTF-8, a line nested too deep for json and a beat whose job is a list or an object raise BeatsUnreadable. A line that is not json or not an object is skipped. The bytes read are counted: more than MAX_BYTES in total is FileUnreadable (too large) although the stat was under the cap; an int literal of more than 20 digits is a marker that _usable refuses."""
     try:
         st = os.stat(path)
     except FileNotFoundError:
@@ -93,12 +118,13 @@ def _scan(path, escalations=False):
     if st.st_size > MAX_BYTES:
         raise FileUnreadable("%s: too large" % path)
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, "rb") as raw:
+            f = io.TextIOWrapper(io.BufferedReader(_Budget(raw, path)), encoding="utf-8")
             for x in f:
                 if _too_deep(x):
                     raise BeatsUnreadable("%s: a beat line is nested too deep" % path)
                 try:
-                    r = json.loads(x)
+                    r = json.loads(x, parse_int=_parse_int)
                 except ValueError:
                     continue
                 except RecursionError:
