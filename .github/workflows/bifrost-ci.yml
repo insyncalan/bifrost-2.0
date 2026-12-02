@@ -27,6 +27,8 @@ jobs:
         working-directory: engine/xstate
       - name: Engine tests (standard library, run_tests.py)
         run: python3 engine/run_tests.py
+      - name: Tower-patch tests (each file alone, tools/tower_patch_tests.py)
+        run: python3 tools/tower_patch_tests.py
   scan:
     name: Scan
     runs-on: ubuntu-latest
