@@ -228,11 +228,14 @@ class RunHostile(Guard):
                             os.remove(fp)
 
     def test_the_state_dir_is_read_only(self):
-        if os.geteuid() == 0:
-            self.skipTest("root ignores chmod")
-        os.chmod(self.sd, 0o555)
-        self.addCleanup(os.chmod, self.sd, 0o755)
-        rc, r = self.go()
+        real_open = os.open
+
+        def read_only_dir(path, *a, **k):                          # the same refusal a chmod 555 folder gives, also to root
+            if str(path).endswith(".lock"):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_open(path, *a, **k)
+        with mock.patch("os.open", side_effect=read_only_dir):
+            rc, r = self.go()
         self.assert_not_checked_run(rc, r)
         self.assertFalse(os.path.exists(self.p("exit-tick.lock")))
 
