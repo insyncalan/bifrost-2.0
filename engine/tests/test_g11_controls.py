@@ -88,9 +88,12 @@ class Base(unittest.TestCase):
 
 class Dry(Base):
     def test_dry_by_default_and_a_name_and_a_reason_are_required(self):
-        kvl = Kvl({"12": {"hold": ""}})
-        cmds = [("pause", "sweep"), ("resume", "sweep"), ("hold", "12", "lead"), ("release", "12"), ("switch", "controls", "live")]
+        kvl = Kvl({"12": {"hold": ""}, "13": {"hold": "lead"}})
+        cmds = [("pause", "sweep"), ("resume", "pickup"), ("hold", "12", "lead"), ("release", "13"), ("switch", "controls", "live")]
         self.runner("controls.py")
+        os.makedirs(self.ctl)
+        open(os.path.join(self.ctl, "pickup.pause"), "w").write("{}")
+        before = self.files()
         for c in cmds:
             rc, out = self.run_cmd(*c, "--by", "ops", "--reason", "why", kvl=kvl)
             self.assertEqual((rc, len(out), out[0].startswith("WOULD ")), (0, 1, True), (c, out))
@@ -98,7 +101,7 @@ class Dry(Base):
                 rc, out = self.run_cmd(*c, *bad, kvl=kvl)
                 self.assertEqual(rc, 2, (c, bad))
                 self.assertTrue(out[0].startswith("REFUSED:"), out)
-        self.assertEqual((self.files(), kvl.guard.write.calls), ([], []))
+        self.assertEqual((self.files(), kvl.guard.write.calls), (before, []))
 
 
 class Pause(Base):
@@ -108,7 +111,7 @@ class Pause(Base):
         self.assertEqual(rc, 0)
         self.assertEqual(sorted(json.load(open(f))), ["at", "by", "reason"])
         self.assertEqual(len(self.log()), 1)
-        self.assertEqual(sorted(self.log()[0]), ["after", "by", "before", "cmd", "reason", "target", "ts"])
+        self.assertEqual(sorted(self.log()[0]), ["after", "before", "by", "cmd", "reason", "target", "ts"])
         self.assertEqual(self.files(), sorted([f, os.path.join(self.ctl, "controls-log.jsonl")]))
         self.assertTrue(any("do not honour" in x for x in out))
         rc, out = self.run_cmd("pause", "sweep", "--by", "ops", "--reason", "again", "--apply")
