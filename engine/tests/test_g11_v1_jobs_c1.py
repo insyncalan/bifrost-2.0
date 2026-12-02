@@ -41,7 +41,7 @@ class Jobs(unittest.TestCase):
             self.assertNotIn(job, heartbeat.UNSCHEDULED, job)
         for job in heartbeat.UNSCHEDULED:
             self.assertNotIn(job, heartbeat.JOBS, job)
-        self.assertEqual(tuple(heartbeat.UNSCHEDULED), ("qa_tick", "read_tick", "reentry_tick"))
+        self.assertEqual(tuple(heartbeat.UNSCHEDULED), ())
         src = (ROOT / "engine" / "bifrost" / "heartbeat.py").read_text()
         comment = src.split("# Ticks that", 1)[1].split("\n", 1)[0]
         for job in WANT:
