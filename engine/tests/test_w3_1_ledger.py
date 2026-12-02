@@ -103,7 +103,8 @@ class Ledger(unittest.TestCase):
         self.assertEqual(ledger.queue_alerts(self.con, 5000 + 1200), [])
         self.assertEqual(ledger.drain_inbox(self.con, 6000), 4)
         self.assertEqual((ledger.drain_inbox(self.con, 6001), self.count()), (0, 4))
-        self.assertNotIn("inbox", ledger.queue_alerts(self.con, 7000))      # the drained moves left their board orders pending in the outbox (P0): only the inbox alert is under test
+        self.con.execute("DELETE FROM outbox WHERE idem_key LIKE '%:seq%'")      # the drained moves left their board orders pending in the outbox (P0): clear them so the inbox alert is tested alone
+        self.assertEqual(ledger.queue_alerts(self.con, 7000), [])
 
     def test_a_malformed_envelope_in_the_inbox_is_listed_and_the_drain_goes_on(self):
         ledger.inbox_put(self.con, "gh:bad", {"ticket": "T1"}, 5000)
