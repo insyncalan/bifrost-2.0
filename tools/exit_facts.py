@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""exit_facts (row 1987, G11): the producer of the facts file that tools/exit_tick.py --facts reads. Until now that file was hand-made input (the LIMIT of rows 1968 and 1984); this tool builds it from four sources and decides nothing itself (the checks stay exit_check's).
+
+    python3 tools/exit_facts.py --gh-facts DIR --bodies FILE --runlog FEED_RUN_LOG --db LEDGER --out FILE [--mirror DIR] [--write]
+
+Sources:
+  --gh-facts DIR   the files <ticket>-<head8>.json of tools/gh_facts_collect.py (row 1881), each {ticket: facts}. Per ticket the newest read_at wins; two heads with the same newest read_at, a file that is not a regular file, not json or not an object, a ticket key that is not the facts' ticket = NOT CHECKED for that ticket.
+  --runlog + --db  the READY_FOR_QA signal {head, pr, ticket, actor, time} of each ticket at stage 2, read the way exit_tick --runlog reads it (exit_tick._tickets_from_ledger: the feed run log and a read-only open of the ledger). No signal = NOT CHECKED.
+  --bodies FILE    {ticket: ticket body text}. The DoD- lines of the body name the tests (qa_named.dod_ids; an id is tests/<file>.py::<name> or ...::Class::<name>, an optional engine/ prefix, the class segment is dropped, each test once). No DoD line or an id of the wrong shape = NOT CHECKED, never an empty list.
+  --mirror DIR     the tower mirror folder (default $DUME_MIRROR or ~/wo/mirror; the bare repo is DIR/insyncalan__bifrost-2.0.git, main is refs/mirror/heads/main). tests_changed = exit_check.tests_changed(mirror, main, head): the test functions added or changed under engine/tests between the merge base and the head; it is also the tests_in_change fact. A mirror that is not there, a git error or a sha not in it = NOT CHECKED; this tool fetches nothing.
+Entry per ticket (exit_check's keys): ticket, head, ready_for_qa (the signal), named_tests, tests_in_change, tests_changed, pre_ci {head, result}, scan {head, result}. pre_ci comes from the repo's tests run on that head (facts.approvals.tests: pass -> "pass", fail -> "fail"), scan from facts.approvals.scan (pass -> "clean", fail -> "fail"). A check that was not read ("not checked", anything else) leaves the ticket out: NOT CHECKED, never a pass and never a made-up fail.
+The facts must be of the head of the signal, of the signal's PR and ticket, of the repo insyncalan/bifrost-2.0, and their approvals must name that head, else NOT CHECKED (a newer push after the Ready for QA event is not checked on the old signal).
+Dry is the default: prints what it would write. --write writes the whole file (temp file in the same folder, then os.replace): an entry of an earlier run does not stay; the file is never a symlink or folder (refused).
+Output: a NOT CHECKED line per ticket not written, then ONE summary line:  exit_facts tickets=<n> entries=<n> not_checked=<n> written=<path or ->. Exit 0 = every ticket written (or nothing to do), 2 = anything NOT CHECKED, a bad argument or a source that could not be read (nothing written).
+LIMIT: not run against the live Dum-E, the live mirror, the live ledger or the tower crontab (NOT CHECKED); the bifrost-2.0 dume layout is as assumed in row 1881.
+LIMIT: the bodies file is input; whatever writes it is not part of this row. The tests named there are checked against the git diff, but a hand-made bodies file or a hand-made facts file for exit_tick can still say what it likes: this tool removes the hand-made file as the ONLY source, it does not make forging impossible."""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bifrost import exit_check, gh_state_writer, qa_named  # noqa: E402
+import exit_tick  # noqa: E402
+
+MIRROR_REPO = "insyncalan__bifrost-2.0.git"
+MAIN_REF = "refs/mirror/heads/main"
+SHA40 = re.compile(r"[0-9a-f]{40}\Z")
+GH_FILE = re.compile(r"([^/]+)-[0-9a-f]{8}\.json\Z")
+
+
+class NotChecked(Exception):
+    pass
+
+
+def _line(x):
+    return " ".join(str(x).split())[:200]
+
+
+def newest_gh_facts(folder):
+    """-> ({ticket: facts}, [{ticket, why}]): the newest read_at of each ticket among the files <ticket>-<head8>.json of folder. Raises NotChecked when the folder cannot be read."""
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError as e:
+        raise NotChecked("the gh facts folder could not be read (%s)" % type(e).__name__)
+    seen, nc, bad = {}, [], set()
+    for name in names:
+        m = GH_FILE.match(name)
+        if not m:
+            continue
+        try:
+            data = exit_tick._load(os.path.join(folder, name))
+        except (OSError, ValueError, RecursionError) as e:
+            nc.append({"ticket": m.group(1), "why": "the gh facts file %s could not be read (%s)" % (name, type(e).__name__)})
+            continue
+        if not isinstance(data, dict):
+            nc.append({"ticket": m.group(1), "why": "the gh facts file %s is not a json object" % name})
+            continue
+        for t, f in data.items():
+            if not isinstance(f, dict) or str(f.get("ticket")) != str(t) or not isinstance(f.get("read_at"), str):
+                nc.append({"ticket": str(t), "why": "the gh facts file %s has no facts of this ticket with a read_at" % name})
+                continue
+            seen.setdefault(str(t), []).append(f)
+    facts = {}
+    for t, fs in seen.items():
+        top = max(f["read_at"] for f in fs)
+        heads = {f.get("head_sha") for f in fs if f["read_at"] == top}
+        if len(heads) > 1:
+            nc.append({"ticket": t, "why": "two gh facts files with the same newest read_at name different heads"})
+            continue
+        facts[t] = [f for f in fs if f["read_at"] == top][0]
+    return facts, nc
+
+
+def _signal(ticket, s):
+    ok = (isinstance(s, dict) and isinstance(s.get("head"), str) and SHA40.match(s["head"]) and type(s.get("pr")) is int and s["pr"] > 0 and str(s.get("ticket")) == str(ticket))
+    if not ok:
+        raise NotChecked("no usable READY_FOR_QA signal (head, pr, ticket)")
+    return s
+
+
+def _record(value, good, what):
+    if value == "pass":
+        return good
+    if value == "fail":
+        return "fail"
+    raise NotChecked("%s was not read on this head (%s)" % (what, _line(value)))
+
+
+def _named(body):
+    if not isinstance(body, str):
+        raise NotChecked("the ticket body is not text")
+    out = []
+    for i in qa_named.dod_ids(body):
+        m = qa_named.ID.match(i)
+        if not m:
+            raise NotChecked("a DoD id is not of the form tests/<file>.py::<name>: %s" % _line(i))
+        line = "tests/%s.py::%s" % (m.group(1), m.group(2))
+        if line not in out:
+            out.append(line)
+    if not out:
+        raise NotChecked("the ticket has no DoD line naming a test")
+    return out
+
+
+def entry(ticket, signal, facts, body, changed):
+    """-> the exit_check facts of one ticket, or raises NotChecked. changed(head) -> the list of tests changed (called last, only when every other part is good)."""
+    s = _signal(ticket, signal)
+    if not isinstance(facts, dict):
+        raise NotChecked("no gh facts of this ticket")
+    if facts.get("repo") != gh_state_writer.BIFROST_REPO:
+        raise NotChecked("the facts were read from the repo %s, not %s" % (_line(facts.get("repo")), gh_state_writer.BIFROST_REPO))
+    if str(facts.get("ticket")) != str(ticket):
+        raise NotChecked("the facts are of ticket %s" % _line(facts.get("ticket")))
+    if facts.get("head_sha") != s["head"]:
+        raise NotChecked("the facts are for head %s, the READY_FOR_QA event is for head %s" % (_line(facts.get("head_sha"))[:8], s["head"][:8]))
+    if str(facts.get("pr")) != str(s["pr"]):
+        raise NotChecked("the facts name PR %s, the READY_FOR_QA event names PR %s" % (_line(facts.get("pr")), s["pr"]))
+    ap = facts.get("approvals")
+    if not isinstance(ap, dict) or ap.get("sha") != s["head"]:
+        raise NotChecked("the approvals of the facts are not of this head")
+    pre_ci = _record(ap.get("tests"), "pass", "the tests run")
+    scan = _record(ap.get("scan"), "clean", "the scan")
+    named = _named(body)
+    try:
+        got = changed(s["head"])
+    except NotChecked:
+        raise
+    except Exception as e:
+        raise NotChecked("the tests changed by the head could not be read (%s)" % type(e).__name__)
+    if not isinstance(got, list) or not all(isinstance(x, str) and x for x in got):
+        raise NotChecked("the tests changed by the head were not a list of names")
+    return {"ticket": str(ticket), "head": s["head"], "ready_for_qa": dict(s), "named_tests": named, "tests_in_change": list(got), "tests_changed": list(got),
+            "pre_ci": {"head": s["head"], "result": pre_ci}, "scan": {"head": s["head"], "result": scan}}
+
+
+def mirror_changed(mirror=None):
+    """-> changed(head): exit_check.tests_changed in the tower mirror (bare repo MIRROR/insyncalan__bifrost-2.0.git) against refs/mirror/heads/main. Everything is looked up when called."""
+    def read(head):
+        gd = os.path.join(mirror or os.environ.get("DUME_MIRROR") or os.path.expanduser("~/wo/mirror"), MIRROR_REPO)
+        if not os.path.isdir(gd):
+            raise NotChecked("mirror dir not wired")
+        try:
+            return exit_check.tests_changed(gd, MAIN_REF, head)
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            raise NotChecked("git failed in the mirror") from None
+    return read
+
+
+def _write_atomic(path, text):
+    if os.path.islink(path) or os.path.isdir(path):
+        raise NotChecked("the output path is a symlink or a folder")
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".exit_facts.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def main(argv=None, out=print, tickets_reader=None, changed_reader=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    for k in ("--gh-facts", "--bodies", "--runlog", "--db", "--out"):
+        ap.add_argument(k, required=True)
+    ap.add_argument("--mirror")
+    ap.add_argument("--write", action="store_true")
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return 2
+    nc = {}
+    try:
+        tickets, pre = (tickets_reader or exit_tick._tickets_from_ledger)(a.runlog, a.db)
+        bodies = exit_tick._load(a.bodies)
+        if not isinstance(tickets, dict) or not isinstance(bodies, dict):
+            raise ValueError("a source is not a json object")
+        gh, ghnc = newest_gh_facts(a.gh_facts)
+    except Exception as e:      # noqa: BLE001  a source (file, ledger, run log) that cannot be read: one line, rc 2, never a traceback
+        out("NOT CHECKED: a source could not be read (%s), nothing written" % type(e).__name__)
+        out("exit_facts tickets=- entries=- not_checked=- written=-")
+        return 2
+    for x in list(pre) + ghnc:
+        nc.setdefault(str(x.get("ticket")), str(x.get("why")))
+    changed = changed_reader or mirror_changed(a.mirror)
+    res = {}
+    for t in sorted(tickets, key=str):
+        v = tickets[t]
+        try:
+            if t in nc:
+                raise NotChecked(nc[t])
+            if t not in gh:
+                raise NotChecked("no gh facts file of this ticket")
+            if t not in bodies:
+                raise NotChecked("no ticket body in the bodies file")
+            res[t] = entry(t, v.get("ready_for_qa") if isinstance(v, dict) else None, gh[t], bodies[t], changed)
+        except NotChecked as e:
+            nc[str(t)] = str(e)
+    for t in sorted(nc):
+        out("NOT CHECKED: %s: %s" % (_line(t), _line(nc[t])))
+    path = os.path.abspath(a.out)
+    written = "-"
+    if a.write:
+        try:
+            _write_atomic(path, json.dumps(res, indent=1, sort_keys=True, allow_nan=False) + "\n")
+            written = path
+        except (NotChecked, OSError) as e:
+            out("NOT CHECKED: the facts file was not written (%s)" % (e if isinstance(e, NotChecked) else type(e).__name__))
+            nc["<out>"] = "not written"
+    out("exit_facts tickets=%d entries=%d not_checked=%d written=%s" % (len(tickets), len(res), len(nc), written))
+    return 2 if nc else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
