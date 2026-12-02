@@ -1,6 +1,10 @@
 """G11 V1 rework chain, piece (a): the producer of the --prs json that tools/rework_tick.py reads. Fakes only: no live KV, GitHub, Dum-E or clock."""
+import datetime
 import json
 import os
+import fcntl
+import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import rework_prs as rp  # noqa: E402
 import rework_tick as rt  # noqa: E402
+import rework_tick_run as rtr  # noqa: E402
 
 FIXED, OLD = "a" * 40, "b" * 40
 GOOD = {"honesty": FIXED, "named_tests": FIXED, "affected_tests": FIXED}
@@ -189,6 +194,223 @@ class ProducerEdges(unittest.TestCase):
         rc, lines = self.run_args({"1": row()}, self.extra_file('{"1": {"pr_files": [], "fix_files": [], "proofs": {"x": NaN}}}'))
         self.assertEqual(rc, 2)
         self.assertNotIn("NaN", slurp(self.out) if os.path.exists(self.out) else "")
+
+
+TICK_DOC = json.dumps({"queue": [{"ticket": "1"}, {"ticket": "2"}], "jobs": [{"ticket": "2"}], "not_checked": []})
+NOW = datetime.datetime(2026, 12, 2, 21, 5, tzinfo=datetime.timezone(datetime.timedelta(hours=4)))
+ROOT = os.path.join(HERE, "..", "..")
+THIS = os.path.join(HERE, "test_g11_v1_rework_chain.py")
+REQUIRED_TESTS = {
+    "test_the_prs_file_is_written_atomically_one_entry_per_pr", "test_an_unread_pr_is_not_checked",
+    "test_extra_values_must_have_the_right_shape", "test_a_bad_extra_file_is_the_did_not_run_line_and_writes_nothing",
+    "test_the_kv_that_cannot_be_read_is_the_did_not_run_line", "test_the_lead_is_the_job_lead_else_the_builder", "test_only_an_approve_of_the_fixed_head_is_a_read",
+    "test_wrapper_runs_producer_then_tick_and_prints_one_summary", "test_honesty_check_passes_on_the_branch", "test_dry_default_and_one_cron_line",
+    "test_a_stale_prs_file_is_removed_before_the_producer_runs", "test_a_prs_file_that_cannot_be_removed_is_not_checked", "test_a_busy_lock_starts_nothing",
+    "test_a_lock_that_is_not_usable_is_not_checked", "test_a_run_log_that_cannot_be_written_is_not_checked", "test_a_timeout_or_a_raise_in_a_step_is_not_checked",
+    "test_the_tick_exit_codes_and_unreadable_counts", "test_a_state_dir_that_is_not_a_folder_is_refused", "test_apply_is_never_passed_to_the_tick",
+    "test_the_output_of_a_step_is_capped_to_out_max", "test_counts_reads_the_summary_among_other_lines", "test_relative_paths_are_made_absolute_for_the_cron_line",
+}
+
+
+class Wrapper(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.calls = []
+
+    def fake(self, prod=(0, "wrote\n"), tick=(0, TICK_DOC)):
+        def run(cmd, timeout, env):
+            self.calls.append(cmd)
+            return prod if "rework_prs.py" in cmd[1] else tick
+        return run
+
+    def go(self, run, *extra):
+        lines = []
+        rc = rtr.main(["--state-dir", self.dir, "--checkout", "/co"] + list(extra), run=run, now=NOW, out=lines.append)
+        return rc, lines
+
+    def log(self):
+        with open(os.path.join(self.dir, "rework-tick-runs.jsonl")) as f:
+            return [json.loads(x) for x in f]
+
+    def test_wrapper_runs_producer_then_tick_and_prints_one_summary(self):
+        prs = os.path.join(self.dir, "rework-prs.json")
+        rc, lines = self.go(self.fake(), "--extra", "/x/extra.json")
+        self.assertEqual(rc, 0)
+        self.assertEqual(lines, ["rework-tick-run 2026-12-02 21:05 mode=dry tickets=2 jobs=1 not_checked=0 exit=0"])
+        self.assertEqual(self.calls, [["python3", "/co/tools/rework_prs.py", "--out", prs, "--extra", "/x/extra.json"],
+                                      ["python3", "/co/tools/rework_tick.py", "--kv", "--prs", prs]])      # producer first, then the tick, dry
+        self.assertEqual(self.log(), [{"ts": "2026-12-02 21:05", "mode": "dry", "rc": 0, "clean": True, "tickets": "2", "jobs": "1", "not_checked": "0"}])
+        # a producer that did not run, or a tick with no output, is NOT CHECKED, exit 2, and the tick never ran after a dead producer
+        self.calls.clear()
+        rc, lines = self.go(self.fake(prod=(9, "boom")))
+        self.assertEqual((rc, len(self.calls), lines[0].startswith("NOT CHECKED: rework run did not complete")), (2, 1, True))
+        rc, lines = self.go(self.fake(tick=(0, "")))
+        self.assertEqual((rc, lines[0].startswith("NOT CHECKED")), (2, True))
+        self.assertEqual(self.log()[-1]["clean"], False)
+        # the stop file: nothing runs, exit 0
+        open(os.path.join(self.dir, "rework-tick.stop"), "w").close()
+        self.calls.clear()
+        rc, lines = self.go(self.fake())
+        self.assertEqual((rc, self.calls, len(lines)), (0, [], 1))
+        self.assertEqual(self.log()[-1]["mode"], "stopped")
+
+    def test_honesty_check_passes_on_the_branch(self):
+        """Only the new and changed files: no skip or expected failure marker, and the named tests of this file are still there."""
+        pat = "@unittest\\.(sk" + "ip|expectedFailure)|\\bsk" + "ipTest\\(|\\bxf" + "ail\\b"
+        for path in (THIS, os.path.join(ROOT, "tools", "rework_tick_run.py")):
+            with open(path) as f:
+                body = "\n".join(l for l in f.read().splitlines() if not l.lstrip().startswith("#"))
+            self.assertIsNone(re.search(pat, body.replace(pat, "")), path)
+        # not a count of the file: another piece (#776) adds tests to ITS OWN file and a count of all the methods here would break; the names this file must keep are a subset
+        with open(THIS) as f:
+            names = set(re.findall(r"(?m)^    def (test_\w+)", f.read()))
+        self.assertLessEqual(REQUIRED_TESTS, names)
+
+    def test_a_stale_prs_file_is_removed_before_the_producer_runs(self):
+        prs = os.path.join(self.dir, "rework-prs.json")
+        with open(prs, "w") as f:
+            f.write("STALE")
+        rc, lines = self.go(self.fake(prod=(2, "none written")))           # the producer exits 2 and writes nothing: the stale file must not stand in
+        self.assertEqual((rc, os.path.exists(prs), len(self.calls)), (2, False, 1))
+        self.assertIn("rework_prs.py exit 2, no prs file", lines[0])
+
+    def test_a_prs_file_that_cannot_be_removed_is_not_checked(self):
+        os.mkdir(os.path.join(self.dir, "rework-prs.json"))                # a folder cannot be unlinked
+        rc, lines = self.go(self.fake())
+        self.assertEqual((rc, self.calls), (2, []))
+        self.assertTrue(lines[0].startswith("NOT CHECKED: rework run did not complete (old prs file not removable: "), lines)
+        self.assertIn("tickets=- jobs=- not_checked=- exit=2", lines[1])
+
+    def test_a_busy_lock_starts_nothing(self):
+        with open(os.path.join(self.dir, "rework-tick.lock"), "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            rc, lines = self.go(self.fake())
+        self.assertEqual((rc, self.calls, lines), (0, [], ["rework-tick-run busy: another run holds the lock, nothing done"]))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "rework-tick-runs.jsonl")))
+
+    def test_a_lock_that_is_not_usable_is_not_checked(self):
+        os.mkdir(os.path.join(self.dir, "rework-tick.lock"))
+        rc, lines = self.go(self.fake())
+        self.assertEqual((rc, self.calls), (2, []))
+        self.assertTrue(lines[0].startswith("NOT CHECKED: rework run did not complete (lock file not usable: "), lines)
+        self.assertEqual(self.log()[-1]["clean"], False)
+
+    def test_a_run_log_that_cannot_be_written_is_not_checked(self):
+        log = os.path.join(self.dir, "rework-tick-runs.jsonl")
+        os.mkdir(log)
+        rc, lines = self.go(self.fake())
+        self.assertEqual(rc, 2)                                            # the tick said 0, the run is still NOT CHECKED
+        self.assertEqual(lines[-1], "NOT CHECKED: run log %s not written" % log)
+        open(os.path.join(self.dir, "rework-tick.stop"), "w").close()
+        rc, lines = self.go(self.fake())                                   # the stop file path too
+        self.assertEqual((rc, lines[-1]), (2, "NOT CHECKED: run log %s not written" % log))
+
+    def test_a_timeout_or_a_raise_in_a_step_is_not_checked(self):
+        def tmo(cmd, timeout, env):
+            self.calls.append(cmd)
+            raise subprocess.TimeoutExpired(cmd, timeout)
+
+        def boom(cmd, timeout, env):
+            self.calls.append(cmd)
+            raise OSError("no python")
+        rc, lines = self.go(tmo)
+        self.assertEqual((rc, len(self.calls)), (2, 1))
+        self.assertEqual(lines[0], "NOT CHECKED: rework run did not complete (rework_prs.py timeout after 280 s)")
+        self.calls.clear()
+        rc, lines = self.go(boom)
+        self.assertEqual((rc, len(self.calls)), (2, 1))
+        self.assertEqual(lines[0], "NOT CHECKED: rework run did not complete (rework_prs.py raised OSError)")
+        self.calls.clear()
+
+        def tick_tmo(cmd, timeout, env):                                  # the producer is fine, the tick raises
+            self.calls.append(cmd)
+            if "rework_prs.py" in cmd[1]:
+                return 0, "wrote"
+            raise RuntimeError("x")
+        rc, lines = self.go(tick_tmo)
+        self.assertEqual((rc, len(self.calls), lines[0]), (2, 2, "NOT CHECKED: rework run did not complete (rework_tick.py raised RuntimeError)"))
+        self.assertEqual(self.log()[-1]["clean"], False)
+
+    def test_the_tick_exit_codes_and_unreadable_counts(self):
+        rc, lines = self.go(self.fake(tick=(2, TICK_DOC)))                # exit 2 = some ticket NOT CHECKED: counts shown, exit 2, no failure line
+        self.assertEqual((rc, lines), (2, ["rework-tick-run 2026-12-02 21:05 mode=dry tickets=2 jobs=1 not_checked=0 exit=2"]))
+        self.assertEqual(self.log()[-1]["clean"], False)
+        rc, lines = self.go(self.fake(tick=(1, TICK_DOC)))                # any other exit is NOT CHECKED and the counts are not read
+        self.assertEqual(rc, 2)
+        self.assertEqual(lines[0], "NOT CHECKED: rework run did not complete (rework_tick.py exit 1)")
+        self.assertIn("tickets=- jobs=- not_checked=- exit=2", lines[1])
+        rc, lines = self.go(self.fake(tick=(0, "no json here")))
+        self.assertEqual(lines[0], "NOT CHECKED: rework run did not complete (rework_tick.py output not readable)")
+        self.assertIn("tickets=- jobs=- not_checked=- exit=2", lines[1])
+        self.assertEqual(rtr.counts(json.dumps({"queue": [], "jobs": "x", "not_checked": []})), ("-", "-", "-"))
+
+    def test_a_state_dir_that_is_not_a_folder_is_refused(self):
+        gone = os.path.join(self.dir, "none")
+        lines = []
+        rc = rtr.main(["--state-dir", gone, "--checkout", "/co"], run=self.fake(), now=NOW, out=lines.append)
+        self.assertEqual((rc, lines, self.calls), (2, ["REFUSED: --state-dir %s is not a folder" % gone], []))
+
+    def test_apply_is_never_passed_to_the_tick(self):
+        self.go(self.fake())
+        self.assertTrue(self.calls)
+        self.assertNotIn("--apply", " ".join(" ".join(c) for c in self.calls))
+        with mock.patch("sys.stderr"):                                    # the wrapper has no --apply flag: argparse refuses it, nothing runs
+            rc, lines = self.go(self.fake(), "--apply")
+        self.assertEqual((rc, len(self.calls)), (2, 2))
+
+    def test_the_output_of_a_step_is_capped_to_out_max(self):
+        seen = []
+
+        def run(cmd, timeout, env):
+            return 0, "x" * 50
+        with mock.patch.object(rtr, "OUT_MAX", 10):
+            rc, text, why = rtr.step(run, ["py", "/co/tools/rework_tick.py"])
+            seen.append(len(text.encode()))
+            rc, lines = self.go(self.fake())                              # a tick document longer than the cap is cut and so not readable: NOT CHECKED, never a wrong count
+        self.assertEqual((seen, rc), ([10], 2))
+        self.assertEqual(lines[0], "NOT CHECKED: rework run did not complete (rework_tick.py output not readable)")
+        with mock.patch.object(rtr, "OUT_MAX", 10):                        # multi byte text is cut on a character, never raises
+            self.assertEqual(rtr.step(lambda c, t, e: (0, "\u00e9" * 9), ["py", "x.py"])[1], "\u00e9" * 5)
+
+    def test_counts_reads_the_summary_among_other_lines(self):
+        doc = json.dumps({"queue": [1, 2], "jobs": [1], "not_checked": []}, indent=1, sort_keys=True)     # the tick prints indent=1, many lines
+        want = ("2", "1", "0")
+        self.assertEqual(rtr.counts(doc), want)
+        self.assertEqual(rtr.counts("not checked: a warning\n" + doc), want)                # a stderr line before the json
+        self.assertEqual(rtr.counts(doc + "\nwarning: late line\n"), want)                 # a stderr line after it
+        self.assertEqual(rtr.counts("{ not json\n" + doc + "\n{\"queue\": 1}"), want)       # junk that is not the summary is skipped; the last real summary counts
+        self.assertEqual(rtr.counts("a line\n{\"queue\": 1}"), ("-", "-", "-"))
+        self.assertEqual(rtr.counts(""), ("-", "-", "-"))
+        rc, lines = self.go(self.fake(tick=(0, "warning: slow\n" + doc)))
+        self.assertEqual((rc, lines), (0, ["rework-tick-run 2026-12-02 21:05 mode=dry tickets=2 jobs=1 not_checked=0 exit=0"]))
+
+    def test_relative_paths_are_made_absolute_for_the_cron_line(self):
+        lines = []
+        self.assertEqual(rtr.main(["--print-cron", "--state-dir", "st", "--checkout", "co", "--extra", "ex.json", "--logs-dir", "lg"], out=lines.append), 0)
+        ab = os.path.abspath
+        text = "\n".join(lines)
+        self.assertIn("mkdir -p " + ab("lg"), text)
+        cron = [x for x in lines if not x.startswith("#")][0]
+        for want in (ab("st") + "/rework-tick.cron.lock", ab("co") + "/tools/rework_tick_run.py", "--state-dir " + ab("st"), "--checkout " + ab("co"), "--extra " + ab("ex.json"), ab("lg") + "/rework-tick.out"):
+            self.assertIn(want, cron + "\n" + text)
+        self.assertNotIn(" st ", cron)
+        self.assertNotIn("--apply", text)
+
+
+class Doc(unittest.TestCase):
+    def test_dry_default_and_one_cron_line(self):
+        lines = []
+        self.assertEqual(rtr.main(["--print-cron", "--state-dir", "/s", "--checkout", "/co", "--python", "/py"], out=lines.append), 0)
+        cron = [x for x in lines if not x.startswith("#")]
+        self.assertEqual(len(cron), 1)
+        self.assertTrue(cron[0].startswith("*/5 * * * * flock -n /s/rework-tick.cron.lock timeout -k 10 600 /py /co/tools/rework_tick_run.py"), cron[0])
+        self.assertNotIn("--apply", " ".join(lines))
+        with open(os.path.join(ROOT, "docs", "rework-tick-install.md")) as f:
+            doc = f.read()
+        self.assertIn("*/5 * * * *", doc)
+        self.assertRegex(doc, r"--apply[^\n]*person[^\n]*3 clean dry runs")
+        self.assertRegex(doc, r"(?s)--extra.*NOT CHECKED")
+        self.assertIsNone(re.search(r"\b(Alan|Wanda|Jarvis|Romanoff|Hawkeye|Cap|Parker|Stark)\b", doc))
 
 
 if __name__ == "__main__":
