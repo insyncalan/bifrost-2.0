@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import weakref
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tower-ref"))
 import ledger_guard  # noqa: E402
@@ -52,5 +53,6 @@ class Bucket:
 def kvl(rows, by="t"):
     b = Bucket(rows)
     k = kv_ledger.KVLedger(b, ledger_guard, by=by)
+    weakref.finalize(k, k.loop.close)  # the fake ledger owns an event loop: close it when the ledger is collected
     k.bucket = b
     return k

@@ -12,3 +12,5 @@ A `READ <PR> <sha8> RETRACTED (Name, ...)` line on the head, by that named reade
 The feed shows these values only through `tower-patch/bifrost_feed_live_gates.patch` (apply with `patch`; test: `python3 tower-patch/test_bifrost_feed_live_gates.py`), and only while the record names the row's PR and the PR's current head and is under 1800 s old.
 
 The scheduled run of the collector and the writer: `python3 tools/live_gates_run.py --state-dir DIR [--apply]` (dry unless `--apply`; `--print-cron` prints the cron line and installs nothing); install steps: docs/live-gates-run-install.md.
+
+The scheduled run of the queue tick: `python3 tools/queue_tick_run.py --state-dir DIR` (dry unless the file `DIR/queue-tick.send` exists; `--print-cron` prints the cron line and installs nothing); install steps: docs/queue-tick-install.md.
