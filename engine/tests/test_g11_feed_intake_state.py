@@ -123,18 +123,17 @@ class StateFile(Env):
         self.assertEqual(err, "")
         self.assertNotIn("Traceback", out)
 
-    def test_without_state_file_and_with_the_kill_switch_nothing_changes(self):
+    def test_without_state_file_nothing_changes_and_the_unset_live_switch_comes_first(self):
         rc, out, err = self.run_main(["--kv", "--apply"], fetch=self.fetch)
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: --apply needs --state-file", out)
-        p = self.path("adir")
-        os.mkdir(p)
-        with __import__("unittest.mock").mock.patch.dict(os.environ, {fe_kill(): "off"}):
-            rc, out, err = self.go(p)
-        self.assertEqual(rc, 1)
-        self.assertIn("is off, nothing polled", out)      # the kill switch is checked first
+        f = self.fifo()
+        env = {k: v for k, v in os.environ.items() if k != fe_kill()}
+        with __import__("unittest.mock").mock.patch.dict(os.environ, env, clear=True):
+            rc, out, err = self.go(f, fifo=f)
+        self.assertEqual((rc, self.polls), (0, []))      # the switch is checked first: a dry run never touches the state file
+        self.assertIn("live switch not set, dry", out)
         self.assertNotIn("not a regular file", out)
-
 
 def fe_kill():
     import feed_events
