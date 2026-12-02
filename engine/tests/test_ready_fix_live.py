@@ -82,7 +82,7 @@ class Rig:
     def __init__(self, body, stage=1, dume_mode="ok", row_stage=None):
         self.events = []
         self.hist = Handle(self.events, "hist")
-        self.items = Handle(self.events, "items", {"7": ({"stage": stage if row_stage is None else row_stage, "ready_hash": "old"}, 1)})
+        self.items = Handle(self.events, "items", {"7": ({"stage": stage if row_stage is None else row_stage, "stage_numbering": 2, "ready_hash": "old"}, 1)})
         self.dume = Dume(self.events, body, dume_mode)
         self.reads = []
         self.live = live.Live(self.dume, self.hist, self.items, "sweep", lambda: 1000, fresh_body=lambda t: (self.reads.append(t), self.dume.live)[1])

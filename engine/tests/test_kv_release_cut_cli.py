@@ -18,8 +18,8 @@ SHA, SHA2, TAG = "a" * 40, "b" * 40, "v2.0.1"
 CUT = {"tag": TAG, "ubuntu": "pass", "macos": "pass", "published": False, "skipped": False, "actor": "bot", "when": "2026-12-01T00:00:00+04:00"}
 
 
-def row(stage=7, sha=SHA, **kw):
-    r = {"stage": stage, **kw}
+def row(stage=5, sha=SHA, **kw):
+    r = {"stage": stage, "stage_numbering": 2, **kw}
     if sha is not None:
         r["gh_state"] = {"merge_sha": sha}
     return r
@@ -94,7 +94,7 @@ class Cli(unittest.TestCase):
     def test_a_shut_gate_gives_only_the_alert_and_not_checked(self):
         for ubuntu in ("fail", None, ""):
             git = Git()
-            with self.opened(Stub({"1": row(7), "2": row(7, sha=SHA2)})):
+            with self.opened(Stub({"1": row(5), "2": row(5, sha=SHA2)})):
                 rc, out, err = self.run_main(["--kv", "--cut", self.cut(ubuntu=ubuntu)], git)
             self.assertEqual(self.would(out, "alert") and len(self.would(out, "alert")), 1, out)
             for what in ("event", "request", "publish", "filing"):
@@ -103,7 +103,7 @@ class Cli(unittest.TestCase):
             self.assertIn("events=0 requests=0 publish=none", out[-1])
             self.assertEqual(git.calls, [])
         git = Git(exc=RuntimeError("x"))      # ubuntu pass but the in-tag check was not gathered
-        with self.opened(Stub({"1": row(7)})):
+        with self.opened(Stub({"1": row(5)})):
             rc, out, err = self.run_main(["--kv", "--cut", self.cut()], git)
         self.assertEqual(rc, 2)
         for what in ("event", "request", "publish"):
@@ -111,7 +111,7 @@ class Cli(unittest.TestCase):
         self.assertIn("not_checked: 1 the in-tag check was not gathered", out)
 
     def test_all_green_lists_what_would_be_done_and_writes_nothing(self):
-        stub = Stub({"1": row(7), "2": row(7, sha=SHA2), "3": row(3)})
+        stub = Stub({"1": row(5), "2": row(5, sha=SHA2), "3": row(3)})
         with self.opened(stub), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--cut", self.cut(), "--state", self.state])
         self.assertEqual((rc, err), (0, ""), out)
@@ -135,7 +135,7 @@ class Cli(unittest.TestCase):
             self.assertEqual((rc, out, err.strip()), (2, [], kv_ledger.REFUSAL))
 
     def test_a_failed_read_and_a_row_without_merge_sha_are_not_checked(self):
-        stub = Stub({"1": row(7), "2": {"stage": 9}, "4": row(7, sha=None)}, {"3": "X"})
+        stub = Stub({"1": row(5), "2": {"stage": 9, "stage_numbering": 2}, "4": row(5, sha=None)}, {"3": "X"})
         with self.opened(stub):
             rc, out, err = self.run_main(["--kv", "--cut", self.cut()])
         self.assertEqual(rc, 2)
@@ -165,14 +165,14 @@ class Cli(unittest.TestCase):
             self.assertIn(rc, (1, 2))
 
     def test_every_row_without_a_merge_sha_prints_no_would_publish(self):
-        rc, out = self.no_publish({"1": row(7, sha=None), "2": row(7, sha=None)})
+        rc, out = self.no_publish({"1": row(5, sha=None), "2": row(5, sha=None)})
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: ticket 1: no merge sha", out)
         self.assertIn("NOT CHECKED: ticket 2: no merge sha", out)
 
     def test_every_ticket_not_in_the_tag_prints_no_would_publish(self):
         git = Git(code=1)
-        rc, out = self.no_publish({"1": row(7), "2": row(7, sha=SHA2)}, git)
+        rc, out = self.no_publish({"1": row(5), "2": row(5, sha=SHA2)}, git)
         self.assertTrue(git.calls)
         self.assertTrue(all("RELEASE_CHECK_FAILED" in x for x in self.would(out, "event")), out)
         self.assertEqual(rc, 2 if any(x.startswith("NOT CHECKED") for x in out) else 1)
