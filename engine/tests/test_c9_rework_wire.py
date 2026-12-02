@@ -138,7 +138,7 @@ class WriterC93(unittest.TestCase):
         for flag in (False, None, 0, 1, "yes"):
             rep = rt.run(path, {}, apply=flag, now=5)
             self.assertEqual((rep["applied"], rep["writes"]), (False, 0), flag)
-        self.assertEqual(rt.NO_APPLY_KV, "NOT CHECKED: --apply is not built for --kv")
+        self.assertEqual(rt.NO_OUTBOX_KV, "NOT CHECKED: --apply with --kv needs --outbox (the file for the job and queue rows), nothing written")
 
 
 class EndToEndC9(unittest.TestCase):
