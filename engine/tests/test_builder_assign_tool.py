@@ -110,5 +110,35 @@ class Limits(unittest.TestCase):
         self.assertEqual(set(calls[0]), {"ticket", "builder", "rev"})
 
 
+class GuardedWriter(unittest.TestCase):
+    """Stark's CHANGES on #731: the real `guarded_writer` (compare-and-set on the revision read, refuse when a builder is set, write `builder` only), on the real kv_ledger and
+    ledger_guard over the in-memory bucket of tests/kvfake_merge. Nothing real is opened."""
+    def test_a_matching_rev_writes_builder_only_a_moved_rev_and_a_set_builder_are_refused(self):
+        from tests import kvfake_merge as fk
+        row = {"stage": 1, "title": "t", "src": "s", "by": "x", "ts": "2026-12-02T00:00:00+00:00"}
+        k = fk.kvl({"7": dict(row), "8": dict(row), "9": dict(row, builder="B9")})
+        write = tool.guarded_writer(k)
+        _, rev7 = k.get("7")
+        write({"ticket": "7", "builder": "B1", "rev": rev7})                       # matching rev: one update, builder added, nothing else changed
+        self.assertEqual(k.bucket.updates, ["7"])
+        self.assertEqual(k.bucket.row("7"), dict(row, builder="B1"))
+        n = len(k.bucket.updates)
+        with self.assertRaises(kv_ledger.NotChecked) as ctx:                       # the same rev again: the row moved on
+            write({"ticket": "7", "builder": "B2", "rev": rev7})
+        self.assertIn("changed since the read", str(ctx.exception))
+        _, rev8 = k.get("8")
+        k.bucket.d["8"] = (k.bucket.d["8"][0], rev8 + 5)                           # another writer moved the revision after the read
+        with self.assertRaises(kv_ledger.NotChecked):
+            write({"ticket": "8", "builder": "B1", "rev": rev8})
+        _, rev9 = k.get("9")
+        with self.assertRaises(kv_ledger.NotChecked):                              # a builder is already set: never overwritten
+            write({"ticket": "9", "builder": "B1", "rev": rev9})
+        with self.assertRaises(kv_ledger.NotChecked):                              # no such row
+            write({"ticket": "404", "builder": "B1", "rev": 1})
+        self.assertEqual(len(k.bucket.updates), n)                                  # the three refusals wrote nothing
+        self.assertEqual(k.bucket.row("9")["builder"], "B9")
+        self.assertNotIn("builder", k.bucket.row("8"))
+
+
 if __name__ == "__main__":
     unittest.main()
