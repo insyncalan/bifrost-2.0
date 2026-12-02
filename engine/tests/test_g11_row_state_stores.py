@@ -39,6 +39,7 @@ SQLITE_OPENERS = {          # file: why it opens sqlite (read from the open site
     "tools/pickup_path.py": "migrates a ledger file for the pickup path",
     "tools/qa_submit.py": "migrates a ledger file or a copy of it for a QA submit",
     "tools/release_tick.py": "read-only open of a ledger file, migrate when state is kept",
+    "tools/rework_notify.py": "read-only open of an outbox file for the rework notify",
     "tools/rework_tick.py": "read-only open of a ledger file for the rework tick",
     "tools/shadow_daily.py": "read-only open of a ledger file for the shadow compare",
 }
@@ -62,6 +63,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/queue_tick.py": "tick state keys",
     "tools/ready_fix_tick.py": "tick state of the ready fix",
     "tools/release_tick.py": "tick state done, moved, tried, decided and a send log",
+    "tools/rework_extra.py": "the --extra file made from the jobs file and the mirror (a producer output for rework_prs, not row state)",
     "tools/shadow_daily.py": "daily shadow result",
     "tools/stop_hook_install.py": "settings file of the stop hook (not row state)",
     "tools/stop_hook_pre_ci.py": "pre ci sha marker (not row state)",
