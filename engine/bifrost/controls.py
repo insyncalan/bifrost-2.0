@@ -143,3 +143,42 @@ def switch(ctl, state, repo, job, mode, by, reason, evidence, apply, now):
         else:
             os.remove(path)
     return _do(ctl, now, "switch", job, by, reason, "live" if on else "shadow", mode, change, apply, **more)
+
+
+# ---- what the drivers read (piece B). Without controls.live the drivers only report; with it they honour hold and pause. ----
+def is_live(ctl):
+    """A controls path that exists but is not a folder counts as live (a broken folder cannot show shadow)."""
+    return bool(ctl) and (os.path.isfile(os.path.join(ctl, LIVE)) or (os.path.exists(ctl) and not os.path.isdir(ctl)))
+
+
+def pause_view(ctl, job):
+    """-> (verdict, [lines]). verdict 'run' | 'paused' | 'unreadable'. Shadow: always 'run', 'WOULD PAUSE <job>' for a pause file (read or not). Live: a pause file = 'paused by <by>: <reason>'; a pause that cannot be read counts as paused (NOT CHECKED)."""
+    if not ctl:
+        return "run", []
+    live, path = is_live(ctl), os.path.join(ctl, job + ".pause")
+    if not os.path.isdir(ctl):
+        why = "the controls path is not a folder" if os.path.exists(ctl) else None
+    elif not os.path.exists(path):
+        why = None
+    else:
+        try:
+            with open(path) as f:
+                p = json.load(f)
+            why = None if isinstance(p, dict) else "the pause file is not a json object"
+        except (OSError, ValueError) as ex:
+            why = "the pause file cannot be read (%s)" % type(ex).__name__
+    if why is None and not os.path.exists(path):
+        return "run", []
+    if not live:
+        return "run", ["WOULD PAUSE " + job]
+    if why:
+        return "unreadable", [NC + "%s: %s, counted as paused" % (job, why)]
+    return "paused", ["%s paused by %s: %s" % (job, p.get("by"), p.get("reason"))]
+
+
+def hold_view(ctl, rows, tickets):
+    """-> ({ticket: value} to honour, [lines]) for the tickets the driver looks at. Live: the held ones. Shadow (or no folder): none, and 'WOULD HOLD <ticket>: held by <value>' per held ticket."""
+    held = {str(t): str(rows[t].get("hold")) for t in tickets if isinstance(rows.get(t), dict) and rows[t].get("hold")}
+    if not ctl:
+        return {}, []
+    return (held, []) if is_live(ctl) else ({}, ["WOULD HOLD %s: held by %s" % kv for kv in held.items()])

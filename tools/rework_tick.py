@@ -18,6 +18,7 @@ Exit: 0 done (or nothing to do), 1 the ledger refused a write, 2 not checked: th
 Cron (every 10 minutes, dry until the shadow check is read): */10 * * * * cd <repo> && python3 tools/rework_tick.py --db <ledger.sqlite> --prs <prs.json> >> <rework_tick.log> 2>&1"""
 import argparse
 import json
+import os
 import sqlite3
 import sys
 import time
@@ -25,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import db, feed, kv_ledger, ledger, notifier, rework, rework_driver  # noqa: E402
+from bifrost import controls as ctl_mod, db, feed, kv_ledger, ledger, notifier, rework, rework_driver  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "rework_tick"
@@ -201,7 +202,7 @@ NO_OUTBOX_KV = "NOT CHECKED: --apply with --kv needs --outbox (the file for the 
 MOVE_CMD = "rework_tick --kv --apply"
 
 
-def kv_tickets(rows, prs):
+def kv_tickets(rows, prs, hold=()):
     """PURE. ({ticket: {stage, work, lead}} of the rows at 4R, [NOT CHECKED lines]) over rows = {ticket: KV row dict}. 4R = a row whose sub_state is 'rework' (engine_view gives 4);
     a row outside the stage rules is NOT CHECKED. work is 'hold' for a row with `stopped` or work == 'hold', else 'active'; lead comes from prs."""
     out, nc = {}, []
@@ -211,7 +212,7 @@ def kv_tickets(rows, prs):
         r = rows[t]
         if stages[t] != 4 or r.get("sub_state") != "rework":
             continue
-        held = r.get("stopped") is not None or r.get("work") == "hold"
+        held = r.get("stopped") is not None or r.get("work") == "hold" or str(t) in hold
         f = prs.get(str(t)) if isinstance(prs.get(str(t)), dict) else {}
         out[str(t)] = {"stage": rework_driver.STAGE, "work": "hold" if held else "active", "lead": f.get("lead")}
     return out, nc
@@ -234,13 +235,14 @@ def outbox_jobs(path, apply, tickets):
         return set(), {t: "the outbox cannot be read (%s)" % type(e).__name__ for t in tickets}, None
 
 
-def run_kv(kvl, prs, now=None, apply=False, outbox=None):
+def run_kv(kvl, prs, now=None, apply=False, outbox=None, controls=None):
     """I/O wrapper: the one read is kvl.rows(). Dry (the default) writes nothing anywhere. apply (exactly True, with outbox): a PASS is one kvl.move 4R -> 4, then its queue row; a fail is its job row only."""
     now = int(time.time()) if now is None else now
     apply = apply is True and bool(outbox)
     refuse_flag(prs)
     rows = kvl.rows()
-    tickets, nc = kv_tickets(rows, prs)
+    hold, clines = ctl_mod.hold_view(controls, rows, sorted(rows))      # live: the hold field keeps a row from being chased; shadow: only the WOULD HOLD lines
+    tickets, nc = kv_tickets(rows, prs, hold)
     events = {}
 
     def rework_of(t):
@@ -282,6 +284,8 @@ def run_kv(kvl, prs, now=None, apply=False, outbox=None):
     rep["refused"] = []
     rep["applied"] = apply
     rep["open_jobs_source"] = OPEN_JOBS_SOURCE_KV
+    if clines:
+        rep["control_lines"] = clines
     return rep
 
 
@@ -298,7 +302,7 @@ def main_kv(a):
     if kvl is None:
         return 2
     try:
-        out = run_kv(kvl, prs, apply=a.apply, outbox=a.outbox)
+        out = run_kv(kvl, prs, apply=a.apply, outbox=a.outbox, controls=ctl_mod.controls_dir(a.controls, os.environ, os.path.expanduser("~")))
     except (ValueError, EngineError, rework_driver.DriverError, kv_ledger.NotChecked, sqlite3.Error, OSError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
@@ -313,6 +317,7 @@ def main(argv=None):
     ap.add_argument("--db")
     ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; --apply needs --outbox; tower python only")
     ap.add_argument("--outbox", help="--kv --apply: the outbox-only file for the job and queue rows")
+    ap.add_argument("--controls", help="the controls folder (default env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls); with controls.live a held row is not chased")
     ap.add_argument("--prs", required=True)
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
