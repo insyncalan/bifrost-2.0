@@ -31,10 +31,6 @@ def stored(body=GOOD, head=HEAD):
     return {"row": 1, "repo": "insyncalan/bifrost-2.0", "title": "t", "state": "open", "labels": [], "body": body, "comments": [], "body_sha": "x", "fetched_at": "t", "head_sha": head, "pr_state": "open", "pr_merged": False}
 
 
-def diff(files=("a.py", "b/c.py"), truncated=False):
-    return {"detail": {"head_sha": HEAD, "file_list": [{"filename": f, "status": "modified", "additions": 1, "deletions": 0} for f in files], "truncated": truncated, "store": "prdiff.7"}}
-
-
 def raiser(*a, **k):
     raise OSError("boom")
 
@@ -113,17 +109,29 @@ class Extra(unittest.TestCase):
 
     # ---- part (a): the files, the entry, the atomic write, the summary line ----
     def test_pr_files_come_from_the_diff_of_the_failed_head(self):
-        self.assertEqual(rework_extra.pr_files(lambda n: diff(), 7), ["a.py", "b/c.py"])
-        for bad in (diff(truncated=True), diff(truncated=None), {"detail": {"file_list": [], "truncated": False}}, {"detail": {"file_list": "x", "truncated": False}},
-                    {"detail": {"file_list": [{"filename": 5}], "truncated": False}}, {"detail": {"file_list": [{}], "truncated": False}},
-                    {"detail": None}, {}, None, "text", [diff()]):
-            with self.assertRaises(rework_extra.NotChecked, msg=repr(bad)):
-                rework_extra.pr_files(lambda n, b=bad: b, 7)
-        with self.assertRaises(rework_extra.NotChecked):
-            rework_extra.pr_files(raiser, 7)
+        calls = []
+
+        def names(a, b, dots=2):
+            calls.append((a, b, dots))
+            return ["a.py", "b/c.py"]
+        self.assertEqual(rework_extra.pr_files(names, lambda: THIRD, OTHER), ["a.py", "b/c.py"])
+        self.assertEqual(calls, [(THIRD, OTHER, 3)])      # main tip ... failed head: THREE dots
+        for f in (lambda a, b, dots=2: [], lambda a, b, dots=2: "x.py", lambda a, b, dots=2: [1], lambda a, b, dots=2: None, lambda a, b, dots=2: [""], raiser):
+            with self.assertRaises(rework_extra.NotChecked):
+                rework_extra.pr_files(f, lambda: THIRD, OTHER)
+        for tip in (lambda: "main", lambda: "A" * 40, lambda: THIRD[:39], lambda: None, raiser):      # a bad main tip: no diff is run
+            before = len(calls)
+            with self.assertRaises(rework_extra.NotChecked):
+                rework_extra.pr_files(names, tip, OTHER)
+            self.assertEqual(len(calls), before)
+        for bad in ("A" * 40, OTHER[:39], None, 5):      # a bad failed head: no diff is run
+            before = len(calls)
+            with self.assertRaises(rework_extra.NotChecked):
+                rework_extra.pr_files(names, lambda: THIRD, bad)
+            self.assertEqual(len(calls), before)
         with self.assertRaises(rework_extra.NotChecked) as c:
-            rework_extra.pr_files(rework_extra.default_reader, 7)
-        self.assertIn("not wired", str(c.exception))
+            rework_extra.pr_files(lambda a, b, dots=2: rework_extra.default_diff_names(a, b, git_dir="/nonexistent/none.git", dots=dots), lambda: THIRD, OTHER)
+        self.assertIn("mirror dir not wired", str(c.exception))
 
     def test_fix_files_come_from_the_diff_of_the_fixed_head(self):
         calls = []
@@ -147,38 +155,39 @@ class Extra(unittest.TestCase):
 
     def test_reads_only_the_dume_store_and_writes_atomically(self):
         job = {"pr": 7, "failed_head": OTHER, "fixed_head": HEAD}
-        rd = lambda kind, n: diff() if kind == "diff" else stored()      # noqa: E731
-        dn = lambda a, b: ["x.py"]      # noqa: E731
+        rd = lambda n: stored()      # noqa: E731
+        dn = lambda a, b, dots=2: ["a.py", "b/c.py"] if dots == 3 else ["x.py"]      # noqa: E731
+        tip = lambda: THIRD      # noqa: E731
         want = {"pr_files": ["a.py", "b/c.py"], "fix_files": ["x.py"], "proofs": FULL}
-        e = rework_extra.extra_entry(lambda n: rd("pr", n), lambda n: rd("diff", n), dn, "T1", job)
+        e = rework_extra.extra_entry(rd, dn, tip, "T1", job)
         self.assertEqual(e, {"ticket": "T1", "extra": want})
         row = {"stage": 4, "stage_numbering": 2, "sub_state": "rework", "builder": "lead-a", "gh_state": {"pr": 7, "head_sha": HEAD},
                "rework_job": {"head": OTHER, "lead": "lead-a", "opened_at": "t", "closed_at": None},
                "read_record": {"sha8": HEAD[:8], "verdict": "APPROVE", "by": "x", "commenter": "x", "at": 1}}
         self.assertNotIn("not_checked", rework_prs.entry(row, e["extra"]))      # the shape rework_prs accepts
         for bad in (dict(job, pr="7"), dict(job, failed_head="x"), {}, None):
-            self.assertIn("not_checked", rework_extra.extra_entry(lambda n: rd("pr", n), lambda n: rd("diff", n), dn, "T1", bad))
-        self.assertIn("not_checked", rework_extra.extra_entry(lambda n: rd("pr", n), lambda n: rd("diff", n), lambda a, b: rework_extra.default_diff_names(a, b, git_dir="/nonexistent/none.git"), "T1", job))
+            self.assertIn("not_checked", rework_extra.extra_entry(rd, dn, tip, "T1", bad))
+        self.assertIn("not_checked", rework_extra.extra_entry(rd, lambda a, b, dots=2: rework_extra.default_diff_names(a, b, git_dir="/nonexistent/none.git", dots=dots), tip, "T1", job))
         with tempfile.TemporaryDirectory() as d:
             jobs, outp = os.path.join(d, "jobs.json"), os.path.join(d, "extra.json")
             with open(jobs, "w") as f:
                 json.dump({"T1": job, "T2": dict(job, pr=8)}, f)
             lines, seen = [], []
 
-            def reader(kind, n):
-                seen.append((kind, n))
+            def reader(n):
+                seen.append(n)
                 if n == 8:
                     raise OSError("boom")
-                return rd(kind, n)
-            rc = rework_extra.main(["--jobs", jobs, "--out", outp], reader, dn, lines.append)
+                return rd(n)
+            rc = rework_extra.main(["--jobs", jobs, "--out", outp], dn, tip, lines.append, body_reader=reader)
             self.assertEqual(rc, 2)
             self.assertEqual(lines, ["rework-extra entries=2 not_checked=1 written=%s" % os.path.abspath(outp)])
             with open(outp) as f:
                 self.assertEqual(json.load(f), {"T1": want})      # the unread ticket is left out: rework_prs lists it NOT CHECKED
             self.assertEqual(sorted(os.listdir(d)), ["extra.json", "jobs.json"])      # no temp file left
-            self.assertTrue(all(k in ("pr", "diff") for k, _ in seen))
+            self.assertEqual(sorted(seen), [7, 8])      # only the PR bodies are read through the reader; no pr diff
             lines.clear()
-            self.assertEqual(rework_extra.main(["--jobs", jobs, "--out", outp], lambda k, n: rd(k, n), dn, lines.append), 0)
+            self.assertEqual(rework_extra.main(["--jobs", jobs, "--out", outp], dn, tip, lines.append, body_reader=rd), 0)
             self.assertIn("not_checked=0", lines[0])
             # a failed write: rc 2, NOT CHECKED, the old file stays whole, no temp file
             with open(outp) as f:
@@ -190,7 +199,7 @@ class Extra(unittest.TestCase):
                 raise OSError("disk")
             os.replace = fail
             try:
-                self.assertEqual(rework_extra.main(["--jobs", jobs, "--out", outp], lambda k, n: rd(k, n), dn, lines.append), 2)
+                self.assertEqual(rework_extra.main(["--jobs", jobs, "--out", outp], dn, tip, lines.append, body_reader=rd), 2)
             finally:
                 os.replace = real
             self.assertTrue(lines[0].startswith("NOT CHECKED:") and "written=" not in lines[0], lines)
@@ -199,7 +208,7 @@ class Extra(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(d)), ["extra.json", "jobs.json"])
             for argv in ([], ["--out", outp], ["--jobs", os.path.join(d, "none"), "--out", outp]):
                 lines.clear()
-                self.assertEqual(rework_extra.main(argv, lambda k, n: rd(k, n), dn, lines.append), 2)
+                self.assertEqual(rework_extra.main(argv, dn, tip, lines.append, body_reader=rd), 2)
 
     def test_the_default_diff_runs_git_in_a_bare_repo_with_two_shas(self):
         def git(*a, cwd=None, env=None):
@@ -279,6 +288,10 @@ class Extra(unittest.TestCase):
             with mock.patch.object(rework_extra.subprocess, "run", return_value=ok) as run:
                 self.assertEqual(rework_extra.default_diff_names(HEAD, OTHER, git_dir=d), ["a.py", "sub/b.py"])
             self.assertIn("-z", run.call_args[0][0])
+            self.assertIn(HEAD + " " + OTHER, " ".join(run.call_args[0][0]))      # two dots (two args) by default
+            with mock.patch.object(rework_extra.subprocess, "run", return_value=ok) as run3:
+                self.assertEqual(rework_extra.default_diff_names(HEAD, OTHER, git_dir=d, dots=3), ["a.py", "sub/b.py"])
+            self.assertIn(HEAD + "..." + OTHER, run3.call_args[0][0])      # three dots: one arg
             self.assertIsInstance(run.call_args[1].get("timeout"), (int, float))
             self.assertEqual(run.call_args[1]["timeout"], rework_extra.GIT_TIMEOUT)
             self.assertGreater(rework_extra.GIT_TIMEOUT, 0)
@@ -294,6 +307,76 @@ class Extra(unittest.TestCase):
                 with self.assertRaises(rework_extra.NotChecked):
                     rework_extra.default_diff_names(HEAD, OTHER, git_dir=d)
 
+    def test_pr_files_and_fix_files_come_from_the_real_git_diffs_in_a_bare_repo_after_main_moved(self):
+        def git(*a, cwd=None, env=None):
+            p = subprocess.run(["git"] + list(a), cwd=cwd, capture_output=True, text=True, env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return p.stdout.strip()
+
+        def put(work, name):
+            with open(os.path.join(work, name), "w") as f:
+                f.write("1")
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(os.environ, HOME=d, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+            work, bare = os.path.join(d, "w"), os.path.join(d, "mirror", "insyncalan__bifrost-2.0.git")
+            os.makedirs(work)
+            git("init", "-q", "-b", "main", cwd=work, env=env)
+            put(work, "keep.py")
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "base", cwd=work, env=env)
+            git("checkout", "-q", "-b", "feat", cwd=work, env=env)
+            put(work, "feat.py")
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "failed", cwd=work, env=env)
+            failed = git("rev-parse", "HEAD", cwd=work, env=env)
+            put(work, "fix.py")
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "fixed", cwd=work, env=env)
+            fixed = git("rev-parse", "HEAD", cwd=work, env=env)
+            git("checkout", "-q", "main", cwd=work, env=env)      # main moves on AFTER the branch point
+            put(work, "later.py")
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "main moved", cwd=work, env=env)
+            tip = git("rev-parse", "HEAD", cwd=work, env=env)
+            git("clone", "-q", "--bare", work, bare, env=env)
+            with self.assertRaises(rework_extra.NotChecked):      # no mirror main ref yet
+                rework_extra.default_main_tip(git_dir=bare)
+            git("--git-dir=" + bare, "update-ref", "refs/mirror/heads/main", tip, env=env)
+            self.assertEqual(rework_extra.default_main_tip(git_dir=bare), tip)
+            dn = lambda a, b, dots=2: rework_extra.default_diff_names(a, b, git_dir=bare, dots=dots)      # noqa: E731
+            self.assertEqual(rework_extra.pr_files(dn, lambda: rework_extra.default_main_tip(git_dir=bare), failed), ["feat.py"])      # three dots: not main's later.py
+            self.assertEqual(dn(tip, failed), ["feat.py", "later.py"])      # two dots would list main's file too
+            self.assertEqual(rework_extra.fix_files(dn, failed, fixed), ["fix.py"])
+            with self.assertRaises(rework_extra.NotChecked):      # a sha that is not in the mirror
+                rework_extra.pr_files(dn, lambda: tip, "e" * 40)
+            with self.assertRaises(rework_extra.NotChecked):
+                rework_extra.pr_files(dn, lambda: "e" * 40, failed)
+
+    def test_the_main_tip_is_read_from_the_mirror_and_a_bad_one_is_not_checked(self):
+        import unittest.mock as mock
+        with tempfile.TemporaryDirectory() as d:
+            ok = subprocess.CompletedProcess([], 0, stdout=(THIRD + "\n").encode(), stderr=b"")
+            with mock.patch.object(rework_extra.subprocess, "run", return_value=ok) as run:
+                self.assertEqual(rework_extra.default_main_tip(git_dir=d), THIRD)
+            self.assertIn("refs/mirror/heads/main", run.call_args[0][0])
+            self.assertEqual(run.call_args[1]["timeout"], rework_extra.GIT_TIMEOUT)
+            for out in (b"", b"main\n", b"A" * 40, THIRD[:39].encode(), b"\xff\xfe"):
+                with mock.patch.object(rework_extra.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=out, stderr=b"")):
+                    with self.assertRaises(rework_extra.NotChecked):
+                        rework_extra.default_main_tip(git_dir=d)
+            with mock.patch.object(rework_extra.subprocess, "run", return_value=subprocess.CompletedProcess([], 128, stdout=b"", stderr=b"")):
+                with self.assertRaises(rework_extra.NotChecked):
+                    rework_extra.default_main_tip(git_dir=d)
+            for exc in (FileNotFoundError("/secret"), OSError("x"), subprocess.TimeoutExpired(["git"], 30)):
+                with mock.patch.object(rework_extra.subprocess, "run", side_effect=exc):
+                    with self.assertRaises(rework_extra.NotChecked) as c:
+                        rework_extra.default_main_tip(git_dir=d)
+                self.assertIn(type(exc).__name__, str(c.exception))
+                self.assertNotIn("secret", str(c.exception))
+            with self.assertRaises(rework_extra.NotChecked) as c:
+                rework_extra.default_main_tip(git_dir="/nonexistent/none.git")
+            self.assertIn("mirror dir not wired", str(c.exception))
+
     def test_honesty_check_passes_on_the_branch(self):
         names = sorted(n for n in dir(Extra) if n.startswith("test_"))
         self.assertEqual(names, [
@@ -301,12 +384,14 @@ class Extra(unittest.TestCase):
             "test_an_unread_source_is_not_checked",
             "test_fix_files_come_from_the_diff_of_the_fixed_head",
             "test_honesty_check_passes_on_the_branch",
+            "test_pr_files_and_fix_files_come_from_the_real_git_diffs_in_a_bare_repo_after_main_moved",
             "test_pr_files_come_from_the_diff_of_the_failed_head",
             "test_proofs_come_from_the_pr_body_lines_on_the_fixed_head",
             "test_reads_only_the_dume_store_and_writes_atomically",
             "test_the_default_diff_returns_unquoted_non_ascii_and_spaced_names",
             "test_the_default_diff_runs_git_in_a_bare_repo_with_two_shas",
             "test_the_default_diff_turns_a_git_failure_a_timeout_and_bad_bytes_into_not_checked",
+            "test_the_main_tip_is_read_from_the_mirror_and_a_bad_one_is_not_checked",
             "test_the_module_source_has_no_gh_or_subprocess_call",
         ])
         with open(__file__) as f:
