@@ -22,7 +22,7 @@ from bifrost import kv_ledger  # noqa: E402
 
 HEAD, HEAD2, MERGE = "a" * 40, "b" * 40, "c" * 40
 TS = 1_800_000_000
-ROWS = {"1500": {"stage": 7}}                                            # KV stage 7 = engine stage 5
+ROWS = {"1500": {"stage": 5, "stage_numbering": 2}}                                            # KV stage 5 (stage_numbering 2) = engine stage 5
 
 
 def pr(n=101, ticket="1500", head=HEAD, comments=None, checks=None, **kw):
@@ -67,7 +67,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d, True)
-        self.rows = {"1500": {"stage": 7}}
+        self.rows = {"1500": {"stage": 5, "stage_numbering": 2}}
 
     def plan(self, prs, rows=None, ignore=()):
         return b.kv_plan(self.rows if rows is None else rows, prs, ignore)
@@ -141,7 +141,7 @@ class Plan(Base):
         self.assertEqual(code, 0)
         self.assertFalse(rep["applied"])
         self.assertEqual(len(rep["would_record"]), 3)
-        self.assertEqual(self.rows, {"1500": {"stage": 7}})
+        self.assertEqual(self.rows, {"1500": {"stage": 5, "stage_numbering": 2}})
 
     def test_running_twice_adds_nothing(self):                               # same ids and same content on a second plan: a duplicate in any ledger
         one = [(e["source"], e["source_id"], e["event"], e["ts"]) for e in self.envs([FULL()])]
@@ -206,13 +206,13 @@ class NotChecked(Base):
         self.assertIn("MERGED", self.kinds([pr(ticket=None)]))
 
     def test_a_ticket_not_at_stage_5_is_left_alone(self):
-        rows = {"1500": {"stage": 7}, "1600": {"stage": 6}}
+        rows = {"1500": {"stage": 5, "stage_numbering": 2}, "1600": {"stage": 4, "stage_numbering": 2}}
         jobs, rep, _ = self.plan([pr(n=201, ticket="1600")], rows)
         self.assertEqual(dict(jobs).get("1600", []), [])
         self.assertEqual(rep["not_at_stage_5"], ["1600"])
 
     def test_a_malformed_pr_is_listed_and_the_rest_go_on(self):
-        rows = {"1500": {"stage": 7}, "1700": {"stage": 7}}
+        rows = {"1500": {"stage": 5, "stage_numbering": 2}, "1700": {"stage": 5, "stage_numbering": 2}}
         prs = [{"number": "x", "merged": True}, pr(n=301, ticket="1700")]
         jobs, rep, _ = self.plan(prs, rows)
         self.assertIn("MERGED", [e["event"]["type"] for e in dict(jobs)["1700"]])
@@ -369,7 +369,7 @@ class MultiPr(Base):
     def test_dry_run_counts_both_prs_and_writes_nothing(self):
         code, rep = self.go(two())
         self.assertEqual((code, len(rep["would_record"]), len(rep["tickets"]["1500"]["events"])), (0, 6, 6))
-        self.assertEqual(self.rows, {"1500": {"stage": 7}})
+        self.assertEqual(self.rows, {"1500": {"stage": 5, "stage_numbering": 2}})
 
     def test_the_stage_stays_5_and_events_stay_github_facts_outside_the_pipeline(self):
         before = json.dumps(self.rows, sort_keys=True)
@@ -431,15 +431,15 @@ class NoCopy(Base):
         ids = lambda prs: [e["source_id"] for e in self.envs(prs)]       # noqa: E731
         self.assertEqual(ids(changed), ids([FULL()]))                      # the same id ...
         self.assertNotEqual(self.ev(changed, "QA_CHECK_RESULT"), self.ev([FULL()], "QA_CHECK_RESULT"))      # ... with other content
-        stub = self.apply_refused(changed, {"1500": {"stage": 7, "sub_state": None}})
-        self.assertEqual(stub._rows["1500"]["stage"], 7)
+        stub = self.apply_refused(changed, {"1500": {"stage": 5, "stage_numbering": 2, "sub_state": None}})
+        self.assertEqual(stub._rows["1500"]["stage"], 5)
     def test_apply_with_a_problem_envelope_writes_nothing(self):
         """KV path: a malformed PR (a problem fact) is listed in bad_prs on the dry run and --apply (also with --skip) is refused with no call"""
         prs = [{"number": "x", "merged": True}, FULL()]
         code, rep = self.go(prs)
         self.assertEqual((code, len(rep["bad_prs"]), rep["bad_prs"][0]["index"]), (0, 1, 0))
         self.assertEqual(len(rep["would_record"]), 3)                         # the good PR is still planned
-        rows = {"1500": {"stage": 7}, "1501": {"stage": 7}}
+        rows = {"1500": {"stage": 5, "stage_numbering": 2}, "1501": {"stage": 5, "stage_numbering": 2}}
         stub = self.apply_refused(prs, rows)
         self.assertEqual(sorted(stub._rows), ["1500", "1501"])
         with self.subTest("with --skip"):
@@ -457,7 +457,7 @@ class NoCopy(Base):
         self.assertEqual(len(c), 6)
         self.assertEqual([e["event"]["result"] for e in a if e["event"]["type"] == "QA_CHECK_RESULT"], ["pass"])
         self.assertEqual([(e["source_id"], e["event"]["result"]) for e in c if e["event"]["type"] == "QA_CHECK_RESULT" and e["event"]["pr"] == 102], [("pr:102:read:bbbbbbbb:8", "fail")])
-        stub = self.apply_refused([FULL(), p102("CHANGES")], {"1500": {"stage": 7}, "1600": {"stage": 7}})
+        stub = self.apply_refused([FULL(), p102("CHANGES")], {"1500": {"stage": 5, "stage_numbering": 2}, "1600": {"stage": 5, "stage_numbering": 2}})
         self.assertEqual(sorted(stub._rows), ["1500", "1600"])
     def test_a_duplicate_with_the_same_content_is_not_a_refusal_and_apply_still_works(self):
         """KV path: the same facts twice give the same dry report and no refusal (the KV tries no duplicate), and --apply is not built"""
@@ -466,12 +466,12 @@ class NoCopy(Base):
         self.assertEqual((one[0], one[1]["applied"], len(one[1]["would_record"])), (0, False, 3))
         self.assertNotIn("would_refused", one[1])
         self.assertEqual(one[1]["not_checked"], [])
-        stub = self.apply_refused([FULL(), FULL()], {"1500": {"stage": 7}})
-        self.assertEqual(stub._rows, {"1500": {"stage": 7}})
+        stub = self.apply_refused([FULL(), FULL()], {"1500": {"stage": 5, "stage_numbering": 2}})
+        self.assertEqual(stub._rows, {"1500": {"stage": 5, "stage_numbering": 2}})
 
 class Engine(Base):
-    """On the KV the engine is not asked per event; the rows are: a stage outside 0..8 or a pair outside the rules is NOT CHECKED, a failed read is NOT CHECKED."""
-    BAD = {"1500": {"stage": 7}, "1501": {"stage": 9}, "1502": {"stage": 1, "sub_state": "qa"}}
+    """On the KV the engine is not asked per event; the rows are: a stage outside 0..6 or a pair outside the rules is NOT CHECKED, a failed read is NOT CHECKED."""
+    BAD = {"1500": {"stage": 5, "stage_numbering": 2}, "1501": {"stage": 9, "stage_numbering": 2}, "1502": {"stage": 1, "stage_numbering": 2, "sub_state": "qa"}}
 
     def test_an_engine_refusal_under_apply_writes_nothing(self):
         """KV path: rows the engine rules cannot take are not planned (listed outside) and --apply on a KV holding them is refused with no call"""
@@ -479,8 +479,8 @@ class Engine(Base):
         self.assertNotIn("1501", dict(jobs))
         self.assertEqual(sorted(outside), ["1501", "1502"])
         stub = self.apply_refused([FULL()], self.BAD)
-        self.assertEqual(stub._rows["1501"], {"stage": 9})
-        self.assertEqual(stub._rows["1502"], {"stage": 1, "sub_state": "qa"})
+        self.assertEqual(stub._rows["1501"], {"stage": 9, "stage_numbering": 2})
+        self.assertEqual(stub._rows["1502"], {"stage": 1, "stage_numbering": 2, "sub_state": "qa"})
     def test_a_dry_run_with_would_refused_exits_1(self):
         """KV path: a row the engine rules cannot take is NOT CHECKED and the exit is 2 (the tool has no would_refused exit 1), the good row is still planned"""
         code, out, err, stub = self.raw([FULL()], rows=self.BAD)
@@ -500,7 +500,7 @@ class Engine(Base):
 
     def test_refusals_are_per_ticket_and_all_listed(self):
         """No refusals on the KV path; rows outside the rules are NOT CHECKED lines per ticket"""
-        rows = dict(self.BAD, **{"1503": {"stage": "x"}})
+        rows = dict(self.BAD, **{"1503": {"stage": "x", "stage_numbering": 2}})
         code, out, err, stub = self.raw([FULL()], rows=rows)
         nc = json.loads(out)["not_checked"]
         self.assertEqual(code, 2)
@@ -518,7 +518,7 @@ class Engine(Base):
         line = "NOT CHECKED: live KV not reachable: test"
         code, out, err, stub = self.raw([FULL()], opener=mock.Mock(side_effect=kv_ledger.NotChecked(line)))
         self.assertEqual((code, out, err.strip()), (2, "", line))
-        self.assertEqual(self.rows, {"1500": {"stage": 7}})
+        self.assertEqual(self.rows, {"1500": {"stage": 5, "stage_numbering": 2}})
 
 
 class Door(Base):
@@ -543,7 +543,7 @@ class Door(Base):
         with contextlib.redirect_stdout(out):
             code = b.main(["--kv", "--github-json", os.path.join(self.d, "none.json")])
         self.assertEqual(code, 2)
-        self.assertEqual(self.rows, {"1500": {"stage": 7}})
+        self.assertEqual(self.rows, {"1500": {"stage": 5, "stage_numbering": 2}})
 
     def test_skip_leaves_the_ticket_alone(self):
         code, rep = self.go([FULL()], extra=["--skip", "1500"])

@@ -53,13 +53,13 @@ class Cli(unittest.TestCase):
 
     def test_dry_default_and_apply_with_an_injected_writer(self):
         calls = []
-        kv = FakeKV({"1901": {"stage": 1}})
+        kv = FakeKV({"1901": {"stage": 1, "stage_numbering": 2}})
         code, out, _ = run(["1901", "--builders", self.b], kvl=kv, write=calls.append, notify=lambda i: None, picked=["1901"])
         self.assertEqual((code, calls), (0, []))
         rep = json.loads(out)
         self.assertEqual(len(rep["assigned"]), 1)
         self.assertIs(rep["shadow"], True)
-        code, out, _ = run(["1901", "--builders", self.b, "--apply"], kvl=FakeKV({"1901": {"stage": 1}}), write=calls.append, notify=lambda i: None, picked=["1901"])
+        code, out, _ = run(["1901", "--builders", self.b, "--apply"], kvl=FakeKV({"1901": {"stage": 1, "stage_numbering": 2}}), write=calls.append, notify=lambda i: None, picked=["1901"])
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["rev"], 5)
         rep = json.loads(out)
@@ -81,12 +81,12 @@ class Cli(unittest.TestCase):
 
     def test_apply_without_a_notifier_is_refused(self):
         calls = []
-        code, out, _ = run(["1901", "--builders", self.b, "--apply"], kvl=FakeKV({"1901": {"stage": 1}}), write=calls.append, picked=["1901"])
+        code, out, _ = run(["1901", "--builders", self.b, "--apply"], kvl=FakeKV({"1901": {"stage": 1, "stage_numbering": 2}}), write=calls.append, picked=["1901"])
         self.assertEqual((code, calls), (2, []))
         self.assertIn("NOT CHECKED", out)
 
     def test_missing_builder_file_is_exit_2(self):
-        code, out, err = run(["1901", "--builders", self.d.name + "/nope.json"], kvl=FakeKV({"1901": {"stage": 1}}), picked=["1901"])
+        code, out, err = run(["1901", "--builders", self.d.name + "/nope.json"], kvl=FakeKV({"1901": {"stage": 1, "stage_numbering": 2}}), picked=["1901"])
         self.assertEqual(code, 2)
         self.assertIn("NOT CHECKED", out + err)
 
@@ -106,7 +106,7 @@ class Limits(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             calls = []
-            run(["1901", "--builders", bfile(d), "--apply"], kvl=FakeKV({"1901": {"stage": 1}}), write=calls.append, notify=lambda i: None, picked=["1901"])
+            run(["1901", "--builders", bfile(d), "--apply"], kvl=FakeKV({"1901": {"stage": 1, "stage_numbering": 2}}), write=calls.append, notify=lambda i: None, picked=["1901"])
         self.assertEqual(set(calls[0]), {"ticket", "builder", "rev"})
 
 
@@ -115,7 +115,7 @@ class GuardedWriter(unittest.TestCase):
     ledger_guard over the in-memory bucket of tests/kvfake_merge. Nothing real is opened."""
     def test_a_matching_rev_writes_builder_only_a_moved_rev_and_a_set_builder_are_refused(self):
         from tests import kvfake_merge as fk
-        row = {"stage": 1, "title": "t", "src": "s", "by": "x", "ts": "2026-12-02T00:00:00+00:00"}
+        row = {"stage": 1, "stage_numbering": 2, "title": "t", "src": "s", "by": "x", "ts": "2026-12-02T00:00:00+00:00"}
         k = fk.kvl({"7": dict(row), "8": dict(row), "9": dict(row, builder="B9")})
         write = tool.guarded_writer(k)
         _, rev7 = k.get("7")

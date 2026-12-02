@@ -7,8 +7,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from live_kv import live_kv_check as c  # noqa: E402
 
 ROWS = {
-    "1": {"stage": 0}, "2": {"stage": 1, "ready_hash": "h"}, "3": {"stage": 3}, "4": {"stage": 3, "sub_state": "qa", "entry_head": "e"},
-    "5": {"stage": 6}, "6": {"stage": 4, "sub_state": "rework"}, "7": {"stage": 7}, "8": {"stage": 1, "sub_state": "qa"}, "9": {"stage": 2, "sub_state": "bogus"},
+    "1": {"stage": 0, "stage_numbering": 2}, "2": {"stage": 1, "stage_numbering": 2, "ready_hash": "h"}, "3": {"stage": 3, "stage_numbering": 2}, "4": {"stage": 3, "stage_numbering": 2, "sub_state": "qa", "entry_head": "e"},
+    "5": {"stage": 4, "stage_numbering": 2}, "6": {"stage": 4, "stage_numbering": 2, "sub_state": "rework"}, "7": {"stage": 5, "stage_numbering": 2}, "8": {"stage": 1, "stage_numbering": 2, "sub_state": "qa"}, "9": {"stage": 2, "stage_numbering": 2, "sub_state": "bogus"},
 }
 
 
@@ -17,9 +17,9 @@ class T(unittest.TestCase):
         t = c.stage_table(ROWS)
         self.assertIn((3, 3, True, 1), t)      # no sub_state: provisional
         self.assertIn((3, 3, False, 1), t)     # sub_state qa
-        self.assertIn((6, 4, True, 1), t)
+        self.assertIn((4, 4, True, 1), t)
         self.assertIn((4, 4, False, 1), t)     # rework reads as 4
-        self.assertIn((7, 5, False, 1), t)
+        self.assertIn((5, 5, False, 1), t)
         self.assertIn((1, None, False, 1), t)  # 8: pair outside the rules
         self.assertEqual(sum(n for *_, n in t), len(ROWS))
 

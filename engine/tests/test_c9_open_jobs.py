@@ -18,7 +18,7 @@ from bifrost import db, kv_ledger  # noqa: E402
 
 H, H2, OLD = "a" * 40, "c" * 40, "b" * 40
 BAD = {"honesty": H, "named_tests": OLD, "affected_tests": H}
-R4 = {"stage": 5, "sub_state": "rework"}
+R4 = {"stage": 4, "sub_state": "rework", "stage_numbering": 2}
 
 
 def facts(fixed=H, lead="lead-a"):

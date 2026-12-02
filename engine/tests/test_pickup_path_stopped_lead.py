@@ -29,7 +29,7 @@ def w4(lead):
 
 
 def row(stage, **more):
-    r = {"row": 7, "stage": stage, "ready_hash": kvrows({"1": 1})["1"]["ready_hash"]}
+    r = {"row": 7, "stage": stage, "stage_numbering": 2, "ready_hash": kvrows({"1": 1})["1"]["ready_hash"]}
     r.update(more)
     return r
 

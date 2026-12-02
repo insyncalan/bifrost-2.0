@@ -16,7 +16,7 @@ PICKUP = pickup_path.kv_pickup(QUOTE, now=0)
 
 
 def rows(stages):
-    return {k: {"row": int(k), "stage": s} for k, s in stages.items()}
+    return {k: {"row": int(k), "stage": s, "stage_numbering": 2} for k, s in stages.items()}
 
 
 def go(r, tickets, **data):
@@ -83,17 +83,17 @@ class KvPickup(unittest.TestCase):
         self.assertEqual(out["rows"][0]["facts"]["five_hash"]["ready"], "h")
 
     def test_ready_hash_of_the_row_is_read(self):
-        r = {"1": {"stage": 1, "ready_hash": "rowhash"}}
+        r = {"1": {"stage": 1, "stage_numbering": 2, "ready_hash": "rowhash"}}
         self.assertEqual(go(r, ["1"])["rows"][0]["facts"]["five_hash"]["ready"], "rowhash")
 
     def test_kv7_reads_as_engine_5_not_1(self):
-        out = go(rows({"1": 7, "2": 8}), ["1", "2"])
+        out = go(rows({"1": 5, "2": 6}), ["1", "2"])
         self.assertEqual(out["rows"][0]["stage"], 5)
         self.assertEqual(out["rows"][1]["stage"], 6)
         self.assertIn("not 1", out["rows"][0]["skipped"])
 
     def test_provisional_stage_is_named(self):
-        out = go(rows({"1": 3, "2": 6}), ["1", "2"])
+        out = go(rows({"1": 3, "2": 4}), ["1", "2"])
         self.assertIn("provisional", out["rows"][0]["skipped"])
         self.assertIn("provisional", out["rows"][1]["skipped"])
         self.assertEqual((out["rows"][0]["stage"], out["rows"][1]["stage"]), (3, 4))
@@ -107,20 +107,20 @@ class KvPickup(unittest.TestCase):
         self.assertIn("NOT CHECKED: the KV row has no entry_head", out["rows"][0]["skipped"])
 
     def test_stage_two_with_an_entry_head_resumes_with_a_dry_note(self):
-        out = go({"1": {"stage": 2, "entry_head": "b" * 40}}, ["1"])
+        out = go({"1": {"stage": 2, "stage_numbering": 2, "entry_head": "b" * 40}}, ["1"])
         r = out["rows"][0]
         self.assertEqual((r["action"], r["head"]), ("resume", "b" * 40))
         self.assertIn("dry run", r["note"])
 
     def test_busy_tickets_are_the_engine_stage_2_to_4_rows_of_the_kv(self):
-        r = rows({"1": 1, "2": 2, "3": 5, "4": 7})      # KV 5 -> engine 3 (provisional), KV 7 -> engine 5
+        r = rows({"1": 1, "2": 2, "3": 3, "4": 5})      # KV 3 -> engine 3 (provisional), KV 5 -> engine 5
         out = go(r, ["1"], queue=["1"], files={"1": ["a"], "2": ["a"], "3": ["b"], "4": ["a"]})
         busy = out["rows"][0]["facts"]["busy"]
         self.assertEqual(sorted((b["ticket"], b["stage"]) for b in busy), [("2", 2), ("3", 3)])
         self.assertTrue(any("clash" in x["check"] or x["check"] == "file_clash" for x in out["rows"][0]["check"]["failing"]))
 
     def test_decide_does_not_change_its_input_rows(self):
-        r = rows({"1": 1, "2": 7})
+        r = rows({"1": 1, "2": 5})
         before = {t: dict(x) for t, x in r.items()}
         go(r, ["1", "2"], queue=["1"])
         self.assertEqual(r, before)      # never writing the real KV without --apply is the live check (live_kv/check_reads.py)
@@ -185,7 +185,7 @@ class Apply(unittest.TestCase):
 
     def setUp(self):
         self.calls = []
-        self.r = {t: {"stage": 1, "ready_hash": "h"} for t in "123"}
+        self.r = {t: {"stage": 1, "stage_numbering": 2, "ready_hash": "h"} for t in "123"}
         self.data = {"queue": "123"}
 
     def mover(self, fail=()):

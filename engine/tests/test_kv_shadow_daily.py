@@ -33,12 +33,12 @@ def day(rows, board, kp, explained=None):
 
 class Pure(unittest.TestCase):
     def test_a_matching_day_has_no_diff_but_is_never_clean_events_are_not_checked(self):
-        out = day({"7": {"stage": 0}}, {"7": {"status": "0 Backlog", "release": None}}, keeper({"7": kt("0 Backlog")}))
+        out = day({"7": {"stage": 0, "stage_numbering": 2}}, {"7": {"status": "0 Backlog", "release": None}}, keeper({"7": kt("0 Backlog")}))
         self.assertEqual((out["status"], out["diffs"]), ("not_checked", []))
         self.assertTrue(any(x.startswith(EV) for x in out["not_checked"]))
 
     def test_a_stage_difference_is_unexplained_and_a_reason_explains_it(self):
-        rows, board, kp = {"7": {"stage": 0}}, {"7": {"status": "0 Backlog", "release": None}}, keeper({"7": kt("2 Build")})
+        rows, board, kp = {"7": {"stage": 0, "stage_numbering": 2}}, {"7": {"status": "0 Backlog", "release": None}}, keeper({"7": kt("2 Build")})
         out = day(rows, board, kp)
         self.assertEqual(out["status"], "unexplained")
         self.assertEqual([(d["kind"], d["key"], d["engine"], d["keeper"], d["explained"]) for d in out["diffs"]], [("stage", "7", "0 Backlog", "2 Build", None)])
@@ -46,32 +46,32 @@ class Pure(unittest.TestCase):
         self.assertEqual((out["status"], out["diffs"][0]["explained"]), ("not_checked", "ruled"))
 
     def test_kv_stages_by_name_7_is_merged_8_is_released_sub_state_refines(self):
-        rows = {"1": {"stage": 7}, "2": {"stage": 8, "release": "v1.2"}, "3": {"stage": 4, "sub_state": "rework"}, "4": {"stage": 6}, "5": {"stage": 3}}
+        rows = {"1": {"stage": 5, "stage_numbering": 2}, "2": {"stage": 6, "stage_numbering": 2, "release": "v1.2"}, "3": {"stage": 4, "stage_numbering": 2, "sub_state": "rework"}, "4": {"stage": 4, "stage_numbering": 2}, "5": {"stage": 3, "stage_numbering": 2}}
         side = sd.kv_engine_side(rows, {})
         self.assertEqual({t: v["stage"] for t, v in side["tickets"].items()}, {"1": "5 Merged", "2": "6 Released", "3": "4 Rework", "4": "4 Ready to Merge", "5": "3 QA"})
         self.assertEqual(side["tickets"]["2"]["release"], "1.2")
         self.assertEqual(side["tickets"]["1"]["release"], None)
 
     def test_release_is_compared_with_a_leading_v_dropped_and_a_wrong_one_is_a_diff(self):
-        rows = {"1": {"stage": 8, "release": "v1.2"}}
+        rows = {"1": {"stage": 6, "stage_numbering": 2, "release": "v1.2"}}
         board = {"1": {"status": "6 Released", "release": "1.2"}}
         self.assertEqual(day(rows, board, keeper({"1": kt("6 Released", "1.2")}))["diffs"], [])
         out = day(rows, board, keeper({"1": kt("6 Released", "v1.3")}))
         self.assertEqual([(d["kind"], d["engine"], d["keeper"]) for d in out["diffs"]], [("release", "1.2", "1.3")])
 
     def test_a_released_row_without_a_readable_release_is_not_checked_and_left_out_of_both_sides(self):
-        out = day({"1": {"stage": 8, "release": "  "}, "2": {"stage": 1}}, {"2": {"status": "1 Ready for Build", "release": None}}, keeper({"1": kt("6 Released", "1.2"), "2": kt("1 Ready for Build")}))
+        out = day({"1": {"stage": 6, "stage_numbering": 2, "release": "  "}, "2": {"stage": 1, "stage_numbering": 2}}, {"2": {"status": "1 Ready for Build", "release": None}}, keeper({"1": kt("6 Released", "1.2"), "2": kt("1 Ready for Build")}))
         self.assertEqual(out["diffs"], [])
         self.assertTrue(any("ticket 1: no readable release" in x for x in out["not_checked"]))
 
     def test_stage_out_of_range_and_pair_outside_the_rules_are_not_checked_and_left_out(self):
-        rows = {"1": {"stage": 9}, "2": {"stage": 1, "sub_state": "qa"}, "3": {"stage": "x"}, "4": {"stage": 1}}
+        rows = {"1": {"stage": 9, "stage_numbering": 2}, "2": {"stage": 1, "stage_numbering": 2, "sub_state": "qa"}, "3": {"stage": "x", "stage_numbering": 2}, "4": {"stage": 1, "stage_numbering": 2}}
         out = day(rows, {"4": {"status": "1 Ready for Build", "release": None}}, keeper({"4": kt("1 Ready for Build"), "1": kt("0 Backlog")}))
         self.assertEqual(len([x for x in out["not_checked"] if x.startswith("NOT CHECKED: ticket")]), 3)
         self.assertEqual(out["diffs"], [])
 
     def test_would_be_board_writes_are_the_fixes_against_the_board_and_a_keeper_write_is_compared(self):
-        rows = {"1": {"stage": 1}}
+        rows = {"1": {"stage": 1, "stage_numbering": 2}}
         board = {"1": {"status": "2 Build", "release": None}}
         out = day(rows, board, keeper({"1": kt("1 Ready for Build")}))
         self.assertEqual([(d["kind"], d["key"], d["engine"], d["keeper"]) for d in out["diffs"]], [("write", "1/status/1 Ready for Build", True, False)])
@@ -79,20 +79,20 @@ class Pure(unittest.TestCase):
         self.assertEqual(out["diffs"], [])
 
     def test_a_missing_or_unreadable_side_is_not_checked_with_the_reason(self):
-        out = sd.kv_day(DAY, {"1": {"stage": 1}}, {"1": {"status": "1 Ready for Build", "release": None}}, None)
+        out = sd.kv_day(DAY, {"1": {"stage": 1, "stage_numbering": 2}}, {"1": {"status": "1 Ready for Build", "release": None}}, None)
         self.assertEqual((out["status"], out["diffs"]), ("not_checked", []))
         self.assertTrue(any("keeper side" in x for x in out["not_checked"]))
-        out = sd.kv_day(DAY, {"1": {"stage": 1}}, None, keeper({}))
+        out = sd.kv_day(DAY, {"1": {"stage": 1, "stage_numbering": 2}}, None, keeper({}))
         self.assertTrue(any("board" in x for x in out["not_checked"]))
-        out = sd.kv_day(DAY, {"1": {"stage": 1}}, {}, keeper({"1": kt("1 Ready for Build")}, writes=None) | {"writes": None})
+        out = sd.kv_day(DAY, {"1": {"stage": 1, "stage_numbering": 2}}, {}, keeper({"1": kt("1 Ready for Build")}, writes=None) | {"writes": None})
         self.assertEqual(out["status"], "not_checked")
 
     def test_keeper_events_are_ignored_not_compared(self):
-        out = day({"7": {"stage": 0}}, {"7": {"status": "0 Backlog", "release": None}}, keeper({"7": kt("0 Backlog")}, events=["github:a", "github:b"]))
+        out = day({"7": {"stage": 0, "stage_numbering": 2}}, {"7": {"status": "0 Backlog", "release": None}}, keeper({"7": kt("0 Backlog")}, events=["github:a", "github:b"]))
         self.assertEqual(out["diffs"], [])
 
     def test_the_input_rows_are_not_changed(self):
-        rows = {"1": {"stage": 7}, "2": {"stage": 8, "release": "v1"}}
+        rows = {"1": {"stage": 5, "stage_numbering": 2}, "2": {"stage": 6, "stage_numbering": 2, "release": "v1"}}
         before = json.dumps(rows)
         day(rows, {}, keeper({}))
         self.assertEqual(json.dumps(rows), before)
@@ -115,7 +115,7 @@ class Stub:
 
 class RunKv(unittest.TestCase):
     def test_failed_key_is_listed_and_rows_are_read_once(self):
-        stub = Stub({"1": {"stage": 1}}, {"2": "ConnectionError"})
+        stub = Stub({"1": {"stage": 1, "stage_numbering": 2}}, {"2": "ConnectionError"})
         stub.rows = mock.Mock(return_value=stub._rows)
         out = sd.run_kv(stub, DAY, {}, keeper({}), None)
         self.assertIn("NOT CHECKED: read of ticket 2 failed: ConnectionError", out["not_checked"])
@@ -164,7 +164,7 @@ class Cli(unittest.TestCase):
         op.assert_called_once_with(by="shadow-daily")
 
     def test_full_run_lists_failed_key_events_note_writes_no_day_file_and_exits_2(self):
-        stub = Stub({"7": {"stage": 0}, "8": {"stage": 9}}, {"3": "X"})
+        stub = Stub({"7": {"stage": 0, "stage_numbering": 2}, "8": {"stage": 9, "stage_numbering": 2}}, {"3": "X"})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(self.kv_args())
         self.assertEqual(rc, 2, out)
@@ -178,13 +178,13 @@ class Cli(unittest.TestCase):
 
     def test_an_unexplained_difference_is_in_the_line(self):
         self.put(self.keeper, keeper({"7": kt("2 Build")}))
-        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: Stub({"7": {"stage": 0}})):
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: Stub({"7": {"stage": 0, "stage_numbering": 2}})):
             rc, out, err = self.run_main(self.kv_args())
         self.assertEqual(rc, 2)
         self.assertIn("UNEXPLAINED diffs=1 unexplained=1", out.splitlines()[0])
 
     def test_no_board_and_no_keeper_file_are_not_checked_with_the_reason(self):
-        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: Stub({"7": {"stage": 0}})):
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: Stub({"7": {"stage": 0, "stage_numbering": 2}})):
             rc, out, err = self.run_main(["--kv", "--day", DAY, "--keeper-json", os.path.join(self.d.name, "none.json"), "--board-json", os.path.join(self.d.name, "none2.json"), "--state-dir", self.state])
         self.assertEqual(rc, 2)
         self.assertIn("not_read=board,keeper side", out)

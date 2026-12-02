@@ -13,7 +13,7 @@ BODIES = {"1233": "Fix `engine/bifrost/a.py`.\nDepends on: #7\n", "5": "Edit `en
 
 
 def rows(**kw):
-    return {"7": {"stage": 7}, "1233": {"stage": 2, "ready_hash": "h1"}, "5": {"stage": 2}, "6": {"stage": 4}, "9": {"stage": 1}, **kw}
+    return {"7": {"stage": 5, "stage_numbering": 2}, "1233": {"stage": 2, "stage_numbering": 2, "ready_hash": "h1"}, "5": {"stage": 2, "stage_numbering": 2}, "6": {"stage": 3, "stage_numbering": 2}, "9": {"stage": 1, "stage_numbering": 2}, **kw}
 
 
 class Stub:
@@ -34,7 +34,7 @@ class Stub:
 class Pure(unittest.TestCase):
     def test_ledger_facts_stage_by_name_and_ready_hash(self):
         led, pk, rh = ef.kv_ledger_facts(rows(), "1233")
-        self.assertEqual((led["state"], rh), ("Building", "h1"))
+        self.assertEqual((led["state"], rh), ("Build", "h1"))
         self.assertTrue(ef.isnc(led["last_events"]) and ef.isnc(led["body_hash"]) and ef.isnc(pk))
 
     def test_a_row_without_ready_hash_is_not_checked_never_guessed(self):
@@ -54,7 +54,7 @@ class Pure(unittest.TestCase):
 
     def test_gather_kv_reads_ledger_facts_from_rows(self):
         f = ef.gather("1233", "ts", "/nonexistent", None, None, BODIES, None, None, "no board", kv=rows())
-        self.assertEqual(f["ledger"]["state"], "Building")
+        self.assertEqual(f["ledger"]["state"], "Build")
         self.assertEqual(f["five_hash"]["ready"], "h1")
         self.assertEqual(f["depends_on"], [{"ticket": "7", "merged": True}])
         self.assertEqual([b["ticket"] for b in f["busy"]], ["5", "6"])
@@ -73,8 +73,8 @@ class Read(unittest.TestCase):
         self.assertEqual((r, lines, s.n), (rows(), [], 1))
 
     def test_failed_key_and_out_of_range_stage_are_listed(self):
-        r, lines = ef.kv_read(Stub(rows(**{"8": {"stage": 12}}), {"3": "TimeoutError"}))
-        self.assertEqual(lines, ["NOT CHECKED: read of ticket 3 failed: TimeoutError", "NOT CHECKED: ticket 8: KV stage 12 is not in 0..8"])
+        r, lines = ef.kv_read(Stub(rows(**{"8": {"stage": 12, "stage_numbering": 2}}), {"3": "TimeoutError"}))
+        self.assertEqual(lines, ["NOT CHECKED: read of ticket 3 failed: TimeoutError", "NOT CHECKED: ticket 8: KV stage 12 is not in 0..6"])
 
 
 class Cli(unittest.TestCase):
@@ -115,7 +115,7 @@ class Cli(unittest.TestCase):
             rc, o, _e = self.run_main(self.base("--kv"))
         self.assertIn(rc, (0, 1))
         f = json.load(open(os.path.join(self.d, "1233", "facts.json")))
-        self.assertEqual((f["ledger"]["state"], f["five_hash"]["ready"], s.n, s.closed), ("Building", "h1", 1, True))
+        self.assertEqual((f["ledger"]["state"], f["five_hash"]["ready"], s.n, s.closed), ("Build", "h1", 1, True))
 
     def test_without_kv_the_ledger_is_still_required(self):
         rc, _o, _e = self.run_main(self.base())
