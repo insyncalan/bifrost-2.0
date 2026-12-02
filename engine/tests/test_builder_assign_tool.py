@@ -111,7 +111,7 @@ class Limits(unittest.TestCase):
 
 
 class GuardedWriter(unittest.TestCase):
-    """Stark's CHANGES on #731: the real `guarded_writer` (compare-and-set on the revision read, refuse when a builder is set, write `builder` only), on the real kv_ledger and
+    """Row 1913 review point (#731): the real `guarded_writer` (compare-and-set on the revision read, refuse when a builder is set, write `builder` only), on the real kv_ledger and
     ledger_guard over the in-memory bucket of tests/kvfake_merge. Nothing real is opened."""
     def test_a_matching_rev_writes_builder_only_a_moved_rev_and_a_set_builder_are_refused(self):
         from tests import kvfake_merge as fk
