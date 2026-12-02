@@ -1,15 +1,18 @@
 name: Bifrost CI
 on:
   pull_request:
+  issue_comment:
+    types: [created]
   push:
     branches: [main]
 permissions:
   contents: read
 concurrency:
-  group: bifrost-ci-${{ github.ref }}
+  group: bifrost-ci-${{ github.event.issue.number && format('comment-{0}', github.event.issue.number) || github.ref }}
   cancel-in-progress: true
 jobs:
   engine:
+    if: github.event_name != 'issue_comment'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -54,3 +57,23 @@ jobs:
             case "$BASE" in ""|0000000000000000000000000000000000000000) BASE="$(git rev-parse HEAD~1)";; esac
           fi
           python3 tools/ci_scan.py --repo . --base "$BASE" --head "$HEAD_SHA"
+  read-gate:
+    name: read-gate
+    # Fails a PR whose exact head has no READ APPROVE by a non-author (tools/read_gate_check.py, read only).
+    # A new READ comment runs it again; that run reads the PR through the API and belongs to the default branch, so the PR's own check line is renewed by a re-run of the pull_request run.
+    if: github.event_name == 'pull_request' || (github.event_name == 'issue_comment' && github.event.issue.pull_request)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: READ gate (an API error is NOT CHECKED and fails the job)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: python3 tools/read_gate_check.py --repo "$REPO" --pr "$PR_NUMBER"
