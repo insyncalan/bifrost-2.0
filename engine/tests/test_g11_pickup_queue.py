@@ -297,7 +297,7 @@ class Hostile(Base):
         self.lines.clear()
         with guard():
             rc = pickup_queue.main([], reader=reader_of(ROWS, ["NOT CHECKED: read of ticket 5 failed: \udc80Err\n7"]), now=NOW, out=strict)
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 2)
         self.assertNotIn("\n7", "".join(self.lines))      # no forged line from a control character
 
     def test_a_relative_target_is_made_absolute(self):
@@ -309,10 +309,36 @@ class Hostile(Base):
         self.assertTrue(os.path.isfile(os.path.join(self.dir, "rel.json")))
         self.assertNotIn("written=rel.json", self.text())
 
-    def test_failed_ticket_keys_are_named_and_the_rest_is_listed(self):
-        self.assertEqual(self.run_main([], reader=reader_of(ROWS, ["NOT CHECKED: read of ticket 40 failed: TimeoutError"])), 0)
-        self.assertIn("NOT CHECKED: read of ticket 40 failed: TimeoutError", self.text())
+    def test_a_failed_key_is_not_checked_exit_2_and_the_good_keys_are_still_listed(self):
+        note = "NOT CHECKED: read of ticket 40 failed: TimeoutError"
+        self.assert_not_checked(self.run_main([], reader=reader_of(ROWS, [note])))
+        self.assertIn(note, self.text())
         self.assertIn('["10", "30"]', self.text())
+        self.assertEqual(self.files(), [])
+
+    def test_write_with_a_failed_key_writes_nothing_and_the_old_file_stays(self):
+        note = "NOT CHECKED: read of ticket 40 failed: TimeoutError"
+        old = self.old_file()
+        self.assert_not_checked(self.run_main(["--write", self.target], reader=reader_of(ROWS, [note])))
+        self.assertEqual(slurp(self.target), old)
+        self.assertEqual(self.files(), ["queue.json"])
+        self.assertIn(note, self.text())
+        self.assertIn('["10", "30"]', self.text())
+        self.assertNotIn("written=" + self.target, self.text())
+        self.lines.clear()
+        os.unlink(self.target)
+        self.assert_not_checked(self.run_main(["--write", self.target], reader=reader_of(ROWS, [note])))
+        self.assertEqual(self.files(), [])
+
+    def test_all_keys_failed_is_exit_2_and_nothing_is_listed(self):
+        notes = ["NOT CHECKED: read of ticket 40 failed: TimeoutError", "NOT CHECKED: read of ticket 41 failed: OSError"]
+        old = self.old_file()
+        self.assert_not_checked(self.run_main(["--write", self.target], reader=reader_of({}, notes)))
+        for n in notes:
+            self.assertIn(n, self.text())
+        self.assertNotIn("[", self.text())
+        self.assertNotIn("pickup-queue ", self.text())
+        self.assertEqual(slurp(self.target), old)
 
     def test_ready_means_engine_view_and_nothing_else(self):
         with mock.patch.object(pickup_queue.kv_ledger, "engine_view", side_effect=lambda r: (1, False) if r.get("mark") else (None, False)) as ev:
