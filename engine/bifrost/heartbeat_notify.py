@@ -7,6 +7,7 @@ import io
 import json
 import math
 import os
+import re
 import stat
 import time
 
@@ -26,6 +27,24 @@ FUTURE_SLACK = 300      # a beat this far ahead of now is a clock fault, not a b
 
 class FileUnreadable(BeatsUnreadable):
     """The beat file itself cannot be read: a directory, a fifo or other non-regular file, no permission, bytes that are not UTF-8."""
+
+
+MAX_DEPTH = 100         # a beat line nests 1; more than this many open [ or { outside strings is NOT CHECKED before json is called (same depth rule as heartbeat._scan of #724)
+_TOKENS = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\]{}]')
+
+
+def _too_deep(line):
+    """True when the nesting depth of [ and { outside string literals passes MAX_DEPTH. A bounded linear scan of the text (no recursion, escaped quotes handled), so the answer does not depend on the json build."""
+    depth = 0
+    for m in _TOKENS.finditer(line):
+        c = m.group()
+        if c in "[{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                return True
+        elif c in "]}" and depth:
+            depth -= 1
+    return False
 
 
 class _Huge:
@@ -68,6 +87,8 @@ def _read(path):
         with open(path, "rb") as raw:
             f = io.TextIOWrapper(io.BufferedReader(_Budget(raw, path)), encoding="utf-8")
             for x in f:
+                if _too_deep(x):
+                    raise BeatsUnreadable("%s: a beat line is nested too deep" % path)
                 try:
                     r = json.loads(x, parse_int=_parse_int)
                 except ValueError:
@@ -213,7 +234,7 @@ def send_notes(ms, deadline, now, con=None, sender=None, dry=True):
 
 def _name(j):
     """A job name from the file for a printed line: control characters and length cut."""
-    return "".join(c if c.isprintable() else "?" for c in j)[:60]
+    return "".join(c if c.isprintable() else "?" for c in j[:60])
 
 
 def not_checked_of(sc, jobs=None, unscheduled=None):

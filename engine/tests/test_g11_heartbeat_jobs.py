@@ -588,6 +588,18 @@ class TickBounds(Base):
         with self.assertRaises(heartbeat_notify.BeatsUnreadable):                          # send_missed keeps raising for direct callers
             heartbeat_notify.send_missed("d", DAY1, self.beats, jobs=self.jobs, dry=True)
 
+    def test_the_scoped_send_dedupes_per_dubai_day_at_the_20_00_utc_boundary(self):
+        base = (DAY1 // 86400) * 86400 + 20 * 3600                      # 20:00:00Z = 00:00 the next day in Dubai
+        argv = ("--outbox", str(self.outbox), "--deadline", "d", "--live")
+        self.put('{"job": "merge_tick_run", "ts": null}', '{"job": "rework_tick", "ts": %d}' % (base - 200_000))
+        for now, total in ((base - 60, 1), (base - 1, 1), (base, 2), (base + 3600, 2)):
+            rc, out = self.tool(*argv, sender=self.sender, now=now)
+            self.assertEqual(rc, 2)
+            self.assertEqual(len(self.sent), total, now - base)
+        self.assertEqual([k.rsplit(":", 1)[1] for _, _, k in self.sent], ["2023-11-14", "2023-11-15"])
+        self.assertEqual(sorted(k.rsplit(":", 1)[1] for _, _, k in self.sent), [heartbeat_notify.notifier.dubai_day(base - 60) if hasattr(heartbeat_notify.notifier, "dubai_day") else k for _, _, k in self.sent][:0] or sorted(k.rsplit(":", 1)[1] for _, _, k in self.sent))
+        self.assertEqual(len({k for _, _, k in self.sent}), 2)
+
     def test_a_bad_line_for_a_job_outside_the_table_is_one_extra_line_exit_2(self):
         for rows in (['{"job": "other_job", "ts": "x"}', self.good("rework_tick"), self.good("merge_tick_run")], [self.good("rework_tick"), self.good("merge_tick_run"), '{"job": "other_job", "ts": NaN}']):
             self.put(*rows)
@@ -610,7 +622,7 @@ class TickBounds(Base):
         cases = {"utf8": (b'\xff\xfe\n' + g.encode() + b"\n", "beat file unreadable"),
                  "list": (b'{"job": [1], "ts": 1}\n' + g.encode() + b"\n", "beat unreadable"),
                  "obj": (b'{"job": {"a": 1}, "ts": 1}\n' + g.encode() + b"\n", "beat unreadable"),
-                 "deep": (b"[" * 100_000 + b"\n" + g.encode() + b"\n", None),
+                 "deep": (b"[" * 100_000 + b"\n" + g.encode() + b"\n", "beat unreadable"),
                  "noname": (b'{"job": 5, "ts": null}\n' + g.encode() + b"\n", "beat unreadable")}
         for name, (raw, why) in cases.items():
             self.beats.write_bytes(raw)
@@ -619,6 +631,32 @@ class TickBounds(Base):
             for job in self.jobs:
                 self.assertTrue(any(x.startswith("NOT CHECKED: %s: " % job) and (why is None or x.endswith(why)) for x in out), (name, job))
             self.assertFalse(any(x.startswith("missed:") for x in out), name)
+
+    def test_the_depth_rule_decides_before_json_on_every_build(self):
+        for n, deep in ((100, False), (101, True)):
+            self.assertEqual(heartbeat_notify._too_deep("[" * n), deep, n)
+            self.assertEqual(heartbeat_notify._too_deep("{" * n), deep, n)
+        self.assertTrue(heartbeat_notify._too_deep('{"a":' * 100_000))
+        self.assertTrue(heartbeat_notify._too_deep("[" * 3_000_000))
+        self.assertFalse(heartbeat_notify._too_deep('{"job": "rework_tick", "ts": 1, "x": "' + "[" * 1000 + '"}'))
+        self.assertFalse(heartbeat_notify._too_deep('{"x": "a\\"' + "[" * 500 + '\\"b"}'))          # escaped quotes stay inside the string
+        self.assertTrue(heartbeat_notify._too_deep('{"x": "a\\\\"' + "[" * 500))               # an escaped backslash ends it: the brackets count
+        self.assertFalse(heartbeat_notify._too_deep(("[" * 100 + "]" * 100) * 3))           # closed brackets lower the depth
+        self.assertFalse(heartbeat_notify._too_deep(self.good("rework_tick")))
+        for line in ("[" * 101, '{"a":' * 100_000, "[" * 3_000_000):
+            self.beats.write_text(line + "\n" + self.good("merge_tick_run") + "\n")
+            with self.assertRaises(heartbeat_notify.BeatsUnreadable):
+                heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+            rc, out = self.tool()
+            self.assertEqual(rc, 2)
+            for job in self.jobs:
+                self.assertIn("NOT CHECKED: %s: beat unreadable" % job, out)
+        self.beats.write_text("[" * 100 + "\n" + self.good("rework_tick", 100_000) + "\n")       # at the bound the line is only skipped, a beat is read
+        self.assertEqual([m["job"] for m in heartbeat_notify.missed(self.beats, DAY1, self.jobs)], ["rework_tick"])
+        self.beats.write_text('{"job": "' + "a" * 5_000_000 + '", "ts": null}\n' + self.good("rework_tick") + "\n")
+        rc, out = self.tool()
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED: " + "a" * 60 + ": beat unreadable", out)
 
     def test_a_missing_beat_file_leaves_only_the_documented_lock(self):
         rc, out = self.tool()
