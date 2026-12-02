@@ -76,6 +76,19 @@ class Writers(Base):
         self.assertEqual((rep["round_limit"], rep["qa_timeout"]), ([], []))
         self.assertNotIn("QA_TIMEOUT", kinds(self.con))
 
+    def test_nothing_is_written_at_the_wrong_stage(self):
+        for n, ts in enumerate((2000, 3000, 4000), 1):
+            self.fail_round(n, ts)
+        self.put(env("e1", "BUILD_EXIT_CHECKED", 5000, result="pass"))     # the ticket is at QA now, 3 failed rounds behind it
+        self.assertEqual(self.stage(), "3")
+        rep = event_writers.tick(self.con, now=5000 + H, live=True)
+        self.assertEqual((rep["round_limit"], rep["qa_timeout"]), ([], []))
+        self.put(env("e2", "QA_FAILED", 6000))                               # back at Build with an old BUILD_EXIT_CHECKED behind it
+        self.assertEqual(self.stage(), "2")
+        rep = event_writers.tick(self.con, now=5000 + 9 * H, live=True)
+        self.assertEqual(rep["qa_timeout"], [])
+        self.assertNotIn("QA_TIMEOUT", kinds(self.con))
+
     def test_dry_run_writes_nothing_and_lists_what_it_would(self):
         for n, ts in enumerate((2000, 3000, 4000), 1):
             self.fail_round(n, ts)
