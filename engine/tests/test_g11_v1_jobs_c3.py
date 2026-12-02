@@ -23,6 +23,21 @@ METHODS = (
 )
 
 
+BAD = ["--no-such-flag-1977"]      # every tool refuses it with a non-zero exit (1 or 2): a fail beat
+
+
+def ok_args(job, d):
+    """Arguments of a run that does no network and no write and ends with exit 0."""
+    if job in ("sweep_tick", "board_tick"):
+        return ["--state-dir", d, "--print-cron"]
+    if job == "auto_stamp_tick":
+        facts = os.path.join(d, "facts.json")
+        with open(facts, "w") as f:
+            f.write("[]")
+        return ["--facts", facts]
+    return ["--help"]
+
+
 def run_tool(job, args, beats):
     env = dict(os.environ)
     env["BIFROST_HEARTBEATS"] = beats
@@ -37,11 +52,12 @@ def rows(path):
 class Beats(unittest.TestCase):
     def test_each_tool_writes_one_beat_per_run(self):
         for job in FOUR:
-            for args, rc, result in (([ "--help"], 0, "ok"), (["--no-such-flag-1977"], 2, "fail")):
+            for ok, result in ((True, "ok"), (False, "fail")):
                 with tempfile.TemporaryDirectory() as d:
                     path = os.path.join(d, "beats.jsonl")
+                    args = ok_args(job, d) if ok else BAD
                     p = run_tool(job, args, path)
-                    self.assertEqual(p.returncode, rc, (job, args, p.stderr))
+                    self.assertEqual(p.returncode == 0, ok, (job, args, p.stdout, p.stderr))
                     got = rows(path)
                     self.assertEqual([(r["job"], r["result"]) for r in got], [(job, result)], (job, args))
                     self.assertIsInstance(got[0]["ts"], int)
@@ -50,9 +66,10 @@ class Beats(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for job in FOUR:
                 for where in (os.path.join(d, "no", "such", "dir", "beats.jsonl"), d):
-                    for args, rc in ((["--help"], 0), (["--no-such-flag-1977"], 2)):
+                    for ok in (True, False):
+                        args = ok_args(job, d) if ok else BAD
                         p = run_tool(job, args, where)
-                        self.assertEqual(p.returncode, rc, (job, where, args, p.stderr))
+                        self.assertEqual(p.returncode == 0, ok, (job, where, args, p.stderr))
                         self.assertNotIn("Traceback", p.stderr, (job, where))
                         lines = [x for x in (p.stdout + p.stderr).splitlines() if x.startswith("NOT CHECKED") and "heartbeat" in x]
                         self.assertEqual(len(lines), 1, (job, where, p.stdout, p.stderr))
@@ -61,7 +78,7 @@ class Beats(unittest.TestCase):
         for job in FOUR:
             with tempfile.TemporaryDirectory() as d:
                 path = os.path.join(d, "beats.jsonl")
-                for args in (["--help"], ["--no-such-flag-1977"], ["--help"]):
+                for args in (ok_args(job, d), BAD, ok_args(job, d)):
                     run_tool(job, args, path)
                 got = rows(path)
                 self.assertEqual(len(got), 3, job)
