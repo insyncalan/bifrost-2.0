@@ -7,7 +7,7 @@ needs no copy of anything). --apply (G11 R4, row 1889) makes ONLY the apply step
 a missing file is a first run): without it, NOT CHECKED, exit 2, zero puts.
 
   python3 tools/qa_tick.py --kv --facts facts.json [--gh-facts DIR] [--apply --state state.json]       (opens kv_ledger.cli_open('qa-tick'); a KV that cannot be reached prints its one NOT CHECKED line, exit 2)
---gh-facts DIR (row 1904, bifrost.qa_feed): for each ticket at stage 3 the `need`, the by-eye OKs and the read line are MADE (the declared size and risk of named.body, the git diff of start.base...head in start.repo, the row's read record, the BYEYE
+--gh-facts DIR (row 1904, bifrost.qa_feed): for each ticket at stage 3 the `need`, the by-eye OKs and the read line are MADE (the declared size and risk of named.body, the git diff of merge-base(origin/main, head)...head in start.repo, the row's read record, the BYEYE
 comments of DIR/<ticket>-<head8>.json of tools/gh_facts_collect.py) and replace those of the --facts file, which can only raise a check; a ticket whose need or facts file cannot be made loses its reads, order and apply steps (NOT CHECKED, exit 2); a BYEYE OK that must not
 count is REFUSED (exit 1). Dry by default as always. Do NOT run --apply --gh-facts live until bifrost PR 675 (the by-eye look-alike check) is on main (row 1904 Q7). Without --gh-facts nothing changes.
 --facts: {"<ticket>": {"start": {...}, "named": {...}, "reads": {...}, "order": {...}, "apply": {...}}}, each the facts dict of that driver (see engine/bifrost/qa_tick.py); a missing one is NOT CHECKED.
@@ -74,7 +74,15 @@ def json_load(path):
     return json.loads(Path(path).read_text())
 
 
-def run_kv(kvl, facts, apply=False, state=None, now=None, gh_dir=None, numstat=git_numstat, load=json_load):
+def git_merge_base(repo, head):
+    """`git merge-base origin/main <head>` in repo (a read). Raises on any failure or when there is no answer."""
+    r = subprocess.run(["git", "-C", repo, "merge-base", "origin/main", head], capture_output=True, text=True, timeout=120)
+    if r.returncode != 0 or not r.stdout.strip():
+        raise RuntimeError("git merge-base failed")
+    return r.stdout.strip()
+
+
+def run_kv(kvl, facts, apply=False, state=None, now=None, gh_dir=None, numstat=git_numstat, load=json_load, merge_base=git_merge_base):
     """I/O wrapper: the one read is kvl.rows(), then kv_run (never writes) or, with apply and a state dict, apply_run (writes only through qa_record's guarded write). gh_dir (row 1904): the facts of the QA tick are fed by qa_feed first."""
     rows = kvl.rows()
     f = getattr(kvl, "failed_lines", None)
@@ -82,7 +90,7 @@ def run_kv(kvl, facts, apply=False, state=None, now=None, gh_dir=None, numstat=g
     refused, notes = [], []
     if gh_dir is not None and isinstance(facts, dict) and all(isinstance(v, dict) for v in facts.values()):
         tickets, _ = _tickets(rows)
-        facts, nc_x, refused, notes = qa_feed.feed_all(rows, tickets, facts, gh_dir, numstat, load)
+        facts, nc_x, refused, notes = qa_feed.feed_all(rows, tickets, facts, gh_dir, numstat, load, merge_base)
         failed += nc_x
     if apply and state is not None:
         return apply_run(kvl, rows, facts, state, int(time.time()) if now is None else now, failed=failed, refused_x=refused, notes=notes)
@@ -171,6 +179,9 @@ def main(argv=None):
     ap.add_argument("--apply", action="store_true", help="write the QA results and the verdict move (needs --state); default is a dry plan with zero puts")
     ap.add_argument("--state", help="json file {\"apply_done\": [...]} of the keys already applied; read before, written after --apply (a missing file is a first run)")
     a = ap.parse_args(argv)
+    if a.gh_facts is not None and not a.gh_facts.strip():      # row 1904: an empty folder must not turn into 'no flag' and run without the feed
+        print("REFUSED: --gh-facts needs a folder (it was empty), nothing read, nothing written")
+        return 1
     rc = kv_ledger.refuse_cli(a.kv, None)
     if rc is not None:
         return rc

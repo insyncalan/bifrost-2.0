@@ -84,15 +84,18 @@ class Env:
             raise self.diff
         return DIFF[self.diff]
 
+    def merge_base(self, repo, head):
+        return B      # the base of the diff is derived (git merge-base origin/main head), never read from the facts file (row 1904)
+
 
 def feed(f=None, r=None, env=None, ticket="1"):
     env = env or Env()
-    return qa_feed.feed_one(ticket, r or row(), f or facts(), DIR, env.numstat, env.load), env
+    return qa_feed.feed_one(ticket, r or row(), f or facts(), DIR, env.numstat, env.load, env.merge_base), env
 
 
 def plan_of(rows, f, env, apply=False, state=None, kvl=None):
     k = kvl or fk.kvl(rows)
-    code, rep, _ = cli.run_kv(k, f, apply=apply, state=state, now=NOW, gh_dir=DIR, numstat=env.numstat, load=env.load)
+    code, rep, _ = cli.run_kv(k, f, apply=apply, state=state, now=NOW, gh_dir=DIR, numstat=env.numstat, load=env.load, merge_base=env.merge_base)
     return code, rep, k
 
 
@@ -130,7 +133,6 @@ class Need(unittest.TestCase):
             "size not in the list": (lambda f: f["named"].update(body=BODY % ("XL", "none")), row(), None),
             "risk not in the list": (lambda f: f["named"].update(body=BODY % ("S", "tiny")), row(), None),
             "no start.repo": (lambda f: f["start"].pop("repo"), row(), None),
-            "no start.base": (lambda f: f["start"].pop("base"), row(), None),
             "row head not 40 hex": (lambda f: None, row(gh_state={"head_sha": "abc"}), None),
             "start.head differs": (lambda f: f["start"].update(head=B), row(), None),
             "order names another head": (lambda f: f["order"].update(head=B), row(), None),
@@ -298,10 +300,10 @@ class Cli(unittest.TestCase):
     def test_apply_stores_the_by_eye_line_once_and_dry_writes_nothing(self):
         env = Env()
         k = fk.kvl({"1": row()})
-        code, rep, _ = cli.run_kv(k, {"1": facts()}, apply=False, now=NOW, gh_dir=DIR, numstat=env.numstat, load=env.load)
+        code, rep, _ = cli.run_kv(k, {"1": facts()}, apply=False, now=NOW, gh_dir=DIR, numstat=env.numstat, load=env.load, merge_base=env.merge_base)
         self.assertEqual((code, k.bucket.updates), (0, []))
         state = {"apply_done": []}
-        code, rep, _ = cli.run_kv(k, {"1": facts()}, apply=True, state=state, now=NOW, gh_dir=DIR, numstat=env.numstat, load=env.load)
+        code, rep, _ = cli.run_kv(k, {"1": facts()}, apply=True, state=state, now=NOW, gh_dir=DIR, numstat=env.numstat, load=env.load, merge_base=env.merge_base)
         self.assertEqual(code, 0, rep.get("not_checked"))
         r = k.bucket.row("1")
         by = [x for x in r["qa"][H8] if x["check"] == "by_eye"]
@@ -310,7 +312,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(r["qa_events"][-1]["type"], "QA_PASSED")
         puts = len(k.bucket.updates)
         self.assertEqual(puts, 1)
-        code, rep, _ = cli.run_kv(k, {"1": facts()}, apply=True, state=state, now=NOW, gh_dir=DIR, numstat=env.numstat, load=env.load)
+        code, rep, _ = cli.run_kv(k, {"1": facts()}, apply=True, state=state, now=NOW, gh_dir=DIR, numstat=env.numstat, load=env.load, merge_base=env.merge_base)
         self.assertEqual(len(k.bucket.updates), puts)                                                          # the second run writes nothing
 
     def test_without_gh_facts_the_facts_file_is_used_as_it_is(self):
