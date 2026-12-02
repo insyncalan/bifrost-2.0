@@ -11,6 +11,7 @@ import stat
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -322,12 +323,18 @@ class Hardening(Base):
         rc, fake = self.run_tool()
         self.assertEqual((rc, fake.calls, self.lines[0]), (0, [], STOP_LINE % stop))
 
-    @unittest.skipIf(os.geteuid() == 0, "root ignores the folder mode")
     def test_a_state_dir_that_is_not_writable_is_not_checked(self):
-        os.chmod(self.state, 0o555)
-        self.addCleanup(os.chmod, self.state, 0o755)
-        rc, fake = self.run_tool()
+        real_open = os.open
+
+        def deny(path, *args, **kw):      # the folder mode as seen by a user who cannot write there; root would ignore a real chmod 555
+            if os.fspath(path).startswith(self.state):
+                raise PermissionError(13, "Permission denied", path)
+            return real_open(path, *args, **kw)
+        with unittest.mock.patch("os.open", deny):
+            rc, fake = self.run_tool()
         self.assert_not_checked(rc, fake, "lock file")
+        self.assertIn("PermissionError", self.lines[0])
+        self.assertEqual(os.listdir(self.state), [])
 
     def test_a_log_with_bad_utf8_is_not_checked(self):
         with open(self.path("pickup-tick-runs.jsonl"), "wb") as f:
