@@ -8,7 +8,7 @@ One entry per ticket at 4R (KV rows with sub_state 'rework', the rule is rework_
   read_head = fixed_head when row read_record is an APPROVE whose sha8 is the first 8 of fixed_head
   pr_files, fix_files, proofs = the --extra file {ticket: {pr_files, fix_files, proofs}} (no ledger or Dum-E read holds them: made by another row)
 A fact that cannot be read makes the entry {"lead": .., "not_checked": [why, ..]} with none of the rework_tick keys: rework_tick lists that ticket NOT CHECKED, never a pass.
-A KV key whose read failed gets such an entry too. Nothing is read from GitHub. The write is atomic (temp file in the same folder, fsync, rename); on a failed write the old file stays.
+An --extra value of the wrong shape (pr_files, fix_files not a list of text, proofs not an object) is NOT CHECKED the same way. The --extra file is read with exit_tick._load (regular file only, non-blocking, size cap). A KV key whose read failed gets such an entry too. Nothing is read from GitHub. The write is atomic (temp file in the same folder, fsync, rename); on a failed write the old file stays.
 Exit: 0 every entry complete, 2 any entry NOT CHECKED or the KV/file could not be read or written. LIMIT: not run against the live KV (NOT CHECKED)."""
 import argparse
 import json
@@ -19,6 +19,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+import exit_tick  # noqa: E402  (_load: regular file only, non-blocking, size cap)
 import pickup_queue  # noqa: E402  (write_list: the one atomic writer)
 import rework_tick  # noqa: E402
 from bifrost import kv_ledger  # noqa: E402
@@ -41,6 +42,10 @@ def _sha(x):
     return x if isinstance(x, str) and SHA.match(x) else None
 
 
+def _texts(x):
+    return isinstance(x, list) and all(isinstance(i, str) for i in x)
+
+
 def entry(row, extra):
     """PURE. One --prs entry from a 4R row and its extra facts (dict or None)."""
     job = row.get("rework_job") if isinstance(row.get("rework_job"), dict) else {}
@@ -59,6 +64,7 @@ def entry(row, extra):
     if read is None:
         why.append("no read approval of the head in read_record")
     why += ["no %s in the extra file" % k for k in ("pr_files", "fix_files", "proofs") if k not in ex]
+    why += ["%s in the extra file is not %s" % (k, what) for k, what, ok in (("pr_files", "a list of text", _texts(ex.get("pr_files"))), ("fix_files", "a list of text", _texts(ex.get("fix_files"))), ("proofs", "an object", isinstance(ex.get("proofs"), dict))) if k in ex and not ok]
     if why:
         return {"lead": lead, "not_checked": why}
     return {"lead": lead, "failed_head": failed, "fixed_head": fixed, "pr_files": ex["pr_files"], "fix_files": ex["fix_files"], "proofs": ex["proofs"], "read_head": read}
@@ -84,14 +90,13 @@ def main(argv=None, reader=None, out=print):
     try:
         extra = None
         if a.extra:
-            with open(a.extra) as f:
-                extra = json.load(f)
+            extra = exit_tick._load(a.extra)
             if not isinstance(extra, dict):
                 raise ValueError("the extra file is not an object")
         rows, failed = (reader or live_reader)()
         prs, bad = build(rows, failed, extra)
         pickup_queue.write_list(os.path.abspath(a.out), json.dumps(prs, indent=1, sort_keys=True) + "\n")
-    except (OSError, ValueError, kv_ledger.NotChecked) as e:
+    except (OSError, ValueError, RecursionError, kv_ledger.NotChecked) as e:
         out("NOT CHECKED: rework_prs did not run (%s)" % type(e).__name__)
         return 2
     out("rework-prs entries=%d not_checked=%d written=%s" % (len(prs), bad, os.path.abspath(a.out)))
