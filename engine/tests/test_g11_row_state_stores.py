@@ -1,0 +1,242 @@
+"""Row 1930 (V7): every store of row state outside the KV is listed in docs/row-state-stores.md; tools/row_state_stores.py is the read-only scanner.
+Reads this repo's files and temp folders only: no KV, no GitHub, no tower file, no network. A new store must be read before it joins an allow-list below."""
+import io
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "engine"))
+import row_state_stores as rss  # noqa: E402
+
+MSG = "a new store must be read before it joins this list"
+DOC = rss.read_text(str(ROOT / "docs" / "row-state-stores.md"))
+TABLES = rss.parse_tables(DOC)
+STORES = TABLES["store"]
+FEED = (ROOT / "tower-patch" / "fixtures" / "bifrost_feed.live-01-12.py").read_text()
+
+SQLITE_OPENERS = {          # file: why it opens sqlite (read from the open site)
+    "engine/bifrost/audit_ready.py": "read-only open of a ledger copy to audit it",
+    "engine/bifrost/back_move.py": "migrates a copy of the ledger to plan a move back",
+    "engine/bifrost/cutover.py": "reads a ledger file, or builds a new one from rows",
+    "engine/bifrost/db.py": "the one connect and migrate of the old sqlite ledger",
+    "engine/bifrost/entry_facts.py": "read-only open of a ledger file for entry facts",
+    "engine/bifrost/intake_check.py": "read-only open of a ledger file for the intake check",
+    "engine/bifrost/notifier.py": "opens the notifier outbox file",
+    "engine/bifrost/panel.py": "opens a ledger file for the panel",
+    "engine/bifrost/rederive.py": "migrates a copy of the ledger to rederive",
+    "engine/bifrost/seed_stage.py": "read-only open of a ledger file to seed stages",
+    "tools/board_apply.py": "calls db.connect for the board apply path",
+    "tools/drift_daily.py": "migrates a ledger file for the daily drift check",
+    "tools/drift_hourly.py": "migrates a ledger file for the hourly drift check",
+    "tools/feed_events.py": "opens the ledger outbox for refresh jobs",
+    "tools/keeper_off_env.py": "opens a ledger file for the Keeper-off steps",
+    "tools/pickup_path.py": "migrates a ledger file for the pickup path",
+    "tools/qa_submit.py": "migrates a ledger file or a copy of it for a QA submit",
+    "tools/release_tick.py": "read-only open of a ledger file, migrate when state is kept",
+    "tools/rework_tick.py": "read-only open of a ledger file for the rework tick",
+    "tools/shadow_daily.py": "read-only open of a ledger file for the shadow compare",
+}
+STATE_WRITERS = {           # file: what json or jsonl it writes
+    "engine/bifrost/controls.py": "control log and hold marker files",
+    "engine/bifrost/heartbeat.py": "heartbeat jsonl (not row state)",
+    "engine/bifrost/qa_results.py": "qa result lines",
+    "engine/bifrost/stage_events.py": "stage event run marker",
+    "engine/tower/daily_cut.py": "last cut and tag json",
+    "tools/auto_stamp_tick.py": "tick state keyed by ticket",
+    "tools/cut_run.py": "cut record, pending record and marker",
+    "tools/exit_tick.py": "done pairs of ticket and head",
+    "tools/feed_events.py": "tick state with refresh_pending, run log, seen events",
+    "tools/gh_facts_collect.py": "one facts file per ticket",
+    "tools/keeper_off_env.py": "Keeper-off step record and save",
+    "tools/make_rows.py": "rows file made from the ledger rows",
+    "tools/merge_failed_run.py": "tick state keyed by event",
+    "tools/merge_tick_run.py": "tick state keyed by event",
+    "tools/poll_events.py": "tick state of the poller",
+    "tools/qa_tick.py": "tick state apply_done",
+    "tools/queue_tick.py": "tick state keys",
+    "tools/ready_fix_tick.py": "tick state of the ready fix",
+    "tools/release_tick.py": "tick state done, moved, tried, decided and a send log",
+    "tools/shadow_daily.py": "daily shadow result",
+    "tools/stop_hook_install.py": "settings file of the stop hook (not row state)",
+    "tools/stop_hook_pre_ci.py": "pre ci sha marker (not row state)",
+    "tools/sweep_tick.py": "tick state done",
+}
+SECOND_STORE_NAMES = {      # name: the files that may name it (tests and tower-patch are not scanned)
+    "rows_owner.json": {"docs/row-state-stores.md"},
+    "orders.db": {"docs/row-state-stores.md"},
+    "notifier.db": {"docs/row-state-stores.md", "engine/tower/daily_cut.py"},
+}
+
+
+def row(**kw):
+    base = {"store": "x", "kind": "derived", "state held": "stage", "writer": "w", "reader": "r", "rebuild source": "KV ITEMS", "verdict": "keep read-only",
+            "owner": "o", "trigger": "t", "reason": "why", "file:line": "f:1"}
+    return dict(base, **kw)
+
+
+def find(frag):
+    got = [r for r in STORES if frag in r["store"]]
+    assert len(got) == 1, frag
+    return got[0]
+
+
+class Inventory(unittest.TestCase):
+    KNOWN = ["dead copies", "ledger-stage-changes.jsonl", "state/notifier.db ticket tables", "pipeline/orders.db", "movements.jsonl", "release.json", "rows.json",
+             "rows_owner.json", "ISSUEBODY bucket copy", "ISSUEBODY history", "board-releases.json", "keeper-state.json", "_keeper_reads", "backfill_gates.py", "tick state files", "outbox"]
+
+    def test_every_known_store_has_a_complete_line(self):
+        for frag in self.KNOWN:
+            r = find(frag)
+            self.assertTrue(all(r.values()) and len(r) == 11, frag)
+        self.assertEqual(rss.problems(TABLES), [])
+        lines = []
+        rc = rss.main(["--root", str(ROOT)], out=lines.append)
+        self.assertEqual(rc, 0)
+        self.assertTrue(len(lines) >= len(STORES))
+        for ln in lines:
+            cells = ln.split(" | ")
+            self.assertEqual(len(cells), 7, ln)
+            self.assertTrue(all(c.strip() for c in cells), ln)
+        self.assertEqual(find("pipeline/orders.db")["verdict"], rss.NC)
+
+    def test_every_retire_line_has_an_owner_and_a_trigger(self):
+        retire = [r for r in STORES if r["verdict"] == "retire"]
+        for frag in ("dead copies", "ledger-stage-changes", "notifier.db ticket", "movements.jsonl", "keeper-state.json", "_keeper_reads", "backfill_gates.py"):
+            self.assertIn(find(frag), retire, frag)
+        for r in retire:
+            self.assertNotIn(rss.NC, (r["owner"], r["trigger"]), r["store"])
+        self.assertEqual(rss.problems({"store": [row(verdict="retire", owner=rss.NC)]}), ["x: a retire line needs an owner and a trigger"])
+        self.assertEqual(rss.problems({"store": [row(verdict="retire", trigger=rss.NC)]}), ["x: a retire line needs an owner and a trigger"])
+
+
+class Verdicts(unittest.TestCase):
+    def test_keep_means_derived_read_only_and_primary_means_retire_or_convert(self):
+        self.assertEqual(rss.problems(TABLES), [])
+        for r in STORES:
+            if r["verdict"] == "keep read-only":
+                self.assertIn(r["kind"], ("derived", "read-only copy of GitHub"), r["store"])
+                self.assertNotIn(r["rebuild source"], (rss.NC, "none"), r["store"])
+            if r["kind"] == "primary":
+                self.assertIn(r["verdict"], ("retire", "convert"), r["store"])
+        self.assertEqual(rss.problems({"store": [row(kind="primary")]})[0], "x: keep needs a derived read-only view with a rebuild source")
+        self.assertTrue(rss.problems({"store": [row(kind="primary", verdict="NOT CHECKED")]}))
+        self.assertTrue(rss.problems({"store": [row(**{"rebuild source": rss.NC})]}))
+        self.assertTrue(rss.problems({"store": [row(owner="")]}))
+
+    def test_board_caches_are_views_and_the_keeper_fallback_retires(self):
+        b, k = find("board-releases.json"), find("keeper-state.json")
+        self.assertEqual((b["kind"], b["verdict"], b["rebuild source"]), ("derived", "keep read-only", "Dum-E project.items.list"))
+        self.assertEqual((k["verdict"], k["trigger"]), ("retire", "Keeper-off cutover, row 1825"))
+        self.assertRegex(FEED, r"board-releases\.json \(Dum-E project\.items\.list\) first, keeper-state only if missing")
+
+
+class Scanner(unittest.TestCase):
+    def test_sqlite_openers_are_exactly_the_allow_list(self):
+        found, nc = rss.scan(str(ROOT))
+        self.assertEqual(nc, [])
+        self.assertEqual(found, sorted(SQLITE_OPENERS), MSG)
+
+    def test_state_file_writers_are_exactly_the_allow_list(self):
+        found, nc = rss.scan(str(ROOT), (), rss.WRITER, True)
+        self.assertEqual(nc, [])
+        self.assertEqual(sorted(set(found) - set(STATE_WRITERS)), [], MSG)
+        self.assertEqual(sorted(set(STATE_WRITERS) - set(found)), [], "stale entry: no file writes it any more")
+
+    def test_the_known_second_stores_are_not_written_by_new_code(self):
+        for name, allowed in SECOND_STORE_NAMES.items():
+            found, nc = rss.name_mentions(str(ROOT), name)
+            self.assertEqual(nc, [])
+            self.assertEqual(sorted(set(found) - allowed), [], MSG)
+
+    def test_a_new_opener_and_a_new_writer_in_a_fixture_folder_are_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "tools").mkdir()
+            (Path(d) / "tools" / "new.py").write_text("import sqlite3\nimport json\nopen('x', 'w')\n")
+            self.assertEqual(rss.scan(d)[0], ["tools/new.py"])
+            self.assertEqual(rss.scan(d, (), rss.WRITER, True)[0], ["tools/new.py"])
+            (Path(d) / "tools" / "new.py").write_text("print(1)\n")
+            self.assertEqual(rss.scan(d)[0], [])
+
+
+class Owner(unittest.TestCase):
+    def test_rows_owner_json_is_convert_or_retire_and_the_feed_owner_is_the_ledger_owner(self):
+        r = find("rows_owner.json")
+        self.assertIn(r["verdict"], ("convert", "retire"))
+        self.assertIn(rss.NC, r["rebuild source"])
+        self.assertIn("rows_truth.py:61", r["writer"])
+        self.assertIn("owner = d.get(\"owner\") or NC  # ledger owner only", FEED)
+
+
+class OpenClosed(unittest.TestCase):
+    def test_issuebody_writes_here_are_history_and_wrote_keys_only(self):
+        sites, keys = [], []
+        for name, path in rss.files(str(ROOT)):
+            t = rss.read_text(path)
+            if re.search(r"hist\w*\.guard\.write\(", t):
+                sites.append(name)
+                keys += re.findall(r"_create\(\s*\"([^\"%]*)", t)
+        self.assertEqual(sites, ["engine/bifrost/ready_fix_live.py"])
+        self.assertEqual(len(keys), 3)
+        for k in keys:
+            self.assertTrue(k.startswith(("history.", "wrote.")), k)
+        r = find("ISSUEBODY bucket copy")
+        self.assertEqual((r["kind"], r["verdict"]), ("read-only copy of GitHub", "keep read-only"))
+
+    def test_inventory_names_the_gates_push_follow_up_with_an_owner(self):
+        got = [r for r in TABLES["follow-up"] if "gates_push.py:27" in r["follow-up"]]
+        self.assertEqual(len(got), 1)
+        self.assertTrue(got[0]["owner"] and got[0]["owner"] != rss.NC)
+        self.assertEqual(got[0]["status"], rss.NC)
+        self.assertIn("Dum-E issue.get", got[0]["follow-up"])
+        self.assertIn("fetched_at", got[0]["follow-up"])
+
+
+class Hostile(unittest.TestCase):
+    def run_tool(self, *extra):
+        lines = []
+        return rss.main(["--root", str(ROOT)] + list(extra), out=lines.append), lines
+
+    def test_bad_files_are_not_checked_and_exit_2_never_a_traceback(self):
+        with tempfile.TemporaryDirectory() as d:
+            fifo, sub, big, bad, link = (os.path.join(d, n) for n in ("f", "dir", "big.py", "bad.py", "ln.py"))
+            os.mkfifo(fifo)
+            os.mkdir(sub)
+            Path(big).write_bytes(b"#" * (rss.MAX_INPUT + 1))
+            Path(bad).write_bytes(b"\xff\xfe\x00")
+            os.symlink(bad, link)
+            for p in (fifo, sub, big, bad, link, os.path.join(d, "missing.py")):
+                rc, lines = self.run_tool(p)
+                self.assertEqual(rc, 2, p)
+                self.assertTrue(any(ln.startswith("NOT CHECKED") for ln in lines), p)
+
+    def test_control_characters_in_a_name_are_escaped(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "a\nREFUSED\x1b.py")
+            Path(p).write_bytes(b"\xff")
+            rc, lines = self.run_tool(p)
+            self.assertEqual(rc, 2)
+            self.assertFalse(any(ln.startswith("REFUSED") for ln in lines))
+            self.assertTrue(all("\x1b" not in ln and "\n" not in ln for ln in lines))
+
+    def test_a_missing_or_broken_inventory_is_not_checked_and_a_rule_break_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_tool("--doc", os.path.join(d, "none.md"))[0], 2)
+            bad = os.path.join(d, "bad.md")
+            Path(bad).write_text(DOC.replace("| keep read-only | tower follow-up | none | rebuilt only, read-only view |", "| keep read-only | tower follow-up | | rebuilt only, read-only view |", 1))
+            rc, lines = self.run_tool("--doc", bad)
+            self.assertEqual(rc, 1)
+            self.assertTrue(any(ln.startswith("REFUSED") for ln in lines))
+            Path(bad).write_text("no table here\n")
+            self.assertEqual(self.run_tool("--doc", bad)[0], 1)
+
+    def test_the_tool_prints_to_stdout_and_exits_0_on_the_real_inventory(self):
+        self.assertEqual(self.run_tool()[0], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
