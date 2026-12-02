@@ -11,6 +11,7 @@ def item(n, status):
     return {"type": "Issue", "status": status, "content": {"repository": seed_stage.PLAN_REPO, "number": n}}
 
 
+# "0 Ticket review" is an old board name, read on purpose (seed_stage still accepts the old names); the KV rows below hold the old KV stage numbers (Merged 7), not the engine numbers
 ITEMS = seed_stage.load_items([item(1, "2 Build"), item(2, "5 Merged"), item(3, "3 QA"), item(4, "4 Ready to Merge"), item(5, "0 Ticket review"), item(6, "2 Build")])
 
 

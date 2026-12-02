@@ -12,6 +12,7 @@ from bifrost import cutover, db, ledger, seed_stage
 GOOD = (Path(__file__).resolve().parent / "fixtures" / "ready" / "pass_five_ui.md").read_text()
 BAD = (Path(__file__).resolve().parent / "fixtures" / "ready" / "fail_four.md").read_text()
 ROWS = [{"ticket": str(t), "title": f"row {t}", "old_merged": t == 109} for t in range(101, 110)]
+# old board names, read on purpose: seed_stage still accepts "6 Merge ready", "7 Merged", "8 Released" and "1 Not started" next to the live names, so the fixtures below keep them
 STATUS = {"101": "8 Released", "102": "7 Merged", "103": "6 Merge ready", "104": "3 PR open", "105": "3 PR open", "106": "1 Not started", "107": "1 Not started", "108": "0 Ticket review", "109": "7 Merged"}
 ITEMS = [{"type": "Issue", "content": {"number": int(t), "type": "Issue", "repository": "insyncalan/clark-plan"}, "status": s} for t, s in STATUS.items()]
 PRS = {"104": {"draft": True}, "105": {"draft": False}}
@@ -172,6 +173,7 @@ class StageOneNeedsLintAndStamp(unittest.TestCase):
 class LiveBoardNames(unittest.TestCase):
     """The live board spells its Status values as the stage list of rules/transitions.json ('1 Ready for Build', '3 QA', '5 Merged'); the old plain names still work."""
     LIVE = {"2 Build": 2, "3 QA": 3, "4 Ready to Merge": 4, "5 Merged": 5, "6 Released": 6}
+    # old board names, read on purpose (see seed_stage.DIRECT): no rename
     OLD = {"3 PR open": None, "6 Merge ready": 4, "7 Merged": 5, "8 Released": 6}
     OK = {"pass": True, "codes": [], "stamp": "current"}
 

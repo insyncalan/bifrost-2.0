@@ -5,6 +5,8 @@ from pathlib import Path
 
 from bifrost import common
 
+# the old 24-11 names (6 Merged, 7 Released) are named in the docstring only: old board names are read on purpose elsewhere (seed_stage.DIRECT), and common.STAGE_NAMES takes none of them
+
 
 class StageNames(unittest.TestCase):
     def test_stage_6_reads_released_and_every_stage_matches_the_one_list(self):
