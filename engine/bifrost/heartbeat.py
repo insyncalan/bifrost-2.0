@@ -6,6 +6,7 @@ JOBS: the jobs of tools/*.py and the schedules as constants. NOT CHECKED against
 import json
 import math
 import os
+import re
 import stat
 import time
 
@@ -49,6 +50,36 @@ MAX_BYTES = 64 * 1024 * 1024    # a beat file larger than this is NOT CHECKED
 FUTURE_SLACK = 300      # a beat this far ahead of now is a clock fault, not a beat
 
 
+MAX_DEPTH = 100         # no real beat nests deeper than 2; a line nested deeper than this is NOT CHECKED before json is called (so the outcome never depends on the Python build)
+_TOKEN = re.compile(r'["\\\[\]{}]')      # one character class: linear, no backtracking
+
+
+def _too_deep(line):
+    """True when the line nests '[' and '{' deeper than MAX_DEPTH outside string literals (a backslash escapes the next character inside a string). One linear pass, no recursion, stops at the first bracket past the bound."""
+    if line.count("[") + line.count("{") <= MAX_DEPTH:
+        return False
+    depth, in_str, skip = 0, False, -1
+    for m in _TOKEN.finditer(line):
+        i = m.start()
+        if i == skip:
+            continue
+        c = m.group()
+        if in_str:
+            if c == "\\":
+                skip = i + 1
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+        elif c in "[{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                return True
+        elif c in "]}":
+            depth = max(depth - 1, 0)
+    return False
+
+
 def _scan(path, escalations=False):
     """THE shared safe reader: a generator (streamed) of the object lines in file order; escalation lines only when asked. A file that does not exist raises FileNotFoundError (no beats). A non-regular file is never opened (a fifo would block); bytes that are not UTF-8, a line nested too deep for json and a beat whose job is a list or an object raise BeatsUnreadable. A line that is not json or not an object is skipped."""
     try:
@@ -64,6 +95,8 @@ def _scan(path, escalations=False):
     try:
         with open(path, encoding="utf-8") as f:
             for x in f:
+                if _too_deep(x):
+                    raise BeatsUnreadable("%s: a beat line is nested too deep" % path)
                 try:
                     r = json.loads(x)
                 except ValueError:
