@@ -140,7 +140,7 @@ class Hold(Base):
     def test_a_missing_row_or_a_failed_write_is_not_checked(self):
         for kvl in (Kvl({}), Kvl({"12": {"hold": ""}}, fail=RuntimeError("revision changed"))):
             rc, out = self.run_cmd("hold", "12", "lead", "--by", "ops", "--reason", "w", "--apply", kvl=kvl)
-                self.assertEqual((rc, out[-1][:11], kvl.guard.write.calls), (2, "NOT CHECKED", []), out)
+            self.assertEqual((rc, out[-1][:11], kvl.guard.write.calls), (2, "NOT CHECKED", []), out)
 
 
 class Switch(Base):
