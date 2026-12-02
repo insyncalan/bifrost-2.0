@@ -35,6 +35,21 @@ It prints a comment with `mkdir -p LOGS` (run it once by hand; the default is `S
 
 The printed line never carries `--apply`. Going live is typing `--apply` into the crontab line by a person, after the quote and the 3 clean dry runs exist. Read the log with `tail -n 5 STATE/pickup-tick-runs.jsonl`.
 
+## The queue file (row 1962)
+
+Who makes the queue file: `tools/pickup_queue.py`. It lists the tickets of the KV rows that are ready to be picked (the rule is `engine_view` of `engine/bifrost/kv_ledger.py`, the same one `pickup_path --kv` uses; there is no second rule) and writes them as one JSON list that `--queue` reads. Order: a ticket with a well-formed `stopped` field first (oldest stop first), then the rest by ticket number (the KV holds no rank). It only reads the KV (tower python, `kv_ledger.open_live`); it writes no KV field, starts no process and installs no crontab line.
+
+The command (dry is the default: it prints the list and one summary line and writes nothing):
+
+    python3 tools/pickup_queue.py
+    python3 tools/pickup_queue.py --write QUEUE.json
+
+`--write` is the only thing that writes a file. A relative path is made absolute first (the summary line names the absolute path). The write is atomic (temp file in the same folder, fsync, rename). A link, FIFO, folder, device or dangling link in the target's place is refused and never hangs. A KV that cannot be read, a wrong answer shape, no ready row, or a write that fails is `NOT CHECKED: pickup_queue did not run (<reason>)`, exit 2, and an existing file stays as it was. A key whose read failed is NOT CHECKED (ticket AP4: NOT CHECKED = exit 2): it is named in its own NOT CHECKED line, the run exits 2, and the keys that read fine are still listed (printed). With `--write` and a failed key nothing is written: an existing queue file stays byte for byte and the good tickets are only printed (AP4: on NOT CHECKED the existing file is left as it was). All keys failed: exit 2, nothing listed.
+
+The exit files still have no producer: `exit-tickets.json` and `exit-facts.json` of `tools/exit_tick_run.py` are made by hand until the Ready for QA signal source is named (row 1962, Open question 1). This tool does not make them.
+
+NOT CHECKED: a run against the live KV; which KV stage and sub-state the live `engine_view` calls ready; who runs this tool on the tower and when (no crontab line is given here).
+
 ## NOT CHECKED
 
 Not run against the live KV or Dum-E. The tower crontab, its timezone and its python (the one that opens the KV) are not checked. Who feeds the queue and input files on the tower is not checked (another row). No heartbeat entry exists for this job (it needs an entry in `engine/bifrost/heartbeat.py`, another file).
