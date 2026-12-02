@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -96,6 +97,74 @@ class Doc(unittest.TestCase):
         self.assertIn("timeout -k", cron[0])
         self.assertIn("build_progress_tick.py", cron[0])
         self.assertNotIn("--apply", cron[0])
+
+
+class Pin(unittest.TestCase):
+    def test_the_five_tests_of_the_caller_and_the_doc_are_all_still_here(self):
+        """In-process pin: tools/honesty_check.py has no base version of this new file, so it cannot see a deleted test."""
+        load = unittest.TestLoader().getTestCaseNames
+        self.assertEqual(load(Caller), [
+            "test_an_unread_result_map_is_not_checked_not_no_movement",
+            "test_dry_default_and_apply_refused_without_a_writer",
+            "test_honesty_check_passes_on_the_branch",
+            "test_one_line_per_stage_2_ticket",
+        ])
+        self.assertEqual(load(Doc), ["test_the_install_doc_has_one_cron_line_every_5_minutes"])
+
+
+class BadInput(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = d.name
+        self.lines = []
+
+    def run_main(self, argv, wait=10):
+        """main() in a thread: a hang fails the test instead of hanging the run"""
+        box = []
+        t = threading.Thread(target=lambda: box.append(build_progress_tick.main(argv, reader=lambda: (ROWS, []), out=self.lines.append)), daemon=True)
+        t.start()
+        t.join(wait)
+        self.assertFalse(t.is_alive(), "build_progress_tick hung: %s" % self.lines)
+        return box[0]
+
+    def assert_all_not_checked(self, rc):
+        self.assertEqual(rc, 2)
+        for t in ("10", "20", "40"):
+            self.assertTrue([l for l in self.lines if l.startswith("ticket %s NOT CHECKED" % t)], self.lines)
+        self.assertFalse([l for l in self.lines if "no movement" in l], self.lines)
+
+    def test_a_fifo_as_results_is_not_checked_and_does_not_hang(self):
+        p = os.path.join(self.dir, "fifo")
+        os.mkfifo(p)
+        self.assert_all_not_checked(self.run_main(["--results", p]))
+
+    def test_bad_utf8_in_the_results_file_is_not_checked(self):
+        p = os.path.join(self.dir, "bad.json")
+        with open(p, "wb") as f:
+            f.write(b'{"10": \xff\xfe}')
+        self.assert_all_not_checked(self.run_main(["--results", p]))
+
+    def test_a_corrupt_entry_is_not_checked_for_that_ticket_only(self):
+        for bad in ("text", ["x"], 5, dict(entry(2), named=["a", ["x"]]), dict(entry(2), named="abc"), dict(entry(2), named=[1])):
+            self.lines.clear()
+            p = os.path.join(self.dir, "r.json")
+            with open(p, "w") as f:
+                json.dump({"10": bad, "20": entry(1), "40": entry(3)}, f)
+            rc = self.run_main(["--results", p])
+            self.assertEqual(rc, 2, bad)
+            self.assertTrue([l for l in self.lines if l.startswith("ticket 10 NOT CHECKED")], (bad, self.lines))
+            self.assertFalse([l for l in self.lines if l.startswith("ticket 10 ") and "NOT CHECKED" not in l], (bad, self.lines))
+            self.assertTrue([l for l in self.lines if l.startswith("ticket 20 ") and "NOT CHECKED" not in l], (bad, self.lines))
+
+    def test_a_named_list_with_a_non_text_item_says_so_clearly(self):
+        p = os.path.join(self.dir, "r.json")
+        with open(p, "w") as f:
+            json.dump({"10": dict(entry(2), named=["a", ["x"]]), "20": entry(1), "40": entry(3)}, f)
+        self.run_main(["--results", p])
+        line = [l for l in self.lines if l.startswith("ticket 10 NOT CHECKED")][0]
+        self.assertIn("named list must hold text only", line)
+        self.assertNotIn("unhashable", line)
 
 
 if __name__ == "__main__":
