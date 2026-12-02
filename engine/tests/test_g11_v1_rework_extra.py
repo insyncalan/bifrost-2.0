@@ -246,6 +246,54 @@ class Extra(unittest.TestCase):
             with self.assertRaises(rework_extra.NotChecked):      # not 40 lowercase hex: git is not run
                 rework_extra.default_diff_names("HEAD", second, git_dir=bare)
 
+    def test_the_default_diff_returns_unquoted_non_ascii_and_spaced_names(self):
+        def git(*a, cwd=None, env=None):
+            p = subprocess.run(["git"] + list(a), cwd=cwd, capture_output=True, text=True, env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return p.stdout.strip()
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(os.environ, HOME=d, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+            work, bare = os.path.join(d, "w"), os.path.join(d, "mirror", "insyncalan__bifrost-2.0.git")
+            os.makedirs(work)
+            git("init", "-q", cwd=work, env=env)
+            with open(os.path.join(work, "keep.py"), "w") as f:
+                f.write("1")
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "one", cwd=work, env=env)
+            first = git("rev-parse", "HEAD", cwd=work, env=env)
+            for name in ("caf\u00e9.py", "with space.py", "sub dir/\u65e5\u672c.py"):
+                os.makedirs(os.path.dirname(os.path.join(work, name)), exist_ok=True)
+                with open(os.path.join(work, name), "w") as f:
+                    f.write("1")
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "two", cwd=work, env=env)
+            second = git("rev-parse", "HEAD", cwd=work, env=env)
+            git("clone", "-q", "--bare", work, bare, env=env)
+            got = rework_extra.default_diff_names(first, second, git_dir=bare)
+            self.assertEqual(sorted(got), sorted(["caf\u00e9.py", "with space.py", "sub dir/\u65e5\u672c.py"]))
+
+    def test_the_default_diff_turns_a_git_failure_a_timeout_and_bad_bytes_into_not_checked(self):
+        import unittest.mock as mock
+        with tempfile.TemporaryDirectory() as d:
+            ok = subprocess.CompletedProcess([], 0, stdout=b"a.py\x00sub/b.py\x00", stderr=b"")
+            with mock.patch.object(rework_extra.subprocess, "run", return_value=ok) as run:
+                self.assertEqual(rework_extra.default_diff_names(HEAD, OTHER, git_dir=d), ["a.py", "sub/b.py"])
+            self.assertIn("-z", run.call_args[0][0])
+            self.assertIsInstance(run.call_args[1].get("timeout"), (int, float))
+            self.assertEqual(run.call_args[1]["timeout"], rework_extra.GIT_TIMEOUT)
+            self.assertGreater(rework_extra.GIT_TIMEOUT, 0)
+            self.assertLessEqual(rework_extra.GIT_TIMEOUT, 60)
+            for exc in (FileNotFoundError("/secret/path/git"), OSError("boom /secret"), subprocess.TimeoutExpired(["git", "/secret"], 30), subprocess.SubprocessError("x")):
+                with mock.patch.object(rework_extra.subprocess, "run", side_effect=exc):
+                    with self.assertRaises(rework_extra.NotChecked) as c:
+                        rework_extra.default_diff_names(HEAD, OTHER, git_dir=d)
+                self.assertIn(type(exc).__name__, str(c.exception))
+                self.assertNotIn("secret", str(c.exception))
+            bad = subprocess.CompletedProcess([], 0, stdout=b"a.py\x00\xff\xfe\x00", stderr=b"")
+            with mock.patch.object(rework_extra.subprocess, "run", return_value=bad):
+                with self.assertRaises(rework_extra.NotChecked):
+                    rework_extra.default_diff_names(HEAD, OTHER, git_dir=d)
+
     def test_honesty_check_passes_on_the_branch(self):
         names = sorted(n for n in dir(Extra) if n.startswith("test_"))
         self.assertEqual(names, [
@@ -256,7 +304,9 @@ class Extra(unittest.TestCase):
             "test_pr_files_come_from_the_diff_of_the_failed_head",
             "test_proofs_come_from_the_pr_body_lines_on_the_fixed_head",
             "test_reads_only_the_dume_store_and_writes_atomically",
+            "test_the_default_diff_returns_unquoted_non_ascii_and_spaced_names",
             "test_the_default_diff_runs_git_in_a_bare_repo_with_two_shas",
+            "test_the_default_diff_turns_a_git_failure_a_timeout_and_bad_bytes_into_not_checked",
             "test_the_module_source_has_no_gh_or_subprocess_call",
         ])
         with open(__file__) as f:
