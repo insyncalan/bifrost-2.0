@@ -123,7 +123,7 @@ class Cli(unittest.TestCase):
     def test_apply_with_kv_is_not_built(self):
         with mock.patch.object(kv_ledger, "open_live", boom), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--apply", "--prs", self.prs])
-        self.assertEqual((rc, out, err.strip()), (2, "", "NOT CHECKED: --apply is not built for --kv"))
+        self.assertEqual((rc, out, err.strip()), (2, "", rt.NO_OUTBOX_KV))
 
     def test_full_run_exit_2_on_failed_key_and_outside_stage(self):
         stub = Stub({"1": R4, "2": {"stage": 9}}, {"3": "X"})
