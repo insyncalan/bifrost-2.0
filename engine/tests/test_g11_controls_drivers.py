@@ -64,7 +64,12 @@ def pick(test, ctl, rows, tickets, data):
     def client(op, args, key):
         calls["client"].append(args["ref"])
         return {"status": "done"}
-    out = pickup_path.kv_run(rows, [], tickets, HEAD, "q", data, now=0, apply=True, client=client, mover=mover, controls=ctl)
+    files = {}
+    for k, v in data.items():
+        files[k] = os.path.join(folder(test), k + ".json")
+        open(files[k], "w").write(json.dumps(v))
+    with mock.patch.object(pickup_path.entry_check, "entry_check", lambda f: {"result": "pass"}):      # the gates are not under test here
+        out = pickup_path.kv_run(rows, [], tickets, HEAD, "q", files, now=0, apply=True, client=client, mover=mover, controls=ctl)
     return out, calls
 
 
