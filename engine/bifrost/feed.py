@@ -29,11 +29,11 @@ WRITER = dict(
                              "QA_FAILED", "QA_PASSED", "QA_TIMEOUT", "QA_CHECK_RESULT", "MERGED_EXTERNAL", "REWORK_SUBMITTED", "FEATURE_CHANGE_NEEDED")},
     **{n: "human" for n in ("DECISION_RECORDED", "HOLD_SET", "HOLD_RELEASED", "MAC_CHECK_FAILED", "READY_CHECK_FAILED", "MERGE_DONE_CHECK_FAILED")})      # the two failed verdicts are a person's NOT-COMPLETE comment, recorded by hand (Jarvis 02-12 15:14)
 # Row 1795, strict AP1: an "engine" type names the file that builds it. WRITER_ROW = machine events (a counter, a clock) with NO writer yet, each pointing at the row that builds it: listed, not passed.
-WRITER_ROW = {"BUILD_ROUND_LIMIT_HIT": 1958, "QA_TIMEOUT": 1958}      # machine events with no writer yet: ONE writer row (plan issue 1958) builds both (PM ruling 02-12 15:15)
+WRITER_ROW = {"BUILD_ROUND_LIMIT_HIT": 1958, "QA_TIMEOUT": 1958}      # machine events with no writer yet: ONE writer row (plan issue 1958) builds both (PM ruling 02-12 15:15); QA_TIMEOUT is also data in engine/rules/sweep.json, which no code turns into an event
 ENGINE_WRITERS = {
     "BRANCH_CREATED": "tools/pickup_path.py", "BUILD_ENTRY_CHECKED": "engine/bifrost/entry_check.py", "BUILD_EXIT_CHECKED": "engine/bifrost/exit_check.py",
     "BUILD_STOPPED": "engine/bifrost/red_marker.py", "FEATURE_CHANGE_NEEDED": "engine/bifrost/rework.py", "MERGED_EXTERNAL": "engine/bifrost/merge_event.py",
-    "PICKUP_REQUESTED": "tools/pickup_path.py", "QA_CHECK_RESULT": "tools/qa_submit.py", "QA_FAILED": "engine/bifrost/qa.py", "QA_PASSED": "engine/bifrost/qa.py",
+    "PICKUP_REQUESTED": "tools/pickup_path.py", "QA_CHECK_RESULT": "tools/qa_submit.py", "QA_FAILED": "engine/bifrost/qa_glue.py", "QA_PASSED": "engine/bifrost/qa_glue.py",
     "READY_CHECK_PASSED": "engine/bifrost/ready.py", "REWORK_SUBMITTED": "engine/bifrost/rework.py"}
 ROLE = {"mergify[bot]": "Mergify", "github-actions[bot]": "CI"}
 _RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rules", "transitions.json")
