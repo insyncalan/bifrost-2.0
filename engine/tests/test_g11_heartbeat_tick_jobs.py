@@ -10,7 +10,7 @@ from bifrost import heartbeat
 ROOT = Path(__file__).resolve().parents[2]
 T0 = 1_000_000
 WANT = {
-    "pickup_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 25"),
+    "pickup_tick_run": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
     "exit_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 14"),
 }
 
@@ -49,7 +49,8 @@ class Beats(unittest.TestCase):
         self.assertEqual(sorted(r["job"] for r in rows), sorted(WANT))       # 1 beat line per run
         sent = []
         late = lambda now: heartbeat.check(self.path, now, heartbeat.JOBS, lambda to, text: sent.append(text), record=False)
-        self.assertEqual(late(T0 + 2 * 3600), [])                            # exactly 2 intervals: not late
+        self.assertEqual(late(T0 + 2 * 300), [])                             # exactly 2 intervals of the shortest job: not late
+        self.assertEqual(late(T0 + 2 * 300 + 1), ["pickup_tick_run"])        # pickup (300 s) late, exit (3600 s) not
         self.assertEqual(sorted(late(T0 + 2 * 3600 + 1)), sorted(WANT))      # 2 jobs late
         self.assertEqual(len(late(T0 + 2 * 3600 + 1)), 2)
 
