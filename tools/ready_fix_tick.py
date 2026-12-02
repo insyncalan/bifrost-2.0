@@ -53,7 +53,7 @@ def make_move(dume, a, load_json=None):
     def inputs():
         if "v" not in cache:
             if a.status_field is None or not a.board_json or not a.options:
-                raise NotWired("NOT CHECKED: the move to Ready needs --board-json, --status-field and --options (nothing sent)")
+                raise NotWired("REFUSED: the move to Ready needs --status-field and --options (the option id of %r), as tools/board_tick.py; nothing sent, NOT CHECKED" % READY_STATUS)
             items = load(a.board_json) if os.path.isfile(a.board_json) else None
             opts = load(a.options) if os.path.isfile(a.options) else None
             opt = opts.get("status", {}).get(READY_STATUS) if isinstance(opts, dict) and isinstance(opts.get("status"), dict) else None

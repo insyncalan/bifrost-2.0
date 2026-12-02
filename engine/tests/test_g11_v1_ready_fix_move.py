@@ -113,12 +113,15 @@ class Move(unittest.TestCase):
             self.assertTrue(any("not_checked: 7" in x for x in out), (mode, out))
             self.assertEqual(rc, 1, (mode, out))
 
-    def test_apply_without_the_board_inputs_is_not_checked_and_sends_nothing(self):
+    def test_apply_without_the_status_field_or_the_options_is_refused_and_sends_nothing(self):
+        """Romanoff 02-12 21:16: --status-field and the options file as tools/board_tick.py; a ticket that needs the move with either missing is REFUSED (line starts REFUSED, listed NOT CHECKED, exit 1, nothing sent). The sweep itself still runs: a global --apply refusal would turn 11 pinned lines of test_g11_ready_fix_tick red (they call --apply with no status field)."""
         r = rig()
         with clean_env():
-            rc, out = r.run(["--kv", "--apply", "--state", r.state_file()])
+            rc, out = r.run(["--kv", "--apply", "--requester", "cap", "--state", r.state_file()])
         self.assertEqual(r.dume.moves(), [], out)
-        self.assertTrue(any("not_checked: 7" in x for x in out), out)
+        self.assertTrue(any("REFUSED: the move to Ready needs --status-field" in x for x in out), out)
+        self.assertTrue(any("not_checked: 7" in x for x in out), out)      # listed, never counted as a move
+        self.assertIn("moves=0", out[-1])
         self.assertEqual(rc, 1)
 
 
