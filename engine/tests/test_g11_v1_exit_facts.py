@@ -39,26 +39,19 @@ def entry(ticket="1987", signal=None, facts=None, body=BODY, changed=lambda head
 class Entry(unittest.TestCase):
     def test_a_passing_head_gives_pass_and_clean_records_on_that_head(self):
         e = entry()
-        self.assertEqual(e["head"], H)
-        self.assertEqual(e["ticket"], "1987")
-        self.assertEqual(e["ready_for_qa"], sig())
-        self.assertEqual(e["pre_ci"], {"head": H, "result": "pass"})
-        self.assertEqual(e["scan"], {"head": H, "result": "clean"})
+        self.assertEqual((e["head"], e["ticket"], e["ready_for_qa"], e["pre_ci"], e["scan"]), (H, "1987", sig(), {"head": H, "result": "pass"}, {"head": H, "result": "clean"}))
 
     def test_a_failed_tests_run_gives_fail_not_pass(self):
         e = entry(facts=gh(tests="fail"))
-        self.assertEqual(e["pre_ci"], {"head": H, "result": "fail"})
-        self.assertEqual(exit_check.exit_check(e)["result"], "fail")
+        self.assertEqual((e["pre_ci"], exit_check.exit_check(e)["result"]), ({"head": H, "result": "fail"}, "fail"))
 
     def test_a_failed_scan_gives_fail_not_clean(self):
         e = entry(facts=gh(scan="fail"))
-        self.assertEqual(e["scan"], {"head": H, "result": "fail"})
-        self.assertEqual(exit_check.exit_check(e)["result"], "fail")
+        self.assertEqual((e["scan"], exit_check.exit_check(e)["result"]), ({"head": H, "result": "fail"}, "fail"))
 
     def test_a_check_that_was_not_read_leaves_the_ticket_out(self):
         for kw in ({"tests": "not checked"}, {"scan": "not checked"}, {"tests": None}, {"scan": "passed"}, {"tests": "PASS"}):
-            with self.assertRaises(exit_facts.NotChecked, msg=kw):
-                entry(facts=gh(**kw))
+            with self.assertRaises(exit_facts.NotChecked, msg=kw): entry(facts=gh(**kw))
 
     def test_the_exit_check_passes_on_the_entry_when_every_record_says_so(self):
         got = exit_check.exit_check(entry())
@@ -67,42 +60,34 @@ class Entry(unittest.TestCase):
 
 class Signal(unittest.TestCase):
     def test_facts_for_another_head_than_the_event_are_not_checked(self):
-        with self.assertRaises(exit_facts.NotChecked) as c:
-            entry(facts=gh(head=OTHER))
+        with self.assertRaises(exit_facts.NotChecked) as c: entry(facts=gh(head=OTHER))
         self.assertIn("head", str(c.exception))
 
     def test_another_pr_than_the_event_is_not_checked(self):
-        with self.assertRaises(exit_facts.NotChecked) as c:
-            entry(facts=gh(pr=8))
+        with self.assertRaises(exit_facts.NotChecked) as c: entry(facts=gh(pr=8))
         self.assertIn("PR", str(c.exception))
 
     def test_another_ticket_than_the_event_is_not_checked(self):
-        with self.assertRaises(exit_facts.NotChecked):
-            entry(facts=gh(ticket="1988"))
+        with self.assertRaises(exit_facts.NotChecked): entry(facts=gh(ticket="1988"))
 
     def test_no_event_or_a_malformed_one_is_not_checked(self):
         for bad in (None, {}, {"head": H}, sig(head="short"), sig(pr=0), dict(sig(), pr=True), dict(sig(), pr="7"), dict(sig(), ticket="1988")):
-            with self.assertRaises(exit_facts.NotChecked, msg=bad):
-                exit_facts.entry("1987", bad, gh(), BODY, lambda head: list(CHANGED))
+            with self.assertRaises(exit_facts.NotChecked, msg=bad): exit_facts.entry("1987", bad, gh(), BODY, lambda head: list(CHANGED))
 
     def test_a_signal_with_no_actor_or_time_as_text_is_not_checked_and_never_written(self):
         for k, v in (("time", float("nan")), ("actor", float("nan")), ("time", None), ("actor", ""), ("time", 5)):
-            with self.assertRaises(exit_facts.NotChecked, msg=(k, v)):
-                exit_facts.entry("1987", dict(sig(), **{k: v}), gh(), BODY, lambda head: list(CHANGED))
+            with self.assertRaises(exit_facts.NotChecked, msg=(k, v)): exit_facts.entry("1987", dict(sig(), **{k: v}), gh(), BODY, lambda head: list(CHANGED))
 
     def test_a_fact_of_the_clark_repo_is_not_checked(self):
         for repo in ("code", None, "insyncalan/clark", ""):
-            with self.assertRaises(exit_facts.NotChecked, msg=repo):
-                entry(facts=gh(repo=repo))
+            with self.assertRaises(exit_facts.NotChecked, msg=repo): entry(facts=gh(repo=repo))
 
     def test_approvals_for_another_commit_than_the_head_are_not_checked(self):
-        with self.assertRaises(exit_facts.NotChecked):
-            entry(facts=gh(sha=OTHER))
+        with self.assertRaises(exit_facts.NotChecked): entry(facts=gh(sha=OTHER))
 
     def test_facts_that_are_not_an_object_are_not_checked(self):
         for bad in (None, [], "x", 5):
-            with self.assertRaises(exit_facts.NotChecked, msg=bad):
-                exit_facts.entry("1987", sig(), bad, BODY, lambda head: list(CHANGED))
+            with self.assertRaises(exit_facts.NotChecked, msg=bad): exit_facts.entry("1987", sig(), bad, BODY, lambda head: list(CHANGED))
 
 
 class Named(unittest.TestCase):
@@ -115,25 +100,20 @@ class Named(unittest.TestCase):
 
     def test_a_ticket_with_no_dod_line_is_not_checked_never_an_empty_list(self):
         for body in ("Row 1987\nno dod here", "", None, 5, ["DoD-1 | x | tests/test_z.py::test_b"]):
-            with self.assertRaises(exit_facts.NotChecked, msg=body):
-                entry(body=body)
+            with self.assertRaises(exit_facts.NotChecked, msg=body): entry(body=body)
 
     def test_an_id_of_the_wrong_shape_makes_the_ticket_not_checked(self):
-        with self.assertRaises(exit_facts.NotChecked) as c:
-            entry(body=BODY + "\nDoD-3 | bad | the login test")
+        with self.assertRaises(exit_facts.NotChecked) as c: entry(body=BODY + "\nDoD-3 | bad | the login test")
         self.assertIn("DoD", str(c.exception))
 
     def test_a_dod_line_without_a_bar_is_not_checked_not_ignored(self):
-        with self.assertRaises(exit_facts.NotChecked) as c:
-            entry(body=BODY + "\nDoD-3 tests/test_z.py::test_c")
+        with self.assertRaises(exit_facts.NotChecked) as c: entry(body=BODY + "\nDoD-3 tests/test_z.py::test_c")
         self.assertIn("|", str(c.exception))
 
     def test_too_many_tests_or_a_too_long_id_is_not_checked(self):
         many = "\n".join("DoD-%d | x | tests/test_z.py::test_n%d" % (i, i) for i in range(exit_facts.MAX_TESTS + 1))
-        with self.assertRaises(exit_facts.NotChecked):
-            entry(body=many)
-        with self.assertRaises(exit_facts.NotChecked):
-            entry(body="DoD-1 | x | tests/test_z.py::test_" + "a" * 400)
+        with self.assertRaises(exit_facts.NotChecked): entry(body=many)
+        with self.assertRaises(exit_facts.NotChecked): entry(body="DoD-1 | x | tests/test_z.py::test_" + "a" * 400)
         ok = "\n".join("DoD-%d | x | tests/test_z.py::test_n%d" % (i, i) for i in range(exit_facts.MAX_TESTS))
         self.assertEqual(len(entry(body=ok)["named_tests"]), exit_facts.MAX_TESTS)
 
@@ -163,8 +143,7 @@ class Changed(unittest.TestCase):
         def boom(head):
             raise RuntimeError("git failed /secret/path")
         for reader in (boom, lambda head: None, lambda head: "x", lambda head: [1], lambda head: ["a", None]):
-            with self.assertRaises(exit_facts.NotChecked) as c:
-                entry(changed=reader)
+            with self.assertRaises(exit_facts.NotChecked) as c: entry(changed=reader)
             self.assertNotIn("/secret", str(c.exception))
 
     def test_an_empty_list_is_a_read_result_not_an_error(self):
@@ -172,8 +151,7 @@ class Changed(unittest.TestCase):
 
     def test_the_reader_is_not_called_when_an_earlier_part_failed(self):
         called = []
-        with self.assertRaises(exit_facts.NotChecked):
-            entry(facts=gh(head=OTHER), changed=lambda head: called.append(head) or [])
+        with self.assertRaises(exit_facts.NotChecked): entry(facts=gh(head=OTHER), changed=lambda head: called.append(head) or [])
         self.assertEqual(called, [])
 
 
@@ -192,23 +170,18 @@ class Mirror(unittest.TestCase):
             os.makedirs(os.path.join(work, "engine", "tests"))
             git("init", "-q", "-b", "main", cwd=work, env=env)
 
-            def put(name, text):
-                with open(os.path.join(work, name), "w") as f:
-                    f.write(text)
-            put("engine/tests/test_old.py", "def test_kept():\n    pass\n")
-            git("add", "-A", cwd=work, env=env)
-            git("commit", "-qm", "base", cwd=work, env=env)
+            def save(files, msg):
+                for name, text in files.items():
+                    with open(os.path.join(work, name), "w") as f: f.write(text)
+                git("add", "-A", cwd=work, env=env)
+                git("commit", "-qm", msg, cwd=work, env=env)
+                return git("rev-parse", "HEAD", cwd=work, env=env)
+            save({"engine/tests/test_old.py": "def test_kept():\n    pass\n"}, "base")
             git("checkout", "-q", "-b", "feat", cwd=work, env=env)
-            put("engine/tests/test_new.py", "def test_added():\n    pass\n\n\nclass K:\n    def test_in_class(self):\n        pass\n")
-            put("engine/tests/test_old.py", "def test_kept():\n    pass\n\n\ndef test_changed_later():\n    pass\n")
-            git("add", "-A", cwd=work, env=env)
-            git("commit", "-qm", "feature", cwd=work, env=env)
-            head = git("rev-parse", "HEAD", cwd=work, env=env)
+            head = save({"engine/tests/test_new.py": "def test_added():\n    pass\n\n\nclass K:\n    def test_in_class(self):\n        pass\n",
+                         "engine/tests/test_old.py": "def test_kept():\n    pass\n\n\ndef test_changed_later():\n    pass\n"}, "feature")
             git("checkout", "-q", "main", cwd=work, env=env)
-            put("engine/tests/test_main_later.py", "def test_main_only():\n    pass\n")
-            git("add", "-A", cwd=work, env=env)
-            git("commit", "-qm", "main moves", cwd=work, env=env)
-            tip = git("rev-parse", "HEAD", cwd=work, env=env)
+            tip = save({"engine/tests/test_main_later.py": "def test_main_only():\n    pass\n"}, "main moves")
             git("clone", "-q", "--bare", work, bare, env=env)
             git("fetch", "-q", work, "feat", env=env, cwd=bare)
             git("update-ref", "refs/mirror/heads/main", tip, cwd=bare, env=env)
@@ -223,19 +196,16 @@ class Mirror(unittest.TestCase):
                 else:
                     os.environ["DUME_MIRROR"] = old
             self.assertEqual(got, ["tests/test_new.py::test_added", "tests/test_new.py::test_in_class", "tests/test_old.py::test_changed_later"])      # main's own test_main_only is not the PR's
-            with self.assertRaises(exit_facts.NotChecked):
-                gone(head)
+            with self.assertRaises(exit_facts.NotChecked): gone(head)
 
     def test_a_mirror_that_cannot_be_read_or_a_head_not_in_it_is_not_checked(self):
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(exit_facts.NotChecked) as c:
-                exit_facts.mirror_changed(os.path.join(d, "none"))(H)
+            with self.assertRaises(exit_facts.NotChecked) as c: exit_facts.mirror_changed(os.path.join(d, "none"))(H)
             self.assertIn("mirror", str(c.exception))
             mirror = os.path.join(d, "m")
             os.makedirs(mirror)
             git("init", "-q", "--bare", os.path.join(mirror, "insyncalan__bifrost-2.0.git"))      # a mirror with no main ref and no such commit
-            with self.assertRaises(exit_facts.NotChecked) as c:
-                exit_facts.mirror_changed(mirror)(H)
+            with self.assertRaises(exit_facts.NotChecked) as c: exit_facts.mirror_changed(mirror)(H)
             self.assertIn("git failed", str(c.exception))
             self.assertNotIn(d, str(c.exception))
 
@@ -277,8 +247,7 @@ class Files(unittest.TestCase):
         self.assertTrue(all(isinstance(x["why"], str) and "Traceback" not in x["why"] for x in nc))
 
     def test_a_folder_that_cannot_be_read_is_not_checked(self):
-        with self.assertRaises(exit_facts.NotChecked):
-            exit_facts.newest_gh_facts(os.path.join(self.tmp.name, "nope"))
+        with self.assertRaises(exit_facts.NotChecked): exit_facts.newest_gh_facts(os.path.join(self.tmp.name, "nope"))
 
     def test_read_at_is_compared_as_a_time_not_as_text(self):
         self.write("1987-aaaaaaaa.json", {"1987": gh(read_at="2026-12-03T00:30:00+04:00")})      # = 2026-12-02 20:30 UTC, but sorts after the next one as text
