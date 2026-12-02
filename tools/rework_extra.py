@@ -80,7 +80,7 @@ def _sha(x, what):
 
 
 def pr_files(diff_names, main_tip, failed_sha):
-    """-> the names changed by the failed head against main: diff_names(<main tip>, <failed head>, 3) = `git diff --name-only --no-renames -z <main tip>...<failed head>`. Raises NotChecked."""
+    """-> the names changed by the failed head against main: diff_names(<main tip>, <failed head>, dots=3) = `git diff --name-only --no-renames -z <main tip>...<failed head>`. Raises NotChecked."""
     _sha(failed_sha, "the failed head")
     try:
         tip = main_tip()
@@ -90,7 +90,7 @@ def pr_files(diff_names, main_tip, failed_sha):
         raise NotChecked("the main tip could not be read: %s" % type(e).__name__)
     _sha(tip, "the main tip")
     try:
-        names = diff_names(tip, failed_sha, 3)
+        names = diff_names(tip, failed_sha, dots=3)
     except NotChecked:
         raise
     except Exception as e:
