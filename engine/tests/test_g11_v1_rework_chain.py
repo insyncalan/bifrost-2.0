@@ -138,6 +138,53 @@ class ProducerEdges(unittest.TestCase):
             self.assertNotIn("read_head", e, name)
         self.assertEqual(rp.entry(row(), EXTRA)["read_head"], FIXED)
 
+    def test_a_read_that_the_live_gate_refuses_is_no_read_head(self):
+        """the same rule as live_gates._read: a relay, a bot, a None or a bidi or control-char signer, the row owner and the author never give a read head"""
+        def rec(by):
+            return {"sha8": FIXED[:8], "verdict": "APPROVE", "by": by, "commenter": by, "at": 1}
+        cases = {"dume": rec("dume"), "bot": rec("insyncalan[bot]"), "relay": rec("insyncalan"), "none": rec(None), "bidi": rec("al\u202ece"), "control": rec("al\nce"), "zwsp only": rec("\u200b"),
+                 "owner": rec("own-er"), "author": rec("lead-a"), "commenter bidi": dict(rec("reader"), commenter="re\u202eder")}
+        for name, rr in cases.items():
+            e = rp.entry(row(read_record=rr, owner="own-er"), EXTRA)
+            self.assertEqual(e.get("not_checked"), ["no read approval of the head in read_record"], name)
+            self.assertNotIn("read_head", e, name)
+        good = rp.entry(row(read_record=rec("reader"), owner="own-er"), EXTRA)           # a genuine non-author reader still counts
+        self.assertEqual(good["read_head"], FIXED)
+
+    def test_the_read_rule_is_live_gates_own(self):
+        rr = {"sha8": FIXED[:8], "verdict": "APPROVE", "by": "reader", "commenter": "reader", "at": 1}
+        with mock.patch.object(rp.live_gates, "_read", return_value=("not checked", "x")) as m:
+            self.assertEqual(rp.entry(row(read_record=rr), EXTRA)["not_checked"], ["no read approval of the head in read_record"])
+        self.assertTrue(m.called)
+
+    def test_an_unexpected_error_is_the_did_not_run_line(self):
+        for exc in (KeyError("k"), RuntimeError("r"), MemoryError()):
+            lines = []
+            with mock.patch.object(rp, "build", side_effect=exc):
+                rc = rp.main(["--out", self.out], reader=lambda: ({}, {}), out=lines.append)
+            self.assertEqual((rc, lines, os.path.exists(self.out)), (2, ["NOT CHECKED: rework_prs did not run (%s)" % type(exc).__name__], False))
+        lines = []
+        rc = rp.main(["--out", self.out], reader=lambda: (_ for _ in ()).throw(KeyError("k")), out=lines.append)
+        self.assertEqual((rc, lines), (2, ["NOT CHECKED: rework_prs did not run (KeyError)"]))
+
+    def test_the_written_path_is_one_safe_line(self):
+        lines = []
+        out = os.path.join(self.dir, "a\nNOT CHECKED forged\x1b.json")
+        rc = rp.main(["--out", out], reader=lambda: ({}, {}), out=lines.append)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(len(lines[0].splitlines()), 1)
+        self.assertNotIn("\x1b", lines[0])
+
+    def test_nan_and_infinity_in_proofs_are_not_checked(self):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            e = rp.entry(row(), dict(EXTRA, proofs=dict(GOOD, x=bad)))
+            self.assertTrue(e.get("not_checked"), bad)
+            self.assertNotIn("proofs", e)
+        rc, lines = self.run_args({"1": row()}, self.extra_file('{"1": {"pr_files": [], "fix_files": [], "proofs": {"x": NaN}}}'))
+        self.assertEqual(rc, 2)
+        self.assertNotIn("NaN", open(self.out).read() if os.path.exists(self.out) else "")
+
 
 if __name__ == "__main__":
     unittest.main()
