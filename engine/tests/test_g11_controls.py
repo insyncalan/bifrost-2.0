@@ -122,7 +122,7 @@ class Hold(Base):
         self.assertEqual(len(kvl.guard.write.calls), 1)
         b, key, new, kw = kvl.guard.write.calls[0]
         self.assertEqual((key, kw["last"], kw["mode"], new["hold"], new["stage"], new["ts"], new["by"]), ("12", 7, "update", "lead", 3, NOW, "ops"))
-        self.assertEqual(new["hold_why"], dict(by="ops", reason="wait", at=NOW))
+        self.assertEqual((new["hold_why"], new["hold_reason"]), (dict(by="ops", reason="wait", at=NOW), "wait"))      # both: the ledger check I16 reads hold_reason
         self.assertEqual(new["dirty"], dict(fields=["hold"], rev=None, at=NOW))
         self.assertEqual(len(self.log()), 1)
         held = Kvl({"12": new})
@@ -132,7 +132,7 @@ class Hold(Base):
         self.assertEqual((rc, held.guard.write.calls, out[0].startswith("REFUSED")), (1, [], True))
         rc, out = self.run_cmd("release", "12", "--by", "ops", "--reason", "go", "--apply", kvl=held)
         new2 = held.guard.write.calls[0][2]
-        self.assertEqual((rc, len(held.guard.write.calls), new2["hold"], "hold_why" in new2), (0, 1, "", False))
+        self.assertEqual((rc, len(held.guard.write.calls), new2["hold"], "hold_why" in new2 or "hold_reason" in new2), (0, 1, "", False))
         free = Kvl({"12": {"hold": ""}})
         rc, out = self.run_cmd("release", "12", "--by", "ops", "--reason", "go", "--apply", kvl=free)
         self.assertEqual((rc, free.guard.write.calls), (0, []))

@@ -90,9 +90,9 @@ def hold(kvl, ctl, ticket, value, by, reason, apply, now, release=False):
     new = copy.deepcopy(old)
     new.update(hold=value, ts=now, by=by.strip(), dirty=dict(fields=["hold"], rev=None, at=now))
     if release:
-        new.pop("hold_why", None)
+        new.pop("hold_why", None), new.pop("hold_reason", None)
     else:
-        new["hold_why"] = dict(by=by.strip(), reason=reason.strip(), at=now)
+        new["hold_why"], new["hold_reason"] = dict(by=by.strip(), reason=reason.strip(), at=now), reason.strip()      # hold_reason: the plain text the ledger check (I16) reads
 
     def change():
         kvl._run(kvl.guard.write(kvl.b, t, new, by=by.strip(), cmd="release" if release else "hold", mode="update", last=rev, old=old, reason=reason.strip(), log_path=kvl.log_path))
