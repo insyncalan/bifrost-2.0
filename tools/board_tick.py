@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """board_tick: the board Status follows the ledger, forward only (row board tick). Reads the KV rows (read only) and the board items file; one Dum-E project.field.set order per card whose Status is BEHIND the ledger; a card ahead, unknown, missing or board-only is NOT CHECKED and never moved or created.
-Dry by default (0 Dum-E calls). --send --status-field ID [--options FILE] [--board-json FILE] sends through board_apply.live_client; --max-orders N (default 20) caps one run, the rest are deferred. --print-cron prints the cron line (never with --send) and installs nothing.
+Dry by default (0 Dum-E calls). --team-outbox FILE --team-field ID (with --send) also sends the Team orders queued in the outbox file of builder_assign_tick; the option ids come from the options file "team" map. --send --status-field ID [--options FILE] [--board-json FILE] sends through board_apply.live_client; --max-orders N (default 20) caps one run, the rest are deferred. --print-cron prints the cron line (never with --send) and installs nothing.
 Exit 0 = ran clean (or the lock was held), 1 = REFUSED before anything ran, 2 = anything NOT CHECKED. Never writes the KV, never opens sqlite. LIMIT: live option names, field id, Dum-E allow rule and the tower board_sync are NOT CHECKED."""
 import argparse
 import datetime
@@ -12,7 +12,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
-from bifrost import board_tick, kv_ledger  # noqa: E402
+from bifrost import board_tick, kv_ledger, notifier  # noqa: E402
 import board_apply  # noqa: E402
 import shadow_daily  # noqa: E402
 
@@ -40,6 +40,8 @@ def main(argv=None, opener=None, client=None, out=print, now=None):
     ap.add_argument("--options", help="default STATE/board-options.json: {\"status\": {text: option id}}")
     ap.add_argument("--status-field", type=int)
     ap.add_argument("--send", action="store_true")
+    ap.add_argument("--team-outbox", help="the outbox FILE of builder_assign_tick --outbox: its queued Team orders are sent with --send (dry: counted only)")
+    ap.add_argument("--team-field", type=int, help="the board Team field id; the option ids come from the options file {\"team\": {builder: option id}}")
     ap.add_argument("--max-orders", type=int, default=20)
     ap.add_argument("--max-board-age-min", type=int, default=90)
     ap.add_argument("--db", help="refused: this tool has no sqlite mode")
@@ -94,6 +96,20 @@ def _end(out, now, send, rep, sent, deferred, nc, rc):
     return rc
 
 
+def _team(a, items, options, client, out, now):
+    """The queued Team orders: sent with --send, counted otherwise. -> NOT CHECKED lines."""
+    if not os.path.isfile(a.team_outbox):
+        return ["NOT CHECKED: team outbox file %s is missing (no team order planned or sent)" % a.team_outbox]
+    con = notifier.open_outbox(a.team_outbox)
+    try:
+        ts = int((now or datetime.datetime.now(DUBAI)).timestamp())
+        res = board_tick.send_team_orders(con, ts, client or board_apply.live_client, board_apply.item_ids(items), a.team_field, options, dry=not a.send)
+    finally:
+        con.close()
+    out("team orders %s sent=%d pending=%d" % ("send" if a.send else "dry-run", res["sent"], res["pending"]))
+    return res["failed"]
+
+
 def _run(a, opener, client, out, now):
     sd = a.state_dir
     board_p = a.board_json or os.path.join(sd, "items.json")
@@ -138,6 +154,8 @@ def _run(a, opener, client, out, now):
         nc += res["failed"]
     else:
         res["deferred"] = max(0, len(rep["orders"]) - a.max_orders)
+    if a.team_outbox:
+        nc += _team(a, items, options if a.send else None, client, out, now)
     out("board tick %s orders=%d sent=%d same=%d ahead=%d not_checked=%d" % ("send" if a.send else "dry-run", len(rep["orders"]), res["sent"], rep["same"], rep["ahead"], len(nc)))
     for i, o in enumerate(rep["orders"]):
         st = res["states"].get(o["ticket"])

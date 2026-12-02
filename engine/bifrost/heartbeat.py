@@ -20,6 +20,8 @@ JOBS = {
     "ledger_recompute_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
     "board_apply": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
     "merge_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 7"),
+    "pickup_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 25"),
+    "exit_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 14"),
     "cut_run": dict(interval=43200, at=None, tz="UTC", schedule="08:00 and 20:00 UTC"),
     "rework_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
     "heartbeat_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),

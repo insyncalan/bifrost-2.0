@@ -1,0 +1,42 @@
+# Pickup tick: install and operate (row 1925)
+
+`tools/pickup_tick_run.py` is the scheduled caller of `tools/pickup_path.py --kv`. It changes neither pickup_path nor the KV. It only builds the one command, runs it under a lock, prints what it printed and logs the run. pickup_path opens the KV and the Dum-E client (tower python only), so a GitHub workflow cannot run it: the caller is the tower cron.
+
+## What one run does
+
+1. Takes the lock `pickup-tick.lock` in `--state-dir`. A held lock: `pickup-tick-run busy: another run holds the lock, nothing done`, exit 0, nothing started, no log line.
+2. The stop file `STATE/pickup-tick.stop`: when it exists the run prints `pickup-tick-run stopped: <path> is present, nothing run`, logs one line with mode `stopped`, exits 0 and starts nothing, dry or live. Create it to stop the schedule, delete it to go on.
+3. With `--apply` only: a blank or missing `--quote` is `REFUSED: --apply needs --quote`; a log without 3 clean dry runs in a row is `REFUSED: --apply needs 3 clean dry runs in a row`. Both exit 2, start nothing, log nothing.
+4. The tickets are the JSON list in the `--queue` file. An unreadable, empty or malformed queue is `NOT CHECKED: pickup_path did not run (<reason>)`, exit 2.
+5. Runs ONE command, timeout 600 s: `PYTHON CHECKOUT/tools/pickup_path.py TICKETS --kv --quote WORDS --repo CHECKOUT` plus each input file flag that was given (`--queue`, `--claims`, `--deps`, `--files`, `--bodies`, `--ready-hash`, `--stamps`, `--adds`, `--on-main`, `--open-prs`). `--apply` is added only when this tool got the explicit `--apply` flag. Who builds the input files is another row (ruling Q1): this tool only passes the paths on.
+6. Prints every line pickup_path printed, unchanged, then the run line and appends one JSON line to `STATE/pickup-tick-runs.jsonl`.
+
+Run line: `pickup-tick-run <date time Dubai> mode=<dry|live> tickets=<n> picked=<n> skipped=<n> exit=<code>`. tickets = rows in the one JSON document pickup_path prints, picked = rows with action `pick`, skipped = rows with action `skip`. A count that cannot be read prints `-`.
+
+A command that raises, exits with a code other than 0, 1, 2, or prints nothing is `NOT CHECKED: pickup_path did not run (<reason>)`, exit 2. It is never reported as no change.
+
+Exit codes: pickup_path's own (0 every ticket passed, 1 a ticket failed or was skipped, 2 not checked); 2 for REFUSED and for anything else.
+
+## Dry first
+
+Without `--apply` the run is dry: pickup_path writes nothing and orders no branch. Clean dry run = run line `exit=0` and no `NOT CHECKED` or `REFUSED` line. The log line of a dry run carries `"clean": true` only then. pickup_path itself needs a non-blank `--quote` even when dry (exit 2 otherwise), so the cron line carries the quote.
+
+Rule: 3 clean dry runs in a row before a live run (same count as `docs/merge-tick-install.md`). The tool enforces it: `--apply` reads the last 3 dry or apply lines of `pickup-tick-runs.jsonl`; all 3 must be dry, exit 0, clean. `stopped` lines are skipped. An apply line as one of the last 3 ends the streak, so after a live run 3 new clean dry runs are needed.
+
+The live step needs the pickup words, relayed with their time, as `--quote`. While the pickup pause stands (ruling Q2) the schedule stays dry; no pause check is built into the tool.
+
+## Install (by hand; the tool installs nothing)
+
+    python3 tools/pickup_tick_run.py --print-cron --state-dir STATE --python PYTHON --checkout CHECKOUT --queue QUEUE.json --quote WORDS [input file flags] [--logs-dir LOGS]
+
+It prints a comment with `mkdir -p LOGS` (run it once by hand; the default is `STATE/logs`) and one crontab line at minute 25 of every hour:
+
+    25 * * * * flock -n STATE/pickup-tick.cron.lock timeout -k 10 600 PYTHON CHECKOUT/tools/pickup_tick_run.py --state-dir STATE --checkout CHECKOUT --quote WORDS ... >> LOGS/pickup-tick.out 2>&1
+
+The printed line never carries `--apply`. Going live is typing `--apply` into the crontab line by a person, after the quote and the 3 clean dry runs exist. Read the log with `tail -n 5 STATE/pickup-tick-runs.jsonl`.
+
+## NOT CHECKED
+
+Not run against the live KV or Dum-E. The tower crontab, its timezone and its python (the one that opens the KV) are not checked. Who feeds the queue and input files on the tower is not checked (another row). No heartbeat entry exists for this job (it needs an entry in `engine/bifrost/heartbeat.py`, another file).
+
+Files: the lock, the run log, the queue and the stop file are each checked with lstat; a link, a FIFO or a folder in their place is refused, never opened blocking and never followed (open with O_NONBLOCK and O_NOFOLLOW, then a regular-file check on the open file). A lock or queue that is refused, an unreadable or non-UTF-8 run log on `--apply`, output nested too deep to read: `NOT CHECKED: pickup_path did not run (<reason>)`, the run line, exit 2. A run log that cannot be written: `NOT CHECKED: run log <path> not written`, exit 2. The stop file counts as present when anything is at that path. The gate reads at most the last 1 MiB (`LOG_READ_MAX`) of the run log. The cron line starts the command with `timeout -k 10 600`.

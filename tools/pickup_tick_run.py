@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""pickup_tick_run (row 1925): one scheduled run of tools/pickup_path.py --kv, dry first, then one logged live command.
+
+    python3 tools/pickup_tick_run.py --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--claims FILE] [--deps FILE] [--files FILE] [--bodies FILE] [--ready-hash FILE] [--stamps FILE] [--adds FILE] [--on-main FILE] [--open-prs FILE] [--apply]
+    python3 tools/pickup_tick_run.py --print-cron --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--logs-dir DIR] [input files]
+
+One run: (1) lock DIR/pickup-tick.lock (a held lock = one line, exit 0, nothing started, no log line); (2) the stop file DIR/pickup-tick.stop: present = one line, a json line with mode "stopped", exit 0, nothing started, for a dry and a live run;
+(3) with --apply: a blank or missing --quote is "REFUSED: --apply needs --quote", and a log without 3 clean dry runs in a row is "REFUSED: --apply needs 3 clean dry runs in a row", both exit 2, nothing started, nothing logged;
+(4) the tickets are the json list of the --queue file (an unreadable or empty queue is NOT CHECKED, exit 2, nothing started); (5) ONE command, timeout 600 s:
+    PYTHON CHECKOUT/tools/pickup_path.py TICKETS --kv --quote WORDS --repo CHECKOUT [--queue F] [--claims F] [--deps F] [--files F] [--bodies F] [--ready-hash F] [--stamps F] [--adds F] [--on-main F] [--open-prs F] [--apply]
+--apply is added only by the explicit --apply flag of this tool; the input files are only passed on (who builds them is another row). Every line pickup_path prints is printed unchanged; a call that raises, an exit code other than 0, 1, 2, or no output is "NOT CHECKED: pickup_path did not run (<reason>)", exit 2.
+(6) one run line:
+    pickup-tick-run <ts Dubai> mode=<dry|live> tickets=<n> picked=<n> skipped=<n> exit=<code>
+tickets = len(rows) of the one json document pickup_path prints, picked = rows with action pick, skipped = rows with action skip; a count that cannot be read prints "-". (7) one json line in DIR/pickup-tick-runs.jsonl: {ts, mode dry|apply|stopped, rc, clean, tickets, picked, skipped}.
+clean = a dry run with exit 0 and no NOT CHECKED or REFUSED line. The log is what the 3-clean-dry-runs rule reads (the last 3 dry or apply lines must be clean dry lines; stopped lines are skipped).
+Exit = pickup_path's exit (0 all passed, 1 a ticket failed or was skipped, 2 not checked); 2 for anything else.
+--print-cron only PRINTS two lines (a comment with the one-time mkdir and the hourly crontab line); it installs and writes nothing, and the line never carries --apply (a live run is typed into the crontab by a person).
+Files: lock, log, queue and the stop file are lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO or folder is refused: NOT CHECKED, exit 2, with a run line); a run log that cannot be written is "NOT CHECKED: run log <path> not written", exit 2; the gate reads the last LOG_READ_MAX bytes of the log; the cron line starts with "timeout -k 10 600".
+LIMIT: not run against the live KV (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED."""
+import argparse
+import datetime
+import fcntl
+import json
+import os
+import re
+import shlex
+import stat
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CHECKOUT = os.path.dirname(HERE)
+DUBAI = datetime.timezone(datetime.timedelta(hours=4))
+CRON_MINUTE = 25
+TIMEOUT = 600
+CLEAN_NEEDED = 3
+LOG_READ_MAX = 1048576      # the clean-run gate reads at most this many bytes from the END of the log
+QUEUE_READ_MAX = 1048576
+CRON_TIMEOUT = "timeout -k 10 600"      # the cron line kills a stuck run: TERM at 600 s, KILL 10 s later
+INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs")      # the pickup_path input flags, in its order
+
+
+class NotRegular(OSError):
+    """the path is a FIFO, a link, a folder or another file that is not a plain file"""
+
+
+def open_regular(path, flags):
+    """-> an fd of a plain file. lstat first (a link, a FIFO or a folder is refused), then os.open with O_NONBLOCK|O_NOFOLLOW (never blocks, never follows a link), then S_ISREG on the opened fd.
+    Raises NotRegular, or the OSError of the open. A missing file is FileNotFoundError unless O_CREAT is in flags."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        if not flags & os.O_CREAT:
+            raise
+    else:
+        if not stat.S_ISREG(st.st_mode):
+            raise NotRegular("not a regular file")
+    fd = os.open(path, flags | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise NotRegular("not a regular file")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def read_tail(path, limit):
+    """-> (bytes of at most `limit` bytes from the end of a plain file, True when the file was longer). Raises as open_regular."""
+    fd = open_regular(path, os.O_RDONLY)
+    try:
+        size = os.fstat(fd).st_size
+        start = max(0, size - limit)
+        os.lseek(fd, start, os.SEEK_SET)
+        chunks = []
+        while True:
+            b = os.read(fd, 65536)
+            if not b:
+                break
+            chunks.append(b)
+        return b"".join(chunks), start > 0
+    finally:
+        os.close(fd)
+
+
+def real_run(argv, timeout, env):
+    """-> (exit code, printed text of stdout and stderr); raises subprocess.TimeoutExpired or OSError."""
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env)
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def flag(k):
+    return "--" + k.replace("_", "-")
+
+
+def logs_dir(a):
+    return a.logs_dir or os.path.join(a.state_dir, "logs")
+
+
+def input_args(a):
+    out = []
+    for k in INPUTS:
+        v = getattr(a, k)
+        if v:
+            out += [flag(k), v]
+    return out
+
+
+def cron_lines(a):
+    """-> [comment line with the one-time mkdir, the crontab line]; never --apply."""
+    lock = os.path.join(a.state_dir, "pickup-tick.cron.lock")
+    tool = os.path.join(a.checkout, "tools", "pickup_tick_run.py")
+    cmd = [a.python, tool, "--state-dir", a.state_dir, "--checkout", a.checkout, "--quote", a.quote or ""] + input_args(a)
+    return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)),
+            "%d * * * * flock -n %s %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(lock), CRON_TIMEOUT, " ".join(shlex.quote(x) for x in cmd), shlex.quote(os.path.join(logs_dir(a), "pickup-tick.out")))]
+
+
+def read_log(path):
+    """-> the json lines of the log that are objects (from the last LOG_READ_MAX bytes); [] when it is not there.
+    Raises OSError (not a plain file, unreadable) or ValueError (not UTF-8): the caller says NOT CHECKED."""
+    try:
+        data, cut = read_tail(path, LOG_READ_MAX)
+    except FileNotFoundError:
+        return []
+    if cut:
+        data = data.partition(b"\n")[2]      # the first line is cut; drop it
+    out = []
+    for ln in data.decode("utf-8").splitlines():
+        try:
+            v = json.loads(ln)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(v, dict):
+            out.append(v)
+    return out
+
+
+def three_clean(path):
+    """-> True when the last 3 dry or apply lines are clean dry lines. Raises as read_log."""
+    runs = read_log(path)
+    last = [r for r in runs if r.get("mode") in ("dry", "apply")][-CLEAN_NEEDED:]
+    return len(last) == CLEAN_NEEDED and all(r.get("mode") == "dry" and r.get("rc") == 0 and r.get("clean") is True for r in last)
+
+
+def counts(text):
+    """-> (tickets, picked, skipped) as text from the one json document of pickup_path; '-' where it cannot be read."""
+    dec = json.JSONDecoder()
+    pos = 0
+    while pos < len(text):
+        i = text.find("{", pos)
+        if i < 0:
+            break
+        if i == 0 or text[i - 1] == "\n":
+            try:
+                doc, _ = dec.raw_decode(text, i)
+            except ValueError:
+                doc = None      # (a RecursionError is not caught here: the caller says NOT CHECKED)
+            if isinstance(doc, dict) and isinstance(doc.get("rows"), list) and all(isinstance(r, dict) for r in doc["rows"]):
+                rows = doc["rows"]
+                return str(len(rows)), str(sum(1 for r in rows if r.get("action") == "pick")), str(sum(1 for r in rows if r.get("action") == "skip"))
+        pos = i + 1
+    return "-", "-", "-"
+
+
+def read_queue(path):
+    """-> the ticket list as text; raises ValueError (with the reason) when it is not a non-empty list of tickets."""
+    try:
+        data, _ = read_tail(path, QUEUE_READ_MAX + 1)
+        if len(data) > QUEUE_READ_MAX:
+            raise ValueError("too big")
+        v = json.loads(data.decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as e:
+        raise ValueError("queue file not readable: %s" % type(e).__name__)
+    if not isinstance(v, list) or not v or not all(isinstance(t, (str, int)) and not isinstance(t, bool) and str(t).strip() for t in v):
+        raise ValueError("queue file is not a non-empty list of tickets")
+    return [str(t).strip() for t in v]
+
+
+def main(argv=None, run=None, now=None, out=print):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--state-dir", required=True)
+    ap.add_argument("--checkout", default=CHECKOUT, help="the checkout whose origin/main is the head and whose tools/ holds pickup_path.py")
+    ap.add_argument("--python", default="python3")
+    ap.add_argument("--quote", help="the pickup words and time as relayed")
+    ap.add_argument("--apply", action="store_true", help="the live run: --kv --apply (refused without a quote and 3 clean dry runs)")
+    ap.add_argument("--print-cron", action="store_true")
+    ap.add_argument("--logs-dir")
+    for k in INPUTS:
+        ap.add_argument(flag(k), dest=k)
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return 2
+    if a.print_cron:
+        for ln in cron_lines(a):
+            out(ln)
+        return 0
+    sd = a.state_dir
+    if not os.path.isdir(sd):
+        out("REFUSED: --state-dir %s is not a folder" % sd)
+        return 2
+    now = now or datetime.datetime.now(DUBAI)
+    try:
+        lock = open_regular(os.path.join(sd, "pickup-tick.lock"), os.O_RDWR | os.O_CREAT)
+    except OSError as e:
+        return finish(a, now, 2, "NOT CHECKED: pickup_path did not run (lock file not usable: %s)" % type(e).__name__, ("-", "-", "-"), out)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            out("pickup-tick-run busy: another run holds the lock, nothing done")
+            return 0
+        return _run(a, run or real_run, now, out)
+    finally:
+        os.close(lock)
+
+
+def log_line(a, entry):
+    """-> True when the line was appended to the log (a plain file, no link followed)."""
+    try:
+        fd = open_regular(os.path.join(a.state_dir, "pickup-tick-runs.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+    except OSError:
+        return False
+    try:
+        data = (json.dumps(entry, sort_keys=True) + "\n").encode("utf-8")
+        return os.write(fd, data) == len(data)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def finish(a, now, rc, text, c, out):
+    """print the text, the run line, write the log line; a log that cannot be written is NOT CHECKED and exit 2, never silent."""
+    mode = "apply" if a.apply else "dry"
+    ts = now.strftime("%Y-%m-%d %H:%M")
+    if text:
+        out(text.rstrip("\n"))
+    clean = mode == "dry" and rc == 0 and not re.search(r"NOT CHECKED|REFUSED", text)
+    out("pickup-tick-run %s mode=%s tickets=%s picked=%s skipped=%s exit=%d" % (ts, "live" if a.apply else "dry", c[0], c[1], c[2], rc))
+    if not log_line(a, {"ts": ts, "mode": mode, "rc": rc, "clean": clean, "tickets": c[0], "picked": c[1], "skipped": c[2]}):
+        out("NOT CHECKED: run log %s not written" % os.path.join(a.state_dir, "pickup-tick-runs.jsonl"))
+        return 2
+    return rc
+
+
+def _run(a, run, now, out):
+    sd = a.state_dir
+    ts = now.strftime("%Y-%m-%d %H:%M")
+    stop = os.path.join(sd, "pickup-tick.stop")
+    if os.path.lexists(stop):      # any kind of entry counts, a link or a FIFO is never opened
+        out("pickup-tick-run stopped: %s is present, nothing run" % stop)
+        if not log_line(a, {"ts": ts, "mode": "stopped", "rc": 0, "clean": False}):
+            out("NOT CHECKED: run log %s not written" % os.path.join(sd, "pickup-tick-runs.jsonl"))
+            return 2
+        return 0
+    if a.apply:
+        if not (a.quote or "").strip():
+            out("REFUSED: --apply needs --quote")
+            return 2
+        try:
+            enough = three_clean(os.path.join(sd, "pickup-tick-runs.jsonl"))
+        except (OSError, ValueError) as e:
+            return finish(a, now, 2, "NOT CHECKED: pickup_path did not run (run log not readable: %s)" % type(e).__name__, ("-", "-", "-"), out)
+        if not enough:
+            out("REFUSED: --apply needs 3 clean dry runs in a row")
+            return 2
+    text, c = "", ("-", "-", "-")
+    try:
+        tickets = read_queue(a.queue) if a.queue else None
+        if tickets is None:
+            raise ValueError("no --queue file given")
+    except ValueError as e:
+        rc, text = 2, "NOT CHECKED: pickup_path did not run (%s)" % e
+    else:
+        cmd = [a.python, os.path.join(a.checkout, "tools", "pickup_path.py")] + tickets + ["--kv", "--quote", a.quote or "", "--repo", a.checkout] + input_args(a) + (["--apply"] if a.apply else [])
+        try:
+            rc, text = run(cmd, TIMEOUT, dict(os.environ))
+        except subprocess.TimeoutExpired:
+            rc, text = 2, "NOT CHECKED: pickup_path did not run (timeout after %d s)" % TIMEOUT
+        except Exception as e:      # noqa: BLE001  (a call that raises is NOT CHECKED, never "no change")
+            rc, text = 2, "NOT CHECKED: pickup_path did not run (%s)" % type(e).__name__
+        else:
+            if rc not in (0, 1, 2):
+                text = "NOT CHECKED: pickup_path did not run (exit %s)" % rc + ("\n" + text.rstrip("\n") if text and text.strip() else "")
+                rc = 2
+            elif not (text or "").strip():
+                text, rc = "NOT CHECKED: pickup_path did not run (no output)", 2
+            else:
+                try:
+                    c = counts(text)
+                except RecursionError:
+                    text, rc = text.rstrip("\n") + "\nNOT CHECKED: pickup_path did not run (output nested too deep)", 2
+    return finish(a, now, rc, text, c, out)
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("pickup_tick_run", main, os.environ.get("BIFROST_HEARTBEATS")))

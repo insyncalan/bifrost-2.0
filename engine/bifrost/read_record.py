@@ -72,6 +72,18 @@ def entry_fields(e):
     return dict(line=body, commenter=login, at=c.get("created_at")), None
 
 
+_CHG = re.compile(r"^READ (\d+)(?:[ \t]+\*{0,2}([0-9A-Fa-f]{7,40})\*{0,2})?[ \t]+\*{0,2}CHANGES\*{0,2}(?:[ \t]*(:)|[ \t]|$)[:\s]*([^\n]*)$")      # tolerant sibling used for BLOCKING and the CHANGES label only: colon after CHANGES (spaces or tabs may sit before the colon), head of 7 to 40 hex, bold head; an APPROVE never comes from here
+
+
+def tolerant_changes(body):
+    """PURE. (pr text, head hex lower-cased or None, reader name or None) of a first line READ <PR> [head] CHANGES in the tolerant forms, else None. The reader is read as parse_read_line reads it, except that a colon after CHANGES (directly or after spaces/tabs) makes it the colon form: reader None. One rule for the queue tick and for gh_facts."""
+    m = _CHG.match(body.strip().split("\n", 1)[0].rstrip()) if isinstance(body, str) else None
+    if not m:
+        return None
+    n = None if m.group(3) else NAME.match(m.group(4))      # ruling 2: after the colon the text is a comment, never a reader name
+    return m.group(1), (m.group(2) or "").lower() or None, (n.group(1).strip() if n else None) or None
+
+
 def parse_read_line(text):
     """PURE. {pr, sha8, verdict, by} from one READ line, or None when the text is not a READ line. by = the name right after '(' up to the first comma/semicolon, or None when there is no name."""
     m = READ.match(text.strip().split("\n", 1)[0].rstrip()) if isinstance(text, str) else None

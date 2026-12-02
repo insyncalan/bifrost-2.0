@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import db, entry_check, kv_ledger, kv_pickup_plan as kv_plan, ledger  # noqa: E402
+from bifrost import controls as ctl_mod, db, entry_check, kv_ledger, kv_pickup_plan as kv_plan, ledger  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 from bifrost.ready import five_items_hash, ready_lint, section_lines  # noqa: E402
 
@@ -222,11 +222,15 @@ def _settled(row):
     return any(x.get("check") != "queue_order" and not str(x.get("why", "")).lower().startswith("not checked: ") for x in check.get("failing") or [])
 
 
-def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stopped=(), failed=()):
+def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stopped=(), failed=(), held=None):
     """PURE (plain dicts in, plain dicts out; no store, no write): rows = {ticket: KV row dict}, data = the loaded input files. -> one result row per ticket in queue order
     (stage, facts, check, action pick/resume/skip, skipped, resumed, head, and the dry-run note when apply is False). A failed, skipped or not checked ticket never blocks the next; a not checked one stays in the queue walk of the tickets behind it (see _settled)."""
     out_rows, passed, npick = [], [], 0
     for t in kv_plan.order(tickets, data.get("queue"), stopped):
+        if held and t in held:      # a held row (controls live): skipped, no move, no order; it leaves the queue walk so the row behind it is not blocked
+            out_rows.append({"ticket": t, "stage": kv_plan.row_stage(rows.get(t))[0], "action": "skip", "skipped": "held: " + held[t]})
+            passed.append(t)
+            continue
         row = one_kv(rows, t, head, pickup, data, tuple(passed), frozenset(str(x) for x in failed))
         if _settled(row):
             passed.append(t)
@@ -242,21 +246,24 @@ def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stoppe
     return out_rows
 
 
-def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None):
+def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, controls=None):
     """I/O wrapper: the one read is kvl.rows() (keys it could not read come back as NOT CHECKED lines), then kv_run. mover defaults to the guarded KVLedger.move."""
     rows = kvl.rows()
     if mover is None:
         mover = lambda t, step, cmd, reason: kvl.move(t, step, cmd=cmd, reason=reason, apply=True)      # noqa: E731
-    return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()))
+    return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()), controls=controls)
 
 
-def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, failed=()):
+def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, failed=(), controls=None):
     """The --kv path. mover(ticket, engine step, cmd, reason) does the one guarded move (default: KVLedger.move with apply=True); tests pass a recording one. rows = {ticket: row} as read; the decision is kv_decide (pure). apply False (default): nothing is written. apply True: for a ticket that passes the entry check, ONE guarded stage move 1 -> 2 (KVLedger.move, the one thing the
     sqlite mode records as events: PICKUP_REQUESTED + BUILD_ENTRY_CHECKED), then the branch order through `client` (as in the sqlite mode; None = NOT DONE). A ticket at stage 2 with an entry_head in its row
     gets the branch order only. A failed, skipped or not checked ticket is listed with its reason and the next one goes on."""
     pickup = kv_pickup(quote, actor, when, pr, now)
     data = {k: _load(inputs, k) for k in INPUTS}
-    out_rows = kv_decide(rows, tickets, head, pickup, data, apply, limit, failed=failed)
+    held, clines = ctl_mod.hold_view(controls, rows, tickets)      # live: the held rows are skipped; shadow: only the WOULD HOLD lines
+    out_rows = kv_decide(rows, tickets, head, pickup, data, apply, limit, failed=failed, **({"held": held} if held else {}))
+    for ln in clines:
+        log.warning(ln)
     for r in out_rows:
         if r["action"] == "skip" and r.get("skipped"):
             log.warning("skipped %s: %s", r["ticket"], r["skipped"])
@@ -285,7 +292,7 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                 row["action"] = "skip"
                 row["skipped"] = "%s: the move was not written: %s" % ("NOT CHECKED" if isinstance(e, kv_ledger.NotChecked) else "REFUSED", str(e)[:200])
                 log.warning("skipped %s: %s", t, row["skipped"])
-    return {"head": head, "submitted": bool(apply), "applied": bool(apply), "rows": out_rows, "skipped": ["skipped %s: %s" % (r["ticket"], r["skipped"]) for r in out_rows if r["action"] == "skip" and r.get("skipped")], "queue_lines": qlines, "not_checked_reads": nc_reads}
+    return {"head": head, "submitted": bool(apply), "applied": bool(apply), "rows": out_rows, "skipped": ["skipped %s: %s" % (r["ticket"], r["skipped"]) for r in out_rows if r["action"] == "skip" and r.get("skipped")], "queue_lines": qlines, "not_checked_reads": nc_reads, **({"control_lines": clines} if clines else {})}
 
 
 def kv_exit(out):
@@ -407,6 +414,12 @@ def main_kv(a):
     if a.db or a.submit:
         print("not checked: --kv takes no --db and no --submit (use --apply)", file=sys.stderr)
         return 2
+    ctl = ctl_mod.controls_dir(a.controls, os.environ, os.path.expanduser("~"))
+    verdict, lines = ctl_mod.pause_view(ctl, "pickup")
+    for ln in lines:
+        print(ln, file=sys.stderr if verdict == "run" else sys.stdout)
+    if verdict != "run":      # a paused pickup (or a pause that cannot be read): nothing is opened, moved or ordered
+        return 0 if verdict == "paused" else 2
     try:
         kvl = kv_ledger.open_live(by="pickup-path")
     except kv_ledger.NotChecked as e:
@@ -414,7 +427,7 @@ def main_kv(a):
         return 2
     try:
         head = a.head or subprocess.run(["git", "-C", a.repo, "rev-parse", "origin/main"], capture_output=True, text=True, check=True).stdout.strip()
-        out = run_kv(kvl, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, actor=a.actor, when=a.when, apply=a.apply, client=_dume_client() if a.apply else None)
+        out = run_kv(kvl, a.tickets, head, a.quote, {k: getattr(a, k) for k in INPUTS}, actor=a.actor, when=a.when, apply=a.apply, client=_dume_client() if a.apply else None, controls=ctl)
     except (OSError, ValueError, kv_ledger.NotChecked, EngineError, subprocess.CalledProcessError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
@@ -429,6 +442,7 @@ def main(argv=None):
     ap.add_argument("tickets", nargs="+")
     ap.add_argument("--db")
     ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; tower python only; read only unless --apply")
+    ap.add_argument("--controls", help="with --kv: the controls folder (default env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls); with controls.live a held row is skipped and pickup.pause stops the run")
     ap.add_argument("--apply", action="store_true", help="with --kv: write ONE guarded stage move per passing ticket and order the branch (default: dry)")
     ap.add_argument("--repo", default=".", help="the checkout whose origin/main is the head")
     ap.add_argument("--head", help="full main sha; default git rev-parse origin/main in --repo")

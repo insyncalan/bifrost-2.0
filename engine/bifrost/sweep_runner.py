@@ -5,6 +5,7 @@ A gather that was not read (None), a verdict that was not given, or a ticket wit
 
 tickets: {ticket: {"stage": int|"4R", "events": [{"event": str, "ts": int}], "entered": int|None (stage 0 has no clock event), "closed_by_hand": bool}}
 gather(name, ticket) -> data or None (not read); verify(name, ticket, data) -> True|False|None; writer.write(item) is called only when live is True.
+held: an optional set of held tickets (empty by default; the controls hold): no rung, listed under "held".
 A live run with no writer is refused (DriverError); a write that raises is listed in not_checked and the other writes still happen.
 -> {"shadow", "visits": [ticket], "items": [{ticket, stage, hour, rung|None, log, result, would}], "writes": [...], "not_checked": [{ticket, why}]}"""
 import json
@@ -45,15 +46,18 @@ def rungs_for(sweep, stage, hour):
     return [r for r in sweep["rungs"] if r["stage"] == stage and applies(r["hour"], hour)]
 
 
-def run(tickets, now, gather, verify=None, sweep=None, writer=None, live=False):
+def run(tickets, now, gather, verify=None, sweep=None, writer=None, live=False, held=()):
     sweep = sweep if sweep is not None else load()
     live = live is True
     if live and not callable(getattr(writer, "write", None)):
         raise DriverError("live needs a writer with write(item)")      # never a report that says shadow=False and wrote nothing
-    rep = {"shadow": not live, "visits": [], "items": [], "writes": [], "not_checked": []}
+    rep = {"shadow": not live, "visits": [], "items": [], "writes": [], "not_checked": [], "held": []}
     skip = set(sweep.get("skip", []))
     for ticket in sorted(tickets):
         t = tickets[ticket]
+        if ticket in held:
+            rep["held"].append(ticket)                  # a held ticket: no visit, no gather, no write
+            continue
         if any(t.get(k) for k in skip):
             continue                                    # on the skip list: no rung at any stage
         rep["visits"].append(ticket)

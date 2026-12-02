@@ -267,16 +267,7 @@ def _no_head_changes(body):
     return m.group(1) if m else None
 
 
-_CHG = re.compile(r"^READ (\d+)(?:[ \t]+\*{0,2}([0-9A-Fa-f]{7,40})\*{0,2})?[ \t]+CHANGES(?:[ \t]*(:)|[ \t]|$)[:\s]*([^\n]*)$")      # tolerant sibling used for BLOCKING only: colon after CHANGES (spaces or tabs may sit before the colon), head of 7 to 40 hex, bold head; an APPROVE never comes from here
-
-
-def _tolerant_changes(body):
-    """PURE. (pr text, head hex lower-cased or None, reader name or None) of a first line READ <PR> [head] CHANGES in the tolerant forms, else None. The reader is read as read_record.parse_read_line reads it, except that a colon after CHANGES (directly or after spaces/tabs) makes it the colon form: reader None."""
-    m = _CHG.match(body.strip().split("\n", 1)[0].rstrip()) if isinstance(body, str) else None
-    if not m:
-        return None
-    n = None if m.group(3) else read_record.NAME.match(m.group(4))      # ruling 2: after the colon the text is a comment, never a reader name
-    return m.group(1), (m.group(2) or "").lower() or None, (n.group(1).strip() if n else None) or None
+_tolerant_changes = read_record.tolerant_changes      # one rule (row 1893 AP3): shared with gh_facts
 
 
 def _newer_changes(row, comments, head):
