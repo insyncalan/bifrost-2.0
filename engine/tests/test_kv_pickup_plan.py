@@ -13,7 +13,7 @@ FAIL = {"result": "fail", "reason": "blocked", "failing": [{"check": "five_hash"
 
 
 def row(stage, **kw):
-    return dict({"stage": stage, "ready_hash": "h"}, **kw)
+    return dict({"stage": stage, "stage_numbering": 2, "ready_hash": "h"}, **kw)
 
 
 class Plan(unittest.TestCase):
@@ -45,20 +45,20 @@ class Plan(unittest.TestCase):
         self.assertIn("no row in the KV", got["skipped"][0]["reason"])
 
     def test_stage_by_name(self):
-        for stage, sub, want in ((0, None, 0), (1, None, 1), (2, None, 2), (7, None, 5), (8, None, 6), (3, "qa", 3), (6, None, 4)):
-            r = {"stage": stage}
+        for stage, sub, want in ((0, None, 0), (1, None, 1), (2, None, 2), (5, None, 5), (6, None, 6), (3, "qa", 3), (4, None, 4)):
+            r = {"stage": stage, "stage_numbering": 2}
             if sub:
                 r["sub_state"] = sub
             self.assertEqual(kp.row_stage(r)[0], want, (stage, sub))
-        self.assertTrue(kp.row_stage({"stage": 4})[1])       # provisional
-        self.assertFalse(kp.row_stage({"stage": 4, "sub_state": "qa"})[1])
-        self.assertIsNone(kp.row_stage({"stage": 7, "sub_state": "qa"})[0])      # outside the rules
-        s = kp.plan_row("1", {"stage": 7}, PASS)
+        self.assertTrue(kp.row_stage({"stage": 4, "stage_numbering": 2})[1])       # provisional
+        self.assertFalse(kp.row_stage({"stage": 4, "stage_numbering": 2, "sub_state": "ready_to_merge"})[1])
+        self.assertIsNone(kp.row_stage({"stage": 5, "stage_numbering": 2, "sub_state": "qa"})[0])      # outside the rules
+        s = kp.plan_row("1", {"stage": 5, "stage_numbering": 2}, PASS)
         self.assertEqual((s["action"], s["stage"]), ("skip", 5))
         self.assertIn("not 1", s["reason"])
 
     def test_ready_hash_missing_is_not_checked_for_that_row_only(self):
-        rows = {"1": {"stage": 1}, "2": row(1)}
+        rows = {"1": {"stage": 1, "stage_numbering": 2}, "2": row(1)}
         got = kp.plan(rows, ["1", "2"], {"1": FAIL, "2": PASS})
         by = {r["ticket"]: r for r in got["rows"]}
         self.assertEqual(by["1"]["not_checked"], ["NOT CHECKED: the KV row has no ready_hash"])
@@ -66,18 +66,18 @@ class Plan(unittest.TestCase):
         self.assertEqual(got["picked"], ["2"])
 
     def test_an_explicit_ready_hash_override_is_not_a_missing_field(self):
-        got = kp.plan({"1": {"stage": 1}}, ["1"], {"1": PASS}, overrides={"1": "x"})
+        got = kp.plan({"1": {"stage": 1, "stage_numbering": 2}}, ["1"], {"1": PASS}, overrides={"1": "x"})
         self.assertNotIn("not_checked", got["rows"][0])
 
     def test_hash_state(self):
         self.assertEqual(kp.hash_state(row(1), None, "h"), "match")
         self.assertEqual(kp.hash_state(row(1), None, "g"), "mismatch")
         self.assertEqual(kp.hash_state(row(1), "g", "g"), "match")      # the override wins
-        self.assertTrue(kp.hash_state({"stage": 1}, None, "h").startswith("not checked"))
+        self.assertTrue(kp.hash_state({"stage": 1, "stage_numbering": 2}, None, "h").startswith("not checked"))
         self.assertTrue(kp.hash_state(row(1), None, None).startswith("not checked"))
 
     def test_entry_head_is_used_for_the_stage_2_resume(self):
-        rows = {"1": {"stage": 2, "entry_head": "abc123"}, "2": {"stage": 2}}
+        rows = {"1": {"stage": 2, "stage_numbering": 2, "entry_head": "abc123"}, "2": {"stage": 2, "stage_numbering": 2}}
         got = kp.plan(rows, ["1", "2"], {})
         by = {r["ticket"]: r for r in got["rows"]}
         self.assertEqual((by["1"]["action"], by["1"]["head"]), ("resume", "abc123"))
@@ -119,7 +119,7 @@ class OrderLimitReport(unittest.TestCase):
         self.assertIn("no free slot", got["skipped"][1]["reason"])
 
     def test_every_row_failing_picks_nothing_lists_every_reason_and_exits_2(self):
-        rows = {"1": row(1), "2": {"stage": 1}, "3": row(1, ready_hash="")}
+        rows = {"1": row(1), "2": {"stage": 1, "stage_numbering": 2}, "3": row(1, ready_hash="")}
         got = kp.plan(rows, ["1", "2", "3", "4"], {"1": FAIL, "2": FAIL}, queue=list("1234"))
         self.assertEqual((got["picked"], got["resumed"], got["exit"]), ([], [], 2))
         self.assertEqual([s["ticket"] for s in got["skipped"]], ["1", "2", "3", "4"])
@@ -157,7 +157,7 @@ class QueueTop(unittest.TestCase):
         self.assertIsNone(kp.queue_top(rows, ["1", "3", "2"], (), ("3",)))
 
     def test_out_of_range_stage_says_not_in_the_stage_rules(self):
-        s, _p, why = kp.row_stage({"stage": 99})
+        s, _p, why = kp.row_stage({"stage": 99, "stage_numbering": 2})
         self.assertIsNone(s)
         self.assertIn("is not in the stage rules", why)
 

@@ -10,12 +10,12 @@ NC = "NOT CHECKED: the KV holds no event bodies"
 
 
 def rows(stages):
-    return {k: {"row": int(k), "stage": s} for k, s in stages.items()}
+    return {k: {"row": int(k), "stage": s, "stage_numbering": 2} for k, s in stages.items()}
 
 
 class KvAudit(unittest.TestCase):
     def setUp(self):
-        self.rows = rows({"1": 7, "2": 8, "3": 4, "4": 1})
+        self.rows = rows({"1": 5, "2": 6, "3": 3, "4": 1})
 
     def test_stage_by_name_kv7_is_5_and_kv8_is_6(self):
         lines, _n, _rc = audit_ready.kv_decide(self.rows)
@@ -41,7 +41,7 @@ class KvAudit(unittest.TestCase):
         self.assertIn("no row in the KV", lines[0])
 
     def test_stage_outside_the_rules_is_not_checked(self):
-        lines, n, rc = audit_ready.kv_decide({"7": {"stage": 1, "sub_state": "qa"}})
+        lines, n, rc = audit_ready.kv_decide({"7": {"stage": 1, "stage_numbering": 2, "sub_state": "qa"}})
         self.assertEqual((n, rc), (1, 2))
         self.assertIn("not in the stage rules", lines[0])
 

@@ -16,7 +16,7 @@ import rework_tick as rt  # noqa: E402
 
 H, OLD = "a" * 40, "b" * 40
 GOOD = {"honesty": H, "named_tests": H, "affected_tests": H}
-R4 = {"stage": 5, "sub_state": "rework"}
+R4 = {"stage": 4, "stage_numbering": 2, "sub_state": "rework"}
 
 
 def facts(proofs=None, lead="Stark", **kw):
@@ -42,7 +42,7 @@ class Stub:
 
 class Pure(unittest.TestCase):
     def test_only_sub_state_rework_rows_are_4r(self):
-        rows = {"1": R4, "2": {"stage": 6, "sub_state": "ready_to_merge"}, "3": {"stage": 4, "sub_state": "qa"}, "4": {"stage": 2}, "5": {"stage": 6}}
+        rows = {"1": R4, "2": {"stage": 4, "stage_numbering": 2, "sub_state": "ready_to_merge"}, "3": {"stage": 3, "stage_numbering": 2, "sub_state": "qa"}, "4": {"stage": 2, "stage_numbering": 2}, "5": {"stage": 4, "stage_numbering": 2}}
         t, nc = rt.kv_tickets(rows, {"1": {"lead": "Stark"}})
         self.assertEqual((t, nc), ({"1": {"stage": "4R", "work": "active", "lead": "Stark"}}, []))
 
@@ -52,7 +52,7 @@ class Pure(unittest.TestCase):
         self.assertEqual([t[k]["work"] for k in "123"], ["hold", "hold", "active"])
 
     def test_outside_stage_and_pair_are_not_checked(self):
-        t, nc = rt.kv_tickets({"1": {"stage": 9}, "2": {"stage": 1, "sub_state": "rework"}, "3": R4}, {})
+        t, nc = rt.kv_tickets({"1": {"stage": 9, "stage_numbering": 2}, "2": {"stage": 1, "stage_numbering": 2, "sub_state": "rework"}, "3": R4}, {})
         self.assertEqual(list(t), ["3"])
         self.assertEqual(len(nc), 2)
         self.assertTrue(all(x.startswith("NOT CHECKED: ticket") for x in nc))
@@ -126,7 +126,7 @@ class Cli(unittest.TestCase):
         self.assertEqual((rc, out, err.strip()), (2, "", rt.NO_OUTBOX_KV))
 
     def test_full_run_exit_2_on_failed_key_and_outside_stage(self):
-        stub = Stub({"1": R4, "2": {"stage": 9}}, {"3": "X"})
+        stub = Stub({"1": R4, "2": {"stage": 9, "stage_numbering": 2}}, {"3": "X"})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--prs", self.prs])
         self.assertEqual(rc, 2)
