@@ -136,9 +136,9 @@ def _read(row, facts, head, stage, now, reader_rule=None):
         if p is None:
             t = parse_retraction(body)
             if t is not None and t["pr"] == str(row.get("pr")) and t["sha8"] == head[:8]:
-                rby = read_record.clean_name(t["by"])
-                if rby is not None and login is not None and at is not None and 0 < at <= now and (login.casefold() == rby.casefold() or login.casefold() in RELAY_LOGINS):
-                    retracted.append((at, _key(rby)))      # a retraction by the named reader himself or a relay for him; owner and author rules are not needed to cancel
+                r = retraction_entry(t, login, at, now)
+                if r is not None:
+                    retracted.append(r)
             continue
         if p["pr"] != str(row.get("pr")):
             continue
@@ -156,7 +156,7 @@ def _read(row, facts, head, stage, now, reader_rule=None):
             skipped += 1
             continue
         (on if p["sha8"] == head[:8] else other).append((at, p["verdict"] == "CHANGES", p["verdict"], p["sha8"], by, _key(by)))
-    live = [x for x in on if not (x[2] == "APPROVE" and any(k == x[5] and rat >= x[0] for rat, k in retracted))]      # a retraction on this head by the same named reader, not older than the APPROVE (equal time: the retraction wins), cancels it
+    live = [x for x in on if not (x[2] == "APPROVE" and cancelled(x[5], x[0], retracted))]      # a retraction on this head by the same named reader, not older than the APPROVE (equal time: the retraction wins), cancels it
     if on and not live:
         return NC, "the APPROVE on head %s was retracted by its reader" % head[:8]
     if live:
@@ -187,6 +187,19 @@ def parse_retraction(text):
         return None
     n = read_record.NAME.match(m.group(3) or "")
     return dict(pr=m.group(1), sha8=m.group(2), by=(n.group(1).strip() or None) if n else None)
+
+
+def retraction_entry(t, login, at, now):
+    """PURE. (at, reader key) of a parsed retraction t (parse_retraction, already matched to this PR and head) posted by login at time at, or None. Counts only when posted by the named reader himself or a relay login, with a readable time not after now; owner and author rules are not needed to cancel. ONE RULE for live_gates._read and gh_facts."""
+    rby = read_record.clean_name(t["by"])
+    if rby is not None and login is not None and at is not None and 0 < at <= now and (login.casefold() == rby.casefold() or login.casefold() in RELAY_LOGINS):
+        return (at, _key(rby))
+    return None
+
+
+def cancelled(key, at, retracted):
+    """PURE. True when an APPROVE by reader key at time at is cancelled by one of retracted [(at, key)]: same reader, not older than the APPROVE (equal time: the retraction wins). ONE RULE for live_gates._read and gh_facts."""
+    return any(k == key and rat >= at for rat, k in retracted)
 
 
 def _key(name):
