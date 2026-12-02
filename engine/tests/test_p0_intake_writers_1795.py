@@ -99,7 +99,7 @@ def holds(p, etype):
 
 class Writers(unittest.TestCase):
     def engine_types(self):
-        return sorted(n for n, w in feed.WRITER.items() if w == "engine" and n not in feed.WRITER_ROW)
+        return sorted(n for n, w in feed.WRITER.items() if w == "engine")
 
     def test_every_engine_type_names_a_writer_file_that_builds_it(self):
         named = getattr(feed, "ENGINE_WRITERS", None)
