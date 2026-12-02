@@ -19,11 +19,13 @@ import json
 import os
 import re
 import shlex
-import stat
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import exit_tick  # noqa: E402  (the one copy of open_regular and safe_line)
+from exit_tick import safe_line  # noqa: E402
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 CRON_MINUTE = 14      # not the feed's 3,8,13,18,23,...; not 7, 11, 17, 20
 TOOL = "tools/exit_tick.py"
@@ -36,32 +38,12 @@ CRON_TIMEOUT = "timeout -k 10 600"
 NO_COUNTS = ("-",) * 5
 
 
-def safe_line(x):
-    """one printable line: a lone surrogate or a control character (a newline could forge a summary line) is escaped, never raised on"""
-    x = str(x).encode("utf-8", "backslashreplace").decode("utf-8")
-    return re.sub(r"[\x00-\x1f\x7f]", lambda m: "\\x%02x" % ord(m.group()), x)
-
-
 def open_regular(path, flags):
-    """lstat, then open without blocking and never through a symlink, then fstat: None unless it is a regular file (a FIFO, a symlink, a folder, a missing or unwritable path)"""
+    """exit_tick.open_regular, but None (not an exception) unless it is a regular file: a FIFO, a symlink, a folder, a missing or unwritable path"""
     try:
-        try:
-            if not stat.S_ISREG(os.lstat(path).st_mode):
-                return None
-        except FileNotFoundError:
-            if not flags & os.O_CREAT:
-                return None
-        fd = os.open(path, flags | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666)
+        return exit_tick.open_regular(path, flags)
     except OSError:
         return None
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            os.close(fd)
-            return None
-    except OSError:
-        os.close(fd)
-        return None
-    return fd
 
 
 def clean_dry_runs(log_path):
