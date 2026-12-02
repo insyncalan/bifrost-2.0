@@ -8,6 +8,7 @@ import json
 import math
 import os
 import stat
+import sys
 import time
 
 RECIPIENTS = ("Jarvis", "Wanda")
@@ -20,14 +21,26 @@ JOBS = {
     "ledger_recompute_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
     "board_apply": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
     "merge_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 7"),
-    "pickup_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 25"),
+    "pickup_tick_run": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
     "exit_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 14"),
     "cut_run": dict(interval=43200, at=None, tz="UTC", schedule="08:00 and 20:00 UTC"),
     "rework_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
     "heartbeat_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
+    "queue_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
+    "merge_failed_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
+    "merge_failed_run": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
+    "release_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 20"),
+    "drift_hourly": dict(interval=3600, at=None, tz="UTC", schedule="hourly"),
+    "qa_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 31"),
+    "read_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 37"),
+    "reentry_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 43"),
+    "sweep_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 17"),
+    "board_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 11"),
+    "ready_fix_tick": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
+    "auto_stamp_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
 }
-# Ticks that run the wrapper but name no cron line anywhere in the repo: their interval is NOT KNOWN, so they are not in JOBS.
-UNSCHEDULED = ("queue_tick", "qa_tick", "read_tick", "release_tick", "merge_failed_tick", "reentry_tick")
+# Ticks that run the wrapper but name no cron line anywhere in the repo: their interval is NOT KNOWN, so they are not in JOBS. exit_tick_run and pickup_tick_run are in JOBS.
+UNSCHEDULED = ()
 
 
 def intervals(jobs=None):
@@ -205,14 +218,15 @@ def last(path, now=None):
 
 
 def _beat(path, job, result, clock):
-    """Best effort: a beat that cannot be written (no dir, a directory, read-only, disk full) never changes what the job returned or raised."""
+    """Best effort: a beat that cannot be written (no dir, a directory, read-only, disk full) never changes what the job returned or raised; it prints ONE NOT CHECKED line to stderr (never a traceback)."""
     if path:
         try:
             if os.path.exists(path) and not stat.S_ISREG(os.stat(path).st_mode):
+                print("NOT CHECKED: heartbeat of %s not written (%s is not a regular file)" % (job, path), file=sys.stderr)
                 return                      # a fifo or a device is never opened for a beat: open() would block the tick
             write(path, job, int(clock()), result)
-        except OSError:
-            pass
+        except OSError as e:
+            print("NOT CHECKED: heartbeat of %s not written (%s)" % (job, e.strerror or type(e).__name__), file=sys.stderr)
 
 
 def run(job, fn, path, clock=time.time):
@@ -226,6 +240,20 @@ def run(job, fn, path, clock=time.time):
         _beat(path, job, "fail", clock)
         raise
     _beat(path, job, "ok" if code in (None, 0) else "fail", clock)
+    return code
+
+
+def run_exit1_ok(job, fn, path, clock=time.time):
+    """Row 1977 (ruling A2, WO-M41803): as run(), but exit code 1 is an ok beat (the tool ran and reported its finding); 0, None and 1 are ok, any other code (2 = not checked) or a raise is fail. Returns (or re-raises) exactly what fn did: the process exit code is never changed. run() itself is unchanged."""
+    try:
+        code = fn()
+    except SystemExit as e:
+        _beat(path, job, "ok" if e.code in (None, 0, 1) else "fail", clock)
+        raise
+    except BaseException:
+        _beat(path, job, "fail", clock)
+        raise
+    _beat(path, job, "ok" if code in (None, 0, 1) else "fail", clock)
     return code
 
 
