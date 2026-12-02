@@ -38,7 +38,7 @@ class JobsEntry(unittest.TestCase):
 
     def run_tool(self, now):
         out = []
-        rc = heartbeat_tick.main(["--file", str(self.path)], now=now, out=out.append)
+        rc = heartbeat_tick.main(["--file", str(self.path)], now=now, out=out.append, jobs=heartbeat.JOBS, unscheduled=())
         return rc, out
 
     def test_heartbeat_tick_entry_is_600_s_every_10_minutes_and_the_table_has_nine(self):
@@ -71,8 +71,8 @@ class JobsEntry(unittest.TestCase):
         mine = [ln for ln in out if ln.startswith("missed: heartbeat_tick")]
         self.assertEqual(mine, ["missed: heartbeat_tick last ts %d age 1300 s limit 1200 s" % T0])
         self.assertEqual(len([ln for ln in out if ln.startswith("missed:")]), 1)
-        self.assertEqual(rc, 2 if any(ln.startswith("NOT CHECKED") for ln in out) else 1)
-        self.assertEqual(heartbeat_tick.exit_code(1, 0), 1)
+        self.assertEqual([ln for ln in out if ln.startswith("NOT CHECKED")], [])
+        self.assertEqual(rc, 1)
 
     def test_first_run_without_a_beat_is_not_checked_never_missed(self):
         self.fresh_others()
