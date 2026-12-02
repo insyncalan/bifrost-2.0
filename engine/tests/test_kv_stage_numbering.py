@@ -162,5 +162,43 @@ class DualRead(unittest.TestCase):
         self.assertEqual([x[0] for x in live_kv_check.outside_rules({"1": new5, "3": bad, "4": row(7, numbering=2)})], ["3", "4"])
 
 
+class Final(unittest.TestCase):
+    """Row 1878 step 6 (AP8): the old numbers are refused by the engine reader and by the guard. Pure rows and an in-memory bucket, nothing live."""
+
+    def test_7_and_8_and_a_row_without_numbering_2_are_refused_by_guard_and_engine_view(self):
+        import asyncio
+        import json
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "tower-ref"))
+        import ledger_guard as lg
+
+        class Bucket:
+            def __init__(self):
+                self.d = {}
+
+            async def put(self, k, data):
+                self.d[k] = json.loads(data)
+                return 1
+
+        for r in (row(7), row(8), row(7, numbering=1), row(3), row(3, numbering=1), row(5, numbering=2) | {"stage": 7}):
+            with self.subTest(engine_view=r):
+                self.assertRaises(NC, kv_ledger.engine_view, r)
+        for r in (row(3), row(3, numbering=1)):
+            with self.subTest(kv_stage_name=r):
+                self.assertRaises(NC, kv_ledger.kv_stage_name, r)
+        self.assertEqual(sorted(kv_ledger.STAGE_NAMES_KV), [0, 1, 2, 3, 4, 5, 6])
+        self.assertEqual(kv_ledger.STAGE_NAMES_KV[5], "Merged")
+        for r in (row(7, numbering=2), row(8, numbering=2), row(7), row(3), row(3, numbering=1)):
+            b = Bucket()
+            with self.subTest(guard=r):
+                with self.assertRaises(lg.DirectWriteRefused):
+                    asyncio.run(lg.write(b, "1", r, by="t", cmd="t", mode="put"))
+                self.assertEqual(b.d, {})
+        b = Bucket()
+        asyncio.run(lg.write(b, "1", row(5, numbering=2), by="t", cmd="t", mode="put"))
+        self.assertEqual(b.d["1"]["stage"], 5)
+        asyncio.run(lg.write(b, "doc", {"body": "x"}, by="t", cmd="t", mode="put"))      # a row with no stage (issue body, history) is not an ITEMS row: still written
+        self.assertEqual(b.d["doc"], {"body": "x"})
+
+
 if __name__ == "__main__":
     unittest.main()
