@@ -32,6 +32,9 @@ class Writers(unittest.TestCase):
     def test_the_types_waiting_for_a_writer_row_have_no_file_that_builds_them(self):
         # kept under this name (row 1958 built the writer, so no type waits any more): no type is left without a file, and the two former waiters now name theirs
         self.assertFalse(hasattr(feed, "WRITER_ROW"))
+        self.assertEqual(len(feed.ENGINE_WRITERS), 14)                       # 12 built before + the 2 of row 1958
+        self.assertEqual(sorted(n for n, w in feed.WRITER.items() if w == "human" and n in feed.ENGINE_WRITERS), [])          # a human-only type names no writer file
+        self.assertEqual(sorted(set(feed.LIST) - set(feed.WRITER)), [])          # every type of the list says who writes it
         for etype in ("BUILD_ROUND_LIMIT_HIT", "QA_TIMEOUT"):
             self.assertEqual(feed.ENGINE_WRITERS.get(etype), "engine/bifrost/event_writers.py", etype)
             self.assertTrue(quoted((ROOT / feed.ENGINE_WRITERS[etype]).read_text(), etype), etype)
