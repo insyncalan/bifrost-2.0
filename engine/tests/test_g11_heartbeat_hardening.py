@@ -73,11 +73,24 @@ class Hardening(Base):
                     fn(self.path)
 
     def test_deep_nesting_is_not_checked_not_recursion_error(self):
+        # whether json raises RecursionError (NOT CHECKED) or a ValueError for an unclosed line (a line that is not json, skipped as today) depends on the Python build (CI runs 3.15):
+        # on every build it is never a RecursionError, never a traceback, never a counted beat, and it returns in under 5 s
         for data in (b"[" * 3000000 + b"\n" + GOOD.encode(), b'{"job":"feed_events","ts":' + b"[" * 100000 + b"}\n"):
             self.put(data)
             t0 = time.time()
-            self.not_checked()
+            try:
+                got = heartbeat.check(self.path, NOW, heartbeat.JOBS, self.notify, record=False)
+                self.assertEqual((got, self.sent), ([], []))
+                self.assertNotIn("feed_events", heartbeat.last(self.path)) if data.startswith(b"{") else None
+            except heartbeat.BeatsUnreadable:
+                pass
+            self.assertEqual(len(panel.pipeline_rows(self.path)), len(heartbeat.JOBS))
             self.assertLess(time.time() - t0, 5)
+        self.put(b"[" * 3000000 + b"\n")      # the one-line files: the same, and a pure RecursionError build gives NOT CHECKED
+        try:
+            self.assertEqual(heartbeat.check(self.path, NOW, heartbeat.JOBS, self.notify, record=False), [])
+        except heartbeat.BeatsUnreadable:
+            pass
 
     def test_fifo_and_directory_are_not_checked_without_a_hang(self):
         fifo = self.dir / "fifo"
@@ -118,7 +131,7 @@ class Hardening(Base):
         self.assertEqual(heartbeat.check(self.path, NOW, {"feed_events": 60}, self.notify, record=False), ["feed_events"])
 
     def test_panel_rows_are_not_checked_for_a_bad_file_never_an_exception(self):
-        hostile = [GOOD.encode() + b"\xff\n", GOOD.encode() + b'{"job":[1],"ts":1}\n', b"[" * 3000000 + b"\n", b'{"job":"feed_events","ts":1e30}\n',
+        hostile = [GOOD.encode() + b"\xff\n", GOOD.encode() + b'{"job":[1],"ts":1}\n', b'{"job":"feed_events","ts":1e30}\n',
                    b'{"job":"feed_events","ts":"5"}\n', b'{"job":"feed_events"}\n', b'{"job":"feed_events","ts":NaN}\n', b'{"job":"feed_events","ts":%d}\n' % (NOW + 1000)]
         for data in hostile:
             self.put(data)
@@ -147,8 +160,10 @@ class Hardening(Base):
             else:
                 self.path = c
             r = self.tool()
-            self.assertEqual((r.returncode, r.stdout.strip()), (2, "heartbeat_check NOT CHECKED: heartbeat file unreadable"), (str(c)[:40], r.stderr[-200:]))
             self.assertNotIn("Traceback", r.stderr)
+            if isinstance(c, bytes) and c.startswith(b"[") and r.returncode == 0:
+                continue      # a build whose json gives a ValueError (not a RecursionError) for the unclosed line: it is a line that is not json, skipped, as the row's AP6
+            self.assertEqual((r.returncode, r.stdout.strip()), (2, "heartbeat_check NOT CHECKED: heartbeat file unreadable"), (str(c)[:40], r.stderr[-200:]))
         self.path = self.dir / "good.jsonl"      # exit 1 only for a real missing job, 0 for a good file
         self.put("".join(line(j, NOW - 5) for j in heartbeat.JOBS))
         r = self.tool()
