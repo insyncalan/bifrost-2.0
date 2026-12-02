@@ -7,7 +7,7 @@
 CONTROLS: --controls DIR (else env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls); with controls.live in it, sweep.pause stops the run (one line "sweep paused by <by>: <reason>", exit 0; an unreadable pause file is NOT CHECKED, exit 2; no lock, KV, gather or write) and a held ticket gets no rung and no write (listed on one "sweep held:" line).
 DRY (shadow) by default: run(live=False), no writer, nothing written; one line per ticket and a last line
     sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True
-A fact this tool cannot read is None and is listed NOT CHECKED, never a pass. The KV row has no event log, so the stage clocks of stages 1 to 5 come from --events FILE: a json list of {"ticket": "<n>", "event": "<NAME>", "ts": <whole seconds>} made by the caller (read only, at most MAX_EVENTS_BYTES). Without --events, or when the file is missing, too big, not json, too deeply nested or has bad entries, the stage 1 to 5 tickets (and every ticket with no clock event) are NOT CHECKED, exit 2. Stage 0 counts from the row field `entered` (a whole number of 0 or more) when a tool has written it; none does yet, so stage 0 is NOT CHECKED. Output is bounded (SHOW lines of each kind, a count and the reasons for the rest) unless --verbose. Every gather and verify here returns None until a reader exists (each is its own row).
+A fact this tool cannot read is None and is listed NOT CHECKED, never a pass. The KV row has no event log, so the stage clocks of stages 1 to 5 come from --events FILE: a json list of {"ticket": "<n>", "event": "<NAME>", "ts": <whole seconds>} made by the caller (read only, at most MAX_EVENTS_BYTES). Without --events, or when the file is missing, too big, not json, too deeply nested or has bad entries, the stage 1 to 5 tickets (and every ticket with no clock event) are NOT CHECKED, exit 2. Stage 0 counts from the row field `entered` (a whole number of 0 or more) when a tool has written it; none does yet, so stage 0 is NOT CHECKED. Output is bounded (SHOW lines of each kind, a count and the reasons for the rest) unless --verbose. Without a gather or verify passed in, the default ones read ONLY the KV rows: intake_check (stages 0, 1) and branch_exists (a PR number in the row); every other gather and verify returns None until a reader exists (each is its own row). With --verbose a `sweep gather <ticket> ...` line is printed per gathered ticket.
 The rework row is made "4R" from sub_state; a row with a truthy closed_by_hand is skipped by the runner. A gather or verify that raises skips that ticket only. Anything else that raises (the opener, the rows, the runner) is NOT CHECKED, exit 2, never a traceback.
 LIVE needs --apply AND --state FILE (a json file of the keys already written). Writes go only through guard.write of the one opened ledger, once per key ticket:hour:kind:value; ALLOWED lists the writes that may happen, an item it does not cover is listed NOT CHECKED and not written (ALLOWED ships empty).
 KILL SWITCH: the file STATE/sweep-tick.off or the env BIFROST_SWEEP_OFF=1 forces dry for that run even with --apply; it is read FIRST, so with it set no --state file is read or created (the lock file is still created by flock).
@@ -29,7 +29,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import controls, kv_ledger, sweep_runner  # noqa: E402
+from bifrost import controls, intake_check, kv_ledger, sweep_runner  # noqa: E402
 
 CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
 ALLOWED = frozenset()      # writes the live run may make, as "act:<name>", "log:<name>"; a "fail" item is never written
@@ -58,6 +58,48 @@ def tickets_from_rows(rows, events=None, closed=()):
         out[t] = {"stage": st, "events": list((events or {}).get(t, [])), "entered": ent if isinstance(ent, int) and not isinstance(ent, bool) and ent >= 0 else None,
                   "closed_by_hand": bool(r.get("closed_by_hand")) or t in closed}
     return out, notes
+
+
+def pr_of(row):
+    """The PR number a KV row holds: row["pr"], gh_state.pr and live_gates.pr, each only as a whole number above 0 (not a bool). One number, or the same number in several places, is that PR; two different numbers = not read (None): the row does not say which PR is meant."""
+    if not isinstance(row, dict):
+        return None
+    got = set()
+    for v in (row.get("pr"), (row.get("gh_state") or {}).get("pr") if isinstance(row.get("gh_state"), dict) else None,
+              (row.get("live_gates") or {}).get("pr") if isinstance(row.get("live_gates"), dict) else None):
+        if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+            got.add(v)
+    return got.pop() if len(got) == 1 else None
+
+
+def default_gather(rows, facts):
+    """The real gather of a shadow run: -> gather(name, ticket) reading ONLY the KV rows (no GitHub, no file, no write). Returns exactly the facts the existing rungs read that a row holds:
+    intake_check = intake_check.kv_decide for the ticket (flags, not_checked); branch_exists = True when the row holds a PR number (a row with none is not read, never False).
+    Every other gather in sweep.json (build_progress, checks, merge_queue, cut) needs a fact the row does not hold: None = not read = NOT CHECKED. A line per gathered ticket is appended to `facts`."""
+    def gather(name, t):
+        if name == "intake_check":
+            flags, nc, _ = intake_check.kv_decide(rows, tickets=[t])
+            data = {"flags": [f for f in flags if str(f.get("ticket")) == t], "not_checked": nc}
+            facts.append("sweep gather %s intake_check flags=%d not_checked=%d" % (t, len(data["flags"]), len(nc)))
+            return data
+        if name == "branch_exists":
+            pr = pr_of(rows.get(t))
+            if pr is None:
+                return None
+            facts.append("sweep gather %s branch_exists pr=%d" % (t, pr))
+            return {"branch_exists": True, "pr": pr}
+        return None
+    return gather
+
+
+def default_verify(name, t, data):
+    """The real verify of a shadow run: intake_clean = intake_check.clean (a flag is False, anything not checked is None); branch_exists = the gathered bool; every other verify: None = no verdict."""
+    if name == "intake_clean":
+        return intake_check.clean(data)
+    if name == "branch_exists":
+        v = data.get("branch_exists") if isinstance(data, dict) else None
+        return v if isinstance(v, bool) else None
+    return None
 
 
 def cron_lines(a):
@@ -294,8 +336,9 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
         except Exception as e:      # noqa: BLE001  (one bad ticket skips that ticket, not the run)
             raised.append("NOT CHECKED: ticket %s: %s raised %s" % (args[1], what, type(e).__name__))
             return None
-    g = gather or (lambda name, t: None)
-    v = verify or (lambda name, t, d: None)
+    facts = []
+    g = gather or default_gather(rows, facts)
+    v = verify or default_verify
     wr = None
     if live:
         hours = {t: sweep_runner.hour_of(sw, d, t_now) for t, d in tickets.items()}
@@ -306,7 +349,7 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
     rep = sweep_runner.run(tickets, t_now, lambda n, t: safe(g, "gather", n, t), (lambda n, t, d: safe(v, "verify", n, t, d)), sweep=sw, writer=wr, live=live, held=set(held))
     if rep["held"]:
         out("sweep held: %s" % " ".join(rep["held"]))
-    kinds = [("read-failed lines", failed), ("outside-the-rules lines", notes), ("sweep lines", [line_of(it) for it in rep["items"]]), ("NOT CHECKED lines", raised + ["NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]) for n in rep["not_checked"]])]
+    kinds = [("gather lines", facts if a.verbose else []), ("read-failed lines", failed), ("outside-the-rules lines", notes), ("sweep lines", [line_of(it) for it in rep["items"]]), ("NOT CHECKED lines", raised + ["NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]) for n in rep["not_checked"]])]
     cut = False
     for what, lines in kinds:
         for ln in (lines if a.verbose else lines[:SHOW]):
@@ -316,7 +359,7 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
             cut = True
     if cut:      # a bounded print still counts every reason
         why = {}
-        for ln in failed + notes + kinds[3][1]:
+        for ln in failed + notes + kinds[4][1]:
             k = re.sub(r"ticket [^\s:]+", "ticket T", ln)
             why[k] = why.get(k, 0) + 1
         for k in sorted(why):
