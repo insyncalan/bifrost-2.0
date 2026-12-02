@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """merge_failed_run: the one scheduled entry that turns a poll of the CODE repo into MERGE_FAILED events and runs tools/merge_failed_tick.py on them (G11 row 1923, after row 1888). It decides nothing itself.
-    python3 tools/merge_failed_run.py --repo OWNER/NAME --state-dir DIR [--plan-repo OWNER/NAME] [--requester NAME]
-    python3 tools/merge_failed_run.py --print-cron --repo OWNER/NAME --state-dir DIR [--python PATH] [--logs-dir DIR] [--repo-dir DIR]
-One run: (1) lock DIR/merge-failed.lock; (2) one poll with its OWN state file DIR/merge-failed-poll.json (never poll.json); only events named MERGE_FAILED are put into DIR/merge-failed-events.json (json list, dedup on event_id, newest 500, atomic write); (3) tools/merge_failed_tick.py --kv --events DIR/merge-failed-events.json, plus --apply ONLY when the file DIR/merge-failed.apply exists (remove the file = dry again); (4) one run line:
+    python3 tools/merge_failed_run.py --repo OWNER/NAME --state-dir DIR [--plan-repo OWNER/NAME] [--requester NAME] | --print-cron [--python PATH] [--logs-dir DIR] [--repo-dir DIR]
+One run: (1) lock DIR/merge-failed.lock (a non-regular lock is refused); (2) one poll with its OWN state file DIR/merge-failed-poll.json; only MERGE_FAILED events go into DIR/merge-failed-events.json (json list, dedup on event_id, newest 500, atomic write); (3) tools/merge_failed_tick.py --kv --events FILE, plus --apply ONLY when DIR/merge-failed.apply exists; (4) one run line:
     merge-failed-run <ts Dubai> poll=<status> events=<n> mode=<dry|apply> exit=<code>[ not run clean]
-"not run clean" ends the line of every run whose exit is not 0. An events file that exists and is not a readable json list in a regular file is never overwritten: NOT CHECKED, nothing polled, exit 2. An event with no ticket stays NOT CHECKED in the tick (exit 2).
---print-cron only PRINTS a `mkdir -p LOGS` comment and one crontab line (every 10 minutes, flock -n, timeout -k 10 600, explicit python, log redirect); it installs nothing. The line never carries --apply.
-Exit 0 = ok or lock held, 1 = REFUSED (before anything ran, or a refused tick write), 2 = anything NOT CHECKED.
-LIMIT: never run against the live KV, poll or a real crontab (NOT CHECKED)."""
+An events file that exists and is not a readable json list in a regular file (a symlink, folder or FIFO is refused too) is never overwritten: NOT CHECKED, nothing polled, exit 2. A failed write is NOT CHECKED, exit 2, the tick does not run.
+--print-cron only PRINTS a `mkdir -p LOGS` comment and one crontab line (every 10 minutes, flock -n, timeout -k 10 600, no --apply); it installs nothing.
+Exit 0 = ok or lock held, 1 = REFUSED (before anything ran, or a refused tick write), 2 = anything NOT CHECKED. LIMIT: never run against the live KV, poll or a real crontab (NOT CHECKED)."""
 import argparse
 import datetime
 import fcntl
@@ -43,7 +41,7 @@ def load_events(path):
     """-> the list, [] when the file is not there yet; raises ValueError / OSError when it is there and not a readable json list (never overwritten then)."""
     if not os.path.lexists(path):
         return []
-    if not stat.S_ISREG(os.stat(path).st_mode):
+    if not stat.S_ISREG(os.lstat(path).st_mode):
         raise ValueError("not a regular file")
     with open(path) as f:
         v = json.load(f)
@@ -94,7 +92,11 @@ def main(argv=None, poll=None, tick=None, out=print, now=None):
         out("REFUSED: --state-dir %s is not a folder" % sd)
         return 1
     try:
-        lock = open(os.path.join(sd, "merge-failed.lock"), "a")
+        fd = os.open(os.path.join(sd, "merge-failed.lock"), os.O_WRONLY | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW, 0o644)
+        lock = os.fdopen(fd, "a")
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            lock.close()
+            raise OSError("not a regular file")
     except OSError as e:
         out("NOT CHECKED: lock cannot be opened (%s): nothing ran" % type(e).__name__)
         return 2
@@ -114,7 +116,6 @@ def _run(a, poll, tick, out, now):
     sd = a.state_dir
     ev_p = os.path.join(sd, "merge-failed-events.json")
     mode = "apply" if os.path.isfile(os.path.join(sd, "merge-failed.apply")) else "dry"
-
     def line(status, n, rc):
         ts = (now or datetime.datetime.now(DUBAI)).strftime("%Y-%m-%d %H:%M")
         out("merge-failed-run %s poll=%s events=%s mode=%s exit=%d%s" % (ts, status, n, mode, rc, "" if rc == 0 else " not run clean"))
@@ -124,8 +125,15 @@ def _run(a, poll, tick, out, now):
     except (OSError, ValueError, RecursionError, MemoryError) as e:
         out("NOT CHECKED: events file %s: %s (not overwritten, nothing polled, nothing written)" % (ev_p, e))
         return line("-", "-", 2)
-    status = {"v": "not_checked"}
-
+    status = {"v": "not_checked", "w": True}
+    def save():
+        """The atomic write; a failed one (disk full, read-only, no permission) is NOT CHECKED once and later writes are not tried."""
+        if status["w"]:
+            try:
+                atomic_write(ev_p, pending)
+            except OSError as e:
+                status["w"] = False
+                out("NOT CHECKED: events file cannot be written (%s)" % type(e).__name__)
     def take(text):
         if text.startswith("{"):
             try:
@@ -134,7 +142,7 @@ def _run(a, poll, tick, out, now):
                 out("NOT CHECKED: one poll line is not json, that event skipped")
                 return
             if add_event(pending, ev):
-                atomic_write(ev_p, pending)
+                save()
         elif text.startswith("poll "):
             status["v"] = text.split()[1]
     pargv = ["--repo", a.repo, "--state-file", os.path.join(sd, "merge-failed-poll.json"), "--requester", a.requester] + (["--plan-repo", a.plan_repo] if a.plan_repo else [])
@@ -148,7 +156,9 @@ def _run(a, poll, tick, out, now):
         out("NOT CHECKED: poll %s (exit %s): this run's new events may be missing; the kept events are still processed" % (status["v"], prc))
         rc = 2
     if not os.path.isfile(ev_p):
-        atomic_write(ev_p, pending)
+        save()
+    if not status["w"]:
+        return line(status["v"], len(pending), 2)
     targv = ["--kv", "--events", ev_p] + (["--apply"] if mode == "apply" else [])
     try:
         trc = tick(targv, out=out)
