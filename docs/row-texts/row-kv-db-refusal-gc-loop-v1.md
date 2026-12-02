@@ -13,6 +13,7 @@ Out: product code; the unclosed FILES of the intake tests (row 1950 says they fa
 | AP2 | the test that leaves an unclosed event loop is named (a run with -X dev / tracemalloc prints the file and line that opened it) and that loop is closed by its own test (addCleanup), with no change to product code | see the test | no layout | no layout | tests | engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_the_named_test_closes_its_event_loop |
 | AP3 | a stray ResourceWarning from a garbage-collected object never lands inside the one-line stderr assertion of test_kv_db_refusal: the assertion stays exactly one line (the expected text is unchanged) | see the test | no layout | no layout | tests | engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_kv_db_refusal_stderr_is_exactly_the_one_line_after_a_forced_gc |
 | AP4 | no new skip, no deleted test, assert count not lower (honesty_check passes) | see the test | no layout | no layout | tests | engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_honesty_check_passes_on_the_branch |
+| AP5 | the discover glob of the intake tests (python3 -m unittest discover -s tests -t tests -p 'test_g11_feed_intake*.py') still passes after the change (no regression of row 1950) | see the test | no layout | no layout | tests | engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_the_intake_glob_still_passes |
 
 ## Words
 
@@ -38,6 +39,7 @@ DoD-1 | AP1 | engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_the_full_d
 DoD-2 | AP2 | engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_the_named_test_closes_its_event_loop
 DoD-3 | AP3 | engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_kv_db_refusal_stderr_is_exactly_the_one_line_after_a_forced_gc
 DoD-4 | AP4 | engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_honesty_check_passes_on_the_branch
+DoD-5 | AP5 | engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_the_intake_glob_still_passes
 
 Bifrost CI green on the merged head; a non-author READ APPROVE on the exact head; the PR body names the head sha and the per-AP test results from one command.
 
@@ -52,4 +54,5 @@ Test cases:
 2. the test that leaves an unclosed event loop is named (a run with -X dev / tracemalloc prints the file and line | test: engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_the_named_test_closes_its_event_loop
 3. a stray ResourceWarning from a garbage-collected object never lands inside the one-line stderr assertion of te | test: engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_kv_db_refusal_stderr_is_exactly_the_one_line_after_a_forced_gc
 4. no new skip, no deleted test, assert count not lower (honesty_check passes) | test: engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_honesty_check_passes_on_the_branch
+5. the intake glob still passes after the change | test: engine/tests/test_g11_kv_db_refusal_gc.py::GcLoop::test_the_intake_glob_still_passes
 Checked by: Ready lint plus the Ready assessment (recorded as comments, not in the body).
