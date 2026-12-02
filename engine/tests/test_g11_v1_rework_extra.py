@@ -377,10 +377,34 @@ class Extra(unittest.TestCase):
                 rework_extra.default_main_tip(git_dir="/nonexistent/none.git")
             self.assertIn("mirror dir not wired", str(c.exception))
 
+    def test_a_renamed_file_lists_the_old_and_the_new_path(self):
+        """Romanoff Q5 (WO-M41879): both git diff commands pass --no-renames, so a rename lists the old and the new path (two dots and three dots)."""
+        def git(*a, cwd=None, env=None):
+            p = subprocess.run(["git"] + list(a), cwd=cwd, capture_output=True, text=True, env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return p.stdout.strip()
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(os.environ, HOME=d, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+            work, bare = os.path.join(d, "w"), os.path.join(d, "mirror", "insyncalan__bifrost-2.0.git")
+            os.makedirs(work)
+            git("init", "-q", cwd=work, env=env)
+            with open(os.path.join(work, "old_name.py"), "w") as f:
+                f.write("same text\n" * 20)
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "one", cwd=work, env=env)
+            first = git("rev-parse", "HEAD", cwd=work, env=env)
+            git("mv", "old_name.py", "new_name.py", cwd=work, env=env)
+            git("commit", "-qm", "two", cwd=work, env=env)
+            second = git("rev-parse", "HEAD", cwd=work, env=env)
+            git("clone", "-q", "--bare", work, bare, env=env)
+            self.assertEqual(sorted(rework_extra.default_diff_names(first, second, git_dir=bare)), ["new_name.py", "old_name.py"])
+            self.assertEqual(sorted(rework_extra.default_diff_names(first, second, git_dir=bare, dots=3)), ["new_name.py", "old_name.py"])
+
     def test_honesty_check_passes_on_the_branch(self):
         names = sorted(n for n in dir(Extra) if n.startswith("test_"))
         self.assertEqual(names, [
             "test_a_proof_sha_that_is_not_the_fixed_head_fails_the_ticket_in_rework_py",
+            "test_a_renamed_file_lists_the_old_and_the_new_path",
             "test_an_unread_source_is_not_checked",
             "test_fix_files_come_from_the_diff_of_the_fixed_head",
             "test_honesty_check_passes_on_the_branch",
