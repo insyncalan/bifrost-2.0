@@ -9,7 +9,7 @@ Order: (1) kill switch file DIR/exit-tick.stop present (any content): one line, 
     exit-tick-run <ts Dubai> tickets=<n> checked=<n> jobs=<n> written=<n> not_checked=<n> exit=<code>
 and one json line {ts, mode, rc, summary} in the run log. The counts are read from the summary line `exit_tick tickets=... ` the tool prints (the wrapper sees only its stdout); a count that cannot be read prints '-'.
 Every file opened (lock, run log, and the tool's inputs) is lstat + O_NONBLOCK|O_NOFOLLOW + fstat S_ISREG: a FIFO cannot hang a run, a symlink is refused. The log is read from the end, at most LOG_TAIL_BYTES. A log write that fails, an unwritable state folder or any other crash is NOT CHECKED, exit 2, with the run line, never a traceback.
-Exit: 0 = clean (or the lock was held, or stopped), 2 = REFUSED, or anything NOT CHECKED (a crash, a timeout, an exit code the tool does not use, no summary line: "NOT CHECKED: exit_tick did not run (<reason>)", never no change). In the first PR exit_tick has no writer, so even an allowed --apply ends REFUSED, exit 2.
+Exit: 0 = clean (or the lock was held, or stopped), 2 = REFUSED, or anything NOT CHECKED (a crash, a timeout, an exit code the tool does not use, no summary line: "NOT CHECKED: exit_tick did not run (<reason>)", never no change). Without --db, exit_tick has no writer, so even an allowed --apply ends REFUSED, exit 2 (this wrapper passes no --runlog or --db yet).
 --print-cron only PRINTS two lines (the mkdir comment and the hourly crontab line, run under `timeout -k 10 600`, never --apply) and installs nothing.
 LIMIT: not run against the live KV, Dum-E, wo.py or the tower crontab (NOT CHECKED)."""
 import argparse
