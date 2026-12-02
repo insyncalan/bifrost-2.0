@@ -17,6 +17,21 @@ Cron, once a minute (the lock is taken inside the tool, so a slow run never over
 
     * * * * * cd <bifrost checkout> && python3 tools/feed_events.py <the arguments above> >> <STATE_DIR>/feed.out 2>&1
 
+## Live ticket intake cron (`--kv --apply`, row 1972)
+
+The live intake creates the stage 0 KV row of each new plan ticket (see the module docstring of `tools/feed_events.py`). It has its own cron line, once a minute, the cadence of the heartbeat job `feed_events` (`engine/bifrost/heartbeat.py` JOBS, interval 60), so the heartbeat never sees a gap that raises a false stop:
+
+    * * * * * cd <bifrost checkout> && flock -n <STATE_DIR>/feed-intake.cron.lock timeout -k 10 50 python3 tools/feed_events.py --kv --apply --state-file <STATE_DIR>/intake.json --repo insyncalan/clark-plan --plan-repo insyncalan/clark-plan >> <STATE_DIR>/intake.out 2>&1
+
+This cron line does nothing live until the tower owner sets BIFROST_FEED_INTAKE_LIVE=1 on purpose (after Wanda's go): with the variable unset, or any other text, every run prints `intake: live switch not set, dry`, exits 0 and polls, reads and writes nothing. The line never sets the variable and this doc does not install the line: the tower owner adds it to the crontab.
+
+- The `flock` file `feed-intake.cron.lock` is NOT the tool's own lock (`intake.json.lock`, taken inside the tool): a second `flock` on that file would always find it held and no run would start.
+- `timeout -k 10 50` stops a hung run at 50 s (SIGKILL 10 s later), under the 60 s interval, so runs never pile up.
+- No `--db` (`--kv` with `--db` is REFUSED). `--max-creates` (default 20) caps the rows created per run.
+- To stop the intake: remove the line, or unset the variable (every run is then dry).
+
+NOT CHECKED here: the tower crontab, a live run of `--apply`.
+
 ## Paths (decide once, keep as arguments)
 
 - `<LEDGER.db>`: the live Bifrost ledger file. NOT KNOWN yet (no live Bifrost 2.0 ledger existed on 28-11); the owner of the tower decides. The file must already exist and be migrated; the feed never creates it.
