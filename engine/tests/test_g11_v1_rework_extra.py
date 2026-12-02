@@ -1,8 +1,11 @@
-"""Row 1982 part (b): the PROOFS reader of the rework --extra file (tools/rework_extra.py). Fakes only: no live dume, KV, GitHub or clock.
+"""Row 1982 parts (b) PROOFS and (a) FILES (pr_files, fix_files, the atomic out file, the summary line) of tools/rework_extra.py. Part (b): the PROOFS reader of the rework --extra file (tools/rework_extra.py). Fakes only: no live dume, KV, GitHub or clock.
 Part (a) (the files, the atomic out-file write and the summary line) is NOT in this part: test_the_module_source_has_no_gh_or_subprocess_call greps the module text only.
 Ruling WO-M41657 (Romanoff): the proofs are taken as written; engine/bifrost/rework.py judges each sha against the fixed head (a different sha = that proof fails, the ticket stays in 4R)."""
+import io
+import json
 import os
 import re
+import tempfile
 import subprocess
 import sys
 import unittest
@@ -26,6 +29,10 @@ SRC = os.path.join(ROOT, "tools", "rework_extra.py")
 
 def stored(body=GOOD, head=HEAD):
     return {"row": 1, "repo": "insyncalan/bifrost-2.0", "title": "t", "state": "open", "labels": [], "body": body, "comments": [], "body_sha": "x", "fetched_at": "t", "head_sha": head, "pr_state": "open", "pr_merged": False}
+
+
+def diff(files=("a.py", "b/c.py"), truncated=False):
+    return {"detail": {"head_sha": HEAD, "file_list": [{"filename": f, "status": "modified", "additions": 1, "deletions": 0} for f in files], "truncated": truncated, "store": "prdiff.7"}}
 
 
 def raiser(*a, **k):
@@ -91,11 +98,11 @@ class Extra(unittest.TestCase):
         self.assertEqual((one["result"], one["reasons"]), ("fail", ["honesty not passed on the fixed head"]))
 
     def test_the_module_source_has_no_gh_or_subprocess_call(self):
-        # A grep of the module TEXT (not a run): part (b) has no write at all; the atomic out-file write and the summary line are part (a) and are NOT here.
+        # A grep of the module TEXT (not a run): the module starts no process and makes no gh call; the one write is the out file (test_reads_only_the_dume_store_and_writes_atomically).
         with open(SRC) as f:
             src = f.read()
-        self.assertNotRegex(src, r"(?m)^\s*(import|from)\s+(subprocess|requests|urllib|http|socket|shutil|os)\b")
-        self.assertNotRegex(src, r"subprocess|requests\.|urllib|\bgh\s|\bgh\b\(|os\.system|Popen|\bopen\(")
+        self.assertNotRegex(src, r"(?m)^\s*(import|from)\s+(subprocess|requests|urllib|http|socket|shutil)\b")
+        self.assertNotRegex(src, r"subprocess|requests\.|urllib|\bgh\s|\bgh\b\(|os\.system|Popen")
         calls = []
 
         def reader(repo_pr):
@@ -104,11 +111,108 @@ class Extra(unittest.TestCase):
         rework_extra.proofs_entry(reader, "T1", 7, HEAD)
         self.assertEqual(calls, [7])
 
+    # ---- part (a): the files, the entry, the atomic write, the summary line ----
+    def test_pr_files_come_from_the_diff_of_the_failed_head(self):
+        self.assertEqual(rework_extra.pr_files(lambda n: diff(), 7), ["a.py", "b/c.py"])
+        for bad in (diff(truncated=True), diff(truncated=None), {"detail": {"file_list": [], "truncated": False}}, {"detail": {"file_list": "x", "truncated": False}},
+                    {"detail": {"file_list": [{"filename": 5}], "truncated": False}}, {"detail": {"file_list": [{}], "truncated": False}},
+                    {"detail": None}, {}, None, "text", [diff()]):
+            with self.assertRaises(rework_extra.NotChecked, msg=repr(bad)):
+                rework_extra.pr_files(lambda n, b=bad: b, 7)
+        with self.assertRaises(rework_extra.NotChecked):
+            rework_extra.pr_files(raiser, 7)
+        with self.assertRaises(rework_extra.NotChecked) as c:
+            rework_extra.pr_files(rework_extra.default_reader, 7)
+        self.assertIn("not wired", str(c.exception))
+
+    def test_fix_files_come_from_the_diff_of_the_fixed_head(self):
+        calls = []
+
+        def names(a, b):
+            calls.append((a, b))
+            return ["x.py", "y.py"]
+        self.assertEqual(rework_extra.fix_files(names, OTHER, HEAD), ["x.py", "y.py"])
+        self.assertEqual(calls, [(OTHER, HEAD)])
+        for f, t in ((lambda a, b: [], HEAD), (lambda a, b: "x.py", HEAD), (lambda a, b: [1], HEAD), (lambda a, b: None, HEAD), (raiser, HEAD), (lambda a, b: [""], HEAD)):
+            with self.assertRaises(rework_extra.NotChecked):
+                rework_extra.fix_files(f, OTHER, t)
+        for a, b in (("A" * 40, HEAD), (OTHER[:39], HEAD), (OTHER, HEAD + "a"), (None, HEAD), (OTHER, 5)):      # a bad sha: no diff is run
+            before = len(calls)
+            with self.assertRaises(rework_extra.NotChecked):
+                rework_extra.fix_files(names, a, b)
+            self.assertEqual(len(calls), before)
+        with self.assertRaises(rework_extra.NotChecked) as c:
+            rework_extra.fix_files(rework_extra.default_diff_names, OTHER, HEAD)
+        self.assertIn("mirror dir not wired", str(c.exception))
+
+    def test_reads_only_the_dume_store_and_writes_atomically(self):
+        job = {"pr": 7, "failed_head": OTHER, "fixed_head": HEAD}
+        rd = lambda kind, n: diff() if kind == "diff" else stored()      # noqa: E731
+        dn = lambda a, b: ["x.py"]      # noqa: E731
+        want = {"pr_files": ["a.py", "b/c.py"], "fix_files": ["x.py"], "proofs": FULL}
+        e = rework_extra.extra_entry(lambda n: rd("pr", n), lambda n: rd("diff", n), dn, "T1", job)
+        self.assertEqual(e, {"ticket": "T1", "extra": want})
+        row = {"stage": 4, "stage_numbering": 2, "sub_state": "rework", "builder": "lead-a", "gh_state": {"pr": 7, "head_sha": HEAD},
+               "rework_job": {"head": OTHER, "lead": "lead-a", "opened_at": "t", "closed_at": None},
+               "read_record": {"sha8": HEAD[:8], "verdict": "APPROVE", "by": "x", "commenter": "x", "at": 1}}
+        self.assertNotIn("not_checked", rework_prs.entry(row, e["extra"]))      # the shape rework_prs accepts
+        for bad in (dict(job, pr="7"), dict(job, failed_head="x"), {}, None):
+            self.assertIn("not_checked", rework_extra.extra_entry(lambda n: rd("pr", n), lambda n: rd("diff", n), dn, "T1", bad))
+        self.assertIn("not_checked", rework_extra.extra_entry(lambda n: rd("pr", n), lambda n: rd("diff", n), rework_extra.default_diff_names, "T1", job))
+        with tempfile.TemporaryDirectory() as d:
+            jobs, outp = os.path.join(d, "jobs.json"), os.path.join(d, "extra.json")
+            with open(jobs, "w") as f:
+                json.dump({"T1": job, "T2": dict(job, pr=8)}, f)
+            lines, seen = [], []
+
+            def reader(kind, n):
+                seen.append((kind, n))
+                if n == 8:
+                    raise OSError("boom")
+                return rd(kind, n)
+            rc = rework_extra.main(["--jobs", jobs, "--out", outp], reader, dn, lines.append)
+            self.assertEqual(rc, 2)
+            self.assertEqual(lines, ["rework-extra entries=2 not_checked=1 written=%s" % os.path.abspath(outp)])
+            with open(outp) as f:
+                self.assertEqual(json.load(f), {"T1": want})      # the unread ticket is left out: rework_prs lists it NOT CHECKED
+            self.assertEqual(sorted(os.listdir(d)), ["extra.json", "jobs.json"])      # no temp file left
+            self.assertTrue(all(k in ("pr", "diff") for k, _ in seen))
+            lines.clear()
+            self.assertEqual(rework_extra.main(["--jobs", jobs, "--out", outp], lambda k, n: rd(k, n), dn, lines.append), 0)
+            self.assertIn("not_checked=0", lines[0])
+            # a failed write: rc 2, NOT CHECKED, the old file stays whole, no temp file
+            with open(outp) as f:
+                old = f.read()
+            lines.clear()
+            real = os.replace
+
+            def fail(a, b):
+                raise OSError("disk")
+            os.replace = fail
+            try:
+                self.assertEqual(rework_extra.main(["--jobs", jobs, "--out", outp], lambda k, n: rd(k, n), dn, lines.append), 2)
+            finally:
+                os.replace = real
+            self.assertTrue(lines[0].startswith("NOT CHECKED:") and "written=" not in lines[0], lines)
+            with open(outp) as f:
+                self.assertEqual(f.read(), old)
+            self.assertEqual(sorted(os.listdir(d)), ["extra.json", "jobs.json"])
+            for argv in ([], ["--out", outp], ["--jobs", os.path.join(d, "none"), "--out", outp]):
+                lines.clear()
+                self.assertEqual(rework_extra.main(argv, lambda k, n: rd(k, n), dn, lines.append), 2)
+
     def test_honesty_check_passes_on_the_branch(self):
         names = sorted(n for n in dir(Extra) if n.startswith("test_"))
-        self.assertEqual(names, ["test_a_proof_sha_that_is_not_the_fixed_head_fails_the_ticket_in_rework_py", "test_an_unread_source_is_not_checked",
-                                 "test_honesty_check_passes_on_the_branch", "test_proofs_come_from_the_pr_body_lines_on_the_fixed_head",
-                                 "test_the_module_source_has_no_gh_or_subprocess_call"])
+        self.assertEqual(names, [
+            "test_a_proof_sha_that_is_not_the_fixed_head_fails_the_ticket_in_rework_py",
+            "test_an_unread_source_is_not_checked",
+            "test_fix_files_come_from_the_diff_of_the_fixed_head",
+            "test_honesty_check_passes_on_the_branch",
+            "test_pr_files_come_from_the_diff_of_the_failed_head",
+            "test_proofs_come_from_the_pr_body_lines_on_the_fixed_head",
+            "test_reads_only_the_dume_store_and_writes_atomically",
+            "test_the_module_source_has_no_gh_or_subprocess_call",
+        ])
         with open(__file__) as f:
             self.assertNotRegex(f.read(), r"@unittest\.(skip|expectedFailure)|\.skipTest\(")
 
