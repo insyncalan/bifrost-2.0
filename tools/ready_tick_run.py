@@ -7,7 +7,7 @@
 Dry (default) runs `tools/ready_fix_tick.py --kv`. Live runs `tools/ready_fix_tick.py --kv --apply --state DIR/ready-fix-state.json --requester ID` and is refused unless --requester is given and not blank, and the run log DIR/ready-tick-runs.jsonl ends with 3 clean dry runs in a row (clean = mode dry and rc 0).
 Order: (1) kill switch file DIR/ready-tick.stop present (any content): one line, one json line with mode 'stopped', exit 0, nothing run; (2) guards (--apply needs --requester, then 3 clean dry runs): REFUSED, exit 2; (3) non-blocking lock DIR/ready-tick.lock (held: one line, exit 0); (4) the command; (5) one run line 'ready-tick-run <date time Dubai> mode=<dry|apply> rc=<code> <last ready_fix_tick line>' and one json line {ts, mode, rc, summary}.
 Exit codes follow ready_fix_tick: 0 clean, 1 something NOT CHECKED or a fix not written, 2 usage, refused, crash, or no 'ready_fix_tick ' summary line (NOT CHECKED, never no change).
---print-cron only PRINTS two lines (the mkdir comment and the hourly crontab line, minute 11, never --apply) and installs nothing.
+--print-cron only PRINTS two lines (the mkdir comment and the crontab line every 5 minutes (*/5), never --apply) and installs nothing.
 LIMIT: not run against the live KV, Dum-E, wo.py or the tower crontab (NOT CHECKED)."""
 import argparse
 import datetime
@@ -21,7 +21,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
-CRON_MINUTE = 11
+CRON_MINUTE = "*/5"      # every 5 minutes (row 1969, Done-when)
 TOOL = "tools/ready_fix_tick.py"
 TAIL_BYTES = 262144      # the clean-run check reads only the end of the log
 CLEAN_NEEDED = 3
@@ -115,7 +115,7 @@ def cron_lines(a):
     tool = os.path.join(a.checkout or os.path.dirname(HERE), "tools", "ready_tick_run.py")
     cmd = "%s %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.state_dir))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)),
-            "%d * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs_dir(a), "ready-tick.out")))]
+            "%s * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs_dir(a), "ready-tick.out")))]
 
 
 def main(argv=None, runner=None, now=None, out=print):

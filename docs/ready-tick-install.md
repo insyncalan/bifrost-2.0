@@ -17,11 +17,11 @@
 
     python3 tools/ready_tick_run.py --print-cron --state-dir STATE [--python PATH] [--checkout DIR] [--logs-dir DIR]
 
-It prints two lines and installs nothing (there is no `--apply` here; with it the tool refuses): a comment with `mkdir -p <LOGS>` (run that once by hand; default `STATE/logs`) and the hourly line:
+It prints two lines and installs nothing (there is no `--apply` here; with it the tool refuses): a comment with `mkdir -p <LOGS>` (run that once by hand; default `STATE/logs`) and the cron line (every 5 minutes, ruled 02-12):
 
-    11 * * * * flock -n STATE/ready-tick.cron.lock PYTHON CHECKOUT/tools/ready_tick_run.py --state-dir STATE >> LOGS/ready-tick.out 2>&1
+    */5 * * * * flock -n STATE/ready-tick.cron.lock PYTHON CHECKOUT/tools/ready_tick_run.py --state-dir STATE >> LOGS/ready-tick.out 2>&1
 
-The line never carries `--apply`. A person installs it by hand (Jarvis, after the 3 clean dry runs). Minute 11 matches `sweep.json` "every 1 hour".
+The line never carries `--apply`. A person installs it by hand (Jarvis, after the 3 clean dry runs). The cadence is every 5 minutes (`*/5`; a 5-minute Done-when cannot be met hourly). `--print-cron` prints the same `*/5` line. The move to Ready needs `--board-json`, `--status-field` and `--options` on the `ready_fix_tick` command (next to the state file: `items.json`, `board-options.json`).
 
 ## Dry run by hand, and the 3 clean dry runs rule
 
@@ -53,4 +53,4 @@ The requester is jarvis (ruled 01-12 21:17). It runs `tools/ready_fix_tick.py --
 
 ## NOT CHECKED
 
-Not run against the live KV, Dum-E or `wo.py`. The tower crontab, its timezone and its python (`~/wo/venv/bin/python`) are not checked. The stage mover is not wired in `ready_fix_tick` (its own row), so a live run does not move a ticket to Ready.
+Not run against the live KV, Dum-E or `wo.py`. The tower crontab, its timezone and its python (`~/wo/venv/bin/python`) are not checked. The move to Ready (row 1969) is one Dum-E `project.field.set` per ticket and is not run live here; without the board inputs it is NOT CHECKED and nothing moves.
