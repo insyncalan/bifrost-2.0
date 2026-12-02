@@ -11,11 +11,11 @@ Install on the tower is Jarvis's step. Run by hand: patch bifrost_feed.py < this
  KV_PROV = {3: "KV 3 4 5 shown as QA", 4: "KV 3 4 5 shown as QA", 5: "KV 3 4 5 shown as QA", 6: "KV 6 shown as Ready to Merge/Rework"}
 +NEW_NUM_CUT = 1796230086   # row 1980: step 5 apply start 20:48:06 Dubai 02-12 (source: Jarvis); a log event at or after it, for a row that is numbering 2 now, holds NEW stage numbers
 +def disp(row):
-+    """Row 1980: -> (display stage, provisional text or None) of a KV row; (None, None) = NOT CHECKED (never named by a guess). Numbering 1 (field absent or 1): KV_MAP and KV_PROV as before. Numbering 2: stage 0..6 is shown as itself, except stage 4 with sub_state rework, shown as 3 QA. Any other numbering, or a stage outside the table: (None, None)."""
++    """Row 1980: -> (display stage, provisional text or None) of a KV row; (None, None) = NOT CHECKED (never named by a guess). Numbering 1 (field absent or 1): KV_MAP and KV_PROV as before. Numbering 2: stage 0..6 is shown as itself (stage 4 with sub_state rework stays Ready to Merge/Rework). Any other numbering, or a stage outside the table: (None, None)."""
 +    if not isinstance(row, dict): return None, None
 +    s = row.get("stage"); n = stage_numbering_of(row)
 +    if n == 1: return (KV_MAP[s], KV_PROV.get(s)) if isinstance(s, int) and s in KV_MAP else (None, None)
-+    if n == 2 and isinstance(s, int) and not isinstance(s, bool) and 0 <= s <= 6: return (3 if s == 4 and row.get("sub_state") == "rework" else s), None
++    if n == 2 and isinstance(s, int) and not isinstance(s, bool) and 0 <= s <= 6: return s, None
 +    return None, None
 +def kv_basis(k, s, prov, n):
 +    """Row 1980: the basis text of a KV item: numbering 1 exactly as before; numbering 2 names the engine stage (ledger stage 5 Merged)."""

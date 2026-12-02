@@ -25,7 +25,7 @@ class T(E.Base):
             if num != "absent": row["stage_numbering"] = num
             d = s.ns["disp"](row); n += 1
             if num in ("absent", 1): want = (OLDMAP[st], s.ns["KV_PROV"].get(st))
-            elif num == 2: want = ((3 if st == 4 and sub == "rework" else st), None) if st <= 6 else (None, None)
+            elif num == 2: want = (st, None) if st <= 6 else (None, None)
             else: want = (None, None)
             s.assertEqual(d, want, row)
         s.assertEqual(n, 144)
@@ -40,7 +40,7 @@ class T(E.Base):
     def test_history_new_3_then_new_4_ready_to_merge_is_one_move_3_to_4(s):
         mv = s.ns["moves_from"]({"1": dict(title="t")}, s.hist(dict(stage=3, stage_numbering=2), dict(stage=4, stage_numbering=2, sub_state="ready_to_merge")))
         s.assertEqual([(m["from"], m["to"]) for m in mv], [(3, 4)])
-        mv = s.ns["moves_from"]({"1": dict(title="t")}, s.hist(dict(stage=3, stage_numbering=2), dict(stage=4, stage_numbering=2, sub_state="rework"))); s.assertEqual(mv, [])      # rework is shown as QA
+        mv = s.ns["moves_from"]({"1": dict(title="t")}, s.hist(dict(stage=3, stage_numbering=2), dict(stage=4, stage_numbering=2, sub_state="rework"))); s.assertEqual([(m["from"], m["to"]) for m in mv], [(3, 4)])      # rework at stage 4 stays Ready to Merge/Rework, never QA (Stark READ 21:18)
     def test_log_moves_use_new_numbers_only_after_the_cutoff_for_a_numbering_2_row(s):
         f = s.ns["log_moves_from"]; r2 = {"1": dict(stage=5, stage_numbering=2)}
         s.assertEqual(f([ev(1, 7, 5, CUT)], r2), [])      # old 7 to new 5: display 5 to 5
