@@ -16,7 +16,9 @@ latest event of each ticket at stage 2 in the LEDGER (ticket_state) is its signa
 Output: a NOT CHECKED line per ticket not checked, one line per event and job, then ONE summary line (the wrapper reads only stdout):
     exit_tick tickets=<n> checked=<n> jobs=<n> written=<n> not_checked=<n>        ('-' for a count that cannot be read)
 Exit 0 = ok (or nothing to do), 2 = anything NOT CHECKED, a bad argument or REFUSED.
-LIMIT: not run against the live KV, GitHub, Dum-E, wo.py or the tower crontab (NOT CHECKED)."""
+LIMIT: not run against the live KV, GitHub, Dum-E, wo.py or the tower crontab (NOT CHECKED).
+LIMIT: the facts file is hand-made input: a hand-made facts file that says pass writes a pass event, and nothing produces the facts file yet (its producer is a separate row).
+"""
 import argparse
 import json
 import os
