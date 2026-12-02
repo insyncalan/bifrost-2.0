@@ -1,0 +1,29 @@
+name: Read gate
+# Fails a PR whose exact head has no READ APPROVE by a non-author (read only, not a required check).
+# The tool is run from a checkout of the PR BASE (path: base), never from the PR's own tree: a PR that edits the tool cannot judge itself.
+# The PR head is only read through the API. A later READ is shown by a re-run of this job.
+on:
+  pull_request:
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: read-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  read-gate:
+    name: read-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: READ gate (an API error is NOT CHECKED and fails the job)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 base/tools/read_gate_check.py --repo "$REPO" --pr "$PR_NUMBER"

@@ -83,8 +83,8 @@ def check(repo, pr, fetch, now):
     g = live_gates.open_gates(row, facts, now)
     val, basis = g.get("gates", {}).get("read"), g.get("basis", {}).get("read", "")
     if val == "pass":
-        return 0, "READ GATE PASS: head %s: %s" % (head, basis)
-    return 1, "READ GATE FAIL: head %s: %s" % (head, basis if basis.startswith("not checked") or val != live_gates.NC else "not checked: " + basis)
+        return 0, "READ GATE PASS: head %s: %s (row owner not checked)" % (head, basis)
+    return 1, "READ GATE FAIL: head %s: %s (row owner not checked)" % (head, basis if basis.startswith("not checked") or val != live_gates.NC else "not checked: " + basis)
 
 
 def main(argv=None, env=None, fetch=None, out=print, now=None):

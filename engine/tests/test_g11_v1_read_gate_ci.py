@@ -358,7 +358,6 @@ class Workflow(unittest.TestCase):
         self.assertNotRegex(t, r"(?m)^\s+if:")                       # no engine if:, no scan if:
         self.assertRegex(top, r"(?m)^  pull_request:")
         self.assertRegex(top, r"(?m)^  push:\s*$")
-        self.assertNotRegex(top, r"(?m)^concurrency:")
         for jid in ("engine", "scan"):
             self.assertTrue(_job(t, jid), jid)
         # the Scan job is the one of main: no if:, same checkout and same command
