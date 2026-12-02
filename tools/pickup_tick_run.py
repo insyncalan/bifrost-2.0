@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """pickup_tick_run (row 1925): one scheduled run of tools/pickup_path.py --kv, dry first, then one logged live command.
 
-    python3 tools/pickup_tick_run.py --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--claims FILE] [--deps FILE] [--files FILE] [--bodies FILE] [--ready-hash FILE] [--stamps FILE] [--adds FILE] [--on-main FILE] [--open-prs FILE] [--apply]
-    python3 tools/pickup_tick_run.py --print-cron --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--logs-dir DIR] [input files]
+    python3 tools/pickup_tick_run.py --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--claims FILE] [--deps FILE] [--files FILE] [--bodies FILE] [--ready-hash FILE] [--stamps FILE] [--adds FILE] [--on-main FILE] [--open-prs FILE] [--plan FILE --digest-deadline TEXT] [--apply]
+    python3 tools/pickup_tick_run.py --print-cron --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--logs-dir DIR] [--plan FILE --digest-deadline TEXT] [input files]
 
 One run: (1) lock DIR/pickup-tick.lock (a held lock = one line, exit 0, nothing started, no log line); (2) the stop file DIR/pickup-tick.stop: present = one line, a json line with mode "stopped", exit 0, nothing started, for a dry and a live run;
 (3) with --apply: a blank or missing --quote is "REFUSED: --apply needs --quote", and a log without 3 clean dry runs in a row is "REFUSED: --apply needs 3 clean dry runs in a row", both exit 2, nothing started, nothing logged;
@@ -16,6 +16,7 @@ clean = a dry run with exit 0 and no NOT CHECKED or REFUSED line. The log is wha
 Exit = pickup_path's exit (0 all passed, 1 a ticket failed or was skipped, 2 not checked); 2 for anything else.
 --print-cron only PRINTS two lines (a comment with the one-time mkdir and the hourly crontab line); it installs and writes nothing, and the line never carries --apply (a live run is typed into the crontab by a person).
 Files: lock, log, queue and the stop file are lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO or folder is refused: NOT CHECKED, exit 2, with a run line); a run log that cannot be written is "NOT CHECKED: run log <path> not written", exit 2; the gate reads the last LOG_READ_MAX bytes of the log; the cron line starts with "timeout -k 10 600".
+(8) with --plan FILE (a json {entries, shortfall} pickup plan, made by another row): after the run line, ONE digest_send.send_digest call with that plan and --digest-deadline; dry unless --apply (0 sends, the messages are printed); with --apply a sender and con are handed in by the caller (none: NOT CHECKED). A plan that cannot be read, or a call that fails: "NOT CHECKED: digest not sent (<reason>)", nothing sent; the exit and the log line are the pickup run's. No --plan: no digest, no new line.
 LIMIT: not run against the live KV (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED."""
 import argparse
 import datetime
@@ -110,6 +111,10 @@ def cron_lines(a):
     lock = os.path.join(a.state_dir, "pickup-tick.cron.lock")
     tool = os.path.join(a.checkout, "tools", "pickup_tick_run.py")
     cmd = [a.python, tool, "--state-dir", a.state_dir, "--checkout", a.checkout, "--quote", a.quote or ""] + input_args(a)
+    if a.plan:
+        cmd += ["--plan", os.path.abspath(a.plan)]
+    if a.digest_deadline:
+        cmd += ["--digest-deadline", a.digest_deadline]
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)),
             "*/5 * * * * flock -n %s %s %s >> %s 2>&1" % (shlex.quote(lock), CRON_TIMEOUT, " ".join(shlex.quote(x) for x in cmd), shlex.quote(os.path.join(logs_dir(a), "pickup-tick.out")))]
 
@@ -175,7 +180,7 @@ def read_queue(path):
     return [str(t).strip() for t in v]
 
 
-def main(argv=None, run=None, now=None, out=print):
+def main(argv=None, run=None, now=None, out=print, digest=None, sender=None, con=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--checkout", default=CHECKOUT, help="the checkout whose origin/main is the head and whose tools/ holds pickup_path.py")
@@ -184,6 +189,8 @@ def main(argv=None, run=None, now=None, out=print):
     ap.add_argument("--apply", action="store_true", help="the live run: --kv --apply (refused without a quote and 3 clean dry runs)")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--logs-dir")
+    ap.add_argument("--plan", help="a json file with the pickup plan {entries, shortfall}: the digest lines of it go to digest_send.send_digest once per run (dry unless --apply)")
+    ap.add_argument("--digest-deadline", help="the deadline text of the digest messages (needed with --plan)")
     for k in INPUTS:
         ap.add_argument(flag(k), dest=k)
     try:
@@ -209,7 +216,7 @@ def main(argv=None, run=None, now=None, out=print):
         except OSError:
             out("pickup-tick-run busy: another run holds the lock, nothing done")
             return 0
-        return _run(a, run or real_run, now, out)
+        return _run(a, run or real_run, now, out, (digest, sender, con))
     finally:
         os.close(lock)
 
@@ -243,7 +250,42 @@ def finish(a, now, rc, text, c, out):
     return rc
 
 
-def _run(a, run, now, out):
+def read_plan(path):
+    """-> the pickup plan {entries, shortfall} from the json file; raises ValueError (with the reason) when it cannot be read or is not that shape."""
+    try:
+        data, _ = read_tail(path, QUEUE_READ_MAX + 1)
+        if len(data) > QUEUE_READ_MAX:
+            raise ValueError("too big")
+        v = json.loads(data.decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as e:
+        raise ValueError("plan file not readable: %s" % type(e).__name__)
+    if not isinstance(v, dict) or not isinstance(v.get("entries"), list) or not isinstance(v.get("shortfall"), list):
+        raise ValueError("plan file has no entries and shortfall lists")
+    return v
+
+
+def send_plan_digest(a, now, out, hooks):
+    """ONE send_digest call per run with the plan of --plan (no --plan: nothing). Dry unless --apply; a message is printed as it goes out or would go out. A plan or call that fails is one NOT CHECKED line and nothing is sent."""
+    if not a.plan:
+        return
+    send, sender, con = hooks
+    try:
+        plan = read_plan(a.plan)
+        if send is None:
+            sys.path.insert(0, os.path.join(CHECKOUT, "engine"))
+            from bifrost import digest_send
+            send = digest_send.send_digest
+        res = send(a.digest_deadline, int(now.timestamp()), plan=plan, con=con, sender=sender, dry=not a.apply)
+        msgs = res["messages"]
+        if not isinstance(msgs, list) or not all(isinstance(m, str) for m in msgs):
+            raise ValueError("the sender returned no list of messages")
+        for m in msgs:
+            out(m)
+    except Exception as e:      # noqa: BLE001  (a plan that cannot be read or a send that cannot start is NOT CHECKED, never "no change")
+        out("NOT CHECKED: digest not sent (%s)" % (e if isinstance(e, ValueError) else type(e).__name__))
+
+
+def _run(a, run, now, out, hooks=(None, None, None)):
     sd = a.state_dir
     ts = now.strftime("%Y-%m-%d %H:%M")
     stop = os.path.join(sd, "pickup-tick.stop")
@@ -290,7 +332,9 @@ def _run(a, run, now, out):
                     c = counts(text)
                 except RecursionError:
                     text, rc = text.rstrip("\n") + "\nNOT CHECKED: pickup_path did not run (output nested too deep)", 2
-    return finish(a, now, rc, text, c, out)
+    rc = finish(a, now, rc, text, c, out)
+    send_plan_digest(a, now, out, hooks)
+    return rc
 
 
 if __name__ == "__main__":

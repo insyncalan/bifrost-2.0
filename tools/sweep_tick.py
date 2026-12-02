@@ -61,14 +61,20 @@ def tickets_from_rows(rows, events=None, closed=()):
 
 
 def pr_of(row):
-    """The PR number a KV row holds: row["pr"], gh_state.pr and live_gates.pr, each only as a whole number above 0 (not a bool). One number, or the same number in several places, is that PR; two different numbers = not read (None): the row does not say which PR is meant."""
+    """The PR number a KV row holds: row["pr"], gh_state.pr and live_gates.pr. A value that is absent (None, or no such key) is not there; a value that is there must be a whole number above 0 (not a bool), else the row is malformed = not read (None).
+    One number, or the same number in several places, is that PR; two different numbers = not read: the row does not say which PR is meant."""
     if not isinstance(row, dict):
         return None
+    vals = [row.get("pr")]
+    for k in ("gh_state", "live_gates"):
+        vals.append(row[k].get("pr") if isinstance(row.get(k), dict) else None)
     got = set()
-    for v in (row.get("pr"), (row.get("gh_state") or {}).get("pr") if isinstance(row.get("gh_state"), dict) else None,
-              (row.get("live_gates") or {}).get("pr") if isinstance(row.get("live_gates"), dict) else None):
-        if isinstance(v, int) and not isinstance(v, bool) and v > 0:
-            got.add(v)
+    for v in vals:
+        if v is None:
+            continue
+        if not (isinstance(v, int) and not isinstance(v, bool) and v > 0):
+            return None      # a malformed value is a conflict with the rest, never ignored
+        got.add(v)
     return got.pop() if len(got) == 1 else None
 
 
