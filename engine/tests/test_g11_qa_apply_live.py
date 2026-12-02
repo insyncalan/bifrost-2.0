@@ -35,7 +35,7 @@ def order(lines=None, need=NEED):
 
 
 def row(**kw):
-    return dict({"row": 1, "stage": 3, "sub_state": "qa", "gh_state": {"head_sha": H}}, **kw)
+    return dict({"row": 1, "stage": 3, "sub_state": "qa", "stage_numbering": 2, "gh_state": {"head_sha": H}}, **kw)
 
 
 def put(k, apply=True, o=None, ev=None, now=NOW):
@@ -94,7 +94,7 @@ class Results(unittest.TestCase):
         put(k, o=order([ln("by_eye")], need=need))
         r = k.bucket.row("1")
         self.assertEqual(sorted(x["check"] for x in r["qa"][H8]), ["by_eye", "ci", "scope", "test_honesty"])
-        self.assertEqual((r["stage"], r["qa_events"][-1]["type"]), (6, "QA_PASSED"))
+        self.assertEqual((r["stage"], r["qa_events"][-1]["type"]), (4, "QA_PASSED"))
 
     def test_a_qa_field_of_the_wrong_shape_is_not_checked_and_left(self):
         for bad in ({"qa": [1]}, {"qa": {H8: "x"}}, {"qa_events": {"a": 1}}):
@@ -233,7 +233,7 @@ class Apply(unittest.TestCase):
             put(k, o=o, ev=ev)
             new = k.bucket.row("1")
             self.assertEqual((new["stage"], new.get("sub_state"), new["stage_numbering"]), (to_stage, "ready_to_merge" if to_stage == 4 else None, 2))   # the new numbers, the marker kept
-        old = fk.kvl({"1": row()})
+        old = fk.kvl({"1": {k: v for k, v in row().items() if k != "stage_numbering"}})
         put(old)
         self.assertEqual(old.bucket.row("1")["stage"], 6)                    # no marker: the old number, as every other writer
 
@@ -276,7 +276,7 @@ class Apply(unittest.TestCase):
         k = fk.kvl({"1": row()})
         r = put(k)
         new = k.bucket.row("1")
-        self.assertEqual((r["verdict"], new["stage"], new["sub_state"]), ("QA_PASSED", 6, "ready_to_merge"))   # engine 4 = KV 6 under the old numbers
+        self.assertEqual((r["verdict"], new["stage"], new["sub_state"]), ("QA_PASSED", 4, "ready_to_merge"))   # engine 4 = stage 4 under the new numbers
         self.assertEqual(kv_ledger.row_engine_stage(new)[0], 4)
         for bad in (row(stage=2, sub_state=None), row(stage=2), row(stage=0)):
             bad.pop("sub_state", None)
@@ -300,7 +300,7 @@ class Apply(unittest.TestCase):
         r = put(k)
         self.assertEqual(k.bucket.updates, ["1"])                          # ONE guarded update carries results, verdict log and move
         new = k.bucket.row("1")
-        self.assertEqual((new["stage"], len(new["qa"][H8])), (6, 3))
+        self.assertEqual((new["stage"], len(new["qa"][H8])), (4, 3))
         self.assertEqual(new["qa_events"], [{"type": "QA_PASSED", "head8": H8, "ts": NOW, "results": ["ci:1", "scope:1", "test_honesty:1"]}])
         self.assertEqual(r["rev"], k.bucket.rev)
 
@@ -370,11 +370,11 @@ class Cli(unittest.TestCase):
 
     def test_apply_writes_results_and_moves_only_the_apply_step(self):
         k = fk.kvl({"1": row(), "2": row(stage=2, sub_state=None), "3": row()})
-        k.bucket.d["2"] = (json.dumps({"row": 2, "stage": 2}).encode(), 2)
+        k.bucket.d["2"] = (json.dumps({"row": 2, "stage": 2, "stage_numbering": 2}).encode(), 2)
         code, out, _ = self.main(k, {"1": facts(), "3": facts(lines=ALL3 + [ln("server", "fail")])}, "--apply", "--state", self.state)
         self.assertEqual(code, 0)
         self.assertEqual(sorted(k.bucket.updates), ["1", "3"])             # one write per ticket in QA, none for the ticket at 2
-        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("1")["qa_events"][0]["type"]), (6, "QA_PASSED"))
+        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("1")["qa_events"][0]["type"]), (4, "QA_PASSED"))
         self.assertEqual((k.bucket.row("3")["stage"], k.bucket.row("3")["qa_events"][0]["type"]), (2, "QA_FAILED"))
         rep = json.loads(out.split("\n", 1)[1])
         self.assertEqual(sorted(w["ticket"] for w in rep["writes"]), ["1", "3"])
