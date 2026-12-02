@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Row 1878 step 3 (AP5): the DRY plan of the KV stage renumbering, nothing else. NO apply, NO --back, it writes nothing anywhere.
+"""Row 1878 steps 3 + 5 (AP5, AP6, AP9): the KV stage renumbering. DRY by default: it writes nothing anywhere. Only --kv --apply writes (step 5, Jarvis, live); --kv --back undoes it.
 
     python3 tools/stage_renumber.py --kv                 the live KV (bucket ITEMS, kv_ledger.cli_open('stage-renumber'); tower python)
     python3 tools/stage_renumber.py --rows-json FILE     {ticket: KV row dict} from a file (tests, offline)
@@ -13,6 +13,7 @@ Prints one `plan:` line per row, the rows skipped, and the count by (old stage, 
 import argparse
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -83,6 +84,97 @@ def lines_of(res):
     return out
 
 
+BY = "stage-renumber"
+FIX_LOG = os.path.join(os.path.expanduser(os.environ.get("BIFROST_WO") or "~/wo"), "state", "ledger-fixes.log")
+
+
+def apply_rows(k, rows, place_provisional=False, out=print):
+    """I/O. Step 5 (AP6): plan_rows over `rows`, then ONE ledger_guard.write per planned row (mode update, last=rev, old=row, by stage-renumber, compare-and-set); only stage, sub_state and stage_numbering change.
+    Returns (code, written, skipped): 0 done, 1 a row refused (nothing written), 2 NOT CHECKED (a row changed or is gone since the read, or a write failed): the run STOPS there. A numbering-2 row is skipped, so a second run writes 0."""
+    res = plan_rows(rows, place_provisional)
+    if res["refused"]:
+        for x in lines_of(res):
+            out(x)
+        return 1, 0, len(res["skipped"])
+    written = 0
+    for p in res["plan"]:
+        t = p["ticket"]
+        try:
+            got = k.get(t)
+            if got is None or got[0] != rows[t]:
+                out("NOT CHECKED: ticket %s changed since the read, stopped after %d written" % (t, written))
+                return 2, written, len(res["skipped"])
+            k._run(k.guard.write(k.b, t, p["new_row"], by=BY, cmd="stage-renumber", mode="update", last=got[1], old=got[0], reason="row 1878 step 5: stage %s -> %s" % (p["old"], p["new"]), log_path=k.log_path))
+        except Exception as e:
+            out("NOT CHECKED: ticket %s not written (%s), stopped after %d written" % (t, type(e).__name__, written))
+            return 2, written, len(res["skipped"])
+        written += 1
+    return 0, written, len(res["skipped"])
+
+
+_FIELD = re.compile(r"^(stage|sub_state|stage_numbering) (\S+) -> (\S+)$")
+
+
+def _val(v):
+    return None if v == "null" else int(v) if v.lstrip("-").isdigit() else v
+
+
+def logged_moves(path):
+    """{ticket: {field: (old, new)}} of the LAST `by stage-renumber` line of each row in the guard log; OSError when the log cannot be read."""
+    out = {}
+    with open(path, errors="replace") as f:
+        for ln in f:
+            c = ln.rstrip("\n").split("\t")
+            if len(c) < 5 or c[1] != "stage-renumber" or c[3] != "by " + BY or not c[2].startswith("row "):
+                continue
+            ch = {}
+            for part in c[4].split("; "):
+                m = _FIELD.match(part)
+                if m:
+                    ch[m.group(1)] = (_val(m.group(2)), _val(m.group(3)))
+            out[c[2][4:]] = ch
+    return out
+
+
+def back_rows(k, log_path, out=print):
+    """I/O. Step 5 rollback (AP9): each row the log shows renumbered gets its old stage, sub_state and stage_numbering back by compare-and-set. A row already back is skipped; a row at neither value is NOT CHECKED and the run stops.
+    Returns (code, written, skipped)."""
+    try:
+        moves = logged_moves(log_path)
+    except OSError:
+        out("NOT CHECKED: the guard log could not be read: %s" % log_path)
+        return 2, 0, 0
+    if not moves:
+        out("NOT CHECKED: no stage-renumber line in %s" % log_path)
+        return 2, 0, 0
+    written = skipped = 0
+    for t in sorted(moves, key=_key):
+        ch = moves[t]
+        try:
+            got = k.get(t)
+            if got is None:
+                out("NOT CHECKED: ticket %s is gone, stopped after %d written" % (t, written))
+                return 2, written, skipped
+            row = dict(got[0])
+            if all(row.get(f) == old for f, (old, new) in ch.items()):
+                skipped += 1      # already back
+                continue
+            if not all(row.get(f) == new for f, (old, new) in ch.items()):
+                out("NOT CHECKED: ticket %s is not at the renumbered values, stopped after %d written" % (t, written))
+                return 2, written, skipped
+            for f, (old, new) in ch.items():
+                if old is None:
+                    row.pop(f, None)
+                else:
+                    row[f] = old
+            k._run(k.guard.write(k.b, t, row, by=BY, cmd="stage-renumber-back", mode="update", last=got[1], old=got[0], reason="row 1878 step 5 rollback", log_path=k.log_path))
+        except Exception as e:
+            out("NOT CHECKED: ticket %s not written (%s), stopped after %d written" % (t, type(e).__name__, written))
+            return 2, written, skipped
+        written += 1
+    return 0, written, skipped
+
+
 def load_rows(path):
     """{ticket: row dict} from a json file; ValueError when it is not a json object of objects."""
     with open(path) as f:
@@ -92,14 +184,18 @@ def load_rows(path):
     return {str(k): v for k, v in d.items()}
 
 
-def main(argv=None, out=print, kvl=None):
+def main(argv=None, out=print, kvl=None, log_path=None):
     ap = argparse.ArgumentParser(description="row 1878: the dry plan of the KV stage renumbering (writes nothing)")
     ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS); read only; tower python only")
     ap.add_argument("--rows-json", help="{ticket: KV row} from a file instead of the KV")
     ap.add_argument("--place-provisional", action="store_true", help="place a 3..6 row with no sub_state by engine_view instead of refusing it")
+    ap.add_argument("--apply", action="store_true", help="WRITE the plan to the live KV, one guarded compare-and-set write per row (needs --kv)")
+    ap.add_argument("--back", action="store_true", help="undo --apply from the guard log lines by stage-renumber (needs --kv)")
     a = ap.parse_args(argv)
     if bool(a.kv) == bool(a.rows_json):
         ap.error("exactly one of --kv and --rows-json")
+    if (a.apply or a.back) and (not a.kv or (a.apply and a.back)):
+        ap.error("--apply or --back (not both) need --kv")
     nc = []
     if a.rows_json:
         try:
@@ -116,15 +212,31 @@ def main(argv=None, out=print, kvl=None):
             nc = k.failed_lines()
         except kv_ledger.NotChecked as e:
             out(str(e))
-            return 2
-        finally:
             if kvl is None:
                 k.close()
+            return 2
+        except Exception:
+            if kvl is None:
+                k.close()
+            raise
     if nc:
         for x in nc:
             out(x)
         out("NOT CHECKED: a key could not be read, NOTHING planned")
+        if not a.rows_json and kvl is None:
+            k.close()
         return 2
+    if a.apply or a.back:
+        try:
+            code, w, sk = apply_rows(k, rows, a.place_provisional, out) if a.apply else back_rows(k, log_path or FIX_LOG, out)
+        finally:
+            if kvl is None:
+                k.close()
+        if code == 0:
+            out("stage_renumber %s: %d written, %d skipped" % ("apply" if a.apply else "back", w, sk))
+        return code
+    if not a.rows_json and kvl is None:
+        k.close()
     res = plan_rows(rows, a.place_provisional)
     for x in lines_of(res):
         out(x)
