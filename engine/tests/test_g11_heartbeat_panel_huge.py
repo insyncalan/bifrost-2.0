@@ -70,6 +70,22 @@ class PanelHuge(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED", out.getvalue())
 
+    def test_the_4300_and_4301_digit_edge_counts_the_beat(self):
+        ts = str(int(time.time()) - 5)
+        for digits, want in ((4300, 10 ** 4299 * 7), (4301, "not checked")):
+            text = "7" + "0" * (digits - 1)
+            row = self._row(self._rows([_raw("feed_events", ts, text)]))
+            self.assertEqual(row["last_result"], want if digits == 4300 else "not checked", digits)
+            self.assertNotEqual(row["last_ran"], "not checked", digits)       # the beat is counted, not dropped as a bad line
+            json.dumps(row)
+        self.assertEqual(heartbeat.MAX_INT_DIGITS, 4300)
+
+    def test_the_4300_and_4301_digit_edge_in_another_field_is_counted_by_check(self):
+        for digits in (4299, 4300, 4301):
+            path = _file(['{"job":"feed_events","ts":%d,"extra":%s}' % (NOW - 90000, "7" * digits)])
+            self.addCleanup(os.unlink, path)
+            self.assertEqual(heartbeat.check(path, NOW, heartbeat.JOBS, lambda to, text: None, record=False), ["feed_events"], digits)
+
     def _outputs(self, path):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
