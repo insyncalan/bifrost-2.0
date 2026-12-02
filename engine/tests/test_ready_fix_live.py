@@ -465,11 +465,11 @@ class Held(unittest.TestCase):
         ob.fail.add("Wanda")
         with clean_env():
             r.drive({"7": r.tk(UNFIXABLE, stamp="none")})
-        self.assertEqual((ob.sent, len(r.sent)), (["Jarvis"], 1))          # sweep 1: the note to Wanda failed, the one job went out
+        self.assertEqual((ob.sent, len(r.sent)), (["Jarvis"], 1))          # sweep 1: the second note failed, the one job went out
         ob.fail.clear()
         with clean_env():
             rep = r.drive({"7": r.tk(UNFIXABLE, stamp="none")}, open_jobs={"7"})
-        self.assertEqual(ob.sent, ["Jarvis", "Wanda"])                      # Wanda got it, Jarvis was not sent twice
+        self.assertEqual(ob.sent, ["Jarvis", "Wanda"])                      # the pending recipient got it, the first was not sent twice
         self.assertEqual((len(r.sent), rep["jobs"], rep["held"]), (1, [], ["7"]))
         r2 = Rig(BROKEN)
         r2.items.guard.refuse = lambda key, mode: True                      # the body is written, the restamp is refused
@@ -482,8 +482,8 @@ class Held(unittest.TestCase):
         self.assertEqual(r2.items.b.d["7"][0]["ready_hash"], ready.five_items_hash(fixed))
         self.assertEqual((len(r2.dume.calls), len(r2.sent), rep["held"]), (n_calls, n_sent, ["7"]))
         for t in ({"lint": {"pass": False, "codes": [], "stamp": "current"}}, {"lead": None}):       # only BOARD_LINT, or no lead: the fixer is not called
-            r3 = Rig(BROKEN)
-            tk = r3.tk(BROKEN, stamp="current" if "lint" in t else "none")
+            r3 = Rig(GOOD)
+            tk = r3.tk(GOOD, stamp="current" if "lint" in t else "none", stored=ready.five_items_hash(GOOD))
             tk.update(t)
             calls = []
             r3.live.fix = lambda *a: calls.append(a)

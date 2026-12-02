@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bifrost import notifier, ready_fix_live as live  # noqa: E402
 from test_ready_fix_live import GOOD, Rig, UNFIXABLE, clean_env  # noqa: E402
 
