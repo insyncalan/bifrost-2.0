@@ -5,6 +5,7 @@ unless live is exactly True nothing is written and nothing is sent; the report t
 
 assign(rows, picked, builders, live=False, write=None, notify=None, revs=None, done=()):
   rows {ticket: KV row dict} as read; picked [ticket]; builders [name]; revs {ticket: revision the row was read at}; done: tickets assigned by an earlier run (never assigned again).
+  team(item) item {ticket, builder}: optional, called once after each good write (the board Team order, row 1959); a failure is NOT CHECKED.
   write(item) item {ticket, builder, rev}: the one guarded row write (called only when live is True). notify(item) item {ticket, builder, text}: the notifier line, called only after a good write.
   -> {"shadow", "writes", "assigned": [{ticket, builder}], "unchanged": [{ticket, builder?}], "skipped": [{ticket, why}], "not_checked": [{ticket, why}]}
 Load (Q3): the rows at engine stages 1 to 4 whose `builder` is that name; the run's own assignments count; no cap."""
@@ -64,7 +65,7 @@ def _load(rows, names):
     return load
 
 
-def assign(rows, picked, builders, live=False, write=None, notify=None, revs=None, done=()):
+def assign(rows, picked, builders, live=False, write=None, notify=None, revs=None, done=(), team=None):
     if live is True and not callable(write):
         raise DriverError("live needs a writer (write)")
     rep = {"shadow": live is not True, "writes": 0, "assigned": [], "unchanged": [], "skipped": [], "not_checked": []}
@@ -132,6 +133,11 @@ def assign(rows, picked, builders, live=False, write=None, notify=None, revs=Non
             rep["writes"] += 1
         load[b] += 1
         rep["assigned"].append(item)
+        if live is True and callable(team):
+            try:                                # row 1959: ONE board Team order per good write; a failed order never undoes the write
+                team({"ticket": t, "builder": b})
+            except Exception as e:
+                nc(t, NC + "%s: team order failed: %s: %s" % (t, type(e).__name__, str(e)[:200]))
         if live is True:
             try:
                 if not callable(notify):

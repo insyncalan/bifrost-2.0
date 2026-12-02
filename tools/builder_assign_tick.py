@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import builder_assign, kv_ledger  # noqa: E402
+from bifrost import board_extra, builder_assign, kv_ledger, notifier  # noqa: E402
 
 NOT_WIRED = "NOT CHECKED: --apply needs a notifier (none is wired in this tool), nothing written"
 
@@ -57,6 +57,7 @@ def main(argv=None, kvl=None, write=None, notify=None, picked=None):
     ap.add_argument("--quote")
     ap.add_argument("--actor", default="relay")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--outbox", help="--apply: the outbox-only file that gets ONE board Team order per assignment (row 1959); without it no order is queued")
     for k in ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs"):
         ap.add_argument("--" + k.replace("_", "-"), dest=k)
     a = ap.parse_args(argv)
@@ -90,7 +91,16 @@ def main(argv=None, kvl=None, write=None, notify=None, picked=None):
             if got:
                 revs[str(t)] = got[1]
         live = a.apply
-        rep = builder_assign.assign(rows, picked, names, live=live, write=(write or guarded_writer(kvl)) if live else None, notify=notify, revs=revs)
+        team, ocon = None, None
+        if live and a.outbox:
+            import time
+            ocon = notifier.open_outbox(a.outbox)
+            team = lambda item: board_extra.queue_team(ocon, item["ticket"], item["builder"], int(time.time()))
+        try:
+            rep = builder_assign.assign(rows, picked, names, live=live, write=(write or guarded_writer(kvl)) if live else None, notify=notify, revs=revs, team=team)
+        finally:
+            if ocon is not None:
+                ocon.close()
     except (OSError, ValueError, kv_ledger.NotChecked, builder_assign.DriverError) as e:
         print(str(e) if str(e).startswith("NOT CHECKED") else "NOT CHECKED: %s" % e)
         return 2
