@@ -1,0 +1,13 @@
+keeper snapshot of 17:18 Dubai; 29 items at Status 7 Merged; 35 releases
+SKIP 57 not checked (issue state not in the ledger snapshot)
+SKIP 190 not checked (issue state not in the ledger snapshot)
+SKIP 191 not checked (issue state not in the ledger snapshot)
+SKIP 510 not checked (issue state not in the ledger snapshot)
+SKIP 512 not checked (issue state not in the ledger snapshot)
+SKIP 639 not checked (issue state not in the ledger snapshot)
+SKIP 1155 not checked (issue state not in the ledger snapshot)
+SKIP 1331 not checked (issue state not in the ledger snapshot)
+SKIP 1334 not checked (issue state not in the ledger snapshot)
+SKIP 1366 not checked (issue state not in the ledger snapshot)
+SKIP 1479 not checked (issue state not in the ledger snapshot)
+total 0 skipped {}

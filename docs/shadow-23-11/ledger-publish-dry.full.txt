@@ -1,0 +1,19 @@
+to write: 5 (board behind ledger, verified at write time), held back: 13, to add: 14 (open plan issues not on board: [1413, 1414, 1430, 1434, 1502, 1510, 1512, 1513, 1538, 1549, 1550, 1551, 1552, 1553])  [dry run: add --apply]
+  WRITE row 1275: board 2 Building -> 3 PR open (src PR 2264 open, verified)
+  WRITE row 1288: board 2 Building -> 3 PR open (src PR 2263 open, verified)
+  WRITE row 1492: board 2 Building -> 3 PR open (src PR 2268 open, verified)
+  WRITE row 1508: board 2 Building -> 3 PR open (src PR 2266 open, verified)
+  WRITE row 1515: board 2 Building -> 3 PR open (src PR 2269 open, verified)
+  HELD  row 1026: board is Stage 0
+  HELD  row 1294: in ledger-skip.txt
+  HELD  row 1317: src 'corrected by jarvis: read APPR' not verifiable: release.json gives 3, ledger says 6
+  HELD  row 1470: src 'corrected by jarvis: read APPR' not verifiable: release.json gives 3, ledger says 6
+  HELD  row 1532: board is Stage 0
+  HELD  row 1537: board is Stage 0
+  HELD  row 1539: board is Stage 0
+  HELD  row 1540: board is Stage 0
+  HELD  row 1541: board is Stage 0
+  HELD  row 1542: board is Stage 0
+  HELD  row 1543: board is Stage 0
+  HELD  row 1546: board is Stage 0
+  HELD  row 1548: board is Stage 0
