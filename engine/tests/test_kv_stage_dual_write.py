@@ -200,13 +200,13 @@ class Sites(unittest.TestCase):
         self.assertEqual(hits.get("ENGINE_TO_KV"), ["engine/bifrost/kv_ledger.py"])
         self.assertEqual(hits.get("MERGE_NAMES"), ["engine/bifrost/kv_ledger.py"])
         self.assertEqual(hits.get("KVLedger.plan("), ["engine/bifrost/kv_ledger.py"])
-        # a stage is written by KVLedger.move only; the other guard.write callers set one named field (gh_state, read_record, live_gates, ready_fix_live: ready_hash and the create-once history keys; tools/sweep_tick.py: the one `sweep` marker field, only for a write its ALLOWED set names), never `stage`; merge_event and qa_record take their stage from kv_ledger.plan_move (no table of their own, qa_record: pinned in test_g11_qa_apply_live Apply.test_qa_record_numbers_its_moves_through_plan_move); a new caller must be read before it joins this list
+        # a stage is written by KVLedger.move only; the other guard.write callers set one named field (gh_state, read_record, live_gates, ready_fix_live: ready_hash and the create-once history keys; tools/sweep_tick.py: the one `sweep` marker field, only for a write its ALLOWED set names; tools/builder_assign_tick.py: the one `builder` field, compare-and-set on the revision read, refused when a builder is set), never `stage`; merge_event and qa_record take their stage from kv_ledger.plan_move (no table of their own, qa_record: pinned in test_g11_qa_apply_live Apply.test_qa_record_numbers_its_moves_through_plan_move); a new caller must be read before it joins this list
         w = []
         for base in ("engine/bifrost", "tools"):
             for f in sorted(os.listdir(os.path.join(ROOT, base))):
                 if f.endswith(".py") and re.search(r"guard\.write\(", open(os.path.join(ROOT, base, f)).read()):
                     w.append(base + "/" + f)
-        self.assertEqual(w, ["engine/bifrost/gh_state_writer.py", "engine/bifrost/kv_intake.py", "engine/bifrost/kv_ledger.py", "engine/bifrost/live_gates.py", "engine/bifrost/merge_event.py", "engine/bifrost/qa_record.py", "engine/bifrost/read_record.py", "engine/bifrost/ready_fix_live.py", "tools/sweep_tick.py"])
+        self.assertEqual(w, ["engine/bifrost/gh_state_writer.py", "engine/bifrost/kv_intake.py", "engine/bifrost/kv_ledger.py", "engine/bifrost/live_gates.py", "engine/bifrost/merge_event.py", "engine/bifrost/qa_record.py", "engine/bifrost/read_record.py", "engine/bifrost/ready_fix_live.py", "tools/builder_assign_tick.py", "tools/sweep_tick.py"])
 
 
 if __name__ == "__main__":
