@@ -51,6 +51,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "engine/tower/daily_cut.py": "last cut and tag json",
     "tools/auto_stamp_tick.py": "tick state keyed by ticket",
     "tools/cut_run.py": "cut record, pending record and marker",
+    "tools/exit_facts.py": "the exit_tick facts file made from gh facts, the ready signal, the DoD lines and the mirror diff (a producer output for exit_tick, not row state)",
     "tools/exit_tick.py": "done pairs of ticket and head",
     "tools/feed_events.py": "tick state with refresh_pending, run log, seen events",
     "tools/gh_facts_collect.py": "one facts file per ticket",
