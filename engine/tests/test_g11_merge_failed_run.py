@@ -5,7 +5,9 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -165,6 +167,50 @@ class Guards(Base):
         self.refused(os.mkdir)
     def test_events_file_is_a_fifo(self):
         self.refused(os.mkfifo)
+    def test_events_file_is_a_symlink(self):
+        real = self.p("real.json")
+        open(real, "w").write("[]")
+        link = self.p("merge-failed-events.json")
+        os.symlink(real, link)
+        poll = FakePoll([ev("1")])
+        self.assertEqual(self.go(poll, kvl({"1": row4()})), 2)
+        self.assertTrue(any(x.startswith("NOT CHECKED: events file") for x in self.lines), self.lines)
+        self.assertEqual((poll.calls, self.ticks, os.readlink(link), open(real).read()), ([], [], real, "[]"))
+
+    def test_lock_is_a_fifo(self):
+        fifo = self.p("merge-failed.lock")
+        os.mkfifo(fifo)
+        poll = FakePoll([ev("1")])
+        res = []
+        t = threading.Thread(target=lambda: res.append(self.go(poll, kvl({"1": row4()}))), daemon=True)
+        t.start()
+        t.join(5)
+        if t.is_alive():
+            os.close(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK))
+            t.join(2)
+            self.fail("open of a FIFO lock hangs")
+        self.assertEqual(res, [2])
+        self.assertTrue(self.lines[0].startswith("NOT CHECKED: lock cannot be opened"), self.lines)
+        self.assertEqual((poll.calls, self.ticks), ([], []))
+
+    def test_write_error_is_not_checked(self):
+        poll = FakePoll([ev("1")])
+        with mock.patch("os.replace", side_effect=OSError(28, "No space left")):
+            self.assertEqual(self.go(poll, kvl({"1": row4()})), 2)
+        self.assertTrue(any(x.startswith("NOT CHECKED: events file cannot be written (OSError)") for x in self.lines), self.lines)
+        self.assertIn("not run clean", self.last())
+        self.assertEqual(self.ticks, [])
+
+    def test_unwritable_state_dir_with_lock_present(self):
+        if os.geteuid() == 0:
+            return
+        open(self.p("merge-failed.lock"), "w").close()
+        os.chmod(self.state, 0o500)
+        self.addCleanup(os.chmod, self.state, 0o700)
+        self.assertEqual(self.go(FakePoll([ev("1")]), kvl({"1": row4()})), 2)
+        self.assertTrue(any(x.startswith("NOT CHECKED: events file cannot be written (PermissionError)") for x in self.lines), self.lines)
+        self.assertIn("not run clean", self.last())
+
     def test_lock_cannot_be_opened(self):
         os.mkdir(self.p("merge-failed.lock"))
         poll = FakePoll([ev("1")])
