@@ -6,6 +6,8 @@ import io
 import json
 import os
 import re
+import signal
+import stat
 import sys
 import tempfile
 import unittest
@@ -39,8 +41,15 @@ class Fake:
         return self.answer
 
 
+def _alarm(signum, frame):
+    raise AssertionError("HANG: the run blocked on a file (FIFO?) for 5 s")
+
+
 class Base(unittest.TestCase):
     def setUp(self):
+        self._old = signal.signal(signal.SIGALRM, _alarm)      # a hang fails the test instead of hanging the run
+        signal.alarm(5)
+        self.addCleanup(lambda: (signal.alarm(0), signal.signal(signal.SIGALRM, self._old)))
         self._t = tempfile.TemporaryDirectory()
         self.addCleanup(self._t.cleanup)
         self.state = os.path.join(self._t.name, "state")
@@ -230,6 +239,149 @@ class Cron(Base):
         self.assertIn("--queue %s" % self.queue, self.lines[1])
         self.assertEqual(os.listdir(self.state), [])
         self.assertEqual(sorted(os.listdir(os.path.dirname(self.state))), ["queue.json", "state"])
+        self.assertIn("flock -n %s timeout -k 10 600 /x/py /x/co/tools/pickup_tick_run.py" % os.path.join(self.state, "pickup-tick.cron.lock"), self.lines[1])
+
+
+class Hardening(Base):
+    """a FIFO must not hang the run, a symlink is not followed, an odd file or a bad write is NOT CHECKED with exit 2 and a run line"""
+    def fifo(self, name):
+        p = self.path(name)
+        os.mkfifo(p)
+        return p
+
+    def link(self, name):
+        target = os.path.join(self._t.name, "target-" + name)
+        with open(target, "w") as f:
+            f.write("[]" if name.endswith(".json") else "")
+        os.symlink(target, self.path(name))
+        return target
+
+    def assert_not_checked(self, rc, fake, why=None):
+        self.assertEqual((rc, fake.calls), (2, []))
+        self.assertTrue(self.lines[0].startswith("NOT CHECKED: pickup_path did not run ("), self.lines)
+        if why:
+            self.assertIn(why, self.lines[0])
+        self.assertTrue(any(re.match(RUN_RE % ("dry", "-", "-", "-", 2), x) for x in self.lines), self.lines)
+
+    def test_a_fifo_as_the_queue_is_not_checked(self):
+        os.remove(self.queue)
+        os.mkfifo(self.queue)
+        rc, fake = self.run_tool()
+        self.assert_not_checked(rc, fake, "queue file")
+
+    def test_a_symlink_as_the_queue_is_not_checked(self):
+        target = os.path.join(self._t.name, "real.json")
+        os.rename(self.queue, target)
+        os.symlink(target, self.queue)
+        rc, fake = self.run_tool()
+        self.assert_not_checked(rc, fake, "queue file")
+
+    def test_a_fifo_as_the_lock_is_not_checked(self):
+        self.fifo("pickup-tick.lock")
+        rc, fake = self.run_tool()
+        self.assert_not_checked(rc, fake, "lock file")
+
+    def test_a_symlink_as_the_lock_is_not_checked(self):
+        self.link("pickup-tick.lock")
+        rc, fake = self.run_tool()
+        self.assert_not_checked(rc, fake, "lock file")
+
+    def test_a_fifo_as_the_log_is_not_written_and_not_read(self):
+        self.fifo("pickup-tick-runs.jsonl")
+        rc, fake = self.run_tool()
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(fake.calls), 1)
+        self.assertTrue(any(x.startswith("NOT CHECKED: run log ") and x.endswith(" not written") for x in self.lines), self.lines)
+        self.lines.clear()
+        rc, fake = self.run_tool(argv=["--apply"])
+        self.assert_not_checked_apply(rc, fake)
+
+    def test_a_symlink_as_the_log_is_not_written_and_not_read(self):
+        self.link("pickup-tick-runs.jsonl")
+        rc, fake = self.run_tool()
+        self.assertEqual(rc, 2)
+        self.assertTrue(any(x.startswith("NOT CHECKED: run log ") and x.endswith(" not written") for x in self.lines), self.lines)
+        with open(self.path("pickup-tick-runs.jsonl")) as f:
+            self.assertEqual(f.read(), "")      # the link target was not touched
+        self.lines.clear()
+        rc, fake = self.run_tool(argv=["--apply"])
+        self.assert_not_checked_apply(rc, fake)
+
+    def assert_not_checked_apply(self, rc, fake):
+        self.assertEqual((rc, fake.calls), (2, []))
+        self.assertTrue(self.lines[0].startswith("NOT CHECKED: pickup_path did not run (run log not readable"), self.lines)
+        self.assertTrue(any(re.match(RUN_RE % ("live", "-", "-", "-", 2), x) for x in self.lines), self.lines)
+
+    def test_a_fifo_or_symlink_as_the_stop_file_stops_the_run(self):
+        stop = self.fifo("pickup-tick.stop")
+        rc, fake = self.run_tool()
+        self.assertEqual((rc, fake.calls, self.lines[0]), (0, [], STOP_LINE % stop))
+        os.remove(stop)
+        os.symlink(os.path.join(self._t.name, "nothing"), stop)      # a broken link counts as present
+        self.lines.clear()
+        rc, fake = self.run_tool()
+        self.assertEqual((rc, fake.calls, self.lines[0]), (0, [], STOP_LINE % stop))
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores the folder mode")
+    def test_a_state_dir_that_is_not_writable_is_not_checked(self):
+        os.chmod(self.state, 0o555)
+        self.addCleanup(os.chmod, self.state, 0o755)
+        rc, fake = self.run_tool()
+        self.assert_not_checked(rc, fake, "lock file")
+
+    def test_a_log_with_bad_utf8_is_not_checked(self):
+        with open(self.path("pickup-tick-runs.jsonl"), "wb") as f:
+            f.write(b'{"mode": "dry", "rc": 0, "clean": true}\n\xff\xfe\n')
+        rc, fake = self.run_tool(argv=["--apply"])
+        self.assert_not_checked_apply(rc, fake)
+
+    def test_deep_json_in_the_output_is_not_checked(self):
+        rc, fake = self.run_tool(Fake((0, "{\"rows\": " + "[" * 200000)))
+        self.assertEqual(rc, 2)
+        self.assertTrue(any(ln.startswith("NOT CHECKED: pickup_path did not run (") for x in self.lines for ln in x.splitlines()), "no NOT CHECKED line")
+        self.assertRegex(self.lines[-1], RUN_RE % ("dry", "-", "-", "-", 2))
+        self.assertEqual((self.log()[-1]["rc"], self.log()[-1]["clean"]), (2, False))
+
+    def test_a_deep_queue_is_not_checked(self):
+        with open(self.queue, "w") as f:
+            f.write("[" * 200000)
+        rc, fake = self.run_tool()
+        self.assert_not_checked(rc, fake, "queue file")
+
+    def test_a_log_write_failure_is_not_swallowed(self):
+        os.mkdir(self.path("pickup-tick-runs.jsonl"))      # a folder where the log should be
+        rc, fake = self.run_tool()
+        self.assertEqual(rc, 2)
+        self.assertTrue(any(x.startswith("NOT CHECKED: run log ") and x.endswith(" not written") for x in self.lines), self.lines)
+        self.lines.clear()
+        os.rmdir(self.path("pickup-tick-runs.jsonl"))
+        open(self.path("pickup-tick.stop"), "w").close()
+        os.mkdir(self.path("pickup-tick-runs.jsonl"))
+        rc, fake = self.run_tool()      # the stopped line fails to write too
+        self.assertEqual(rc, 2)
+        self.assertTrue(any(x.startswith("NOT CHECKED: run log ") for x in self.lines), self.lines)
+
+    def test_the_log_read_is_capped_at_the_tail(self):
+        t = tool()
+        cap = t.LOG_READ_MAX
+        self.assertEqual(cap, 1048576)
+        good = (json.dumps(dry()) + "\n").encode()
+        bad = (json.dumps(dry(rc=1, clean=False)) + "\n").encode()
+        p = self.path("pickup-tick-runs.jsonl")
+        with open(p, "wb") as f:      # more than the cap of lines first, the last 3 clean, a cut inside a multi-byte char at the cap edge
+            f.write(bad * (cap // len(bad) + 10))
+            f.write("\u00e9".encode() * 3)
+            f.write(b"\n")
+            f.write(good * 3)
+        self.assertGreater(os.path.getsize(p), cap)
+        self.assertTrue(t.three_clean(p))
+        with open(p, "ab") as f:
+            f.write(bad)
+        self.assertFalse(t.three_clean(p))
+        with open(p, "wb") as f:      # the last 3 clean lines sit in front of the cap edge but the tail is all older clean lines + one bad: still read from the end
+            f.write(good * (cap // len(good) + 10))
+            f.write(bad)
+        self.assertFalse(t.three_clean(p))
 
 
 if __name__ == "__main__":

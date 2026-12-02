@@ -31,10 +31,12 @@ The live step needs the pickup words, relayed with their time, as `--quote`. Whi
 
 It prints a comment with `mkdir -p LOGS` (run it once by hand; the default is `STATE/logs`) and one crontab line at minute 25 of every hour:
 
-    25 * * * * flock -n STATE/pickup-tick.cron.lock PYTHON CHECKOUT/tools/pickup_tick_run.py --state-dir STATE --checkout CHECKOUT --quote WORDS ... >> LOGS/pickup-tick.out 2>&1
+    25 * * * * flock -n STATE/pickup-tick.cron.lock timeout -k 10 600 PYTHON CHECKOUT/tools/pickup_tick_run.py --state-dir STATE --checkout CHECKOUT --quote WORDS ... >> LOGS/pickup-tick.out 2>&1
 
 The printed line never carries `--apply`. Going live is typing `--apply` into the crontab line by a person, after the quote and the 3 clean dry runs exist. Read the log with `tail -n 5 STATE/pickup-tick-runs.jsonl`.
 
 ## NOT CHECKED
 
 Not run against the live KV or Dum-E. The tower crontab, its timezone and its python (the one that opens the KV) are not checked. Who feeds the queue and input files on the tower is not checked (another row). No heartbeat entry exists for this job (it needs an entry in `engine/bifrost/heartbeat.py`, another file).
+
+Files: the lock, the run log, the queue and the stop file are each checked with lstat; a link, a FIFO or a folder in their place is refused, never opened blocking and never followed (open with O_NONBLOCK and O_NOFOLLOW, then a regular-file check on the open file). A lock or queue that is refused, an unreadable or non-UTF-8 run log on `--apply`, output nested too deep to read: `NOT CHECKED: pickup_path did not run (<reason>)`, the run line, exit 2. A run log that cannot be written: `NOT CHECKED: run log <path> not written`, exit 2. The stop file counts as present when anything is at that path. The gate reads at most the last 1 MiB (`LOG_READ_MAX`) of the run log. The cron line starts the command with `timeout -k 10 600`.
