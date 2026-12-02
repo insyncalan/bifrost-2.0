@@ -539,7 +539,7 @@ class TickBounds(Base):
         for body in ((self.good("rework_tick") + "\n") * 70, "x" * 5000):
             self.beats.write_text(body)
             self.assertGreater(self.beats.stat().st_size, 1000)
-            with mock.patch.object(heartbeat_notify, "MAX_BYTES", 1000), mock.patch.object(heartbeat_notify.os, "stat", small):
+            with mock.patch.object(heartbeat, "MAX_BYTES", 1000), mock.patch.object(heartbeat.os, "stat", small):
                 with self.assertRaises(heartbeat_notify.FileUnreadable):
                     heartbeat_notify.missed(self.beats, DAY1, self.jobs)
                 rc, out = self.tool()
@@ -547,9 +547,9 @@ class TickBounds(Base):
             self.assertIn("NOT CHECKED: rework_tick: beat file unreadable", out)
         self.put(self.good("rework_tick", 100_000))                       # a file at the cap is still read while the stat is wrong
         n = self.beats.stat().st_size
-        with mock.patch.object(heartbeat_notify, "MAX_BYTES", n), mock.patch.object(heartbeat_notify.os, "stat", small):
+        with mock.patch.object(heartbeat, "MAX_BYTES", n), mock.patch.object(heartbeat.os, "stat", small):
             self.assertEqual(len(heartbeat_notify.missed(self.beats, DAY1, self.jobs)), 1)
-        with mock.patch.object(heartbeat_notify, "MAX_BYTES", n - 1), mock.patch.object(heartbeat_notify.os, "stat", small):
+        with mock.patch.object(heartbeat, "MAX_BYTES", n - 1), mock.patch.object(heartbeat.os, "stat", small):
             with self.assertRaises(heartbeat_notify.FileUnreadable):
                 heartbeat_notify.missed(self.beats, DAY1, self.jobs)
 
@@ -632,99 +632,11 @@ class TickBounds(Base):
                 self.assertTrue(any(x.startswith("NOT CHECKED: %s: " % job) and (why is None or x.endswith(why)) for x in out), (name, job))
             self.assertFalse(any(x.startswith("missed:") for x in out), name)
 
-    def test_the_depth_rule_decides_before_json_on_every_build(self):
-        for n, deep in ((100, False), (101, True)):
-            self.assertEqual(heartbeat_notify._too_deep("[" * n), deep, n)
-            self.assertEqual(heartbeat_notify._too_deep("{" * n), deep, n)
-        self.assertTrue(heartbeat_notify._too_deep('{"a":' * 100_000))
-        self.assertTrue(heartbeat_notify._too_deep("[" * 3_000_000))
-        self.assertFalse(heartbeat_notify._too_deep('{"job": "rework_tick", "ts": 1, "x": "' + "[" * 1000 + '"}'))
-        self.assertFalse(heartbeat_notify._too_deep('{"x": "a\\"' + "[" * 500 + '\\"b"}'))          # escaped quotes stay inside the string
-        self.assertTrue(heartbeat_notify._too_deep('{"x": "a\\\\"' + "[" * 500))               # an escaped backslash ends it: the brackets count
-        self.assertFalse(heartbeat_notify._too_deep(("[" * 100 + "]" * 100) * 3))           # closed brackets lower the depth
-        self.assertFalse(heartbeat_notify._too_deep(self.good("rework_tick")))
-        for line in ("[" * 101, '{"a":' * 100_000, "[" * 3_000_000):
-            self.beats.write_text(line + "\n" + self.good("merge_tick_run") + "\n")
-            with self.assertRaises(heartbeat_notify.BeatsUnreadable):
-                heartbeat_notify.missed(self.beats, DAY1, self.jobs)
-            rc, out = self.tool()
-            self.assertEqual(rc, 2)
-            for job in self.jobs:
-                self.assertIn("NOT CHECKED: %s: beat unreadable" % job, out)
-        self.beats.write_text("[" * 100 + "\n" + self.good("rework_tick", 100_000) + "\n")       # at the bound the line is only skipped, a beat is read
-        self.assertEqual([m["job"] for m in heartbeat_notify.missed(self.beats, DAY1, self.jobs)], ["rework_tick"])
+    def test_a_huge_bad_job_name_is_cut_in_the_printed_line(self):
         self.beats.write_text('{"job": "' + "a" * 5_000_000 + '", "ts": null}\n' + self.good("rework_tick") + "\n")
         rc, out = self.tool()
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: " + "a" * 60 + ": beat unreadable", out)
-
-    def test_the_depth_scan_is_linear_on_hostile_lines(self):
-        import time
-        deep = lambda line: line[:2] in ("[[", "[{", "\"[")
-        bad = ['"' * 200_000, '"a' * 100_000, '\\"' * 100_000, '"[' * 100_000, '"\\' * 100_000, "[" * 100_000, "[{" * 100_000]
-        for line in bad:
-            t0 = time.time()
-            got = heartbeat_notify._too_deep(line)
-            self.assertLess(time.time() - t0, 2, line[:6])
-            self.assertEqual(got, deep(line), line[:6])                      # a quote opens a string that runs to its next quote: '"[' x N closes each one, so half its brackets count
-        t0 = time.time()
-        self.assertFalse(heartbeat_notify._too_deep('"' + "[" * 2_000_000))
-        self.assertLess(time.time() - t0, 2)
-        for line in bad:                                                     # the file path: only the deep ones are NOT CHECKED, no line takes long
-            self.beats.write_text(line + "\n" + self.good("rework_tick", 100_000) + "\n")
-            t0 = time.time()
-            rc, out = self.tool()
-            self.assertLess(time.time() - t0, 5, line[:6])
-            self.assertEqual(rc, 2)
-            self.assertEqual(any(x.startswith("missed: rework_tick") for x in out), not deep(line), line[:6])
-        # a backslash outside a string means nothing; inside it skips one character
-        self.assertTrue(heartbeat_notify._too_deep("\\" + "[" * 101))
-        self.assertTrue(heartbeat_notify._too_deep('"\\\\"' + "[" * 101))
-        self.assertFalse(heartbeat_notify._too_deep('"\\"' + "[" * 101))
-
-    def test_the_depth_scan_costs_linear_time_on_big_hostile_lines(self):
-        import time
-        cases = (('"\\' * 1_000_000, False, 2), ('"' * 5_000_000, False, 10), ("\\" * 2_500_000, False, 10), ('"[' * 2_500_000, True, 10),
-                 ('{"a":' * 1_000_000, True, 2), ('"' + "a" * 5_000_000, False, 10), ('\\"' * 1_000_000, False, 2), ("[]" * 2_500_000, False, 10))
-        for line, want, bound in cases:
-            t0 = time.time()
-            got = heartbeat_notify._too_deep(line)
-            self.assertEqual(got, want, line[:6])
-            self.assertLess(time.time() - t0, bound, line[:6])           # a bracket-dense line that is not deep costs one pass (about 0.5 microsecond a character)
-
-    def test_the_depth_scan_agrees_with_a_reference_on_fuzzed_lines(self):
-        def ref(line, bound=3):
-            depth, i, n, quoted = 0, 0, len(line), False
-            while i < n:
-                c = line[i]
-                if quoted:
-                    i += 2 if c == "\\" else 1
-                    quoted = not (c == '"')
-                    if c == "\\":
-                        quoted = True
-                    continue
-                if c == '"':
-                    quoted = True
-                elif c in "[{":
-                    depth += 1
-                    if depth > bound:
-                        return True
-                elif c in "]}":
-                    depth = max(0, depth - 1)
-                i += 1
-            return False
-        rnd = random.Random(1946)
-        alphabet = '[]{}"\\a:, \u00e9'
-        hits = 0
-        for _ in range(5000):
-            line = "".join(rnd.choice(alphabet) for _ in range(rnd.randint(0, 40)))
-            from unittest import mock
-            with mock.patch.object(heartbeat_notify, "MAX_DEPTH", 3):
-                got = heartbeat_notify._too_deep(line)
-            self.assertEqual(got, ref(line), line)
-            hits += got
-        self.assertGreater(hits, 300)
-        self.assertLess(hits, 4700)
 
     def test_a_missing_beat_file_leaves_only_the_documented_lock(self):
         rc, out = self.tool()

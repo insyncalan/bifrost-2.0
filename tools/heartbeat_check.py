@@ -4,7 +4,7 @@
     python3 tools/heartbeat_check.py --file FILE [--live]
 
 Shadow first (plan O8): without --live the escalation is only PRINTED ("would escalate ..."), never sent. --live is refused until a real notifier is wired here: NOT CHECKED, no notifier seam exists in engine/bifrost yet.
-Exit 0 = nothing missing, 1 = a job is missing, 2 = NOT CHECKED (no heartbeat file given)."""
+Exit 0 = nothing missing, 1 = a job is missing, 2 = NOT CHECKED (no heartbeat file given, or a file that cannot be read or holds a bad beat)."""
 import argparse
 import os
 import sys
@@ -26,8 +26,12 @@ def main(argv=None, now=None, notify=None):
         print("heartbeat_check NOT CHECKED: --live has no notifier wired")
         return 2
     sent = notify or (lambda to, text: print("would escalate to %s: %s" % ("+".join(to), text)))
-    missing = heartbeat.check(a.file, int(now if now is not None else time.time()), heartbeat.JOBS, sent, record=bool(notify))
-    never = heartbeat.never_seen(a.file, heartbeat.JOBS)
+    try:
+        missing = heartbeat.check(a.file, int(now if now is not None else time.time()), heartbeat.JOBS, sent, record=bool(notify))
+        never = heartbeat.never_seen(a.file, heartbeat.JOBS)
+    except heartbeat.BeatsUnreadable:
+        print("heartbeat_check NOT CHECKED: heartbeat file unreadable")
+        return 2
     print("heartbeat_check missing=%d never_seen=%d%s" % (len(missing), len(never), " (" + ",".join(missing) + ")" if missing else ""))
     return 1 if missing else 0
 
