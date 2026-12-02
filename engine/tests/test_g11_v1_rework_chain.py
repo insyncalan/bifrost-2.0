@@ -46,7 +46,7 @@ class Producer(unittest.TestCase):
     def test_the_prs_file_is_written_atomically_one_entry_per_pr(self):
         with open(self.out, "w") as f:
             f.write("OLD")
-        rows = {"1": row(), "2": row(gh_state={"pr": 8, "head_sha": "c" * 40}), "3": row(sub_state="ready_to_merge")}
+        rows = {"1": row(), "2": row(gh_state={"pr": 8, "head_sha": "c" * 40}, read_record={"sha8": "c" * 8, "verdict": "APPROVE"}), "3": row(sub_state="ready_to_merge")}
         rc, lines = self.run_main(rows, {"1": EXTRA, "2": EXTRA})
         data = json.load(open(self.out))
         self.assertEqual((rc, sorted(data)), (0, ["1", "2"]))                        # one entry per PR at 4R, the row at 4 is no entry
