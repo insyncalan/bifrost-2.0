@@ -11,7 +11,7 @@ B = ["B1", "B2"]
 
 
 def rows(**kw):
-    out = {"1901": {"stage": 1, "owner": "Stark", "title": "t"}}
+    out = {"1901": {"stage": 1, "owner": "LeadA", "title": "t"}}
     out.update(kw)
     return out
 
@@ -57,7 +57,7 @@ class Live(unittest.TestCase):
         self.assertEqual(len(n.calls), 1)
         self.assertEqual(order, ["w", "n"])
         self.assertEqual((r["writes"], r["shadow"]), (1, False))
-        self.assertEqual(rs["1901"], {"stage": 1, "owner": "Stark", "title": "t"})     # the module never touches the row or `owner`
+        self.assertEqual(rs["1901"], {"stage": 1, "owner": "LeadA", "title": "t"})     # the module never touches the row or `owner`
         self.assertNotIn("owner", w.calls[0])
         self.assertIn("ticket 1901 assigned to builder B1", n.calls[0]["text"])
         self.assertIn("no session was started", n.calls[0]["text"])
