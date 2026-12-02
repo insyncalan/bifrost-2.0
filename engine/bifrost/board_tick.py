@@ -130,3 +130,12 @@ def send_orders(orders, status_field, options, client, max_orders):
         else:
             res["sent"] += 1
     return res
+
+
+def send_team_orders(con, now, client, item_ids, team_field, options, dry=False):
+    """The Team orders queued in the outbox file (board_extra.queue_team) go out through board_writer.send_pending: one send per key (a sent row is never sent again), a missing field id, option id or item id is a refused row with its reason.
+    -> {"sent": n, "failed": [text], "pending": n}."""
+    from . import board_writer
+    fields = {"team": team_field} if team_field is not None else {}
+    r = board_writer.send_pending(con, now, client, item_ids, fields, dry=dry, options=options)
+    return {"sent": r["sent"], "pending": r["pending"], "failed": ["NOT CHECKED: team order %s: %s" % (k, why) for k, why in r["errors"]]}
