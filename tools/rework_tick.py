@@ -9,8 +9,10 @@ A write that fails is NOT CHECKED and listed; the ticket is still 4R, so the nex
 Open jobs: --db: an outbox row of kind REWORK_JOB for the ticket (idem key REWORK_JOB:<ticket>:<head8>) whose payload has no closed_at (empty or absent) is an open job; a fail of that ticket goes to held (no second job).
   A closed job (closed_at set) does not hold: a new head makes a new job. An outbox that cannot be read, or a job payload that cannot be read, is NOT CHECKED, never 'no open job'. Nothing here sets closed_at.
   --kv: the row field rework_job {head, lead, opened_at, closed_at}; same rule as --db (one function): closed_at absent, None or "" = open; a non-empty string = closed; any other value (0, false, [], {}, a number) = that ticket NOT CHECKED. A rework_job that is not an object is NOT CHECKED too.
---kv (instead of --db; dry only): the tickets at 4R are the KV rows with sub_state 'rework' (kv_ledger.engine_view gives engine 4), read once from the live KV (kv_ledger.cli_open('rework_tick')); the rework facts still come from --prs.
-  A row with a `stopped` field or work == 'hold' is held (not chased); the KV holds no other work state. --kv with --db is REFUSED (exit 2); --kv with --apply: 'NOT CHECKED: --apply is not built for --kv' (exit 2: the PASS write 4R -> 4 would be a guarded KVLedger.move with a sub_state change, not built).
+--kv (instead of --db): the tickets at 4R are the KV rows with sub_state 'rework' (kv_ledger.engine_view gives engine 4), read once from the live KV (kv_ledger.cli_open('rework_tick')); the rework facts still come from --prs.
+  A row with a `stopped` field or work == 'hold' is held (not chased); the KV holds no other work state. --kv with --db is REFUSED (exit 2).
+  --kv --apply --outbox FILE: a PASS is ONE guarded KVLedger.move 4R -> 4 (sub_state ready_to_merge), then the MERGE_QUEUED request row; a fail writes the job row only (the ticket stays 4R). The rows are the same as on --db (outbox_writer) and go to FILE,
+  an outbox-only sqlite file (an open REWORK_JOB row in FILE holds a ticket like the row field rework_job); nothing is sent. --apply without --outbox writes nothing, exit 2. A move that is refused or fails, or a queue row that fails after its move, is NOT CHECKED (exit 2): after a failed move the ticket is still 4R and taken again next run.
   A key whose read failed, a stage outside 0..8 and a (stage, sub_state) pair outside the rules are NOT CHECKED (exit 2).
 Exit: 0 done (or nothing to do), 1 the ledger refused a write, 2 not checked: the input or ledger could not be read, a ticket had no facts, or a write failed (taken again next run).
 Cron (every 10 minutes, dry until the shadow check is read): */10 * * * * cd <repo> && python3 tools/rework_tick.py --db <ledger.sqlite> --prs <prs.json> >> <rework_tick.log> 2>&1"""
@@ -23,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import db, feed, kv_ledger, ledger, rework, rework_driver  # noqa: E402
+from bifrost import db, feed, kv_ledger, ledger, notifier, rework, rework_driver  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "rework_tick"
@@ -195,7 +197,8 @@ def run(path, prs, apply=False, now=None, submit=None):
     return rep
 
 
-NO_APPLY_KV = "NOT CHECKED: --apply is not built for --kv"
+NO_OUTBOX_KV = "NOT CHECKED: --apply with --kv needs --outbox (the file for the job and queue rows), nothing written"
+MOVE_CMD = "rework_tick --kv --apply"
 
 
 def kv_tickets(rows, prs):
@@ -214,8 +217,27 @@ def kv_tickets(rows, prs):
     return out, nc
 
 
-def run_kv(kvl, prs, now=None):
-    """I/O wrapper: the one read is kvl.rows(); dry only (nothing is written anywhere)."""
+def outbox_jobs(path, apply, tickets):
+    """(open tickets, {ticket: why unreadable}, connection or None) from the REWORK_JOB rows of the outbox-only file. Dry reads an existing file read-only and never makes one; apply opens (makes) it. A file that cannot be read makes every ticket NOT CHECKED."""
+    try:
+        if apply:
+            con = notifier.open_outbox(path)
+            return open_jobs_db(con) + (con,)
+        if not Path(path).exists():
+            return set(), {}, None
+        ro = sqlite3.connect("file:%s?mode=ro" % Path(path).resolve(), uri=True)
+        try:
+            return open_jobs_db(ro) + (None,)
+        finally:
+            ro.close()
+    except (sqlite3.Error, OSError) as e:
+        return set(), {t: "the outbox cannot be read (%s)" % type(e).__name__ for t in tickets}, None
+
+
+def run_kv(kvl, prs, now=None, apply=False, outbox=None):
+    """I/O wrapper: the one read is kvl.rows(). Dry (the default) writes nothing anywhere. apply (exactly True, with outbox): a PASS is one kvl.move 4R -> 4, then its queue row; a fail is its job row only."""
+    now = int(time.time()) if now is None else now
+    apply = apply is True and bool(outbox)
     refuse_flag(prs)
     rows = kvl.rows()
     tickets, nc = kv_tickets(rows, prs)
@@ -229,17 +251,43 @@ def run_kv(kvl, prs, now=None):
         return events[t]
 
     opened, bad = open_jobs_kv(rows)
-    rep = _drive(tickets, rework_of, opened, bad, live=False)
+    con = None
+    if outbox:
+        o2, b2, con = outbox_jobs(outbox, apply, list(tickets))
+        opened, bad = opened | o2, dict(bad, **b2)
+
+    def write(item):
+        t, head = item["ticket"], events[item["ticket"]]["head_sha"]
+        put = outbox_writer(con, now)
+        if not item["queue"]:
+            put(dict(item, head=head))                                  # a fail: the job row only, the ticket stays in 4R
+            return
+        got = kvl.move(t, "4", cmd=MOVE_CMD, reason="rework facts pass, head %s" % head[:8], apply=True, sub_state="ready_to_merge")
+        if not got["applied"]:
+            raise kv_ledger.NotChecked("the move 4R -> 4 wrote nothing")   # no move, no queue row
+        try:
+            put(dict(item, head=head))
+        except Exception as e:                                          # the move is done: the ticket is no longer at 4R
+            raise RuntimeError("the move 4R -> 4 was written but the queue row failed (%s)" % type(e).__name__)
+
+    try:
+        rep = _drive(tickets, rework_of, opened, bad, live=apply, write=write if apply else None)
+    finally:
+        if con is not None:
+            con.close()
+    for x in rep["not_checked"]:
+        if x["why"].startswith("the write failed"):
+            x["why"] = "NOT CHECKED: ticket %s: %s" % (x["ticket"], x["why"])
     rep["not_checked"] = [{"ticket": None, "why": x} for x in kvl.failed_lines() + nc] + rep["not_checked"]
     rep["refused"] = []
-    rep["applied"] = False
+    rep["applied"] = apply
     rep["open_jobs_source"] = OPEN_JOBS_SOURCE_KV
     return rep
 
 
 def main_kv(a):
-    if a.apply:
-        print(NO_APPLY_KV, file=sys.stderr)
+    if a.apply and not a.outbox:
+        print(NO_OUTBOX_KV, file=sys.stderr)
         return 2
     try:
         prs = json.loads(Path(a.prs).read_text())
@@ -250,8 +298,8 @@ def main_kv(a):
     if kvl is None:
         return 2
     try:
-        out = run_kv(kvl, prs)
-    except (ValueError, EngineError, rework_driver.DriverError, kv_ledger.NotChecked) as e:
+        out = run_kv(kvl, prs, apply=a.apply, outbox=a.outbox)
+    except (ValueError, EngineError, rework_driver.DriverError, kv_ledger.NotChecked, sqlite3.Error, OSError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
     finally:
@@ -263,7 +311,8 @@ def main_kv(a):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db")
-    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; dry only; tower python only")
+    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; --apply needs --outbox; tower python only")
+    ap.add_argument("--outbox", help="--kv --apply: the outbox-only file for the job and queue rows")
     ap.add_argument("--prs", required=True)
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
