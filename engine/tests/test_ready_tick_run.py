@@ -185,7 +185,7 @@ class Cron(Base):
         self.assertEqual(rc, 0)
         self.assertEqual(len(self.out), 2)
         self.assertIn("mkdir -p /lg", self.out[0])
-        self.assertEqual(self.out[1], "11 * * * * flock -n %s/ready-tick.cron.lock /py/python /co/tools/ready_tick_run.py --state-dir %s >> /lg/ready-tick.out 2>&1" % (self.sd, self.sd))
+        self.assertEqual(self.out[1], "*/5 * * * * flock -n %s/ready-tick.cron.lock /py/python /co/tools/ready_tick_run.py --state-dir %s >> /lg/ready-tick.out 2>&1" % (self.sd, self.sd))
         for ln in self.out:
             self.assertNotIn("--apply", ln)
         self.assertEqual((sorted(os.listdir(self.sd)), r.calls), (before, []))

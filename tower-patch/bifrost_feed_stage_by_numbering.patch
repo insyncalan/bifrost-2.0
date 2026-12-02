@@ -1,0 +1,106 @@
+Row 1980: the live feed shows the item stage and its name by the row's stage_numbering (a numbering-2 row at 5 or 6 is Merged or Released, not QA or Ready to Merge).
+Applies to the tower file bifrost_feed.py (base fixtures/bifrost_feed.live-697a154a.py) AFTER bifrost_feed_kv_live_gates.patch and bifrost_feed_engine_numbering.patch (it uses stage_numbering_of).
+Constant NEW_NUM_CUT = 1796230086 = step 5 apply start, 20:48:06 Dubai 02-12-2026 (source: Jarvis). A log move (bare stage numbers) of a row that is numbering 2 now holds NEW numbers only from that time on.
+Numbering 1 (stage_numbering absent or 1) is unchanged. Any other stage_numbering, or a stage outside 0..6 on numbering 2, is NOT CHECKED: the row is left out of the items and named in not_checked.
+Install on the tower is Jarvis's step. Run by hand: patch bifrost_feed.py < this file.
+--- a/bifrost_feed.py
++++ b/bifrost_feed.py
+@@ -372,6 +372,34 @@
+              (3, "QA", "PR open, CI and reads"), (4, "Ready to Merge/Rework", "Approved to merge, or sent back (sub_state Rework)"), (5, "Merged", "On main"), (6, "Released", "Released and tagged")]
+ KV_MAP = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 3, 6: 4, 7: 5, 8: 6}   # KV stage -> display stage by name; KV 3 4 5 -> QA and KV 6 -> Ready to Merge/Rework are PROVISIONAL
+ KV_PROV = {3: "KV 3 4 5 shown as QA", 4: "KV 3 4 5 shown as QA", 5: "KV 3 4 5 shown as QA", 6: "KV 6 shown as Ready to Merge/Rework"}
++NEW_NUM_CUT = 1796230086   # row 1980: step 5 apply start 20:48:06 Dubai 02-12 (source: Jarvis); a log event at or after it, for a row that is numbering 2 now, holds NEW stage numbers
++def disp(row):
++    """Row 1980: -> (display stage, provisional text or None) of a KV row; (None, None) = NOT CHECKED (never named by a guess). Numbering 1 (field absent or 1): KV_MAP and KV_PROV as before. Numbering 2: stage 0..6 is shown as itself (stage 4 with sub_state rework stays Ready to Merge/Rework). Any other numbering, or a stage outside the table: (None, None)."""
++    if not isinstance(row, dict): return None, None
++    s = row.get("stage"); n = stage_numbering_of(row)
++    if n == 1: return (KV_MAP[s], KV_PROV.get(s)) if isinstance(s, int) and s in KV_MAP else (None, None)
++    if n == 2 and isinstance(s, int) and not isinstance(s, bool) and 0 <= s <= 6: return s, None
++    return None, None
++def kv_basis(k, s, prov, n):
++    """Row 1980: the basis text of a KV item: numbering 1 exactly as before; numbering 2 names the engine stage (ledger stage 5 Merged)."""
++    if n == 2: return ("NATS KV ITEMS ledger stage %d %s" % (k, B2_STAGES[s][1]) if k == s else "NATS KV ITEMS ledger stage %d, shown as %d %s" % (k, s, B2_STAGES[s][1])) + " (stage_numbering 2)"
++    return "NATS KV ITEMS stage %d, shown as %d %s%s" % (k, s, B2_STAGES[s][1], (" (PROVISIONAL mapping: " + prov + ")") if prov else "")
++def log_disp(st, new):
++    """Row 1980: display stage of a bare log stage number: new numbers (shown as themselves, 0..6) or the KV_MAP; None when unknown."""
++    if new: return st if isinstance(st, int) and not isinstance(st, bool) and 0 <= st <= 6 else None
++    return KV_MAP.get(st)
++def log_moves_from(moves, rows):
++    """Row 1980 (pure): the log moves as display moves. A move of row R uses the NEW numbers only when its time t >= NEW_NUM_CUT and R is numbering 2 now (rows: {ticket: row}); else KV_MAP. A move inside one display stage is no move; a move whose to is unknown is left out."""
++    out = []
++    for m in moves:
++        r = rows.get(str(m["row"])); t = m.get("t")
++        if r is not None and stage_numbering_of(r) is None: continue      # a row not named by a guess (NOT CHECKED) has no moves either
++        new = stage_numbering_of(r) == 2 and isinstance(t, (int, float)) and t >= NEW_NUM_CUT
++        d_to = log_disp(m["to"], new); d_from = None if m["from"] is None else log_disp(m["from"], new)
++        if new and d_from is None and m["from"] is not None: d_from = KV_MAP.get(m["from"])      # a from outside 0..6 can only be an OLD number (the renumbering event itself: from 7, to 5)
++        if d_to is None or (d_from is not None and d_from == d_to): continue
++        out.append(dict(m, **{"from": d_from, "to": d_to}))
++    return out
+ async def _kv_bucket():
+     import nats; u, _, w = open(H + "/wo/nats.cred").read().strip().partition(":")   # read only: only keys/get/history are ever called
+     nc = await nats.connect(os.environ.get("NATS_URL", "nats://100.65.54.105:4222"), connect_timeout=5, max_reconnect_attempts=2, user=u, password=w)
+@@ -414,7 +442,7 @@
+     for k, v in raw.items():
+         if not str(k).isdigit(): continue
+         r = json.loads(v)
+-        if isinstance(r, dict) and isinstance(r.get("stage"), int) and r["stage"] in KV_MAP: out[str(k)] = r
++        if isinstance(r, dict) and isinstance(r.get("stage"), int): out[str(k)] = r      # row 1980: a row disp cannot name is kept here and listed as NOT CHECKED by the items loop
+     return out
+ def moves_from(rows, hists):
+     """Stage moves (pure) from the KV history of each key (last 10 revisions per key, each (value bytes, revision, created seconds or None)): from/to are display stages; the time is the entry created time, else NOT CHECKED."""
+@@ -422,8 +450,9 @@
+     for k, r in rows.items():
+         prev = None
+         for v, rev, t in hists.get(k, []):
+-            try: st = KV_MAP[json.loads(v)["stage"]]
++            try: st = disp(json.loads(v))[0]
+             except Exception: continue
++            if st is None: continue
+             pv, prev = prev, st
+             if pv is None or pv == st: continue
+             d = datetime.datetime.fromtimestamp(t, DUBAI).strftime("%Y-%m-%d %H:%M") if t else NC
+@@ -466,12 +495,14 @@
+ try:
+     _raw, _hist = fetch_rows(); _kr = rows_from(_raw)
+     _tpl = dict(feed["items"][0]) if feed["items"] else {}
+-    _items = []
++    _items = []; _ncrows = {}
+     for _t, _r in sorted(_kr.items(), key=lambda x: int(x[0])):
+-        _k = int(_r["stage"]); _s = KV_MAP[_k]; _since = _r.get("ts") if isinstance(_r.get("ts"), (int, float)) else None
++        _k = int(_r["stage"]); _s, _pv = disp(_r)
++        if _s is None: _ncrows[_t] = "row %s (stage %s, stage_numbering %s)" % (_t, _r.get("stage"), _r.get("stage_numbering", "absent")); continue
++        _since = _r.get("ts") if isinstance(_r.get("ts"), (int, float)) else None
+         _it = {k: (NC if isinstance(v, str) else None) for k, v in _tpl.items()}
+         _it.update(row=int(_t), title=_r.get("title") or "Issue #%s (title not in the ledger)" % _t, release=_r.get("release") or "2.0", board_release="2.0", owner=_r.get("owner") or NC, stage=_s, ledger_stage=_k,
+-                   basis="NATS KV ITEMS stage %d, shown as %d %s%s" % (_k, _s, B2_STAGES[_s][1], (" (PROVISIONAL mapping: " + KV_PROV[_k] + ")") if _k in KV_PROV else ""), board=None, mismatch=None, pr=_r.get("pr"), pr_state=None,
++                   basis=kv_basis(_k, _s, _pv, stage_numbering_of(_r)), board=None, mismatch=None, pr=_r.get("pr"), pr_state=None,
+                    gates={g: NC for g in ("lint", "ci_scan", "pointmap", "ci", "read", "merge", "argos", "donecheck", "tag")}, hist=[], blocked=({"why": "hold " + str(_r["hold"]), "since": _since} if _r.get("hold") else None),
+                    since=_since, since_src="KV ITEMS row ts" if _since else NC, since_dt=None, age_s=max(0, round(NOW - _since)) if _since else None, next=B2_STAGES[_s][2], s7=None, gh_not_read=False,
+                    url="https://github.com/insyncalan/clark-plan/issues/" + str(_t))
+@@ -496,7 +527,7 @@
+     except Exception as _e3:
+         feed["not_checked"] = list(feed.get("not_checked", [])) + ["stage moves (KV history read failed: %s)" % type(_e3).__name__]
+     if SE_MODE == "log":      # row 1879: the moves come from the event log; unreadable = the KV-history moves stay and the feed says so, never an empty list
+-        if SE_LOG_MOVES is not None: _mv = [dict(m, **{"from": None if m["from"] is None else KV_MAP.get(m["from"]), "to": KV_MAP[m["to"]]}) for m in SE_LOG_MOVES if m["to"] in KV_MAP and (m["from"] is None or KV_MAP.get(m["from"]) != KV_MAP[m["to"]])]      # the log holds KV stages; the board shows display stages (KV_MAP), and a move inside one display stage (KV 3 to 4) is no move, as in moves_from
++        if SE_LOG_MOVES is not None: _mv = log_moves_from(SE_LOG_MOVES, _kr)      # the log holds KV stages; the board shows display stages (KV_MAP), and a move inside one display stage (KV 3 to 4) is no move, as in moves_from
+     # release dropdown (29-11, Alan): the GitHub board Release values from the last board cache (keeper-state.json snap.project, no gh call); tickets not in the ledger carry stage -1 = "not in ledger"
+     _bc = {}; _bt = None
+     try:
+@@ -508,7 +539,7 @@
+     except Exception as _e4:
+         feed["not_checked"] = list(feed.get("not_checked", [])) + ["board Release list (cache unreadable: %s)" % type(_e4).__name__]
+     _bhm = (time.strftime("%H:%M", time.gmtime(_bt + 4 * 3600)) + " Dubai " + time.strftime("%d-%m", time.gmtime(_bt + 4 * 3600))) if isinstance(_bt, (int, float)) else "unknown time"
+-    _have = {i["row"] for i in _items}
++    _have = {i["row"] for i in _items} | {int(t) for t in _ncrows}
+     for _it in _items: _it["board_release"] = (_bc.get(str(_it["row"])) or {}).get("Release") or "Active Sprint"
+     for _t, _v in _bc.items():
+         if not _t.isdigit() or int(_t) in _have: continue
+@@ -531,6 +562,7 @@
+         feed["baseline"] = False; feed["not_checked"] = ["ci_scan, point-map, CI, READ, merge and Argos gates show only for an open PR with live gates under 30 minutes old; done-check and tag gates, and these gates on merged and released rows, are shown as not checked", "stage moves come from KV history, which holds the last 10 revisions per key; older moves are not shown; a move without an entry time shows NOT CHECKED", "stages 3 4 5 shown as QA and stage 6 as Ready to Merge/Rework are PROVISIONAL"]
+         feed["sources"] = {source_label(): {"age_s": 0, "ok": True, "rows": len(_have)}, "board Release cache (board-releases.json)": {"age_s": (round(NOW - _bt) if isinstance(_bt, (int, float)) else None), "ok": bool(_bc)}}
+         feed["counts"] = {B2_STAGES[n][1]: sum(1 for i in _items if i["stage"] == n) for n in range(7)}  # Wanda 30-11 (Alan): ALL ledger rows by stage, sums to ledger row count
++    if _ncrows: feed["not_checked"] = list(feed.get("not_checked", [])) + ["stage not checked, row left out (unknown stage_numbering or stage): " + ", ".join(_ncrows[t] for t in sorted(_ncrows, key=int))]   # row 1980 AP5
+ except Exception as _e:
+     feed["not_checked"] = list(feed.get("not_checked", [])) + ["Bifrost 2.0 ledger read failed: %s (page shows the old feed)" % str(_e)[:80]]
+ if SE_GATE and SE_GATE not in feed.get("not_checked", []): feed["not_checked"] = list(feed.get("not_checked", [])) + [SE_GATE]   # row 1879: log mode asked for and refused

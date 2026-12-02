@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Row 1884, piece d: the tower call site of the ready fixer. ONE sweep of ready_driver.drive over the tickets at engine stage 0-1, for the tower cron.
 
-    python3 tools/ready_fix_tick.py --kv [--state FILE] --requester ID (needed by --apply) [--outbox FILE] [--wait SECONDS] [--apply] [--json]      (tower python: ~/wo/venv/bin/python)
+    python3 tools/ready_fix_tick.py --kv [--state FILE] --requester ID (needed by --apply) [--outbox FILE] [--wait SECONDS] [--board-json FILE] [--status-field ID] [--options FILE] [--apply] [--json]      (tower python: ~/wo/venv/bin/python)
 
 Store: the live KV only. ITEMS (the ticket rows: stage, owner, ready_hash) and ISSUEBODY (Dum-E's copy of each issue: body and comments; the fixer's history.* and wrote.* keys) are opened through kv_ledger (open_live / open_issuebody; tower modules in env BIFROST_WO, default ~/wo). --kv is required; --db is REFUSED (exit 2, nothing opened).
 DRY is the default: live=False, nothing is written, nothing is sent to Dum-E or to anyone. The bodies are the ISSUEBODY copies as they are stored (no issue.get is asked); the report says what drive would do.
 --apply (needs --state and --requester, no default: the edits and messages go out under that id): live=True. Each ticket is read fresh as Dum-E `issue.get` (repo plan, target the ticket). The real consumer POPS `_data` from the reply and stores the issue in ISSUEBODY (key = ticket: body, comments, body_sha = sha1 of the body, fetched_at; NO request id), so the reply is read for its `rows[0]` (row, comments, body_sha[:12]) and the stored doc counts ONLY IF its body hashes to that body_sha, its comment count equals the reply's and its fetched_at is not before this request was sent: the strictest rule the store allows (a time window alone is never enough; an older copy never counts); a reply that carries `_data` (older Dum-E) is read directly; anything else = None = NOT CHECKED, nothing edited. The requester is --requester (also the --from of the wo.py sender). The fixer is ready_fix_live.Live with those handles, its call is
-ready_driver.drive(tickets, now, live=True, send=send, move=move, open_jobs=(), fix=live.fix). Live(notify=notify): the escalation note goes to each of notifier.ESCALATE_TO through notifier.escalate_ready_fix (con, sender, now bound in a closure, row 1884 AP7, PR 656). send(job) (kill switch off, or a ticket the fixer does not take) = the job to the owner of the row through bifrost.notifier.notify (outbox file --outbox) with the wo.py sender of engine/tower/daily_cut.alert_jarvis; move is NOT wired (raises: NOT CHECKED, the move is listed, not made).
+ready_driver.drive(tickets, now, live=True, send=send, move=move, open_jobs=(), fix=live.fix). Live(notify=notify): the escalation note goes to each of notifier.ESCALATE_TO through notifier.escalate_ready_fix (con, sender, now bound in a closure, row 1884 AP7, PR 656). send(job) (kill switch off, or a ticket the fixer does not take) = the job to the owner of the row through bifrost.notifier.notify (outbox file --outbox) with the wo.py sender of engine/tower/daily_cut.alert_jarvis; the move to Ready is ONE Dum-E project.field.set per ticket (row 1969): the card's Status = the option id of \"1 Ready for Build\"; needs --board-json, --status-field and --options (no hard-coded id), else the move is NOT CHECKED, listed, not made. Under --apply only; dry lists it.
 KILL SWITCH: ready_fix_live.live_enabled(): env BIFROST_READY_FIX_LIVE = 0 / off / false / no / stop turns the fix off (drive then only sends the one job to the owner as before). The summary line says fix=on|off.
 --state: json {"state": {ticket: store}} = Live.state, read before the sweep (missing = empty, unreadable = exit 2) and saved atomically after every --apply sweep, so the escalation stays once per body across runs.
 Board facts per ticket: lint verdict and REVIEW stamp come from the tower ticket_lint (gates/ticket_lint.py in BIFROST_WO: lint rules except L8 -> pass, review_status -> stamp); not importable = no verdict = drive says NOT CHECKED. The row's `owner` is the owner of the job (NOT CHECKED that it is the right one). stored_hash = the row's ready_hash.
@@ -21,7 +21,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import kv_ledger, notifier, poller, ready_driver, ready_fix_live, review_stamp  # noqa: E402
+from bifrost import board_writer, drift, kv_ledger, notifier, poller, ready_driver, ready_fix_live, review_stamp  # noqa: E402
+sys.path.insert(0, HERE)
+import board_apply  # noqa: E402
+import shadow_daily  # noqa: E402
 
 DRY_REQUESTER = "dry-run"      # the placeholder of a dry run: nothing is sent under it
 STORE_SLACK = 1      # fetched_at is whole seconds
@@ -30,6 +33,8 @@ REPO = "plan"
 GET_OP = "issue.get"
 STAGES = (0, 1)
 OK = ("done", "noop")
+MOVE_OP = "project.field.set"
+READY_STATUS = drift.STATUS["1"]      # "1 Ready for Build"
 
 
 class NotWired(RuntimeError):
@@ -38,6 +43,35 @@ class NotWired(RuntimeError):
 
 def not_wired_move(ticket):
     raise NotWired("NOT CHECKED: the move to Ready is not wired in this tool (%s)" % ticket)
+
+
+def make_move(dume, a, load_json=None):
+    """-> move(ticket) for ready_driver.drive: ONE Dum-E project.field.set (the board Status of the ticket's card = the "1 Ready for Build" option id), key = dume_key("ready-move", ticket) so a repeat is one request (Dum-E answers noop). The board items file (--board-json), the Status field id (--status-field) and the options file (--options, {"status": {text: option id}}) are read on the FIRST move only; any of them missing, a ticket with no card or no option id, or a reply that is not done / noop raises (drive lists it NOT CHECKED, never a counted move)."""
+    load = load_json or shadow_daily.load_json
+    cache = {}
+
+    def inputs():
+        if "v" not in cache:
+            if a.status_field is None or not a.board_json or not a.options:
+                raise NotWired("REFUSED: the move to Ready needs --status-field and --options (the option id of %r), as tools/board_tick.py; nothing sent, NOT CHECKED" % READY_STATUS)
+            items = load(a.board_json) if os.path.isfile(a.board_json) else None
+            opts = load(a.options) if os.path.isfile(a.options) else None
+            opt = opts.get("status", {}).get(READY_STATUS) if isinstance(opts, dict) and isinstance(opts.get("status"), dict) else None
+            if not isinstance(items, list) or not opt:
+                raise NotWired("NOT CHECKED: the move to Ready: the board items file or the option id of %r is not readable (nothing sent)" % READY_STATUS)
+            cache["v"] = (board_apply.item_ids(items), opt)
+        return cache["v"]
+
+    def move(ticket):
+        ids, opt = inputs()
+        item = ids.get(str(ticket))
+        if not board_writer.valid_item_id(item):
+            raise NotWired("NOT CHECKED: ticket %s has no card on the board items file (no move)" % ticket)
+        key = poller.dume_key("ready-move", ticket)
+        res = dume(MOVE_OP, REPO, "0", board_writer.payload(item, a.status_field, opt), a.requester, key, "ready fix: move to Ready", wait=a.wait)
+        if not isinstance(res, dict) or res.get("status") not in OK:
+            raise RuntimeError("Dum-E did not take the move (%s)" % (res.get("status") if isinstance(res, dict) else "no reply"))
+    return move
 
 
 def wo_dir():
@@ -228,7 +262,7 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
     notify = make_notify(a.outbox, sender, now)
     live = ready_fix_live.Live(dume, hist, items, BY, now, state=state, requester=a.requester, wait=a.wait, fresh_body=reader.fresh_body, notify=notify)
     live.ad = review_stamp.StampAdapters(dume, hist, items, BY, now, a.requester, a.wait, reader.fresh_body, notify=notify, doc_of=reader.doc, board_of=board_of)      # the restamp also writes the board REVIEW stamp (PM ruling 01-12)
-    rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=not_wired_move, open_jobs=(), fix=live.fix)
+    rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=make_move(dume, a), open_jobs=(), fix=live.fix)
     return rep, nc + more, live
 
 
@@ -260,6 +294,9 @@ def main(argv=None, out=print, opener=None, dume_loader=None, sender=None, now=N
     ap.add_argument("--state", help="json file of Live.state, kept between sweeps (needed by --apply)")
     ap.add_argument("--requester", help="the id the edits and messages go out under; REQUIRED by --apply, no default")
     ap.add_argument("--outbox", help="notifier outbox file (default: next to --state)")
+    ap.add_argument("--board-json", help="the project items list (Dum-E project.items.3); the move to Ready finds the card here (default: next to --state, items.json)")
+    ap.add_argument("--status-field", type=int, help="the board Status field id (none hard-coded); needed by the move")
+    ap.add_argument("--options", help='json {"status": {"1 Ready for Build": option id}} (default: next to --state, board-options.json)')
     ap.add_argument("--wait", type=int, default=90)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--json", action="store_true")
@@ -274,6 +311,9 @@ def main(argv=None, out=print, opener=None, dume_loader=None, sender=None, now=N
     if a.apply and not (a.requester and a.requester.strip()):
         ap.error("--apply needs --requester (no default)")
     a.requester = a.requester or DRY_REQUESTER
+    sd = os.path.dirname(os.path.abspath(a.state)) if a.state else None
+    a.board_json = a.board_json or (os.path.join(sd, "items.json") if sd else None)
+    a.options = a.options or (os.path.join(sd, "board-options.json") if sd else None)
     a.outbox = a.outbox or (a.state + ".outbox.db" if a.state else None)
     now = now or (lambda: int(time.time()))
     state, why = load_state(a.state)
@@ -352,4 +392,5 @@ def load_dume():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run_exit1_ok("ready_fix_tick", main, os.environ.get("BIFROST_HEARTBEATS")))
