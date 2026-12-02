@@ -148,13 +148,9 @@ class Events(Base):
 
 class Guards(Base):
     def test_tick_crash_is_not_checked(self):
-        def boom(argv, out=print):
-            raise RuntimeError("kv gone")
-        rc = tool().main(["--repo", REPO, "--state-dir", self.state], poll=FakePoll(), tick=boom, out=self.lines.append, now=STAMP)
-        self.assertEqual(rc, 2)
-        self.assertIn("NOT CHECKED: tick crashed (RuntimeError)", self.lines)
+        self.assertEqual(tool().main(["--repo", REPO, "--state-dir", self.state], poll=FakePoll(), tick=lambda argv, out=print: 1 // 0, out=self.lines.append, now=STAMP), 2)
+        self.assertIn("NOT CHECKED: tick crashed (ZeroDivisionError)", self.lines)
         self.assertIn("not run clean", self.last())
-
     def refused(self, make):
         make(self.p("merge-failed-events.json"))
         poll = FakePoll([ev("1")])
@@ -164,23 +160,16 @@ class Guards(Base):
         self.assertEqual(os.listdir(self.state), ["merge-failed-events.json"])
 
     def test_nested_json_events_file(self):
-        def make(path):
-            with open(path, "w") as f:
-                f.write("[" * 200000)
-        self.refused(make)
-
+        self.refused(lambda path: open(path, "w").write("[" * 200000))
     def test_events_file_is_a_directory(self):
         self.refused(os.mkdir)
-
     def test_events_file_is_a_fifo(self):
         self.refused(os.mkfifo)
-
     def test_lock_cannot_be_opened(self):
         os.mkdir(self.p("merge-failed.lock"))
         poll = FakePoll([ev("1")])
-        rc = self.go(poll, kvl({"1": row4()}))
-        self.assertNotEqual(rc, 0)
-        self.assertTrue(any(x.startswith(("REFUSED", "NOT CHECKED")) for x in self.lines), self.lines)
+        self.assertNotEqual(self.go(poll, kvl({"1": row4()})), 0)
+        self.assertTrue(self.lines[0].startswith("NOT CHECKED: lock"), self.lines)
         self.assertEqual((poll.calls, self.ticks), ([], []))
 
 

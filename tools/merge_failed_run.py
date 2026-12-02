@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """merge_failed_run: the one scheduled entry that turns a poll of the CODE repo into MERGE_FAILED events and runs tools/merge_failed_tick.py on them (G11 row 1923, after row 1888). It decides nothing itself.
-
     python3 tools/merge_failed_run.py --repo OWNER/NAME --state-dir DIR [--plan-repo OWNER/NAME] [--requester NAME]
     python3 tools/merge_failed_run.py --print-cron --repo OWNER/NAME --state-dir DIR [--python PATH] [--logs-dir DIR] [--repo-dir DIR]
-
-One run: (1) lock DIR/merge-failed.lock (held = one line, exit 0, nothing polled); (2) one poll through tools/poll_events.main with its OWN state file DIR/merge-failed-poll.json (never poll.json, so the merge tick keeps its events); only events named MERGE_FAILED are put into DIR/merge-failed-events.json (a json list, dedup on event_id, newest 500, atomic tmp + os.replace) at the moment they are printed; (3) tools/merge_failed_tick.py --kv --events DIR/merge-failed-events.json, plus --apply ONLY when the file DIR/merge-failed.apply exists (remove the file = dry again); (4) one run line:
+One run: (1) lock DIR/merge-failed.lock; (2) one poll with its OWN state file DIR/merge-failed-poll.json (never poll.json); only events named MERGE_FAILED are put into DIR/merge-failed-events.json (json list, dedup on event_id, newest 500, atomic write); (3) tools/merge_failed_tick.py --kv --events DIR/merge-failed-events.json, plus --apply ONLY when the file DIR/merge-failed.apply exists (remove the file = dry again); (4) one run line:
     merge-failed-run <ts Dubai> poll=<status> events=<n> mode=<dry|apply> exit=<code>[ not run clean]
-"not run clean" ends the line of every run whose exit is not 0. An events file that exists and is not a json list is never overwritten: NOT CHECKED, nothing polled, exit 2. An event with no ticket stays NOT CHECKED in the tick (exit 2); this tool builds no PR-to-row map. A failed poll is NOT CHECKED, the tick still runs on the events already kept.
---print-cron only PRINTS a comment with `mkdir -p LOGS` and one crontab line (every 10 minutes, flock -n, explicit python, log redirect); it installs nothing. The line never carries --apply.
-Exit 0 = ok or lock held, 1 = REFUSED before anything ran (bad arguments, --state-dir not a folder), 2 = anything NOT CHECKED.
-LIMIT: not run against the live KV, the live poll or a real crontab (NOT CHECKED); the tower python and timezone are NOT CHECKED."""
+"not run clean" ends the line of every run whose exit is not 0. An events file that exists and is not a readable json list in a regular file is never overwritten: NOT CHECKED, nothing polled, exit 2. An event with no ticket stays NOT CHECKED in the tick (exit 2).
+--print-cron only PRINTS a `mkdir -p LOGS` comment and one crontab line (every 10 minutes, flock -n, timeout -k 10 600, explicit python, log redirect); it installs nothing. The line never carries --apply.
+Exit 0 = ok or lock held, 1 = REFUSED (before anything ran, or a refused tick write), 2 = anything NOT CHECKED.
+LIMIT: never run against the live KV, poll or a real crontab (NOT CHECKED)."""
 import argparse
 import datetime
 import fcntl
 import json
 import os
 import shlex
+import stat
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,6 +25,7 @@ import poll_events  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 KEEP = 500
+TIMEOUT = 600
 
 
 def atomic_write(path, data):
@@ -41,8 +41,10 @@ def _key(e):
 
 def load_events(path):
     """-> the list, [] when the file is not there yet; raises ValueError / OSError when it is there and not a readable json list (never overwritten then)."""
-    if not os.path.isfile(path):
+    if not os.path.lexists(path):
         return []
+    if not stat.S_ISREG(os.stat(path).st_mode):
+        raise ValueError("not a regular file")
     with open(path) as f:
         v = json.load(f)
     if not isinstance(v, list):
@@ -64,7 +66,7 @@ def add_event(pending, ev):
 def cron_lines(a):
     logs = a.logs_dir or os.path.join(a.state_dir, "logs")
     tool = os.path.join(a.repo_dir or os.path.dirname(HERE), "tools", "merge_failed_run.py")
-    cmd = "%s %s --repo %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.repo), shlex.quote(a.state_dir))
+    cmd = "timeout -k 10 %d %s %s --repo %s --state-dir %s" % (TIMEOUT, shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.repo), shlex.quote(a.state_dir))
     line = "*/10 * * * * flock -n %s %s >> %s 2>&1" % (shlex.quote(os.path.join(a.state_dir, "merge-failed.cron.lock")), cmd, shlex.quote(os.path.join(logs, "merge-failed-tick.out")))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs), line]
 
@@ -74,12 +76,11 @@ def main(argv=None, poll=None, tick=None, out=print, now=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--repo", required=True, help="the repo whose events are polled")
     ap.add_argument("--state-dir", required=True)
-    ap.add_argument("--plan-repo")
     ap.add_argument("--requester", default="poller")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--python", default="python3")
-    ap.add_argument("--logs-dir")
-    ap.add_argument("--repo-dir")
+    for opt in ("--plan-repo", "--logs-dir", "--repo-dir"):
+        ap.add_argument(opt)
     try:
         a = ap.parse_args(argv)
     except SystemExit:
@@ -92,7 +93,11 @@ def main(argv=None, poll=None, tick=None, out=print, now=None):
     if not os.path.isdir(sd):
         out("REFUSED: --state-dir %s is not a folder" % sd)
         return 1
-    lock = open(os.path.join(sd, "merge-failed.lock"), "a")
+    try:
+        lock = open(os.path.join(sd, "merge-failed.lock"), "a")
+    except OSError as e:
+        out("NOT CHECKED: lock cannot be opened (%s): nothing ran" % type(e).__name__)
+        return 2
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -116,7 +121,7 @@ def _run(a, poll, tick, out, now):
         return rc
     try:
         pending = load_events(ev_p)
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError, MemoryError) as e:
         out("NOT CHECKED: events file %s: %s (not overwritten, nothing polled, nothing written)" % (ev_p, e))
         return line("-", "-", 2)
     status = {"v": "not_checked"}
@@ -145,7 +150,11 @@ def _run(a, poll, tick, out, now):
     if not os.path.isfile(ev_p):
         atomic_write(ev_p, pending)
     targv = ["--kv", "--events", ev_p] + (["--apply"] if mode == "apply" else [])
-    trc = tick(targv, out=out)
+    try:
+        trc = tick(targv, out=out)
+    except Exception as e:      # noqa: BLE001
+        out("NOT CHECKED: tick crashed (%s)" % type(e).__name__)
+        trc = 2
     if trc != 0:
         rc = 2 if trc != 1 else max(rc, 1)
     return line(status["v"], len(pending), rc)
