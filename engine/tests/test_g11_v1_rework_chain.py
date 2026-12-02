@@ -47,7 +47,7 @@ class Producer(unittest.TestCase):
         with open(self.out, "w") as f:
             f.write("OLD")
         rows = {"1": row(), "2": row(gh_state={"pr": 8, "head_sha": "c" * 40}, read_record={"sha8": "c" * 8, "verdict": "APPROVE"}), "3": row(sub_state="ready_to_merge")}
-        rc, lines = self.run_main(rows, {"1": EXTRA, "2": EXTRA})
+        rc, lines = self.run_main(rows, {"1": EXTRA, "2": dict(EXTRA, proofs={k: "c" * 40 for k in GOOD})})
         data = json.load(open(self.out))
         self.assertEqual((rc, sorted(data)), (0, ["1", "2"]))                        # one entry per PR at 4R, the row at 4 is no entry
         self.assertEqual(data["1"], dict(EXTRA, lead="lead-a", failed_head=OLD, fixed_head=FIXED, read_head=FIXED))
