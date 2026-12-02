@@ -28,8 +28,8 @@ WRITER = dict(
     **{n: "engine" for n in ("READY_CHECK_PASSED", "PICKUP_REQUESTED", "BUILD_ENTRY_CHECKED", "BRANCH_CREATED", "BUILD_ROUND_LIMIT_HIT", "BUILD_STOPPED", "BUILD_EXIT_CHECKED",
                              "QA_FAILED", "QA_PASSED", "QA_TIMEOUT", "QA_CHECK_RESULT", "MERGED_EXTERNAL", "REWORK_SUBMITTED", "FEATURE_CHANGE_NEEDED")},
     **{n: "human" for n in ("DECISION_RECORDED", "HOLD_SET", "HOLD_RELEASED", "MAC_CHECK_FAILED", "READY_CHECK_FAILED", "MERGE_DONE_CHECK_FAILED")})      # the two failed verdicts are a person's NOT-COMPLETE comment, recorded by hand (Jarvis 02-12 15:14)
-# Row 1795, strict AP1: an "engine" type names the file that builds it. UNBUILT = automatic types (a counter, a clock) with NO writer yet: they are listed, not passed.
-UNBUILT = frozenset(("BUILD_ROUND_LIMIT_HIT", "QA_TIMEOUT"))
+# Row 1795, strict AP1: an "engine" type names the file that builds it. WRITER_ROW = machine events (a counter, a clock) with NO writer yet, each pointing at the row that builds it: listed, not passed.
+WRITER_ROW = {"BUILD_ROUND_LIMIT_HIT": "to be filed", "QA_TIMEOUT": "to be filed"}      # machine events with no writer yet: ONE writer row is filed for both (PM ruling 02-12 15:15); the number goes here when it is filed
 ENGINE_WRITERS = {
     "BRANCH_CREATED": "tools/pickup_path.py", "BUILD_ENTRY_CHECKED": "engine/bifrost/entry_check.py", "BUILD_EXIT_CHECKED": "engine/bifrost/exit_check.py",
     "BUILD_STOPPED": "engine/bifrost/red_marker.py", "FEATURE_CHANGE_NEEDED": "engine/bifrost/rework.py", "MERGED_EXTERNAL": "engine/bifrost/merge_event.py",

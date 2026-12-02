@@ -17,7 +17,7 @@ def quoted(text, name):
 
 class Writers(unittest.TestCase):
     def engine_types(self):
-        return sorted(n for n, w in feed.WRITER.items() if w == "engine" and n not in feed.UNBUILT)
+        return sorted(n for n, w in feed.WRITER.items() if w == "engine" and n not in feed.WRITER_ROW)
 
     def test_every_engine_type_names_a_writer_file_that_builds_it(self):
         named = getattr(feed, "ENGINE_WRITERS", None)
@@ -29,9 +29,9 @@ class Writers(unittest.TestCase):
             self.assertNotEqual(p, Path(feed.__file__).resolve(), etype)          # feed.py only lists the type: it is no writer
             self.assertTrue(quoted(p.read_text(), etype), "%s: %s does not hold the name" % (etype, rel))
 
-    def test_the_unbuilt_types_are_engine_types_with_no_file_that_builds_them(self):
-        self.assertEqual(sorted(feed.UNBUILT), ["BUILD_ROUND_LIMIT_HIT", "QA_TIMEOUT"])
-        for etype in sorted(feed.UNBUILT):
+    def test_the_types_waiting_for_a_writer_row_have_no_file_that_builds_them(self):
+        self.assertEqual(sorted(feed.WRITER_ROW), ["BUILD_ROUND_LIMIT_HIT", "QA_TIMEOUT"])
+        for etype in sorted(feed.WRITER_ROW):
             self.assertEqual(feed.WRITER.get(etype), "engine", etype)          # automatic, so never human
             self.assertNotIn(etype, feed.ENGINE_WRITERS)                       # and no writer is claimed
             for rel in ("engine/bifrost", "tools", "engine/tower"):
