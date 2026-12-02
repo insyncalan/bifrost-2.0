@@ -1,5 +1,5 @@
 """Row 1977 (V1 gap P-jobs-c3, part without intervals): sweep_tick, board_tick, ready_fix_tick and auto_stamp_tick write ONE heartbeat per run (result ok or fail only).
-The JOBS entries (AP3) carry the intervals ruled by Wanda (WO-M41811): sweep 600, board 3600 at minute 11, ready_fix 300, auto_stamp 600.
+The JOBS entries (AP3) carry the intervals ruled by Wanda (WO-M41811): sweep 3600 at minute 17 (Romanoff WO-M42020: the repo cron is 17 * * * *), board 3600 at minute 11, ready_fix 300, auto_stamp 600.
 Nothing here writes the live KV, the live ledger or GitHub: the tools run only with --help (ok) or a bad flag (exit 2, fail), in a temp folder."""
 import json
 import os
@@ -17,7 +17,7 @@ TOOLS = ROOT / "tools"
 HONESTY = TOOLS / "honesty_check.py"
 FOUR = ("sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick")
 RULED = {
-    "sweep_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
+    "sweep_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 17"),
     "board_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 11"),
     "ready_fix_tick": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
     "auto_stamp_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
