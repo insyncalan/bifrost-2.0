@@ -5,7 +5,9 @@ import fcntl
 import io
 import json
 import os
+import signal
 import sqlite3
+import stat
 import sys
 import tempfile
 import unittest
@@ -306,19 +308,378 @@ class Cron(unittest.TestCase):
         out = []
         for extra in ([], ["--python", "/usr/bin/python3", "--checkout", "/srv/b", "--logs-dir", "/srv/l"]):
             out.clear()
-            before = set(os.listdir(tempfile.gettempdir()))
-            rc = exit_tick_run.main(["--print-cron", "--state-dir", "/nonexistent-state"] + extra, out=out.append)
+            with mock.patch("os.open") as o_open, mock.patch("os.mkdir") as o_mkdir, mock.patch("os.makedirs") as o_mk, mock.patch("builtins.open") as b_open, \
+                    mock.patch("subprocess.run") as sub, mock.patch("subprocess.Popen") as pop, mock.patch("os.system") as osys:
+                rc = exit_tick_run.main(["--print-cron", "--state-dir", "/nonexistent-state"] + extra, out=out.append)
+            for m in (o_open, o_mkdir, o_mk, b_open, sub, pop, osys):                              # installs and writes nothing: no file opened, no folder made, no process
+                self.assertEqual(m.mock_calls, [])
             self.assertEqual(rc, 0)
             self.assertEqual(len(out), 2)
             self.assertTrue(out[0].startswith("# once, by hand"))
+            self.assertIn("* * * * timeout -k 10 600 flock -n ", out[1])           # a hung run is killed: SIGTERM at 600 s, SIGKILL 10 s later
             self.assertIn("flock -n", out[1])
             self.assertIn("exit_tick_run.py", out[1])
             self.assertEqual("\n".join(out).count("--apply"), 0)                                 # never live
-            self.assertEqual(set(os.listdir(tempfile.gettempdir())), before)                     # installs and writes nothing
         self.assertFalse(os.path.exists("/nonexistent-state"))
         out.clear()
         self.assertEqual(exit_tick_run.main(["--print-cron", "--apply", "--state-dir", "/x"], out=out.append), 2)   # --print-cron never takes --apply
         self.assertEqual(out, ["REFUSED: --print-cron never takes --apply"])
+
+
+class Guard(unittest.TestCase):
+    """a hang fails the test (SIGALRM after 10 s) instead of hanging the suite"""
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.sd = d.name
+        self.out = []
+        old = signal.signal(signal.SIGALRM, self._hung)
+        signal.alarm(10)
+        self.addCleanup(lambda: (signal.alarm(0), signal.signal(signal.SIGALRM, old)))
+
+    @staticmethod
+    def _hung(*_):
+        raise AssertionError("HANG: a file open or read blocked")
+
+    def p(self, n):
+        return os.path.join(self.sd, n)
+
+    def hostile(self, kind, name, content="{}"):
+        """put a hostile thing at self.p(name): fifo | symlink (to a good file) | dir | deep (nested json) | utf8 (bad bytes) | big"""
+        path = self.p(name)
+        if kind == "fifo":
+            os.mkfifo(path)
+        elif kind == "symlink":
+            Path(self.p("target-" + name)).write_text(content)
+            os.symlink(self.p("target-" + name), path)
+        elif kind == "dir":
+            os.mkdir(path)
+        elif kind == "deep":
+            Path(path).write_text("[" * 200000 + "]" * 200000)
+        elif kind == "utf8":
+            Path(path).write_bytes(b'{"a": "\xff\xfe"}')
+        return path
+
+
+HOSTILE = ("fifo", "symlink", "dir")
+
+
+class ToolHostile(Guard):
+    def run_tool(self, tickets=None, facts=None, done=None, extra=(), writer=None):
+        signal.alarm(10)                                          # each run gets its own 10 s
+        for n, v in (("tickets.json", {"1926": tk()} if tickets is None else tickets), ("facts.json", {"1926": good()} if facts is None else facts), ("done.json", [] if done is None else done)):
+            if not os.path.lexists(self.p(n)):
+                Path(self.p(n)).write_text(json.dumps(v))
+        rc = exit_tick.main(["--tickets", self.p("tickets.json"), "--facts", self.p("facts.json"), "--done", self.p("done.json")] + list(extra), out=self.out.append, writer=writer)
+        return rc
+
+    def not_checked(self, rc):
+        self.assertEqual(rc, 2, self.out)
+        self.assertTrue(any(x.startswith("NOT CHECKED: ") for x in self.out), self.out)
+        self.assertTrue(self.out[-1].startswith("exit_tick tickets="), self.out)
+
+    def test_input_files_that_are_not_regular_files(self):
+        # --tickets, --facts, --done each as a FIFO, a symlink or a folder: refused, exit 2, NOT CHECKED, the summary line; nothing hangs, nothing is driven
+        for name in ("tickets.json", "facts.json", "done.json"):
+            for kind in HOSTILE:
+                with self.subTest(file=name, kind=kind):
+                    self.out.clear()
+                    for f in os.listdir(self.sd):
+                        fp = self.p(f)
+                        (os.rmdir if os.path.isdir(fp) and not os.path.islink(fp) else os.remove)(fp)
+                    self.hostile(kind, name)
+                    w = Writer()
+                    rc = self.run_tool(extra=["--apply"], writer=w)
+                    self.not_checked(rc)
+                    self.assertEqual(w.items, [])
+                    self.assertFalse(any(x.startswith("written:") for x in self.out))
+                    self.assertEqual(self.out[-1], exit_tick.NO_COUNTS if name != "facts.json" else "exit_tick tickets=1 checked=0 jobs=0 written=0 not_checked=1")
+
+    def test_a_done_file_that_is_not_there_is_empty(self):
+        self.assertEqual(self.run_tool(), 0)
+        os.remove(self.p("done.json"))
+        self.assertEqual(exit_tick.main(["--tickets", self.p("tickets.json"), "--facts", self.p("facts.json"), "--done", self.p("done.json")], out=self.out.append), 0)
+
+    def test_nested_json_is_not_checked_not_a_traceback(self):
+        for name in ("tickets.json", "facts.json", "done.json"):
+            with self.subTest(file=name):
+                self.out.clear()
+                self.hostile("deep", name)
+                self.not_checked(self.run_tool())
+                os.remove(self.p(name))
+
+    def test_bad_utf8_and_oversize_inputs(self):
+        for name in ("tickets.json", "facts.json", "done.json"):
+            with self.subTest(file=name):
+                self.out.clear()
+                self.hostile("utf8", name)
+                self.not_checked(self.run_tool())
+                os.remove(self.p(name))
+        self.out.clear()
+        with open(self.p("facts.json"), "wb") as f:
+            f.truncate(exit_tick.MAX_INPUT + 1)                      # sparse file, 1 byte over the cap
+        self.not_checked(self.run_tool())
+        self.assertTrue(any("too big" in x for x in self.out), self.out)
+
+    def test_an_unexpected_crash_is_not_checked_not_a_traceback(self):
+        with mock.patch.object(exit_tick, "drive", side_effect=RuntimeError("boom")):
+            rc = self.run_tool()
+        self.not_checked(rc)
+        self.assertEqual(self.out[-1], exit_tick.NO_COUNTS)
+
+    def test_the_done_file_write_never_follows_a_symlink_or_blocks(self):
+        victim = self.p("victim")
+        Path(victim).write_text("keep")
+        os.symlink(victim, self.p("done.json.tmp"))                # a planted temp name
+        self.assertEqual(self.run_tool(extra=["--apply"], writer=Writer()), 0, self.out)
+        self.assertEqual(Path(victim).read_text(), "keep")         # not written through
+        self.assertEqual(json.loads(Path(self.p("done.json")).read_text()), [["1926", H1]])
+        Path(self.p("done.json")).write_text("[]")
+        os.mkfifo(self.p("done.json.tmp"))                         # a FIFO in the temp name must not hang the open
+        self.out.clear()
+        self.assertEqual(self.run_tool(extra=["--apply"], writer=Writer()), 0, self.out)
+        self.assertEqual(json.loads(Path(self.p("done.json")).read_text()), [["1926", H1]])
+
+    def test_one_bad_ticket_does_not_skip_the_others(self):
+        # Hawkeye's probes: named_tests [1,[2]], tests_in_change 5, ready_for_qa 'x' / 5 / [1] made the driver raise and the whole run died
+        for label, mk in (("named_tests", lambda t: dict(good(t), named_tests=[1, [2]])), ("tests_in_change", lambda t: dict(good(t), tests_in_change=5)),
+                          ("rfq str", lambda t: dict(good(t), ready_for_qa="x")), ("rfq int", lambda t: dict(good(t), ready_for_qa=5)), ("rfq list", lambda t: dict(good(t), ready_for_qa=[1]))):
+            with self.subTest(label):
+                self.out.clear()
+                rc = self.run_tool(tickets={"1": tk(), "2": tk()}, facts={"1": mk("1"), "2": good("2")})
+                self.assertEqual(rc, 2, self.out)
+                self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1: ") for x in self.out), self.out)
+                self.assertTrue(any("ticket 2 BUILD_EXIT_CHECKED pass" in x for x in self.out), self.out)         # the good ticket still ran
+                self.assertEqual(self.out[-1], "exit_tick tickets=2 checked=1 jobs=0 written=0 not_checked=1")
+                for f in os.listdir(self.sd):
+                    os.remove(self.p(f))
+
+    def test_a_lone_surrogate_or_a_control_char_prints_safely(self):
+        for key in ("\ud800x", "a\nexit_tick tickets=9 checked=9 jobs=9 written=9 not_checked=9"):
+            with self.subTest(key=key):
+                self.out.clear()
+                rc = self.run_tool(tickets={key: tk()}, facts={})
+                self.assertEqual(rc, 2, self.out)
+                for line in self.out:
+                    line.encode("utf-8")                                      # every printed line can be written as UTF-8
+                    self.assertNotIn("\n", line)
+                self.assertEqual(self.out[-1], "exit_tick tickets=1 checked=0 jobs=0 written=0 not_checked=1")
+                self.assertEqual([x for x in self.out if x.startswith("exit_tick ")], [self.out[-1]])
+                for f in os.listdir(self.sd):
+                    os.remove(self.p(f))
+        buf = io.StringIO()
+        enc = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        Path(self.p("tickets.json")).write_text(json.dumps({"\ud800x": tk()}))
+        Path(self.p("facts.json")).write_text("{}")
+        with mock.patch("sys.stdout", enc):                                 # the real print, to a strict UTF-8 stream
+            rc = exit_tick.main(["--tickets", self.p("tickets.json"), "--facts", self.p("facts.json")])
+        self.assertEqual(rc, 2)
+
+    def test_a_done_path_that_exists_but_is_not_a_regular_file_is_not_checked(self):
+        # only a MISSING path is empty; a folder, a FIFO, a dangling symlink and /dev/null are NOT CHECKED, exit 2, nothing driven or written
+        def mk_dir(p): os.mkdir(p)
+        def mk_fifo(p): os.mkfifo(p)
+        def mk_dangling(p): os.symlink(self.p("nowhere"), p)
+        for label, make, path in (("dir", mk_dir, None), ("fifo", mk_fifo, None), ("dangling", mk_dangling, None), ("devnull", None, "/dev/null")):
+            with self.subTest(label):
+                self.out.clear()
+                for f in os.listdir(self.sd):
+                    fp = self.p(f)
+                    (os.rmdir if os.path.isdir(fp) and not os.path.islink(fp) else os.remove)(fp)
+                Path(self.p("tickets.json")).write_text(json.dumps({"1926": tk()}))
+                Path(self.p("facts.json")).write_text(json.dumps({"1926": good()}))
+                done = path or self.p("done.json")
+                if make:
+                    make(done)
+                w = Writer()
+                for extra in ([], ["--apply"]):
+                    self.out.clear()
+                    rc = exit_tick.main(["--tickets", self.p("tickets.json"), "--facts", self.p("facts.json"), "--done", done] + extra, out=self.out.append, writer=w)
+                    self.assertEqual(rc, 2, self.out)
+                    self.assertTrue(any(x.startswith("NOT CHECKED: tickets or done file not read") for x in self.out), self.out)
+                    self.assertEqual(self.out[-1], exit_tick.NO_COUNTS)
+                self.assertEqual(w.items, [])                                     # no double write
+
+    def test_a_state_dir_that_is_read_only_is_not_checked(self):
+        if os.geteuid() == 0:
+            self.skipTest("root ignores chmod")
+        self.run_tool()                                            # makes the three files
+        os.chmod(self.sd, 0o555)
+        self.addCleanup(os.chmod, self.sd, 0o755)
+        rc = self.run_tool(extra=["--apply"], writer=Writer())
+        self.assertEqual(rc, 2, self.out)
+        self.assertTrue(any(x.startswith("NOT CHECKED: done file not written") for x in self.out), self.out)
+        self.assertTrue(self.out[-1].startswith("exit_tick tickets=1"))
+
+
+class RunHostile(Guard):
+    def go(self, args=(), runner=None):
+        signal.alarm(10)
+        runner = runner or FakeRunner()
+        rc = exit_tick_run.main(["--state-dir", self.sd] + list(args), runner=runner, now=lambda: NOW, out=self.out.append)
+        return rc, runner
+
+    CLEAN = {"ts": "x", "mode": "dry", "rc": 0, "summary": "s"}
+
+    def seed(self, entries):
+        Path(self.p("exit-tick-runs.jsonl")).write_text("".join(json.dumps(e) + "\n" for e in entries))
+
+    def assert_not_checked_run(self, rc, runner):
+        self.assertEqual(rc, 2, self.out)
+        self.assertEqual(runner.calls, [])
+        self.assertTrue(self.out[0].startswith("NOT CHECKED: exit_tick did not run ("), self.out)
+        self.assertIn("exit-tick-run 2026-12-02 09:14 tickets=- checked=- jobs=- written=- not_checked=- exit=2", self.out)    # (a run log that cannot be written adds its own line after it)
+
+    def test_a_lock_that_is_a_fifo_a_symlink_or_a_folder(self):
+        for kind in HOSTILE:
+            with self.subTest(kind=kind):
+                self.out.clear()
+                lp = self.p("exit-tick.lock")
+                if os.path.islink(lp) or os.path.isfile(lp):
+                    os.remove(lp)
+                elif os.path.isdir(lp):
+                    os.rmdir(lp)
+                self.hostile(kind, "exit-tick.lock")
+                rc, r = self.go()
+                self.assert_not_checked_run(rc, r)
+                for f in os.listdir(self.sd):
+                    if f.startswith("target-") or f == "exit-tick.lock":
+                        fp = self.p(f)
+                        if os.path.islink(fp):
+                            os.remove(fp)
+                        elif os.path.isdir(fp):
+                            os.rmdir(fp)
+                        elif stat.S_ISFIFO(os.lstat(fp).st_mode) or f.startswith("target-"):
+                            os.remove(fp)
+
+    def test_the_state_dir_is_read_only(self):
+        if os.geteuid() == 0:
+            self.skipTest("root ignores chmod")
+        os.chmod(self.sd, 0o555)
+        self.addCleanup(os.chmod, self.sd, 0o755)
+        rc, r = self.go()
+        self.assert_not_checked_run(rc, r)
+        self.assertFalse(os.path.exists(self.p("exit-tick.lock")))
+
+    def test_a_log_that_is_a_fifo_a_symlink_or_a_folder(self):
+        for kind in HOSTILE:
+            with self.subTest(kind=kind):
+                for f in os.listdir(self.sd):
+                    fp = self.p(f)
+                    (os.rmdir if os.path.isdir(fp) and not os.path.islink(fp) else os.remove)(fp)
+                self.out.clear()
+                self.hostile(kind, "exit-tick-runs.jsonl", content="")
+                if kind == "symlink":
+                    Path(self.p("target-exit-tick-runs.jsonl")).write_text("".join(json.dumps(self.CLEAN) + "\n" for _ in range(3)))
+                before = Path(self.p("target-exit-tick-runs.jsonl")).read_bytes() if kind == "symlink" else b""
+                rc, r = self.go(["--apply"])                                    # not 3 clean runs: a log that is not a regular file counts for nothing
+                self.assertEqual((rc, r.calls), (2, []), self.out)
+                self.assertTrue(self.out[0].startswith("REFUSED: --apply needs 3 clean dry runs in a row"), self.out)
+                self.out.clear()
+                rc, r = self.go()                                               # a dry run: the command runs, the log write is refused and said so
+                self.assertEqual(rc, 2, self.out)
+                self.assertTrue(any(x.startswith("NOT CHECKED: run log ") for x in self.out), self.out)
+                if kind == "symlink":
+                    self.assertEqual(Path(self.p("target-exit-tick-runs.jsonl")).read_bytes(), before)
+
+    def test_a_stop_file_with_a_log_that_cannot_be_written(self):
+        Path(self.p("exit-tick.stop")).write_text("")
+        os.mkfifo(self.p("exit-tick-runs.jsonl"))
+        rc, r = self.go()
+        self.assertEqual((rc, r.calls), (2, []))
+        self.assertTrue(any(x.startswith("NOT CHECKED: run log ") for x in self.out), self.out)
+
+    def test_the_log_write_failure_is_not_swallowed(self):
+        real = os.write
+        for fake in (mock.Mock(side_effect=OSError(28, "No space left on device")), mock.Mock(return_value=0)):
+            with self.subTest(fake=fake):
+                self.out.clear()
+                with mock.patch("os.write", fake):
+                    rc, r = self.go()
+                self.assertEqual(len(r.calls), 1)
+                self.assertEqual(rc, 2, self.out)
+                self.assertTrue(any(x.startswith("NOT CHECKED: run log ") for x in self.out), self.out)
+        self.assertIs(os.write, real)
+        self.out.clear()
+        rc, _ = self.go()                                                       # and with a healthy disk the same run is 0
+        self.assertEqual(rc, 0)
+
+    def test_bad_utf8_in_the_log(self):
+        log = self.p("exit-tick-runs.jsonl")
+        good_lines = "".join(json.dumps(self.CLEAN) + "\n" for _ in range(3)).encode()
+        Path(log).write_bytes(b'\xff\xfe\x80 bad\n' + good_lines)               # old garbage, then 3 clean: allowed
+        rc, r = self.go(["--apply"])
+        self.assertEqual((rc, len(r.calls)), (0, 1), self.out)
+        Path(log).write_bytes(good_lines + b'\xff\xfe{"mode": "dry"}\n')       # the last line is bad bytes: not clean
+        self.out.clear()
+        rc, r = self.go(["--apply"])
+        self.assertEqual((rc, r.calls), (2, []))
+        self.assertTrue(self.out[0].startswith("REFUSED: --apply needs 3 clean"), self.out)
+        Path(log).write_bytes(b"\xff" * 5000)                                    # nothing but bad bytes: a dry run still runs and logs
+        self.out.clear()
+        rc, r = self.go()
+        self.assertEqual((rc, len(r.calls)), (0, 1))
+
+    def test_nested_json_in_the_log_or_from_the_runner(self):
+        log = self.p("exit-tick-runs.jsonl")
+        deep = ("[" * 200000 + "]" * 200000).encode() + b"\n"
+        Path(log).write_bytes(b"".join([json.dumps(self.CLEAN).encode() + b"\n"] * 2) + deep)
+        rc, r = self.go(["--apply"])
+        self.assertEqual((rc, r.calls), (2, []))
+        self.assertTrue(self.out[0].startswith("REFUSED: --apply needs 3 clean"), self.out)
+        self.out.clear()
+        rc, r = self.go([], FakeRunner(exc=RecursionError("deep")))
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.out[0], "NOT CHECKED: exit_tick did not run (RecursionError)")
+        self.out.clear()
+        rc, r = self.go([], FakeRunner(rc=0, text="[" * 1000000))              # tool output that is nested junk: no summary line
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.out[0], "NOT CHECKED: exit_tick did not run (no summary line)")
+
+    def test_an_unexpected_crash_is_not_checked_with_a_run_line(self):
+        with mock.patch.object(exit_tick_run, "clean_dry_runs", side_effect=RuntimeError("boom")):
+            rc, r = self.go(["--apply"])
+        self.assertEqual(rc, 2, self.out)
+        self.assertEqual(self.out[0], "NOT CHECKED: exit_tick did not run (RuntimeError)")
+        self.assertEqual(self.out[-1], "exit-tick-run 2026-12-02 09:14 tickets=- checked=- jobs=- written=- not_checked=- exit=2")
+
+    def test_the_log_read_is_capped_from_the_end(self):
+        log = self.p("exit-tick-runs.jsonl")
+        cap = exit_tick_run.LOG_TAIL_BYTES
+        self.assertLessEqual(cap, 1 << 20)
+        bad = json.dumps(dict(self.CLEAN, rc=1)) + "\n"
+        clean = json.dumps(self.CLEAN) + "\n"
+        pad = bad * ((2 * cap) // len(bad) + 1)                                   # more than 2 caps of old failures in front
+        Path(log).write_text(pad + clean * 3)                                     # the last 3 are clean: allowed
+        got = []
+        real = os.read
+
+        def counting(fd, n):
+            b = real(fd, n)
+            got.append(len(b))
+            return b
+        with mock.patch("os.read", counting):
+            rc, r = self.go(["--apply"])
+        self.assertEqual((rc, len(r.calls)), (0, 1), self.out)
+        self.assertLessEqual(sum(got), cap + 65536)                                # a constant number of bytes, not the 2 MiB
+        Path(log).write_text(clean * 3 + pad + clean * 2)                         # 3 clean far back, then failures, then 2 clean: refused
+        self.out.clear()
+        rc, r = self.go(["--apply"])
+        self.assertEqual((rc, r.calls), (2, []))
+        Path(log).write_text(clean * 3 + "x" * (2 * cap))                          # one huge last line with no newline: not clean
+        self.out.clear()
+        rc, r = self.go(["--apply"])
+        self.assertEqual((rc, r.calls), (2, []))
+
+    def test_a_lone_surrogate_in_the_tool_output_prints_safely(self):
+        rc, r = self.go([], FakeRunner(rc=2, text="NOT CHECKED: ticket \ud800x: y\nexit_tick tickets=1 checked=0 jobs=0 written=0 not_checked=1"))
+        self.assertEqual(rc, 2)
+        for line in self.out:
+            line.encode("utf-8")
+        self.assertTrue(self.out[-1].endswith("exit=2"))
+
+    def test_the_default_run_time_is_inside_the_cron_timeout(self):
+        self.assertLess(exit_tick_run.DEFAULT_TIMEOUT, 600)
 
 
 if __name__ == "__main__":

@@ -37,13 +37,17 @@ Order of a run: (1) stop file: `exit-tick-run stopped: <stop file path> is prese
 `exit-tick-run <date time Dubai> tickets=<n> checked=<n> jobs=<n> written=<n> not_checked=<n> exit=<code>`
 A crash, a timeout, an exit code other than 0 or 2, or no summary line: `NOT CHECKED: exit_tick did not run (<reason>)`, counts `-`, exit 2. A clean dry run = mode dry and rc 0; the 3 must be the last 3 lines of the log (a stopped, apply or failed run breaks the streak).
 
+## Hostile files
+
+Every file either tool opens (`--tickets`, `--facts`, `--done`, the lock, the run log) is checked with `lstat`, opened with `O_NONBLOCK|O_NOFOLLOW` and checked again with `fstat`: only a regular file is used. A FIFO cannot hang a run, a symlink or a folder is refused (an input: `NOT CHECKED: ... not read`, exit 2; the lock: `NOT CHECKED: exit_tick did not run (lock file cannot be opened)`, exit 2, the run line; the log: not clean for the 3-run gate, and a write that fails is `NOT CHECKED: run log <path> not written`, exit 2). An input file is read up to 8 MiB; bigger, bad UTF-8, or json nested too deep is NOT CHECKED, never a traceback. The 3-clean-runs check reads only the last 1 MiB of the log (bad bytes or nested json in the last 3 lines = not clean). A `--done` path that does not exist is empty; one that exists and is a folder, a FIFO, a symlink (dangling or not) or a device such as `/dev/null` is NOT CHECKED, nothing driven (so a head is never written twice). The driver is called once per ticket: a ticket whose data makes it raise (malformed facts) is `NOT CHECKED: ticket <t>: ...`, exit 2, and the other tickets still run. Every printed line is escaped (a lone surrogate or a control character cannot raise or forge a summary line). A read-only state folder, or any crash the code does not name, ends `NOT CHECKED: exit_tick did not run (<reason>)`, the run line with `-` counts, exit 2.
+
 ## Install (by hand; the tool installs nothing)
 
     python3 tools/exit_tick_run.py --print-cron --state-dir STATE [--python PATH] [--checkout DIR] [--logs-dir DIR]
 
-It prints two lines and writes nothing: the `mkdir -p LOGS` comment (run it once) and the hourly line (minute 14, off the feed's minutes and the other ticks):
+It prints two lines and writes nothing: the `mkdir -p LOGS` comment (run it once) and the hourly line (minute 14, off the feed's minutes and the other ticks). The line starts the run under `timeout -k 10 600` (SIGTERM at 600 s, SIGKILL 10 s later), so a hung run cannot pile up; the wrapper's own `--timeout` for the tool defaults to 540 s, inside that:
 
-    14 * * * * flock -n STATE/exit-tick.cron.lock python3 CHECKOUT/tools/exit_tick_run.py --state-dir STATE >> LOGS/exit-tick.out 2>&1
+    14 * * * * timeout -k 10 600 flock -n STATE/exit-tick.cron.lock python3 CHECKOUT/tools/exit_tick_run.py --state-dir STATE >> LOGS/exit-tick.out 2>&1
 
 The line never carries `--apply`. Going live (typing `--apply` into the crontab) is a person's decision, only after 3 clean dry runs and only once a writer is named.
 
