@@ -3,7 +3,7 @@
 The fixer writes three lines in the fix PR body, one per name: `honesty: <40-hex>`, `named_tests: <40-hex>`, `affected_tests: <40-hex>` (leading spaces and a `- ` bullet are allowed, the names are case-sensitive, the sha is lowercase).
 parse_proofs takes the sha as written (ruling WO-M41657, Romanoff); engine/bifrost/rework.py (PROOFS, submit) judges whether each sha is the fixed head: a different sha is a failed proof, the ticket stays in 4R with the reason "<name> not passed on the fixed head". Here NOT CHECKED is only a missing line, a malformed sha (not 40 lowercase hex), a name written twice with two shas, a body that is not text or an unreadable source: never an empty or partial dict. The stored head_sha of the PR is not compared here either.
 proofs_entry reads the stored PR body through an INJECTED reader (the dume stored layout {body, head_sha, ...}), so this module makes no call to GitHub and starts no process. The default reader is a stub: dume refuses the bifrost repo on this box.
-Part (a), the FILES, both from the tower mirror by sha (rulings WO-M41859 B, WO-M41867): pr_files(diff_names, main_tip, failed) = `git diff --name-only -z <main tip>...<failed head>` (three dots, git takes the merge base); fix_files(diff_names, failed, fixed) = `git diff --name-only -z <failed> <fixed>` (two dots). Every sha is 40 lowercase hex; an empty list, a diff error, a timeout or a sha that is not in the mirror = NotChecked. The default main_tip reads refs/mirror/heads/main in the mirror; this tool fetches nothing (the tower consumer fetched the shas). The default diff_names runs git --git-dir=<DUME_MIRROR or ~/wo/mirror>/insyncalan__bifrost-2.0.git (bare) and is the tower mirror's: on any other box it is NOT CHECKED (mirror dir not wired). extra_entry joins pr_files, fix_files and proofs; main writes the --extra file {ticket: {pr_files, fix_files, proofs}} atomically (a ticket with a NotChecked part is left out, so rework_prs lists it NOT CHECKED) and prints `rework-extra entries=<n> not_checked=<n> written=<abs path>`.
+Part (a), the FILES, both from the tower mirror by sha (rulings WO-M41859 B, WO-M41867): pr_files(diff_names, main_tip, failed) = `git diff --name-only --no-renames -z <main tip>...<failed head>` (three dots, git takes the merge base); fix_files(diff_names, failed, fixed) = `git diff --name-only --no-renames -z <failed> <fixed>` (two dots). Every sha is 40 lowercase hex; an empty list, a diff error, a timeout or a sha that is not in the mirror = NotChecked. The default main_tip reads refs/mirror/heads/main in the mirror; this tool fetches nothing (the tower consumer fetched the shas). The default diff_names runs git --git-dir=<DUME_MIRROR or ~/wo/mirror>/insyncalan__bifrost-2.0.git (bare) and is the tower mirror's: on any other box it is NOT CHECKED (mirror dir not wired). extra_entry joins pr_files, fix_files and proofs; main writes the --extra file {ticket: {pr_files, fix_files, proofs}} atomically (a ticket with a NotChecked part is left out, so rework_prs lists it NOT CHECKED) and prints `rework-extra entries=<n> not_checked=<n> written=<abs path>`.
 Jobs file (--jobs): {ticket: {"pr": N, "failed_head": sha, "fixed_head": sha}} (no base key: the base is main's tip in the mirror); the failed PR and the fix PR are the same PR N. `dume pr diff` is not used. LIMIT: not run against a live dume or the live mirror (NOT CHECKED)."""
 import argparse
 import json
@@ -80,7 +80,7 @@ def _sha(x, what):
 
 
 def pr_files(diff_names, main_tip, failed_sha):
-    """-> the names changed by the failed head against main: diff_names(<main tip>, <failed head>, 3) = `git diff --name-only -z <main tip>...<failed head>`. Raises NotChecked."""
+    """-> the names changed by the failed head against main: diff_names(<main tip>, <failed head>, 3) = `git diff --name-only --no-renames -z <main tip>...<failed head>`. Raises NotChecked."""
     _sha(failed_sha, "the failed head")
     try:
         tip = main_tip()
@@ -127,12 +127,12 @@ def default_main_tip(git_dir=None):
 
 
 def default_diff_names(failed, fixed, git_dir=None, dots=2):
-    """-> `git diff --name-only -z failed fixed` (dots=2) or `failed...fixed` (dots=3) in the tower mirror (bare). Missing dir = NotChecked('mirror dir not wired')."""
+    """-> `git diff --name-only --no-renames -z failed fixed` (dots=2) or `failed...fixed` (dots=3) in the tower mirror (bare). Missing dir = NotChecked('mirror dir not wired')."""
     for sha in (failed, fixed):
         _sha(sha, "a sha")
     gd = _mirror(git_dir)
     rng = [failed + "..." + fixed] if dots == 3 else [failed, fixed]
-    parts = _git(gd, ["diff", "--name-only", "-z"] + rng).split("\0")
+    parts = _git(gd, ["diff", "--name-only", "--no-renames", "-z"] + rng).split("\0")
     if parts and parts[-1] == "":
         parts.pop()
     return parts
