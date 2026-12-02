@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""controls: the headless controls of plan O3 (row 1924 piece A). Dry unless --apply; every changing command needs --by and --reason and writes a line to <CONTROLS>/controls-log.jsonl before it changes anything.
-
-    python3 tools/controls.py pause|resume sweep|pickup --by NAME --reason WORDS [--apply]
-    python3 tools/controls.py hold TICKET LEAD --by NAME --reason WORDS [--apply]      (one guarded write on the KV row)
-    python3 tools/controls.py release TICKET --by NAME --reason WORDS [--apply]
-    python3 tools/controls.py switch JOB live|shadow --by NAME --reason WORDS [--evidence FILE] [--apply]
-
-The controls folder is --controls, else env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls. Exit 0 = done, dry or noop; 1 = a rule refused (held by another); 2 = REFUSED input or NOT CHECKED. Full text: docs/controls-install.md."""
+"""controls: the headless controls of plan O3 (row 1924 piece A). Dry unless --apply; every changing command needs --by and --reason and writes a line to <CONTROLS>/controls-log.jsonl before it changes anything. The controls folder is --controls, else env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls. Exit 0 = done, dry or noop; 1 = a rule refused (held by another); 2 = REFUSED input or NOT CHECKED. Full text: docs/controls-install.md."""
 import argparse
 import os
 import sys
@@ -20,7 +13,7 @@ NAME = "controls"
 
 
 def main(argv=None, opener=None, clock=None, out=print, env=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["pause", "resume", "hold", "release", "switch"])
     ap.add_argument("args", nargs="+", help="pause|resume JOB; hold TICKET LEAD; release TICKET; switch JOB live|shadow")
     ap.add_argument("--by")
@@ -37,20 +30,20 @@ def main(argv=None, opener=None, clock=None, out=print, env=None):
     env = os.environ if env is None else env
     now = int((clock or time.time)())
     ctl = controls.controls_dir(a.controls, env, os.path.expanduser("~"))
-    want = {"pause": 1, "resume": 1, "hold": 2, "release": 1, "switch": 2}[a.cmd]
-    if len(a.args) != want:
-        out(controls.REF + "%s takes %d argument(s)" % (a.cmd, want))
+    bad = controls.who_why(a.by, a.reason)
+    if bad:
+        out(bad)
+        return 2
+    if len(a.args) != {"hold": 2, "switch": 2}.get(a.cmd, 1):
+        out(controls.REF + "wrong number of arguments for " + a.cmd)
         return 2
     if a.cmd in ("pause", "resume"):
         rc, lines = controls.pause(ctl, a.args[0], a.by, a.reason, a.apply, now, resume=a.cmd == "resume")
     elif a.cmd == "switch":
         rc, lines = controls.switch(ctl, a.state_dir, a.repo, a.args[0], a.args[1], a.by, a.reason, a.evidence, a.apply, now)
     else:
-        bad = controls.who_why(a.by, a.reason)
-        kvl = None if bad else (opener or kv_ledger.cli_open)(NAME)
-        if bad:
-            rc, lines = 2, [bad]
-        elif kvl is None:
+        kvl = (opener or kv_ledger.cli_open)(NAME)
+        if kvl is None:
             rc, lines = 2, [controls.NC + "the KV could not be opened"]
         else:
             rc, lines = controls.hold(kvl, ctl, a.args[0], a.args[1] if a.cmd == "hold" else None, a.by, a.reason, a.apply, now, release=a.cmd == "release")
