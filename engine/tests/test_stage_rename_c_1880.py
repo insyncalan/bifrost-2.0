@@ -24,8 +24,8 @@ def pair(path):
 
 def code_tokens(text):
     """every token but comments and layout, as (type name, text): a string literal, a number or a key shows up here"""
-    skip = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER}
-    return [(tokenize.tok_name[t.type], t.string) for t in tokenize.generate_tokens(io.StringIO(text).readline) if t.type not in skip]
+    layout = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER}
+    return [(tokenize.tok_name[t.type], t.string) for t in tokenize.generate_tokens(io.StringIO(text).readline) if t.type not in layout]
 
 
 class StageRenameC(unittest.TestCase):
