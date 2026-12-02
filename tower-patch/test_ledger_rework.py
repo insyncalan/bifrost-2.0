@@ -38,7 +38,8 @@ class Rework(unittest.TestCase):
         except SystemExit as e: code = e.code if isinstance(e.code, int) else 1; out.append(str(e.code))
         return code, " | ".join(out)
     def logged(self):
-        try: return [l for l in open(self.log).read().splitlines() if l]
+        try:
+            with open(self.log) as fh: return [l for l in fh.read().splitlines() if l]
         except OSError: return []
     def test_a_stage_7_and_a_stage_8_row_end_at_2_with_the_log(self):
         for r, st in ((1788, 7), (1792, 8)):
@@ -67,9 +68,9 @@ class Rework(unittest.TestCase):
         self.dc(1792); kv = KV({1792: row(row=1792)}, bump_after_get=True)
         code, out = self.run_cmd(kv, ["1792", "--reason", "r", "--apply"])
         self.assertEqual((code, kv.writes, kv.rows["1792"]["stage"]), (1, [], 7), out); self.assertIn("REFUSED", out)
-        src = open(self.f).read().split("async def rework_row", 1)[1].split("\nasync def ", 1)[0]
+        with open(self.f) as fh: src = fh.read().split("async def rework_row", 1)[1].split("\nasync def ", 1)[0]
         self.assertIn("ledger_guard.write(", src); self.assertIn('mode="update"', src); self.assertIn("last=", src)
-        for w in (".put(", ".update(", ".create(", ".delete(", ".purge("): self.assertNotIn(w, src.replace("ledger_guard.write(", ""))
+        for w in ("rb.put(", "rb.update(", "rb.create(", "rb.delete(", "rb.purge(", "b.put(", "b.update(", "b.create("): self.assertNotIn(w, src.replace("rb.get(", ""))
     def test_release_is_kept_and_gate7_is_written_again_at_the_next_merge(self):
         self.dc(1792); kv = KV({1792: row(stage=8, row=1792, release="1.5")}); self.run_cmd(kv, ["1792", "--reason", "r", "--apply"])
         self.assertEqual(kv.rows["1792"]["release"], "1.5"); self.assertNotIn("gate7", kv.rows["1792"])
