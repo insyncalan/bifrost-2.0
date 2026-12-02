@@ -17,6 +17,10 @@ A command that raises, exits with a code other than 0, 1, 2, or prints nothing i
 
 Exit codes: pickup_path's own (0 every ticket passed, 1 a ticket failed or was skipped, 2 not checked); 2 for REFUSED and for anything else.
 
+## The digest (row 1970)
+
+With `--plan FILE --digest-deadline TEXT` the run makes ONE `digest_send.send_digest` call after the run line, with the pickup plan in FILE (JSON `{"entries": [[lead, ticket]], "shortfall": [[lead, have, short, why]]}`; another row makes it). The words are the lines of `pickup.digest_lines`, not new ones. Dry is the default: nothing is sent, no outbox row is written, and each message is printed. With `--apply` a sender and the outbox connection must be handed in by the caller (the tower names the sender; none: `NOT CHECKED: digest not sent (a live send needs con and sender)`), and each line goes out through `notifier.notify` with ticket id `digest`. A plan file that cannot be read or has the wrong shape prints `NOT CHECKED: digest not sent (<reason>)` and sends nothing. The digest never changes the exit code or the log line of the pickup run. Without `--plan` there is no digest and no new output. A repeat of the same line on the same day is the notifier's duplicate, so a 5-minute schedule sends a line once a day. NOT CHECKED: a live sender, the tower cron line with `--plan`.
+
 ## Dry first
 
 Without `--apply` the run is dry: pickup_path writes nothing and orders no branch. Clean dry run = run line `exit=0` and no `NOT CHECKED` or `REFUSED` line. The log line of a dry run carries `"clean": true` only then. pickup_path itself needs a non-blank `--quote` even when dry (exit 2 otherwise), so the cron line carries the quote.
