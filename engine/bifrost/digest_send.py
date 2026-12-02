@@ -10,13 +10,13 @@ LEAD = notifier.ESCALATE_TO[0]
 
 
 def lines_of(entry=None, plan=None):
-    """entry = (ticket, entry_check result) or None; plan = a pickup plan or None. -> the digest lines, entry lines first."""
+    """entry = (ticket, entry_check result) or None; plan = a pickup plan or None. -> the digest lines, entry lines first, each flattened to one line (the approved words are single-spaced and stay as they are)."""
     out = []
     if entry is not None:
         out += entry_check.digest_lines(entry[0], entry[1])
     if plan is not None:
         out += pickup.digest_lines(plan)
-    return out
+    return [flat for flat in (" ".join(str(x).split()) for x in out) if flat]      # one line each: a line break, tab or run of spaces inside a name or reason is one space; a line that is only blanks is dropped
 
 
 def send_digest(deadline, now, entry=None, plan=None, con=None, sender=None, dry=True):
