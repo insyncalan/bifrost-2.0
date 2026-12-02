@@ -1,7 +1,9 @@
 """G11: which watched jobs are silent, and the one note per missed job per Dubai day to the lead.
 missed() is pure: it reads the heartbeat file through its own checked reader, writes nothing, sends nothing. send_missed() is dry by default; live it needs con (the notifier outbox) and an injected sender and goes through notifier.notify only: the once-a-day dedupe is the notifier's own key (ticket, lead, job, Dubai day) in its outbox, no other store.
-The file is read here (not through heartbeat._lines): undecodable bytes, a non-regular file, a too deeply nested line and a list or object job are NOT CHECKED (BeatsUnreadable), never a traceback. The beat file has a size cap of 64 MB (larger = NOT CHECKED). send_missed puts the job name into the note text and key unchanged: the names come from the fixed JOBS table in the tool, a caller of the API passing other names must sanitise them. A missing beat file leaves no file but the tool's own <FILE>.lock. A beat with ts 0 is a real beat (only a negative ts or one more than 300 s ahead of now is refused).
+The file is read here (not through heartbeat._lines): undecodable bytes, a non-regular file, a too deeply nested line and a list or object job are NOT CHECKED (BeatsUnreadable), never a traceback. The beat file has a size cap of 64 MB (larger = NOT CHECKED). send_missed puts the job name into the note text and key unchanged: the names come from the fixed JOBS table in the tool, a caller of the API passing other names must sanitise them. The cap is also a byte budget while reading (a file that grows during the read is NOT CHECKED), and an int of more than 20 digits is never a ts. A missing beat file leaves no file but the tool's own <FILE>.lock. A beat with ts 0 is a real beat (only a negative ts or one more than 300 s ahead of now is refused).
 A job is missed when its newest beat is older than LATE_AFTER of its own intervals (exactly that age is not missed); a fail beat is a beat; a job with no beat at all is not listed here (see heartbeat.never_seen)."""
+import collections
+import io
 import json
 import math
 import os
@@ -26,8 +28,32 @@ class FileUnreadable(BeatsUnreadable):
     """The beat file itself cannot be read: a directory, a fifo or other non-regular file, no permission, bytes that are not UTF-8."""
 
 
+class _Huge:
+    """What an int literal of more than 20 digits becomes (json.loads would raise at 4301 digits and the line would be skipped): never a number, so a ts like it is unusable."""
+
+
+def _parse_int(text):
+    return _Huge() if len(text) > 20 else int(text)
+
+
+class _Budget(io.RawIOBase):
+    """The raw file with a byte budget: more than MAX_BYTES read in total is FileUnreadable (too large), whatever the stat said before the open."""
+    def __init__(self, raw, path):
+        self._raw, self._path, self._n = raw, path, 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        n = self._raw.readinto(b) or 0
+        self._n += n
+        if self._n > MAX_BYTES:
+            raise FileUnreadable("%s: too large" % self._path)
+        return n
+
+
 def _read(path):
-    """A generator (the file is streamed, nothing is kept) of the beat lines in file order (escalation lines left out), read here and not through heartbeat._lines, so hostile data is NOT CHECKED and never a traceback. A file that does not exist raises FileNotFoundError (no beats). A non-regular file is never opened (a fifo would block); bytes that are not UTF-8, a line nested too deep for json and a job that is a list or an object raise BeatsUnreadable. A line that is not json or not an object is skipped, as heartbeat.read does."""
+    """A generator (the file is streamed, nothing is kept) of the beat lines in file order (escalation lines left out), read here and not through heartbeat._lines, so hostile data is NOT CHECKED and never a traceback. A file that does not exist raises FileNotFoundError (no beats). A non-regular file is never opened (a fifo would block); bytes that are not UTF-8, a line nested too deep for json and a job that is a list or an object raise BeatsUnreadable. A line that is not json or not an object is skipped, as heartbeat.read does. More than MAX_BYTES read in total (a file that grew after the stat) is FileUnreadable too."""
     try:
         st = os.stat(path)
     except FileNotFoundError:
@@ -39,10 +65,11 @@ def _read(path):
     if st.st_size > MAX_BYTES:
         raise FileUnreadable("%s: too large" % path)
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, "rb") as raw:
+            f = io.TextIOWrapper(io.BufferedReader(_Budget(raw, path)), encoding="utf-8")
             for x in f:
                 try:
-                    r = json.loads(x)
+                    r = json.loads(x, parse_int=_parse_int)
                 except ValueError:
                     continue
                 except RecursionError:
@@ -72,7 +99,7 @@ def _usable(ts, now):
 
 
 def _beats(path, now):
-    """{job: newest beat} after EVERY beat line with a job was checked: its ts must be a finite number (not a bool), not negative (0 is a real beat) and not more than FUTURE_SLACK ahead of now; anything else raises BeatsUnreadable (NOT CHECKED), so a bad or future ts never hides a dead job. One unreadable line for any job makes the whole file NOT CHECKED."""
+    """{job: newest beat} after EVERY beat line with a job was checked: its ts must be a finite number (not a bool), not negative (0 is a real beat) and not more than FUTURE_SLACK ahead of now; anything else raises BeatsUnreadable (NOT CHECKED), so a bad or future ts never hides a dead job. One unreadable line for any job makes the whole file NOT CHECKED (scan scopes it to the job)."""
     out = {}
     for r in _read(path):
         if not r.get("job"):
@@ -85,8 +112,56 @@ def _beats(path, now):
     return out
 
 
+MAX_BAD_NAMES = 20      # more bad lines for names outside the table than this = the file is NOT CHECKED for every job (no flood of lines)
+
+Scan = collections.namedtuple("Scan", "beats bad wide")
+
+
+def scan(path, now, jobs=None):
+    """Reads the file once -> Scan(beats, bad, wide). beats = {job: newest beat} for the jobs whose every beat line is usable; bad = {job name: "beat unreadable"} for a job with a readable name (a non-empty string) and a line with no usable ts (null, string, bool, NaN, a number out of range, a huge int, missing); wide = None, or "no beat file", "beat file unreadable" or "beat unreadable" when no job can be told apart (a file that cannot be read, a nested or list or object job, a line with a truthy job that is not a string and no usable ts, more than MAX_BAD_NAMES bad names outside the table): then every job is NOT CHECKED. A line with no job at all is skipped, as in _beats."""
+    names = set(heartbeat.intervals(jobs))
+    beats, bad = {}, {}
+    try:
+        for r in _read(path):
+            job = r.get("job")
+            if not job:
+                continue
+            ts = r.get("ts")
+            if _usable(ts, now):
+                if job not in beats or ts >= beats[job]["ts"]:
+                    beats[job] = r
+                continue
+            if not isinstance(job, str):
+                return Scan({}, {}, "beat unreadable")
+            bad[job] = "beat unreadable"
+            if len([j for j in bad if j not in names]) > MAX_BAD_NAMES:
+                return Scan({}, {}, "beat unreadable")
+    except FileNotFoundError:
+        return Scan({}, {}, "no beat file")
+    except FileUnreadable:
+        return Scan({}, {}, "beat file unreadable")
+    except BeatsUnreadable:
+        return Scan({}, {}, "beat unreadable")
+    for j in bad:
+        beats.pop(j, None)
+    return Scan(beats, bad, None)
+
+
+def missed_of(sc, now, jobs=None):
+    """-> the missed list of missed() from a Scan (a wide Scan has none); a job in sc.bad has no beats, so it is never missed."""
+    out = []
+    if sc.wide:
+        return out
+    for job, iv in heartbeat.intervals(jobs).items():
+        b = sc.beats.get(job)
+        limit = heartbeat.LATE_AFTER * iv
+        if b is not None and now - b["ts"] > limit:
+            out.append({"job": job, "last_ts": b["ts"], "age": now - b["ts"], "limit": limit})
+    return out
+
+
 def missed(path, now, jobs=None):
-    """-> [{job, last_ts, age, limit}] for the jobs whose newest beat is older than LATE_AFTER intervals; jobs is the JOBS table or a {job: seconds} map (default JOBS)."""
+    """-> [{job, last_ts, age, limit}] for the jobs whose newest beat is older than LATE_AFTER intervals; jobs is the JOBS table or a {job: seconds} map (default JOBS). One unreadable beat line raises BeatsUnreadable (the tool uses scan to scope it to its job)."""
     try:
         beats = _beats(path, now)
     except FileNotFoundError:
@@ -116,7 +191,15 @@ def send_missed(deadline, now, path, jobs=None, con=None, sender=None, dry=True)
         raise ValueError("a deadline is required")
     if not dry and (con is None or sender is None):
         raise ValueError("a live send needs con and sender")
-    ms = missed(path, now, jobs)
+    return send_notes(missed(path, now, jobs), deadline, now, con, sender, dry)
+
+
+def send_notes(ms, deadline, now, con=None, sender=None, dry=True):
+    """The send of send_missed for a missed list already read (the tool's scoped path); the same checks, the same key per job."""
+    if deadline is None or not str(deadline).strip():
+        raise ValueError("a deadline is required")
+    if not dry and (con is None or sender is None):
+        raise ValueError("a live send needs con and sender")
     out = {"missed": ms, "messages": would_send(ms), "sent": [], "status": {}}
     if dry:
         return out
@@ -128,17 +211,24 @@ def send_missed(deadline, now, path, jobs=None, con=None, sender=None, dry=True)
     return out
 
 
-def not_checked(path, jobs=None, now=None, unscheduled=None):
-    """-> ['NOT CHECKED: <job>: <reason>'] for every job whose state cannot be known: no beat file, an unreadable file, a bad beat, no beat ever, and each unscheduled tick. Never a missed beat, never alive."""
-    out = []
+def _name(j):
+    """A job name from the file for a printed line: control characters and length cut."""
+    return "".join(c if c.isprintable() else "?" for c in j)[:60]
+
+
+def not_checked_of(sc, jobs=None, unscheduled=None):
+    """-> the lines of not_checked() from a Scan: a wide Scan makes every job NOT CHECKED, a bad line only its own job (and a bad name outside the table gets one extra line)."""
     names = list(heartbeat.intervals(jobs))
-    try:
-        have = _beats(path, now if now is not None else time.time())
-        out += ["NOT CHECKED: %s: no beat ever" % j for j in names if j not in have]
-    except FileNotFoundError:
-        out += ["NOT CHECKED: %s: no beat file" % j for j in names]
-    except FileUnreadable:
-        out += ["NOT CHECKED: %s: beat file unreadable" % j for j in names]
-    except BeatsUnreadable:
-        out += ["NOT CHECKED: %s: beat unreadable" % j for j in names]
+    if sc.wide == "no beat file":
+        out = ["NOT CHECKED: %s: no beat file" % j for j in names]
+    elif sc.wide:
+        out = ["NOT CHECKED: %s: %s" % (j, sc.wide) for j in names]
+    else:
+        out = ["NOT CHECKED: %s: %s" % (j, sc.bad[j]) if j in sc.bad else "NOT CHECKED: %s: no beat ever" % j for j in names if j in sc.bad or j not in sc.beats]
+        out += ["NOT CHECKED: %s: %s" % (_name(j), sc.bad[j]) for j in sorted(sc.bad) if j not in names]
     return out + ["NOT CHECKED: %s: no schedule" % j for j in (heartbeat.UNSCHEDULED if unscheduled is None else unscheduled)]
+
+
+def not_checked(path, jobs=None, now=None, unscheduled=None):
+    """-> ['NOT CHECKED: <job>: <reason>'] for every job whose state cannot be known: no beat file, an unreadable file, a bad beat, no beat ever, and each unscheduled tick. Never a missed beat, never alive. A bad beat line makes only its own job NOT CHECKED; an unreadable file or job name makes every job NOT CHECKED."""
+    return not_checked_of(scan(path, now if now is not None else time.time(), jobs), jobs, unscheduled)

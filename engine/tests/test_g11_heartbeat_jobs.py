@@ -371,7 +371,7 @@ class BadBeats(Base):
         self.assertIn("NOT write-free", text)
         self.assertIn("<FILE>.lock", text)
         self.assertIn("its own beat", text)
-        self.assertIn("ANY job makes every job NOT CHECKED", text)
+        self.assertIn("makes only its own job NOT CHECKED", text)
 
     def test_the_docstring_says_a_dry_run_is_not_write_free(self):
         self.assertIn("NOT write-free", heartbeat_tick.__doc__)
@@ -501,6 +501,152 @@ class Hostile(Base):
                     rows.append("")
             self.beats.write_text("\n".join(rows) + ("\n" if rnd.random() < 0.5 else ""))
             self.assertEqual(heartbeat_notify._beats(self.beats, 10 ** 6), heartbeat.last(self.beats), rows)
+
+
+class TickBounds(Base):
+    """Row 1946: the tick bounds its read and scopes a bad beat line to its own job."""
+    def good(self, job, age=5):
+        return '{"job": "%s", "ts": %d, "result": "ok"}' % (job, DAY1 - age)
+
+    def put(self, *rows):
+        self.beats.write_text("\n".join(rows) + "\n")
+
+    def tool(self, *extra, **kw):
+        return self.run_tool("--file", str(self.beats), *extra, jobs=self.jobs, unscheduled=(), **kw)
+
+    def test_a_4301_digit_int_ts_is_not_checked_not_skipped(self):
+        for digits in (4301, 4300, 5000):
+            bad = '{"job": "rework_tick", "ts": %s, "result": "ok"}' % ("1" + "0" * (digits - 1))
+            for rows in ([bad, self.good("merge_tick_run")], [self.good("merge_tick_run"), bad], [self.good("rework_tick", 100_000), bad, self.good("merge_tick_run")]):
+                self.put(*rows)
+                with self.assertRaises(heartbeat_notify.BeatsUnreadable, msg=str(digits)):
+                    heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+                rc, out = self.tool()
+                self.assertEqual(rc, 2, digits)
+                self.assertIn("NOT CHECKED: rework_tick: beat unreadable", out)
+                self.assertFalse(any(x.startswith("NOT CHECKED: merge_tick_run") for x in out))
+        # a huge int in a field that is not the ts is read normally, not skipped
+        self.put('{"job": "rework_tick", "ts": %d, "x": %s}' % (DAY1 - 5, "9" * 4301), self.good("merge_tick_run"))
+        self.assertEqual(heartbeat_notify.missed(self.beats, DAY1, self.jobs), [])
+        self.assertEqual(sorted(heartbeat_notify._beats(self.beats, DAY1)), ["merge_tick_run", "rework_tick"])
+
+    def test_a_file_that_grows_past_the_cap_during_the_read_is_not_checked(self):
+        from unittest import mock
+        real = os.stat
+        def small(p, *a, **k):
+            r = real(p, *a, **k)
+            return os.stat_result((r.st_mode, r.st_ino, r.st_dev, r.st_nlink, r.st_uid, r.st_gid, 10, int(r.st_atime), int(r.st_mtime), int(r.st_ctime))) if str(p) == str(self.beats) else r
+        for body in ((self.good("rework_tick") + "\n") * 70, "x" * 5000):
+            self.beats.write_text(body)
+            self.assertGreater(self.beats.stat().st_size, 1000)
+            with mock.patch.object(heartbeat_notify, "MAX_BYTES", 1000), mock.patch.object(heartbeat_notify.os, "stat", small):
+                with self.assertRaises(heartbeat_notify.FileUnreadable):
+                    heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+                rc, out = self.tool()
+            self.assertEqual(rc, 2)
+            self.assertIn("NOT CHECKED: rework_tick: beat file unreadable", out)
+        self.put(self.good("rework_tick", 100_000))                       # a file at the cap is still read while the stat is wrong
+        n = self.beats.stat().st_size
+        with mock.patch.object(heartbeat_notify, "MAX_BYTES", n), mock.patch.object(heartbeat_notify.os, "stat", small):
+            self.assertEqual(len(heartbeat_notify.missed(self.beats, DAY1, self.jobs)), 1)
+        with mock.patch.object(heartbeat_notify, "MAX_BYTES", n - 1), mock.patch.object(heartbeat_notify.os, "stat", small):
+            with self.assertRaises(heartbeat_notify.FileUnreadable):
+                heartbeat_notify.missed(self.beats, DAY1, self.jobs)
+
+    def test_cron_line_has_a_120_s_timeout_inside_the_flock(self):
+        rc, out = self.run_tool("--print-cron", "--file", str(self.beats), "--outbox", str(self.outbox))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(out), 2)
+        self.assertTrue(out[1].startswith("*/10 * * * * flock -n "))
+        self.assertRegex(out[1], r"^\*/10 \* \* \* \* flock -n \S+\.cron\.lock timeout -k 10 120 \S+ \S+heartbeat_tick\.py ")
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_a_bad_line_for_one_job_makes_only_that_job_not_checked(self):
+        bad = '{"job": "merge_tick_run", "ts": null, "result": "ok"}'
+        for rows in ([bad, self.good("rework_tick", 100_000)], [self.good("rework_tick", 100_000), bad], [self.good("merge_tick_run"), bad, self.good("rework_tick", 100_000)]):
+            self.put(*rows)
+            with self.assertRaises(heartbeat_notify.BeatsUnreadable):
+                heartbeat_notify.missed(self.beats, DAY1, self.jobs)                        # the API keeps its raise
+            rc, out = self.tool()
+            self.assertEqual(rc, 2)
+            self.assertEqual([x for x in out if x.startswith("NOT CHECKED")], ["NOT CHECKED: merge_tick_run: beat unreadable"])
+            self.assertEqual(len([x for x in out if x.startswith("missed:")]), 1)
+            self.assertTrue(any(x.startswith("missed: rework_tick ") for x in out))
+            self.assertIn("heartbeat tick missed=1 not_checked=1 sent=0", out)
+
+    def test_live_sends_the_notes_of_the_evaluated_jobs_only(self):
+        self.put('{"job": "merge_tick_run", "ts": "x"}', self.good("rework_tick", 100_000))
+        argv = ("--outbox", str(self.outbox), "--deadline", "by 18:00", "--live")
+        rc, out = self.tool(*argv, sender=self.sender)
+        self.assertEqual(rc, 2)
+        self.assertEqual([(t, k) for t, _, k in self.sent], [(notifier.ESCALATE_TO[0], "NOTIFY:heartbeat:%s:rework_tick:2023-11-15" % notifier.ESCALATE_TO[0])])
+        self.assertIn("NOT CHECKED: merge_tick_run: beat unreadable", out)
+        self.assertEqual(self.rows(), 1)
+        rc, out = self.tool(*argv, sender=self.sender)                                       # the same Dubai day: the notifier key dedupes
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.rows(), 1)
+        with self.assertRaises(heartbeat_notify.BeatsUnreadable):                          # send_missed keeps raising for direct callers
+            heartbeat_notify.send_missed("d", DAY1, self.beats, jobs=self.jobs, dry=True)
+
+    def test_a_bad_line_for_a_job_outside_the_table_is_one_extra_line_exit_2(self):
+        for rows in (['{"job": "other_job", "ts": "x"}', self.good("rework_tick"), self.good("merge_tick_run")], [self.good("rework_tick"), self.good("merge_tick_run"), '{"job": "other_job", "ts": NaN}']):
+            self.put(*rows)
+            rc, out = self.tool()
+            self.assertEqual(rc, 2)
+            self.assertEqual([x for x in out if x.startswith("NOT CHECKED")], ["NOT CHECKED: other_job: beat unreadable"])
+            self.assertFalse(any(x.startswith("missed:") for x in out))
+        self.put('{"job": "a\\nNOT CHECKED: forged", "ts": null}', self.good("rework_tick"), self.good("merge_tick_run"))
+        rc, out = self.tool()
+        self.assertEqual(rc, 2)
+        self.assertEqual(len([x for x in out if x.startswith("NOT CHECKED")]), 1)           # a name with a newline cannot forge a line
+        self.put(*['{"job": "j%d", "ts": null}' % i for i in range(200)])
+        rc, out = self.tool()
+        self.assertEqual(rc, 2)
+        self.assertLess(len(out), 40)                                                       # many bad names: wide, not 200 lines
+        self.assertIn("NOT CHECKED: rework_tick: beat unreadable", out)
+
+    def test_an_unreadable_job_name_or_file_still_makes_every_job_not_checked(self):
+        g = self.good("rework_tick", 100_000)
+        cases = {"utf8": (b'\xff\xfe\n' + g.encode() + b"\n", "beat file unreadable"),
+                 "list": (b'{"job": [1], "ts": 1}\n' + g.encode() + b"\n", "beat unreadable"),
+                 "obj": (b'{"job": {"a": 1}, "ts": 1}\n' + g.encode() + b"\n", "beat unreadable"),
+                 "deep": (b"[" * 100_000 + b"\n" + g.encode() + b"\n", None),
+                 "noname": (b'{"job": 5, "ts": null}\n' + g.encode() + b"\n", "beat unreadable")}
+        for name, (raw, why) in cases.items():
+            self.beats.write_bytes(raw)
+            rc, out = self.tool()
+            self.assertEqual(rc, 2, name)
+            for job in self.jobs:
+                self.assertTrue(any(x.startswith("NOT CHECKED: %s: " % job) and (why is None or x.endswith(why)) for x in out), (name, job))
+            self.assertFalse(any(x.startswith("missed:") for x in out), name)
+
+    def test_a_missing_beat_file_leaves_only_the_documented_lock(self):
+        rc, out = self.tool()
+        self.assertEqual(rc, 2)
+        for job in self.jobs:
+            self.assertIn("NOT CHECKED: %s: no beat file" % job, out)
+        self.assertEqual(os.listdir(self.dir), ["beats.jsonl.lock"])
+        self.assertIn("A missing beat file leaves no file but the tool's own <FILE>.lock", heartbeat_notify.__doc__)
+        self.assertIn("<FILE>.lock", heartbeat_tick.__doc__)
+
+    def test_scan_agrees_with_the_beats_reader_on_good_files(self):
+        rnd = random.Random(1946)
+        for n in range(60):
+            rows = [self.good(rnd.choice(["rework_tick", "merge_tick_run", "other_job"]), rnd.randint(0, 200_000)) for _ in range(rnd.randint(0, 9))]
+            self.beats.write_text("\n".join(rows) + ("\n" if rows else ""))
+            sc = heartbeat_notify.scan(self.beats, DAY1, self.jobs)
+            self.assertEqual((sc.beats, sc.bad, sc.wide), (heartbeat_notify._beats(self.beats, DAY1), {}, None), rows)
+
+    def test_help_text_says_a_bad_line_scopes_to_its_own_job(self):
+        import contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), self.assertRaises(SystemExit):
+            heartbeat_tick.main(["--help"])
+        for text in (" ".join(buf.getvalue().split()), " ".join(heartbeat_tick.__doc__.split())):
+            self.assertIn("makes only its own job NOT CHECKED", text)
+            self.assertIn("makes every job NOT CHECKED", text)
+            self.assertIn("120 s timeout", text)
+            self.assertNotIn("ANY job makes every job NOT CHECKED", text)
 
 
 class Gate(unittest.TestCase):
