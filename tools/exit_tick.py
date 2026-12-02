@@ -80,7 +80,7 @@ def outbox_job_writer(con, now):
     return write
 
 
-def _open_regular(path, flags, mode=0o666):
+def open_regular(path, flags, mode=0o666):
     """lstat, then open without ever blocking and never through a symlink, then fstat: only a regular file is opened (a FIFO would hang, a symlink or a folder is refused). Raises OSError."""
     try:
         if not stat.S_ISREG(os.lstat(path).st_mode):
@@ -100,7 +100,7 @@ def _open_regular(path, flags, mode=0o666):
 
 def _load(path):
     """the json in a regular file of at most MAX_INPUT bytes; a FIFO, a symlink, a folder, bad UTF-8, nesting too deep for json: ValueError or OSError (the caller says NOT CHECKED)"""
-    fd = _open_regular(path, os.O_RDONLY)
+    fd = open_regular(path, os.O_RDONLY)
     try:
         data = b""
         while len(data) <= MAX_INPUT:
