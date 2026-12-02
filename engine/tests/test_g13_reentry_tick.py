@@ -20,7 +20,7 @@ STOP = {"at": 1000, "reason": "waiting on a ruling", "by": "Jarvis"}
 
 def rows(stages, stops=None):
     """Plain KV row dicts: {ticket: {row, stage[, stopped]}}; no fake KV."""
-    out = {t: {"row": int(t), "stage": s} for t, s in stages.items()}
+    out = {t: {"row": int(t), "stage": s, "stage_numbering": 2} for t, s in stages.items()}
     for t, at in (stops or {}).items():
         out[t]["stopped"] = dict(STOP, at=at)
     return out

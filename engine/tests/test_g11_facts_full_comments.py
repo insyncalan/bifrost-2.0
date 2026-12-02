@@ -77,7 +77,7 @@ class Base(unittest.TestCase):
 
     def collect(self, fk, write=True):
         lines = []
-        rc = c.main(["--prs", "7", "--out-dir", self.d] + (["--write"] if write else []), client=fk, now=lambda: NOW, out=lines.append, rows=lambda: {"1881": {"stage": 3, "pr": 7}}, clock=lambda: EPOCH)
+        rc = c.main(["--prs", "7", "--out-dir", self.d] + (["--write"] if write else []), client=fk, now=lambda: NOW, out=lines.append, rows=lambda: {"1881": {"stage": 3, "stage_numbering": 2, "pr": 7}}, clock=lambda: EPOCH)
         return rc, lines
 
     def facts(self):
@@ -85,7 +85,7 @@ class Base(unittest.TestCase):
         return json.loads(p[0].read_text())["1881"], str(p[0])
 
     def tick(self, paths, rows=None):
-        k = kvfake_merge.kvl({"1881": dict(stage=4, pr=7, owner="Owner-x", gh_state={"head_sha": H})} if rows is None else rows)
+        k = kvfake_merge.kvl({"1881": dict(stage=3, stage_numbering=2, pr=7, owner="Owner-x", gh_state={"head_sha": H})} if rows is None else rows)
         self.addCleanup(k.loop.close)
         out, rc = cli.run(k, paths, apply=True)
         return k, out, rc

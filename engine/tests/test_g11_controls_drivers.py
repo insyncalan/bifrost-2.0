@@ -19,7 +19,7 @@ import rework_tick  # noqa: E402
 HEAD = "a" * 40
 H, OLD = "b" * 40, "c" * 40
 GOOD = {"honesty": H, "named_tests": H, "affected_tests": H}
-R4 = {"stage": 5, "sub_state": "rework"}
+R4 = {"stage": 4, "sub_state": "rework", "stage_numbering": 2}
 SWEEP = {"clocks": {"2": ["E"]}, "skip": [], "rungs": [{"stage": 2, "hour": 0, "gather": "g", "verify": "always", "act": "none", "action": {"log": "x"}}]}
 
 
@@ -75,8 +75,8 @@ def pick(test, ctl, rows, tickets, data):
 
 
 def gather_rows():
-    ok = {"stage": 1, "ready_hash": "h"}
-    return {"1": dict(ok, hold="lead-a"), "2": dict(ok), "3": {"stage": 2, "entry_head": HEAD, "hold": "lead-b"}}
+    ok = {"stage": 1, "stage_numbering": 2, "ready_hash": "h"}
+    return {"1": dict(ok, hold="lead-a"), "2": dict(ok), "3": {"stage": 2, "stage_numbering": 2, "entry_head": HEAD, "hold": "lead-b"}}
 
 
 DATA = dict(queue=["1", "2"], claims={"2": ["x"]}, deps={"2": []}, files={"2": ["a.py"]}, open_prs={})
@@ -178,7 +178,7 @@ class Sweep(unittest.TestCase):
         self.assertEqual((rc, opens, got, writes, files), (2, [], [], [], []))
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith("NOT CHECKED"))
-        rows = {"1": {"stage": 0, "title": "t", "hold": "lead-a", "entered": 0}, "2": {"stage": 0, "title": "t", "entered": 0}}
+        rows = {"1": {"stage": 0, "stage_numbering": 2, "title": "t", "hold": "lead-a", "entered": 0}, "2": {"stage": 0, "stage_numbering": 2, "title": "t", "entered": 0}}
         rc, lines, opens, got, writes, files = self.call(folder(self, live=True), rows)
         self.assertEqual((got, writes), (["2"], []))
         self.assertTrue(any("1" in ln and "held" in ln for ln in lines))

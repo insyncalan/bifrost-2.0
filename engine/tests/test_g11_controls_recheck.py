@@ -24,7 +24,7 @@ Test cases:
 5. e | test: t.py::A::e
 """
 H = ready.five_items_hash(BODY)
-ROW = {"stage": 1, "ready_hash": H}
+ROW = {"stage": 1, "stage_numbering": 2, "ready_hash": H}
 
 
 class FakeKV:
@@ -91,13 +91,13 @@ class Recheck(unittest.TestCase):
             (["7", "--by", "x"], good, FakeKV(rows={"7": dict(ROW)}, failed={"8": "OSError"})),
             (["7", "--by", "x"], {"bodies": {"8": BODY}, "stamps": {"7": H}}, None),
             (["7", "--by", "x"], {"bodies": "not json", "stamps": {"7": H}}, None),
-            (["7", "--by", "x"], good, FakeKV(rows={"7": {"stage": 1}})),
+            (["7", "--by", "x"], good, FakeKV(rows={"7": {"stage": 1, "stage_numbering": 2}})),
         ):
             rc, out, log, _ = self.go(argv, kv=kv, files=files)
             self.assertEqual((rc, out[-1]), (2, "NOT CHECKED"), (argv, files, out))
             self.assertEqual(json.loads(log[0])["after"], "NOT CHECKED")
-        # engine stage 2 or later is never PASS (old numbering 3 = engine 2, new numbering 2 = engine 2)
-        for row in ({"stage": 3, "ready_hash": H}, {"stage": 2, "stage_numbering": 2, "ready_hash": H}, {"stage": 8, "ready_hash": H}):
+        # engine stage 2 or later is never PASS (numbering 2: 3 = QA, 2 = Build, 6 = Released)
+        for row in ({"stage": 3, "stage_numbering": 2, "ready_hash": H}, {"stage": 2, "stage_numbering": 2, "ready_hash": H}, {"stage": 6, "stage_numbering": 2, "ready_hash": H}):
             rc, out, _, _ = self.go(["7", "--by", "x"], kv=FakeKV(rows={"7": row}), files=good)
             self.assertNotEqual(out[-1], "PASS", row)
             self.assertEqual(rc, 2)
