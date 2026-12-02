@@ -10,7 +10,6 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
-from bifrost import kv_ledger  # noqa: E402
 import rework_prs as rp  # noqa: E402
 import rework_tick as rt  # noqa: E402
 import rework_tick_run as rtr  # noqa: E402
@@ -80,6 +79,69 @@ class Producer(unittest.TestCase):
         self.assertEqual(sorted(x["ticket"] for x in out["not_checked"]), ["2", "3"])
 
 
+class ProducerEdges(unittest.TestCase):
+    """the review points of piece (a): --extra values and file, the did-not-run line, the lead and the read record"""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.out = os.path.join(self.dir, "prs.json")
+
+    def run_args(self, rows, extra_path=None, failed=None):
+        args = ["--out", self.out] + (["--extra", extra_path] if extra_path else [])
+        lines = []
+        rc = rp.main(args, reader=lambda: (rows, failed or {}), out=lines.append)
+        return rc, lines
+
+    def extra_file(self, text):
+        p = os.path.join(self.dir, "extra.json")
+        with open(p, "w") as f:
+            f.write(text)
+        return p
+
+    def test_extra_values_must_have_the_right_shape(self):
+        bad = {"1": dict(EXTRA, pr_files="a.py"), "2": dict(EXTRA, fix_files=[1]), "3": dict(EXTRA, proofs=["x"]), "4": "text", "5": dict(EXTRA, pr_files=[None])}
+        rows = {t: row() for t in bad}
+        rc, lines = self.run_args(rows, self.extra_file(json.dumps(bad)))
+        data = json.load(open(self.out))
+        self.assertEqual(rc, 2)
+        for t in bad:
+            self.assertTrue(data[t]["not_checked"], t)
+            self.assertFalse({"pr_files", "fix_files", "proofs", "fixed_head"} & set(data[t]), t)
+        self.assertEqual(rp.entry(row(), EXTRA)["proofs"], GOOD)                      # the good shape still passes
+
+    def test_a_bad_extra_file_is_the_did_not_run_line_and_writes_nothing(self):
+        fifo = os.path.join(self.dir, "fifo")
+        os.mkfifo(fifo)
+        cases = {"missing": os.path.join(self.dir, "none.json"), "not an object": self.extra_file("[1]"), "not json": self.extra_file("{"),
+                 "too deep": self.extra_file("[" * 100000), "fifo": fifo}
+        for name, path in cases.items():
+            rc, lines = self.run_args({"1": row()}, path)
+            self.assertEqual((rc, os.path.exists(self.out)), (2, False), name)
+            self.assertEqual(len(lines), 1, name)
+            self.assertTrue(lines[0].startswith("NOT CHECKED: rework_prs did not run ("), (name, lines))
+
+    def test_the_kv_that_cannot_be_read_is_the_did_not_run_line(self):
+        def boom():
+            raise rp.kv_ledger.NotChecked("no KV")
+        lines = []
+        self.assertEqual(rp.main(["--out", self.out], reader=boom, out=lines.append), 2)
+        self.assertEqual(lines, ["NOT CHECKED: rework_prs did not run (NotChecked)"])
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_the_lead_is_the_job_lead_else_the_builder(self):
+        self.assertEqual(rp.entry(row(), EXTRA)["lead"], "lead-a")
+        self.assertEqual(rp.entry(row(builder="lead-b", rework_job={"head": OLD, "lead": "lead-c"}), EXTRA)["lead"], "lead-c")      # the job lead wins
+        self.assertEqual(rp.entry(row(builder="lead-b", rework_job={"head": OLD}), EXTRA)["lead"], "lead-b")                       # no job lead: the builder
+        self.assertIsNone(rp.entry(row(builder=None, rework_job={"head": OLD}), EXTRA)["lead"])
+
+    def test_only_an_approve_of_the_fixed_head_is_a_read(self):
+        for name, rr in {"other sha8": {"sha8": OLD[:8], "verdict": "APPROVE"}, "changes": {"sha8": FIXED[:8], "verdict": "CHANGES"}, "no verdict": {"sha8": FIXED[:8]}}.items():
+            e = rp.entry(row(read_record=rr), EXTRA)
+            self.assertEqual(e["not_checked"], ["no read approval of the head in read_record"], name)
+            self.assertNotIn("read_head", e, name)
+        self.assertEqual(rp.entry(row(), EXTRA)["read_head"], FIXED)
+
+
 TICK_DOC = json.dumps({"queue": [{"ticket": "1"}, {"ticket": "2"}], "jobs": [{"ticket": "2"}], "not_checked": []})
 NOW = datetime.datetime(2026, 12, 2, 21, 5, tzinfo=datetime.timezone(datetime.timedelta(hours=4)))
 ROOT = os.path.join(HERE, "..", "..")
@@ -136,7 +198,7 @@ class Wrapper(unittest.TestCase):
                 body = "\n".join(l for l in f.read().splitlines() if not l.lstrip().startswith("#"))
             self.assertIsNone(re.search(pat, body.replace(pat, "")), path)
         with open(THIS) as f:
-            self.assertEqual(len(re.findall(r"(?m)^    def test_", f.read())), 5)
+            self.assertEqual(len(re.findall(r"(?m)^    def test_", f.read())), 10)
 
 
 class Doc(unittest.TestCase):
