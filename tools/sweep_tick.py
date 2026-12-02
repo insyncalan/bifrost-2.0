@@ -4,6 +4,7 @@
     python3 tools/sweep_tick.py --state-dir DIR [--events FILE] [--apply --state FILE]
     python3 tools/sweep_tick.py --print-cron --state-dir DIR [--events FILE] [--python PATH] [--logs-dir DIR] [--checkout DIR]
 
+CONTROLS: --controls DIR (else env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls); with controls.live in it, sweep.pause stops the run (one line "sweep paused by <by>: <reason>", exit 0; an unreadable pause file is NOT CHECKED, exit 2; no lock, KV, gather or write) and a held ticket gets no rung and no write (listed on one "sweep held:" line).
 DRY (shadow) by default: run(live=False), no writer, nothing written; one line per ticket and a last line
     sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True
 A fact this tool cannot read is None and is listed NOT CHECKED, never a pass. The KV row has no event log, so the stage clocks of stages 1 to 5 come from --events FILE: a json list of {"ticket": "<n>", "event": "<NAME>", "ts": <whole seconds>} made by the caller (read only, at most MAX_EVENTS_BYTES). Without --events, or when the file is missing, too big, not json, too deeply nested or has bad entries, the stage 1 to 5 tickets (and every ticket with no clock event) are NOT CHECKED, exit 2. Stage 0 counts from the row field `entered` (a whole number of 0 or more) when a tool has written it; none does yet, so stage 0 is NOT CHECKED. Output is bounded (SHOW lines of each kind, a count and the reasons for the rest) unless --verbose. Every gather and verify here returns None until a reader exists (each is its own row).
@@ -28,7 +29,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import kv_ledger, sweep_runner  # noqa: E402
+from bifrost import controls, kv_ledger, sweep_runner  # noqa: E402
 
 CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
 ALLOWED = frozenset()      # writes the live run may make, as "act:<name>", "log:<name>"; a "fail" item is never written
@@ -187,6 +188,7 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     ap.add_argument("--state")
     ap.add_argument("--events", help="a json list of {ticket, event, ts}: the stage clocks (made by the caller)")
     ap.add_argument("--verbose", action="store_true", help="print every ticket line (default: the first %d of each kind, then a count)" % SHOW)
+    ap.add_argument("--controls", help="the controls folder (default env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls); with controls.live a held ticket gets no rung and sweep.pause stops the run")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--python", default="python3")
     ap.add_argument("--logs-dir")
@@ -203,6 +205,12 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     if not os.path.isdir(sd):
         out("REFUSED: --state-dir %s is not a folder" % sd)
         return 1
+    a.controls = controls.controls_dir(a.controls, env, os.path.expanduser("~"))
+    verdict, clines = controls.pause_view(a.controls, "sweep")
+    for ln in clines:
+        out(ln)
+    if verdict != "run":      # a paused sweep (or a pause that cannot be read): no lock, no KV, no gather, no write
+        return 0 if verdict == "paused" else 2
     kill = a.apply and (os.path.exists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1")
     if a.apply and not kill and a.state is None:      # the kill switch is read first
         out("NOT CHECKED: --apply needs --state")
@@ -292,7 +300,12 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
     if live:
         hours = {t: sweep_runner.hour_of(sw, d, t_now) for t, d in tickets.items()}
         wr = Writer(kv, a.state, hours)
-    rep = sweep_runner.run(tickets, t_now, lambda n, t: safe(g, "gather", n, t), (lambda n, t, d: safe(v, "verify", n, t, d)), sweep=sw, writer=wr, live=live)
+    held, hlines = controls.hold_view(a.controls, rows, sorted(tickets))      # live: a held ticket gets no rung; shadow: only the WOULD HOLD lines
+    for ln in hlines:
+        out(ln)
+    rep = sweep_runner.run(tickets, t_now, lambda n, t: safe(g, "gather", n, t), (lambda n, t, d: safe(v, "verify", n, t, d)), sweep=sw, writer=wr, live=live, held=set(held))
+    if rep["held"]:
+        out("sweep held: %s" % " ".join(rep["held"]))
     kinds = [("read-failed lines", failed), ("outside-the-rules lines", notes), ("sweep lines", [line_of(it) for it in rep["items"]]), ("NOT CHECKED lines", raised + ["NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]) for n in rep["not_checked"]])]
     cut = False
     for what, lines in kinds:

@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 sys.path.insert(0, os.path.join(HERE, ".."))
 from bifrost import controls, kv_ledger, sweep_runner  # noqa: E402
 import pickup_path  # noqa: E402
+import sweep_tick  # noqa: E402
 import rework_tick  # noqa: E402
 
 HEAD = "a" * 40
@@ -154,6 +155,36 @@ class Sweep(unittest.TestCase):
         self.assertEqual(bad[0], "unreadable")
         self.assertTrue(bad[1][0].startswith("NOT CHECKED"))
         self.assertEqual(controls.pause_view(folder(self, live=True), "sweep"), ("run", []))
+        self.caller()
+
+    def call(self, ctl, rows=None, extra=()):
+        """The caller with a fake opener: -> (rc, printed lines, opens, gathers, KV writes)."""
+        lines, opens, got = [], [], []
+        kv = Stub(rows or {})
+        kv.writes = []
+
+        def opener(by):
+            opens.append(by)
+            return kv
+        sd = tempfile.TemporaryDirectory()
+        self.addCleanup(sd.cleanup)
+        rc = sweep_tick.main(["--state-dir", sd.name, "--controls", ctl, *extra], opener=opener, gather=lambda n, t: got.append(t) or {"x": 1}, verify=lambda n, t, d: True, now=100 * 3600, out=lines.append, env={}, events={})
+        return rc, lines, opens, got, kv.writes, os.listdir(sd.name)
+
+    def caller(self):
+        rc, lines, opens, got, writes, files = self.call(folder(self, live=True, sweep_pause=pause_text("ann", "freeze")))
+        self.assertEqual((rc, lines, opens, got, writes, files), (0, ["sweep paused by ann: freeze"], [], [], [], []))
+        rc, lines, opens, got, writes, files = self.call(folder(self, live=True, sweep_pause="nope"))
+        self.assertEqual((rc, opens, got, writes, files), (2, [], [], [], []))
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("NOT CHECKED"))
+        rows = {"1": {"stage": 0, "title": "t", "hold": "lead-a", "entered": 0}, "2": {"stage": 0, "title": "t", "entered": 0}}
+        rc, lines, opens, got, writes, files = self.call(folder(self, live=True), rows)
+        self.assertEqual((got, writes), (["2"], []))
+        self.assertTrue(any("1" in ln and "held" in ln for ln in lines))
+        self.assertFalse(any(ln.startswith("sweep 1 ") for ln in lines))
+        rc, lines, opens, got, writes, files = self.call(folder(self), rows)      # no controls.live: held rows are only reported
+        self.assertEqual(sorted(got), ["1", "2"])
 
 
 if __name__ == "__main__":
