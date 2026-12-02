@@ -295,4 +295,6 @@ def _run(a, run, now, out):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("pickup_tick_run", main, os.environ.get("BIFROST_HEARTBEATS")))
