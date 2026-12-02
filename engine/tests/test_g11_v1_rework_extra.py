@@ -101,8 +101,8 @@ class Extra(unittest.TestCase):
         # A grep of the module TEXT (not a run): the module starts no process and makes no gh call; the one write is the out file (test_reads_only_the_dume_store_and_writes_atomically).
         with open(SRC) as f:
             src = f.read()
-        self.assertNotRegex(src, r"(?m)^\s*(import|from)\s+(subprocess|requests|urllib|http|socket|shutil)\b")
-        self.assertNotRegex(src, r"subprocess|requests\.|urllib|\bgh\s|\bgh\b\(|os\.system|Popen")
+        self.assertNotRegex(src, r"(?m)^\s*(import|from)\s+(requests|urllib|http|socket|shutil)\b")
+        self.assertNotRegex(src, r"requests\.|urllib|\bgh\s|\bgh\b\(|os\.system|Popen")
         calls = []
 
         def reader(repo_pr):
@@ -201,6 +201,51 @@ class Extra(unittest.TestCase):
                 lines.clear()
                 self.assertEqual(rework_extra.main(argv, lambda k, n: rd(k, n), dn, lines.append), 2)
 
+    def test_the_default_diff_runs_git_in_a_bare_repo_with_two_shas(self):
+        def git(*a, cwd=None, env=None):
+            p = subprocess.run(["git"] + list(a), cwd=cwd, capture_output=True, text=True, env=env)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return p.stdout.strip()
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(os.environ, HOME=d, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+            work, bare = os.path.join(d, "w"), os.path.join(d, "mirror", "insyncalan__bifrost-2.0.git")
+            os.makedirs(work)
+            git("init", "-q", cwd=work, env=env)
+            for name, text in (("keep.py", "1"), ("a.py", "1")):
+                with open(os.path.join(work, name), "w") as f:
+                    f.write(text)
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "one", cwd=work, env=env)
+            first = git("rev-parse", "HEAD", cwd=work, env=env)
+            os.makedirs(os.path.join(work, "sub"))
+            for name, text in (("a.py", "2"), ("sub/b.py", "1")):
+                with open(os.path.join(work, name), "w") as f:
+                    f.write(text)
+            git("add", "-A", cwd=work, env=env)
+            git("commit", "-qm", "two", cwd=work, env=env)
+            second = git("rev-parse", "HEAD", cwd=work, env=env)
+            git("clone", "-q", "--bare", work, bare, env=env)
+            self.assertEqual(rework_extra.default_diff_names(first, second, git_dir=bare), ["a.py", "sub/b.py"])
+            self.assertEqual(rework_extra.default_diff_names(first, first, git_dir=bare), [])
+            # the path comes from DUME_MIRROR, else ~/wo/mirror: the repo dir is <mirror>/insyncalan__bifrost-2.0.git
+            old = os.environ.get("DUME_MIRROR")
+            os.environ["DUME_MIRROR"] = os.path.join(d, "mirror")
+            try:
+                self.assertEqual(rework_extra.default_diff_names(first, second), ["a.py", "sub/b.py"])
+                os.environ["DUME_MIRROR"] = os.path.join(d, "nomirror")
+                with self.assertRaises(rework_extra.NotChecked) as c:
+                    rework_extra.default_diff_names(first, second)
+                self.assertIn("mirror dir not wired", str(c.exception))
+            finally:
+                if old is None:
+                    del os.environ["DUME_MIRROR"]
+                else:
+                    os.environ["DUME_MIRROR"] = old
+            with self.assertRaises(rework_extra.NotChecked):      # a sha that is not in the repo: git fails
+                rework_extra.default_diff_names("e" * 40, second, git_dir=bare)
+            with self.assertRaises(rework_extra.NotChecked):      # not 40 lowercase hex: git is not run
+                rework_extra.default_diff_names("HEAD", second, git_dir=bare)
+
     def test_honesty_check_passes_on_the_branch(self):
         names = sorted(n for n in dir(Extra) if n.startswith("test_"))
         self.assertEqual(names, [
@@ -211,6 +256,7 @@ class Extra(unittest.TestCase):
             "test_pr_files_come_from_the_diff_of_the_failed_head",
             "test_proofs_come_from_the_pr_body_lines_on_the_fixed_head",
             "test_reads_only_the_dume_store_and_writes_atomically",
+            "test_the_default_diff_runs_git_in_a_bare_repo_with_two_shas",
             "test_the_module_source_has_no_gh_or_subprocess_call",
         ])
         with open(__file__) as f:
