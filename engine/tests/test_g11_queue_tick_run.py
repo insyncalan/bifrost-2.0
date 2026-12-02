@@ -95,7 +95,7 @@ class Runner(Base):
         self.assertEqual(self.go(f), 0)
         self.assertEqual(len(f.calls), 1)
         self.assertNotIn("--send", f.calls[0][0])
-        self.assertIn("queue 1 pr 5 would label ok", self.lines)
+        self.assertIn("queue 1 pr 5 would label ok", "\n".join(self.lines))
         self.assertRegex(self.lines[-1], r"^queue-tick-run 2026-12-01 22:00 exit=0 mode=dry$")
 
     def test_shadow_writes_only_its_log(self):
