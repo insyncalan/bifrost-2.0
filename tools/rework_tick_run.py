@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""rework_tick_run (row 1971, piece b): one scheduled DRY run of the rework chain: tools/rework_prs.py, then tools/rework_tick.py --kv.
+
+    python3 tools/rework_tick_run.py --state-dir DIR [--checkout DIR] [--python PATH] [--extra FILE]
+    python3 tools/rework_tick_run.py --print-cron --state-dir DIR [--checkout DIR] [--python PATH] [--extra FILE] [--logs-dir DIR]
+
+One run: (1) lock DIR/rework-tick.lock (held = one line, exit 0, nothing started); (2) the stop file DIR/rework-tick.stop (present = one line, a json line with mode "stopped", exit 0, nothing started);
+(3) the old DIR/rework-prs.json is removed, then ONE command each, timeout 280 s:
+    PYTHON CHECKOUT/tools/rework_prs.py --out DIR/rework-prs.json [--extra FILE]
+    PYTHON CHECKOUT/tools/rework_tick.py --kv --prs DIR/rework-prs.json
+The producer exits 0 or 2 (2 = some entry NOT CHECKED, the file is still written and the tick lists those tickets); another exit, no file written, a raise or a timeout is NOT CHECKED, the tick is not started.
+This tool has NO --apply and never passes it: the run is always dry (going live is a person's decision, see docs/rework-tick-install.md).
+(4) ONE summary line: rework-tick-run <ts Dubai> mode=dry tickets=<n> jobs=<n> not_checked=<n> exit=<code>   (counts of the json the tick prints; "-" where unreadable);
+(5) one json line in DIR/rework-tick-runs.jsonl: {ts, mode dry|stopped, rc, clean, tickets, jobs, not_checked}.
+Exit: the tick's exit (0 or 2) ; 2 for anything else. A failure adds one line before the summary: "NOT CHECKED: rework run did not complete (<reason>)".
+LIMIT: not run against the live KV (NOT CHECKED); the tower python, crontab and timezone are NOT CHECKED."""
+import argparse
+import datetime
+import fcntl
+import json
+import os
+import shlex
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import pickup_tick_run as ptr  # noqa: E402  (open_regular, real_run, the Dubai clock: one copy)
+
+CHECKOUT = os.path.dirname(HERE)
+STEP_TIMEOUT = 280
+CRON_TIMEOUT = "timeout -k 10 600"
+OUT_MAX = 1048576
+
+
+def paths(sd):
+    return {k: os.path.join(sd, v) for k, v in (("lock", "rework-tick.lock"), ("stop", "rework-tick.stop"), ("prs", "rework-prs.json"), ("log", "rework-tick-runs.jsonl"), ("cron_lock", "rework-tick.cron.lock"))}
+
+
+def cron_lines(a):
+    """-> [comment line with the one-time mkdir, the one crontab line]; never --apply."""
+    p, logs = paths(a.state_dir), a.logs_dir or os.path.join(a.state_dir, "logs")
+    cmd = [a.python, os.path.join(a.checkout, "tools", "rework_tick_run.py"), "--state-dir", a.state_dir, "--checkout", a.checkout] + (["--extra", a.extra] if a.extra else [])
+    return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs),
+            "*/5 * * * * flock -n %s %s %s >> %s 2>&1" % (shlex.quote(p["cron_lock"]), CRON_TIMEOUT, " ".join(shlex.quote(x) for x in cmd), shlex.quote(os.path.join(logs, "rework-tick.out")))]
+
+
+def counts(text):
+    """-> (tickets, jobs, not_checked) as text from the one json document the tick prints; '-' where it cannot be read."""
+    try:
+        d = json.loads(text)
+        n = tuple(str(len(d[k])) for k in ("queue", "jobs", "not_checked") if isinstance(d.get(k), list))
+    except (ValueError, AttributeError, RecursionError):
+        return "-", "-", "-"
+    return n if len(n) == 3 else ("-", "-", "-")
+
+
+def log_line(path, entry):
+    try:
+        fd = ptr.open_regular(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+    except OSError:
+        return False
+    try:
+        data = (json.dumps(entry, sort_keys=True) + "\n").encode("utf-8")
+        return os.write(fd, data) == len(data)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def finish(sd, now, rc, why, c, out):
+    ts = now.strftime("%Y-%m-%d %H:%M")
+    if why:
+        out("NOT CHECKED: rework run did not complete (%s)" % why)
+    out("rework-tick-run %s mode=dry tickets=%s jobs=%s not_checked=%s exit=%d" % (ts, c[0], c[1], c[2], rc))
+    if not log_line(paths(sd)["log"], {"ts": ts, "mode": "dry", "rc": rc, "clean": rc == 0 and not why, "tickets": c[0], "jobs": c[1], "not_checked": c[2]}):
+        out("NOT CHECKED: run log %s not written" % paths(sd)["log"])
+        return 2
+    return rc
+
+
+def step(run, cmd):
+    """-> (rc, text, why); why is None when the command ran."""
+    try:
+        rc, text = run(cmd, STEP_TIMEOUT, dict(os.environ))
+    except subprocess.TimeoutExpired:
+        return 2, "", "%s timeout after %d s" % (os.path.basename(cmd[1]), STEP_TIMEOUT)
+    except Exception as e:  # noqa: BLE001  (a call that raises is NOT CHECKED, never "no change")
+        return 2, "", "%s raised %s" % (os.path.basename(cmd[1]), type(e).__name__)
+    return rc, text or "", None
+
+
+def _run(a, run, now, out):
+    sd, p = a.state_dir, paths(a.state_dir)
+    if os.path.lexists(p["stop"]):
+        out("rework-tick-run stopped: %s is present, nothing run" % p["stop"])
+        if not log_line(p["log"], {"ts": now.strftime("%Y-%m-%d %H:%M"), "mode": "stopped", "rc": 0, "clean": False}):
+            out("NOT CHECKED: run log %s not written" % p["log"])
+            return 2
+        return 0
+    no = ("-", "-", "-")
+    try:
+        os.unlink(p["prs"])      # a stale file from an earlier run must never be read as this run's
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        return finish(sd, now, 2, "old prs file not removable: %s" % type(e).__name__, no, out)
+    tools = os.path.join(a.checkout, "tools")
+    rc, _, why = step(run, [a.python, os.path.join(tools, "rework_prs.py"), "--out", p["prs"]] + (["--extra", a.extra] if a.extra else []))
+    if why is None and (rc not in (0, 2) or (rc == 2 and not os.path.isfile(p["prs"]))):
+        why = "rework_prs.py exit %s, no prs file" % rc
+    if why:
+        return finish(sd, now, 2, why, no, out)
+    rc, text, why = step(run, [a.python, os.path.join(tools, "rework_tick.py"), "--kv", "--prs", p["prs"]])
+    if why is None and rc not in (0, 2):
+        why = "rework_tick.py exit %s" % rc
+    elif why is None and not text.strip():
+        why = "rework_tick.py printed nothing"
+    c = no if why else counts(text)
+    if why is None and c == no:
+        why = "rework_tick.py output not readable"
+    return finish(sd, now, 2 if why else rc, why, c, out)
+
+
+def main(argv=None, run=None, now=None, out=print):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--state-dir", required=True)
+    ap.add_argument("--checkout", default=CHECKOUT)
+    ap.add_argument("--python", default="python3")
+    ap.add_argument("--extra", help="the {ticket: {pr_files, fix_files, proofs}} file rework_prs.py reads (who makes it is another row)")
+    ap.add_argument("--print-cron", action="store_true")
+    ap.add_argument("--logs-dir")
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return 2
+    if a.print_cron:
+        for ln in cron_lines(a):
+            out(ln)
+        return 0
+    if not os.path.isdir(a.state_dir):
+        out("REFUSED: --state-dir %s is not a folder" % a.state_dir)
+        return 2
+    now = now or datetime.datetime.now(ptr.DUBAI)
+    try:
+        lock = ptr.open_regular(paths(a.state_dir)["lock"], os.O_RDWR | os.O_CREAT)
+    except OSError as e:
+        return finish(a.state_dir, now, 2, "lock file not usable: %s" % type(e).__name__, ("-", "-", "-"), out)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            out("rework-tick-run busy: another run holds the lock, nothing done")
+            return 0
+        return _run(a, run or ptr.real_run, now, out)
+    finally:
+        os.close(lock)
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("rework_tick_run", main, os.environ.get("BIFROST_HEARTBEATS")))
