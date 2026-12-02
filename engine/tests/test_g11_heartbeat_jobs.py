@@ -18,7 +18,7 @@ import heartbeat_tick  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 SCHEDULED = {"merge_tick_run": 3600, "cut_run": 43200, "rework_tick": 600, "feed_events": 60}
 OLD = ("feed_events", "shadow_daily", "drift_daily", "ledger_recompute_daily", "board_apply")
-UNSCHEDULED = ("queue_tick", "qa_tick", "read_tick", "release_tick", "merge_failed_tick", "reentry_tick")
+UNSCHEDULED = ()
 T0 = 1_000_000
 
 
@@ -28,7 +28,7 @@ class Jobs(unittest.TestCase):
             self.assertEqual(heartbeat.JOBS[job]["interval"], iv, job)
             self.assertIsNone(heartbeat.JOBS[job]["at"], job)
             self.assertEqual(set(heartbeat.JOBS[job]), {"interval", "at", "tz", "schedule"}, job)
-        self.assertEqual(len(heartbeat.JOBS), 11)
+        self.assertEqual(len(heartbeat.JOBS), 23)
         self.assertEqual(tuple(heartbeat.UNSCHEDULED), UNSCHEDULED)
         for job in UNSCHEDULED:
             self.assertNotIn(job, heartbeat.JOBS)
@@ -37,11 +37,12 @@ class Jobs(unittest.TestCase):
 
     def test_every_watched_tool_is_wrapped_in_heartbeat_run(self):
         names = set(heartbeat.JOBS) - {"shadow_daily", "drift_daily", "ledger_recompute_daily", "board_apply"} | set(heartbeat.UNSCHEDULED)
-        self.assertEqual(len(names), 13)
+        self.assertEqual(len(names), 19)
         for name in sorted(names):
             src = (ROOT / "tools" / (name + ".py")).read_text()
             tail = src.split('if __name__ == "__main__":')[-1]
-            self.assertIn('sys.exit(heartbeat.run("%s", main, os.environ.get("BIFROST_HEARTBEATS")))' % name, tail, name)
+            want = 'sys.exit(heartbeat.%s("%s", main, os.environ.get("BIFROST_HEARTBEATS")))' % ("run_exit1_ok" if name in ("sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick") else "run", name)
+            self.assertIn(want, tail, name)
             self.assertNotIn("sys.exit(main())", tail, name)
             self.assertTrue(re.search(r"from bifrost import heartbeat", tail), name)
 
@@ -303,10 +304,10 @@ class Unknown(Base):
         for j in full:
             heartbeat.write(self.beats, j, DAY1 - 10, "ok")
         rc, out = self.run_tool("--file", str(self.beats))
-        self.assertEqual(rc, 2)                                      # the six unscheduled ticks are always NOT CHECKED
-        self.assertIn("heartbeat tick missed=0 not_checked=6 sent=0", out)
+        self.assertEqual(rc, 0)                                      # no unscheduled tick is left: a full table of fresh beats is clean
+        self.assertIn("heartbeat tick missed=0 not_checked=0 sent=0", out)
         self.silent("rework_tick")
-        self.assertEqual(self.run_tool("--file", str(self.beats))[0], 2)      # 2 wins over 1
+        self.assertEqual(self.run_tool("--file", str(self.beats))[0], 0)      # the newest beat wins, so the older silent() beat misses nothing; the 2-wins case is the unscheduled=("x",) line below
         small = {"rework_tick": 600}                                 # a table with no unscheduled tick: 0 and 1 are reachable
         heartbeat.write(self.beats, "rework_tick", DAY1 - 10, "ok")
         self.assertEqual(self.run_tool("--file", str(self.beats), jobs=small, unscheduled=())[0], 0)
