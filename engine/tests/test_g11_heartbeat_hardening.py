@@ -167,10 +167,10 @@ class Hardening(Base):
             self.assertNotIn("Traceback", r.stderr)
             self.assertEqual((r.returncode, r.stdout.strip()), (2, "heartbeat_check NOT CHECKED: heartbeat file unreadable"), (str(c)[:40], r.stderr[-200:]))
         self.path = self.dir / "good.jsonl"      # exit 1 only for a real missing job, 0 for a good file
-        self.put("".join(line(j, NOW - 5) for j in heartbeat.JOBS))
+        self.put("".join(line(j, int(time.time()) - 5) for j in heartbeat.JOBS))
         r = self.tool()
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "heartbeat_check missing=0 never_seen=0"))
-        self.put("".join(line(j, NOW - 5 if j != "feed_events" else NOW - 5000) for j in heartbeat.JOBS))
+        self.put("".join(line(j, int(time.time()) - 5 if j != "feed_events" else int(time.time()) - 5000) for j in heartbeat.JOBS))
         self.assertEqual(self.tool().returncode, 1)
 
 
