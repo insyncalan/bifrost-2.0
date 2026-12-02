@@ -412,9 +412,13 @@ class Review(Env):
         self.assertIn("NOT CHECKED: ticket 7: its KV row could not be read, no create", out)
         self.assertEqual(json.load(open(self.state))["last_id"], 1)
         self.kvl.failed = {}
-        self.store.clear()
+        self.assertEqual(sorted(self.store), ["5", "6"])
         rc, out, err = self.apply([opened(5, 5), opened(6, 6), opened(7, 7)], last_id=1)
         self.assertEqual((rc, sorted(self.store)), (0, ["5", "6", "7"]))
+        self.assertEqual([(c["key"], c["mode"]) for c in self.kvl.guard.calls], [("5", "create"), ("6", "create"), ("7", "create")])
+        self.assertIn("created=1", out)
+        self.assertEqual(sum(1 for x in out.splitlines() if x.startswith("exists:")), 2)
+        self.assertEqual(json.load(open(self.state))["last_id"], 7)
     def test_dry_run_kv_failures_are_not_checked_never_a_traceback(self):
         self.put([tc("7")])
         for rows in (mock.Mock(side_effect=RuntimeError("x")), mock.Mock(return_value=[1]), mock.Mock(return_value=None), mock.Mock(return_value="s")):
