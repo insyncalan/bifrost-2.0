@@ -29,6 +29,13 @@ class Writers(unittest.TestCase):
             self.assertNotEqual(p, Path(feed.__file__).resolve(), etype)          # feed.py only lists the type: it is no writer
             self.assertTrue(quoted(p.read_text(), etype), "%s: %s does not hold the name" % (etype, rel))
 
+    def test_the_types_waiting_for_a_writer_row_have_no_file_that_builds_them(self):
+        # kept under this name (row 1958 built the writer, so no type waits any more): no type is left without a file, and the two former waiters now name theirs
+        self.assertFalse(hasattr(feed, "WRITER_ROW"))
+        for etype in ("BUILD_ROUND_LIMIT_HIT", "QA_TIMEOUT"):
+            self.assertEqual(feed.ENGINE_WRITERS.get(etype), "engine/bifrost/event_writers.py", etype)
+            self.assertTrue(quoted((ROOT / feed.ENGINE_WRITERS[etype]).read_text(), etype), etype)
+
     def test_branch_created_is_written_by_the_pickup_path(self):
         self.assertEqual(getattr(feed, "ENGINE_WRITERS", {}).get("BRANCH_CREATED"), "tools/pickup_path.py")
 
