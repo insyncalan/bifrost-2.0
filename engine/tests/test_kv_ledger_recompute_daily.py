@@ -18,29 +18,29 @@ NO_LOG = "NOT CHECKED: the KV holds no event log to recompute from"
 
 class Pure(unittest.TestCase):
     def test_rows_inside_the_rules_have_no_outside_pair(self):
-        rows = {"1": {"stage": 1}, "2": {"stage": 3, "sub_state": "qa"}, "3": {"stage": 7}, "4": {"stage": 6}, "5": {"stage": 4, "sub_state": "rework"}}
+        rows = {"1": {"stage": 1, "stage_numbering": 2}, "2": {"stage": 3, "sub_state": "qa", "stage_numbering": 2}, "3": {"stage": 5, "stage_numbering": 2}, "4": {"stage": 4, "stage_numbering": 2}, "5": {"stage": 4, "sub_state": "rework", "stage_numbering": 2}}
         out = rd.kv_check(rows)
         self.assertEqual((out["tickets"], out["outside"], out["provisional"]), (5, [], ["4"]))
 
     def test_pairs_and_stages_outside_the_rules_are_listed_in_ticket_order(self):
-        rows = {"10": {"stage": 9}, "2": {"stage": 1, "sub_state": "qa"}, "3": {"stage": "x"}, "4": {"stage": 1}, "5": {"stage": 3, "sub_state": "bogus"}}
+        rows = {"10": {"stage": 9, "stage_numbering": 2}, "2": {"stage": 1, "sub_state": "qa", "stage_numbering": 2}, "3": {"stage": "x", "stage_numbering": 2}, "4": {"stage": 1, "stage_numbering": 2}, "5": {"stage": 3, "sub_state": "bogus", "stage_numbering": 2}}
         out = rd.kv_check(rows)
         self.assertEqual(out["tickets"], 5)
         self.assertEqual([x.split(":")[1].split()[1] for x in out["outside"]], ["2", "3", "5", "10"])
         self.assertTrue(all(x.startswith("NOT CHECKED: ticket") for x in out["outside"]))
 
     def test_provisional_rows_are_counted_not_failed(self):
-        out = rd.kv_check({"1": {"stage": 3}, "2": {"stage": 6}, "3": {"stage": 3, "sub_state": "qa"}})
+        out = rd.kv_check({"1": {"stage": 3, "stage_numbering": 2}, "2": {"stage": 4, "stage_numbering": 2}, "3": {"stage": 3, "sub_state": "qa", "stage_numbering": 2}})
         self.assertEqual((out["outside"], out["provisional"]), ([], ["1", "2"]))
 
     def test_a_non_dict_row_is_no_row_and_the_input_is_not_changed(self):
-        rows = {"1": None, "2": {"stage": 2}}
+        rows = {"1": None, "2": {"stage": 2, "stage_numbering": 2}}
         out = rd.kv_check(rows)
         self.assertEqual((out["tickets"], out["outside"]), (1, []))
-        self.assertEqual(rows, {"1": None, "2": {"stage": 2}})
+        self.assertEqual(rows, {"1": None, "2": {"stage": 2, "stage_numbering": 2}})
 
     def test_the_lines_say_not_checked_with_the_reason_and_never_ok(self):
-        lines = rd.kv_lines(DAY, rd.kv_check({"1": {"stage": 1}}), [])
+        lines = rd.kv_lines(DAY, rd.kv_check({"1": {"stage": 1, "stage_numbering": 2}}), [])
         self.assertTrue(lines[0].startswith("recompute %s kv tickets=1 " % DAY))
         self.assertIn(NO_LOG, lines[0])
         self.assertNotIn(" ok", lines[0])
@@ -64,7 +64,7 @@ class Stub:
 
 class RunKv(unittest.TestCase):
     def test_rows_are_read_once_and_a_failed_key_is_listed(self):
-        s = Stub({"1": {"stage": 1}}, {"2": "ConnectionError"})
+        s = Stub({"1": {"stage": 1, "stage_numbering": 2}}, {"2": "ConnectionError"})
         out = rd.run_kv(s)
         self.assertEqual(s.reads, 1)
         self.assertEqual(out["failed"], ["NOT CHECKED: read of ticket 2 failed: ConnectionError"])
@@ -95,7 +95,7 @@ class Cli(unittest.TestCase):
         op.assert_called_once_with(by="ledger-recompute-daily")
 
     def test_clean_rows_still_exit_2_because_the_recompute_is_not_checked(self):
-        s = Stub({"1": {"stage": 1}, "2": {"stage": 7}})
+        s = Stub({"1": {"stage": 1, "stage_numbering": 2}, "2": {"stage": 5, "stage_numbering": 2}})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: s), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--day", DAY])
         self.assertEqual((rc, err), (2, ""))
@@ -105,7 +105,7 @@ class Cli(unittest.TestCase):
         self.assertIn("outside=0", out)
 
     def test_full_run_lists_failed_key_and_outside_rows(self):
-        s = Stub({"1": {"stage": 9}, "2": {"stage": 1, "sub_state": "qa"}, "3": {"stage": 2}}, {"4": "X"})
+        s = Stub({"1": {"stage": 9, "stage_numbering": 2}, "2": {"stage": 1, "sub_state": "qa", "stage_numbering": 2}, "3": {"stage": 2, "stage_numbering": 2}}, {"4": "X"})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: s):
             rc, out, err = self.run_main(["--kv", "--day", DAY])
         self.assertEqual(rc, 2)

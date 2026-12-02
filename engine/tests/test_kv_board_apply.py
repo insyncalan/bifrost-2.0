@@ -33,60 +33,60 @@ def ids(*ns):
 
 class Pure(unittest.TestCase):
     def test_a_board_that_matches_has_nothing_to_set(self):
-        out = ba.kv_plan({"1": {"stage": 1}}, board((1, "1 Ready for Build")), ids(1))
+        out = ba.kv_plan({"1": {"stage": 1, "stage_numbering": 2}}, board((1, "1 Ready for Build")), ids(1))
         self.assertEqual((out["orders"], out["same"], out["not_checked"]), ([], 1, []))
 
     def test_a_wrong_status_is_one_order_with_the_item_id(self):
-        out = ba.kv_plan({"1": {"stage": 1}}, board((1, "0 Backlog")), ids(1))
+        out = ba.kv_plan({"1": {"stage": 1, "stage_numbering": 2}}, board((1, "0 Backlog")), ids(1))
         self.assertEqual(out["orders"], [{"ticket": "1", "field": "status", "frm": "0 Backlog", "to": "1 Ready for Build", "item": "PVTI_1"}])
 
     def test_kv_7_is_merged_and_kv_8_is_released(self):
-        out = ba.kv_plan({"1": {"stage": 7}, "2": {"stage": 8}}, board((1, "2 Build"), (2, "5 Merged")), ids(1, 2))
+        out = ba.kv_plan({"1": {"stage": 5, "stage_numbering": 2}, "2": {"stage": 6, "stage_numbering": 2}}, board((1, "2 Build"), (2, "5 Merged")), ids(1, 2))
         self.assertEqual([(o["ticket"], o["to"]) for o in out["orders"]], [("1", "5 Merged"), ("2", "6 Released")])
 
     def test_sub_state_refines_kv_3_to_6(self):
-        rows = {"1": {"stage": 3, "sub_state": "qa"}, "2": {"stage": 6}, "3": {"stage": 4, "sub_state": "rework"}, "4": {"stage": 5, "sub_state": "ready_to_merge"}}
+        rows = {"1": {"stage": 3, "stage_numbering": 2, "sub_state": "qa"}, "2": {"stage": 4, "stage_numbering": 2}, "3": {"stage": 4, "stage_numbering": 2, "sub_state": "rework"}, "4": {"stage": 4, "stage_numbering": 2, "sub_state": "ready_to_merge"}}
         out = ba.kv_plan(rows, board((1, "x"), (2, "x"), (3, "x"), (4, "x")), ids(1, 2, 3, 4))
         self.assertEqual([(o["ticket"], o["to"]) for o in out["orders"]], [("1", "3 QA"), ("2", "4 Ready to Merge"), ("3", "4 Rework"), ("4", "4 Ready to Merge")])
 
     def test_a_stage_3_to_6_row_without_sub_state_is_read_by_its_number(self):
-        out = ba.kv_plan({"1": {"stage": 4}}, board((1, "0 Backlog")), ids(1))
+        out = ba.kv_plan({"1": {"stage": 3, "stage_numbering": 2}}, board((1, "0 Backlog")), ids(1))
         self.assertEqual(out["orders"][0]["to"], "3 QA")
 
     def test_a_card_not_on_the_board_is_not_checked_and_has_no_order(self):
-        out = ba.kv_plan({"1": {"stage": 1}, "2": {"stage": 1}}, board((1, "0 Backlog")), ids(1))
+        out = ba.kv_plan({"1": {"stage": 1, "stage_numbering": 2}, "2": {"stage": 1, "stage_numbering": 2}}, board((1, "0 Backlog")), ids(1))
         self.assertEqual(out["not_on_board"], ["2"])
         self.assertEqual([o["ticket"] for o in out["orders"]], ["1"])
         self.assertTrue(any("ticket 2" in x and "not on the board" in x for x in out["not_checked"]))
 
     def test_a_card_on_the_board_without_an_item_id_is_not_checked(self):
-        out = ba.kv_plan({"1": {"stage": 1}}, board((1, "0 Backlog")), {})
+        out = ba.kv_plan({"1": {"stage": 1, "stage_numbering": 2}}, board((1, "0 Backlog")), {})
         self.assertEqual(out["orders"], [])
         self.assertTrue(any("ticket 1" in x and "item id" in x for x in out["not_checked"]))
 
     def test_board_only_cards_get_no_order(self):
-        out = ba.kv_plan({"1": {"stage": 1}}, board((1, "1 Ready for Build"), (9, "2 Build")), ids(1, 9))
+        out = ba.kv_plan({"1": {"stage": 1, "stage_numbering": 2}}, board((1, "1 Ready for Build"), (9, "2 Build")), ids(1, 9))
         self.assertEqual((out["orders"], out["same"], out["not_checked"]), ([], 1, []))
 
     def test_a_board_entry_without_status_text_is_not_checked_and_never_raises(self):
-        out = ba.kv_plan({"1": {"stage": 1}}, {"1": {"status": None, "release": None}}, ids(1))
+        out = ba.kv_plan({"1": {"stage": 1, "stage_numbering": 2}}, {"1": {"status": None, "release": None}}, ids(1))
         self.assertEqual(out["orders"], [])
         self.assertTrue(any("ticket 1" in x and "status" in x for x in out["not_checked"]))
 
     def test_stage_out_of_range_and_pair_outside_the_rules_are_not_checked(self):
-        rows = {"1": {"stage": 9}, "2": {"stage": 1, "sub_state": "qa"}, "3": {"stage": True}}
+        rows = {"1": {"stage": 9, "stage_numbering": 2}, "2": {"stage": 1, "stage_numbering": 2, "sub_state": "qa"}, "3": {"stage": True, "stage_numbering": 2}}
         out = ba.kv_plan(rows, board((1, "x"), (2, "x"), (3, "x")), ids(1, 2, 3))
         self.assertEqual(out["orders"], [])
         self.assertEqual(len(out["not_checked"]), 3)
         self.assertIn("ticket 1: KV stage 9", out["not_checked"][0])
 
     def test_release_is_not_planned_and_said_so(self):
-        out = ba.kv_plan({"1": {"stage": 8, "release": "v1"}}, board((1, "6 Released")), ids(1))
+        out = ba.kv_plan({"1": {"stage": 6, "stage_numbering": 2, "release": "v1"}}, board((1, "6 Released")), ids(1))
         self.assertEqual(out["orders"], [])
         self.assertIn("release", ba.KV_RELEASE_NOTE)
 
     def test_the_input_rows_are_not_changed(self):
-        rows = {"1": {"stage": 4, "sub_state": "rework"}}
+        rows = {"1": {"stage": 4, "stage_numbering": 2, "sub_state": "rework"}}
         before = json.dumps(rows, sort_keys=True)
         ba.kv_plan(rows, board((1, "x")), ids(1))
         self.assertEqual(json.dumps(rows, sort_keys=True), before)
@@ -109,7 +109,7 @@ class Stub:
 
 class RunKv(unittest.TestCase):
     def test_failed_key_is_listed_first(self):
-        out = ba.run_kv(Stub({"1": {"stage": 1}}, {"2": "ConnectionError"}), board((1, "1 Ready for Build")), ids(1))
+        out = ba.run_kv(Stub({"1": {"stage": 1, "stage_numbering": 2}}, {"2": "ConnectionError"}), board((1, "1 Ready for Build")), ids(1))
         self.assertEqual(out["not_checked"][0], "NOT CHECKED: read of ticket 2 failed: ConnectionError")
 
 
@@ -162,13 +162,13 @@ class Cli(unittest.TestCase):
         self.assertIn("NOT CHECKED", out2 + err2)
 
     def test_field_ids_and_options_are_not_needed_for_the_plan(self):
-        stub = Stub({"1": {"stage": 1}})
+        stub = Stub({"1": {"stage": 1, "stage_numbering": 2}})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--board-json", self.board])
         self.assertEqual(rc, 0, out + err)
 
     def test_dry_plan_prints_the_order_and_the_counts_and_closes(self):
-        stub = Stub({"1": {"stage": 1}})
+        stub = Stub({"1": {"stage": 1, "stage_numbering": 2}})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--board-json", self.board])
         self.assertEqual(rc, 0)
@@ -177,7 +177,7 @@ class Cli(unittest.TestCase):
         self.assertIn("would set ticket 1 status '0 Backlog' -> '1 Ready for Build' (item PVTI_1)", out)
 
     def test_failed_key_and_out_of_range_row_exit_2_and_are_listed(self):
-        stub = Stub({"1": {"stage": 1}, "2": {"stage": 9}}, {"3": "X"})
+        stub = Stub({"1": {"stage": 1, "stage_numbering": 2}, "2": {"stage": 9, "stage_numbering": 2}}, {"3": "X"})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--board-json", self.board])
         self.assertEqual(rc, 2)
@@ -186,7 +186,7 @@ class Cli(unittest.TestCase):
 
     def test_matching_board_exits_0(self):
         self.put(self.board, [item(1, "1 Ready for Build")])
-        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: Stub({"1": {"stage": 1}})):
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: Stub({"1": {"stage": 1, "stage_numbering": 2}})):
             rc, out, err = self.run_main(["--kv", "--board-json", self.board])
         self.assertEqual(rc, 0, out)
 

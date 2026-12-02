@@ -93,7 +93,7 @@ class Sweeper(Base):
         self.assertEqual((rc, c3.calls, k.bucket.rev), (0, [], rev))
 
     def test_refused_merges_leave_no_order(self):
-        k = fk.kvl({"2": krow(stage=4, stage_numbering=2, pr=8), "3": krow(stage=0, sub=None, pr=9), "4": krow(pr=99)})
+        k = fk.kvl({"2": krow(stage=4, stage_numbering=2, pr=8), "3": krow(stage=0, stage_numbering=2, sub=None, pr=9), "4": krow(stage=4, stage_numbering=2, pr=99)})
         evs = [col("2", pr=8, sha="b" * 40), col("3", pr=9, sha="d" * 40, by="human", outside=True), col("5", pr=3, sha="e" * 40), col("4", pr=4, sha="f" * 40)]
         c = Client()
         rc, out = self.run_tick(k, evs, [item(2, "4 In Review"), item(3, "0 Backlog"), item(4, "4 In Review")], c)
@@ -112,7 +112,7 @@ class Sweeper(Base):
         self.assertEqual((rc, c.calls), (2, []))
 
     def test_a_row_at_stage_7_with_no_merge_sha_is_not_checked_and_has_no_order(self):
-        k = fk.kvl({"1": krow(stage=7, sub=None)})
+        k = fk.kvl({"1": krow(stage=5, stage_numbering=2, sub=None)})
         c = Client()
         rc, out = self.run_tick(k, [], [item(1, "4 In Review")], c)
         self.assertEqual((rc, c.calls), (2, []))
@@ -166,7 +166,7 @@ class Sweeper(Base):
         self.assertIn("NOT CHECKED: board sweep: --send needs --status-field and a readable --options file (nothing sent, nothing written)", out.getvalue())
 
     def test_the_sweeper_alone_never_writes_the_kv(self):
-        k = fk.kvl({"1": krow(stage=7, sub=None, gh_state={"merge_sha": SHA, "pr": 7, "pr_state": "merged"})})
+        k = fk.kvl({"1": krow(stage=5, stage_numbering=2, sub=None, gh_state={"merge_sha": SHA, "pr": 7, "pr_state": "merged"})})
         c = Client()
         with mock.patch.object(sqlite3, "connect", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("sqlite touched"))):
             sw = merge_tick.sweep(k.rows(), {"1": {"status": "4 In Review", "release": None}}, {"1": "PVTI_1"}, FIELD, OPTIONS, c, True)
@@ -180,7 +180,7 @@ class Ahead(Base):
     """the sweeper never moves a card backwards: a card whose Status maps through seed_stage.DIRECT to engine 5 or more gets no order and no call (old and live names)"""
 
     def one(self, status, row=None, send=True):
-        k = fk.kvl({"1": row or krow(stage=7, sub=None, gh_state=GH)})
+        k = fk.kvl({"1": row or krow(stage=5, stage_numbering=2, sub=None, gh_state=GH)})
         c = Client()
         rc, out = self.run_tick(k, [], [item(1, status)], c, send=send)
         return rc, out, c
@@ -222,19 +222,19 @@ class Ahead(Base):
 
     def test_an_engine_6_row_with_a_card_at_6_released_or_8_released_is_the_same_no_line(self):
         for status in ("6 Released", "8 Released"):
-            rc, out, c = self.one(status, krow(stage=8, sub=None, gh_state=GH))
+            rc, out, c = self.one(status, krow(stage=6, stage_numbering=2, sub=None, gh_state=GH))
             self.assertEqual((status, rc, c.calls), (status, 0, []))
             self.assertIn("same=1 not_checked=0", out)
 
     def test_an_engine_6_row_with_a_lagging_card_gets_no_merged_order(self):
         """pins the to-vs-want guard: kv_plan plans '6 Released' for this row; the sweeper only orders '5 Merged'"""
-        rc, out, c = self.one("4 Ready to Merge", krow(stage=8, sub=None, gh_state=GH))
+        rc, out, c = self.one("4 Ready to Merge", krow(stage=6, stage_numbering=2, sub=None, gh_state=GH))
         self.assertEqual((rc, c.calls), (0, []))
         self.assertIn("orders=0 sent=0", out)
 
     def test_a_row_below_5_not_on_the_board_adds_no_line(self):
         """pins the stage filter: without it kv_plan lists a not-on-board row of any stage"""
-        k = fk.kvl({"1": krow(stage=7, sub=None, gh_state=GH), "2": krow(stage=1, sub=None, pr=8)})
+        k = fk.kvl({"1": krow(stage=5, stage_numbering=2, sub=None, gh_state=GH), "2": krow(stage=1, stage_numbering=2, sub=None, pr=8)})
         c = Client()
         rc, out = self.run_tick(k, [], [item(1, "5 Merged")], c)
         self.assertEqual((rc, c.calls), (0, []))

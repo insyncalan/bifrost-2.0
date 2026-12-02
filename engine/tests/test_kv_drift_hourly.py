@@ -24,61 +24,61 @@ def hourly(rows, board):
 
 class Pure(unittest.TestCase):
     def test_a_board_that_matches_has_no_alert(self):
-        out = hourly({"1": {"stage": 1}}, {"1": {"status": "1 Ready for Build", "release": None}})
+        out = hourly({"1": {"stage": 1, "stage_numbering": 2}}, {"1": {"status": "1 Ready for Build", "release": None}})
         self.assertEqual((out["board"], out["diffs"], out["alerts"]), ("checked", [], []))
 
     def test_a_status_difference_is_one_alert(self):
-        out = hourly({"1": {"stage": 1}}, {"1": {"status": "0 Backlog", "release": None}})
+        out = hourly({"1": {"stage": 1, "stage_numbering": 2}}, {"1": {"status": "0 Backlog", "release": None}})
         self.assertEqual([(d["kind"], d["ledger"], d["board"]) for d in out["diffs"]], [("fix", "1 Ready for Build", "0 Backlog")])
         self.assertEqual(len(out["alerts"]), 1)
         self.assertIn("ticket 1 Status board '0 Backlog' ledger '1 Ready for Build'", out["alerts"][0]["why"])
 
     def test_kv_7_is_merged_and_kv_8_is_released(self):
-        out = hourly({"1": {"stage": 7}, "2": {"stage": 8, "release": "v1.2"}}, {"1": {"status": "5 Merged", "release": None}, "2": {"status": "6 Released", "release": "1.2"}})
+        out = hourly({"1": {"stage": 5, "stage_numbering": 2}, "2": {"stage": 6, "stage_numbering": 2, "release": "v1.2"}}, {"1": {"status": "5 Merged", "release": None}, "2": {"status": "6 Released", "release": "1.2"}})
         self.assertEqual(out["diffs"], [])
 
     def test_rework_reads_as_the_rework_status(self):
-        out = hourly({"1": {"stage": 4, "sub_state": "rework"}}, {"1": {"status": "4 Rework", "release": None}})
+        out = hourly({"1": {"stage": 4, "stage_numbering": 2, "sub_state": "rework"}}, {"1": {"status": "4 Rework", "release": None}})
         self.assertEqual(out["diffs"], [])
 
     def test_a_wrong_release_is_an_alert_with_the_release_field(self):
-        out = hourly({"1": {"stage": 8, "release": "v1.2"}}, {"1": {"status": "6 Released", "release": "v1.3"}})
+        out = hourly({"1": {"stage": 6, "stage_numbering": 2, "release": "v1.2"}}, {"1": {"status": "6 Released", "release": "v1.3"}})
         self.assertEqual([d["kind"] for d in out["diffs"]], ["release_fix"])
         self.assertIn("Release", out["alerts"][0]["why"])
 
     def test_board_only_card_and_card_not_on_board(self):
-        out = hourly({"1": {"stage": 1}}, {"X9": {"status": "2 Build", "release": None}})
+        out = hourly({"1": {"stage": 1, "stage_numbering": 2}}, {"X9": {"status": "2 Build", "release": None}})
         self.assertEqual(sorted((d["ticket"], d["kind"]) for d in out["diffs"]), [("1", "fix"), ("X9", "board_only")])
         self.assertEqual(len(out["alerts"]), 1)      # board_only is listed, not alerted
 
     def test_a_board_that_could_not_be_read_is_not_checked(self):
         for b in (None, [1]):
-            out = hourly({"1": {"stage": 1}}, b)
+            out = hourly({"1": {"stage": 1, "stage_numbering": 2}}, b)
             self.assertEqual((out["board"], out["diffs"], out["alerts"]), ("not checked", [], []))
             self.assertTrue(any("board" in x for x in out["not_checked"]))
 
     def test_bad_board_entries_are_not_checked_and_never_raise(self):
-        out = hourly({"1": {"stage": 1}, "2": {"stage": 1}, "3": {"stage": 1}}, {"1": {"status": None}, "2": "text", "3": {"status": "1 Ready for Build"}})
+        out = hourly({"1": {"stage": 1, "stage_numbering": 2}, "2": {"stage": 1, "stage_numbering": 2}, "3": {"stage": 1, "stage_numbering": 2}}, {"1": {"status": None}, "2": "text", "3": {"status": "1 Ready for Build"}})
         self.assertEqual(len([x for x in out["not_checked"] if "board entry" in x]), 3)
         self.assertEqual(out["alerts"], [])
 
     def test_release_that_cannot_be_read_is_not_checked(self):
-        out = hourly({"1": {"stage": 8, "release": "  "}}, {"1": {"status": "6 Released", "release": "1.2"}})
+        out = hourly({"1": {"stage": 6, "stage_numbering": 2, "release": "  "}}, {"1": {"status": "6 Released", "release": "1.2"}})
         self.assertEqual(out["diffs"], [])
         self.assertTrue(any("ticket 1: no readable release" in x for x in out["not_checked"]))
 
     def test_stage_out_of_range_and_pair_outside_the_rules_are_not_checked(self):
-        out = hourly({"1": {"stage": 9}, "2": {"stage": 1, "sub_state": "qa"}, "3": {"stage": "x"}, "4": {"stage": 1}}, {"4": {"status": "1 Ready for Build", "release": None}})
+        out = hourly({"1": {"stage": 9, "stage_numbering": 2}, "2": {"stage": 1, "stage_numbering": 2, "sub_state": "qa"}, "3": {"stage": "x", "stage_numbering": 2}, "4": {"stage": 1, "stage_numbering": 2}}, {"4": {"status": "1 Ready for Build", "release": None}})
         self.assertEqual(len([x for x in out["not_checked"] if x.startswith("NOT CHECKED: ticket")]), 3)
         self.assertEqual((out["diffs"], out["alerts"]), ([], []))
 
     def test_the_outbox_checks_are_always_said_not_checked_never_guessed(self):
-        out = hourly({"1": {"stage": 1}}, {"1": {"status": "1 Ready for Build", "release": None}})
+        out = hourly({"1": {"stage": 1, "stage_numbering": 2}}, {"1": {"status": "1 Ready for Build", "release": None}})
         self.assertIn(OUTBOX, out["not_checked"])
         self.assertEqual(out["stale"], "not checked")
 
     def test_the_input_rows_are_not_changed(self):
-        rows = {"1": {"stage": 7}}
+        rows = {"1": {"stage": 5, "stage_numbering": 2}}
         before = json.dumps(rows)
         hourly(rows, {})
         self.assertEqual(json.dumps(rows), before)
@@ -105,7 +105,7 @@ def boom(*a, **k):
 
 class RunKv(unittest.TestCase):
     def test_failed_key_is_listed_and_counted(self):
-        out = dh.run_kv(Stub({"1": {"stage": 1}}, {"2": "ConnectionError"}), {})
+        out = dh.run_kv(Stub({"1": {"stage": 1, "stage_numbering": 2}}, {"2": "ConnectionError"}), {})
         self.assertIn("NOT CHECKED: read of ticket 2 failed: ConnectionError", out["not_checked"])
         self.assertEqual(out["read_failed"], 1)
 
@@ -152,7 +152,7 @@ class Cli(unittest.TestCase):
 
     def test_a_difference_is_exit_1_with_its_alert_line_and_the_kv_is_closed(self):
         self.write_board("0 Backlog")
-        stub = Stub({"1": {"stage": 1}})
+        stub = Stub({"1": {"stage": 1, "stage_numbering": 2}})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--board-json", self.board])
         self.assertEqual(rc, 1)
@@ -163,7 +163,7 @@ class Cli(unittest.TestCase):
 
     def test_a_clean_board_is_exit_2_because_the_outbox_is_not_checked(self):
         self.write_board()
-        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: Stub({"1": {"stage": 1}})):
+        with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: Stub({"1": {"stage": 1, "stage_numbering": 2}})):
             rc, out, err = self.run_main(["--kv", "--board-json", self.board])
         self.assertEqual(rc, 2)
         self.assertIn(OUTBOX, out)
@@ -171,7 +171,7 @@ class Cli(unittest.TestCase):
 
     def test_a_failed_key_and_an_out_of_range_stage_are_exit_2_even_with_an_alert(self):
         self.write_board("0 Backlog")
-        stub = Stub({"1": {"stage": 1}, "2": {"stage": 9}}, {"3": "X"})
+        stub = Stub({"1": {"stage": 1, "stage_numbering": 2}, "2": {"stage": 9, "stage_numbering": 2}}, {"3": "X"})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub):
             rc, out, err = self.run_main(["--kv", "--board-json", self.board])
         self.assertEqual(rc, 2)

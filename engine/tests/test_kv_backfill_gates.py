@@ -39,52 +39,52 @@ FULL = lambda t="1500", n=101: pr(n, t, comments=[cm(7, "READ %d aaaaaaaa APPROV
 
 class Pure(unittest.TestCase):
     def test_only_rows_at_engine_5_are_touched(self):
-        rows = {"1500": {"stage": 7}, "1501": {"stage": 6}, "1502": {"stage": 8}, "1503": {"stage": 2}}
+        rows = {"1500": {"stage": 5, "stage_numbering": 2}, "1501": {"stage": 4, "stage_numbering": 2}, "1502": {"stage": 6, "stage_numbering": 2}, "1503": {"stage": 2, "stage_numbering": 2}}
         jobs, rep, outside = b.kv_plan(rows, [FULL("1500"), FULL("1501", 102)])
         self.assertEqual([t for t, _ in jobs], ["1500"])
         self.assertEqual((rep["not_at_stage_5"], outside), (["1501"], {}))
 
     def test_full_facts_give_merged_read_and_ci(self):
-        jobs, rep, _ = b.kv_plan({"1500": {"stage": 7}}, [FULL()])
+        jobs, rep, _ = b.kv_plan({"1500": {"stage": 5, "stage_numbering": 2}}, [FULL()])
         self.assertEqual(rep["tickets"]["1500"]["events"], ["MERGED", "QA_CHECK_RESULT", "CI_RESULT"])
         self.assertEqual(rep["tickets"]["1500"]["not_checked"], [])
 
     def test_a_missing_fact_is_not_checked_never_a_pass(self):
-        _, rep, _ = b.kv_plan({"1500": {"stage": 7}}, [pr(checks=[run_(9)])])
+        _, rep, _ = b.kv_plan({"1500": {"stage": 5, "stage_numbering": 2}}, [pr(checks=[run_(9)])])
         t = rep["tickets"]["1500"]
         self.assertEqual(t["events"], ["MERGED", "CI_RESULT"])
         self.assertTrue(any("no READ line" in x for x in t["not_checked"]))
 
     def test_no_merged_pr_is_listed(self):
-        _, rep, _ = b.kv_plan({"1500": {"stage": 7}}, [])
+        _, rep, _ = b.kv_plan({"1500": {"stage": 5, "stage_numbering": 2}}, [])
         self.assertIn("PR none found", rep["tickets"]["1500"]["not_checked"][0])
 
     def test_skip_leaves_the_ticket_alone(self):
-        jobs, rep, _ = b.kv_plan({"1500": {"stage": 7}}, [FULL()], {"1500"})
+        jobs, rep, _ = b.kv_plan({"1500": {"stage": 5, "stage_numbering": 2}}, [FULL()], {"1500"})
         self.assertEqual((jobs, rep["tickets"]["1500"]["not_checked"]), ([], ["skipped by --skip"]))
 
     def test_several_prs_list_pr_null(self):
-        _, rep, _ = b.kv_plan({"1500": {"stage": 7}}, [FULL(n=101), FULL(n=102)])
+        _, rep, _ = b.kv_plan({"1500": {"stage": 5, "stage_numbering": 2}}, [FULL(n=101), FULL(n=102)])
         self.assertEqual((rep["tickets"]["1500"]["pr"], rep["tickets"]["1500"]["prs"]), (None, [101, 102]))
 
     def test_a_bad_pr_is_listed(self):
-        _, rep, _ = b.kv_plan({"1500": {"stage": 7}}, [dict(pr(), merged_at="nope")])
+        _, rep, _ = b.kv_plan({"1500": {"stage": 5, "stage_numbering": 2}}, [dict(pr(), merged_at="nope")])
         self.assertEqual(len(rep["bad_prs"]), 1)
 
     def test_stage_out_of_range_and_pair_outside_the_rules_are_outside(self):
-        rows = {"1": {"stage": 9}, "2": {"stage": 1, "sub_state": "qa"}, "3": {"stage": "x"}, "4": {"stage": 7}}
+        rows = {"1": {"stage": 9, "stage_numbering": 2}, "2": {"stage": 1, "stage_numbering": 2, "sub_state": "qa"}, "3": {"stage": "x", "stage_numbering": 2}, "4": {"stage": 5, "stage_numbering": 2}}
         jobs, _, outside = b.kv_plan(rows, [FULL("4")])
         self.assertEqual((sorted(outside), [t for t, _ in jobs]), (["1", "2", "3"], ["4"]))
 
     def test_would_record_lines_name_the_event_and_the_source_id(self):
-        jobs, _, _ = b.kv_plan({"1500": {"stage": 7}}, [FULL()])
+        jobs, _, _ = b.kv_plan({"1500": {"stage": 5, "stage_numbering": 2}}, [FULL()])
         lines = b.would_record_lines(jobs)
         self.assertEqual(len(lines), 3)
         self.assertTrue(lines[0].startswith("would record: ticket 1500 MERGED pr 101 source_id pr:101:merged:%s" % MERGE))
         self.assertTrue(all(x.startswith("would record: ticket 1500 ") for x in lines))
 
     def test_the_input_rows_are_not_changed(self):
-        rows = {"1500": {"stage": 7}}
+        rows = {"1500": {"stage": 5, "stage_numbering": 2}}
         before = json.dumps(rows)
         b.kv_plan(rows, [FULL()])
         self.assertEqual(json.dumps(rows), before)
@@ -107,7 +107,7 @@ class Stub:
 
 class RunKv(unittest.TestCase):
     def test_failed_key_and_outside_rows_are_listed(self):
-        out = b.run_kv(Stub({"1": {"stage": 9}, "2": {"stage": 7}}, {"3": "ConnectionError"}), [FULL("2")])
+        out = b.run_kv(Stub({"1": {"stage": 9, "stage_numbering": 2}, "2": {"stage": 5, "stage_numbering": 2}}, {"3": "ConnectionError"}), [FULL("2")])
         self.assertIn("NOT CHECKED: read of ticket 3 failed: ConnectionError", out["not_checked"])
         self.assertTrue(any("ticket 1: KV stage 9" in x for x in out["not_checked"]))
         self.assertEqual(len(out["would_record"]), 3)
@@ -162,7 +162,7 @@ class Cli(unittest.TestCase):
         self.assertIn("input", out)
 
     def test_clean_dry_run_lists_would_record_and_the_no_home_note_exit_0(self):
-        stub = Stub({"1500": {"stage": 7}})
+        stub = Stub({"1500": {"stage": 5, "stage_numbering": 2}})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--github-json", self.gh])
         self.assertEqual((rc, err), (0, ""))
@@ -171,7 +171,7 @@ class Cli(unittest.TestCase):
         self.assertEqual((rep["applied"], rep["kv"], len(rep["would_record"]), rep["no_home"]), (False, True, 3, NOHOME))
 
     def test_failed_key_exits_2(self):
-        stub = Stub({"1500": {"stage": 7}}, {"9": "X"})
+        stub = Stub({"1500": {"stage": 5, "stage_numbering": 2}}, {"9": "X"})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub):
             rc, out, err = self.run_main(["--kv", "--github-json", self.gh])
         self.assertEqual(rc, 2)

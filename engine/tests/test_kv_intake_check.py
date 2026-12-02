@@ -10,7 +10,7 @@ from bifrost import intake_check, kv_ledger
 
 
 def rows(stages):
-    return {k: {"row": int(k), "stage": s} for k, s in stages.items()}
+    return {k: {"row": int(k), "stage": s, "stage_numbering": 2} for k, s in stages.items()}
 
 
 def board(**kw):
@@ -19,7 +19,7 @@ def board(**kw):
 
 class KvIntake(unittest.TestCase):
     def setUp(self):
-        self.rows = rows({"1": 7, "2": 8, "3": 3, "4": 6, "5": 2})
+        self.rows = rows({"1": 5, "2": 6, "3": 3, "4": 4, "5": 2})
 
     def test_kv7_reads_as_engine_5_and_kv8_as_engine_6(self):
         flags, nc, st = intake_check.kv_decide(self.rows, board=board(**{"1": "5 Merged", "2": "6 Released"}))
@@ -38,7 +38,7 @@ class KvIntake(unittest.TestCase):
         self.assertTrue(any("provisional" in x and x.startswith("not checked: 3 ") for x in nc))
 
     def test_sub_state_settles_the_stage_and_is_not_provisional(self):
-        r = {"1": {"stage": 4, "sub_state": "qa"}, "2": {"stage": 5, "sub_state": "rework"}}
+        r = {"1": {"stage": 3, "sub_state": "qa", "stage_numbering": 2}, "2": {"stage": 4, "sub_state": "rework", "stage_numbering": 2}}
         _f, _nc, st = intake_check.kv_decide(r)
         self.assertEqual((st["1"], st["2"]), ((3, False), (4, False)))
 
@@ -53,7 +53,7 @@ class KvIntake(unittest.TestCase):
         self.assertTrue(any("99" in x and "no row in the KV" in x for x in nc))
 
     def test_stage_outside_the_rules_is_not_checked(self):
-        flags, nc, st = intake_check.kv_decide({"7": {"stage": 1, "sub_state": "qa"}})
+        flags, nc, st = intake_check.kv_decide({"7": {"stage": 1, "sub_state": "qa", "stage_numbering": 2}})
         self.assertEqual((flags, st), ([], {}))
         self.assertTrue(any("7" in x and "not in the stage rules" in x for x in nc))
 
