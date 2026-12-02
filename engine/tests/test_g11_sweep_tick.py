@@ -52,7 +52,7 @@ class Stub:
 
 
 def row(stage, **kw):
-    return {"stage": stage, "title": "t", **kw}
+    return {"stage": stage, "stage_numbering": 2, "title": "t", **kw}
 
 
 def read(name, ticket):
@@ -99,7 +99,7 @@ class Dry(Base):
         self.assertEqual(os.listdir(self.sd), ["sweep-tick.lock"])
 
     def test_unread_gather_and_missing_clock_are_not_checked_never_pass(self):
-        rows = {"1": row(0, entered=NOW), "2": row(2), "3": row(3, sub_state="rework"), "4": row(1, closed_by_hand=True), "5": row(9)}
+        rows = {"1": row(0, entered=NOW), "2": row(2), "3": row(4, sub_state="rework"), "4": row(1, closed_by_hand=True), "5": row(9)}
         rc = self.go(rows)
         self.assertEqual(rc, 2)
         text = "\n".join(self.lines)
@@ -111,7 +111,7 @@ class Dry(Base):
         self.assertIn("NOT CHECKED: ticket 3: no stage clock start for stage 4R", text)       # rework made 4R
         self.assertNotIn("ticket 4", text)                                                      # closed by hand: skipped
         self.assertIn("NOT CHECKED: ticket 5: KV stage 9", text)                               # outside the rules
-        t, notes = sweep_tick.tickets_from_rows({"3": row(3, sub_state="rework"), "4": row(1, closed_by_hand=True)}, None, {"7"})
+        t, notes = sweep_tick.tickets_from_rows({"3": row(4, sub_state="rework"), "4": row(1, closed_by_hand=True)}, None, {"7"})
         self.assertEqual((t["3"]["stage"], t["3"]["events"], t["3"]["entered"], t["4"]["closed_by_hand"], notes), ("4R", [], None, True, []))
         self.assertTrue(sweep_tick.tickets_from_rows({"7": row(1)}, None, {"7"})[0]["7"]["closed_by_hand"])
 
@@ -156,7 +156,7 @@ class Volume(Base):
         self.assertIn("and 150 more read-failed lines not shown (--verbose prints them)", self.lines)
         self.assertIn("and 550 more outside-the-rules lines not shown (--verbose prints them)", self.lines)
         self.assertIn("200 x NOT CHECKED: read of ticket T failed: Boom", self.lines)
-        self.assertIn("300 x NOT CHECKED: ticket T: KV stage 9 is not in 0..8", self.lines)       # no reason lost
+        self.assertIn("300 x NOT CHECKED: ticket T: KV stage 9 is not in 0..6", self.lines)       # no reason lost
         self.assertIn("300 x NOT CHECKED: ticket T: KV stage 2 with sub_state 'hold' is not in the stage rules", self.lines)
         self.assertTrue(self.lines[-1].startswith("sweep tick visits=0 ") and "not_checked=800 " in self.lines[-1])
         self.lines.clear()
@@ -400,7 +400,7 @@ class Hang(Base):
         self.assertEqual(sweep_tick.read_json(fifo, 100), (None, "not a regular file"))
 
     def test_rows_that_are_not_objects_are_not_checked_and_counted_and_a_close_that_raises_is_too(self):
-        rows = {"1": 5, "2": None, "3": "x", "4": {"stage": 2}}
+        rows = {"1": 5, "2": None, "3": "x", "4": {"stage": 2, "stage_numbering": 2}}
         self.assertEqual(self.go(rows), 2)
         for t, c in (("1", "int"), ("2", "NoneType"), ("3", "str")):
             self.assertIn("NOT CHECKED: ticket %s: row is not an object (%s)" % (t, c), self.lines)

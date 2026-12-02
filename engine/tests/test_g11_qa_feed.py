@@ -30,7 +30,7 @@ def lines3(head=H, ticket="1"):
 
 
 def row(**kw):
-    r = {"row": 1, "stage": 3, "sub_state": "qa", "pr": 12, "owner": "Owner-x", "gh_state": {"head_sha": H},
+    r = {"row": 1, "stage": 3, "sub_state": "qa", "stage_numbering": 2, "pr": 12, "owner": "Owner-x", "gh_state": {"head_sha": H},
          "read_record": {"sha8": H8, "verdict": "APPROVE", "by": "Reader-x", "commenter": "shared", "at": READ_AT}}
     r.update(kw)
     return r

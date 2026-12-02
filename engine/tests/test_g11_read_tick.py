@@ -24,7 +24,7 @@ T1 = "2020-01-01T00:10:00Z"
 
 
 def row(**kw):
-    return dict(dict(stage=4, pr=12, owner="Owner-x", gh_state=dict(head_sha=HEAD)), **kw)
+    return dict(dict(stage=4, stage_numbering=2, pr=12, owner="Owner-x", gh_state=dict(head_sha=HEAD)), **kw)
 
 
 def comment(cid=1, login="Reader", body="READ 12 %s APPROVE (Reader, looked)" % H8, at=T0, **kw):

@@ -15,7 +15,7 @@ import builder_assign_tick as tool  # noqa: E402
 from bifrost import board_extra, builder_assign  # noqa: E402
 from tests.test_builder_assign_tool import FakeKV  # noqa: E402
 
-ROWS = {"1901": {"stage": 1, "title": "t"}}
+ROWS = {"1901": {"stage": 1, "stage_numbering": 2, "title": "t"}}
 
 
 def run(argv, kvl, write=None, notify=None, picked=None):
@@ -49,16 +49,16 @@ class Wired(unittest.TestCase):
         rep = builder_assign.assign(ROWS, ["1901"], ["B1", "B2"], live=True, write=lambda i: None, notify=lambda i: None, team=seen.append, revs={"1901": 5})
         self.assertEqual(seen, [{"ticket": "1901", "builder": "B1"}])
         self.assertEqual(rep["not_checked"], [])
-        code, _ = run(self.argv(), FakeKV({"1901": {"stage": 1}}), write=lambda i: None, notify=lambda i: None, picked=["1901"])
+        code, _ = run(self.argv(), FakeKV({"1901": {"stage": 1, "stage_numbering": 2}}), write=lambda i: None, notify=lambda i: None, picked=["1901"])
         self.assertEqual(code, 0)
         self.assertEqual([(t, p) for t, p, _ in orders(self.ob)], [("1901", {"field": "team", "value": "B1"})])
-        run(self.argv(), FakeKV({"1901": {"stage": 1}}), write=lambda i: None, notify=lambda i: None, picked=["1901"])      # a repeat run: still ONE order
+        run(self.argv(), FakeKV({"1901": {"stage": 1, "stage_numbering": 2}}), write=lambda i: None, notify=lambda i: None, picked=["1901"])      # a repeat run: still ONE order
         self.assertEqual(len(orders(self.ob)), 1)
         self.assertEqual(orders(self.ob)[0][2], "BOARD_SET:1901:team:B1")
 
     def test_refused_assignment_queues_nothing(self):
         seen = []
-        builder_assign.assign({"1901": {"stage": 1, "builder": "B9"}}, ["1901"], ["B1"], live=True, write=lambda i: None, notify=lambda i: None, team=seen.append)
+        builder_assign.assign({"1901": {"stage": 1, "stage_numbering": 2, "builder": "B9"}}, ["1901"], ["B1"], live=True, write=lambda i: None, notify=lambda i: None, team=seen.append)
         builder_assign.assign(ROWS, ["1901"], ["B1"], live=False, write=None, notify=None, team=seen.append)               # shadow
         self.assertEqual(seen, [])
 
@@ -67,7 +67,7 @@ class Wired(unittest.TestCase):
         rep = builder_assign.assign(ROWS, ["1901"], ["B1"], live=True, write=boom, notify=lambda i: None, team=seen.append)   # a write that failed
         self.assertEqual(seen, [])
         self.assertEqual(len(rep["not_checked"]), 1)
-        code, _ = run(self.argv(), FakeKV({"1901": {"stage": 1, "builder": "B9"}}), write=lambda i: None, notify=lambda i: None, picked=["1901"])
+        code, _ = run(self.argv(), FakeKV({"1901": {"stage": 1, "stage_numbering": 2, "builder": "B9"}}), write=lambda i: None, notify=lambda i: None, picked=["1901"])
         self.assertEqual(orders(self.ob) if Path(self.ob).exists() else [], [])
 
     def test_a_failed_team_order_is_not_checked_and_keeps_the_write(self):

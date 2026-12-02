@@ -26,8 +26,8 @@ def rec(sha8=HEAD[:8], verdict="APPROVE", by="reader-b", commenter=None, at=AT):
     return {"sha8": sha8, "verdict": verdict, "by": by, "commenter": by if commenter is None else commenter, "at": at}
 
 
-def row(pr=7, stage=6, **kw):
-    d = {"stage": stage, "sub_state": "ready_to_merge", "pr": pr, "read_record": rec()}
+def row(pr=7, stage=4, **kw):
+    d = {"stage": stage, "stage_numbering": 2, "sub_state": "ready_to_merge", "pr": pr, "read_record": rec()}
     d.update(kw)
     return d
 
@@ -89,7 +89,7 @@ class Candidates(unittest.TestCase):
             "7": row(pr=None),                                  # no pr: not touched
             "8": row(pr="9"),                                   # not an integer
             "9": row(pr=True),
-            "10": row(stage=7, sub_state=None),                 # merged
+            "10": row(stage=5, sub_state=None),                 # merged
             "11": row(hold=False),                              # taken (falsy hold)
         }
         got, nc = qt.candidates(rows)
@@ -97,7 +97,7 @@ class Candidates(unittest.TestCase):
         self.assertEqual(nc, [])
 
     def test_a_row_outside_the_rules_is_not_checked(self):
-        got, nc = qt.candidates({"1": row(stage=6, sub_state="qa"), "2": row(stage=99)})
+        got, nc = qt.candidates({"1": row(stage=4, sub_state="qa"), "2": row(stage=99)})
         self.assertEqual(got, [])
         self.assertEqual(len(nc), 2)
         self.assertTrue(all(x.startswith("NOT CHECKED: ") for x in nc))
@@ -106,7 +106,7 @@ class Candidates(unittest.TestCase):
 class Reads(unittest.TestCase):
     def test_read_record_becomes_one_read_and_no_record_gives_none(self):
         self.assertEqual(qt.reads_of(row()), ([{"sha8": HEAD[:8], "verdict": "APPROVE", "reader": "reader-b", "id": "rr:%s:%d" % (HEAD[:8], AT), "ts": AT}], None))
-        self.assertEqual(qt.reads_of({"stage": 6}), ([], None))
+        self.assertEqual(qt.reads_of({"stage": 4, "stage_numbering": 2}), ([], None))
 
     def test_a_partial_record_is_not_checked_and_a_bad_one_is_refused(self):
         for bad in (dict(rec(), by=None), dict(rec(), at="soon"), dict(rec(), sha8="abc"), {k: v for k, v in rec().items() if k != "commenter"}, "x"):
