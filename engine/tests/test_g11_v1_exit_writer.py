@@ -22,8 +22,8 @@ URL = "https://github.com/insyncalan/bifrost-2.0/pull/%d"
 NAMED = ["engine/tests/test_x.py::A::test_1"]
 
 
-def facts(ticket, head, scan="clean"):
-    sig = {"head": head, "pr": 7, "ticket": ticket, "actor": "builder-login", "time": "t"}
+def facts(ticket, head, scan="clean", pr=7):
+    sig = {"head": head, "pr": pr, "ticket": ticket, "actor": "builder-login", "time": "t"}
     return {"ticket": ticket, "head": head, "ready_for_qa": sig, "named_tests": NAMED, "tests_in_change": NAMED, "tests_changed": NAMED,
             "pre_ci": {"head": head, "result": "pass"}, "scan": {"head": head, "result": scan}}
 
@@ -80,7 +80,7 @@ class Writer(Base):
     def test_apply_writes_one_row_per_ticket_and_head(self):
         dbp = self.ledger_at_stage2(["1968", "1969"], {"1968": "Cap", "1969": "Parker"})
         log = self.runlog([trig("1968", H1, 7), trig("1969", H2, 8)])
-        fp = self.write_json("facts.json", {"1968": facts("1968", H1, "dirty"), "1969": facts("1969", H2, "dirty")})
+        fp = self.write_json("facts.json", {"1968": facts("1968", H1, "dirty"), "1969": facts("1969", H2, "dirty", 8)})
         args = ["--runlog", log, "--db", dbp, "--facts", fp, "--done", self.p("done.json"), "--apply"]
         self.assertEqual(self.main(args), 0, self.out)
         jobs = self.rows("SELECT ticket, idem_key FROM outbox WHERE kind = 'EXIT_CHECK_JOB' ORDER BY ticket")
@@ -208,6 +208,54 @@ class PrNumber(Base):
             K.return_value.ingest.return_value = [ev]
             c = feed.run_once(con, fetch, "r/r", {"last_id": 0, "etag": None}, 5000)
         self.assertEqual([t.get("event_id") for t in c["trigger_log"]], [ev["event_id"]], c)
+
+
+class Hawkeye(Base):
+    """PR #778 read, Hawkeye 21:38: (2) a re-run after a lost done-file save must not make rejected rows or lose the fail job; (3) the READY_FOR_QA event's head and PR reach the check."""
+
+    def args(self, dbp, log, fp):
+        return ["--runlog", log, "--db", dbp, "--facts", fp, "--done", self.p("done.json"), "--apply"]
+
+    def test_a_rerun_after_a_lost_done_file_makes_no_rejected_row_and_loses_no_job(self):
+        from unittest import mock
+        dbp = self.ledger_at_stage2(["1968"], {"1968": "Cap"})
+        log = self.runlog([trig("1968", H1, 7)])
+        fp = self.write_json("facts.json", {"1968": facts("1968", H1, "dirty")})
+        args = self.args(dbp, log, fp)
+
+        def dead_job_writer(con, now):
+            def write(item):
+                raise RuntimeError("the job row was not written")
+            return write
+        with mock.patch.object(exit_tick.time, "time", lambda: 1000), mock.patch.object(exit_tick, "outbox_job_writer", dead_job_writer):
+            self.assertEqual(self.main(args), 2, self.out)      # the event went in, the job did not: not a done check
+        self.assertFalse(os.path.exists(self.p("done.json")))
+        self.assertEqual(len(self.rows("SELECT 1 FROM event_log WHERE kind = 'BUILD_EXIT_CHECKED'")), 1)
+        self.assertEqual(self.rows("SELECT 1 FROM outbox WHERE kind = 'EXIT_CHECK_JOB'"), [])
+        self.out.clear()
+        with mock.patch.object(exit_tick.time, "time", lambda: 2000):      # the next run, a later clock, no done file
+            self.assertEqual(self.main(args), 0, self.out)
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM rejected"), [(0,)])
+        self.assertEqual(len(self.rows("SELECT 1 FROM event_log WHERE kind = 'BUILD_EXIT_CHECKED'")), 1)      # one event, never a second
+        self.assertEqual([r[0] for r in self.rows("SELECT idem_key FROM outbox WHERE kind = 'EXIT_CHECK_JOB'")], ["EXIT_CHECK_JOB:1968:" + H1[:8]])      # the fail job is not lost
+        self.assertIn("exit_tick tickets=1 checked=1 jobs=1 written=1 not_checked=0", self.out)
+
+    def test_facts_for_another_head_or_pr_than_the_event_are_not_checked(self):
+        dbp = self.ledger_at_stage2(["1968", "1969", "1970"], {"1968": "Cap", "1969": "Cap", "1970": "Cap"})
+        log = self.runlog([trig("1968", H1, 7), trig("1969", H1, 8), trig("1970", H1, 9)])
+        other_pr = facts("1968", H1, "dirty")
+        other_pr["ready_for_qa"] = dict(other_pr["ready_for_qa"], pr=99)      # same head, another PR
+        fp = self.write_json("facts.json", {"1968": other_pr, "1969": facts("1969", H2, "dirty"), "1970": facts("1970", H1, "clean")})
+        facts_ok = facts("1970", H1, "clean")
+        facts_ok["ready_for_qa"] = dict(facts_ok["ready_for_qa"], pr=9)
+        self.write_json("facts.json", {"1968": other_pr, "1969": facts("1969", H2, "dirty"), "1970": facts_ok})
+        self.assertEqual(self.main(self.args(dbp, log, fp)), 2, self.out)
+        nc = sorted(x for x in self.out if x.startswith("NOT CHECKED"))
+        self.assertEqual(len(nc), 2, self.out)
+        self.assertIn("ticket 1968: the facts name PR 99, the READY_FOR_QA event names PR 7", nc[0])
+        self.assertIn("ticket 1969: the facts are for head bbbbbbbb, the READY_FOR_QA event is for head aaaaaaaa", nc[1])
+        self.assertEqual(self.rows("SELECT ticket FROM event_log WHERE kind = 'BUILD_EXIT_CHECKED' ORDER BY ticket"), [("1970",)])      # only the agreeing ticket is checked and written
+        self.assertEqual(self.rows("SELECT ticket FROM outbox WHERE kind = 'EXIT_CHECK_JOB'"), [])      # 1970 passes: no job; the two NOT CHECKED have none
 
 
 class Honesty(unittest.TestCase):

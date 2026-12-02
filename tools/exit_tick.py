@@ -48,6 +48,25 @@ def safe_line(x):
     return re.sub(r"[\x00-\x1f\x7f]", lambda m: "\\x%02x" % ord(m.group()), x)
 
 
+def _signal_matches(tickets, facts):
+    """-> (tickets, facts, not_checked) for the --runlog source: a ticket whose facts say another head, or another PR, than its READY_FOR_QA event is NOT CHECKED (taken out, nothing written); the check never runs on facts of a head that was not reported ready.
+    A ticket with no facts yet stays in (the driver lists it as not gathered)."""
+    keep, bad = {}, []
+    for t, v in tickets.items():
+        sig, f = (v.get("ready_for_qa") if isinstance(v, dict) else None), facts.get(t)
+        if isinstance(sig, dict) and isinstance(f, dict):
+            fsig = f.get("ready_for_qa")
+            fpr = fsig.get("pr") if isinstance(fsig, dict) else None
+            if f.get("head") != sig.get("head"):
+                bad.append({"ticket": t, "why": "the facts are for head %s, the READY_FOR_QA event is for head %s" % (str(f.get("head"))[:8], str(sig.get("head"))[:8])})
+                continue
+            if fpr is None or str(fpr) != str(sig.get("pr")):
+                bad.append({"ticket": t, "why": "the facts name PR %s, the READY_FOR_QA event names PR %s" % (fpr, sig.get("pr"))})
+                continue
+        keep[t] = v
+    return keep, facts, bad
+
+
 def driven(tickets):
     """the tickets the driver will look at: stage 2 with a Ready for QA signal (the driver's own filter)"""
     return [t for t, v in tickets.items() if isinstance(v, dict) and v.get("stage") == exit_driver.STAGE and v.get("ready_for_qa")]
@@ -101,9 +120,11 @@ def ledger_writer(con, now):
         head = ev.get("head")
         if not (isinstance(t, str) and t.strip()) or not (isinstance(head, str) and SHA40.match(head)):
             raise ValueError("item needs a ticket and a 40-hex head")
-        got = ledger.submit(con, {"ticket": t, "source": SOURCE, "source_id": "BUILD_EXIT_CHECKED:%s:%s" % (t, head), "event": ev, "actor": ACTOR, "role": ROLE, "ts": now}, now=now)
-        if got["status"] == "rejected":
-            raise ValueError("the ledger refused the event: %s" % got.get("reason"))
+        sid = "BUILD_EXIT_CHECKED:%s:%s" % (t, head)
+        if con.execute("SELECT 1 FROM event_log WHERE event_id = ?", ("%s:%s" % (SOURCE, sid),)).fetchone() is None:      # a re-run after a lost done-file save: the event is in, ts is the wall clock and is part of the content hash, so a second submit would be REJECTED and the fail job lost
+            got = ledger.submit(con, {"ticket": t, "source": SOURCE, "source_id": sid, "event": ev, "actor": ACTOR, "role": ROLE, "ts": now}, now=now)
+            if got["status"] == "rejected":
+                raise ValueError("the ledger refused the event: %s" % got.get("reason"))
         put(item)
     return write
 
@@ -311,6 +332,9 @@ def _main(argv, out, writer):
     except (OSError, ValueError, RecursionError) as e:
         out("NOT CHECKED: facts file not read (%s: %s), no ticket can be checked" % (type(e).__name__, e))
         facts, rc = {}, 2
+    if a.runlog:
+        tickets, facts, bad = _signal_matches(tickets, facts)
+        pre_nc = pre_nc + bad
     con = None
     try:
         if a.apply and a.db and not callable(writer):
