@@ -60,6 +60,8 @@ def judge(ent):
     if not isinstance(hist, list) or not all(isinstance(x, int) and not isinstance(x, bool) for x in hist):
         raise ValueError("history is not a list of counts")
     named = ent.get("named")
+    if isinstance(named, list) and not all(isinstance(x, str) for x in named):
+        raise ValueError("the entry's named list must hold text only")
     count = build_progress.passing(named, ent.get("results"))
     got = build_progress.step(ent.get("hour"), hist, count, len(set(named)) if count is not None else None)
     if got["action"] == "not checked":
