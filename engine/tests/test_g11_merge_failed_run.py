@@ -149,7 +149,7 @@ class Events(Base):
 class TicketLess(Base):
     def test_ticketless_event_is_not_checked(self):
         k = kvl({"1": row4()})
-        rc = self.go(FakePoll([ev(None)]), k, extra=["--apply-file", self.p("x")])
+        rc = self.go(FakePoll([ev(None)]), k)
         self.assertEqual(rc, 2)
         self.assertTrue(any(x.startswith("NOT CHECKED: MERGE_FAILED has no ticket") for x in self.lines), self.lines)
         self.assertIn("exit=2", self.last())
