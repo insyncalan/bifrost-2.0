@@ -16,7 +16,7 @@ import rework_tick as rt  # noqa: E402
 
 H, OLD = "a" * 40, "b" * 40
 GOOD = {"honesty": H, "named_tests": H, "affected_tests": H}
-R4 = {"stage": 4, "stage_numbering": 2, "sub_state": "rework", "stage_numbering": 2}
+R4 = {"stage": 4, "stage_numbering": 2, "sub_state": "rework"}
 
 
 def facts(proofs=None, lead="Stark", **kw):
