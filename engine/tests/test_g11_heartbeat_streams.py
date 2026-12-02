@@ -33,15 +33,15 @@ _TOKEN = re.compile(r'["\\\[\]{}]')
 def _oracle_too_deep(line):
     if line.count("[") + line.count("{") <= heartbeat.MAX_DEPTH:
         return False
-    depth, in_str, skip = 0, False, -1
+    depth, in_str, nxt = 0, False, -1
     for m in _TOKEN.finditer(line):
         i = m.start()
-        if i == skip:
+        if i == nxt:
             continue
         c = m.group()
         if in_str:
             if c == "\\":
-                skip = i + 1
+                nxt = i + 1
             elif c == '"':
                 in_str = False
         elif c == '"':
