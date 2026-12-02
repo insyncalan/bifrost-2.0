@@ -11,7 +11,7 @@ B = ["B1", "B2"]
 
 
 def rows(**kw):
-    out = {"1901": {"stage": 1, "owner": "LeadA", "title": "t"}}
+    out = {"1901": {"stage": 1, "stage_numbering": 2, "owner": "LeadA", "title": "t"}}
     out.update(kw)
     return out
 
@@ -57,7 +57,7 @@ class Live(unittest.TestCase):
         self.assertEqual(len(n.calls), 1)
         self.assertEqual(order, ["w", "n"])
         self.assertEqual((r["writes"], r["shadow"]), (1, False))
-        self.assertEqual(rs["1901"], {"stage": 1, "owner": "LeadA", "title": "t"})     # the module never touches the row or `owner`
+        self.assertEqual(rs["1901"], {"stage": 1, "stage_numbering": 2, "owner": "LeadA", "title": "t"})     # the module never touches the row or `owner`
         self.assertNotIn("owner", w.calls[0])
         self.assertIn("ticket 1901 assigned to builder B1", n.calls[0]["text"])
         self.assertIn("no session was started", n.calls[0]["text"])
@@ -91,7 +91,7 @@ class Hostile(unittest.TestCase):
             self.assertEqual(r["assigned"], [])
 
     def test_two_ready_tickets_are_spread_by_load(self):
-        rs = rows(**{"1902": {"stage": 1}, "1800": {"stage": 2, "builder": "B1"}})
+        rs = rows(**{"1902": {"stage": 1, "stage_numbering": 2}, "1800": {"stage": 2, "stage_numbering": 2, "builder": "B1"}})
         w = Rec()
         r = ba.assign(rs, ["1901", "1902"], B, live=True, write=w, notify=Rec())
         self.assertEqual([c["builder"] for c in w.calls], ["B2", "B1"])
@@ -104,7 +104,7 @@ class Hostile(unittest.TestCase):
 
     def test_an_owner_already_set_is_not_overwritten(self):
         w, n = Rec(), Rec()
-        r = ba.assign(rows(**{"1901": {"stage": 1, "builder": "B9"}}), ["1901"], B, live=True, write=w, notify=n)
+        r = ba.assign(rows(**{"1901": {"stage": 1, "stage_numbering": 2, "builder": "B9"}}), ["1901"], B, live=True, write=w, notify=n)
         self.assertEqual((len(w.calls), len(n.calls)), (0, 0))
         self.assertEqual(len(r["skipped"]), 1)
         self.assertIn("builder already set: B9", r["skipped"][0]["why"])
@@ -117,7 +117,7 @@ class Hostile(unittest.TestCase):
         self.assertEqual(n.calls, [])
 
     def test_an_unread_or_wrong_stage_row_never_blocks_the_next(self):
-        rs = {"1902": {"stage": 2}, "1903": {"stage": 1}}
+        rs = {"1902": {"stage": 2, "stage_numbering": 2}, "1903": {"stage": 1, "stage_numbering": 2}}
         w = Rec()
         r = ba.assign(rs, ["1901", "1902", "1903"], B, live=True, write=w, notify=Rec())
         self.assertEqual([c["ticket"] for c in w.calls], ["1903"])
@@ -127,7 +127,7 @@ class Hostile(unittest.TestCase):
         self.assertIn("stage 2, not 1", r["skipped"][0]["why"])
 
     def test_a_failed_write_or_notify_is_listed_not_hidden(self):
-        rs = rows(**{"1902": {"stage": 1}})
+        rs = rows(**{"1902": {"stage": 1, "stage_numbering": 2}})
         w, n = Rec(boom=None), Rec()
         calls = []
 
@@ -195,7 +195,7 @@ class HostileInputs(unittest.TestCase):
             self.assertEqual(w.calls, [])
 
     def test_picked_with_odd_items(self):
-        r, w = self.go({"1901": {"stage": 1}, "5": {"stage": 1}}, [1901, None, 10 ** 5000, True, 1.5, ["x"], "1901", 5, "5", {}])
+        r, w = self.go({"1901": {"stage": 1, "stage_numbering": 2}, "5": {"stage": 1, "stage_numbering": 2}}, [1901, None, 10 ** 5000, True, 1.5, ["x"], "1901", 5, "5", {}])
         self.assertEqual(sorted(c["ticket"] for c in w.calls), ["1901", "5"])
         self.assertEqual(r["writes"], 2)
         for bad in (None, 5, "1901", {"1901": 1}):
@@ -210,7 +210,7 @@ class HostileInputs(unittest.TestCase):
 
     def test_100k_picked(self):
         picked = [str(i) for i in range(100000)]
-        rs = {str(i): {"stage": 1} for i in range(100000)}
+        rs = {str(i): {"stage": 1, "stage_numbering": 2} for i in range(100000)}
         t0 = time.time()
         w = Rec()
         r = ba.assign(rs, picked, B, live=False, write=w, notify=Rec())
@@ -224,17 +224,17 @@ class HostileInputs(unittest.TestCase):
             nxt = []
             cur.append(nxt)
             cur = nxt
-        r, w = self.go({"1901": {"stage": 1, "builder": deep}, "1902": {"stage": 1, "x": deep}}, ["1901", "1902"], [deep, "B1"])
+        r, w = self.go({"1901": {"stage": 1, "stage_numbering": 2, "builder": deep}, "1902": {"stage": 1, "stage_numbering": 2, "x": deep}}, ["1901", "1902"], [deep, "B1"])
         self.assertEqual([c["ticket"] for c in w.calls], ["1902"])
 
     def test_blank_or_non_string_builder_on_the_row_counts_as_unset(self):
-        r, w = self.go({"1901": {"stage": 1, "builder": ""}}, ["1901"])
+        r, w = self.go({"1901": {"stage": 1, "stage_numbering": 2, "builder": ""}}, ["1901"])
         self.assertEqual(len(w.calls), 1)
 
     def test_load_counts_only_stages_1_to_4_and_listed_names(self):
-        rs = {"1901": {"stage": 1}, "a": {"stage": 1, "builder": "B1"}, "7": {"stage": 7, "builder": "B2"}, "8": {"stage": 1, "builder": "Zed"}, "9": "junk"}
+        rs = {"1901": {"stage": 1, "stage_numbering": 2}, "a": {"stage": 1, "stage_numbering": 2, "builder": "B1"}, "7": {"stage": 5, "stage_numbering": 2, "builder": "B2"}, "8": {"stage": 1, "stage_numbering": 2, "builder": "Zed"}, "9": "junk"}
         r, w = self.go(rs, ["1901"])
-        self.assertEqual([c["builder"] for c in w.calls], ["B2"])      # B1 holds one row; the merged row of B2 does not count (stage 7 = engine 5)
+        self.assertEqual([c["builder"] for c in w.calls], ["B2"])      # B1 holds one row; the merged row of B2 does not count (stage 5 = engine 5, numbering 2)
 
     def test_done_not_iterable_is_ignored_safely(self):
         r, w = self.go(rows(), ["1901"], done=5)

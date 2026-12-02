@@ -120,7 +120,7 @@ HEAD = "c" * 40
 
 
 def kvrows(stages):
-    return {k: {"row": int(k), "stage": s, "ready_hash": H} for k, s in stages.items()}
+    return {k: {"row": int(k), "stage": s, "stage_numbering": 2, "ready_hash": H} for k, s in stages.items()}
 
 
 def data(queue, files, **more):

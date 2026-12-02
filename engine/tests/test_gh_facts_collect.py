@@ -48,7 +48,7 @@ def at(h, m=0):
     return lambda: datetime.datetime(2026, 12, 1, h, m, tzinfo=datetime.timezone.utc)
 
 
-ROWS = {"1881": {"stage": 3, "pr": 7}}
+ROWS = {"1881": {"stage": 3, "stage_numbering": 2, "pr": 7}}
 
 
 def run(args, client, now=at(10), rows=None, **kw):
@@ -185,7 +185,7 @@ class Collect(unittest.TestCase):
     def test_ticket_comes_from_the_kv_row_not_the_title(self):
         pr = copy.deepcopy(PR)
         pr["detail"]["pr"]["title"] = "Row 1881: collector"
-        rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(pr=pr), rows={"2000": {"stage": 3, "pr": 7}})
+        rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], Fake(pr=pr), rows={"2000": {"stage": 3, "stage_numbering": 2, "pr": 7}})
         self.assertEqual((rc, self.files()), (1, []))
         self.assertEqual(lines, ["PR 7: NOT CHECKED: the PR read through dume is a clark PR with another Row, bifrost-2.0 PRs are not readable through dume (title says Row 1881, KV row says 2000)"])
         nt = copy.deepcopy(PR)
@@ -196,10 +196,10 @@ class Collect(unittest.TestCase):
 
     def test_pr_without_kv_row_or_outside_stage_2_to_6_is_listed_not_written_and_not_read(self):
         for rows, want in (({}, "PR 7: NOT CHECKED: no KV row has this PR"),
-                           ({"1881": {"stage": 7, "pr": 7}}, "PR 7: NOT CHECKED: KV row 1881 is at KV stage 7, not 2 to 6"),
-                           ({"1881": {"stage": 1, "pr": 7}}, "PR 7: NOT CHECKED: KV row 1881 is at KV stage 1, not 2 to 6"),
-                           ({"1881": {"stage": 3, "pr": 7}, "1882": {"stage": 3, "pr": "7"}}, "PR 7: NOT CHECKED: 2 KV rows have this PR (1881, 1882)"),
-                           ({"1881": {"stage": 99, "pr": 7}}, None)):
+                           ({"1881": {"stage": 0, "stage_numbering": 2, "pr": 7}}, "PR 7: NOT CHECKED: KV row 1881 is at KV stage 0, not 2 to 6"),
+                           ({"1881": {"stage": 1, "stage_numbering": 2, "pr": 7}}, "PR 7: NOT CHECKED: KV row 1881 is at KV stage 1, not 2 to 6"),
+                           ({"1881": {"stage": 3, "stage_numbering": 2, "pr": 7}, "1882": {"stage": 3, "stage_numbering": 2, "pr": "7"}}, "PR 7: NOT CHECKED: 2 KV rows have this PR (1881, 1882)"),
+                           ({"1881": {"stage": 99, "stage_numbering": 2, "pr": 7}}, None)):
             fk = Fake()
             rc, lines = run(["--prs", "7", "--out-dir", self.d, "--write"], fk, rows=rows)
             self.assertEqual((rc, self.files(), fk.calls), (1, [], []))
@@ -210,9 +210,9 @@ class Collect(unittest.TestCase):
                 self.assertTrue(lines[0].startswith("PR 7: NOT CHECKED: ticket 1881: KV stage 99"))
 
     def test_kv_stage_numbers_2_to_6_are_the_kv_numbers(self):
-        for st, sub in ((2, None), (3, "qa"), (4, "ready_to_merge"), (6, "ready_to_merge")):
+        for st, sub in ((2, None), (3, "qa"), (4, "ready_to_merge"), (4, "rework")):
             d = tempfile.mkdtemp()
-            rc, _ = run(["--prs", "7", "--out-dir", d, "--write"], Fake(), rows={"1881": {"stage": st, "sub_state": sub, "pr": 7}})
+            rc, _ = run(["--prs", "7", "--out-dir", d, "--write"], Fake(), rows={"1881": {"stage": st, "stage_numbering": 2, "sub_state": sub, "pr": 7}})
             self.assertEqual((st, rc, len(os.listdir(d))), (st, 0, 1))
 
     def test_rows_not_read_exits_2(self):
@@ -261,7 +261,7 @@ class Collect(unittest.TestCase):
     # ---- row 1881 real-layout rework
     def test_real_sample_read_prints_the_why_and_asks_checks_for_the_real_head(self):
         fk = Fake(pr=REAL_PRGET, checks=REAL_CHECKS, comments=dict(REAL_COMMENTS, detail=dict(REAL_COMMENTS["detail"], count=4)))
-        rc, lines = run(["--prs", "2722", "--out-dir", self.d], fk, rows={"1743": {"stage": 3, "pr": 2722}})
+        rc, lines = run(["--prs", "2722", "--out-dir", self.d], fk, rows={"1743": {"stage": 3, "stage_numbering": 2, "pr": 2722}})
         self.assertEqual(rc, 0)
         self.assertEqual(fk.calls[1], ("checks", REAL_PRGET["detail"]["pr"]["head_sha"]))
         self.assertIn("not checked: approvals.read_approve_head, approvals.scan, approvals.tests, pr_author (the PR read does not give the whole body (body_len 1819, head 0): built_by is missing), reads (only the last 3 of 4 comments were read)", lines[0])
@@ -270,11 +270,11 @@ class Collect(unittest.TestCase):
         bad = copy.deepcopy(REAL_PRGET)
         del bad["detail"]["pr"]["head_sha"]
         fk = Fake(pr=bad)
-        rc, lines = run(["--prs", "2722", "--out-dir", self.d], fk, rows={"1743": {"stage": 3, "pr": 2722}})
+        rc, lines = run(["--prs", "2722", "--out-dir", self.d], fk, rows={"1743": {"stage": 3, "stage_numbering": 2, "pr": 2722}})
         self.assertEqual((rc, lines, [x[0] for x in fk.calls]), (1, ["PR 2722: NOT CHECKED: the PR was not read (no head sha)"], ["pr", "comments"]))
 
     def test_clark_pr_with_another_row_is_the_dume_repo_guard(self):
-        rc, lines = run(["--prs", "614", "--out-dir", self.d, "--write"], Fake(pr=REAL_PRGET, checks=REAL_CHECKS, comments=REAL_COMMENTS), rows={"1500": {"stage": 3, "pr": 614}})
+        rc, lines = run(["--prs", "614", "--out-dir", self.d, "--write"], Fake(pr=REAL_PRGET, checks=REAL_CHECKS, comments=REAL_COMMENTS), rows={"1500": {"stage": 3, "stage_numbering": 2, "pr": 614}})
         self.assertEqual((rc, self.files(), len(lines)), (1, [], 1))
         self.assertIn("the PR read through dume is a clark PR with another Row, bifrost-2.0 PRs are not readable through dume", lines[0])
 
@@ -399,7 +399,7 @@ class RepoOption(unittest.TestCase):
             self.assertEqual(c.repo_arg(ok), ok)
 
     def test_guard_wording_split(self):
-        args = dict(rows={"1500": {"stage": 3, "pr": 614}})
+        args = dict(rows={"1500": {"stage": 3, "stage_numbering": 2, "pr": 614}})
         fk = lambda: Fake(pr=REAL_PRGET, checks=REAL_CHECKS, comments=REAL_COMMENTS)
         rc, lines = run(["--prs", "614", "--out-dir", self.d], fk(), **args)
         self.assertIn("is a clark PR with another Row", lines[0])
@@ -423,7 +423,7 @@ class RoundTrip(unittest.TestCase):
 
         class KV:
             def get(self, t):
-                return ({"stage": 3, "pr": 7, "owner": "owner1"}, 5) if t == "1881" else None
+                return ({"stage": 3, "stage_numbering": 2, "pr": 7, "owner": "owner1"}, 5) if t == "1881" else None
         out, rc = lgw.lines(KV(), facts, apply=False)
         self.assertEqual(rc, 0)
         self.assertTrue(out[0].startswith("1881: would write live_gates"), out)
@@ -460,7 +460,7 @@ class RetractEndToEnd(unittest.TestCase):
         return os.path.join(self.d, "1881-%s.json" % self.H8)
 
     def kvl(self, **kw):
-        k = self.kvfake.kvl({"1881": dict({"stage": 4, "pr": 7, "owner": "Owner-x", "gh_state": {"head_sha": H}}, **kw)})
+        k = self.kvfake.kvl({"1881": dict({"stage": 4, "stage_numbering": 2, "pr": 7, "owner": "Owner-x", "gh_state": {"head_sha": H}}, **kw)})
         self.addCleanup(k.loop.close)
         return k
 
