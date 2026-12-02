@@ -3,14 +3,16 @@
 and hands them to the driver. It decides nothing itself: the checks are exit_check's, the event and the job are the driver's.
 
     python3 tools/exit_tick.py --tickets FILE [--facts FILE] [--done FILE] [--apply]
+    python3 tools/exit_tick.py --runlog FEED_RUN_LOG --db LEDGER [--facts FILE] [--done FILE] [--apply]
 
 --tickets: {"<ticket>": {"stage": int, "ready_for_qa": {head, pr, ticket, actor, time}|null, "builder": str|null}}. Only a ticket at stage 2 with a Ready for QA signal is driven (the driver's own filter); the number of such tickets is the `tickets` count.
 --facts: {"<ticket>": exit_check facts}. A ticket with no facts, or facts with no 40-hex sha head, is NOT CHECKED, never a pass. A facts file that cannot be read is NOT CHECKED (exit 2).
 Every input (--tickets, --facts, --done) must be a regular file: checked with lstat, opened with O_NONBLOCK|O_NOFOLLOW, checked again with fstat (a FIFO cannot hang the run, a symlink or a folder is refused); read at most MAX_INPUT bytes; bad UTF-8 or json nested too deep is NOT CHECKED, never a traceback. A --done file that does not exist is empty; one that exists and is not a good file is NOT CHECKED.
 --done: a json list of [ticket, head] pairs already checked (default: none). A pair in it is not checked again; --apply needs it (REFUSED without). Only a successful LIVE write adds a pair; a dry run never writes the file; a done file that cannot be read is NOT CHECKED (nothing is driven).
-Dry is the default: nothing is written. FIRST PR (ticket Q1): no BUILD_EXIT_CHECKED writer is named, so `--apply` writes nothing and exits 2 with "REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named"; the write path (main(..., writer=)) is
-proved in tests with an injected writer. outbox_job_writer is the writer of the builder job (Q2: the ledger outbox, one row per ticket and head, nothing sent); it is not wired here.
-The KV field that holds the Ready for QA signal is NOT CHECKED (no row field of that name is read or written anywhere in engine/ or tools/; the feed counts READY_FOR_QA as a trigger with no row): the ticket list comes from a file.
+Dry is the default: nothing is written. With no writer named (no --db, no injected writer) `--apply` writes nothing and exits 2 with "REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named" (WRITER stays None).
+--db LEDGER names the writer (row 1968): ledger_writer = the BUILD_EXIT_CHECKED event through ledger.submit (Dum-E, source exit_tick, source_id BUILD_EXIT_CHECKED:<ticket>:<head>, so once per ticket and head) and the builder job through outbox_job_writer (ledger outbox, one row per ticket and head, nothing sent). A run that names it prints `exit_tick writer=ledger-event+outbox-job` before the summary.
+--runlog (with --db, instead of --tickets): the Ready for QA signal is the READY_FOR_QA event the Collector makes (collector.py _pr), kept by the feed in its run log (feed.run_once counter trigger_log: name, ticket, head_sha, actor, time, evidence; one json line per run, written by tools/feed_events.py --run-log). The
+latest event of each ticket at stage 2 in the LEDGER (ticket_state) is its signal: {head, pr (the number at the end of the evidence PR url), ticket, actor, time}; the builder is the latest BOARD_SET team order of the ledger outbox, else None. No row field is read or added. A stage 2 ticket with no event, an event whose head is not 40-hex or whose evidence is not a PR url, is NOT CHECKED, never driven; a run log line that is not json or a log that cannot be read is NOT CHECKED (nothing driven).
 Output: a NOT CHECKED line per ticket not checked, one line per event and job, then ONE summary line (the wrapper reads only stdout):
     exit_tick tickets=<n> checked=<n> jobs=<n> written=<n> not_checked=<n>        ('-' for a count that cannot be read)
 Exit 0 = ok (or nothing to do), 2 = anything NOT CHECKED, a bad argument or REFUSED.
@@ -19,16 +21,22 @@ import argparse
 import json
 import os
 import re
+import sqlite3
 import stat
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import exit_driver, ledger  # noqa: E402
+from bifrost import db, exit_driver, ledger  # noqa: E402
 
 WRITER = None          # first PR: no BUILD_EXIT_CHECKED writer is named (Q1)
 JOB_KIND = "EXIT_CHECK_JOB"
 REFUSED_APPLY = "REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named"
+ACTOR, ROLE, SOURCE = "dume", "Dum-E", "exit_tick"
+WRITER_NAME = "ledger-event+outbox-job"
+SHA40 = re.compile(r"^[0-9a-f]{40}$")
+PR_URL = re.compile(r"/pull/(\d+)/?$")
 NO_COUNTS = "exit_tick tickets=- checked=- jobs=- written=- not_checked=-"
 MAX_INPUT = 8 * 1024 * 1024      # an input file (tickets, facts, done) bigger than this is NOT CHECKED, never read whole
 
@@ -80,6 +88,95 @@ def outbox_job_writer(con, now):
     return write
 
 
+def ledger_writer(con, now):
+    """-> write(item): the BUILD_EXIT_CHECKED event goes to the ledger through ledger.submit (Dum-E, id exit_tick:BUILD_EXIT_CHECKED:<ticket>:<head>: the same ticket and head twice is a duplicate, no new event), then the builder job through
+    outbox_job_writer. Submit first, as rework_tick does: a rejected event raises, so it is not a done check and no job is left behind. item: {ticket, event, job|None}. A junk item raises ValueError."""
+    put = outbox_job_writer(con, now)
+
+    def write(item):
+        if not isinstance(item, dict) or not isinstance(item.get("event"), dict):
+            raise ValueError("not an item")
+        t, ev = item.get("ticket"), item["event"]
+        head = ev.get("head")
+        if not (isinstance(t, str) and t.strip()) or not (isinstance(head, str) and SHA40.match(head)):
+            raise ValueError("item needs a ticket and a 40-hex head")
+        got = ledger.submit(con, {"ticket": t, "source": SOURCE, "source_id": "BUILD_EXIT_CHECKED:%s:%s" % (t, head), "event": ev, "actor": ACTOR, "role": ROLE, "ts": now}, now=now)
+        if got["status"] == "rejected":
+            raise ValueError("the ledger refused the event: %s" % got.get("reason"))
+        put(item)
+    return write
+
+
+def _runlog_events(path):
+    """{ticket: the latest READY_FOR_QA entry of the feed run log's trigger_log}: later line wins, later entry in a line wins. Reads at most the last MAX_INPUT bytes (a cut first line is dropped); a line that is not json, or a line that is not an object, raises ValueError."""
+    fd = open_regular(path, os.O_RDONLY)
+    try:
+        size = os.fstat(fd).st_size
+        start = max(0, size - MAX_INPUT)
+        os.lseek(fd, start, os.SEEK_SET)
+        data = b""
+        while True:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            data += chunk
+    finally:
+        os.close(fd)
+    lines = data.split(b"\n")
+    if start:
+        lines = lines[1:]
+    latest = {}
+    for raw in lines:
+        if not raw.strip():
+            continue
+        try:
+            rec = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError) as e:
+            raise ValueError("a run log line is not json (%s)" % type(e).__name__) from None
+        if not isinstance(rec, dict):
+            raise ValueError("a run log line is not an object")
+        log = rec.get("trigger_log") or []
+        if not isinstance(log, list):
+            raise ValueError("trigger_log is not a list")
+        for e in log:
+            if isinstance(e, dict) and e.get("name") == "READY_FOR_QA" and e.get("ticket") is not None:
+                latest[str(e["ticket"])] = e
+    return latest
+
+
+def tickets_from_runlog(path, con):
+    """-> (tickets, not_checked): the --tickets input made from the READY_FOR_QA events of the feed run log (the Collector's event, no row field) and the ledger `con` (read only: ticket_state for the stage, the outbox BOARD_SET team order for the builder).
+    One entry per ticket at stage exit_driver.STAGE; ready_for_qa is {head, pr, ticket, actor, time} from the event, or None. not_checked: [{ticket, why}] for a stage 2 ticket with no event, no 40-hex head, or no PR number in the evidence."""
+    events = _runlog_events(path)
+    tickets, nc = {}, []
+    for r in con.execute("SELECT ticket FROM ticket_state WHERE stage = ? ORDER BY ticket", (exit_driver.STAGE,)).fetchall():
+        t = str(r[0])
+        b = con.execute("SELECT payload FROM outbox WHERE ticket = ? AND kind = 'BOARD_SET' ORDER BY id DESC", (t,)).fetchall()
+        builder = None
+        for (payload,) in b:
+            try:
+                p = json.loads(payload)
+            except ValueError:
+                continue
+            if isinstance(p, dict) and p.get("field") == "team" and isinstance(p.get("value"), str) and p["value"].strip():
+                builder = p["value"]
+                break
+        e = events.get(t)
+        sig, why = None, None
+        if e is None:
+            why = "no READY_FOR_QA event in the feed run log, the exit check was not run"
+        elif not (isinstance(e.get("head_sha"), str) and SHA40.match(e["head_sha"])):
+            why = "the READY_FOR_QA event has no 40-hex head, the exit check was not run"
+        elif not (isinstance(e.get("evidence"), str) and PR_URL.search(e["evidence"])):
+            why = "the READY_FOR_QA event names no PR (evidence is not a PR url), the exit check was not run"
+        else:
+            sig = {"head": e["head_sha"], "pr": int(PR_URL.search(e["evidence"]).group(1)), "ticket": t, "actor": e.get("actor"), "time": e.get("time")}
+        tickets[t] = {"stage": exit_driver.STAGE, "ready_for_qa": sig, "builder": builder}
+        if why:
+            nc.append({"ticket": t, "why": why})
+    return tickets, nc
+
+
 def open_regular(path, flags, mode=0o666):
     """lstat, then open without ever blocking and never through a symlink, then fstat: only a regular file is opened (a FIFO would hang, a symlink or a folder is refused). Raises OSError."""
     try:
@@ -116,6 +213,16 @@ def _load(path):
         return json.loads(data.decode("utf-8"))
     except RecursionError:
         raise ValueError("json nested too deep") from None
+
+
+def _tickets_from_ledger(runlog, dbpath):
+    """tickets_from_runlog over a read-only open of the ledger file (never made here; a missing file raises sqlite3.OperationalError, the caller says NOT CHECKED)"""
+    con = sqlite3.connect("file:%s?mode=ro" % Path(dbpath).resolve(), uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        return tickets_from_runlog(runlog, con)
+    finally:
+        con.close()
 
 
 def _pairs(v):
@@ -156,7 +263,9 @@ def main(argv=None, out=print, writer=None):
 
 def _main(argv, out, writer):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--tickets", required=True)
+    ap.add_argument("--tickets")
+    ap.add_argument("--runlog", help="the feed run log (json lines with trigger_log): the READY_FOR_QA events; needs --db, replaces --tickets")
+    ap.add_argument("--db", help="the ledger file: the stage of each ticket, the builder, and (with --apply) the writer of the event and the job")
     ap.add_argument("--facts")
     ap.add_argument("--done")
     ap.add_argument("--apply", action="store_true")
@@ -164,8 +273,11 @@ def _main(argv, out, writer):
         a = ap.parse_args(argv)
     except SystemExit:
         return 2
+    if bool(a.tickets) == bool(a.runlog) or (a.runlog and not a.db) or (a.db and not a.runlog):
+        ap.print_usage(sys.stderr)      # exactly one of --tickets or --runlog; --runlog and --db go together
+        return 2
     writer = writer or WRITER
-    if a.apply and not callable(writer):
+    if a.apply and not callable(writer) and not a.db:
         out(REFUSED_APPLY)
         out(NO_COUNTS)
         return 2
@@ -173,12 +285,16 @@ def _main(argv, out, writer):
         out("REFUSED: --apply needs --done (the checked heads must be kept)")
         out(NO_COUNTS)
         return 2
+    pre_nc = []
     try:
-        tickets = _load(a.tickets)
+        if a.runlog:
+            tickets, pre_nc = _tickets_from_ledger(a.runlog, a.db)
+        else:
+            tickets = _load(a.tickets)
         if not isinstance(tickets, dict):
             raise ValueError("the tickets file must hold a json object")
         done = _pairs(_load(a.done)) if a.done and os.path.lexists(a.done) else set()
-    except (OSError, ValueError, RecursionError) as e:
+    except (OSError, ValueError, RecursionError, sqlite3.Error) as e:
         out("NOT CHECKED: tickets or done file not read (%s: %s), nothing driven" % (type(e).__name__, e))
         out(NO_COUNTS)
         return 2
@@ -190,7 +306,17 @@ def _main(argv, out, writer):
     except (OSError, ValueError, RecursionError) as e:
         out("NOT CHECKED: facts file not read (%s: %s), no ticket can be checked" % (type(e).__name__, e))
         facts, rc = {}, 2
-    rep = drive(tickets, lambda t: facts.get(t), apply=a.apply, writer=writer, done=done)
+    con = None
+    try:
+        if a.apply and a.db and not callable(writer):
+            con = db.migrate(db.connect(a.db))
+            writer = ledger_writer(con, int(time.time()))
+            out("exit_tick writer=" + WRITER_NAME)
+        rep = drive(tickets, lambda t: facts.get(t), apply=a.apply, writer=writer, done=done)
+    finally:
+        if con is not None:
+            con.close()
+    rep["not_checked"] = pre_nc + rep["not_checked"]
     for n in rep["not_checked"]:
         out("NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]))
     for e in rep["events"]:
