@@ -31,7 +31,6 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKOUT = os.path.dirname(HERE)
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
-CRON_MINUTE = 25
 TIMEOUT = 600
 CLEAN_NEEDED = 3
 LOG_READ_MAX = 1048576      # the clean-run gate reads at most this many bytes from the END of the log
@@ -112,7 +111,7 @@ def cron_lines(a):
     tool = os.path.join(a.checkout, "tools", "pickup_tick_run.py")
     cmd = [a.python, tool, "--state-dir", a.state_dir, "--checkout", a.checkout, "--quote", a.quote or ""] + input_args(a)
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)),
-            "%d * * * * flock -n %s %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(lock), CRON_TIMEOUT, " ".join(shlex.quote(x) for x in cmd), shlex.quote(os.path.join(logs_dir(a), "pickup-tick.out")))]
+            "*/5 * * * * flock -n %s %s %s >> %s 2>&1" % (shlex.quote(lock), CRON_TIMEOUT, " ".join(shlex.quote(x) for x in cmd), shlex.quote(os.path.join(logs_dir(a), "pickup-tick.out")))]
 
 
 def read_log(path):
