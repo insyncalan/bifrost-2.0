@@ -275,11 +275,6 @@ def main_kv_apply(a, out, fetch, send, clock):
         lock.close()
 
 
-def _read_json(path):
-    with open(path) as f:      # closed at once (no ResourceWarning on stderr)
-        return json.load(f)
-
-
 def _apply_locked(a, out, fetch, send, clock):
     try:
         state = _read_json(a.state_file) if os.path.isfile(a.state_file) else {}
