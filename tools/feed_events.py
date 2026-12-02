@@ -254,6 +254,11 @@ def _state_ok(path):
         return not os.path.lexists(path)
 
 
+def _lock_ok(path):
+    """Same rule as _state_ok for the lock path: missing (first run) or a regular file (or a link to one) is accepted; a FIFO, a directory, a socket, a device or a dangling link is not (open(..., 'a') on a FIFO blocks for ever). A swap after the check is not closed."""
+    return _state_ok(path)
+
+
 def main_kv_apply(a, out, fetch, send, clock):
     """--kv --apply --state-file FILE: poll events.list (GET), read the title with one issue.get per NEW ticket, create the stage 0 row through guard.write mode create ONLY. Exit 0 clean, 1 REFUSED before anything ran, 2 NOT CHECKED."""
     if not a.state_file:
@@ -267,6 +272,9 @@ def main_kv_apply(a, out, fetch, send, clock):
         return 0
     if not _state_ok(a.state_file):
         out("REFUSED: --state-file %s is not a regular file, nothing polled, nothing written" % a.state_file)
+        return 1
+    if not _lock_ok(a.state_file + ".lock"):
+        out("REFUSED: --state-file lock %s is not a regular file, nothing polled, nothing written" % (a.state_file + ".lock"))
         return 1
     try:
         lock = open(a.state_file + ".lock", "a")

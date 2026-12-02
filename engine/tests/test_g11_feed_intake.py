@@ -100,6 +100,7 @@ class Env(unittest.TestCase):
         self.ops = []
         self.store = {}
         self.kvl = Kvl(self.store)
+        self.addCleanup(self.kvl.loop.close)
         p = mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: self.kvl)
         p.start()
         self.addCleanup(p.stop)

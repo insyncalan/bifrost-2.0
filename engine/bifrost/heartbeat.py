@@ -7,7 +7,6 @@ import io
 import json
 import math
 import os
-import re
 import stat
 import time
 
@@ -52,32 +51,30 @@ FUTURE_SLACK = 300      # a beat this far ahead of now is a clock fault, not a b
 
 
 MAX_DEPTH = 100         # no real beat nests deeper than 2; a line nested deeper than this is NOT CHECKED before json is called (so the outcome never depends on the Python build)
-_TOKEN = re.compile(r'["\\\[\]{}]')      # one character class: linear, no backtracking
 
 
 def _too_deep(line):
-    """True when the line nests '[' and '{' deeper than MAX_DEPTH outside string literals (a backslash escapes the next character inside a string). One linear pass, no recursion, stops at the first bracket past the bound."""
+    """True when the line nests '[' and '{' deeper than MAX_DEPTH outside string literals (a quote opens and closes a string, a backslash inside a string skips the next character, a backslash outside means nothing, an unterminated string runs to the end of the line). One linear character loop, no regex, no recursion; a line with at most MAX_DEPTH openers in total is not scanned; stops at the first bracket past the bound."""
     if line.count("[") + line.count("{") <= MAX_DEPTH:
         return False
-    depth, in_str, skip = 0, False, -1
-    for m in _TOKEN.finditer(line):
-        i = m.start()
-        if i == skip:
-            continue
-        c = m.group()
+    depth, in_str, esc = 0, False, False
+    for c in line:
         if in_str:
-            if c == "\\":
-                skip = i + 1
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
             elif c == '"':
                 in_str = False
         elif c == '"':
             in_str = True
-        elif c in "[{":
+        elif c == "[" or c == "{":
             depth += 1
             if depth > MAX_DEPTH:
                 return True
-        elif c in "]}":
-            depth = max(depth - 1, 0)
+        elif c == "]" or c == "}":
+            if depth:
+                depth -= 1
     return False
 
 
@@ -162,10 +159,15 @@ def _read(path, escalations=False):
     return _scan(path, escalations)
 
 
-def _beats(path, now=None):
-    """{job: newest beat} after EVERY beat line with a job was checked: its ts must be usable (see _usable); anything else raises BeatsUnreadable (NOT CHECKED), so a bad or future ts never hides a dead job. One unreadable line for any job makes the whole file NOT CHECKED. A file that does not exist raises FileNotFoundError."""
+def _beats(path, now=None, esc=None, watched=()):
+    """{job: newest beat} after EVERY beat line with a job was checked: its ts must be usable (see _usable); anything else raises BeatsUnreadable (NOT CHECKED), so a bad or future ts never hides a dead job. One unreadable line for any job makes the whole file NOT CHECKED. A file that does not exist raises FileNotFoundError. With a set as esc the same pass also adds (job, since) of every escalation line of a watched job whose since is a number (streamed: nothing else is kept)."""
     out = {}
-    for r in _scan(path):
+    for r in _scan(path, esc is not None):
+        if r.get("kind") == "escalation":
+            j, since = r.get("job"), r.get("since")
+            if isinstance(j, str) and j in watched and isinstance(since, (int, float)):
+                esc.add((j, since))
+            continue
         if not r.get("job"):
             continue
         ts = r.get("ts")
@@ -227,14 +229,18 @@ def run(job, fn, path, clock=time.time):
 
 def check(path, now, jobs, notify, record=True):
     """-> the jobs missing now (last heartbeat older than two intervals), and ONE escalation each to Jarvis and Wanda via notify(recipients, text) the first time. A job with no heartbeat at all is not checked here: see never_seen."""
-    beats, lines = last(path, now), _lines(path)
+    esc = set()
+    try:
+        beats = _beats(path, now, esc, frozenset(intervals(jobs)))
+    except FileNotFoundError:
+        beats = {}
     missing = []
     for job, iv in intervals(jobs).items():
         b = beats.get(job)
         if b is None or now - b["ts"] <= LATE_AFTER * iv:
             continue
         missing.append(job)
-        if any(r.get("kind") == "escalation" and r.get("job") == job and r.get("since") == b["ts"] for r in lines):
+        if (job, b["ts"]) in esc:
             continue
         notify(list(RECIPIENTS), "heartbeat missing: %s last ran at ts %d, no heartbeat for %d s (limit %d s)" % (job, b["ts"], now - b["ts"], LATE_AFTER * iv))
         if record:

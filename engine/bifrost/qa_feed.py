@@ -1,13 +1,13 @@
 """qa_feed (row 1904, follow-up to rows 1891 and 1889): the facts of the QA tick for `need`, `read` and `by_eye`, made from the ledger row, the git diff of the head and the PR facts file of
 tools/gh_facts_collect.py, instead of taken from the hand-made --facts file. PURE except the two injected readers (numstat, load): no clock, no network, no ledger, no write.
 
-feed_all(rows, tickets, facts, gh_dir, numstat, load) -> (facts', not_checked, refused, notes)
+feed_all(rows, tickets, facts, gh_dir, numstat, load, merge_base) -> (facts', not_checked, refused, notes)
   rows: {ticket: KV row}; tickets: {ticket: {...}} at engine stage 3; facts: {ticket: {start, named, reads, order, apply}} (the --facts file, not changed);
   numstat(repo, base, head) -> the text of `git diff --numstat --no-renames <base>...<head>` in repo (raises on any failure); load(path) -> the parsed json file (raises on any failure).
   facts' = a copy; per ticket either `reads`, `order` and `apply` made as below or those three steps REMOVED (a need that cannot be made, a facts file that cannot be used: never a guess).
   not_checked: ["NOT CHECKED: ..."] (exit 2); refused: ["<ticket>: REFUSED: ..."] (exit 1); notes: [text] (reported, no exit code).
 Per ticket:
-  1. need: the declared Size and Risk of `named.body` (the `## Five items` section, exactly one of each, risk without case) go through qa.required with the size and paths of the git diff of start.base...head
+  1. need: the declared Size and Risk of `named.body` (the `## Five items` section, exactly one of each, risk without case) go through qa.required with the size and paths of the git diff of <merge-base of origin/main and head>...head
      in start.repo (qa.computed); qa_results.need_with_extras widens it by the scope lines of the head; the facts file's own `need` can only RAISE read or by_eye, never lower one. test_honesty, scope and ci stay True.
   2. when read or by_eye is needed: only the file `<gh_dir>/<ticket>-<head8>.json` (head8 of the row's gh_state.head_sha), whose inner object has head_sha == the row head and pr == the row's pr as text.
   3. by_eye: byeye.oks_of(ticket, inner, owner=the row's owner); a REFUSED or NOT CHECKED note is reported; an owner that is not readable is NOT CHECKED (never a pass).
@@ -36,11 +36,12 @@ def _hex40(x):
 def parse_numstat(text):
     """PURE. -> (changed lines = added plus deleted, [paths]) of `git diff --numstat --no-renames`: a binary file ('-' '-') counts 0 lines and keeps its path. Both forms: NUL-separated (`-z`, what tools/qa_tick.py asks for: a path is never quoted) and one record per line; a path git has QUOTED (starts with a double quote: a non-ASCII name without -z, 'web/caf\\303\\251.html') is NOT readable, never a path that matches nothing."""
     lines, paths = 0, []
-    for ln in (text.split("\0") if "\0" in text else text.splitlines()):
+    nul = "\0" in text                                                         # -z never quotes: a leading double quote is then part of the real name
+    for ln in (text.split("\0") if nul else text.splitlines()):
         if not ln.strip():
             continue
         p = ln.split("\t", 2)
-        if len(p) != 3 or not p[2] or p[2].startswith('"'):
+        if len(p) != 3 or not p[2] or (p[2].startswith('"') and not nul):
             raise ValueError("a numstat line is not readable")
         if (p[0], p[1]) != ("-", "-"):
             if not (p[0].isdigit() and p[1].isdigit()):
@@ -70,23 +71,31 @@ def _step(f, name):
     return s if isinstance(s, dict) else None
 
 
-def need_of(ticket, row, f, numstat):
-    """PURE but for numstat. -> (need dict, head). Raises Cannot."""
+def need_of(ticket, row, f, numstat, merge_base=None):
+    """PURE but for numstat and merge_base. -> (need dict, head). Raises Cannot. The base of the diff is NEVER read from the facts file (row 1904, Romanoff 02-12 13:38): merge_base(repo, head) gives `git merge-base origin/main <head>` in start.repo, no answer = Cannot."""
     gs = row.get("gh_state") if isinstance(row, dict) else None
     head = gs.get("head_sha") if isinstance(gs, dict) else None
     if not _hex40(head):
         raise Cannot("the row's head is not a full sha")
     start, named = _step(f, "start"), _step(f, "named")
     declared = declared_of(named.get("body") if named else None)
-    repo, base = (start or {}).get("repo"), (start or {}).get("base")
-    if not isinstance(repo, str) or not repo.strip() or not _hex40(base):
-        raise Cannot("no start.repo or start.base")
+    repo = (start or {}).get("repo")
+    if not isinstance(repo, str) or not repo.strip():
+        raise Cannot("no start.repo")
     if start.get("head") != head:
         raise Cannot("start.head is not the row's head")
     for s in ("order", "apply"):
         st = _step(f, s)
         if st is not None and st.get("head") != head:
             raise Cannot("%s names another head" % s)
+    if not callable(merge_base):
+        raise Cannot("no merge-base reader")
+    try:
+        base = merge_base(repo, head)
+    except Exception as e:
+        raise Cannot("no merge-base of origin/main and the head (%s)" % type(e).__name__)
+    if not _hex40(base):
+        raise Cannot("no merge-base of origin/main and the head")
     try:
         lines, paths = parse_numstat(numstat(repo, base, head))
         made = qa.required(declared, qa.computed(lines, paths))
@@ -129,13 +138,13 @@ def _replace(lines, mine, dropped):
     return out + [dict(m) for m in mine]
 
 
-def feed_one(ticket, row, f, gh_dir, numstat, load):
+def feed_one(ticket, row, f, gh_dir, numstat, load, merge_base=None):
     """-> (facts of the ticket or None, not_checked, refused, notes)."""
     t = str(ticket)
     if not isinstance(f, dict):
         return f, [], [], []
     try:
-        need, head = need_of(t, row, f, numstat)
+        need, head = need_of(t, row, f, numstat, merge_base)
     except Cannot as e:
         return _without(f), [(NC % t) + "need not made: " + str(e)], [], []
     nc, refused, notes = [], [], []
@@ -172,12 +181,12 @@ def _without(f):
     return {k: v for k, v in f.items() if k not in ("reads", "order", "apply")}
 
 
-def feed_all(rows, tickets, facts, gh_dir, numstat, load):
+def feed_all(rows, tickets, facts, gh_dir, numstat, load, merge_base=None):
     out, nc, refused, notes = dict(facts), [], [], []
     for t in sorted(tickets, key=lambda x: (len(str(x)), str(x))):
         if not isinstance(facts.get(t), dict):
             continue
-        f, n, r, no = feed_one(t, rows[t], facts[t], gh_dir, numstat, load)
+        f, n, r, no = feed_one(t, rows[t], facts[t], gh_dir, numstat, load, merge_base)
         out[t] = f
         nc += n
         refused += r
