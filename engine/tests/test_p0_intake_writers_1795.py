@@ -31,6 +31,7 @@ class Writers(unittest.TestCase):
 
     def test_the_types_waiting_for_a_writer_row_have_no_file_that_builds_them(self):
         self.assertEqual(sorted(feed.WRITER_ROW), ["BUILD_ROUND_LIMIT_HIT", "QA_TIMEOUT"])
+        self.assertEqual(feed.WRITER_ROW, {"BUILD_ROUND_LIMIT_HIT": 1958, "QA_TIMEOUT": 1958})          # one writer row for both
         for etype in sorted(feed.WRITER_ROW):
             self.assertEqual(feed.WRITER.get(etype), "engine", etype)          # automatic, so never human
             self.assertNotIn(etype, feed.ENGINE_WRITERS)                       # and no writer is claimed
