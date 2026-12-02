@@ -33,7 +33,7 @@ ENGINE_WRITERS = {
     "BUILD_ROUND_LIMIT_HIT": "engine/bifrost/event_writers.py", "QA_TIMEOUT": "engine/bifrost/event_writers.py",
     "BRANCH_CREATED": "tools/pickup_path.py", "BUILD_ENTRY_CHECKED": "engine/bifrost/entry_check.py", "BUILD_EXIT_CHECKED": "engine/bifrost/exit_check.py",
     "BUILD_STOPPED": "engine/bifrost/red_marker.py", "FEATURE_CHANGE_NEEDED": "engine/bifrost/rework.py", "MERGED_EXTERNAL": "engine/bifrost/merge_event.py",
-    "PICKUP_REQUESTED": "tools/pickup_path.py", "QA_CHECK_RESULT": "tools/qa_submit.py", "QA_FAILED": "engine/bifrost/qa.py", "QA_PASSED": "engine/bifrost/qa.py",
+    "PICKUP_REQUESTED": "tools/pickup_path.py", "QA_CHECK_RESULT": "tools/qa_submit.py", "QA_FAILED": "engine/bifrost/qa_glue.py", "QA_PASSED": "engine/bifrost/qa_glue.py",
     "READY_CHECK_PASSED": "engine/bifrost/ready.py", "REWORK_SUBMITTED": "engine/bifrost/rework.py"}
 ROLE = {"mergify[bot]": "Mergify", "github-actions[bot]": "CI"}
 _RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rules", "transitions.json")
