@@ -107,7 +107,7 @@ def holds(p, etype):
 
 class Writers(unittest.TestCase):
     def engine_types(self):
-        return sorted(n for n, w in feed.WRITER.items() if w == "engine" and n not in feed.WRITER_ROW)
+        return sorted(n for n, w in feed.WRITER.items() if w == "engine")
 
     def test_every_engine_type_names_a_writer_file_that_builds_it(self):
         named = getattr(feed, "ENGINE_WRITERS", None)
@@ -128,13 +128,14 @@ class Writers(unittest.TestCase):
                 self.assertTrue(emits(text, etype), "%s: %s does not build the event (an emission form)" % (etype, rel))
 
     def test_the_types_waiting_for_a_writer_row_have_no_file_that_builds_them(self):
-        self.assertEqual(sorted(feed.WRITER_ROW), ["BUILD_ROUND_LIMIT_HIT", "QA_TIMEOUT"])
-        self.assertEqual(feed.WRITER_ROW, {"BUILD_ROUND_LIMIT_HIT": 1958, "QA_TIMEOUT": 1958})          # one writer row for both
-        for etype in sorted(feed.WRITER_ROW):
-            self.assertEqual(feed.WRITER.get(etype), "engine", etype)          # automatic, so never human
-            self.assertNotIn(etype, feed.ENGINE_WRITERS)                       # and no writer is claimed
-            for p in python_files():
-                self.assertFalse(holds(p, etype), "%s is now built in %s: name it as a writer" % (etype, p))
+        # kept under this name (row 1958 built the writer, so no type waits any more): no type is left without a file, and the two former waiters now name theirs
+        self.assertFalse(hasattr(feed, "WRITER_ROW"))
+        self.assertEqual(len(feed.ENGINE_WRITERS), 14)                       # 12 built before + the 2 of row 1958
+        self.assertEqual(sorted(n for n, w in feed.WRITER.items() if w == "human" and n in feed.ENGINE_WRITERS), [])          # a human-only type names no writer file
+        self.assertEqual(sorted(set(feed.LIST) - set(feed.WRITER)), [])          # every type of the list says who writes it
+        for etype in ("BUILD_ROUND_LIMIT_HIT", "QA_TIMEOUT"):
+            self.assertEqual(feed.ENGINE_WRITERS.get(etype), "engine/bifrost/event_writers.py", etype)
+            self.assertTrue(emits((ROOT / feed.ENGINE_WRITERS[etype]).read_text(), etype), etype)
 
     def test_a_comment_or_docstring_is_no_emission_and_a_variable_alone_is_no_word(self):
         self.assertFalse(emits('# {"type": "BUILD_STOPPED"}\nx = 1\n', "BUILD_STOPPED"))
