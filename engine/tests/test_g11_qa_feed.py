@@ -168,6 +168,13 @@ class QuotedPaths(unittest.TestCase):
         (f, nc, ref, notes), _ = feed(env=Env(diff="accent"))
         self.assertEqual((f["order"]["need"]["read"], f["order"]["need"]["by_eye"]), (True, True))      # web/café.html is visible UI: read and by-eye are needed
 
+    def test_a_path_that_starts_with_a_double_quote_is_a_real_path_in_the_null_separated_form(self):
+        # git -z never quotes: a file really named "x.html (starts with a quote) is a UI path, not an unreadable one
+        self.assertEqual(qa_feed.parse_numstat('2\t1\t"x.html\0'), (3, ['"x.html']))
+        self.assertEqual(qa_feed.parse_numstat('1\t0\ta.py\0-\t-\t"img.png\0'), (1, ["a.py", '"img.png']))
+        with self.assertRaises(ValueError):                                    # the one-record-per-line form still refuses a quoted path
+            qa_feed.parse_numstat('2\t1\t"x.html"\n')
+
     def test_the_real_git_call_asks_for_z_and_a_real_diff_of_an_accented_ui_file_is_read_as_ui(self):
         import subprocess
         import tempfile
