@@ -17,7 +17,7 @@ def quoted(text, name):
 
 class Writers(unittest.TestCase):
     def engine_types(self):
-        return sorted(n for n, w in feed.WRITER.items() if w == "engine")
+        return sorted(n for n, w in feed.WRITER.items() if w == "engine" and n not in feed.UNBUILT)
 
     def test_every_engine_type_names_a_writer_file_that_builds_it(self):
         named = getattr(feed, "ENGINE_WRITERS", None)
@@ -28,6 +28,16 @@ class Writers(unittest.TestCase):
             self.assertTrue(p.is_file(), "%s: %s is not a file" % (etype, rel))
             self.assertNotEqual(p, Path(feed.__file__).resolve(), etype)          # feed.py only lists the type: it is no writer
             self.assertTrue(quoted(p.read_text(), etype), "%s: %s does not hold the name" % (etype, rel))
+
+    def test_the_unbuilt_types_are_engine_types_with_no_file_that_builds_them(self):
+        self.assertEqual(sorted(feed.UNBUILT), ["BUILD_ROUND_LIMIT_HIT", "QA_TIMEOUT"])
+        for etype in sorted(feed.UNBUILT):
+            self.assertEqual(feed.WRITER.get(etype), "engine", etype)          # automatic, so never human
+            self.assertNotIn(etype, feed.ENGINE_WRITERS)                       # and no writer is claimed
+            for rel in ("engine/bifrost", "tools", "engine/tower"):
+                for p in (ROOT / rel).glob("*.py"):
+                    if p.name not in ("feed.py", "audit_ready.py"):
+                        self.assertFalse(quoted(p.read_text(), etype), "%s is now named in %s: name it as a writer" % (etype, p))
 
     def test_branch_created_is_written_by_the_pickup_path(self):
         self.assertEqual(getattr(feed, "ENGINE_WRITERS", {}).get("BRANCH_CREATED"), "tools/pickup_path.py")

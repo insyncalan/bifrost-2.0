@@ -25,9 +25,16 @@ SUBMIT_FACTS = frozenset(("ISSUE_CLOSED", "ISSUE_REOPENED"))      # rare, so unl
 WRITER = dict(
     {n: "feed" for n in ("TICKET_CREATED", "BODY_CHANGED", "BODY_CHANGED_IN_FLIGHT", "HEAD_CHANGED", "MERGE_QUEUED", "MERGE_FAILED", "MERGED", "PR_REVERTED", "RELEASE_PUBLISHED",
                          "RELEASE_CHECK_PASSED", "RELEASE_CHECK_FAILED")},
-    **{n: "engine" for n in ("READY_CHECK_PASSED", "READY_CHECK_FAILED", "PICKUP_REQUESTED", "BUILD_ENTRY_CHECKED", "BRANCH_CREATED", "BUILD_ROUND_LIMIT_HIT", "BUILD_STOPPED", "BUILD_EXIT_CHECKED",
-                             "QA_FAILED", "QA_PASSED", "QA_TIMEOUT", "QA_CHECK_RESULT", "MERGED_EXTERNAL", "REWORK_SUBMITTED", "FEATURE_CHANGE_NEEDED", "MERGE_DONE_CHECK_FAILED")},
-    **{n: "human" for n in ("DECISION_RECORDED", "HOLD_SET", "HOLD_RELEASED", "MAC_CHECK_FAILED")})
+    **{n: "engine" for n in ("READY_CHECK_PASSED", "PICKUP_REQUESTED", "BUILD_ENTRY_CHECKED", "BRANCH_CREATED", "BUILD_ROUND_LIMIT_HIT", "BUILD_STOPPED", "BUILD_EXIT_CHECKED",
+                             "QA_FAILED", "QA_PASSED", "QA_TIMEOUT", "QA_CHECK_RESULT", "MERGED_EXTERNAL", "REWORK_SUBMITTED", "FEATURE_CHANGE_NEEDED")},
+    **{n: "human" for n in ("DECISION_RECORDED", "HOLD_SET", "HOLD_RELEASED", "MAC_CHECK_FAILED", "READY_CHECK_FAILED", "MERGE_DONE_CHECK_FAILED")})      # the two failed verdicts are a person's NOT-COMPLETE comment, recorded by hand (Jarvis 02-12 15:14)
+# Row 1795, strict AP1: an "engine" type names the file that builds it. UNBUILT = automatic types (a counter, a clock) with NO writer yet: they are listed, not passed.
+UNBUILT = frozenset(("BUILD_ROUND_LIMIT_HIT", "QA_TIMEOUT"))
+ENGINE_WRITERS = {
+    "BRANCH_CREATED": "tools/pickup_path.py", "BUILD_ENTRY_CHECKED": "engine/bifrost/entry_check.py", "BUILD_EXIT_CHECKED": "engine/bifrost/exit_check.py",
+    "BUILD_STOPPED": "engine/bifrost/red_marker.py", "FEATURE_CHANGE_NEEDED": "engine/bifrost/rework.py", "MERGED_EXTERNAL": "engine/bifrost/merge_event.py",
+    "PICKUP_REQUESTED": "tools/pickup_path.py", "QA_CHECK_RESULT": "tools/qa_submit.py", "QA_FAILED": "engine/bifrost/qa.py", "QA_PASSED": "engine/bifrost/qa.py",
+    "READY_CHECK_PASSED": "engine/bifrost/ready.py", "REWORK_SUBMITTED": "engine/bifrost/rework.py"}
 ROLE = {"mergify[bot]": "Mergify", "github-actions[bot]": "CI"}
 _RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rules", "transitions.json")
 LIST = frozenset(r["event"] for r in json.load(open(_RULES))["rows"])
