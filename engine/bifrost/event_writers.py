@@ -105,11 +105,15 @@ def qa_timeout(con, ticket, now, live=False, hours=None):
 
 
 def tick(con, now, live=False):
-    """Every ticket of the ledger once. -> {"live", "round_limit": [tickets], "qa_timeout": [tickets]}: the tickets whose event was due (and written when live)."""
-    rep = {"live": live is True, "round_limit": [], "qa_timeout": []}
+    """Every ticket of the ledger once. -> {"live", "round_limit": [tickets], "qa_timeout": [tickets], "not_written": [{ticket, event, why}]}: the tickets whose event was due (and written when live); a ticket whose write raised is listed in not_written as NOT CHECKED and never stops the others."""
+    rep = {"live": live is True, "round_limit": [], "qa_timeout": [], "not_written": []}
     for r in con.execute("SELECT ticket FROM ticket_state ORDER BY ticket").fetchall():
         for key, fn in (("round_limit", round_limit), ("qa_timeout", qa_timeout)):
-            got = fn(con, r["ticket"], now, live=live is True)
+            try:
+                got = fn(con, r["ticket"], now, live=live is True)
+            except Exception as e:           # one ticket that fails is NOT CHECKED and listed; the others still run
+                rep["not_written"].append({"ticket": r["ticket"], "event": key, "why": "NOT CHECKED: %s: %s" % (type(e).__name__, str(e)[:200])})
+                continue
             if got is not None:
                 rep[key].append(got)
     return rep

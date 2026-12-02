@@ -147,6 +147,30 @@ class Writers(Base):
         self.fail_round(2, 4000)
         self.assertEqual(event_writers.tick(self.con, now=9000, live=True)["round_limit"], [T])
 
+    def test_a_raising_ledger_for_one_ticket_does_not_stop_the_others(self):
+        for n, ts in enumerate((2000, 3000, 4000), 1):
+            self.fail_round(n, ts)
+        other = "2000"                                              # a second ticket, also due
+        for i, (typ, extra) in enumerate((("TICKET_CREATED", {}), ("READY_CHECK_PASSED", {"body_hash": "h0"}), ("BUILD_ENTRY_CHECKED", {"result": "pass"}))):
+            self.put({"ticket": other, "source": "gh", "source_id": "o%d" % i, "event": {"type": typ, **extra}, "actor": "a", "role": "Builder", "ts": 1000 + i})
+        for n in range(3):
+            self.put({"ticket": other, "source": "gh", "source_id": "of%d" % n, "event": {"type": "BUILD_EXIT_CHECKED", "result": "fail"}, "actor": "a", "role": "Builder", "ts": 2000 + n})
+        real = event_writers.ledger.submit
+
+        def flaky(con, e, now=None):
+            if e["ticket"] == T:
+                raise RuntimeError("ledger down")
+            return real(con, e, now)
+        event_writers.ledger.submit = flaky
+        try:
+            rep = event_writers.tick(self.con, now=9000, live=True)
+        finally:
+            event_writers.ledger.submit = real
+        self.assertEqual(rep["round_limit"], [other])                 # the later ticket was still written
+        self.assertEqual([x["ticket"] for x in rep["not_written"]], [T])
+        self.assertTrue(rep["not_written"][0]["why"].startswith("NOT CHECKED"))
+        self.assertNotIn("BUILD_ROUND_LIMIT_HIT", kinds(self.con))    # nothing was written for the ticket whose submit raised
+
     def test_dry_run_writes_nothing_and_lists_what_it_would(self):
         for n, ts in enumerate((2000, 3000, 4000), 1):
             self.fail_round(n, ts)
