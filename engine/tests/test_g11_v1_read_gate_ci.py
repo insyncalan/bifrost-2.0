@@ -175,6 +175,33 @@ class Gate(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("row owner not checked", out[0])
 
+    def test_runtime_and_memory_errors_are_not_checked_not_a_traceback(self):
+        for exc in (RuntimeError("boom tok-not-printed"), MemoryError()):
+            with self.subTest(type(exc).__name__):
+                # check(): a fetch that raises it on the PR, and on the comments
+                for api in (Api(pr=exc), Api(comments=exc)):
+                    rc, out = run(api)
+                    self.assertEqual((rc, len(out)), (2, 1), out)
+                    self.assertTrue(out[0].startswith("NOT CHECKED"), out)
+                    self.assertNotIn("tok-not-printed", out[0])
+                # the real fetcher: an opener that raises it maps to ReadError
+                def opener(req, timeout=None, exc=exc):
+                    raise exc
+                with self.assertRaises(rgc.ReadError):
+                    rgc.http_fetcher("tok", opener=opener)("/repos/x/y")
+
+    def test_a_repo_with_a_dot_segment_or_empty_segment_is_not_checked(self):
+        for repo in ("a/..", "../a", "a/.", "./a", "a/b/c", "a//b", "/b", "a/", "", "..", "a/b?x=1", "a/b#x", "a b/c"):
+            with self.subTest(repo):
+                api = Api()
+                rc, out = run(api, argv=["--repo", repo, "--pr", "7"])
+                self.assertEqual(rc, 2, out)
+                self.assertTrue(out[0].startswith("NOT CHECKED"), out)
+                self.assertEqual(api.paths, [])
+        for repo in ("insyncalan/bifrost-2.0", "a/.github", "a.b/c_d", "a/b..c"):
+            with self.subTest(repo):
+                self.assertEqual(run(Api(), argv=["--repo", repo, "--pr", "7"])[0], 1)
+
     def test_the_tool_reads_and_never_writes(self):
         api = Api(comments=[comment(1, "reader", read_line(HEAD_A))])
         run(api)
