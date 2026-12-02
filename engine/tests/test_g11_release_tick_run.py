@@ -72,7 +72,7 @@ class Runner(Base):
     def test_shadow_run_writes_nothing(self):
         self.cut_file()
         rc, fake = self.run_tool()
-        self.assertIn(CLEAN.split("\n")[1], self.lines)
+        self.assertEqual(self.lines[0], CLEAN)
         self.assertEqual(self.lines[-1], "release-tick-run 2026-12-02 12:20 mode=dry exit=0 writes=0 kv_not_checked=0 clean=yes")
         self.assertEqual(sorted(os.listdir(self.state)), ["cut.json", "release-tick-run.lock"])      # the runner writes no state of its own
         self.cut_file()
