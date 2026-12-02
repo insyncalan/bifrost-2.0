@@ -116,6 +116,16 @@ class Both(_Setup, unittest.TestCase):
         r, miss = self.go_ks(old, {"stage": 7}, ks); self.assertIsNone(r); self.assertTrue(miss, miss)
         old.update(stage=4, stage_numbering=2)
         r, miss = self.go_ks(old, {"stage": 5, "stage_numbering": 2}, ks); self.assertIsNone(r); self.assertTrue(miss, miss)
+    def test_B_ruling_wanda_02_12_a_keeper_changes_on_the_same_head_refuses_a_later_approve_of_the_record_or_a_wo_line(self):
+        old = _rr_t.row(read_record=_rr_t.rr(at=100)); old["stage"] = 6
+        ks = {"reads": {"by_cid": {"5": [[7, self.H8, "CHANGES"]]}}, "closed_prs": {}}
+        r, miss = self.go_ks(old, {"stage": 7}, ks); self.assertIsNone(r); self.assertTrue(any("keeper CHANGES on the same head" in m for m in miss), miss)          # the record APPROVE
+        r, miss = self.go_ks(_rr_t.row(), {"stage": 7}, ks, wo=[(500, self.H8, "APPROVE", "reviewer-c")]); self.assertIsNone(r); self.assertTrue(any("keeper CHANGES on the same head" in m for m in miss), miss)   # a later WO APPROVE line
+    def test_B_ruling_wanda_02_12_a_new_head_resets_the_keeper_changes(self):
+        old = _rr_t.row(read_record=_rr_t.rr(at=100)); old["stage"] = 6
+        ks = {"reads": {"by_cid": {"5": [[7, "b" * 8, "CHANGES"]]}}, "closed_prs": {}}      # the CHANGES is on an older head (b..), the row's head and its APPROVE are a..
+        r, miss = self.go_ks(old, {"stage": 7}, ks); self.assertEqual(miss, [], miss); self.assertTrue(r)
+        r, miss = self.go_ks(_rr_t.row(), {"stage": 7}, ks, wo=[(500, self.H8, "APPROVE", "reviewer-c")]); self.assertEqual(miss, [], miss)
     def test_B_a_changes_at_the_same_time_or_later_than_the_record_wins(self):
         old = _rr_t.row(read_record=_rr_t.rr(at=100)); old["stage"] = 6
         for at in (100, 101): _, miss = self.go(old, {"stage": 7}, wo=[(at, self.H8, "CHANGES", "reviewer-b")]); self.assertTrue(any("is CHANGES, not APPROVE" in m for m in miss), (at, miss))

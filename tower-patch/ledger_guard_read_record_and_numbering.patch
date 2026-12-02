@@ -87,7 +87,7 @@
          lh = last(hs) if hs else None; rule20 = None
          if lh is not None:
              if lh[3] != "APPROVE": miss.append("latest read on head %s of PR %s is %s, not APPROVE" % (hs, pr, lh[3]))
-+            elif rrt and lh == rrt and any(r[0] == 0 and r[2] == hs and r[3] == "CHANGES" for r in rs): miss.append("latest read on head %s of PR %s is a record APPROVE but a keeper CHANGES on the same head blocks it (ruling (a))" % (hs, pr))
++            elif lh[0] == 1 and any(r[0] == 0 and r[2] == hs and r[3] == "CHANGES" for r in rs): miss.append("latest read on head %s of PR %s is a record APPROVE but a keeper CHANGES on the same head blocks it (ruling (a))" % (hs, pr))
              else: verdict = "APPROVE"
          else:
              if commits is None:

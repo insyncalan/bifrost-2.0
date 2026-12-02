@@ -142,8 +142,8 @@ class T(unittest.TestCase):
         self.assertTrue(self.gate(row(), ks=ks, wo=[(1, H8, "CHANGES", "Second")])[1])
     def test_RULING_no_keeper_read_is_unchanged(self):
         self.assertEqual(self.gate(row(read_record=rr()))[1], []); self.assertTrue(self.gate(row())[1])
-    def test_RULING_a_keeper_changes_does_not_block_a_wo_approve_path(self):
-        _, miss = self.gate(row(), ks=self.KCH(), wo=[(5, H8, "APPROVE", "Reader")]); self.assertEqual(miss, [])
+    def test_RULING_a_keeper_changes_blocks_a_wo_approve_on_the_same_head(self):   # Wanda 02-12 (WO-M40805/M40828): same head only
+        _, miss = self.gate(row(), ks=self.KCH(), wo=[(5, H8, "APPROVE", "Reader")]); self.assertTrue(miss)
     def test_patch_changes_only_the_read_source(self):
         a = open(os.path.join(REF, "ledger_guard.py")).read().splitlines(); b = open(self.f).read().splitlines()
         self.assertFalse([x for x in a if x not in b]); self.assertEqual(len([x for x in b if x not in a]), 15)      # nothing of the gate removed; added: the two helper defs rr_name and rr_counts (with docstrings, 11 lines) + 4 gate lines (read_record comment, rrt, append, the ruling (a) elif)
