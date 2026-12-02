@@ -34,6 +34,16 @@ class Labels(unittest.TestCase):
         self.assertEqual(_ra([("READ 7 %s CHANGES (reader2)" % ("c" * 7), "2026-12-01T08:30:00Z", "reader2")]), gh_facts.NC)      # another head: no label
 
 
+    def test_a_bold_changes_verb_labels_the_pr_with_or_without_a_bold_head(self):
+        from bifrost import read_record
+        for body in ("READ 7 abcdef12 **CHANGES** (x)", "READ 7 **abcdef12** **CHANGES** (reader2, fix it)", "READ 7 **CHANGES** (reader2)"):
+            with self.subTest(body):
+                self.assertIsNotNone(read_record.tolerant_changes(body))
+        self.assertEqual(read_record.tolerant_changes("READ 7 abcdef12 **CHANGES** (x)"), ("7", "abcdef12", "x"))
+        self.assertEqual(_ra([("READ 7 %s **CHANGES** (reader2, fix it)" % H[:8], "2026-12-01T08:30:00Z", "reader2")]), "CHANGES")
+        self.assertIsNone(read_record.tolerant_changes("READ 7 abcdef12 ***CHANGES*** (x)"))      # three stars are not bold: still refused
+
+
 class Retract(unittest.TestCase):
     A = ("READ 7 %s APPROVE (reader1)" % H[:8], "2026-12-01T08:00:00Z", "reader1")
     R = ("READ 7 %s RETRACTED (reader1, mistake)" % H[:8], "2026-12-01T08:10:00Z", "reader1")
