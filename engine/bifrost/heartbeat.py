@@ -78,12 +78,12 @@ def _too_deep(line):
     return False
 
 
-class _Huge:
-    """What an int literal of more than 20 digits becomes (json.loads raises at 4301 digits and the line would be skipped as not json): never a number, so a ts like it is unusable."""
+MAX_INT_DIGITS = 4300      # Python refuses int() and json.dumps of an int with more digits
 
 
 def _parse_int(text):
-    return _Huge() if len(text) > 20 else int(text)
+    """An int literal is the plain int (as before the shared reader); over MAX_INT_DIGITS digits it is the text "not checked", never a number and never an object. A ts like that is unusable (_usable wants a number), so it still fails closed; an int over 10**15 as ts is refused there too."""
+    return int(text) if len(text) <= MAX_INT_DIGITS else "not checked"
 
 
 class _Budget(io.RawIOBase):
@@ -103,7 +103,7 @@ class _Budget(io.RawIOBase):
 
 
 def _scan(path, escalations=False):
-    """THE shared safe reader: a generator (streamed) of the object lines in file order; escalation lines only when asked. A file that does not exist raises FileNotFoundError (no beats). A non-regular file is never opened (a fifo would block); bytes that are not UTF-8, a line nested too deep for json and a beat whose job is a list or an object raise BeatsUnreadable. A line that is not json or not an object is skipped. The bytes read are counted: more than MAX_BYTES in total is FileUnreadable (too large) although the stat was under the cap; an int literal of more than 20 digits is a marker that _usable refuses."""
+    """THE shared safe reader: a generator (streamed) of the object lines in file order; escalation lines only when asked. A file that does not exist raises FileNotFoundError (no beats). A non-regular file is never opened (a fifo would block); bytes that are not UTF-8, a line nested too deep for json and a beat whose job is a list or an object raise BeatsUnreadable. A line that is not json or not an object is skipped. The bytes read are counted: more than MAX_BYTES in total is FileUnreadable (too large) although the stat was under the cap; an int literal of more than 4300 digits is the text "not checked" (see _parse_int)."""
     try:
         st = os.stat(path)
     except FileNotFoundError:
