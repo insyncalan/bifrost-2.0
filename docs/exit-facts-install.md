@@ -15,7 +15,7 @@
 
 One entry per ticket, `{ticket: {ticket, head, ready_for_qa, named_tests, tests_in_change, tests_changed, pre_ci, scan}}`. `pre_ci` is the repo's tests run on that head (pass or fail), `scan` is the Scan run (clean or fail). A check that was not read, facts of another head, PR, ticket or repo than the signal, a ticket with no `DoD-` line, a diff that could not be read: the ticket is left out and listed as `NOT CHECKED: <ticket>: <why>`. A failed check is written as `fail` (exit_tick then makes a fail event and a builder job); it is never turned into a pass.
 
-dry is the default: it prints and writes nothing. `--write` writes the whole file at once (temp file, then rename), so an entry of an earlier run does not stay. Output: one summary line `exit_facts tickets=<n> entries=<n> not_checked=<n> written=<path or ->`; exit 0 = all written, 2 = anything NOT CHECKED.
+dry is the default: it prints and writes nothing. `--write` writes the whole file at once (temp file, then rename), so an entry of an earlier run does not stay. The file is written with mode 0600. A bad argument, and `--help`, returns 2. A dry run still does read-only git in the mirror (it has to, to know the tests the head changed); it writes nothing. A ticket naming more than 200 tests, an id over 300 characters, or a `DoD-` line with no `|` is NOT CHECKED. Output: one summary line `exit_facts tickets=<n> entries=<n> not_checked=<n> written=<path or ->`; exit 0 = all written, 2 = anything NOT CHECKED.
 
 ## Run it
 

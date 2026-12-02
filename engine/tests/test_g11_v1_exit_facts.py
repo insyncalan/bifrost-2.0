@@ -85,6 +85,11 @@ class Signal(unittest.TestCase):
             with self.assertRaises(exit_facts.NotChecked, msg=bad):
                 exit_facts.entry("1987", bad, gh(), BODY, lambda head: list(CHANGED))
 
+    def test_a_signal_with_no_actor_or_time_as_text_is_not_checked_and_never_written(self):
+        for k, v in (("time", float("nan")), ("actor", float("nan")), ("time", None), ("actor", ""), ("time", 5)):
+            with self.assertRaises(exit_facts.NotChecked, msg=(k, v)):
+                exit_facts.entry("1987", dict(sig(), **{k: v}), gh(), BODY, lambda head: list(CHANGED))
+
     def test_a_fact_of_the_clark_repo_is_not_checked(self):
         for repo in ("code", None, "insyncalan/clark", ""):
             with self.assertRaises(exit_facts.NotChecked, msg=repo):
@@ -117,6 +122,27 @@ class Named(unittest.TestCase):
         with self.assertRaises(exit_facts.NotChecked) as c:
             entry(body=BODY + "\nDoD-3 | bad | the login test")
         self.assertIn("DoD", str(c.exception))
+
+    def test_a_dod_line_without_a_bar_is_not_checked_not_ignored(self):
+        with self.assertRaises(exit_facts.NotChecked) as c:
+            entry(body=BODY + "\nDoD-3 tests/test_z.py::test_c")
+        self.assertIn("|", str(c.exception))
+
+    def test_too_many_tests_or_a_too_long_id_is_not_checked(self):
+        many = "\n".join("DoD-%d | x | tests/test_z.py::test_n%d" % (i, i) for i in range(exit_facts.MAX_TESTS + 1))
+        with self.assertRaises(exit_facts.NotChecked):
+            entry(body=many)
+        with self.assertRaises(exit_facts.NotChecked):
+            entry(body="DoD-1 | x | tests/test_z.py::test_" + "a" * 400)
+        ok = "\n".join("DoD-%d | x | tests/test_z.py::test_n%d" % (i, i) for i in range(exit_facts.MAX_TESTS))
+        self.assertEqual(len(entry(body=ok)["named_tests"]), exit_facts.MAX_TESTS)
+
+    def test_a_hundred_thousand_repeated_dod_lines_are_fast(self):
+        import time
+        body = "\n".join(["DoD-1 | x | tests/test_z.py::test_b"] * 100000)
+        t0 = time.time()
+        self.assertEqual(entry(body=body)["named_tests"], ["tests/test_z.py::test_b"])
+        self.assertLess(time.time() - t0, 5)
 
     def test_a_named_test_the_diff_does_not_hold_is_left_to_exit_check_to_fail(self):
         e = entry(changed=lambda head: ["tests/test_z.py::test_b"])
@@ -254,6 +280,33 @@ class Files(unittest.TestCase):
         with self.assertRaises(exit_facts.NotChecked):
             exit_facts.newest_gh_facts(os.path.join(self.tmp.name, "nope"))
 
+    def test_read_at_is_compared_as_a_time_not_as_text(self):
+        self.write("1987-aaaaaaaa.json", {"1987": gh(read_at="2026-12-03T00:30:00+04:00")})      # = 2026-12-02 20:30 UTC, but sorts after the next one as text
+        self.write("1987-bbbbbbbb.json", {"1987": gh(head=OTHER, read_at="2026-12-02T21:00:00Z")})
+        facts, nc = exit_facts.newest_gh_facts(self.tmp.name)
+        self.assertEqual(facts["1987"]["head_sha"], OTHER)
+        self.assertEqual(nc, [])
+
+    def test_a_read_at_that_does_not_parse_is_not_checked(self):
+        for bad in ("yesterday", "", "2026-13-45T00:00:00Z", "9" * 30):
+            self.write("1987-aaaaaaaa.json", {"1987": gh(read_at=bad)})
+            facts, nc = exit_facts.newest_gh_facts(self.tmp.name)
+            self.assertEqual(facts, {}, bad)
+            self.assertEqual([x["ticket"] for x in nc], ["1987"], bad)
+
+    def test_two_files_with_the_same_time_and_different_facts_are_not_checked(self):
+        self.write("1987-aaaaaaaa.json", {"1987": gh()})
+        self.write("1987-bbbbbbbb.json", {"1987": gh(tests="fail")})      # same head, same read_at, different tests value
+        facts, nc = exit_facts.newest_gh_facts(self.tmp.name)
+        self.assertEqual(facts, {})
+        self.assertEqual([x["ticket"] for x in nc], ["1987"])
+
+    def test_the_ticket_in_the_file_name_must_be_the_key(self):
+        self.write("1988-aaaaaaaa.json", {"1987": gh()})
+        facts, nc = exit_facts.newest_gh_facts(self.tmp.name)
+        self.assertEqual(facts, {})
+        self.assertEqual(len(nc), 1)
+
     def test_a_ticket_key_that_differs_from_the_file_ticket_is_not_taken(self):
         self.write("1987-aaaaaaaa.json", {"1987": gh(ticket="1988")})
         facts, nc = exit_facts.newest_gh_facts(self.tmp.name)
@@ -350,9 +403,50 @@ class Main(Base):
         self.assertTrue(self.out[0].startswith("NOT CHECKED: "), self.out)
         self.assertNotIn("/secret", " ".join(self.out))
 
+    def test_the_written_file_has_mode_0600(self):
+        self.put("1987", gh())
+        self.run_tool("--write")
+        self.assertEqual(os.stat(self.dest).st_mode & 0o777, 0o600)
+
+    def test_help_returns_2(self):
+        self.assertEqual(exit_facts.main(["--help"], out=self.out.append), 2)
+
     def test_a_bad_argument_is_exit_2_and_writes_nothing(self):
         self.assertEqual(exit_facts.main(["--write"], out=self.out.append), 2)
         self.assertFalse(os.path.exists(self.dest))
+
+    def test_a_nan_in_the_signal_is_one_not_checked_line_in_dry_too_never_a_crash(self):
+        self.put("1987", gh())
+        self.tickets["1987"]["ready_for_qa"]["time"] = float("nan")
+        for extra in ((), ("--write",)):
+            del self.out[:]
+            self.assertEqual(self.run_tool(*extra), 2, extra)
+            self.assertTrue(self.out[0].startswith("NOT CHECKED: 1987"), self.out)
+            if not extra:
+                self.assertFalse(os.path.exists(self.dest))
+
+    def test_a_lone_surrogate_or_newline_in_a_name_never_reaches_the_output_raw(self):
+        self.put("1987", gh())
+        self.tickets["19\ud800\nexit_facts tickets=9 entries=9 not_checked=0 written=-"] = {"stage": 2, "ready_for_qa": sig(), "builder": None}
+        self.assertEqual(self.run_tool(), 2)
+        for line in self.out:
+            line.encode("utf-8")      # raises on a lone surrogate
+            self.assertNotIn("\n", line)
+        self.assertEqual(len([l for l in self.out if l.startswith("exit_facts ")]), 1)
+
+    def test_an_output_path_that_is_not_a_regular_file_is_refused_in_dry_too(self):
+        self.put("1987", gh())
+        os.mkdir(self.dest)
+        for extra in ((), ("--write",)):
+            del self.out[:]
+            self.assertEqual(self.run_tool(*extra), 2, extra)
+            self.assertTrue(any(l.startswith("NOT CHECKED:") and "regular" in l for l in self.out), self.out)
+            self.assertTrue(os.path.isdir(self.dest))
+        os.rmdir(self.dest)
+        os.mkfifo(self.dest)
+        self.assertEqual(self.run_tool("--write"), 2)
+        import stat as _st
+        self.assertTrue(_st.S_ISFIFO(os.lstat(self.dest).st_mode))
 
     def test_the_output_file_is_never_a_symlink_or_folder(self):
         self.put("1987", gh())
@@ -415,7 +509,7 @@ class Doc(unittest.TestCase):
     def test_the_install_doc_names_the_flags_the_sources_and_the_limits(self):
         with open(os.path.join(ROOT, "docs", "exit-facts-install.md")) as f:
             text = f.read()
-        for want in ("--gh-facts", "--bodies", "--runlog", "--db", "--out", "--write", "--mirror", "DoD-", "gh_facts_collect", "exit_tick.py --facts", "dry", "NOT CHECKED", "not run against the live"):
+        for want in ("--gh-facts", "--bodies", "--runlog", "--db", "--out", "--write", "--mirror", "DoD-", "gh_facts_collect", "exit_tick.py --facts", "dry", "NOT CHECKED", "not run against the live", "0600", "returns 2", "read-only git"):
             self.assertIn(want, text, want)
 
 
@@ -427,7 +521,7 @@ class Honesty(unittest.TestCase):
             src = f.read()
         body = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
         self.assertIsNone(re.search(r"@unittest\.(skip|expectedFailure)|\bskipTest\(|\bxfail\b", body))
-        self.assertEqual(len(re.findall(r"(?m)^    def test_", src)), 44)
+        self.assertEqual(len(re.findall(r"(?m)^    def test_", src)), 57)
 
 
 if __name__ == "__main__":

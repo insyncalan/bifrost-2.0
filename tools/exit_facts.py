@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -25,12 +26,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bifrost import exit_check, gh_state_writer, qa_named  # noqa: E402
+from bifrost import exit_check, gh_facts, gh_state_writer, qa_named  # noqa: E402
 import exit_tick  # noqa: E402
 
 MIRROR_REPO = "insyncalan__bifrost-2.0.git"
 MAIN_REF = "refs/mirror/heads/main"
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
+READ_AT = re.compile(r"\d{4}-\d\d-\d\dT")
+MAX_TESTS = 200
+MAX_ID = 300
 GH_FILE = re.compile(r"([^/]+)-[0-9a-f]{8}\.json\Z")
 
 
@@ -62,18 +66,21 @@ def newest_gh_facts(folder):
             nc.append({"ticket": m.group(1), "why": "the gh facts file %s is not a json object" % name})
             continue
         for t, f in data.items():
-            if not isinstance(f, dict) or str(f.get("ticket")) != str(t) or not isinstance(f.get("read_at"), str):
-                nc.append({"ticket": str(t), "why": "the gh facts file %s has no facts of this ticket with a read_at" % name})
+            if str(t) != m.group(1):
+                nc.append({"ticket": str(t), "why": "the gh facts file %s holds a ticket other than the one in its name" % name})
+                continue
+            if not isinstance(f, dict) or str(f.get("ticket")) != str(t) or not isinstance(f.get("read_at"), str) or not READ_AT.match(f["read_at"]) or gh_facts._epoch(f["read_at"]) is None:
+                nc.append({"ticket": str(t), "why": "the gh facts file %s has no facts of this ticket with a read_at that parses" % name})
                 continue
             seen.setdefault(str(t), []).append(f)
     facts = {}
     for t, fs in seen.items():
-        top = max(f["read_at"] for f in fs)
-        heads = {f.get("head_sha") for f in fs if f["read_at"] == top}
-        if len(heads) > 1:
-            nc.append({"ticket": t, "why": "two gh facts files with the same newest read_at name different heads"})
+        top = max(gh_facts._epoch(f["read_at"]) for f in fs)
+        newest = [f for f in fs if gh_facts._epoch(f["read_at"]) == top]
+        if any(json.dumps(f, sort_keys=True, default=str) != json.dumps(newest[0], sort_keys=True, default=str) for f in newest[1:]):
+            nc.append({"ticket": t, "why": "two gh facts files with the same newest read_at say different things"})
             continue
-        facts[t] = [f for f in fs if f["read_at"] == top][0]
+        facts[t] = newest[0]
     return facts, nc
 
 
@@ -81,6 +88,8 @@ def _signal(ticket, s):
     ok = (isinstance(s, dict) and isinstance(s.get("head"), str) and SHA40.match(s["head"]) and type(s.get("pr")) is int and s["pr"] > 0 and str(s.get("ticket")) == str(ticket))
     if not ok:
         raise NotChecked("no usable READY_FOR_QA signal (head, pr, ticket)")
+    if not all(isinstance(s.get(k), str) and s[k] for k in ("actor", "time")):
+        raise NotChecked("the READY_FOR_QA signal has no actor and time as text")
     return s
 
 
@@ -95,14 +104,24 @@ def _record(value, good, what):
 def _named(body):
     if not isinstance(body, str):
         raise NotChecked("the ticket body is not text")
-    out = []
-    for i in qa_named.dod_ids(body):
+    out, seen = [], set()
+    for line in body.splitlines():
+        if not line.startswith("DoD-"):
+            continue
+        if "|" not in line:
+            raise NotChecked("a DoD line has no | column: %s" % _line(line)[:60])
+        i = line.rsplit("|", 1)[1].strip()
+        if len(i) > MAX_ID:
+            raise NotChecked("a DoD id is longer than %d characters" % MAX_ID)
         m = qa_named.ID.match(i)
         if not m:
-            raise NotChecked("a DoD id is not of the form tests/<file>.py::<name>: %s" % _line(i))
-        line = "tests/%s.py::%s" % (m.group(1), m.group(2))
-        if line not in out:
-            out.append(line)
+            raise NotChecked("a DoD id is not of the form tests/<file>.py::<name>: %s" % _line(i)[:80])
+        t = "tests/%s.py::%s" % (m.group(1), m.group(2))
+        if t not in seen:      # a set, not a list: 100k lines stay linear
+            seen.add(t)
+            out.append(t)
+            if len(out) > MAX_TESTS:
+                raise NotChecked("the ticket names more than %d tests" % MAX_TESTS)
     if not out:
         raise NotChecked("the ticket has no DoD line naming a test")
     return out
@@ -135,8 +154,13 @@ def entry(ticket, signal, facts, body, changed):
         raise NotChecked("the tests changed by the head could not be read (%s)" % type(e).__name__)
     if not isinstance(got, list) or not all(isinstance(x, str) and x for x in got):
         raise NotChecked("the tests changed by the head were not a list of names")
-    return {"ticket": str(ticket), "head": s["head"], "ready_for_qa": dict(s), "named_tests": named, "tests_in_change": list(got), "tests_changed": list(got),
-            "pre_ci": {"head": s["head"], "result": pre_ci}, "scan": {"head": s["head"], "result": scan}}
+    res = {"ticket": str(ticket), "head": s["head"], "ready_for_qa": dict(s), "named_tests": named, "tests_in_change": list(got), "tests_changed": list(got),
+           "pre_ci": {"head": s["head"], "result": pre_ci}, "scan": {"head": s["head"], "result": scan}}
+    try:
+        json.dumps(res, allow_nan=False)      # what is written must be what dry shows: a value json cannot hold is NOT CHECKED now, not at --write
+    except (ValueError, TypeError, RecursionError):
+        raise NotChecked("the entry cannot be written as json") from None
+    return res
 
 
 def mirror_changed(mirror=None):
@@ -152,9 +176,19 @@ def mirror_changed(mirror=None):
     return read
 
 
+def _out_ok(path):
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        raise NotChecked("the output path could not be looked at") from None
+    if not stat.S_ISREG(st.st_mode):
+        raise NotChecked("the output path exists and is not a regular file (link, folder, FIFO, device)")
+
+
 def _write_atomic(path, text):
-    if os.path.islink(path) or os.path.isdir(path):
-        raise NotChecked("the output path is a symlink or a folder")
+    _out_ok(path)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".exit_facts.")
     try:
         with os.fdopen(fd, "w") as f:
@@ -171,6 +205,7 @@ def _write_atomic(path, text):
 
 
 def main(argv=None, out=print, tickets_reader=None, changed_reader=None):
+    raw, out = out, (lambda x: raw(exit_tick.safe_line(x)))      # every printed line is escaped (a lone surrogate in a body or name never reaches print)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     for k in ("--gh-facts", "--bodies", "--runlog", "--db", "--out"):
         ap.add_argument(k, required=True)
@@ -207,11 +242,18 @@ def main(argv=None, out=print, tickets_reader=None, changed_reader=None):
             res[t] = entry(t, v.get("ready_for_qa") if isinstance(v, dict) else None, gh[t], bodies[t], changed)
         except NotChecked as e:
             nc[str(t)] = str(e)
+        except (ValueError, TypeError, RecursionError, AttributeError, KeyError) as e:
+            nc[str(t)] = "the ticket could not be read (%s)" % type(e).__name__
     for t in sorted(nc):
         out("NOT CHECKED: %s: %s" % (_line(t), _line(nc[t])))
     path = os.path.abspath(a.out)
     written = "-"
-    if a.write:
+    try:
+        _out_ok(path)
+    except NotChecked as e:      # refused in dry too: the same command with --write would be refused
+        out("NOT CHECKED: %s" % e)
+        nc["<out>"] = "refused"
+    if a.write and "<out>" not in nc:
         try:
             _write_atomic(path, json.dumps(res, indent=1, sort_keys=True, allow_nan=False) + "\n")
             written = path
