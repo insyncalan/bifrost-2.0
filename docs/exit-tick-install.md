@@ -13,10 +13,16 @@
 
 A failed check gives the builder ONE job of kind `exit_check_failed`. A fail with no builder named still gives the BUILD_EXIT_CHECKED event, no job, and the ticket is listed NOT CHECKED ("no builder named"). Exit 0 = ok or nothing to do, 2 = anything NOT CHECKED, REFUSED or a bad argument.
 
-## First PR: dry only
+## The writer and the dry default
 
-No BUILD_EXIT_CHECKED writer is named yet. `--apply` writes nothing and exits 2 with
-`REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named`. The write path is proved in tests with an injected writer. `outbox_job_writer` (the builder job as ONE ledger outbox row per ticket and head, nothing sent, never wo.py) exists but is not wired. A later row names the writer (a guarded KV event write) and the delivery of the job to the lead.
+The writer is named: `tools/exit_tick.py --db LEDGER` (row 1968). `ledger_writer` writes the BUILD_EXIT_CHECKED event through `ledger.submit` and the builder job through `outbox_job_writer` (ONE ledger outbox row per ticket and head, nothing sent, never wo.py). A run that names it prints `exit_tick writer=ledger-event+outbox-job` before the summary.
+
+Dry is still the default. With no writer named (no `--db`, none injected) `--apply` writes nothing and exits 2 with
+`REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named`.
+
+The wrapper `exit_tick_run.py` passes no `--db` and no `--runlog` yet, so a wrapper `--apply` is still REFUSED, exit 2.
+
+The delivery of the job to the lead is NOT CHECKED: no sender is read here.
 
 The KV field that holds the Ready for QA signal is NOT CHECKED: no row field of that name is read or written in `engine/` or `tools/`, and the feed counts READY_FOR_QA as a trigger with no row. So the ticket list is a file made by whoever reads the board and GitHub (the PR facts collector is `tools/gh_facts_collect.py`).
 
@@ -49,7 +55,7 @@ It prints two lines and writes nothing: the `mkdir -p LOGS` comment (run it once
 
     14 * * * * timeout -k 10 600 flock -n STATE/exit-tick.cron.lock python3 CHECKOUT/tools/exit_tick_run.py --state-dir STATE >> LOGS/exit-tick.out 2>&1
 
-The line never carries `--apply`. Going live (typing `--apply` into the crontab) is a person's decision, only after 3 clean dry runs and only once a writer is named.
+The line never carries `--apply`. Going live (typing `--apply` into the crontab) is a person's decision, only after 3 clean dry runs, and the wrapper ends REFUSED on `--apply` until it passes `--db`.
 
 ## Stop
 
