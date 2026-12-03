@@ -10,7 +10,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-import test_sa_qa_env_scrub as sa
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_sa_qa_env_scrub as sa  # noqa: E402
 
 REPO = sa.REPO
 SCRIPT = sa.SCRIPT
