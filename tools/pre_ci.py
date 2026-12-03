@@ -47,13 +47,30 @@ PR_PATH = "/usr/local/bin:/usr/bin:/bin"      # row 2052: the PATH PR code gets;
 PR_ENV_KEEP = ("PATH", "LANG", "LC_ALL", "TZ", "BIFROST_TRANSITIONS")      # row 2038: the only names of this process's env that PR code gets (same list as QA_ENV_KEEP in qa_server/qa_run.sh and ENV_KEEP of bifrost/decide.py plus PATH)
 
 
+def node_dir_trusted(d):
+    """row 2052 (Romanoff, rule a): the folder of node joins the PR PATH only if root owns it, no group or world can write it and it is not under HOME; else it is left out (fail closed)."""
+    try:
+        st = os.stat(d)
+    except OSError:
+        return False
+    if st.st_uid != 0 or st.st_mode & 0o022:
+        return False
+    for h in (os.environ.get("HOME"), os.path.expanduser("~")):
+        if h:
+            h = os.path.realpath(h)
+            if d == h or d.startswith(h.rstrip("/") + "/"):
+                return False
+    return True
+
+
 def pr_env(src, home):
     """The env of the child that runs PR code: the allowlisted names of src, a scratch HOME (so the box's gh login is not found) and PYTHONPATH=. ; no token, no gh config dir."""
     env = {k: v for k, v in src.items() if k in PR_ENV_KEEP}
     env.update(HOME=home, PYTHONPATH=".")
     if "PATH" in env:
         node = shutil.which("node", path=env["PATH"])      # node must stay findable (setup-node installs it outside the fixed list); only its own folder is added
-        env["PATH"] = PR_PATH + (":" + os.path.dirname(os.path.realpath(node)) if node and os.path.dirname(os.path.realpath(node)) not in PR_PATH.split(":") else "")
+        nd = os.path.realpath(os.path.dirname(os.path.realpath(node))) if node else None
+        env["PATH"] = PR_PATH + (":" + nd if nd and nd not in PR_PATH.split(":") and node_dir_trusted(nd) else "")
     return env
 
 

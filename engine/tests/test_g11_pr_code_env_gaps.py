@@ -221,10 +221,17 @@ class NodeDirRuleQaRun(FakeNodeDir):
         d = self.node_dir(under_home=True)
         self.assertEqual(self.qa_path(d, 0, 755), FIXED_PATH)
 
-    def test_a_group_or_world_writable_root_owned_dir_is_refused(self):
-        d = self.node_dir()
-        for mode in (775, 757, 777, 1777):
-            self.assertEqual(self.qa_path(d, 0, mode), FIXED_PATH, str(mode))
+    def test_a_root_owned_dir_with_mode_775_is_refused(self):
+        self.assertEqual(self.qa_path(self.node_dir(), 0, 775), FIXED_PATH)
+
+    def test_a_root_owned_dir_with_mode_757_is_refused(self):
+        self.assertEqual(self.qa_path(self.node_dir(), 0, 757), FIXED_PATH)
+
+    def test_a_root_owned_dir_with_mode_777_is_refused(self):
+        self.assertEqual(self.qa_path(self.node_dir(), 0, 777), FIXED_PATH)
+
+    def test_a_root_owned_dir_with_mode_1777_is_refused(self):
+        self.assertEqual(self.qa_path(self.node_dir(), 0, 1777), FIXED_PATH)
 
     def test_no_node_on_the_path_gives_exactly_the_fixed_list(self):
         self.assertEqual(self.qa_path(os.path.join(self.t, "none"), 0, 755, path_dirs=[]), FIXED_PATH)

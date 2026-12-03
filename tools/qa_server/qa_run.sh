@@ -37,7 +37,14 @@ for n in $QA_ENV_KEEP; do [ -n "${!n+x}" ] && PR_ENV+=("$n=${!n}"); done
 # row 2052: the PATH of PR code is fixed system directories (same as PR_PATH in tools/pre_ci.py), not this script's PATH; the name stays in QA_ENV_KEEP, the value is replaced
 PR_PATH_VALUE="/usr/local/bin:/usr/bin:/bin"
 NODE_BIN=$(command -v node 2>/dev/null || true)      # node must stay findable: add only its own folder
-[ -n "$NODE_BIN" ] && NODE_DIR=$(dirname "$(readlink -f "$NODE_BIN")") && case ":$PR_PATH_VALUE:" in *":$NODE_DIR:"*) ;; *) PR_PATH_VALUE="$PR_PATH_VALUE:$NODE_DIR";; esac
+# row 2052 (Romanoff, rule a): that folder joins the PATH only if root owns it, no group or world can write it and it is not under HOME; else it is left out (same rule as node_dir_trusted in tools/pre_ci.py)
+if [ -n "$NODE_BIN" ]; then
+  NODE_DIR=$(readlink -f "$(dirname "$(readlink -f "$NODE_BIN")")")
+  read -r NODE_UID NODE_MODE < <(stat -c '%u %a' "$NODE_DIR" 2>/dev/null) || NODE_UID=x
+  NODE_OK=0; [ "$NODE_UID" = 0 ] && [[ "$NODE_MODE" =~ ^[0-7]+$ ]] && [ $(( 8#$NODE_MODE & 8#22 )) -eq 0 ] && NODE_OK=1
+  for NODE_H in "${HOME:-}" "$(readlink -f "${HOME:-/nonexistent}")"; do [ -n "$NODE_H" ] && case "$NODE_DIR" in "$NODE_H"|"${NODE_H%/}"/*) NODE_OK=0;; esac; done
+  [ "$NODE_OK" = 1 ] && case ":$PR_PATH_VALUE:" in *":$NODE_DIR:"*) ;; *) PR_PATH_VALUE="$PR_PATH_VALUE:$NODE_DIR";; esac
+fi
 PR_ENV+=("PATH=$PR_PATH_VALUE")
 # CLARK mode (WP2): clark keeps its tests in tests/ and runs them with dev/run_tests.py. On when --clark is given or the BASE has dev/run_tests.py and no engine/tests.
 # Checks, all read-only on GitHub: changed tests/test_*.py one at a time under the load gate (-p 80, --with-quarantined so a quarantined file is not skipped);
