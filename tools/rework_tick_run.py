@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""rework_tick_run (row 1971, piece b): one scheduled DRY run of the rework chain: tools/rework_prs.py, then tools/rework_tick.py --kv.
+"""rework_tick_run (row 1971, piece b): one scheduled run (dry unless a person made the apply switch file) of the rework chain: tools/rework_prs.py, then tools/rework_tick.py --kv.
 
     python3 tools/rework_tick_run.py --state-dir DIR [--checkout DIR] [--python PATH] [--extra FILE]
     python3 tools/rework_tick_run.py --print-cron --state-dir DIR [--checkout DIR] [--python PATH] [--extra FILE] [--logs-dir DIR]
@@ -7,11 +7,11 @@
 One run: (1) lock DIR/rework-tick.lock (held = one line, exit 0, nothing started); (2) the stop file DIR/rework-tick.stop (present = one line, a json line with mode "stopped", exit 0, nothing started);
 (3) the old DIR/rework-prs.json is removed, then ONE command each, timeout 280 s:
     PYTHON CHECKOUT/tools/rework_prs.py --out DIR/rework-prs.json [--extra FILE]
-    PYTHON CHECKOUT/tools/rework_tick.py --kv --prs DIR/rework-prs.json
+    PYTHON CHECKOUT/tools/rework_tick.py --kv --prs DIR/rework-prs.json [--apply --outbox DIR/rework-outbox.sqlite]
 The producer exits 0 or 2 (2 = some entry NOT CHECKED, the file is still written and the tick lists those tickets); another exit, no file written, a raise or a timeout is NOT CHECKED, the tick is not started.
-This tool has NO --apply and never passes it: the run is always dry (going live is a person's decision, see docs/rework-tick-install.md).
-(4) ONE summary line: rework-tick-run <ts Dubai> mode=dry tickets=<n> jobs=<n> not_checked=<n> exit=<code>   (counts of the json the tick prints; "-" where unreadable);
-(5) one json line in DIR/rework-tick-runs.jsonl: {ts, mode dry|stopped, rc, clean, tickets, jobs, not_checked}.
+The tool has NO --apply flag. The tick gets "--apply --outbox DIR/rework-outbox.sqlite" ONLY when DIR/rework-tick.apply is a regular file (by lstat) that a person created; no code here creates it. No file = dry. A symlink, folder or FIFO there is never opened: one added line "NOT CHECKED: rework-tick.apply is not a regular file, run is dry", the run is dry. The stop file wins. The producer never gets --apply. The printed cron line never carries the switch (see docs/rework-tick-install.md).
+(4) ONE summary line: rework-tick-run <ts Dubai> mode=<dry|apply> tickets=<n> jobs=<n> not_checked=<n> exit=<code>   (counts of the json the tick prints; "-" where unreadable);
+(5) one json line in DIR/rework-tick-runs.jsonl: {ts, mode dry|apply|stopped, rc, clean, tickets, jobs, not_checked}.
 Exit: the tick's exit (0 or 2) ; 2 for anything else. A failure adds one line before the summary: "NOT CHECKED: rework run did not complete (<reason>)".
 LIMIT: not run against the live KV (NOT CHECKED); the tower python, crontab and timezone are NOT CHECKED."""
 import argparse
@@ -20,6 +20,7 @@ import fcntl
 import json
 import os
 import shlex
+import stat
 import subprocess
 import sys
 
@@ -34,7 +35,7 @@ OUT_MAX = 1048576
 
 
 def paths(sd):
-    return {k: os.path.join(sd, v) for k, v in (("lock", "rework-tick.lock"), ("stop", "rework-tick.stop"), ("prs", "rework-prs.json"), ("log", "rework-tick-runs.jsonl"), ("cron_lock", "rework-tick.cron.lock"))}
+    return {k: os.path.join(sd, v) for k, v in (("lock", "rework-tick.lock"), ("stop", "rework-tick.stop"), ("prs", "rework-prs.json"), ("log", "rework-tick-runs.jsonl"), ("cron_lock", "rework-tick.cron.lock"), ("apply", "rework-tick.apply"), ("outbox", "rework-outbox.sqlite"))}
 
 
 def cron_lines(a):
@@ -76,12 +77,12 @@ def log_line(path, entry):
         os.close(fd)
 
 
-def finish(sd, now, rc, why, c, out):
+def finish(sd, now, rc, why, c, out, mode="dry"):
     ts = now.strftime("%Y-%m-%d %H:%M")
     if why:
         out("NOT CHECKED: rework run did not complete (%s)" % why)
-    out("rework-tick-run %s mode=dry tickets=%s jobs=%s not_checked=%s exit=%d" % (ts, c[0], c[1], c[2], rc))
-    if not log_line(paths(sd)["log"], {"ts": ts, "mode": "dry", "rc": rc, "clean": rc == 0 and not why, "tickets": c[0], "jobs": c[1], "not_checked": c[2]}):
+    out("rework-tick-run %s mode=%s tickets=%s jobs=%s not_checked=%s exit=%d" % (ts, mode, c[0], c[1], c[2], rc))
+    if not log_line(paths(sd)["log"], {"ts": ts, "mode": mode, "rc": rc, "clean": rc == 0 and not why, "tickets": c[0], "jobs": c[1], "not_checked": c[2]}):
         out("NOT CHECKED: run log %s not written" % paths(sd)["log"])
         return 2
     return rc
@@ -98,6 +99,18 @@ def step(run, cmd):
     return rc, (text or "").encode("utf-8", "replace")[:OUT_MAX].decode("utf-8", "ignore"), None    # the output of a step is capped to OUT_MAX bytes
 
 
+def switch_mode(path, out):
+    """-> "apply" only when path is a regular file by lstat (never opened); a symlink, folder or FIFO is dry plus one NOT CHECKED line; no file is dry."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return "dry"
+    if stat.S_ISREG(st.st_mode):
+        return "apply"
+    out("NOT CHECKED: rework-tick.apply is not a regular file, run is dry")
+    return "dry"
+
+
 def _run(a, run, now, out):
     sd, p = a.state_dir, paths(a.state_dir)
     if os.path.lexists(p["stop"]):
@@ -107,19 +120,20 @@ def _run(a, run, now, out):
             return 2
         return 0
     no = ("-", "-", "-")
+    mode = switch_mode(p["apply"], out)
     try:
         os.unlink(p["prs"])      # a stale file from an earlier run must never be read as this run's
     except FileNotFoundError:
         pass
     except OSError as e:
-        return finish(sd, now, 2, "old prs file not removable: %s" % type(e).__name__, no, out)
+        return finish(sd, now, 2, "old prs file not removable: %s" % type(e).__name__, no, out, mode)
     tools = os.path.join(a.checkout, "tools")
     rc, _, why = step(run, [a.python, os.path.join(tools, "rework_prs.py"), "--out", p["prs"]] + (["--extra", a.extra] if a.extra else []))
     if why is None and (rc not in (0, 2) or (rc == 2 and not os.path.isfile(p["prs"]))):
         why = "rework_prs.py exit %s, no prs file" % rc
     if why:
-        return finish(sd, now, 2, why, no, out)
-    rc, text, why = step(run, [a.python, os.path.join(tools, "rework_tick.py"), "--kv", "--prs", p["prs"]])
+        return finish(sd, now, 2, why, no, out, mode)
+    rc, text, why = step(run, [a.python, os.path.join(tools, "rework_tick.py"), "--kv", "--prs", p["prs"]] + (["--apply", "--outbox", p["outbox"]] if mode == "apply" else []))
     if why is None and rc not in (0, 2):
         why = "rework_tick.py exit %s" % rc
     elif why is None and not text.strip():
@@ -127,7 +141,7 @@ def _run(a, run, now, out):
     c = no if why else counts(text)
     if why is None and c == no:
         why = "rework_tick.py output not readable"
-    return finish(sd, now, 2 if why else rc, why, c, out)
+    return finish(sd, now, 2 if why else rc, why, c, out, mode)
 
 
 def main(argv=None, run=None, now=None, out=print):
