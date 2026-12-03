@@ -86,6 +86,15 @@ class Hostile(unittest.TestCase):
     def test_five_hash_then_spaces(self):
         self.assertEqual(self.five("'#' + ' ' * %d + 'x'" % N), "True")
 
+    def test_five_head_trailing_spaces_under_the_cap(self):
+        # the heading regex FIVE_HEAD was cubic on trailing spaces UNDER the 2000 cap (1,990 chars ~400 s): the heading check is linear now
+        self.assertEqual(self.five("'## Five items' + ' ' * 1980 + 'x'"), "True")
+        self.assertEqual(self.five("'## Five items' + ' ' * 1980"), "False")                  # a real heading (trailing spaces only): one heading: a hash
+
+    def test_five_head_star_runs_under_the_cap(self):
+        self.assertEqual(self.five("'**Five items' + '*_ ' * 650 + 'x'"), "True")
+        self.assertEqual(self.five("'**Five items' + ' * ' * 650"), "True")
+
     def test_signed_newlines(self):
         self.assertEqual(self.signed("'\\n' * %d" % N), "0")
 
@@ -126,6 +135,17 @@ class Same(unittest.TestCase):
         self.assertIsNotNone(rs.outside_five_items("## Five items\n" + " " * 5 + "x"))
         long_head = "## Five items" + " " * 3000
         self.assertIsNone(rs.outside_five_items(long_head))                      # a line over 2000 characters is no heading: zero headings, so unknown
+
+    def test_five_head_same_as_the_old_regex(self):
+        sys.path.insert(0, ENGINE)
+        from bifrost import review_stamp as rs
+        old = re.compile(r"^\s*(?:#{1,6}\s*|\*\*\s*|__\s*)five items\s*[*_]*\s*:?\s*[*_]*\s*$", re.I)
+        rng = random.Random(2090)
+        alpha = [" ", "\t", "*", "_", ":", "x", "\u00a0", "\u2003", "**", " ", "#"]
+        pre = ["## Five items", "**Five items", "__five ITEMS", "# Five items", " ### five items", "Five items", "## Five itemsx"]
+        for _ in range(100000):
+            s = rng.choice(pre) + "".join(rng.choice(alpha) for _ in range(rng.randint(0, 9)))
+            self.assertEqual(bool(old.match(s)), rs._five_head(s), repr(s))
 
     def test_signed_same_name_on_one_line(self):
         sys.path.insert(0, TOOLS)
