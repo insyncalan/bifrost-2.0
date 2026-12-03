@@ -18,7 +18,14 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 from bifrost import heartbeat, kv_ledger  # noqa: E402
 import sweep_tick  # noqa: E402
 
-CLOCKS = json.load(open(os.path.join(ROOT, "engine", "rules", "sweep.json")))["clocks"]
+
+
+def slurp(path):
+    with open(path) as f:
+        return f.read()
+
+
+CLOCKS = json.loads(slurp(os.path.join(ROOT, "engine", "rules", "sweep.json")))["clocks"]
 H = 3600
 
 
@@ -204,14 +211,15 @@ class Output(Base):
         self.assertEqual(os.listdir(self.dir), ["sweep-events.json"])
         self.assertEqual(self.written(), [{"ticket": "10", "event": CLOCKS["2"][0], "ts": 700}])
         # a replace that fails keeps the old file and leaves no temp file
-        before = open(self.out_path).read()
+        before = slurp(self.out_path)
         with mock.patch("os.replace", side_effect=OSError("disk")):
             self.assertEqual(self.run_tool(rows, [ev(10, 1, 2, 999)]), 2)
-        self.assertEqual(open(self.out_path).read(), before)
+        self.assertEqual(slurp(self.out_path), before)
         self.assertEqual(os.listdir(self.dir), ["sweep-events.json"])
         # an --out that is a link, a folder, a FIFO or a device is REFUSED, dry too
         target = os.path.join(self.dir, "target")
-        open(target, "w").close()
+        with open(target, "w"):
+            pass
         link = os.path.join(self.dir, "link")
         os.symlink(target, link)
         folder = os.path.join(self.dir, "folder")
@@ -238,22 +246,22 @@ class Output(Base):
             nc = [l for l in self.lines if l.startswith("NOT CHECKED")]
             self.assertEqual(len(nc), 1, self.lines)
             self.assertTrue(nc[0].startswith("NOT CHECKED: the stage event log could not be read (") and nc[0].endswith("), nothing written"), nc)
-            self.assertEqual((open(self.out_path).read(), os.stat(self.out_path).st_mtime), ("OLD", 5))
+            self.assertEqual((slurp(self.out_path), os.stat(self.out_path).st_mtime), ("OLD", 5))
         self.lines.clear()
         self.assertEqual(self.run_tool(rows, kv=KV(rows, boom=kv_ledger.NotChecked("NOT CHECKED: keys"))), 2)
-        self.assertEqual(open(self.out_path).read(), "OLD")
+        self.assertEqual(slurp(self.out_path), "OLD")
         for opener in (lambda by: None, mock.Mock(side_effect=RuntimeError("nats down"))):
             self.lines.clear()
             rc = tool().main(["--out", self.out_path, "--write"], out=self.lines.append, opener=opener, reader=lambda: Store([ev(10, 1, 2, 5)]))
             self.assertEqual(rc, 2)
             self.assertIn("NOT CHECKED: the KV could not be opened, nothing written", self.lines)
-            self.assertEqual(open(self.out_path).read(), "OLD")
+            self.assertEqual(slurp(self.out_path), "OLD")
         self.assertEqual(os.listdir(self.dir), ["sweep-events.json"])
         # a reader that cannot even be made
         self.lines.clear()
         rc = tool().main(["--out", self.out_path, "--write"], out=self.lines.append, opener=lambda by: KV(rows), reader=mock.Mock(side_effect=ImportError("nats")))
         self.assertEqual(rc, 2)
-        self.assertEqual(open(self.out_path).read(), "OLD")
+        self.assertEqual(slurp(self.out_path), "OLD")
         # a bad argument is exit 2
         self.assertEqual(tool().main(["--bogus"], out=self.lines.append), 2)
         self.assertEqual(tool().main([], out=self.lines.append), 2)
@@ -262,7 +270,8 @@ class Output(Base):
 class Hostile(Base):
     def test_hostile_events_are_not_checked_and_interrupts_propagate(self):
         evil = "9\nsweep_events tickets=1 entries=1 not_checked=0 written=-\ud800"
-        rows = {"10": row(2), "11": row(2), "12": row(2), evil: row(2)}
+        bare = "7\n\x1b[31m\ud802"      # a ticket with no event: its NOT CHECKED line carries the text
+        rows = {"10": row(2), "11": row(2), "12": row(2), evil: row(2), bare: row(2)}
         events = [ev(10, 1, 2, 10 ** 30), ev(11, 1, 2, 100, basis={"a": [{"b": [1, 2, {"c": None}]}]}), ev(12, 1, 2, 5, role=["x"], pr="no"),
                   ev(evil, 1, 2, 100), ev("1\x00\ud801", 1, 2, 100)]
         events += [ev(5000 + i % 900, 1, 2, 100 + i) for i in range(100000)]
@@ -279,13 +288,14 @@ class Hostile(Base):
             l.encode("utf-8")
         self.assertEqual(len([l for l in self.lines if l.startswith("sweep_events ")]), 1)
         self.assertTrue(any(l.startswith("NOT CHECKED: ticket 10:") for l in self.lines))
+        self.assertIn("NOT CHECKED: ticket 7\\x0a\\x1b[31m\\ud802: no stage event", self.lines)
         # a bool, a negative or a float time in the log: the whole log is NOT CHECKED, the old file stays
         for bad in (True, -5, 1.5, "7"):
             self.lines.clear()
             with open(self.out_path, "w") as f:
                 f.write("OLD")
             self.assertEqual(self.run_tool(rows, [ev(10, 1, 2, bad)]), 2)
-            self.assertEqual(open(self.out_path).read(), "OLD")
+            self.assertEqual(slurp(self.out_path), "OLD")
         # interrupts propagate, the KV is closed
         for exc in (KeyboardInterrupt(), SystemExit(3)):
             with self.assertRaises(type(exc)):
