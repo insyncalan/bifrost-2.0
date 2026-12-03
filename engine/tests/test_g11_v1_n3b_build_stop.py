@@ -55,7 +55,7 @@ class Base(unittest.TestCase):
         con = db.migrate(db.connect(self.dbpath))
         for t in tickets:
             for i, e in enumerate((env(t, t + "-1", "TICKET_CREATED", 1000), env(t, t + "-2", "READY_CHECK_PASSED", 1100, body_hash="h0"), env(t, t + "-3", "BUILD_ENTRY_CHECKED", 1200, result="pass"))):
-                self.assertEqual(ledger.submit(con, e)["status"], "accepted", (t, i))
+                self.assertEqual(ledger.submit(con, e, writer="Builder")["status"], "accepted", (t, i))
         con.close()
 
     def results(self, obj, name="results.json"):
