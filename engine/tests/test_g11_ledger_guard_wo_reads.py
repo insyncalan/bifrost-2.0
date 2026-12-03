@@ -106,4 +106,29 @@ class Apply(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             self.assertEqual(hashlib.sha256(open(f, "rb").read()).hexdigest(), h0)
         finally: shutil.rmtree(tmp, ignore_errors=True)
+class BadTs(Base):
+    """Row 1938 D1 and D2."""
+    def test_d1_a_bad_ts_never_drops_the_other_reads(self):
+        R = "READ 7 %s " % H8
+        for bad in ("abc", "12:30", 1e999, float("nan"), [1], None, {}):
+            with self.subTest(ts=repr(bad)):
+                self.log((bad, "hawkeye", R + "APPROVE"), (1, "x", R + "CHANGES"))
+                self.assertIn("CHANGES", [x[2] for x in self.m.wo_reads(7, self.m.SENT_LOG)], repr(bad))
+    def test_d1_a_changes_with_a_bad_ts_is_latest_and_blocks(self):
+        R = "READ 7 %s " % H8
+        for bad in ("abc", None, "12:30", 1e999):
+            with self.subTest(ts=repr(bad)):
+                miss = self.gate((5, "hawkeye", R + "APPROVE"), (bad, "x", R + "CHANGES"))
+                self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss, repr(bad))
+    def test_d1_an_approve_with_a_bad_ts_counts_for_nothing_newer(self):
+        R = "READ 7 %s " % H8
+        miss = self.gate(("abc", "hawkeye", R + "APPROVE"), (5, "x", R + "CHANGES"))
+        self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss)
+    def test_d2_a_changes_before_an_approve_on_one_line_is_kept(self):
+        R = "READ 7 %s " % H8
+        for sep in (" x ", " x\r", " x\u2028", " x\x0b", " x\x85"):
+            with self.subTest(sep=repr(sep)):
+                t = R + "CHANGES" + sep + R + "APPROVE"
+                self.assertIn("CHANGES", [x[2] for x in self.reads("hawkeye", t)], repr(t))
+                self.assertEqual([x[2] for x in self.reads("hawkeye", t)].count("CHANGES"), 1, repr(t))
 if __name__ == "__main__": unittest.main()
