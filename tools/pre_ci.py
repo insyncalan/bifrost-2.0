@@ -43,6 +43,7 @@ def git(repo, *a):
     return out
 
 
+PR_PATH = "/usr/local/bin:/usr/bin:/bin"      # row 2052: the PATH PR code gets; fixed system directories only, none a user can write
 PR_ENV_KEEP = ("PATH", "LANG", "LC_ALL", "TZ", "BIFROST_TRANSITIONS")      # row 2038: the only names of this process's env that PR code gets (same list as QA_ENV_KEEP in qa_server/qa_run.sh and ENV_KEEP of bifrost/decide.py plus PATH)
 
 
@@ -50,6 +51,8 @@ def pr_env(src, home):
     """The env of the child that runs PR code: the allowlisted names of src, a scratch HOME (so the box's gh login is not found) and PYTHONPATH=. ; no token, no gh config dir."""
     env = {k: v for k, v in src.items() if k in PR_ENV_KEEP}
     env.update(HOME=home, PYTHONPATH=".")
+    if "PATH" in env:
+        env["PATH"] = PR_PATH
     return env
 
 
@@ -139,7 +142,8 @@ def steps(facts, repo, gate):
     if not os.path.isdir(os.path.join(repo, "engine", "xstate", "node_modules")):
         s["smoke"] = step("not_checked", "xstate not installed: run npm ci in engine/xstate")      # a missing prerequisite is never a code failure
     else:
-        rc, out = run([sys.executable, "-c", code], cwd=os.path.join(repo, "engine"))
+        with tempfile.TemporaryDirectory(prefix="pre_ci_home_") as home:      # row 2052: PR code runs under env -i + pr_env + a scratch HOME here too
+            rc, out = run(["env", "-i"] + ["%s=%s" % kv for kv in sorted(pr_env(os.environ, home).items())] + [sys.executable, "-c", code], cwd=os.path.join(repo, "engine"))
         s["smoke"] = step("pass" if rc == 0 else "fail", (out.splitlines() or [""])[-1] if rc else "")
     size = git(repo, "diff", "--shortstat", mb, head)
     return s, size

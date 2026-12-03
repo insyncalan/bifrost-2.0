@@ -27,13 +27,15 @@ else
   HEAD=$(git -C "$DIR" rev-parse "$HEAD") && BASE=$(git -C "$DIR" rev-parse "$BASE") || { echo "QA local NOT_CHECKED bad sha"; exit 2; }
   REF=local
 fi
-H8=${HEAD:0:8}; mkdir -p "$FACTS"; OUT=$FACTS/$REF-$H8; mkdir -p "$OUT"
+H8=${HEAD:0:8}; mkdir -p "$FACTS"; OUT=$FACTS/$REF-$H8; rm -rf "$OUT"; mkdir -p "$OUT"      # row 2052: every run starts with an empty output folder
 # Row 2038 (BIF-01): PR code never runs with this script's env or the box's gh login. PR_ENV = env -i + the names of QA_ENV_KEEP (the same list as PR_ENV_KEEP in tools/pre_ci.py) + a scratch HOME (no ~/.config/gh); no token name is kept.
 # The gh reads of this script (clone, checkout, Actions API) run in its own env, outside every PR code step, and nothing they return is passed into one. The load gate runs in the script's env; the PR code behind it runs under PR_ENV.
 QA_ENV_KEEP="PATH LANG LC_ALL TZ BIFROST_TRANSITIONS"
 SAFE_HOME=$OUT/pr-home; mkdir -p "$SAFE_HOME"
 PR_ENV=(env -i HOME="$SAFE_HOME")
 for n in $QA_ENV_KEEP; do [ -n "${!n+x}" ] && PR_ENV+=("$n=${!n}"); done
+# row 2052: the PATH of PR code is fixed system directories (same as PR_PATH in tools/pre_ci.py), not this script's PATH; the name stays in QA_ENV_KEEP, the value is replaced
+PR_ENV+=("PATH=/usr/local/bin:/usr/bin:/bin")
 # CLARK mode (WP2): clark keeps its tests in tests/ and runs them with dev/run_tests.py. On when --clark is given or the BASE has dev/run_tests.py and no engine/tests.
 # Checks, all read-only on GitHub: changed tests/test_*.py one at a time under the load gate (-p 80, --with-quarantined so a quarantined file is not skipped);
 # dev/tools/core_select.py --check (head tree); dev/tools/ci_scan.py of the BASE (a PR cannot edit its own checker) over BASE..HEAD; git merge-tree --write-tree of main and the head;
@@ -87,7 +89,7 @@ TOOL=${HONESTY:-$OUT/honesty_check.py}
 if [ -z "${HONESTY:-}" ]; then git -C "$DIR" show "$BASE:tools/honesty_check.py" > "$TOOL" 2>/dev/null || { echo "QA $REF $H8 NOT_CHECKED no tools/honesty_check.py at the base (W5-6 not on main: set HONESTY=path)"; exit 2; }; fi
 GATE=${QA_LOADGATE:-$(cd "$(dirname "$0")" && pwd)/loadgate.sh}
 FAILED=() NOTCHK=()
-python3 "$TOOL" --repo "$DIR" --base "$BASE" --head "$HEAD" --json > "$OUT/test_honesty.json" 2>"$OUT/test_honesty.err"; c=$?
+python3 -I "$TOOL" --repo "$DIR" --base "$BASE" --head "$HEAD" --json > "$OUT/test_honesty.json" 2>"$OUT/test_honesty.err"; c=$?
 case $c in 0) ;; 1) FAILED+=(test_honesty);; *) NOTCHK+=(test_honesty);; esac
 MODS=$(git -C "$DIR" diff --name-only --diff-filter=AM "$(git -C "$DIR" merge-base "$BASE" "$HEAD")" "$HEAD" -- 'engine/tests/test_*.py' | sed 's#engine/tests/##; s#\.py$##')
 git -C "$DIR" checkout -q "$HEAD" 2>/dev/null
