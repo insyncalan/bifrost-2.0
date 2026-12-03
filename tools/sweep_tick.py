@@ -16,6 +16,7 @@ FIELD NOT RULED: the row field `sweep` that an allowed write sets is an invented
 Even a dry run creates STATE/sweep-tick.lock (a local file). A state dir the run cannot write is NOT CHECKED, exit 2.
 LOCK: a non-blocking flock on STATE/sweep-tick.lock; a held lock = one line, exit 0, the KV is not opened.
 Exit 0 = swept (or lock held, or nothing in scope), 1 = REFUSED before anything ran (bad arguments, --state-dir not a folder, --state not a json object file: also too big, too deeply nested or not a regular file), 2 = anything NOT CHECKED (KV not reachable, an unread gather, a missing clock, a failed write). No fallback store: an unreachable KV is exit 2.
+RED MARKER (row NEW-N11c): --board-outbox FILE (never in the cron line). Without it a failed Build rung with the fail event BUILD_STOPPED prints `sweep marker would queue red <ticket>` and no file is opened. With it (and no kill switch, read first) the orders are queued into that outbox FILE only (key BOARD_SET:<ticket>:marker:<value>:<seq>, a rerun is the same row), one `clear` per ticket whose newest marker order in the file is red and that left Build; last line `sweep markers orders=N queued=N shadow=<bool>`. The KV is not written, nothing is sent (tools/board_apply.py --marker-field sends). A file that cannot be used: one `NOT CHECKED: --board-outbox <reason>`, exit 2; a failed queue: `NOT CHECKED: ticket T: marker order not queued (<reason>)`.
 --print-cron prints two lines and writes nothing; the line carries --events (default STATE/sweep-events.json) and never --apply, --state, --send-outbox or --requester.
 FLAG MESSAGES (row NEW-N11b): the failed rungs become messages (engine/bifrost/sweep_flags.py). The tool records the gather data of each ticket for the intake flags. When the report has a fail, BEFORE the summary line it prints one line per message "sweep flag would send to <to>: <text>" (the text cut at 300) and "sweep flags messages=N sent=0 shadow=True", and sends nothing. It sends only when a person types the live line `--send-outbox FILE --requester ID` (never printed by --print-cron; one without the other is NOT CHECKED, exit 2; a bad --requester is REFUSED, exit 1): each message is one notifier.notify with the sender ready_fix_tick.wo_sender(ID), and the line is "sweep flags messages=N sent=N duplicate=N failed=N no_lead=N invalid=N shadow=False". FILE is any outbox file; a folder, a FIFO, a symlink, a file that is not sqlite, a folder that is not there or cannot be written, or a locked file is "NOT CHECKED: --send-outbox <reason>", exit 2, nothing sent. The kill switch (STATE/sweep-tick.off or BIFROST_SWEEP_OFF=1) covers the send even without --apply: "sweep tick: kill switch set, flags not sent", no file opened, no sender called, the would-send lines still print. A failed send, a message with no recipient and a blank reason or deadline are each listed NOT CHECKED, exit 2; a pending sweep note of the same Dubai day is sent again, one of an earlier day is only counted. --apply and --send-outbox are independent; the send writes nothing to the KV and ALLOWED stays empty.
 LIMIT: not run against the live KV; the tower python, crontab and timezone are NOT CHECKED."""
@@ -35,7 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
 import exit_tick  # noqa: E402  (the one copy of _load and safe_line)
-from bifrost import controls, intake_check, kv_ledger, notifier, sweep_flags, sweep_readers, sweep_runner  # noqa: E402
+from bifrost import controls, intake_check, kv_ledger, notifier, red_marker, sweep_flags, sweep_readers, sweep_runner  # noqa: E402
 from release import in_tag  # noqa: E402
 
 CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
@@ -45,6 +46,7 @@ KILL_ENV = "BIFROST_SWEEP_OFF"
 SHOW = 50      # ticket lines printed per kind without --verbose
 MAX_EVENTS_BYTES = 8 * 1024 * 1024
 MAX_STATE_BYTES = 1024 * 1024
+MAX_BOX_BYTES = 64 * 1024 * 1024      # --board-outbox: a larger file is not opened
 MAX_REQUESTER = 64
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
@@ -490,6 +492,7 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     ap.add_argument("--repo", help="--repo DIR: the git checkout that holds the cut tag")
     ap.add_argument("--verbose", action="store_true", help="print every ticket line (default: the first %d of each kind, then a count)" % SHOW)
     ap.add_argument("--controls", help="the controls folder (default env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls); with controls.live a held ticket gets no rung and sweep.pause stops the run")
+    ap.add_argument("--board-outbox", help="an outbox FILE that gets the red marker orders of a failed Build hour 5 rung and the clear of a ticket that left Build; without it the run is dry and opens no file. Never in the cron line")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--python", default="python3")
     ap.add_argument("--logs-dir")
@@ -531,6 +534,7 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
         out(ln)
     if verdict != "run":      # a paused sweep (or a pause that cannot be read): no lock, no KV, no gather, no write
         return 0 if verdict == "paused" else 2
+    a.marker_kill = kill_set(sd, env)      # the switch for --board-outbox, with or without --apply
     kill = a.apply and (os.path.lexists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1")
     if a.apply and not kill and a.state is None:      # the kill switch is read first
         out("NOT CHECKED: --apply needs --state")
@@ -656,12 +660,78 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
             why[k] = why.get(k, 0) + 1
         for k in sorted(why):
             out("%d x %s" % (why[k], k))
+    rc = max(rc, _markers(a, rep, tickets, sw, t_now, out, a.marker_kill))
     frc = flag_part(a, rep, rows, recorded, held, t_now, out)
     its = rep["items"]
     res = [i["result"] for i in its if i["rung"] is not None]
     out("sweep tick visits=%d waiting=%d pass=%d fail=%d not_checked=%d would_write=%d shadow=%s" % (
         len(rep["visits"]), sum(1 for i in its if i["rung"] is None), res.count("pass"), res.count("fail"), len(rep["not_checked"]) + len(notes) + len(failed), len(rep["writes"]), rep["shadow"]))
     return 2 if rep["not_checked"] or rc or frc else 0
+
+
+def kill_set(sd, env):
+    return os.path.lexists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1"
+
+
+def _box_why(path):
+    """None when --board-outbox may be opened, else the reason (lstat only: nothing is opened, a FIFO cannot block)."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None if os.path.isdir(os.path.dirname(os.path.abspath(path))) else "the folder does not exist"
+    except OSError as e:
+        return "cannot be read (%s)" % type(e).__name__
+    if stat.S_ISLNK(st.st_mode):
+        return "is a symlink"
+    if not stat.S_ISREG(st.st_mode):
+        return "is not a regular file"
+    return "is larger than %d bytes" % MAX_BOX_BYTES if st.st_size > MAX_BOX_BYTES else None
+
+
+def _open_box(path):
+    """-> (con, rows, None) or (None, [], why). rows = the BOARD_SET rows of the file, oldest first (read only)."""
+    why = _box_why(path)
+    if why:
+        return None, [], why
+    con = None
+    try:
+        con = red_marker.open_box(path)
+        return con, red_marker.box_rows(con), None
+    except Exception as e:      # noqa: BLE001  (a locked, not-a-database or read-only file is NOT CHECKED, never a traceback)
+        if con is not None:
+            con.close()
+        return None, [], "%s (%s)" % (str(e).splitlines()[0][:100] if str(e) else "cannot be opened", type(e).__name__)
+
+
+def _markers(a, rep, tickets, sw, now, out, kill):
+    """The red marker orders (row NEW-N11c). Dry without --board-outbox (or with the kill switch): one `would queue` line per order, no file opened. With it: queued into that file only, never the KV, never the board. -> 0 or 2."""
+    con, rows, rc = None, [], 0
+    if a.board_outbox and not kill:
+        con, rows, why = _open_box(a.board_outbox)
+        if why:
+            out("NOT CHECKED: --board-outbox %s" % why)
+            rc = 2
+    orders, nc = sweep_flags.marker_orders(rep, tickets, rows, sw)
+    for ln in nc:
+        out(ln)
+    queued = 0
+    try:
+        if con is None and not rc and not a.board_outbox or kill:
+            for o in orders:
+                out("sweep marker would queue %s %s" % (o["value"], o["ticket"]))
+        elif con is not None:
+            for o in orders:
+                try:
+                    queued += bool(red_marker.queue_order(con, o["ticket"], o["value"], o["seq"], now))
+                except Exception as e:      # noqa: BLE001  (one failed queue is listed, the others still go)
+                    out("NOT CHECKED: ticket %s: marker order not queued (%s)" % (o["ticket"], (str(e).splitlines() or [type(e).__name__])[0][:100]))
+                    rc = 2
+    finally:
+        if con is not None:
+            con.close()
+    if a.board_outbox:
+        out("sweep markers orders=%d queued=%d shadow=%s" % (len(orders), queued, rep["shadow"]))
+    return 2 if rc or nc else 0
 
 
 if __name__ == "__main__":
