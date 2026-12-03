@@ -71,7 +71,7 @@ def facts_of(p):
             if int(m.group(1)) == n:
                 nm = _NAME.match(body, m.end())
                 who = nm.group(1) if nm else sg.group(1) if sg else ""     # the reader is the name in the text, never the GitHub login
-                reads.append({"sha8": m.group(2), "verdict": m.group(3), "reader": who, "id": c["id"], "ts": at})
+                reads.append({"sha8": m.group(2), **({"head": head} if head.startswith(m.group(2)) else {}), "verdict": m.group(3), "reader": who, "id": c["id"], "ts": at})
     return {"ticket": t, "number": n, "head": head, "merge": p["merge_commit_sha"], "merged_at": _ts(p["merged_at"]), "merger": _login(p["merged_by"]), "author": owner or _login(p["user"]), "owner": owner,
             "reads": reads, "runs": p.get("check_runs") or []}
 
