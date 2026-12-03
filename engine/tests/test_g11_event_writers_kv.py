@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -241,6 +242,50 @@ class Doc(unittest.TestCase):
         self.assertNotIn("There is no `--kv` flag", doc)
         for s in ("--kv", "ENGINE_EVENTS.event.", "event-writers:", "`QA_FAILED` moves", R_APPLY, R_BOTH):
             self.assertIn(s, doc, s)
+
+
+class DueEventsGuard(Base):
+    """Row 2037: the due list is built inside the NOT CHECKED handler, completely before the first write"""
+    def one_line(self, rows, *argv):
+        self.store, self.out = Store(trail()), []
+        rc = ewt.main(["--kv"] + list(argv), out=self.out.append, now=NOW, hours=HOURS, source=lambda: (rows, [], self.store))
+        self.assertEqual(rc, 2, (rows, argv, self.out))
+        self.assertEqual(len(self.out), 1, self.out)
+        self.assertTrue(self.out[0].startswith("NOT CHECKED: "), self.out)
+        self.assertNotIn("Traceback", self.out[0])
+        self.assertEqual(self.store.appended, [])
+
+    def test_rows_none_is_not_checked(self):
+        self.one_line(None)
+        self.one_line(None, "--apply", "--live-file", self.switch)
+        self.assertIn("NoneType", self.out[0])
+
+    def test_rows_list_is_not_checked(self):
+        for bad in ([], [ROWS[T_ROUND]], ["10"]):
+            self.one_line(bad)
+            self.one_line(bad, "--apply", "--live-file", self.switch)
+            self.assertIn("list", self.out[0])
+
+    def test_a_failure_in_due_events_writes_nothing(self):
+        real = ewt.kv_ledger.engine_view
+
+        def boom(row):
+            if isinstance(row, dict) and row.get("boom"):
+                raise RuntimeError("bad row")
+            return real(row)
+        rows = dict(ROWS)
+        rows["99"] = {"stage": 2, "boom": True}      # sorted last: tickets 10 and 20 are due before it fails
+        with mock.patch.object(ewt.kv_ledger, "engine_view", boom):
+            self.one_line(rows, "--apply", "--live-file", self.switch)
+            self.assertIn("bad row", self.out[0])
+        self.assertEqual(self.store.appended, [])
+        self.assertEqual(self.store.msgs, [m for m in Store(trail()).msgs])
+
+    def test_a_normal_source_is_unchanged(self):
+        self.assertEqual(self.run_main("--kv"), 0, self.out)
+        self.assertEqual(self.out, ["would write BUILD_ROUND_LIMIT_HIT 10", "would write QA_TIMEOUT 20", "event_writers_tick live=0 round_limit=1 qa_timeout=1 not_written=0"])
+        self.assertEqual(self.live(), 0, self.out)
+        self.assertEqual(self.out, ["wrote BUILD_ROUND_LIMIT_HIT 10", "wrote QA_TIMEOUT 20", "event_writers_tick live=1 round_limit=1 qa_timeout=1 not_written=0"])
 
 
 if __name__ == "__main__":
