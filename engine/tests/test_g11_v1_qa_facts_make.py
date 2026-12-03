@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -18,7 +17,6 @@ import qa_facts_make as qfm  # noqa: E402
 import qa_tick  # noqa: E402
 from bifrost import qa_glue  # noqa: E402
 from tests import kvfake_merge as fk  # noqa: E402
-
 H, H2, BASE = "a" * 40, "b" * 40, "c" * 40
 STAMP = 1764720000
 BODY = "Row 1991\nDoD-1 | the entry | engine/tests/test_g11_v1_qa_facts_make.py::Entry::test_a\nSize: M\nRisk: data\n"
@@ -36,11 +34,9 @@ class Handle:
     """What the CLI is given instead of the KV: rows() and close() only; every write method is absent, and every call is recorded."""
     def __init__(self, rows):
         self._rows, self.calls = rows, []
-
     def rows(self):
         self.calls.append("rows")
         return dict(self._rows)
-
     def close(self):
         self.calls.append("close")
 
@@ -78,17 +74,14 @@ class Base(unittest.TestCase):
         old = os.environ.get("HOME")
         os.environ["HOME"] = self.home
         self.addCleanup(lambda: os.environ.__setitem__("HOME", old) if old is not None else os.environ.pop("HOME", None))
-
     def write_json(self, path, obj):
         with open(path, "w") as f:
             json.dump(obj, f)
-
     def runner(self, pr, checkout, runs, timeout):
         self.runner_calls.append((pr, checkout, runs, timeout))
         if isinstance(self.runner_rc, BaseException):
             raise self.runner_rc
         return self.runner_rc
-
     def main(self, rows, *args, runner=None, bodies=True, base=True):
         h = Handle(rows)
         self.h = h
@@ -101,7 +94,6 @@ class Base(unittest.TestCase):
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
             code = qfm.main(argv, out=print, **kw)
         return code, buf.getvalue()
-
     def tree(self):
         out = []
         for r, ds, fs in os.walk(self.t):
@@ -146,7 +138,6 @@ class Lines(Base):
             qfm.lines_of(os.path.join(self.runs, "80-%s" % H[:8]), "1991", 80, H)
         with self.assertRaises(qfm.NotChecked):                                # no folder
             qfm.lines_of(os.path.join(self.runs, "81-%s" % H[:8]), "1991", 81, H)
-
     def test_ci_line_gets_the_head_sha_the_file_does_not_carry(self):
         def ci(pr, runs):
             d = make_run(self.runs, pr, H, "QA %d %s PASS" % (pr, H[:8]), GOOD, runs)
@@ -160,7 +151,6 @@ class Lines(Base):
         with open(os.path.join(d, "ci_runs.json"), "w") as f:
             f.write("not json")
         self.assertEqual([x["result"] for x in qfm.lines_of(d, "1991", 5, H)[0] if x["check"] == "ci"], ["not checked"])
-
     def test_server_line_and_run_stamp(self):
         def server(pr, verdict):
             d = make_run(self.runs, pr, H, verdict, GOOD)
@@ -195,7 +185,6 @@ class Entry(Base):
         for body, r in bad:                                                    # no body, no pr, no full head, no run folder for the head
             with self.assertRaises(qfm.NotChecked):
                 qfm.build_entry("1991", r, body, self.runs, "/some/checkout", lambda x, h: BASE, lambda x, b, h: [])
-
         def no_base(r, h):
             raise RuntimeError("git merge-base failed")
         with self.assertRaises(qfm.NotChecked):
@@ -208,7 +197,6 @@ class Write(Base):
     def setUp(self):
         super().setUp()
         make_run(self.runs, 77, H, "QA 77 %s PASS" % H[:8], GOOD, CI_OK)
-
     def test_write_is_atomic_0600_and_refuses_hostile_out(self):
         self.write_json(self.out, {"9999": {"old": True}})
         os.chmod(self.out, 0o644)
@@ -222,7 +210,6 @@ class Write(Base):
         self.assertEqual(sorted(got["1991"]), ["apply", "named", "order", "start"])
         self.assertEqual(oct(os.stat(self.out).st_mode & 0o777), "0o600")
         self.assertEqual([x for x in os.listdir(self.t) if x.startswith(".")], [])    # no temp file left
-        # atomic: a failure before the replace leaves the old file whole and no temp file
         before = open(self.out).read()
         orig = os.replace
         os.replace = lambda a, b: (_ for _ in ()).throw(OSError("boom"))
@@ -232,7 +219,6 @@ class Write(Base):
             os.replace = orig
         self.assertEqual((code, open(self.out).read()), (2, before))
         self.assertEqual([x for x in os.listdir(self.t) if x.startswith(".")], [])
-        # hostile out: FIFO, symlink, folder, a missing folder
         fifo = os.path.join(self.t, "fifo")
         os.mkfifo(fifo)
         link = os.path.join(self.t, "link")
@@ -253,7 +239,6 @@ class Write(Base):
 class Live(Base):
     def rows(self):
         return {"1991": row(1991, 77), "1992": row(1992, 78), "1993": row(1993, 79)}
-
     def test_run_needs_the_switch_file_and_obeys_max_runs(self):
         word = "REFUSED: --run needs --live-file FILE and that file must exist"
         code, text = self.main(self.rows(), "--out", self.out, "--run")
@@ -284,7 +269,6 @@ class Live(Base):
         self.runner_calls.clear()
         self.main(self.rows(), "--out", self.out, "--run", "--live-file", switch, "--max-runs", "0")
         self.assertEqual(self.runner_calls, [])
-        # a runner exit other than 0, 1, 2 and a timeout are NOT CHECKED for that ticket
         self.runner_rc = 137
         code, text = self.main({"1992": row(1992, 78)}, "--out", self.out, "--run", "--live-file", switch)
         self.assertEqual(code, 2)
@@ -292,7 +276,6 @@ class Live(Base):
         self.runner_rc = subprocess.TimeoutExpired("bash", 1)
         code, text = self.main({"1992": row(1992, 78)}, "--out", self.out, "--run", "--live-file", switch)
         self.assertIn("NOT CHECKED: ticket 1992: qa_run.sh did not finish (timeout)", text)
-        # the lock next to --out: another holder means no run at all
         self.runner_rc = 0
         self.runner_calls.clear()
         fd = os.open(self.out + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
@@ -331,7 +314,6 @@ class Hostile(Base):
             self.assertNotIn("Traceback", text)
             code, text = self.main(rows, "--out", self.out, "--base-file", p, bodies=False)   # the base file is read the same way
             self.assertEqual(code, 2, p)
-        # run files: 70 MB and a FIFO are not read
         d = os.path.join(self.runs, "77-%s" % H[:8])
         self.write_json(self.bodies, {"1991": BODY})
         with open(os.path.join(d, "ci_runs.json"), "wb") as f:
@@ -353,11 +335,9 @@ class Hostile(Base):
         code, text = self.main(rows, "--out", self.out)
         self.assertEqual(code, 2)
         self.assertIn("NOT CHECKED: ticket 1991:", text)
-        # a ticket id that is not digits is skipped with a line
         code, text = self.main({"abc": row(1, 77), "1991": row(1991, 77)}, "--out", self.out)
         self.assertEqual(code, 2)
         self.assertIn("NOT CHECKED: ticket abc:", text)
-        # KeyboardInterrupt and SystemExit propagate
         make_run(self.runs, 88, H, "QA 88 %s PASS" % H[:8], GOOD)
         for exc in (KeyboardInterrupt, SystemExit):
             def boom(repo, head, exc=exc):
@@ -383,7 +363,6 @@ class Consumer(Base):
         res = {r["step"]: r["result"] for r in rep["items"][0]["results"]}
         self.assertEqual((res["start"], res["named"]), ("ok", "ok"))
         self.assertNotIn("were not read", res["order"] + res["apply"])            # order and apply wait for reads, they are not unread
-        # with the reads of qa_feed added, all four of the producer's steps are read and run
         facts["1991"]["reads"] = {"head": H, "need": dict(qfm.NEED), "reads": [], "oks": [], "author": "x"}
         c, rep, _ = qa_tick.kv_run(rows, facts)
         self.assertEqual([(r["step"], r["result"]) for r in rep["items"][0]["results"] if r["step"] in ("start", "named", "order", "apply")],
@@ -407,10 +386,8 @@ class Chain(Base):
         kv = fk.kvl({"1991": dict(r, stage=3, sub_state="qa")})
         qa_tick.apply_run(kv, kv.rows(), facts, {"apply_done": []}, 1_800_000_000)
         return kv.bucket.row("1991")["stage"], facts["1991"]["order"]["lines"]
-
     def test_pass_reaches_qa_passed_the_control(self):
         self.assertEqual(self.stage_after("PASS")[0], 4)
-
     def test_qa_failed_with_any_cause_word_never_reaches_qa_passed(self):
         for cause in ("merge_conflict", "ci_scan", "pre_ci:x", "test_deleted:x.py core_select", "tests:test_a.py", "npm_ci", "test_honesty"):
             with self.subTest(cause=cause):
@@ -419,7 +396,6 @@ class Chain(Base):
                 srv = [x for x in lines if x["check"] == "server"]
                 self.assertEqual([x["result"] for x in srv], ["fail"])
                 self.assertIn(cause.split()[0], srv[0]["evidence"])             # the cause words travel with the line
-
     def test_not_checked_with_any_cause_word_never_reaches_qa_passed(self):
         for cause in ("ci", "timeout", "npm_ci", "tests:test_a.py", ""):
             with self.subTest(cause=cause):
@@ -427,7 +403,6 @@ class Chain(Base):
                 self.assertEqual(stage, 3, cause)                               # stays in QA: no move at all
                 self.assertEqual([x["result"] for x in lines if x["check"] == "server"], ["not checked"])
                 self.assertEqual([x["result"] for x in lines if x["check"] == "test_honesty"], ["not checked"])
-
     def test_an_unknown_word_is_not_checked_no_entry(self):
         make_run(self.runs, 78, H, "QA 78 %s MAYBE x" % H[:8], GOOD, CI_OK)
         with self.assertRaises(qfm.NotChecked):

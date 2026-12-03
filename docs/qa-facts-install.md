@@ -10,8 +10,6 @@
 - `--bodies FILE`: `{ticket: ticket body text}`; the `DoD-` lines name the tests. A file that is a FIFO, a link, a folder, over 8 MiB, not UTF-8, `NaN`, too deeply nested or not an object is NOT CHECKED (exit 2).
 - `--repo DIR`: a checkout of the repo with `origin/main` fetched. It is read for `git merge-base origin/main <head>` and for the tests the head changed. A head that is not fetched there is NOT CHECKED for that ticket.
 - `--runs DIR`: the QA Server run folders `<pr>-<head8>/` written by `tools/qa_server/qa_run.sh` (`verdict.txt`, `test_honesty.json`, `ci_runs.json`). Default `/home/creaite/bifrost2/qa-runs/facts`.
-- `--base-file FILE`: optional `{ticket: base sha}`; without it the base is the merge-base above.
-- The tickets and their PR number and head come from the KV, read only (`kv_ledger.cli_open`): every ticket at engine stage 3 with a PR and a full head.
 
 ## What it writes
 
@@ -31,9 +29,6 @@ Dry is the default: it prints the facts and `would write <n> tickets`, writes no
 - a `gh` login on that box (`qa_run.sh` clones the PR head and reads the Actions jobs);
 - the load gate (`tools/qa_server/loadgate.sh`, `-p 70`) used by `qa_run.sh`;
 - a checkout of the repo with `origin/main` fetched, given as `--repo`;
-- the real `$FACTS` folder path (NOT CHECKED here; the default is the one above).
-
-A run folder of a local run (ref `local`) is not read: NOT CHECKED whether the box also uses that form.
 
 ## Install
 
