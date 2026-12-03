@@ -191,16 +191,19 @@ def main(argv=None):
         return 2
     try:
         try:
-            regfile.check_regular(a.db)      # open once: a symlink, a FIFO, a folder is refused
+            fd = regfile.open_fd(a.db)      # open once: a symlink, a FIFO, a folder is refused; sqlite reads this file, not the path again
         except OSError:
             raise OSError("--db %s is not a file" % a.db) from None
-        bodies = _load(a.bodies, "--bodies") if a.bodies else None
-        board = _load(a.board_json, "--board-json") if a.board_json else None
-        con = sqlite3.connect("file:%s?mode=ro" % a.db, uri=True)
         try:
-            flags, nc = check(con, bodies, board)
+            bodies = _load(a.bodies, "--bodies") if a.bodies else None
+            board = _load(a.board_json, "--board-json") if a.board_json else None
+            con = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
+            try:
+                flags, nc = check(con, bodies, board)
+            finally:
+                con.close()
         finally:
-            con.close()
+            os.close(fd)
     except (OSError, ValueError, sqlite3.Error) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
