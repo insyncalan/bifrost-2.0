@@ -79,7 +79,7 @@ def hint(deps=(), files=()):
 
 
 def slurp(path):
-    if not os.path.exists(path):
+    if not os.path.isfile(path):      # a FIFO would block the read for ever
         return None
     with open(path, "rb") as f:
         return f.read()
