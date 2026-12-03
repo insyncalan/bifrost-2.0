@@ -1,0 +1,75 @@
+"""Row 1938 AP1-AP6: the tower stage 7 gate and the READ lines of work-order messages (wo_reads, WORX, stage7_check).
+Base = tower-patch/fixtures/ledger_guard.live-01-12-41a07ef8.py + the patches already on main (read_record_and_numbering, wo_reads_1893), the order of tower-patch/test_g11_followups_1893.py. AP1-AP5 run on that base without the new patch (red); AP6 needs tower-patch/ledger_guard_wo_reads.patch.
+Temp folder, made-up message log, the real wo_reads and stage7_check: no NATS, no GitHub, nothing written to the tower."""
+import hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, unittest
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TP = os.path.join(ROOT, "tower-patch"); FIX = os.path.join(TP, "fixtures", "ledger_guard.live-01-12-41a07ef8.py")
+BASE = [os.path.join(TP, n) for n in ("ledger_guard_read_record_and_numbering.patch", "ledger_guard_wo_reads_1893.patch")]
+NEW = os.path.join(TP, "ledger_guard_wo_reads.patch")
+HEAD = "a" * 40; H8 = "a" * 8
+READERS = ("cap", "banner", "stark", "parker", "hawkeye", "lang", "romanoff")
+def row(owner="Owner-x", author="Author-y"):
+    g = dict(pr=7, pr_state="merged", merged_at="t", head_sha=HEAD, merge_sha="b" * 40, checks={"runs": [["Tests passed", "success", 1], ["Scan", "success", 1]]})
+    if author: g["pr_author"] = author
+    return dict(row=1, stage=6, pr=7, owner=owner, gh_state=g)
+def build(tmp, new=False):
+    f = os.path.join(tmp, "ledger_guard.py"); shutil.copy(FIX, f)
+    for p in BASE + ([NEW] if new else []): subprocess.run(["patch", "-p1", "-s"], cwd=tmp, stdin=open(p), check=True)
+    return f
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(c):
+        c.tmp = tempfile.mkdtemp(); c.f = build(c.tmp, new=os.path.exists(NEW))
+        sp = importlib.util.spec_from_file_location("ledger_guard_1938", c.f); c.m = importlib.util.module_from_spec(sp); sys.modules["ledger_guard_1938"] = c.m; sp.loader.exec_module(c.m)
+        c.m.KEEPER_STATE = os.path.join(c.tmp, "keeper.json"); c.m.SENT_LOG = os.path.join(c.tmp, "replies.jsonl"); c.m.PR_COMMITS = os.path.join(c.tmp, "pc.json")
+        json.dump({"reads": {"by_cid": {}}, "closed_prs": {}}, open(c.m.KEEPER_STATE, "w")); json.dump({}, open(c.m.PR_COMMITS, "w"))
+    @classmethod
+    def tearDownClass(c): sys.modules.pop("ledger_guard_1938", None); shutil.rmtree(c.tmp, ignore_errors=True)
+    def log(self, *lines):
+        with open(self.m.SENT_LOG, "w") as f:
+            for ts, who, text in lines: f.write(json.dumps({"ts": ts, "from": who, "text": text}) + "\n")
+    def gate(self, *lines, **kw):
+        self.log(*lines); return self.m.stage7_check(row(**kw), dict(stage=7), by="x", now=1_800_000_000)[1]
+    def reads(self, who, text): self.log((5, who, text)); return self.m.wo_reads(7, self.m.SENT_LOG)
+class Gate(Base):
+    def test_a_changes_behind_a_long_prefix_blocks(self):
+        pre = "x" * 52 + " "; self.assertEqual(len(pre), 53)
+        miss = self.gate((100, "hawkeye", "READ 7 %s APPROVE ok" % H8), (101, "hawkeye", pre + "READ 7 %s CHANGES x" % H8))
+        self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss)
+    def test_only_a_listed_reader_approves(self):
+        for who in READERS + tuple(r.upper() for r in READERS) + ("Hawkeye",):
+            self.assertEqual(self.gate((5, who, "READ 7 %s APPROVE x" % H8)), [], who)
+        miss = self.gate((5, "some-script", "READ 7 %s APPROVE x" % H8)); self.assertTrue(any("none recorded" in x for x in miss), miss)
+    def test_owner_and_pr_author_never_approve(self):
+        for who in ("cap", "stark"):
+            miss = self.gate((5, who, "READ 7 %s APPROVE x" % H8), owner="cap", author="stark")
+            self.assertIn("read on the final head %s of PR 7: none recorded" % H8, " | ".join(miss), who)
+        self.assertEqual(self.gate((5, "hawkeye", "READ 7 %s APPROVE x" % H8), owner="cap", author="stark"), [])
+        miss = self.gate((5, "cap", "READ 7 %s APPROVE x" % H8), owner="cap", author=None); self.assertIn("none recorded", " | ".join(miss))
+        self.assertEqual(self.gate((5, "stark", "READ 7 %s APPROVE x" % H8), owner="cap", author=None), [], "no pr_author: only the owner is excluded")
+    def test_any_changes_blocks(self):
+        for who in ("some-script", "cap", "stark"):
+            miss = self.gate((100, "hawkeye", "READ 7 %s APPROVE ok" % H8), (101, who, "READ 7 %s CHANGES x" % H8), owner="cap", author="stark")
+            self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss, who)
+class Lines(Base):
+    def test_an_approve_counts_only_after_allowed_tokens(self):
+        r = "READ 7 %s APPROVE" % H8
+        for pre in ("", "jarvis 21:03 hawkeye: ", "WO-M12345 ", "UPDATE: ", "cap: 09:15 UPDATE: "):
+            self.assertEqual(len(self.reads("hawkeye", pre + r)), 1, repr(pre))
+        for pre in ("thanks for ", "cap hawkeye lang romanoff ", "cap: 09:15 UPDATE: WO-M1 ", "hello cap "):
+            self.assertEqual(len(self.reads("hawkeye", pre + r)), 0, repr(pre))
+class Apply(unittest.TestCase):
+    def test_the_patch_applies_and_reverses(self):
+        self.assertTrue(os.path.exists(NEW), "tower-patch/ledger_guard_wo_reads.patch is missing")
+        tmp = tempfile.mkdtemp()
+        try:
+            f = build(tmp); h0 = hashlib.sha256(open(f, "rb").read()).hexdigest()
+            p = subprocess.run(["patch", "-p1"], cwd=tmp, stdin=open(NEW), capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertNotIn("fuzz", (p.stdout + p.stderr).lower()); self.assertNotIn("offset", (p.stdout + p.stderr).lower())
+            subprocess.run([sys.executable, "-m", "py_compile", f], check=True)
+            p = subprocess.run(["patch", "-p1", "-R"], cwd=tmp, stdin=open(NEW), capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(hashlib.sha256(open(f, "rb").read()).hexdigest(), h0)
+        finally: shutil.rmtree(tmp, ignore_errors=True)
+if __name__ == "__main__": unittest.main()
