@@ -13,7 +13,7 @@ import os
 import sqlite3
 import sys
 
-from . import kv_ledger, kv_pickup_plan as kv_plan, ready, seed_stage
+from . import regfile, kv_ledger, kv_pickup_plan as kv_plan, ready, seed_stage
 
 STAGE_NAMES = {"0 Backlog": 0, "1 Ready for Build": 1, "2 Build": 2, "3 QA": 3, "4 Ready to Merge": 4, "4 Rework": 4, "5 Merged": 5, "6 Released": 6,      # rules/transitions.json "states"
                "0 Ticket review": 0, **{n: 1 for n in seed_stage.READY_NAMES}, **seed_stage.DIRECT}      # the old board names of seed_stage, read on purpose: an item may still carry one (6 Merge ready -> 4, 7 Merged -> 5, 8 Released -> 6)
@@ -144,8 +144,7 @@ def clean(data):
 
 
 def _load(path, what):
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
+    data = json.loads(regfile.read_regular_text(path))
     if not isinstance(data, dict):
         raise ValueError("%s is not a JSON object" % what)
     return data

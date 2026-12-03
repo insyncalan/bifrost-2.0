@@ -17,7 +17,7 @@ import sqlite3
 import subprocess
 import sys
 
-from . import entry_check, kv_ledger, kv_pickup_plan, ready
+from . import regfile, entry_check, kv_ledger, kv_pickup_plan, ready
 
 NC = "not checked: "
 MAIN = "origin/main"
@@ -46,8 +46,7 @@ def read_json(path, what):
     if not path:
         return None, "no %s file given" % what
     try:
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh), None
+        return json.loads(regfile.read_regular_text(path)), None
     except (OSError, ValueError) as e:
         return None, "%s file not read (%s)" % (what, type(e).__name__)
 
