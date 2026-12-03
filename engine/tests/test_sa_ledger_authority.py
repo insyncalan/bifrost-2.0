@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -66,6 +67,13 @@ class Authority(unittest.TestCase):
         self.assertEqual(ledger.submit(con, env(qa(), "q-ok", 41), writer="Dum-E")["status"], "accepted")
         self.assertEqual(ledger.submit(con, env(qa(), "q-ok2", 42, ), writer=ledger.DEFAULT_WRITER)["status"], "accepted" if ledger.DEFAULT_WRITER == "Dum-E" else "rejected")
 
+
+    def test_a_qa_check_result_from_another_writer_is_refused_with_no_event_row(self):
+        con = ticket_in()
+        n = con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0]
+        got = ledger.submit(con, env(qa(), "q-reader", 43), writer="Reader")
+        self.assertEqual(got["status"], "rejected")
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0], n)
 
     def test_rejected_payload_keeps_the_typed_envelope(self):      # finding 3: _with_role rewrote the role before _reject
         con = db.migrate(db.connect())
@@ -172,7 +180,7 @@ class Guard(unittest.TestCase):
         self.assertIsInstance(err, self.g.StageGateRefused)      # the stage 0 gate ran on the REAL old row (a stage 1 old would have skipped it)
         self.assertEqual(raw.wrote, [])
 
-    def test_text_marker_is_not_an_approval(self):
+    def test_a_marker_counts_only_from_a_trusted_file(self):      # trusted = plain file, own uid or root, not group/world writable, in a folder no other account can write
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         self.g.DONECHECK_DIR = d
@@ -201,6 +209,30 @@ class Guard(unittest.TestCase):
         os.chmod(f, 0o644)
         os.chmod(d, 0o777)
         self.assertFalse(self.g.donecheck_approve("77", "a" * 40, ck, 5)[0])      # nor a file in a folder every account can write to
+
+    def marker_ctx(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        self.g.DONECHECK_DIR = d
+        ck = {"runs": [["Tests passed", "success"], ["Scan", "success"]]}
+        return d, ck, "APPROVE-DONECHECK aaaaaaaa by Romanoff\n"
+
+    def test_a_marker_file_owned_by_another_uid_is_refused(self):
+        d, ck, marker = self.marker_ctx()
+        f = os.path.join(d, "77.md")
+        open(f, "w").write(marker)
+        os.chmod(f, 0o644)
+        self.assertTrue(self.g.donecheck_approve("77", "a" * 40, ck, 5)[0])
+        with mock.patch.object(self.g.os, "getuid", return_value=os.getuid() + 1):
+            ok, why = self.g.donecheck_approve("77", "a" * 40, ck, 5)
+        self.assertFalse(ok)
+        self.assertIn("not a trusted marker file", why)
+
+    def test_a_marker_that_is_a_folder_is_refused(self):
+        d, ck, marker = self.marker_ctx()
+        os.mkdir(os.path.join(d, "77.md"))
+        ok, why = self.g.donecheck_approve("77", "a" * 40, ck, 5)
+        self.assertFalse(ok)
 
 
 class Patch(unittest.TestCase):
