@@ -131,4 +131,22 @@ class BadTs(Base):
                 t = R + "CHANGES" + sep + R + "APPROVE"
                 self.assertIn("CHANGES", [x[2] for x in self.reads("hawkeye", t)], repr(t))
                 self.assertEqual([x[2] for x in self.reads("hawkeye", t)].count("CHANGES"), 1, repr(t))
+class Trailing(Base):
+    """Row 1938 round 3: (a)(b) an APPROVE with trailing text, (c) a CHANGES that is not matched."""
+    def test_ab_an_approve_with_a_contradicting_tail_is_refused(self):
+        R = "READ 7 %s " % H8
+        for bad in ("APPROVE, not yet", "APPROVE: but CHANGES needed", "APPROVE. not yet", "APPROVE. APPROVE", "APPROVE. APPROVE not", "APPROVE, however wait", "APPROVE unless X"):
+            self.assertEqual(self.reads("hawkeye", R + bad), [], bad)
+        for ok in ("APPROVE ok", "APPROVE: looks good", "APPROVE.", "APPROVE"):
+            self.assertEqual(len(self.reads("hawkeye", R + ok)), 1, ok)
+    def test_c_a_changes_in_odd_form_blocks(self):
+        R = "READ 7 %s " % H8
+        for t in (R + "changes x", R + "Changes x", "READ  7  " + H8 + "  CHANGES", "READ\u00a07\u00a0" + H8 + "\u00a0CHANGES", "READ 7 " + H8 + "\u2028CHANGES", "READ 7 " + H8 + "\tCHANGES", R + "**CHANGES** x", R + "`CHANGES` x", "**" + R + "CHANGES**", "> " + R + "CHANGES"):
+            with self.subTest(text=repr(t)):
+                miss = self.gate((100, "hawkeye", R + "APPROVE ok"), (101, "stark", t))
+                self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss, repr(t))
+    def test_c_approve_is_not_normalised(self):
+        R = "READ 7 %s " % H8
+        for t in ("READ  7 %s APPROVE" % H8, "READ\u00a07\u00a0%s\u00a0APPROVE" % H8, R + "approve", "**" + R + "APPROVE", R + "**APPROVE**", "READ 7 %s\tAPPROVE" % H8):
+            self.assertEqual(self.reads("hawkeye", t), [], repr(t))
 if __name__ == "__main__": unittest.main()
