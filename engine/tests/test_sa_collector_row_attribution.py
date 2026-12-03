@@ -132,7 +132,7 @@ class RowAttribution(unittest.TestCase):
         for n in range(12, 15):
             c.ingest(ready(n, H2, "row-2042"))
         self.assertEqual(len(c.not_checked), 11)
-        self.assertEqual(c.not_checked[-1], "NOT CHECKED: 3 more PRs claim a ticket already mapped")
+        self.assertEqual(c.not_checked[-1], "NOT CHECKED: 3 more PRs claim a mapped ticket, not listed")
         self.assertTrue(all(l.startswith("NOT CHECKED: PR ") for l in c.not_checked[:10]))
 
     def test_ap15_a_revert_takes_the_row_of_the_reverted_pr_only_and_an_unmapped_original_is_not_checked(self):

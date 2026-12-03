@@ -13,8 +13,8 @@ PIPELINE_ACTORS = (MERGIFY, "github-actions[bot]")
 QUEUE_LABEL = "queue"
 DUBAI = timezone(timedelta(hours=4))
 _ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*(\d+)", re.I)
-ALLOWED_AUTHOR = "insyncalan"
-MAX_CLAIM_LINES = 10      # row 2042: the only PR author whose PR is attributed to a ticket
+ALLOWED_AUTHOR = "insyncalan"      # row 2042: the only PR author whose PR is attributed to a ticket
+MAX_CLAIM_LINES = 10      # row 2042 ruling (c): at most this many claim lines, then one "k more" line
 REQUIRED_CHECK = "engine"        # row 2042: the only check whose result is a CI_RESULT
 _BRANCH_ROW = re.compile(r"row-([1-9][0-9]{0,6})\Z")      # row 2042: a branch named exactly row-<digits>
 _REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#(\d+)", re.I)
@@ -104,7 +104,7 @@ class Collector:
     def not_checked(self):
         """NOT CHECKED lines of the run: at most MAX_CLAIM_LINES 'claims a ticket already mapped' lines, then one 'k more' line (row 2042 ruling c), then the other lines."""
         c = self._claim_lines
-        more = ["NOT CHECKED: %d more PRs claim a ticket already mapped" % (len(c) - MAX_CLAIM_LINES)] if len(c) > MAX_CLAIM_LINES else []
+        more = ["NOT CHECKED: %d more PRs claim a mapped ticket, not listed" % (len(c) - MAX_CLAIM_LINES)] if len(c) > MAX_CLAIM_LINES else []
         return c[:MAX_CLAIM_LINES] + more + list(self._other_lines)
 
     def _pr(self, p):
