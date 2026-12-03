@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OWNER = "@insyncalan"
-REVIEW = re.compile(r"^approved-reviews-by\s*>=\s*1$")
+REVIEW = re.compile(r'^"#approved-reviews-by\s*>=\s*1"$')      # Mergify counts approvals with the # length prefix; the quotes keep it from being a YAML comment
 PIN = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 
 
@@ -28,12 +28,14 @@ def list_items(lines, key):
     blocks = []
     for i, line in enumerate(lines):
         if re.match(r"^\s*-?\s*%s:\s*$" % re.escape(key), line):
-            n, items = indent(line), []
+            n, items, child = indent(line), [], None
             for nxt in lines[i + 1:]:
                 if indent(nxt) <= n:
                     break
+                if child is None:
+                    child = indent(nxt)
                 s = nxt.strip()
-                if s.startswith("- "):
+                if indent(nxt) == child and s.startswith("- "):          # direct children only: a condition nested in or:/not: is not a plain one
                     items.append(s[2:].strip())
             blocks.append(items)
     return blocks
@@ -70,6 +72,9 @@ class MergeGateFiles(unittest.TestCase):
         for want in (".github", ".mergify.yml", "tools", "engine/run_tests.py"):
             self.assertIn(want, rules)
             self.assertEqual(rules[want], [OWNER], want)
+        for line in code_lines(path):                  # the last matching line wins in CODEOWNERS: no line may hand a path to another owner
+            self.assertEqual(line.split()[1:], [OWNER], line)
+            self.assertNotEqual(line.split()[0], "*", line)
 
     def test_queue_rule_keeps_the_engine_check(self):
         lines = code_lines(ROOT / ".mergify.yml")
@@ -99,6 +104,13 @@ class MergeGateFiles(unittest.TestCase):
         self.assertEqual(len(copy_at), 1)
         self.assertEqual(len(run_at), 1)
         self.assertLess(copy_at[0], run_at[0])
+        for j in range(copy_at[0] + 1, run_at[0]):
+            self.assertNotIn("run_tests", "\n".join(st[j]), "a step between the copy and the run touches run_tests")
+        cond = r"^\s+if:\s*github\.event_name == 'pull_request'\s*$"
+        for j in [j for j, s2 in enumerate(st) if "actions/checkout@" in "\n".join(s2) and "base.sha" in "\n".join(s2)] + copy_at:
+            body = "\n".join(st[j])
+            self.assertRegex(body, cond.replace("^", "(?m)^", 1))
+            self.assertNotRegex(body, r"(?m)^\s+(continue-on-error|repository):")
 
     def test_workflow_keeps_read_only_permissions(self):
         lines = code_lines(ROOT / ".github" / "workflows" / "bifrost-ci.yml")
