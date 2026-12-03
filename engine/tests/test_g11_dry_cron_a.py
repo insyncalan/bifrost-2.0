@@ -55,6 +55,7 @@ class CronA(unittest.TestCase):
             self.assertEqual(toks[-1], "2>&1")
             for flag in FORBIDDEN:
                 self.assertNotIn(flag, toks)
+            return toks
 
     def test_qa_tick_line(self):
         self.printed("qa_tick_run.py", ["--job", "qa_tick"], "qa_tick", 31, "qa_tick.cron.lock", "qa_tick.out")
@@ -69,7 +70,8 @@ class CronA(unittest.TestCase):
         self.printed("sweep_tick.py", [], "sweep_tick", 17, "sweep-tick.cron.lock", "sweep-tick.out")
 
     def test_sweep_events_line(self):
-        self.printed("sweep_events.py", [], "sweep_events", 12, "sweep-events.cron.lock", "sweep-events.out")
+        toks = self.printed("sweep_events.py", [], "sweep_events", 12, "sweep-events.cron.lock", "sweep-events.out")
+        self.assertIn("--write", toks)      # row 2067 AP5: the sweep_events cron line carries --write, as it prints today
 
 
 if __name__ == "__main__":
