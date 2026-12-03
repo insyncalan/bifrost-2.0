@@ -26,9 +26,10 @@ class Triggers(unittest.TestCase):
     def setUp(self):
         self.on = block(WORKFLOW, r"on:", 0)
 
-    def test_there_is_no_push_trigger(self):
+    def test_push_to_main_is_kept(self):  # Alan 03-12 ~18:35: keep push to main
         self.assertGreater(len(self.on), 0)
-        self.assertEqual([ln for ln in self.on if re.match(r"\s*push\s*:", ln)], [])
+        self.assertEqual([ln for ln in self.on if re.match(r"\s*push\s*:", ln)], ["  push:"])
+        self.assertEqual(block(self.on, r"push:", 2), ["    branches: [main]"])
 
     def test_pull_request_types_are_exactly_the_four(self):
         text = "\n".join(self.on)
