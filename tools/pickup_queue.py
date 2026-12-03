@@ -190,7 +190,11 @@ def main(argv=None, reader=None, now=None, out=print):
         out(safe_line(n)[:300])
     ts = (now or datetime.datetime.now(DUBAI)).strftime("%Y-%m-%d %H:%M")
     plan_line = None
-    if plan_target and not notes and not skipped:      # a failed key may hold a Build row of any lead: no lead count is trusted
+    plan_skip = None
+    if plan_target and (notes or skipped):      # a failed key or a row outside the numbering may hold a Build row of any lead: no lead count is trusted, the old file stays, and it is said
+        plan_skip = "NOT CHECKED: plan not written (%s)" % ("a key could not be read" if notes else "a row is outside the numbering")
+        out(plan_skip)
+    elif plan_target:
         try:
             write_list(plan_target, json.dumps(plan) + "\n")
         except OSError as e:
@@ -212,7 +216,7 @@ def main(argv=None, reader=None, now=None, out=print):
     out("pickup-queue %s mode=%s ready=%d listed=%d written=%s" % (ts, "write" if target else "dry", n_ready, len(tickets), safe_line(target) if target and not notes else "no"))
     if plan_line:
         out(plan_line)
-    return 2 if notes else 0      # the skipped rows are said above as NOT CHECKED lines; the exit stays as the tests pinned it (old rows were never ready: exit 0)
+    return 2 if (notes or plan_skip) else 0      # the skipped rows are said above as NOT CHECKED lines; the exit stays as the tests pinned it (old rows were never ready: exit 0)
 
 
 if __name__ == "__main__":
