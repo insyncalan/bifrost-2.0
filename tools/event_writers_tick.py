@@ -148,10 +148,17 @@ def main_kv(a, out, now, hours, source):
     except Exception as e:      # noqa: BLE001
         out("NOT CHECKED: the ENGINE_EVENTS read: %s" % (str(e)[:120] or type(e).__name__))
         return 2
+    try:      # row 2037: the whole due list is built here, before the first line or write; a source that is not a table of dict rows is NOT CHECKED
+        if not isinstance(rows, dict):
+            raise TypeError("the rows are a %s, not a table" % type(rows).__name__)
+        due = due_events(rows, evs, done, now, hours)
+    except Exception as e:      # noqa: BLE001
+        out("NOT CHECKED: the due events could not be made: %s" % (str(e)[:120] or type(e).__name__))
+        return 2
     for ln in failed or ():
         out(ln)
     rep = {"live": a.apply, "round_limit": [], "qa_timeout": [], "not_written": []}
-    for key, name, t, sid, ev, ts in due_events(rows, evs, done, now, hours):
+    for key, name, t, sid, ev, ts in due:
         if a.apply:
             rec = {"ticket": t, "source": "event-writers", "source_id": sid, "event": ev, "actor": "engine", "role": event_writers.ROLE, "ts": ts, "basis": BASIS}
             try:
