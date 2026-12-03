@@ -87,5 +87,26 @@ class StageRecheck(Base):
         self.assertEqual(SUMMARY.match(out[-1]).groups(), ("apply", "3", "3", "1", "1"), out)
 
 
+class NoFailedAttr:
+    """a ledger object with no `failed` attribute: everything else goes to the real KVLedger"""
+    def __init__(self, real):
+        self.real = real
+
+    def __getattr__(self, name):
+        if name == "failed":
+            raise AttributeError(name)
+        return getattr(self.real, name)
+
+
+class NoFailedAttribute(Base):
+    def test_apply_writes_a_good_row_when_the_ledger_has_no_failed_attribute(self):
+        k, g, b = ledger({"10": row(1, "P0")})
+        self.assertFalse(hasattr(NoFailedAttr(k), "failed"))
+        code, out, g, b = self.run_apply(None, {"10": hint()}, kv=(NoFailedAttr(k), g, b))
+        self.assertEqual(code, 0, out)
+        self.assertEqual([c["key"] for c in g.calls], ["10"])
+        self.assertEqual(SUMMARY.match(out[-1]).groups(), ("apply", "1", "1", "1", "0"), out)
+
+
 if __name__ == "__main__":
     unittest.main()

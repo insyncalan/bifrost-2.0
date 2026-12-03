@@ -13,7 +13,7 @@ from test_g11_plan_tick import Base, SUMMARY, FakeGuard, ledger, row, hint  # no
 from test_g11_plan_tick_unreadable import PLAN, second_get  # noqa: E402
 
 
-def ranked(**old):
+def ranked():
     return {"10": row(1, "P0", rank=2), "20": row(1, "P1", rank=0), "30": row(1, "P2", rank=1)}
 
 
