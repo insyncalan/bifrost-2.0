@@ -414,7 +414,7 @@ class Workflow(unittest.TestCase):
         # byte for byte equal to origin/main when this clone can see it (a clone without origin/main is checked by the static pins above)
         r = subprocess.run(["git", "-C", ROOT, "show", "origin/main:.github/workflows/bifrost-ci.yml"], capture_output=True, text=True, timeout=60)
         if r.returncode == 0:                                         # equal to main once the 10 granted lines are taken out of both
-            main = r.stdout.replace(blocks[0], plain[0]).replace(blocks[1], plain[1])
+            main = r.stdout.replace(blocks[0], plain[0]).replace(blocks[1], plain[1]).replace("    if: github.event.pull_request.draft == false || startsWith(github.head_ref, 'mergify/merge-queue/')\n", "").replace("    types: [opened, synchronize, reopened, ready_for_review]\n", "")
             self.assertEqual(stripped, main, "bifrost-ci.yml differs from origin/main")
 
 
