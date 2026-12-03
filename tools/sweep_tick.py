@@ -157,7 +157,7 @@ def open_outbox_safe(path):
                 return None, "is in a folder that does not exist"
             if not os.access(parent, os.W_OK | os.X_OK):
                 return None, "is in a folder that cannot be written"
-        probe = sqlite3.connect(path, timeout=2)
+        probe = sqlite3.connect(path, timeout=2, uri=False)
         probe.execute("PRAGMA schema_version").fetchall()
         probe.close()
         probe = None
@@ -454,8 +454,8 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     if a.requester is not None and a.send_outbox is None:
         out("NOT CHECKED: --requester needs --send-outbox")
         return 2
-    if a.send_outbox is not None and (not a.send_outbox.strip() or a.send_outbox.strip() == ":memory:"):
-        out("NOT CHECKED: --send-outbox is not a file name (blank or :memory:)")
+    if a.send_outbox is not None and (not a.send_outbox.strip() or a.send_outbox.strip() == ":memory:" or a.send_outbox.strip().lower().startswith("file:")):
+        out("NOT CHECKED: --send-outbox is not a file name (blank, :memory: or file:)")
         return 2
     a.kill_send = os.path.lexists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1"      # covers the send even without --apply
     a.sender_override = sender

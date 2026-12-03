@@ -60,7 +60,7 @@ class OutboxPath(Base):
             con, why = sweep_tick.open_outbox_safe(self.box)
         self.assertIsNone(why)
         con.close()
-        self.assertEqual(seen, [False])
+        self.assertEqual(seen, [False, False])      # the probe and notifier.open_outbox (via db.connect)
 
     def test_a_dangling_symlink_as_the_kill_switch_holds_the_send(self):
         os.symlink(os.path.join(self.sd, "nowhere"), os.path.join(self.sd, "sweep-tick.off"))
