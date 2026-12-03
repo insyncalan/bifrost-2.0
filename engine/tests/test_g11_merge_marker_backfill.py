@@ -163,5 +163,30 @@ class Apply(unittest.TestCase):
         self.assertEqual(rc, 2)
 
 
+class QaReaderFixes(unittest.TestCase):
+    def test_a_merge_sha_that_is_not_40_lowercase_hex_is_not_checked(self):
+        for bad in ("zzz", SHA.upper(), SHA[:39], SHA + "a", SHA + "\n"):
+            plan = me.backfill_plan({"1": merged(sha=bad)})
+            self.assertEqual(plan["missing"], [], repr(bad))
+            self.assertEqual(len(plan["not_checked"]), 1, repr(bad))
+            self.assertIn("40-hex", plan["not_checked"][0], repr(bad))
+        self.assertEqual(len(me.backfill_plan({"1": merged()})["missing"]), 1)
+
+    def test_a_raising_kv_read_is_one_not_checked_line_and_exit_2(self):
+        k = fk.kvl({"1": merged()})
+
+        def boom():
+            raise OSError("disk gone")
+        k.rows = boom
+        rc, lines = run(k, ("--apply",))
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("NOT CHECKED"), lines)
+
+    def test_an_overflowing_merged_at_is_not_checked(self):
+        plan = me.backfill_plan({"1": merged(at="9999-12-31T23:59:59-23:59")})
+        self.assertEqual((plan["missing"], len(plan["not_checked"])), ([], 1))
+
+
 if __name__ == "__main__":
     unittest.main()
