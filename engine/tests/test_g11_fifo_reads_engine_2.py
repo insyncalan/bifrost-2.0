@@ -175,6 +175,25 @@ class Fifo(unittest.TestCase):
             r = self.tool(mod, a, "9mb " + mod)
             self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", "not checked: ticket 1 is not in the ledger\n"), mod)
 
+    # backup() raises (the --db is a regular file that is not a sqlite db): the copy connection and the fd are closed on that path, the tool says its one existing line, rc 2
+    SPY = ("import os, sys\nsys.path.insert(0, %r)\nfrom bifrost import db, rederive, back_move\nmade = []\nreal = db.connect\n"
+           "def spy(*a, **k):\n    c = real(*a, **k)\n    made.append(c)\n    return c\n"
+           "db.connect = spy\nbefore = len(os.listdir('/proc/self/fd'))\n"
+           "rc, lines = %s\nopen_ = 0\nfor c in made:\n    try:\n        c.execute('select 1')\n        open_ += 1\n    except Exception:\n        pass\n"
+           "print(rc, lines, len(made), open_, len(os.listdir('/proc/self/fd')) - before)\n")
+
+    def test_a_failing_backup_closes_the_copy_connection_and_the_fd(self):
+        bad = self.w("notadb.db", "this is not a sqlite database, " * 20)
+        for call in ("rederive.run(%r, 1, '1', {})" % bad, "back_move.run(%r, 1, '1', '0')" % bad):
+            r = self.run_py(["-c", self.SPY % (ENGINE, call)], call)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "2 ['not checked: file is not a database'] 1 0 0\n", call + " " + r.stderr)
+
+    def test_a_failing_backup_cli_line_is_unchanged(self):
+        bad = self.w("notadb.db", "this is not a sqlite database, " * 20)
+        self.one(self.tool("rederive", self.red(db_=bad), "rederive bad db"), 2, "err", "not checked: file is not a database\n", "rederive bad db")
+        self.one(self.tool("back_move", self.back(db_=bad), "back_move bad db"), 2, "err", "not checked: file is not a database\n", "back_move bad db")
+
     # differential: a valid regular input gives what the old code gave (literal outputs of the code before this part)
     def test_same_valid_inputs(self):
         r = self.tool("seed_stage", self.seed(), "same seed")

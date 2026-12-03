@@ -62,16 +62,21 @@ def run(path, ts, ticket, bodies, apply=False):
         with tempfile.TemporaryDirectory() as d:
             copy = os.path.join(d, "copy.db")
             fd = regfile.open_fd(path)      # opened once, no size cap: a FIFO swapped in after the isfile check is refused; sqlite reads THIS file, not the path again
+            con = None
             try:
                 src = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
                 try:
                     con = db.connect(copy)
                     src.backup(con)
+                    con = db.migrate(con)
+                except BaseException:
+                    if con is not None:
+                        con.close()      # the copy connection is closed on the error path too
+                    raise
                 finally:
                     src.close()
             finally:
                 os.close(fd)
-            con = db.migrate(con)
             try:
                 code, line = _step(con, ticket, ts, bodies.get(ticket))
             finally:
