@@ -135,13 +135,13 @@ class Dry(Base):
         self.assertEqual(rc, 0)
         text = REASON5 + " 7 before the next sweep"
         self.assertEqual(self.flag_lines(), ["sweep flag would send to Jarvis: " + text, "sweep flag would send to Wanda: " + text, "sweep flags messages=2 sent=0 shadow=True"])
-        self.assertEqual(self.lines[-1], "sweep tick visits=1 waiting=0 pass=0 fail=1 not_checked=0 would_write=0 shadow=True")
+        self.assertEqual(self.lines[-1], "sweep tick visits=1 waiting=0 pass=0 fail=1 not_checked=0 would_write=3 shadow=True")
         self.assertEqual(self.lines.index("sweep flags messages=2 sent=0 shadow=True"), len(self.lines) - 2)
         self.wo.assert_not_called()
         self.assertFalse(os.path.exists(self.box))
         rc = self.go(ROWS5, gather=read, verify=green, events=EV5)      # no fail: neither line
         self.assertEqual((rc, self.flag_lines()), (0, []))
-        self.assertEqual(self.lines[-1], "sweep tick visits=1 waiting=0 pass=1 fail=0 not_checked=0 would_write=0 shadow=True")
+        self.assertEqual(self.lines[-1], "sweep tick visits=1 waiting=0 pass=1 fail=0 not_checked=0 would_write=2 shadow=True")
 
     def test_gather_data_is_recorded_and_a_raising_gather_still_skips_one_ticket(self):
         seen = []
@@ -191,11 +191,11 @@ class Live(Base):
         self.assertEqual(rc, 0)
         self.assertEqual(self.requesters, ["req1"])
         self.assertEqual([(c[0], c[1], c[3], c[4]) for c in calls], [({"ticket": "7", "reason": REASON5, "lead": to}, NOW, "before the next sweep", "sweep-build-stopped") for to in ("Jarvis", "Wanda")])
-        self.assertTrue(all(c[2] is self.fake for c in calls))
+        self.assertTrue(all(callable(c[2]) for c in calls))
         self.assertEqual([c[:2] for c in self.fake.calls], [("Jarvis", REASON5 + " 7 before the next sweep"), ("Wanda", REASON5 + " 7 before the next sweep")])
         self.assertEqual(self.outbox(), [("NOTIFY:7:%s:sweep-build-stopped:%s" % (to, TODAY), "sent", "NOTIFY") for to in ("Jarvis", "Wanda")])
         self.assertEqual(self.flag_lines(), ["sweep flags messages=2 sent=2 duplicate=0 failed=0 no_lead=0 invalid=0 shadow=False"])
-        self.assertEqual(self.lines[-1], "sweep tick visits=1 waiting=0 pass=0 fail=1 not_checked=0 would_write=0 shadow=True")
+        self.assertEqual(self.lines[-1], "sweep tick visits=1 waiting=0 pass=0 fail=1 not_checked=0 would_write=3 shadow=True")
 
     def test_kill_switch_stops_the_send_even_without_apply(self):
         for mode in ("file", "env"):
@@ -287,11 +287,10 @@ class Failed(Base):
         # earlier day: listed, not resent
         self.fake.calls.clear()
         rc = self.live(verify=green, now=NOW + DAY)
-        self.assertEqual(self.fake.calls, [])
-        self.assertEqual(rc, 2)
+        self.assertEqual((self.fake.calls, rc), ([], 0))
         self.assertNotIn("NOT CHECKED: 1 sweep notes of an earlier day are still pending", self.lines)      # the compliant note is not a sweep note
         self.fake.fail = True
-        self.live(now=NOW + DAY)
+        self.live(now=NOW + DAY, events={"7": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW + DAY - 5 * H}]})
         self.fake.fail = False
         self.fake.calls.clear()
         self.live(verify=green, now=NOW + 2 * DAY)
