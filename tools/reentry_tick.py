@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """C12 (design v2.0, BUILD_STOPPED -> 1 Ready for Build): the DRY caller for the re-entry queue. It puts the stopped tickets first in the Ready queue (pickup.reentry_queue: oldest stop first,
-no duplicates) and runs pickup.pickup_plan on that queue, each ticket on its own entry check. It prints the plan as JSON: who enters, who is skipped and why. It WRITES NOTHING: there is no
---apply and no writer, no event is recorded, no branch is ordered, and there is NO second copy of the ledger (no sqlite, json or snapshot): the one ledger is the KV bucket ITEMS, read live
-through kv_ledger.KVLedger (rows()), read only (a re-pickup cuts a fresh branch from main with a new clock; that is the pickup path, not this tool).
+no duplicates) and runs pickup.pickup_plan on that queue, each ticket on its own entry check. It prints the plan as JSON: who enters, who is skipped and why. Without --apply it WRITES NOTHING (dry, the default): no event is recorded, no branch is ordered, and there is NO second copy of the ledger (no sqlite, json or snapshot): the one ledger is the KV bucket ITEMS, read live
+through kv_ledger.KVLedger (rows()). A re-pickup cuts a fresh branch from main with a new clock: that is the pickup path, not this tool.
+--apply (row 2061): for each entering ticket that is stopped, ONE KVLedger.move to engine stage 2 with `stopped` set to null in the same write (one compare-and-set, if_rev = the revision read). A ticket that is not stopped, skipped or
+already past stage 1 is not written. A row changed since the read is refused (the kv_ledger line, nothing written, exit 2); any not-checked line in the plan means no write at all (exit 2).
 
-  python3 tools/reentry_tick.py --kv [--queue q.json] [--facts f.json] [--lead Stark] [--have 0] [--limit 10]
+  python3 tools/reentry_tick.py --kv [--apply] [--queue q.json] [--facts f.json] [--lead Stark] [--have 0] [--limit 10]
 
 --queue ["1388", ...] the Ready queue, top first. --facts {ticket: entry_check facts} (see bifrost.entry_check); a ticket without facts is skipped as "not checked". --have is the Build count of --lead.
 The stopped tickets are read from the KV rows themselves: the optional `stopped` field {at, reason, by} (kv_ledger.stopped_rows), oldest "at" first. A malformed `stopped` field is NOT CHECKED (listed in "not_checked").
@@ -112,16 +113,38 @@ def kv_failed(kvl):
     return list(f()) if callable(f) else []
 
 
-def run_kv(kvl, queue, facts=None, lead="lead", have=0, limit=10):
-    """-> (exit code, plan). The one read is kvl.rows(); 2 when anything is not checked, else 0."""
+def _apply(kvl, rows, out):
+    """The writes of --apply (only when nothing is not checked): one KVLedger.move per entering stopped ticket. Adds out["applied"]; a refused row is appended to out["not_checked"]."""
+    out["dry"] = False
+    out["applied"] = []
+    for e in out["enter"]:
+        t = e["ticket"]
+        if not e["re_entry"]:
+            continue
+        try:
+            got = kvl.get(t)
+            if got is None or got[0] != rows.get(t):        # the row is not the one the plan was made on
+                raise kv_ledger.NotChecked("NOT CHECKED: ticket %s changed since the read (revision), nothing written" % t)
+            res = kvl.move(t, "2", cmd="reentry_tick", reason="re-entry of a stopped ticket", apply=True, fields={"stopped": None}, if_rev=got[1])
+        except kv_ledger.NotChecked as ex:
+            out["not_checked"].append(str(ex))
+            continue
+        out["applied"].append({"ticket": t, "frm": res["frm"], "to": res["to"], "applied": res["applied"]})
+
+
+def run_kv(kvl, queue, facts=None, lead="lead", have=0, limit=10, apply=False):
+    """-> (exit code, plan). The one read is kvl.rows(); 2 when anything is not checked, else 0. apply: write the entering stopped tickets (see _apply), only when nothing is not checked."""
     rows = kvl.rows()
     out = plan(rows, queue, facts, lead, have, limit, kv_failed(kvl))
+    if apply and not out["not_checked"]:
+        _apply(kvl, rows, out)
     return (2 if out["not_checked"] else 0), out
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--kv", action="store_true", required=True, help="read the live KV (the one ledger), read only")
+    ap.add_argument("--kv", action="store_true", required=True, help="read the live KV (the one ledger), read; writes only with --apply")
+    ap.add_argument("--apply", action="store_true", help="write the entering stopped tickets (one compare-and-set move each); dry by default")
     ap.add_argument("--queue")
     ap.add_argument("--facts")
     ap.add_argument("--lead", default="lead")
@@ -132,7 +155,7 @@ def main(argv=None):
     try:
         queue, facts = _load(a.queue) or [], _load(a.facts)
         kvl = kv_ledger.open_live("reentry-tick")
-        code, out = run_kv(kvl, queue, facts, a.lead, a.have, a.limit)
+        code, out = run_kv(kvl, queue, facts, a.lead, a.have, a.limit, apply=a.apply)
     except (OSError, ValueError, kv_ledger.NotChecked) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2

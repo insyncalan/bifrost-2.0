@@ -15,6 +15,7 @@ import reentry_tick  # noqa: E402
 
 STOP = {"at": 1000, "reason": "waiting on a ruling", "by": "Jarvis"}
 PASS = {"result": "pass", "failing": []}
+F = {"claim": {"owners": ["L1"]}}          # a stopped ticket enters for its claim lead
 
 
 def row(stage=1, stopped=None):
@@ -29,7 +30,7 @@ def kv(rows):
 
 
 def run(k, queue, apply, facts=None, **kw):
-    facts = {t: {} for t in queue} if facts is None else facts
+    facts = {t: F for t in queue} if facts is None else facts
     with mock.patch.object(reentry_tick.entry_check, "entry_check", return_value=PASS):
         return reentry_tick.run_kv(k, queue, facts, "L1", 0, 10, apply=apply, **kw)
 
@@ -37,14 +38,14 @@ def run(k, queue, apply, facts=None, **kw):
 class Apply(unittest.TestCase):
     def test_dry_run_makes_0_writes(self):
         k = kv({"7": row(1, True), "8": row(1)})
-        code, out = run(k, ["8"], apply=False)
+        code, out = run(k, ["8"], apply=False, facts={"7": F, "8": F})
         self.assertEqual((code, k.bucket.updates), (0, []))
         self.assertTrue(out["dry"])
         self.assertEqual([e["ticket"] for e in out["enter"]], ["7", "8"])
 
     def test_apply_writes_one_cas_move_per_entering_stopped_ticket(self):
         k = kv({"7": row(1, True), "8": row(1), "9": row(1, True), "5": row(2, True)})
-        code, out = run(k, ["8"], apply=True, facts={"7": {}, "8": {}})      # 9 has no facts: skipped; 5 is not at stage 1: skipped
+        code, out = run(k, ["8"], apply=True, facts={"7": F, "8": F})      # 9 has no facts: skipped; 5 is not at stage 1: skipped
         self.assertEqual(code, 0)
         self.assertEqual(k.bucket.updates, ["7"])          # 1 write: the entering stopped ticket only
         self.assertEqual(k.bucket.row("7")["stage"], 2)
@@ -65,7 +66,7 @@ class Apply(unittest.TestCase):
             k.bucket.d["7"] = (__import__("json").dumps(r).encode(), k.bucket.rev)
             return got
         k.rows = rows_then_change
-        code, out = run(k, [], apply=True)
+        code, out = run(k, [], apply=True, facts={"7": F})
         self.assertEqual((code, k.bucket.updates), (2, []))
         self.assertIn("NOT CHECKED: ticket 7 changed since the read (revision), nothing written", out["not_checked"])
         self.assertEqual(k.bucket.row("7")["stage"], 1)
@@ -74,7 +75,7 @@ class Apply(unittest.TestCase):
         bad = row(1, True)
         bad["stopped"] = {"at": "x"}                          # malformed stop: NOT CHECKED
         k = kv({"7": row(1, True), "6": bad})
-        code, out = run(k, [], apply=True)
+        code, out = run(k, [], apply=True, facts={"7": F})
         self.assertEqual((code, k.bucket.updates), (2, []))
         self.assertTrue(out["not_checked"])
 

@@ -24,7 +24,8 @@ class Jobs(unittest.TestCase):
         env = dict(os.environ, BIFROST_HEARTBEATS=beats, HOME=d)
         p = subprocess.run([sys.executable, "-B", TOOL, "--kv"], env=env, capture_output=True, timeout=60)      # missing required args: exit 2 = a fail beat
         self.assertEqual(p.returncode, 2)
-        lines = [json.loads(x) for x in open(beats, encoding="utf-8").read().splitlines()]
+        with open(beats, encoding="utf-8") as fh:
+            lines = [json.loads(x) for x in fh.read().splitlines()]
         self.assertEqual([(b["job"], b["result"]) for b in lines], [("byeye_tick", "fail")])
 
 
