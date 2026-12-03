@@ -343,7 +343,7 @@ def backfill_plan(rows):
         g = r.get("gh_state") if isinstance(r.get("gh_state"), dict) else {}
         at = _utc_seconds(g.get("merged_at"))
         why = ("the row pr %r is not an int" % (r["pr"],) if "pr" in r and not _int(r["pr"]) else "gh_state has no readable pr" if not _int(g.get("pr")) else "the row pr %s is not the gh_state pr %s" % (r.get("pr"), g["pr"]) if _int(r.get("pr")) and r["pr"] != g["pr"]
-               else "gh_state has no readable merged_at" if at is None else "gh_state has no merge_sha" if not _text(g.get("merge_sha")) else None)
+               else "gh_state has no readable merged_at" if at is None else "gh_state has no merge_sha" if not _text(g.get("merge_sha")) else "the merge_sha is not a full 40-hex sha" if not _sha40(g.get("merge_sha")) else None)
         if why:
             out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, why))
             continue

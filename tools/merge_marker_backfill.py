@@ -27,6 +27,9 @@ def main(argv=None, opener=None):
     except kv_ledger.NotChecked as e:
         print(str(e))
         return 2
+    except Exception as e:      # a raising KV read is one NOT CHECKED line, never a traceback (KeyboardInterrupt and SystemExit pass)
+        print("NOT CHECKED: the KV read failed: %s" % type(e).__name__)
+        return 2
     finally:
         kvl.close()
     print("\n".join(plan["lines"] + res["lines"] + bad))
