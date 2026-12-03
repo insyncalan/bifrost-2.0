@@ -1,9 +1,9 @@
 --- a/ledger_guard.py
 +++ b/ledger_guard.py
-@@ -116,6 +116,45 @@
-     bad = [n for n in ("Tests passed", "Scan") if st(n) != "success"]
-     if bad: return False, "done-check marker present but %s not success on PR %s (%s)" % (" and ".join(bad), pr, ", ".join("%s=%s" % (n, st(n)) for n in bad))
-     return True, who   # 26-11: on success the second value is the signer's name
+@@ -129,6 +129,45 @@
+     if not (ns in (7, 8) if nn == 1 else ns in (5, 6) if nn == 2 else ns in (5, 6, 7, 8)): return "no"
+     if nn is None or on is None: return "unknown"
+     return ("yes" if old["stage"] < 7 else "no") if on == 1 else ("yes" if old["stage"] < 5 else "no" if old["stage"] <= 6 else "unknown")
 +def rr_fold(s):
 +    """1892: the fold of a name text: NFKC, format characters (Cf) removed, trimmed, casefold. Same as engine/bifrost/read_record.py fold_text + casefold."""
 +    import unicodedata
