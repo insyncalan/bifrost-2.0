@@ -305,8 +305,8 @@ class Regress(Base):
         rc = build_progress_tick.main(["--results", p], reader=lambda: (rows, []), out=out.append)
         self.assertEqual(rc, 2)
         self.assertEqual(out, [
-            "ticket 10 movement count 2 last 1", "ticket 20 no movement count 1 last 1", "ticket 30 baseline count 1", "ticket 40 already done count 3",
-            "ticket 50 NOT CHECKED: the named-test results were not read", "ticket 60 NOT CHECKED: history is not a list of counts", "ticket 70 NOT CHECKED: no entry in the results file", "build-progress tickets=7 not_checked=3"])
+            "ticket 10 movement count 2 last 1", "ticket 20 no movement count 1 last 1", "ticket 20 NOT CHECKED: a stop needs `since`, the window start as whole seconds", "ticket 30 baseline count 1", "ticket 40 already done count 3",
+            "ticket 50 NOT CHECKED: the named-test results were not read", "ticket 60 NOT CHECKED: history is not a list of counts", "ticket 70 NOT CHECKED: no entry in the results file", "build-progress tickets=7 not_checked=4"])
         self.assertEqual(build_progress_tick.judge(cases["10"]), "movement count 2 last 1")
 
 
