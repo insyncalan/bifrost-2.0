@@ -129,7 +129,7 @@ def read_cut(path):
     except (OSError, ValueError):
         return None, "NOT CHECKED: the --cut file is not readable"
     skipped = isinstance(c, dict) and c.get("skipped") is True
-    if not isinstance(c, dict) or not (skipped or (isinstance(c.get("tag"), str) and re.fullmatch(r"v\d+\.\d+\.\d+", c["tag"]))):
+    if not isinstance(c, dict) or not (skipped or (isinstance(c.get("tag"), str) and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", c["tag"]))):
         return None, "NOT CHECKED: the --cut file has no tag vN.N.N and is not skipped"
     return c, None
 
