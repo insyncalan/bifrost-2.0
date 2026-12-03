@@ -14,12 +14,13 @@ from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import release_exec as rx  # noqa: E402
+from bifrost import live_gate, release_exec as rx  # noqa: E402
 
 CRON_MINUTE = 25      # after the release tick at minute 20
 MAX_SEND_BYTES = 64 * 1024 * 1024
 MAX_CUT_BYTES = 1024 * 1024
 ASSETS_TIMEOUT = 300
+DRY_DIR = "release-exec-dry"      # <STATE>/release-exec-dry/<ts>.json: one record per clean-ending dry run; the apply file goes live only with 3 clean ones (engine/bifrost/live_gate.py)
 
 
 class LogFailed(Exception):
@@ -208,6 +209,10 @@ def main(argv=None, reader=None, assets=None, out=print, now=None, writer=None):
         elif not os.path.isfile(os.path.join(sd, "release-exec.apply")):
             out("release-exec: apply file absent, dry")
         else:
+            kept = live_gate.count_clean_files(os.path.join(sd, DRY_DIR), int(time.time()) if now is None else now)
+            if kept < live_gate.NEED:
+                out("NOT CHECKED: release-exec live refused, %d of 3 clean dry runs kept" % kept)
+                return 2
             live = True
     try:
         lk = lock(sd)
@@ -221,6 +226,19 @@ def main(argv=None, reader=None, assets=None, out=print, now=None, writer=None):
         return _run(a, reader, assets, out, int(time.time()) if now is None else now, writer, live)
     finally:
         lk.close()
+
+
+def write_dry_record(sd, ts):
+    """ONE record per dry run that reached its end clean (exit 0, fail=0 not_checked=0 bad=0), atomic (temp file, then rename); a failed write leaves no record, so the gate stays closed"""
+    d = os.path.join(sd, DRY_DIR)
+    path = os.path.join(d, "%010d.json" % ts)
+    try:
+        os.makedirs(d, exist_ok=True)
+        with open(path + ".tmp", "w") as f:
+            json.dump({"when": ts, "exit": 0, "clean": True}, f, sort_keys=True)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
 
 
 def _run(a, reader, assets, out, ts, writer=None, live=False):
@@ -320,7 +338,10 @@ def _run(a, reader, assets, out, ts, writer=None, live=False):
         return 2
     out("release-exec run requests=%d steps=%d ok=%d fail=%d not_checked=%d held=%d bad=%d mode=%s" % (
         len(tags), steps[0], counts["ok"], counts["fail"], counts["not checked"], counts["held"], len(parsed["bad"]), "apply" if live else "dry"))
-    return 2 if counts["fail"] or counts["not checked"] or parsed["bad"] else 0
+    code = 2 if counts["fail"] or counts["not checked"] or parsed["bad"] else 0
+    if not live and code == 0:
+        write_dry_record(sd, ts)
+    return code
 
 
 def _delete(a, reader, assets, out, ts, writer):
