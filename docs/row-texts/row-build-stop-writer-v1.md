@@ -51,6 +51,7 @@ GUARDED: not checked (no CODEOWNERS read here). The builder changes only tools/,
 2. The stop reaches the board and the lead only through the queued BOARD_SET order and the sweep: no message is sent by this row (NEW-N11 owns the messages).
 3. The switch is a plain file a person makes; whether the lead wants a second guard (the 3 clean dry runs rule) is a ruling, NOT CHECKED; this row only keeps it off.
 4. Needs the results file of row NEW-N3a to be of use; with a hand-made file the tool still works.
+5. R2 ruling (coordinator, WO-M42342, 03-12 04:00): NO crontab line may carry the sqlite-ledger writers (`exit_tick --db ... --apply`, `event_writers --apply`) while they write the sqlite ledger: the one ledger is the KV (Alan 30-11). It becomes allowed only after the KV move of row NEW-N1a exists and the writer goes through it; until then this row ships the tool dry and its install doc prints no `--apply` line.
 
 ## Definition of done
 
