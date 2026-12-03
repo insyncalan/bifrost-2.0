@@ -3,6 +3,7 @@
 
     python3 tools/pickup_queue.py                  # dry (the default): prints the list and the summary line, writes nothing
     python3 tools/pickup_queue.py --write FILE     # also writes the list to FILE (one json list of ticket texts)
+    python3 tools/pickup_queue.py --plan-write FILE  # also writes the pickup plan {entries, shortfall} to FILE (row 2009, N6a)
 
 The list = the tickets of the KV rows that are ready to be picked, in the order the pickup uses. Ready = bifrost.kv_ledger.engine_view(row) says engine stage 1 (Ready for Build); there is no second rule here.
 Order = kv_pickup_plan.order: a ticket with a well-formed `stopped` field first (oldest stop first), then the others by ticket number. The KV holds no rank, so the number is the only order it can give.
@@ -10,6 +11,9 @@ The KV is only READ (the one call kvl.rows(), through kv_ledger.open_live; run w
 A key whose read failed (kvl.failed_lines()) is NOT CHECKED (ticket AP4): it is named in its own NOT CHECKED line and the run exits 2. The keys that read fine are still listed (printed). With --write and a failed key NOTHING is written: an existing queue file stays byte for byte, the good tickets are only printed. All keys failed: exit 2, nothing listed.
 
 Output: line 1 the json list, line 2  pickup-queue <ts Dubai> mode=<dry|write> ready=<n> listed=<n> written=<path|no>.
+--plan-write FILE (row 2009): the Build rows (engine stage 2, the same engine_view) are counted per lead of pickup_path.BUILD_LEADS by the row field LEAD_FIELD; plan_of makes {"entries": [], "shortfall": [[lead, have, short, why], ...]} (a lead below pickup_path.PER_LEAD_BUILD_TARGET; entries stay empty: picking is pickup_path --kv) and one json line is written to FILE, atomically, with the same file guards as --write. Third output line:
+  pickup-plan <ts Dubai> mode=write leads=<n> short=<n> written=<path>
+The plan is written even when no row is Ready (the empty queue is the shortfall case; the NOT CHECKED line and exit 2 still follow). With a failed key NO plan is written (the unreadable key may hold a Build row of any lead). Without --plan-write nothing changes. Nothing is sent: the file is what pickup_tick_run --plan reads.
 Errors (a line "NOT CHECKED: pickup_queue did not run (<reason>)", exit 2, nothing written, an existing file left byte for byte): the KV cannot be read or answers a wrong shape, no ready row (an empty queue file is refused by the tick), the target is not a plain file, the write fails.
 --write: a relative path is made absolute (os.path.abspath). The target is lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO, folder, device or dangling link is refused: it never hangs). The write is atomic: a temp file in the same folder
 (opened O_EXCL|O_NOFOLLOW), fsync, os.replace; the temp file is removed on failure. A write that fails is NOT CHECKED, never swallowed.
@@ -26,11 +30,16 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 import exit_tick  # noqa: E402  (the one copy of open_regular and safe_line)
 from exit_tick import safe_line  # noqa: E402
-from bifrost import kv_ledger, kv_pickup_plan  # noqa: E402
+from bifrost import kv_ledger, kv_pickup_plan, pickup, pickup_path  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 READY_STAGE = 1
 KV_USER = "pickup-queue"
+LEAD_FIELD = "owner"      # the KV row field that holds the lead of a Build ticket (kv_ledger row fields; builder_assign writes `builder`, never `owner`): one line to change
+BUILD_STAGE = 2
+BUILD_LEADS = pickup_path.BUILD_LEADS
+PER_LEAD_BUILD_TARGET = pickup_path.PER_LEAD_BUILD_TARGET
+NOT_READ = pickup.NC + ": the Build count of this lead was not read"      # the text of pickup.pickup_plan
 
 
 def live_reader():
@@ -95,6 +104,34 @@ def ready_tickets(rows):
     return kv_pickup_plan.order(ready, None, stopped), len(ready)
 
 
+def lead_counts(rows, leads=BUILD_LEADS, field=LEAD_FIELD):
+    """PURE. rows {ticket: KV row dict} -> {lead: number of rows in Build (engine stage 2) whose `field` is exactly that lead text}. A lead with no row has 0. A key that is not a plain number, a row that is not a dict, a stage outside the rules or an owner that is not text count for nobody."""
+    counts = {lead: 0 for lead in leads}
+    for t, r in rows.items():
+        if not (isinstance(t, str) and t.isascii() and t.isdigit() and isinstance(r, dict)):
+            continue
+        if kv_ledger.engine_view(r)[0] != BUILD_STAGE:
+            continue
+        who = r.get(field)
+        if isinstance(who, str) and who in counts:
+            counts[who] += 1
+    return counts
+
+
+def plan_of(counts, n_ready, leads=BUILD_LEADS, target=PER_LEAD_BUILD_TARGET):
+    """PURE. -> {"entries": [], "shortfall": [[lead, have, short, why], ...]} in lead order, one row per lead below the target. A count that is not a whole number (None, missing) is [lead, None, None, NOT_READ], never a shortfall of the whole target. A lead at or over the target has no row."""
+    why = "%d Ready ticket(s) wait for pickup" % n_ready if n_ready > 0 else "the queue is empty"
+    short = []
+    for lead in leads:
+        have = counts.get(lead) if isinstance(counts, dict) else None
+        need = pickup_path.shortfall(have, target)
+        if need is None:
+            short.append([lead, None, None, NOT_READ])
+        elif need > 0:
+            short.append([lead, have, need, why])
+    return {"entries": [], "shortfall": short}
+
+
 def fail(out, reason):
     out("NOT CHECKED: pickup_queue did not run (%s)" % safe_line(reason))
     return 2
@@ -103,22 +140,26 @@ def fail(out, reason):
 def main(argv=None, reader=None, now=None, out=print):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--write", metavar="FILE", help="write the list to FILE (default: dry, nothing is written)")
+    ap.add_argument("--plan-write", metavar="FILE", help="write the pickup plan {entries, shortfall} to FILE")
     try:
         a = ap.parse_args(argv)
     except SystemExit:
         return 2
     target = os.path.abspath(a.write) if a.write else None
-    try:
-        if target:
-            check_target(target)
-    except OSError as e:
-        return fail(out, "target %s not usable: %s" % (target, type(e).__name__))
+    plan_target = os.path.abspath(a.plan_write) if a.plan_write else None
+    for t in (target, plan_target):
+        try:
+            if t:
+                check_target(t)
+        except OSError as e:
+            return fail(out, "target %s not usable: %s" % (t, type(e).__name__))
     try:
         got = (reader or live_reader)()
         if not (isinstance(got, (tuple, list)) and len(got) == 2 and isinstance(got[0], dict) and isinstance(got[1], list)):
             return fail(out, "KV answered a wrong shape")
         rows, notes = got
         tickets, n_ready = ready_tickets(rows)
+        plan = plan_of(lead_counts(rows), n_ready) if plan_target else None
     except kv_ledger.NotChecked as e:
         out(safe_line(str(e)[:300]))
         return 2
@@ -126,10 +167,19 @@ def main(argv=None, reader=None, now=None, out=print):
         return fail(out, "KV not read: %s" % type(e).__name__)
     for n in notes:
         out(safe_line(n)[:300])
+    ts = (now or datetime.datetime.now(DUBAI)).strftime("%Y-%m-%d %H:%M")
+    plan_line = None
+    if plan_target and not notes:      # a failed key may hold a Build row of any lead: no lead count is trusted
+        try:
+            write_list(plan_target, json.dumps(plan) + "\n")
+        except OSError as e:
+            return fail(out, "file %s not written: %s" % (plan_target, type(e).__name__))
+        plan_line = "pickup-plan %s mode=write leads=%d short=%d written=%s" % (ts, len(BUILD_LEADS), len(plan["shortfall"]), safe_line(plan_target))
     if not tickets:
+        if plan_line:
+            out(plan_line)
         return fail(out, "no ready row in the KV")
     text = json.dumps(tickets)
-    ts = (now or datetime.datetime.now(DUBAI)).strftime("%Y-%m-%d %H:%M")
     if target and not notes:
         try:
             write_list(target, text + "\n")
@@ -137,6 +187,8 @@ def main(argv=None, reader=None, now=None, out=print):
             return fail(out, "file %s not written: %s" % (target, type(e).__name__))
     out(text)
     out("pickup-queue %s mode=%s ready=%d listed=%d written=%s" % (ts, "write" if target else "dry", n_ready, len(tickets), safe_line(target) if target and not notes else "no"))
+    if plan_line:
+        out(plan_line)
     return 2 if notes else 0
 
 

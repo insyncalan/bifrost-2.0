@@ -13,6 +13,17 @@
 
 A failed check gives the builder ONE job of kind `exit_check_failed`. A fail with no builder named still gives the BUILD_EXIT_CHECKED event, no job, and the ticket is listed NOT CHECKED ("no builder named"). Exit 0 = ok or nothing to do, 2 = anything NOT CHECKED, REFUSED or a bad argument.
 
+## The writer and the dry default
+
+The writer is named: `tools/exit_tick.py --runlog FEED_RUN_LOG --db LEDGER` (row 1968; `--db` alone is a usage error, exit 2, and `--apply` also needs `--done`). `ledger_writer` writes the BUILD_EXIT_CHECKED event through `ledger.submit` and the builder job through `outbox_job_writer` (ONE ledger outbox row per ticket and head, nothing sent, never wo.py). An `--apply` run that names it (`--runlog FEED_RUN_LOG --db LEDGER`, plus `--done`) prints `exit_tick writer=ledger-event+outbox-job` before the summary; a dry run prints only the summary line.
+
+Dry is still the default. With no writer named (no `--db`, none injected) `--apply` writes nothing and exits 2 with
+`REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named`.
+
+The wrapper `exit_tick_run.py` passes no `--db` and no `--runlog` unless you give the mode flags (see Three modes below), and the line it builds never carries `--apply`, so a wrapper `--apply` is still REFUSED, exit 2.
+
+The delivery of the job to the lead is NOT CHECKED: no sender is read here.
+
 ## Three modes
 
 | Mode | Wrapper flags | Command the wrapper builds | Writer |
