@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Row 1933: the caller of digest_send.send_digest. It reads the KV read only, builds the pickup plan as tools/reentry_tick.py does (reentry_tick.plan, no second copy of its rules), runs the entry check of
-each queue ticket that the plan skipped for its facts, and sends the digest lines (the approved words of rows 1803 and 1804, unchanged): 'ENTRY BLOCKED <ticket>: <fact> not checked or failed' and '<lead>: n of m in Build, short by k (why)'.
+each queue ticket that is Ready in the KV and has facts, and sends the digest lines (the approved words of rows 1803 and 1804, unchanged): 'ENTRY BLOCKED <ticket>: <fact> not checked or failed' and '<lead>: n of m in Build, short by k (why)'.
 
   python3 tools/digest_tick.py [--queue q.json] [--facts f.json] --lead Stark [--have 7] [--limit 10] [--deadline TEXT] [--send] [--state-dir DIR]
 
@@ -22,7 +22,6 @@ from bifrost import digest_send, entry_check, kv_ledger, notifier  # noqa: E402
 import reentry_tick  # noqa: E402
 
 WO = os.path.expanduser("~/wo/pipeline/wo.py")
-NOT_READY = ("not in Ready for Build", "not checked")
 
 
 def wo_sender(to, text, key):
@@ -34,32 +33,42 @@ def wo_sender(to, text, key):
         raise RuntimeError("send returned %s" % r.returncode)
 
 
-def entries_of(out, facts):
-    """PURE. [(ticket, entry_check result)] of the plan's skipped tickets that are Ready in the KV, have facts, and fail their entry check."""
+def entries_of(rows, queue, facts):
+    """PURE. [(ticket, entry_check result)] of the queue tickets that are Ready for Build in the KV (engine stage 1), have facts, and fail their entry check, whether or not the lead has a free slot.
+    A ticket the KV does not hold, holds at another stage or cannot be staged is not checked here (reentry_tick.plan lists it as not checked)."""
     got = []
-    for s in out["skipped"]:
-        t, f = s["ticket"], facts.get(s["ticket"]) if isinstance(facts, dict) else None
-        if not isinstance(f, dict) or str(s["why"][0]).startswith(NOT_READY):
-            continue
-        r = entry_check.entry_check(dict(f))
-        if r["result"] == "fail":
-            got.append((t, r))
+    for t in queue:
+        f = facts.get(t) if isinstance(facts, dict) else None
+        try:
+            ready = t in rows and kv_ledger.row_engine_stage(rows[t], t)[0] == 1
+        except kv_ledger.NotChecked:
+            ready = False
+        if ready and isinstance(f, dict):
+            r = entry_check.entry_check(dict(f))
+            if r["result"] == "fail":
+                got.append((t, r))
     return got
+
+
+def pickup_plan_of(plan):
+    """PURE. The reentry_tick plan as the dict pickup.digest_lines reads: {"entries": [(lead, ticket)], "shortfall": [(lead, have, short, why)]}."""
+    return {"entries": [(e["lead"], e["ticket"]) for e in plan["enter"]], "shortfall": [(x["lead"], x["have"], x["short"], x["why"]) for x in plan["shortfall"]]}
 
 
 def run(kvl, queue, facts, lead, have, limit, deadline, send, con, sender, now, out=print):
     """-> (exit code, [NOT CHECKED lines]). One read of the KV; the messages are printed; with send each goes through digest_send.send_digest."""
-    plan = reentry_tick.plan(kvl.rows(), queue, facts, lead, have, limit, reentry_tick.kv_failed(kvl))
-    nc = list(plan["not_checked"])
+    rows = kvl.rows()
+    got = reentry_tick.plan(rows, queue, facts, lead, have, limit, reentry_tick.kv_failed(kvl))
+    nc, plan, ents = list(got["not_checked"]), pickup_plan_of(got), entries_of(rows, got["queue"], facts)
     lines = []
-    for t, r in entries_of(plan, facts):
+    for t, r in ents:
         lines += digest_send.lines_of(entry=(t, r))
     lines += digest_send.lines_of(plan=plan)
     if not send:
         for line in lines:
             out(line if deadline is None or not str(deadline).strip() else notifier._text(digest_send.TICKET, line, deadline))
         return (2 if nc else 0), nc
-    res = [digest_send.send_digest(deadline, now, entry=(t, r), con=con, sender=sender, dry=False) for t, r in entries_of(plan, facts)]
+    res = [digest_send.send_digest(deadline, now, entry=(t, r), con=con, sender=sender, dry=False) for t, r in ents]
     res.append(digest_send.send_digest(deadline, now, plan=plan, con=con, sender=sender, dry=False))
     for r in res:
         for m, s in zip(r["messages"], r["sent"]):

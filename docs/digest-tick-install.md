@@ -1,6 +1,6 @@
 # Digest tick: command and operation (row 1933)
 
-`tools/digest_tick.py` is the caller of `digest_send.send_digest`. It reads the KV read only, builds the pickup plan with `reentry_tick.plan`, runs the entry check of each queued ticket that the plan skipped for its facts, and prints or sends the digest lines. The words are the approved lines of rows 1803 and 1804 (`entry_check.digest_lines`, `pickup.digest_lines`); the tool adds none.
+`tools/digest_tick.py` is the caller of `digest_send.send_digest`. It reads the KV read only, builds the pickup plan with `reentry_tick.plan`, runs the entry check of each queued ticket that is Ready for Build in the KV and has facts (whether or not the lead has a free slot), and prints or sends the digest lines. The words are the approved lines of rows 1803 and 1804 (`entry_check.digest_lines`, `pickup.digest_lines`); the tool adds none.
 
 ## The command
 
