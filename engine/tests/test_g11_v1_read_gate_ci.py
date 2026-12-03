@@ -401,13 +401,14 @@ class Workflow(unittest.TestCase):
         stripped = t.replace(blocks[0], plain[0]).replace(blocks[1], plain[1])
         self.assertEqual(t.count(blocks[0]), 1)
         self.assertEqual(t.count(blocks[1]), 1)
+        stripped = stripped.replace("    if: github.event.pull_request.draft == false || startsWith(github.head_ref, 'mergify/merge-queue/')\n", "").replace("  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n", "  pull_request:\n  push:\n    branches: [main]\n")  # row 2081 (WO-GRANT-2081b): the draft guard and the trigger block, taken out before the compare
         self.assertNotRegex(stripped, r"(?m)^\s+if:")                 # no other if: (no engine if:, no scan if:)
         self.assertRegex(top, r"(?m)^  pull_request:")
-        self.assertRegex(top, r"(?m)^  push:\s*$")
+        self.assertRegex(top, r"(?m)^    types: \[opened, synchronize, reopened, ready_for_review\]$")   # row 2081 (WO-GRANT-2081b): the push trigger is dropped on purpose
         for jid in ("engine", "scan"):
             self.assertTrue(_job(t, jid), jid)
         # the Scan job is the one of main: no if:, same checkout and same command
-        scan = _job(t, "scan")
+        scan = _job(t, "scan").replace("    if: github.event.pull_request.draft == false || startsWith(github.head_ref, 'mergify/merge-queue/')\n", "")                  # row 2081 (WO-GRANT-2081b): the draft guard line is the only if: allowed
         self.assertNotRegex(scan, r"(?m)^\s+if:")
         self.assertIn("python3 tools/ci_scan.py --repo . --base \"$BASE\" --head \"$HEAD_SHA\"", scan)
         # byte for byte equal to origin/main when this clone can see it (a clone without origin/main is checked by the static pins above)
