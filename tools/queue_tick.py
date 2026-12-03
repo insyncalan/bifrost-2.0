@@ -22,6 +22,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import gh_facts, kv_ledger, live_gates, qa_reads, queue_label, read_record  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import exit_tick  # noqa: E402      # the one open_regular + _load: a FIFO input file is refused, never opened
 
 NAME = "queue-tick"
 REQUESTER = "queue_tick"
@@ -60,6 +62,11 @@ def reads_of(row):
         return None, read_record.NC + "the read_record has no 8-character sha8"
     if verdict not in read_record.VERDICTS:
         return None, read_record.REF + "verdict %r is not APPROVE or CHANGES" % (verdict,)
+    if "head" not in rr:
+        return None, read_record.NC + "the read_record has no head (old shape)"
+    head = rr["head"]
+    if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head) and head.startswith(sha8)):
+        return None, read_record.REF + "the read_record head %r is not a 40-hex head starting with its sha8 %s" % (head, sha8)
     by = read_record.clean_name(rr.get("by"))
     if by is None:
         return None, read_record.NC + "the read_record has no plain reader login"
@@ -71,7 +78,7 @@ def reads_of(row):
     at = read_record.at_value(rr.get("at"))
     if at is None:
         return None, read_record.NC + "the read_record has no readable at"
-    return [{"sha8": sha8, "verdict": verdict, "reader": by, "id": "rr:%s:%s" % (sha8, int(at)), "ts": int(at)}], None
+    return [{"sha8": sha8, "head": head, "verdict": verdict, "reader": by, "id": "rr:%s:%s" % (sha8, int(at)), "ts": int(at)}], None
 
 
 def load_done(state):
@@ -82,7 +89,7 @@ def load_done(state):
     if not p.exists():
         return set()
     try:
-        v = json.loads(p.read_text())
+        v = exit_tick._load(p)
     except (OSError, ValueError) as e:
         raise ValueError("the done file cannot be read: %s" % type(e).__name__)
     if not isinstance(v, list) or not all(isinstance(k, str) for k in v):
@@ -255,10 +262,10 @@ def _read_line(body):
     return read_record.parse_read_line(_SHA_UP.sub(lambda m: m.group(1) + m.group(2).lower(), first) + sep + rest)
 
 
-_SHA_UP = re.compile(r"^(READ \d+ )([0-9A-Fa-f]{8})(?= )")
+_SHA_UP = re.compile(r"^(READ [0-9]+ )([0-9A-Fa-f]{8})(?= )")
 
 
-_READ_NOHEAD = re.compile(r"^READ (\d+) CHANGES(?:[ \t]+([^\n]*))?$")      # sibling of read_record.READ for a CHANGES line that names NO head (no 8-hex token after the PR number); verb CHANGES only, an APPROVE without a head never counts
+_READ_NOHEAD = re.compile(r"^READ ([0-9]+) CHANGES(?:[ \t]+([^\n]*))?$")      # sibling of read_record.READ for a CHANGES line that names NO head (no 8-hex token after the PR number); verb CHANGES only, an APPROVE without a head never counts
 
 
 def _no_head_changes(body):

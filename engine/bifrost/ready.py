@@ -5,6 +5,8 @@ Failing items go to a ticket comment, never into the body."""
 import hashlib
 import re
 
+from .safe_line import Capped
+
 SIZES = ("S", "M", "L")
 RISKS = ("visible UI", "data", "security", "none")
 MIN_CASES, MAX_CASES = 5, 10
@@ -12,7 +14,7 @@ NO_SPLIT = ("", "n/a", "na", "none", "-", "one piece")
 HEAD = re.compile(r"^#{1,6}\s")
 FIELD = re.compile(r"^\s*(?:[-*]\s*)?[*_]*(size|split|risk)[*_]*\s*:\s*[*_]*\s*(.*?)\s*$", re.I)
 PART = re.compile(r"^\s*(?:#{1,6}\s*|\*\*\s*)part\b", re.I)
-CASE = re.compile(r"^\s*\d+[.)]\s+(.*\S)\s*$")
+CASE = Capped(r"^\s*\d+[.)]\s+(.*\S)\s*$")
 HOLD_TEXT = "HOLD_TEXT"
 HOLD_WORDS = re.compile(r"\b(?:on\s+hold|hold\s+until|blocked\s+until|no\s+build)\b", re.I)
 NAMED = re.compile(r"\|\s*test\s*:\s*[\w./:#\[\]-]+\s*$", re.I)

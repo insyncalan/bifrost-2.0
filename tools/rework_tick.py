@@ -284,12 +284,19 @@ def run_kv(kvl, prs, now=None, apply=False, outbox=None, controls=None):
     return rep
 
 
+def _open_regular(path):
+    """open a text file only if it is a regular file (a FIFO would block the open forever; a symlink is refused): the repo helper exit_tick.open_regular. Raises OSError."""
+    import exit_tick
+    return open(exit_tick.open_regular(path, os.O_RDONLY))
+
+
 def main_kv(a):
     if a.apply and not a.outbox:
         print(NO_OUTBOX_KV, file=sys.stderr)
         return 2
     try:
-        prs = json.loads(Path(a.prs).read_text())
+        with _open_regular(a.prs) as f:
+            prs = json.load(f)
     except (OSError, ValueError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
@@ -324,7 +331,8 @@ def main(argv=None):
     if not a.db:
         ap.error("--db is required (or --kv)")
     try:
-        prs = json.loads(Path(a.prs).read_text())
+        with _open_regular(a.prs) as f:
+            prs = json.load(f)
         out = run(a.db, prs, apply=a.apply)
     except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict, rework_driver.DriverError) as e:
         print("not checked: %s" % e, file=sys.stderr)

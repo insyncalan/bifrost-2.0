@@ -23,7 +23,7 @@ from bifrost import ledger, merge_path, qa_order
 NC = "not checked"
 DriverError = qa_order.DriverError
 QUEUE_LABEL = "queue"
-_TITLE = re.compile(r"Row (\d+):")
+_TITLE = re.compile(r"Row ([0-9]+):")
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
 QUEUED_BY = ("Engine", "merge-driver")
 MERGIFY = ("Mergify", "mergify[bot]")

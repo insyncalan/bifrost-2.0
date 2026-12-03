@@ -89,9 +89,15 @@ def open_ledger(path):
         return None
 
 
+def _open_regular(path):
+    """open a text file only if it is a regular file (a FIFO would block the open forever; a symlink is refused): the repo helper exit_tick.open_regular. Raises OSError."""
+    import exit_tick
+    return open(exit_tick.open_regular(path, os.O_RDONLY))
+
+
 def load_json(path, default=None):
     try:
-        with open(path) as f:
+        with _open_regular(path) as f:
             return json.load(f)
     except (OSError, ValueError):
         return default
@@ -107,7 +113,7 @@ def history(state_dir, day):
     """The day results in the state dir before `day`, in date order."""
     out = []
     try:
-        names = sorted(n for n in os.listdir(state_dir) if n.endswith(".json") and n[:-5] < day and n[:4].isdigit())
+        names = sorted(n for n in os.listdir(state_dir) if n.endswith(".json") and n[:-5] < day and n[:4].isascii() and n[:4].isdigit())
     except OSError:
         return out
     for n in names:

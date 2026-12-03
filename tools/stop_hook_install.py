@@ -11,6 +11,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import exit_tick  # noqa: E402      # the one open_regular + _load: a FIFO settings file is refused, never opened
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = "stop_hook_pre_ci.py"
 
@@ -94,8 +97,7 @@ def main(argv, stdout=sys.stdout, stderr=sys.stderr):
     try:
         timeout = int(a["--timeout"])
         if existed:
-            with open(path, encoding="utf-8") as fh:
-                cur = json.load(fh)
+            cur = exit_tick._load(path)
         elif create:
             cur = {}
         else:

@@ -1,0 +1,18 @@
+Row 2076 (V6): STAGE_NAMES_KV of ledger.py by the row's stage_numbering (STAGE_NAMES_KV_BY, kv_stage_name(row, s)); STAGE_NAMES_KV stays the old numbering. Layered AFTER ledger_kv_fields.patch. Install on the tower is the tower lead's step. By hand: patch ledger.py < this file.
+--- a/ledger.py
++++ b/ledger.py
+@@ -17,7 +17,13 @@
+ URL = os.environ.get("NATS_URL", "nats://100.65.54.105:4222"); NAMES = ["Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"]
+ STAGE0 = "Ticket review"   # stage 0 (22-11): below Not started; NAMES stays 1-based (NAMES[stage-1]) for old readers, use nm(stage) for any stage 0..8
+ def nm(s): return STAGE0 if s == 0 else NAMES[s - 1]
+-STAGE_NAMES_KV = {0: "Ticket review", 1: "Not started", 2: "Building", 3: "PR open", 4: "In reads", 5: "Reads passed", 6: "Merge ready", 7: "Merged", 8: "Released"}
++STAGE_NAMES_KV_BY = {1: {0: "Ticket review", 1: "Not started", 2: "Building", 3: "PR open", 4: "In reads", 5: "Reads passed", 6: "Merge ready", 7: "Merged", 8: "Released"}, 2: {0: "Ticket review", 1: "Not started", 2: "Building", 3: "QA", 4: "Ready to Merge/Rework", 5: "Merged", 6: "Released"}}   # row 2076: KV stage names by stage_numbering (1 = old numbers: 7 Merged, 8 Released; 2 = new: 5 Merged, 6 Released)
++STAGE_NAMES_KV = STAGE_NAMES_KV_BY[1]   # the old name stays the old numbering
++def kv_stage_name(row, s):
++    """Row 2076: KV name of stage s on a ledger row by its stage_numbering (absent or 1 = old numbers, 2 = new numbers). None = NOT CHECKED: not a dict, any other numbering, or a stage outside that numbering (7 and 8 on a numbering-2 row read as old and are refused); never a wrong name."""
++    if not isinstance(row, dict) or isinstance(s, bool) or not isinstance(s, int): return None
++    n = row.get("stage_numbering", 1)
++    return STAGE_NAMES_KV_BY[n].get(s) if isinstance(n, int) and not isinstance(n, bool) and n in STAGE_NAMES_KV_BY else None
+ def engine_view(row):
+     """(engine stage, provisional) of a row dict (read only, no write path): 0,1,2 -> 0,1,2; 7 -> 5; 8 -> 6; 3/4/5 with sub_state qa or none -> 3; 6 or sub_state ready_to_merge -> 4; sub_state rework -> 4. provisional = stage 3..6 with no sub_state. A pair outside these rules -> (None, False)."""
+     s = row.get("stage") if isinstance(row, dict) else None; sub = row.get("sub_state") if isinstance(row, dict) else None

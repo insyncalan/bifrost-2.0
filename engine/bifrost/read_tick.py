@@ -4,6 +4,7 @@ LIMIT: the shared account posts every comment, so the commenter proves nothing; 
 LIMIT: the Merged gate (KV 7) counts a read_record only when by == commenter (ruling 17:58, not loosened): with the shared account a record this tick writes (commenter = the shared login, by = the named reader) is NOT counted by that gate.
 qa_reads_of maps the KV read_record to the `reads` list of the QA facts (qa_reads.drive_reads).
 Stage numbering caveat: kv_stage_of as stored under either numbering; 2 to 6 like the collector, ruling Jarvis 16:52."""
+import re
 from . import gh_facts, kv_ledger, live_gates, read_record
 
 NC = read_record.NC
@@ -69,6 +70,9 @@ Named-reader rule (ruling 17:53): a READ comment whose NAMED reader (the name af
     for c in reads:
         body = c.get("body") if isinstance(c, dict) else None
         p = read_record.parse_read_line(body)
+        if p is None and read_record.headless_nonascii_changes(body) == str(pr):
+            notes_x.append("%s: NOT CHECKED: not a READ line" % t)      # a CHANGES line with a non-ASCII number and no head blocks nothing here, but is never passed silently (the wording of tools/read_record_write.py)
+            continue
         if p is None:
             t_ = live_gates.parse_retraction(body)      # same retraction rule as the read gate (live_gates._read)
             if t_ is not None and t_["pr"] == str(pr) and t_["sha8"] == head8:
@@ -145,6 +149,9 @@ def qa_reads_of(row):
         return []
     sha8, v, by = rr.get("sha8"), rr.get("verdict"), rr.get("by")
     at = read_record.at_value(rr.get("at"))
+    head = rr.get("head")
+    if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head) or not isinstance(sha8, str) or not head.startswith(sha8):
+        return []      # row 2049: no usable full head (old shape) = no QA read
     if not isinstance(sha8, str) or not sha8 or v not in read_record.VERDICTS or not isinstance(by, str) or not by.strip() or at is None or int(at) <= 0:
         return []
-    return [{"sha8": sha8, "verdict": v, "reader": by, "id": "rr:%s:%d" % (sha8, int(at)), "ts": int(at)}]
+    return [{"sha8": sha8, "head": head, "verdict": v, "reader": by, "id": "rr:%s:%d" % (sha8, int(at)), "ts": int(at)}]

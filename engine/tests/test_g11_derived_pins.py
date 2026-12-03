@@ -10,9 +10,6 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import derived_pins as dp  # noqa: E402
 
-# SNAPSHOT of the literals on main when this row was built: a snapshot test, not a rule. The value moves with the code (that is the point).
-SNAPSHOT_JOBS = 32
-SNAPSHOT_ENGINE_WRITERS = 14
 
 
 def src(rel):
@@ -35,7 +32,7 @@ class Jobs(unittest.TestCase):
     def test_jobs_count_follows_the_code(self):
         self.assertEqual(dp.jobs_count(), len(dp.jobs_keys()))
         self.assertGreater(dp.jobs_count(), 0)
-        self.assertEqual(dp.jobs_count(), SNAPSHOT_JOBS)      # snapshot: re-base this number when a PR adds a job
+        self.assertEqual(dp.jobs_count(), int(live("bifrost.heartbeat", "len(m.JOBS)")))      # the runtime value, no literal
 
     def test_adding_a_key_moves_the_count_by_one(self):
         text = src("engine/bifrost/heartbeat.py")
@@ -43,8 +40,9 @@ class Jobs(unittest.TestCase):
         self.assertNotEqual(fake, text)
         self.assertEqual(dp.jobs_count(fake), dp.jobs_count() + 1)
         self.assertIn("zz_fake_job", dp.jobs_keys(fake))
-        old_pin = lambda n: n == SNAPSHOT_JOBS          # the old literal-style pin
-        self.assertTrue(old_pin(dp.jobs_count()))
+        before = dp.jobs_count()
+        old_pin = lambda n: n == before          # the old literal-style pin: a number written down before the add
+        self.assertTrue(old_pin(before))
         self.assertFalse(old_pin(dp.jobs_count(fake)))   # the trap: the literal breaks, the helper follows
 
     def test_jobs_helper_errors_clearly(self):
@@ -61,13 +59,13 @@ class Jobs(unittest.TestCase):
 class Writers(unittest.TestCase):
     def test_writer_count_follows_the_code(self):
         self.assertGreater(dp.engine_writer_count(), 0)
-        self.assertEqual(dp.engine_writer_count(), SNAPSHOT_ENGINE_WRITERS)      # snapshot
+        self.assertEqual(dp.engine_writer_count(), int(live("bifrost.feed", "len(m.ENGINE_WRITERS)")))      # the runtime value, no literal
 
     def test_writer_count_moves_with_a_copy_and_errors_clearly(self):
         text = src("engine/bifrost/feed.py")
         fake = text.replace("ENGINE_WRITERS = {\n", 'ENGINE_WRITERS = {\n    "ZZ_FAKE": "x.py",\n', 1)
         self.assertNotEqual(fake, text)
-        self.assertEqual(dp.engine_writer_count(fake), SNAPSHOT_ENGINE_WRITERS + 1)
+        self.assertEqual(dp.engine_writer_count(fake), dp.engine_writer_count() + 1)
         with self.assertRaises(dp.PinSourceError):
             dp.engine_writer_count("Y = 1\n")
         with self.assertRaises(dp.PinSourceError):
@@ -105,7 +103,8 @@ class Source(unittest.TestCase):
 class Shas(unittest.TestCase):
     def test_frozen_sha_reads_one_file(self):
         self.assertEqual(dp.frozen_sha("engine/bifrost/pickup.py"), "5259348cebca9cd67622f9e16d052a7d10310fcd2481b11ac718cf4e2443ff83")
-        self.assertEqual(len(dp.frozen_shas()), 6)
+        self.assertTrue(all(len(v) == 64 for v in dp.frozen_shas().values()))
+        self.assertGreater(len(dp.frozen_shas()), 0)
 
     def test_every_entry_matches_the_file(self):
         bad = [rel for rel, sha in dp.frozen_shas().items() if dp.file_sha256(os.path.join(dp.ROOT, rel)) != sha]

@@ -23,7 +23,7 @@
 +    nc = await nats.connect(os.environ.get("NATS_URL", "nats://100.65.54.105:4222"), connect_timeout=5, max_reconnect_attempts=2, user=u, password=w)
 +    return nc, await nc.jetstream().key_value("ITEMS")
 +async def _kv_keys(b):
-+    try: return [k for k in await b.keys() if str(k).isdigit()]   # non-item keys (_keeper_prs ...) are left out
++    try: return [k for k in await b.keys() if str(k).isascii() and str(k).isdigit()]   # non-item keys (_keeper_prs ...) are left out
 +    except Exception as e:
 +        if type(e).__name__ in ("NoKeysError", "KeyNotFound"): return []
 +        raise
@@ -48,7 +48,7 @@
 +    """{ticket: row} from {key: value bytes} (pure): non-item keys (_keeper_prs ...) and rows without a known stage are left out."""
 +    out = {}
 +    for k, v in raw.items():
-+        if not str(k).isdigit(): continue
++        if not (str(k).isascii() and str(k).isdigit()): continue
 +        r = json.loads(v)
 +        if isinstance(r, dict) and isinstance(r.get("stage"), int) and r["stage"] in KV_MAP: out[str(k)] = r
 +    return out
