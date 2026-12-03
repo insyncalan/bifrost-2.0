@@ -94,9 +94,9 @@ class Report(Base):
         rc, out = self.go()
         self.assertEqual(rc, 0)
         lines = [x for x in out if x.startswith("shadow-report ")]
-        self.assertEqual(len(lines), 10, out)
+        self.assertEqual(len(lines), 15, out)
         self.assertEqual([x.split()[1] for x in lines[:9]], TICKS)
-        self.assertTrue(lines[9].startswith("shadow-report ticks=9 ready="))
+        self.assertTrue(lines[14].startswith("shadow-report ticks=14 ready="))
         rc, out = self.go("--tick", "cut", "--tick", "sweep-tick")
         self.assertEqual([x.split()[1] for x in out if x.startswith("shadow-report ") and "ticks=" not in x], ["cut", "sweep-tick"])
         self.assertIn("shadow-report ticks=2 ", out[-1])
@@ -326,7 +326,7 @@ class Exit(Base):
         self.assertEqual(self.go()[0], 0)
         r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "shadow_report.py"), "--state-dir", self.sd], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(len([x for x in r.stdout.split("\n") if x.startswith("shadow-report ")]), 10)
+        self.assertEqual(len([x for x in r.stdout.split("\n") if x.startswith("shadow-report ")]), 15)
         r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "shadow_report.py"), "--state-dir", self.sd, "--tick", "x"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
 
