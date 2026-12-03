@@ -4,7 +4,9 @@ import os
 import sys
 import weakref
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tower-ref"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard_numbering2  # noqa: E402
+guard_numbering2.use()   # tower-ref + the two guard patches (row 1878 step 6b)
 import ledger_guard  # noqa: E402
 from bifrost import kv_ledger  # noqa: E402
 
