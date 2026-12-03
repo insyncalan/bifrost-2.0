@@ -62,6 +62,40 @@ class Plan(unittest.TestCase):
         bad = fk.kvl({"1": merged(at="not a time")})
         self.assertEqual((len(me.backfill_plan(bad.rows())["not_checked"]), me.backfill_plan(bad.rows())["missing"]), (1, []))
 
+    def test_f1_an_overflowing_merged_at_is_not_checked_not_a_traceback(self):
+        for bad in ("9999-12-31T23:59:59-12:00", "0001-01-01T00:00:00+05:00"):
+            k = fk.kvl({"1": merged(at=bad), "2": merged(row=2)})
+            plan = me.backfill_plan(k.rows())
+            self.assertEqual(([m["ticket"] for m in plan["missing"]], len(plan["not_checked"])), (["2"], 1), bad)
+            rc, lines = run(k)
+            self.assertEqual((rc, len([x for x in lines if x.startswith("NOT CHECKED: ticket 1")])), (2, 1), bad)
+
+    def test_f2_a_row_pr_that_is_not_an_int_is_not_checked(self):
+        for bad in ("7", 7.0, True, None):
+            k = fk.kvl({"1": merged(pr=7)})
+            k.bucket.d["1"] = (json.dumps(dict(k.bucket.row("1"), pr=bad)).encode(), 1)
+            plan = me.backfill_plan(k.rows())
+            self.assertEqual((plan["missing"], len(plan["not_checked"])), ([], 1), repr(bad))
+
+    def test_f3_a_merged_range_row_the_engine_cannot_read_is_not_checked_but_a_plain_row_is_silent(self):
+        loud = {"1": merged(stage_numbering=3), "2": merged(stage_numbering="x"), "3": dict(merged(), sub_state="bogus"), "4": dict(merged(stage=5), stage_numbering=2, sub_state="bogus")}
+        k = fk.kvl(loud)
+        plan = me.backfill_plan(k.rows())
+        self.assertEqual((plan["missing"], len(plan["not_checked"])), ([], 4))
+        self.assertTrue(all(x.startswith("NOT CHECKED: ticket ") and "ticket %s" % t in x for t, x in zip("1234", plan["not_checked"])))
+        quiet = fk.kvl({"1": krow(stage=3, sub="bogus"), "2": krow(stage=99, sub=None), "3": "text"})
+        self.assertEqual(me.backfill_plan(quiet.rows())["not_checked"], [])
+        rc, lines = run(fk.kvl(loud))
+        self.assertEqual(rc, 2)
+
+    def test_f4_an_unreadable_merge_event_marker_is_not_checked_and_never_overwritten(self):
+        for bad in ("junk", {}, {"pr": "7", "merged_at": AT, "sha": SHA}, None):
+            k = fk.kvl({"1": dict(merged(), merge_event=bad)})
+            plan = me.backfill_plan(k.rows())
+            self.assertEqual((plan["missing"], plan["not_checked"]), ([], ["NOT CHECKED: ticket 1: merge_event marker present but unreadable"]), repr(bad))
+            rc, lines = run(k, ("--apply",))
+            self.assertEqual((rc, k.bucket.updates), (2, []), repr(bad))
+
 
 class Apply(unittest.TestCase):
     def apply(self, k, rows=None):
@@ -111,6 +145,22 @@ class Apply(unittest.TestCase):
         self.assertEqual((plan["missing"], res["written"], k.bucket.rev, len(k.bucket.updates)), ([], [], rev, 2))
         rc, lines = run(k, ("--apply",))
         self.assertEqual((rc, k.bucket.rev), (0, rev))
+
+    def test_f7_a_row_read_that_is_not_checked_is_listed_and_exits_2_not_changed(self):
+        k = fk.kvl({"1": merged(), "2": merged(row=2)})
+        plan = me.backfill_plan(k.rows())
+        real = k.get
+
+        def get(t):
+            if t == "1":
+                raise kv_ledger.NotChecked("ticket 1: stage unreadable")
+            return real(t)
+        k.get = get
+        res = me.backfill_apply(k, plan)
+        self.assertEqual((res["written"], res["changed"], res.get("not_checked")), (["2"], [], ["1"]))
+        self.assertTrue(any(x == "NOT CHECKED: ticket 1: ticket 1: stage unreadable" or x.startswith("NOT CHECKED: ticket 1:") for x in res["lines"]))
+        rc, lines = run(k, ("--apply",))
+        self.assertEqual(rc, 2)
 
 
 if __name__ == "__main__":
