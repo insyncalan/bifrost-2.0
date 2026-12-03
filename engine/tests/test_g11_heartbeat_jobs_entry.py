@@ -11,8 +11,7 @@ from bifrost import heartbeat, heartbeat_notify, panel
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import heartbeat_tick  # noqa: E402
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import derived_pins as dp  # noqa: E402
+from tests import derived_pins as dp  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 T0 = 1_700_000_000

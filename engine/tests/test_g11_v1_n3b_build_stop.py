@@ -14,8 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, "engine"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build_progress_tick  # noqa: E402
 from bifrost import db, heartbeat, ledger  # noqa: E402
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import derived_pins as dp  # noqa: E402
+from tests import derived_pins as dp  # noqa: E402
 
 DOC = os.path.join(ROOT, "docs", "build-progress-install.md")
 TOOL = os.path.join(ROOT, "tools", "build_progress_tick.py")

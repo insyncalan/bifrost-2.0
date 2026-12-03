@@ -16,8 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "engine"))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import derived_pins as dp  # noqa: E402
+from tests import derived_pins as dp  # noqa: E402
 
 NOW = datetime.datetime(2026, 12, 3, 10, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=4)))
 DOC = json.dumps({"rows": [{"ticket": "1", "action": "pick"}]})

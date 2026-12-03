@@ -19,8 +19,7 @@ import pickup_queue  # noqa: E402
 import pickup_queue_run as pqr  # noqa: E402
 import pickup_tick_run  # noqa: E402
 from bifrost import pickup, pickup_path  # noqa: E402
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import derived_pins as dp  # noqa: E402
+from tests import derived_pins as dp  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 NOW = datetime.datetime(2026, 12, 3, 12, 0, tzinfo=DUBAI)

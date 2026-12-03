@@ -14,8 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 import pickup_queue_run as pqr  # noqa: E402
 from bifrost import heartbeat  # noqa: E402
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import derived_pins as dp  # noqa: E402
+from tests import derived_pins as dp  # noqa: E402
 
 TOOL = os.path.join(ROOT, "tools", "pickup_queue_run.py")
 DOC = os.path.join(ROOT, "docs", "pickup-tick-install.md")
