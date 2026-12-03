@@ -1,10 +1,10 @@
 # Build progress tick: install and operate
 
-`tools/build_progress_tick.py` is the caller of `engine/bifrost/build_progress.py`. Each run it reads the tickets at stage 2 from the KV (read only, tower python), reads the named-test results of each from a file, hands them to `build_progress.step` and prints one line per ticket. Dry, it writes nothing and stops nothing; the stop is written only through the stop switch (below).
+`tools/build_progress_tick.py` is the caller of `engine/bifrost/build_progress.py`. Each run it reads the tickets at stage 2 from the KV (read only, tower python), reads the named-test results of each from a file, hands them to `build_progress.step` and prints one result line per ticket (a ticket that stops adds a `would write:` or `written:` line). Dry, it writes nothing and stops nothing; the stop is written only through the stop switch (below).
 
 ## What one run prints
 
-One line per stage 2 ticket, then one summary line:
+One result line per stage 2 ticket (a stop adds its `would write:` / `written:` / `already written:` line), then one summary line:
 
     ticket <t> movement count <n> last <m>
     ticket <t> no movement count <n> last <m>
@@ -12,6 +12,8 @@ One line per stage 2 ticket, then one summary line:
     ticket <t> already done count <n>
     ticket <t> NOT CHECKED: <why>
     build-progress tickets=<n> not_checked=<n>
+
+Other lines that start with `NOT CHECKED:` (exit 2): `NOT CHECKED: build_progress_tick crashed (<Name>), nothing more done`, `NOT CHECKED: KV not read (<Name>)`, `NOT CHECKED: the ledger was not opened (<Name>)`, `NOT CHECKED: ticket <t>: the ledger refused BUILD_STOPPED (<reason>)`, and `ticket <t> NOT CHECKED: the ledger failed (<Name>)`.
 
 A results file that cannot be read, a ticket with no entry in it, or a bad entry is `NOT CHECKED`, never `no movement`. Exit 0 = every ticket checked, 2 = anything not checked. Dry is the default: a ticket the step says to stop gets a `would write: ticket <t> BUILD_STOPPED hour <h>` line. `--apply` alone prints `REFUSED: --apply writes nothing: no writer is named` and exits 2.
 

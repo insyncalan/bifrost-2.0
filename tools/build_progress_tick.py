@@ -14,7 +14,7 @@ Dry is the default: nothing is written; a ticket the step says to stop gets a `w
 with ts = the entry's `since` (the window start, a whole number: never the wall clock), so a second run is a duplicate and writes nothing. It is REFUSED unless the switch is a regular file a person made
 (exit_tick.open_regular: never blocks, no symlink). The writer targets the sqlite ledger file: its effect on the live KV is NOT CHECKED. The cron line never carries --apply.
 An entry that stops needs `since` (a whole number of seconds, 0 to 4102444800); without it the ticket is NOT CHECKED and stops nothing.
-Output, one line per ticket, then one summary line:
+Output, one result line per ticket (a stop adds its would write / written / already written line), then one summary line:
     ticket <t> movement count <n> last <m>          the count rose
     ticket <t> no movement count <n> last <m>       the count did not rise (at the stop hour the step says stop)
     would write: ticket <t> BUILD_STOPPED hour <h>  dry, the step says stop
