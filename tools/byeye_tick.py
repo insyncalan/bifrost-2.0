@@ -163,8 +163,11 @@ def main(argv=None, runner=None, kv_open=None, numstat=None, load=None, merge_ba
         if not a.runner_cmd or not a.runner_cmd.strip():
             out("REFUSED: --run needs --runner-cmd PATH")
             return 2
-        if a.timeout < 1 or a.max_runs < 0:
-            out("REFUSED: --timeout must be at least 1 and --max-runs at least 0")
+        if a.timeout < 1:
+            out("REFUSED: --timeout %s: must be at least 1" % a.timeout)
+            return 2
+        if a.max_runs < 0:
+            out("REFUSED: --max-runs %s: must be at least 0" % a.max_runs)
             return 2
     rc = kv_ledger.refuse_cli(a.kv, None)
     if rc is not None:
@@ -174,13 +177,13 @@ def main(argv=None, runner=None, kv_open=None, numstat=None, load=None, merge_ba
         try:
             lock_fd = exit_tick.open_regular(a.outbox + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
         except OSError as e:
-            out("NOT CHECKED: lock file %s.lock cannot be opened (%s)" % (os.path.basename(a.outbox), type(e).__name__))
+            out("NOT CHECKED: lock file cannot be opened")
             return 2
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             os.close(lock_fd)
-            out("NOT CHECKED: another run holds the lock %s.lock, nothing done" % os.path.basename(a.outbox))
+            out("NOT CHECKED: another run holds the lock, nothing done")
             return 2
     try:
         return _pass(a, out, raw, runner, kv_open, numstat, load, merge_base, now)
@@ -193,14 +196,14 @@ def _pass(a, out, raw, runner, kv_open, numstat, load, merge_base, now):
     try:
         done = outbox_keys(a.outbox)
     except (OSError, ValueError) as e:
-        out("REFUSED: --outbox %s is not a regular file I can read (%s)" % (os.path.basename(a.outbox), type(e).__name__))
+        out("REFUSED: --outbox %s is not a regular file" % a.outbox)
         return 2
     try:
         facts = json_load(a.facts)
         if not isinstance(facts, dict) or not all(isinstance(v, dict) for v in facts.values()):
             raise ValueError("the facts file must be an object of ticket -> facts (an object)")
     except (OSError, ValueError) as e:
-        out("NOT CHECKED: facts file: %s" % (str(e) or type(e).__name__))
+        out("NOT CHECKED: facts file %s: %s" % (a.facts, str(e) or type(e).__name__))
         return 2
     kvl = (kv_open or (lambda: kv_ledger.cli_open("byeye-tick")))()
     if kvl is None:

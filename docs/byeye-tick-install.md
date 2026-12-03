@@ -30,11 +30,11 @@ The tool reads stdout to the END (EOF) inside the same `--timeout` and keeps onl
 
 - `REFUSED: --run needs --live-file FILE and that file must exist`
 - `REFUSED: --run needs --runner-cmd PATH`
-- `REFUSED: --timeout must be at least 1 and --max-runs at least 0`
-- `REFUSED: --outbox <name> is not a regular file I can read (<Err>)`
-- `NOT CHECKED: facts file: <reason>`
-- `NOT CHECKED: another run holds the lock <outbox name>.lock, nothing done`
-- `NOT CHECKED: lock file <outbox name>.lock cannot be opened (<Err>)`
+- `REFUSED: --timeout <v>: <why>` and `REFUSED: --max-runs <v>: <why>` (a bad value: `--timeout` below 1, `--max-runs` below 0)
+- `REFUSED: --outbox <path> is not a regular file`
+- `NOT CHECKED: facts file <path>: <why>`
+- `NOT CHECKED: another run holds the lock, nothing done`
+- `NOT CHECKED: lock file cannot be opened`
 - `NOT CHECKED: ticket <t>: the runner did not finish (<Err>)` (crash or timeout)
 - `NOT CHECKED: ticket <t>: the runner exited with <code>`
 - `NOT CHECKED: ticket <t>: the answer is not readable (<reason>)`

@@ -502,12 +502,36 @@ class Lock(Base):
             self.assertEqual(len(f.read().splitlines()), 1)
 
 
+class WordsOfRow2010(Base):
+    """Wanda READ on #832: the REFUSED and NOT CHECKED lines are the row 2010 Words 7 to 11, word for word"""
+    def test_bad_values_use_the_words_of_row_2010(self):
+        write(self.live, "")
+        for kw, want in (({"timeout": 0}, "REFUSED: --timeout 0: must be at least 1"), ({"max_runs": -1}, "REFUSED: --max-runs -1: must be at least 0")):
+            self.out.clear()
+            code, _ = self.go(self.run_args(**kw))
+            self.assertEqual((code, self.out), (2, [want]))
+
+    def test_the_lock_and_outbox_and_facts_lines(self):
+        write(self.live, "")
+        fd = os.open(self.outbox + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        code, _ = self.go(self.run_args(), runner=FakeRunner(GOOD))
+        self.assertEqual((code, self.out), (2, ["NOT CHECKED: another run holds the lock, nothing done"]))
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.mkdir(self.outbox)
+        self.out.clear()
+        code, _ = self.go([])
+        self.assertEqual((code, self.out), (2, ["REFUSED: --outbox %s is not a regular file" % self.outbox]))
+        os.rmdir(self.outbox)
+
+
 class Doc(unittest.TestCase):
     def test_doc_says_what_the_owner_must_provide(self):
         with open(os.path.join(ROOT, "docs", "byeye-tick-install.md"), encoding="utf-8") as f:
             t = f.read()
         for word in ("--live-file", "--runner-cmd", "--max-runs", "--timeout", "--outbox", "fresh Sonnet", "1400", "900", "READ", "STDIN", "\"reader\"", "\"ok\"", "FIRST line", "preview", "poster",
-                     "not the builder", "PR author", "row owner", "NOT CHECKED", "Words", "--timeout must be at least 1", "is not a regular file I can read", "NOT CHECKED: facts file", "another run holds the lock", "EOF", "FULL environment"):
+                     "not the builder", "PR author", "row owner", "NOT CHECKED", "Words", "--timeout <v>: <why>", "--max-runs <v>: <why>", "is not a regular file", "NOT CHECKED: facts file <path>: <why>", "another run holds the lock", "EOF", "FULL environment"):
             self.assertIn(word, t, word)
         for head in ("What the owner or relay must provide", "(a)", "(b)", "(c)"):
             self.assertIn(head, t, head)
