@@ -23,3 +23,8 @@ LEDGER_ROLES = ("Alan", "Jarvis", "Wanda", "Builder", "Reader", "Merge specialis
 def is_ledger_role(value):
     """True only for the exact role text of the list above."""
     return isinstance(value, str) and value in LEDGER_ROLES
+
+
+# Row 2041 (BIF-02): the role of an event comes from the AUTHENTICATED writer (the identity the transport proved), never from the envelope. 'dume' is the one writer: it records events of every source, so it may carry any ledger role;
+# every other identity carries exactly one role, and the role the caller typed is ignored. The identity names are the transport's, and an owner step (NATS users and ACLs, outside this row) must map each login to one of them.
+IDENTITY_ROLES = {"dume": LEDGER_ROLES, "alan": ("Alan",), "jarvis": ("Jarvis",), "wanda": ("Wanda",), "builder": ("Builder",), "reader": ("Reader",), "merge-specialist": ("Merge specialist",)}
