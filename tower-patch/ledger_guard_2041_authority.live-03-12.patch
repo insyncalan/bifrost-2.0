@@ -43,14 +43,16 @@
      try: lines = open(f, errors="replace").read().splitlines()
      except Exception: return False, "done-check: no file %s (marker 'APPROVE-DONECHECK %s by Romanoff' missing)" % (f, h8)
      ms = [l.strip() for l in lines if l.strip().startswith("APPROVE-DONECHECK ")]
-@@ -311,10 +332,15 @@
+@@ -311,10 +332,17 @@
      if not isinstance(by, str) or not by.strip() or by.strip().lower() in ("unknown", "none", "-"): raise DirectWriteRefused("writer id (by) is required for a ledger write (row %s, cmd %s)" % (key, cmd))
      key = str(key); rb = raw(b); data = new if isinstance(new, (bytes, bytearray)) else json.dumps(new).encode()
      nd = new if isinstance(new, dict) else json.loads(data)
 +    if isinstance(b, GuardedKV) and key.isdigit() and "stage" in nd and not valid_stage(nd["stage"]): raise StageGateRefused("row %s stays as it is: stage %r is not a whole number 0..8 (a text stage such as '5' would skip the gates; row 2041)" % (key, nd["stage"]))
 +    if isinstance(b, GuardedKV) and key.isdigit() and mode != "create":   # row 2041 (D4): the old row is read HERE for every ledger write (gates and stage event alike); the old= the caller passed is never trusted
 +        try: old = json.loads((await rb.get(key)).value)
-+        except Exception: old = None
++        except Exception as e:
++            if type(e).__name__ not in ("KeyNotFoundError", "KeyError"): raise StageGateRefused("row %s stays as it is: INVALID: the old row could not be read (%s), so the write was not checked (row 2041)" % (key, type(e).__name__))   # a failed read (store error, bad JSON) never means "no old row"; only key-not-found does
++            old = None
 +    elif isinstance(b, GuardedKV) and key.isdigit(): old = None   # a create: there is no old row
 +    if isinstance(b, GuardedKV) and key.isdigit() and isinstance(old, dict) and "stage" in old:   # row 2041 (F1, F2): an old stage that is not a whole number 0..8, or a new row that drops the old stage, is refused (no ungated second step)
 +        if not valid_stage(old["stage"]): raise StageGateRefused("row %s stays as it is: the stored stage %r is not a whole number 0..8 (row 2041)" % (key, old["stage"]))
