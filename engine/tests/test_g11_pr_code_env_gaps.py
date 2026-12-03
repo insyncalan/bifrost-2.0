@@ -19,8 +19,6 @@ SCRIPT = sa.SCRIPT
 pre_ci = sa.pre_ci
 FIXED_PATH = "/usr/local/bin:/usr/bin:/bin"
 FIXED_DIRS = set(FIXED_PATH.split(":"))
-SMOKE_DECIDE = ("import json, os\n\n\ndef decide(a, b):\n    with open(%r, 'w') as fh:\n        json.dump({'env': dict(os.environ), 'home_exists': os.path.isdir(os.environ.get('HOME', '/nonexistent'))}, fh)\n"
-                "    return {'ok': True, 'state': {'state': '0'}}\n")
 PLANTED_JSON = "import os\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'PLANTED_RAN'), 'w').close()\n"
 IMPORTS_JSON = "import json\nimport sys\nsys.exit(0)\n"
 
@@ -28,7 +26,7 @@ IMPORTS_JSON = "import json\nimport sys\nsys.exit(0)\n"
 class Smoke(sa.Base):
     def smoke_repo(self):
         repo = os.path.join(self.t, "smoke-clone")
-        files = {"engine/bifrost/__init__.py": "", "engine/bifrost/decide.py": SMOKE_DECIDE % self.dump, "rules/transitions.json": "{}\n",
+        files = {"engine/bifrost/__init__.py": "", ".nvmrc": "24.22.1\n", "rules/transitions.json": "{}\n",
                  "engine/tests/test_a.py": sa.PASSING, "engine/xstate/node_modules/.keep": ""}
         os.makedirs(repo)
         sa.git(repo, "init", "-q", "-b", "main")
@@ -44,11 +42,29 @@ class Smoke(sa.Base):
             shas.append(sa.git(repo, "rev-parse", "HEAD"))
         return repo, shas[0], shas[1]
 
-    def test_the_smoke_child_sees_no_token_and_a_scratch_home(self):
+    def fake_node(self, d, version="v24.22.1", marker=None):
+        """a fake node in a temp dir: `--version` answers `version`; otherwise it dumps argv0 and its env to self.dump and answers one decision"""
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "node")
+        with open(p, "w") as fh:
+            fh.write("#!/usr/bin/env python3\nimport json, os, sys\n"
+                     "if sys.argv[1:] == ['--version']:\n    print(%r); sys.exit(0)\n"
+                     "json.dump({'argv0': sys.argv[0], 'env': dict(os.environ), 'cwd': os.getcwd(), 'home_exists': os.path.isdir(os.environ.get('HOME', '/nonexistent'))}, open(%r, 'w'))\n"
+                     "print(json.dumps({'ok': True, 'state': {'state': '0'}}))\n" % (version, marker or self.dump))
+        os.chmod(p, 0o755)
+        return p
+
+    def smoke(self, runner_path):
         repo, base, head = self.smoke_repo()
-        with mock.patch.dict(os.environ, dict(sa.PLANTED, HOME=self.home)):
+        with mock.patch.dict(os.environ, dict(sa.PLANTED, HOME=self.home, PATH=runner_path)):
             with mock.patch("builtins.print"):
                 s, _ = pre_ci.steps({"head": head, "base_sha": base, "named_tests": []}, repo, None)
+        return s
+
+    def test_the_smoke_child_sees_no_token_and_a_scratch_home(self):
+        runner = os.path.join(self.t, "runner")
+        node = self.fake_node(runner)
+        s = self.smoke(runner + ":/usr/bin:/bin")
         self.assertEqual(s["smoke"]["result"], "pass", s["smoke"])
         with open(self.dump) as fh:
             c = json.load(fh)
@@ -58,6 +74,34 @@ class Smoke(sa.Base):
         self.assertNotEqual(c["env"].get("HOME"), self.home, "the smoke child got the real HOME")
         self.assertTrue(c["home_exists"])
         self.assertEqual(set(c["env"]) - sa.ALLOWED - sa.OWN - sa.SHELL_NOISE, set())
+        self.assertEqual(c["env"]["PATH"], FIXED_PATH, "no node folder is added to the PR-code PATH")
+        self.assertEqual(c["argv0"], node)
+
+    def test_a_shadow_node_of_another_version_on_the_fixed_path_cannot_win(self):
+        """CI row 2052: a preinstalled node (v24.22.3 in /usr/bin) must not shadow the runner's node (v24.22.1, first on the runner PATH)"""
+        runner, shadow = os.path.join(self.t, "runner"), os.path.join(self.t, "shadow")
+        self.fake_node(runner)
+        self.fake_node(shadow, version="v24.22.3", marker=os.path.join(self.t, "SHADOW_RAN"))
+        s = self.smoke(runner + ":" + shadow + ":/usr/bin:/bin")
+        self.assertEqual(s["smoke"]["result"], "pass", s["smoke"])
+        self.assertFalse(os.path.exists(os.path.join(self.t, "SHADOW_RAN")))
+        with open(self.dump) as fh:
+            self.assertEqual(json.load(fh)["argv0"], os.path.join(runner, "node"))
+
+    def test_a_runner_node_that_is_not_the_pinned_version_fails_the_smoke(self):
+        runner = os.path.join(self.t, "runner")
+        self.fake_node(runner, version="v24.22.3")
+        s = self.smoke(runner + ":/usr/bin:/bin")
+        self.assertEqual(s["smoke"]["result"], "fail", s["smoke"])
+        self.assertIn("24.22.1", s["smoke"]["why"])
+        self.assertFalse(os.path.exists(self.dump), "node ran a decision although its version is not the pin")
+
+    def test_no_node_on_the_runner_path_fails_the_smoke(self):
+        empty = os.path.join(self.t, "empty")
+        os.makedirs(empty)
+        s = self.smoke(empty + ":/usr/bin:/bin")
+        self.assertEqual(s["smoke"]["result"], "fail", s["smoke"])
+        self.assertIn("node", s["smoke"]["why"])
 
 
 class OutDir(sa.Base):
@@ -114,7 +158,7 @@ class Path(sa.Base):
         node = shutil.which("node")
         nd = os.path.dirname(os.path.realpath(node)) if node else None
         allowed = FIXED_DIRS | ({nd} if nd else set())
-        self.assertTrue(value == FIXED_PATH or (nd and value == FIXED_PATH + ":" + nd), "the PR PATH is not the fixed system list (plus the folder of node): " + value)
+        self.assertEqual(value, FIXED_PATH, "the PR PATH is not exactly the fixed system list")
         self.assertNotIn(self.bin, parts)
         for d in (self.t, os.path.expanduser("~")):
             self.assertNotIn(d, parts)
@@ -183,29 +227,11 @@ class FakeNodeDir(sa.Base):
         return self.child()["env"]["PATH"]
 
 
-class NodeDirRulePreCi(FakeNodeDir):
-    def test_a_root_owned_0755_dir_is_added(self):
+class PrEnvNeverAddsNode(FakeNodeDir):
+    def test_the_pr_path_is_exactly_the_fixed_list_whatever_node_is_found(self):
         d = self.node_dir()
-        self.assertEqual(self.pre_ci_path(d, 0, 0o755), FIXED_PATH + ":" + d)
-
-    def test_a_user_owned_dir_is_refused(self):
-        d = self.node_dir()
-        self.assertEqual(self.pre_ci_path(d, os.getuid(), 0o755), FIXED_PATH)
-
-    def test_a_root_owned_dir_under_home_is_refused(self):
-        d = self.node_dir(under_home=True)
         self.assertEqual(self.pre_ci_path(d, 0, 0o755), FIXED_PATH)
-
-    def test_a_group_or_world_writable_root_owned_dir_is_refused(self):
-        d = self.node_dir()
-        for mode in (0o775, 0o757, 0o777, 0o1777):
-            self.assertEqual(self.pre_ci_path(d, 0, mode), FIXED_PATH, oct(mode))
-
-    def test_no_node_on_the_path_gives_exactly_the_fixed_list(self):
-        empty = os.path.join(self.t, "empty")
-        os.makedirs(empty)
-        with mock.patch.dict(os.environ, {"HOME": self.home}):
-            self.assertEqual(pre_ci.pr_env({"PATH": empty + ":/usr/bin:/bin"}, os.path.join(self.t, "scratch"))["PATH"], FIXED_PATH)
+        self.assertEqual(self.pre_ci_path(self.node_dir(under_home=True), 0, 0o755), FIXED_PATH)
 
 
 class NodeDirRuleQaRun(FakeNodeDir):
