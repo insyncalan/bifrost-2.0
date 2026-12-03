@@ -78,5 +78,24 @@ class Junk(unittest.TestCase):
         self.assertEqual(rows(con), [])
 
 
+class Absent(unittest.TestCase):
+    """Absent data (key missing or None) is not an order: no raise, nothing written."""
+
+    def test_a_missing_or_none_ticket_is_not_an_order(self):
+        con = db.migrate(db.connect())
+        no_key = {"type": "QA_FAILED", "head_sha": HEAD}
+        for ev in (no_key, {**no_key, "ticket": None}):
+            self.assertEqual(gfo.order_failed_gate(con, ev, 77, ["ci"], now=5), [])
+        for ev in ({"type": "BUILD_STOPPED"}, {"type": "BUILD_STOPPED", "ticket": None}):
+            self.assertIsNone(gfo.plan_bundle(ev, "/state", "b", 1))
+        self.assertEqual(rows(con), [])
+
+    def test_a_failed_gate_with_missing_or_none_head_is_not_an_order(self):
+        con = db.migrate(db.connect())
+        for ev in ({"type": "QA_FAILED", "ticket": "2065"}, {**FAILED, "head_sha": None}):
+            self.assertEqual(gfo.order_failed_gate(con, ev, 77, ["ci"], now=5), [])
+        self.assertEqual(rows(con), [])
+
+
 if __name__ == "__main__":
     unittest.main()
