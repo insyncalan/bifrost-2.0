@@ -28,7 +28,7 @@ class Jobs(unittest.TestCase):
             self.assertEqual(heartbeat.JOBS[job]["interval"], iv, job)
             self.assertIsNone(heartbeat.JOBS[job]["at"], job)
             self.assertEqual(set(heartbeat.JOBS[job]), {"interval", "at", "tz", "schedule"}, job)
-        self.assertEqual(len(heartbeat.JOBS), 32)
+        self.assertEqual(len(heartbeat.JOBS), 33)
         self.assertEqual(tuple(heartbeat.UNSCHEDULED), UNSCHEDULED)
         for job in UNSCHEDULED:
             self.assertNotIn(job, heartbeat.JOBS)
@@ -37,11 +37,11 @@ class Jobs(unittest.TestCase):
 
     def test_every_watched_tool_is_wrapped_in_heartbeat_run(self):
         names = set(heartbeat.JOBS) - {"shadow_daily", "drift_daily", "ledger_recompute_daily", "board_apply"} | set(heartbeat.UNSCHEDULED)
-        self.assertEqual(len(names), 28)
+        self.assertEqual(len(names), 29)
         for name in sorted(names):
             src = (ROOT / "tools" / (name + ".py")).read_text()
             tail = src.split('if __name__ == "__main__":')[-1]
-            want = 'sys.exit(heartbeat.%s("%s", main, os.environ.get("BIFROST_HEARTBEATS")))' % ("run_exit1_ok" if name in ("sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick", "sweep_events") else "run", name)
+            want = 'sys.exit(heartbeat.%s("%s", main, os.environ.get("BIFROST_HEARTBEATS")))' % ("run_exit1_ok" if name in ("sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick", "sweep_events", "byeye_tick") else "run", name)
             self.assertIn(want, tail, name)
             self.assertNotIn("sys.exit(main())", tail, name)
             self.assertTrue(re.search(r"from bifrost import heartbeat", tail), name)

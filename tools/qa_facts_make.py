@@ -138,7 +138,7 @@ def lines_of(run_dir, ticket, pr, head):
 
 def _pr_head(row):
     pr = row.get("pr") if isinstance(row, dict) else None
-    if isinstance(pr, bool) or not (isinstance(pr, int) and pr > 0 or isinstance(pr, str) and pr.isdigit() and int(pr) > 0):
+    if isinstance(pr, bool) or not (isinstance(pr, int) and pr > 0 or isinstance(pr, str) and pr.isascii() and pr.isdigit() and int(pr) > 0):
         raise NotChecked("no PR number on the row")
     gs = row.get("gh_state")
     head = gs.get("head_sha") if isinstance(gs, dict) else None
@@ -288,7 +288,7 @@ def main(argv=None, out=print, kv_open=None, runner=None, merge_base=None, chang
                 return 2
         for t in sorted(tickets, key=lambda x: (len(str(x)), str(x))):
             try:
-                if not str(t).isdigit():
+                if not (str(t).isascii() and str(t).isdigit()):
                     raise NotChecked("the ticket id is not a row number, skipped")
                 r = rows[t]
                 if a.run and started < a.max_runs:

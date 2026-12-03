@@ -224,7 +224,7 @@ class Apply(Base):
         self.assertEqual(r.calls[0], [PY, "tools/read_tick.py", "--kv", "--apply"])
         self.out.clear()
         rc, r = self.go("reentry_tick", ["--apply"])
-        self.assertEqual((rc, r.calls, self.out), (2, [], ["REFUSED: reentry_tick has no --apply yet"]))
+        self.assertEqual((rc, r.calls, self.out), (2, [], ["REFUSED: qa-tick-run does not run reentry_tick --apply (run tools/reentry_tick.py --kv --apply by hand)"]))
         # a dry run carries no --apply and no --state
         rc, r = self.go("qa_tick")
         self.assertNotIn("--apply", r.calls[0])

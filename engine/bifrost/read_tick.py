@@ -1,9 +1,10 @@
 """read_tick: PURE glue between the facts files of tools/gh_facts_collect.py and the READ writer. No clock, no file, no network, no GitHub client.
 entries_of turns the READ comments held by one ticket's facts into the `--reads` entries tools/read_record_write.py takes ({ticket, pr, comment: {id, user: {login}, body, created_at}, pr_author}); the parse and every refusal stay in read_record (parse_read_line, entry_fields, read_record_patch). The commenter is the login of the comment object the facts hold, never a field a caller sets.
 LIMIT: the shared account posts every comment, so the commenter proves nothing; only the NAMED reader is checked (ruling 17:53).
-LIMIT: the stage-7 gate counts a read_record only when by == commenter (ruling 17:58, not loosened): with the shared account a record this tick writes (commenter = the shared login, by = the named reader) is NOT counted by that gate.
+LIMIT: the Merged gate (KV 7) counts a read_record only when by == commenter (ruling 17:58, not loosened): with the shared account a record this tick writes (commenter = the shared login, by = the named reader) is NOT counted by that gate.
 qa_reads_of maps the KV read_record to the `reads` list of the QA facts (qa_reads.drive_reads).
 Stage numbering caveat: kv_stage_of as stored under either numbering; 2 to 6 like the collector, ruling Jarvis 16:52."""
+import re
 from . import gh_facts, kv_ledger, live_gates, read_record
 
 NC = read_record.NC
@@ -145,6 +146,9 @@ def qa_reads_of(row):
         return []
     sha8, v, by = rr.get("sha8"), rr.get("verdict"), rr.get("by")
     at = read_record.at_value(rr.get("at"))
+    head = rr.get("head")
+    if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head) or not isinstance(sha8, str) or not head.startswith(sha8):
+        return []      # row 2049: no usable full head (old shape) = no QA read
     if not isinstance(sha8, str) or not sha8 or v not in read_record.VERDICTS or not isinstance(by, str) or not by.strip() or at is None or int(at) <= 0:
         return []
-    return [{"sha8": sha8, "verdict": v, "reader": by, "id": "rr:%s:%d" % (sha8, int(at)), "ts": int(at)}]
+    return [{"sha8": sha8, "head": head, "verdict": v, "reader": by, "id": "rr:%s:%d" % (sha8, int(at)), "ts": int(at)}]
