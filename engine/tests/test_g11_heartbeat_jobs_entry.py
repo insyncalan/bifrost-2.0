@@ -15,14 +15,14 @@ import heartbeat_tick  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 T0 = 1_700_000_000
 OLD8 = {
-    "feed_events": dict(interval=60, at=None, tz="UTC", schedule="every minute"),
-    "shadow_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
-    "drift_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
-    "ledger_recompute_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
-    "board_apply": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
-    "merge_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 7"),
-    "cut_run": dict(interval=43200, at=None, tz="UTC", schedule="08:00 and 20:00 UTC"),
-    "rework_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
+    "feed_events": dict(interval=60, at="* *", tz="UTC", schedule="every minute"),
+    "shadow_daily": dict(interval=86400, at="59 23", tz="UTC", schedule="daily"),
+    "drift_daily": dict(interval=86400, at="58 23", tz="UTC", schedule="daily"),
+    "ledger_recompute_daily": dict(interval=86400, at="57 23", tz="UTC", schedule="daily"),
+    "board_apply": dict(interval=86400, at="15 0", tz="UTC", schedule="daily"),
+    "merge_tick_run": dict(interval=3600, at="7 *", tz="UTC", schedule="hourly at minute 7"),
+    "cut_run": dict(interval=43200, at="0 8,20", tz="UTC", schedule="08:00 and 20:00 UTC"),
+    "rework_tick": dict(interval=600, at="1-51/10 *", tz="UTC", schedule="every 10 minutes"),
 }
 
 
@@ -42,7 +42,7 @@ class JobsEntry(unittest.TestCase):
         return rc, out
 
     def test_heartbeat_tick_entry_is_600_s_every_10_minutes_and_the_table_has_nine(self):
-        self.assertEqual(heartbeat.JOBS["heartbeat_tick"], dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"))
+        self.assertEqual(heartbeat.JOBS["heartbeat_tick"], dict(interval=600, at="2-52/10 *", tz="UTC", schedule="every 10 minutes"))
         self.assertEqual(len(heartbeat.JOBS), 32)
         for j, cfg in OLD8.items():
             self.assertEqual(heartbeat.JOBS[j], cfg, j)

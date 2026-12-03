@@ -42,7 +42,7 @@ class Jobs(unittest.TestCase):
         job = heartbeat.JOBS["pickup_tick_run"]
         self.assertEqual(job["interval"], 300)
         self.assertEqual(job["schedule"], "every 5 minutes")
-        self.assertEqual((job["at"], job["tz"]), (None, "UTC"))
+        self.assertEqual((job["at"], job["tz"]), ("3-58/5 *", "UTC"))
 
     def test_doc_cadence_equals_the_heartbeat_interval(self):
         when = cron_lines()[0][0]

@@ -402,7 +402,7 @@ class Cron(Base):
 class Jobs(Base):
     def test_jobs_key_and_the_heartbeat_wrapper(self):
         from bifrost import heartbeat
-        self.assertEqual(heartbeat.JOBS["build_results"], dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"))
+        self.assertEqual(heartbeat.JOBS["build_results"], dict(interval=300, at="1-56/5 *", tz="UTC", schedule="every 5 minutes"))
         with open(TOOL) as f:
             tail = f.read().split('if __name__ == "__main__":')[-1]
         self.assertIn('sys.exit(heartbeat.run("build_results", main, os.environ.get("BIFROST_HEARTBEATS")))', tail)

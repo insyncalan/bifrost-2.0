@@ -352,7 +352,7 @@ class Chain(Base):
 
 class Cron(Base):
     def test_jobs_key_beat_and_print_cron(self):
-        self.assertEqual(heartbeat.JOBS["sweep_events"], dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 12"))
+        self.assertEqual(heartbeat.JOBS["sweep_events"], dict(interval=3600, at="12 *", tz="UTC", schedule="hourly at minute 12"))
         mod = tool()
         beats = os.path.join(self.dir, "beats.jsonl")
         calls = []

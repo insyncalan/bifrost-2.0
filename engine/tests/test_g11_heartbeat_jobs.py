@@ -26,7 +26,7 @@ class Jobs(unittest.TestCase):
     def test_scheduled_ticks_are_in_the_table_unscheduled_are_listed(self):
         for job, iv in SCHEDULED.items():
             self.assertEqual(heartbeat.JOBS[job]["interval"], iv, job)
-            self.assertIsNone(heartbeat.JOBS[job]["at"], job)
+            self.assertIsNotNone(heartbeat.JOBS[job]["at"], job)
             self.assertEqual(set(heartbeat.JOBS[job]), {"interval", "at", "tz", "schedule"}, job)
         self.assertEqual(len(heartbeat.JOBS), 32)
         self.assertEqual(tuple(heartbeat.UNSCHEDULED), UNSCHEDULED)

@@ -17,10 +17,10 @@ TOOLS = ROOT / "tools"
 HONESTY = TOOLS / "honesty_check.py"
 FOUR = ("sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick")
 RULED = {
-    "sweep_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 17"),
-    "board_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 11"),
-    "ready_fix_tick": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
-    "auto_stamp_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
+    "sweep_tick": dict(interval=3600, at="17 *", tz="UTC", schedule="hourly at minute 17"),
+    "board_tick": dict(interval=3600, at="11 *", tz="UTC", schedule="hourly at minute 11"),
+    "ready_fix_tick": dict(interval=300, at="2-57/5 *", tz="UTC", schedule="every 5 minutes"),
+    "auto_stamp_tick": dict(interval=600, at="6-56/10 *", tz="UTC", schedule="every 10 minutes"),
 }
 METHODS = (
     "test_the_four_are_in_jobs_with_the_ruled_intervals",

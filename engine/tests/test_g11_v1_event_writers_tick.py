@@ -220,7 +220,7 @@ class Hostile(Base):
 
 class Cron(Base):
     def test_jobs_key_beat_name_and_cron_line_agree(self):
-        self.assertEqual(heartbeat.JOBS["event_writers_tick"], dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 49"))
+        self.assertEqual(heartbeat.JOBS["event_writers_tick"], dict(interval=3600, at="49 *", tz="UTC", schedule="hourly at minute 49"))
         with open(TOOL, encoding="utf-8") as f:
             src = f.read()
         self.assertIn('sys.exit(heartbeat.run("event_writers_tick", main, os.environ.get("BIFROST_HEARTBEATS")))', src.split('if __name__ == "__main__":')[-1])
