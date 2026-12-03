@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 
 MAX_READ = 1 << 20          # only the last 1 MiB of a log is read
 NEED = 3                    # clean runs in a row
-TS_RE = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?)(?: |$)")
+TS_RE = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?)(?: |\Z)")
 LIVE_NOTE = "already live: the last run is not a shadow run"
 BAD_START = ("NOT CHECKED", "REFUSED", "Traceback")
 

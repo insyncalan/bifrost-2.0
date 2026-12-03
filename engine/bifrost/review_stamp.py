@@ -17,7 +17,7 @@ NAME = "ready-fix"
 STAMP = re.compile(r"^REVIEW APPROVE[ \t]+(\S+)[ \t]+v([0-9a-fA-F]+)(?=\s|$)")      # anchored at a LINE START (the tower regex, ticket_lint.py:489, matches anywhere; this one is stricter: a stamp it ignores is escalated, never written over)
 ESC_TEXT = "READY FIX NOT CHECKED: ticket %s: the board review stamp was not written (%s). Needs a human review."
 HEX_MIN, HEX_MAX = 8, 40      # the tower writes 8, a full 40 is also fine; shorter is refused
-ASCII_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+ASCII_NAME = re.compile(r"^[A-Za-z0-9_-]+\Z")
 
 
 class _M:

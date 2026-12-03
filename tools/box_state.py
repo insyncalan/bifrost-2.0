@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
 import tempfile
 import time
@@ -43,13 +44,22 @@ def iso(ts):
 
 
 def read_boxes(path):
-    with open(path, encoding="utf-8") as f:
-        text = f.read(65537)
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)      # O_NONBLOCK: a FIFO opens at once instead of waiting for a writer
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("not a regular file")
+        with os.fdopen(fd, encoding="utf-8", closefd=False) as f:
+            text = f.read(65537)
+    finally:
+        os.close(fd)
     if len(text.encode("utf-8")) > 65536:
         raise ValueError("file is over 65536 bytes")
     s = text.strip()
     if s.startswith("["):
-        names = json.loads(s)
+        try:
+            names = json.loads(s)
+        except RecursionError:
+            raise ValueError("the list is nested too deep") from None
         if not isinstance(names, list):
             raise ValueError("not a list")
     else:

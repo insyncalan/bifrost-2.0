@@ -44,7 +44,7 @@ def parse_numstat(text):
         if len(p) != 3 or not p[2] or (p[2].startswith('"') and not nul):
             raise ValueError("a numstat line is not readable")
         if (p[0], p[1]) != ("-", "-"):
-            if not (p[0].isdigit() and p[1].isdigit()):
+            if not (p[0].isascii() and p[0].isdigit() and p[1].isascii() and p[1].isdigit()):
                 raise ValueError("a numstat line is not readable")
             lines += int(p[0]) + int(p[1])
         paths.append(p[2])
@@ -115,7 +115,7 @@ def inner_of(ticket, row, head, gh_dir, load):
     """-> the inner facts object of <gh_dir>/<ticket>-<head8>.json for the row's head and PR. Raises Cannot."""
     pr = row.get("pr") if isinstance(row, dict) else None
     why = "no readable facts file for PR %s head %s" % (pr, head[:8])
-    if not str(ticket).isdigit() or pr in (None, "") or isinstance(pr, bool):
+    if not (str(ticket).isascii() and str(ticket).isdigit()) or pr in (None, "") or isinstance(pr, bool):
         raise Cannot(why)
     try:
         d = load(os.path.join(gh_dir, "%s-%s.json" % (ticket, head[:8])))

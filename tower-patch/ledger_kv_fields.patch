@@ -1,3 +1,4 @@
+SUPERSEDED (row 2076): apply ledger_kv_fields_numbering.patch after this file; its stage names / stage lines are replaced there. This file still applies first.
 --- a/ledger.py
 +++ b/ledger.py
 @@ -10,12 +10,22 @@

@@ -62,7 +62,7 @@ def report(row, now=None, others=(), keeper_changes=False):
     if head is None or rr["sha8"] != head:
         return head, rr, False, "record is on head %s, the row's head is %s" % (rr["sha8"], head)
     if blocker:
-        return head, rr, True, "READ CHANGES by %s has no readable time: blocks stage 7" % rr["by"]
+        return head, rr, True, "READ CHANGES by %s has no readable time: blocks the Merged gate (KV 7)" % rr["by"]
     if latest([(at, rr["verdict"])] + list(others)) != rr["verdict"]:
         return head, rr, False, "a later read (or an equal-time CHANGES) decides instead"
     if keeper_changes and rr["verdict"] == "APPROVE":
