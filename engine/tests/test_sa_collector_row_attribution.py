@@ -102,10 +102,11 @@ class RowAttribution(unittest.TestCase):
         self.assertEqual(c.not_checked, ["NOT CHECKED: PR 12 claims ticket 5 already mapped to PR 11"])
 
     def test_ap11_a_push_attributes_only_an_exact_row_branch(self):
-        def push(ref):
-            return {"event": "push", "payload": {"ref": ref, "before": H1, "after": H2, "sender": {"login": "builder"}, "repository": {"pushed_at": "2026-11-28T09:00:00Z"}}}
+        def push(ref, who=ALLOWED):
+            return {"event": "push", "payload": {"ref": ref, "before": H1, "after": H2, "sender": {"login": who}, "repository": {"pushed_at": "2026-11-28T09:00:00Z"}}}
         got = {r: [e["ticket"] for e in one(push(r))] for r in ("refs/heads/row-7", "refs/heads/mallory/row-99-x", "refs/heads/foo-row-7", "refs/heads/row-7-x")}
         self.assertEqual(got, {"refs/heads/row-7": ["7"], "refs/heads/mallory/row-99-x": [None], "refs/heads/foo-row-7": [None], "refs/heads/row-7-x": [None]})
+        self.assertEqual([e["ticket"] for e in one(push("refs/heads/row-7", who="builder"))], [None])      # only a push by the owner account counts
 
     def test_ap12_a_check_that_is_not_the_required_one_is_listed_as_dropped_not_silent(self):
         c = Collector(plan_repo=PLAN)

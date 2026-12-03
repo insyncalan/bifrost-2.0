@@ -32,7 +32,7 @@ def pr(**more):
 EVENTS = [      # newest first, as the Events API gives them
     ev(105, "PushEvent", {"ref": "refs/tags/v1", "before": "0" * 40, "head": H}, who="human"),
     ev(104, "PullRequestEvent", {"action": "closed", "pull_request": pr(merged=True, merged_by={"login": "mergify[bot]"}, merge_commit_sha=M, merged_at="2026-11-28T10:00:00Z")}, who="mergify[bot]"),
-    ev(103, "PushEvent", {"ref": "refs/heads/row-7", "before": "1" * 40, "head": H}),
+    ev(103, "PushEvent", {"ref": "refs/heads/row-7", "before": "1" * 40, "head": H}, who="insyncalan"),
     ev(102, "PullRequestEvent", {"action": "ready_for_review", "pull_request": pr()}, who="builder"),
     ev(101, "IssuesEvent", {"action": "opened", "issue": {"number": 7, "html_url": "https://x/7", "created_at": "2026-11-28T08:00:00Z"}}),
 ]

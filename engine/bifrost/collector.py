@@ -192,7 +192,7 @@ class Collector:
             return [self._ev("tag:%s:%s" % (ref[10:], after), "TAG_CREATED", actor, when, head=after, evidence=ref[10:], outside=actor not in PIPELINE_ACTORS)]
         if ref.startswith("refs/heads/") and ref != "refs/heads/main":
             forced = p.get("forced") is True      # a force-push is a hand act
-            return [self._ev("push:%s:%s" % (ref, after), "HEAD_CHANGED", actor, when, ticket=(_BRANCH_ROW.match(ref[11:]) or [None, None])[1], head=after, evidence=after, outside=forced,
+            return [self._ev("push:%s:%s" % (ref, after), "HEAD_CHANGED", actor, when, ticket=(_BRANCH_ROW.match(ref[11:]) or [None, None])[1] if actor == ALLOWED_AUTHOR else None, head=after, evidence=after, outside=forced,
                              previous_head=p.get("before"), forced=forced)]
         return []
 

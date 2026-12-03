@@ -26,7 +26,7 @@ STREAM = [
     {"event": "check_run", "payload": {"sender": {"login": "github-actions[bot]"}, "check_run": {
         "id": 501, "name": "engine", "status": "completed", "conclusion": "failure", "head_sha": A, "completed_at": "2026-11-28T09:30:00Z",
         "pull_requests": [{"number": 11}], "html_url": "https://x/run/501"}}},
-    {"event": "push", "payload": {"ref": "refs/heads/row-7", "before": A, "after": B, "forced": True, "sender": {"login": "builder"},
+    {"event": "push", "payload": {"ref": "refs/heads/row-7", "before": A, "after": B, "forced": True, "sender": {"login": "insyncalan"},
                                   "repository": {"pushed_at": 1795000000}}},
     merged(11, B, "row-7", "mergify[bot]", M1),
     merged(12, A, "feature-y", "mergify[bot]", M2, title="Revert x", body="Reverts #11"),
@@ -39,7 +39,7 @@ EXPECTED = [  # (event_id, name, ticket, actor, outside_pipeline, result)
     ("github:issue:7:opened", "TICKET_CREATED", "7", "lead", False, "pass"),
     ("github:pr:11:ready:%s:2026-11-28T13:00:00+04:00" % A, "READY_FOR_QA", "7", "builder", False, "not checked"),
     ("github:check_run:501", "CI_RESULT", "7", "github-actions[bot]", False, "fail"),
-    ("github:push:refs/heads/row-7:%s" % B, "HEAD_CHANGED", "7", "builder", True, "not checked"),
+    ("github:push:refs/heads/row-7:%s" % B, "HEAD_CHANGED", "7", "insyncalan", True, "not checked"),
     ("github:pr:11:merged:%s" % M1, "MERGED", "7", "mergify[bot]", False, "pass"),
     ("github:pr:12:merged:%s" % M2, "PR_REVERTED", "7", "mergify[bot]", False, "pass"),
     ("github:pr:13:merged:%s" % M3, "MERGED", "9", "human", True, "pass"),
