@@ -382,7 +382,26 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("issue_comment", t)
         self.assertNotIn("read-gate", t)
         self.assertNotIn("read_gate_check", t)
-        self.assertNotRegex(t, r"(?m)^\s+if:")                       # no engine if:, no scan if:
+        blocks = (                                                    # the 10 lines of row 2040 (WO-M43260), the only if: lines allowed, each once and in place
+            "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
+            "      - name: Gate script source (the base commit, not the PR)\n"
+            "        if: github.event_name == 'pull_request'\n"
+            "        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
+            "        with:\n"
+            "          ref: ${{ github.event.pull_request.base.sha }}\n"
+            "          path: base-gate\n"
+            "          persist-credentials: false\n"
+            "      - uses: actions/setup-python@",
+            "      - name: Gate script from the base (replaces the PR's run_tests.py on pull requests)\n"
+            "        if: github.event_name == 'pull_request'\n"
+            "        run: cp base-gate/engine/run_tests.py engine/run_tests.py && rm -rf base-gate\n"
+            "      - name: Engine tests (standard library, run_tests.py)\n")
+        plain = ("      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n      - uses: actions/setup-python@",
+                 "      - name: Engine tests (standard library, run_tests.py)\n")
+        stripped = t.replace(blocks[0], plain[0]).replace(blocks[1], plain[1])
+        self.assertEqual(t.count(blocks[0]), 1)
+        self.assertEqual(t.count(blocks[1]), 1)
+        self.assertNotRegex(stripped, r"(?m)^\s+if:")                 # no other if: (no engine if:, no scan if:)
         self.assertRegex(top, r"(?m)^  pull_request:")
         self.assertRegex(top, r"(?m)^  push:\s*$")
         for jid in ("engine", "scan"):
@@ -392,8 +411,10 @@ class Workflow(unittest.TestCase):
         self.assertNotRegex(scan, r"(?m)^\s+if:")
         self.assertIn("python3 tools/ci_scan.py --repo . --base \"$BASE\" --head \"$HEAD_SHA\"", scan)
         # byte for byte equal to origin/main when this clone can see it (a clone without origin/main is checked by the static pins above)
-        r = subprocess.run(["git", "-C", ROOT, "diff", "--exit-code", "--quiet", "origin/main", "--", ".github/workflows/bifrost-ci.yml"], capture_output=True, timeout=60)
-        self.assertIn(r.returncode, (0, 128), "bifrost-ci.yml differs from origin/main")
+        r = subprocess.run(["git", "-C", ROOT, "show", "origin/main:.github/workflows/bifrost-ci.yml"], capture_output=True, text=True, timeout=60)
+        if r.returncode == 0:                                         # equal to main once the 10 granted lines are taken out of both
+            main = r.stdout.replace(blocks[0], plain[0]).replace(blocks[1], plain[1])
+            self.assertEqual(stripped, main, "bifrost-ci.yml differs from origin/main")
 
 
 if __name__ == "__main__":
