@@ -49,7 +49,7 @@ class Rebuild(unittest.TestCase):
         with mock.patch.object(ledger, "decide", quick):
             for n in range(TICKETS):
                 for i, ev in enumerate(script(n)):
-                    out = ledger.submit(con, {"ticket": f"T{n}", "source": "gh", "source_id": f"{n}-{i}", "event": ev, "actor": "builder-login", "role": "Builder", "ts": 1000 + i})
+                    out = ledger.submit(con, {"ticket": f"T{n}", "source": "gh", "source_id": f"{n}-{i}", "event": ev, "actor": "builder-login", "role": "Builder", "ts": 1000 + i}, writer="Builder")
                     self.assertEqual(out["status"], "accepted", out)
         con.commit()
         self.assertEqual(con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0], sum(len(script(n)) for n in range(TICKETS)))

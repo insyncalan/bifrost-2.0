@@ -11,17 +11,22 @@ WORKFLOW = ROOT / ".github" / "workflows" / "bifrost-ci.yml"
 BIF = re.compile(r"BIF-\d+")
 DRAFT_IF = "if: github.event.pull_request.draft == false || startsWith(github.head_ref, 'mergify/merge-queue/')"
 
-# BIF id -> the test file that names it (BIF-02, 04, 06, 07 have no file yet; their rows add their ids here)
+# BIF id -> the test file that names it (BIF-04 has no file yet; its row adds its id here)
 LISTING = {
     "BIF-01": "test_sa_qa_env_scrub.py",
+    "BIF-02": "test_sa_ledger_authority.py",
     "BIF-03": "test_sa_read_full_head.py",
     "BIF-05": "test_sa_merge_gate_files.py",
+    "BIF-06": "test_sa_ledger_authority.py",
+    "BIF-07": "test_sa_ledger_authority.py",
     "BIF-08": "test_sa_qa_submit_need.py",
     "BIF-09": "test_sa_input_validation.py",
     "BIF-10": "test_sa_input_validation.py",
 }
 # a follow-up file that names no BIF id itself -> the listed file whose ids it covers
-COMPANIONS = {"test_sa_qa_submit_need_pins.py": "test_sa_qa_submit_need.py", "test_sa_qa_submit_read_cap.py": "test_sa_qa_submit_need.py"}
+COMPANIONS = {"test_sa_qa_submit_need_pins.py": "test_sa_qa_submit_need.py", "test_sa_qa_submit_read_cap.py": "test_sa_qa_submit_need.py",
+              "test_sa_db_perms_symlink.py": "test_sa_ledger_authority.py", "test_sa_ledger_forged_role.py": "test_sa_ledger_authority.py",
+              "test_sa_ledger_writer_check.py": "test_sa_ledger_authority.py", "test_sa_ledger_writer_column.py": "test_sa_ledger_authority.py"}
 
 
 def sa_files():
