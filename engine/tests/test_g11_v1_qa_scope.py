@@ -424,6 +424,72 @@ class Consumer(Base):
         self.assertNotIn("facts not read", json.dumps(rep) + "\n".join(nc))
 
 
+class GitTimeout(Base):
+    def fake_git(self, body):
+        d = os.path.join(self.dir, "bin")
+        os.makedirs(d, exist_ok=True)
+        f = os.path.join(d, "git")
+        Path(f).write_text("#!/bin/sh\n" + body)
+        os.chmod(f, 0o755)
+        return mock.patch.dict(os.environ, {"PATH": d + os.pathsep + os.environ.get("PATH", "")})
+
+    def test_sleeping_git_times_out_fast_is_killed_and_not_checked(self):
+        import time
+        pidf = os.path.join(self.dir, "pid")
+        with self.fake_git('echo $$ > "%s"\nexec sleep 6\n' % pidf), mock.patch.object(qa_scope, "GIT_TIMEOUT", 1):
+            t0 = time.monotonic()
+            with self.assertRaises(qa_scope.NotChecked) as cm:
+                qa_scope._git(["merge-base", "x", "y"], self.dir)
+            took = time.monotonic() - t0
+        self.assertLess(took, 3.5)
+        self.assertNotIsInstance(cm.exception, qa_scope.TooLarge)
+        self.assertIn("timed out", str(cm.exception))
+        pid = int(Path(pidf).read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        # through run(): the ticket is NOT CHECKED, not a traceback
+        with self.fake_git("exec sleep 6\n"), mock.patch.object(qa_scope, "GIT_TIMEOUT", 1):
+            t0 = time.monotonic()
+            path = self.put({"7": entry()})
+            code, lines = qa_scope.run(path, now=NOW)
+            self.assertLess(time.monotonic() - t0, 3.5)
+        self.assertEqual(code, 2)
+        self.assertTrue(any(x.startswith("NOT CHECKED: ticket 7: scope: diff not read") for x in lines), lines)
+
+    def test_flooding_git_is_capped_and_killed(self):
+        with self.fake_git("exec yes\n"), mock.patch.object(qa_scope, "GIT_TIMEOUT", 20), mock.patch.object(qa_scope, "MAX_GIT", 1 << 16):
+            with self.assertRaises(qa_scope.TooLarge):
+                qa_scope._git(["diff"], self.dir)
+
+
+class OldLineNoApply(Base):
+    def test_old_scope_line_is_dropped_when_apply_lines_are_missing(self):
+        for missing in ("apply", "order"):
+            e = entry(lines=[ln("scope", run_id=9)] + OTHERS)
+            del e[missing]["lines"]
+            e["apply" if missing == "order" else "order"]["lines"] = [ln("scope", run_id=9)] + OTHERS
+            path, (code, lines) = self.run_({"7": e}, numstat("tools/a.py"), write=True)
+            self.assertEqual(code, 2, missing)
+            self.assertTrue(any(x.startswith("NOT CHECKED: ticket 7: scope: no %s lines" % missing) for x in lines), lines)
+            got = json.loads(Path(path).read_text())["7"]
+            other = "order" if missing == "apply" else "apply"
+            self.assertEqual(scope_of(got[other]["lines"]), [], missing)
+            self.assertEqual([x["check"] for x in got[other]["lines"]], ["test_honesty", "ci"])
+
+
+class GuardedTools(Base):
+    def test_qa_and_exit_tick_tools_named_in_in_are_still_extra(self):
+        for name in ("qa_scope.py", "qa_tick.py", "qa_facts_make.py", "exit_tick.py"):
+            f = "tools/" + name
+            body = "## Scope in and out\n\nIn: tools/a.py (new), %s.\nFacts: x\n" % f
+            path, (code, lines) = self.run_({"7": entry(body=body)}, numstat("tools/a.py", f), write=True)
+            s = scope_of(json.loads(Path(path).read_text())["7"]["order"]["lines"])[0]
+            self.assertEqual(s["result"], "pass", f)
+            self.assertEqual(s["extra_files"], [f], f)
+            self.assertIs(qa_results.need_with_extras(dict(NEED), [s])["read"], True, f)
+            self.assertIn("ticket 7: scope pass with extra, 2 changed, 1 extra (the read is required)", lines)
+
+
 class Doc(unittest.TestCase):
     def test_doc_names_order_after_n7b_guarded_list_and_no_new_tick(self):
         doc = Path(ROOT, "docs", "qa-scope-install.md").read_text()

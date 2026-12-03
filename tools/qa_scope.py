@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,7 +32,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import qa_feed, qa_named, qa_results  # noqa: E402
 import exit_tick  # noqa: E402
 
-GUARDED = (".github/", "CODEOWNERS", "tools/qa_server/", "engine/bifrost/qa")
+GUARDED = (".github/", "CODEOWNERS", "tools/qa_server/", "engine/bifrost/qa", "tools/qa_scope.py", "tools/qa_tick.py", "tools/qa_facts_make.py", "tools/qa_submit.py", "tools/exit_tick.py")
+GUARDED_FILES = frozenset(g for g in GUARDED if g.endswith(".py") and g.startswith("tools/"))
 MAX_FACTS = 16 << 20
 MAX_BODY = 1 << 20
 MAX_DIFF_PATHS = 2000
@@ -56,17 +58,36 @@ class TooLarge(NotChecked):
 def _git(args, repo):
     """-> the stdout text of `git -C repo <args>`; raises on failure, timeout or output over MAX_GIT (a read; never read to the end)."""
     p = subprocess.Popen(["git", "-C", repo] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    box = []
+
+    def rd():
+        try:
+            box.append(p.stdout.read(MAX_GIT + 1))
+        except Exception as ex:
+            box.append(ex)
+    t = threading.Thread(target=rd, daemon=True)
+    deadline = time.monotonic() + GIT_TIMEOUT
     try:
-        data = p.stdout.read(MAX_GIT + 1)
+        t.start()
+        t.join(GIT_TIMEOUT)
+        if t.is_alive():
+            p.kill()
+            t.join()
+            raise NotChecked("git timed out")
+        data = box[0] if box else b""
+        if not isinstance(data, bytes):
+            raise NotChecked("git output not read")
         if len(data) > MAX_GIT:
             raise TooLarge("git output over the limit")
-        p.wait(timeout=GIT_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        raise NotChecked("git timed out")
+        try:
+            p.wait(timeout=max(0.1, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            raise NotChecked("git timed out")
     finally:
         if p.poll() is None:
             p.kill()
             p.wait()
+            t.join()
         p.stdout.close()
     if p.returncode != 0:
         raise NotChecked("git exit %d" % p.returncode)
@@ -148,7 +169,7 @@ def in_paths(body):
 
 
 def guarded(p):
-    return p.startswith(".github/") or p == "CODEOWNERS" or p.endswith("/CODEOWNERS") or p.startswith("tools/qa_server/") or p.startswith("engine/bifrost/qa")
+    return p.startswith(".github/") or p == "CODEOWNERS" or p.endswith("/CODEOWNERS") or p.startswith("tools/qa_server/") or p.startswith("engine/bifrost/qa") or p in GUARDED_FILES
 
 
 def in_scope(p, named):
@@ -287,12 +308,15 @@ def run(path, write=False, now=None, merge_base=git_merge_base, numstat=git_nums
                 raise NotChecked("the entry is not an object")
             if not str(t).isdigit() or not str(t).isascii():
                 raise NotChecked("the ticket id is not digits")
-            order, apply_ = _steps(e)
-            dropped = [x for st in (order, apply_) for x in st["lines"] if isinstance(x, dict) and x.get("check") == "scope"]
-            for st in (order, apply_):
-                st["lines"] = [x for x in st["lines"] if not (isinstance(x, dict) and x.get("check") == "scope")]
+            dropped = []
+            for s_ in ("order", "apply"):
+                st = e.get(s_)
+                if isinstance(st, dict) and isinstance(st.get("lines"), list):
+                    dropped += [x for x in st["lines"] if isinstance(x, dict) and x.get("check") == "scope"]
+                    st["lines"] = [x for x in st["lines"] if not (isinstance(x, dict) and x.get("check") == "scope")]
             if dropped:
                 out.append("ticket %s: scope line of the facts file dropped: made from the diff and the ticket body only" % t)
+            order, apply_ = _steps(e)
             line, word = _ticket(str(t), e, now, merge_base, numstat)
             order["lines"].append(dict(line))
             apply_["lines"].append(dict(line))
