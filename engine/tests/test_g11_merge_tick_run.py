@@ -122,6 +122,56 @@ class Runner(unittest.TestCase):
         self.assertIn("written=0", out)
         self.assertEqual(self.kv.bucket.rev, rev)
 
+    def test_the_cap_never_drops_a_merged_event(self):
+        merged = {"event_id": "m1", "name": "MERGED", "source": "github", "ticket": "7"}
+        p = []
+        merge_tick_run.add_event(p, merged)
+        for i in range(merge_tick_run.KEEP):
+            merge_tick_run.add_event(p, {"event_id": "c%d" % i, "name": "CI_RESULT", "source": "github"})
+        self.assertIn(merged, p)
+        self.assertEqual(len(p), merge_tick_run.KEEP + 1)      # the MERGED event is not counted by the cap
+
+    def test_a_refused_merged_event_survives_a_full_pending_file(self):
+        self.kv = fk.kvl({"7": krow(pr=99)})      # run 1: the KV refuses the row, the event stays
+        rc, out = self.run_it()
+        self.assertEqual(rc, 2)
+        self.assertEqual(sum(e["name"] == "MERGED" for e in self.pending()), 1)
+        p = self.pending()      # the next feed gives KEEP other events
+        for i in range(merge_tick_run.KEEP):
+            merge_tick_run.add_event(p, {"event_id": "c%d" % i, "name": "CI_RESULT", "source": "github"})
+        self.put("merge-events.json", p)
+        self.assertEqual(sum(e["name"] == "MERGED" for e in p), 1)
+        self.kv = fk.kvl({"7": krow(pr=11)})      # the row can take the merge now
+        self.put("poll.json", {"last_id": 99999})
+        self.fetch = Fake([], per_page=30)
+        rc, out = self.run_it()
+        self.assertIn("written=1", out)
+        self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+
+    def test_the_cap_drops_the_oldest_other_events(self):
+        p = []
+        for i in range(505):
+            merge_tick_run.add_event(p, {"event_id": "c%d" % i, "name": "CI_RESULT", "source": "github"})
+        self.assertEqual((len(p), p[0]["event_id"]), (500, "c5"))
+        p = []
+        added = []
+        for i in range(505):
+            e = {"event_id": "c%d" % i, "name": "CI_RESULT", "source": "github"}
+            merge_tick_run.add_event(p, e)
+            added.append(e)
+            if i in (100, 200, 300):
+                m = {"event_id": "m%d" % i, "name": "MERGED", "source": "github", "ticket": str(i)}
+                merge_tick_run.add_event(p, m)
+                added.append(m)
+        self.assertEqual(len(p), 503)
+        others = [e for e in p if e["name"] != "MERGED"]
+        self.assertEqual((len(others), others[0]["event_id"]), (500, "c5"))
+        self.assertEqual(p, [e for e in added if e in p])      # the order added is kept
+
+    def test_the_install_document_says_merged_is_never_capped(self):
+        doc = (Path(HERE).parents[1] / "docs" / "merge-tick-install.md").read_text()
+        self.assertRegex(doc, r"(?i)limit of 500[^\n]*does not count[^\n]*MERGED")
+
     def test_no_send_flag_is_dry_and_a_stray_file_does_nothing(self):
         rc, out = self.run_it(["--status-field", str(FIELD)])
         self.assertEqual((rc, self.client.calls), (0, []))

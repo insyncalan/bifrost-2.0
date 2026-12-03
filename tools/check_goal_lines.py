@@ -13,6 +13,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import exit_tick  # noqa: E402
+
 COLUMNS = (("seat", "Seat"), ("claude code", "Claude Code"), ("goal line", "Goal line"), ("done when", "Done when"), ("turn cap", "Turn cap"))
 PLACEHOLDER = re.compile(r"(-+|none|n/a|na|tbd|\?+|todo)\Z", re.I)
 VERSION = re.compile(r"(\d+\.\d+\.\d+|any)\Z")
@@ -117,7 +120,7 @@ def main(argv=None, stdout=sys.stdout, stderr=sys.stderr):
     path = argv if argv is not None else sys.argv[1:]
     path = path[0] if path else DEFAULT
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(exit_tick.open_regular(path, os.O_RDONLY), encoding="utf-8") as fh:      # a FIFO or a symlink is refused before it can block
             text = fh.read()
     except (OSError, UnicodeDecodeError) as e:
         stderr.write("not checked: %s could not be read (%s)\n" % (path, type(e).__name__))
