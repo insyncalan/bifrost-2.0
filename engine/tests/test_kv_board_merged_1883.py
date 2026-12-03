@@ -109,7 +109,7 @@ class Sweeper(Base):
         k.bucket.before_update = lambda key: (_ for _ in ()).throw(fk.WrongLast("wrong last sequence"))
         c = Client()
         rc, out = self.run_tick(k, [col()], [item(1, "4 In Review")], c)
-        self.assertEqual((rc, c.calls, k.bucket.row("1")["stage"]), (2, [], 6))
+        self.assertEqual((rc, c.calls, k.bucket.row("1")["stage"]), (2, [], 4))
         k2 = fk.kvl({"1": krow()})
         k2.guard = type("G", (), {"write": staticmethod(lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("guard refuses")))})
         c = Client()

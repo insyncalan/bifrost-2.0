@@ -259,7 +259,11 @@ def kv_writer(kvl, send_path, counts, tickets=None):
             counts["blocked_items"].extend({**r, "blocked": True} for r in request_items(t, tag))
             return False
         gh = kv_ledger.field_of(got2[0], "gh_state") if got2 else None
-        at6 = got2 is not None and kv_ledger.engine_view(got2[0])[0] == 6 and isinstance(gh, dict) and gh.get("merge_sha") == want_sha
+        try:
+            at6 = got2 is not None and kv_ledger.engine_view(got2[0])[0] == 6 and isinstance(gh, dict) and gh.get("merge_sha") == want_sha
+        except kv_ledger.NotChecked as e:      # the row is outside the numbering now (row 1878 step 6b): not read as Released, said; the first error stays the error
+            counts["lost_nc"] = counts.get("lost_nc", []) + ["NOT CHECKED: ticket %s: the row could not be re-read as a stage after the move error: %s" % (t, e)]
+            at6 = False
         if at6 and not refused:
             counts["moved_lost"].append((t, tag, "applied, reply lost"))
             return True
@@ -270,7 +274,11 @@ def kv_writer(kvl, send_path, counts, tickets=None):
 
     def move_event(item, ev):
         got = kvl.get(item["ticket"])
-        if got is None or kv_ledger.engine_view(got[0])[0] != 5:
+        try:
+            at5 = got is not None and kv_ledger.engine_view(got[0])[0] == 5
+        except kv_ledger.NotChecked as e:
+            raise RuntimeError("NOT CHECKED: ticket %s: %s, nothing written" % (item["ticket"], e)) from None
+        if not at5:
             raise RuntimeError("the row is no longer at Merged, nothing written")
         if tickets is not None:
             want = (tickets.get(str(item["ticket"])) or {}).get("merge_sha")

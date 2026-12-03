@@ -36,41 +36,45 @@ class Map(unittest.TestCase):
             kv_ledger.KVLedger.to_kv("4R")
 
     def test_engine_view_every_pair(self):
-        want_none = {(s, sub) for s in (0, 1, 2, 7, 8) for sub in ("qa", "ready_to_merge", "rework")} | {(s, "qa") for s in (6,)}
-        for s in range(9):
+        want_none = {(s, sub) for s in (0, 1, 2, 5, 6) for sub in ("qa", "ready_to_merge", "rework")} | {(3, "ready_to_merge"), (3, "rework"), (4, "qa")}
+        for s in range(7):
             for sub in (None, "qa", "ready_to_merge", "rework"):
-                row = {"stage": s} if sub is None else {"stage": s, "sub_state": sub}
+                row = {"stage": s, "stage_numbering": 2} if sub is None else {"stage": s, "stage_numbering": 2, "sub_state": sub}
                 v = kv_ledger.engine_view(row)
                 if (s, sub) in want_none:
                     self.assertEqual(v, (None, False), (s, sub))
-                elif s in (3, 4, 5, 6):
-                    self.assertEqual(v, ((4 if s == 6 else 3), True) if sub is None else ((3 if sub == "qa" else 4), False), (s, sub))
+                elif s in (3, 4):
+                    self.assertEqual(v, (s, True) if sub is None else (s, False), (s, sub))
                 else:
-                    self.assertEqual(v, ({0: 0, 1: 1, 2: 2, 7: 5, 8: 6}[s], False), (s, sub))
-        self.assertEqual(kv_ledger.engine_view({"stage": 3, "sub_state": "x"}), (None, False))
+                    self.assertEqual(v, (s, False), (s, sub))
+        self.assertEqual(kv_ledger.engine_view({"stage": 3, "stage_numbering": 2, "sub_state": "x"}), (None, False))
+        for bad in ({"stage": 3}, {"stage": 3, "stage_numbering": 1}, {"stage": 7, "stage_numbering": 2}, {"stage": 8, "stage_numbering": 2}):      # step 6b: the old numbers and 7/8 are refused
+            with self.assertRaises(kv_ledger.NotChecked, msg=bad):
+                kv_ledger.engine_view(bad)
 
 
 class Reads(unittest.TestCase):
-    ROWS = {"1233": {"row": 1233, "stage": 7}, "1234": {"row": 1234, "stage": 4}}
+    ROWS = {"1233": {"row": 1233, "stage": 5, "stage_numbering": 2}, "1234": {"row": 1234, "stage": 3, "stage_numbering": 2}}
 
     def test_engine_stage_by_name_and_provisional_flag(self):
         self.assertEqual(kv_ledger.row_engine_stage(self.ROWS["1233"]), (5, False))
         self.assertEqual(kv_ledger.row_engine_stage(self.ROWS["1234"]), (3, True))
         self.assertEqual(kv_ledger.row_engine_stage(None), (None, False))      # no row
         with self.assertRaises(kv_ledger.NotChecked) as cm:      # was (None, False): a row that exists with a stage outside 0..8 must not look like no row
-            kv_ledger.row_engine_stage({"stage": 99}, "7")
-        self.assertEqual(str(cm.exception), "ticket 7: KV stage 99 is not in 0..8")
-        for bad in ({"stage": "3"}, {"stage": True}, {"stage": -1}, {}):
+            kv_ledger.row_engine_stage({"stage": 99, "stage_numbering": 2}, "7")
+        self.assertEqual(str(cm.exception), "ticket 7: KV stage 99 is not in 0..6")
+        for bad in ({"stage": "3", "stage_numbering": 2}, {"stage": True, "stage_numbering": 2}, {"stage": -1, "stage_numbering": 2}, {}, {"stage": 3}, {"stage": 7, "stage_numbering": 2}):
             with self.assertRaises(kv_ledger.NotChecked):
                 kv_ledger.row_engine_stage(bad)
 
     def test_engine_stages(self):
         self.assertEqual(kv_ledger.engine_stages_of(self.ROWS), {"1233": 5, "1234": 3})
-        self.assertEqual(kv_ledger.engine_stages_of({"1": {"stage": 2, "sub_state": "qa"}, "2": {}}), {})
+        self.assertEqual(kv_ledger.engine_stages_of({"1": {"stage": 2, "stage_numbering": 2, "sub_state": "qa"}, "2": {}}), {})
 
     def test_sub_state_refines_the_read(self):
-        rows = {"1": {"stage": 4, "sub_state": "qa"}, "2": {"stage": 3, "sub_state": "ready_to_merge"}, "3": {"stage": 5, "sub_state": "rework"},
-                "4": {"stage": 6}, "5": {"stage": 6, "sub_state": "qa"}, "6": {"stage": 2, "sub_state": "qa"}}
+        rows = {"1": {"stage": 3, "sub_state": "qa"}, "2": {"stage": 4, "sub_state": "ready_to_merge"}, "3": {"stage": 4, "sub_state": "rework"},
+                "4": {"stage": 4}, "5": {"stage": 4, "sub_state": "qa"}, "6": {"stage": 2, "sub_state": "qa"}}
+        rows = {k: dict(v, stage_numbering=2) for k, v in rows.items()}
         self.assertEqual([kv_ledger.row_engine_stage(rows[t]) for t in "1234"], [(3, False), (4, False), (4, False), (4, True)])
         for t in "56":
             with self.assertRaises(kv_ledger.NotChecked):
@@ -96,7 +100,7 @@ class Moves(unittest.TestCase):
     """plan_move: what a move would write, decided on a row dict. Nothing is written here."""
 
     def row(self, **kw):
-        return dict({"row": 1, "stage": 2, "title": "t"}, **kw)
+        return dict({"row": 1, "stage": 2, "title": "t", "stage_numbering": 2}, **kw)
 
     def test_dry_plans_the_move_and_leaves_the_row_untouched(self):
         row = self.row()
@@ -106,7 +110,7 @@ class Moves(unittest.TestCase):
 
     def test_apply_plans_the_new_row_with_the_other_fields_kept(self):
         r = kv_ledger.plan_move(self.row(), "1", 1)
-        self.assertEqual(r["new"], {"row": 1, "stage": 1, "title": "t"})
+        self.assertEqual(r["new"], {"row": 1, "stage": 1, "title": "t", "stage_numbering": 2})
 
     def test_unmapped_stage_and_missing_row_are_not_checked_and_plan_nothing(self):
         with self.assertRaises(kv_ledger.NotChecked):
@@ -125,16 +129,16 @@ class Moves(unittest.TestCase):
     def test_engine_4_goes_to_kv_6_with_ready_to_merge_and_5_clears_it(self):
         r = kv_ledger.plan_move(self.row(), "1", 4)
         self.assertEqual(kv_ledger.row_engine_stage(r["new"]), (4, False))
-        self.assertEqual((r["new"]["stage"], r["new"]["sub_state"]), (6, "ready_to_merge"))
+        self.assertEqual((r["new"]["stage"], r["new"]["sub_state"]), (4, "ready_to_merge"))
         r = kv_ledger.plan_move(r["new"], "1", 5)
-        self.assertEqual((r["new"]["stage"], "sub_state" in r["new"]), (7, False))
+        self.assertEqual((r["new"]["stage"], "sub_state" in r["new"]), (5, False))
 
     def test_4R_keeps_the_stage_and_sets_rework_and_going_back_clears_it(self):
         row = kv_ledger.plan_move(self.row(), "1", 3)["new"]
         r = kv_ledger.plan_move(row, "1", "4R")
-        self.assertEqual((r["frm"], r["to"], r["sub"]), (3, 3, "rework"))
+        self.assertEqual((r["frm"], r["to"], r["sub"]), (3, 4, "rework"))
         row = r["new"]
-        self.assertEqual((row["stage"], row["sub_state"], kv_ledger.row_engine_stage(row)), (3, "rework", (4, False)))
+        self.assertEqual((row["stage"], row["sub_state"], kv_ledger.row_engine_stage(row)), (4, "rework", (4, False)))
         row = kv_ledger.plan_move(row, "1", 2)["new"]
         self.assertEqual((row["stage"], row.get("sub_state")), (2, None))
 
@@ -143,7 +147,7 @@ class Moves(unittest.TestCase):
         r = kv_ledger.plan_move(row, "1", 3)
         self.assertEqual((r["changed"], r["new"]), (False, None))
         r = kv_ledger.plan_move(row, "1", 4)      # a different step still plans a change from the same row
-        self.assertEqual((r["to"], r["changed"], row["stage"]), (6, True, 3))
+        self.assertEqual((r["to"], r["changed"], row["stage"]), (4, True, 3))
 
     def test_an_explicit_sub_state_must_match_the_step(self):
         self.assertTrue(kv_ledger.plan_move(self.row(), "1", 3, sub_state="qa")["changed"])
@@ -195,14 +199,14 @@ class FailedVsMissing(unittest.TestCase):
 
 
 class Outside(unittest.TestCase):
-    ROWS = {"1": {"stage": 7}, "2": {"stage": 99}, "10": {"stage": "x"}, "3": {"stage": 2, "sub_state": "qa"}, "4": {"stage": 4}, "5": None}
+    ROWS = {"1": {"stage": 5, "stage_numbering": 2}, "2": {"stage": 99, "stage_numbering": 2}, "10": {"stage": "x", "stage_numbering": 2}, "3": {"stage": 2, "stage_numbering": 2, "sub_state": "qa"}, "4": {"stage": 3, "stage_numbering": 2}, "5": None}
 
     def test_split_lists_every_row_outside(self):
         stages, outside = kv_ledger.engine_stages_split(self.ROWS)
         self.assertEqual(stages, {"1": 5, "4": 3})
         self.assertEqual(sorted(outside), ["10", "2", "3"])
-        self.assertEqual(outside["2"], "ticket 2: KV stage 99 is not in 0..8")
-        self.assertIn("is not in 0..8", outside["10"])
+        self.assertEqual(outside["2"], "ticket 2: KV stage 99 is not in 0..6")
+        self.assertIn("is not in 0..6", outside["10"])
         self.assertIn("sub_state 'qa' is not in the stage rules", outside["3"])
         self.assertEqual(kv_ledger.engine_stages_of(self.ROWS), stages)
 
