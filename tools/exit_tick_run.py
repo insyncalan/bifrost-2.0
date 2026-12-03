@@ -30,7 +30,7 @@ from exit_tick import safe_line  # noqa: E402
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 CRON_MINUTE = 14      # not the feed's 3,8,13,18,23,...; not 7, 11, 17, 20
 TOOL = "tools/exit_tick.py"
-SUMMARY = re.compile(r"^exit_tick tickets=(\d+|-) checked=(\d+|-) jobs=(\d+|-) written=(\d+|-) not_checked=(\d+|-)$")
+SUMMARY = re.compile(r"^exit_tick tickets=([0-9]+|-) checked=([0-9]+|-) jobs=([0-9]+|-) written=([0-9]+|-) not_checked=([0-9]+|-)\Z")
 SUMMARY_MAX = 500
 LOG_TAIL_BYTES = 1 << 20      # the clean-run check reads at most this many bytes from the END of the log
 CLEAN_NEEDED = 3

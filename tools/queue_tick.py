@@ -255,10 +255,10 @@ def _read_line(body):
     return read_record.parse_read_line(_SHA_UP.sub(lambda m: m.group(1) + m.group(2).lower(), first) + sep + rest)
 
 
-_SHA_UP = re.compile(r"^(READ \d+ )([0-9A-Fa-f]{8})(?= )")
+_SHA_UP = re.compile(r"^(READ [0-9]+ )([0-9A-Fa-f]{8})(?= )")
 
 
-_READ_NOHEAD = re.compile(r"^READ (\d+) CHANGES(?:[ \t]+([^\n]*))?$")      # sibling of read_record.READ for a CHANGES line that names NO head (no 8-hex token after the PR number); verb CHANGES only, an APPROVE without a head never counts
+_READ_NOHEAD = re.compile(r"^READ ([0-9]+) CHANGES(?:[ \t]+([^\n]*))?$")      # sibling of read_record.READ for a CHANGES line that names NO head (no 8-hex token after the PR number); verb CHANGES only, an APPROVE without a head never counts
 
 
 def _no_head_changes(body):
@@ -267,7 +267,18 @@ def _no_head_changes(body):
     return m.group(1) if m else None
 
 
-_tolerant_changes = read_record.tolerant_changes      # one rule (row 1893 AP3): shared with gh_facts
+_BOLD_LEAD = re.compile(r"(\*\*|__)?(READ [0-9]+(?:[ \t]+(?:\*\*)?[0-9A-Fa-f]{7,40}(?:\*\*)?)?[ \t]+)(\*\*|__)?CHANGES(?:\*\*|__)?(?=[ \t:]|$)")      # a bold mark (two stars or two underscores, never three) at the start of the first line and/or around the verb CHANGES
+
+
+def _tolerant_changes(body):
+    """PURE. read_record.tolerant_changes (one rule, row 1893 AP3) of the body whose first line has the bold marks taken out ONLY at its start and directly around the verb CHANGES (row 1931, ruling Q1); the reader name and the reason are never touched, *** is not bold. For blocking only: an APPROVE never comes from this form."""
+    if isinstance(body, str):
+        first, sep, rest = body.strip().partition("\n")
+        first = first.rstrip()
+        m = _BOLD_LEAD.match(first)
+        if m and (m.group(1) or m.group(3)):
+            body = m.group(2) + "CHANGES" + first[m.end():] + sep + rest
+    return read_record.tolerant_changes(body)
 
 
 def _newer_changes(row, comments, head):

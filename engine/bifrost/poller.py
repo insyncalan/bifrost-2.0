@@ -15,7 +15,7 @@ import re
 MAX_PAGES = 10      # 10 pages of 30 events = the Events API window of 300
 PAGE_SIZE = 30      # the events.list default per_page; a poll that never gets a 413 never sends per_page
 LADDER = (30, 10, 5, 1)      # after a 413 (page over 600000 bytes) the same events are asked again at the next size down
-KEY_OK = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")      # what Dum-E accepts in a request key (letters, digits, - _ . :)
+KEY_OK = re.compile(r"^[A-Za-z0-9_.:-]{1,120}\Z")      # what Dum-E accepts in a request key (letters, digits, - _ . :)
 
 
 def dume_key(prefix, *parts):

@@ -10,7 +10,7 @@ import re
 
 from . import release_driver
 
-_CUT = re.compile(r"would cut v(\d+\.\d+\.\d+): branch")
+_CUT = re.compile(r"would cut v([0-9]+\.[0-9]+\.[0-9]+): branch")
 _SHA = re.compile(r"[0-9a-f]{40}")
 
 

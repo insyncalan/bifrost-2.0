@@ -251,7 +251,7 @@ class RealEnv:
 
     def run_verifier(self):
         code, out = self.runner(["python3", os.path.expanduser(self.verifier)], cwd=os.path.dirname(os.path.expanduser(self.verifier)))
-        failing = sorted({i for ln in out.splitlines() if "fail" in ln.lower() for i in re.findall(r"\bI\d+\b", ln)}) if code != 0 else []
+        failing = sorted({i for ln in out.splitlines() if "fail" in ln.lower() for i in re.findall(r"\bI[0-9]+\b", ln)}) if code != 0 else []
         return {"exit": code, "failing": failing}
 
     def drift_check(self):
@@ -325,7 +325,7 @@ class RealEnv:
         if self.kv:
             return self._move_test_ticket_kv()
         before = self._stage()
-        if before is None or not before.isdigit():
+        if before is None or not (before.isascii() and before.isdigit()):
             return {"not_checked": f"stage of ticket {self.test_ticket} before the move not read as a number: {before!r}"}
         frm = int(before)
         to = str(self.test_to if self.test_to is not None else frm + 1)
@@ -337,7 +337,7 @@ class RealEnv:
         if code != 0 or not last:
             return {"not_checked": f"back_move exit {code}, output {last!r}; the ticket is not reported as moved"}
         after = self._stage()
-        if after is None or not after.isdigit():
+        if after is None or not (after.isascii() and after.isdigit()):
             return {"not_checked": f"stage after the move not read as a number: {after!r}"}
         return {"from": frm, "to": int(after)}
 

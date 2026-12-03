@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 
 MAX_READ = 1 << 20          # only the last 1 MiB of a log is read
 NEED = 3                    # clean runs in a row
-TS_RE = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?)(?: |$)")
+TS_RE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}(?::[0-9]{2})?)(?: |\Z)")
 LIVE_NOTE = "already live: the last run is not a shadow run"
 BAD_START = ("NOT CHECKED", "REFUSED", "Traceback")
 
@@ -44,7 +44,7 @@ def _release(f, rest):
 
 def _exit(f, rest):
     w = f.get("written", "")
-    return f.get("exit") == "0" and f.get("not_checked") == "0" and w == "0", w.isdigit() and int(w) > 0     # no mode field: written > 0 is the only sign of a live run
+    return f.get("exit") == "0" and f.get("not_checked") == "0" and w == "0", w.isascii() and w.isdigit() and int(w) > 0     # no mode field: written > 0 is the only sign of a live run
 
 def _rework(f, rest):
     return f.get("mode") == "dry" and f.get("exit") == "0" and f.get("not_checked") == "0", f.get("mode") == "apply"

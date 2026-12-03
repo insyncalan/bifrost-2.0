@@ -17,21 +17,22 @@ A body it does not understand (not a str, over MAX_CHARS or MAX_LINES, no or sev
 import re
 
 from . import ready
+from .safe_line import Capped
 
 MAX_CHARS = 1_000_000
 MAX_LINES = 20_000
 HEADING = "## Five items"
 HEAD_LIKE = re.compile(r"^\s{0,3}(?:#{1,6}\s*)?(?:\*\*|__)?\s*five[\s_-]*items?\s*:?\s*(?:\*\*|__)?\s*:?\s*$", re.I)
 FENCE = re.compile(r"^\s{0,3}(?:```|~~~)")
-FIELD_LOOSE = re.compile(
+FIELD_LOOSE = Capped(
     r"^\s*(?:[-*+•]\s+)?(?:\*\*|__|[*_])?\s*(size|split|risk)\s*(?:\*\*|__|[*_])?\s*(?:(\s*[:=\-–—]+\s*)|\s+)(?:\*\*|__|[*_])?\s*(.*?)\s*$", re.I)
-TEST_HEAD_LOOSE = re.compile(r"^\s*(?:[-*+•]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?\s*test[\s_-]*cases?\s*(?:\*\*|__)?\s*:?\s*(?:\*\*|__)?\s*$", re.I)
+TEST_HEAD_LOOSE = Capped(r"^\s*(?:[-*+•]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?\s*test[\s_-]*cases?\s*(?:\*\*|__)?\s*:?\s*(?:\*\*|__)?\s*$", re.I)
 TEST_HEAD_LINT = re.compile(r"^[#*_\s]*test cases", re.I)
 BULLET = re.compile(r"^\s*(?:[-*+•]|\(\d+\)|case\s*\d+\s*[:.)-]|\d+\s*[:–-])\s+(.*\S)\s*$", re.I)
 NUMBERED = re.compile(r"^\s*(\d+[.)])\s+(.*\S)\s*$")
 PIPE_TEST = re.compile(r"\|\s*test\s*:", re.I)
 TAIL_NAME = re.compile(r"^(.*?\|\s*test\s*:\s*)[`'\"(]*([\w./:#\[\]-]+?)[`'\".,;)\s]*$", re.I)
-PATH_TOKEN = re.compile(r"[\w./-]+\.py::(?:\w+::)*test_\w+")
+PATH_TOKEN = Capped(r"[\w./-]+\.py::(?:\w+::)*test_\w+")
 FUNC_TOKEN = re.compile(r"test_\w+")
 MAX_LINE = 2000
 

@@ -37,7 +37,7 @@ def norm_release(x):
     if not isinstance(x, str):
         return UNREAD
     x = x.strip()
-    x = x[1:] if len(x) > 1 and x[0] in "vV" and x[1].isdigit() else x
+    x = x[1:] if len(x) > 1 and x[0] in "vV" and x[1].isascii() and x[1].isdigit() else x
     return x or None
 
 
