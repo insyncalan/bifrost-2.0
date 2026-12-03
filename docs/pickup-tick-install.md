@@ -59,21 +59,3 @@ NOT CHECKED: a run against the live KV; which KV stage and sub-state the live `e
 Not run against the live KV or Dum-E. The tower crontab, its timezone and its python (the one that opens the KV) are not checked. Who feeds the queue and input files on the tower is not checked (another row). No heartbeat entry exists for this job (it needs an entry in `engine/bifrost/heartbeat.py`, another file).
 
 Files: the lock, the run log, the queue and the stop file are each checked with lstat; a link, a FIFO or a folder in their place is refused, never opened blocking and never followed (open with O_NONBLOCK and O_NOFOLLOW, then a regular-file check on the open file). A lock or queue that is refused, an unreadable or non-UTF-8 run log on `--apply`, output nested too deep to read: `NOT CHECKED: pickup_path did not run (<reason>)`, the run line, exit 2. A run log that cannot be written: `NOT CHECKED: run log <path> not written`, exit 2. The stop file counts as present when anything is at that path. The gate reads at most the last 1 MiB (`LOG_READ_MAX`) of the run log. The cron line starts the command with `timeout -k 10 600`.
-
-## The queue run (row NEW-N5)
-
-`tools/pickup_queue_run.py` is the scheduled caller of `tools/pickup_queue.py`, like `pickup_tick_run.py` is for the tick. It runs ONE command under `timeout 240`: `PYTHON CHECKOUT/tools/pickup_queue.py`, and adds `--write QUEUEFILE` (default `STATE/pickup-queue.json`, made absolute) only while the file `STATE/pickup-queue.write` is a plain file. A person makes that file, after 3 clean dry runs; the tool never creates, edits or removes it, and the cron line never names it. Without the file the run is dry and writes nothing. Remove the file to go back to dry.
-
-Print the line, then install it by hand (the tool installs nothing):
-
-    python3 tools/pickup_queue_run.py --print-cron --state-dir STATE --checkout CHECKOUT [--python PYTHON] [--queue-file F] [--logs-dir LOGS]
-
-The line (minutes 1,6,11,... so the queue file is fresh before the `*/5` tick):
-
-    1-56/5 * * * * flock -n STATE/pickup-queue.cron.lock timeout -k 10 240 PYTHON CHECKOUT/tools/pickup_queue_run.py --state-dir STATE --checkout CHECKOUT [--queue-file F] >> LOGS/pickup-queue.out 2>&1
-
-Each run: the stop file `STATE/pickup-queue.stop` (anything at that path) prints `pickup-queue-run stopped: <path> is present, nothing run`, exit 0; a held lock `STATE/pickup-queue.lock` prints `pickup-queue-run busy: another run holds the lock, nothing done`, exit 0; a `--state-dir` that is not a folder is `REFUSED: --state-dir <path> is not a folder`, exit 2. Otherwise every line pickup_queue printed is printed unchanged, then the run line:
-
-    pickup-queue-run <date time Dubai> exit=<code> mode=<dry|write>
-
-Exit codes: pickup_queue's own (0 ok, 2 NOT CHECKED); 2 for anything else. NOT CHECKED (`NOT CHECKED: pickup_queue did not run (<reason>)`, run line exit=2): a call that raises or times out, an exit code other than 0 or 2, no output, a lock that is a link, FIFO or folder. A switch file that is not a plain file counts as absent (dry) and is never opened. The beat name is `pickup_queue_run` (key in `heartbeat.JOBS`, interval 300). An empty Ready list is pickup_queue exit 2, so the beat is `fail` while nothing is Ready. NOT CHECKED: the tower crontab, its python, which path the tower uses for STATE.

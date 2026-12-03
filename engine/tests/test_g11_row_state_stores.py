@@ -55,7 +55,6 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/exit_tick.py": "done pairs of ticket and head",
     "tools/feed_events.py": "tick state with refresh_pending, run log, seen events",
     "tools/gh_facts_collect.py": "one facts file per ticket",
-    "tools/heartbeat_tick.py": "the heartbeat tick live gate counter: a JSON file {clean_dry: n} in --state, written tmp + os.replace; it holds no row state",
     "tools/keeper_off_env.py": "Keeper-off step record and save",
     "tools/make_rows.py": "rows file made from the ledger rows",
     "tools/merge_failed_run.py": "tick state keyed by event",
