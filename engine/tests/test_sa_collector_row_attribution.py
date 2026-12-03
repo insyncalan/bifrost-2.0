@@ -159,6 +159,15 @@ class RowAttribution(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual([e["ticket"] for e in one(ready(11, H1, "feature-x", body=body))], ["42"])
 
+    def test_ap18_the_link_mask_stays_inside_one_paragraph_and_is_fast(self):
+        import time
+        body = "don't ` use\n\nCloses org/plan#42\n\nother ` x"      # a lone backtick must not swallow a real link in the next paragraph
+        self.assertEqual([e["ticket"] for e in one(ready(11, H1, "feature-x", body=body))], ["42"])
+        t0 = time.monotonic()
+        evil = " ".join("`" * n for n in range(1, 700)) + " org/plan#42"      # runs of distinct lengths: no later run matches an earlier one
+        one(ready(12, H2, "feature-x", body=evil))
+        self.assertLess(time.monotonic() - t0, 5)
+
     def test_ap16_a_closed_unmerged_event_after_the_merge_does_not_release_the_ticket(self):
         c = Collector(plan_repo=PLAN)
         c.ingest(ready(11, H1, "row-2042"))
