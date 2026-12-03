@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 
+from . import regfile
+
 NC, REF = "NOT CHECKED: ", "REFUSED: "
 PAUSE_JOBS, LOG, LIVE = ("sweep", "pickup"), "controls-log.jsonl", "controls.live"
 RECORDED = "recorded; the drivers are in shadow and do not honour it yet"
@@ -101,9 +103,12 @@ def hold(kvl, ctl, ticket, value, by, reason, apply, now, release=False):
 
 def read_evidence(path):
     try:
-        with open(path, "rb") as f:
-            raw = f.read()
-    except (OSError, TypeError):
+        fd = regfile.open_fd(path)      # opened once, never blocks on a FIFO; a non-regular file is refused
+        with open(fd, "rb") as f:
+            raw = f.read(regfile.MAX_INPUT + 1)
+        if len(raw) > regfile.MAX_INPUT:
+            raise ValueError("file too big")
+    except (OSError, TypeError, ValueError):
         return None, REF + "the evidence file is not readable"
     n = sum(1 for x in raw.decode("utf-8", "replace").splitlines() if x.strip())
     if n < MIN_EVIDENCE:
@@ -162,8 +167,7 @@ def pause_view(ctl, job):
         why = None
     else:
         try:
-            with open(path) as f:
-                p = json.load(f)
+            p = json.loads(regfile.read_regular_text(path))
             why = None if isinstance(p, dict) else "the pause file is not a json object"
         except (OSError, ValueError) as ex:
             why = "the pause file cannot be read (%s)" % type(ex).__name__
