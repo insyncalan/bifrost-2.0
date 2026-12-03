@@ -38,7 +38,7 @@
      ro = keys.get("_rows_owner")
      if isinstance(ro, dict) and str(ro.get(str(r)) or "").strip(): return True
 -    m = re.match(r"team-(?:cap|banner|stark)-((?:\d+-)*\d+)(?:-|$)", G(d).get("head_ref") or "")
-+    m = re.match(r"team-(?:cap|banner|stark|hawkeye)-((?:\d+-)*\d+)(?:-|$)", G(d).get("head_ref") or "")
++    m = re.match(r"team-(?:cap|banner|stark|hawkeye)-((?:[0-9]+-)*[0-9]+)(?:-|$)", G(d).get("head_ref") or "")
      return bool(m) and str(r) in m.group(1).split("-")
  def t134(keys):
      for r in ((keys.get("_keeper_rel") or {}).get("releases") or []):
@@ -67,7 +67,7 @@
      if re.search(r"\bAlan\b", r) and actor != "Alan": o = "Alan"
      else:
 -        m = re.match(r"\s*(Romanoff|Wanda|Jarvis|Cap|Banner|Stark|Friday)\b(?=\s*[:\d])", r)
-+        m = re.match(r"\s*(Romanoff|Wanda|Jarvis|Cap|Banner|Stark|Friday|Hawkeye)\b(?=\s*[:\d])", r)
++        m = re.match(r"\s*(Romanoff|Wanda|Jarvis|Cap|Banner|Stark|Friday|Hawkeye)\b(?=\s*[:0-9])", r)
          if m and m.group(1) != actor: o = m.group(1)
      v = re.search(r"\bvia (\w+)", r); v = person(v.group(1)) if v else None
      return o, (v if v and v != actor else None)

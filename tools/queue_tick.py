@@ -22,6 +22,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import gh_facts, kv_ledger, live_gates, qa_reads, queue_label, read_record  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import exit_tick  # noqa: E402      # the one open_regular + _load: a FIFO input file is refused, never opened
 
 NAME = "queue-tick"
 REQUESTER = "queue_tick"
@@ -87,7 +89,7 @@ def load_done(state):
     if not p.exists():
         return set()
     try:
-        v = json.loads(p.read_text())
+        v = exit_tick._load(p)
     except (OSError, ValueError) as e:
         raise ValueError("the done file cannot be read: %s" % type(e).__name__)
     if not isinstance(v, list) or not all(isinstance(k, str) for k in v):
