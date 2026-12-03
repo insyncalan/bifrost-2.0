@@ -44,7 +44,14 @@ The line carries `--events` (default `STATE/sweep-events.json`, made by whoever 
 
 - Build: the rungs at hours 0, 2 and 4 pass when the ticket has an entry; hour 5 (`movement`) is a fail when the count did not rise and no verdict at a baseline.
 - QA: the head is `gh_state.head_sha` of the row and the results are the newest line of each check in the row field `qa` on that head. Hours 2 and 3 are a fail when `test_honesty`, `scope` or `ci` has no result (or `not checked`); when all three have one there is no verdict, because whether `read` or `by_eye` is also owed is not on the row (NOT CHECKED). A ticket whose `qa` field is not written yet (no `qa_tick --apply`) reads as no results, so hours 2 and 3 fail. Whether live rows carry `gh_state.head_sha` is NOT CHECKED.
-- Still read only: nothing is written, `ALLOWED` stays empty. `merge_queue` and `cut` stay NOT CHECKED (another row). With `--verbose`: `sweep gather T build_progress count=N last=M` and `sweep gather T checks head=HEAD8 results=N`.
+- Still read only: nothing is written, `ALLOWED` stays empty. With `--verbose`: `sweep gather T build_progress count=N last=M` and `sweep gather T checks head=HEAD8 results=N`.
+
+## Ready to Merge, Rework and Merged readers (row 2016)
+
+- `merge_queue` (stage 4 and "4R"): the run reads the row AGAIN (`kv.get`) and gathers `{stage, pr}` (stage = the engine stage, "4R" for `sub_state` rework; pr = the one PR number of the row or none). A failed or missing read, or a row outside the stage rules, is not read. `left_stage` is False while the fresh stage is 4 or "4R" (so the rungs at hours 2, 4 and 6 and the rework rungs at 2 and 4 report `fail` for a ticket still not merged, as the design says; dry: the escalation is only listed) and True when the row has moved on. The Mergify queue state is NOT read (GitHub): the verbose line says `queue: not read`.
+- `cut` (stage 5, hour 1 and later): `--cut FILE` is the cut file of `tools/cut_run.py` (a stage 5 ticket is read against it) and `--repo DIR` is the git checkout that holds the cut tag. Both are made absolute, both default to none (the rung stays NOT CHECKED until a person adds them to the cron line; where `cut.json` and the checkout live on the tower is NOT CHECKED). The cut counts only when `ubuntu` is `pass`, it is not skipped and its tag is `vN.N.N`. The merge sha is the row's `gh_state.merge_sha` (40 hex; whether live rows carry it is NOT CHECKED; none = not read). Git runs only through `in_tag.check_tag`, once per ticket per run, timeout 60 seconds; a git error, a missing sha or a not-checked answer is not read. `not_left_out_of_a_cut` is False when the sha is in the cut tag and the row is still Merged (left out) and True when it is not in this cut yet.
+- The stage 5 hour 0 rung (`done_check_passes`) stays NOT CHECKED (the tower done check is not in this repo).
+- With `--verbose`: `sweep gather T merge_queue stage=S pr=N queue: not read` and `sweep gather T cut tag=TAG in_tag=yes|no`. The cron line carries `--cut` and `--repo` only when you give them.
 
 ## Shadow phase
 

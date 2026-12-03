@@ -267,7 +267,7 @@ class Hostile(Base):
             git = FakeGit(0)
             self.assertIsNone(self.gather(rows, cut=cut, git=git)("cut", "1"), repr(cut))
             self.assertEqual(git.calls, [], repr(cut))
-        for r in ({"1": merged("g" * 40)}, {"1": merged("1" * 39)}, {"1": merged(SHA.upper())}, {"1": merged(["x"])}, {"1": merged(None)}, {"1": row(5, gh_state="x")}, {"1": row(5, gh_state=[SHA])}, {"1": row(5, gh_state=None)}):
+        for r in ({"1": merged("g" * 40)}, {"1": merged("1" * 39)}, {"1": merged("A" * 40)}, {"1": merged(["x"])}, {"1": merged(None)}, {"1": row(5, gh_state="x")}, {"1": row(5, gh_state=[SHA])}, {"1": row(5, gh_state=None)}):
             git = FakeGit(0)
             self.assertIsNone(self.gather(r, cut=GOOD_CUT, git=git)("cut", "1"), repr(r))
             self.assertEqual(git.calls, [])
