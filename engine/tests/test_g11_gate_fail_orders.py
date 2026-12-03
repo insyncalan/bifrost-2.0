@@ -1,5 +1,5 @@
 """G11 (row 2065): a failed QA gate orders the PR back to draft and a ticket comment (two outbox rows, one key each); BUILD_STOPPED plans a bundle path under the state folder.
-Orders only: nothing is sent to GitHub and no process is started. The Dum-E op that carries out PR_SET_DRAFT is not built here (AP7 is Wanda's)."""
+Orders only: nothing is sent to GitHub and no process is started. The Dum-E op that carries out PR_SET_DRAFT is not built here (AP7 is the tooling owner's)."""
 import json
 import unittest
 from unittest import mock
