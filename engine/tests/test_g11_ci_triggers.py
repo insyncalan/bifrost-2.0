@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github" / "workflows" / "bifrost-ci.yml").read_text().splitlines()
 MERGIFY = (ROOT / ".mergify.yml").read_text().splitlines()
-DRAFT_IF = "if: github.event.pull_request.draft == false"
+DRAFT_IF = "if: github.event.pull_request.draft == false || startsWith(github.head_ref, 'mergify/merge-queue/')"
 
 
 def block(lines, start_re, indent):
@@ -48,6 +48,11 @@ class Jobs(unittest.TestCase):
             body = block(jobs, n + ":", 2)
             job_level = [ln.strip() for ln in body if len(ln) - len(ln.lstrip()) == 4]
             self.assertIn(DRAFT_IF, job_level, n)
+
+
+    def test_condition_lets_mergify_batch_prs_run(self):
+        self.assertIn("mergify/merge-queue/", DRAFT_IF)
+        self.assertEqual(sum(1 for ln in WORKFLOW if ln.strip() == DRAFT_IF), 2)
 
 
 class Gate(unittest.TestCase):
