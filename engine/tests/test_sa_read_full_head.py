@@ -36,7 +36,7 @@ class FullHead(unittest.TestCase):
 
     def test_an_8_char_read_is_refused(self):
         for short in (H[:8], H[:7], "", None, 12345678, H + "0"):
-            go, why = ql.should_label([read(short, head=short)] if False else [dict(read(), head=short)], RUN, H, author="Stark")
+            go, why = ql.should_label([dict(read(), head=short)], RUN, H, author="Stark")
             self.assertFalse(go, repr(short))
             self.assertIn("carries no full 40-hex head", why)
 
@@ -59,6 +59,16 @@ class FullHead(unittest.TestCase):
         self.assertNotEqual(out["status"], "done", out)
         self.assertFalse(out["labeled"])
         self.assertFalse([c for c in calls if "label" in c.lower() and c != "commit.checks"], calls)
+
+    def test_a_changes_with_an_unreadable_head_still_blocks_and_a_newline_is_no_head(self):
+        for odd in (None, "", H[:8], H + "\n", 5):
+            go, why = ql.should_label([read(H), dict(read(H, verdict="CHANGES", reader="Other"), head=odd)], RUN, H, author="Stark")
+            self.assertFalse(go, repr(odd))
+            self.assertIn("later read CHANGES", why)
+        go, _ = ql.should_label([read(H), read(G, verdict="CHANGES", reader="Other")], RUN, H, author="Stark")      # a CHANGES that names ANOTHER full head does not block this head
+        self.assertTrue(go)
+        self.assertEqual(ql.should_label([dict(read(), head=H + "\n")], RUN, H + "\n", author="Stark"), (False, "head is not a 40-hex sha"))
+        self.assertFalse(ql.should_label([dict(read(), head=H + "\n")], RUN, H, author="Stark")[0])
 
     def test_a_record_without_head_keeps_the_old_sha8_match(self):
         self.assertTrue(ql.should_label([read()], RUN, H, author="Stark")[0])

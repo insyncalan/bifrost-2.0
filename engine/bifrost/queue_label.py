@@ -5,7 +5,7 @@ import re
 
 DEFAULT_LABEL = "queue"
 _PASS = ("success",)  # as collector.py _PASS; every other conclusion is not green
-_HEX40 = re.compile(r"^[0-9a-f]{40}$")
+_HEX40 = re.compile(r"[0-9a-f]{40}\Z")      # row 2039: \Z, so a trailing newline is not a 40-hex head
 
 
 def _newest_run(check_runs, name, head):
@@ -39,6 +39,8 @@ def should_label(reads, check_runs, head_sha, check_name="Tests passed", author=
         elif isinstance(r["head"], str) and _HEX40.match(r["head"]):
             if r["head"] == head_sha:
                 on_head.append(r)
+        elif r.get("verdict") == "CHANGES":
+            on_head.append(r)      # a CHANGES whose head cannot be read still blocks: the safe side (only a CHANGES that names ANOTHER full head is ignored)
         else:
             short += 1
     if not on_head:
