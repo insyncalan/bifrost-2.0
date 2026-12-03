@@ -37,6 +37,14 @@ It prints a comment with `mkdir -p LOGS` (run it once by hand; the default is `S
 - CHECKOUT is a checkout kept on `origin/main`. The cut runner writes `STATE/cut.json` into the same `STATE`.
 - The line never carries an apply flag. Removal is by deleting the line from the crontab.
 
+## Go-live: dry first, one switch, one owner (row 2032)
+
+The crontab line above is the whole install, and it is dry first: with no switch file every run is the shadow run (no `--apply`, no `--send`, 0 rows written), so installing the line changes nothing live. The shadow run is the first caller the G13 release trigger has; the minute is the one the tool prints (20).
+
+- One switch: the file `STATE/release-tick.apply`. While it does not exist, every run is dry.
+- One owner: the release owner (Jarvis) creates and removes that file (Alan 21-11 ~17:10: releases on our own gates); the crontab line stays the same. The switch is not the builder's to flip.
+- Order: install the line, read 3 clean shadow runs on 3 different hours in `LOGS/release-tick.out`, then the release owner touches the switch (the live step below).
+
 ## Live step (second, one logged command)
 
 Only after 3 clean shadow runs are in `LOGS/release-tick.out`, and after the release owner says go (the release gate is not the builder's to switch alone):
