@@ -42,7 +42,7 @@ def trail():
     return out
 
 
-ROWS = {T_ROUND: {"stage": 2}, T_QA: {"stage": 3, "sub_state": "qa"}, T_FEW: {"stage": 2}, T_NEW: {"stage": 2}}
+ROWS = {T_ROUND: {"stage": 2, "stage_numbering": 2}, T_QA: {"stage": 3, "stage_numbering": 2, "sub_state": "qa"}, T_FEW: {"stage": 2, "stage_numbering": 2}, T_NEW: {"stage": 2, "stage_numbering": 2}}
 
 
 class Store:
@@ -113,7 +113,7 @@ class Kv(Base):
     def test_the_round_limit_counts_qa_failed_moves_of_the_current_cycle_only(self):
         self.assertEqual(self.live(), 0)
         self.assertEqual(sorted(i for _, _, i in self.store.appended if "round-limit" in i), ["event-writers:round-limit:10:c2:3"])
-        self.assertEqual(self.run_main("--kv", rows={T_FEW: {"stage": 2}}), 0)
+        self.assertEqual(self.run_main("--kv", rows={T_FEW: {"stage": 2, "stage_numbering": 2}}), 0)
         self.assertEqual(self.out, ["event_writers_tick live=0 round_limit=0 qa_timeout=0 not_written=0"])
 
     def test_qa_timeout_is_not_due_before_the_hours(self):
@@ -274,7 +274,7 @@ class DueEventsGuard(Base):
                 raise RuntimeError("bad row")
             return real(row)
         rows = dict(ROWS)
-        rows["99"] = {"stage": 2, "boom": True}      # sorted last: tickets 10 and 20 are due before it fails
+        rows["99"] = {"stage": 2, "stage_numbering": 2, "boom": True}      # sorted last: tickets 10 and 20 are due before it fails
         with mock.patch.object(ewt.kv_ledger, "engine_view", boom):
             self.one_line(rows, "--apply", "--live-file", self.switch)
             self.assertIn("bad row", self.out[0])

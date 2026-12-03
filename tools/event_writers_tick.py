@@ -88,13 +88,18 @@ def default_source():
     return rows, failed, Live()
 
 
-def due_events(rows, evs, written, now, hours):
+def due_events(rows, evs, written, now, hours, nc=None):
     """PURE. -> [(key, name, ticket, sid, event, ts)] of the events due now, in ticket order. evs: stage events oldest first; written: the set of source ids already on the trail.
     round_limit: the row is at Build and its current cycle (the latest move into stage 2 from another stage that is not a QA_FAILED, 3 -> 2) holds ROUND_LIMIT QA_FAILED moves; the id holds the cycle's source_rev.
     qa_timeout: the row is at QA and the latest move into stage 3 is `hours` old or more."""
     limit, out = event_writers.ROUND_LIMIT, []
     for t in sorted(rows):
-        stage, _ = kv_ledger.engine_view(rows[t])
+        try:
+            stage, _ = kv_ledger.engine_view(rows[t])
+        except kv_ledger.NotChecked as e:      # row 1878 step 6b: an old-numbered row is skipped, never stops the tick; said as a line
+            if nc is not None:
+                nc.append("NOT CHECKED: ticket %s: %s" % (t, e))
+            continue
         mine = [e for e in evs if e["ticket"] == t]
         if stage == 2:
             start, fails = None, []
@@ -151,11 +156,12 @@ def main_kv(a, out, now, hours, source):
     try:      # row 2037: the whole due list is built here, before the first line or write; a source that is not a table of dict rows is NOT CHECKED
         if not isinstance(rows, dict):
             raise TypeError("the rows are a %s, not a table" % type(rows).__name__)
-        due = due_events(rows, evs, done, now, hours)
+        skipped = []
+        due = due_events(rows, evs, done, now, hours, nc=skipped)
     except Exception as e:      # noqa: BLE001
         out("NOT CHECKED: the due events could not be made: %s" % (str(e)[:120] or type(e).__name__))
         return 2
-    for ln in failed or ():
+    for ln in list(failed or ()) + skipped:
         out(ln)
     rep = {"live": a.apply, "round_limit": [], "qa_timeout": [], "not_written": []}
     for key, name, t, sid, ev, ts in due:
@@ -171,7 +177,7 @@ def main_kv(a, out, now, hours, source):
     for n in rep["not_written"]:
         out("NOT CHECKED: %s: %s: %s" % (n["ticket"], n["event"], n["why"]))
     out("event_writers_tick live=%d round_limit=%d qa_timeout=%d not_written=%d" % (1 if a.apply else 0, len(rep["round_limit"]), len(rep["qa_timeout"]), len(rep["not_written"])))
-    return 2 if rep["not_written"] or failed else 0
+    return 2 if rep["not_written"] or failed or skipped else 0
 
 
 def main(argv=None, out=print, now=None, hours=None, source=None):

@@ -121,7 +121,7 @@ class Base(unittest.TestCase):
 
 class Source(Base):
     def test_stage_two_rows_and_builder_come_from_the_kv(self):
-        kv = FakeKV({"1990": dict(OLD2, builder="Cap"), "1991": dict(NEW2, builder=7), "1992": dict(NEW2)})
+        kv = FakeKV({"1990": dict(NEW2, builder="Cap"), "1991": dict(NEW2, builder=7), "1992": dict(NEW2)})
         log = self.runlog(trig("1990", H1, 7), trig("1991", H1, 8), trig("1992", H1, 9))
         fp = self.wj("f.json", {"1990": facts("1990", H1, "dirty"), "1991": facts("1991", H1, "dirty", 8), "1992": facts("1992", H1, "dirty", 9)})
         opened = []
@@ -139,8 +139,8 @@ class Source(Base):
         self.assertIn("NOT CHECKED: ticket 1990: the READY_FOR_QA event has no 40-hex head, the exit check was not run", self.out)
 
     def test_other_stages_are_not_driven_and_a_rerun_moves_nothing(self):
-        rows = {"1": {"stage": 0}, "2": {"stage": 1}, "3": dict(NEW2, stage=3, sub_state="qa"), "4": {"stage": 5, "sub_state": "rework"},
-                "5": {"stage": 7}, "6": {"stage": 8}, "7": {"stage": 2, "sub_state": "qa"}, "8": {"stage": 99}, "1990": dict(NEW2, builder="Cap")}
+        rows = {"1": dict(NEW2, stage=0), "2": dict(NEW2, stage=1), "3": dict(NEW2, stage=3, sub_state="qa"), "4": dict(NEW2, stage=4, sub_state="rework"),
+                "5": dict(NEW2, stage=5), "6": dict(NEW2, stage=6), "7": dict(NEW2, stage=2, sub_state="qa"), "8": dict(NEW2, stage=99), "1990": dict(NEW2, builder="Cap")}
         kv = FakeKV(rows)
         log = self.runlog(*[trig(t, H1, 7) for t in rows])
         fp = self.wj("f.json", {t: facts(t, H1) for t in rows})
@@ -197,7 +197,7 @@ class Dry(Base):
 
 class Pass(Base):
     def test_a_pass_moves_the_kv_row_from_2_to_3_once(self):
-        for row, want in ((OLD2, {"stage": 3, "sub_state": "qa"}), (NEW2, {"stage": 3, "sub_state": "qa", "stage_numbering": 2})):
+        for row, want in ((NEW2, {"stage": 3, "sub_state": "qa", "stage_numbering": 2}),):   # the OLD2 case (a row without stage_numbering) is refused now: kv_ledger.engine_view raises NotChecked
             kv, log, fp = self.setup_one(row=row)
             self.out.clear()
             if os.path.exists(self.p("done.json")):
@@ -216,6 +216,14 @@ class Pass(Base):
             self.out.clear()
             self.run_main(kv, self.apply_args(log, fp))
             self.assertEqual(len(kv.calls), 1)
+        # the one old-numbered case kept: a row without stage_numbering 2 is refused (NOT CHECKED), nothing moved
+        kv, log, fp = self.setup_one(row=OLD2)
+        self.out.clear()
+        os.remove(self.p("done.json"))
+        self.assertEqual(self.run_main(kv, self.apply_args(log, fp)), 2, self.out)
+        self.assertEqual(kv.calls, [])
+        self.assertEqual(kv.r["1990"], OLD2)
+        self.assertIn("NOT CHECKED: ticket 1990: stage_numbering None is not 2", self.out)
 
     def test_a_move_that_did_not_happen_is_not_checked_and_not_done(self):
         kv, log, fp = self.setup_one()

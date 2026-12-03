@@ -7,7 +7,7 @@
 The OLD KV numbers (0 Ticket review .. 8 Released; `stage_numbering` absent or 1) become the NEW ones (stage = engine stage 0..6, `stage_numbering` 2, sub_state kept):
 7 -> 5, 8 -> 6, 3/4/5 + qa -> 3 + qa, 3..6 + ready_to_merge -> 4 + ready_to_merge, 3..6 + rework -> 4 + rework, 0/1/2 unchanged; a row already numbering 2 is listed 'already 2' and skipped.
 A row at 3..6 with NO sub_state is PROVISIONAL (its engine stage is inferred from the number alone): REFUSED, a person places it first. With --place-provisional the engine_view reading is used instead (3/4/5 -> 3 + qa, 6 -> 4 + ready_to_merge).
-Any REFUSED row (also a pair outside the rules or an unknown stage_numbering) = NOTHING is planned for any ticket (all-or-nothing). The engine stage of every planned row must equal the engine stage of the old row (kv_ledger.engine_view is the one mapping): a row that does not is REFUSED too.
+Any REFUSED row (also a pair outside the rules or an unknown stage_numbering) = NOTHING is planned for any ticket (all-or-nothing). The engine stage of every planned row must equal the engine stage of the old row (the one mapping of the old rows is this tool's own _old_engine_view; the new row is checked by kv_ledger.engine_view): a row that does not is REFUSED too.
 Prints one `plan:` line per row, the rows skipped, and the count by (old stage, new stage). Exit 0 planned (or nothing to do), 1 a row REFUSED, 2 NOT CHECKED (input unreadable, a key whose read failed, the KV not reachable).
 """
 import argparse
@@ -25,6 +25,29 @@ def _key(t):
     return (len(str(t)), str(t))
 
 
+OLD_MAX = 8      # the OLD numbers 0..8 (stage_numbering absent or 1): this tool reads them ITSELF, kv_ledger.engine_view refuses them since row 1878 step 6b (ruling WO-M41431)
+
+
+def _old_stage(row):
+    """PURE. The KV stage int of an OLD-numbering row (0..8), else None."""
+    s = row.get("stage")
+    return s if isinstance(s, int) and not isinstance(s, bool) and 0 <= s <= OLD_MAX else None
+
+
+def _old_engine_view(row):
+    """PURE. (engine stage, provisional) of an OLD-numbering row (the reader kv_ledger.engine_view had before step 6b, kept HERE): 0,1,2 same, 7 -> 5, 8 -> 6 (no sub_state); 3..6 + qa = 3 (3,4,5 only), + ready_to_merge or rework = 4, no sub_state = provisional (6 = 4, else 3). (None, False) outside the rules."""
+    s, sub = _old_stage(row), row.get("sub_state")
+    if s is None or (sub is not None and sub not in ("qa", "ready_to_merge", "rework")):
+        return None, False
+    if s in (0, 1, 2, 7, 8):
+        return ({0: 0, 1: 1, 2: 2, 7: 5, 8: 6}[s], False) if sub is None else (None, False)
+    if sub == "qa":
+        return (3, False) if s in (3, 4, 5) else (None, False)
+    if sub in ("ready_to_merge", "rework"):
+        return 4, False
+    return (4 if s == 6 else 3), True
+
+
 def plan_row(ticket, row, place_provisional=False):
     """PURE. One row dict -> ('skip', reason) | ('refused', reason) | ('plan', dict(ticket, old, sub, new, new_sub, new_row))."""
     n = kv_ledger.numbering_of(row)
@@ -32,8 +55,8 @@ def plan_row(ticket, row, place_provisional=False):
         return "refused", "ticket %s: stage_numbering %r is not 1 or 2" % (ticket, row.get("stage_numbering") if isinstance(row, dict) else None)
     if n == 2:
         return "skip", "already 2"
-    s, sub = kv_ledger.kv_stage_of(row), row.get("sub_state")
-    ev = kv_ledger.engine_view(row)
+    s, sub = _old_stage(row), row.get("sub_state")
+    ev = _old_engine_view(row)
     if s is None or ev[0] is None:
         return "refused", "ticket %s: KV stage %r with sub_state %r is outside the stage rules" % (ticket, row.get("stage"), sub)
     if ev[1] and not place_provisional:

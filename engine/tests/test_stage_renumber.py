@@ -37,7 +37,7 @@ class Dry(unittest.TestCase):
                                "17": (4, "ready_to_merge"), "18": (4, "rework"), "19": (4, "rework"), "20": (5, None), "21": (6, None), "23": (1, None)})
         self.assertEqual(res["skipped"], [("22", "already 2")])
         for p in res["plan"]:      # the engine stage never changes, the row is changed only in stage, sub_state and stage_numbering
-            self.assertEqual(kv_ledger.engine_view(p["new_row"])[0], kv_ledger.engine_view(ROWS[p["ticket"]])[0])
+            self.assertEqual(kv_ledger.engine_view(p["new_row"])[0], sr._old_engine_view(ROWS[p["ticket"]])[0])      # the old row goes through the tool's own reader (kv_ledger.engine_view refuses it, row 1878 step 6b)
             self.assertEqual(p["new_row"]["stage_numbering"], 2)
             self.assertEqual({k: v for k, v in p["new_row"].items() if k not in ("stage", "sub_state", "stage_numbering")}, {k: v for k, v in ROWS[p["ticket"]].items() if k not in ("stage", "sub_state", "stage_numbering")})
         self.assertEqual(res["counts"][(7, 5)], 1)

@@ -161,12 +161,12 @@ class Apply(Env):
         self.assertEqual((calls[0]["key"], calls[0]["mode"], calls[0]["by"]), ("7", "create", "feed-intake"))
         row = self.store["7"]
         self.assertEqual((row["stage"], row["title"], row["by"]), (0, "Title of 7", "feed-intake"))
-        self.assertEqual(set(row), {"stage", "title", "src", "by", "ts"})
+        self.assertEqual(set(row), {"stage", "stage_numbering", "title", "src", "by", "ts"})
         self.assertIn("created KV row 7 stage 0 (rev 1); owner: NOT CHECKED", out)
         self.assertTrue(self.kvl.closed)
     def test_the_new_row_has_no_stage_numbering_and_no_owner_key(self):
         self.apply([opened(2, 7)])
-        self.assertNotIn("stage_numbering", self.store["7"])
+        self.assertEqual(self.store["7"]["stage_numbering"], 2)
         self.assertNotIn("owner", self.store["7"])
         self.assertEqual(kv_ledger.row_engine_stage(self.store["7"], "7")[0], 0)
     def test_apply_without_state_file_is_not_checked_and_opens_nothing(self):
