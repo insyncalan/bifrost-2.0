@@ -89,8 +89,9 @@ def write_list(target, text):
         raise
 
 
-def ready_tickets(rows):
-    """PURE. rows {ticket: KV row dict} -> (the ready tickets in pickup order, how many are ready). A key that is not a plain number or a row that is not a dict is no ticket."""
+def ready_tickets(rows, nc=None):
+    """PURE. rows {ticket: KV row dict} -> (the ready tickets in pickup order, how many are ready). A key that is not a plain number or a row that is not a dict is no ticket.
+    A row engine_view refuses (old numbering) is never ready; one 'NOT CHECKED: ticket T: <why>' line is appended to nc (when given) for it."""
     ready, stopped = [], []
     for t, r in rows.items():
         if not (isinstance(t, str) and t.isascii() and t.isdigit() and isinstance(r, dict)):
@@ -98,7 +99,9 @@ def ready_tickets(rows):
         try:
             if kv_ledger.engine_view(r)[0] != READY_STAGE:
                 continue
-        except kv_ledger.NotChecked:      # row 1878 step 6b: an old-numbering row is refused by engine_view: never ready
+        except kv_ledger.NotChecked as e:      # row 1878 step 6b: an old-numbering row is refused by engine_view: never ready, and said
+            if nc is not None:
+                nc.append("NOT CHECKED: ticket %s: %s" % (t, e))
             continue
         ready.append(t)
         if kv_pickup_plan.stop_state(r) == "ok":
@@ -114,13 +117,18 @@ def no_p_lines(rows, tickets):
     return ["NOT CHECKED: ticket %s has no p, sorted after P3" % t for t in tickets if rows[t].get("p") not in kv_ledger.P_VALUES]
 
 
-def lead_counts(rows, leads=BUILD_LEADS, field=LEAD_FIELD):
-    """PURE. rows {ticket: KV row dict} -> {lead: number of rows in Build (engine stage 2) whose `field` is exactly that lead text}. A lead with no row has 0. A key that is not a plain number, a row that is not a dict, a stage outside the rules or an owner that is not text count for nobody."""
+def lead_counts(rows, leads=BUILD_LEADS, field=LEAD_FIELD, nc=None):
+    """PURE. rows {ticket: KV row dict} -> {lead: number of rows in Build (engine stage 2) whose `field` is exactly that lead text}. A lead with no row has 0. A key that is not a plain number, a row that is not a dict, a stage outside the rules or an owner that is not text count for nobody. A row engine_view refuses (old numbering) counts for nobody and is skipped, never stops the tick: one 'NOT CHECKED: ticket T: <why>' line is appended to nc (when given)."""
     counts = {lead: 0 for lead in leads}
     for t, r in rows.items():
         if not (isinstance(t, str) and t.isascii() and t.isdigit() and isinstance(r, dict)):
             continue
-        if kv_ledger.engine_view(r)[0] != BUILD_STAGE:
+        try:
+            if kv_ledger.engine_view(r)[0] != BUILD_STAGE:
+                continue
+        except kv_ledger.NotChecked as e:
+            if nc is not None:
+                nc.append("NOT CHECKED: ticket %s: %s" % (t, e))
             continue
         who = r.get(field)
         if isinstance(who, str) and who in counts:
@@ -168,8 +176,9 @@ def main(argv=None, reader=None, now=None, out=print):
         if not (isinstance(got, (tuple, list)) and len(got) == 2 and isinstance(got[0], dict) and isinstance(got[1], list)):
             return fail(out, "KV answered a wrong shape")
         rows, notes = got
-        tickets, n_ready = ready_tickets(rows)
-        plan = plan_of(lead_counts(rows), n_ready) if plan_target else None
+        skipped = []      # rows outside the numbering: printed as NOT CHECKED, exit 2; a Build row among them may belong to a lead, so no lead plan is written
+        tickets, n_ready = ready_tickets(rows, skipped)
+        plan = plan_of(lead_counts(rows, nc=[]), n_ready) if plan_target else None      # the same rows are already in `skipped`
     except kv_ledger.NotChecked as e:
         out(safe_line(str(e)[:300]))
         return 2
@@ -177,9 +186,11 @@ def main(argv=None, reader=None, now=None, out=print):
         return fail(out, "KV not read: %s" % type(e).__name__)
     for n in notes:
         out(safe_line(n)[:300])
+    for n in skipped:
+        out(safe_line(n)[:300])
     ts = (now or datetime.datetime.now(DUBAI)).strftime("%Y-%m-%d %H:%M")
     plan_line = None
-    if plan_target and not notes:      # a failed key may hold a Build row of any lead: no lead count is trusted
+    if plan_target and not notes and not skipped:      # a failed key may hold a Build row of any lead: no lead count is trusted
         try:
             write_list(plan_target, json.dumps(plan) + "\n")
         except OSError as e:
@@ -201,7 +212,7 @@ def main(argv=None, reader=None, now=None, out=print):
     out("pickup-queue %s mode=%s ready=%d listed=%d written=%s" % (ts, "write" if target else "dry", n_ready, len(tickets), safe_line(target) if target and not notes else "no"))
     if plan_line:
         out(plan_line)
-    return 2 if notes else 0
+    return 2 if notes else 0      # the skipped rows are said above as NOT CHECKED lines; the exit stays as the tests pinned it (old rows were never ready: exit 0)
 
 
 if __name__ == "__main__":

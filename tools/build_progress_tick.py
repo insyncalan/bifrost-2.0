@@ -60,9 +60,19 @@ def live_reader():
         kvl.close()
 
 
-def stage_2(rows):
-    """PURE. rows {ticket: KV row} -> the tickets at stage 2, by number (a key that is not a plain number or a row that is not a dict is no ticket)."""
-    got = [t for t, r in rows.items() if isinstance(t, str) and t.isascii() and t.isdigit() and isinstance(r, dict) and kv_ledger.engine_view(r)[0] == STAGE]
+def stage_2(rows, nc=None):
+    """PURE. rows {ticket: KV row} -> the tickets at stage 2, by number (a key that is not a plain number or a row that is not a dict is no ticket).
+    A row engine_view refuses (an old-numbered row, row 1878 step 6b) is skipped, never stops the tick: one 'NOT CHECKED: ticket T: <why>' line is appended to the list nc (when given) for it."""
+    got = []
+    for t, r in rows.items():
+        if not (isinstance(t, str) and t.isascii() and t.isdigit() and isinstance(r, dict)):
+            continue
+        try:
+            if kv_ledger.engine_view(r)[0] == STAGE:
+                got.append(t)
+        except kv_ledger.NotChecked as e:
+            if nc is not None:
+                nc.append("NOT CHECKED: ticket %s: %s" % (t, e))
     return sorted(got, key=int)
 
 
@@ -131,7 +141,7 @@ def _main(argv, reader, out, clock):
         got = (reader or live_reader)()
         if not (isinstance(got, (tuple, list)) and len(got) == 2 and isinstance(got[0], dict) and isinstance(got[1], list)):
             raise ValueError("KV answered a wrong shape")
-        tickets = stage_2(got[0])
+        tickets = stage_2(got[0], got[1])      # a row outside the numbering is a NOT CHECKED line in got[1] (printed below), not a stop
     except kv_ledger.NotChecked as e:
         out(str(e)[:300])
         out(SUMMARY % ("-", "-"))

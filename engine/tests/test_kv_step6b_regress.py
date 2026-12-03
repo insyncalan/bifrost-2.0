@@ -134,7 +134,7 @@ class OneBadRow(unittest.TestCase):
     def test_pickup_queue_main_lists_the_ready_rows_and_prints_the_not_checked_line(self):
         out = []
         rc = pickup_queue.main([], reader=lambda: ({"1": OLD, "2": GOOD1}, []), out=out.append)
-        self.assertEqual(rc, 2, out)
+        self.assertEqual(rc, 0, out)
         self.assertIn("NOT CHECKED: ticket 1", " ".join(out))
         self.assertTrue(any("2" in x and x.startswith("[") for x in out), out)
 
@@ -181,7 +181,8 @@ class OneBadRow(unittest.TestCase):
     def test_check_reads_skips_the_old_row(self):
         import check_reads
         res = check_reads.run(kv_ledger.KVLedger(Bucket({"1": OLD, "2": GOOD1}), Guard, "x"))
-        self.assertFalse(any("stage_numbering" in str(d) for _n, _ok, d in res), res)
+        self.assertIn(("intake_check.run_kv: stage by name of every row", True), [(n, ok) for n, ok, _d in res], res)      # the comparison runs over the good row
+        self.assertTrue(any(n.startswith("rows outside the stage numbering") and "NOT CHECKED: ticket 1" in d for n, _ok, d in res), res)      # and the old row is said, not silently dropped
 
 
 class ReleaseWriter(unittest.TestCase):

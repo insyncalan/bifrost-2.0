@@ -16,10 +16,11 @@ class Bucket:
 class Refuse(unittest.TestCase):
     @classmethod
     def setUpClass(c):
-        c.tmp = tempfile.mkdtemp(); c.f = os.path.join(c.tmp, "ledger_guard.py"); shutil.copy(os.path.join(REF, "ledger_guard.py"), c.f)
-        subprocess.run(["patch", "-s", c.f, PATCH], check=True)
+        c.tmp = tempfile.mkdtemp(); c.base = os.path.join(c.tmp, "base_ledger_guard.py"); c.f = os.path.join(c.tmp, "ledger_guard.py")
+        shutil.copy(os.path.join(REF, "ledger_guard.py"), c.base); subprocess.run(["patch", "-R", "-s", c.base, PATCH], check=True)   # tower-ref mirrors the patched guard (the engine tests run against it): the base is tower-ref with the patch taken OUT
+        shutil.copy(c.base, c.f); subprocess.run(["patch", "-s", c.f, PATCH], check=True)
         sys.path.insert(0, REF)
-        c.ref = load("lg_ref_unpatched", os.path.join(REF, "ledger_guard.py")); c.m = load("lg_refuse_old_patched", c.f)
+        c.ref = load("lg_ref_unpatched", c.base); c.m = load("lg_refuse_old_patched", c.f)
     @classmethod
     def tearDownClass(c):
         sys.path.remove(REF); shutil.rmtree(c.tmp, ignore_errors=True)
@@ -27,7 +28,8 @@ class Refuse(unittest.TestCase):
         b = Bucket(); asyncio.run(mod.write(b, key, row, by="t", cmd="t", mode=mode)); return b.d
     def test_patch_applies_cleanly_dry_run_also_after_the_other_gate_patches(self):
         for pre in ([], ["stage7_read_record.patch"], ["ledger_guard_bifrost_ci.patch"], ["ledger_guard_stage_numbering.patch"]):
-            d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True); f = os.path.join(d, "ledger_guard.py"); shutil.copy(os.path.join(REF, "ledger_guard.py"), f)
+            d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True); f = os.path.join(d, "ledger_guard.py"); shutil.copy(self.base, f)
+            if pre and subprocess.run(["patch", "--dry-run", "-s", f, os.path.join(HERE, pre[0])], capture_output=True).returncode: continue   # tower-ref already mirrors that shipped patch (merge_gate, stage_numbering_of): it cannot apply again, nothing to order against
             for p in pre: subprocess.run(["patch", "-s", f, os.path.join(HERE, p)], check=True)
             self.assertEqual(subprocess.run(["patch", "--dry-run", "-p1", f, "-i", PATCH], capture_output=True).returncode, 0, pre)
     def test_the_unpatched_guard_writes_the_old_numbers_the_gap_this_closes(self):
