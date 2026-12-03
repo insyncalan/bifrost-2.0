@@ -463,6 +463,14 @@ def _exit_of(statuses):
     return 1 if "refused" in statuses else 2 if "not_checked" in statuses else 0
 
 
+_SECRET_ASSIGN = re.compile(r"""([A-Za-z0-9_.-]*(?:token|key|secret|password)[A-Za-z0-9_.-]*)=("[^"]*"|'[^']*'|[^\s'"]+)""", re.I)
+
+
+def redact(text):
+    """Value of a NAME=value token replaced by <redacted> when NAME holds token, key, secret or password (any case); the rest is verbatim."""
+    return _SECRET_ASSIGN.sub(r"\1=<redacted>", text) if isinstance(text, str) else text
+
+
 def observe_main(n, env_factory):
     if n.go is not None or n.rollback or n.run or n.db:
         print(OBSERVE_REFUSED)
@@ -472,6 +480,17 @@ def observe_main(n, env_factory):
         return 2
     state = os.path.expanduser(n.state_dir)
     path = os.path.join(state, f"keeper-off-record-observed-{n.ts}.jsonl")
+    if os.path.lexists(path):
+        print(f"keeper_off: REFUSED: {path} exists; nothing was run.")
+        return 2
+    try:
+        env = (env_factory or real_observe_factory)(n)
+        res = observe(env, state, n.expect, n.ts)
+    except Exception as e:  # noqa: BLE001
+        print(_esc(f"keeper_off: NOT CHECKED: {type(e).__name__}: {e}"))
+        return 2
+    for r in res.values():
+        r["seen"], r["command"] = redact(r.get("seen")), redact(r.get("command"))
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
@@ -482,12 +501,6 @@ def observe_main(n, env_factory):
         return 2
     try:
         with os.fdopen(fd, "w") as f:
-            try:
-                env = (env_factory or real_observe_factory)(n)
-                res = observe(env, state, n.expect, n.ts)
-            except Exception as e:  # noqa: BLE001
-                print(_esc(f"keeper_off: NOT CHECKED: {type(e).__name__}: {e}"))
-                return 2
             for s, r in res.items():
                 f.write(json.dumps({"step": s, "result": r}, sort_keys=True) + "\n")
             f.flush()
