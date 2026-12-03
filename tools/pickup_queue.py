@@ -6,7 +6,7 @@
     python3 tools/pickup_queue.py --plan-write FILE  # also writes the pickup plan {entries, shortfall} to FILE (row 2009, N6a)
 
 The list = the tickets of the KV rows that are ready to be picked, in the order the pickup uses. Ready = bifrost.kv_ledger.engine_view(row) says engine stage 1 (Ready for Build); there is no second rule here.
-Order = kv_pickup_plan.order: a ticket with a well-formed `stopped` field first (oldest stop first), then the others by ticket number. The KV holds no rank, so the number is the only order it can give.
+Order = kv_pickup_plan.order (row 2045): a ticket with a well-formed `stopped` field first (oldest stop first), then the others by the row field `p` (P0 first), then the row field `rank` (lower first), then ticket number. A row with no (or a bad) p sorts after P3 and its own line `NOT CHECKED: ticket <t> has no p, sorted after P3` is printed (the exit code does not change). Rows with no p and no rank are in today's order: stopped first, then ticket number.
 The KV is only READ (the one call kvl.rows(), through kv_ledger.open_live; run with the tower python). Nothing is written to the KV, no Dum-E, no wo.py, no process is started, no crontab is touched.
 A key whose read failed (kvl.failed_lines()) is NOT CHECKED (ticket AP4): it is named in its own NOT CHECKED line and the run exits 2. The keys that read fine are still listed (printed). With --write and a failed key NOTHING is written: an existing queue file stays byte for byte, the good tickets are only printed. All keys failed: exit 2, nothing listed.
 
@@ -101,7 +101,14 @@ def ready_tickets(rows):
         if kv_pickup_plan.stop_state(r) == "ok":
             stopped.append((t, int(r["stopped"]["at"])))
     ready.sort(key=int)
-    return kv_pickup_plan.order(ready, None, stopped), len(ready)
+    p = {t: rows[t].get("p") for t in ready}
+    rank = {t: rows[t].get("rank") for t in ready}
+    return kv_pickup_plan.order(ready, None, stopped, p=p, rank=rank), len(ready)
+
+
+def no_p_lines(rows, tickets):
+    """PURE. One 'NOT CHECKED: ticket <t> has no p, sorted after P3' line per listed ticket whose row has no valid p (missing, or not one of P0..P3), in list order."""
+    return ["NOT CHECKED: ticket %s has no p, sorted after P3" % t for t in tickets if rows[t].get("p") not in kv_ledger.P_VALUES]
 
 
 def lead_counts(rows, leads=BUILD_LEADS, field=LEAD_FIELD):
@@ -186,6 +193,8 @@ def main(argv=None, reader=None, now=None, out=print):
         except OSError as e:
             return fail(out, "file %s not written: %s" % (target, type(e).__name__))
     out(text)
+    for n in no_p_lines(rows, tickets):
+        out(n)
     out("pickup-queue %s mode=%s ready=%d listed=%d written=%s" % (ts, "write" if target else "dry", n_ready, len(tickets), safe_line(target) if target and not notes else "no"))
     if plan_line:
         out(plan_line)

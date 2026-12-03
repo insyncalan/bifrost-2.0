@@ -41,7 +41,7 @@ It prints a comment with `mkdir -p LOGS` (run it once by hand; the default is `S
 
 ## The queue file (row 1962)
 
-Who makes the queue file: `tools/pickup_queue.py`. It lists the tickets of the KV rows that are ready to be picked (the rule is `engine_view` of `engine/bifrost/kv_ledger.py`, the same one `pickup_path --kv` uses; there is no second rule) and writes them as one JSON list that `--queue` reads. Order: a ticket with a well-formed `stopped` field first (oldest stop first), then the rest by ticket number (the KV holds no rank). It only reads the KV (tower python, `kv_ledger.open_live`); it writes no KV field, starts no process and installs no crontab line.
+Who makes the queue file: `tools/pickup_queue.py`. It lists the tickets of the KV rows that are ready to be picked (the rule is `engine_view` of `engine/bifrost/kv_ledger.py`, the same one `pickup_path --kv` uses; there is no second rule) and writes them as one JSON list that `--queue` reads. Order: a ticket with a well-formed `stopped` field first (oldest stop first), then the rest by the row field `p` (P0 first), then the row field `rank` (lower first), then ticket number (row 2045). A row with no p sorts after P3 and the dry output prints `NOT CHECKED: ticket <t> has no p, sorted after P3` for it; the exit code does not change. Rows with no p and no rank keep the old order (stopped first, then ticket number). It only reads the KV (tower python, `kv_ledger.open_live`); it writes no KV field, starts no process and installs no crontab line.
 
 The command (dry is the default: it prints the list and one summary line and writes nothing):
 

@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import unittest
+import weakref
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -46,6 +47,7 @@ def ledger(rows):
     b = NoDirectBucket(rows)
     g = FakeGuard()
     k = kv_ledger.KVLedger(b, g, by="t")
+    weakref.finalize(k, k.loop.close)      # the ledger owns an event loop: close it when it is collected
     return k, g, b
 
 
