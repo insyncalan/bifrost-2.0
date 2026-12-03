@@ -310,6 +310,58 @@ def kv_done(rows):
     return out
 
 
+def _utc_seconds(x):
+    """PURE. The time text `x` (ISO, a zone required) as UTC whole seconds ending Z, or None when it is not a time."""
+    try:
+        d = datetime.datetime.fromisoformat(x.strip().replace("Z", "+00:00")) if _text(x) else None
+    except ValueError:
+        return None
+    return d.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if d is not None and d.tzinfo else None
+
+
+def backfill_plan(rows):
+    """PURE. {"missing": [{ticket, marker, row}], "not_checked": [text], "lines": [text]} over {ticket: row}: each row at engine 5/6 with no merge_event marker gets {pr, merged_at, sha} from its gh_state (pr, merged_at, merge_sha). Writes nothing."""
+    from . import kv_ledger
+    out = {"missing": [], "not_checked": [], "lines": []}
+    for t, r in rows.items():
+        try:
+            st = kv_ledger.row_engine_stage(r, t)[0]
+        except kv_ledger.NotChecked:
+            continue
+        if st not in (5, 6) or marker_of(r) is not None or "merge_event" in r:
+            continue
+        g = r.get("gh_state") if isinstance(r.get("gh_state"), dict) else {}
+        at = _utc_seconds(g.get("merged_at"))
+        why = ("gh_state has no readable pr" if not _int(g.get("pr")) else "the row pr %s is not the gh_state pr %s" % (r.get("pr"), g["pr"]) if _int(r.get("pr")) and r["pr"] != g["pr"]
+               else "gh_state has no readable merged_at" if at is None else "gh_state has no merge_sha" if not _text(g.get("merge_sha")) else None)
+        if why:
+            out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, why))
+            continue
+        mk = {"pr": g["pr"], "merged_at": at, "sha": g["merge_sha"]}
+        out["missing"].append({"ticket": str(t), "marker": mk, "row": r})
+        out["lines"].append("ticket %s: would write merge_event pr=%s merged_at=%s sha=%s" % (t, mk["pr"], at, mk["sha"]))
+    return out
+
+
+def backfill_apply(kvl, plan, by="merge-marker-backfill"):
+    """Write each planned marker: ONE compare-and-set write per row (kvl.guard.write, mode update, last=rev, old=row), only the merge_event key. A row that differs from the planned row, or whose write is refused, is 'changed' and left. -> {"written", "changed", "lines"}."""
+    out = {"written": [], "changed": [], "lines": []}
+    for m in plan["missing"]:
+        t = m["ticket"]
+        try:
+            got = kvl.get(t)
+            if got is None or got[0] != m["row"]:
+                raise ValueError("the row changed since it was read")
+            kvl._run(kvl.guard.write(kvl.b, t, dict(got[0], merge_event=m["marker"]), by=by, cmd=by, mode="update", last=got[1], old=got[0], reason="merge marker backfill of PR %s" % m["marker"]["pr"], log_path=kvl.log_path))
+        except Exception as e:
+            out["changed"].append(t)
+            out["lines"].append("ticket %s: changed, not written (%s)" % (t, e))
+            continue
+        out["written"].append(t)
+        out["lines"].append("ticket %s: merge_event written" % t)
+    return out
+
+
 def kv_merge_tick(kvl, col_events, shadow=False, write=None, facts_of=None):
     """The live tick call: collector events -> drive_collector_merges with live=True and the KV writer. shadow=True is the test hook only (nothing written). `write` replaces the default kv_writer(kvl) (tests). done = what the KV rows already carry."""
     done = kv_done(kvl.rows()) if kvl is not None else set()
