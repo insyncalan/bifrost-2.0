@@ -108,7 +108,7 @@ def load_state(con, ticket):
 
 
 def submit(con, env, now=1, writer=DEFAULT_WRITER):
-    """One event in. -> {status: accepted|duplicate|rejected, ...}. `expect_seq` in the envelope = the last number the writer read (compare-and-append). An engine failure writes nothing and raises."""
+    """One event in. An omitted writer is DEFAULT_WRITER (Dum-E, the trusted path, full trust; kept for the existing in-repo callers). -> {status: accepted|duplicate|rejected, ...}. `expect_seq` in the envelope = the last number the writer read (compare-and-append). An engine failure writes nothing and raises."""
     typed = env      # the envelope as the caller wrote it: a rejection keeps this, not the role the writer forced
     env, why = _with_role(env, writer)
     why = why or _problem(env)
