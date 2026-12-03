@@ -116,7 +116,7 @@ class CutLive(Base):
         self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--apply", "--min", "1"])
         self.assertTrue(os.path.isfile(os.path.join(self.state, "cut.json")))
 
-    def test_a_clean_record_older_than_72_hours_does_not_count(self):      # Romanoff PM 16:25 (row 2064 open question 4): the 3 newest clean records of 3 slots must each be at most 72 h old at the run
+    def test_a_clean_record_older_than_72_hours_does_not_count(self):      # PM ruling 16:25 (row 2064 open question 4): the 3 newest clean records of 3 slots must each be at most 72 h old at the run
         self.touch("cut.apply")
         old = "2026-11-29-12"
         for slot in (old, "2026-12-01-00", "2026-12-01-12"):
