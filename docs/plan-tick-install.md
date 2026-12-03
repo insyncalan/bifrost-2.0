@@ -31,8 +31,6 @@ Lowest p first (P0 first, no p last), then ticket number, but a ticket never ran
 
 `rows` = readable rows at stage 0 and 1 (a row that is not a json object is counted and is NOT CHECKED); `planned` = rows given a rank. Rows at any other stage are left alone with no line (a row whose stage is not a number 0..8 is NOT CHECKED). Printed lines and the run log hold ticket numbers and plan fields only, never a ledger row. Exit 0 = clean, stopped or lock held; 2 = REFUSED or anything NOT CHECKED (never "no change"). A dry run that exits 2 is not a clean dry run.
 
-Every file opened (plan file, lock, run log) is `lstat` + `O_NONBLOCK|O_NOFOLLOW` + `fstat` regular: a FIFO cannot hang a run, a symlink is refused. The plan file is read up to 8 MiB.
-
 ## State folder and install
 
 `plan-tick.stop` is the kill switch (`touch DIR/plan-tick.stop` stops every run; `rm` it to go on); `plan-tick-runs.jsonl` is the run log; `plan-tick.lock` is the apply run's lock. How Jarvis runs the tool and any schedule are a separate row; the tool adds no heartbeat job (`heartbeat.JOBS` is unchanged). Typing `--apply` is a person's decision, after 3 clean dry runs.

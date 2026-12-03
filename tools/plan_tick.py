@@ -2,15 +2,8 @@
 """plan_tick: the headless /plan step (G11, row 2046): build order, parallel groups, dependencies, files likely touched, stored on the Stage 0 and Stage 1 rows of the KV ledger.
 
     python3 tools/plan_tick.py --state-dir DIR --plan FILE [--apply]
-
 FILE is the /plan research: ONE json object {ticket: {"depends_on": [ticket, ...], "files_likely": [path, ...]}}, data only (any other key REFUSES the file; a path is text, never opened). Rows of stage 0 and 1 are ranked by p (P0 first, no p last), then ticket number, never before a ticket they depend on. parallel_group puts a ticket after its dependencies and apart from any ticket that names the same file (paths compared without leading ./, //, trailing /).
-With --apply, per row ONE guard.write(cmd="plan_tick", mode="update", last=the revision read) sets rank, build_order, parallel_group, depends_on, files_likely, rank_reason, rank_at; the stage is never written. Dry is the default: no KV write, no file but the run log. --apply is built like exit_tick_run; checks 1 and 2 are made again once the lock is held:
-  (1) DIR/plan-tick.stop present: one line, run log mode 'stopped', exit 0, nothing run;
-  (2) the run log DIR/plan-tick-runs.jsonl must end with 3 clean dry runs (mode dry, rc 0) of THIS plan file (a summary ends with " plan=<sha256 of the file>"; no tag = legacy line, counts), else `REFUSED: --apply needs 3 clean dry runs in a row`, exit 2;
-  (3) non-blocking lock DIR/plan-tick.lock (held: one line, exit 0).
-A failed run (REFUSED plan file, KV not opened) logs rc 2 and breaks the streak; so does the 'started' line --apply logs before its first write (no line, no write). Last printed line:
-    plan-tick <ts Dubai> mode=<dry|apply> rows=<n> planned=<n> written=<n> not_checked=<n>
-Exit 0 = clean, stopped or lock held; 2 = REFUSED or anything NOT CHECKED, never "no change"."""
+With --apply, per row ONE guard.write(cmd="plan_tick", mode="update", last=the revision read) sets rank, build_order, parallel_group, depends_on, files_likely, rank_reason, rank_at; the stage is never written. Dry is the default: no KV write, no file but the run log. --apply is built like exit_tick_run (stop file, 3 clean dry runs of THIS plan file else `REFUSED: --apply needs 3 clean dry runs in a row` exit 2, non-blocking lock; see docs/plan-tick-install.md)"""
 import argparse
 import datetime
 import fcntl
@@ -247,7 +240,6 @@ def run(a, ledger, ts, now, out, ctx):
                 bad(t, "depends on ticket %s, which has no row or is not planned" % d)
                 changed = True
                 break
-        # a cycle: Kahn over what is left, the tickets never freed are the cycle and what waits on it
         live = {t for t in cand if t not in dead}
         free, left = set(), set(live)
         while True:
