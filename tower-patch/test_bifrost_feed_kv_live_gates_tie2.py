@@ -54,4 +54,27 @@ class TieKey(unittest.TestCase):
     def test_a_newer_file_after_a_conflicting_tie_still_wins(s):
         s.put(NAMES[0], base.facts(state="open", read_at=base.NOW - 300)); s.put(NAMES[1], base.facts(state="merged", read_at=base.NOW - 300)); s.put(NAMES[2], base.facts(read_at=base.NOW - 30))
         s.assertEqual(s.head8(), base.H[:8])
+    # Row 2074 hostile read: str/int pr and pr_state case on a tie are different values, no head
+    def test_a_tie_of_pr_int_and_pr_str_gives_no_head_in_both_name_orders(s):
+        for ka, kb in ((dict(pr=12), dict(pr="12")), (dict(pr="12"), dict(pr=12))):
+            out = s.both_orders(ka, kb); s.assertEqual(out[0], out[1]); s.assertEqual(out[0], ({}, NOTE_NONE))
+            s.assertIsNone(s.head8())
+    def test_a_tie_of_pr_state_Open_and_open_gives_no_head_in_both_name_orders(s):
+        for ka, kb in ((dict(state="Open"), dict(state="open")), (dict(state="open"), dict(state="Open"))):
+            out = s.both_orders(ka, kb); s.assertEqual(out[0], out[1]); s.assertEqual(out[0], ({}, NOTE_NONE))
+            s.assertIsNone(s.head8())
+    def test_four_files_2_and_2_or_3_and_1_give_no_head_in_every_order(s):
+        for split in (2, 3):
+            for perm in itertools.permutations(range(4)):   # perm[i] = role at name i; roles below split are "A", the rest "B"
+                s.clear()
+                for i, role in enumerate(perm): s.put("101-%08x.json" % (0xaaaaaaaa + i), base.facts(head=tie.HA if role < split else tie.HB))
+                s.assertIsNone(s.head8(), (split, perm))
+    def test_a_conflicting_tie_followed_or_preceded_by_an_older_file_gives_no_head(s):
+        for pos in range(3):
+            s.clear()
+            roles = [dict(state="open"), dict(state="merged")]; roles.insert(pos, None)
+            for i, kw in enumerate(roles):
+                if kw is None: s.put("101-%08x.json" % (0xaaaaaaaa + i), base.facts(read_at=base.NOW - 900))
+                else: s.put("101-%08x.json" % (0xaaaaaaaa + i), base.facts(read_at=base.NOW - 300, **kw))
+            s.assertIsNone(s.head8(), pos); s.assertEqual(s.live(base.row()), ({}, NOTE_NONE), pos)
 if __name__ == "__main__": unittest.main()
