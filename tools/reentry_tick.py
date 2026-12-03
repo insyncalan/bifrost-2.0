@@ -114,7 +114,7 @@ def kv_failed(kvl):
 
 
 def _apply(kvl, rows, out):
-    """The writes of --apply (only when nothing is not checked): one KVLedger.move per entering stopped ticket. Adds out["applied"]; a refused row is appended to out["not_checked"]."""
+    """The writes of --apply (only when nothing is not checked): one KVLedger.move per entering stopped ticket. Adds out["applied"]; a refused row, a lost compare-and-set or a guard refusal is appended to out["not_checked"] as `NOT CHECKED: ticket T not written (<ExceptionType>)` and the loop goes on; the tickets already written stay listed in out["applied"]."""
     out["dry"] = False
     out["applied"] = []
     for e in out["enter"]:
@@ -128,6 +128,9 @@ def _apply(kvl, rows, out):
             res = kvl.move(t, "2", cmd="reentry_tick", reason="re-entry of a stopped ticket", apply=True, fields={"stopped": None}, if_rev=got[1])
         except kv_ledger.NotChecked as ex:
             out["not_checked"].append(str(ex))
+            continue
+        except Exception as ex:     # noqa: BLE001  (a lost compare-and-set or a guard refusal on ONE ticket: that ticket is NOT CHECKED, the ones already written stay in out["applied"], never a traceback)
+            out["not_checked"].append("NOT CHECKED: ticket %s not written (%s)" % (t, type(ex).__name__))
             continue
         out["applied"].append({"ticket": t, "frm": res["frm"], "to": res["to"], "applied": res["applied"]})
 

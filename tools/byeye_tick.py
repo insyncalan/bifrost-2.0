@@ -291,4 +291,4 @@ def qa_tick_cli():
 
 if __name__ == "__main__":
     from bifrost import heartbeat  # noqa: E402
-    sys.exit(heartbeat.run("byeye_tick", main, os.environ.get("BIFROST_HEARTBEATS")))
+    sys.exit(heartbeat.run_exit1_ok("byeye_tick", main, os.environ.get("BIFROST_HEARTBEATS")))

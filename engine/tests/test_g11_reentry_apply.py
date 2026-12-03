@@ -90,5 +90,116 @@ class Apply(unittest.TestCase):
         self.assertEqual(seen, [False, True])
 
 
+def stopped_pair():
+    return kv({"7": row(1, True), "9": row(1, True)})
+
+
+def bump_before_update(k, key):
+    """Hook: just before the update of `key` another writer changes the row (new revision), so the real compare-and-set is lost."""
+    def hook(t):
+        if t == key:
+            r = k.bucket.row(t)
+            k.bucket.rev += 1
+            k.bucket.d[t] = (__import__("json").dumps(r).encode(), k.bucket.rev)
+    k.bucket.before_update = hook
+
+
+class ApplyResult(unittest.TestCase):
+    def test_apply_result_is_not_dry_and_lists_exactly_what_was_written(self):
+        k = kv({"7": row(1, True)})
+        code, out = run(k, [], apply=True, facts={"7": F})
+        self.assertEqual(code, 0)
+        self.assertIs(out["dry"], False)
+        self.assertEqual(out["applied"], [{"ticket": "7", "frm": 1, "to": 2, "applied": True}])
+
+    def test_second_apply_is_a_no_op(self):
+        k = kv({"7": row(1, True)})
+        run(k, [], apply=True, facts={"7": F})
+        self.assertEqual(k.bucket.updates, ["7"])
+        code, out = run(k, [], apply=True, facts={"7": F})
+        self.assertEqual((code, k.bucket.updates, out["applied"]), (0, ["7"], []))
+
+    def test_a_ticket_whose_get_returns_none_is_not_checked_not_a_traceback(self):
+        k = kv({"7": row(1, True)})
+        k.get = lambda t: None
+        code, out = run(k, [], apply=True, facts={"7": F})
+        self.assertEqual((code, k.bucket.updates, out["applied"]), (2, [], []))
+        self.assertEqual(out["not_checked"], ["NOT CHECKED: ticket 7 changed since the read (revision), nothing written"])
+
+    def test_if_rev_is_the_revision_of_the_get_a_same_content_rewrite_is_refused(self):
+        k = kv({"7": row(1, True)})
+        real_get, calls = k.get, []
+
+        def get_then_rewrite(t):
+            got = real_get(t)       # the revision this tool read ...
+            if not calls:           # ... then (first get only) another writer saves the identical content again: new revision
+                r = k.bucket.row(t)
+                k.bucket.rev += 1
+                k.bucket.d[t] = (__import__("json").dumps(r).encode(), k.bucket.rev)
+            calls.append(t)
+            return got
+        k.get = get_then_rewrite
+        code, out = run(k, [], apply=True, facts={"7": F})
+        self.assertEqual((code, k.bucket.updates, out["applied"]), (2, [], []))
+        self.assertEqual(k.bucket.row("7")["stage"], 1)
+        self.assertEqual(out["not_checked"], ["NOT CHECKED: ticket 7 changed since the read (revision), nothing written"])
+
+    def test_the_guard_gets_cmd_reentry_tick(self):
+        k = kv({"7": row(1, True)})
+        seen = []
+        real = k.guard.write
+
+        async def spy(*a, **kw):
+            seen.append(kw.get("cmd"))
+            return await real(*a, **kw)
+        with mock.patch.object(k.guard, "write", spy):
+            code, out = run(k, [], apply=True, facts={"7": F})
+        self.assertEqual((code, seen), (0, ["reentry_tick"]))
+
+
+class LostWrite(unittest.TestCase):
+    def test_first_write_ok_second_lost_compare_and_set_lists_the_first_and_exits_2(self):
+        k = stopped_pair()
+        bump_before_update(k, "9")
+        code, out = run(k, [], apply=True, facts={"7": F, "9": F})
+        self.assertEqual(code, 2)
+        self.assertEqual(out["applied"], [{"ticket": "7", "frm": 1, "to": 2, "applied": True}])
+        self.assertEqual(out["not_checked"], ["NOT CHECKED: ticket 9 not written (WrongLast)"])
+        self.assertEqual((k.bucket.row("7")["stage"], k.bucket.row("9")["stage"]), (2, 1))
+
+    def test_a_guard_refusal_on_one_ticket_is_the_same_line_with_its_type(self):
+        k = stopped_pair()
+        real = k.guard.write
+
+        async def refuse_9(b, key, *a, **kw):
+            if key == "9":
+                raise k.guard.StageGateRefused("row 9 stays")
+            return await real(b, key, *a, **kw)
+        with mock.patch.object(k.guard, "write", refuse_9):
+            code, out = run(k, [], apply=True, facts={"7": F, "9": F})
+        self.assertEqual((code, [a["ticket"] for a in out["applied"]]), (2, ["7"]))
+        self.assertEqual(out["not_checked"], ["NOT CHECKED: ticket 9 not written (StageGateRefused)"])
+
+    def test_the_cli_prints_the_applied_list_after_a_first_write_and_exits_2_without_a_traceback(self):
+        k = stopped_pair()
+        bump_before_update(k, "9")
+        import json
+        import tempfile
+        d = tempfile.mkdtemp()
+        fp = os.path.join(d, "f.json")
+        with open(fp, "w", encoding="utf-8") as fh:
+            json.dump({"7": F, "9": F}, fh)
+        buf, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(reentry_tick.kv_ledger, "open_live", return_value=k), \
+                mock.patch.object(reentry_tick.entry_check, "entry_check", return_value=PASS), \
+                contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+            code = reentry_tick.main(["--kv", "--apply", "--facts", fp, "--lead", "L1"])
+        got = json.loads(buf.getvalue())
+        self.assertEqual(code, 2)
+        self.assertEqual([a["ticket"] for a in got["applied"]], ["7"])
+        self.assertEqual(got["not_checked"], ["NOT CHECKED: ticket 9 not written (WrongLast)"])
+        self.assertNotIn("Traceback", err.getvalue() + buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
