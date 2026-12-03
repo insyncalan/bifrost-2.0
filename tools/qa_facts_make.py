@@ -7,9 +7,7 @@
 For every ticket at KV engine stage 3 (QA) that has a PR number and a full head, it reads the QA Server run folder RUNS/<pr>-<head8>/ that tools/qa_server/qa_run.sh wrote and makes the entry
 {start, named, order, apply} of qa_tick: the lines test_honesty, ci and server (made by qa_glue and qa_results, with run_id and finished_at from the mtime of verdict.txt), start {repo, head, base, verdict_heads, facts_verdict},
 named {body, added}, and order and apply {head, need, lines}. `reads` is made by qa_feed (--gh-facts of qa_tick). No `scope` line is made: no scope producer is in this repo (N17), so QA_PASSED stays owed; QA_FAILED can come out. The `server` line follows the first word of verdict.txt: QA_FAILED (any cause) fail, NOT_CHECKED not checked (with test_honesty not checked), PASS pass.
-Two traps of the run folder, handled here: the ref in verdict.txt is the PR number, not the row number (the verdict is checked with the PR, the lines carry the row); ci_runs.json has no head_sha (the head of the folder is added).
   --bodies FILE   {ticket: ticket body text} (its DoD- lines name the tests). --base-file FILE  optional {ticket: base sha}; without it the base is `git merge-base origin/main <head>` in --repo.
-  --runs DIR      default /home/creaite/bifrost2/qa-runs/facts (the $FACTS of qa_run.sh).
 Dry is the default: it prints the facts it would write and `would write <n> tickets`, writes no file, starts no process, puts nothing in the KV (the handle is only read). --write writes the whole file at once (temp file in the same folder,
 fsync, os.replace), mode 0600; an --out that is a FIFO, a link or a folder, or whose folder is missing, is REFUSED (exit 2, dry too). A ticket that is NOT CHECKED is left out of the file.
 --run starts `bash <repo>/tools/qa_server/qa_run.sh <pr>` for each ticket that has no valid run folder for its head, only with --live-file FILE naming a regular file a person made (the switch stays off until a person creates it; this tool never creates it),
@@ -26,13 +24,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import exit_check, kv_ledger, qa_glue, qa_results  # noqa: E402
 import exit_tick  # noqa: E402
 import qa_tick  # noqa: E402
-
 DEFAULT_RUNS = "/home/creaite/bifrost2/qa-runs/facts"
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 MAX_INPUT = 8 * 1024 * 1024      # the bodies and base files
@@ -54,7 +50,6 @@ def _no_nan(x):
 
 
 def _read(path, cap):
-    """the bytes of a regular file of at most cap bytes (lstat, O_NONBLOCK, O_NOFOLLOW, fstat); OSError or ValueError otherwise"""
     fd = exit_tick.open_regular(path, os.O_RDONLY)
     try:
         data = b""
@@ -153,7 +148,6 @@ def _pr_head(row):
 
 
 def build_entry(ticket, row, body, runs, repo, merge_base, changed, base=None):
-    """-> the facts entry {start, named, order, apply} of one ticket, or raises NotChecked. merge_base(repo, head) and changed(repo, base, head) are the git readers; base is a given base sha or None."""
     pr, head = _pr_head(row)
     if not isinstance(body, str) or not body.strip():
         raise NotChecked("no ticket body")
@@ -183,7 +177,6 @@ def build_entry(ticket, row, body, runs, repo, merge_base, changed, base=None):
 
 
 def _out_ok(path):
-    """NotChecked unless path is a regular file or a new file in an existing folder"""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -218,7 +211,6 @@ def _write_atomic(path, text):
 
 
 def real_runner(pr, checkout, runs, timeout):
-    """`bash <checkout>/tools/qa_server/qa_run.sh <pr>` with FACTS=runs; -> its exit code. Raises subprocess.TimeoutExpired or OSError."""
     r = subprocess.run(["bash", os.path.join(checkout, "tools", "qa_server", "qa_run.sh"), str(pr)], env=dict(os.environ, FACTS=runs), capture_output=True, timeout=timeout)
     return r.returncode
 
