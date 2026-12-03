@@ -14,7 +14,17 @@ import test_sa_ledger_authority as base  # noqa: E402
 import test_sa_ledger_authority_patch_live as live  # noqa: E402
 
 
-class FailingGet(base.FakeRaw):
+class Raw(base.FakeRaw):
+    """FakeRaw plus put and create, so an accepted write really lands in `wrote`"""
+
+    async def put(self, key, data):
+        return await self.update(key, data)
+
+    async def create(self, key, data):
+        return await self.update(key, data)
+
+
+class FailingGet(Raw):
     """a KV whose get raises `exc` (a transient store error)"""
 
     def __init__(self, rows, exc):
@@ -67,12 +77,12 @@ class OldRowReadFails(unittest.TestCase):
 
     def test_d_bad_json_in_stored_row_stageless_write_is_refused(self):
         for mode in ("put", "update"):
-            raw = base.FakeRaw({})
+            raw = Raw({})
             raw.rows["10"] = b"{not json"
             self.refused(self.go(raw, "10", {"title": "x"}, mode))
             self.assertEqual(raw.wrote, [], mode)
 
     def test_e_key_not_found_create_is_still_accepted(self):
-        raw = base.FakeRaw({})           # get raises KeyError: no such row
+        raw = Raw({})           # get raises KeyError: no such row
         self.assertIsNone(self.go(raw, "11", {"title": "x"}, "create"))
-        self.assertEqual(len(raw.wrote) + len(raw.rows), 1 + len(raw.wrote) if raw.wrote else 1)
+        self.assertEqual(raw.wrote, [("11", {"title": "x"})])
