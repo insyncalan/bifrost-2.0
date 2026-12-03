@@ -9,7 +9,7 @@
  H = os.path.expanduser("~"); LOG = H + "/wo/state/ledger-fixes.log"; KEYLOG = H + "/wo/state/ledger-keys.log"
  BASE = H + "/wo/state/ledger-guard-base.json"; FLAGS = H + "/wo/state/ledger-unlogged.json"
  GRACE = 90; FLAG_TTL = 86400
-@@ -99,13 +99,36 @@
+@@ -99,13 +99,37 @@
  def bf_repo(g, ck):
      """1-12: a bifrost-2.0 row (gh_state.repo or checks.repo): its one check 'Bifrost CI' counts as the 'Tests passed' input ONLY; 'Scan' stays required. Clark rows are unchanged."""
      return BIFROST_REPO in (g.get("repo") if isinstance(g, dict) else None, ck.get("repo") if isinstance(ck, dict) else None)
@@ -34,6 +34,7 @@
 +def marker_file_trusted(f):
 +    t, why = marker_read_trusted(f)
 +    return t is not None, why
++def valid_stage(v): return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 8   # row 2041 (BIF-06): only a whole number 0..8 is a stage
  def donecheck_approve(row, head, ck, pr, alt=None, newer=None, release=None):
      """23-11 (Alan ~19:19): a done-check file state/donechecks-23-11/<row>.md with the line 'APPROVE-DONECHECK <head8> by Romanoff' (head8 = first 8 of the PR's final/merged head) counts as the read APPROVE when gh_state.checks shows 'Tests passed' AND 'Scan' both success. Returns (ok, why)."""
      if not row or not head: return False, "done-check: row or head sha not known (not checked)"
@@ -47,14 +48,7 @@
      except Exception: return False, "done-check: no file %s (marker 'APPROVE-DONECHECK %s by Romanoff' missing)" % (f, h8)
      ms = [l.strip() for l in lines if l.strip().startswith("APPROVE-DONECHECK ")]
      who = next((n for n in donecheck_names(release, row) for l in ms for h in ok8 if l.split()[:4] == ["APPROVE-DONECHECK", h, "by", n]), None)   # 26-11: same exact form for every accepted name
-@@ -223,16 +246,17 @@
-     ok = "READY-FOR-REVIEW" in out and "REVIEW stamp: CURRENT" in out
-     global LAST_LINT_OUT; LAST_LINT_OUT = out
-     return ok, ("" if ok else " | ".join(l.strip() for l in out.splitlines() if ("FAIL" in l or "REVIEW stamp" in l or "fetched" in l or "READY" in l))[:400])
-+def valid_stage(v): return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 8   # row 2041 (BIF-06): only a whole number 0..8 is a stage
- async def write(b, key, new, *, by, cmd, mode="update", last=None, old=None, reason="", desc=None, log_path=None, now=None):
-     """the single ledger write. new = dict (or bytes). mode update needs last (CAS); put overwrites; create only if absent. Returns the new revision (True when the store gives none).
-     Store exceptions (wrong last sequence ...) propagate unchanged so the callers' retry loops keep working; nothing is logged for a failed write."""
+@@ -311,10 +335,10 @@
      if not isinstance(by, str) or not by.strip() or by.strip().lower() in ("unknown", "none", "-"): raise DirectWriteRefused("writer id (by) is required for a ledger write (row %s, cmd %s)" % (key, cmd))
      key = str(key); rb = raw(b); data = new if isinstance(new, (bytes, bytearray)) else json.dumps(new).encode()
      nd = new if isinstance(new, dict) else json.loads(data)

@@ -99,7 +99,8 @@ class Authority(unittest.TestCase):
 
 
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-FIX = os.path.join(ROOT, "tower-patch", "fixtures", "ledger_guard.live-01-12.py")
+FIX = os.path.join(ROOT, "tower-patch", "fixtures", "ledger_guard.live-03-12-3c76e6df.py")   # the live copy the patch is made on
+FIX_OLD = os.path.join(ROOT, "tower-patch", "fixtures", "ledger_guard.live-01-12.py")   # the older copy: applies with line offsets only
 PATCH = os.path.join(ROOT, "tower-patch", "ledger_guard_2041_authority.patch")
 
 
@@ -244,6 +245,18 @@ class Patch(unittest.TestCase):
         r = subprocess.run(["patch", "-R", "-p1"], cwd=d, stdin=open(PATCH), capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(open(f, "rb").read(), open(FIX, "rb").read())
+
+    def test_patch_also_applies_to_the_older_live_copy_with_offsets_only(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        f = os.path.join(d, "ledger_guard.py")
+        shutil.copy(FIX_OLD, f)
+        r = subprocess.run(["patch", "-p1"], cwd=d, stdin=open(PATCH), capture_output=True, text=True)
+        out = r.stdout + r.stderr
+        self.assertEqual(r.returncode, 0, out)
+        for w in ("fuzz", "FAILED", ".rej"):
+            self.assertNotIn(w, out)
+        compile(open(f).read(), f, "exec")
 
 
 class DbMode(unittest.TestCase):
