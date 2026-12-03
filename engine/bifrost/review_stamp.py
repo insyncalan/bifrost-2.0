@@ -17,7 +17,7 @@ NAME = "ready-fix"
 STAMP = re.compile(r"^REVIEW APPROVE[ \t]+(\S+)[ \t]+v([0-9a-fA-F]+)(?=\s|$)")      # anchored at a LINE START (the tower regex, ticket_lint.py:489, matches anywhere; this one is stricter: a stamp it ignores is escalated, never written over)
 ESC_TEXT = "READY FIX NOT CHECKED: ticket %s: the board review stamp was not written (%s). Needs a human review."
 HEX_MIN, HEX_MAX = 8, 40      # the tower writes 8, a full 40 is also fine; shorter is refused
-ASCII_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+ASCII_NAME = re.compile(r"^[A-Za-z0-9_-]+\Z")
 
 
 class _M:
@@ -89,7 +89,7 @@ def last_stamp(body, comments=()):
 
 FIVE = re.compile(r"^\s*(?:#{1,6}\s*|\*\*|__)?\s*five items\b", re.I)                      # any line that starts with the words
 FIVE_HEAD = re.compile(r"^\s*(?:#{1,6}\s*|\*\*\s*|__\s*)five items\s*[*_]*\s*:?\s*[*_]*\s*$", re.I)      # a heading: a marker, the words, nothing else
-BLOCK = re.compile(r"^\s*(?:[-*]\s+)?[*_]*(?:size|split|risk|test cases)\b|^\s*\d+[.)]\s", re.I)      # the lines of the block: Size, Split, Risk, Test cases, numbered cases
+BLOCK = re.compile(r"^\s*(?:[-*]\s+)?[*_]*(?:size|split|risk|test cases)\b|^\s*[0-9]+[.)]\s", re.I)      # the lines of the block: Size, Split, Risk, Test cases, numbered cases
 
 
 def outside_five_items(body):

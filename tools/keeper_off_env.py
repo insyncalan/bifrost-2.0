@@ -251,7 +251,7 @@ class RealEnv:
 
     def run_verifier(self):
         code, out = self.runner(["python3", os.path.expanduser(self.verifier)], cwd=os.path.dirname(os.path.expanduser(self.verifier)))
-        failing = sorted({i for ln in out.splitlines() if "fail" in ln.lower() for i in re.findall(r"\bI\d+\b", ln)}) if code != 0 else []
+        failing = sorted({i for ln in out.splitlines() if "fail" in ln.lower() for i in re.findall(r"\bI[0-9]+\b", ln)}) if code != 0 else []
         return {"exit": code, "failing": failing}
 
     def drift_check(self):

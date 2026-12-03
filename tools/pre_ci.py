@@ -23,6 +23,8 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import exit_tick  # noqa: E402
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 NAMED = re.compile(r"tests/(test_[A-Za-z0-9_]+)\.py::(test[A-Za-z0-9_]*)\Z")
 
@@ -185,7 +187,7 @@ def _main(argv):
             gate = None
         if len(argv) != 1 or not repo:
             raise ValueError("usage: python3 tools/pre_ci.py <facts.json> --repo CLONE [--gate PATH] [--no-gate]")
-        with open(argv[0], encoding="utf-8") as fh:
+        with open(exit_tick.open_regular(argv[0], os.O_RDONLY), encoding="utf-8") as fh:      # a FIFO or a symlink is refused before it can block
             facts = json.load(fh)
         if not isinstance(facts, dict) or not all(isinstance(facts.get(k), str) and SHA.match(facts[k]) for k in ("head", "base_sha")):
             raise ValueError("the facts need head and base_sha as full shas")

@@ -129,5 +129,21 @@ class Tick(unittest.TestCase):
         self.assertIn("not checked", err.getvalue())
 
 
+class Owner(unittest.TestCase):
+    def test_a_claim_lead_other_than_the_row_owner_is_skipped(self):
+        from tests.test_pickup_path_stopped_lead import go, row
+        out, _, _ = go({"7": row(1, owner="L1")}, ["7"], {"7": ["L1"]}, "go", apply=False)
+        f = out["rows"][0]["facts"]
+        r = rows({"7": 1})
+        r["7"]["owner"] = "L2"
+        got = reentry_tick.plan(r, ["7"], {"7": f}, "L1", 0, 10)
+        self.assertEqual(got["enter"], [])
+        why = {s["ticket"]: s["why"] for s in got["skipped"]}
+        self.assertIn("claim lead L1 is not the KV row owner L2", " ".join(why["7"]))
+        r["7"]["owner"] = "l1"
+        got = reentry_tick.plan(r, ["7"], {"7": f}, "L1", 0, 10)
+        self.assertEqual(got["enter"], [{"lead": "L1", "ticket": "7", "re_entry": False}])
+
+
 if __name__ == "__main__":
     unittest.main()

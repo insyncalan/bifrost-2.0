@@ -42,7 +42,7 @@ def main(argv=None, kv_open=kv_ledger.cli_open, ts=None, out=print):
         a = ap.parse_args(sys.argv[1:] if argv is None else argv)
     except SystemExit:
         return 2
-    if not a.by.strip() or not a.ticket.isdigit():
+    if not a.by.strip() or not (a.ticket.isascii() and a.ticket.isdigit()):
         out("REFUSED: a ticket number and --by NAME are required")
         return 2
     if ts is None:
