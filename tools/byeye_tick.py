@@ -9,7 +9,7 @@ Dry (default): prints the orders as one json document {"orders": [...], "not_che
 is the answer {"reader", "ok", "note"}; a timeout, an exit other than 0 or an unreadable answer is `NOT CHECKED: ticket <t>: ...`. At most --max-runs orders per pass. An ok line is appended once per (ticket, head8) to the outbox as {ticket, pr, head8, body}.
 A reader the byeye rules refuse is `REFUSED: ticket <t>: reader <name>: <reason>` (no line); ok false is `no by-eye ok: <note>` (no line).
 Exit: 0 all done or nothing to do, 1 a REFUSED reader (nothing NOT CHECKED), 2 anything NOT CHECKED or a REFUSED --run/--outbox.
-LIMIT: not run against the live KV, a real reader, GitHub or the tower (NOT CHECKED); the tool is not scheduled (no cron line, no JOBS key)."""
+LIMIT: not run against the live KV, a real reader, GitHub or the tower (NOT CHECKED); the tool has a JOBS key (3600 s) and beats once per run; no cron line is installed here."""
 import argparse
 import fcntl
 import json
@@ -290,4 +290,5 @@ def qa_tick_cli():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run_exit1_ok("byeye_tick", main, os.environ.get("BIFROST_HEARTBEATS")))
