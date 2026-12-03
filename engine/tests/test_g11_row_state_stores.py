@@ -59,6 +59,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/feed_events.py": "tick state with refresh_pending, run log, seen events",
     "tools/box_state.py": "the one box-health state file made from Prometheus reads (a producer output for Jarvis, not row state)",
     "tools/gh_facts_collect.py": "one facts file per ticket",
+    "tools/reconcile_daily.py": "the one daily reconcile report file (a read-only comparison of the KV with GitHub and the board, written only with --write --report; a producer output for Jarvis, not row state)",
     "tools/keeper_off.py": "the observe record file keeper-off-record-observed-<ts>.jsonl (one new file per --observe run, O_EXCL; a read-only record of the nine observe steps, not row state)",
     "tools/heartbeat_tick.py": "the heartbeat tick live gate counter: a JSON file {clean_dry: n} in --state, written tmp + os.replace; it holds no row state",
     "tools/keeper_off_env.py": "Keeper-off step record and save",
@@ -72,6 +73,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/release_tick.py": "tick state done, moved, tried, decided and a send log",
     "tools/rework_extra.py": "the --extra file made from the jobs file and the mirror (a producer output for rework_prs, not row state)",
     "tools/release_exec.py": "the step log release-exec-log.jsonl (a log, not row state)",
+    "tools/plan_tick.py": "the run log plan-tick-runs.jsonl (a log of dry and apply runs, not row state; the rows go through the guard)",
     "tools/shadow_daily.py": "daily shadow result",
     "tools/sweep_events.py": "the sweep events file made from the KV rows and the stage event log (a producer output for sweep_tick, not row state)",
     "tools/stop_hook_install.py": "settings file of the stop hook (not row state)",
@@ -81,7 +83,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
 SECOND_STORE_NAMES = {      # name: the files that may name it (tests and tower-patch are not scanned)
     "rows_owner.json": {"docs/row-state-stores.md"},
     "orders.db": {"docs/row-state-stores.md"},
-    "notifier.db": {"docs/row-state-stores.md", "engine/tower/daily_cut.py"},
+    "notifier.db": {"docs/row-state-stores.md", "engine/tower/daily_cut.py", "docs/digest-tick-install.md", "tools/digest_tick.py"},
 }
 
 

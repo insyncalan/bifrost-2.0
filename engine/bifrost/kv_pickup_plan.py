@@ -52,16 +52,21 @@ def stopped_gate(row, owners, caller):
 
 
 NC_OWNER = "NOT CHECKED: the KV row has no owner, the claim lead was not compared"
+NC_OWNER_TYPE = "NOT CHECKED: owner is not a name"
 
 
 def owner_gate(row, owners):
     """PURE, reads only (row 1940). The tie of a stage-1 ticket that is not stopped: None when the claim is not one lead (the entry check owns that) or the row owner is the claim lead; else {"line", "allow"}:
-    a row with no owner (missing, None, blank) -> NC_OWNER, allow True (never a block); another owner -> 'claim lead <lead> is not the KV row owner <owner>', allow False. Names are compared after strip and casefold."""
+    a row with no owner (missing, None, blank) -> NC_OWNER, allow True (never a block); an owner (or a claim entry) that is not text -> NC_OWNER_TYPE, allow False (row 2055); another owner -> 'claim lead <lead> is not the KV row owner <owner>', allow False. Names are compared after strip and casefold."""
     lead = claim_lead(owners)
     if lead is None:
+        if isinstance(owners, list) and any(not isinstance(o, str) for o in owners):      # row 2055: a claim owner that is not a name cannot be read: no pick
+            return {"line": NC_OWNER_TYPE, "allow": False}
         return None
     owner = row_field(row, "owner")
-    if not isinstance(owner, str) or not owner.strip():
+    if owner is not None and not isinstance(owner, str):      # row 2055: a wrong-type owner is not "no owner": skip, no write
+        return {"line": NC_OWNER_TYPE, "allow": False}
+    if owner is None or not owner.strip():
         return {"line": NC_OWNER, "allow": True}
     if owner.strip().casefold() == lead.strip().casefold():
         return None

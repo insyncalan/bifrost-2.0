@@ -31,6 +31,7 @@ import os
 import re
 
 from . import kv_ledger, poller, ready, ready_fix, ready_fixer, ready_driver
+from .safe_line import Capped
 
 ENV = "BIFROST_READY_FIX_LIVE"
 OFF = ("0", "off", "false", "no", "stop")
@@ -42,6 +43,7 @@ DUME_OK = ("done", "noop")
 MISSING_FACT = {"SIZE": "no valid size", "RISK": "no valid risk", "CASE_TEST": "no test name for a case", "CASES_COUNT": "the number of test cases is not allowed"}
 FAILED_TEXT = ("READY FIX FAILED: ticket %s body still fails the Ready template after 1 try and 2 retries. Failing codes: %s. "
                "The body was left as the last lint-clean version (or unchanged). Nothing was invented. The ticket needs a human edit; it stays in Backlog. Original body kept (sha %s).")
+CASE_NUM = Capped(r"^(\d+)[.)]\s+(.*\S)$")
 UNCHECKED_TEXT = "READY FIX NOT CHECKED: ticket %s: %s. Needs the owner to supply it."
 
 
@@ -49,7 +51,7 @@ def unnamed_cases(body):
     """The numbers of the test cases of the body that have no test name, in order (the number each case line starts with)."""
     lines = ready.section_lines(body) or []
     start = next((i for i, ln in enumerate(lines) if re.match(r"^[#*_\s]*test cases", ln, re.I)), len(lines))
-    cases = [m for m in map(re.compile(r"^(\d+)[.)]\s+(.*\S)$").match, lines[start:]) if m]
+    cases = [m for m in map(CASE_NUM.match, lines[start:]) if m]
     return [m.group(1) for m in cases if not ready.NAMED.search(m.group(2))]
 
 
