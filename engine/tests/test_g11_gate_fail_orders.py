@@ -1,6 +1,9 @@
 """G11 (row 2065): a failed QA gate orders the PR back to draft and a ticket comment (two outbox rows, one key each); BUILD_STOPPED plans a bundle path under the state folder.
 Orders only: nothing is sent to GitHub and no process is started. The Dum-E op that carries out PR_SET_DRAFT is not built here (AP7 is the tooling owner's)."""
 import json
+import os
+import sqlite3
+import tempfile
 import unittest
 from unittest import mock
 
@@ -95,6 +98,45 @@ class Absent(unittest.TestCase):
         for ev in ({"type": "QA_FAILED", "ticket": "2065"}, {**FAILED, "head_sha": None}):
             self.assertEqual(gfo.order_failed_gate(con, ev, 77, ["ci"], now=5), [])
         self.assertEqual(rows(con), [])
+
+
+class Transaction(unittest.TestCase):
+    def test_a_failing_second_write_rolls_back_the_first(self):
+        con = db.migrate(db.connect())
+        real, calls = gfo.ledger.outbox_put, []
+
+        def flaky(*a, **k):
+            calls.append(a[2])
+            if len(calls) == 2:
+                raise RuntimeError("disk")
+            return real(*a, **k)
+        with mock.patch.object(gfo.ledger, "outbox_put", flaky):
+            with self.assertRaises(RuntimeError):
+                gfo.order_failed_gate(con, FAILED, 77, ["ci"], now=5)
+        self.assertEqual(calls, ["PR_SET_DRAFT", "TICKET_COMMENT"])
+        self.assertFalse(con.in_transaction)
+        self.assertEqual(rows(con), [])
+        self.assertEqual(len(gfo.order_failed_gate(con, FAILED, 77, ["ci"], now=6)), 2)
+        self.assertEqual(len(rows(con)), 2)
+
+    def test_a_second_writer_holding_the_lock_is_refused_and_nothing_is_written(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "l.db")
+            con = db.migrate(db.connect(path))
+            con.execute("PRAGMA busy_timeout = 50")
+            other = db.connect(path)
+            other.execute("BEGIN IMMEDIATE")
+            try:
+                with self.assertRaises(sqlite3.OperationalError):
+                    gfo.order_failed_gate(con, FAILED, 77, ["ci"], now=5)
+            finally:
+                other.execute("ROLLBACK")
+                other.close()
+            self.assertFalse(con.in_transaction)
+            self.assertEqual(rows(con), [])
+            self.assertEqual(len(gfo.order_failed_gate(con, FAILED, 77, ["ci"], now=6)), 2)
+            self.assertEqual(len(rows(con)), 2)
+            con.close()
 
 
 if __name__ == "__main__":
