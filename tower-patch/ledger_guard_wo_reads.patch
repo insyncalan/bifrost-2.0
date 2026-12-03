@@ -14,18 +14,23 @@
  MAINMERGE = re.compile(r"^Merge (?:remote-tracking )?branch '(?:origin/)?main'")
  def wo_reads(pr, path=None):
      """READ lines given as WO messages ('READ <pr> <sha8> APPROVE|CHANGES ...' as the start of a lead's message, logged in state/replies.jsonl) -> [(ts, sha8, verdict, sender)]. Unreadable log = []."""
-@@ -63,7 +68,9 @@
+@@ -62,8 +67,13 @@
+                 if key not in l: continue
                  try: j = json.loads(l)
                  except Exception: continue
-                 m = WORX.match((j.get("text") or "").strip()) if isinstance(j, dict) else None
+-                m = WORX.match((j.get("text") or "").strip()) if isinstance(j, dict) else None
 -                if m and m.group(1) == str(pr) and j.get("from"): out.append((int(j.get("ts") or 0), m.group(2), m.group(3), str(j["from"])))
-+                if m and m.group(2) == str(pr) and j.get("from"):
-+                    if m.group(4) == "APPROVE" and not (wo_prefix_ok(m.group(1)) and str(j["from"]).lower() in WO_READERS): continue   # row 1938 AP2/AP3: an APPROVE counts only after allowed tokens and from a listed reader; a CHANGES counts behind any prefix from any sender (AP1/AP5)
-+                    out.append((int(j.get("ts") or 0), m.group(3), m.group(4), str(j["from"])))
++                if not isinstance(j, dict): continue
++                who = j.get("from") if isinstance(j.get("from"), str) else ""   # 3-12 row 1938 F2: a falsy/missing/odd sender is "", still counts for CHANGES, never for APPROVE
++                for n, ln in enumerate(str(j.get("text") or "").strip().split("\n")):   # F1: line by line, so a prefix never spans lines; a CHANGES on any line counts, an APPROVE only on the first line (later lines are quotes)
++                    m = WORX.match(ln.strip())
++                    if not m or m.group(2) != str(pr): continue
++                    if m.group(4) == "APPROVE" and not (n == 0 and wo_prefix_ok(m.group(1)) and who.lower() in WO_READERS): continue   # row 1938 AP2/AP3: an APPROVE counts only after allowed tokens and from a listed reader; a CHANGES counts behind any prefix from any sender (AP1/AP5)
++                    out.append((int(j.get("ts") or 0), m.group(3), m.group(4), who))
      except Exception: return []
      return out
  def merge_only_chain(commits, head, sha8, depth=6):
-@@ -210,7 +217,7 @@
+@@ -210,7 +220,7 @@
              for l in ls or []:
                  if isinstance(l, (list, tuple)) and len(l) >= 3 and str(l[0]) == str(pr): rs.append((0, int(cid) if str(cid).isdigit() else 0, str(l[1])[:8], l[2]))
          for ts, s8, v, who in (wo if wo is not None else ([] if ks_given else wo_reads(pr))):   # 23-11: reads posted as WO lines count like Keeper reads; the row owner never reads his own PR
