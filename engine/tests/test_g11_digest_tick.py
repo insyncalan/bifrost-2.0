@@ -225,8 +225,8 @@ class Tick(unittest.TestCase):
         code, _, err = self.run_tick(args, s1)
         self.assertEqual((code, err), (2, "NOT CHECKED: send of '%s' failed\n" % line1))
         texts = [c[1] for c in s1.calls]
-        for who in ("Jarvis", "Wanda"):
-            self.assertIn((who, "send failed (Jarvis): %s digest DL-1" % line1), [(c[0], c[1]) for c in s1.calls])
+        for who in digest_tick.notifier.ESCALATE_TO:
+            self.assertIn((who, "send failed (%s): %s digest DL-1" % (digest_tick.notifier.ESCALATE_TO[0], line1)), [(c[0], c[1]) for c in s1.calls])
         self.assertEqual(sum(1 for t in texts if t.startswith("ENTRY BLOCKED 5: stamp")), 1)
         code2, _, err2 = self.run_tick(args, s2, now=NOW + 60)
         self.assertEqual((code2, err2, [c[1] for c in s2.calls]), (0, "", [line1 + " digest DL-1"]))
