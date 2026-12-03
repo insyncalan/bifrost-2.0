@@ -264,7 +264,7 @@ def main(argv=None):
         print("usage: --ledger is required (or --kv)", file=sys.stderr)
         return 2
     tickets = a.ticket.split(",")
-    if not all(re.fullmatch(r"\d+", t) for t in tickets) or not a.ts.strip():
+    if not all(re.fullmatch(r"[0-9]+", t) for t in tickets) or not a.ts.strip():
         print("usage: --ticket takes comma separated ticket numbers", file=sys.stderr)
         return 2
     con, why_db, kv, kvl = None, None, None, None

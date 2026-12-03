@@ -1,4 +1,4 @@
-"""read_record: the READ APPROVE the stage 7 gate needs (tower-ref/ledger_guard.py stage7_check), kept IN the KV row as the optional field `read_record` = {sha8, verdict, by, commenter, at} (commenter = the account that POSTED the READ comment; the gate counts the record only when commenter equals by).
+"""read_record: the READ APPROVE the Merged gate (KV 7) needs (tower-ref/ledger_guard.py stage7_check), kept IN the KV row as the optional field `read_record` = {sha8, verdict, by, commenter, at} (commenter = the account that POSTED the READ comment; the gate counts the record only when commenter equals by).
 parse_read_line / read_record_patch are PURE; write_read_record is the guarded write helper (dry by default; the row's stage and every other field stay as they are). Nothing here calls GitHub: the caller supplies the READ line text, its time and the PR author.
 The reader is the name in the line text right after the paren ('READ 12 abcd1234 APPROVE (Name, ...'); a line with no name = NOT CHECKED."""
 import copy
@@ -9,7 +9,7 @@ import unicodedata
 from datetime import datetime, timezone
 
 # ANCHORED at the start of the FIRST line (POLICY: `READ <PR> <sha8> APPROVE|CHANGES <one line>`): no prefix, no quote marker, no match inside embedded text or on a later line; the rest of that one line is kept for the name
-READ = re.compile(r"^READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)(?:[ \t]+([^\n]*))?$")
+READ = re.compile(r"^READ ([0-9]+) ([0-9a-f]{8}) (APPROVE|CHANGES)(?:[ \t]+([^\n]*))?$")
 NAME = re.compile(r"^\s*\(\s*([^,;)\n]+)")
 VERDICTS = ("APPROVE", "CHANGES")
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")      # a GitHub login: ASCII letters, digits and hyphen, at most 39
@@ -72,7 +72,7 @@ def entry_fields(e):
     return dict(line=body, commenter=login, at=c.get("created_at")), None
 
 
-_CHG = re.compile(r"^READ (\d+)(?:[ \t]+\*{0,2}([0-9A-Fa-f]{7,40})\*{0,2})?[ \t]+\*{0,2}CHANGES\*{0,2}(?:[ \t]*(:)|[ \t]|$)[:\s]*([^\n]*)$")      # tolerant sibling used for BLOCKING and the CHANGES label only: colon after CHANGES (spaces or tabs may sit before the colon), head of 7 to 40 hex, bold head; an APPROVE never comes from here
+_CHG = re.compile(r"^READ ([0-9]+)(?:[ \t]+\*{0,2}([0-9A-Fa-f]{7,40})\*{0,2})?[ \t]+\*{0,2}CHANGES\*{0,2}(?:[ \t]*(:)|[ \t]|$)[:\s]*([^\n]*)$")      # tolerant sibling used for BLOCKING and the CHANGES label only: colon after CHANGES (spaces or tabs may sit before the colon), head of 7 to 40 hex, bold head; an APPROVE never comes from here
 
 
 def tolerant_changes(body):
@@ -94,7 +94,7 @@ def parse_read_line(text):
     return dict(pr=m.group(1), sha8=m.group(2), verdict=m.group(3), by=by or None)
 
 
-BYEYE = re.compile(r"^BYEYE (\d+) ([0-9a-f]{8}) OK \(([^,;()\n]+), widths 1400 900\)[ \t]*$")
+BYEYE = re.compile(r"^BYEYE ([0-9]+) ([0-9a-f]{8}) OK \(([^,;()\n]+), widths 1400 900\)[ \t]*$")
 
 
 def parse_byeye_line(text):
@@ -208,7 +208,7 @@ def owner_names(owner, fold=True):
 def read_record_patch(row, read, now=None, retracted=None):
     """PURE. (new read_record dict or None, [notes]); every note starts 'REFUSED: ' (a rule says no) or 'NOT CHECKED: ' (an input is missing). None with no note of those kinds = no change.
     read = {pr, sha8, verdict, by, commenter, at, pr_author}; commenter missing = NOT CHECKED (never defaulted to by). Names go through clean_name/norm_name (NFKC, no format characters, ASCII login only; anything else = NOT CHECKED).
-    at must be a finite number > 0 and <= now (like the gate): else REFUSED. Which read is kept on the same head (the stage 7 gate, keeper CHANGES rule among reads that carry an `at`: the latest `at` decides, on EQUAL at CHANGES wins): a newer at replaces the stored record; an older at never; an equal at replaces it only when the new one is CHANGES and the stored one is APPROVE. So an APPROVE counts only while no CHANGES (any reader) has at >= its at. Not decided here but by the gate (ruling (a)): a keeper-state CHANGES (rank 0, no `at`) on the same final head blocks a record APPROVE whatever its `at`; this writer does not see keeper state and still stores the record."""
+    at must be a finite number > 0 and <= now (like the gate): else REFUSED. Which read is kept on the same head (the Merged gate (KV 7), keeper CHANGES rule among reads that carry an `at`: the latest `at` decides, on EQUAL at CHANGES wins): a newer at replaces the stored record; an older at never; an equal at replaces it only when the new one is CHANGES and the stored one is APPROVE. So an APPROVE counts only while no CHANGES (any reader) has at >= its at. Not decided here but by the gate (ruling (a)): a keeper-state CHANGES (rank 0, no `at`) on the same final head blocks a record APPROVE whatever its `at`; this writer does not see keeper state and still stores the record."""
     if not isinstance(row, dict):
         return None, [NC + "the ticket has no row"]
     if not isinstance(read, dict):
