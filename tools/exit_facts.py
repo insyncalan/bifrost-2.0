@@ -31,7 +31,7 @@ import exit_tick  # noqa: E402
 MIRROR_REPO = "insyncalan__bifrost-2.0.git"
 MAIN_REF = "refs/mirror/heads/main"
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
-READ_AT = re.compile(r"\d{4}-\d\d-\d\dT")
+READ_AT = re.compile(r"[0-9]{4}-[0-9][0-9]-[0-9][0-9]T")
 MAX_TESTS = 200
 MAX_ID = 300
 GH_FILE = re.compile(r"([^/]+)-[0-9a-f]{8}\.json\Z")

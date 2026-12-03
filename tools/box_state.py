@@ -107,7 +107,7 @@ def get_vector(prom, query):
 
 def box_of(metric):
     inst = metric.get("instance") if isinstance(metric, dict) else None
-    return re.sub(r":\d+\Z", "", inst) if isinstance(inst, str) else None
+    return re.sub(r":[0-9]+\Z", "", inst) if isinstance(inst, str) else None
 
 
 def number(v):
