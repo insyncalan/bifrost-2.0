@@ -4,9 +4,11 @@ Every run is a subprocess under a 20 second timeout (a regression fails instead 
 import json
 import os
 import random
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -20,6 +22,17 @@ DRIVER = ("import sys; sys.path.insert(0, %r); import release_tick as r\n"
           "r.save_state(sys.argv[1], {('1', 'a')}, set(), {('publish', 'v1')}, tried={'g': {'t1'}}, tsha={'g': {'t1': 's', 'x': 'y'}})\n") % str(ROOT / "tools")
 MAIN = ("import sys; sys.path.insert(0, %r); import release_tick as r\n"
         "sys.exit(r.main(['--db', sys.argv[1], '--state', sys.argv[2], '--repo', sys.argv[3], '--apply']))\n") % str(ROOT / "tools")
+
+
+KV = ("import sys, os, json; sys.path.insert(0, %r); sys.path.insert(0, %r); sys.path.insert(0, %r)\n"
+      "from unittest import mock\nimport test_g11_release_apply as T\nfrom bifrost import kv_ledger\nimport release_tick as r\n"
+      "state, d = sys.argv[1], os.path.dirname(sys.argv[1])\n"
+      "cut, send = os.path.join(d, 'cut.json'), os.path.join(d, 'send.jsonl')\n"
+      "json.dump(T.CUT, open(cut, 'w'))\n"
+      "b, g = T.Bucket({'1': T.row(7)}), T.Guard()\n"
+      "live = kv_ledger.KVLedger(b, g, by='release-tick')\n"
+      "with mock.patch.object(kv_ledger, 'open_live', lambda by, wo_dir=None: live):\n"
+      "    sys.exit(r.main(['--kv', '--cut', cut, '--state', state, '--send', send, '--apply'], git=T.Git()))\n") % (str(ROOT / "tools"), str(ROOT / "engine" / "tests"), str(ROOT / "engine"))
 
 
 def run(code, args):
@@ -144,6 +157,108 @@ class MainApply(Base):
         rc, out, err = run(MAIN, [self.db, self.state, self.d.name])
         self.assertEqual(Path(self.state).read_text(), '{"done": [], "moved": []}', (rc, out, err))
         self.assertFalse(os.path.exists(self.tmp))
+
+
+KV_LINE = "NOT CHECKED: the --state file was not written: a rerun may repeat the send file items"
+KINDS = ("fifo", "folder", "symlink", "dangling")
+
+
+class Layout(Base):
+    """The state file in a folder where <state>.tmp is a FIFO, a folder, a symlink to a regular file or a dangling symlink: refused through save_state, the non-KV end-of-run write and the KV --apply write."""
+    def plant(self, kind):
+        self.target = os.path.join(self.d.name, "victim")
+        if kind == "fifo":
+            os.mkfifo(self.tmp)
+        elif kind == "folder":
+            os.mkdir(self.tmp)
+        elif kind == "symlink":
+            Path(self.target).write_text("keep")
+            os.symlink(self.target, self.tmp)
+        else:
+            os.symlink(self.target, self.tmp)      # target does not exist
+
+    def untouched(self, kind):
+        self.assertFalse(os.path.exists(self.state))
+        self.assertEqual(os.path.islink(self.tmp), kind in ("symlink", "dangling"))
+        if kind == "fifo":
+            self.assertTrue(stat.S_ISFIFO(os.lstat(self.tmp).st_mode))
+        elif kind == "folder":
+            self.assertTrue(os.path.isdir(self.tmp) and not os.listdir(self.tmp))
+        elif kind == "symlink":
+            self.assertEqual(Path(self.target).read_text(), "keep")
+        else:
+            self.assertFalse(os.path.exists(self.target))
+
+    def test_11_save_state_refuses_each_kind(self):
+        for kind in KINDS:
+            with self.subTest(kind=kind):
+                for n in os.listdir(self.d.name):
+                    p = os.path.join(self.d.name, n)
+                    os.rmdir(p) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
+                self.plant(kind)
+                t0 = time.monotonic()
+                rc, out, err = run(DRIVER, [self.state])
+                self.assertLess(time.monotonic() - t0, 5)
+                self.assertNotEqual(rc, 0)
+                self.assertIn("NotRegular", err)
+                self.untouched(kind)
+
+    def test_12_non_kv_end_of_run_refuses_each_kind(self):
+        from bifrost import db
+        dbp = os.path.join(self.d.name, "l.db")
+        db.migrate(db.connect(dbp)).close()
+        for kind in KINDS:
+            with self.subTest(kind=kind):
+                for n in os.listdir(self.d.name):
+                    if n != "l.db":
+                        p = os.path.join(self.d.name, n)
+                        os.rmdir(p) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
+                self.plant(kind)
+                t0 = time.monotonic()
+                rc, out, err = run(MAIN, [dbp, self.state, self.d.name])
+                self.assertLess(time.monotonic() - t0, 5)
+                self.assertEqual(rc, 2, err)
+                self.assertIn("NOT CHECKED: state.json.tmp is not a regular file\n", out)
+                self.assertNotIn("Traceback", err)
+                self.untouched(kind)
+
+    def test_13_kv_apply_refuses_each_kind_with_the_existing_line(self):
+        for kind in KINDS:
+            with self.subTest(kind=kind):
+                for n in os.listdir(self.d.name):
+                    p = os.path.join(self.d.name, n)
+                    os.rmdir(p) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
+                self.plant(kind)
+                t0 = time.monotonic()
+                rc, out, err = run(KV, [self.state])
+                self.assertLess(time.monotonic() - t0, 5)
+                self.assertEqual(rc, 2, (out, err))
+                self.assertIn(KV_LINE, out + err)
+                self.assertNotIn("Traceback", err)
+                self.untouched(kind)
+
+
+class KvFifo(Base):
+    def test_14_kv_apply_fifo_tmp_does_not_hang_and_prints_the_existing_line(self):
+        os.mkfifo(self.tmp)
+        t0 = time.monotonic()
+        rc, out, err = run(KV, [self.state])
+        self.assertLess(time.monotonic() - t0, 5)
+        self.assertEqual(rc, 2, (out, err))
+        self.assertEqual(out.count(KV_LINE), 1, (out, err))
+        self.assertNotIn("Traceback", err)
+        self.assertFalse(os.path.exists(self.state))
+        self.assertTrue(stat.S_ISFIFO(os.lstat(self.tmp).st_mode))
+
+    def test_15_kv_apply_symlink_tmp_target_not_overwritten(self):
+        target = os.path.join(self.d.name, "victim")
+        Path(target).write_text("keep")
+        os.symlink(target, self.tmp)
+        rc, out, err = run(KV, [self.state])
+        self.assertEqual(rc, 2, (out, err))
+        self.assertIn(KV_LINE, out + err)
+        self.assertEqual(Path(target).read_text(), "keep")
+        self.assertFalse(os.path.exists(self.state))
 
 
 if __name__ == "__main__":
