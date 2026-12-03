@@ -29,9 +29,8 @@ with open(os.path.join(HERE, "..", "rules", "transitions.json")) as _f:
 
 
 def _read_json(path):
-    """The parsed JSON of a file; the handle is closed on every path."""
-    with open(path) as f:
-        return json.load(f)
+    """The parsed JSON of a regular file (read through exit_tick._load: a FIFO or a symlink is refused with OSError)."""
+    return exit_tick._load(path)
 
 
 def append_closed(path, rows, now):

@@ -106,6 +106,20 @@ class Feed(Base):
     def test_merge_failed_tick_refuses_a_fifo(self):
         self.fifo_refused([8])
 
+    def test_feed_events_read_json_refuses_a_fifo(self):
+        code = ("import sys; sys.path.insert(0, %r); import feed_events\n"
+                "try:\n    feed_events._read_json(sys.argv[1])\nexcept OSError as e:\n    print('OSError')\n"
+                "else:\n    print('READ')" % str(TOOLS))
+        ok = self.d / "state.json"
+        ok.write_text('{"last_id": 3}')
+        for name, want in (("ff", "OSError"), ("ln", "OSError"), ("state.json", "READ")):
+            with self.subTest(name):
+                try:
+                    p = subprocess.run([sys.executable, "-c", code, str(self.d / name)], cwd=str(ROOT), capture_output=True, text=True, timeout=5, env=self.env)
+                except subprocess.TimeoutExpired:
+                    self.fail("feed_events._read_json hung for 5 seconds on %s (open() blocked)" % name)
+                self.assertEqual((p.returncode, p.stdout.strip()), (0, want), p.stderr)
+
     def test_symlink_to_fifo_refused(self):
         for s in SITES:
             with self.subTest(s[0]):
