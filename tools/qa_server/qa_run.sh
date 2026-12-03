@@ -15,7 +15,7 @@ FACTS=${FACTS:-$RUNS/facts}
 PR="" DIR="" HEAD="" BASE="" CLARK=0
 while [ $# -gt 0 ]; do case "$1" in
   --clark) CLARK=1; shift;; --repo) DIR=$2; shift 2;; --head) HEAD=$2; shift 2;; --base) BASE=$2; shift 2;;
-  [0-9]*) PR=$1; shift;; *) echo "usage: qa_run.sh <pr> | --repo DIR --head SHA --base SHA" >&2; exit 2;; esac; done
+  [0-9]*) case "$1" in *[!0-9]*) echo "usage: qa_run.sh <pr> | --repo DIR --head SHA --base SHA" >&2; exit 2;; esac; PR=$1; shift;; *) echo "usage: qa_run.sh <pr> | --repo DIR --head SHA --base SHA" >&2; exit 2;; esac; done
 [ "$CLARK" = 1 ] && REPO_SLUG=${CLARK_REPO:-insyncalan/clark}
 if [ -n "$PR" ]; then
   DIR=$RUNS/pr-$PR; rm -rf "$DIR"; mkdir -p "$RUNS"
