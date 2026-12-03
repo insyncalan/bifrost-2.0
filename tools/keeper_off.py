@@ -10,12 +10,14 @@ drift_check->{not_checked}, shadow_daily->{exit}, move_test_ticket->{from, to}, 
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import kv_ledger  # noqa: E402
+import keeper_off_env  # noqa: E402
 
 REFUSAL_KV_DB = kv_ledger.REFUSAL
 STEPS = {
@@ -366,6 +368,204 @@ def real_env_factory(n):
                         test_ticket=getattr(n, "test_ticket", None), test_bodies=getattr(n, "bodies", None), test_to=getattr(n, "test_to", None), db=getattr(n, "db", None) or "ledger.sqlite", ts=getattr(n, "ts", None), kv=bool(getattr(n, "kv", False)), keeper_state=getattr(n, "keeper_state", None), board_pattern=getattr(n, "board_cron_pattern", None))
 
 
+NOT_RUN_CUTOVER = "done 29-11 by hand on the tower (docs/plan-v2.0.md W9-3, tower fact), the cutover is never run again by this mode"
+OBSERVE_REFUSED = "keeper_off: REFUSED: --observe is read only and does not take --go, --rollback, --run or --db; nothing was run."
+OBSERVE_NEEDS = "keeper_off: NOT CHECKED: --observe needs --ts N, --expect N and --kv; nothing was run."
+ORDER = "ABCDEFGHI"
+
+
+def _o_b(env, c):
+    cmd = "crontab -l (tower), keeper.py lines (read only)"
+    lines = [ln for ln in env.crontab().splitlines() if "keeper.py" in ln]
+    if not lines:
+        return _r("not_checked", "no keeper.py line in the crontab", cmd)
+    live = [ln for ln in lines if not ln.lstrip().startswith("#")]
+    if live:
+        return _r("refused", "keeper.py line not commented out: " + " || ".join(live), cmd)
+    return _r("ok", f"paused: {len(lines)} keeper.py lines, all commented", cmd)
+
+
+def _o_c(env, c):
+    cmd = "crontab -l (tower), bifrost_feed.py line (read only)"
+    live = _live(env.crontab(), "bifrost_feed.py")
+    if not live:
+        return _r("not_checked", "no live bifrost_feed.py line; feed log not read", cmd)
+    return _r("ok", f"{live[0].strip()}; feed log not read", cmd)
+
+
+def _o_not_run(why, step):
+    return lambda env, c: _r("not_run", why, "not run: " + STEPS[step])
+
+
+def _o_e(env, c):
+    cmd = "read dume-keeper-inside.json, ps -eo args, keeper-state.json mtimes (read only)"
+    inside = c["state_dir"] + "/dume-keeper-inside.json"
+    facts, ok = [], True
+    try:
+        j = _json(env.read_file(inside)) if env.exists(inside) else None
+        facts.append(f"{inside}: enabled {j.get('enabled') if j is not None else 'unreadable'}")
+        ok = j is not None and j.get("enabled") is False
+    except Exception as e:  # noqa: BLE001 - an unreadable file is a fact, not an ok
+        facts.append(f"{inside}: {type(e).__name__}: {e}")
+        ok = False
+    ps = env.ps_keeper()
+    facts.append(f"ps {ps!r}")
+    ok = ok and "keeper.py" not in ps
+    m1, m2 = env.keeper_state_mtimes()
+    facts.append(f"keeper-state mtimes {m1}, {m2}")
+    ok = ok and m1 == m2
+    return _r("ok" if ok else "not_checked", "; ".join(facts), cmd)
+
+
+def _o_g(env, c):
+    cmd = "read ledger-verify-retired.txt, run the verifier (the tower operator's)"
+    marker = c["state_dir"] + "/ledger-verify-retired.txt"
+    if not env.exists(marker):
+        return _r("not_checked", f"{marker} missing: verifier not run", cmd)
+    v = env.run_verifier()
+    if v.get("exit") != 0 or v.get("failing"):
+        return _r("not_checked", f"verifier exit {v.get('exit')}, failing: {', '.join(v.get('failing') or []) or 'unnamed'}", cmd)
+    return _r("ok", f"{marker} exists, verifier exit 0, no failing id", cmd)
+
+
+def _o_h(env, c):
+    cmd = "drift check; shadow_daily (read only); test ticket not moved"
+    d, s = env.drift_check(), env.shadow_daily()
+    seen = f"drift not_checked {d.get('not_checked')}; shadow_daily exit {s.get('exit')} (informational); test ticket not moved: a ledger write, only under --go"
+    return _r("not_checked" if d.get("not_checked") else "ok", seen, cmd)
+
+
+OBSERVE_FUNCS = {"A": _a, "B": _o_b, "C": _o_c, "D": _o_not_run(NOT_RUN_CUTOVER, "D"), "E": _o_e, "F": _o_not_run(NOT_RUN_CUTOVER, "F"), "G": _o_g, "H": _o_h,
+                 "I": _o_not_run("rollback is never observed", "I")}
+
+
+def observe(env, state_dir, expect, ts):
+    """The nine observe steps A to I, read only: a step it cannot read is not_checked, one it will not do is not_run with the reason; never stops early.
+    Returns {step: result}. Only Exception is caught: KeyboardInterrupt and SystemExit propagate."""
+    c = _context(state_dir, expect, ts, kv=True)
+    out = {}
+    for step in ORDER:
+        try:
+            res = OBSERVE_FUNCS[step](env, c)
+        except Exception as e:  # noqa: BLE001
+            res = _r("not_checked", f"{type(e).__name__}: {e}", STEPS[step])
+        res["time"] = env.now()
+        out[step] = res
+    return out
+
+
+def _esc(t):
+    """Printable text only: a control character, a lone surrogate or any non-printable character is shown as an escape."""
+    return "".join(ch if ch.isprintable() else (f"\\x{ord(ch):02x}" if ord(ch) < 256 else f"\\u{ord(ch):04x}" if ord(ch) < 0x10000 else f"\\U{ord(ch):08x}") for ch in str(t))
+
+
+def _exit_of(statuses):
+    return 1 if "refused" in statuses else 2 if "not_checked" in statuses else 0
+
+
+def observe_main(n, env_factory):
+    if n.go is not None or n.rollback or n.run or n.db:
+        print(OBSERVE_REFUSED)
+        return 2
+    if n.ts is None or n.expect is None or not n.kv:
+        print(OBSERVE_NEEDS)
+        return 2
+    state = os.path.expanduser(n.state_dir)
+    path = os.path.join(state, f"keeper-off-record-observed-{n.ts}.jsonl")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError:
+        print(f"keeper_off: REFUSED: {path} exists; nothing was run.")
+        return 2
+    except OSError as e:
+        print(_esc(f"keeper_off: NOT CHECKED: {type(e).__name__}: {e}; nothing was run."))
+        return 2
+    try:
+        with os.fdopen(fd, "w") as f:
+            try:
+                env = (env_factory or real_observe_factory)(n)
+                res = observe(env, state, n.expect, n.ts)
+            except Exception as e:  # noqa: BLE001
+                print(_esc(f"keeper_off: NOT CHECKED: {type(e).__name__}: {e}"))
+                return 2
+            for s, r in res.items():
+                f.write(json.dumps({"step": s, "result": r}, sort_keys=True) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError as e:
+        print(_esc(f"keeper_off: NOT CHECKED: {type(e).__name__}: {e}"))
+        return 2
+    for s, r in res.items():
+        print(_esc(f"{s}: {r['status']} | {r['seen']} | {r['command']} | {r.get('time')}"))
+    print(f"keeper_off: observed record written: {path}")
+    return _exit_of({r["status"] for r in res.values()})
+
+
+def _depth_ok(v, limit=100):
+    stack = [(v, 1)]
+    while stack:
+        x, d = stack.pop()
+        if isinstance(x, (dict, list)):
+            if d > limit:
+                return False
+            stack.extend((y, d + 1) for y in (x.values() if isinstance(x, dict) else x))
+    return True
+
+
+def _bad_const(name):
+    raise ValueError(f"{name} in a record line")
+
+
+def load_record_file(path):
+    """{step: result}, the last line of a step wins. Raises ValueError/OSError with a one-line reason on any bad file."""
+    text = keeper_off_env.safe_read_text(path)
+    rec = {}
+    for i, ln in enumerate(text.splitlines(), 1):
+        if not ln.strip():
+            continue
+        try:
+            j = json.loads(ln, parse_constant=_bad_const)
+        except RecursionError:
+            raise ValueError(f"line {i}: nested too deep")
+        except ValueError as e:
+            raise ValueError(f"line {i}: not JSON ({e})")
+        if not _depth_ok(j):
+            raise ValueError(f"line {i}: nested deeper than 100")
+        if not isinstance(j, dict) or not isinstance(j.get("step"), str) or not isinstance(j.get("result"), dict) or not isinstance(j["result"].get("status"), str):
+            raise ValueError(f"line {i}: needs a string step and a result with a string status")
+        rec[j["step"]] = j["result"]
+    return rec
+
+
+def check_record(path):
+    try:
+        rec = load_record_file(path)
+    except (OSError, ValueError) as e:
+        print(_esc(f"keeper_off: NOT CHECKED: {type(e).__name__}: {e}").splitlines()[0])
+        return 2
+    openn = []
+    for s in ORDER:
+        r = rec.get(s)
+        if r is None:
+            print(f"{s}: missing")
+            openn.append(s)
+        else:
+            seen = r.get("seen", "")
+            print(_esc(f"{s}: {r['status']} | {seen if isinstance(seen, str) else json.dumps(seen)}"))
+            if not (r["status"] == "ok" or (r["status"] == "not_run" and isinstance(r.get("seen"), str) and r["seen"].strip())):
+                openn.append(s)
+        if s == "E" and "E2" in rec:
+            print(_esc(f"E2: {rec['E2']['status']} | {rec['E2'].get('seen', '')}") + "  (listed, not counted)")
+    print(f"keeper_off: record {_esc(os.path.basename(str(path)))}: accounted {9 - len(openn)} of 9, open: {','.join(openn) or 'none'}")
+    return 0 if not openn else 2
+
+
+def real_observe_factory(n):
+    state = os.path.expanduser(n.state_dir)
+    return keeper_off_env.RealEnv(state, n.repo, n.engine_dir, fs=keeper_off_env.ObserveFs(state), crontab_writer=keeper_off_env.no_crontab_writer, allow_apply=False,
+                                  record_name=f"keeper-off-record-observed-{n.ts}", ts=n.ts, kv=True)
+
+
 def main(argv=None, env_factory=None):
     a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     a.add_argument("--run", action="store_true", help="steps A to D, read only except step B's save")
@@ -384,7 +584,16 @@ def main(argv=None, env_factory=None):
     a.add_argument("--keeper-state", help="step G: path of the Keeper state file (inside the state folder) to copy aside and rename to <name>.retired-<ts>; --rollback renames it back (without it: no keeper state path given)")
     a.add_argument("--repo", default=".", help="git repo for step A")
     a.add_argument("--engine-dir", default="engine", help="cwd for the cutover dry run (step D)")
+    a.add_argument("--observe", action="store_true", help="read only record of steps A to I for a tower where Keeper is already off (needs --ts, --expect, --kv)")
+    a.add_argument("--check-record", metavar="PATH", help="print which steps A to I of a record file are accounted for")
     n = a.parse_args(argv)
+    if n.check_record and n.observe:
+        print("keeper_off: REFUSED: --observe and --check-record are separate runs; nothing was run.")
+        return 2
+    if n.check_record:
+        return check_record(n.check_record)
+    if n.observe:
+        return observe_main(n, env_factory)
     if n.kv and n.db:
         print(REFUSAL_KV_DB, file=sys.stderr)
         return 2

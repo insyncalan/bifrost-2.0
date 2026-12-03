@@ -403,7 +403,7 @@ class Doc(unittest.TestCase):
         self.assertIn("python3 tools/keeper_off.py --check-record ~/wo/state/keeper-off-record-observed-TS.jsonl", sec)
         for w in ("git fetch origin main", "not_run", "ledger-verify-retired.txt", "docs/plan-v2.0.md", "NOT CHECKED", "nobody types `--go` or `--rollback`"):
             self.assertIn(w, sec)
-        self.assertIn("a real `--go` run is the owner's separate decision", sec)
+        self.assertIn("real `--go` run is the owner's separate decision", sec)
         self.assertIn("E `not_checked`, F `already_applied` (exit 2)", sec)
         self.assertIn("switched off by hand on 29-11", sec)
 
