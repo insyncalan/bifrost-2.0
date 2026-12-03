@@ -34,7 +34,7 @@ class _Env:
 
 class Sites(unittest.TestCase):
     # AP1 merge_failed_tick._HEX40
-    def test_merge_failed_tick_hex40_refuses_trailing_newline(self):
+    def test_merge_failed_hex40_refuses_trailing_newline(self):
         self.assertIsNone(merge_failed_tick._HEX40.match(SHA + "\n"))
         row = {"pr": 7, "gh_state": {"pr": 7, "head_sha": SHA + "\n"}}
         self.assertIsNone(merge_failed_tick._recorded_head(row))
@@ -63,37 +63,25 @@ class Sites(unittest.TestCase):
         c = {"rows": "r", "ts": 1, "expect": 3}
         return fn(_Env(out), c)
 
-    def test_keeper_off_dry_run_refuses_trailing_newline(self):
+    def test_keeper_off_summary_lines_refuse_trailing_newline(self):
         import re
         real = re.match
-        seen = []
+        for fn, line, start in ((keeper_off._d_kv, DRY, "dry run"), (keeper_off._f_kv, APPLIED, "applied")):
+            seen = []
 
-        def spy(p, s, *a):
-            seen.append((p, s))
-            return real(p, s, *a)
-        with mock.patch.object(keeper_off.re, "match", spy):
-            self._kv(keeper_off._d_kv, DRY + "\n")
-        pat = [p for p, s in seen if p.startswith("dry run")][0]
-        self.assertIsNone(real(pat, DRY + "\n"))
+            def spy(p, s, *a):
+                seen.append(p)
+                return real(p, s, *a)
+            with mock.patch.object(keeper_off.re, "match", spy):
+                self._kv(fn, line + "\n")
+            pat = [p for p in seen if p.startswith(start)][0]
+            self.assertIsNone(real(pat, line + "\n"), start)
+            self.assertIsNotNone(real(pat, line), start)
 
     def test_keeper_off_dry_run_still_accepts_the_valid_value(self):
         r = self._kv(keeper_off._d_kv, DRY)
         self.assertEqual((r["status"], r["seen"]), ("ok", "exit 0, count 3 = expect 3"))
         self.assertEqual(self._kv(keeper_off._d_kv, DRY + "\n"), r)
-
-    def test_keeper_off_applied_refuses_trailing_newline(self):
-        import re
-        real = re.match
-        seen = []
-
-        def spy(p, s, *a):
-            seen.append((p, s))
-            return real(p, s, *a)
-        with mock.patch.object(keeper_off.re, "match", spy):
-            self._kv(keeper_off._f_kv, APPLIED + "\n")
-        pat = [p for p, s in seen if p.startswith("applied")][0]
-        self.assertIsNone(real(pat, APPLIED + "\n"))
-        self.assertIsNotNone(real(pat, APPLIED))
 
     def test_keeper_off_applied_still_accepts_the_valid_value(self):
         r = self._kv(keeper_off._f_kv, APPLIED)
