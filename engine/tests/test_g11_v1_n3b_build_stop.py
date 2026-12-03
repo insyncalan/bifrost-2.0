@@ -283,7 +283,7 @@ class Hostile(Base):
 class Jobs(unittest.TestCase):
     def test_jobs_key_and_the_heartbeat_wrapper(self):
         self.assertEqual(heartbeat.JOBS["build_progress_tick"], dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"))
-        self.assertEqual(len(heartbeat.JOBS), 28)      # 26 on main plus this key; row NEW-N3a adds another: the second to merge re-bases the number
+        self.assertEqual(len(heartbeat.JOBS), 29)      # 26 on main plus this key; row NEW-N3a adds another: the second to merge re-bases the number
         tail = read_text(TOOL).split('if __name__ == "__main__":')[-1]
         self.assertIn('sys.exit(heartbeat.run("build_progress_tick", main, os.environ.get("BIFROST_HEARTBEATS")))', tail)
         self.assertNotIn("sys.exit(main())", tail)

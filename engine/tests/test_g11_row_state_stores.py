@@ -35,6 +35,7 @@ SQLITE_OPENERS = {          # file: why it opens sqlite (read from the open site
     "tools/drift_daily.py": "migrates a ledger file for the daily drift check",
     "tools/drift_hourly.py": "migrates a ledger file for the hourly drift check",
     "tools/exit_tick.py": "read-only open of a ledger file for the run-log source; migrates a ledger file for the BUILD_EXIT_CHECKED writer",
+    "tools/event_writers_tick.py": "migrates a ledger file (--apply only; the dry run is read-only)",
     "tools/feed_events.py": "opens the ledger outbox for refresh jobs",
     "tools/keeper_off_env.py": "opens a ledger file for the Keeper-off steps",
     "tools/pickup_path.py": "migrates a ledger file for the pickup path",
