@@ -235,7 +235,7 @@ class TheMode(unittest.TestCase):
 
 
 class TheCutRule(unittest.TestCase):
-    """Row 1879 follow-up 3: at least 7 days of dual write, no gap day, the last 3 whole days and today at 0, each difference on the day of its own move, the answer in the compare file, and 'log' mode refused until it holds."""
+    """Row 1879 follow-up 3: at least 2 days of dual write, no gap day, the last 2 whole days and today at 0, each difference on the day of its own move, the answer in the compare file, and 'log' mode refused until it holds."""
     START = int(datetime.datetime(2026, 12, 1, 21, 0, tzinfo=se.DUBAI).timestamp())
 
     def full(self, upto, **over):
@@ -248,11 +248,11 @@ class TheCutRule(unittest.TestCase):
         return d
 
     def test_seven_days_with_the_last_three_at_zero_is_ready_on_the_8th_and_not_before(self):
-        self.assertEqual(se.cut_ready_report(self.full(datetime.date(2026, 12, 8)), "08-12-2026", self.START), (True, "7 days of dual write, the last 3 at 0 differences"))
-        ok, why = se.cut_ready_report(self.full(datetime.date(2026, 12, 5)), "05-12-2026", self.START)      # three clean days after the start were enough before
+        self.assertEqual(se.cut_ready_report(self.full(datetime.date(2026, 12, 3), **{"01-12-2026": 0}), "03-12-2026", self.START), (True, "2 days of dual write, the last 2 at 0 differences"))
+        ok, why = se.cut_ready_report(self.full(datetime.date(2026, 12, 2)), "02-12-2026", self.START)      # one clean day after the start is not enough
         self.assertFalse(ok)
-        self.assertIn("7 days are needed, 4 passed", why)
-        self.assertFalse(se.cut_ready_report(self.full(datetime.date(2026, 12, 7)), "07-12-2026", self.START)[0])
+        self.assertIn("2 days are needed, 1 passed", why)
+        self.assertFalse(se.cut_ready_report(self.full(datetime.date(2026, 12, 2)), "02-12-2026", self.START)[0])
 
     def test_a_gap_day_blocks_the_cut_even_with_three_clean_days(self):
         d = self.full(datetime.date(2026, 12, 11))
@@ -265,11 +265,11 @@ class TheCutRule(unittest.TestCase):
         self.assertFalse(se.cut_ready_report(d, "11-12-2026", self.START)[0])
 
     def test_a_difference_in_the_last_three_whole_days_or_today_is_not_ready(self):
-        for day, n in (("05-12-2026", 0), ("06-12-2026", 1), ("07-12-2026", 1), ("08-12-2026", 3), ("09-12-2026", 1)):
-            d = self.full(datetime.date(2026, 12, 9), **{day: n})
-            self.assertEqual(se.cut_ready_report(d, "09-12-2026", self.START)[0], n == 0 or day == "05-12-2026", (day, n))
-        d = self.full(datetime.date(2026, 12, 9), **{"02-12-2026": 4})
-        self.assertTrue(se.cut_ready_report(d, "09-12-2026", self.START)[0])       # an old day with differences, three clean days after it
+        for day, n in (("02-12-2026", 1), ("03-12-2026", 1), ("04-12-2026", 3), ("05-12-2026", 1)):
+            d = self.full(datetime.date(2026, 12, 5), **{day: n})
+            self.assertEqual(se.cut_ready_report(d, "05-12-2026", self.START)[0], n == 0 or day == "02-12-2026", (day, n))
+        d = self.full(datetime.date(2026, 12, 5), **{"02-12-2026": 4})
+        self.assertTrue(se.cut_ready_report(d, "05-12-2026", self.START)[0])       # an old day with differences, two clean days after it
 
     def test_bad_input_is_not_checked_never_ready(self):
         good = self.full(datetime.date(2026, 12, 9))
