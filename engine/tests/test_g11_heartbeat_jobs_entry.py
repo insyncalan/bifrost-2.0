@@ -33,7 +33,7 @@ class JobsEntry(unittest.TestCase):
         self.path = Path(d.name) / "beats.jsonl"
 
     def fresh_others(self, at=T0):
-        for j in list(OLD8) + ["pickup_tick_run", "exit_tick_run", "queue_tick", "release_tick", "merge_failed_tick", "merge_failed_run", "drift_hourly", "qa_tick", "read_tick", "reentry_tick", "sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick"]:
+        for j in list(OLD8) + ["pickup_tick_run", "exit_tick_run", "queue_tick", "release_tick", "merge_failed_tick", "merge_failed_run", "drift_hourly", "qa_tick", "read_tick", "reentry_tick", "sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick", "build_results"]:
             heartbeat.write(self.path, j, at, "ok")
 
     def run_tool(self, now):
@@ -97,7 +97,7 @@ class JobsEntry(unittest.TestCase):
             now = T0 + rnd.randint(0, 200000)
             for _ in range(rnd.randint(0, 20)):
                 heartbeat.write(p, rnd.choice(names + ["heartbeat_tick"]), now - rnd.randint(0, 300000), rnd.choice(["ok", "fail"]))
-            old = lambda xs: [x for x in xs if (x["job"] if isinstance(x, dict) else x) in OLD8 or (isinstance(x, str) and not any(j in x for j in ("heartbeat_tick", "pickup_tick_run", "exit_tick_run", "queue_tick", "release_tick", "merge_failed_tick", "merge_failed_run", "drift_hourly", "qa_tick", "read_tick", "reentry_tick", "sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick")))]
+            old = lambda xs: [x for x in xs if (x["job"] if isinstance(x, dict) else x) in OLD8 or (isinstance(x, str) and not any(j in x for j in ("heartbeat_tick", "pickup_tick_run", "exit_tick_run", "queue_tick", "release_tick", "merge_failed_tick", "merge_failed_run", "drift_hourly", "qa_tick", "read_tick", "reentry_tick", "sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick", "build_results")))]
             self.assertEqual(old(heartbeat_notify.missed(p, now, OLD8)), old(heartbeat_notify.missed(p, now, heartbeat.JOBS)), n)
             self.assertEqual(old(heartbeat_notify.not_checked(p, OLD8, now)),
                              old(heartbeat_notify.not_checked(p, heartbeat.JOBS, now)), n)
