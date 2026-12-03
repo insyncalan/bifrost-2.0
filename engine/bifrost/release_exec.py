@@ -307,7 +307,6 @@ def write_steps(tag, prior, sha, go, st, io, on_step):
         return True
     if dangling(io.events, tag, "draft"):
         emit(8, "draft", "not checked", "", "NOT CHECKED: draft of %s may have landed, read first" % tag)
-    # 7 tag
     if landed("tag", 7):
         pass
     elif prior["state"] == "draft":
@@ -330,7 +329,6 @@ def write_steps(tag, prior, sha, go, st, io, on_step):
             emit(7, "tag", "ok", "tag written")
         else:
             emit(7, "tag", r, d)
-    # 8 draft
     if stop:
         emit(8, "draft", "skipped", "skipped by step 7")
     elif landed("draft", 8):
@@ -364,7 +362,6 @@ def write_steps(tag, prior, sha, go, st, io, on_step):
                 emit(8, "draft", "ok", "draft %s written" % did)
             else:
                 emit(8, "draft", r, d)
-    # 9 assets
     if stop:
         emit(9, "assets", "skipped", "skipped by an earlier step")
     elif fresh:

@@ -25,7 +25,6 @@ class Reader:
         self.calls.append(op)
         return {"releases": self.rows, "count": len(self.rows), "complete": True}
 
-
 class Assets:
     def __init__(self, *seq, raises=None):
         self.seq, self.calls, self.raises = list(seq), [], raises
@@ -34,7 +33,6 @@ class Assets:
         if self.raises:
             raise self.raises
         return self.seq.pop(0) if len(self.seq) > 1 else self.seq[0]
-
 
 class Writer:
     def __init__(self, *replies, raises=None, spy=None):
@@ -46,7 +44,6 @@ class Writer:
         if self.raises:
             raise self.raises
         return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
-
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -79,7 +76,6 @@ class Base(unittest.TestCase):
     def log(self):
         return [json.loads(ln) for ln in open(self.p("release-exec-log.jsonl")) if ln.strip()]
 
-
 class Switch(Base):
     def test_every_switch_off_means_dry_and_the_kill_switch_wins(self):
         self.setup_live(apply=False)
@@ -108,7 +104,6 @@ class Switch(Base):
         self.assertTrue(out[-1].endswith("mode=apply"))
         self.assertEqual(len(w.calls), 2)
 
-
 class Ops(Base):
     def test_an_unnamed_op_sends_nothing_and_is_refused(self):
         self.assertEqual(rx.OPS, {"tag": "git.ref.create", "draft": "create_draft", "draft_delete": "delete_draft", "assets": "assets", "publish": None})
@@ -124,7 +119,6 @@ class Ops(Base):
         with mock.patch.dict(rx.OPS, {"tag": "git.push"}):
             rc, out, _, _, w = self.run_tool()
         self.assertEqual(w.calls, [])
-
 
 class Tag(Base):
     def test_tag_sha_is_the_cut_record_and_no_record_means_no_write(self):
@@ -178,7 +172,6 @@ class Tag(Base):
         rc, out, _, _, w = self.run_tool(writer=Writer({"status": "noop"}))
         self.assertIn("release-exec %s step 7 tag ok: tag written" % TAG, out)
 
-
 class Draft(Base):
     def test_draft_created_once_as_a_full_release_and_only_our_own_draft_is_deleted(self):
         self.setup_live()
@@ -191,12 +184,10 @@ class Draft(Base):
         rc, out, _, _, w2 = self.run_tool(writer=Writer(DONE), assets=Assets((0, "")))
         self.assertEqual(w2.calls, [])
         self.assertIn("release-exec %s step 8 draft ok: done earlier" % TAG, out)
-        # a release that exists but is not ours: no write
         os.unlink(self.p("release-exec.json"))
         rc, out, _, _, w3 = self.run_tool(writer=Writer(DONE), assets=Assets((0, "")))
         self.assertEqual([c[0] for c in w3.calls], ["git.ref.create"])
         self.assertNotIn("draft", [k.split(":")[1] for k in self.state() if True and k.endswith("draft")])
-        # the read cannot tell, or the reply has no id
         os.unlink(self.p("release-exec.json"))
         rc, out, _, _, w4 = self.run_tool(writer=Writer(DONE), assets=Assets((2, "")))
         self.assertEqual(len(w4.calls), 1)
@@ -223,7 +214,6 @@ class Draft(Base):
         self.assertEqual(w.calls, [("delete_draft", {"tag": TAG, "id": "77"}, "release_exec:draft_delete:%s:77" % TAG)])
         self.assertEqual(self.state(), {})
 
-
 class AssetsCheck(Base):
     def test_exit_codes_map_to_ok_fail_not_checked_and_nothing_waits(self):
         self.setup_live()
@@ -239,12 +229,10 @@ class AssetsCheck(Base):
                 self.assertEqual(rc, 0 if res == "ok" else 2)
         rc, out, _, _, _ = self.run_tool(assets=Assets((1, "v1.2.3: no zip\nsecond")))
         self.assertIn("no zip | second", [r["detail"] for r in self.log() if r["name"] == "assets"][-1])
-        # a draft written in this run is read back next run, not now
         os.unlink(self.p("release-exec.json"))
         rc, out, _, asr, w = self.run_tool(writer=Writer(DONE))
         self.assertEqual(asr.calls, [TAG])
         self.assertIn("release-exec %s step 9 assets skipped: draft written in this run, read next run" % TAG, out)
-
 
 class State(Base):
     def test_a_done_step_is_not_written_again_and_a_bad_state_file_is_refused(self):
@@ -281,7 +269,6 @@ class State(Base):
         self.assertIn("NOT CHECKED: the state file was not written: a rerun reads before it writes", out)
         self.assertEqual(len(w.calls), 1)
 
-
 class Publish(Base):
     def test_publish_is_refused_with_or_without_a_go_file_and_sends_nothing(self):
         for go in (True, False):
@@ -296,7 +283,6 @@ class Publish(Base):
             self.assertEqual(len(w.calls), 2 if go else 0)
         self.assertEqual(rx.OPS["publish"], None)
 
-
 class Order(Base):
     def test_a_failed_step_stops_the_tag_and_publish_is_always_refused_last(self):
         self.setup_live()
@@ -307,13 +293,11 @@ class Order(Base):
         self.assertIn(REFUSE, out[i + 3])
         self.assertEqual((len(w.calls), asr.calls, rc), (1, [], 2))
         self.assertEqual([ln for ln in out if REFUSE in ln].__len__(), 1)
-        # the next tag still runs
         self.put("release-send.jsonl", "".join(json.dumps({"kind": "publish", "tag": t}) + "\n" for t in (TAG, TAG2)))
         self.put("cut.json", CUT)
         rc, out, _, _, w = self.run_tool(writer=Writer({"status": "error"}))
         self.assertEqual(len([ln for ln in out if REFUSE in ln]), 1)      # tag 2 stops at step 2 (its cut.json names another tag): no write steps
         self.assertTrue(any(ln.startswith("release-exec %s step 2 cut fail" % TAG2) for ln in out))
-
 
 class Log(Base):
     def test_intent_line_before_the_call_and_a_dangling_intent_is_read_first(self):
@@ -326,21 +310,27 @@ class Log(Base):
         ev = [r for r in self.log() if r["result"] in ("intent", "result")]
         self.assertEqual([(r["name"], r["result"]) for r in ev], [("tag", "intent"), ("tag", "result"), ("draft", "intent"), ("draft", "result")])
         self.assertEqual(ev[0]["key"], ev[1]["key"])
-        # a dangling tag intent: nothing is written until a person has read the tag
         os.unlink(self.p("release-exec.json"))
         with open(self.p("release-exec-log.jsonl"), "w") as f:
             f.write(json.dumps({"tag": TAG, "name": "tag", "result": "intent", "step": 0, "ts": 1}) + "\n")
         rc, out, _, _, w2 = self.run_tool()
         self.assertEqual(w2.calls, [])
         self.assertIn("NOT CHECKED: tag of %s may have landed, read first" % TAG, out)
-        # a dangling draft intent: the draft is read before anything is written
         self.put("release-exec.json", {"%s:tag" % TAG: {"at": 1, "ref": "x"}})
         with open(self.p("release-exec-log.jsonl"), "w") as f:
             f.write(json.dumps({"tag": TAG, "name": "draft", "result": "intent", "step": 0, "ts": 1}) + "\n")
         rc, out, _, asr, w3 = self.run_tool(assets=Assets((0, "")))
         self.assertIn("NOT CHECKED: draft of %s may have landed, read first" % TAG, out)
         self.assertEqual((asr.calls[0], w3.calls), (TAG, []))
-
+    def test_an_unreadable_log_is_one_not_checked_and_sends_nothing(self):
+        for raw in (b"\xff\xfe not utf-8\n", b"[" * 100000 + b"\n", b'{"a":' * 70 + b"\n"):
+            self.setup_live()
+            open(self.p("release-exec-log.jsonl"), "wb").write(raw)
+            rc, out, _, _, w = self.run_tool()
+            self.assertTrue(rc == 2 and w.calls == [] and any(ln.startswith("NOT CHECKED: release-exec-log.jsonl ") and ln.endswith("no write was sent") for ln in out), (raw[:8], out))
+            self.assertFalse(any("Traceback" in ln for ln in out))
+            rc, out, _, _, w = self.run_tool(("--apply", "--requester", "r1", "--delete-draft", TAG))
+            self.assertTrue(rc == 2 and w.calls == [] and out[0].startswith("NOT CHECKED: release-exec-log.jsonl "), out)
 
 class Writer_(Base):
     def test_only_done_or_noop_is_ok_and_a_raising_writer_is_listed(self):
@@ -361,7 +351,6 @@ class Writer_(Base):
             with self.assertRaises(exc):
                 self.run_tool(writer=Writer(DONE, raises=exc()))
 
-
 class Keys(Base):
     def test_sources_hold_no_key_and_the_cron_line_has_no_apply(self):
         for rel_path in ("engine/bifrost/release_exec.py", "tools/release_exec.py"):
@@ -373,7 +362,6 @@ class Keys(Base):
         release_exec.main(["--print-cron", "--state-dir", self.d, "--repo-dir", "/ck", "--python", "/py"], out=out.append)
         for bad in ("apply", "requester", ".go", "delete"):
             self.assertNotIn(bad, " ".join(out))
-
 
 class Doc(Base):
     def test_live_part_names_each_switch_and_each_step_by_hand(self):

@@ -141,13 +141,21 @@ def save_state(path, st):
         return False
 
 
+class LogUnread(Exception):
+    """the step log is there but cannot be read as lines of json"""
+
+
 def log_events(path):
-    """The write events (intent, result) of the log, in order; an unreadable log gives []."""
+    """The write events (intent, result) of the log, in order; no log gives []; an unreadable one raises LogUnread (no write may run on a guess)."""
     text, why = read_text(path, MAX_SEND_BYTES)
+    if why and why != "missing":
+        raise LogUnread("release-exec-log.jsonl %s" % why)
     out = []
     for ln in (text or "").split("\n"):
         try:
-            v = json.loads(ln)
+            v = rx.load_json(ln)
+        except (rx.Unreadable, RecursionError):
+            raise LogUnread("release-exec-log.jsonl has a line that is too deeply nested")
         except ValueError:
             continue
         if isinstance(v, dict) and v.get("result") in ("intent", "result"):
@@ -307,6 +315,9 @@ def _run(a, reader, assets, out, ts, writer=None, live=False):
     except LogFailed as e:
         out("NOT CHECKED: the step log cannot be written (%s)" % rx.clean(e, 120))
         return 2
+    except LogUnread as e:
+        out("NOT CHECKED: %s, no write was sent" % e)
+        return 2
     out("release-exec run requests=%d steps=%d ok=%d fail=%d not_checked=%d held=%d bad=%d mode=%s" % (
         len(tags), steps[0], counts["ok"], counts["fail"], counts["not checked"], counts["held"], len(parsed["bad"]), "apply" if live else "dry"))
     return 2 if counts["fail"] or counts["not checked"] or parsed["bad"] else 0
@@ -333,12 +344,15 @@ def _delete(a, reader, assets, out, ts, writer):
             raise LogFailed(e.strerror or type(e).__name__)
     got = []
     sha = rx.cut_record(os.path.join(sd, "last_cut.json"), tag)
-    io = SimpleNamespace(writer=writer or real_writer(a.requester), log=log_line, now=ts, events=log_events(log), save=lambda s: save_state(spath, s),
-                         release_state=lambda t: rx.step_release(rdr, t)[2])
     try:
+        io = SimpleNamespace(writer=writer or real_writer(a.requester), log=log_line, now=ts, events=log_events(log), save=lambda s: save_state(spath, s),
+                             release_state=lambda t: rx.step_release(rdr, t)[2])
         rx.delete_draft(tag, sha, rx.go_ok(os.path.join(sd, "release-exec.%s.go" % tag), tag, sha), st, io, got.append)
     except LogFailed as e:
         out("NOT CHECKED: the step log cannot be written (%s)" % rx.clean(e, 120))
+        return 2
+    except LogUnread as e:
+        out("NOT CHECKED: %s, no write was sent" % e)
         return 2
     for rec in got:
         out(rx.step_line(rec))
