@@ -87,7 +87,8 @@ def last_stamp(body, comments=()):
     return last
 
 
-FIVE = re.compile(r"^\s*(?:#{1,6}\s*|\*\*|__)?\s*five items\b", re.I)                      # any line that starts with the words
+MAX_LINE = 2000                                                                              # a heading line is never this long: a longer line is no heading (no match)
+FIVE = re.compile(r"^\s*(?:(?:#{1,6}|\*\*|__)\s*)?five items\b", re.I)                      # any line that starts with the words
 FIVE_HEAD = re.compile(r"^\s*(?:#{1,6}\s*|\*\*\s*|__\s*)five items\s*[*_]*\s*:?\s*[*_]*\s*$", re.I)      # a heading: a marker, the words, nothing else
 BLOCK = re.compile(r"^\s*(?:[-*]\s+)?[*_]*(?:size|split|risk|test cases)\b|^\s*\d+[.)]\s", re.I)      # the lines of the block: Size, Split, Risk, Test cases, numbered cases
 
@@ -101,7 +102,7 @@ def outside_five_items(body):
         if t.startswith("```") or t.startswith("~~~"):
             fence = not fence
             continue
-        if fence or not FIVE.match(ln):
+        if fence or len(ln) > MAX_LINE or not FIVE.match(ln):
             continue
         if not FIVE_HEAD.match(ln):
             return None
