@@ -78,3 +78,28 @@ Every write goes through `guard.write` of the one opened ledger, once per key. T
 ## NOT CHECKED
 
 The live KV, the tower crontab and timezone, a tower sweep already doing the job, who makes the events file and what feeds it, the row field that holds the stage 0 entry time (`entered` is assumed and nothing writes it), and every gather and verify reader.
+
+## Flag messages
+
+Row NEW-N11b. A rung that fails becomes one message per recipient (`engine/bifrost/sweep_flags.py`). The recipients of a rung are the names in its `escalate` list in `engine/rules/sweep.json`; the job rungs (the branch rung) go to the row `owner`; a stage 0 or 1 intake failure goes to the row owner, one message per intake flag a, b or c. The text is the reason, the ticket and `before the next sweep`.
+
+**Dry (the default).** When the report has a fail, the run prints, BEFORE the summary line, one line per message and one count line, and sends nothing:
+
+    sweep flag would send to <to>: <text>
+    sweep flags messages=N sent=0 shadow=True
+
+The summary line `sweep tick visits=...` is unchanged and still the last line. A run with no fail prints neither line.
+
+**Live.** A person types both flags into the crontab line, never printed by `--print-cron`:
+
+    python3 tools/sweep_tick.py --state-dir STATE --events STATE/sweep-events.json --send-outbox FILE --requester ID >> LOGS/sweep-tick.out 2>&1
+
+FILE is any outbox file (its own file by default; whether it is shared with the ready-fix and rework notes is a ruling for a person). ID is the requester that signs the messages: NOT CHECKED which id exists on the tower, no default. Each message is one `notifier.notify` with the sender `ready_fix_tick.wo_sender(ID)`; one message per flag, recipient and Dubai day, and a `once` flag once ever. The line is `sweep flags messages=N sent=N duplicate=N failed=N no_lead=N invalid=N shadow=False`. One flag without the other is `NOT CHECKED: --send-outbox needs --requester` (or the reverse), exit 2; a bad `--requester` is `REFUSED`, exit 1. `--apply` and `--send-outbox` are independent; the send writes nothing to the KV and `ALLOWED` stays empty.
+
+**Kill switch.** `STATE/sweep-tick.off` or `BIFROST_SWEEP_OFF=1` covers the send even without `--apply`: `sweep tick: kill switch set, flags not sent`, no file opened, no sender called, the would-send lines still print.
+
+**The 3 dry runs to read first.** Before a person adds the live flags, read `sweep-tick.out` for 3 dry runs in a row: every `would send to` line has the recipient and text a person expects, none has a recipient that is wrong, and no `NOT CHECKED` line is one the code could have read.
+
+**What NOT CHECKED says.** `NOT CHECKED: --send-outbox <reason>` = the file is a folder, a FIFO, a symlink, a blank path, `:memory:`, a `file:` name, not sqlite, in a folder that is missing or cannot be written, or locked: nothing sent. `ticket T: flag K not sent to <to>` = the sender failed, the note stays pending and the same Dubai day's next run sends it again; Jarvis and Wanda get a `send failed` copy. `flag K has no recipient` = no `to` (a job rung whose row has no owner), never dropped. `<n> sweep notes of an earlier day are still pending` = counted, not resent. Each of these is exit 2.
+
+**Reachability limit.** Only the intake and branch rungs can be read today (the KV rows hold their facts); every other rung has no reader, so it gives NOT CHECKED and no message. The live `wo.py send` on the tower is NOT CHECKED here; the tests use a fake sender.
