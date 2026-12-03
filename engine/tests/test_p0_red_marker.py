@@ -30,7 +30,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.con = db.migrate(db.connect())
         for e in (env("1", "TICKET_CREATED", 1000), env("2", "READY_CHECK_PASSED", 1100, body_hash="h0"), env("3", "BUILD_ENTRY_CHECKED", 1200, result="pass")):
-            self.assertEqual(ledger.submit(self.con, e)["status"], "accepted")
+            self.assertEqual(ledger.submit(self.con, e, writer="Builder")["status"], "accepted")
 
     def stop(self, hour, got=STOP, ts=2000):
         return red_marker.send_back(self.con, "1796", hour, got, ts, now=ts)
@@ -140,7 +140,7 @@ class Replay(Base):
         for sid, typ, ts, extra in (("a", "TICKET_CREATED", 1000, {}), ("b", "READY_CHECK_PASSED", 1100, {"body_hash": "h0"})):
             e = env(sid, typ, ts, **extra)
             e["ticket"] = "1797"
-            self.assertEqual(ledger.submit(self.con, e)["status"], "accepted")
+            self.assertEqual(ledger.submit(self.con, e, writer="Builder")["status"], "accepted")
         self.assertEqual(red_marker.enter_build(self.con, "1797", 3000, now=3000)["status"], "accepted")      # a ticket that was never red
         self.assertEqual(self.orders(), [])
         self.assertEqual(self.stop(4)["status"], "accepted")

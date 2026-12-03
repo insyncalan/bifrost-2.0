@@ -106,7 +106,7 @@ class Unchanged(Base):
     def test_a_file_that_lists_all_migrations_is_a_no_op(self):
         self.notifier_file()
         names = sorted(p.name for p in db.MIGRATIONS.glob("*.sql"))
-        self.assertEqual(len(names), 8)
+        self.assertEqual(len(names), 9)
         con = sqlite3.connect(self.path)
         con.execute("CREATE TABLE schema_migrations (name TEXT PRIMARY KEY)")
         con.executemany("INSERT INTO schema_migrations (name) VALUES (?)", [(n,) for n in names])
@@ -120,7 +120,7 @@ class Unchanged(Base):
     def test_a_new_path_gets_all_migrations(self):
         _migrate(self.path)
         con = sqlite3.connect(self.path)
-        self.assertEqual(con.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0], 8)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0], 9)
         con.close()
 
     def test_a_ledger_file_migrates_twice_unchanged(self):

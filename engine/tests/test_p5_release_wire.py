@@ -37,7 +37,7 @@ class Ledger:
 
     def sub(self, t, typ, **extra):
         self.n += 1
-        return ledger.submit(self.con, {"ticket": t, "source": "t", "source_id": str(self.n), "event": {"type": typ, **extra}, "actor": "x", "role": "Builder", "ts": 1000 + self.n})
+        return ledger.submit(self.con, {"ticket": t, "source": "t", "source_id": str(self.n), "event": {"type": typ, **extra}, "actor": "x", "role": "Builder", "ts": 1000 + self.n}, writer="Builder")
 
     def put(self, item):
         evs = Collector().ingest(item["item"])

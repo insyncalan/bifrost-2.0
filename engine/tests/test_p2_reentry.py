@@ -15,7 +15,7 @@ def env(ticket, sid, typ, ts, **extra):
 
 def seed(con, ticket, t0=1000):
     for e in (env(ticket, "c" + ticket, "TICKET_CREATED", t0), env(ticket, "r" + ticket, "READY_CHECK_PASSED", t0 + 100, body_hash="h0"), env(ticket, "e" + ticket, "BUILD_ENTRY_CHECKED", t0 + 200, result="pass")):
-        assert ledger.submit(con, e)["status"] == "accepted"
+        assert ledger.submit(con, e, writer="Builder")["status"] == "accepted"
 
 
 def stop(con, ticket, ts, hour=5):

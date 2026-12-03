@@ -42,7 +42,7 @@ class Cutover(unittest.TestCase):
             path, rows = os.path.join(d, "l.sqlite"), os.path.join(d, "r.json")
             json.dump(ROWS, open(rows, "w"))
             con = db.migrate(db.connect(path))
-            ledger.submit(con, {"ticket": "1003", "source": "gh", "source_id": "1", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1})
+            ledger.submit(con, {"ticket": "1003", "source": "gh", "source_id": "1", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1}, writer="Builder")
             con.close()
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(cutover.main([rows, "--db", path, "--ts", "1000", "--apply"]), 2)
