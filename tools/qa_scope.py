@@ -143,7 +143,7 @@ def in_paths(body):
         raise TooLarge("too large: %d In paths" % len(paths))
     return paths, odd
 def guarded(p):
-    return p.startswith(".github/") or p == "CODEOWNERS" or p.endswith("/CODEOWNERS") or p.startswith("tools/qa_server/") or p.startswith("engine/bifrost/qa") or p in GUARDED_FILES
+    return p.startswith(".github/") or p == "CODEOWNERS" or p.endswith("/CODEOWNERS") or p.startswith("tools/qa_server/") or p.startswith("engine/bifrost/qa") or p in GUARDED_FILES or re.fullmatch(r"tools/exit_tick[^/]*\.py", p) is not None
 def in_scope(p, named):
     return any(p == n or (n.endswith("/") and p.startswith(n)) for n in named)
 def _steps(e):
