@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gh_state_write --kv --facts FILE [--apply]: fill the stage 7 gate inputs (gh_state) of KV rows from a caller-made facts file {ticket: {pr, merged_at, head_sha, merge_sha, checks}}. Dry by default; KV only (no sqlite mode); never calls GitHub; never moves a stage."""
+"""gh_state_write --kv --facts FILE [--apply]: fill the Merged gate (KV 7) inputs (gh_state) of KV rows from a caller-made facts file {ticket: {pr, merged_at, head_sha, merge_sha, checks}}. Dry by default; KV only (no sqlite mode); never calls GitHub; never moves a stage."""
 import argparse
 import json
 import sys
