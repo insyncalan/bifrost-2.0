@@ -1,8 +1,10 @@
 """Row 2093 (row 2054 group 2 part F2e): release_tick --state (both reads), --send (the read and the append open) and --lock-file refuse a non-regular file
 (a FIFO, a symlink to a FIFO, a symlink to a regular file) instead of blocking in open(). Every run is a subprocess under a 20 second timeout, so a regression fails fast.
 A race test swaps the path to a FIFO inside the Nth os.open of the path (the lstat saw a regular file); the real os.open then runs."""
+import ast
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -158,6 +160,51 @@ class FifoReadsReleaseTick(unittest.TestCase):
         rc, out, err = self.run_tool("cli", self.lock_argv(lock), lock)
         self.assertEqual((rc, out), (2, "release_tick not_checked (the ledger file is not there)\n"), err)
         self.assertTrue(os.path.isfile(lock))
+
+    # ---- meta test (AP6) and the mode of a new send file (AP7)
+    def test_every_case_has_a_timeout_and_a_fifo(self):
+        tree = ast.parse(Path(__file__).read_text())
+        funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+
+        def calls(fn):
+            out = set()
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Call):
+                    f = n.func
+                    out.add(f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", ""))
+            return out
+        runs = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "run"
+                and getattr(n.func.value, "id", "") == "subprocess"]
+        self.assertGreaterEqual(len(runs), 1)
+        for r in runs:
+            self.assertIn("timeout", [k.arg for k in r.keywords], "a subprocess.run without timeout= at line %d" % r.lineno)
+        timed = {"run_tool"}
+        for _ in range(5):          # a function that reaches the timed helper is timed too
+            timed |= {name for name, fn in funcs.items() if calls(fn) & timed}
+        makers = {name for name, fn in funcs.items() if "mkfifo" in calls(fn)}
+        self.assertIn("fifo", makers)
+        cases = [name for name, fn in funcs.items() if name.startswith("test_") and (name in timed or calls(fn) & makers)]
+        self.assertGreaterEqual(len(cases), 12)
+        for name in cases:
+            self.assertIn(name, timed, "%s runs without a subprocess timeout" % name)
+
+    def test_send_new_file_is_mode_0600(self):
+        code = ("import os, sys, importlib.util\n"
+                "os.umask(int(sys.argv[3], 8))\n"
+                "m = importlib.util.spec_from_file_location('t', sys.argv[1]); mod = importlib.util.module_from_spec(m); m.loader.exec_module(mod)\n"
+                "mod.append_send(sys.argv[2], [{'k': 1}])\n")
+        for umask in ("022", "000"):
+            path = os.path.join(self.d, "new%s.jsonl" % umask)
+            r = subprocess.run([sys.executable, "-c", code, TOOL, path, umask], capture_output=True, text=True, timeout=20)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600, umask)
+            self.assertEqual(Path(path).read_text(), '{"k": 1}\n')
+        old = self.p("old.jsonl", '{"k": 0}\n')
+        os.chmod(old, 0o640)
+        r = subprocess.run([sys.executable, "-c", code, TOOL, old, "000"], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(stat.S_IMODE(os.stat(old).st_mode), 0o640)
+        self.assertEqual(Path(old).read_text(), '{"k": 0}\n{"k": 1}\n')
 
 
 if __name__ == "__main__":
