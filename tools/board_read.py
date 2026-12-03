@@ -4,11 +4,9 @@
     python3 tools/board_read.py --state-dir STATE [--fields FILE] [--write]
     python3 tools/board_read.py --print-cron --state-dir STATE [--fields FILE] [--python P] [--checkout D] [--logs-dir D]
 
-Items: the ONE Dum-E READ op project.items.list {"project": 3} (requester board-read, key board-read:items:<epoch seconds>, ok only on "done"), then the store copy `python dume_store.py get project.items.3` (argv list, no shell, timeout 120). The document's `body` is the JSON list of items; it counts only when the document carries a number `fetched_at` not before the second the read was sent (minus 1 s) and not in the future, and when shadow_daily.board_from_items accepts it, board_apply.item_ids is not empty and no ticket has two cards. The list is written as it came (every field kept). Anything else is NOT CHECKED, nothing written, the old file kept.
-Options: only from --fields FILE {"field_id": <int>, "options": {"<name>": "<option id>"}} (a person gives it; no Dum-E op reads the fields). The options map must hold "1 Ready for Build". board-options.json = {"status": {name: id}}. The field id is only printed (`board-read status-field <id>`), never written to a file.
-Dry is the default: nothing is written. --write: temp file in the same folder, read back by the reader the ticks use, os.replace, mode 0600, items first. A target that exists and is not a regular file is REFUSED (dry too). A run that is NOT CHECKED never replaces a good file.
-Output: one NOT CHECKED line per refusal, `board-read status-field <id>`, then ONE line `board-read items=<n> cards=<n> options=<n> written=<path,path or -> not_checked=<n>`. Exit 0 = both files made (or dry and both good), 2 = anything NOT CHECKED, REFUSED or a bad argument.
-LIMIT: not run against the live Dum-E, store or tower crontab (NOT CHECKED); the allow rule for the requester board-read is a tower step; the layout of the --fields file is not checked against a real file. This tool is the only writer of items.json and board-options.json."""
+Items: ONE Dum-E READ project.items.list {"project": 3} (requester board-read, ok only on "done"), then `dume_store.py get project.items.3`; the body counts only with a fresh `fetched_at` and the readers' own rules (board_from_items, item_ids, no ticket with two cards). Options: only from --fields FILE {"field_id": <int>, "options": {"<name>": "<option id>"}} holding "1 Ready for Build"; the field id is printed, never written.
+Dry by default; --write = temp file, read back, os.replace, mode 0600, items first; a target that is not a regular file is REFUSED. NOT CHECKED never replaces a good file. Last line: `board-read items=<n> cards=<n> options=<n> written=<path,path or -> not_checked=<n>`; exit 0 = both good, 2 = anything else.
+LIMIT: not run against the live Dum-E, store or tower crontab (NOT CHECKED); the allow rule for requester board-read is a tower step. Only writer of items.json and board-options.json. Details: docs/board-read-install.md."""
 import argparse
 import json
 import math
@@ -244,7 +242,6 @@ def _run(a, out, send, run, clock):
     items_p, opt_p = os.path.join(sd, "items.json"), os.path.join(sd, "board-options.json")
     nc, lines, written = 0, [], []
     n_items = n_cards = n_opts = 0
-
     def end(rc):
         for ln in lines:
             out(exit_tick.safe_line(ln))
@@ -281,7 +278,6 @@ def _run(a, out, send, run, clock):
         def items_ok(p):
             got = shadow_daily.load_json(p)
             return isinstance(got, list) and shadow_daily.board_from_items(got) is not None and board_apply.item_ids(got) == board_apply.item_ids(items) and got == items
-
         def opts_ok(p):
             got = shadow_daily.load_json(p)
             return got == {"status": opts}

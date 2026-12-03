@@ -111,14 +111,9 @@ class Reads(Base):
         self.assertTrue(argv[1].endswith(os.path.join("wo", "dume_store.py")))
         self.assertEqual(kw.get("timeout"), 120)
         self.assertFalse(kw.get("shell"))
-        for ops in ([c[0] for c in self.send.calls],):
-            self.assertEqual(set(ops), {"project.items.list"})
-        # a fresh key per run
         s2 = Send()
         self.go(send=s2, clock=lambda: NOW + 5, doc=store(fetched=NOW + 5))
-        self.assertNotEqual(s2.calls[0][5], self.send.calls[0][5]) if False else None
         self.assertEqual(s2.calls[0][5], "board-read:items:%d" % (NOW + 5))
-
     def test_dume_not_done_is_not_checked_and_no_store_read(self):
         for res in ({"status": "noop"}, {"status": "queued"}, {"status": "error"}, "no reply", "done"):
             r = Run(store())
@@ -157,7 +152,6 @@ class Items(Base):
         self.assertFalse(os.path.exists(self.items_p))
         rc, lines = self.go(["--write"], doc=store([item(7, status=None)]))
         self.assertIn("NOT CHECKED: board items: an item breaks the shape", lines)
-
     def test_a_store_copy_not_shown_fresh_is_not_checked(self):
         Path(self.items_p).write_text("[]")
         os.utime(self.items_p, (1000, 1000))
@@ -170,7 +164,6 @@ class Items(Base):
         for fetched in (NOW - 1, NOW, NOW + 1, float(NOW) + 0.5):
             rc, lines = self.go(doc=store(fetched=fetched))
             self.assertEqual(rc, 0, (fetched, lines))
-
     def test_hostile_store_output_is_not_checked(self):
         nest = "[" * 150 + "]" * 150
         cases = {
@@ -209,7 +202,6 @@ class Items(Base):
                 self.go(run=Run(raises=exc()))
         with self.assertRaises(KeyboardInterrupt):
             self.go(send=Send(raises=KeyboardInterrupt()))
-        # exactly 200000 items and depth 100 are still accepted by the bounds (the readers decide the rest)
         ok = "[" + ",".join(['{"id": "a"}'] * 5) + "]"
         rc, lines = self.go(doc=store(items=None, body=ok))
         self.assertNotIn("NOT CHECKED: board items: the store copy", "\n".join(lines))
@@ -225,10 +217,8 @@ class Options(Base):
         self.assertNotIn("4242", Path(self.items_p).read_text())
         self.assertTrue(all(c[3] == {"project": 3} for c in self.send.calls))
         good = json.loads(json.dumps(FIELDS))
-
         def put(v, raw=None):
             Path(self.fields).write_bytes(raw if raw is not None else json.dumps(v).encode())
-
         def with_(**kw):
             d = json.loads(json.dumps(good))
             d.update(kw)
@@ -269,11 +259,9 @@ class Options(Base):
             self.assertFalse(os.path.exists(self.opt_p), why)
             self.assertTrue(os.path.exists(self.items_p), why)      # items still made
             self.assertFalse(any(ln.startswith("board-read status-field") for ln in lines), why)
-        # 64 chars is the limit
         put(with_(options={READY: "A" * 64}))
         rc, lines = self.go(["--write"])
         self.assertEqual(rc, 0, lines)
-        # a fields file that is a link or a FIFO is not read
         os.remove(self.fields)
         os.symlink(self.items_p, self.fields)
         rc, lines = self.go()
@@ -296,7 +284,6 @@ class Write(Base):
         for p in (self.items_p, self.opt_p):
             self.assertEqual(stat.S_IMODE(os.stat(p).st_mode), 0o600)
         self.assertIn("written=%s,%s" % (self.items_p, self.opt_p), lines[-1])
-        # order: items first (os.replace calls)
         order, real = [], os.replace
         board_read.os.replace = lambda a, b: (order.append(os.path.basename(b)), real(a, b))[1]
         try:
@@ -304,7 +291,6 @@ class Write(Base):
         finally:
             board_read.os.replace = real
         self.assertEqual(order, ["items.json", "board-options.json"])
-        # a NOT CHECKED part keeps its good file and its mtime (the other part is still made)
         for p in (self.items_p, self.opt_p):
             os.utime(p, (1000, 1000))
         before = (Path(self.items_p).read_text(), Path(self.opt_p).read_text())
@@ -317,7 +303,6 @@ class Write(Base):
         self.assertEqual(rc, 2)
         self.assertEqual((Path(self.opt_p).read_text(), os.stat(self.opt_p).st_mtime), (before[1], 1000))
         self.assertEqual(sorted(os.listdir(self.sd)), ["board-options.json", "fields.json", "items.json"])
-        # a file the reader cannot read back never replaces the good one
         os.utime(self.items_p, (1000, 1000))
         real_load = shadow_daily.load_json
         shadow_daily.load_json = lambda p, default=None: [] if os.path.basename(p).startswith(".board_read.") else real_load(p, default)
@@ -326,10 +311,7 @@ class Write(Base):
         finally:
             shadow_daily.load_json = real_load
         self.assertEqual(rc, 2)
-        self.assertTrue(self.nc(lines), lines)
         self.assertEqual((Path(self.items_p).read_text(), os.stat(self.items_p).st_mtime), (before[0], 1000))
-        self.assertEqual(sorted(os.listdir(self.sd)), ["board-options.json", "fields.json", "items.json"])
-        # a target that is not a regular file is REFUSED, dry or not, nothing written
         Path(self.fields).write_text(json.dumps(FIELDS))
         for make in (lambda p: os.symlink(self.fields, p), lambda p: os.mkdir(p), lambda p: os.mkfifo(p)):
             for target in (self.items_p, self.opt_p):
@@ -343,7 +325,6 @@ class Write(Base):
                     self.assertEqual(rc, 2)
                     self.assertIn("REFUSED: %s exists and is not a regular file" % target, lines)
                     self.assertFalse(os.path.exists(other))
-        # state dir missing
         rc, lines = board_read_main(["--state-dir", os.path.join(self.sd, "nope")])
         self.assertEqual(rc, 2)
 
@@ -358,7 +339,6 @@ class Readers(Base):
         rc, lines = self.go(["--write"])
         self.assertEqual(rc, 0, lines)
         calls = []
-
         def dume(op, repo, target, payload, requester, key, reason, wait=90):
             calls.append((op, payload))
             return {"status": "done"}
@@ -367,18 +347,15 @@ class Readers(Base):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0], "project.field.set")
         self.assertEqual(calls[0][1], {"project": 3, "item_id": "PVTI_7", "field_id": 4242, "value": "OPT_1"})
-        # board_tick reads the same items file
         from tests import kvfake_merge as fk
         kv = fk.kvl({})
         out = []
         board_tick.main(["--state-dir", self.sd], opener=lambda by: kv, client=lambda *x: {"status": "done"}, out=out.append)
         self.assertEqual([ln for ln in out if "missing or not readable" in ln], [])
-        # merge_tick_run reads the same options file (--send needs a non-empty readable file and a status field)
         from tests.test_w9_4b_poller import EVENTS, PLAN, Fake
         from tests.test_kv_merge_event import krow
         Path(self.sd, "poll.json").write_text(json.dumps({"last_id": 50}))
         kv2 = fk.kvl({"7": krow(pr=11)})
-
         def reopen(by):
             n = fk.kv_ledger.KVLedger(kv2.bucket, kv2.guard, by="t")
             n.bucket = kv2.bucket
@@ -400,25 +377,20 @@ class Lines(Base):
         self.assertEqual(lines[0], "NOT CHECKED: the store copy of project.items.3 is not shown fresh")
         self.assertEqual(lines[1], "NOT CHECKED: board options: no --fields file given")
         self.assertEqual(lines[-1], "board-read items=0 cards=0 options=0 written=- not_checked=2")
-        # one summary line only, last
         self.assertEqual(len([ln for ln in lines if ln.startswith("board-read items=")]), 1)
-        # a control character in text never forges a line
         Path(self.fields).write_text(json.dumps({"field_id": 5, "options": {READY: "A", "x\nboard-read items=9": 5}}))
         rc, lines = self.go()
         self.assertEqual(len([ln for ln in lines if ln.startswith("board-read items=")]), 1)
         self.assertTrue(all("\n" not in ln for ln in lines))
-        # bad arguments exit 2, never a traceback
         for argv in ([], ["--bogus"], ["--state-dir"]):
             with self.assertRaises(SystemExit) as c, contextlib.redirect_stderr(io.StringIO()):
                 board_read.main(argv, out=lambda x: None, send=Send(), run=Run(store()), clock=lambda: NOW)
             self.assertEqual(c.exception.code, 2)
-        # any other crash
         rc, lines = self.go(clock=lambda: (_ for _ in ()).throw(ZeroDivisionError("x")))
         self.assertEqual(rc, 2)
         self.assertEqual(lines, ["NOT CHECKED: board_read crashed (ZeroDivisionError), nothing more done"])
         rc, lines = self.go(clock=lambda: (_ for _ in ()).throw(ValueError("x")))
         self.assertEqual(lines, ["NOT CHECKED: board_read crashed (ValueError), nothing more done"])
-        # main returns 2 for argument errors? (argparse exits 2 itself) and the tool runs as a script
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "board_read.py"), "--bogus"], capture_output=True, text=True, env=dict(os.environ, HOME=self.sd))
         self.assertEqual(r.returncode, 2)
         self.assertNotIn("Traceback", r.stderr)

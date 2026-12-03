@@ -4,11 +4,10 @@
 
 ## What one run does
 
-1. Sends ONE Dum-E READ, `project.items.list {"project": 3}` (requester `board-read`, key `board-read:items:<epoch seconds>`, ok only on `done`; `noop`, queued, error or a raise is NOT CHECKED).
-2. Reads the store copy with `dume_store.py get project.items.3`. The copy must carry a number `fetched_at` not before the read was sent (minus 1 s) and not in the future; no `fetched_at`, an old or a future one is `NOT CHECKED: the store copy of project.items.3 is not shown fresh`. No other proof is used.
-3. Checks the list with the readers' own rules (`shadow_daily.board_from_items`, `board_apply.item_ids`, no ticket with two cards). The list is kept whole.
-4. Reads `--fields FILE` (a person gives it) and makes the options map from it only. No `--fields`, or a file that is missing, malformed or over 1 MB: `NOT CHECKED: board options: <why>`; items are still made.
-5. Dry (default): prints. With `--write`: temp file, read back by the reader, `os.replace`, mode 0600, items first. A run that is NOT CHECKED keeps the old file and its mtime.
+1. Sends ONE Dum-E READ, `project.items.list {"project": 3}` (requester `board-read`, ok only on `done`).
+2. Reads (and checks against the readers' own rules, keeping the list whole) the store copy with `dume_store.py get project.items.3`. The copy must carry a number `fetched_at` not before the read was sent (minus 1 s) and not in the future; no `fetched_at`, an old or a future one is `NOT CHECKED: the store copy of project.items.3 is not shown fresh`. No other proof is used.
+3. Reads `--fields FILE` (a person gives it) and makes the options map from it only. No `--fields`, or a file that is missing, malformed or over 1 MB: `NOT CHECKED: board options: <why>`; items are still made.
+4. Dry prints only. `--write`: temp file, read back, `os.replace`, mode 0600, items first; NOT CHECKED keeps the old file.
 
 ## State folder (`--state-dir`, must exist)
 
@@ -22,11 +21,9 @@
 
 ## Shapes
 
-- items: `[{"id": "<project item id>", "type": "Issue", "status": "<Status text>", "release": null, "content": {"repository": "insyncalan/clark-plan", "number": <int>}}, ...]`
 - fields file: `field_id` a positive int; `options` holds `"1 Ready for Build"`; every name and option id is text (an id at most 64 characters). The field id is printed as `board-read status-field <id>` and is typed by a person as `--status-field` to the ticks; it is not written to any file.
 
 ## Install (by hand; the tool installs nothing)
-
     python3 tools/board_read.py --print-cron --state-dir STATE [--fields FILE] [--python PATH] [--checkout DIR] [--logs-dir DIR]
 
 It prints a comment with `mkdir -p <LOGS>` (run it once) and ONE line:
@@ -35,20 +32,14 @@ It prints a comment with `mkdir -p <LOGS>` (run it once) and ONE line:
 2-57/5 * * * * flock -n STATE/board-read.cron.lock timeout -k 10 300 python3 CHECKOUT/tools/board_read.py --state-dir STATE [--fields FILE] >> LOGS/board-read.out 2>&1
 ```
 
-Offset 2 minutes: the items file is fresh when the :00 and :05 Ready tick runs. The line never carries `--write`.
+Offset 2 minutes (fresh before the :00/:05 Ready tick). Never `--write`.
 
 ## Dry first
 
-1. `--print-cron` and read the lines.
-2. Run by hand without `--write` and read the lines.
-3. Only after 3 clean dry runs (exit 0, no NOT CHECKED line, no REFUSED) type `--write` into the crontab line. The Head rules the switch.
+Run by hand without `--write` and read the lines. Only after 3 clean dry runs (exit 0, no NOT CHECKED line, no REFUSED) type `--write` into the crontab line.
 
 ## Exit codes
-
-- 0: both files good (made with `--write`, or good in a dry run).
-- 2: anything NOT CHECKED, REFUSED (a target that is not a regular file, `--state-dir` not a folder) or a bad argument.
-
-The last line is `board-read items=<n> cards=<n> options=<n> written=<path,path or -> not_checked=<n>`.
+0: both files good (made, or good in a dry run). 2: anything NOT CHECKED, REFUSED or a bad argument.
 
 ## NOT CHECKED
 
