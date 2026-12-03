@@ -173,7 +173,9 @@ class Final(unittest.TestCase):
     def test_7_and_8_and_a_row_without_numbering_2_are_refused_by_guard_and_engine_view(self):
         import asyncio
         import json
-        sys.path.insert(0, os.path.join(HERE, "..", "..", "tower-ref"))
+        sys.path.insert(0, HERE)
+        import guard_numbering2
+        guard_numbering2.use()   # tower-ref + the two guard patches
         import ledger_guard as lg
 
         class Bucket:

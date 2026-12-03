@@ -17,7 +17,7 @@ class Refuse(unittest.TestCase):
     @classmethod
     def setUpClass(c):
         c.tmp = tempfile.mkdtemp(); c.base = os.path.join(c.tmp, "base_ledger_guard.py"); c.f = os.path.join(c.tmp, "ledger_guard.py")
-        shutil.copy(os.path.join(REF, "ledger_guard.py"), c.base); subprocess.run(["patch", "-R", "-s", c.base, PATCH], check=True)   # tower-ref mirrors the patched guard (the engine tests run against it): the base is tower-ref with the patch taken OUT
+        shutil.copy(os.path.join(REF, "ledger_guard.py"), c.base)   # tower-ref is the reference copy: the base is tower-ref as it is
         shutil.copy(c.base, c.f); subprocess.run(["patch", "-s", c.f, PATCH], check=True)
         sys.path.insert(0, REF)
         c.ref = load("lg_ref_unpatched", c.base); c.m = load("lg_refuse_old_patched", c.f)
@@ -46,7 +46,8 @@ class Refuse(unittest.TestCase):
     def test_written_stage_0_to_6_with_numbering_2(self):
         for s in range(7): self.assertEqual(self.w(self.m, "1", {"stage": s, "stage_numbering": 2})["1"]["stage"], s)
     def test_a_key_with_no_stage_or_a_non_digit_key_is_still_written(self):
-        self.assertEqual(self.w(self.m, "1", {"body": "x"}), {"1": {"body": "x"}})
+        with self.assertRaises(self.m.DirectWriteRefused): self.w(self.m, "1", {"body": "x"})   # 3-12: a digit key is an ITEMS row, so a dict with no `stage` is refused (the key gap of 2f1c2bf5)
+        self.assertEqual(self.w(self.m, "history", {"body": "x"}), {"history": {"body": "x"}})
         self.assertEqual(self.w(self.m, "doc", {"stage": 7}), {"doc": {"stage": 7}})
 
 

@@ -11,7 +11,9 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-sys.path.insert(0, os.path.join(ROOT, "tower-ref"))
+sys.path.insert(0, HERE)
+import guard_numbering2  # noqa: E402
+guard_numbering2.use()   # tower-ref + the two guard patches (tower-ref itself stays the reference copy)
 sys.path.insert(0, os.path.join(ROOT, "engine", "live_kv"))
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 from bifrost import kv_ledger  # noqa: E402
