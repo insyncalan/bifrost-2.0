@@ -2,7 +2,7 @@
 
 Which jobs go in the tower crontab, in what order, which switch flips, who owns each switch. The switch is set by the owner named below, never by the builder of the job.
 
-Sources: `engine/bifrost/heartbeat.py` JOBS (31 jobs) plus two tools outside JOBS (`build_progress_tick`, `live_gates_run`); the tools' docstrings; the tower crontab read at 13:40 Dubai on 03-12. NOT CHECKED: any install doc beyond its name; the owner column is a first mapping (Jarvis: release, cut, merge, exit, queue, sweep; Wanda: heartbeat, auto_stamp, board, drift, shadow; Parker: pickup) and "owner to confirm" means no owner is named yet. The "now" column marks the jobs installed on the tower; the old shadow lines (bifrost-shadow-v2) are #STOPPED-SQLITE-01-12.
+Sources: `engine/bifrost/heartbeat.py` JOBS (32 jobs) plus one tool outside JOBS (`live_gates_run`); the tools' docstrings; the tower crontab read at 13:40 Dubai on 03-12. NOT CHECKED: any install doc beyond its name; the owner column is a first mapping (Jarvis: release, cut, merge, exit, queue, sweep; Wanda: heartbeat, auto_stamp, board, drift, shadow; Parker: pickup) and "owner to confirm" means no owner is named yet. The "now" column marks the jobs installed on the tower; the old shadow lines (bifrost-shadow-v2) are #STOPPED-SQLITE-01-12.
 
 ## Jobs
 
@@ -28,8 +28,8 @@ Every row: the tool, its install doc (`none` if no docs/*-install.md matches the
 | `release_tick` | `tools/release_tick.py` | docs/release-tick-install.md | no | --apply (see install doc) | Jarvis | dry / not installed |
 | `drift_hourly` | `tools/drift_hourly.py` | none | yes | none found | Wanda | dry / not installed |
 | `qa_tick` | `tools/qa_tick.py` | docs/qa-tick-install.md | no | --apply (see install doc) | owner to confirm | dry / not installed |
-| `read_tick` | `tools/read_tick.py` | none | no | --apply (see install doc) | owner to confirm | dry / not installed |
-| `reentry_tick` | `tools/reentry_tick.py` | none | no | none found | owner to confirm | dry / not installed |
+| `read_tick` | `tools/read_tick.py` | none | no | --apply (the flag in the tool docstring; no install doc yet) | owner to confirm | dry / not installed |
+| `reentry_tick` | `tools/reentry_tick.py` | none | no | none: the tool has no --apply and no writer (docstring) | owner to confirm | dry / not installed |
 | `sweep_tick` | `tools/sweep_tick.py` | docs/sweep-tick-install.md | yes | --apply; kill BIFROST_SWEEP_OFF | Jarvis | dry / not installed |
 | `sweep_events` | `tools/sweep_events.py` | none | yes | none found | Jarvis | dry / not installed |
 | `board_tick` | `tools/board_tick.py` | docs/board-tick-install.md | yes | none found | Wanda | dry / not installed |
@@ -47,7 +47,9 @@ Every row: the tool, its install doc (`none` if no docs/*-install.md matches the
 ## Install order
 
 1. Install every job dry first (no `--apply`, no switch file). Use the line from `--print-cron` where the table says yes; where it says no, write the line by hand from the install doc.
-2. Let each job run dry until 3 clean dry runs are shown by `tools/shadow_report.py` (no failed beat, no NOT CHECKED line).
+2. Let each job run dry until 3 clean dry runs are shown. `tools/shadow_report.py` covers 14 ticks on current main (row 2030): `queue_tick`, `merge_failed_run`, `release_tick`, `cut_run`, `exit_tick_run`, `rework_tick`, `ready_fix_tick`, `pickup_tick_run`, `sweep_tick`, `board_read`, `build_results`, `sweep_events`, `event_writers_tick`, `release_exec`. For these the report prints `ready for the owner switch: yes` only after 3 clean runs in a row (no failed beat, no NOT CHECKED line). The other jobs are not covered by the report: for them a person reads the job's own log and counts 3 clean dry runs by hand, then the owner flips the switch. Not covered: `feed_events`, `shadow_daily`, `drift_daily`, `ledger_recompute_daily`, `board_apply`, `merge_tick_run`, `pickup_queue_run`, `heartbeat_tick`, `merge_failed_tick`, `drift_hourly`, `qa_tick`, `read_tick`, `reentry_tick`, `board_tick`, `auto_stamp_tick`, `build_progress_tick`, `rework_tick_run`, `rework_notify_run`.
 3. Only then the owner of the switch (table, owner column) flips it: the apply file or flag named in the switch column. One job at a time, the writers of one state file never in the same step.
 4. Order of the jobs: read-only ticks and `heartbeat_tick` first, then the daily jobs, then the writers (merge, exit, queue, sweep, release), then `cut_run` and `release_exec` last.
 5. Live now (tower crontab, 13:40 Dubai 03-12): merge_failed_run every 10 minutes, exit_tick_run minute 14, merge_tick_run minute 7, live_gates_run minutes 5,20,35,50 with --apply. No other bifrost-2.0 tick has a crontab line.
+
+release_tick: its cron line comes from `tools/release_tick_run.py --print-cron` (row 2032, `docs/release-tick-install.md`); the table row names `tools/release_tick.py`, which has no `--print-cron` itself.
