@@ -2,24 +2,30 @@
 """Row 1914 (G11 C17): the caller of bifrost/auto_stamp.drive. ONE sweep over a facts file.
 
     python3 tools/auto_stamp_tick.py --facts F [--state F] [--live --requester NAME --write-cmd JSON --send-cmd JSON]
+    python3 tools/auto_stamp_tick.py --print-cron --facts F --state F --heartbeats F [--python PATH] [--checkout DIR] [--logs-dir DIR]
 
 --facts F: JSON list of {ticket, body, lead, lint: [{code, ok}], expected: [codes]} as the tower produces it. THIS TICK DOES NOT RUN ticket_lint OR ready_lint ITSELF (ticket_lint is not importable here); the tower side must run the same lint code as the stage 0 gate, with the READY entry, and hand the verdicts in. A missing code is "not checked", never a pass.
 SHADOW is the default: drive(live=False), nothing is written or sent. One line per ticket: stamp / job / not checked, then a summary.
 --state F: JSON {done: [keys], clean_dry: n}. Done keys make a ticket+hash stamped (and its job sent) once. A shadow run with --state counts clean_dry (a run with no not-checked ticket and a readable facts file: +1; otherwise back to 0).
 LIVE only with --live and --requester NAME and --state and --write-cmd and --send-cmd and clean_dry >= 3. --write-cmd / --send-cmd are JSON argv lists (never a shell string); the stamp / job is given as one JSON line on stdin; exit code not 0, a timeout or a missing binary = not checked, the key is not marked done.
 Exit 0 nothing owed or all done, 1 some ticket got a job, 2 any not checked / usage / facts or state unreadable / live gate not met (nothing written).
+--print-cron only PRINTS two lines (the mkdir comment and a dry crontab line every 10 minutes, under flock and `timeout -k 10 120`); it installs and writes nothing and the line never has --live, --requester, --write-cmd or --send-cmd.
+The facts and state files are read safely: a regular file of at most 8 MiB (a FIFO, a symlink, a folder, bad UTF-8, NaN, json nested too deep or a bigger file is "not readable", exit 2, never a hang or a traceback; a FIFO state file is left as it is).
 NOT CHECKED: the tower facts producer and the two real commands (tests use fakes)."""
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 from bifrost import auto_stamp  # noqa: E402
+import exit_tick  # noqa: E402  (open_regular, MAX_INPUT: the one safe file reader)
 
 CLEAN_NEEDED = 3
+CHECKOUT = os.path.join(HERE, "..")
 TIMEOUT = 60
 
 
@@ -27,10 +33,33 @@ class Refused(Exception):
     pass
 
 
+def _no_constant(name):
+    raise ValueError("%s is not json" % name)
+
+
+def _read_json(path):
+    """the json in a regular file of at most exit_tick.MAX_INPUT bytes; anything unsafe raises OSError or ValueError (KeyboardInterrupt and SystemExit pass)"""
+    fd = exit_tick.open_regular(path, os.O_RDONLY)
+    try:
+        data = b""
+        while len(data) <= exit_tick.MAX_INPUT:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            data += chunk
+    finally:
+        os.close(fd)
+    if len(data) > exit_tick.MAX_INPUT:
+        raise ValueError("file too big")
+    try:
+        return json.loads(data.decode("utf-8"), parse_constant=_no_constant)
+    except RecursionError:
+        raise ValueError("json nested too deep") from None
+
+
 def load_facts(path):
     try:
-        with open(path) as f:
-            d = json.load(f)
+        d = _read_json(path)
     except (OSError, ValueError):
         raise Refused("the facts file is not readable")
     if not isinstance(d, list) or not all(isinstance(x, dict) and isinstance(x.get("ticket"), (str, int)) for x in d):
@@ -42,11 +71,16 @@ def load_facts(path):
 
 
 def load_state(path):
-    if not path or not os.path.isfile(path):
+    if not path:
         return {"done": [], "clean_dry": 0}
     try:
-        with open(path) as f:
-            d = json.load(f)
+        os.lstat(path)
+    except FileNotFoundError:
+        return {"done": [], "clean_dry": 0}
+    except OSError:
+        raise Refused("the state file is not readable")
+    try:
+        d = _read_json(path)
         if not (isinstance(d, dict) and isinstance(d.get("done", []), list)
                 and all(isinstance(k, str) for k in d.get("done", [])) and type(d.get("clean_dry", 0)) is int):
             raise ValueError
@@ -83,6 +117,16 @@ def runner(argv, name):
     return call
 
 
+def cron_lines(a):
+    logs = a.logs_dir or os.path.dirname(os.path.abspath(a.state))
+    tool = os.path.join(a.checkout or CHECKOUT, "tools", "auto_stamp_tick.py")
+    lock = a.state + ".cron.lock"                 # not a file the tool opens itself
+    cmd = "%s %s --facts %s --state %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.facts), shlex.quote(a.state))
+    return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs),
+            "*/10 * * * * BIFROST_HEARTBEATS=%s flock -n %s timeout -k 10 120 %s >> %s 2>&1" % (
+                shlex.quote(a.heartbeats), shlex.quote(lock), cmd, shlex.quote(os.path.join(logs, "auto-stamp-tick.out")))]
+
+
 def main(argv=None, out=print):
     ap = argparse.ArgumentParser(description="Row 1914: one auto stamp sweep (shadow by default)")
     ap.add_argument("--facts")
@@ -91,10 +135,22 @@ def main(argv=None, out=print):
     ap.add_argument("--requester")
     ap.add_argument("--write-cmd")
     ap.add_argument("--send-cmd")
+    ap.add_argument("--print-cron", action="store_true")
+    ap.add_argument("--heartbeats")
+    ap.add_argument("--python", default="python3")
+    ap.add_argument("--checkout")
+    ap.add_argument("--logs-dir")
     try:
         a = ap.parse_args(argv)
     except SystemExit:
         return 2
+    if a.print_cron:
+        if not (a.facts and a.state and a.heartbeats):
+            out("REFUSED: --print-cron needs --facts, --state and --heartbeats")
+            return 2
+        for ln in cron_lines(a):
+            out(ln)
+        return 0
     st = None
     try:
         if not a.facts:

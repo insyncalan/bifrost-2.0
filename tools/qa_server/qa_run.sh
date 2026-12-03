@@ -114,6 +114,13 @@ PY
     *) PRE=not_checked; NOTCHK+=(pre_ci);;
   esac
 fi
+# junit (N3c): the NAMED tests alone -> $OUT/junit.xml (head and ref in the root), only when complete; it never changes the verdict or the exit code. No named file or no timeout command: skipped, no file.
+rm -f "$OUT/junit.xml" "$OUT/junit.xml.tmp"
+NAMED=${QA_NAMED:-$RUNS/named/$REF.txt}; JT=${QA_JUNIT_TOOL:-$(cd "$(dirname "$0")" && pwd)/qa_junit.py}; TO=$(command -v timeout || command -v gtimeout || true)
+if [ -f "$NAMED" ] && [ -n "$TO" ]; then
+  ( cd "$DIR/engine" && bash "$GATE" -p 70 "$TO" -k 10 "${QA_JUNIT_TIMEOUT:-900}" env PYTHONPATH=. python3 "$JT" --named "$NAMED" --head "$HEAD" --ref "$REF" --out "$OUT/junit.xml.tmp" ) > "$OUT/junit.log" 2>&1
+  if [ $? -eq 0 ] && [ -f "$OUT/junit.xml.tmp" ]; then mv -f "$OUT/junit.xml.tmp" "$OUT/junit.xml"; else rm -f "$OUT/junit.xml.tmp"; fi
+fi
 # CI intake (PR runs only): the Actions API jobs of the newest run on this exact head -> $OUT/ci_runs.json [{name,status,conclusion}] and $OUT/ci.txt pass|fail|not_checked.
 # (the checks API is 403 for this token; the Actions API answers). Mac and mergify jobs are ignored, skipped jobs count for nothing, a job not finished = not checked.
 CI=none
