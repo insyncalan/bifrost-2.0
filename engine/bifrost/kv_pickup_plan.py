@@ -51,6 +51,23 @@ def stopped_gate(row, owners, caller):
     return {"line": "stopped: only the claim lead %s may re-enter this ticket (caller %s)" % (lead, caller), "allow": False, "refused": True}
 
 
+NC_OWNER = "NOT CHECKED: the KV row has no owner, the claim lead was not compared"
+
+
+def owner_gate(row, owners):
+    """PURE, reads only (row 1940). The tie of a stage-1 ticket that is not stopped: None when the claim is not one lead (the entry check owns that) or the row owner is the claim lead; else {"line", "allow"}:
+    a row with no owner (missing, None, blank) -> NC_OWNER, allow True (never a block); another owner -> 'claim lead <lead> is not the KV row owner <owner>', allow False. Names are compared after strip and casefold."""
+    lead = claim_lead(owners)
+    if lead is None:
+        return None
+    owner = row_field(row, "owner")
+    if not isinstance(owner, str) or not owner.strip():
+        return {"line": NC_OWNER, "allow": True}
+    if owner.strip().casefold() == lead.strip().casefold():
+        return None
+    return {"line": "claim lead %s is not the KV row owner %s" % (lead, owner), "allow": False}
+
+
 def row_stage(row):
     """(engine stage, provisional, reason): reason is None when the stage is known, else why it is not checked. A missing row is (None, False, reason)."""
     if not isinstance(row, dict):
