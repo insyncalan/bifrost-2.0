@@ -35,7 +35,10 @@ def should_label(reads, check_runs, head_sha, check_name="Tests passed", author=
         if not isinstance(r, dict) or r.get("sha8") != sha8:
             continue
         if "head" not in r:
-            short += 1
+            if r.get("verdict") == "CHANGES":
+                on_head.append(r)      # a head-less CHANGES still blocks: the safe side
+            else:
+                short += 1
         elif isinstance(r["head"], str) and _HEX40.match(r["head"]):
             if r["head"] == head_sha:
                 on_head.append(r)

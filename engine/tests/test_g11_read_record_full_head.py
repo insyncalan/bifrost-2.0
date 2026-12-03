@@ -118,6 +118,15 @@ class RecordHead(unittest.TestCase):
         r, why = qt.reads_of({"read_record": rec(head=None)})
         self.assertIsNone(r)
 
+    def test_a_headless_changes_still_blocks_and_a_headless_approve_is_not_counted(self):
+        approve = {"sha8": H[:8], "head": H, "verdict": "APPROVE", "reader": "reader-b"}
+        headless_changes = {"sha8": H[:8], "verdict": "CHANGES", "reader": "reader-c"}
+        ok, why = ql.should_label([approve, headless_changes], RUN, H, author="Builder")
+        self.assertFalse(ok)
+        self.assertIn("later read CHANGES", why)
+        ok, why = ql.should_label([dict(headless_changes, verdict="APPROVE"), headless_changes], RUN, H, author="Builder")
+        self.assertFalse(ok)
+
     def test_a_sha8_clash_gets_no_label_end_to_end_through_queue_tick_run(self):
         import test_g11_queue_tick as T
         h = T.HEAD
