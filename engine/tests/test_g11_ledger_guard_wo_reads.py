@@ -170,4 +170,18 @@ class Round4(Base):
         R = "READ 7 %s " % H8
         for ok in ("APPROVE ok", "APPROVE: looks good", "APPROVE.", "APPROVE tests pass", "APPROVE clean, ci_scan clean", "APPROVE one two three four five six seven eight nine ten eleven twelve"):
             with self.subTest(text=ok): self.assertEqual(len(self.reads("hawkeye", R + ok)), 1, ok)
+class Round5(Base):
+    """Row 1938 round 5 (own hostile probes): full-width CHANGES, a longer sha, an over-long APPROVE tail."""
+    def test_a_fullwidth_changes_blocks(self):
+        miss = self.gate((100, "hawkeye", "READ 7 %s APPROVE ok" % H8), (101, "stark", "\uff32\uff25\uff21\uff24 7 %s \uff23\uff28\uff21\uff2e\uff27\uff25\uff33 x" % H8))
+        self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss)
+    def test_a_changes_with_a_longer_sha_blocks_the_head(self):
+        for sha in (H8 + "a", HEAD, (H8 + "a" * 32).upper()):
+            with self.subTest(sha=sha):
+                miss = self.gate((100, "hawkeye", "READ 7 %s APPROVE ok" % H8), (101, "stark", "READ 7 %s CHANGES x" % sha))
+                self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss)
+    def test_an_approve_does_not_take_a_longer_sha(self):
+        self.assertEqual(self.reads("hawkeye", "READ 7 %sa APPROVE ok" % H8), [])
+    def test_an_over_long_approve_tail_is_refused(self):
+        self.assertEqual(self.reads("hawkeye", "READ 7 %s APPROVE %s" % (H8, "x" * 300)), [])
 if __name__ == "__main__": unittest.main()
