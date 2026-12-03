@@ -14,6 +14,8 @@ ONE json object, made by /plan (the research; this tool decides nothing about it
 
 It never holds ledger rows. An entry with any other key (stage, p, title, owner, rank, ...) REFUSES the whole file (`REFUSED: plan file ...`, exit 2, nothing written). A path is text: it is never opened. A key that is not a ticket number is left out. A Stage 0 or 1 row with no entry, or a bad one (not a list, a dependency that is not a ticket number, a ticket that depends on itself, an empty path), is `NOT CHECKED: ticket <t>: <why>` and is not ranked.
 
+The plan file itself must be a readable regular file: a FIFO, a symlink, a folder or a missing file is `REFUSED: plan file <name> is not a readable regular file` (exit 2, nothing written, no hang).
+
 ## The order
 
 Lowest p first (P0 first, no p last), then ticket number, but a ticket never ranks before a ticket it depends on. Ranks are dense, 0..n-1, one per ticket in the run. An old rank on the row is not read: the tool ranks again. `build_order` is the same order counted from 1. `parallel_group` counts from 1: a ticket sits in a later group than every ticket it depends on, and two tickets that name the same file are never in one group. Two paths are the same file when they differ only by a leading `./`, a doubled `/` or a trailing `/` (`a/b.py`, `./a/b.py`, `a//b.py/`). A dependency at stage 2 or later is kept in `depends_on` and never waited for. A dependency on a ticket with no row or one that is not planned (unreadable, bad entry, in a cycle) is NOT CHECKED for the ticket that names it, as is a cycle for its members and for what waits on them.
