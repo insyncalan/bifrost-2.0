@@ -22,7 +22,7 @@ def main(argv=None, opener=None):
         return 2
     try:
         plan = merge_event.backfill_plan(kvl.rows())
-        res = merge_event.backfill_apply(kvl, plan) if a.apply else {"changed": [], "lines": []}
+        res = merge_event.backfill_apply(kvl, plan) if a.apply else {"changed": [], "not_checked": [], "lines": []}
         bad = list(plan["not_checked"]) + ["NOT CHECKED: %s" % x for x in kvl.failed_lines()]
     except kv_ledger.NotChecked as e:
         print(str(e))
@@ -30,7 +30,7 @@ def main(argv=None, opener=None):
     finally:
         kvl.close()
     print("\n".join(plan["lines"] + res["lines"] + bad))
-    return 2 if bad or res["changed"] else 0
+    return 2 if bad or res["changed"] or res["not_checked"] else 0
 
 
 if __name__ == "__main__":
