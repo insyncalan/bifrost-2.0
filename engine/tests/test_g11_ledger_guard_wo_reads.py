@@ -149,4 +149,25 @@ class Trailing(Base):
         R = "READ 7 %s " % H8
         for t in ("READ  7 %s APPROVE" % H8, "READ\u00a07\u00a0%s\u00a0APPROVE" % H8, R + "approve", "**" + R + "APPROVE", R + "**APPROVE**", "READ 7 %s\tAPPROVE" % H8):
             self.assertEqual(self.reads("hawkeye", t), [], repr(t))
+class Round4(Base):
+    """Row 1938 round 4: CHANGES fail-opens (zero-width chars, upper-case sha, READ: / READ # forms) and an APPROVE tail that is fail closed."""
+    def blocks(self, t):
+        miss = self.gate((100, "hawkeye", "READ 7 %s APPROVE ok" % H8), (101, "stark", t))
+        self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss, repr(t))
+    def test_zero_width_chars_do_not_hide_a_changes(self):
+        for z in ("\u200b", "\u200c", "\u200d", "\u200e", "\u200f", "\u2060", "\ufeff", "\u00ad"):
+            for t in ("READ 7 %s CHAN%sGES x" % (H8, z), "RE%sAD 7 %s CHANGES x" % (z, H8), "READ 7%s%s CHANGES" % (z, " " + H8), "READ 7 %s%s CHANGES" % (H8[:4] + z, H8[4:])):
+                with self.subTest(text=repr(t)): self.blocks(t)
+    def test_an_upper_case_sha_changes_blocks_the_lower_case_head(self):
+        for t in ("READ 7 AAAAAAAA CHANGES x", "READ 7 AaAaAaAa changes"): self.blocks(t)
+    def test_read_colon_and_read_hash_forms_block(self):
+        for t in ("READ: 7 %s CHANGES x" % H8, "READ #7 %s CHANGES x" % H8, "READ: #7 %s CHANGES" % H8, "READ # 7 %s CHANGES" % H8): self.blocks(t)
+    def test_an_approve_with_a_negating_or_odd_tail_is_refused(self):
+        R = "READ 7 %s " % H8
+        for bad in ("APPROVE nope", "APPROVE dont merge", "APPROVE don't merge", "APPROVE after fixes only", "APPROVE ... reject", "APPROVE (wrong sha)", "APPROVE revoked", "APPROVE needs a fix", "APPROVE stale", "APPROVE never", "APPROVE until CI", "APPROVE [x]", "APPROVE \u2026 later", "APPROVE one two three four five six seven eight nine ten eleven twelve thirteen", "APPROVE \"quoted\"", "APPROVE a/b", "APPROVE caf\u00e9"):
+            with self.subTest(text=bad): self.assertEqual(self.reads("hawkeye", R + bad), [], bad)
+    def test_a_plain_approve_tail_still_counts(self):
+        R = "READ 7 %s " % H8
+        for ok in ("APPROVE ok", "APPROVE: looks good", "APPROVE.", "APPROVE tests pass", "APPROVE clean, ci_scan clean", "APPROVE one two three four five six seven eight nine ten eleven twelve"):
+            with self.subTest(text=ok): self.assertEqual(len(self.reads("hawkeye", R + ok)), 1, ok)
 if __name__ == "__main__": unittest.main()
