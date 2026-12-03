@@ -24,7 +24,7 @@ LOGS = {"queue-tick": "queue-tick.out", "merge-failed": "merge-failed-tick.out",
 BEATKEY = {"queue-tick": "queue_tick", "merge-failed": "merge_failed_run", "release-tick": "release_tick", "cut": "cut_run",
            "exit-tick": "exit_tick_run", "rework-tick": "rework_tick", "ready-tick": "ready_fix_tick", "pickup-tick": "pickup_tick_run",
            "sweep-tick": "sweep_tick"}
-LINE_RE = re.compile(r"^shadow-report (\S+) runs=(\d+) clean_in_a_row=(\d+) not_checked=(\d+) last_run=(.+?) beat=(\S+) switch=(on|off|typed in crontab: not read) ready for the owner switch: (yes|no)(; already live: the last run is not a shadow run)?$")
+LINE_RE = re.compile(r"^shadow-report (\S+) runs=(\d+) clean_in_a_row=(\d+) not_checked=(\d+) last_run=(.+?) beat=(NOT CHECKED|\S+) switch=(on|off|typed in crontab: not read) ready for the owner switch: (yes|no)(; already live: the last run is not a shadow run)?$")
 
 
 def tool():
@@ -49,7 +49,7 @@ def run_line(tick, h=10, m=0, good=True, live=False, d=3):
     if tick == "exit-tick":
         return "exit-tick-run %s tickets=2 checked=2 jobs=0 written=%d not_checked=%d exit=0" % (t, 1 if live else 0, 0 if good else 1)
     if tick == "rework-tick":
-        return "rework-tick-run %s mode=dry tickets=2 jobs=0 not_checked=%d exit=0" % (t, 0 if good else 1)
+        return "rework-tick-run %s mode=%s tickets=2 jobs=0 not_checked=%d exit=0" % (t, "apply" if live else "dry", 0 if good else 1)
     if tick == "ready-tick":
         return "ready-tick-run %s mode=%s rc=%d ready_fix_tick moved=0" % (t, "apply" if live else "dry", 0 if good else 2)
     if tick == "pickup-tick":
@@ -138,7 +138,7 @@ class Clean(Base):
         self.assertEqual((m.group(2), m.group(3)), ("4", "4"))
         # a live run or a run line the tool cannot read is not clean
         m = self.one("pickup-tick", [run_line("pickup-tick", 5), "pickup-tick-run garbage"])
-        self.assertEqual((m.group(2), m.group(3), m.group(5)), ("2", "0", "none"))
+        self.assertEqual((m.group(2), m.group(3), m.group(5)), ("2", "0", "2026-12-03 05:00"))   # last_run is the newest run line with a readable time
 
     def test_busy_is_no_run_and_stopped_breaks_the_streak(self):
         busy = {"queue-tick": "queue-tick-run busy: another run holds the lock, nothing done",
@@ -238,14 +238,17 @@ class Switch(Base):
             for n in dn + fn:
                 p = os.path.join(dp, n)
                 st = os.lstat(p)
-                h = hashlib.sha256(open(p, "rb").read()).hexdigest() if os.path.isfile(p) and not os.path.islink(p) else ""
+                h = ""
+                if os.path.isfile(p) and not os.path.islink(p):
+                    with open(p, "rb") as f:
+                        h = hashlib.sha256(f.read()).hexdigest()
                 res[p] = (st.st_mtime_ns, st.st_mode, h)
         return res
 
 
 class Beat(Base):
-    def beats(self, rows, raw=None):
-        p = os.path.join(self.sd, "beats.jsonl")
+    def beats(self, rows, raw=None, name="beats.jsonl"):
+        p = os.path.join(self.sd, name)
         with open(p, "wb") as f:
             f.write(raw if raw is not None else "".join(json.dumps(r) + "\n" for r in rows).encode())
         return p
@@ -257,7 +260,7 @@ class Beat(Base):
         return self.line_of(out, tick).group(6)
 
     def test_beat_states(self):
-        p = self.beats([{"job": "queue_tick", "ts": NOW - 600, "result": "ok"}, {"job": "queue_tick", "ts": NOW - 7200, "result": "fail"}, {"job": "cut_run", "ts": NOW - 60, "result": "fail"}])
+        p = self.beats(name="good.jsonl", rows=[{"job": "queue_tick", "ts": NOW - 600, "result": "ok"}, {"job": "queue_tick", "ts": NOW - 7200, "result": "fail"}, {"job": "cut_run", "ts": NOW - 60, "result": "fail"}])
         self.assertEqual(self.beat_of("--beats", p), "ok(10m)")
         self.assertEqual(self.beat_of("--beats", p, tick="cut"), "fail(1m)")
         self.assertEqual(self.beat_of("--beats", p, tick="sweep-tick"), "none")
@@ -422,6 +425,12 @@ class Hostile(Base):
             with mock.patch("os.open", side_effect=exc):
                 with self.assertRaises(exc):
                     self.go("--tick", "queue-tick")
+        good = os.path.join(self.sd, "good.jsonl")
+        Path(good).write_text(json.dumps({"job": "queue_tick", "ts": NOW - 60, "result": "ok"}) + "\n")
+        for exc in (KeyboardInterrupt, SystemExit):
+            with mock.patch("bifrost.heartbeat.last", side_effect=exc):
+                with self.assertRaises(exc):
+                    self.go("--tick", "queue-tick", "--beats", good)
 
 
 class Pure(Base):
