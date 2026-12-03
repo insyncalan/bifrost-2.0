@@ -1,12 +1,11 @@
 """Row 1878 step 6b, second hostile read: (D1) tools/pickup_queue.py --plan-write must say so and exit 2 when it does not write the plan;
 (D3) the guard treats every key that Python int() reads as a number ('1_0', '+1', ...) as an ITEMS row. Doubles only: no NATS, no live bucket.
-D3 builds the guard from tower-ref with its AP8 block taken out and tower-patch/ledger_guard_refuse_old_numbers.patch applied (tower-ref mirrors the patch and is changed in its own step)."""
+D3 builds the guard with guard_numbering2 (tower-ref + the two tower-patch patches on a temp copy)."""
 import asyncio
 import importlib.util
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,11 +13,10 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-sys.path.insert(0, os.path.join(ROOT, "tower-ref"))
+sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 import pickup_queue  # noqa: E402
-
-PATCH = os.path.join(ROOT, "tower-patch", "ledger_guard_refuse_old_numbers.patch")
+import guard_numbering2  # noqa: E402
 
 
 class PlanSkipped(unittest.TestCase):
@@ -65,18 +63,10 @@ class Bucket:
 
 
 def load_patched_guard():
-    tmp = tempfile.mkdtemp()
-    src = open(os.path.join(ROOT, "tower-ref", "ledger_guard.py")).read().split("\n")
-    i = next(n for n, ln in enumerate(src) if "(row 1878 step 6b, AP8)" in ln and ln.lstrip().startswith("if key."))
-    j = next(n for n in range(i, len(src)) if src[n].lstrip().startswith("if not (_new2 or _back)"))
-    f = os.path.join(tmp, "ledger_guard.py")
-    with open(f, "w") as fh:
-        fh.write("\n".join(src[:i] + src[j + 1:]))
-    subprocess.run(["patch", "-s", f, PATCH], check=True)
+    f = os.path.join(guard_numbering2.patched_ref_dir(), "ledger_guard.py")
     sp = importlib.util.spec_from_file_location("lg_regress2", f)
     m = importlib.util.module_from_spec(sp)
     sp.loader.exec_module(m)
-    shutil.rmtree(tmp, ignore_errors=True)
     return m
 
 
