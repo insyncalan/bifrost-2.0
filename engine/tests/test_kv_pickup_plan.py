@@ -159,7 +159,7 @@ class QueueTop(unittest.TestCase):
     def test_out_of_range_stage_says_not_in_the_stage_rules(self):
         s, _p, why = kp.row_stage({"stage": 99, "stage_numbering": 2})
         self.assertIsNone(s)
-        self.assertIn("is not in 0..6 under stage_numbering 2", why)
+        self.assertEqual(why, "not checked: KV stage 99 is not in 0..6 under stage_numbering 2")      # row 1878 step 6b: the exact new text
 
 
 if __name__ == "__main__":
