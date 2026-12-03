@@ -10,7 +10,7 @@ import os
 import sqlite3
 import sys
 
-from . import db, kv_ledger, ledger
+from . import regfile, db, kv_ledger, ledger
 
 
 def _envelope(row, ts):
@@ -148,8 +148,7 @@ def main(argv=None):
         if kvl is None:
             return 2
         try:
-            with open(n.rows) as f:
-                rows = json.load(f)
+            rows = json.loads(regfile.read_regular_text(n.rows))
         except (OSError, ValueError) as e:
             kvl.close()
             print(json.dumps({"applied": False, "problems": [f"rows file: {type(e).__name__}"]}))
@@ -168,17 +167,18 @@ def main(argv=None):
     if n.add and not n.db:
         sys.exit("--add needs --db")
     try:
-        with open(n.rows) as f:
-            rows = json.load(f)
+        rows = json.loads(regfile.read_regular_text(n.rows))
     except (OSError, ValueError) as e:
         print(json.dumps({"applied": False, "problems": [f"rows file: {type(e).__name__}"]}))
         return 2
     exists = bool(n.db) and os.path.exists(n.db)
     try:
+        if exists:
+            regfile.check_regular(n.db)      # open once: a FIFO, a symlink, a folder is refused before sqlite opens it
         look = _read_only(n.db) if exists else db.migrate(db.connect())
         problems = check(look, rows, n.expect, n.add)
         look.close()
-    except sqlite3.Error as e:
+    except (sqlite3.Error, OSError, ValueError) as e:
         problems = [f"ledger: {e}"]
     if problems:
         print(json.dumps({"applied": False, "problems": problems}))

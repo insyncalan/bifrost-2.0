@@ -25,7 +25,7 @@ import tempfile
 from collections import deque
 from pathlib import Path
 
-from . import db, kv_ledger, ledger, ready
+from . import regfile, db, kv_ledger, ledger, ready
 from .decide import EngineError
 
 BACK_EVENTS = ("PR_REVERTED", "QA_FAILED", "BUILD_STOPPED", "BODY_CHANGED")
@@ -158,6 +158,7 @@ def _replay(con, ticket, steps, ts, done_check=None, body=None, skip_lint=False)
 
 def _copy_open(path, d):
     copy = os.path.join(d, "copy.db")
+    regfile.check_regular(path)      # open once: a FIFO swapped in after the isfile check is refused, never opened blocking
     shutil.copyfile(path, copy)
     return db.migrate(db.connect(copy))
 
@@ -314,8 +315,7 @@ def main(argv=None):
     bodies = None
     if a.bodies:
         try:
-            with open(a.bodies, encoding="utf-8") as f:
-                bodies = json.load(f)
+            bodies = json.loads(regfile.read_regular_text(a.bodies))
             if not isinstance(bodies, dict):
                 raise ValueError("the bodies file is not a JSON object {ticket: body}")
         except (OSError, ValueError) as e:
