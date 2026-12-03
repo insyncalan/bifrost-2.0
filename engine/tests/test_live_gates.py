@@ -164,7 +164,7 @@ class ReadGate(unittest.TestCase):
 class ReadRecord(unittest.TestCase):
     """the row's read_record (read_record_write.py) and the comments are both used only on the exact head; the newest by time wins."""
     def rec(self, **kw):
-        return dict(dict(sha8="aaaaaaaa", verdict="APPROVE", by="Reader", commenter="dume", at=100), **kw)
+        return dict(dict(sha8="aaaaaaaa", head=HEAD, verdict="APPROVE", by="Reader", commenter="dume", at=100), **kw)
 
     def rg(self, rr, reads=(), **kw):
         o = lg.open_gates(row(read_record=rr, **kw), facts(reads=list(reads)), NOW)
@@ -278,7 +278,7 @@ class Retraction(unittest.TestCase):
         self.assertEqual(self.rg([self.appr(self.T1), self.retr("2099-01-01T00:00:00Z")])[0], "pass")
 
     def test_a_retraction_cancels_a_record_approve_of_the_same_reader(self):
-        rr = dict(sha8="aaaaaaaa", verdict="APPROVE", by="Reader", commenter="dume", at=1577836800)
+        rr = dict(sha8="aaaaaaaa", head=HEAD, verdict="APPROVE", by="Reader", commenter="dume", at=1577836800)
         self.assertEqual(self.rg([self.retr(self.T1)], read_record=rr)[0], NC)
         self.assertEqual(self.rg([self.retr(self.T1, who="Other")], read_record=rr)[0], "pass")
 
@@ -315,7 +315,7 @@ class FutureChecks(unittest.TestCase):
 
 class RecordTime(unittest.TestCase):
     def rec(self, **kw):
-        return dict(dict(sha8="aaaaaaaa", verdict="APPROVE", by="Reader", commenter="dume", at=100), **kw)
+        return dict(dict(sha8="aaaaaaaa", head=HEAD, verdict="APPROVE", by="Reader", commenter="dume", at=100), **kw)
 
     def test_a_record_on_the_head_with_an_unreadable_at_is_not_used_alone_not_checked(self):
         for at in ("junk", None, "", [], True):

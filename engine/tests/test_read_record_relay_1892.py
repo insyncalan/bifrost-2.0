@@ -86,10 +86,10 @@ class Gate(unittest.TestCase):
 
     def test_stored_record_by_a_relay_login_does_not_count(self):
         for by in ("dume", "insyncalan", "DUME", "\uff44\uff55\uff4d\uff45", "du\u200bme"):
-            v, why = self.read(dict(sha8=H8, verdict="APPROVE", by=by, commenter=by, at=100))
+            v, why = self.read(dict(sha8=H8, head="a" * 40, verdict="APPROVE", by=by, commenter=by, at=100))
             self.assertEqual(v, "not checked", by)
             self.assertEqual(why, "not checked: read_record by %s (a relay login) does not count" % by, by)
-        v, _ = self.read(dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="dume", at=100))
+        v, _ = self.read(dict(sha8=H8, head="a" * 40, verdict="APPROVE", by="Reader", commenter="dume", at=100))
         self.assertEqual(v, "pass")
 
     BOTS = ("dume[bot]", "insyncalan[bot]", "Dume[BOT]", "\uff44\uff55\uff4d\uff45[bot]", "du\u200bme[b\u200bot]", "\uff24\uff55\uff4d\uff45\uff3b\uff22\uff2f\uff34\uff3d")
@@ -97,15 +97,15 @@ class Gate(unittest.TestCase):
     def test_stored_record_by_a_bot_suffixed_relay_login_does_not_count(self):
         for by in self.BOTS:
             for com in (by, "Reader"):
-                v, why = self.read(dict(sha8=H8, verdict="APPROVE", by=by, commenter=com, at=100))
+                v, why = self.read(dict(sha8=H8, head="a" * 40, verdict="APPROVE", by=by, commenter=com, at=100))
                 self.assertEqual(v, "not checked", by)
                 self.assertEqual(why, "not checked: read_record by %s (a relay login) does not count" % by, by)
 
     def test_stored_record_by_a_name_that_is_not_a_plain_login_does_not_count(self):
         for by in ("Reader[bot]", "Re ader", "R\u00e9ader"):
-            v, why = self.read(dict(sha8=H8, verdict="APPROVE", by=by, commenter="Reader", at=100))
+            v, why = self.read(dict(sha8=H8, head="a" * 40, verdict="APPROVE", by=by, commenter="Reader", at=100))
             self.assertEqual((v, why), ("not checked", "not checked: read_record by %s is not a plain login: does not count" % by))
-        v, why = self.read(dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="x[bot]", at=100))
+        v, why = self.read(dict(sha8=H8, head="a" * 40, verdict="APPROVE", by="Reader", commenter="x[bot]", at=100))
         self.assertEqual(v, "not checked")
 
     def test_a_changes_record_by_a_relay_or_bot_login_still_blocks(self):

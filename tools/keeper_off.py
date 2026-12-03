@@ -466,10 +466,15 @@ def _exit_of(statuses):
 _NAME_RUN = re.compile(r"[A-Za-z0-9_.-]+", re.I)
 _SECRET_WORD = re.compile(r"token|key|secret|password", re.I)
 _SECRET_VALUE = re.compile(r"""\"[^\"]*\"|'[^']*'|[^\s'\"]+""")
+_HSPACE = re.compile(r"[ \t]*")
+_AUTH_VALUE = re.compile(r"(?:Bearer|Basic)[ \t]+(?=[^\s'\"])", re.I)
+_AUTH_TOKEN = re.compile(r"[^\s'\"]+")
 
 
 def redact(text):
     """Value of a NAME=value token replaced by <redacted> when NAME holds token, key, secret or password (any case); the rest is verbatim.
+    Also redacted: `NAME: value` (colon, then spaces or tabs), `NAME = value` (spaces or tabs around the `=`, value may be quoted), and
+    `Authorization: Bearer <token>` or `Basic <b64>` (the whole token up to a space or a quote).
     One left-to-right pass, linear in the text: no pattern has a quantifier next to another one that can match the same characters."""
     if not isinstance(text, str):
         return text
@@ -478,12 +483,22 @@ def redact(text):
         run = _NAME_RUN.search(text, pos)
         if run is None:
             break
-        end = run.end()
-        value = _SECRET_VALUE.match(text, end + 1) if end < n and text[end] == "=" and _SECRET_WORD.search(run.group()) else None
+        end, name = run.end(), run.group()
+        value = None
+        auth, word = name.lower().endswith("authorization"), _SECRET_WORD.search(name)
+        if end < n and (auth or word):
+            q = _HSPACE.match(text, end).end()
+            if q < n and text[q] in "=:":
+                r = _HSPACE.match(text, q + 1).end()
+                scheme = _AUTH_VALUE.match(text, r) if auth and text[q] == ":" else None
+                if scheme:
+                    start, value = scheme.end(), _AUTH_TOKEN.match(text, scheme.end())
+                elif word and (text[q] == "=" or r > q + 1):
+                    start, value = r, _SECRET_VALUE.match(text, r)
         if value is None:
             pos = end
             continue
-        out.append(text[done:end + 1])
+        out.append(text[done:start])
         out.append("<redacted>")
         pos = done = value.end()
     out.append(text[done:])
