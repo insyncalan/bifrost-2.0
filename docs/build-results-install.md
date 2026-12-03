@@ -1,0 +1,53 @@
+# Build results: install and operate
+
+`tools/build_results.py` makes `STATE/build-results.json`, the file `tools/build_progress_tick.py --results` reads. It is read only: it never runs a test or any code of a PR. It reads the tickets at stage 2 from the KV (tower python), the stage clock events, the ticket bodies and the `junit.xml` of each ticket's QA run folder. Dry is the default; `--write` is typed by a person, never put in the cron line.
+
+## What one run does
+
+For each ticket at stage 2 it makes one entry, or leaves the ticket out with `NOT CHECKED`:
+
+1. `hour` and `since` come from the latest stage 2 clock event (`engine/rules/sweep.json` clocks "2": `BUILD_ENTRY_CHECKED`, `QA_FAILED`) in `sweep-events.json`.
+2. `named` is the list of ids of the `DoD-` lines of the ticket body in `bodies.json` (`exit_facts._named`).
+3. `results` is `pass`, `fail` or `missing` for each named test, read from `RUNS/<pr>-<head8>/junit.xml`. The root `<testsuites>` must carry the ticket's head and PR (`head`, `ref`), else the ticket is left out.
+4. `history` is the counts logged at earlier hours of the same window; a new `since` (a QA fail or a new entry) starts a new window.
+
+It prints one `NOT CHECKED: ticket <t>: <why>` line per ticket left out, then:
+
+    build_results tickets=<n> entries=<n> not_checked=<n> written=<path or ->
+
+A ticket with no `junit.xml` yet, an unreadable or hostile file, or a file of another head is `NOT CHECKED`, never `missing` and never a pass. A run that makes 0 entries never replaces a good `build-results.json`.
+
+## The state folder
+
+| File | What | Made by |
+| --- | --- | --- |
+| `STATE/sweep-events.json` | `[{"ticket", "event", "ts"}]`, the clock events | another row (not checked here) |
+| `STATE/bodies.json` | `{ticket: body text}`, the same input as `tools/exit_facts.py --bodies` | another row (not checked here) |
+| `STATE/build-history.json` | `{ticket: {"since": int, "by_hour": {"<h>": count}}}` | this tool, with `--write` |
+| `STATE/build-results.json` | the entries below | this tool, with `--write` |
+| `STATE/build-results.cron.lock`, `LOGS/build-results.out` | the lock and the log of the cron line | cron |
+| `RUNS/<pr>-<head8>/junit.xml` | junit of the named tests, in the QA run folder | `tools/qa_server/qa_run.sh` (row N3c) |
+
+`RUNS` is `--runs` (default `/home/creaite/bifrost2/qa-runs/facts`). Whether this tool runs on the QA Server or reads that folder over a mount from the tower is the installer's choice; both work, the tool only reads the path.
+
+## The entry
+
+    {"<ticket>": {"named": ["tests/<file>.py::<name>", ...], "results": {"<test>": "pass"|"fail"|"missing"}, "hour": <int>, "since": <int>, "history": [<int>, ...]}}
+
+`build_progress_tick.py` reads `named`, `results`, `hour` and `history`; `since` is for people. The current hour's count is never in `history`.
+
+## Install (by hand; the tool installs nothing)
+
+Run `mkdir -p LOGS` once by hand, then print the line with `python3 tools/build_results.py --print-cron --state-dir STATE [--python P] [--checkout D] [--logs-dir D] [--runs D]` and put it in the crontab (minute 2 so it runs after the caller line and its file is at most 5 minutes old):
+
+    2-57/5 * * * * flock -n STATE/build-results.cron.lock timeout -k 10 120 PYTHON CHECKOUT/tools/build_results.py --events STATE/sweep-events.json --bodies STATE/bodies.json --runs RUNS --history STATE/build-history.json --out STATE/build-results.json >> LOGS/build-results.out 2>&1
+
+The printed line does not carry `--write`; a person adds it when the first dry run reads right. The job is watched by the heartbeat key `build_results` (every 5 minutes).
+
+## Exit codes
+
+0 = every entry made (or no ticket at stage 2). 2 = anything `NOT CHECKED`, a bad argument, an unreadable events, bodies, history or KV, or `REFUSED: <path> exists and is not a regular file` (an `--out` or `--history` that is a folder, FIFO or symlink, dry or not). Never a traceback: a crash is `NOT CHECKED: build_results crashed (<Class>), nothing more done`.
+
+## NOT CHECKED
+
+Not run against the live KV, GitHub, Dum-E or the tower crontab. Not checked here: who makes `sweep-events.json` and `bodies.json`, whether the tool runs on the QA Server or over a mount, and a real `junit.xml` of a live run (the shapes `test_x.Class`, `engine.tests.test_x.Class` and `tests.test_x` are pinned on fixtures; the first is what `qa_junit.py` writes).
