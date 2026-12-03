@@ -23,7 +23,7 @@ AT = 1700000000
 
 
 def rec(sha8=HEAD[:8], verdict="APPROVE", by="reader-b", commenter=None, at=AT):
-    return {"sha8": sha8, "verdict": verdict, "by": by, "commenter": by if commenter is None else commenter, "at": at}
+    return {"sha8": sha8, "head": {HEAD[:8]: HEAD, NEW[:8]: NEW}.get(sha8, sha8 + "e" * 32), "verdict": verdict, "by": by, "commenter": by if commenter is None else commenter, "at": at}
 
 
 def row(pr=7, stage=4, **kw):
@@ -105,7 +105,7 @@ class Candidates(unittest.TestCase):
 
 class Reads(unittest.TestCase):
     def test_read_record_becomes_one_read_and_no_record_gives_none(self):
-        self.assertEqual(qt.reads_of(row()), ([{"sha8": HEAD[:8], "verdict": "APPROVE", "reader": "reader-b", "id": "rr:%s:%d" % (HEAD[:8], AT), "ts": AT}], None))
+        self.assertEqual(qt.reads_of(row()), ([{"sha8": HEAD[:8], "head": HEAD, "verdict": "APPROVE", "reader": "reader-b", "id": "rr:%s:%d" % (HEAD[:8], AT), "ts": AT}], None))
         self.assertEqual(qt.reads_of({"stage": 4, "stage_numbering": 2}), ([], None))
 
     def test_a_partial_record_is_not_checked_and_a_bad_one_is_refused(self):

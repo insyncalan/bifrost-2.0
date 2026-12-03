@@ -20,6 +20,10 @@ def row(**kw):
     return dict(dict(row=1, stage=4, pr=12, owner="Owner-x", gh_state=dict(head_sha=HEAD)), **kw)
 
 
+def rec(**kw):
+    return dict(dict(sha8=H8, head=HEAD, verdict="APPROVE", by="Reader", commenter="Reader", at=100), **kw)      # row 2049: the stored record carries the full head beside sha8
+
+
 def rd(**kw):
     return dict(dict(pr=12, sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100, pr_author="Builder"), **kw)
 
@@ -95,7 +99,7 @@ class Norm(unittest.TestCase):
 class Patch(unittest.TestCase):
     def test_accepts_and_stores_the_five_fields(self):      # CHANGED by design (was test_accepts_and_stores_the_four_fields {sha8, verdict, by, at}): the record also stores `commenter`, the poster of the READ comment, which the gate compares with `by`
         new, notes = r.read_record_patch(row(), rd())
-        self.assertEqual((new, notes), (dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100), []))
+        self.assertEqual((new, notes), (rec(), []))
 
     def test_commenter_missing_is_not_checked_and_never_defaults_to_by(self):
         for c in (None, "", "  ", 5, ["Reader"]):
@@ -114,7 +118,7 @@ class Patch(unittest.TestCase):
     def test_an_old_four_field_record_is_rewritten_with_the_commenter(self):
         old = dict(sha8=H8, verdict="APPROVE", by="Reader", at=100)
         new, notes = r.read_record_patch(row(read_record=old), rd())
-        self.assertEqual(new, dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100))
+        self.assertEqual(new, rec())
 
     def test_changes_verdict_accepted(self):
         self.assertEqual(r.read_record_patch(row(), rd(verdict="CHANGES"))[0]["verdict"], "CHANGES")
@@ -204,7 +208,7 @@ class Patch(unittest.TestCase):
         self.assertEqual(r.read_record_patch(row(read_record=old), rd(at=100))[0]["verdict"], "APPROVE")
 
     def test_identical_record_is_no_change(self):
-        new, notes = r.read_record_patch(row(read_record=dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100)), rd())
+        new, notes = r.read_record_patch(row(read_record=rec()), rd())
         self.assertIsNone(new)
         self.assertTrue(notes)
 
@@ -332,7 +336,7 @@ class Helper(unittest.TestCase):
         b, key, new, kw = k.guard.write.calls[0]
         self.assertEqual((b, key), ("BUCKET", "1"))
         self.assertEqual((kw["last"], kw["mode"], kw["by"], kw["cmd"], kw["reason"], kw["log_path"], kw["old"]), (7, "update", "read-record-write", "read-record-write", "why", "LOG", base))
-        self.assertEqual(new["read_record"], dict(sha8=H8, verdict="APPROVE", by="Reader", commenter="Reader", at=100))
+        self.assertEqual(new["read_record"], rec())
         self.assertEqual({a: v for a, v in new.items() if a != "read_record"}, base)
         self.assertEqual(new["stage"], 4)
         self.assertEqual((res["applied"], res["rev"]), (True, 42))

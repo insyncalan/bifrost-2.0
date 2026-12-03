@@ -116,7 +116,9 @@ class RecordHead(unittest.TestCase):
 
         def go(record_head, live_head):
             rr = T.rec()
-            if record_head is not None:
+            if record_head is None:
+                rr.pop("head", None)
+            else:
                 rr["head"] = record_head
             f = T.Fake(heads={7: live_head})
             rep = qt.run({"1": T.row(read_record=rr)}, f, check_name="engine", live=True)
