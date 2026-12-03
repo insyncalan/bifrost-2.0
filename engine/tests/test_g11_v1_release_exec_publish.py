@@ -26,7 +26,7 @@ class Reader:
         self.rows, self.calls = list(rows), []
     def __call__(self, op, target, payload):
         self.calls.append(op)
-        return {"releases": self.rows, "count": len(self.rows)}
+        return {"releases": self.rows, "count": len(self.rows), "complete": True}
 
 
 class Assets:
