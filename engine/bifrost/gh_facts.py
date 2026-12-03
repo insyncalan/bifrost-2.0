@@ -165,6 +165,8 @@ def _reads(d, pr):
         if p is None and read_record.tolerant_changes(body) is not None:
             tc = read_record.tolerant_changes(body)
             p = {"pr": tc[0]}      # a tolerant CHANGES line (7 to 40 hex or bold head) is kept too: it labels the PR (row 1893 AP3)
+        if p is None and read_record.headless_nonascii_changes(body) is not None:
+            p = {"pr": read_record.headless_nonascii_changes(body)}      # kept, not blocking: the read tick reports it NOT CHECKED (row 2084)
         if p is not None and p["pr"] == str(pr):
             out.append(c)
     return out

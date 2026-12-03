@@ -33,7 +33,7 @@ def read_pr(repo, n, by, runner=None):
             and isinstance(x.get("title"), str) and isinstance(x.get("head_sha"), str) and re.fullmatch(r"[0-9a-f]{40}", x["head_sha"])
             and type(x.get("body_len")) is int and isinstance(x.get("body_head"), str)
             and x.get("state") in ("open", "closed") and type(x.get("merged")) is bool and "merged_at" in x
-            and ((x["state"] == "closed" and isinstance(m, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", m)) if x["merged"] else m is None)): raise unknown
+            and ((x["state"] == "closed" and isinstance(m, str) and re.fullmatch(r"[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z", m)) if x["merged"] else m is None)): raise unknown
     rc, doc, last = _call(["body", key], runner)
     if rc != 0 or not doc: raise NotRead("%s: the stored body was not read, NOT CHECKED (exit %s: %s)" % (what, rc, last))
     body = doc.get("body")

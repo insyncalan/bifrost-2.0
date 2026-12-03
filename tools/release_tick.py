@@ -27,6 +27,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 
@@ -37,6 +38,8 @@ from bifrost import db, feed, kv_ledger, ledger, release_trigger  # noqa: E402
 from bifrost.collector import Collector  # noqa: E402
 from bifrost import release_cut_tick, release_driver  # noqa: E402
 from release import in_tag  # noqa: E402
+sys.path.insert(0, HERE)
+import exit_tick  # noqa: E402      # the one open_regular + _load: a FIFO input file is refused, never opened
 
 
 def not_wired(item):
@@ -124,8 +127,7 @@ def kv_cut_tickets(rows):
 def read_cut(path):
     """-> (cut dict or None, NOT CHECKED line or None). The file is the caller's: json {tag, ubuntu, macos, published, skipped}."""
     try:
-        with open(path) as f:
-            c = json.load(f)
+        c = exit_tick._load(path)
     except (OSError, ValueError):
         return None, "NOT CHECKED: the --cut file is not readable"
     skipped = isinstance(c, dict) and c.get("skipped") is True
@@ -448,10 +450,30 @@ def drive_live(c, tickets, checked, done, decided, write):
     return release_driver.drive_release(tickets, cut, checked, live=True, write=write, done=done, skipped=got["state"] == "skip", decided=decided)
 
 
+class NotRegular(OSError):
+    """A temp path that is not a plain file (a FIFO, a symlink, a folder): never opened."""
+
+
+def open_tmp(tmp):
+    """The temp file for a state write: a stale REGULAR one is removed, anything else is refused; O_EXCL never blocks on a FIFO. Mode 0o666 (umask applies) as open(tmp, "w") gave."""
+    try:
+        if stat.S_ISREG(os.lstat(tmp).st_mode):
+            os.unlink(tmp)
+        else:
+            raise NotRegular(os.path.basename(tmp))
+    except FileNotFoundError:
+        pass
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666)
+    except (FileExistsError, NotADirectoryError, IsADirectoryError) as err:
+        raise NotRegular(os.path.basename(tmp)) from err
+    return open(fd, "w")
+
+
 def save_state(path, done, moved, decided, owed=(), requests_sent=(), released_tags=None, tried=None, cuts=None, tsha=None):
     """The whole state file, written through a temp file and fsynced."""
     tmp = path + ".tmp"
-    with open(tmp, "w") as f:
+    with open_tmp(tmp) as f:
         json.dump({"tried": {t: sorted(v) for t, v in (tried or {}).items() if v}, "done": sorted(done), "moved": sorted(moved), "decided": sorted(decided), "owed": list(owed), "requests_sent": sorted(requests_sent), "released_tags": {t: sorted(v) for t, v in (released_tags or {}).items()}, "cuts": dict(cuts or {}), "tsha": {g: {t: v for t, v in d.items() if t in (tried or {}).get(g, ())} for g, d in (tsha or {}).items()}}, f)
         f.flush()
         os.fsync(f.fileno())
@@ -680,9 +702,11 @@ def main_kv(a, out, git):
         return main_kv_cut(a, out, git, done, decided, moved, owed, rsent, rtags, tried, cuts, tsha)
     if a.published:
         try:
-            with open(a.published) as f:
-                pub = json.load(f)
-        except (OSError, ValueError):
+            pub = exit_tick._load(a.published)
+        except (OSError, ValueError) as e:
+            if "is not a regular file" in str(e):
+                out("NOT CHECKED: %s" % e)
+                return 2
             pub = {}
     kvl = kv_ledger.cli_open("release-tick")
     if kvl is None:
@@ -785,7 +809,7 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
             done |= set(map(tuple, rep["done"]))
             moved = (moved | set(map(tuple, rep["moved"]))) - done
             tmp = a.state + ".tmp"
-            with open(tmp, "w") as f:
+            with open_tmp(tmp) as f:
                 json.dump({"done": sorted(done), "moved": sorted(moved)}, f)
             os.replace(tmp, a.state)
         if a.json:
@@ -794,6 +818,9 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
             out("not_checked: %s %s" % (n.get("ticket"), n.get("why")))
         out(line(rep, a.apply))
         return 1 if rep["not_checked"] or rep["failed"] else 0
+    except NotRegular as e:
+        out("NOT CHECKED: %s is not a regular file" % e)
+        return 2
     except Exception as e:      # noqa: BLE001  (a crash is not_checked, never "no change")
         out("release_tick not_checked (crash: %s)" % type(e).__name__)
         return 2

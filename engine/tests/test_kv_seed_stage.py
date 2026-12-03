@@ -16,7 +16,7 @@ ITEMS = seed_stage.load_items([item(1, "2 Build"), item(2, "5 Merged"), item(3, 
 
 
 def rows(extra=None):
-    r = {str(n): {"row": n, "stage": 0} for n in (1, 2, 3, 4, 5)}
+    r = {str(n): {"row": n, "stage": 0, "stage_numbering": 2} for n in (1, 2, 3, 4, 5)}
     r.update(extra or {})
     return r
 
@@ -26,7 +26,7 @@ class KvSeedStage(unittest.TestCase):
         code, out, todo = seed_stage.decide_kv(rows(), ITEMS)
         by = {m["ticket"]: m for m in out["moves"]}
         self.assertEqual((by["1"]["from"], by["1"]["to"], by["1"]["applied"]), (0, 2, False))
-        self.assertEqual(by["2"]["to"], 7)
+        self.assertEqual(by["2"]["to"], 5)
         self.assertFalse(out["applied"])
         self.assertTrue(all(not m["applied"] for m in out["moves"]))
 
@@ -43,7 +43,7 @@ class KvSeedStage(unittest.TestCase):
         by = {t: s for t, s, _ in todo}
         self.assertEqual((by["3"], by["4"]), (3, 4))      # step handed to KVLedger.move: engine 3 and 4 (KV 3 qa, KV 6 ready_to_merge)
         self.assertEqual({m["ticket"]: m["to"] for m in out["moves"]}["3"], 3)
-        self.assertEqual({m["ticket"]: m["to"] for m in out["moves"]}["4"], 6)
+        self.assertEqual({m["ticket"]: m["to"] for m in out["moves"]}["4"], 4)
         self.assertEqual(code, 1)      # ticket 6 has no KV row
         self.assertEqual(out["not_checked"], [("6", "ticket has no row in the KV")])
 
@@ -54,7 +54,7 @@ class KvSeedStage(unittest.TestCase):
         self.assertNotIn("6", [t for t, _, _ in todo])
 
     def test_a_ticket_not_at_backlog_is_refused_and_skip_old_merged_stay(self):
-        code, out, todo = seed_stage.decide_kv(rows({"1": {"row": 1, "stage": 2}}), ITEMS, skip=["2"], old_merged=["5"], apply=True)
+        code, out, todo = seed_stage.decide_kv(rows({"1": {"row": 1, "stage": 2, "stage_numbering": 2}}), ITEMS, skip=["2"], old_merged=["5"], apply=True)
         self.assertEqual([t for t, _ in out["not_at_backlog"]], ["1"])
         self.assertEqual(sorted(t for t, _, _ in todo), ["3", "4"])      # only 3 and 4 move (engine 3, 4 have a KV stage)
         self.assertIn(("2", "skipped by --skip: stays at Backlog"), out["kept"])
