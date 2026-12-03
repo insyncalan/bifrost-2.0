@@ -40,10 +40,16 @@ WAIT = 5400
 BAD = ("NOT CHECKED", "NO GREEN COMMIT", "NOT DONE", "REPORT ONLY")
 
 
+def _open_regular(path):
+    """open a text file only if it is a regular file (a FIFO would block the open forever; a symlink is refused): the repo helper exit_tick.open_regular. Raises OSError."""
+    import exit_tick
+    return open(exit_tick.open_regular(path, os.O_RDONLY))
+
+
 def read_line(path):
     """first non-empty line of a small control file, or None when the file is absent or empty"""
     try:
-        with open(path) as f:
+        with _open_regular(path) as f:
             for ln in f:
                 if ln.strip():
                     return ln.strip()
@@ -329,7 +335,7 @@ def retry_pending(state, slot_alert=None, out=print):
             continue
         path = os.path.join(state, name)
         try:
-            with open(path) as f:
+            with _open_regular(path) as f:
                 why = f.read()
         except OSError:
             continue
@@ -383,7 +389,7 @@ def check_slot(state, now, slot_alert=None, out=print, cut_file=None):
     slot = slot_of(now)
     cut_when = None
     try:
-        with open(cut_file or os.path.join(state, "cut.json")) as f:
+        with _open_regular(cut_file or os.path.join(state, "cut.json")) as f:
             cut_when = json.load(f).get("when")
     except (OSError, ValueError, AttributeError):
         pass
