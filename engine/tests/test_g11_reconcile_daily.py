@@ -185,5 +185,98 @@ class Cron(Base):
         self.assertEqual(os.listdir(self.d), [])
 
 
+class Hostile(Base):
+    """Hawkeye's findings on PR 859: every one is one NOT CHECKED line (or an escaped value), exit 2 or 1, never a traceback and never a clean pass."""
+
+    def no_traceback(self):
+        for ln in self.out:
+            self.assertNotIn("Traceback", ln)
+
+    def test_bad_github_facts_are_not_checked(self):
+        rows, brd = {"10": row(5)}, board(**{"10": "5 Merged"})
+        bad = [{"issue": "bogus"}, {}, {"issue": "open", "pr_state": "weird"}, {"issue": "open", "pr": "7"}, {"issue": "open", "pr": float("nan")},
+               {"issue": "open", "pr": True}, {"issue": "open", "owner": ["a"]}, {"issue": "open", "pr": 10 ** 400}, "text", 5]
+        for f in bad:
+            self.assertEqual(self.go(rows, brd, {"10": f}), 2, f)
+            self.assertTrue(any(ln.startswith("NOT CHECKED: ticket 10") for ln in self.out), (f, self.out))
+            self.assertNotIn("mismatches=0 not_checked=0", self.out[-2])
+            self.no_traceback()
+
+    def test_nan_in_facts_file_is_not_checked(self):
+        f = os.path.join(self.d, "f.json")
+        for body in ('{"10": {"issue": "open", "pr": NaN}}', '{"10": {"issue": "open", "pr": Infinity}}'):
+            with open(f, "w") as fh:
+                fh.write(body)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = rd.main(["--kv", "--github-json", f], kv_open=lambda by: FakeKV({"10": row(1)}), read_board=lambda now: board(**{"10": "1 Ready for Build"}), clock=lambda: NOW)
+            self.assertEqual(rc, 2)
+            self.assertIn("NOT CHECKED: the GitHub read failed", out.getvalue())
+
+    def test_fifo_and_directory_facts_files_are_not_opened(self):
+        fifo = os.path.join(self.d, "fifo")
+        os.mkfifo(fifo)
+        for path in (fifo, self.d):
+            for flag in ("--github-json", "--board-json"):
+                out = io.StringIO()
+                kw = {"read_board": lambda now: board(**{"10": "1 Ready for Build"})} if flag == "--github-json" else {"read_github": lambda t: {"10": gh("open")}}
+                with contextlib.redirect_stdout(out):
+                    rc = rd.main(["--kv", flag, path], kv_open=lambda by: FakeKV({"10": row(1)}), clock=lambda: NOW, **kw)
+                self.assertEqual(rc, 2, (flag, path))
+                self.assertIn("NOT CHECKED:", out.getvalue())
+                self.assertNotIn("Traceback", out.getvalue())
+
+    def test_bad_utf8_and_nested_json_are_not_checked(self):
+        f = os.path.join(self.d, "f.json")
+        for data in (b'{"10": "\xff\xfe"}', b"[" * 5000, b'{"10": {"issue": {"a": [[[]]]}}}'):
+            with open(f, "wb") as fh:
+                fh.write(data)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = rd.main(["--kv", "--github-json", f], kv_open=lambda by: FakeKV({"10": row(1)}), read_board=lambda now: board(**{"10": "1 Ready for Build"}), clock=lambda: NOW)
+            self.assertEqual(rc, 2)
+            self.assertIn("NOT CHECKED:", out.getvalue())
+            self.assertNotIn("Traceback", out.getvalue())
+
+    def test_raising_kv_is_one_not_checked_line(self):
+        class Boom(FakeKV):
+            def __init__(self, exc, which="rows"):
+                FakeKV.__init__(self, {})
+                self.exc, self.which = exc, which
+
+            def rows(self):
+                if self.which == "rows":
+                    raise self.exc
+                return {}
+
+            def failed_lines(self):
+                raise self.exc
+        for kv in (Boom(RuntimeError("x")), Boom(ValueError("y")), Boom(IndexError("z"), "failed"), FakeKV([["a"]])):
+            self.assertEqual(self.go({}, {}, {}, kv=kv), 2)
+            self.assertEqual([ln for ln in self.out if ln.startswith("NOT CHECKED")].__len__(), 1, self.out)
+            self.no_traceback()
+
+    def test_newline_in_a_value_cannot_forge_a_line(self):
+        rows = {"10": row(5, owner="a\nMISMATCH row 99 stage: x")}
+        rc = self.go(rows, board(**{"10": "5 Merged"}), {"10": gh("closed", None, None, "b\nNOT CHECKED: fake")})
+        self.assertEqual(rc, 1)
+        self.assertEqual([ln for ln in self.out if ln.startswith("MISMATCH row 99")], [])
+        self.assertEqual([ln for ln in self.out if ln.startswith("NOT CHECKED: fake")], [])
+        self.assertTrue(any("\\x0a" in ln for ln in self.out), self.out)
+
+    def test_long_numbers_are_capped(self):
+        rows = {"10": row(5, pr="9" * 400)}
+        self.go(rows, board(**{"10": "5 Merged"}), {"10": gh("closed", 7)})
+        for ln in self.out:
+            self.assertLess(len(ln), 200, ln[:80])
+        self.assertTrue(any("(400 chars)" in ln for ln in self.out), self.out)
+
+    def test_day_must_be_ascii_date(self):
+        for day in ("zzz", "2026-13-01", "2026-12-4", "\u0662\u0660\u0662\u0666-12-04", "2026-12-04\n"):
+            self.assertEqual(self.go({"10": row(1)}, board(**{"10": "1 Ready for Build"}), {"10": gh("open")}, "--day", day), 2, day)
+            self.assertEqual(self.out, ["REFUSED: --day must be ASCII YYYY-MM-DD"])
+        self.assertEqual(self.go({"10": row(1)}, board(**{"10": "1 Ready for Build"}), {"10": gh("open")}, "--day", "2026-12-04"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
