@@ -12,7 +12,7 @@ ONE json object, made by /plan (the research; this tool decides nothing about it
 
     {"<ticket>": {"depends_on": ["<ticket>", ...], "files_likely": ["<path>", ...]}}
 
-It never holds ledger rows. An entry with any other key (stage, p, title, owner, rank, ...) REFUSES the whole file (`REFUSED: plan file ...`, exit 2, nothing written). A path is text: it is never opened. `depends_on` and `files_likely` each hold at most 1000 entries; a longer list is a bad entry (`NOT CHECKED: ticket <t>: <why>`). A key that is not a ticket number is left out. A Stage 0 or 1 row with no entry, or a bad one (not a list, a dependency that is not a ticket number, a ticket that depends on itself, an empty path), is `NOT CHECKED: ticket <t>: <why>` and is not ranked.
+It never holds ledger rows. An entry with any other key (stage, p, title, owner, rank, ...) REFUSES the whole file (`REFUSED: plan file ...`, exit 2, nothing written). A path is text: it is never opened. A key that is not a ticket number is left out. A Stage 0 or 1 row with no entry, or a bad one (not a list, a dependency that is not a ticket number, a ticket that depends on itself, an empty path), is `NOT CHECKED: ticket <t>: <why>` and is not ranked.
 
 The plan file itself must be a readable regular file: a FIFO, a symlink, a folder or a missing file is `REFUSED: plan file <name> is not a readable regular file` (exit 2, nothing written, no hang).
 
@@ -31,7 +31,7 @@ Lowest p first (P0 first, no p last), then ticket number, but a ticket never ran
    `plan-tick <date time Dubai> mode=<dry|apply> rows=<n> planned=<n> written=<n> not_checked=<n>`
    and one run log line `{ts, mode, rc, summary}`.
 
-`rows` = readable rows at stage 0 and 1 (a row that is not a json object is counted and is NOT CHECKED); `planned` = rows given a rank. Rows at any other stage are left alone with no line (a row whose stage is not a number 0..8 is NOT CHECKED). Printed lines and the run log hold ticket numbers and plan fields only, never a ledger row. Exit 0 = clean, stopped or lock held; 2 = REFUSED or anything NOT CHECKED (never "no change"). A dry run that exits 2 is not a clean dry run. Other exit-2 paths: `REFUSED: --state-dir <path> is not a folder` (printed, no run log line, as there is no folder to log in); `NOT CHECKED: plan_tick did not run (lock file cannot be opened)` (`--apply` only, no run log line); a bad command line (argparse prints its usage to stderr, no run log line: an unknown flag, or a missing `--state-dir` or `--plan`). argparse also accepts an unambiguous abbreviation of a flag, so `--ap` runs as `--apply`.
+`rows` = readable rows at stage 0 and 1 (a row that is not a json object is counted and is NOT CHECKED); `planned` = rows given a rank. Rows at any other stage are left alone with no line (a row whose stage is not a number 0..8 is NOT CHECKED). Printed lines and the run log hold ticket numbers and plan fields only, never a ledger row. Exit 0 = clean, stopped or lock held; 2 = REFUSED or anything NOT CHECKED (never "no change"). A dry run that exits 2 is not a clean dry run.
 
 ## State folder and install
 
@@ -39,5 +39,5 @@ Lowest p first (P0 first, no p last), then ticket number, but a ticket never ran
 
 ## NOT CHECKED
 
-- A rank command in the guarded writer (Dum-E) is not built: the writes are proved against a fake guard only. Whether the tower guard accepts the new row fields is not checked (a refusal there is a NOT CHECKED line per ticket; the schema grant is a WO id).
-- the permission mode for running /plan. Not run against the live KV, Dum-E, wo.py or the tower crontab.
+- A rank command in the guarded writer (Dum-E) is not built: the writes are proved against a fake guard only. Whether the tower guard accepts the new row fields is not checked (a refusal there is a NOT CHECKED line per ticket; the schema grant is a Wanda WO id).
+- Jarvis's permission mode for running /plan. Not run against the live KV, Dum-E, wo.py or the tower crontab.
