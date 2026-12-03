@@ -31,14 +31,16 @@ def stage_of(state):
 
 
 def _with_role(env, writer):
-    """Row 2041 (BIF-02): -> (envelope with the role the WRITER allows, None) or (env, why). A one-role writer ignores the role the caller wrote; Dum-E must name one of its source roles."""
+    """Row 2041 (BIF-02): -> (envelope with the role the WRITER allows, None) or (env, why). A one-role writer fills a missing role and refuses a typed role that differs; Dum-E must name one of its source roles."""
     roles = WRITER_ROLES.get(writer) if isinstance(writer, str) else None
     if roles is None:
         return env, f"writer {writer!r} is not a known writer"
     if not isinstance(env, dict):
         return env, None
     if len(roles) == 1:
-        return dict(env, role=roles[0]), None
+        if env.get("role") is not None and env["role"] != roles[0]:
+            return env, f"role {env['role']!r} is not allowed for writer {writer}"      # a typed role that disagrees with the writer is a forgery
+        return dict(env, role=roles[0]), None      # a missing role is the writer's own
     if env.get("role") not in roles:
         return env, f"role {env.get('role')!r} is not a role the writer {writer} may carry"
     return env, None
