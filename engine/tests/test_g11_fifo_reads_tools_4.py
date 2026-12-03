@@ -44,6 +44,7 @@ def site_specs():
     return {
         "qa_tick --facts": ("cli", "qa_tick.py", "facts.json", lambda p, d: ["--kv", "--facts", p], "not checked: facts.json is not a regular file", ok_facts, lambda o, rc: o.startswith(KV) and rc == 2),
         "qa_tick --state": ("cli", "qa_tick.py", "state.json", lambda p, d: ["--kv", "--facts", d + "/okfacts.json", "--apply", "--state", p], "not checked: state file: state.json is not a regular file", '{"apply_done": []}', lambda o, rc: o.startswith(KV) and rc == 2),
+        "qa_tick json_load (--gh-facts files)": ("call", "qa_tick.py", "gh.json", lambda p, d: "\ntry:\n    print(repr(mod.json_load(P)))\nexcept (OSError, ValueError) as e:\n    print('NOT CHECKED: %s' % e)", "NOT CHECKED: gh.json is not a regular file", '{"a": 1}', lambda o, rc: o == "{'a': 1}\n"),
         "release_tick --cut": ("cli", "release_tick.py", "cut.json", lambda p, d: ["--kv", "--cut", p], "NOT CHECKED: the --cut file is not readable", "{}", lambda o, rc: o == "NOT CHECKED: the --cut file has no tag vN.N.N and is not skipped\n" and rc == 2),
         "release_tick --published": ("cli", "release_tick.py", "pub.json", lambda p, d: ["--kv", "--published", p], "NOT CHECKED: pub.json is not a regular file", "{}", lambda o, rc: o.startswith(KV) and rc == 2),
         "stop_hook_install --settings": ("cli", "stop_hook_install.py", "settings.json", lambda p, d: ["--settings", p, "--pre-ci", "x"], "not changed: settings.json is not a regular file", "{}", lambda o, rc: rc == 0 and '"Stop"' in o),
@@ -124,7 +125,7 @@ class Refuse(Base):
         self.check_refused("qa_tick --facts", rc, out, "a symlink to a regular file (stricter than before)")
 
     def test_over_8_mb_is_not_checked_without_a_traceback(self):
-        want = {"qa_tick --facts": "not checked: " + CAP, "qa_tick --state": "not checked: state file: " + CAP, "release_tick --cut": "NOT CHECKED: the --cut file is not readable",
+        want = {"qa_tick --facts": "not checked: " + CAP, "qa_tick --state": "not checked: state file: " + CAP, "release_tick --cut": "NOT CHECKED: the --cut file is not readable","qa_tick json_load (--gh-facts files)": "NOT CHECKED: "+CAP,
                 "stop_hook_install --settings": "not changed: " + CAP, "recheck _json": "None", "gh_facts_collect _read_at_of": "None", "queue_tick load_done": "NOT CHECKED: the done file cannot be read: ValueError"}
         for site in self.sites():
             with self.subTest(site):

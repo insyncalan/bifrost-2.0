@@ -73,7 +73,7 @@ def git_numstat(repo, base, head):
 
 
 def json_load(path):
-    return json.loads(Path(path).read_text())
+    return exit_tick._load(path)
 
 
 def git_merge_base(repo, head):
