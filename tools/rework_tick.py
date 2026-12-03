@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """G13 (forward row T22): the caller of rework_driver.drive_rework. It reads the tickets at 4R from the ledger and the rework facts of each from a json file (nothing is read from GitHub),
 builds each REWORK_SUBMITTED with rework.submit, and hands them to the driver. Only with --apply (live) is a PASS written to the ledger (feed.envelope -> ledger.submit, role Dum-E, source_id
-REWORK_SUBMITTED:<fixed head 8>), which moves the ticket 4R -> 4 (T22). With --apply the fail job (T21 keeps the ticket in 4R) and the MERGE_QUEUED request go to the ledger outbox (outbox_writer, one row per ticket and head; a queue request is written only after its submit was accepted); the outbox is a table of the sqlite ledger file and nothing is sent from here.
+REWORK_SUBMITTED:<fixed head 8>), which moves the ticket 4R -> 4 (T22). With --apply the fail job (T21 keeps the ticket in 4R) goes to the ledger outbox (outbox_writer, one row per ticket and head); a pass writes no outbox row: the `queue` label comes from tools/queue_tick.py, which reads the KV rows at stage 4. The outbox is a table of the sqlite ledger file and nothing is sent from here.
 A write that fails is NOT CHECKED and listed; the ticket is still 4R, so the next run takes it again. A ticket with no facts in the file is NOT CHECKED, never a pass.
 
   python3 tools/rework_tick.py --db ledger.sqlite --prs prs.json [--apply]     (no --apply: dry, nothing is written)
@@ -11,8 +11,8 @@ Open jobs: --db: an outbox row of kind REWORK_JOB for the ticket (idem key REWOR
   --kv: the row field rework_job {head, lead, opened_at, closed_at}; same rule as --db (one function): closed_at absent, None or "" = open; a non-empty string = closed; any other value (0, false, [], {}, a number) = that ticket NOT CHECKED. A rework_job that is not an object is NOT CHECKED too.
 --kv (instead of --db): the tickets at 4R are the KV rows with sub_state 'rework' (kv_ledger.engine_view gives engine 4), read once from the live KV (kv_ledger.cli_open('rework_tick')); the rework facts still come from --prs.
   A row with a `stopped` field or work == 'hold' is held (not chased); the KV holds no other work state. --kv with --db is REFUSED (exit 2).
-  --kv --apply --outbox FILE: a PASS is ONE guarded KVLedger.move 4R -> 4 (sub_state ready_to_merge), then the MERGE_QUEUED request row; a fail writes the job row only (the ticket stays 4R). The rows are the same as on --db (outbox_writer) and go to FILE,
-  an outbox-only sqlite file (an open REWORK_JOB row in FILE holds a ticket like the row field rework_job); nothing is sent. --apply without --outbox writes nothing, exit 2. A move that is refused or fails, or a queue row that fails after its move, is NOT CHECKED (exit 2): after a failed move the ticket is still 4R and taken again next run.
+  --kv --apply --outbox FILE: a PASS is ONE guarded KVLedger.move 4R -> 4 (sub_state ready_to_merge) and nothing else is written for it; a fail writes the job row only (the ticket stays 4R). The rows are the same as on --db (outbox_writer) and go to FILE,
+  an outbox-only sqlite file (an open REWORK_JOB row in FILE holds a ticket like the row field rework_job); nothing is sent. --apply without --outbox writes nothing, exit 2. A move that is refused or fails, is NOT CHECKED (exit 2): after a failed move the ticket is still 4R and taken again next run.
   A key whose read failed, a stage outside 0..8 and a (stage, sub_state) pair outside the rules are NOT CHECKED (exit 2).
 Exit: 0 done (or nothing to do), 1 the ledger refused a write, 2 not checked: the input or ledger could not be read, a ticket had no facts, or a write failed (taken again next run).
 Cron (every 10 minutes, dry until the shadow check is read): */10 * * * * cd <repo> && python3 tools/rework_tick.py --db <ledger.sqlite> --prs <prs.json> >> <rework_tick.log> 2>&1"""
@@ -30,6 +30,7 @@ from bifrost import controls as ctl_mod, db, feed, kv_ledger, ledger, notifier, 
 from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "rework_tick"
+# QUEUE_KIND: retired (row N8d). No tick path writes it and no tool reads it; outbox_writer still accepts a queue item. The label comes from queue_tick over the stage-4 KV rows.
 JOB_KIND, QUEUE_KIND = "REWORK_JOB", "MERGE_QUEUED_REQUEST"
 OPEN_JOBS_SOURCE = "ledger outbox rows of kind REWORK_JOB, open = payload closed_at empty or absent"
 OPEN_JOBS_SOURCE_KV = "KV row field rework_job {head, lead, opened_at, closed_at}, open = closed_at empty"
@@ -132,7 +133,7 @@ def _event(ev, now):
 
 
 def outbox_writer(con, now):
-    """-> write(item): the fail job and the MERGE_QUEUED request go to the ledger outbox, one row per ticket and head (INSERT OR IGNORE on the key, so a rerun adds nothing).
+    """-> write(item): an item goes to the ledger outbox, one row per ticket and head (INSERT OR IGNORE on the key, so a rerun adds nothing). The two tick paths pass a fail job only; a pass is not written here (the label comes from queue_tick).
     item: {ticket, job|None, queue|None, head}. A junk item raises ValueError, nothing is written. Only the live path calls it; the caller decides live."""
     def write(item):
         if not isinstance(item, dict):
@@ -171,11 +172,9 @@ def run(path, prs, apply=False, now=None, submit=None):
         if not item["queue"]:
             put(dict(item, head=ev["head_sha"]))                # a fail: the job row only, the ticket stays in 4R (T21); a rerun adds nothing (idem key)
             return
-        got = submit(con, _event(ev, now), now=now)             # submit first: a rejected or failed submit leaves no queue request behind
+        got = submit(con, _event(ev, now), now=now)             # a pass: the submit only; no outbox row (queue_tick labels from the stage-4 row)
         if got["status"] == "rejected":
             refused.append({"ticket": item["ticket"], "reason": got.get("reason")})
-            return
-        put(dict(item, head=ev["head_sha"]))
 
     if apply:
         con = db.migrate(db.connect(path))
@@ -236,7 +235,7 @@ def outbox_jobs(path, apply, tickets):
 
 
 def run_kv(kvl, prs, now=None, apply=False, outbox=None, controls=None):
-    """I/O wrapper: the one read is kvl.rows(). Dry (the default) writes nothing anywhere. apply (exactly True, with outbox): a PASS is one kvl.move 4R -> 4, then its queue row; a fail is its job row only."""
+    """I/O wrapper: the one read is kvl.rows(). Dry (the default) writes nothing anywhere. apply (exactly True, with outbox): a PASS is one kvl.move 4R -> 4 and nothing else; a fail is its job row only."""
     now = int(time.time()) if now is None else now
     apply = apply is True and bool(outbox)
     refuse_flag(prs)
@@ -266,11 +265,7 @@ def run_kv(kvl, prs, now=None, apply=False, outbox=None, controls=None):
             return
         got = kvl.move(t, "4", cmd=MOVE_CMD, reason="rework facts pass, head %s" % head[:8], apply=True, sub_state="ready_to_merge")
         if not got["applied"]:
-            raise kv_ledger.NotChecked("the move 4R -> 4 wrote nothing")   # no move, no queue row
-        try:
-            put(dict(item, head=head))
-        except Exception as e:                                          # the move is done: the ticket is no longer at 4R
-            raise RuntimeError("the move 4R -> 4 was written but the queue row failed (%s)" % type(e).__name__)
+            raise kv_ledger.NotChecked("the move 4R -> 4 wrote nothing")   # the ticket is still 4R; a pass writes no outbox row (queue_tick labels from the stage-4 row)
 
     try:
         rep = _drive(tickets, rework_of, opened, bad, live=apply, write=write if apply else None)

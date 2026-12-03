@@ -8,7 +8,7 @@ MIGRATIONS = ROOT / "migrations"
 
 
 def connect(path=":memory:"):
-    con = sqlite3.connect(path, isolation_level=None)      # explicit transactions below
+    con = sqlite3.connect(path, isolation_level=None, uri=False)      # explicit transactions below
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     return con
