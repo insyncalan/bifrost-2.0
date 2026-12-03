@@ -139,20 +139,22 @@ class Kv(unittest.TestCase):
         rep = json.loads(out)
         self.assertEqual((rc, kv.r["1"], self.outbox(), len(kv.calls)), (2, OLD_NUM, [], 1))
         self.assertTrue(rep["not_checked"] and all(x["why"].startswith("NOT CHECKED:") and x["ticket"] == "1" for x in rep["not_checked"]))
-        # the move works, the queue row fails after it: NOT CHECKED naming the ticket, exit 2
+        # the move works and no queue row is written any more (row 1999): a failing writer is never reached, exit 0
         kv = FakeKV({"1": dict(OLD_NUM)})
+        called = []
 
         def bad_writer(con, now):
             def write(item):
+                called.append(item)
                 raise sqlite3.OperationalError("disk")
             return write
         with mock.patch.object(rt, "outbox_writer", bad_writer):
             rc, out, err = self.apply(kv)
         rep = json.loads(out)
-        self.assertEqual((rc, kv.r["1"]["sub_state"]), (2, "ready_to_merge"))
-        self.assertEqual(len(rep["not_checked"]), 1)
-        self.assertTrue(rep["not_checked"][0]["why"].startswith("NOT CHECKED:") and "1" in rep["not_checked"][0]["why"] and rep["not_checked"][0]["ticket"] == "1")
-        self.assertEqual(rep["queue"], [])
+        self.assertEqual((rc, kv.r["1"]["sub_state"]), (0, "ready_to_merge"))
+        self.assertEqual(len(rep["not_checked"]), 0)
+        self.assertTrue(called == [] and self.outbox() == [])
+        self.assertEqual(rep["queue"], [{"event": "MERGE_QUEUED", "ticket": "1"}])
 
     def test_a_move_that_is_not_applied_queues_nothing(self):
         self.write_prs({"1": facts()})
@@ -199,9 +201,9 @@ class Kv(unittest.TestCase):
         kv.move = move
         with mock.patch.object(rt, "outbox_writer", writer):
             rc, out, err = self.apply(kv)
-        self.assertEqual((rc, order, self.outbox()), (0, ["move", "row"], [("1", rt.QUEUE_KIND)]))
+        self.assertEqual((rc, order, self.outbox()), (0, ["move"], []))
         rc, out, err = self.apply(kv)                                  # a second run: the ticket is at engine 4, no new row
-        self.assertEqual((rc, len(kv.calls), self.outbox()), (0, 1, [("1", rt.QUEUE_KIND)]))
+        self.assertEqual((rc, len(kv.calls), self.outbox()), (0, 1, []))
 
     def test_the_not_built_line_is_gone(self):
         self.assertFalse(hasattr(rt, "NO_APPLY_KV"))

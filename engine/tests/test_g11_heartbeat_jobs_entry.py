@@ -33,7 +33,7 @@ class JobsEntry(unittest.TestCase):
         self.path = Path(d.name) / "beats.jsonl"
 
     def fresh_others(self, at=T0):
-        for j in list(OLD8) + ["pickup_tick_run", "exit_tick_run", "queue_tick", "release_tick", "merge_failed_tick", "merge_failed_run", "drift_hourly", "qa_tick", "read_tick", "reentry_tick", "sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick", "board_read"]:
+        for j in list(OLD8) + ["pickup_tick_run", "exit_tick_run", "queue_tick", "release_tick", "merge_failed_tick", "merge_failed_run", "drift_hourly", "qa_tick", "read_tick", "reentry_tick", "sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick", "pickup_queue_run", "board_read"]:
             heartbeat.write(self.path, j, at, "ok")
 
     def run_tool(self, now):
@@ -43,10 +43,10 @@ class JobsEntry(unittest.TestCase):
 
     def test_heartbeat_tick_entry_is_600_s_every_10_minutes_and_the_table_has_nine(self):
         self.assertEqual(heartbeat.JOBS["heartbeat_tick"], dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"))
-        self.assertEqual(len(heartbeat.JOBS), 24)
+        self.assertEqual(len(heartbeat.JOBS), 25)
         for j, cfg in OLD8.items():
             self.assertEqual(heartbeat.JOBS[j], cfg, j)
-        self.assertEqual(set(heartbeat.JOBS), set(OLD8) | {"heartbeat_tick", "pickup_tick_run", "exit_tick_run", "queue_tick", "release_tick", "merge_failed_tick", "merge_failed_run", "drift_hourly", "qa_tick", "read_tick", "reentry_tick", "sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick", "board_read"})
+        self.assertEqual(set(heartbeat.JOBS), set(OLD8) | {"heartbeat_tick", "pickup_tick_run", "exit_tick_run", "queue_tick", "release_tick", "merge_failed_tick", "merge_failed_run", "drift_hourly", "qa_tick", "read_tick", "reentry_tick", "sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick", "pickup_queue_run", "board_read"})
 
     def test_heartbeat_tick_is_missed_after_1200_s_not_at_1200_s(self):
         heartbeat.write(self.path, "heartbeat_tick", T0, "ok")
@@ -62,7 +62,7 @@ class JobsEntry(unittest.TestCase):
         rows = {r["job"]: r for r in panel.pipeline_rows(self.path)}
         self.assertEqual(rows["heartbeat_tick"]["last_ran"], "2023-11-15 02:13")      # T0 = 22:13 UTC = 02:13 Dubai next day
         self.assertEqual(rows["heartbeat_tick"]["last_result"], "fail")
-        self.assertEqual(len(rows), 24)
+        self.assertEqual(len(rows), 25)
 
     def test_tool_reports_its_own_old_beat_as_missed(self):
         self.fresh_others(T0 + 1300)
@@ -97,7 +97,7 @@ class JobsEntry(unittest.TestCase):
             now = T0 + rnd.randint(0, 200000)
             for _ in range(rnd.randint(0, 20)):
                 heartbeat.write(p, rnd.choice(names + ["heartbeat_tick"]), now - rnd.randint(0, 300000), rnd.choice(["ok", "fail"]))
-            old = lambda xs: [x for x in xs if (x["job"] if isinstance(x, dict) else x) in OLD8 or (isinstance(x, str) and not any(j in x for j in ("heartbeat_tick", "pickup_tick_run", "exit_tick_run", "queue_tick", "release_tick", "merge_failed_tick", "merge_failed_run", "drift_hourly", "qa_tick", "read_tick", "reentry_tick", "sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick", "board_read")))]
+            old = lambda xs: [x for x in xs if (x["job"] if isinstance(x, dict) else x) in OLD8 or (isinstance(x, str) and not any(j in x for j in ("heartbeat_tick", "pickup_tick_run", "exit_tick_run", "queue_tick", "release_tick", "merge_failed_tick", "merge_failed_run", "drift_hourly", "qa_tick", "read_tick", "reentry_tick", "sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick", "pickup_queue_run", "board_read")))]
             self.assertEqual(old(heartbeat_notify.missed(p, now, OLD8)), old(heartbeat_notify.missed(p, now, heartbeat.JOBS)), n)
             self.assertEqual(old(heartbeat_notify.not_checked(p, OLD8, now)),
                              old(heartbeat_notify.not_checked(p, heartbeat.JOBS, now)), n)
