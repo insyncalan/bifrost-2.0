@@ -62,7 +62,11 @@ def workflow_problems(text):
     j = i
     while j >= 0 and not lines[j].lstrip().startswith("- "):
         j -= 1
-    step = lines[j:i + 1]
+    ind = len(lines[j]) - len(lines[j].lstrip())
+    e = i + 1
+    while e < len(lines) and (not lines[e].strip() or len(lines[e]) - len(lines[e].lstrip()) > ind):
+        e += 1
+    step = lines[j:e]      # the whole step item: keys after run: count too
     k = j
     while k >= 0 and lines[k].strip() != "steps:":
         k -= 1
@@ -113,6 +117,7 @@ class RunTestsFindsThem(unittest.TestCase):
         base = ("name: x\non:\n  pull_request:\n  push:\n    branches: [main]\njobs:\n  engine:\n"
                 "    runs-on: ubuntu-latest\n    steps:\n      - uses: a/b@1\n      - name: t\n        run: python3 engine/run_tests.py\n")
         self.assertEqual(workflow_problems(base), [])
+        self.assertEqual(workflow_problems(base + "      - name: after\n        if: always()\n        run: echo done\n"), [])      # a LATER step may carry its own if:
         bad = {
             "step continue-on-error": base.replace("        run:", "        continue-on-error: true\n        run:"),
             "job continue-on-error": base.replace("    runs-on", "    continue-on-error: true\n    runs-on"),
@@ -123,6 +128,9 @@ class RunTestsFindsThem(unittest.TestCase):
             "paths-ignore filter": base.replace("    branches: [main]\n", "    branches: [main]\n    paths-ignore: ['engine/**']\n"),
             "no push trigger": base.replace("  push:\n    branches: [main]\n", ""),
             "run with or true": base.replace("run_tests.py", "run_tests.py || true"),
+            "step if false after run": base + "        if: false\n",
+            "step continue-on-error after run": base + "        continue-on-error: true\n",
+            "step if false after run, another step follows": base + "        if: false\n      - name: after\n        run: echo done\n",
         }
         for name, text in bad.items():
             self.assertTrue(workflow_problems(text), name)
