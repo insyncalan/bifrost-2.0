@@ -37,14 +37,14 @@ def need(v, kind):
     return v
 
 
-_MASKED = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`|<!--.*?(?:-->|\Z)|^[ \t]*>[^\n]*", re.S | re.M)
+_MASKED = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)|(`+)(?!`).*?(?<!`)\2(?!`)|<!--.*?(?:-->|\Z)|^[ \t]*>[^\n]*", re.S | re.M)
 
 
 def link_of(plan_repo, text):
     """The plan issue number a text links to ("org/plan#42" or "github.com/org/plan/issues/42"), else None. A bare #N is a PR, another repo is not the plan: never taken."""
     if not plan_repo or not text:
         return None
-    text = _MASKED.sub(" ", text)      # row 2042: a link inside a code fence, inline code, an HTML comment or a > quote is not a claim
+    text = _MASKED.sub(" ", text.replace("\r\n", "\n").replace("\r", "\n"))      # row 2042: a link inside a code fence, inline code, an HTML comment or a > quote is not a claim
     m = re.search(r"(?<![\w./-])(?:https?://github\.com/)?%s(?:#|/issues/)([1-9][0-9]{0,6})(?![0-9A-Za-z_])" % re.escape(plan_repo), text)
     return m.group(1) if m else None
 

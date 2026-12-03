@@ -150,7 +150,8 @@ class RowAttribution(unittest.TestCase):
     def test_ap17_a_plan_link_in_a_quote_a_fence_inline_code_or_a_comment_attributes_nothing(self):
         link = "org/plan#42"
         bodies = ("> see %s" % link, "text\n> %s\nmore" % link, "```\n%s\n```" % link, "~~~\n%s\n~~~" % link, "`%s`" % link, "<!-- %s -->" % link,
-                  "<!--\n%s\n-->" % link, "```\n%s" % link, "x other/org/plan#42", "x xorg/plan#42")
+                  "<!--\n%s\n-->" % link, "```\n%s" % link, "x other/org/plan#42", "x xorg/plan#42",
+                  "``%s``" % link, "````\n```\n%s\n````" % link, "a\r> %s" % link, "a\r\n> %s" % link)
         for body in bodies:
             with self.subTest(body=body):
                 self.assertEqual([e["ticket"] for e in one(ready(11, H1, "feature-x", body=body))], [None])
