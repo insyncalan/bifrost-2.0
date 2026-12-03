@@ -27,7 +27,7 @@ WRITER = dict(
                          "RELEASE_CHECK_PASSED", "RELEASE_CHECK_FAILED")},
     **{n: "engine" for n in ("READY_CHECK_PASSED", "PICKUP_REQUESTED", "BUILD_ENTRY_CHECKED", "BRANCH_CREATED", "BUILD_ROUND_LIMIT_HIT", "BUILD_STOPPED", "BUILD_EXIT_CHECKED",
                              "QA_FAILED", "QA_PASSED", "QA_TIMEOUT", "QA_CHECK_RESULT", "MERGED_EXTERNAL", "REWORK_SUBMITTED", "FEATURE_CHANGE_NEEDED", "MERGE_DONE_CHECK_FAILED")},
-    **{n: "human" for n in ("DECISION_RECORDED", "HOLD_SET", "HOLD_RELEASED", "MAC_CHECK_FAILED", "READY_CHECK_FAILED")})      # the ready failed verdict is a person's NOT-COMPLETE comment, recorded by hand (Jarvis 02-12 15:14); the merge done-check failed event is built by merge_done_check.py (row 2062)
+    **{n: "human" for n in ("DECISION_RECORDED", "HOLD_SET", "HOLD_RELEASED", "MAC_CHECK_FAILED", "READY_CHECK_FAILED")})      # the ready failed verdict is a person's NOT-COMPLETE comment, recorded by hand; the merge done-check failed event is built by merge_done_check.py (row 2062)
 # Row 1795, strict AP1: an "engine" type names the file that builds it.
 ENGINE_WRITERS = {
     "BUILD_ROUND_LIMIT_HIT": "engine/bifrost/event_writers.py", "QA_TIMEOUT": "engine/bifrost/event_writers.py",
