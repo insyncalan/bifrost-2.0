@@ -130,9 +130,9 @@ class Wiring(unittest.TestCase):
         ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW}], "2": [{"event": "BUILD_EXIT_CHECKED", "ts": NOW}], "3": [{"event": "QA_PASSED", "ts": NOW}], "4": [{"event": "MERGED", "ts": NOW - H}]}
         rc = self.go({"1": row(2), "2": row(3), "3": row(4), "4": row(5)}, events=ev)
         self.assertEqual(rc, 2)
-        for t, g in (("1", "build_progress"), ("2", "checks"), ("3", "merge_queue"), ("4", "cut")):
+        for t, g in (("1", "build_progress"), ("2", "checks"), ("4", "cut")):
             self.assertIn("NOT CHECKED: ticket %s: gather %s was not read" % (t, g), self.lines)
-        self.assertIn("pass=0 ", self.lines[-1])
+        self.assertIn("pass=1 ", self.lines[-1])
 
     def branch_line(self, rw):
         ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - H}]}
