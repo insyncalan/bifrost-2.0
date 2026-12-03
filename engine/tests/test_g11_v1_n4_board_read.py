@@ -175,6 +175,10 @@ class Items(Base):
         nest = "[" * 150 + "]" * 150
         cases = {
             "big": Run(stdout=b"x" * (64 * 1024 * 1024 + 1)),
+            "bigvalid": Run(stdout=json.dumps(store()).encode() + b" " * (64 * 1024 * 1024)),
+            "deepitem": Run(store([item(7), item(8, deep=json.loads("[" * 99 + "]" * 99))])),
+            "manyitems": Run(store([item(7)] + [{"type": "Other"}] * 200000)),
+            "nanitem": Run(stdout=json.dumps({"fetched_at": NOW, "body": json.dumps([item(7)])[:-2] + ', "x": NaN}]'}).encode()),
             "utf8": Run(stdout=b'{"body": "\xff\xfe"}'),
             "nan": Run(stdout=b'{"body": "[]", "fetched_at": NaN}'),
             "inf": Run(stdout=b'{"body": "[]", "fetched_at": Infinity}'),
@@ -197,6 +201,9 @@ class Items(Base):
             self.assertTrue(self.nc(lines), name)
             self.assertFalse(any("Traceback" in ln for ln in lines), name)
             self.assertFalse(os.path.exists(self.items_p), name)
+        rc, lines = self.go(run=cases["nanitem"])      # dry: only the parse rule can refuse it
+        self.assertEqual(rc, 2)
+        self.assertTrue(self.nc(lines))
         for exc in (KeyboardInterrupt, SystemExit):
             with self.assertRaises(exc):
                 self.go(run=Run(raises=exc()))
@@ -310,6 +317,18 @@ class Write(Base):
         self.assertEqual(rc, 2)
         self.assertEqual((Path(self.opt_p).read_text(), os.stat(self.opt_p).st_mtime), (before[1], 1000))
         self.assertEqual(sorted(os.listdir(self.sd)), ["board-options.json", "fields.json", "items.json"])
+        # a file the reader cannot read back never replaces the good one
+        os.utime(self.items_p, (1000, 1000))
+        real_load = shadow_daily.load_json
+        shadow_daily.load_json = lambda p, default=None: [] if os.path.basename(p).startswith(".board_read.") else real_load(p, default)
+        try:
+            rc, lines = self.go(["--write"])
+        finally:
+            shadow_daily.load_json = real_load
+        self.assertEqual(rc, 2)
+        self.assertTrue(self.nc(lines), lines)
+        self.assertEqual((Path(self.items_p).read_text(), os.stat(self.items_p).st_mtime), (before[0], 1000))
+        self.assertEqual(sorted(os.listdir(self.sd)), ["board-options.json", "fields.json", "items.json"])
         # a target that is not a regular file is REFUSED, dry or not, nothing written
         Path(self.fields).write_text(json.dumps(FIELDS))
         for make in (lambda p: os.symlink(self.fields, p), lambda p: os.mkdir(p), lambda p: os.mkfifo(p)):
@@ -397,6 +416,8 @@ class Lines(Base):
         rc, lines = self.go(clock=lambda: (_ for _ in ()).throw(ZeroDivisionError("x")))
         self.assertEqual(rc, 2)
         self.assertEqual(lines, ["NOT CHECKED: board_read crashed (ZeroDivisionError), nothing more done"])
+        rc, lines = self.go(clock=lambda: (_ for _ in ()).throw(ValueError("x")))
+        self.assertEqual(lines, ["NOT CHECKED: board_read crashed (ValueError), nothing more done"])
         # main returns 2 for argument errors? (argparse exits 2 itself) and the tool runs as a script
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "board_read.py"), "--bogus"], capture_output=True, text=True, env=dict(os.environ, HOME=self.sd))
         self.assertEqual(r.returncode, 2)
