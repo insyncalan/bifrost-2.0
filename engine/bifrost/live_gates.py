@@ -108,7 +108,7 @@ def _read(row, facts, head, stage, now, reader_rule=None):
     authors = _names(author) if isinstance(author, str) and author.strip().casefold() != NC else None      # the text NC = author not read: same as an absent key (no comment counts)
     rr = row.get("read_record")
     if isinstance(rr, dict) and isinstance(rr.get("sha8"), str) and rr.get("sha8") and (rr.get("pr") in (None, "") or str(rr["pr"]) == str(row.get("pr"))):
-        if rr["sha8"] != head[:8]:
+        if rr["sha8"] != head[:8] or ("head" in rr and rr["head"] != head):      # row 2049: a record that names a full head counts only on that exact head (a same-sha8 record of another head is another head)
             other.append((0, False, None, rr["sha8"], "read_record"))
         elif rr.get("verdict") in read_record.VERDICTS:
             at = read_record.at_value(rr.get("at"))

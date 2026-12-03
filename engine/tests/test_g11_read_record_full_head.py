@@ -109,6 +109,28 @@ class RecordHead(unittest.TestCase):
         self.assertFalse([c for c in calls if "label" in c.lower() and c != "commit.checks"], calls)
         self.assertFalse(ql.should_label(reads, [dict(RUN[0], head_sha=G)], G, author="Stark")[0])
 
+    def test_a_sha8_clash_gets_no_label_end_to_end_through_queue_tick_run(self):
+        import test_g11_queue_tick as T
+        h = T.HEAD
+        g = h[:8] + "f" * 32
+
+        def go(record_head, live_head):
+            rr = T.rec()
+            if record_head is not None:
+                rr["head"] = record_head
+            f = T.Fake(heads={7: live_head})
+            rep = qt.run({"1": T.row(read_record=rr)}, f, check_name="engine", live=True)
+            return rep["lines"][0], [c[0] for c in f.calls if c[0] == "issue.label.add"]
+        line, labels = go(h, h)
+        self.assertEqual(labels, ["issue.label.add"], line)
+        for rh, lh in ((g, h), (h, g)):      # the record names another head than the live PR head
+            line, labels = go(rh, lh)
+            self.assertEqual(labels, [], line)
+            self.assertIn("not_ready", line)
+        line, labels = go(None, h)      # old shape: NOT CHECKED, never a read
+        self.assertEqual(labels, [], line)
+        self.assertIn("NOT CHECKED: the read_record has no head (old shape)".split(": ", 1)[1], line)
+
 
 if __name__ == "__main__":
     unittest.main()
