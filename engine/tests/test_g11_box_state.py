@@ -254,6 +254,73 @@ class Down(Base):
         self.assertEqual(self.files(), [])
 
 
+class Hostile(Base):
+    """Row 2048, hostile read: impossible numbers, future stamps, odd answers, two series, a redirect, a user:password URL, a long boxes file."""
+    def tower(self, **over):
+        self.run_tool(self.prom(fixture(**over)), "--write")
+        return self.loaded()["boxes"]["tower"]
+
+    def test_impossible_numbers_are_null_not_readings(self):
+        b = self.tower(node_memory_MemAvailable_bytes=[sample("tower", 5000 * 2**30)], node_filesystem_avail_bytes=[sample("tower", -9)], node_load1=[sample("tower", -3)])
+        for k in ("mem_free_pct", "disk_free_pct", "load_per_core"):
+            self.assertEqual(b[k], {"value": None, "read_time": None}, k)
+        self.assertIs(b["up"]["value"], True)
+
+    def test_a_future_stamp_is_not_fresh_and_a_huge_one_is_no_traceback(self):
+        for ts in (NOW + 1e6, 1e30):
+            b = self.tower(up=[sample("tower", 1, ts), sample("creaite-stark", 1)])
+            self.assertIs(b["up"]["value"], False, ts)
+            self.assertIn("not_checked", b["up"])
+        b = self.tower(node_load1=[sample("tower", 2.0, NOW + 100000)])
+        self.assertIsNone(b["load_per_core"]["value"])
+
+    def test_a_bool_is_not_a_number(self):
+        b = self.tower(node_load1=[{"metric": {"instance": "tower:9100"}, "value": [NOW - 5, True]}])
+        self.assertIsNone(b["load_per_core"]["value"])
+
+    def test_two_series_for_one_box_are_never_guessed(self):
+        two = [dict(sample("tower", 2.0), metric={"instance": "tower:9100", "a": "x"}), dict(sample("tower", 40), metric={"instance": "tower:9100", "a": "y"})]
+        self.assertIsNone(self.tower(node_load1=two)["load_per_core"]["value"])
+        ups = [dict(sample("tower", 1), metric={"instance": "tower:9100", "job": "a"}), dict(sample("tower", 0), metric={"instance": "tower:9100", "job": "b"})]
+        b = self.tower(up=ups)
+        self.assertIs(b["up"]["value"], False)
+        self.assertIn("more than one", b["up"]["not_checked"])
+
+    def test_a_label_that_is_a_list_is_skipped_not_a_traceback(self):
+        b = self.tower(node_load1=[{"metric": {"instance": "tower:9100", "a": [1]}, "value": [NOW - 5, "2"]}])
+        self.assertIsNone(b["load_per_core"]["value"])
+
+    def test_a_redirect_is_not_followed(self):
+        good = self.prom()
+        import http.server
+
+        class R(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", good.url + self.path)
+                self.end_headers()
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), R)
+        threading.Thread(target=lambda: srv.serve_forever(0.02), daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        self.assertEqual(self.run_tool(None, url="http://127.0.0.1:%d" % srv.server_address[1]), 2)
+        self.assertEqual(good.seen, [])
+
+    def test_a_url_with_a_password_or_a_bad_form_is_refused_without_echo(self):
+        for bad in ("http://bob:SECRET@127.0.0.1:9", "http://[::1", "http://127.0.0.1:99999"):
+            self.assertEqual(self.run_tool(None, url=bad), 2, bad)
+            self.assertTrue(self.out and self.out[0].startswith("REFUSED: --prom"), bad)
+            self.assertNotIn("SECRET", " ".join(self.out))
+            self.assertEqual(self.files(), [])
+
+    def test_a_boxes_file_over_64k_is_refused_not_cut(self):
+        Path(self.boxes).write_text("\n".join("box%05d" % i for i in range(8000)) + "\n")
+        self.assertEqual(self.run_tool(None, url="http://127.0.0.1:9"), 2)
+        self.assertTrue(self.out[0].startswith("REFUSED: --boxes"), self.out)
+
+
 class Cron(Base):
     def test_print_cron_is_every_five_minutes_and_installs_nothing(self):
         before = self.files()

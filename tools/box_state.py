@@ -21,12 +21,15 @@ import re
 import shlex
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 FRESH_S = 45
 TIMEOUT_S = 10
+DEADLINE_S = 20      # one query, start to last byte
+SKEW_S = 5           # a sample stamped more than this far ahead of now is not fresh
 NAME = re.compile(r"[A-Za-z0-9._-]{1,63}\Z")
 VALUES = ("load_per_core", "mem_free_pct", "disk_free_pct")
 
@@ -41,7 +44,9 @@ def iso(ts):
 
 def read_boxes(path):
     with open(path, encoding="utf-8") as f:
-        text = f.read(65536)
+        text = f.read(65537)
+    if len(text.encode("utf-8")) > 65536:
+        raise ValueError("file is over 65536 bytes")
     s = text.strip()
     if s.startswith("["):
         names = json.loads(s)
@@ -59,12 +64,29 @@ def read_boxes(path):
     return names
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 def get_vector(prom, query):
     """ONE HTTP GET to <prom>/api/v1/query. -> the list of {metric, value}; raises Down."""
     url = prom.rstrip("/") + "/api/v1/query?" + urllib.parse.urlencode({"query": query})
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=TIMEOUT_S) as r:
-            data = json.loads(r.read(8 * 1024 * 1024).decode("utf-8"))
+        end = time.monotonic() + DEADLINE_S
+        with OPENER.open(urllib.request.Request(url, method="GET"), timeout=TIMEOUT_S) as r:
+            buf = b""
+            while len(buf) <= 8 * 1024 * 1024:
+                if time.monotonic() > end:
+                    raise TimeoutError("deadline")
+                chunk = r.read(65536)
+                if not chunk:
+                    break
+                buf += chunk
+            data = json.loads(buf.decode("utf-8"))
     except Exception as e:      # noqa: BLE001  (a refused connection, a timeout, a 500, bad JSON: all the same, NOT CHECKED)
         raise Down("Prometheus %s: %s" % (urllib.parse.urlsplit(prom).netloc, type(e).__name__)) from None
     res = data.get("data", {}).get("result") if isinstance(data, dict) and data.get("status") == "success" and isinstance(data.get("data"), dict) else None
@@ -79,6 +101,8 @@ def box_of(metric):
 
 
 def number(v):
+    if isinstance(v, bool):
+        return None
     try:
         x = float(v)
     except (TypeError, ValueError):
@@ -95,14 +119,25 @@ def table(vec):
         except (KeyError, TypeError, ValueError):
             continue
         b, x, t = box_of(m), number(val), number(ts)
-        if b is not None and x is not None and t is not None:
+        if not isinstance(m, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in m.items()):
+            continue
+        if b is not None and x is not None and t is not None and 0 <= t < 1e11:
             out[(b, tuple(sorted((k, v) for k, v in m.items() if k not in ("__name__", "instance"))))] = (x, t)
     return out
 
 
 def one(tab, box):
-    """The one sample of a box (the first series), or None."""
-    return next((v for (b, _), v in sorted(tab.items()) if b == box), None)
+    """The one sample of a box, or None: no series, or more than one (which one is meant is not guessed)."""
+    got = [v for (b, _), v in tab.items() if b == box]
+    return got[0] if len(got) == 1 else None
+
+
+def fresh(ts, now):
+    return -SKEW_S <= now - ts <= FRESH_S
+
+
+def sane(x, top=None):
+    return x is not None and x >= 0 and (top is None or x <= top)
 
 
 def read_state(prom, names, now):
@@ -118,9 +153,9 @@ def read_state(prom, names, now):
         u = one(up, n)
         why = None
         if u is None:
-            why = "no up sample"
-        elif now - u[1] > FRESH_S:
-            why = "the last up sample is %d s old (more than %d s)" % (now - u[1], FRESH_S)
+            why = "more than one up series" if sum(1 for (bx, _) in up if bx == n) > 1 else "no up sample"
+        elif not fresh(u[1], now):
+            why = "the last up sample is %d s from now (fresh means within %d s)" % (now - u[1], FRESH_S)
         elif u[0] != 1:
             why = "up 0 (the scrape failed)"
         nullv = {"value": None, "read_time": None}
@@ -132,15 +167,15 @@ def read_state(prom, names, now):
         else:
             b["heartbeat_age_s"] = {"value": int(round(now - u[1])), "read_time": iso(u[1])}
             lo, cp = one(load, n), one(cpus, n)
-            if lo and cp and cp[0] > 0 and now - min(lo[1], cp[1]) <= FRESH_S:
+            if lo and cp and cp[0] > 0 and lo[0] >= 0 and fresh(min(lo[1], cp[1]), now) and fresh(max(lo[1], cp[1]), now):
                 b["load_per_core"] = {"value": round(lo[0] / cp[0], 4), "read_time": iso(min(lo[1], cp[1]))}
             av, tt = one(ma, n), one(mt, n)
-            if av and tt and tt[0] > 0 and now - min(av[1], tt[1]) <= FRESH_S:
+            if av and tt and tt[0] > 0 and 0 <= av[0] <= tt[0] and fresh(min(av[1], tt[1]), now) and fresh(max(av[1], tt[1]), now):
                 b["mem_free_pct"] = {"value": round(100.0 * av[0] / tt[0], 2), "read_time": iso(min(av[1], tt[1]))}
             sizes = sorted(((v[0], k) for (bx, k), v in ds.items() if bx == n), reverse=True)      # the largest root filesystem series
             if sizes and sizes[0][0] > 0 and (n, sizes[0][1]) in da:
                 a, s = da[(n, sizes[0][1])], ds[(n, sizes[0][1])]
-                if now - min(a[1], s[1]) <= FRESH_S:
+                if 0 <= a[0] <= s[0] and fresh(min(a[1], s[1]), now) and fresh(max(a[1], s[1]), now):
                     b["disk_free_pct"] = {"value": round(100.0 * a[0] / s[0], 2), "read_time": iso(min(a[1], s[1]))}
         boxes[n] = b
     return boxes
@@ -186,7 +221,14 @@ def main(argv=None, now=None, out=print):
         a = ap.parse_args(argv)
     except SystemExit as e:
         return 2 if e.code else 0
-    u = urllib.parse.urlsplit(a.prom) if isinstance(a.prom, str) else None
+    try:
+        u = urllib.parse.urlsplit(a.prom)
+        u.port      # noqa: B018  (a bad port raises here)
+    except ValueError:
+        u = None
+    if u is not None and (u.username is not None or u.password is not None):
+        out("REFUSED: --prom (the URL): no user or password in the URL")
+        return 2
     if not (u and u.scheme in ("http", "https") and u.netloc and not u.query and not u.fragment):
         out("REFUSED: --prom %s: not an http or https URL" % (a.prom[:80],))
         return 2
