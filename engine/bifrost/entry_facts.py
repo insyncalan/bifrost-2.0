@@ -48,8 +48,8 @@ def read_json(path, what):
     try:
         return json.loads(regfile.read_regular_text(path)), None
     except (OSError, ValueError) as e:
-        if type(e) is OSError:      # a file that is not a regular file (regfile): ONE line, the approved wording
-            print("NOT CHECKED: %s file not read (OSError)" % what, file=sys.stderr)
+        if type(e) in (OSError, ValueError):      # not a regular file, or over the cap (regfile): ONE line, the approved wording
+            print("NOT CHECKED: %s file not read (%s)" % (what, type(e).__name__), file=sys.stderr)
         return None, "%s file not read (%s)" % (what, type(e).__name__)
 
 
@@ -281,15 +281,20 @@ def main(argv=None):
             print("\n".join(lines), file=sys.stderr)
             return 2
     else:
+        fd = None
         try:
-            regfile.check_regular(a.ledger)      # a symlink, a FIFO, a folder is refused; open once, never blocks
-            con = sqlite3.connect("file:%s?mode=ro" % os.path.abspath(a.ledger), uri=True)
-            con.execute("SELECT seq, kind, result, head, actor, time_dubai, body, evidence, ticket FROM event_log LIMIT 1")
-            con.execute("SELECT ticket, state, stage FROM ticket_state LIMIT 1")      # the tables gather reads: a ledger without one is not read, never a traceback
+            fd = regfile.open_fd(a.ledger)      # opened once, never blocks; a symlink, a FIFO, a folder is refused; sqlite reads THIS file, not the path again
+            con = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
+            con.execute("SELECT 1 FROM event_log LIMIT 1")
         except FileNotFoundError:
             con, why_db = None, "ledger file not found"
         except (sqlite3.Error, OSError) as e:
             con, why_db = None, "ledger not read (%s)" % type(e).__name__
+            if type(e) is OSError:
+                print("NOT CHECKED: ledger file not read (OSError)", file=sys.stderr)
+        finally:
+            if fd is not None:
+                os.close(fd)
     bodies, why_bodies = read_json(a.bodies, "bodies")
     board, why_board = read_json(a.board_json, "board")
     stamps, why_stamps = read_json(a.stamps, "stamps")
