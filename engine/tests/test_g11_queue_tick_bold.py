@@ -57,6 +57,24 @@ class Bold(unittest.TestCase):
             self.assertIsNone(qt._tolerant_changes(body), body)
             self.assertEqual(labels(body, record=False), 0, body)
 
+    def test_the_remaining_bold_marker_forms(self):
+        h = HEAD[:8]
+        e = ("7", h, "r")
+        for body, want in (("READ 7 {h} __CHANGES__ (r, x)", e),
+                           ("**READ 7 {h} CHANGES**: (r, x)", ("7", h, None)),
+                           ("***READ 7 {h} CHANGES** (r, x)", None),
+                           ("___READ 7 {h} CHANGES__ (r, x)", None),
+                           ("**READ 7 {h} ***CHANGES (r, x)", None),
+                           ("see **READ 7 {h} CHANGES** (r, x)", None),
+                           ("**READ 7 **{h}** CHANGES** (r, x)", e),
+                           ("**READ 7\t{h} CHANGES** (r, x)", e),
+                           ("*_READ 7 {h} CHANGES__ (r, x)", None),
+                           ("  **READ 7 {h} CHANGES** (r, x)", e),
+                           ("**READ 7 {h} CHANGES** (r, x)\r\nmore", e),
+                           ("＊＊READ 7 {h} CHANGES＊＊ (r, x)", None)):      # full-width stars: outside the ASCII scope
+            b = body.format(h=h)
+            self.assertEqual(qt._tolerant_changes(b), want, repr(b))
+
 
 if __name__ == "__main__":
     unittest.main()
