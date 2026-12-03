@@ -205,7 +205,7 @@ def run(a, ledger, ts, now, out, ctx):
     def bad(t, why):
         nc.append((t, why))
     rows = ledger.rows()
-    unreadable = bool(getattr(ledger, "failed", {})) or not all(isinstance(r, dict) for r in rows.values())
+    unreadable = bool(getattr(ledger, "failed", {})) or not all(isinstance(r, dict) and stage_of(r) is not None for r in rows.values())
     for t, why in sorted(getattr(ledger, "failed", {}).items(), key=lambda kv: ticket_key(kv[0])):
         bad(t, "row not read (%s)" % why)
     cand, later, hints = {}, set(), {}
@@ -274,11 +274,9 @@ def run(a, ledger, ts, now, out, ctx):
                 ledger._run(ledger.guard.write(ledger.b, t, new, by=ledger.by, cmd=CMD, mode="update", last=rev, old=row,
                                                reason="plan_tick rank %d" % rank, log_path=ledger.log_path))
                 written += 1
-            except kv_ledger.NotChecked as e:      # a KV read error: stop, a later rank would leave a hole
+            except Exception as e:      # noqa: BLE001  (any failure is NOT CHECKED and stops the run: a later rank would leave a hole)
                 bad(t, "not written (%s)" % type(e).__name__)
                 break
-            except Exception as e:      # noqa: BLE001  (a failed write is NOT CHECKED, the next row still runs)
-                bad(t, "not written (%s)" % type(e).__name__)
     for t, why in sorted(nc, key=lambda x: ticket_key(x[0])):
         out("NOT CHECKED: ticket %s: %s" % (t, why))
     mode = "apply" if a.apply else "dry"
@@ -333,7 +331,7 @@ def _main(argv, ledger, now, out, ctx):
         if os.path.lexists(stop):
             line = "plan-tick stopped: %s is present, nothing run" % stop
             out(line)
-            return 0 if log_run(log_p, out, ts, "stopped", 0, "plan-tick " + line) else 2
+            return 0 if log_run(log_p, out, ts, "stopped", 0, line) else 2
         if a.apply and not clean_dry_runs(log_p, sha):
             out("REFUSED: --apply needs 3 clean dry runs in a row")
             return 2
