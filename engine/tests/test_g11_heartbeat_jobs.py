@@ -28,7 +28,7 @@ class Jobs(unittest.TestCase):
             self.assertEqual(heartbeat.JOBS[job]["interval"], iv, job)
             self.assertIsNone(heartbeat.JOBS[job]["at"], job)
             self.assertEqual(set(heartbeat.JOBS[job]), {"interval", "at", "tz", "schedule"}, job)
-        self.assertEqual(len(heartbeat.JOBS), 30)
+        self.assertEqual(len(heartbeat.JOBS), 31)
         self.assertEqual(tuple(heartbeat.UNSCHEDULED), UNSCHEDULED)
         for job in UNSCHEDULED:
             self.assertNotIn(job, heartbeat.JOBS)
@@ -37,7 +37,7 @@ class Jobs(unittest.TestCase):
 
     def test_every_watched_tool_is_wrapped_in_heartbeat_run(self):
         names = set(heartbeat.JOBS) - {"shadow_daily", "drift_daily", "ledger_recompute_daily", "board_apply"} | set(heartbeat.UNSCHEDULED)
-        self.assertEqual(len(names), 26)
+        self.assertEqual(len(names), 27)
         for name in sorted(names):
             src = (ROOT / "tools" / (name + ".py")).read_text()
             tail = src.split('if __name__ == "__main__":')[-1]
