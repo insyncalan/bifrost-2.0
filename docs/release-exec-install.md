@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | 1 | `request` | the send line | the publish line is well formed |
 | 2 | `cut` | `cut.json` | its tag is the request tag, `ubuntu` is `pass`, `published` is not true |
-| 3 | `release` | Dum-E READ `release.list` (one call) | no release yet, or a draft; a published release is `fail` (`already published`); two releases for one tag is `not checked` |
+| 3 | `release` | Dum-E READ `release.list` (one call; must report `complete` true, else `not checked`) | no release yet, or a draft; a published release is `fail` (`already published`); two releases for one tag is `not checked` |
 | 4 | `assets` | `check_release_assets.py --draft TAG` (one call) | only when step 3 saw a draft: exit 0 ok, 1 fail, anything else not checked |
 | 5 | `macos` | `cut.json` and the filing lines | `macos` is `pass`, or a `filing` line for the tag exists (macOS never blocks); else `fail` |
 | 6 | `publish` | nothing | never: always `held for the release owner (row NEW-N10b)` |

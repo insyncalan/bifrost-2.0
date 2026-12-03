@@ -114,6 +114,10 @@ def cron_lines(a):
 
 
 def main(argv=None, reader=None, assets=None, out=print, now=None):
+    raw_out = out
+
+    def out(line):      # a lone surrogate prints as \\udXXX, never raises
+        raw_out(line.encode("utf-8", "backslashreplace").decode("utf-8"))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--repo-dir", default=os.path.dirname(HERE))

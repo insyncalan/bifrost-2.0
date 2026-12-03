@@ -30,11 +30,12 @@ def load_json(text):
 
 def clean(text, limit=DETAIL_MAX):
     """Control characters and newlines become a space; at most `limit` characters."""
-    return "".join(" " if ord(c) < 32 or ord(c) == 127 else c for c in str(text))[:limit]
+    text = str(text).encode("utf-8", "backslashreplace").decode("utf-8")      # a lone surrogate prints as \\udXXX, never raises
+    return "".join(" " if ord(c) < 32 or ord(c) == 127 else c for c in text)[:limit]
 
 
 def valid_tag(tag):
-    return isinstance(tag, str) and TAG_RE.fullmatch(tag) is not None
+    return isinstance(tag, str) and len(tag) <= 64 and TAG_RE.fullmatch(tag) is not None
 
 
 def parse_send(text):
@@ -84,7 +85,7 @@ def step_release(reader, tag):
         return "not checked", "release.list raised %s" % type(e).__name__, None
     rows = rl.get("releases") if isinstance(rl, dict) else None
     count = rl.get("count") if isinstance(rl, dict) else None
-    if not isinstance(rows, list) or not isinstance(count, int) or isinstance(count, bool) or count < len(rows) or not all(isinstance(r, dict) for r in rows):
+    if (rl.get("complete") if isinstance(rl, dict) else None) is not True or not isinstance(rows, list) or not isinstance(count, int) or isinstance(count, bool) or count < len(rows) or not all(isinstance(r, dict) for r in rows):
         return "not checked", "release.list was not read or is not complete", None
     mine = [r for r in rows if r.get("tag_name") == tag]
     if not mine:
@@ -124,14 +125,10 @@ def plan(items, cut, release=None, assets=None, on_step=None):
     """Run the six steps for each distinct publish tag; the first step not ok stops that tag (rest `skipped`), the next tag still runs.
     release(tag) -> (result, detail, state), assets(tag) -> (result, detail), None = not checked. Step 4 runs only for a draft, else `skipped` (no stop).
     on_step(record) runs after each step, skipped too; its exceptions propagate. -> [{tag, step, name, result, detail}]."""
-    tags = []
-    for it in items:
-        if it["kind"] == "publish" and it["tag"] not in tags:
-            tags.append(it["tag"])
+    tags = list(dict.fromkeys(it["tag"] for it in items if it["kind"] == "publish"))
     filings = {}
-    for it in items:
-        if it["kind"] == "filing":
-            filings.setdefault(it["tag"], it)
+    for it in (i for i in items if i["kind"] == "filing"):
+        filings.setdefault(it["tag"], it)
     out = []
 
     def emit(tag, n, result, detail):

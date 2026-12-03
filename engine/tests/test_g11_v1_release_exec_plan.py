@@ -22,8 +22,8 @@ def lines(*items):
     return "".join(json.dumps(i, sort_keys=True) + "\n" for i in items)
 
 
-def rel(*rows, count=None):
-    return {"releases": list(rows), "count": len(rows) if count is None else count}
+def rel(*rows, count=None, complete=True):
+    return {"releases": list(rows), "count": len(rows) if count is None else count, "complete": complete}
 
 
 class Reader:
@@ -337,6 +337,24 @@ class Wiring(unittest.TestCase):
             self.assertIn(part, doc)
         for name in ("request", "cut", "release", "assets", "macos", "publish"):
             self.assertIn("`%s`" % name, doc)
+
+
+class Review820(unittest.TestCase):
+    def test_incomplete_list_not_checked_and_tag_length_capped(self):
+        for answer in (rel({"tag_name": TAG, "draft": True}, complete=False), {"releases": [], "count": 0}):
+            res, _, _, assets = run_plan([PUB], reader=Reader(answer))
+            self.assertEqual([r for r in res if r["step"] == 3][0]["result"], "not checked")
+            self.assertEqual(assets.calls, [])
+        self.assertTrue(rx.valid_tag("v1.2." + "9" * 59))
+        self.assertFalse(rx.valid_tag("v1.2." + "9" * 60))
+    def test_a_lone_surrogate_prints_and_never_raises(self):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "release-send.jsonl"), "w").write(json.dumps({"kind": "alert", "reason": "r\ud800", "text": "t\udc00x"}) + "\n")
+            got = []
+            release_exec.main(["--state-dir", d], reader=Reader(rel()), assets=Assets(), out=got.append)
+        self.assertTrue(any("alert" in ln for ln in got), got)
+        for ln in got:
+            ln.encode("utf-8")
 
 
 if __name__ == "__main__":
