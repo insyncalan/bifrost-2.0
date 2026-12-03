@@ -179,7 +179,7 @@ class Kv(unittest.TestCase):
             rc = rt.main(["--kv", "--apply", "--outbox", self.out, "--prs", self.prs])
         self.assertEqual((rc, out_.getvalue()), (2, ""))
 
-    def test_a_pass_queues_once_after_the_move(self):
+    def test_a_pass_moves_once_and_queues_nothing(self):
         self.write_prs({"1": facts()})
         order = []
         kv = FakeKV({"1": dict(OLD_NUM)})
@@ -199,9 +199,9 @@ class Kv(unittest.TestCase):
         kv.move = move
         with mock.patch.object(rt, "outbox_writer", writer):
             rc, out, err = self.apply(kv)
-        self.assertEqual((rc, order, self.outbox()), (0, ["move", "row"], [("1", rt.QUEUE_KIND)]))
+        self.assertEqual((rc, order, self.outbox()), (0, ["move"], []))
         rc, out, err = self.apply(kv)                                  # a second run: the ticket is at engine 4, no new row
-        self.assertEqual((rc, len(kv.calls), self.outbox()), (0, 1, [("1", rt.QUEUE_KIND)]))
+        self.assertEqual((rc, len(kv.calls), self.outbox()), (0, 1, []))
 
     def test_the_not_built_line_is_gone(self):
         self.assertFalse(hasattr(rt, "NO_APPLY_KV"))
