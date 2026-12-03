@@ -46,15 +46,15 @@ def _open_regular(path):
     return open(exit_tick.open_regular(path, os.O_RDONLY))
 
 
-def read_line(path):
-    """first non-empty line of a small control file, or None when the file is absent or empty"""
+def read_line(path, out=print):
+    """first non-empty line of a small control file, or None when the file is absent or empty (a file that is not a regular file: one NOT CHECKED line, then None)"""
     try:
         with _open_regular(path) as f:
             for ln in f:
                 if ln.strip():
                     return ln.strip()
     except OSError:
-        pass
+        not_regular(path, out)
     return None
 
 

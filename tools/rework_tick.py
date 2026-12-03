@@ -295,7 +295,8 @@ def main_kv(a):
         print(NO_OUTBOX_KV, file=sys.stderr)
         return 2
     try:
-        prs = json.load(_open_regular(a.prs))
+        with _open_regular(a.prs) as f:
+            prs = json.load(f)
     except (OSError, ValueError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
@@ -330,7 +331,8 @@ def main(argv=None):
     if not a.db:
         ap.error("--db is required (or --kv)")
     try:
-        prs = json.load(_open_regular(a.prs))
+        with _open_regular(a.prs) as f:
+            prs = json.load(f)
         out = run(a.db, prs, apply=a.apply)
     except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict, rework_driver.DriverError) as e:
         print("not checked: %s" % e, file=sys.stderr)

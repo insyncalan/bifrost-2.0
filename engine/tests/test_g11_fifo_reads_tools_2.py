@@ -11,7 +11,8 @@ import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TOOLS = os.path.join(ROOT, "tools")
-LIMIT = 5
+LIMIT = 5      # the elapsed check
+HANG = 20      # the hard timeout of a subprocess: a regression is a hang past it
 NC = re.compile(r"NOT[ _]CHECKED", re.I)
 
 CUT_HARNESS = """import sys, datetime
@@ -40,6 +41,13 @@ try:
 except OSError as e:
     print("refused: %%s" %% e)
 """
+
+VERSION_HARNESS = """import sys
+sys.path.insert(0, %r)
+import cut_run
+argv = cut_run.command(sys.argv[1], 1, python="py")
+print(argv[0], argv[2:])
+""" % TOOLS
 
 
 class Base(unittest.TestCase):
@@ -74,9 +82,9 @@ class Base(unittest.TestCase):
     def run_py(self, args, name):
         t0 = time.monotonic()
         try:
-            r = subprocess.run([sys.executable] + args, cwd=ROOT, capture_output=True, text=True, timeout=LIMIT)
+            r = subprocess.run([sys.executable] + args, cwd=ROOT, capture_output=True, text=True, timeout=HANG)
         except subprocess.TimeoutExpired:
-            self.fail("%s hung on a FIFO (no answer in %d s)" % (name, LIMIT))
+            self.fail("%s hung on a FIFO (no answer in %d s)" % (name, HANG))
         return r, time.monotonic() - t0
 
     def refused(self, args, name, rc, must=None):
@@ -162,9 +170,9 @@ class Fifo(Base):
     def _cut(self, state):
         t0 = time.monotonic()
         try:
-            r = subprocess.run([sys.executable, "-c", CUT_HARNESS, state], cwd=ROOT, capture_output=True, text=True, timeout=LIMIT)
+            r = subprocess.run([sys.executable, "-c", CUT_HARNESS, state], cwd=ROOT, capture_output=True, text=True, timeout=HANG)
         except subprocess.TimeoutExpired:
-            self.fail("cut_run hung on a FIFO (no answer in %d s)" % LIMIT)
+            self.fail("cut_run hung on a FIFO (no answer in %d s)" % HANG)
         self.assertLess(time.monotonic() - t0, LIMIT)
         self.assertNotIn("Traceback", r.stderr)
         return r.stdout
@@ -197,6 +205,17 @@ class Fifo(Base):
             os.mkdir(st)
             make(st)
             self.assertEqual(self._cut(st), "0\nNOT CHECKED: %s is not a regular file\n" % name + self.NEVER)
+
+    def test_cut_run_cut_version_refuses_a_fifo(self):
+        """<state>/cut.version as a FIFO, a symlink or a folder: ONE NOT CHECKED line, then the command without --version"""
+        want = "NOT CHECKED: cut.version is not a regular file\npy ['--min', '1']\n"
+        for i, make in enumerate(self._kinds("cut.version")):
+            st = self.p("sv%d" % i)
+            os.mkdir(st)
+            make(st)
+            r, secs = self.run_py(["-c", VERSION_HARNESS, st], "cut_run cut.version")
+            self.assertLess(secs, LIMIT)
+            self.assertEqual((r.stdout, r.stderr), (want, ""), i)
 
     def test_open_regular_race_refuses_a_fifo(self):
         """RACE: the file is regular when it is checked and a FIFO when it is opened (lstat answers for a regular file): the one open (O_NONBLOCK, then fstat) refuses it at once, in every tool"""
