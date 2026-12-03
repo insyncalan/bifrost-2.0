@@ -20,6 +20,16 @@ No BUILD_EXIT_CHECKED writer is named yet. `--apply` writes nothing and exits 2 
 
 The KV field that holds the Ready for QA signal is NOT CHECKED: no row field of that name is read or written in `engine/` or `tools/`, and the feed counts READY_FOR_QA as a trigger with no row. So the ticket list is a file made by whoever reads the board and GitHub (the PR facts collector is `tools/gh_facts_collect.py`).
 
+## The KV move (`--kv`, row NEW-N1a)
+
+`exit_tick.py --kv --runlog FEED_RUN_LOG [--facts FILE] [--done FILE]` reads the live KV (bucket ITEMS) instead of the sqlite ledger: the tickets at engine stage 2 and their builder (the row field `builder`) come from the KV rows, the Ready for QA signal stays the feed run log. It takes neither `--db` nor `--tickets` (`REFUSED: --kv needs --runlog and takes neither --db nor --tickets`, exit 2, the KV is not opened). Run it on the tower python.
+
+Dry (the default) reads the KV and writes nothing: no move, no outbox file, no done file; the lines say `would write`.
+
+With `--apply` (it needs `--outbox FILE` and `--done FILE`, else REFUSED, exit 2): a passed check is ONE guarded KV move 2 -> 3 (the row is at stage 3 with sub_state qa), taken at the revision that was read; the pair (ticket, head) goes to the done file only after the move was applied. A move that did not happen (not applied, the row changed, the guard refuses) is `NOT CHECKED: ticket <t>: ...`, exit 2, and the head is taken again next run. A failed check moves nothing (the row stays at 2) and writes ONE job row `EXIT_CHECK_JOB` per ticket and head into the `--outbox` file.
+
+Not checked: whether the tower guard allows the move 2 -> 3 for this tool, whether the stage event of the move is published, and the path of the outbox-only file on the tower. The wrapper and the cron chain for `--kv` are a later row.
+
 ## The wrapper (`exit_tick_run.py`)
 
 State folder `DIR` (`--state-dir`, must exist). A relative `--state-dir`, `--tickets`, `--facts` or `--logs-dir` is made absolute against the working folder of the wrapper itself (`os.path.abspath`) before anything is done, because the tool is started with its working folder set to the checkout and would otherwise read another folder; the run line, the log, the lock and the printed cron line all use the absolute path. A folder that does not exist is REFUSED (exit 2). Cron should still be given an absolute path.
