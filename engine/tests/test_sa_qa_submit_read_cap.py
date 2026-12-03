@@ -126,6 +126,23 @@ class QaSubmitReadCap(unittest.TestCase):
         self.assertEqual(m.call_count, 1)
         self.assertNotIn("too big", err)
 
+    def test_one_byte_reads_still_cap(self):
+        real = os.read
+        one = lambda fd, n: real(fd, 1)  # noqa: E731
+        over = self.sized("a.json", ORDER, MAX + 1)
+        exact = self.sized("b.json", ORDER, MAX)
+        with mock.patch("qa_submit.os.read", side_effect=one):
+            with self.assertRaises(ValueError) as c:
+                q._read(over)
+            self.assertEqual(str(c.exception), TOO_BIG)
+            self.assertEqual(len(q._read(exact)), MAX)
+
+    def test_bad_utf8_is_unicode_decode_error(self):
+        p = os.path.join(self.d, "bad.json")
+        Path(p).write_bytes(b'{"ticket":"\xff\xfe"}')
+        with self.assertRaises(UnicodeDecodeError):
+            q._read(p)
+
 
 if __name__ == "__main__":
     unittest.main()
