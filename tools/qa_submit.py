@@ -9,6 +9,8 @@ One line is one ledger submit (QA_CHECK_RESULT, role Dum-E, source_id <check>:<h
 results of the ticket on its current head and, when every required check passed, submits QA_PASSED; when a required one failed, QA_FAILED. Nothing is made while one is owed.
 
   python3 tools/qa_submit.py order.json --db ledger.sqlite [--apply]     (no --apply: dry run on a copy, the ledger file is not touched)
+  --ticket-facts FILE (row 2043, BIF-08): {"ticket": "T1", "row": <KV row>, "facts": <qa_tick facts of the ticket>}. The need of the TICKET is made from it by qa_feed.need_of (the same source as the QA tick) and the order's need must be
+  EXACTLY that need (the five checks, nothing lowered, nothing raised, no other key): any difference, or no readable ticket need, is one 'not checked:' line, exit 2, nothing written. Without --ticket-facts the CLI refuses.
   --kv: the KV row holds no events, so it prints NOT CHECKED per ticket, exit 2, reads and writes nothing.
 Exit: 0 done (verdict or none), 1 a line was refused, 2 not checked: the order or the ledger could not be read, or the engine failed or another event came in (nothing half written: submit is one transaction)."""
 import argparse
@@ -23,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import db, kv_ledger, ledger, qa, qa_results  # noqa: E402
+from bifrost import db, kv_ledger, ledger, qa, qa_feed, qa_results  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "qa_submit"
@@ -83,7 +85,34 @@ def _apply(con, order, now):
     return out
 
 
-def run(path, order, apply=False, now=None):
+NEED_KEYS = qa.ALWAYS + ("read", "by_eye")
+
+
+def same_need(order_need, ticket_need):
+    """Row 2043: raises ValueError('not checked: ...') unless the order's need is exactly the ticket's (five keys, booleans, equal). The order file never decides the need."""
+    if not isinstance(ticket_need, dict) or set(ticket_need) != set(NEED_KEYS) or any(not isinstance(ticket_need[c], bool) for c in NEED_KEYS):
+        raise ValueError("not checked: the ticket has no recorded need")
+    if not isinstance(order_need, dict) or set(order_need) != set(NEED_KEYS):
+        raise ValueError("not checked: the order need must name exactly %s" % ", ".join(NEED_KEYS))
+    for c in NEED_KEYS:
+        if order_need[c] is not ticket_need[c]:
+            raise ValueError("not checked: the order says need.%s is %s but the ticket needs %s (the need comes from the ticket, not the order file)" % (c, order_need[c], ticket_need[c]))
+
+
+def ticket_need_from(path, ticket, numstat, merge_base):
+    """Row 2043: -> the need of the ticket from the --ticket-facts file via qa_feed.need_of. Raises ValueError('not checked: ...') on anything not readable (never a guess)."""
+    try:
+        d = json.loads(Path(path).read_text())
+        if not isinstance(d, dict) or d.get("ticket") != ticket or not isinstance(d.get("row"), dict) or not isinstance(d.get("facts"), dict):
+            raise ValueError("needs ticket (the order's), row and facts")
+        need, _head = qa_feed.need_of(ticket, d["row"], d["facts"], numstat, merge_base)
+    except (OSError, ValueError, qa_feed.Cannot) as e:
+        why = (str(e).splitlines() or [""])[0][:150]
+        raise ValueError("not checked: no need of the ticket (%s)" % why)
+    return need
+
+
+def run(path, order, apply=False, now=None, ticket_need=None):
     now = int(time.time()) if now is None else now
     if not isinstance(order, dict) or not isinstance(order.get("ticket"), str) or not isinstance(order.get("need"), dict) or not isinstance(order.get("lines"), list) \
             or not all(isinstance(x, dict) for x in order["lines"]):
@@ -91,6 +120,8 @@ def run(path, order, apply=False, now=None):
     need = order["need"]
     if any(need.get(c) is not True for c in qa.ALWAYS) or any(not isinstance(need.get(c), bool) for c in ("read", "by_eye")):
         raise ValueError("not checked: need must say true for %s and true or false for read and by_eye (the order file cannot lower what blocks every ticket)" % ", ".join(qa.ALWAYS))
+    if ticket_need is not None:                                   # row 2043: set by the CLI always; a library caller that passes none keeps the old behaviour
+        same_need(need, ticket_need)
     if apply:
         con = db.migrate(db.connect(path))
         try:
@@ -117,11 +148,12 @@ def run_kv(kvl, tickets, apply=False):
     return 2, ["%s: %s" % (t, KV_LINE) for t in tickets]
 
 
-def main(argv=None):
+def main(argv=None, numstat=None, merge_base=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("order", nargs="?")
     ap.add_argument("--db")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--ticket-facts", help="json {ticket, row, facts}: the ticket's need is made from it (qa_feed.need_of); required without --kv")
     ap.add_argument("--kv", action="store_true", help="the ledger is the KV: prints NOT CHECKED per ticket (no events there), exit 2, reads and writes nothing")
     ap.add_argument("--ticket", help="with --kv: ticket id(s), comma separated")
     a = ap.parse_args(argv)
@@ -152,7 +184,15 @@ def main(argv=None):
         ap.error("order and --db are required without --kv")
     try:
         order = json.loads(Path(a.order).read_text())
-        out = run(a.db, order, apply=a.apply)
+        if not a.ticket_facts:
+            raise ValueError("not checked: no --ticket-facts, so the need of the ticket is not recorded (the order file cannot supply it)")
+        if numstat is None or merge_base is None:
+            import qa_tick
+            numstat, merge_base = numstat or qa_tick.git_numstat, merge_base or qa_tick.git_merge_base
+        tk = order.get("ticket") if isinstance(order, dict) else None
+        if not isinstance(tk, str):
+            raise ValueError("not checked: the order needs ticket, need (an object) and lines (a list of objects)")
+        out = run(a.db, order, apply=a.apply, ticket_need=ticket_need_from(a.ticket_facts, tk, numstat, merge_base))
     except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
