@@ -58,3 +58,5 @@ To stop: remove the apply file. A draft this tool made is removed with `--apply 
 
 ## Dry-run records
 The live gate reads the 3 newest `.json` names in `STATE/release-exec-dry/` (sorted by name, newest last); all 3 must be clean, else NOT CHECKED. A record is not clean, and the count stops there, when: the file name is not the 10-digit `when`; it is a symlink or not a regular file; it is over 64 KB; it is not a JSON object; `clean` is other than true; `exit` is not the int 0; the time is in the future; it is older than 72 h; the name is a duplicate; or the folder is a symlink (count 0). Fewer than 3 files counts as fewer than 3 clean.
+
+Records expire after 72 hours by design (Jarvis 17:55): a live run writes none, so after the 3 clean dry records are older than that the gate refuses again with `0 of 3`, and the operator re-earns them with plain dry runs (no `--apply`; a run asked to apply that stays dry because of the kill switch or a missing `release-exec.apply` writes no record).

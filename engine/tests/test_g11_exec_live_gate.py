@@ -44,7 +44,7 @@ class Exec(base.Base):
 class DryRecord(Exec):
     def test_a_clean_dry_run_writes_one_record_and_an_apply_run_none(self):
         self.setup_live(apply=False)
-        rc, out, _, _, w = self.run_tool(("--apply", "--requester", "r1"))
+        rc, out, _, _, w = self.run_tool(())
         self.assertEqual(rc, 0)
         self.assertTrue(out[-1].endswith("mode=dry"))
         self.assertEqual(self.records(), ["0000000005.json"])
@@ -57,6 +57,19 @@ class DryRecord(Exec):
         rc, out, _, _, w = self.run_tool()
         self.assertTrue(out[-1].endswith("mode=apply"))
         self.assertEqual(self.records(), before)                                                      # an apply run writes none
+
+    def test_a_run_asked_to_apply_that_stays_dry_writes_no_record(self):
+        self.setup_live(apply=False)
+        rc, out, _, _, _ = self.run_tool(("--apply", "--requester", "r1"))      # the apply file is absent: dry, and no record
+        self.assertEqual(rc, 0)
+        self.assertIn("release-exec: apply file absent, dry", out)
+        self.assertTrue(out[-1].endswith("mode=dry"))
+        self.assertEqual(self.records(), [])
+        self.put("release-exec.apply", "")
+        self.put("release-exec.off", "")                                         # the kill switch is set: dry, and no record
+        rc, out, _, _, _ = self.run_tool(("--apply", "--requester", "r1"))
+        self.assertIn("release-exec: kill switch set, dry", out)
+        self.assertEqual(self.records(), [])
 
     def test_a_dry_run_with_a_failure_or_no_check_writes_no_record(self):
         self.setup_live(apply=False)
