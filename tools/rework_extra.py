@@ -20,6 +20,12 @@ SHA = re.compile(r"[0-9a-f]{40}\Z")
 LINE = re.compile(r"\s*(?:-\s+)?(%s):(.*)\Z" % "|".join(NAMES))
 
 
+def _open_regular(path):
+    """open a text file only if it is a regular file (a FIFO would block the open forever; a symlink is refused): the repo helper exit_tick.open_regular. Raises OSError."""
+    import exit_tick
+    return open(exit_tick.open_regular(path, os.O_RDONLY))
+
+
 class NotChecked(Exception):
     """The reason this ticket cannot be checked."""
 
@@ -210,7 +216,7 @@ def main(argv=None, diff_names=None, main_tip=None, out=print, body_reader=None)
     except SystemExit:
         return 2
     try:
-        with open(a.jobs) as f:
+        with _open_regular(a.jobs) as f:
             jobs = json.load(f)
         if not isinstance(jobs, dict):
             raise ValueError("the jobs file is not an object")

@@ -60,6 +60,11 @@ def reads_of(row):
         return None, read_record.NC + "the read_record has no 8-character sha8"
     if verdict not in read_record.VERDICTS:
         return None, read_record.REF + "verdict %r is not APPROVE or CHANGES" % (verdict,)
+    if "head" not in rr:
+        return None, read_record.NC + "the read_record has no head (old shape)"
+    head = rr["head"]
+    if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head) and head.startswith(sha8)):
+        return None, read_record.REF + "the read_record head %r is not a 40-hex head starting with its sha8 %s" % (head, sha8)
     by = read_record.clean_name(rr.get("by"))
     if by is None:
         return None, read_record.NC + "the read_record has no plain reader login"
@@ -71,7 +76,7 @@ def reads_of(row):
     at = read_record.at_value(rr.get("at"))
     if at is None:
         return None, read_record.NC + "the read_record has no readable at"
-    return [{"sha8": sha8, "verdict": verdict, "reader": by, "id": "rr:%s:%s" % (sha8, int(at)), "ts": int(at)}], None
+    return [{"sha8": sha8, "head": head, "verdict": verdict, "reader": by, "id": "rr:%s:%s" % (sha8, int(at)), "ts": int(at)}], None
 
 
 def load_done(state):
