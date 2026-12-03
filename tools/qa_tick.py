@@ -22,6 +22,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import kv_ledger, qa_feed, qa_record, qa_tick  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import exit_tick  # noqa: E402      # the one open_regular + _load: a FIFO input file is refused, never opened
 
 STEPS = qa_tick.STEPS
 KV_LINE = "NOT CHECKED: --apply needs --state FILE (the apply_done keys of the apply step), nothing written"
@@ -71,7 +73,7 @@ def git_numstat(repo, base, head):
 
 
 def json_load(path):
-    return json.loads(Path(path).read_text())
+    return exit_tick._load(path)
 
 
 def git_merge_base(repo, head):
@@ -159,7 +161,7 @@ def _read_state(path):
     """-> {"apply_done": [str, ...]}; a missing file is a first run; anything else unreadable raises ValueError."""
     if not os.path.exists(path):
         return {"apply_done": []}
-    d = json.loads(Path(path).read_text())
+    d = exit_tick._load(path)
     if not isinstance(d, dict) or not isinstance(d.get("apply_done", []), list) or not all(isinstance(x, str) for x in d.get("apply_done", [])):
         raise ValueError("the state file must be {\"apply_done\": [text, ...]}")
     return {"apply_done": list(d.get("apply_done", []))}
@@ -186,7 +188,7 @@ def main(argv=None):
     if rc is not None:
         return rc
     try:
-        facts = json.loads(Path(a.facts).read_text())
+        facts = exit_tick._load(a.facts)
     except (OSError, ValueError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2

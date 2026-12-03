@@ -35,7 +35,7 @@
          if miss7: raise Stage7GateRefused("row %s stays below stage 7: the stage 7 gate is not met, missing: %s" % (key, "; ".join(miss7)))
          if rec7: nd["gate7"] = rec7; data = json.dumps(nd).encode()
 +    se_old, se_known = old, old is not None or mode == "create"   # row 1879 AP4: the row as it was before this write (the event's from)
-+    if STAGE_EVENT_STORE is not None and key.isdigit() and not se_known:
++    if STAGE_EVENT_STORE is not None and key.isascii() and key.isdigit() and not se_known:
 +        try: se_old = json.loads((await rb.get(key)).value); se_known = True
 +        except Exception: pass
      if mode == "update":
@@ -45,7 +45,7 @@
              try: os.write(fd, (line(key, cmd, by, desc, reason, rev if isinstance(rev, int) and not isinstance(rev, bool) else None, now) + "\n").encode())
              finally: os.close(fd)
          except Exception: pass
-+    if STAGE_EVENT_STORE is not None and key.isdigit(): await _stage_event(key, se_old, se_known, nd, rev, by, now)
++    if STAGE_EVENT_STORE is not None and key.isascii() and key.isdigit(): await _stage_event(key, se_old, se_known, nd, rev, by, now)
      return rev if rev is not None else True
  TEST_TITLE = "check_moves test key"
  def test_key_refusal(key, by, reason, row):
