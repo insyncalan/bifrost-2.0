@@ -4,7 +4,9 @@
     python3 tools/release_exec.py --state-dir DIR [--repo-dir DIR]
     python3 tools/release_exec.py --print-cron --state-dir DIR [--repo-dir DIR] [--python PATH] [--logs-dir DIR]
 
-DRY ONLY: no write flag (`--apply` is refused, exit 1, nothing read). Reads DIR/release-send.jsonl and DIR/cut.json; step 3 is one Dum-E READ `release.list`, step 4 one check_release_assets.py --draft TAG; the publish step is printed as held (row NEW-N10b).
+    ... [--apply --requester ID] [--delete-draft TAG]   (row NEW-N10b; live only when DIR/release-exec.apply exists and no kill switch: DIR/release-exec.off or BIFROST_RELEASE_EXEC_OFF=1)
+
+Dry unless live (see above). Live adds the write steps tag and draft per tag, each behind DIR/release-exec.<tag>.go; the publish step is always REFUSED (no publish op). Reads DIR/release-send.jsonl and DIR/cut.json; step 3 is one Dum-E READ `release.list`, step 4 one check_release_assets.py --draft TAG; the publish step is printed as held (row NEW-N10b).
 One line per step, one json line per step that ran in DIR/release-exec-log.jsonl, a last line `release-exec run ... mode=dry`.
 Exit 0 = every step ok or held (also a held lock or no send file), 1 = REFUSED, 2 = any fail or NOT CHECKED. The tower python, crontab and timezone are NOT CHECKED."""
 import argparse
@@ -16,6 +18,7 @@ import stat
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
@@ -105,6 +108,61 @@ def real_assets(repo_dir):
     return assets
 
 
+def real_writer(requester):
+    """-> writer(op, payload, key): ONE Dum-E write as the person-given requester; the reply dict. Dum-E's own switch decides if it is on."""
+    def writer(op, payload, key):
+        sys.path.insert(0, os.path.join(os.path.expanduser("~"), "wo"))
+        import dume_client
+        return dume_client.send(op, "code", "", payload, requester, key, reason="release_exec", wait=90)
+    return writer
+
+
+def load_state(path):
+    """-> (dict, None); a missing file is {}. (None, why) for a file that is not a small json object file."""
+    text, why = read_text(path, rx.MAX_REC_BYTES)
+    if why == "missing":
+        return {}, None
+    if why:
+        return None, why
+    try:
+        v = rx.load_json(text)
+    except (rx.Unreadable, ValueError):
+        return None, "is not json"
+    return (v, None) if isinstance(v, dict) else (None, "is not a json object")
+
+
+def save_state(path, st):
+    """Temp file, fsync, os.replace. -> True when saved."""
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    try:
+        with open(tmp, "w") as f:
+            json.dump(st, f, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def log_events(path):
+    """The write events (intent, result) of the log, in order; an unreadable log gives []."""
+    text, why = read_text(path, MAX_SEND_BYTES)
+    out = []
+    for ln in (text or "").split("\n"):
+        try:
+            v = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(v, dict) and v.get("result") in ("intent", "result"):
+            out.append(v)
+    return out
+
+
 def cron_lines(a):
     logs = a.logs_dir or os.path.join(a.state_dir, "logs")
     ck = a.repo_dir
@@ -113,13 +171,16 @@ def cron_lines(a):
             "%d * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(os.path.join(a.state_dir, "release-exec.cron.lock")), cmd, shlex.quote(os.path.join(logs, "release-exec.out")))]
 
 
-def main(argv=None, reader=None, assets=None, out=print, now=None):
+def main(argv=None, reader=None, assets=None, out=print, now=None, writer=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--repo-dir", default=os.path.dirname(HERE))
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--python", default="python3")
     ap.add_argument("--logs-dir")
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--requester")
+    ap.add_argument("--delete-draft", dest="delete_draft")
     try:
         a = ap.parse_args(argv)
     except SystemExit:
@@ -129,9 +190,21 @@ def main(argv=None, reader=None, assets=None, out=print, now=None):
             out(ln)
         return 0
     sd = a.state_dir
+    want = a.apply or a.delete_draft is not None
+    if want and not a.requester:
+        out("NOT CHECKED: --apply needs --requester")
+        return 2
     if not os.path.isdir(sd):
         out("REFUSED: --state-dir %s is not a folder" % sd)
         return 1
+    live = False
+    if want:      # the kill switch is read first; every switch ships off
+        if os.path.lexists(os.path.join(sd, "release-exec.off")) or os.environ.get("BIFROST_RELEASE_EXEC_OFF") == "1":
+            out("release-exec: kill switch set, dry")
+        elif not os.path.isfile(os.path.join(sd, "release-exec.apply")):
+            out("release-exec: apply file absent, dry")
+        else:
+            live = True
     try:
         lk = lock(sd)
     except OSError as e:
@@ -141,13 +214,15 @@ def main(argv=None, reader=None, assets=None, out=print, now=None):
         out("release-exec busy: another run holds the lock, nothing done")
         return 0
     try:
-        return _run(a, reader, assets, out, int(time.time()) if now is None else now)
+        return _run(a, reader, assets, out, int(time.time()) if now is None else now, writer, live)
     finally:
         lk.close()
 
 
-def _run(a, reader, assets, out, ts):
+def _run(a, reader, assets, out, ts, writer=None, live=False):
     sd = a.state_dir
+    if live and a.delete_draft is not None:
+        return _delete(a, reader, assets, out, ts, writer)
     text, why = read_text(os.path.join(sd, "release-send.jsonl"), MAX_SEND_BYTES)
     if why == "missing":
         out("release-exec: no send file, nothing to do")
@@ -185,6 +260,13 @@ def _run(a, reader, assets, out, ts):
         if it["kind"] == "alert":
             out(rx.alert_line(it))
     log = os.path.join(sd, "release-exec-log.jsonl")
+    spath = os.path.join(sd, "release-exec.json")
+    st = None
+    if live and tags:
+        st, why = load_state(spath)
+        if why:
+            out("REFUSED: --state %s is not a json object file" % spath)
+            return 1
     counts = {"ok": 0, "fail": 0, "not checked": 0, "held": 0}
     steps = [0]
     rdr = reader
@@ -196,24 +278,75 @@ def _run(a, reader, assets, out, ts):
         return rx.step_release(rdr, tag)
     ast = assets or real_assets(a.repo_dir)
 
+    def log_line(rec):
+        try:
+            append_log(log, dict(rec, ts=ts))
+        except OSError as e:
+            raise LogFailed(e.strerror or (e.args[0] if e.args and isinstance(e.args[0], str) else type(e).__name__))
+    seen = {}
+
     def on_step(rec):
-        if rec["result"] != "skipped":
-            try:
-                append_log(log, {"ts": ts, "tag": rec["tag"], "step": rec["step"], "name": rec["name"], "result": rec["result"], "detail": rx.clean(rec["detail"])})
-            except OSError as e:
-                raise LogFailed(e.strerror or (e.args[0] if e.args and isinstance(e.args[0], str) else type(e).__name__))
-        steps[0] += 1
+        if rec["result"] != "skipped" and rec["result"] != "info":
+            log_line({"tag": rec["tag"], "step": rec["step"], "name": rec["name"], "result": rec["result"], "detail": rx.clean(rec["detail"])})
+        if rec["result"] != "info":
+            steps[0] += 1
         if rec["result"] in counts:
             counts[rec["result"]] += 1
+        seen.setdefault(rec["tag"], {})[rec["step"]] = rec
         out(rx.step_line(rec))
     try:
         rx.plan(items, cut, release=release, assets=lambda t: rx.step_assets(ast, t), on_step=on_step)
+        if live:
+            io = SimpleNamespace(writer=writer or real_writer(a.requester), assets=ast, log=log_line, now=ts, events=log_events(log),
+                                 save=lambda s: save_state(spath, s))
+            for tag in sorted(tags, key=[i["tag"] for i in items if i["kind"] == "publish"].index):
+                got = seen.get(tag, {})
+                if not all(got.get(n, {}).get("result") == "ok" for n in (1, 2, 3)):
+                    continue
+                sha = rx.cut_record(os.path.join(sd, "last_cut.json"), tag)
+                go = rx.go_ok(os.path.join(sd, "release-exec.%s.go" % tag), tag, sha)
+                a4 = got.get(4)
+                prior = {"state": "draft" if got[3]["detail"] == "draft found" else "absent", "assets": a4 if a4 and a4["result"] != "skipped" else None}
+                rx.write_steps(tag, prior, sha, go, st, io, on_step)
     except LogFailed as e:
         out("NOT CHECKED: the step log cannot be written (%s)" % rx.clean(e, 120))
         return 2
-    out("release-exec run requests=%d steps=%d ok=%d fail=%d not_checked=%d held=%d bad=%d mode=dry" % (
-        len(tags), steps[0], counts["ok"], counts["fail"], counts["not checked"], counts["held"], len(parsed["bad"])))
+    out("release-exec run requests=%d steps=%d ok=%d fail=%d not_checked=%d held=%d bad=%d mode=%s" % (
+        len(tags), steps[0], counts["ok"], counts["fail"], counts["not checked"], counts["held"], len(parsed["bad"]), "apply" if live else "dry"))
     return 2 if counts["fail"] or counts["not checked"] or parsed["bad"] else 0
+
+
+def _delete(a, reader, assets, out, ts, writer):
+    """--delete-draft TAG (live only): one delete_draft of this tool's own draft, behind the go file."""
+    sd, tag = a.state_dir, a.delete_draft
+    if not rx.valid_tag(tag):
+        out("NOT CHECKED: --delete-draft needs a tag like v1.2.3")
+        return 2
+    log = os.path.join(sd, "release-exec-log.jsonl")
+    spath = os.path.join(sd, "release-exec.json")
+    st, why = load_state(spath)
+    if why:
+        out("REFUSED: --state %s is not a json object file" % spath)
+        return 1
+    rdr = reader or real_reader()
+
+    def log_line(rec):
+        try:
+            append_log(log, dict(rec, ts=ts))
+        except OSError as e:
+            raise LogFailed(e.strerror or type(e).__name__)
+    got = []
+    sha = rx.cut_record(os.path.join(sd, "last_cut.json"), tag)
+    io = SimpleNamespace(writer=writer or real_writer(a.requester), log=log_line, now=ts, events=log_events(log), save=lambda s: save_state(spath, s),
+                         release_state=lambda t: rx.step_release(rdr, t)[2])
+    try:
+        rx.delete_draft(tag, sha, rx.go_ok(os.path.join(sd, "release-exec.%s.go" % tag), tag, sha), st, io, got.append)
+    except LogFailed as e:
+        out("NOT CHECKED: the step log cannot be written (%s)" % rx.clean(e, 120))
+        return 2
+    for rec in got:
+        out(rx.step_line(rec))
+    return 2 if any(r["result"] in ("fail", "not checked") for r in got) else 0
 
 
 if __name__ == "__main__":
