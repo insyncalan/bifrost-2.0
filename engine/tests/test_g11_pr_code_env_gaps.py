@@ -91,6 +91,10 @@ class OutDir(sa.Base):
             os.chmod(os.path.join(out, "d"), 0o500)
             self.addCleanup(os.chmod, os.path.join(out, "d"), 0o700)
         r, out = self.run_with({"engine/tests/test_a.py": sa.PASSING}, {"engine/tests/test_a.py": sa.PASSING + "\n"}, before=old)
+        if os.geteuid() == 0:      # root ignores the 0500 folder, so the run empties it and goes on: assert that instead of the refusal (no skip)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("could not be emptied", r.stdout + r.stderr)
+            return
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("REFUSED: output folder " + out + " could not be emptied", r.stdout + r.stderr)
         self.assertNotIn(" PASS", r.stdout)
