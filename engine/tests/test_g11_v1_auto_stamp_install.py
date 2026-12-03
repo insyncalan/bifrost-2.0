@@ -118,7 +118,7 @@ class Hostile(Base):
             return make
         return {"fifo": fifo, "folder": folder, "symlink": link, "70mb": big,
                 "bad utf8": raw(b"[\xff\xfe]"), "nan": raw(b"[{\"ticket\": \"1\", \"body\": NaN}]"),
-                "deep": raw(b"[" * 100000 + b"]" * 100000), "wrong shape": raw(b'[1, 2]')}
+                "deep": raw(b"[" * 3000000), "wrong shape": raw(b'[1, 2]')}
 
     def test_unsafe_facts_files_are_not_checked(self):
         for name, make in self.bad_inputs().items():
