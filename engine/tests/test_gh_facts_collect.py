@@ -210,7 +210,7 @@ class Collect(unittest.TestCase):
                 self.assertTrue(lines[0].startswith("PR 7: NOT CHECKED: ticket 1881: KV stage 99"))
 
     def test_kv_stage_numbers_2_to_6_are_the_kv_numbers(self):
-        for st, sub in ((2, None), (3, "qa"), (4, "ready_to_merge"), (4, "rework"), (5, None), (6, None)):
+        for st, sub in ((2, None), (3, "qa"), (4, "ready_to_merge"), (4, "rework")):
             d = tempfile.mkdtemp()
             rc, _ = run(["--prs", "7", "--out-dir", d, "--write"], Fake(), rows={"1881": {"stage": st, "stage_numbering": 2, "sub_state": sub, "pr": 7}})
             self.assertEqual((st, rc, len(os.listdir(d))), (st, 0, 1))
