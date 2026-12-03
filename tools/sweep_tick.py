@@ -381,6 +381,7 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
         bres, why = build_results_of(a.build_results or os.path.join(a.state_dir, "build-results.json"))
         if why is not None and why != "missing":
             out(exit_tick.safe_line("NOT CHECKED: --build-results %s: %s" % (a.build_results or os.path.join(a.state_dir, "build-results.json"), why)))
+            rc = 2
     g = gather or default_gather(rows, facts, bres)
     v = verify or default_verify
     wr = None
