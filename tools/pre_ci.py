@@ -47,31 +47,39 @@ PR_PATH = "/usr/local/bin:/usr/bin:/bin"      # row 2052: the PATH PR code gets;
 PR_ENV_KEEP = ("PATH", "LANG", "LC_ALL", "TZ", "BIFROST_TRANSITIONS")      # row 2038: the only names of this process's env that PR code gets (same list as QA_ENV_KEEP in qa_server/qa_run.sh and ENV_KEEP of bifrost/decide.py plus PATH)
 
 
-def node_dir_trusted(d):
-    """row 2052 (Romanoff, rule a): the folder of node joins the PR PATH only if root owns it, no group or world can write it and it is not under HOME; else it is left out (fail closed)."""
-    try:
-        st = os.stat(d)
-    except OSError:
-        return False
-    if st.st_uid != 0 or st.st_mode & 0o022:
-        return False
-    for h in (os.environ.get("HOME"), os.path.expanduser("~")):
-        if h:
-            h = os.path.realpath(h)
-            if d == h or d.startswith(h.rstrip("/") + "/"):
-                return False
-    return True
-
-
 def pr_env(src, home):
     """The env of the child that runs PR code: the allowlisted names of src, a scratch HOME (so the box's gh login is not found) and PYTHONPATH=. ; no token, no gh config dir."""
     env = {k: v for k, v in src.items() if k in PR_ENV_KEEP}
     env.update(HOME=home, PYTHONPATH=".")
     if "PATH" in env:
-        node = shutil.which("node", path=env["PATH"])      # node must stay findable (setup-node installs it outside the fixed list); only its own folder is added
-        nd = os.path.realpath(os.path.dirname(os.path.realpath(node))) if node else None
-        env["PATH"] = PR_PATH + (":" + nd if nd and nd not in PR_PATH.split(":") and node_dir_trusted(nd) else "")
+        env["PATH"] = PR_PATH      # row 2052: fixed system directories only; no node folder is added (the smoke runs node by its absolute path, see run_smoke)
     return env
+
+
+def run_smoke(repo, home):
+    """row 2052 (Romanoff rule b): the PARENT finds node by absolute path on its OWN PATH (the runner's setup-node node is first there), checks it against .nvmrc, and runs one decision with that absolute path
+    under env -i + pr_env (fixed PATH, scratch HOME). A node on the fixed list (a preinstalled /usr/bin/node of another version) can never win. -> (rc, last line)"""
+    node = shutil.which("node")
+    if not node:
+        return 1, "node is not on the PATH of this process"
+    node = os.path.abspath(node)
+    try:
+        want = open(os.path.join(repo, ".nvmrc")).read().strip()
+    except OSError:
+        return 1, "no .nvmrc to check node against"
+    rc, out = run([node, "--version"])
+    if rc or out.strip() != "v" + want:
+        return 1, "node %s (%s) is not the pinned v%s (.nvmrc)" % (out.strip()[:40], node, want)
+    scrub = ["env", "-i"] + ["%s=%s" % kv for kv in sorted(pr_env(os.environ, home).items())]
+    req = json.dumps({"state": None, "event": {"type": "TICKET_CREATED"}})
+    p = subprocess.run(scrub + [node, "decide.mjs"], cwd=os.path.join(repo, "engine", "xstate"), input=req, capture_output=True, text=True)
+    try:
+        r = json.loads(p.stdout)
+        assert r["ok"] and r["state"]["state"] == "0", r
+        json.load(open(os.path.join(repo, "rules", "transitions.json")))
+    except (ValueError, KeyError, TypeError, AssertionError, OSError) as e:
+        return 1, ("%s %s %s" % (type(e).__name__, e, p.stderr.strip()))[:300]
+    return 0, ""
 
 
 def tested(gate, repo, args):
@@ -156,13 +164,12 @@ def steps(facts, repo, gate):
                 bad.append(f"{f}:{e.lineno}: {e.msg}")
     s["py39"] = step("fail", "; ".join(bad)) if bad else step("pass", "python3.9" if py else "the 3.9 grammar of the running Python (no python3.9 on this box)")
     # 6 smoke
-    code = "import json,sys; sys.path.insert(0,'.'); from bifrost import decide; r=decide.decide(None, {'type':'TICKET_CREATED'}); assert r['ok'] and r['state']['state']=='0', r; json.load(open('../rules/transitions.json'))"
     if not os.path.isdir(os.path.join(repo, "engine", "xstate", "node_modules")):
         s["smoke"] = step("not_checked", "xstate not installed: run npm ci in engine/xstate")      # a missing prerequisite is never a code failure
     else:
         with tempfile.TemporaryDirectory(prefix="pre_ci_home_") as home:      # row 2052: PR code runs under env -i + pr_env + a scratch HOME here too
-            rc, out = run(["env", "-i"] + ["%s=%s" % kv for kv in sorted(pr_env(os.environ, home).items())] + [sys.executable, "-c", code], cwd=os.path.join(repo, "engine"))
-        s["smoke"] = step("pass" if rc == 0 else "fail", (out.splitlines() or [""])[-1] if rc else "")
+            rc, why = run_smoke(repo, home)
+        s["smoke"] = step("pass" if rc == 0 else "fail", why)
     size = git(repo, "diff", "--shortstat", mb, head)
     return s, size
 
