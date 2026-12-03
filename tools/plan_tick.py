@@ -166,7 +166,11 @@ def stage_of(row):
 
 
 def ticket_key(t):
-    return (int(t), t)
+    """numeric order of a digit key of any length (int() refuses 4,300+ digits); a non-digit key still raises ValueError"""
+    if not t.isdigit():
+        int(t)
+    s = t.lstrip("0")
+    return (len(s), s, t)
 
 
 def plan_rows(cands):

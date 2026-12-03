@@ -276,6 +276,15 @@ class Ap5NotChecked(Base):
         self.assertEqual(SUMMARY.match(out[-1]).groups(), ("apply", "2", "2", "2", "1"))
 
 
+    def test_huge_digit_key_is_one_row_not_a_crash(self):
+        big = "9" * 5000      # int() refuses 4,300+ digits
+        k, g, b = ledger({"10": row(1, "P1"), big: row(1, "P1"), "30": row(1, "P2")})
+        code, out, g, b = self.run_tool(None, {"10": hint(), "30": hint()}, kv=(k, g, b))
+        self.assertFalse([x for x in out if "ValueError" in x or "did not run" in x], out)
+        self.assertEqual(g.calls, [])
+        self.assertTrue(SUMMARY.match(out[-1]), out[-1])
+
+
 class Ap6Ranks(Base):
     def ranks_of(self, g):
         return {k: v["rank"] for k, v in self.written(g).items()}
