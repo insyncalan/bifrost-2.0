@@ -28,6 +28,12 @@ else
   REF=local
 fi
 H8=${HEAD:0:8}; mkdir -p "$FACTS"; OUT=$FACTS/$REF-$H8; mkdir -p "$OUT"
+# Row 2038 (BIF-01): PR code never runs with this script's env or the box's gh login. PR_ENV = env -i + the names of QA_ENV_KEEP (the same list as PR_ENV_KEEP in tools/pre_ci.py) + a scratch HOME (no ~/.config/gh); no token name is kept.
+# The gh reads of this script (clone, checkout, Actions API) run in its own env, outside every PR code step, and nothing they return is passed into one. The load gate runs in the script's env; the PR code behind it runs under PR_ENV.
+QA_ENV_KEEP="PATH LANG LC_ALL TZ BIFROST_TRANSITIONS"
+SAFE_HOME=$OUT/pr-home; mkdir -p "$SAFE_HOME"
+PR_ENV=(env -i HOME="$SAFE_HOME")
+for n in $QA_ENV_KEEP; do [ -n "${!n+x}" ] && PR_ENV+=("$n=${!n}"); done
 # CLARK mode (WP2): clark keeps its tests in tests/ and runs them with dev/run_tests.py. On when --clark is given or the BASE has dev/run_tests.py and no engine/tests.
 # Checks, all read-only on GitHub: changed tests/test_*.py one at a time under the load gate (-p 80, --with-quarantined so a quarantined file is not skipped);
 # dev/tools/core_select.py --check (head tree); dev/tools/ci_scan.py of the BASE (a PR cannot edit its own checker) over BASE..HEAD; git merge-tree --write-tree of main and the head;
@@ -45,10 +51,10 @@ if [ "$CLARK" = 1 ]; then
   git -C "$DIR" checkout -q "$HEAD" 2>/dev/null || NOTCHK+=(checkout)
   for f in $CMODS; do
     m=${f#tests/}
-    ( cd "$DIR" && bash "$GATE" -p 80 env python3 dev/run_tests.py --with-quarantined "$m" ) > "$OUT/$m.log" 2>&1; rc=$?
+    ( cd "$DIR" && bash "$GATE" -p 80 "${PR_ENV[@]}" python3 dev/run_tests.py --with-quarantined "$m" ) > "$OUT/$m.log" 2>&1; rc=$?
     if [ $rc -eq 75 ]; then NOTCHK+=("tests:$m"); elif [ $rc -ne 0 ]; then FAILED+=("tests:$m"); fi
   done
-  ( cd "$DIR" && bash "$GATE" -p 80 env python3 dev/tools/core_select.py --check ) > "$OUT/core_select.log" 2>&1; rc=$?
+  ( cd "$DIR" && bash "$GATE" -p 80 "${PR_ENV[@]}" python3 dev/tools/core_select.py --check ) > "$OUT/core_select.log" 2>&1; rc=$?
   case $rc in 0) ;; 75) NOTCHK+=(core_select);; 1) FAILED+=(core_select);; *) NOTCHK+=(core_select);; esac
   BW=$OUT/base-tree; rm -rf "$BW"; git -C "$DIR" worktree prune
   if git -C "$DIR" cat-file -e "$BASE:dev/tools/ci_scan.py" 2>/dev/null && git -C "$DIR" worktree add -q --detach "$BW" "$BASE" >/dev/null 2>&1; then
@@ -86,10 +92,13 @@ case $c in 0) ;; 1) FAILED+=(test_honesty);; *) NOTCHK+=(test_honesty);; esac
 MODS=$(git -C "$DIR" diff --name-only --diff-filter=AM "$(git -C "$DIR" merge-base "$BASE" "$HEAD")" "$HEAD" -- 'engine/tests/test_*.py' | sed 's#engine/tests/##; s#\.py$##')
 git -C "$DIR" checkout -q "$HEAD" 2>/dev/null
 if [ -f "$DIR/engine/xstate/package-lock.json" ] && [ ! -d "$DIR/engine/xstate/node_modules" ]; then
-  ( cd "$DIR/engine/xstate" && npm ci --ignore-scripts --no-audit --no-fund ) > "$OUT/npm.log" 2>&1 || NOTCHK+=(npm_ci)
+  # row 2038: node_modules come from the BASE lockfile and package.json (a PR that changes package-lock.json cannot change what the tests import); no base lockfile = NOT_CHECKED npm_ci, npm is not called
+  NX=$OUT/base-xstate; rm -rf "$NX"; mkdir -p "$NX"
+  if git -C "$DIR" show "$BASE:engine/xstate/package-lock.json" > "$NX/package-lock.json" 2>/dev/null && git -C "$DIR" show "$BASE:engine/xstate/package.json" > "$NX/package.json" 2>/dev/null \
+     && ( cd "$NX" && npm ci --ignore-scripts --no-audit --no-fund ) > "$OUT/npm.log" 2>&1 && mv "$NX/node_modules" "$DIR/engine/xstate/node_modules"; then :; else NOTCHK+=(npm_ci); fi
 fi
 for m in $MODS; do
-  ( cd "$DIR/engine" && bash "$GATE" -p 70 env PYTHONPATH=. python3 -m unittest discover -s tests -t tests -p "$m.py" ) > "$OUT/$m.log" 2>&1; rc=$?
+  ( cd "$DIR/engine" && bash "$GATE" -p 70 "${PR_ENV[@]}" PYTHONPATH=. python3 -m unittest discover -s tests -t tests -p "$m.py" ) > "$OUT/$m.log" 2>&1; rc=$?
   if [ $rc -eq 75 ]; then NOTCHK+=("tests:$m"); elif [ $rc -ne 0 ]; then FAILED+=("tests:$m"); fi      # 75 = the load gate did not start it (over the gate): not checked, never a pass and never a test failure
 done
 # pre-CI (W5-7): tools/pre_ci.py of the BASE (a PR cannot edit its own checker; PRE_CI_FROM=<dir holding tools/pre_ci.py> overrides): six steps, one JSON line, FAIL <step> lines last.
@@ -118,7 +127,7 @@ fi
 rm -f "$OUT/junit.xml" "$OUT/junit.xml.tmp"
 NAMED=${QA_NAMED:-$RUNS/named/$REF.txt}; JT=${QA_JUNIT_TOOL:-$(cd "$(dirname "$0")" && pwd)/qa_junit.py}; TO=$(command -v timeout || command -v gtimeout || true)
 if [ -f "$NAMED" ] && [ -n "$TO" ]; then
-  ( cd "$DIR/engine" && bash "$GATE" -p 70 "$TO" -k 10 "${QA_JUNIT_TIMEOUT:-900}" env PYTHONPATH=. python3 "$JT" --named "$NAMED" --head "$HEAD" --ref "$REF" --out "$OUT/junit.xml.tmp" ) > "$OUT/junit.log" 2>&1
+  ( cd "$DIR/engine" && bash "$GATE" -p 70 "$TO" -k 10 "${QA_JUNIT_TIMEOUT:-900}" "${PR_ENV[@]}" PYTHONPATH=. python3 "$JT" --named "$NAMED" --head "$HEAD" --ref "$REF" --out "$OUT/junit.xml.tmp" ) > "$OUT/junit.log" 2>&1
   if [ $? -eq 0 ] && [ -f "$OUT/junit.xml.tmp" ]; then mv -f "$OUT/junit.xml.tmp" "$OUT/junit.xml"; else rm -f "$OUT/junit.xml.tmp"; fi
 fi
 # CI intake (PR runs only): the Actions API jobs of the newest run on this exact head -> $OUT/ci_runs.json [{name,status,conclusion}] and $OUT/ci.txt pass|fail|not_checked.

@@ -167,6 +167,16 @@ class BaseLockfile(Base):
         with open(os.path.join(repo, "engine", "xstate", "package-lock.json")) as fh:
             self.assertEqual(fh.read(), "EVIL-LOCK\n")      # the PR's own file is left as it is
 
+    def test_a_failing_npm_ci_on_the_base_lockfile_is_not_checked(self):
+        self.fake("npm", '#!/bin/bash\necho "$@" >> "$FAKE_NPM_LOG"\nexit 1\n')
+        pkg = '{"name": "x", "lockfileVersion": 3}\n'
+        base = {"engine/tests/test_a.py": PASSING, "engine/xstate/package.json": pkg, "engine/xstate/package-lock.json": "BASE-LOCK\n"}
+        head = {"engine/tests/test_a.py": PASSING + "\n"}
+        rc, out, repo = self.run_local(base, head)
+        self.assertEqual(rc, 2, out)
+        self.assertTrue(out.endswith("NOT_CHECKED npm_ci"), out)
+        self.assertFalse(os.path.isdir(os.path.join(repo, "engine", "xstate", "node_modules")))
+
     def test_a_base_without_a_lockfile_is_not_checked_and_npm_is_not_called(self):
         base = {"engine/tests/test_a.py": PASSING}
         head = {"engine/tests/test_a.py": PASSING + "\n", "engine/xstate/package-lock.json": "EVIL-LOCK\n"}

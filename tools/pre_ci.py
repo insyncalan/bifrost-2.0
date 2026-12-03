@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -42,11 +43,23 @@ def git(repo, *a):
     return out
 
 
+PR_ENV_KEEP = ("PATH", "LANG", "LC_ALL", "TZ", "BIFROST_TRANSITIONS")      # row 2038: the only names of this process's env that PR code gets (same list as QA_ENV_KEEP in qa_server/qa_run.sh and ENV_KEEP of bifrost/decide.py plus PATH)
+
+
+def pr_env(src, home):
+    """The env of the child that runs PR code: the allowlisted names of src, a scratch HOME (so the box's gh login is not found) and PYTHONPATH=. ; no token, no gh config dir."""
+    env = {k: v for k, v in src.items() if k in PR_ENV_KEEP}
+    env.update(HOME=home, PYTHONPATH=".")
+    return env
+
+
 def tested(gate, repo, args):
-    """Run a unittest command in CLONE/engine through the gate -> (rc, output); 75 = the gate did not start it."""
+    """Run a unittest command in CLONE/engine through the gate -> (rc, output); 75 = the gate did not start it.
+    The gate runs in this process's env (it logs under HOME); the PR code behind it runs under `env -i` with pr_env only (row 2038)."""
     cmd = ["bash", gate, "-p", "70", "-w", os.environ.get("PRE_CI_WAIT", "600"), "--"] if gate else []
-    env = dict(os.environ, PYTHONPATH=".")
-    return run(cmd + [sys.executable, "-m", "unittest", *args], cwd=os.path.join(repo, "engine"), env=env)
+    with tempfile.TemporaryDirectory(prefix="pre_ci_home_") as home:
+        scrub = ["env", "-i"] + ["%s=%s" % kv for kv in sorted(pr_env(os.environ, home).items())]
+        return run(cmd + scrub + [sys.executable, "-m", "unittest", *args], cwd=os.path.join(repo, "engine"))
 
 
 def test_step(gate, repo, args, label):

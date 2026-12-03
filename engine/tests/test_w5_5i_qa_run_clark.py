@@ -84,7 +84,7 @@ class Clark(unittest.TestCase):
         repo, base, head = self.repo("k3", dict(BASE_FILES, **{"tests/test_a.py": c.THREE}))
         self.qa(repo, base, head)
         log = open(os.path.join(repo, "..", "gate_k3.log")).read()
-        self.assertIn("-p 80 env python3 dev/run_tests.py --with-quarantined test_a.py", log)
+        self.assertRegex(log, r"-p 80 env -i HOME=\S+ .*python3 dev/run_tests\.py --with-quarantined test_a\.py")
         self.assertNotIn("-p 70", log)
 
     def test_k4_core_select_fails(self):
