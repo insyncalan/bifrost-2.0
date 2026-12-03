@@ -343,7 +343,7 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None, full_lis
         # CHANGES: read_record.tolerant_changes (7 to 40 hex or bold head, the queue tick's rule); APPROVE: the strict line, cancelled by a RETRACTED by its reader on this head (live_gates.retraction_entry / cancelled: one rule with the gate)
         now = _epoch(read_at)
         not_author = lambda by: not (isinstance(author, str) and (read_record.clean_name(by or "") or "").casefold() == author.casefold())
-        chg, apv, ret = False, [], []
+        chg, apv, ret, unread = False, [], [], set()
         for c in reads:
             body = c.get("body")
             tc = read_record.tolerant_changes(body)
@@ -360,12 +360,16 @@ def facts_of(pr_res, checks_res, comments_res, read_at, repo_name=None, full_lis
                         apv.append((live_gates._key(p["by"]), read_record.at_value(c.get("created_at"))))
                 continue
             t = live_gates.parse_retraction(body)
-            if t is not None and t["pr"] == str(number) and t["sha8"] == head[:8] and now is not None:
+            if t is not None and t["pr"] == str(number) and t["sha8"] == head[:8]:
                 u = c.get("user")
-                r = live_gates.retraction_entry(t, read_record.clean_name(u.get("login")) if isinstance(u, dict) else None, read_record.at_value(c.get("created_at")), now)
+                lg = read_record.clean_name(u.get("login")) if isinstance(u, dict) else None
+                at = read_record.at_value(c.get("created_at"))
+                r = live_gates.retraction_entry(t, lg, at, now) if now is not None else None
                 if r is not None:
                     ret.append(r)
-        live = [a for a in apv if not (a[1] is not None and live_gates.cancelled(a[0], a[1], ret))]
+                elif (lg is None or at is None) and live_gates._key(t["by"]) is not None:
+                    unread.add(live_gates._key(t["by"]))      # row 1934 AP6: a retraction whose time or commenter is unreadable cannot be ordered: that reader's APPROVE is not checked (stricter than the gate on purpose)
+        live = [a for a in apv if a[0] not in unread and not (a[1] is not None and live_gates.cancelled(a[0], a[1], ret))]
         ra = "CHANGES" if chg else "APPROVE" if live else NC
     f["approvals"] = {"pr": number, "sha": head, "tests": _last_value(runs, ("Tests passed", gh_state_writer.BIFROST_CHECK)), "scan": _last_value(runs, ("Scan",)), "read_approve_head": ra}
     if f["approvals"]["scan"] == NC and runs is not None and repo == gh_state_writer.BIFROST_REPO and not any(r[0] == "Scan" for r in runs):
