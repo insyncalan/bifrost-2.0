@@ -78,12 +78,33 @@ class Base(unittest.TestCase):
             self.assertEqual(text.strip(), word, site[0])
 
 
-class Fifo(Base):
-    def test_fifo_refused(self):
-        for s in SITES:
+class Feed(Base):
+    def fifo_refused(self, idx):
+        for s in [SITES[i] for i in idx]:
             with self.subTest(s[0]):
                 rc, text = self.run_site(s, str(self.d / "ff"))
                 self.one_line(s, rc, text, self.want(s, str(self.d / "ff")))
+
+    def test_feed_events_events_refuses_a_fifo(self):
+        self.fifo_refused([0])
+
+    def test_live_gates_write_refuses_a_fifo(self):
+        self.fifo_refused([1])
+
+    def test_make_rows_refuses_a_fifo_on_either_input(self):
+        self.fifo_refused([2, 3])
+
+    def test_merge_tick_refuses_a_fifo(self):
+        self.fifo_refused([4])
+
+    def test_read_record_write_refuses_a_fifo(self):
+        self.fifo_refused([5])
+
+    def test_reentry_tick_refuses_a_fifo_on_queue_and_facts(self):
+        self.fifo_refused([6, 7])
+
+    def test_merge_failed_tick_refuses_a_fifo(self):
+        self.fifo_refused([8])
 
     def test_symlink_to_fifo_refused(self):
         for s in SITES:
