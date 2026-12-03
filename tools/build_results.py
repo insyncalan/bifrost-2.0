@@ -45,13 +45,10 @@ PR_TEXT = re.compile(r"[0-9]{1,10}\Z")
 MODULE = re.compile(r"test_[A-Za-z0-9_]+\Z")
 BAD_CHILD = ("failure", "error", "skipped")
 
-
 class Cannot(Exception):
     """this ticket is left out; the text is the why of its NOT CHECKED line"""
 
-
 def _walk_depth(root):
-    """True when the tree nests deeper than MAX_DEPTH (iterative, no recursion)"""
     stack = [(root, 1)]
     while stack:
         el, d = stack.pop()
@@ -60,9 +57,7 @@ def _walk_depth(root):
         stack.extend((c, d + 1) for c in el)
     return False
 
-
 def read_junit(runs, pr, head):
-    """-> the root element of RUNS/<pr>-<head8>/junit.xml for this head. Raises Cannot. The file is hostile input."""
     name = "%s-%s" % (pr, head[:8])
     folder = os.path.join(runs, name)
     try:
@@ -113,7 +108,6 @@ def read_junit(runs, pr, head):
         raise Cannot("junit file %s: ref is %s but the row's pr is %s" % (JUNIT, str(root.get("ref"))[:20], pr))
     return root
 
-
 def results_of(root, named):
     """PURE. junit root, named ids -> {id: "pass" | "fail" | "missing"}. A testcase with classname test_x.Class, engine.tests.test_x.Class or tests.test_x and name test_y is tests/test_x.py::test_y;
     a failure, error or skipped child, or any such testcase among two of one id, is fail; a named id with no testcase is missing."""
@@ -126,9 +120,7 @@ def results_of(root, named):
         seen[i] = seen.get(i, True) and not any(c.tag in BAD_CHILD for c in tc)
     return {i: ("missing" if i not in seen else "pass" if seen[i] else "fail") for i in named}
 
-
 def clock_of(sweep, events, now):
-    """-> (hour, since) from the stage 2 clock events; Cannot when there is none or it is in the future."""
     names = sweep["clocks"]["2"]
     ts = [e["ts"] for e in events if e["event"] in names]
     hour = sweep_runner.hour_of(sweep, {"stage": 2, "events": events}, now)
@@ -136,10 +128,7 @@ def clock_of(sweep, events, now):
         raise Cannot("no stage 2 clock event in the events file")
     return hour, max(ts)
 
-
-
 def one_ticket(t, row, sweep, events, bodies, runs, now):
-    """-> the results entry of one ticket, without history. Raises Cannot."""
     pr, gs = row.get("pr"), row.get("gh_state")
     head = gs.get("head_sha") if isinstance(gs, dict) else None
     pr = str(pr) if isinstance(pr, (int, str)) and not isinstance(pr, bool) else None
@@ -154,9 +143,7 @@ def one_ticket(t, row, sweep, events, bodies, runs, now):
         raise Cannot("the ticket body names no test") from None
     return {"named": named, "results": results_of(read_junit(runs, pr, head), named), "hour": hour, "since": since}
 
-
 def load_history(path):
-    """-> {ticket: {"since": int, "by_hour": {"<h>": count}}}; a missing file is {}; an entry that is not of that shape is dropped (its window starts again). Raises OSError or ValueError."""
     try:
         v = exit_tick._load(path)
     except FileNotFoundError:
@@ -171,22 +158,18 @@ def load_history(path):
             good[t] = {"since": h["since"], "by_hour": dict(by)}
     return good
 
-
 def next_history(old, ticket, since, hour, count):
-    """PURE. -> (history list for the entry, new log of this ticket): counts of earlier hours of the same window, oldest first; this hour's count replaces any logged for it."""
     cur = old.get(ticket)
     by = dict(cur["by_hour"]) if cur is not None and cur["since"] == since else {}
     hist = [by[k] for k in sorted(by, key=int) if int(k) < hour]
     by[str(hour)] = count
     return hist, {"since": since, "by_hour": by}
 
-
 def refused(path):
     try:
         return not stat.S_ISREG(os.lstat(path).st_mode)
     except FileNotFoundError:
         return False
-
 
 def write_atomic(path, obj):
     tmp = None
@@ -209,7 +192,6 @@ def write_atomic(path, obj):
             except OSError:
                 pass
 
-
 def cron_lines(a):
     state = a.state_dir
     logs = a.logs_dir or os.path.join(state, "logs")
@@ -222,7 +204,6 @@ def cron_lines(a):
 
 
 def main(argv=None, reader=None, clock=None, out=print):
-    """a crash that is not one of the named cases is NOT CHECKED, exit 2: never a traceback; every printed line is escaped. KeyboardInterrupt and SystemExit go through."""
     raw, out = out, (lambda x: raw(safe_line(x)))
     try:
         return _main(argv, reader, clock, out)
