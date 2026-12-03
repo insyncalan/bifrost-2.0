@@ -321,6 +321,51 @@ class Hostile(Base):
         self.assertTrue(self.out[0].startswith("REFUSED: --boxes"), self.out)
 
 
+class BoxesFile(Base):
+    """Row 2048 follow-up (Hawkeye READ 852): the --boxes file is read safely: a deeply nested list is REFUSED rc 2, a FIFO or other non-regular file is REFUSED and never blocks."""
+    def refused(self, why):
+        self.assertEqual(self.code, 2, why)
+        self.assertTrue(self.out and self.out[0].startswith("REFUSED: --boxes %s" % self.boxes), (why, self.out))
+        self.assertEqual(len(self.out), 1)
+        self.assertEqual(self.files(), [])
+
+    def test_a_deeply_nested_json_list_is_refused_not_a_traceback(self):
+        Path(self.boxes).write_text("[" * 65000)
+        self.code = self.run_tool(None, url="http://127.0.0.1:9")
+        self.refused("65000 [")
+        Path(self.boxes).write_text('[' * 3000 + ']' * 3000)
+        self.code = self.run_tool(None, url="http://127.0.0.1:9")
+        self.refused("3000 nested")
+
+    def test_a_fifo_is_refused_and_never_blocks(self):
+        os.remove(self.boxes)
+        os.mkfifo(self.boxes)
+        res = []
+        t = threading.Thread(target=lambda: res.append(self.run_tool(None, url="http://127.0.0.1:9")), daemon=True)
+        t.start()
+        t.join(5)
+        if t.is_alive():      # the old code blocks in open(): free it so the test ends
+            fd = os.open(self.boxes, os.O_WRONLY | os.O_NONBLOCK)
+            os.close(fd)
+            t.join(5)
+            self.fail("--boxes FIFO blocked in open()")
+        self.code = res[0]
+        self.refused("fifo")
+
+    def test_a_directory_and_a_device_are_refused(self):
+        for path in (self.d.name, "/dev/null"):
+            self.boxes = path
+            self.code = self.run_tool(None, url="http://127.0.0.1:9")
+            self.assertEqual(self.code, 2, path)
+            self.assertTrue(self.out[0].startswith("REFUSED: --boxes"), (path, self.out))
+
+    def test_a_symlink_to_a_regular_boxes_file_still_works(self):
+        link = os.path.join(self.d.name, "boxes.link")
+        os.symlink(self.boxes, link)
+        self.boxes = link
+        self.assertEqual(self.run_tool(self.prom()), 0)
+
+
 class Cron(Base):
     def test_print_cron_is_every_five_minutes_and_installs_nothing(self):
         before = self.files()
