@@ -17,7 +17,7 @@ A part that fails is NOT CHECKED for that part only; the others still run. A run
 
 | File | What |
 | --- | --- |
-| `items.json` | the board items list (see shape below); made by whoever reads the board, never by this tool |
+| `items.json` | the board items list (see shape below); made by `tools/board_read.py --write` (or by hand, read the same way), never by this tool |
 | `board-options.json` | `{"status": {"5 Merged": "<option id>"}}`; needed for `--send` only |
 | `merge-events.json` | the pending events, a json list (pruned as in step 4) |
 | `poll.json` | the poller's state (etag, last event id) |

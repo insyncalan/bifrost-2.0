@@ -43,6 +43,7 @@ SQLITE_OPENERS = {          # file: why it opens sqlite (read from the open site
     "tools/rework_notify.py": "read-only open of an outbox file for the rework notify",
     "tools/rework_tick.py": "read-only open of a ledger file for the rework tick",
     "tools/shadow_daily.py": "read-only open of a ledger file for the shadow compare",
+    "tools/sweep_tick.py": "opens the notifier outbox file for the sweep flag sender (live only)",
 }
 STATE_WRITERS = {           # file: what json or jsonl it writes
     "engine/bifrost/controls.py": "control log and hold marker files",
@@ -51,6 +52,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "engine/bifrost/stage_events.py": "stage event run marker",
     "engine/tower/daily_cut.py": "last cut and tag json",
     "tools/auto_stamp_tick.py": "tick state keyed by ticket",
+    "tools/board_read.py": "the board items file and the board options file made from two Dum-E reads (a producer output for the ready, board and merge ticks, not row state); the tool still reads project.items.list, so the allow rule for the requester board-read is still NOT CHECKED (Open question 2)",
     "tools/cut_run.py": "cut record, pending record and marker",
     "tools/exit_facts.py": "the exit_tick facts file made from gh facts, the ready signal, the DoD lines and the mirror diff (a producer output for exit_tick, not row state)",
     "tools/exit_tick.py": "done pairs of ticket and head",
