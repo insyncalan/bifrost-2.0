@@ -89,7 +89,7 @@ def last_stamp(body, comments=()):
 
 FIVE = re.compile(r"^\s*(?:#{1,6}\s*|\*\*|__)?\s*five items\b", re.I)                      # any line that starts with the words
 FIVE_HEAD = re.compile(r"^\s*(?:#{1,6}\s*|\*\*\s*|__\s*)five items\s*[*_]*\s*:?\s*[*_]*\s*$", re.I)      # a heading: a marker, the words, nothing else
-BLOCK = re.compile(r"^\s*(?:[-*]\s+)?[*_]*(?:size|split|risk|test cases)\b|^\s*\d+[.)]\s", re.I)      # the lines of the block: Size, Split, Risk, Test cases, numbered cases
+BLOCK = re.compile(r"^\s*(?:[-*]\s+)?[*_]*(?:size|split|risk|test cases)\b|^\s*[0-9]+[.)]\s", re.I)      # the lines of the block: Size, Split, Risk, Test cases, numbered cases
 
 
 def outside_five_items(body):
