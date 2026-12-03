@@ -75,6 +75,11 @@ class Bold(unittest.TestCase):
             b = body.format(h=h)
             self.assertEqual(qt._tolerant_changes(b), want, repr(b))
 
+    def test_a_pr_number_in_other_digits_is_not_stripped(self):
+        h = HEAD[:8]
+        for body in ("**READ \u0667 %s CHANGES** (r, x)" % h, "__READ \uff17 %s CHANGES__ (r, x)" % h):
+            self.assertIsNone(qt._tolerant_changes(body), body)
+
 
 if __name__ == "__main__":
     unittest.main()
