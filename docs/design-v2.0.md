@@ -222,7 +222,7 @@ The ledger, with the state engine, is the one truth. It must be correct all the 
 - **Nothing missed:** GitHub events come in twice: when they happen, and an hourly catch-up read. Every event has an id, so seeing it twice changes nothing.
 - **Direction:** the ledger decides and GitHub follows. Board differs → the board is fixed. GitHub holds an event the ledger never took in → it is taken in as a new event; the ledger is never overwritten.
 - **Outage (Dum-E or GitHub down):** changes are queued: engine decisions in a local outbox, raw GitHub events in an inbox. When back, they replay in order, idempotent by event id. After any outage an audit compares the ledger and GitHub. Alert Wanda if the queue grows past 15 minutes.
-- **Safety:** SQLite is the store and the ledger is rebuilt from events by replay.py; the recompute-and-compare check runs once a day (the daily retro).
+- **Safety:** the launch store is the KV (see "KV is the launch design" below) and the ledger is rebuilt from events by replay.py; the recompute-and-compare check runs once a day (the daily retro).
 
 ## Dum-E: minimal, the engine's hands on GitHub 
 
@@ -238,7 +238,7 @@ Dum-E never decides a stage, judges or edits a ticket: the engine decides, Dum-E
 
 ## The state engine
 
-**Technology (Alan 26-11):** the store is Python + SQLite (standard library). Transitions are decided by **XState v5, pinned 5.33.4**, generated from the transition list. XState runs as a **script per decision**, not a long-lived worker: Python calls `node decide.mjs` with the stored state and the event, and gets back the next state or a refusal; a batch mode takes many events in one call for replays. No daemon to keep alive. **One Node version, pinned, on every box.**
+**Technology (Alan 26-11):** the launch store is the KV (Alan 03-12, see "KV is the launch design" below); the engine code is Python (standard library). Transitions are decided by **XState v5, pinned 5.33.4**, generated from the transition list. XState runs as a **script per decision**, not a long-lived worker: Python calls `node decide.mjs` with the stored state and the event, and gets back the next state or a refusal; a batch mode takes many events in one call for replays. No daemon to keep alive. **One Node version, pinned, on every box.**
 
 **The state engine stays: it is a plain transition table (from state + event gives the next state, else refuse), light, and it is what keeps the ledger firm.** (Alan 28-11)
 
@@ -319,6 +319,27 @@ Escalations do not ping Wanda live. All stage escalations of the day and all rep
 
 The ledger is rebuilt. All items from the Active Sprint release start as Backlog in Bifrost 2.0.
 
+
+
+## KV is the launch design
+
+Alan's ruling 1 (03-12 ~15:36, as written in row 2057): "KV is the launch design: yes (update design-v2.0.md to say so)". The launch store is the KV, not SQLite. The two lines that called SQLite the store (the ledger Safety rule and the state engine Technology line) are corrected above.
+- Read in the repo: `tools/stage_renumber.py:4` works on the live KV (bucket ITEMS); `engine/bifrost/stage_events_store.py:5` creates the stream ENGINE_EVENTS for the stage event log.
+- Not checked: `engine/bifrost/db.py:3` still imports `sqlite3`; which code paths still use it at launch was not read. The old SQLite ledger code is not removed by this section.
+
+## Owner switch: criteria (3 gates: compare file cut_ready, 0 diffs, 2 days of dual run)
+
+The switch from the old state files to the event log is the feed mode in the one mode file `stage_events.mode` (`engine/bifrost/stage_events.py:304-307`: only the exact words `file` and `log` change it; anything else is `dual`, old files and log both written and compared).
+1. **Compare file cut_ready:** mode `log` is honoured only when the compare file says `cut_ready` is True; otherwise the feed stays in `dual` and says why, the cut is not waived (`stage_events.py:247-254`, `mode_gate`).
+2. **0 diffs:** the compare result counts differences per day (`stage_events.py:318`); the switch needs 0.
+3. **2 days of dual run:** the doc keeps Alan's rule (ruling 4 as written in row 2057; the audit file itself was not read for this section): 2 days of dual run with 0 diffs, then the owner switch by Alan. The code currently uses `days=3, window=7` (`stage_events.py:210`); a code row to change it to 2 is owed (Romanoff files it).
+
+## Rollback: how to go back (4 ways: backups, stage_renumber --back, stage_events.mode, old state files kept 14 days)
+
+1. **Backups:** not checked. No backup step for the KV store was found in this repo. The only backups read are a settings-file copy (`tools/stop_hook_install.py:52-54`, `.bak-<time>`) and a board copy before a ledger move (`tower-ref/ledger.py:233`); neither is a KV backup. Whoever runs the live switch states the backup path before it.
+2. **`stage_renumber --kv --back`:** undoes `--apply` from the guard log lines: each row the log shows renumbered gets its old stage, sub_state and stage_numbering back by compare-and-set; a row already back is skipped; a row at neither value is "NOT CHECKED" and the run stops (`tools/stage_renumber.py:139-170`, `back_rows`; flag at `:193`).
+3. **`stage_events.mode`:** write `file` (a missing file or other text gives `dual`) to go back to the old path (`stage_events.py:257-262` `source`, `:304-307` `mode_of`). A run in any mode other than `log` removes the cut file, so there is no cut (`stage_events.py:272-292`, `cut_mark`).
+4. **Old state files kept 14 days:** the three old state files stay until 14 days after the cut (`KEEP_DAYS = 14`, `stage_events.py:22`; `old_files_deletable`, `:264-266`). The cut time is written once by the first feed run in mode `log` (`stage_events.py:272-292`). While they stay, going back has the old data to read.
 
 
 ## Not in Bifrost 2.0 (cut as bloat, Alan 26-11)

@@ -301,7 +301,15 @@ def main(argv=None):
     some = False
     try:
         for t in sorted(set(tickets)):
-            f = gather(t, a.ts, a.repo, con, why_db, bodies, why_bodies, board, why_board, stamps, why_stamps, kv=kv)
+            try:
+                f = gather(t, a.ts, a.repo, con, why_db, bodies, why_bodies, board, why_board, stamps, why_stamps, kv=kv)
+            except sqlite3.OperationalError as e:
+                if con is None or "no such table: ticket_state" not in str(e):
+                    raise
+                con.close()      # the ledger has no ticket_state table: ONE line, then the facts without a ledger
+                con, why_db = None, "ledger not read (OperationalError)"
+                print("NOT CHECKED: ledger file not read (OperationalError)", file=sys.stderr)
+                f = gather(t, a.ts, a.repo, con, why_db, bodies, why_bodies, board, why_board, stamps, why_stamps, kv=kv)
             some = some or bool(f["summary"]["not_checked"])
             d = os.path.join(a.out, t)
             os.makedirs(d, exist_ok=True)

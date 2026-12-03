@@ -11,7 +11,7 @@ OTHER = "c" * 40
 
 
 def rd(verdict="APPROVE", sha8=HEAD[:8], reader="reader-a", pr=7):
-    return {"pr": pr, "sha8": sha8, "verdict": verdict, "reader": reader}
+    return {"pr": pr, "sha8": sha8, "head": sha8 + HEAD[8:], "verdict": verdict, "reader": reader}
 
 
 def run(conclusion="success", status="completed", name="Tests passed", sha=HEAD, at=None):
