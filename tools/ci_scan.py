@@ -23,14 +23,45 @@ SECRETS = (
     ("a Google API key", re.compile(rb"\bAIza[0-9A-Za-z_-]{30,}")),
     ("an npm token", re.compile(rb"\bnpm_[A-Za-z0-9]{20,}|_authToken\s*=\s*[A-Za-z0-9][^\s$\x22']{15,}")),
     ("a PyPI token", re.compile(rb"\bpypi-[A-Za-z0-9_-]{20,}")),
-    ("a password in an address", re.compile(rb"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@[^/\s]")),
+    ("a password in an address", re.compile(rb"(?<![A-Za-z0-9+.-])(?=[0-9+.-]*[A-Za-z])[A-Za-z0-9+.-]+://[^/\s:@]+:[^/\s@]+@[^/\s]")),
     ("an authorization header", re.compile(rb"(?i)authorization\s*[:=]\s*[\x22']?(?:bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}")),
 )
-SECRET_NAMES = re.compile(r"(^|/)(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore)|id_(rsa|dsa|ecdsa|ed25519).*|\.netrc|\.pgpass)$")
+SECRET_EXT = (".pem", ".key", ".p12", ".pfx", ".keystore")
+SECRET_PREFIX = (".env.", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
+SECRET_EXACT = (".env", ".netrc", ".pgpass")
+
+
+def secret_name(f):
+    """a secret-looking file name: the old regex (^|/)(.env(\\..*)?|.*\\.(pem|key|p12|pfx|keystore)|id_(rsa|dsa|ecdsa|ed25519).*|.netrc|.pgpass)$ with the same results, in linear time (no .* retried from every '/')"""
+    s = f[:-1] if f.endswith("\n") else f  # $ also matches before one final newline
+    off = s.rfind("\n") + 1  # . never matches a newline: a match lies after the last one
+    starts = ([0] if off == 0 else []) + [i + 1 for i in range(off, len(s)) if s[i] == "/"]
+    if not starts:
+        return False
+    if s.endswith(SECRET_EXT) and starts[0] <= len(s) - min(len(e) for e in SECRET_EXT if s.endswith(e)):
+        return True
+    return any(s.startswith(SECRET_PREFIX, st) or any(len(s) - st == len(e) and s.startswith(e, st) for e in SECRET_EXACT) for st in starts)
+
+
 ARCHIVE = (".zip", ".gz", ".tgz", ".tar", ".bz2", ".xz", ".7z", ".rar", ".jar", ".whl", ".egg", ".docx", ".xlsx", ".pptx", ".exe", ".dll", ".so", ".dylib", ".pyc", ".pyd", ".class", ".bin", ".dmg", ".pkg")
 MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"\x1f\x8b", b"7z\xbc\xaf", b"Rar!\x1a\x07", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"%PDF", b"\xfd7zXZ")
 NOREPLY = re.compile(r"^(?:\d+\+)?[A-Za-z0-9-]+@users\.noreply\.github\.com$|^noreply@github\.com$|^noreply@anthropic\.com$")
-EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_EMAIL_TAIL = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+EMAIL = re.compile(r"(?<![A-Za-z0-9._%+-])" + _EMAIL_TAIL)  # starts only at the start of a run: not retried from every character of a long run
+_EMAIL_AT = re.compile(_EMAIL_TAIL)
+
+
+def email_addresses(text):
+    """every address, exactly as the old EMAIL.findall (leftmost, non-overlapping), in linear time: after a match the next one may start at once (inside a run), anywhere else only at the start of a run"""
+    out, pos = [], 0
+    while pos <= len(text):
+        m = _EMAIL_AT.match(text, pos) if pos else None
+        m = m or EMAIL.search(text, pos)
+        if not m:
+            break
+        out.append(m.group())
+        pos = m.end()
+    return out
 
 
 def _git(repo, *a, raw=False):
@@ -47,7 +78,7 @@ def scan(repo, base, head):
     found = []
     for n, f in enumerate(files, 1):
         data = _git(repo, "show", f"{head}:{f}", raw=True)
-        if SECRET_NAMES.search(f):
+        if secret_name(f):
             found.append(f"file #{n}: a secret-looking file name")
         if f.lower().endswith(ARCHIVE) or data.startswith(MAGIC):
             found.append(f"file #{n}: a program or archive")
@@ -58,7 +89,7 @@ def scan(repo, base, head):
         if not line.strip():
             continue
         h, ae, ce, body = line.strip().split("\x1f", 3)
-        bad = [x for x in (ae, ce) if not NOREPLY.match(x)] + [x for x in EMAIL.findall(body) if not NOREPLY.match(x)]
+        bad = [x for x in (ae, ce) if not NOREPLY.match(x)] + [x for x in email_addresses(body) if not NOREPLY.match(x)]
         if bad:
             found.append(f"commit {h[:8]}: {len(bad)} address(es) that are not noreply")
     return {"result": "refused" if found else "clean", "findings": found}
