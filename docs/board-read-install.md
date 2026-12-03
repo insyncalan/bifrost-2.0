@@ -42,5 +42,4 @@ Run by hand without `--write` and read the lines. Only after 3 clean dry runs (e
 0: both files good (made, or good in a dry run). 2: anything NOT CHECKED, REFUSED or a bad argument.
 
 ## NOT CHECKED
-
 Not run against the live Dum-E, the store or the tower crontab. The Dum-E allow rule for the requester `board-read` is a tower step and is not checked: until it exists the read is refused and this tool says NOT CHECKED. Whether the store copy `project.items.3` carries `fetched_at` is not checked (without it every run is NOT CHECKED, by design). The layout of the fields file is not checked against a real file. The tower board cache job writes `state/board-releases.json`, a different file. The Release and Team option maps are not made here.
