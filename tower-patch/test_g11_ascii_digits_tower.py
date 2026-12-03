@@ -92,6 +92,14 @@ class Ap2WoReads(unittest.TestCase):
         for t in ("READ \u0667 aaaaaaaa APPROVE", "READ \uff17 aaaaaaaa APPROVE", "READ \u0660\u0667 aaaaaaaa APPROVE ok"):
             with self.subTest(t=t): self.assertEqual(self.reads(7, "hawkeye", t), [])
         self.assertEqual([r[2] for r in self.reads(7, "hawkeye", "READ 7 aaaaaaaa APPROVE ok")], ["APPROVE"])
+    def test_ap2_worx_does_not_fold_non_ascii_digits_when_the_asked_pr_is_that_string(self):
+        """reader Low: with pr 7 a folded digit never equals "7", so only a caller passing the same non-ASCII string can see a WORX fold; the line must not count, the ASCII form must"""
+        for dig, ascii_ in ((AR, "3"), ("\u0667", "7"), (FW, "123"), ("\uff17", "7")):
+            for pre in ("", "parker ", "12:30 parker: "):
+                with self.subTest(dig=dig, pre=pre):
+                    self.assertEqual(self.reads(dig, "parker", pre + "READ " + dig + " aaaaaaaa APPROVE ok"), [])
+                    self.assertEqual(self.reads(dig, "parker", pre + "READ " + dig + " aaaaaaaa CHANGES"), [])   # WORX alone: CHG is the one fold and needs int(), see the CHANGES test above
+                    self.assertEqual([r[2] for r in self.reads(ascii_, "parker", pre + "READ " + ascii_ + " aaaaaaaa APPROVE ok")], ["APPROVE"])
     def test_ap2_added_lines_have_no_bare_digit_class(self):
         """CHG is the one deliberate fold: its PR number is a Unicode decimal group (the single bare backslash-d), every other pattern stays ASCII-only"""
         ls = added("ledger_guard_wo_reads.patch"); chg = [l for l in ls if l.startswith("CHG = ")]

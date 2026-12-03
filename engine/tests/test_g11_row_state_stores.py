@@ -82,7 +82,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
 SECOND_STORE_NAMES = {      # name: the files that may name it (tests and tower-patch are not scanned)
     "rows_owner.json": {"docs/row-state-stores.md"},
     "orders.db": {"docs/row-state-stores.md"},
-    "notifier.db": {"docs/row-state-stores.md", "engine/tower/daily_cut.py"},
+    "notifier.db": {"docs/row-state-stores.md", "engine/tower/daily_cut.py", "docs/digest-tick-install.md", "tools/digest_tick.py"},
 }
 
 
