@@ -267,7 +267,15 @@ def _no_head_changes(body):
     return m.group(1) if m else None
 
 
-_tolerant_changes = read_record.tolerant_changes      # one rule (row 1893 AP3): shared with gh_facts
+_BOLD = re.compile(r"\*\*|__")
+
+
+def _tolerant_changes(body):
+    """PURE. read_record.tolerant_changes (one rule, row 1893 AP3) of the body with the bold marks ** and __ taken out of its first line (row 1931), so a CHANGES line written in bold still blocks. For blocking only: an APPROVE never comes from this form."""
+    if isinstance(body, str):
+        first, sep, rest = body.strip().partition("\n")
+        body = _BOLD.sub("", first) + sep + rest
+    return read_record.tolerant_changes(body)
 
 
 def _newer_changes(row, comments, head):
