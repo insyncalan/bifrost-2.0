@@ -38,6 +38,7 @@ JOBS = {
     "board_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 11"),
     "ready_fix_tick": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
     "auto_stamp_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
+    "build_progress_tick": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
 }
 # Ticks that run the wrapper but name no cron line anywhere in the repo: their interval is NOT KNOWN, so they are not in JOBS. exit_tick_run and pickup_tick_run are in JOBS.
 UNSCHEDULED = ()
