@@ -16,39 +16,28 @@ It never holds ledger rows. An entry with any other key (stage, p, title, owner,
 
 ## The order
 
-Lowest p first (P0 first, no p last), then ticket number, but a ticket never ranks before a ticket it depends on. Ranks are dense, 0..n-1, one per ticket in the run. An old rank on the row is not read: the tool ranks again. `build_order` is the same order counted from 1. `parallel_group` counts from 1: a ticket sits in a later group than every ticket it depends on, and two tickets that name the same file are never in one group.
-
-A dependency on a ticket at stage 2 or later is kept in `depends_on` and never waited for. A dependency on a ticket with no row, or on one that is not planned (unreadable, bad entry, in a cycle), is NOT CHECKED for the ticket that names it. A dependency cycle is NOT CHECKED for its members and for what waits on them.
+Lowest p first (P0 first, no p last), then ticket number, but a ticket never ranks before a ticket it depends on. Ranks are dense, 0..n-1, one per ticket in the run. An old rank on the row is not read: the tool ranks again. `build_order` is the same order counted from 1. `parallel_group` counts from 1: a ticket sits in a later group than every ticket it depends on, and two tickets that name the same file are never in one group. Two paths are the same file when they differ only by a leading `./`, a doubled `/` or a trailing `/` (`a/b.py`, `./a/b.py`, `a//b.py/`). A dependency at stage 2 or later is kept in `depends_on` and never waited for. A dependency on a ticket with no row or one that is not planned (unreadable, bad entry, in a cycle) is NOT CHECKED for the ticket that names it, as is a cycle for its members and for what waits on them.
 
 ## What a run does, in order
 
 1. `DIR/plan-tick.stop` present (any content): one line, one run log line with mode `stopped`, exit 0, nothing run.
-2. `--apply` without 3 clean dry runs at the end of `DIR/plan-tick-runs.jsonl` (clean = mode dry and rc 0): `REFUSED: --apply needs 3 clean dry runs in a row`, exit 2, the log untouched. A stopped, apply or failed run breaks the streak.
-3. With `--apply`: non-blocking lock `DIR/plan-tick.lock` (held: one line, exit 0). A dry run takes no lock.
-4. The plan file is read (a bad one is REFUSED, exit 2), then the KV rows.
+2. `--apply` without 3 clean dry runs at the end of `DIR/plan-tick-runs.jsonl` (clean = mode dry, rc 0, and for THIS plan file: each run log summary ends with ` plan=<sha256 of the file>`, a line with no tag is a legacy line and counts): `REFUSED: --apply needs 3 clean dry runs in a row`, exit 2, the log untouched. A stopped, apply or failed run, or a dry run of another plan file, breaks the streak. A dry run whose plan file is REFUSED or whose KV cannot be opened is a failed run: it writes a log line with rc 2.
+3. With `--apply`: non-blocking lock `DIR/plan-tick.lock` (held: one line, exit 0). A dry run takes no lock. Steps 1 and 2 are checked again once the lock is held, before any write.
+4. The plan file is read once (a bad one is REFUSED, exit 2), then the KV rows.
 5. Dry: nothing is written. `--apply`: per ranked row ONE `guard.write(cmd="plan_tick", mode="update", last=<revision read>)` with every other field of the row kept. A write that fails is `NOT CHECKED: ticket <t>: not written (<class>)` and the next row still runs.
 6. NOT CHECKED lines, then the last line
    `plan-tick <date time Dubai> mode=<dry|apply> rows=<n> planned=<n> written=<n> not_checked=<n>`
    and one run log line `{ts, mode, rc, summary}`.
 
-`rows` = readable rows at stage 0 and 1; `planned` = rows given a rank. Rows at any other stage are left alone with no line (a row whose stage is not a number 0..8 is NOT CHECKED). Printed lines and the run log hold ticket numbers and plan fields only, never a ledger row. Exit 0 = clean, stopped or lock held; 2 = REFUSED or anything NOT CHECKED (never "no change"). A dry run that exits 2 is not a clean dry run.
+`rows` = readable rows at stage 0 and 1 (a row that is not a json object is counted and is NOT CHECKED); `planned` = rows given a rank. Rows at any other stage are left alone with no line (a row whose stage is not a number 0..8 is NOT CHECKED). Printed lines and the run log hold ticket numbers and plan fields only, never a ledger row. Exit 0 = clean, stopped or lock held; 2 = REFUSED or anything NOT CHECKED (never "no change"). A dry run that exits 2 is not a clean dry run.
 
 Every file opened (plan file, lock, run log) is `lstat` + `O_NONBLOCK|O_NOFOLLOW` + `fstat` regular: a FIFO cannot hang a run, a symlink is refused. The plan file is read up to 8 MiB.
 
-## State folder
+## State folder and install
 
-| File | What |
-| --- | --- |
-| `plan-tick.stop` | the kill switch: `touch DIR/plan-tick.stop` stops every run; `rm` it to go on |
-| `plan-tick-runs.jsonl` | the run log |
-| `plan-tick.lock` | the apply run's own lock |
-
-## Install
-
-Not part of this row: how Jarvis runs the tool and any schedule are a separate row. The tool adds no heartbeat job (`heartbeat.JOBS` is unchanged). Going live (typing `--apply`) is a person's decision, after 3 clean dry runs.
+`plan-tick.stop` is the kill switch (`touch DIR/plan-tick.stop` stops every run; `rm` it to go on); `plan-tick-runs.jsonl` is the run log; `plan-tick.lock` is the apply run's lock. How Jarvis runs the tool and any schedule are a separate row; the tool adds no heartbeat job (`heartbeat.JOBS` is unchanged). Typing `--apply` is a person's decision, after 3 clean dry runs.
 
 ## NOT CHECKED
 
 - A rank command in the guarded writer (Dum-E) is not built: the writes are proved against a fake guard only. Whether the tower guard accepts the new row fields is not checked (a refusal there is a NOT CHECKED line per ticket; the schema grant is a Wanda WO id).
-- Jarvis's permission mode for running /plan.
-- Not run against the live KV, Dum-E, wo.py or the tower crontab.
+- Jarvis's permission mode for running /plan. Not run against the live KV, Dum-E, wo.py or the tower crontab.
