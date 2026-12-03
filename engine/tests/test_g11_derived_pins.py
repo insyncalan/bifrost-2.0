@@ -1,54 +1,105 @@
 """Row 2060 part 1: the helpers in derived_pins.py compute from the source what other tests pin as literals."""
-import copy
+import ast
+import json
 import os
+import subprocess
 import sys
 import tempfile
-import types
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import derived_pins as dp  # noqa: E402
-from bifrost import feed, heartbeat  # noqa: E402
 
 # SNAPSHOT of the literals on main when this row was built: a snapshot test, not a rule. The value moves with the code (that is the point).
 SNAPSHOT_JOBS = 32
 SNAPSHOT_ENGINE_WRITERS = 14
 
 
+def src(rel):
+    with open(os.path.join(dp.ROOT, rel), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def live(expr_module, expr):
+    """The runtime value, by really importing the module in a SUBPROCESS."""
+    code = "import sys; sys.path.insert(0, %r); import %s as m; print(%s)" % (os.path.join(dp.ROOT, "engine"), expr_module, expr)
+    try:
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, cwd=dp.ROOT)
+    except subprocess.TimeoutExpired:
+        raise AssertionError("importing %s hung" % expr_module)
+    assert out.returncode == 0, out.stderr[-300:]
+    return out.stdout.strip()
+
+
 class Jobs(unittest.TestCase):
     def test_jobs_count_follows_the_code(self):
-        self.assertEqual(dp.jobs_count(), len(heartbeat.JOBS))
-        self.assertEqual(dp.jobs_keys(), set(heartbeat.JOBS))
+        self.assertEqual(dp.jobs_count(), len(dp.jobs_keys()))
         self.assertGreater(dp.jobs_count(), 0)
         self.assertEqual(dp.jobs_count(), SNAPSHOT_JOBS)      # snapshot: re-base this number when a PR adds a job
 
     def test_adding_a_key_moves_the_count_by_one(self):
-        fake = types.SimpleNamespace(JOBS=copy.deepcopy(heartbeat.JOBS))
-        before = dp.jobs_count(fake)
-        fake.JOBS["zz_fake_job"] = {"interval": 60, "at": None, "tz": None, "schedule": "x"}
-        self.assertEqual(dp.jobs_count(fake), before + 1)
+        text = src("engine/bifrost/heartbeat.py")
+        fake = text.replace("JOBS = {\n", 'JOBS = {\n    "zz_fake_job": dict(interval=60, at=None, tz="UTC", schedule="x"),\n', 1)
+        self.assertNotEqual(fake, text)
+        self.assertEqual(dp.jobs_count(fake), dp.jobs_count() + 1)
         self.assertIn("zz_fake_job", dp.jobs_keys(fake))
-        old_pin = lambda mod: len(mod.JOBS) == SNAPSHOT_JOBS          # the old literal-style pin
-        self.assertTrue(old_pin(types.SimpleNamespace(JOBS=heartbeat.JOBS)))
-        self.assertFalse(old_pin(fake))                                # the trap: the literal breaks, the helper follows
+        old_pin = lambda n: n == SNAPSHOT_JOBS          # the old literal-style pin
+        self.assertTrue(old_pin(dp.jobs_count()))
+        self.assertFalse(old_pin(dp.jobs_count(fake)))   # the trap: the literal breaks, the helper follows
 
     def test_jobs_helper_errors_clearly(self):
+        for bad in ("X = 1\n", "JOBS = foo()\n", "JOBS = {k: 1}\n", "JOBS = {**a}\n", "JOBS = {\n", "\x00 = 1\n"):
+            with self.assertRaises(dp.PinSourceError, msg=bad):
+                dp.jobs_count(bad)
         with self.assertRaises(dp.PinSourceError):
-            dp.jobs_count(types.SimpleNamespace())
-        with self.assertRaises(dp.PinSourceError):
-            dp.jobs_count(types.SimpleNamespace(JOBS=[1]))
+            dp.jobs_count("/no/such/file.py")
+
+    def test_the_heartbeat_keys_are_all_string_literals(self):
+        self.assertEqual(len(dp._literal_keys(None, "engine/bifrost/heartbeat.py", "JOBS")), dp.jobs_count())      # no duplicate key
 
 
 class Writers(unittest.TestCase):
     def test_writer_count_follows_the_code(self):
-        self.assertEqual(dp.engine_writer_count(), len(feed.ENGINE_WRITERS))
+        self.assertGreater(dp.engine_writer_count(), 0)
         self.assertEqual(dp.engine_writer_count(), SNAPSHOT_ENGINE_WRITERS)      # snapshot
 
     def test_writer_count_moves_with_a_copy_and_errors_clearly(self):
-        fake = types.SimpleNamespace(ENGINE_WRITERS=dict(feed.ENGINE_WRITERS, ZZ_FAKE="x.py"))
+        text = src("engine/bifrost/feed.py")
+        fake = text.replace("ENGINE_WRITERS = {\n", 'ENGINE_WRITERS = {\n    "ZZ_FAKE": "x.py",\n', 1)
+        self.assertNotEqual(fake, text)
         self.assertEqual(dp.engine_writer_count(fake), SNAPSHOT_ENGINE_WRITERS + 1)
         with self.assertRaises(dp.PinSourceError):
-            dp.engine_writer_count(types.SimpleNamespace())
+            dp.engine_writer_count("Y = 1\n")
+        with self.assertRaises(dp.PinSourceError):
+            dp.engine_writer_count("/no/such/file.py")
+
+
+class Source(unittest.TestCase):
+    def test_derived_pins_imports_only_the_stdlib(self):
+        tree = ast.parse(src("engine/tests/derived_pins.py"))
+        mods = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Import):
+                mods |= {a.name.split(".")[0] for a in n.names}
+            elif isinstance(n, ast.ImportFrom):
+                mods.add((n.module or "").split(".")[0])
+        self.assertEqual(sorted(mods), ["ast", "hashlib", "json", "os"])
+        self.assertTrue(mods <= set(sys.stdlib_module_names))
+
+    def test_helper_equals_the_runtime_value(self):
+        self.assertEqual(dp.jobs_count(), int(live("bifrost.heartbeat", "len(m.JOBS)")))
+        self.assertEqual(sorted(dp.jobs_keys()), json.loads(live("bifrost.heartbeat", "__import__('json').dumps(sorted(m.JOBS))")))
+        self.assertEqual(dp.engine_writer_count(), int(live("bifrost.feed", "len(m.ENGINE_WRITERS)")))
+
+    def test_bad_input_is_one_error_fast(self):
+        with tempfile.TemporaryDirectory() as d:
+            big = os.path.join(d, "big.py")
+            with open(big, "wb") as fh:
+                fh.truncate(70 * 1024 * 1024)
+            with self.assertRaises(dp.PinSourceError):
+                dp.jobs_count(big)
+        with self.assertRaises(dp.PinSourceError):
+            dp.jobs_count("JOBS = " + "[" * 200000 + "\n")
 
 
 class Shas(unittest.TestCase):

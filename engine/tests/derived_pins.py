@@ -1,9 +1,8 @@
 """Row 2060: values that other tests pin as literals, computed from the source instead. Pure stdlib; imports no test file."""
+import ast
 import hashlib
-import importlib
 import json
 import os
-import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PINS_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pins", "frozen_shas.json")
@@ -13,38 +12,72 @@ class PinSourceError(Exception):
     """The source a pin reads is missing or malformed: a clear message, never a hang."""
 
 
-def _module(module, name):
-    if module is not None:
-        return module
-    engine = os.path.join(ROOT, "engine")
-    if engine not in sys.path:
-        sys.path.insert(0, engine)
+MAX_SOURCE = 8 * 1024 * 1024      # a source file bigger than this is refused, not parsed
+
+
+def _read_source(source, default_rel):
+    """The source text: `source` is None (the real file default_rel), a path to a file, or the TEXT itself (contains a newline or '=')."""
+    if source is None:
+        source = os.path.join(ROOT, default_rel)
+    elif "\n" in source or "=" in source:
+        return source
     try:
-        return importlib.import_module(name)
-    except ImportError as exc:
-        raise PinSourceError("cannot import %s: %s" % (name, exc))
+        if os.path.getsize(source) > MAX_SOURCE:
+            raise PinSourceError("%s is larger than %d bytes" % (source, MAX_SOURCE))
+        with open(source, "r", encoding="utf-8") as fh:
+            return fh.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PinSourceError("cannot read %s: %s" % (source, exc))
 
 
-def _attr(mod, attr, label):
-    got = getattr(mod, attr, None)
-    if not isinstance(got, dict):
-        raise PinSourceError("%s.%s is missing or not a dict" % (label, attr))
-    return got
+def _literal_keys(source, default_rel, name):
+    """The literal elements of the module-level `name = {...}` (or [..], (..), {..} set), found by parsing the source: nothing is imported or run."""
+    text = _read_source(source, default_rel)
+    if len(text) > MAX_SOURCE:
+        raise PinSourceError("source text is larger than %d bytes" % MAX_SOURCE)
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
+        raise PinSourceError("cannot parse the source for %s: %s" % (name, type(exc).__name__))
+    found = None
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets = [node.target]
+        else:
+            continue
+        if any(isinstance(t, ast.Name) and t.id == name for t in targets):
+            found = node.value
+    if found is None:
+        raise PinSourceError("no module-level %s in the source" % name)
+    if isinstance(found, ast.Dict):
+        elts = found.keys
+    elif isinstance(found, (ast.List, ast.Tuple, ast.Set)):
+        elts = found.elts
+    else:
+        raise PinSourceError("%s is not a literal dict, list, tuple or set" % name)
+    out = []
+    for e in elts:
+        if not (isinstance(e, ast.Constant) and isinstance(e.value, str)):
+            raise PinSourceError("%s has a non-literal element" % name)
+        out.append(e.value)
+    return out
 
 
-def jobs_keys(module=None):
-    """The set of JOBS keys of the heartbeat module (or of a stand-in object with a JOBS dict)."""
-    return set(_attr(_module(module, "bifrost.heartbeat"), "JOBS", "heartbeat"))
+def jobs_keys(source=None):
+    """The set of keys of the module-level JOBS dict of engine/bifrost/heartbeat.py (or of a source text or path given for a test)."""
+    return set(_literal_keys(source, "engine/bifrost/heartbeat.py", "JOBS"))
 
 
-def jobs_count(module=None):
-    """len(heartbeat.JOBS), computed from the code."""
-    return len(jobs_keys(module))
+def jobs_count(source=None):
+    """len(heartbeat.JOBS), read from the source without importing it."""
+    return len(jobs_keys(source))
 
 
-def engine_writer_count(module=None):
-    """len(feed.ENGINE_WRITERS), computed from the code."""
-    return len(_attr(_module(module, "bifrost.feed"), "ENGINE_WRITERS", "feed"))
+def engine_writer_count(source=None):
+    """len(feed.ENGINE_WRITERS), read from the source without importing it."""
+    return len(set(_literal_keys(source, "engine/bifrost/feed.py", "ENGINE_WRITERS")))
 
 
 def file_sha256(path):
