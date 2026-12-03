@@ -23,7 +23,7 @@ AT = 1700000000
 
 
 def rec(sha8=HEAD[:8], verdict="APPROVE", by="reader-b", commenter=None, at=AT):
-    return {"sha8": sha8, "verdict": verdict, "by": by, "commenter": by if commenter is None else commenter, "at": at}
+    return {"sha8": sha8, "head": {HEAD[:8]: HEAD, NEW[:8]: NEW}.get(sha8, sha8 + "e" * 32), "verdict": verdict, "by": by, "commenter": by if commenter is None else commenter, "at": at}
 
 
 def row(pr=7, stage=4, **kw):
@@ -105,7 +105,7 @@ class Candidates(unittest.TestCase):
 
 class Reads(unittest.TestCase):
     def test_read_record_becomes_one_read_and_no_record_gives_none(self):
-        self.assertEqual(qt.reads_of(row()), ([{"sha8": HEAD[:8], "verdict": "APPROVE", "reader": "reader-b", "id": "rr:%s:%d" % (HEAD[:8], AT), "ts": AT}], None))
+        self.assertEqual(qt.reads_of(row()), ([{"sha8": HEAD[:8], "head": HEAD, "verdict": "APPROVE", "reader": "reader-b", "id": "rr:%s:%d" % (HEAD[:8], AT), "ts": AT}], None))
         self.assertEqual(qt.reads_of({"stage": 4, "stage_numbering": 2}), ([], None))
 
     def test_a_partial_record_is_not_checked_and_a_bad_one_is_refused(self):
@@ -394,6 +394,35 @@ class Tick(unittest.TestCase):
         self.assertEqual(len(self.go({"1": row(owner="owner-o")}, Fake(comments={7: [c]}), live=True)[1].labels()), 1)
         c = dict(cm("x", at=AT + 10), body="READ 7 %s APPROVE: fine" % HEAD[:12])      # a tolerant APPROVE never blocks and never approves
         self.assertEqual(len(self.go({"1": row(owner="owner-o")}, Fake(comments={7: [c]}), live=True)[1].labels()), 1)
+
+    BOLD_FORMS = ["**READ 7 {h} CHANGES** (reader-b, x)", "**READ 7 {h} CHANGES (reader-b, x)**", "__READ 7 {h} CHANGES__ (reader-b, x)", "READ 7 {h} **CHANGES** (reader-b, x)"]
+
+    def test_a_changes_line_in_bold_blocks_the_label(self):
+        """AP1 (row 1931): a CHANGES line that starts in bold, or bolds the verb, blocks the label after an APPROVE record; a 7, 8 or 40 hex head."""
+        for form in self.BOLD_FORMS:
+            for h in (HEAD[:7], HEAD[:8], HEAD):
+                c = dict(cm("x", at=AT + 10), body=form.format(h=h))
+                fake = Fake(comments={7: [c]})
+                self.go({"1": row(owner="owner-o")}, fake, live=True)
+                self.assertEqual(len(fake.labels()), 0, (form, h))
+
+    def test_a_bold_changes_for_another_head_or_pr_does_not_block(self):
+        """AP2 (row 1931): the same bold forms naming another head or another PR give 1 label."""
+        for form in self.BOLD_FORMS:
+            for body in (form.format(h=NEW[:8]), form.format(h=NEW[:7]), form.format(h=NEW), form.format(h=HEAD[:8]).replace("READ 7", "READ 8")):
+                c = dict(cm("x", at=AT + 10), body=body)
+                fake = Fake(comments={7: [c]})
+                self.go({"1": row(owner="owner-o")}, fake, live=True)
+                self.assertEqual(len(fake.labels()), 1, body)
+
+    def test_a_bold_approve_line_gives_no_label(self):
+        """AP3 (row 1931): with no record, a bold APPROVE line is no read: 0 labels."""
+        c = dict(cm("x", at=AT + 10), body="**READ 7 %s APPROVE** (reader-b, x)" % HEAD[:8])
+        r = row(owner="owner-o")
+        del r["read_record"]
+        fake = Fake(comments={7: [c]})
+        self.go({"1": r}, fake, live=True)
+        self.assertEqual(len(fake.labels()), 0)
 
     def test_an_older_changes_by_another_reader_blocks_and_an_own_approve_clears_only_own(self):
         """AP2: an older CHANGES blocks unless its reader is the record's `by`; no readable reader = blocks."""

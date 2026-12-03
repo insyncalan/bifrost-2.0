@@ -48,6 +48,7 @@ JOBS = {
     "release_exec": dict(interval=3600, at="25 *", tz="UTC", schedule="hourly at minute 25"),
     "board_read": dict(interval=300, at="4-59/5 *", tz="UTC", schedule="every 5 minutes"),
     "rework_notify_run": dict(interval=600, at="8-58/10 *", tz="UTC", schedule="every 10 minutes"),
+    "byeye_tick": dict(interval=3600, at="40 *", tz="UTC", schedule="hourly at minute 40"),
 }
 # The state files each job touches, DERIVED from the job's own source (tools/<job>.py): every string literal that names a .json or .jsonl file. A literal may be a read as well as a write, so this over-counts (safe for a clash check); a job whose tool names no file has () and is NOT CHECKED beyond that, never "writes nothing". No hand list: it cannot drift from the code (row 2029, AP3).
 _FILE_LITERAL = re.compile(r"[\"']([A-Za-z0-9_./-]*[A-Za-z0-9_-]+\.jsonl?)[\"']")

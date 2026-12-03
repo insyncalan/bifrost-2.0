@@ -120,7 +120,7 @@ def _dt(ts):
 def movement_of(ev, title="", release=None, dt_full=None, hm=None):
     """-> the OUT movements.jsonl line of one event: exactly MOVE_KEYS. row is the ticket as the feed writes it (int when whole digits)."""
     t = ev["ts"]
-    row = int(ev["ticket"]) if ev["ticket"].isdigit() else ev["ticket"]
+    row = int(ev["ticket"]) if ev["ticket"].isascii() and ev["ticket"].isdigit() else ev["ticket"]
     return {"t": t, "hm": (hm or _hm)(t), "dt": (dt_full or _dt)(t), "row": row, "title": str(title or "")[:90], "release": release, "from": ev["from"], "to": ev["to"], "basis": ev["basis"], "pr": ev["pr"]}
 
 
@@ -168,8 +168,8 @@ FEED_BEFORE_S, FEED_AFTER_S, PENDING_S = 60, 1200, 1200      # the feed stamps a
 
 
 def compare(old_moves, log_moves, now=None, start=None):
-    """-> {'only_old', 'only_log', 'pending', 'collapsed', 'matched'}; the first four are sorted lists of (row text, to, t), matched is a count.
-    Rule (ruling 01-12, AP8): only moves from `start` on (the first dual run) are compared, on both sides. A feed move and a log move are ONE pair when row (as text) and to are equal and the feed t is from FEED_BEFORE_S before to FEED_AFTER_S after the log ts; a move is in at most one pair (the oldest log move takes the earliest feed move still free). A feed move with no log move is only_old. A log move with no feed move is: pending when it is younger than PENDING_S at `now` (the feed has not had its 20 minutes yet); collapsed when the same row has a LATER log move within PENDING_S that is itself matched or collapsed (checked newest to oldest; the feed saw only the later one: listed, never a difference); in the SAME second a later move is the one with a different to that stands later in the input list of log moves (row 1979); else only_log. Only only_old and only_log are differences. now=None: nothing is pending."""
+    """-> {'only_old', 'only_log', 'pending', 'collapsed', 'matched', 'baselined'}; all but matched are sorted lists of (row text, to, t), matched is a count.
+    Rule (ruling 01-12, AP8): only moves from `start` on (the first dual run) are compared, on both sides. A feed move and a log move are ONE pair when row (as text) and to are equal and the feed t is from FEED_BEFORE_S before to FEED_AFTER_S after the log ts; a move is in at most one pair (the oldest log move takes the earliest feed move still free). A feed move with no log move is only_old, except a first-seen one (its 'from' key is None: the feed saw the row for the first time, row 2069), which is listed as baselined and is never a difference. A log move with no feed move is: pending when it is younger than PENDING_S at `now` (the feed has not had its 20 minutes yet); collapsed when the same row has a LATER log move within PENDING_S that is itself matched or collapsed (checked newest to oldest; the feed saw only the later one: listed, never a difference); in the SAME second a later move is the one with a different to that stands later in the input list of log moves (row 1979); else only_log. Only only_old and only_log are differences. now=None: nothing is pending."""
     def keep(ms):
         return [m for m in ms if start is None or m["t"] >= start]
     feed, kept = keep(old_moves), keep(log_moves)
@@ -194,8 +194,11 @@ def compare(old_moves, log_moves, now=None, start=None):
             collapsed.append(k); seen.append(lm)
         else:
             only_log.append(k)
-    return {"only_old": sorted((str(feed[i]["row"]), feed[i]["to"], feed[i]["t"]) for i in range(len(feed)) if i not in used), "only_log": sorted(only_log),
-            "pending": sorted(pending), "collapsed": sorted(collapsed), "matched": matched}
+    left = [i for i in range(len(feed)) if i not in used]
+    key = lambda i: (str(feed[i]["row"]), feed[i]["to"], feed[i]["t"])
+    first = lambda i: "from" in feed[i] and feed[i]["from"] is None          # the feed writes "from": None for a row it sees the first time; a move with no 'from' key at all is not first seen
+    return {"only_old": sorted(key(i) for i in left if not first(i)), "only_log": sorted(only_log),
+            "pending": sorted(pending), "collapsed": sorted(collapsed), "matched": matched, "baselined": sorted(key(i) for i in left if first(i))}
 
 
 def cut_ready(daily_diffs, days=3):
@@ -313,7 +316,7 @@ def prev_of(events):
 
 
 def compare_report(old_moves, log_moves, day, prior=None, now=None):
-    """-> {'day', 'diffs', 'only_old', 'only_log', 'pending', 'collapsed', 'matched', 'start', 'daily'}: compare() of the two lists from the first dual run on (`start` = prior['start'], else now: the first run opens the window), with 'daily' = prior['daily'] {day text: diff count} plus this day (the last run of a day wins). Differences = only_old + only_log; pending and collapsed are listed, never counted. cut_ready(list(daily.values()) ordered by day) is the AP8 cut rule. A prior that is not a dict is dropped, never trusted."""
+    """-> {'day', 'diffs', 'only_old', 'only_log', 'baselined', 'baselined_count', 'pending', 'collapsed', 'matched', 'start', 'daily', 'cut_ready', 'cut_why'}: compare() of the two lists from the first dual run on (`start` = prior['start'], else now: the first run opens the window), with 'daily' = prior['daily'] {day text: diff count} plus this day (the last run of a day wins). Differences = only_old + only_log; pending, collapsed and baselined (first 50, plus baselined_count) are listed, never counted. cut_ready(list(daily.values()) ordered by day) is the AP8 cut rule; cut_ready (bool) and cut_why (reason text) are its answer from cut_ready_report. A prior that is not a dict is dropped, never trusted."""
     pr = prior if isinstance(prior, dict) else {}
     start = int(pr["start"]) if _stamp(pr.get("start")) else (int(now) if _stamp(now) else None)
     c = compare(old_moves, log_moves, now, start)
@@ -324,4 +327,4 @@ def compare_report(old_moves, log_moves, day, prior=None, now=None):
         daily[k] = v
     daily[str(day)] = per.get(str(day), 0)
     ready, why = cut_ready_report(daily, day, start)
-    return {"day": str(day), "diffs": n, "only_old": c["only_old"][:50], "only_log": c["only_log"][:50], "pending": c["pending"][:50], "collapsed": c["collapsed"][:50], "matched": c["matched"], "start": start, "daily": daily, "cut_ready": ready, "cut_why": why}
+    return {"day": str(day), "diffs": n, "only_old": c["only_old"][:50], "only_log": c["only_log"][:50], "baselined": c["baselined"][:50], "baselined_count": len(c["baselined"]), "pending": c["pending"][:50], "collapsed": c["collapsed"][:50], "matched": c["matched"], "start": start, "daily": daily, "cut_ready": ready, "cut_why": why}

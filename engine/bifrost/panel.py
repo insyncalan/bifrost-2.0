@@ -85,9 +85,11 @@ def dubai_hhmm(box_at):
     try:
         if ":" in box_at:
             h, m = box_at.split(":")
+            if not (re.fullmatch(r"[0-9]+", h) and re.fullmatch(r"[0-9]+", m)):
+                return NC
             return _hhmm(int(h), int(m))
         mi, hr = box_at.split()
-        if not re.fullmatch(r"\d+", mi) or not re.fullmatch(r"\d+(,\d+)*", hr):
+        if not re.fullmatch(r"[0-9]+", mi) or not re.fullmatch(r"[0-9]+(,[0-9]+)*", hr):
             return NC
         return ",".join(_hhmm(int(h), int(mi)) for h in hr.split(","))
     except (AttributeError, TypeError, ValueError):

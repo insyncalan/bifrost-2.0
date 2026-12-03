@@ -159,6 +159,11 @@ class Runner(unittest.TestCase):
     def touch(self, name, text="x"):
         with open(os.path.join(self.state, name), "w") as f:
             f.write(text)
+        if name == "cut.apply":                                              # row 2064: the live cut needs 3 clean dry records within 72 h of NOW
+            os.makedirs(os.path.join(self.state, "cut-dry"), exist_ok=True)
+            for slot in ("2026-11-30-12", "2026-12-01-00", "2026-12-01-12"):
+                with open(os.path.join(self.state, "cut-dry", slot + ".json"), "w") as f:
+                    json.dump({"slot": slot, "when": slot + ":00", "exit": 0, "state": "cut", "alert": "no", "clean": True}, f)
 
     def test_apply_flag_only_with_the_apply_file(self):
         _, run, _ = self.go()
@@ -297,7 +302,7 @@ class Runner(unittest.TestCase):
     def test_dry_run_writes_nothing_and_apply_writes_atomically(self):
         rc, _, alerts = self.go()
         self.assertEqual((rc, alerts), (0, []))
-        self.assertEqual(sorted(os.listdir(self.state)), [cut_run.LOCK_NAME, "done.2026-12-02-00", "started.2026-12-02-00"])   # lock, start and end markers only: no cut.json, no tmp file
+        self.assertEqual(sorted(os.listdir(self.state)), ["cut-dry", cut_run.LOCK_NAME, "done.2026-12-02-00", "started.2026-12-02-00"])   # dry record, lock, start and end markers only: no cut.json, no tmp file
         shown = [x for x in self.lines if x.startswith("WOULD WRITE ")]
         self.assertEqual(len(shown), 1)
         self.assertEqual(json.loads(shown[0].split(": ", 1)[1])["tag"], "v1.3.5")

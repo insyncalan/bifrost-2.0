@@ -31,7 +31,7 @@ State folder `STATE` (`--state-dir`, must exist; a relative path is made absolut
 | `qa_tick.lock`, `qa_tick.cron.lock` (and the same for `read_tick`, `reentry_tick`) | the run's own lock, the lock `flock` takes in the cron line |
 | `logs/` | where the cron line writes `<job>.out` (you make it: `--print-cron` prints the `mkdir -p`) |
 
-Order of a run: (1) stop file: `qa-tick-run stopped: <path> is present, nothing run`, logged as mode `stopped`, exit 0; (2) `--apply`: for `reentry_tick` `REFUSED: reentry_tick has no --apply yet`, exit 2; for the others without 3 clean dry runs at the end of the log `REFUSED: --apply needs 3 clean dry runs in a row`, exit 2; (3) lock held: `qa-tick-run busy: another run holds the lock, nothing done`, exit 0; (4) the tool; (5) the tool's own REFUSED and NOT CHECKED lines, then
+Order of a run: (1) stop file: `qa-tick-run stopped: <path> is present, nothing run`, logged as mode `stopped`, exit 0; (2) `--apply`: for `reentry_tick` `REFUSED: qa-tick-run does not run reentry_tick --apply (run tools/reentry_tick.py --kv --apply by hand)` (the tool has --apply; this wrapper never runs it), exit 2; for the others without 3 clean dry runs at the end of the log `REFUSED: --apply needs 3 clean dry runs in a row`, exit 2; (3) lock held: `qa-tick-run busy: another run holds the lock, nothing done`, exit 0; (4) the tool; (5) the tool's own REFUSED and NOT CHECKED lines, then
 `qa-tick-run <date time Dubai> job=<job> mode=<dry|apply> exit=<code> lines=<n>`
 A crash, a timeout or an exit code other than 0, 1, 2: `NOT CHECKED: <job> did not run (<reason>)`, `exit=2 lines=-`. A clean dry run = mode dry and rc 0; the 3 must be the last 3 lines of that job's log.
 

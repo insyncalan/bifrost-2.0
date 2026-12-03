@@ -13,6 +13,11 @@ import re
 import subprocess
 import sys
 
+try:
+    from . import regfile
+except ImportError:      # run as a script: python3 engine/bifrost/exit_check.py
+    import regfile
+
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
 NC = "not checked: "
@@ -117,8 +122,7 @@ def main(argv=None):
             del argv[i:i + 2]
         if len(argv) != 1:
             raise ValueError("usage: python3 -m bifrost.exit_check <facts.json> [--repo CLONE]")
-        with open(argv[0], encoding="utf-8") as fh:
-            f = json.load(fh)
+        f = json.loads(regfile.read_regular_text(argv[0]))
         if not isinstance(f, dict):
             raise ValueError("the facts file must hold a JSON object")
         if repo:

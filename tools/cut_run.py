@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.join(HERE, "..", "engine")
 sys.path.insert(0, ENGINE)
 sys.path.insert(0, os.path.join(ENGINE, "tower"))
-from bifrost import release_cut_tick  # noqa: E402
+from bifrost import live_gate, release_cut_tick  # noqa: E402
 import daily_cut  # noqa: E402
 
 DAILY_CUT = os.path.join(ENGINE, "tower", "daily_cut.py")
@@ -37,25 +37,34 @@ LOCK_NAME = "daily_cut.lock"  # the one lock file of every cut start, in the sta
 PENDING = "pending"          # a run exists but is queued or in progress: the gate is not final
 POLL = 300
 WAIT = 5400
-BAD = ("NOT CHECKED", "NO GREEN COMMIT", "NOT DONE", "REPORT ONLY")
+BAD = live_gate.BAD
+DRY_DIR = "cut-dry"          # <STATE>/cut-dry/<slot>.json: one record per dry run that reached its end; cut.apply goes live only with 3 clean ones of 3 slots (engine/bifrost/live_gate.py)
 
 
-def read_line(path):
-    """first non-empty line of a small control file, or None when the file is absent or empty"""
+def _open_regular(path):
+    """open a text file only if it is a regular file (a FIFO would block the open forever; a symlink is refused): the repo helper exit_tick.open_regular. Raises OSError."""
+    import exit_tick
+    return open(exit_tick.open_regular(path, os.O_RDONLY))
+
+
+def read_line(path, out=print):
+    """first non-empty line of a small control file, or None when the file is absent or empty (a file that is not a regular file: one NOT CHECKED line, then None)"""
     try:
-        with open(path) as f:
+        with _open_regular(path) as f:
             for ln in f:
                 if ln.strip():
                     return ln.strip()
     except OSError:
-        pass
+        not_regular(path, out)
     return None
 
 
-def command(state, minimum, python=None):
+def command(state, minimum, python=None, apply=None):
     """the argv of the cut: --apply only with <STATE>/cut.apply, --version only with <STATE>/cut.version"""
     argv = [python or sys.executable, DAILY_CUT]
-    if os.path.exists(os.path.join(state, "cut.apply")):
+    if apply is None:
+        apply = os.path.exists(os.path.join(state, "cut.apply"))
+    if apply:                                                               # apply is decided once by the caller (the live gate and --apply must agree)
         argv.append("--apply")
     argv += ["--min", str(minimum)]
     ver = read_line(os.path.join(state, "cut.version"))
@@ -131,12 +140,15 @@ def job_gate(jobs, prefix):
     return "pass" if any(j.get("conclusion") == "success" for j in mine) else PENDING
 
 
+SHARD = re.compile(r"(?<![0-9])([0-9]{1,9})/([0-9]{1,9})(?![0-9])")  # bounded ASCII digits: linear on a long digit run
+
+
 def shards_missing(jobs):
     """True when the ubuntu jobs name shards 'i/N' and, in ANY matrix group (the job name with the 'i/N' part removed, same N), not every shard 1..N is listed (a run still going, no total_count in the reply: how GitHub lists part of a matrix is NOT CHECKED)"""
     groups = {}
     for j in jobs:
         if j["name"].lower().startswith("ubuntu"):
-            m = re.search(r"(\d+)/(\d+)", j["name"])
+            m = SHARD.search(j["name"])
             if m:
                 key = (j["name"][:m.start()] + "#" + j["name"][m.end():], int(m.group(2)))
                 groups.setdefault(key, set()).add(int(m.group(1)))
@@ -321,6 +333,12 @@ def cause_of(why):
     return "%08x" % zlib.crc32(why.encode())
 
 
+def not_regular(path, out):
+    """one line when a state file is there but is not a regular file (a FIFO, a symlink, a folder); a missing file is silent"""
+    if os.path.lexists(path) and (os.path.islink(path) or not os.path.isfile(path)):
+        out("NOT CHECKED: %s is not a regular file" % os.path.basename(path))
+
+
 def retry_pending(state, slot_alert=None, out=print):
     """every failed cut alert still pending (file cutpending.<slot>.<cause>) is sent again, once: its own key per slot and cause; the marker cutfail-<cause>.<slot> is written only after a sent or duplicate result, then the pending file goes"""
     for name in sorted(os.listdir(state)):
@@ -329,9 +347,10 @@ def retry_pending(state, slot_alert=None, out=print):
             continue
         path = os.path.join(state, name)
         try:
-            with open(path) as f:
+            with _open_regular(path) as f:
                 why = f.read()
         except OSError:
+            not_regular(path, out)
             continue
         res = alert_once_per_slot(state, parts[1], "held" if parts[2] == "held" else "cutfail-" + parts[2], why, slot_alert)
         out("CUT ALERT retry for slot %s: %s" % (parts[1], res))
@@ -382,11 +401,12 @@ def check_slot(state, now, slot_alert=None, out=print, cut_file=None):
     """a small check a few minutes after each start: the slot has run when <STATE>/done.<slot> (the run finished) or held.<slot> exists, or the cut file's `when` is in the slot; otherwise one alert for the slot. A slot with started.<slot> but no done.<slot> and no cut file `when` in it, while NO run holds the lock, is a killed run: one alert (marker killed.<slot>, a failed send is sent again by every later check). A missed-slot alert whose send failed (file missed-failed.<slot>) is sent again by every later check until a send works. A failed cut alert (cutpending.*) is sent again too -> 0"""
     slot = slot_of(now)
     cut_when = None
+    cut_path = cut_file or os.path.join(state, "cut.json")
     try:
-        with open(cut_file or os.path.join(state, "cut.json")) as f:
+        with _open_regular(cut_path) as f:
             cut_when = json.load(f).get("when")
     except (OSError, ValueError, AttributeError):
-        pass
+        not_regular(cut_path, out)
     retry_pending(state, slot_alert, out)
     for name in sorted(os.listdir(state)):                                  # a start without a result whose own process is gone is a killed run, whatever a later run holds
         if not name.startswith("started."):
@@ -427,6 +447,17 @@ def check_slot(state, now, slot_alert=None, out=print, cut_file=None):
     return 0
 
 
+def write_dry_record(state, slot, when, code, kind, alert, texts):
+    """ONE record per dry run, atomic (temp file, then rename)"""
+    d = os.path.join(state, DRY_DIR)
+    os.makedirs(d, exist_ok=True)
+    rec = {"slot": slot, "when": when, "exit": code, "state": kind, "alert": alert, "clean": live_gate.is_clean(code, kind, alert, texts)}
+    path = os.path.join(d, slot + ".json")
+    with open(path + ".tmp", "w") as f:
+        json.dump(rec, f, sort_keys=True)
+    os.replace(path + ".tmp", path)
+
+
 def write_cut(path, cut):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
@@ -457,6 +488,12 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         return 0
     if a.check_slot:
         return check_slot(a.state, now or datetime.datetime.now(DUBAI), slot_alert, out, a.out)
+    apply = os.path.exists(os.path.join(a.state, "cut.apply"))               # read once: the gate and the command use this one answer
+    if apply:
+        kept = live_gate.count_clean(os.path.join(a.state, DRY_DIR), (now or datetime.datetime.now(DUBAI)).timestamp())
+        if kept < live_gate.NEED:
+            out("NOT CHECKED: cut live refused, %d of 3 clean dry runs kept" % kept)
+            return 2
     lock = take_lock(a.state)
     slot = slot_of(now or datetime.datetime.now(DUBAI))
     if lock is None:
@@ -481,7 +518,7 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     with open(os.path.join(a.state, "started." + slot), "w") as f:
         f.write(run_id())                                                   # the pid and start time of this run: the check asks whether that process is still this run
     retry_pending(a.state, slot_alert, out)
-    cmd = command(a.state, a.min)
+    cmd = command(a.state, a.min, apply=apply)
     code, text_out = (run or run_cut)(cmd)
     text = cut_text(text_out)
     why = None
@@ -556,9 +593,12 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         out("WOULD WRITE %s (dry run, nothing written): %s" % (cut_file, would))
     if text:
         out(text)
+    result = code2 or (1 if why is not None else 0)
+    if "--apply" not in cmd:
+        write_dry_record(a.state, slot, (now or datetime.datetime.now(DUBAI)).astimezone(DUBAI).isoformat(timespec="seconds"), result, state, alerted if isinstance(alerted, str) else str(alerted), (text_out, text or ""))
     with open(os.path.join(a.state, "done." + slot), "w") as f:              # the run reached its end: a start without this file is a killed run
         f.write("done")
-    return code2 or (1 if why is not None else 0)
+    return result
 
 
 if __name__ == "__main__":
