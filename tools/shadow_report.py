@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""shadow_report: read-only evidence report for the owner switch of the 14 live jobs (the 9 ticks of G11 row 1994, N16a, plus board_read, build_results, sweep_events, event_writers_tick and release_exec, row 2030). It prints, per job, how many runs its log shows, how many clean runs in a row, the NOT CHECKED count, the last run time and the last heartbeat, and says `ready for the owner switch: yes|no` (yes = 3 clean runs in a row, the last run a shadow run). It is evidence, not the owner's go: it turns nothing on and reads no crontab.
+"""shadow_report: read-only evidence report for the owner switch of 22 live jobs (the 9 ticks of G11 row 1994, N16a, plus board_read, build_results, sweep_events, event_writers_tick and release_exec, row 2030, and 8 more in row 2066). It prints, per job, how many runs its log shows, how many clean runs in a row, the NOT CHECKED count, the last run time and the last heartbeat, and says `ready for the owner switch: yes|no` (yes = 3 clean runs in a row, the last run a shadow run). It is evidence, not the owner's go: it turns nothing on and reads no crontab.
     python3 tools/shadow_report.py --state-dir STATE [--logs-dir LOGS] [--beats FILE] [--window N] [--tick NAME ...] [--evidence-dir DIR]
 LOGS defaults to STATE/logs, FILE to the env BIFROST_HEARTBEATS, N to 50 runs. --evidence-dir writes, for each tick that is `yes`, ONE new file DIR/<tick>-evidence.txt (the last 3 clean run lines and the report line; the file `controls.py switch --evidence` reads); an existing file is never overwritten.
 Exit 0 = the report was printed (also when every tick is `no`), 2 = a bad argument, a folder that is not one, an unknown tick, or an evidence file that exists. Never 1. LIMIT: the tower logs, crontab and heartbeat file are NOT CHECKED here (the profiles come from the code and docs)."""
@@ -69,6 +69,30 @@ def _writers(f, rest):
 def _rexec(f, rest):
     return f.get("mode") == "dry" and f.get("fail") == "0" and f.get("not_checked") == "0" and f.get("bad") == "0", f.get("mode") == "apply"
 
+# Row 2066: eight more jobs whose wrapper prints one run line. A profile function may return None: the line is another job's, so it is no run.
+def _merge_tick(f, rest):
+    return f.get("exit") == "0", False
+
+def _pickup_queue(f, rest):
+    return f.get("exit") == "0" and f.get("mode") == "dry", f.get("mode") == "write"
+
+def _qa_job(job):
+    def fn(f, rest):
+        if f.get("job") != job:
+            return None
+        return f.get("exit") == "0" and f.get("mode") == "dry", f.get("mode") == "apply"
+    return fn
+
+def _rework_notify(f, rest):
+    return f.get("mode") == "dry" and f.get("exit") == "0" and f.get("not_checked") == "0", f.get("mode") == "apply"
+
+def _board_tick(f, rest):
+    s = f.get("sent", "")
+    return f.get("exit") == "0" and f.get("not_checked") == "0" and s == "0", s.isascii() and s.isdigit() and int(s) > 0
+
+def _drift_hourly(f, rest):
+    return f.get("not_checked") == "0" and not rest.startswith("not_checked ("), False
+
 PROFILES = (
     ("queue-tick", "queue-tick.out", "queue-tick-run", "queue_tick", "queue-tick.send", _queue),
     ("merge-failed", "merge-failed-tick.out", "merge-failed-run", "merge_failed_run", "merge-failed.apply", _merge),
@@ -84,6 +108,14 @@ PROFILES = (
     ("sweep-events", "sweep-events.out", "sweep_events tickets=", "sweep_events", None, _written),
     ("event-writers-tick", "event-writers-tick.out", "event_writers_tick live=", "event_writers_tick", None, _writers),
     ("release-exec", "release-exec.out", "release-exec run requests=", "release_exec", None, _rexec),
+    ("merge-tick", "merge-tick.out", "merge-tick-run", "merge_tick_run", None, _merge_tick),
+    ("pickup-queue", "pickup-queue.out", "pickup-queue-run", "pickup_queue_run", None, _pickup_queue),
+    ("qa-tick", "qa-tick.out", "qa-tick-run", "qa_tick", None, _qa_job("qa_tick")),
+    ("read-tick", "read-tick.out", "qa-tick-run", "read_tick", None, _qa_job("read_tick")),
+    ("reentry-tick", "reentry-tick.out", "qa-tick-run", "reentry_tick", None, _qa_job("reentry_tick")),
+    ("rework-notify", "rework-notify.out", "rework-notify-run", "rework_notify_run", None, _rework_notify),
+    ("board-tick", "board-tick.out", "board-tick", "board_tick", None, _board_tick),
+    ("drift-hourly", "drift-hourly.out", "drift_hourly", "drift_hourly", None, _drift_hourly),
 )
 NO_TS = ("board-read", "build-results", "sweep-events", "event-writers-tick", "release-exec")     # the run line starts with the prefix, has no time stamp
 NAMES = [p[0] for p in PROFILES]
@@ -116,8 +148,10 @@ def classify(name, prefix, fn, line):
     m = TS_RE.match(rest)
     if not m:
         return dict(clean=False, live=False, ts=None)       # a run line this tool cannot read: not clean, never yes
-    clean, live = fn(kv(rest[m.end():]), rest)
-    return dict(clean=clean, live=live, ts=m.group(1))
+    res = fn(kv(rest[m.end():]), rest)
+    if res is None:
+        return None
+    return dict(clean=res[0], live=res[1], ts=m.group(1))
 
 def read_tail(path):
     """(text, None) or (None, reason). lstat, then O_NONBLOCK|O_NOFOLLOW and fstat: only a regular file is read, only its last 1 MiB; strict UTF-8."""
