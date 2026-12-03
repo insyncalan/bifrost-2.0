@@ -45,11 +45,12 @@ class Hard(unittest.TestCase):
         with open(os.path.join(self.state, "digest-tick.lock"), "a") as f:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
-    def test_a_dry_run_takes_no_lock_and_makes_no_file(self):
-        with open(os.path.join(self.state, "digest-tick.lock"), "a") as f:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            code, out, _ = self.run_tick(self.short_args(), Sender())
+    def test_a_dry_run_takes_no_lock_and_makes_no_lock_file(self):
+        lockpath = os.path.join(self.state, "digest-tick.lock")
+        self.assertFalse(os.path.lexists(lockpath))
+        code, out, _ = self.run_tick(self.short_args(), Sender())
         self.assertEqual((code, BUSY in out), (0, False))
+        self.assertFalse(os.path.lexists(lockpath))
 
     def test_a_lock_that_is_not_a_file_is_not_checked_exit_2(self):
         os.mkdir(os.path.join(self.state, "digest-tick.lock"))
@@ -157,15 +158,46 @@ class Hard(unittest.TestCase):
             self.assertEqual((digest_tick.lock(self.state), digest_tick.lock(self.state)), (None, None))
             self.assertEqual(self.fds(), before)
 
-    def test_a_flock_error_other_than_busy_is_read_as_busy_exit_0_and_leaks_no_descriptor(self):
+    def test_a_flock_error_other_than_busy_is_not_checked_exit_2_and_leaks_no_descriptor(self):
         import errno
         from unittest import mock
         before = self.fds()
         s = Sender()
         with mock.patch.object(digest_tick.fcntl, "flock", side_effect=OSError(errno.ENOLCK, "no locks")):
             code, out, err = self.run_tick(self.short_args() + SEND, s)
-        self.assertEqual((code, out, err, s.calls), (0, BUSY + "\n", "", []))
+        self.assertEqual((code, out, err, s.calls), (2, "NOT CHECKED: cannot take the lock in %s: OSError (nothing done)\n" % self.state, "", []))
         self.assertEqual(self.fds(), before)
+
+    def test_a_flock_that_would_block_is_busy_for_eagain_and_ewouldblock(self):
+        import errno
+        from unittest import mock
+        for no in {errno.EAGAIN, errno.EWOULDBLOCK}:
+            before = self.fds()
+            with mock.patch.object(digest_tick.fcntl, "flock", side_effect=BlockingIOError(no, "again")):
+                self.assertIsNone(digest_tick.lock(self.state))
+            self.assertEqual(self.fds(), before)
+
+    def test_a_path_swapped_to_a_fifo_after_the_check_is_refused_and_leaks_nothing(self):
+        from unittest import mock
+        path = os.path.join(self.state, "digest-tick.lock")
+        os.mkfifo(path)
+        before = self.fds()
+        with mock.patch.object(digest_tick.os.path, "lexists", return_value=False):      # the check saw nothing; the swap came after
+            with self.assertRaises(NotADirectoryError):
+                digest_tick.lock(self.state)
+        self.assertEqual(self.fds(), before)
+
+    def test_a_path_swapped_to_a_symlink_after_the_check_is_not_followed(self):
+        from unittest import mock
+        target = os.path.join(self.d, "victim")
+        Path(target).write_text("x")
+        os.symlink(target, os.path.join(self.state, "digest-tick.lock"))
+        before = self.fds()
+        with mock.patch.object(digest_tick.os.path, "lexists", return_value=False):
+            with self.assertRaises(OSError):
+                digest_tick.lock(self.state)
+        self.assertEqual(self.fds(), before)
+        self.assertEqual(Path(target).read_text(), "x")
 
 
 if __name__ == "__main__":
