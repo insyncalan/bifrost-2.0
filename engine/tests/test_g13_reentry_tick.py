@@ -112,9 +112,10 @@ class Tick(unittest.TestCase):
         self.assertEqual((k.reads, repr(r)), (1, before))
 
     def test_no_second_copy_and_no_writer_in_the_source(self):
+        # --apply and KVLedger.move are allowed now (row 2061); a second copy of the ledger and a direct guard write stay banned
         src = Path(reentry_tick.__file__).read_text()
-        for bad in ("sqlite3", ":memory:", "--apply", ".backup(", "guard.write", ".move("):
-            self.assertNotIn(bad, src.split('"""', 2)[2] if bad != "--apply" else src.split("\n", 12)[-1])
+        for bad in ("sqlite3", ":memory:", ".backup(", "guard.write"):
+            self.assertNotIn(bad, src.split('"""', 2)[2])
 
     def test_unreadable_live_kv_exits_2_and_unreadable_input_too(self):
         d = tempfile.mkdtemp()
