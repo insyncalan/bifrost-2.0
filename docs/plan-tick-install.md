@@ -33,9 +33,9 @@ Lowest p first (P0 first, no p last), then ticket number, but a ticket never ran
 
 ## State folder and install
 
-`plan-tick.stop` is the kill switch (`touch DIR/plan-tick.stop` stops every run; `rm` it to go on); `plan-tick-runs.jsonl` is the run log; `plan-tick.lock` is the apply run's lock. How Jarvis runs the tool and any schedule are a separate row; the tool adds no heartbeat job (`heartbeat.JOBS` is unchanged). Typing `--apply` is a person's decision, after 3 clean dry runs.
+`plan-tick.stop` is the kill switch (`touch DIR/plan-tick.stop` stops every run; `rm` it to go on); `plan-tick-runs.jsonl` is the run log; `plan-tick.lock` is the apply run's lock. How the tool is run and any schedule are a separate row; the tool adds no heartbeat job (`heartbeat.JOBS` is unchanged). Typing `--apply` is a person's decision, after 3 clean dry runs.
 
 ## NOT CHECKED
 
-- A rank command in the guarded writer (Dum-E) is not built: the writes are proved against a fake guard only. Whether the tower guard accepts the new row fields is not checked (a refusal there is a NOT CHECKED line per ticket; the schema grant is a Wanda WO id).
-- Jarvis's permission mode for running /plan. Not run against the live KV, Dum-E, wo.py or the tower crontab.
+- A rank command in the guarded writer (Dum-E) is not built: the writes are proved against a fake guard only. Whether the tower guard accepts the new row fields is not checked (a refusal there is a NOT CHECKED line per ticket; the schema grant is a WO id).
+- the permission mode for running /plan. Not run against the live KV, Dum-E, wo.py or the tower crontab.
