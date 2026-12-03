@@ -5,7 +5,7 @@
  NOPLAN = ("not-planned", "not_planned", "duplicate", "superseded", "shipped")
  SENT_LOG = H + "/wo/state/replies.jsonl"; PR_COMMITS = H + "/wo/state/pr-commits.json"
 -WORX = re.compile(r"^(?:[^\n]{0,40}?\s)?READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)\b")
-+WORX = re.compile(r"^(?:([^\n]*?)\s)?READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)\b")   # 3-12 row 1938: a READ behind ANY prefix is matched; the prefix decides only whether an APPROVE counts (wo_prefix_ok)
++WORX = re.compile(r"^(?:([^\n]*?)\s)?READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)\b(.?)")   # 3-12 row 1938: a READ behind ANY prefix is matched; the prefix decides only whether an APPROVE counts (wo_prefix_ok)
 +WO_READERS = ("cap", "banner", "stark", "parker", "hawkeye", "lang", "romanoff")
 +WO_TOKEN = re.compile(r"(?:(?:cap|banner|stark|parker|hawkeye|lang|romanoff|jarvis|wanda):?|\d{1,2}:\d\d|UPDATE:|WO-[A-Za-z0-9-]+)$", re.I)
 +def wo_prefix_ok(prefix):
@@ -25,7 +25,7 @@
 +                for n, ln in enumerate(str(j.get("text") or "").strip().split("\n")):   # F1: line by line, so a prefix never spans lines; a CHANGES on any line counts, an APPROVE only on the first line (later lines are quotes)
 +                    m = WORX.match(ln.strip())
 +                    if not m or m.group(2) != str(pr): continue
-+                    if m.group(4) == "APPROVE" and not (n == 0 and wo_prefix_ok(m.group(1)) and who.lower() in WO_READERS): continue   # row 1938 AP2/AP3: an APPROVE counts only after allowed tokens and from a listed reader; a CHANGES counts behind any prefix from any sender (AP1/AP5)
++                    if m.group(4) == "APPROVE" and not (n == 0 and wo_prefix_ok(m.group(1)) and who.lower() in WO_READERS and (m.group(5) == "" or m.group(5) in " \t:.,;")): continue   # row 1938 AP2/AP3: an APPROVE counts only after allowed tokens and from a listed reader; a CHANGES counts behind any prefix from any sender (AP1/AP5)
 +                    out.append((int(j.get("ts") or 0), m.group(3), m.group(4), who))
      except Exception: return []
      return out
