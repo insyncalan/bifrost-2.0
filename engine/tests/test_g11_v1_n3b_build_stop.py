@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, "engine"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build_progress_tick  # noqa: E402
 from bifrost import db, heartbeat, ledger  # noqa: E402
+from tests import derived_pins as dp  # noqa: E402
 
 DOC = os.path.join(ROOT, "docs", "build-progress-install.md")
 TOOL = os.path.join(ROOT, "tools", "build_progress_tick.py")
@@ -283,7 +284,7 @@ class Hostile(Base):
 class Jobs(unittest.TestCase):
     def test_jobs_key_and_the_heartbeat_wrapper(self):
         self.assertEqual(heartbeat.JOBS["build_progress_tick"], dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"))
-        self.assertEqual(len(heartbeat.JOBS), 33)      # 26 on main plus this key; row NEW-N3a adds another: the second to merge re-bases the number
+        self.assertEqual(len(heartbeat.JOBS), dp.jobs_count())      # derived: no re-base when another row adds a job
         tail = read_text(TOOL).split('if __name__ == "__main__":')[-1]
         self.assertIn('sys.exit(heartbeat.run("build_progress_tick", main, os.environ.get("BIFROST_HEARTBEATS")))', tail)
         self.assertNotIn("sys.exit(main())", tail)

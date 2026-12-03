@@ -18,7 +18,6 @@ import argparse
 import hashlib
 import json
 import os
-import shutil
 import sqlite3
 import sys
 import tempfile
@@ -158,8 +157,22 @@ def _replay(con, ticket, steps, ts, done_check=None, body=None, skip_lint=False)
 
 def _copy_open(path, d):
     copy = os.path.join(d, "copy.db")
-    shutil.copyfile(path, copy)
-    return db.migrate(db.connect(copy))
+    fd = regfile.open_fd(path)      # opened once, no size cap: a FIFO swapped in after the isfile check is refused; sqlite reads THIS file, not the path again
+    con = None
+    try:
+        src = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
+        try:
+            con = db.connect(copy)
+            src.backup(con)
+            return db.migrate(con)
+        except BaseException:
+            if con is not None:
+                con.close()      # the copy connection is closed on the error path too
+            raise
+        finally:
+            src.close()
+    finally:
+        os.close(fd)
 
 
 def run(path, ts, ticket, to, apply=False, done_check=None, bodies=None, skip_lint=False):
@@ -314,8 +327,7 @@ def main(argv=None):
     bodies = None
     if a.bodies:
         try:
-            with open(a.bodies, encoding="utf-8") as f:
-                bodies = json.load(f)
+            bodies = json.loads(regfile.read_regular_text(a.bodies))
             if not isinstance(bodies, dict):
                 raise ValueError("the bodies file is not a JSON object {ticket: body}")
         except (OSError, ValueError) as e:

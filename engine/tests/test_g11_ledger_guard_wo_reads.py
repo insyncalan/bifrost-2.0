@@ -2,9 +2,10 @@
 Base = tower-patch/fixtures/ledger_guard.live-03-12-3c76e6df.py (the live tower file of 03-12, sha256 3c76e6df..., read_record_and_numbering and stage_events already in it, wo_reads_1893 NOT in it), NO patch applied before the new one. AP1-AP5 run on that bare file without the new patch (red); AP6 needs tower-patch/ledger_guard_wo_reads.patch (patch -p1 on the fixture).
 Temp folder, made-up message log, the real wo_reads and stage7_check: no NATS, no GitHub, nothing written to the tower."""
 import hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, unittest
+from tests import derived_pins as dp  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TP = os.path.join(ROOT, "tower-patch"); FIX = os.path.join(TP, "fixtures", "ledger_guard.live-03-12-3c76e6df.py")
-FIX_SHA = "3c76e6df16300234b5e76b2889cae48486a51cfa949dca1e72aeaf96ba6a106b"
+FIX_SHA = dp.frozen_sha("tower-patch/fixtures/ledger_guard.live-03-12-3c76e6df.py")
 NEW = os.path.join(TP, "ledger_guard_wo_reads.patch")
 HEAD = "a" * 40; H8 = "a" * 8
 READERS = ("cap", "banner", "stark", "parker", "hawkeye", "lang", "romanoff")

@@ -103,9 +103,20 @@ def same_need(order_need, ticket_need):
 
 
 def _read(path):
-    """the text of a regular file through exit_tick.open_regular: a FIFO, a symlink or a folder is an OSError before anything blocks"""
-    with open(exit_tick.open_regular(str(path), os.O_RDONLY), encoding="utf-8") as fh:
-        return fh.read()
+    """the text of a regular file of at most exit_tick.MAX_INPUT bytes through exit_tick.open_regular: a FIFO, a symlink or a folder is an OSError before anything blocks; more is ValueError; the fd is closed on every path"""
+    fd = exit_tick.open_regular(str(path), os.O_RDONLY)
+    try:
+        data = b""
+        while len(data) <= exit_tick.MAX_INPUT:
+            chunk = os.read(fd, 1 << 20)
+            if not chunk:
+                break
+            data += chunk
+    finally:
+        os.close(fd)
+    if len(data) > exit_tick.MAX_INPUT:
+        raise ValueError("file too big (over %d bytes)" % exit_tick.MAX_INPUT)
+    return data.decode("utf-8")
 
 
 def ticket_need_from(path, ticket, numstat, merge_base):
