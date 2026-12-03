@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import board_writer, drift, kv_ledger, merge_event, seed_stage  # noqa: E402
 import board_apply  # noqa: E402
 import shadow_daily  # noqa: E402
+import exit_tick  # noqa: E402
 
 NAME = "merge-tick"
 
@@ -115,7 +116,7 @@ def main(argv=None, opener=None, client=None):
         print("usage: --events FILE is required", file=sys.stderr)
         return 2
     try:
-        evs = json.load(open(a.events))
+        evs = exit_tick._load(a.events)
         if not isinstance(evs, list):
             raise ValueError("events must be a list")
     except (OSError, ValueError) as e:

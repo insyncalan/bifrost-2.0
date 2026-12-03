@@ -104,6 +104,10 @@ class StateFile(Env):
                 json.dump({"last_id": 1}, f)
             self.fetch = lambda repo, etag, page, per_page=None, n=n: (self.polls.append(repo), self.fetch_of([opened(int(n), int(n))])(repo, etag, page, per_page))[1]
             rc, out, err = self.go(p)
+            if p == link:      # a symlink is refused by the read (exit_tick._load): not checked, nothing polled
+                self.assertEqual((rc, len(self.polls), sorted(self.store)), (2, 0, []), p)
+                self.assertIn("NOT CHECKED: the state file is not readable", out)
+                continue
             self.assertEqual((rc, len(self.polls), sorted(self.store)), (0, 1, [n]), p)
             self.assertNotIn("REFUSED", out)
 
