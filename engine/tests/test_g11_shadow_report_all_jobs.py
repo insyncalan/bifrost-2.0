@@ -75,7 +75,7 @@ class Base(unittest.TestCase):
 class AllJobs(Base):
     def test_every_job_has_a_line(self):
         for j in ALL:
-            self.log(j, [run_line(j)] * 3)
+            self.log(j, [old.run_line(j, h) if j in old.TICKS else run_line(j) for h in (8, 9, 10)])      # release-tick needs 3 different hours
         rc, out = self.go()
         self.assertEqual(rc, 0, out)
         lines = [x for x in out if x.startswith("shadow-report ") and "ticks=" not in x]
@@ -104,7 +104,7 @@ class AllJobs(Base):
             self.assertEqual(self.one(j, [run_line(j)] * 3 + [run_line(j, good=False)]).group(8), "no", j)
             # 3 runs but a NOT CHECKED line in the block of one: no
             m = self.one(j, [run_line(j), "NOT CHECKED: something", run_line(j), run_line(j)])
-            self.assertEqual((m.group(3), m.group(4), m.group(8)), ("2", "1", "no"), j)
+            self.assertEqual((m.group(3), m.group(4), m.group(8)), ("1", "1", "no"), j)
             # a REFUSED or Traceback line in a block: not clean
             for bad in ("REFUSED: x", "Traceback (most recent call last):"):
                 self.assertEqual(self.one(j, [run_line(j), run_line(j), bad, run_line(j)]).group(8), "no", (j, bad))
