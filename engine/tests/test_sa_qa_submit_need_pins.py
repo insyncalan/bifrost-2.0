@@ -16,6 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import qa_submit as q  # noqa: E402
 import qa_tick  # noqa: E402
+from bifrost import db  # noqa: E402
 from tests.test_g11_qa_feed import DIFF, facts, row  # noqa: E402
 from tests.test_w5_5b_2_qa_submit import line, qa_ticket  # noqa: E402
 
@@ -169,6 +170,60 @@ class Pins(unittest.TestCase):
         self.assertEqual((code, err), (0, ""), (out, err))
         self.assertIn("QA_PASSED", out)
         self.assertEqual(calls, [("merge_base", "/r", h), ("numstat", "/r", BASE40, h)])
+
+
+def add(con, ticket, kind, head=None, seq=None):
+    """One raw event_log row (the next seq of the ticket unless seq is given)."""
+    if seq is None:
+        seq = con.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM event_log WHERE ticket = ?", (ticket,)).fetchone()[0]
+    con.execute("INSERT INTO event_log (ticket, seq, event_id, source, source_id, kind, body, head, actor, role, ts, time_dubai, content_sha, writer) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (ticket, seq, "t:%s-%s" % (ticket, seq), "t", "%s-%s" % (ticket, seq), kind, json.dumps({"type": kind, "head": head}), head, "bot", "CI", 1_795_000_000 + seq, "x", "x", "Dum-E"))
+
+
+class Reads(unittest.TestCase):
+    """Row 2043: the head and ledger reads of qa_submit, on a real migrated ledger with raw rows."""
+    def setUp(self):
+        self.con = db.migrate(db.connect())
+        self.addCleanup(self.con.close)
+
+    # same_need `is not`: an int that equals the bool is still not the bool
+    def test_same_need_int_against_bool_is_refused(self):
+        for key in q.NEED_KEYS:
+            for order_val, ticket_val in ((1, True), (0, False)):
+                with self.subTest(key=key, order=order_val):
+                    with self.assertRaises(ValueError) as cm:
+                        q.same_need(dict(NONE, **{key: order_val}), dict(NONE, **{key: ticket_val}))
+                    self.assertEqual(str(cm.exception), "not checked: the order says need.%s is %s but the ticket needs %s (the need comes from the ticket, not the order file)" % (key, order_val, ticket_val))
+
+    # `kind != 'QA_CHECK_RESULT'`
+    def test_a_newer_qa_result_at_another_head_does_not_move_the_head(self):
+        add(self.con, "T9", "BUILD_EXIT_CHECKED", "a" * 40)
+        add(self.con, "T9", "QA_CHECK_RESULT", "b" * 40)
+        self.assertEqual(q.current_head(self.con, "T9"), "a" * 40)
+
+    # `ORDER BY seq DESC`
+    def test_the_newest_non_qa_event_names_the_head(self):
+        add(self.con, "T9", "BUILD_EXIT_CHECKED", "a" * 40)
+        add(self.con, "T9", "BUILD_EXIT_CHECKED", "b" * 40)
+        self.assertEqual(q.current_head(self.con, "T9"), "b" * 40)
+
+    # `head IS NOT NULL`
+    def test_a_newest_event_without_a_head_is_skipped(self):
+        add(self.con, "T9", "BUILD_EXIT_CHECKED", "a" * 40)
+        add(self.con, "T9", "BODY_CHANGED", None)
+        self.assertEqual(q.current_head(self.con, "T9"), "a" * 40)
+
+    def test_no_head_at_all_is_none(self):
+        add(self.con, "T9", "BODY_CHANGED", None)
+        self.assertIsNone(q.current_head(self.con, "T9"))
+
+    # `AND head = ?`
+    def test_ledger_results_are_only_those_of_the_asked_head(self):
+        add(self.con, "T9", "QA_CHECK_RESULT", "a" * 40)
+        add(self.con, "T9", "QA_CHECK_RESULT", "b" * 40)
+        add(self.con, "T9", "QA_CHECK_RESULT", "a" * 40)
+        self.assertEqual([e for e, _ in q.ledger_results(self.con, "T9", "a" * 40)], ["t:T9-1", "t:T9-3"])
+        self.assertEqual([e for e, _ in q.ledger_results(self.con, "T9", "b" * 40)], ["t:T9-2"])
 
 
 if __name__ == "__main__":
