@@ -9,6 +9,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -370,6 +371,99 @@ class Reads(unittest.TestCase):
         add(self.con, "T9", "QA_CHECK_RESULT", "a" * 40)
         self.assertEqual([e for e, _ in q.ledger_results(self.con, "T9", "a" * 40)], ["t:T9-1", "t:T9-3"])
         self.assertEqual([e for e, _ in q.ledger_results(self.con, "T9", "b" * 40)], ["t:T9-2"])
+
+
+class Unreadable(unittest.TestCase):
+    """Row 2043: tools/qa_submit.py _read (through exit_tick.open_regular) on a folder, a symlink to a regular file and a FIFO, as --ticket-facts and as the order file.
+    One 'not checked' line, exit 2, nothing written, no hang. Only the prefix and a non-empty cause are pinned, never the OS wording."""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.d = t.name
+        self.db = os.path.join(self.d, "l.db")
+        qa_ticket(self.db).close()
+        self.before = self.kinds()
+        self.good_order = os.path.join(self.d, "order.json")
+        Path(self.good_order).write_text(json.dumps({"ticket": "T1", "need": NONE, "lines": PASS3}))
+        self.good_facts = os.path.join(self.d, "ticket.json")
+        Path(self.good_facts).write_text(json.dumps({"ticket": "T1", "row": row(), "facts": facts(risk="none")}))
+
+    def kinds(self):
+        c = sqlite3.connect(self.db)
+        try:
+            return [r[0] for r in c.execute("SELECT kind FROM event_log ORDER BY seq")]
+        finally:
+            c.close()
+
+    def make(self, kind, good):
+        """a path of the asked kind: dir, symlink (to the good regular file), fifo"""
+        p = os.path.join(self.d, "odd-" + kind)
+        if kind == "dir":
+            os.mkdir(p)
+        elif kind == "symlink":
+            os.symlink(good, p)
+        else:
+            os.mkfifo(p)
+        return p
+
+    def run_main(self, args):
+        """q.main in a thread with a timeout: a read that blocks on a FIFO fails the test (the write end is opened to free the thread) and never hangs the suite"""
+        box = {}
+
+        def work():
+            out, err = io.StringIO(), io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    box["got"] = (q.main(args, numstat=fake_numstat, merge_base=fake_merge_base), out.getvalue(), err.getvalue())
+            except BaseException as e:  # noqa: BLE001 (reported below)
+                box["exc"] = e
+
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+        th.join(10)
+        if th.is_alive():
+            for n in os.listdir(self.d):
+                fp = os.path.join(self.d, n)
+                if n.startswith("odd-fifo"):
+                    try:
+                        os.close(os.open(fp, os.O_WRONLY | os.O_NONBLOCK))
+                    except OSError:
+                        pass
+            th.join(10)
+            self.fail("qa_submit.main blocked on the file it was given")
+        if "exc" in box:
+            raise box["exc"]
+        return box["got"]
+
+    def check(self, got):
+        code, out, err = got
+        self.assertEqual((code, out), (2, ""), got)
+        self.assertTrue(err.startswith("not checked: ") and err.endswith("\n"), err)
+        self.assertEqual(err.count("\n"), 1, err)
+        self.assertTrue(err[len("not checked: "):].strip(), err)
+        self.assertEqual(self.kinds(), self.before)
+
+    def test_ticket_facts_that_is_not_a_regular_file(self):
+        for kind in ("dir", "symlink", "fifo"):
+            with self.subTest(kind=kind):
+                p = self.make(kind, self.good_facts)
+                self.check(self.run_main([self.good_order, "--db", self.db, "--ticket-facts", p, "--apply"]))
+
+    def test_order_file_that_is_not_a_regular_file(self):
+        for kind in ("dir", "symlink", "fifo"):
+            with self.subTest(kind=kind):
+                p = self.make(kind, self.good_order)
+                self.check(self.run_main([p, "--db", self.db, "--ticket-facts", self.good_facts, "--apply"]))
+
+    def test_kv_order_file_that_is_not_a_regular_file(self):
+        good = os.path.join(self.d, "kv-order.json")
+        Path(good).write_text(json.dumps({"ticket": "T1"}))
+        for kind in ("dir", "symlink", "fifo"):
+            with self.subTest(kind=kind):
+                p = self.make(kind, good)
+                with mock.patch.object(q.kv_ledger, "cli_open", side_effect=AssertionError("the KV was opened")):
+                    self.check(self.run_main([p, "--kv"]))
 
 
 if __name__ == "__main__":
