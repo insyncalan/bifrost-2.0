@@ -28,7 +28,7 @@ class Jobs(unittest.TestCase):
             self.assertEqual(heartbeat.JOBS[job]["interval"], iv, job)
             self.assertIsNone(heartbeat.JOBS[job]["at"], job)
             self.assertEqual(set(heartbeat.JOBS[job]), {"interval", "at", "tz", "schedule"}, job)
-        self.assertEqual(len(heartbeat.JOBS), 23)
+        self.assertEqual(len(heartbeat.JOBS), 24)
         self.assertEqual(tuple(heartbeat.UNSCHEDULED), UNSCHEDULED)
         for job in UNSCHEDULED:
             self.assertNotIn(job, heartbeat.JOBS)
