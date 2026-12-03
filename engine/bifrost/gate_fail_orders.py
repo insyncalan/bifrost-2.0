@@ -25,10 +25,12 @@ def _head8(h):
 
 def order_failed_gate(con, event, pr, checks, now):
     """event QA_FAILED -> writes PR_SET_DRAFT and TICKET_COMMENT outbox rows (INSERT OR IGNORE, so the same event again adds nothing) and returns the two payloads.
-    Any other event or None -> [] and nothing written. Junk ticket, head or PR -> ValueError, nothing written."""
+    Any other event or None, or a missing/None ticket or head_sha -> [] and nothing written. Present but junk ticket, head or PR -> ValueError, nothing written."""
     if not isinstance(event, dict) or event.get("type") != "QA_FAILED":
         return []
-    t, h = _ticket(event.get("ticket")), _head8(event.get("head_sha"))
+    if event.get("ticket") is None or event.get("head_sha") is None:
+        return []
+    t, h = _ticket(event["ticket"]), _head8(event["head_sha"])
     if not isinstance(pr, int) or isinstance(pr, bool) or pr < 1:
         raise ValueError("junk PR number")
     names = ", ".join(str(c) for c in (checks or []))
@@ -50,9 +52,11 @@ def order_failed_gate(con, event, pr, checks, now):
 
 
 def plan_bundle(event, state_dir, branch, stopped_ts):
-    """event BUILD_STOPPED -> {path, argv}: the `git bundle create` argument list, not run. Any other event -> None. Junk ticket -> ValueError."""
+    """event BUILD_STOPPED -> {path, argv}: the `git bundle create` argument list, not run. Any other event or a missing/None ticket -> None. Present but junk ticket -> ValueError."""
     if not isinstance(event, dict) or event.get("type") != "BUILD_STOPPED":
         return None
-    t = _ticket(event.get("ticket"))
+    if event.get("ticket") is None:
+        return None
+    t = _ticket(event["ticket"])
     path = os.path.join(state_dir, "build-stop-%s-%s.bundle" % (t, stopped_ts))
     return {"path": path, "argv": ["git", "bundle", "create", path, branch]}
