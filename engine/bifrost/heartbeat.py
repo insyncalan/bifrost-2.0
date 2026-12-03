@@ -36,6 +36,7 @@ JOBS = {
     "read_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 37"),
     "reentry_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 43"),
     "sweep_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 17"),
+    "sweep_events": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 12"),
     "board_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 11"),
     "ready_fix_tick": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
     "auto_stamp_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
