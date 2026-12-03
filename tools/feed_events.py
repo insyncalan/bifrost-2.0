@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 from bifrost import db, feed, kv_intake, kv_ledger, poller  # noqa: E402
 from bifrost.collector import Collector  # noqa: E402
 import poll_events  # noqa: E402
+import exit_tick  # noqa: E402
 
 
 with open(os.path.join(HERE, "..", "rules", "transitions.json")) as _f:
@@ -194,8 +195,7 @@ def main_kv(a, out, fetch=None, send=None, clock=time.time):
     try:
         if not a.events:
             raise KeyError("--events not given")
-        with open(a.events) as f:
-            events = json.load(f)
+        events = exit_tick._load(a.events)
         if not isinstance(events, list) or not all(isinstance(x, dict) for x in events):
             raise ValueError("not a list of events")
     except KeyError:

@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import entry_check, kv_ledger, kv_pickup_plan as kv_plan, pickup  # noqa: E402
+import exit_tick  # noqa: E402
 
 BAD_STOP = "ticket %s: the `stopped` field of its KV row is malformed (needs at, reason, by)"
 
@@ -24,8 +25,7 @@ BAD_STOP = "ticket %s: the `stopped` field of its KV row is malformed (needs at,
 def _load(p):
     if not p:
         return None
-    with open(p, encoding="utf-8") as fh:
-        return json.load(fh)
+    return exit_tick._load(p)
 
 
 def _stops_and_bad(rows):
