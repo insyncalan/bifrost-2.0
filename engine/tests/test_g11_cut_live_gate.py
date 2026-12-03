@@ -330,6 +330,25 @@ class DecideOnce(Base):
         self.assertNotIn("--apply", run.calls[0])                                    # the gate saw no cut.apply, so the run is dry
         self.assertEqual(len(seen), 1)                                               # cut.apply is read once per run
 
+    def test_a_cut_apply_removed_inside_the_run_still_runs_live_on_that_one_read(self):
+        self.touch("cut.apply")
+        seen = []
+
+        def run(argv):
+            os.remove(os.path.join(self.state, "cut.apply"))                         # removed after the gate read, while the cut runs
+            seen.append(argv)
+            return 0, base.CUT_TXT + "\n"
+        clock = base.Clock()
+        with mock.patch.object(cut_run.live_gate, "count_clean", return_value=3) as gate:
+            code = cut_run.main(["--state", self.state, "--macos-workflow", "macOS smoke"], run=run, reader=base.Reader([base.wf("Tests"), base.wf("macOS smoke")]),
+                                alert=lambda why: {"status": "sent"}, now=base.NOW, out=self.lines.append, sleep=clock.sleep, clock=clock.now,
+                                slot_alert=lambda why, slot, kind: {"status": "sent"})
+        self.assertEqual(gate.call_count, 1)                                         # the gate was asked once
+        self.assertIn("--apply", seen[0])                                            # and the command follows the same read
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.exists(os.path.join(self.state, "cut.json")))
+        self.assertEqual(self.records(), [])                                         # no dry record for a live run
+
 
 class Threshold(Base):
     def test_default_minimum_is_one(self):
