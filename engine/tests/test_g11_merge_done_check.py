@@ -23,7 +23,7 @@ def types(rep):
 class Gate(unittest.TestCase):
     def run_gate(self, verdict, done=None):
         sent = []
-        rep = gate.gate([merged()], lambda env: verdict, sent.append, done=done if done is not None else set())
+        rep = gate.gate([merged()], lambda env: (verdict, SHA), sent.append, done=done if done is not None else set())
         return rep, sent
 
     def test_a_passing_check_writes_the_merge_event(self):
@@ -48,12 +48,31 @@ class Gate(unittest.TestCase):
     def test_an_unreadable_check_is_not_checked_and_writes_nothing(self):
         def boom(env):
             raise RuntimeError("no store")
-        for name, seam in (("none", lambda e: None), ("text", lambda e: "NOT_CHECKED pr.diff pending"), ("empty", lambda e: ""), ("exit3", lambda e: 3), ("raise", boom)):
+        for name, seam in (("none", lambda e: None), ("text", lambda e: ("NOT_CHECKED pr.diff pending", SHA)), ("empty", lambda e: ("", SHA)), ("exit3", lambda e: 3), ("raise", boom), ("no head", lambda e: PASS)):
             with self.subTest(name):
                 sent = []
                 rep = gate.gate([merged()], seam, sent.append, done=set())
                 self.assertEqual((len(sent), len(rep["events"]), len(rep["not_checked"])), (0, 0, 1))
                 self.assertIn("NOT CHECKED", rep["not_checked"][0])
+
+    def test_a_verdict_for_another_head_is_not_checked_and_writes_nothing(self):
+        for name, head in (("other sha", "b" * 40), ("none", None), ("short", SHA[:8])):
+            for verdict in (PASS, FAIL):
+                with self.subTest(name + " " + verdict):
+                    sent = []
+                    rep = gate.gate([merged()], lambda e: (verdict, head), sent.append, done=set())
+                    self.assertEqual((len(sent), len(rep["events"]), len(rep["not_checked"])), (0, 0, 1))
+                    self.assertIn("NOT CHECKED", rep["not_checked"][0])
+
+    def test_no_verdict_seam_is_not_checked_and_writes_nothing(self):
+        sent = []
+        rep = gate.gate([merged()], None, sent.append, done=set())
+        self.assertEqual((len(sent), len(rep["events"]), len(rep["not_checked"])), (0, 0, 1))
+        self.assertEqual(rep["not_checked"][0], "NOT CHECKED: ticket 1 pr 7: no done-check seam was given, nothing written")
+        w = gate.gated_writer(sent.append, None, set())
+        with self.assertRaises(gate.GateNotChecked):
+            w(merged())
+        self.assertEqual(sent, [])
 
 
 if __name__ == "__main__":

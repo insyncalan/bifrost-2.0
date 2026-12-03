@@ -19,7 +19,7 @@ def col(ticket="1", pr=7, sha=SHA):
 class Wire(unittest.TestCase):
     def test_the_merge_tick_writes_no_merge_event_for_a_failing_check(self):
         sent = []
-        rep = me.kv_merge_tick(None, [col()], write=lambda env: sent.append(env) or {"applied": True}, verdict_of=lambda env: "Part of only")
+        rep = me.kv_merge_tick(None, [col()], write=lambda env: sent.append(env) or {"applied": True}, verdict_of=lambda env: ("Part of only", SHA))
         kinds = [e["event"]["type"] for e in sent]
         self.assertEqual((kinds.count("MERGED"), kinds.count("MERGE_DONE_CHECK_FAILED")), (0, 1))
         self.assertEqual(rep["not_checked"], [])

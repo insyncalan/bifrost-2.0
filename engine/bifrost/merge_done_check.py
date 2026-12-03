@@ -21,10 +21,19 @@ def failed_envelope(env):
 def judge(env, verdict_of):
     """-> "pass" | "fail"; raises GateNotChecked("NOT CHECKED: ...") when the verdict cannot be read."""
     who = "ticket %s pr %s" % (env.get("ticket"), (env.get("event") or {}).get("pr"))
+    if verdict_of is None:
+        raise GateNotChecked("NOT CHECKED: %s: no done-check seam was given, nothing written" % who)
     try:
         v = verdict_of(env)
     except Exception as e:
         raise GateNotChecked("NOT CHECKED: %s: the done-check was not read (%s: %s)" % (who, type(e).__name__, e))
+    if isinstance(v, tuple) and len(v) == 2:
+        v, head = v
+        merged = (env.get("event") or {}).get("sha")
+        if not isinstance(head, str) or head != merged:
+            raise GateNotChecked("NOT CHECKED: %s: the done-check was for head %.8s, the merge is %.8s, nothing written" % (who, head, merged))
+    else:
+        raise GateNotChecked("NOT CHECKED: %s: the done-check gave no head to compare" % who)
     if not isinstance(v, str) or "NOT_CHECKED" in v or "NOT CHECKED" in v:
         raise GateNotChecked("NOT CHECKED: %s: the done-check gave no verdict" % who)
     last = v.strip().splitlines()[-1].strip() if v.strip() else ""
