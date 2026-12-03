@@ -1,6 +1,6 @@
 """W3-2 collector: GitHub facts -> engine events. It RETURNS the events (and hands each to `emit` when given); it writes no ledger and calls no network.
 Input: webhook-shaped items {"event": <github event>, "delivery": <id>, "payload": {...}}.
-Events: MERGE_QUEUED (the queue label), MERGE_FAILED (Mergify's queue check red), RELEASE_CHECK_PASSED / RELEASE_CHECK_FAILED (a release_check item), TICKET_CREATED (+ body_hash), BODY_CHANGED (an edit of a plan issue that has a five-item section; evidence = its hash), ISSUE_CLOSED, READY_FOR_QA, CI_RESULT, MERGED, PR_REVERTED, HEAD_CHANGED, TAG_CREATED, RELEASE_PUBLISHED.
+Events: MERGE_QUEUED (the queue label), MERGE_FAILED (Mergify's queue check red), RELEASE_CHECK_PASSED / RELEASE_CHECK_FAILED (a release_check item), TICKET_CREATED (+ body_hash), BODY_CHANGED (an edit of a plan issue that has a five-item section; evidence = its hash), ISSUE_CLOSED, PR_OPENED, READY_FOR_QA, CI_RESULT, MERGED, PR_REVERTED, HEAD_CHANGED, TAG_CREATED, RELEASE_PUBLISHED.
 Event id = "github:" + an id taken from the fact (never the delivery id), so the same fact twice is one event. The actor is the login, never typed.
 outside_pipeline: a merge, release, tag or force-push by a login that is not a pipeline actor. A malformed item is listed in `skipped` and the stream goes on."""
 import re
@@ -104,9 +104,11 @@ class Collector:
             self.pr_row[n] = own
         if act == "labeled" and self._label(p, pr) == QUEUE_LABEL:      # the queue label is the fact that the PR is queued (design Stage 4 step 1)
             return [self._ev("pr:%d:queued:%s" % (n, head), "MERGE_QUEUED", p["sender"]["login"], pr["updated_at"], ticket=self.pr_row.get(n), head=head, result="pass", evidence=pr.get("html_url"), pr=n)]
+        if act == "opened":      # row 2094: drafts included; the PR number is how the ledger row gets its pr
+            return [self._ev("pr:%d:opened:%s" % (n, head), "PR_OPENED", p["sender"]["login"], pr["updated_at"], ticket=self.pr_row.get(n), head=head, evidence=pr.get("html_url"), pr=n)]
         if act == "ready_for_review":
             return [self._ev("pr:%d:ready:%s:%s" % (n, head, dubai(pr["updated_at"])), "READY_FOR_QA", p["sender"]["login"], pr["updated_at"], ticket=self.pr_row.get(n),
-                             head=head, evidence=pr.get("html_url"))]
+                             head=head, evidence=pr.get("html_url"), pr=n)]
         if act != "closed" or pr.get("merged") is not True:
             self.dropped.append(("pull_request", act))      # labels, review decisions, mergeable_state: dropped by ruling
             return []
