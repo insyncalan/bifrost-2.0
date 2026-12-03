@@ -14,6 +14,7 @@ Dry run is the DEFAULT: the same steps run on a temporary copy of the ledger, no
 --kv: the LIVE KV (bucket ITEMS, opened by kv_ledger.open_live(by='pickup-path'); run with the tower python): the stage (engine stage by name, KV 7 = 5, KV 8 = 6; KV 3..6 provisional without sub_state), the tickets in stages 2-4, the queue skip, the Ready hash (row field ready_hash) and the entry head of a stage 2 ticket (row field entry_head) are read from the rows. A row without the field says 'NOT CHECKED: the KV row has no ready_hash' (or entry_head) for that ticket only; the others go on. A failed or not checked ticket is skipped with its reason and never blocks the queue (the queue top leaves out the tickets already planned that passed their entry check or truly failed a gate; a planned ticket with only unread gates, a failed KV key or no KV row stays in the walk: the top is NOT CHECKED). The planning is pure: bifrost.kv_pickup_plan. A --ready-hash file still counts as the explicit override.
 Dry is the DEFAULT in --kv: nothing is written. --kv --apply writes ONE guarded stage move 1 -> 2 per passing ticket (KVLedger.move) and orders the branch through Dum-E. A KV that cannot be reached prints its one NOT CHECKED line and exits 2: no fallback to --db.
 A STOPPED ticket in --kv (its KV row has a `stopped` field that is not null) is picked (stage 1) or resumed (stage 2, branch order) only for its claim lead: the one owner of the ticket in the --claims file, the same text as --actor. Any other caller gets a skip line naming the lead and nothing is written (it is a skipped ticket in the exit code and uses no free slot). An unread or malformed claim, or a malformed `stopped` field (needs at as a number, reason, by), is NOT CHECKED: nothing is written. The ticket keeps its `stopped` field and its owner.
+A stage-1 ticket that is NOT stopped is picked only when its claim lead (the one owner in the --claims file) is the KV row `owner` (compared after strip and casefold); another owner is a skip line and uses no slot, a row with no owner is picked with one NOT CHECKED line (row 1940).
 Exit: 0 every ticket passed, 1 a ticket failed or was skipped, 2 not checked: an input or the ledger could not be read, or the engine failed."""
 import argparse
 import datetime
@@ -178,6 +179,13 @@ def one_kv(rows, ticket, head, pickup, data, passed=(), failed=()):
         else:
             p["reason"] = "%s; %s" % (p["reason"], gate["line"])
         row["lead_refused"] = bool(gate["refused"] and p["action"] == "skip")
+    og = kv_plan.owner_gate(r, _get(data.get("claims"), ticket)) if s == 1 and not gate else None
+    if og and p["action"] == "pick":      # row 1940: the claim lead must be the KV row owner; a row without owner is picked with one NOT CHECKED line
+        if og["allow"]:
+            p = dict(p, not_checked=list(p.get("not_checked") or []) + [og["line"]])
+        else:
+            p = {k: v for k, v in p.items() if k not in ("head", "reason")}
+            p.update(action="skip", reason=og["line"])
     row.update(stage=p["stage"], action=p["action"])
     for k in ("provisional", "not_checked"):
         if k in p:
@@ -312,7 +320,7 @@ def kv_exit(out):
         return 2
     if any("REFUSED" in r.get("skipped", "") for r in rows):
         return 2
-    if any(r.get("not_checked") or "not checked" in r.get("skipped", "") or "NOT CHECKED" in r.get("skipped", "") for r in rows):
+    if any([l for l in r.get("not_checked") or [] if l != kv_plan.NC_OWNER] or "not checked" in r.get("skipped", "") or "NOT CHECKED" in r.get("skipped", "") for r in rows):
         return 2
     return 0 if all((r.get("check", {}).get("result") == "pass" or "resumed" in r) and not r.get("lead_refused") and "NOT DONE" not in r.get("note", "") for r in rows) else 1
 

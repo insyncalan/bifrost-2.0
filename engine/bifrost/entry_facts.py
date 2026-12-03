@@ -147,7 +147,7 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
         files = sorted(set(FILE.findall(body)))
         f["files"] = files
         f["files_on_main"] = {p: (hashlib.sha256(o).hexdigest() if ok_ else NC + o) for p in files for ok_, o in [_show(repo, p)]}
-        deps = sorted({d for m in DEPS.findall(body) for d in re.findall(r"\d+", m)})
+        deps = sorted({d for m in DEPS.findall(body) for d in re.findall(r"[0-9]+", m)})
         f["depends_on"] = [{"ticket": d, "merged": kv_merged(kv, d) if kv is not None else _merged(con, d, why_db)} for d in deps]
     # the ticket's own facts: lint, named tests, the stamp on the exact hash, new files already on main
     nbs = NC + (why_bodies or "no body for ticket %s in the bodies file" % t)
@@ -264,7 +264,7 @@ def main(argv=None):
         print("usage: --ledger is required (or --kv)", file=sys.stderr)
         return 2
     tickets = a.ticket.split(",")
-    if not all(re.fullmatch(r"\d+", t) for t in tickets) or not a.ts.strip():
+    if not all(re.fullmatch(r"[0-9]+", t) for t in tickets) or not a.ts.strip():
         print("usage: --ticket takes comma separated ticket numbers", file=sys.stderr)
         return 2
     con, why_db, kv, kvl = None, None, None, None
