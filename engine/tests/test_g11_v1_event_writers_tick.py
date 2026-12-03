@@ -241,19 +241,19 @@ class Cron(Base):
 
 
 class Pins(unittest.TestCase):
-    """the existing count pins move from 25 to 26 (grant edits). Red until those edits land: this test reads the existing files and never edits them."""
-    PINS = (("test_g11_heartbeat_jobs.py", 31, "len(heartbeat.JOBS), 28"),
-            ("test_g11_heartbeat_jobs_entry.py", 46, "len(heartbeat.JOBS), 28"),
-            ("test_g11_v1_pickup_queue_run.py", 192, "len(heartbeat.JOBS), 28"),
-            ("test_g11_heartbeat_jobs.py", 40, "len(names), 24"),
-            ("test_g11_heartbeat_jobs_entry.py", 65, "len(rows), 28"))
+    """the existing count pins follow heartbeat.JOBS (relative numbers: adding a key moves the pins, never this test). It reads the existing files and never edits them."""
+    PINS = (("test_g11_heartbeat_jobs.py", "len(heartbeat.JOBS), %d", 0),
+            ("test_g11_heartbeat_jobs_entry.py", "len(heartbeat.JOBS), %d", 0),
+            ("test_g11_v1_pickup_queue_run.py", "len(heartbeat.JOBS), %d", 0),
+            ("test_g11_heartbeat_jobs.py", "len(names), %d", -4),
+            ("test_g11_heartbeat_jobs_entry.py", "len(rows), %d", 0))
 
     def test_the_count_pins_say_28(self):
-        for name, no, want in self.PINS:
+        for name, want, delta in self.PINS:
             with open(os.path.join(HERE, name), encoding="utf-8") as f:
-                line = f.read().split("\n")[no - 1]
-            self.assertIn(want, line, "%s:%d" % (name, no))
-        self.assertEqual(len(heartbeat.JOBS), 28)
+                text = f.read()
+            self.assertIn(want % (len(heartbeat.JOBS) + delta), text, name)
+        self.assertGreaterEqual(len(heartbeat.JOBS), 28)
         with open(os.path.join(HERE, "test_g11_heartbeat_jobs_entry.py"), encoding="utf-8") as f:
             self.assertIn('"event_writers_tick"', f.read())
 

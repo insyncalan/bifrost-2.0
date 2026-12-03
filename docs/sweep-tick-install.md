@@ -38,6 +38,14 @@ It prints two lines and writes nothing: a comment with `mkdir -p LOGS` (run it o
 
 The line carries `--events` (default `STATE/sweep-events.json`, made by whoever has the events) and never `--apply` or `--state`. Minute 17 is off the feed's minutes (3, 8, 13) and the merge tick's (7). The tower crontab, python and timezone are NOT CHECKED here. If the tower already has a job that does the same hourly sweep, the two lines must never both run.
 
+## Build and QA readers (row 2015)
+
+`--build-results FILE` (default `STATE/build-results.json`): the named-test results of the Build tickets, the file `tools/build_progress_tick.py` reads (`{"<ticket>": {"named": [...], "results": {...}, "hour": n, "history": [...]}}`), read once per run, regular file only, at most 8 MiB. Who makes it is NOT CHECKED (another row). A missing file, a bad file or a ticket with no entry leaves the Build rungs NOT CHECKED. The cron line carries `--build-results` only when you give it.
+
+- Build: the rungs at hours 0, 2 and 4 pass when the ticket has an entry; hour 5 (`movement`) is a fail when the count did not rise and no verdict at a baseline.
+- QA: the head is `gh_state.head_sha` of the row and the results are the newest line of each check in the row field `qa` on that head. Hours 2 and 3 are a fail when `test_honesty`, `scope` or `ci` has no result (or `not checked`); when all three have one there is no verdict, because whether `read` or `by_eye` is also owed is not on the row (NOT CHECKED). A ticket whose `qa` field is not written yet (no `qa_tick --apply`) reads as no results, so hours 2 and 3 fail. Whether live rows carry `gh_state.head_sha` is NOT CHECKED.
+- Still read only: nothing is written, `ALLOWED` stays empty. `merge_queue` and `cut` stay NOT CHECKED (another row). With `--verbose`: `sweep gather T build_progress count=N last=M` and `sweep gather T checks head=HEAD8 results=N`.
+
 ## Shadow phase
 
 Install the line above, with no `--apply`. While no gather reader exists, exit 2 is the EXPECTED shadow result for any ticket that meets a rung (and for a ticket with no clock event). Read `sweep-tick.out` for 3 runs in a row that match that: no traceback, no NOT CHECKED line the code could have read, and the `would_write` items (none today) match what a person expects at that hour. Shadow is the whole of release 1: a person rules the switch to live.
