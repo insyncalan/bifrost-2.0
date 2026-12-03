@@ -137,9 +137,9 @@ def submit(con, env, now=1, writer=DEFAULT_WRITER):
         outside = 1 if got.get("outside_pipeline") else 0
         con.execute(
             "INSERT INTO event_log (ticket, seq, event_id, source, source_id, kind, body, stage, head, actor, role, ts, time_dubai, result, evidence, outside_pipeline, run_id, finished_ts, content_sha, writer) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Dum-E')",
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (t, seq + 1, eid, env["source"], env["source_id"], ev["type"], db.canon(ev), st, ev.get("head"), env["actor"], env["role"], env["ts"],
-             datetime.datetime.fromtimestamp(env["ts"], DUBAI).strftime("%d-%m-%Y %H:%M"), ev.get("result"), db.canon(ev["evidence"]) if isinstance(ev.get("evidence"), (dict, list)) else ev.get("evidence"), outside, ev.get("run_id"), ev.get("finished_ts", ev.get("finished_at")), sha))
+             datetime.datetime.fromtimestamp(env["ts"], DUBAI).strftime("%d-%m-%Y %H:%M"), ev.get("result"), db.canon(ev["evidence"]) if isinstance(ev.get("evidence"), (dict, list)) else ev.get("evidence"), outside, ev.get("run_id"), ev.get("finished_ts", ev.get("finished_at")), sha, writer))
         if st is not None:
             from . import board_queue      # P0: the board order of this move is queued in the same transaction (lazy import: drift imports this module)
             pst, psub = stage_of(prev) if prev is not None else (None, None)
