@@ -28,7 +28,7 @@ GOOD = {"honesty": FIXED, "named_tests": FIXED, "affected_tests": FIXED}
 def row(**kw):
     r = {"stage": 4, "stage_numbering": 2, "sub_state": "rework", "builder": "lead-a", "gh_state": {"pr": 7, "head_sha": FIXED},
          "rework_job": {"head": OLD, "lead": "lead-a", "opened_at": "t", "closed_at": None},
-         "read_record": {"sha8": FIXED[:8], "verdict": "APPROVE", "by": "x", "commenter": "x", "at": 1}}
+         "read_record": {"sha8": FIXED[:8], "head": FIXED, "verdict": "APPROVE", "by": "x", "commenter": "x", "at": 1}}
     r.update(kw)
     return r
 
@@ -55,7 +55,7 @@ class Producer(unittest.TestCase):
     def test_the_prs_file_is_written_atomically_one_entry_per_pr(self):
         with open(self.out, "w") as f:
             f.write("OLD")
-        rows = {"1": row(), "2": row(gh_state={"pr": 8, "head_sha": "c" * 40}, read_record={"sha8": "c" * 8, "verdict": "APPROVE", "by": "x", "commenter": "x", "at": 1}), "3": row(sub_state="ready_to_merge")}
+        rows = {"1": row(), "2": row(gh_state={"pr": 8, "head_sha": "c" * 40}, read_record={"sha8": "c" * 8, "head": "c" * 40, "verdict": "APPROVE", "by": "x", "commenter": "x", "at": 1}), "3": row(sub_state="ready_to_merge")}
         rc, lines = self.run_main(rows, {"1": EXTRA, "2": dict(EXTRA, proofs={k: "c" * 40 for k in GOOD})})
         data = json.loads(slurp(self.out))
         self.assertEqual((rc, sorted(data)), (0, ["1", "2"]))                        # one entry per PR at 4R, the row at 4 is no entry
@@ -151,7 +151,7 @@ class ProducerEdges(unittest.TestCase):
     def test_a_read_that_the_live_gate_refuses_is_no_read_head(self):
         """the same rule as live_gates._read: a relay, a bot, a None or a bidi-letter, confusable or control-char signer, the row owner and the author never give a read head"""
         def rec(by):
-            return {"sha8": FIXED[:8], "verdict": "APPROVE", "by": by, "commenter": by, "at": 1}
+            return {"sha8": FIXED[:8], "head": FIXED, "verdict": "APPROVE", "by": by, "commenter": by, "at": 1}
         cases = {"dume": rec("dume"), "bot": rec("insyncalan[bot]"), "relay": rec("insyncalan"), "none": rec(None), "bidi letters": rec("\u05d0bc"), "confusable": rec("al\u0430ce"), "control": rec("al\nce"), "zwsp only": rec("\u200b"),
                  "owner": rec("own-er"), "author": rec("lead-a"), "commenter bidi": dict(rec("reader"), commenter="re\u05d0der")}
         for name, rr in cases.items():
