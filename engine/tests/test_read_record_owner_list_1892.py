@@ -78,7 +78,7 @@ class GateRecord(unittest.TestCase):
     """the stored-record path of the read gate: an APPROVE record by a listed owner or author does not count; a CHANGES record still blocks whoever signs it."""
 
     def gate(self, owner, by, verdict, author="Builder", rule=None):
-        row = dict(row=1, stage=4, pr=12, owner=owner, gh_state=dict(head_sha=HEAD), read_record=dict(sha8=H8, verdict=verdict, by=by, commenter=by, at=100))
+        row = dict(row=1, stage=4, pr=12, owner=owner, gh_state=dict(head_sha=HEAD), read_record=dict(sha8=H8, head=HEAD, verdict=verdict, by=by, commenter=by, at=100))
         return lg._read(row, dict(pr_author=author, reads=[]), HEAD, 4, 1000, rule)
 
     def test_an_approve_record_by_a_listed_owner_or_author_does_not_count(self):
