@@ -7,7 +7,7 @@
 Commands (dry is the default; the working folder of the tool is the checkout):
     qa_tick      <python> tools/qa_tick.py --kv --facts DIR/qa-facts.json [--gh-facts X]            (--apply adds: --apply --state DIR/qa-tick-state.json)
     read_tick    <python> tools/read_tick.py --kv [--facts-dir X]                                   (--apply adds: --apply)
-    reentry_tick <python> tools/reentry_tick.py --kv [--queue F] [--facts F] [--lead L --have N --limit N]   (no --apply: REFUSED, exit 2)
+    reentry_tick <python> tools/reentry_tick.py --kv [--queue F] [--facts F] [--lead L --have N --limit N]   (this wrapper never passes --apply to it: REFUSED, exit 2)
 The reentry queue and facts files default to DIR/reentry-queue.json and DIR/reentry-facts.json and are passed only when given or when they exist.
 The wrapper writes NO beat: the tool beats under its own name (the first argument of the heartbeat run call in its __main__, equal to the job name and a key of heartbeat.JOBS), and the tool inherits the environment (BIFROST_HEARTBEATS). A run that is stopped or finds the lock held starts no tool and beats nothing.
 Order: (1) stop file DIR/<job>.stop present (any content, even a symlink): one line, mode 'stopped', exit 0, nothing run; (2) --apply: reentry_tick is REFUSED; any other job needs 3 clean dry runs at the end of DIR/<job>-runs.jsonl (clean = mode dry and rc 0), else REFUSED, exit 2; (3) non-blocking lock DIR/<job>.lock (held: one line, exit 0); (4) the command; (5) the tool's own REFUSED and NOT CHECKED lines, then
@@ -157,7 +157,7 @@ def _main(argv, runner, now, out, ctx):
         out("qa-tick-run stopped: %s is present, nothing run" % stop)
         return 0 if log("stopped", 0) else 2
     if a.apply and job == "reentry_tick":
-        out("REFUSED: reentry_tick has no --apply yet")
+        out("REFUSED: qa-tick-run does not run reentry_tick --apply (run tools/reentry_tick.py --kv --apply by hand)")
         return 2
     if a.apply and not clean_dry_runs(log_p):
         out("REFUSED: --apply needs 3 clean dry runs in a row")
