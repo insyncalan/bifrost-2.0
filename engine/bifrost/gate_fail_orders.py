@@ -7,12 +7,15 @@ import re
 from . import ledger
 
 SET_DRAFT, COMMENT = "PR_SET_DRAFT", "TICKET_COMMENT"
-_HEAD = re.compile(r"^[0-9a-f]{8,40}$")
+_HEAD = re.compile(r"[0-9a-f]{40}\Z", re.ASCII)
+_TICKET = re.compile(r"[0-9]{1,9}\Z", re.ASCII)
+_BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}\Z", re.ASCII)
 _MAX = 600
+_MAX_PR, _MAX_TS, _MAX_CHECKS, _MAX_CHECK_LEN = 10 ** 9, 10 ** 12, 50, 100
 
 
 def _ticket(t):
-    if not isinstance(t, str) or not t.strip() or "/" in t or ".." in t:
+    if not isinstance(t, str) or not _TICKET.match(t):
         raise ValueError("junk ticket")
     return t
 
@@ -23,17 +26,39 @@ def _head8(h):
     return h[:8]
 
 
+def _checks(c):
+    if c is None:
+        return []
+    if not isinstance(c, (list, tuple)) or len(c) > _MAX_CHECKS:
+        raise ValueError("junk checks")
+    for x in c:
+        if not isinstance(x, str) or not 1 <= len(x) <= _MAX_CHECK_LEN or not x.isprintable():
+            raise ValueError("junk check name")
+    return list(c)
+
+
+def _branch(b):
+    if not isinstance(b, str) or not _BRANCH.match(b) or ".." in b or b.endswith(".lock"):
+        raise ValueError("junk branch")
+    return b
+
+
+def _int(v, hi, lo, what):
+    if not isinstance(v, int) or isinstance(v, bool) or not lo <= v < hi:
+        raise ValueError("junk " + what)
+    return v
+
+
 def order_failed_gate(con, event, pr, checks, now):
     """event QA_FAILED -> writes PR_SET_DRAFT and TICKET_COMMENT outbox rows (INSERT OR IGNORE, so the same event again adds nothing) and returns the two payloads.
-    Any other event or None, or a missing/None ticket or head_sha -> [] and nothing written. Present but junk ticket, head or PR -> ValueError, nothing written."""
+    Any other event or None, or a missing/None ticket or head_sha -> [] and nothing written. Present but junk ticket, head, PR or checks -> ValueError, nothing written."""
     if not isinstance(event, dict) or event.get("type") != "QA_FAILED":
         return []
     if event.get("ticket") is None or event.get("head_sha") is None:
         return []
     t, h = _ticket(event["ticket"]), _head8(event["head_sha"])
-    if not isinstance(pr, int) or isinstance(pr, bool) or pr < 1:
-        raise ValueError("junk PR number")
-    names = ", ".join(str(c) for c in (checks or []))
+    _int(pr, _MAX_PR, 1, "PR number")
+    names = ", ".join(_checks(checks))
     body = ("Gate failed on %s: %s. PR set back to draft." % (h, names or "no check named"))
     if len(body) > _MAX:
         tail = ". PR set back to draft."
@@ -52,11 +77,15 @@ def order_failed_gate(con, event, pr, checks, now):
 
 
 def plan_bundle(event, state_dir, branch, stopped_ts):
-    """event BUILD_STOPPED -> {path, argv}: the `git bundle create` argument list, not run. Any other event or a missing/None ticket -> None. Present but junk ticket -> ValueError."""
+    """event BUILD_STOPPED -> {path, argv}: the `git bundle create` argument list, not run. Any other event or a missing/None ticket -> None. Present but junk ticket, state dir, branch or stopped_ts -> ValueError."""
     if not isinstance(event, dict) or event.get("type") != "BUILD_STOPPED":
         return None
     if event.get("ticket") is None:
         return None
     t = _ticket(event["ticket"])
+    if not isinstance(state_dir, str) or not state_dir or "\0" in state_dir:
+        raise ValueError("junk state dir")
+    _branch(branch)
+    _int(stopped_ts, _MAX_TS, 0, "stopped_ts")
     path = os.path.join(state_dir, "build-stop-%s-%s.bundle" % (t, stopped_ts))
     return {"path": path, "argv": ["git", "bundle", "create", path, branch]}
