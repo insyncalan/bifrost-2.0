@@ -99,6 +99,10 @@ class Exit(Base):
                 self.assertEqual(rc, 2)
                 self.assertIn(line, out)
                 self.assertNotIn(DECLARED, out)
+        # an alert together with a ticket with no readable release: 2 wins
+        rc, out, _ = self.run_main(["--kv", FLAG], rows={"1": {"stage": 1, "stage_numbering": 2}, "2": {"stage": 6, "stage_numbering": 2}}, board={"1": {"status": "0 Backlog", "release": None}, "2": {"status": "6 Released", "release": "1.2"}})
+        self.assertEqual(rc, 2)
+        self.assertIn("ALERT", out)
         # an alert together with another NOT CHECKED: 2 wins
         rc, out, _ = self.run_main(["--kv", FLAG], failed={"3": "X"}, board={"1": {"status": "0 Backlog", "release": None}})
         self.assertEqual(rc, 2)
@@ -131,7 +135,7 @@ class Exit(Base):
 
 class Beat(Base):
     def beats(self, args):
-        path = os.path.join(self.d.name, "beats.jsonl")
+        path = os.path.join(self.d.name, "beats%d.jsonl" % len(args))
         out = io.StringIO()
         stub = Stub(CLEAN_ROWS)
         with contextlib.redirect_stdout(out), mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub):
