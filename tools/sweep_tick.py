@@ -2,6 +2,7 @@
 """sweep_tick: the one hourly entry that calls the sweep runner (G11, row 1915). It opens the KV ledger, loads engine/rules/sweep.json, builds the tickets from the rows and calls sweep_runner.run once, for every ticket in scope.
 
     python3 tools/sweep_tick.py --state-dir DIR [--events FILE] [--apply --state FILE]
+    python3 tools/sweep_tick.py --state-dir DIR [--events FILE] --send-outbox FILE --requester ID
     python3 tools/sweep_tick.py --print-cron --state-dir DIR [--events FILE] [--python PATH] [--logs-dir DIR] [--checkout DIR]
 
 CONTROLS: --controls DIR (else env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls); with controls.live in it, sweep.pause stops the run (one line "sweep paused by <by>: <reason>", exit 0; an unreadable pause file is NOT CHECKED, exit 2; no lock, KV, gather or write) and a held ticket gets no rung and no write (listed on one "sweep held:" line).
@@ -15,7 +16,8 @@ FIELD NOT RULED: the row field `sweep` that an allowed write sets is an invented
 Even a dry run creates STATE/sweep-tick.lock (a local file). A state dir the run cannot write is NOT CHECKED, exit 2.
 LOCK: a non-blocking flock on STATE/sweep-tick.lock; a held lock = one line, exit 0, the KV is not opened.
 Exit 0 = swept (or lock held, or nothing in scope), 1 = REFUSED before anything ran (bad arguments, --state-dir not a folder, --state not a json object file: also too big, too deeply nested or not a regular file), 2 = anything NOT CHECKED (KV not reachable, an unread gather, a missing clock, a failed write). No fallback store: an unreachable KV is exit 2.
---print-cron prints two lines and writes nothing; the line carries --events (default STATE/sweep-events.json) and never --apply or --state.
+--print-cron prints two lines and writes nothing; the line carries --events (default STATE/sweep-events.json) and never --apply, --state, --send-outbox or --requester.
+FLAG MESSAGES (row NEW-N11b): the failed rungs become messages (engine/bifrost/sweep_flags.py). The tool records the gather data of each ticket for the intake flags. When the report has a fail, BEFORE the summary line it prints one line per message "sweep flag would send to <to>: <text>" (the text cut at 300) and "sweep flags messages=N sent=0 shadow=True", and sends nothing. It sends only when a person types the live line `--send-outbox FILE --requester ID` (never printed by --print-cron; one without the other is NOT CHECKED, exit 2; a bad --requester is REFUSED, exit 1): each message is one notifier.notify with the sender ready_fix_tick.wo_sender(ID), and the line is "sweep flags messages=N sent=N duplicate=N failed=N no_lead=N invalid=N shadow=False". FILE is any outbox file; a folder, a FIFO, a symlink, a file that is not sqlite, a folder that is not there or cannot be written, or a locked file is "NOT CHECKED: --send-outbox <reason>", exit 2, nothing sent. The kill switch (STATE/sweep-tick.off or BIFROST_SWEEP_OFF=1) covers the send even without --apply: "sweep tick: kill switch set, flags not sent", no file opened, no sender called, the would-send lines still print. A failed send, a message with no recipient and a blank reason or deadline are each listed NOT CHECKED, exit 2; a pending sweep note of the same Dubai day is sent again, one of an earlier day is only counted. --apply and --send-outbox are independent; the send writes nothing to the KV and ALLOWED stays empty.
 LIMIT: not run against the live KV; the tower python, crontab and timezone are NOT CHECKED."""
 import argparse
 import fcntl
@@ -23,6 +25,7 @@ import json
 import os
 import re
 import shlex
+import sqlite3
 import stat
 import sys
 import time
@@ -31,7 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
 import exit_tick  # noqa: E402  (the one copy of _load and safe_line)
-from bifrost import controls, intake_check, kv_ledger, sweep_readers, sweep_runner  # noqa: E402
+from bifrost import controls, intake_check, kv_ledger, notifier, sweep_flags, sweep_readers, sweep_runner  # noqa: E402
 
 CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
 ALLOWED = frozenset()      # writes the live run may make, as "act:<name>", "log:<name>"; a "fail" item is never written
@@ -39,6 +42,8 @@ KILL_ENV = "BIFROST_SWEEP_OFF"
 SHOW = 50      # ticket lines printed per kind without --verbose
 MAX_EVENTS_BYTES = 8 * 1024 * 1024
 MAX_STATE_BYTES = 1024 * 1024
+MAX_REQUESTER = 64
+_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 def tickets_from_rows(rows, events=None, closed=()):
@@ -136,6 +141,191 @@ def default_verify(name, t, data):
     if name == "blocking_checks_have_result":
         return sweep_readers.blocking_verdict(data)
     return None
+
+
+def recording(g, store):
+    """-> a gather that keeps the data of intake_check by ticket in `store` (a None records nothing; a raise passes through to `safe`)."""
+    def rec(name, t):
+        d = g(name, t)
+        if name == "intake_check" and d is not None:
+            store[t] = d
+        return d
+    return rec
+
+
+def requester_why(r):
+    """-> None when r is a good requester id, else why not."""
+    if not isinstance(r, str) or not r.strip():
+        return "is empty"
+    if _CTRL.search(r):
+        return "has a newline or a control character"
+    if len(r) > MAX_REQUESTER:
+        return "is longer than %d characters" % MAX_REQUESTER
+    return None
+
+
+def open_outbox_safe(path):
+    """-> (con, None) or (None, why). The path is checked with lstat first (a FIFO is never opened); a probe read finds a file that is not sqlite or is locked; never a traceback."""
+    probe = None
+    try:
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            st = None
+        if st is not None:
+            if stat.S_ISLNK(st.st_mode):
+                return None, "is a symlink"
+            if stat.S_ISDIR(st.st_mode):
+                return None, "is a folder"
+            if not stat.S_ISREG(st.st_mode):
+                return None, "is not a regular file"
+            if not os.access(path, os.R_OK | os.W_OK):
+                return None, "cannot be written"
+        else:
+            parent = os.path.dirname(os.path.abspath(path))
+            if not os.path.isdir(parent):
+                return None, "is in a folder that does not exist"
+            if not os.access(parent, os.W_OK | os.X_OK):
+                return None, "is in a folder that cannot be written"
+        probe = sqlite3.connect(path, timeout=2, uri=False)
+        probe.execute("PRAGMA schema_version").fetchall()
+        probe.close()
+        probe = None
+        return notifier.open_outbox(path), None
+    except sqlite3.OperationalError as e:
+        return None, "is locked" if "locked" in str(e) else "cannot be opened (OperationalError)"
+    except sqlite3.DatabaseError:
+        return None, "is not a sqlite database"
+    except (OSError, ValueError) as e:
+        return None, "cannot be opened (%s)" % type(e).__name__
+    finally:
+        if probe is not None:
+            probe.close()
+
+
+def _once_sent(con, m):
+    prefix = "NOTIFY:%s:%s:%s:" % (m["ticket"], str(m["to"]).strip(), m["key"])
+    for (k,) in con.execute("SELECT idem_key FROM outbox WHERE kind = 'NOTIFY' AND ticket = ? AND status = 'sent'", (str(m["ticket"]),)):
+        if k.startswith(prefix) and ":" not in k[len(prefix):]:
+            return True
+    return False
+
+
+def _has_to(m):
+    return isinstance(m.get("to"), str) and bool(m["to"].strip())
+
+
+def _pending(con, day, skip, held):
+    """-> ([message of a pending sweep note of this Dubai day], earlier-day count). A held ticket's note is left alone."""
+    mine, old = [], 0
+    for r in con.execute("SELECT ticket, idem_key, payload FROM outbox WHERE kind = 'NOTIFY' AND status = 'pending' ORDER BY id").fetchall():
+        k = r[1]
+        if ":sweep-" not in k:
+            continue
+        if k.rsplit(":", 1)[1] != day:
+            old += 1
+            continue
+        try:
+            p = json.loads(r[2])
+            lead = str(p["lead"]).strip()
+            pre = "NOTIFY:%s:%s:" % (r[0], lead)
+            if not k.startswith(pre) or k in skip or str(r[0]) in held:
+                continue
+            mine.append({"ticket": r[0], "to": lead, "reason": p["reason"], "deadline": p["deadline"], "key": k[len(pre):-len(day) - 1], "once": False})
+        except (ValueError, KeyError, TypeError):
+            continue
+    return mine, old
+
+
+def send_flags(con, msgs, now, sender, held, out):
+    """Each message through notifier.notify. -> (counts line, rc). A once message already sent on any day is a duplicate; the pending sweep notes of this Dubai day are tried again; the earlier-day ones are counted."""
+    day = notifier._day(now)
+    c = {"sent": 0, "duplicate": 0, "failed": 0, "no_lead": 0, "invalid": 0}
+    rc = 0
+    skip = {"NOTIFY:%s:%s:%s:%s" % (m["ticket"], str(m["to"]).strip(), m["key"], day) for m in msgs if _has_to(m)}
+    retry, old = _pending(con, day, skip, held)
+    for m in msgs + retry:
+        if m.get("once") and _has_to(m) and _once_sent(con, m):
+            c["duplicate"] += 1
+            continue
+        try:
+            st = notifier.notify(con, {"ticket": m["ticket"], "reason": m["reason"], "lead": m["to"] if _has_to(m) else None}, now, sender, deadline=m["deadline"], key=m["key"])["status"]
+        except Exception:      # noqa: BLE001  (one message that raises is listed, the rest go on)
+            st = "failed"
+        c[st] = c.get(st, 0) + 1
+        who = "ticket %s: flag %s" % (m["ticket"], m["key"])
+        if st == "failed":
+            out("NOT CHECKED: %s not sent to %s" % (who, m["to"]))
+            rc = 2
+        elif st == "no_lead":
+            out("NOT CHECKED: %s has no recipient" % who)
+            rc = 2
+        elif st == "invalid":
+            out("NOT CHECKED: %s is invalid (a blank reason or deadline)" % who)
+            rc = 2
+    if old:
+        out("NOT CHECKED: %d sweep notes of an earlier day are still pending" % old)
+        rc = 2
+    line = "sweep flags messages=%d sent=%d duplicate=%d failed=%d no_lead=%d invalid=%d shadow=False" % (len(msgs) + len(retry), c["sent"], c["duplicate"], c["failed"], c["no_lead"], c["invalid"])
+    return line, rc, bool(msgs or retry)
+
+
+def _guarded(sender):
+    def send(to, text, key):
+        if not isinstance(to, str) or not to.strip():
+            raise ValueError("no recipient")
+        return sender(to, text, key)
+    return send
+
+
+def flag_part(a, rep, rows, recorded, held, t_now, out):
+    """The flag lines, printed before the summary line. -> rc (2 when anything is NOT CHECKED)."""
+    live = a.send_outbox is not None
+    fails = sum(1 for i in rep["items"] if i["rung"] is not None and i["result"] == "fail")
+    rc = 0
+    if live and a.kill_send:
+        out("sweep tick: kill switch set, flags not sent")
+        live = False
+    msgs = []
+    if fails:
+        msgs, nc = sweep_flags.messages(rep, rows, recorded)
+        for ln in nc:
+            out(ln)
+        rc = 2 if nc else 0
+    if not live:
+        for m in msgs:
+            if _has_to(m):
+                out("sweep flag would send to %s: %s" % (m["to"].strip(), sweep_flags._clean(notifier._text(m["ticket"], m["reason"], m["deadline"]))))
+            else:
+                out("NOT CHECKED: ticket %s: flag %s has no recipient" % (m["ticket"], m["key"]))
+                rc = 2
+        if fails:
+            out("sweep flags messages=%d sent=0 shadow=True" % len(msgs))
+        return rc
+    sender = a.sender_override
+    if sender is None:
+        try:
+            if HERE not in sys.path:
+                sys.path.insert(0, HERE)
+            import ready_fix_tick
+            sender = ready_fix_tick.wo_sender(a.requester)
+        except Exception as e:      # noqa: BLE001
+            out("NOT CHECKED: --send-outbox the sender is not available (%s)" % type(e).__name__)
+            return 2
+    con, why = open_outbox_safe(a.send_outbox)
+    if con is None:
+        out("NOT CHECKED: --send-outbox %s" % why)
+        return 2
+    try:
+        line, src, any_ = send_flags(con, msgs, t_now, _guarded(sender), held, out)
+    except sqlite3.Error as e:
+        out("NOT CHECKED: --send-outbox cannot be read (%s)" % type(e).__name__)
+        return 2
+    finally:
+        con.close()
+    if any_ or fails:
+        out(line)
+    return max(rc, src)
 
 
 def cron_lines(a):
@@ -260,7 +450,7 @@ def prep_state(path, out):
     return None
 
 
-def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, env=None, events=None):
+def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, env=None, events=None, sender=None):
     env = os.environ if env is None else env
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--state-dir", required=True)
@@ -274,6 +464,8 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     ap.add_argument("--python", default="python3")
     ap.add_argument("--logs-dir")
     ap.add_argument("--checkout")
+    ap.add_argument("--send-outbox", help="live flag messages: the outbox file (needs --requester); without it the flag messages are only printed")
+    ap.add_argument("--requester", help="the id that signs the flag messages (needs --send-outbox)")
     try:
         a = ap.parse_args(argv)
     except SystemExit:
@@ -286,13 +478,27 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     if not os.path.isdir(sd):
         out("REFUSED: --state-dir %s is not a folder" % sd)
         return 1
+    if a.requester is not None and requester_why(a.requester):
+        out("REFUSED: --requester %s" % requester_why(a.requester))
+        return 1
+    if a.send_outbox is not None and a.requester is None:
+        out("NOT CHECKED: --send-outbox needs --requester")
+        return 2
+    if a.requester is not None and a.send_outbox is None:
+        out("NOT CHECKED: --requester needs --send-outbox")
+        return 2
+    if a.send_outbox is not None and (not a.send_outbox.strip() or a.send_outbox.strip() == ":memory:" or a.send_outbox.strip().lower().startswith("file:")):
+        out("NOT CHECKED: --send-outbox is not a file name (blank, :memory: or file:)")
+        return 2
+    a.kill_send = os.path.lexists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1"      # covers the send even without --apply
+    a.sender_override = sender
     a.controls = controls.controls_dir(a.controls, env, os.path.expanduser("~"))
     verdict, clines = controls.pause_view(a.controls, "sweep")
     for ln in clines:
         out(ln)
     if verdict != "run":      # a paused sweep (or a pause that cannot be read): no lock, no KV, no gather, no write
         return 0 if verdict == "paused" else 2
-    kill = a.apply and (os.path.exists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1")
+    kill = a.apply and (os.path.lexists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1")
     if a.apply and not kill and a.state is None:      # the kill switch is read first
         out("NOT CHECKED: --apply needs --state")
         return 2
@@ -382,7 +588,8 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
         if why is not None and why != "missing":
             out(exit_tick.safe_line("NOT CHECKED: --build-results %s: %s" % (a.build_results or os.path.join(a.state_dir, "build-results.json"), why)))
             rc = 2
-    g = gather or default_gather(rows, facts, bres)
+    recorded = {}
+    g = recording(gather or default_gather(rows, facts, bres), recorded)
     v = verify or default_verify
     wr = None
     if live:
@@ -409,11 +616,12 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
             why[k] = why.get(k, 0) + 1
         for k in sorted(why):
             out("%d x %s" % (why[k], k))
+    frc = flag_part(a, rep, rows, recorded, held, t_now, out)
     its = rep["items"]
     res = [i["result"] for i in its if i["rung"] is not None]
     out("sweep tick visits=%d waiting=%d pass=%d fail=%d not_checked=%d would_write=%d shadow=%s" % (
         len(rep["visits"]), sum(1 for i in its if i["rung"] is None), res.count("pass"), res.count("fail"), len(rep["not_checked"]) + len(notes) + len(failed), len(rep["writes"]), rep["shadow"]))
-    return 2 if rep["not_checked"] or rc else 0
+    return 2 if rep["not_checked"] or rc or frc else 0
 
 
 if __name__ == "__main__":

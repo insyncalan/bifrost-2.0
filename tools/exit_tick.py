@@ -4,6 +4,7 @@ and hands them to the driver. It decides nothing itself: the checks are exit_che
 
     python3 tools/exit_tick.py --tickets FILE [--facts FILE] [--done FILE] [--apply]
     python3 tools/exit_tick.py --runlog FEED_RUN_LOG --db LEDGER [--facts FILE] [--done FILE] [--apply]
+    python3 tools/exit_tick.py --kv --runlog FEED_RUN_LOG [--facts FILE] [--done FILE] [--outbox FILE] [--apply]
 
 --tickets: {"<ticket>": {"stage": int, "ready_for_qa": {head, pr, ticket, actor, time}|null, "builder": str|null}}. Only a ticket at stage 2 with a Ready for QA signal is driven (the driver's own filter); the number of such tickets is the `tickets` count.
 --facts: {"<ticket>": exit_check facts}. A ticket with no facts, or facts with no 40-hex sha head, is NOT CHECKED, never a pass. A facts file that cannot be read is NOT CHECKED (exit 2).
@@ -13,6 +14,7 @@ Dry is the default: nothing is written. With no writer named (no --db, no inject
 --db LEDGER names the writer (row 1968): ledger_writer = the BUILD_EXIT_CHECKED event through ledger.submit (Dum-E, source exit_tick, source_id BUILD_EXIT_CHECKED:<ticket>:<head>, so once per ticket and head) and the builder job through outbox_job_writer (ledger outbox, one row per ticket and head, nothing sent). A run that names it prints `exit_tick writer=ledger-event+outbox-job` before the summary.
 --runlog (with --db, instead of --tickets): the Ready for QA signal is the READY_FOR_QA event the Collector makes (collector.py _pr), kept by the feed in its run log (feed.run_once counter trigger_log: name, ticket, head_sha, actor, time, evidence, event_id; one json line per run, written by tools/feed_events.py --run-log). The
 latest event of each ticket at stage 2 in the LEDGER (ticket_state) is its signal: {head, pr (the number in the event id github:pr:<n>:ready:..., cross-checked with the evidence PR url: a mismatch or no id is NOT CHECKED), ticket, actor, time}; the builder is the latest BOARD_SET team order of the ledger outbox, else None. No row field is read or added. A stage 2 ticket with no event, an event whose head is not 40-hex or whose evidence is not a PR url, is NOT CHECKED, never driven; a run log line that is not json or a log that cannot be read is NOT CHECKED (nothing driven).
+--kv (row NEW-N1a, instead of --db and --tickets; tower python): the tickets at engine stage 2 and their builder (the row field `builder`, None when absent or not text) come from the live KV (the KV opener, by "exit-tick"); the signal stays the feed run log. A pass with --apply is ONE kvl.move(ticket, "3", cmd="exit-tick", if_rev=<the revision read>), then the pair goes to the done file; a move that did not happen (not applied, revision changed, guard refused) is NOT CHECKED and no done pair. A fail with --apply is its job row only (EXIT_CHECK_JOB, one per ticket and head) in the --outbox file; the row stays at 2. --kv --apply needs --outbox and --done; a flag mix that breaks this is REFUSED before the KV is opened. Dry opens no file and moves nothing.
 Output: a NOT CHECKED line per ticket not checked, one line per event and job, then ONE summary line (the wrapper reads only stdout):
     exit_tick tickets=<n> checked=<n> jobs=<n> written=<n> not_checked=<n>        ('-' for a count that cannot be read)
 Exit 0 = ok (or nothing to do), 2 = anything NOT CHECKED, a bad argument or REFUSED.
@@ -37,6 +39,9 @@ JOB_KIND = "EXIT_CHECK_JOB"
 REFUSED_APPLY = "REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named"
 ACTOR, ROLE, SOURCE = "dume", "Dum-E", "exit_tick"
 WRITER_NAME = "ledger-event+outbox-job"
+REFUSED_KV_FLAGS = "REFUSED: --kv needs --runlog and takes neither --db nor --tickets"
+REFUSED_KV_APPLY = "REFUSED: --kv --apply needs --outbox and --done (the job rows and the checked heads must be kept)"
+KV_PREFIX = "the event was not written: KvStop: "      # how drive() words a KvStop from kv_writer
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 PR_URL = re.compile(r"/pull/(\d+)/?$")
 READY_ID = re.compile(r"^github:pr:(\d+):ready:")      # the READY_FOR_QA event id (collector.py:108): the PR number is in it
@@ -168,6 +173,21 @@ def _runlog_events(path):
     return latest
 
 
+def _signal_of(e, t):
+    """-> (signal {head, pr, ticket, actor, time} | None, why | None) from the latest READY_FOR_QA run log entry `e` of ticket t (None = no entry): the one set of checks the --db and the --kv sources share"""
+    if e is None:
+        return None, "no READY_FOR_QA event in the feed run log, the exit check was not run"
+    if not (isinstance(e.get("head_sha"), str) and SHA40.match(e["head_sha"])):
+        return None, "the READY_FOR_QA event has no 40-hex head, the exit check was not run"
+    if not (isinstance(e.get("event_id"), str) and READY_ID.match(e["event_id"])):
+        return None, "the READY_FOR_QA event has no pr:<n>:ready id, the exit check was not run"
+    if not (isinstance(e.get("evidence"), str) and PR_URL.search(e["evidence"])):
+        return None, "the READY_FOR_QA event names no PR (evidence is not a PR url), the exit check was not run"
+    if int(PR_URL.search(e["evidence"]).group(1)) != int(READY_ID.match(e["event_id"]).group(1)):
+        return None, "the READY_FOR_QA event id and its evidence url name different PRs, the exit check was not run"
+    return {"head": e["head_sha"], "pr": int(READY_ID.match(e["event_id"]).group(1)), "ticket": t, "actor": e.get("actor"), "time": e.get("time")}, None
+
+
 def tickets_from_runlog(path, con):
     """-> (tickets, not_checked): the --tickets input made from the READY_FOR_QA events of the feed run log (the Collector's event, no row field) and the ledger `con` (read only: ticket_state for the stage, the outbox BOARD_SET team order for the builder).
     One entry per ticket at stage exit_driver.STAGE; ready_for_qa is {head, pr, ticket, actor, time} from the event, or None. not_checked: [{ticket, why}] for a stage 2 ticket with no event, no 40-hex head, or no PR number in the event id and the evidence url that agree."""
@@ -185,20 +205,7 @@ def tickets_from_runlog(path, con):
             if isinstance(p, dict) and p.get("field") == "team" and isinstance(p.get("value"), str) and p["value"].strip():
                 builder = p["value"]
                 break
-        e = events.get(t)
-        sig, why = None, None
-        if e is None:
-            why = "no READY_FOR_QA event in the feed run log, the exit check was not run"
-        elif not (isinstance(e.get("head_sha"), str) and SHA40.match(e["head_sha"])):
-            why = "the READY_FOR_QA event has no 40-hex head, the exit check was not run"
-        elif not (isinstance(e.get("event_id"), str) and READY_ID.match(e["event_id"])):
-            why = "the READY_FOR_QA event has no pr:<n>:ready id, the exit check was not run"
-        elif not (isinstance(e.get("evidence"), str) and PR_URL.search(e["evidence"])):
-            why = "the READY_FOR_QA event names no PR (evidence is not a PR url), the exit check was not run"
-        elif int(PR_URL.search(e["evidence"]).group(1)) != int(READY_ID.match(e["event_id"]).group(1)):
-            why = "the READY_FOR_QA event id and its evidence url name different PRs, the exit check was not run"
-        else:
-            sig = {"head": e["head_sha"], "pr": int(READY_ID.match(e["event_id"]).group(1)), "ticket": t, "actor": e.get("actor"), "time": e.get("time")}
+        sig, why = _signal_of(events.get(t), t)
         tickets[t] = {"stage": exit_driver.STAGE, "ready_for_qa": sig, "builder": builder}
         if why:
             nc.append({"ticket": t, "why": why})
@@ -297,10 +304,15 @@ def _main(argv, out, writer):
     ap.add_argument("--facts")
     ap.add_argument("--done")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db and --tickets; needs --runlog; --apply needs --outbox and --done; tower python only")
+    ap.add_argument("--outbox", help="--kv --apply: the outbox-only file for the job rows")
     try:
         a = ap.parse_args(argv)
     except SystemExit:
         return 2
+    if a.kv:
+        import exit_tick_kv      # the --kv code lives in tools/exit_tick_kv.py
+        return exit_tick_kv.main_kv(a, out)
     if bool(a.tickets) == bool(a.runlog) or (a.runlog and not a.db) or (a.db and not a.runlog):
         ap.print_usage(sys.stderr)      # exactly one of --tickets or --runlog; --runlog and --db go together
         return 2
@@ -347,9 +359,16 @@ def _main(argv, out, writer):
     finally:
         if con is not None:
             con.close()
+    return _report(rep, pre_nc, [], a, done, out, rc)
+
+
+def _report(rep, pre_nc, raw_lines, a, done, out, rc):
+    """print the NOT CHECKED, event and job lines and the one summary line; with --apply save the done pairs. raw_lines are whole NOT CHECKED lines (the --kv source). -> exit code"""
     rep["not_checked"] = pre_nc + rep["not_checked"]
+    for l in raw_lines:
+        out(l)
     for n in rep["not_checked"]:
-        out("NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]))
+        out("NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"][len(KV_PREFIX):] if n["why"].startswith(KV_PREFIX) else n["why"]))
     for e in rep["events"]:
         out("%s: ticket %s BUILD_EXIT_CHECKED %s head %s" % ("written" if a.apply else "would write", e["ticket"], e["event"]["result"], str(e["event"]["head"])[:8]))
     for j in rep["jobs"]:
@@ -360,10 +379,12 @@ def _main(argv, out, writer):
         except (OSError, ValueError) as e:
             out("NOT CHECKED: done file not written (%s: %s), these heads are taken again next run" % (type(e).__name__, e))
             rc = 2
-    if rep["not_checked"]:
+    if rep["not_checked"] or raw_lines:
         rc = 2
-    out("exit_tick tickets=%d checked=%d jobs=%d written=%d not_checked=%d" % (rep["tickets"], len(rep["checked"]), len(rep["jobs"]), rep["writes"], len(rep["not_checked"])))
+    out("exit_tick tickets=%d checked=%d jobs=%d written=%d not_checked=%d" % (rep["tickets"], len(rep["checked"]), len(rep["jobs"]), rep["writes"], len(rep["not_checked"]) + len(raw_lines)))
     return rc
+
+
 
 
 if __name__ == "__main__":

@@ -139,6 +139,9 @@ def plan(row, facts):
     return dict(changed=True, new=dict(row, gh_state=g), notes=notes, refused=False)
 
 
+NOPLAN = ("not-planned", "not_planned", "duplicate", "superseded", "shipped")      # mirror of tower-ref/ledger_guard.py NOPLAN
+
+
 def missing_for_stage7(row):
     """PURE. The gate inputs that live IN the row and are missing, as the gate's own messages (tower-ref/ledger_guard.py stage7_check): pr, merged, head sha, Tests passed, merge sha.
     The READ APPROVE on the head (Keeper reads) is outside the row and is not listed here."""
@@ -146,7 +149,10 @@ def missing_for_stage7(row):
     g = dict(old.get("gh_state") or {})
     pr = old.get("pr") or g.get("pr")
     if not pr:
-        return ["no PR on the row and no disposition (not-planned|duplicate|superseded with a stated reason): a row with no PR cannot be 'merged'"]
+        disp = old.get("disposition")
+        if isinstance(disp, dict) and disp.get("kind") in NOPLAN and isinstance(disp.get("reason"), str) and disp["reason"].strip():
+            return []
+        return ["no PR on the row and no disposition (not-planned|duplicate|superseded|shipped with a stated reason): a row with no PR cannot be 'merged'"]
     miss = []
     if g.get("pr") and str(g["pr"]) != str(pr):
         miss.append("row pr %s differs from gh_state.pr %s: PR not checked" % (pr, g["pr"]))
