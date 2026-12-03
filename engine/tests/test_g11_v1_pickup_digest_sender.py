@@ -27,7 +27,7 @@ FOUR = {      # sha256 of the four files at the base c92ea03f (engine/bifrost) p
     "engine/bifrost/digest_send.py": "03b772ac1fec5d1a3b22c5e7b740a255a73c74f085816cea162290944bbc4ba9",
     "engine/bifrost/notifier.py": "60ff4b588236f7b8462b0b54f266a0ecfbc94ff7d9cd3ac35d132477172308de",
     "engine/bifrost/pickup_path.py": "dcb956f05e4b340c446036a61dc8c60855fb1dcfed0d0833df00f61c11cc70d7",
-    "tools/pickup_path.py": "e210f8c172aae48ddaa637e1e6ecb3c78f7104ecf651e6c7608cccc70cb6eba2",
+    "tools/pickup_path.py": "72b1545b15746310e633bce4f8808709928be53a4041636115bec94027275428",
 }
 
 

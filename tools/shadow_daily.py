@@ -21,6 +21,7 @@ The streak and the drills seen are counted from the day files in the state dir, 
 LIMIT: the live board read and the allow rule are NOT CHECKED against the tower; the tests use fixtures and no network."""
 import argparse
 import pathlib
+import re
 import datetime
 import json
 import os
@@ -253,11 +254,22 @@ def run(args, now=None, read_board=None):
     return {"clean": 0, "unexplained": 1}.get(result["status"], 2)
 
 
+def _day(v):
+    """--day: exactly YYYY-MM-DD and a real date; anything else is an argparse usage error (exit 2), before any file name is built."""
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", v):
+        raise argparse.ArgumentTypeError("not a date YYYY-MM-DD")
+    try:
+        datetime.date.fromisoformat(v)
+    except ValueError:
+        raise argparse.ArgumentTypeError("not a date YYYY-MM-DD") from None
+    return v
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="W9-2c daily shadow runner")
     ap.add_argument("--db")      # BIFROST_DB is the default of the sqlite path only: with --kv it is not read
     ap.add_argument("--kv", action="store_true", help="the live KV (bucket ITEMS) instead of --db; read only; tower python only")
-    ap.add_argument("--day")
+    ap.add_argument("--day", type=_day)      # row 2044 AP2: the day goes into a state file name
     ap.add_argument("--keeper-json")
     ap.add_argument("--board-json")
     ap.add_argument("--state-dir", default=os.path.join(HOME, "wo", "state", "shadow"))
