@@ -118,3 +118,90 @@ def messages(rep, rows, data):
         except Exception as e:
             nc.append(_nc("an item could not be read (%s)" % type(e).__name__))
     return out, nc
+
+
+# N11c: the red marker orders (PURE: no clock, no file, no KV; the tool queues them).
+RED_EVENT = "BUILD_STOPPED"
+BUILD_STAGE = 2
+MAX_TS = 4102444800      # 2100-01-01: a larger clock ts is not read
+_DIGITS = re.compile(r"[0-9]+")
+
+
+def _ncm(why):
+    return "NOT CHECKED: %s" % why
+
+
+def _clock(sweep, t):
+    """The latest ts of the stage clock events (the ts hour_of used), or None."""
+    names = sweep["clocks"].get(str(t.get("stage"))) or []
+    ts = [e["ts"] for e in t.get("events") or [] if isinstance(e, dict) and e.get("event") in names and isinstance(e.get("ts"), int)]
+    return max(ts) if ts else None
+
+
+def _red_items(rep, tickets, sweep, out, nc):
+    for item in rep["items"]:
+        try:
+            if not isinstance(item, dict):
+                nc.append(_ncm("a sweep item is not an object (marker orders)"))
+                continue
+            rung = item.get("rung")
+            fail = (rung.get("action") or {}).get("fail") if isinstance(rung, dict) and isinstance(rung.get("action"), dict) else None
+            if item.get("result") != "fail" or rung.get("stage") != BUILD_STAGE or not isinstance(fail, dict) or fail.get("event") != RED_EVENT:
+                continue
+            tid = item.get("ticket")
+            if not isinstance(tid, str) or not _DIGITS.fullmatch(tid) or not tid.isascii():
+                nc.append(_ncm("ticket %s: not a ticket number (no marker order)" % _clean(tid)))
+                continue
+            t = tickets.get(tid)
+            ts = _clock(sweep, t) if isinstance(t, dict) else None
+            if ts is None:
+                nc.append(_ncm("ticket %s: no stage clock for the marker order" % tid))
+            elif isinstance(ts, bool) or not 0 <= ts <= MAX_TS:
+                nc.append(_ncm("ticket %s: the stage clock ts is out of range (no marker order)" % tid))
+            else:
+                out.append({"ticket": tid, "value": "red", "seq": ts})
+        except Exception as e:
+            nc.append(_ncm("a sweep item could not be read for the marker order (%s)" % type(e).__name__))
+
+
+def _last_markers(outbox_rows, nc):
+    """{ticket: (id, value)} of the newest marker order per ticket."""
+    import json
+    last = {}
+    for r in outbox_rows:
+        try:
+            if not isinstance(r, dict) or isinstance(r.get("id"), bool) or not isinstance(r.get("id"), int):
+                nc.append(_ncm("an outbox row is not an object with a whole id (marker orders)"))
+                continue
+            if r.get("kind", "BOARD_SET") != "BOARD_SET":
+                continue
+            p = r.get("payload")
+            p = json.loads(p) if isinstance(p, (str, bytes)) else p
+            if not isinstance(p, dict):
+                nc.append(_ncm("outbox row %s: the order is not an object (marker orders)" % r["id"]))
+                continue
+            if p.get("field") != "marker" or p.get("value") not in ("red", "clear"):
+                continue
+            tid = str(r.get("ticket"))
+            if tid not in last or r["id"] > last[tid][0]:
+                last[tid] = (r["id"], p["value"])
+        except ValueError:
+            nc.append(_ncm("outbox row %s: the order is not JSON (marker orders)" % r.get("id")))
+    return last
+
+
+def marker_orders(rep, tickets, outbox_rows, sweep=None):
+    """PURE. -> (orders, not_checked). orders = [{ticket, value, seq}]: ONE red per failed Build BUILD_STOPPED rung (seq = the latest stage clock ts) and ONE clear per ticket whose newest marker order in outbox_rows
+    ({id, ticket, payload, kind?}) is red and whose stage is no longer 2 (seq = that row's id). Any other rung, a pass, a not checked, a missing clock or a bad value: no order. KeyboardInterrupt and SystemExit propagate."""
+    if not isinstance(rep, dict) or not isinstance(rep.get("items"), list) or not isinstance(tickets, dict) or not isinstance(outbox_rows, list):
+        return [], [_ncm("marker orders: rep, tickets or outbox rows are not the expected shape")]
+    if sweep is None:
+        from . import sweep_runner
+        sweep = sweep_runner.load()
+    out, nc = [], []
+    _red_items(rep, tickets, sweep, out, nc)
+    for tid, (rid, value) in sorted(_last_markers(outbox_rows, nc).items()):
+        t = tickets.get(tid)
+        if value == "red" and isinstance(t, dict) and t.get("stage") != BUILD_STAGE and _DIGITS.fullmatch(tid):
+            out.append({"ticket": tid, "value": "clear", "seq": rid})
+    return out, nc

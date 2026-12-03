@@ -2,7 +2,7 @@
 {field: marker, value: red} in the outbox (the board, sent by board_writer) and a chip on the Pipeline page (panel.chip). A passing BUILD_ENTRY_CHECKED after it clears all three:
 red is never stored apart from the ledger, it is read from it (the last BUILD_STOPPED with `red` that no later passing BUILD_ENTRY_CHECKED follows), and the board gets {marker: clear}.
 Shadow first (plan O8): this only writes the ledger and the outbox; sending is board_writer's. NOT CHECKED: the real board field and option ids."""
-from . import build_progress, ledger
+from . import build_progress, ledger, notifier
 
 ROLE = "Engine"
 
@@ -11,8 +11,27 @@ def _env(ticket, sid, event, ts):
     return {"ticket": ticket, "source": "red-marker", "source_id": sid, "event": event, "actor": "engine", "role": ROLE, "ts": ts}
 
 
-def _order(con, ticket, value, seq, now):
-    ledger.outbox_put(con, ticket, "BOARD_SET", {"field": "marker", "value": value}, "BOARD_SET:%s:marker:%s:%s" % (ticket, value, seq), now)
+def queue_order(con, ticket, value, seq, now):
+    """Queue ONE board order {field: marker, value: red|clear} with the key BOARD_SET:<ticket>:marker:<value>:<seq>. Any other value raises ValueError. -> True for a new row, False when the key is already there (INSERT OR IGNORE)."""
+    if value not in ("red", "clear"):
+        raise ValueError("marker value %r is not red or clear" % (value,))
+    key = "BOARD_SET:%s:marker:%s:%s" % (ticket, value, seq)
+    new = con.execute("SELECT 1 FROM outbox WHERE idem_key = ?", (key,)).fetchone() is None
+    ledger.outbox_put(con, ticket, "BOARD_SET", {"field": "marker", "value": value}, key, now)
+    return new
+
+
+_order = queue_order
+
+
+def open_box(path):
+    """Open (or make) the outbox-only file of notifier.open_outbox that holds the marker orders (the file the sweep tick queues into and board_apply sends from)."""
+    return notifier.open_outbox(path)
+
+
+def box_rows(con):
+    """The BOARD_SET rows of an outbox file, oldest first, as [{id, ticket, kind, payload}] (read only)."""
+    return [dict(r) for r in con.execute("SELECT id, ticket, kind, payload FROM outbox WHERE kind = 'BOARD_SET' ORDER BY id")]
 
 
 def send_back(con, ticket, hour, got, ts, now):

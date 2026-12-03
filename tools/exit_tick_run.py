@@ -2,14 +2,15 @@
 """exit_tick_run: the scheduled caller of tools/exit_tick.py (G11, plan row 1926), built like merge_tick_run and ready_tick_run. It builds the one command, runs it through an injected runner, and logs one run line and one json line. It decides nothing about WHICH ticket is checked.
 
     python3 tools/exit_tick_run.py --state-dir DIR [--tickets FILE] [--facts FILE] [--apply] [--python PATH] [--timeout SECONDS]
-    python3 tools/exit_tick_run.py --print-cron --state-dir DIR [--python PATH] [--logs-dir DIR] [--checkout DIR]
+    python3 tools/exit_tick_run.py --state-dir DIR --runlog FILE (--kv [--outbox FILE] | --db FILE) [--facts FILE] [--apply]
+    python3 tools/exit_tick_run.py --print-cron --state-dir DIR [--python PATH] [--logs-dir DIR] [--checkout DIR] [--runlog FILE --kv|--db FILE]
 
-Dry (default) runs `tools/exit_tick.py --tickets DIR/exit-tickets.json --facts DIR/exit-facts.json --done DIR/exit-done.json` (the two input files are made by whoever reads the board and GitHub; this wrapper reads neither). --apply adds `--apply` and is refused unless the run log DIR/exit-tick-runs.jsonl ends with 3 clean dry runs in a row (clean = mode dry and rc 0).
+Dry (default) runs `tools/exit_tick.py --tickets DIR/exit-tickets.json --facts DIR/exit-facts.json --done DIR/exit-done.json` (the two input files are made by whoever reads the board and GitHub; this wrapper reads neither). With --runlog the tool makes its own tickets from the feed run log: `--kv --runlog R --facts F --done D --outbox O` (the outbox defaults to DIR/exit-outbox.db) or `--runlog R --db B --facts F --done D`; --tickets is then not passed. Bad mixes are REFUSED, exit 2, nothing run: --kv with --db; --runlog without --kv or --db; --kv or --db without --runlog; --runlog with --tickets; --outbox without --kv. --apply adds `--apply` and is refused unless the run log DIR/exit-tick-runs.jsonl ends with 3 clean dry runs in a row (clean = mode dry and rc 0).
 Order: (1) kill switch file DIR/exit-tick.stop present (any content): one line, one json line with mode 'stopped', exit 0, nothing run; (2) guard (--apply needs 3 clean dry runs): REFUSED, exit 2; (3) non-blocking lock DIR/exit-tick.lock (held: one line, exit 0); (4) the command; (5) the tool's own REFUSED and NOT CHECKED lines, then one run line
     exit-tick-run <ts Dubai> tickets=<n> checked=<n> jobs=<n> written=<n> not_checked=<n> exit=<code>
 and one json line {ts, mode, rc, summary} in the run log. The counts are read from the summary line `exit_tick tickets=... ` the tool prints (the wrapper sees only its stdout); a count that cannot be read prints '-'.
 Every file opened (lock, run log, and the tool's inputs) is lstat + O_NONBLOCK|O_NOFOLLOW + fstat S_ISREG: a FIFO cannot hang a run, a symlink is refused. The log is read from the end, at most LOG_TAIL_BYTES. A log write that fails, an unwritable state folder or any other crash is NOT CHECKED, exit 2, with the run line, never a traceback.
-Exit: 0 = clean (or the lock was held, or stopped), 2 = REFUSED, or anything NOT CHECKED (a crash, a timeout, an exit code the tool does not use, no summary line: "NOT CHECKED: exit_tick did not run (<reason>)", never no change). Without --db, exit_tick has no writer, so even an allowed --apply ends REFUSED, exit 2 (this wrapper passes no --runlog or --db yet).
+Exit: 0 = clean (or the lock was held, or stopped), 2 = REFUSED, or anything NOT CHECKED (a crash, a timeout, an exit code the tool does not use, no summary line: "NOT CHECKED: exit_tick did not run (<reason>)", never no change). Without --db, exit_tick has no writer, so even an allowed --apply ends REFUSED, exit 2 (use --runlog with --db or --kv to name a writer).
 --print-cron only PRINTS two lines (the mkdir comment and the hourly crontab line, run under `timeout -k 10 600`, never --apply) and installs nothing.
 LIMIT: not run against the live KV, Dum-E, wo.py or the tower crontab (NOT CHECKED)."""
 import argparse
@@ -100,9 +101,30 @@ def append_log(log_path, entry):
         os.close(fd)
 
 
-def build_command(python, apply, state_dir, tickets, facts):
-    cmd = [python, TOOL, "--tickets", tickets, "--facts", facts, "--done", os.path.join(state_dir, "exit-done.json")]
+def build_command(python, apply, state_dir, tickets, facts, runlog=None, kv=False, db=None, outbox=None):
+    done = os.path.join(state_dir, "exit-done.json")
+    if not runlog:
+        cmd = [python, TOOL, "--tickets", tickets, "--facts", facts, "--done", done]
+    elif kv:
+        cmd = [python, TOOL, "--kv", "--runlog", runlog, "--facts", facts, "--done", done, "--outbox", outbox or os.path.join(state_dir, "exit-outbox.db")]
+    else:
+        cmd = [python, TOOL, "--runlog", runlog, "--db", db, "--facts", facts, "--done", done]
     return cmd + ["--apply"] if apply else cmd
+
+
+def flag_refusal(a):
+    """-> the one REFUSED line for a bad mix of --kv, --db, --runlog, --tickets and --outbox, or None"""
+    if a.kv and a.db:
+        return "REFUSED: --kv and --db are two stores, give one"
+    if a.runlog and a.tickets:
+        return "REFUSED: --runlog replaces --tickets, give one"
+    if (a.kv or a.db) and not a.runlog:
+        return "REFUSED: --kv and --db need --runlog"
+    if a.runlog and not (a.kv or a.db):
+        return "REFUSED: --runlog needs --kv or --db"
+    if a.outbox and not a.kv:
+        return "REFUSED: --outbox needs --kv"
+    return None
 
 
 def default_runner(python, checkout, timeout):
@@ -120,6 +142,9 @@ def cron_lines(a):
     lock = os.path.join(a.state_dir, "exit-tick.cron.lock")
     tool = os.path.join(a.checkout or os.path.dirname(HERE), "tools", "exit_tick_run.py")
     cmd = "%s %s --state-dir %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.state_dir))
+    for flag, val in (("--kv", a.kv), ("--runlog", a.runlog), ("--db", a.db), ("--outbox", a.outbox)):
+        if val:
+            cmd += " " + flag + ("" if val is True else " " + shlex.quote(val))
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)),
             "%d * * * * %s flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, CRON_TIMEOUT, shlex.quote(lock), cmd, shlex.quote(os.path.join(logs_dir(a), "exit-tick.out")))]
 
@@ -147,6 +172,10 @@ def _main(argv, runner, now, out, ctx):
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--tickets", help="default DIR/exit-tickets.json")
     ap.add_argument("--facts", help="default DIR/exit-facts.json")
+    ap.add_argument("--runlog", help="the feed run log: exit_tick makes its own tickets from it (needs --kv or --db)")
+    ap.add_argument("--kv", action="store_true", help="the live KV ledger (needs --runlog; the tower python)")
+    ap.add_argument("--db", help="a sqlite ledger file (needs --runlog)")
+    ap.add_argument("--outbox", help="with --kv; default DIR/exit-outbox.db")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--python", default=sys.executable or "python3")
@@ -162,6 +191,13 @@ def _main(argv, runner, now, out, ctx):
     a.tickets = os.path.abspath(a.tickets) if a.tickets else a.tickets
     a.facts = os.path.abspath(a.facts) if a.facts else a.facts
     a.logs_dir = os.path.abspath(a.logs_dir) if a.logs_dir else a.logs_dir
+    a.runlog = os.path.abspath(a.runlog) if a.runlog else a.runlog
+    a.db = os.path.abspath(a.db) if a.db else a.db
+    a.outbox = os.path.abspath(a.outbox) if a.outbox else a.outbox
+    bad_mix = flag_refusal(a)
+    if bad_mix:
+        out(bad_mix)
+        return 2
     if a.print_cron:
         if a.apply:
             out("REFUSED: --print-cron never takes --apply")
@@ -204,7 +240,7 @@ def _main(argv, runner, now, out, ctx):
             out("exit-tick-run busy: another run holds the lock, nothing done")
             return 0
         runner = runner or default_runner(a.python, a.checkout or os.path.dirname(HERE), a.timeout)
-        cmd = build_command(a.python, a.apply, sd, a.tickets or os.path.join(sd, "exit-tickets.json"), a.facts or os.path.join(sd, "exit-facts.json"))
+        cmd = build_command(a.python, a.apply, sd, a.tickets or os.path.join(sd, "exit-tickets.json"), a.facts or os.path.join(sd, "exit-facts.json"), a.runlog, a.kv, a.db, a.outbox)
         try:
             crc, text = runner(cmd)
             err = None

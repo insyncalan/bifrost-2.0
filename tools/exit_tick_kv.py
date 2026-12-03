@@ -1,0 +1,124 @@
+"""exit_tick --kv (row NEW-N1a): the KV source and the KV writer of tools/exit_tick.py (kept here so exit_tick.py itself names no KV module: engine/tests/test_g11_v1_exit_writer.py pins that).
+exit_tick.main hands every --kv run to main_kv. The signal checks, the driver call, the job writer and the report are exit_tick's own."""
+import os
+import sys
+import time
+from pathlib import Path
+
+HERE = str(Path(__file__).resolve().parent)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+sys.path.insert(0, str(Path(HERE).parent / "engine"))
+import exit_tick as et  # noqa: E402
+from bifrost import exit_driver, kv_ledger, notifier  # noqa: E402
+
+KV_BY, KV_CMD = "exit-tick", "exit-tick"
+KV_WRITER_NAME = "kv-move+outbox-job"
+KV_NO_MOVE = "the KV move 2 -> 3 wrote nothing"
+
+
+class KvStop(Exception):
+    """a KV move that did not happen: its text is the NOT CHECKED reason"""
+
+
+def kv_writer(kvl, revs, put):
+    """-> write(item) for --kv --apply: a pass is ONE guarded kvl.move 2 -> 3 at the revision read (revs {ticket: revision}); a move that was not applied, a changed revision or a refusing guard raises KvStop (no done pair, no job row).
+    A fail writes no move: put(item) (outbox_job_writer) writes its job row only. item: {ticket, event, job|None}; a junk item raises ValueError."""
+    def write(item):
+        if not isinstance(item, dict) or not isinstance(item.get("event"), dict):
+            raise ValueError("not an item")
+        t, ev = item.get("ticket"), item["event"]
+        head = ev.get("head")
+        if not (isinstance(t, str) and t.strip()) or not (isinstance(head, str) and et.SHA40.match(head)):
+            raise ValueError("item needs a ticket and a 40-hex head")
+        if ev.get("result") != "pass":
+            put(item)
+            return
+        try:
+            got = kvl.move(t, "3", cmd=KV_CMD, reason="BUILD_EXIT_CHECKED pass head %s" % head[:8], apply=True, if_rev=revs.get(t))
+        except kv_ledger.NotChecked as e:
+            msg = str(e)
+            msg = msg[len("NOT CHECKED: "):] if msg.startswith("NOT CHECKED: ") else msg
+            raise KvStop(msg) from None
+        if not got.get("applied"):
+            raise KvStop(KV_NO_MOVE)
+    return write
+
+
+def kv_tickets(kvl, events):
+    """-> (tickets, revs, not_checked lines): the --kv source. tickets: one entry per KV row at engine stage 2 (the revision is read per row with kvl.get; a row that is no longer at stage 2 then is left out), ready_for_qa from the run log events,
+    builder from the row field. A key whose read failed and a row outside the stage rules are listed as NOT CHECKED lines. Raises kv_ledger.NotChecked."""
+    rows = kvl.rows()
+    stages, outside = kv_ledger.engine_stages_split(rows)
+    lines = kvl.failed_lines() + kv_ledger.outside_lines(outside)
+    tickets, revs = {}, {}
+    for t in sorted((t for t, st in stages.items() if st == exit_driver.STAGE), key=lambda x: (len(str(x)), str(x))):
+        got = kvl.get(t)
+        if got is None or kv_ledger.engine_view(got[0])[0] != exit_driver.STAGE:
+            continue
+        b = kv_ledger.field_of(got[0], "builder")
+        sig, why = et._signal_of(events.get(t), t)
+        tickets[t] = {"stage": exit_driver.STAGE, "ready_for_qa": sig, "builder": b if isinstance(b, str) and b.strip() else None}
+        revs[t] = got[1]
+        if why:
+            lines.append("NOT CHECKED: ticket %s: %s" % (t, why))
+    return tickets, revs, lines
+
+
+def main_kv(a, out):
+    """--kv: the stage 2 tickets and builders from the live KV, the signal from the run log; see the module doc"""
+    if a.db or a.tickets or not a.runlog:
+        out(et.REFUSED_KV_FLAGS)
+        return 2
+    if a.apply and not (a.outbox and a.done):
+        out(et.REFUSED_KV_APPLY)
+        out(et.NO_COUNTS)
+        return 2
+    try:
+        events = et._runlog_events(a.runlog)
+        done = et._pairs(et._load(a.done)) if a.done and os.path.lexists(a.done) else set()
+    except (OSError, ValueError, RecursionError) as e:
+        out("NOT CHECKED: run log or done file not read (%s: %s), nothing driven" % (type(e).__name__, e))
+        out(et.NO_COUNTS)
+        return 2
+    facts, rc = {}, 0
+    try:
+        facts = et._load(a.facts) if a.facts else {}
+        if not isinstance(facts, dict):
+            raise ValueError("the facts file must hold a json object")
+    except (OSError, ValueError, RecursionError) as e:
+        out("NOT CHECKED: facts file not read (%s: %s), no ticket can be checked" % (type(e).__name__, e))
+        facts, rc = {}, 2
+    kvl = kv_ledger.cli_open(KV_BY)
+    if kvl is None:
+        out(et.NO_COUNTS)
+        return 2
+    con = None
+    try:
+        try:
+            tickets, revs, lines = kv_tickets(kvl, events)
+        except kv_ledger.NotChecked as e:
+            out(str(e)[:300])
+            out(et.NO_COUNTS)
+            return 2
+        except Exception as e:      # noqa: BLE001
+            out("NOT CHECKED: KV not read (%s)" % type(e).__name__)
+            out(et.NO_COUNTS)
+            return 2
+        tickets, facts, bad = et._signal_matches(tickets, facts)
+        writer = None
+        if a.apply:
+            try:
+                con = notifier.open_outbox(a.outbox)
+            except Exception as e:      # noqa: BLE001  (sqlite3.Error or OSError)
+                out("NOT CHECKED: outbox file not opened (%s), nothing written" % type(e).__name__)
+                out(et.NO_COUNTS)
+                return 2
+            writer = kv_writer(kvl, revs, et.outbox_job_writer(con, int(time.time())))
+            out("exit_tick writer=" + KV_WRITER_NAME)
+        rep = et.drive(tickets, lambda t: facts.get(t), apply=a.apply, writer=writer, done=done)
+        return et._report(rep, bad, lines, a, done, out, rc)
+    finally:
+        if con is not None:
+            con.close()
+        kvl.close()

@@ -189,7 +189,7 @@ class Jobs(unittest.TestCase):
         for name in ("pickup_queue.py", "pickup_tick_run.py"):
             with open(os.path.join(ROOT, "tools", name), encoding="utf-8") as f:
                 self.assertNotIn("pickup_queue_run", f.read())
-        self.assertEqual(len(heartbeat.JOBS), 26)
+        self.assertEqual(len(heartbeat.JOBS), 32)
 
 
 class Doc(unittest.TestCase):
@@ -208,8 +208,9 @@ class Doc(unittest.TestCase):
 class Dry(unittest.TestCase):
     def test_nothing_live_in_the_wrapper(self):
         code = re.sub(r'""".*?"""', "", src(), flags=re.S).replace('os.environ.get("BIFROST_HEARTBEATS")', "")
-        for bad in ("notifier", "sender", "digest", "kv_ledger", "--apply", "--send", "--plan", "os.environ", "putenv"):
+        for bad in ("notifier", "sender", "digest", "kv_ledger", "--apply", "--send", "os.environ", "putenv"):
             self.assertNotIn(bad, code, bad)
+        self.assertIsNone(re.search(r"--plan(?![-\w])", code))      # exact token: --plan-write and --plan-file are allowed (row 2009)
         with tempfile.TemporaryDirectory() as d:
             open(os.path.join(d, "pickup-queue.write"), "w").close()
             f = Fake()
