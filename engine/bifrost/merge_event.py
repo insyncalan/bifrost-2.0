@@ -34,6 +34,11 @@ def _int(x):
     return isinstance(x, int) and not isinstance(x, bool)
 
 
+def _pr_ok(x):
+    """A PR number written to a marker: 1 to 10**7 (a bool is refused by _int)."""
+    return _int(x) and 1 <= x <= 10 ** 7
+
+
 def approvals_of(facts):
     """AP8: every part, as read; a part not read is the text 'not checked', never a pass and never left out."""
     got = facts.get("approvals") if isinstance(facts, dict) else None
@@ -342,7 +347,7 @@ def backfill_plan(rows):
             continue
         g = r.get("gh_state") if isinstance(r.get("gh_state"), dict) else {}
         at = _utc_seconds(g.get("merged_at"))
-        why = ("the row pr %r is not an int" % (r["pr"],) if "pr" in r and not _int(r["pr"]) else "gh_state has no readable pr" if not _int(g.get("pr")) else "the row pr %s is not the gh_state pr %s" % (r.get("pr"), g["pr"]) if _int(r.get("pr")) and r["pr"] != g["pr"]
+        why = ("the row pr %r is not an int" % (r["pr"],) if "pr" in r and not _int(r["pr"]) else "gh_state has no readable pr" if not _pr_ok(g.get("pr")) else "the row pr %s is not the gh_state pr %s" % (r.get("pr"), g["pr"]) if _int(r.get("pr")) and r["pr"] != g["pr"]
                else "gh_state has no readable merged_at" if at is None else "gh_state has no merge_sha" if not _text(g.get("merge_sha")) else "the merge_sha is not a full 40-hex sha" if not _sha40(g.get("merge_sha")) else None)
         if why:
             out["not_checked"].append("NOT CHECKED: ticket %s: %s" % (t, why))
