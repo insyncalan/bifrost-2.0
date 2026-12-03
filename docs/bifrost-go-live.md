@@ -29,8 +29,8 @@ Every row: the tool, its install doc (`none` if no docs/*-install.md matches the
 | `drift_hourly` | `tools/drift_hourly.py` | none | yes | none found | Wanda | dry / not installed |
 | `qa_tick` | `tools/qa_tick.py` | docs/qa-tick-install.md | no | --apply (see install doc) | owner to confirm | dry / not installed |
 | `read_tick` | `tools/read_tick.py` | none | no | --apply (the flag in the tool docstring; no install doc yet) | owner to confirm | dry / not installed |
-| `reentry_tick` | `tools/reentry_tick.py` | none | no | --apply (docstring: one compare-and-set write per stopped ticket; dry by default; no install doc yet) | owner to confirm | dry / not installed |
-| `byeye_tick` | `tools/byeye_tick.py` | docs/byeye-tick-install.md | no | --run with --runner-cmd and --live-file (docstring; dry by default) | owner to confirm | dry / not installed |
+| `reentry_tick` | `tools/reentry_tick.py` | none | no | --apply (row 2061; docstring: one compare-and-set write per stopped ticket; dry by default; no install doc yet) | owner to confirm | dry / not installed |
+| `byeye_tick` | `tools/byeye_tick.py` | docs/byeye-tick-install.md | no | --run with --runner-cmd and --live-file (row 2061 JOBS key; docstring; dry by default) | owner to confirm | dry / not installed |
 | `sweep_tick` | `tools/sweep_tick.py` | docs/sweep-tick-install.md | yes | --apply; kill BIFROST_SWEEP_OFF | Jarvis | dry / not installed |
 | `sweep_events` | `tools/sweep_events.py` | none | yes | none found | Jarvis | dry / not installed |
 | `board_tick` | `tools/board_tick.py` | docs/board-tick-install.md | yes | none found | Wanda | dry / not installed |

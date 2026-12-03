@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import kvfake_merge  # noqa: E402
 import reentry_tick  # noqa: E402
 
-STOP = {"at": 1000, "reason": "waiting on a ruling", "by": "Jarvis"}
+STOP = {"at": 1000, "reason": "waiting on a ruling", "by": "builder-x"}
 PASS = {"result": "pass", "failing": []}
 F = {"claim": {"owners": ["L1"]}}          # a stopped ticket enters for its claim lead
 
