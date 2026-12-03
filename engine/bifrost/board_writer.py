@@ -10,7 +10,7 @@ import re
 from . import drift
 
 MARKER_VALUES = ("red", "clear")
-RELEASE_RE = re.compile(r"v?\d+(\.\d+){0,3}")
+RELEASE_RE = re.compile(r"v?[0-9]+(\.[0-9]+){0,3}")
 
 
 def check(order):

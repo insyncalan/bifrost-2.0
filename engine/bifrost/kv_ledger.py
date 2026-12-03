@@ -320,7 +320,7 @@ class KVLedger:
                     return out
                 raise NotChecked("NOT CHECKED: read of the ticket keys failed: %s" % type(e).__name__)
             for k in keys:
-                if str(k).isdigit():
+                if str(k).isascii() and str(k).isdigit():
                     try:
                         out[str(k)] = json.loads((await self.b.get(k)).value)
                     except Exception as e:
@@ -397,7 +397,7 @@ class KVLedger:
             if isinstance(cur, int) and not isinstance(cur, bool) and 3 <= cur <= 6:
                 return cur, "rework"
             raise NotChecked("engine stage 4R needs the row at KV stage 3..6 (now %r), nothing written" % (cur,))
-        if k.isdigit() and int(k) in ENGINE_TO_KV:
+        if k.isascii() and k.isdigit() and int(k) in ENGINE_TO_KV:
             return ENGINE_TO_KV[int(k)], None
         if k.lower() in MERGE_NAMES:        # by NAME (R1): Merged = KV 7 (engine 5), Released = KV 8 (engine 6)
             return MERGE_NAMES[k.lower()], None
