@@ -14,6 +14,8 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 import pickup_queue_run as pqr  # noqa: E402
 from bifrost import heartbeat  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import derived_pins as dp  # noqa: E402
 
 TOOL = os.path.join(ROOT, "tools", "pickup_queue_run.py")
 DOC = os.path.join(ROOT, "docs", "pickup-tick-install.md")
@@ -189,7 +191,7 @@ class Jobs(unittest.TestCase):
         for name in ("pickup_queue.py", "pickup_tick_run.py"):
             with open(os.path.join(ROOT, "tools", name), encoding="utf-8") as f:
                 self.assertNotIn("pickup_queue_run", f.read())
-        self.assertEqual(len(heartbeat.JOBS), 32)
+        self.assertEqual(len(heartbeat.JOBS), dp.jobs_count())
 
 
 class Doc(unittest.TestCase):

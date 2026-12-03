@@ -16,19 +16,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "engine"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import derived_pins as dp  # noqa: E402
 
 NOW = datetime.datetime(2026, 12, 3, 10, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=4)))
 DOC = json.dumps({"rows": [{"ticket": "1", "action": "pick"}]})
 PLAN = {"entries": [], "shortfall": [["Stark", 7, 3, "the queue is empty"]]}
 OLD_LINE = "NOT CHECKED: digest not sent (a live send needs con and sender)"
 BOTH_LINE = "NOT CHECKED: digest not sent (a live send needs --sender and --outbox)"
-FOUR = {      # sha256 of the four files at the base c92ea03f (engine/bifrost) plus the tool copy of pickup_path
-    "engine/bifrost/pickup.py": "5259348cebca9cd67622f9e16d052a7d10310fcd2481b11ac718cf4e2443ff83",
-    "engine/bifrost/digest_send.py": "03b772ac1fec5d1a3b22c5e7b740a255a73c74f085816cea162290944bbc4ba9",
-    "engine/bifrost/notifier.py": "60ff4b588236f7b8462b0b54f266a0ecfbc94ff7d9cd3ac35d132477172308de",
-    "engine/bifrost/pickup_path.py": "dcb956f05e4b340c446036a61dc8c60855fb1dcfed0d0833df00f61c11cc70d7",
-    "tools/pickup_path.py": "dce80bf2b6b99bad145d7657f54bdd22b608281771dd774e00b480afafe6462e",
-}
+FOUR = {rel: dp.frozen_sha(rel) for rel in ("engine/bifrost/pickup.py", "engine/bifrost/digest_send.py", "engine/bifrost/notifier.py", "engine/bifrost/pickup_path.py", "tools/pickup_path.py")}      # sha256 of the four files at the base c92ea03f (engine/bifrost) plus the tool copy of pickup_path
 
 
 def tool():
