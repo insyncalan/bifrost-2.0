@@ -214,6 +214,24 @@ class State(Base):
         self.assertEqual(real.read_text(), '{"clean_dry": 3}')
         self.assertTrue(cases["link"].is_symlink())
 
+    def test_a_fifo_at_the_state_temp_file_is_not_checked_not_a_hang(self):
+        import signal
+        self.silent("rework_tick", "merge_tick_run")
+        os.mkfifo(str(self.state) + ".tmp")
+
+        def boom(*_):
+            raise AssertionError("the run hung on a FIFO at STATE.tmp")
+        old = signal.signal(signal.SIGALRM, boom)
+        signal.alarm(10)
+        try:
+            rc, out = self.dry()
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old)
+        self.assertEqual(rc, 2)
+        self.assertIn("NOT CHECKED: the state file cannot be written", out)
+        self.assertFalse(self.state.exists())
+
     def test_load_state_lets_interrupts_through(self):
         from unittest import mock
         for exc in (KeyboardInterrupt, SystemExit):
