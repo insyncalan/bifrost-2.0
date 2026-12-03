@@ -104,6 +104,14 @@ class P(unittest.TestCase):
             self.assertEqual(kv_ledger.p_rank_cli(k, "5", out=out.append, apply=True, **{kind: v}), 2, kind)
             self.assertEqual(out, [want])
             self.assertEqual(g.calls, [])
+        deep = []
+        for _ in range(100000): deep = [deep]
+        for kind in ("p", "rank"):                                       # a list nested 100000 deep: one line, no RecursionError traceback
+            k, g, b = ledger({"5": {"stage": 1}})
+            out = []
+            self.assertEqual(kv_ledger.p_rank_cli(k, "5", out=out.append, apply=True, **{kind: deep}), 2, kind)
+            self.assertEqual(len(out), 1); self.assertTrue(out[0].startswith("REFUSED: " + kind + " "), out)
+            self.assertEqual(g.calls, [])
         self.assertEqual(kv_ledger.check_rank(10 ** 18), 10 ** 18)      # the cap itself is still valid
 
     def test_p_and_rank_go_through_the_guarded_writer(self):

@@ -131,10 +131,10 @@ class Tool(Base):
         self.assertTrue(raw.endswith("\n"))
         self.assertEqual(json.loads(raw), {"entries": [], "shortfall": [
             [L1, 4, 6, "2 Ready ticket(s) wait for pickup"], [L2, 0, 10, "2 Ready ticket(s) wait for pickup"], [L3, 0, 10, "2 Ready ticket(s) wait for pickup"]]})
-        self.assertEqual(self.lines[:4], dry_out)      # the old two lines, byte for byte
+        self.assertEqual(self.lines[:4], dry_out)      # the four lines, byte for byte
         self.assertEqual(self.lines[4], "pickup-plan 2026-12-03 12:00 mode=write leads=3 short=3 written=%s" % self.plan)
         self.assertEqual(len(self.lines), 5)
-        # with --write too: the old two lines are as before, the plan line is the third
+        # with --write too: the four lines are as before, the plan line follows
         self.lines.clear()
         self.assertEqual(self.run_main(["--write", queue, "--plan-write", self.plan], rows), 0)
         self.assertEqual(self.lines[:4], old_out)

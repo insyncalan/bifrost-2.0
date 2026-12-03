@@ -245,7 +245,7 @@ def _shown(v):
         return "<int of %d bits>" % v.bit_length()      # never str() a huge int (ValueError past 4300 digits)
     try:
         return " ".join(repr(v).split())[:60]
-    except ValueError:      # a huge int inside a list or dict
+    except (ValueError, RecursionError):      # a huge int inside a list or dict, or a list nested 100000 deep
         return "<value too large to show>"
 
 
