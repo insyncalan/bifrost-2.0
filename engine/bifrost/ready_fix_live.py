@@ -31,7 +31,7 @@ import os
 import re
 
 from . import kv_ledger, poller, ready, ready_fix, ready_fixer, ready_driver
-from .safe_line import Capped
+from .linear_re import Numbered
 
 ENV = "BIFROST_READY_FIX_LIVE"
 OFF = ("0", "off", "false", "no", "stop")
@@ -43,7 +43,7 @@ DUME_OK = ("done", "noop")
 MISSING_FACT = {"SIZE": "no valid size", "RISK": "no valid risk", "CASE_TEST": "no test name for a case", "CASES_COUNT": "the number of test cases is not allowed"}
 FAILED_TEXT = ("READY FIX FAILED: ticket %s body still fails the Ready template after 1 try and 2 retries. Failing codes: %s. "
                "The body was left as the last lint-clean version (or unchanged). Nothing was invented. The ticket needs a human edit; it stays in Backlog. Original body kept (sha %s).")
-CASE_NUM = Capped(r"^(\d+)[.)]\s+(.*\S)$")
+CASE_NUM = Numbered(r"^(\d+)[.)]\s+(.*\S)$", False, False, False)
 UNCHECKED_TEXT = "READY FIX NOT CHECKED: ticket %s: %s. Needs the owner to supply it."
 
 

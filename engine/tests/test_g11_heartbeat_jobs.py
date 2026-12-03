@@ -14,6 +14,7 @@ from bifrost import heartbeat, heartbeat_notify, notifier
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import heartbeat_tick  # noqa: E402
+from tests import derived_pins as dp  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEDULED = {"merge_tick_run": 3600, "cut_run": 43200, "rework_tick": 600, "feed_events": 60}
@@ -28,7 +29,7 @@ class Jobs(unittest.TestCase):
             self.assertEqual(heartbeat.JOBS[job]["interval"], iv, job)
             self.assertIsNone(heartbeat.JOBS[job]["at"], job)
             self.assertEqual(set(heartbeat.JOBS[job]), {"interval", "at", "tz", "schedule"}, job)
-        self.assertEqual(len(heartbeat.JOBS), 33)
+        self.assertEqual(len(heartbeat.JOBS), dp.jobs_count())
         self.assertEqual(tuple(heartbeat.UNSCHEDULED), UNSCHEDULED)
         for job in UNSCHEDULED:
             self.assertNotIn(job, heartbeat.JOBS)
