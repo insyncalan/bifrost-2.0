@@ -77,6 +77,10 @@ class Bold(unittest.TestCase):
             b = body.format(h=h)
             self.assertEqual(qt._tolerant_changes(b), want, repr(b))
 
+    def test_a_bold_changes_line_after_a_blank_line_still_blocks(self):
+        for body in ("\n**READ 5 abcdef12 CHANGES**", "\n\n**READ 5 abcdef12 CHANGES**"):
+            self.assertEqual(qt._tolerant_changes(body), ("5", "abcdef12", None), repr(body))
+
     def test_a_pr_number_in_other_digits_is_not_stripped(self):
         h = HEAD[:8]
         for body in ("**READ \u0667 %s CHANGES** (r, x)" % h, "__READ \uff17 %s CHANGES__ (r, x)" % h):
