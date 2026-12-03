@@ -68,6 +68,13 @@ class DryRecord(Exec):
         rc, out, _, _, _ = self.run_tool(())                          # no send file: nothing was checked
         self.assertEqual((rc, out), (0, ["release-exec: no send file, nothing to do"]))
         self.assertEqual(self.records(), [])
+    def test_an_empty_or_step_less_send_file_writes_no_record(self):
+        self.setup_live(apply=False)
+        self.put("release-send.jsonl", "")
+        rc, out, _, _, _ = self.run_tool(())
+        self.assertEqual(rc, 0)
+        self.assertTrue(out[-1].startswith("release-exec run requests=0 steps=0 "), out)
+        self.assertEqual(self.records(), [])
 
 
 class Count(Exec):
