@@ -26,15 +26,12 @@ BEATKEY = {"queue-tick": "queue_tick", "merge-failed": "merge_failed_run", "rele
            "sweep-tick": "sweep_tick"}
 LINE_RE = re.compile(r"^shadow-report (\S+) runs=(\d+) clean_in_a_row=(\d+) not_checked=(\d+) last_run=(.+?) beat=(NOT CHECKED|\S+) switch=(on|off|typed in crontab: not read) ready for the owner switch: (yes|no)(; already live: the last run is not a shadow run)?$")
 
-
 def tool():
     import shadow_report
     return shadow_report
 
-
 def ts(h=10, m=0, d=3):
     return "2026-12-%02d %02d:%02d" % (d, h, m)
-
 
 def run_line(tick, h=10, m=0, good=True, live=False, d=3):
     t = ts(h, m, d)
@@ -57,7 +54,6 @@ def run_line(tick, h=10, m=0, good=True, live=False, d=3):
     if tick == "sweep-tick":
         return "sweep tick visits=3 waiting=1 pass=2 fail=0 not_checked=%d would_write=0 shadow=%s" % (0 if good else 1, "False" if live else "True")
     raise KeyError(tick)
-
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -91,7 +87,6 @@ class Base(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         return self.line_of(out, tick)
 
-
 class Report(Base):
     def test_one_line_per_tick_and_a_summary(self):
         for t in TICKS:
@@ -116,7 +111,6 @@ class Report(Base):
         self.assertEqual(self.line_of(out, "exit-tick").group(7), "typed in crontab: not read")
         self.assertEqual(self.line_of(out, "cut").group(2), "0")
         self.assertEqual(out[-1], "shadow-report ticks=3 ready=1 not_ready=2 not_checked=2")
-
 
 class Clean(Base):
     def test_clean_rule_per_tick(self):
@@ -169,7 +163,6 @@ class Clean(Base):
         m = self.one("queue-tick", ["NOT CHECKED: a", run_line("queue-tick", 5), "NOT CHECKED: b", run_line("queue-tick", 6)], "--window", "1")
         self.assertEqual(m.group(4), "1")
 
-
 class Ready(Base):
     def test_three_clean_in_a_row_is_yes_and_two_is_no(self):
         for t in TICKS:
@@ -205,7 +198,6 @@ class Ready(Base):
             rc, out = self.go("--tick", t)
             self.assertNotIn(note, out[0])
             self.assertEqual(self.line_of(out, t).group(8), "yes", t)
-
 
 class Switch(Base):
     def test_switch_is_read_and_nothing_is_written(self):
@@ -244,7 +236,6 @@ class Switch(Base):
                         h = hashlib.sha256(f.read()).hexdigest()
                 res[p] = (st.st_mtime_ns, st.st_mode, h)
         return res
-
 
 class Beat(Base):
     def beats(self, rows, raw=None, name="beats.jsonl"):
@@ -285,7 +276,6 @@ class Beat(Base):
         rc, out = self.go("--tick", "queue-tick", "--beats", os.path.join(self.sd, "nope"))
         self.assertEqual(self.line_of(out, "queue-tick").group(8), "yes")
 
-
 class Evidence(Base):
     def test_evidence_file_only_for_yes_and_never_overwritten(self):
         ev = os.path.join(self.sd, "ev")
@@ -319,7 +309,6 @@ class Evidence(Base):
         # the evidence file is what controls.py reads: at least 3 non-blank lines
         self.assertGreaterEqual(len(lines), 3)
 
-
 class Exit(Base):
     def test_exit_codes(self):
         self.assertEqual(self.go()[0], 0)                                   # every tick no: still 0
@@ -340,7 +329,6 @@ class Exit(Base):
         self.assertEqual(len([x for x in r.stdout.split("\n") if x.startswith("shadow-report ")]), 10)
         r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "shadow_report.py"), "--state-dir", self.sd, "--tick", "x"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
-
 
 class Hostile(Base):
     def check(self, tick, reason_part=None):
@@ -432,7 +420,6 @@ class Hostile(Base):
                 with self.assertRaises(exc):
                     self.go("--tick", "queue-tick", "--beats", good)
 
-
 class Pure(Base):
     def test_no_outside_call_is_made(self):
         src = Path(ROOT, "tools", "shadow_report.py").read_text()
@@ -450,7 +437,6 @@ class Pure(Base):
         self.assertEqual(sorted(os.listdir(self.sd)), ["logs"])
         self.assertEqual(os.listdir(self.logs), ["queue-tick.out"])
 
-
 class Doc(unittest.TestCase):
     def test_install_doc_says_the_five_things(self):
         text = Path(ROOT, "docs", "shadow-report-install.md").read_text()
@@ -463,7 +449,6 @@ class Doc(unittest.TestCase):
         self.assertIn("a person runs it before an owner switch", text)
         self.assertIn("the owner switch stays off", text)                                       # 5
         self.assertIn("NOT CHECKED", text)
-
 
 if __name__ == "__main__":
     unittest.main()

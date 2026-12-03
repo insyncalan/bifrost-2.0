@@ -19,11 +19,9 @@ TS_RE = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?)(?: |$)")
 LIVE_NOTE = "already live: the last run is not a shadow run"
 BAD_START = ("NOT CHECKED", "REFUSED", "Traceback")
 
-
 def esc(text):
     """Printable ASCII/unicode kept; anything else (control, surrogate, separator) as an escape: a log text cannot forge a line."""
     return "".join(c if c.isprintable() else (("\\x%02x" % ord(c)) if ord(c) < 256 else ("\\u%04x" % ord(c)) if ord(c) < 65536 else ("\\U%08x" % ord(c))) for c in text)
-
 
 def kv(rest):
     d = {}
@@ -33,41 +31,32 @@ def kv(rest):
             d[k] = v
     return d
 
-
 # One profile per tick: log name, run-line prefix, heartbeat key, switch file (None = typed in the crontab), the clean rule and the live rule over the key=value fields.
 # A profile function gets the fields and the line rest and returns (clean, live).
 def _queue(f, rest):
     return f.get("exit") == "0" and f.get("mode") == "dry" and not rest.endswith(" not run"), f.get("mode") == "send"
 
-
 def _merge(f, rest):
     return f.get("exit") == "0" and f.get("mode") == "dry" and not rest.endswith(" not run clean"), f.get("mode") == "apply"
 
-
 def _release(f, rest):
     return f.get("clean") == "yes" and f.get("mode") == "dry", f.get("mode") == "apply"
-
 
 def _exit(f, rest):
     w = f.get("written", "")
     return f.get("exit") == "0" and f.get("not_checked") == "0" and w == "0", w.isdigit() and int(w) > 0     # no mode field: written > 0 is the only sign of a live run
 
-
 def _rework(f, rest):
     return f.get("mode") == "dry" and f.get("exit") == "0" and f.get("not_checked") == "0", f.get("mode") == "apply"
-
 
 def _ready(f, rest):
     return f.get("mode") == "dry" and f.get("rc") == "0", f.get("mode") == "apply"
 
-
 def _pickup(f, rest):
     return f.get("mode") == "dry" and f.get("exit") == "0", f.get("mode") == "live"
 
-
 def _sweep(f, rest):
     return f.get("not_checked") == "0" and f.get("shadow") == "True", f.get("shadow") == "False"
-
 
 PROFILES = (
     ("queue-tick", "queue-tick.out", "queue-tick-run", "queue_tick", "queue-tick.send", _queue),
@@ -81,7 +70,6 @@ PROFILES = (
     ("sweep-tick", "sweep-tick.out", None, "sweep_tick", None, _sweep),
 )
 NAMES = [p[0] for p in PROFILES]
-
 
 def classify(name, prefix, fn, line):
     """None = no run line; else dict(clean, live, ts) of the run this line ends. busy is no run; stopped is a run that is not clean."""
@@ -108,7 +96,6 @@ def classify(name, prefix, fn, line):
         return dict(clean=False, live=False, ts=None)       # a run line this tool cannot read: not clean, never yes
     clean, live = fn(kv(rest[m.end():]), rest)
     return dict(clean=clean, live=live, ts=m.group(1))
-
 
 def read_tail(path):
     """(text, None) or (None, reason). lstat, then O_NONBLOCK|O_NOFOLLOW and fstat: only a regular file is read, only its last 1 MiB; strict UTF-8."""
@@ -151,7 +138,6 @@ def read_tail(path):
     except UnicodeDecodeError:
         return None, "log is not UTF-8"
 
-
 def analyse(name, text, window):
     prefix, fn = next((p[2], p[5]) for p in PROFILES if p[0] == name)
     runs, bad, nc = [], False, 0
@@ -179,7 +165,6 @@ def analyse(name, text, window):
     streak.reverse()
     return dict(runs=len(last), last=last, streak=streak, not_checked=not_checked)
 
-
 def beat_of(name_key, beats, now):
     if beats is None:
         return "NOT CHECKED"
@@ -190,7 +175,6 @@ def beat_of(name_key, beats, now):
     if res not in ("ok", "fail"):
         return "NOT CHECKED"
     return "%s(%dm)" % (res, max(0, int((now - b["ts"]) // 60)))
-
 
 def read_beats(path, now):
     """{job: beat} or None (NOT CHECKED: no path, missing, not a regular file, or the shared reader refuses it)."""
@@ -204,7 +188,6 @@ def read_beats(path, now):
     except Exception:       # noqa: BLE001  (BeatsUnreadable, OSError, ValueError, RecursionError: all NOT CHECKED; KeyboardInterrupt and SystemExit are not caught)
         return None
 
-
 def switch_of(state, fname):
     if fname is None:
         return "typed in crontab: not read"
@@ -212,7 +195,6 @@ def switch_of(state, fname):
         return "on" if stat.S_ISREG(os.lstat(os.path.join(state, fname)).st_mode) else "off"
     except OSError:
         return "off"
-
 
 def write_evidence(d, tick, lines):
     """One new file, atomic: a temporary file in d, then a hard link under the final name (fails if the name exists, a symlink too), then the temporary name is removed. Returns the path or None when the name exists."""
@@ -230,7 +212,6 @@ def write_evidence(d, tick, lines):
         return final
     finally:
         os.unlink(tmp)
-
 
 def main(argv, out, now):
     """The one entry. out(line) prints one line; now = the clock (a number or a callable), used only for the beat age."""
@@ -299,7 +280,6 @@ def main(argv, out, now):
                         rc = 2
     say("shadow-report ticks=%d ready=%d not_ready=%d not_checked=%d" % (n, ready, n - ready, unchecked))
     return rc
-
 
 if __name__ == "__main__":
     import time as _clock
