@@ -110,6 +110,8 @@ def _read(row, facts, head, stage, now, reader_rule=None):
     if isinstance(rr, dict) and isinstance(rr.get("sha8"), str) and rr.get("sha8") and (rr.get("pr") in (None, "") or str(rr["pr"]) == str(row.get("pr"))):
         if rr["sha8"] != head[:8] or ("head" in rr and rr["head"] != head):      # row 2049: a record that names a full head counts only on that exact head (a same-sha8 record of another head is another head)
             other.append((0, False, None, rr["sha8"], "read_record"))
+        elif "head" not in rr and rr.get("verdict") == "APPROVE":      # row 2049: a head-less APPROVE is an old-shape record, not counted (a head-less CHANGES still blocks below)
+            other.append((0, False, None, rr["sha8"], "read_record"))
         elif rr.get("verdict") in read_record.VERDICTS:
             at = read_record.at_value(rr.get("at"))
             bad = _record_signer(rr) if rr["verdict"] == "APPROVE" else None      # only an APPROVE is ignored: a CHANGES by anybody still blocks (an ignored CHANGES is the unsafe direction)
