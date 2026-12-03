@@ -51,13 +51,15 @@ def _int(v, hi, lo, what):
 
 def order_failed_gate(con, event, pr, checks, now):
     """event QA_FAILED -> writes PR_SET_DRAFT and TICKET_COMMENT outbox rows (INSERT OR IGNORE, so the same event again adds nothing) and returns the two payloads.
-    Any other event or None, or a missing/None ticket or head_sha -> [] and nothing written. Present but junk ticket, head, PR or checks -> ValueError, nothing written."""
+    Any other event or None, or a missing/None ticket or head_sha -> [] and nothing written. Present but junk ticket, head, PR, checks or now (non-bool int, 0 <= now < 10**12) -> ValueError, nothing written.
+    Needs a connection with no open transaction: inside one, BEGIN IMMEDIATE raises sqlite3.OperationalError, nothing written, the caller's transaction untouched."""
     if not isinstance(event, dict) or event.get("type") != "QA_FAILED":
         return []
     if event.get("ticket") is None or event.get("head_sha") is None:
         return []
     t, h = _ticket(event["ticket"]), _head8(event["head_sha"])
     _int(pr, _MAX_PR, 1, "PR number")
+    _int(now, _MAX_TS, 0, "now")
     names = ", ".join(_checks(checks))
     body = ("Gate failed on %s: %s. PR set back to draft." % (h, names or "no check named"))
     if len(body) > _MAX:
