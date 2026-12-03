@@ -16,7 +16,7 @@ from . import back_move, ledger
 SWEEP = Path(__file__).resolve().parent.parent / "rules" / "sweep.json"
 APPROVAL_PARTS = ("pr", "sha", "lint_hash", "review_hash", "tests", "read_approve_head", "scan", "point_map", "argos", "done_check")
 NOT_CHECKED = "not checked"
-_ROW = re.compile(r"\ARow (\d+)\b")
+_ROW = re.compile(r"\ARow ([0-9]+)\b")
 ALERT_STAGES = ("2", "4", "4R")
 EXTERNAL = "MERGED_EXTERNAL"
 FALLBACK = "MERGED"

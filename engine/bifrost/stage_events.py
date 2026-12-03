@@ -120,7 +120,7 @@ def _dt(ts):
 def movement_of(ev, title="", release=None, dt_full=None, hm=None):
     """-> the OUT movements.jsonl line of one event: exactly MOVE_KEYS. row is the ticket as the feed writes it (int when whole digits)."""
     t = ev["ts"]
-    row = int(ev["ticket"]) if ev["ticket"].isdigit() else ev["ticket"]
+    row = int(ev["ticket"]) if ev["ticket"].isascii() and ev["ticket"].isdigit() else ev["ticket"]
     return {"t": t, "hm": (hm or _hm)(t), "dt": (dt_full or _dt)(t), "row": row, "title": str(title or "")[:90], "release": release, "from": ev["from"], "to": ev["to"], "basis": ev["basis"], "pr": ev["pr"]}
 
 
