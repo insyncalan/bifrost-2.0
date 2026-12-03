@@ -1,6 +1,6 @@
-"""Row NEW-N10a (G11, Bifrost 2.0): the pure part of tools/release_exec.py. It plans the release steps of each publish request in STATE/release-send.jsonl.
-parse_send, cut_ok, step_release, step_assets, step_macos, plan, step_line and alert_line do no I/O of their own: the reader (Dum-E READ op) and the assets check are passed in.
-A fact not read is `not checked`. Row NEW-N10b adds OPS, step_key, cut_record, go_ok and write_steps: the writes (tag, draft) behind a go file; the publish step is always refused."""
+"""Row NEW-N10a (G11): the pure part of tools/release_exec.py, no I/O in the plan (reader and assets check are passed in); a fact not read is `not checked`.
+Row NEW-N10b adds OPS, step_key, cut_record, go_ok and write_steps: the writes (tag, draft) behind a go file; the publish step is always refused."""
+import itertools
 import json
 import os
 import re
@@ -11,7 +11,7 @@ STEPS = ("request", "cut", "release", "assets", "macos", "publish")
 TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 READ_PAYLOAD = {"n": 200, "max_pages": 5}
 HELD = "held for the release owner (row NEW-N10b)"
-DETAIL_MAX = 300
+DETAIL_MAX, MAX_DEPTH = 300, 64
 # Row NEW-N10b: the Dum-E op names, as the ruling gave them (the exact dotted ids are NOT CHECKED). publish has no op: it is REFUSED.
 OPS = {"tag": "git.ref.create", "draft": "create_draft", "draft_delete": "delete_draft", "assets": "assets", "publish": None}
 ALLOWED_OPS = frozenset({"git.ref.create", "create_draft", "delete_draft", "assets"})
@@ -34,7 +34,11 @@ def _const(name):
 
 
 def load_json(text):
-    """json.loads refusing NaN and Infinity; too deep nesting is Unreadable."""
+    """json.loads refusing NaN and Infinity; nesting over MAX_DEPTH is Unreadable (counted here, so no Python version decides)."""
+    flat = re.sub(r'"(?:[^"\\]|\\.)*"', "", text)
+    top = max(itertools.accumulate(((c in "[{") - (c in "]}") for c in flat), initial=0))
+    if top > MAX_DEPTH:
+        raise Unreadable("is too deeply nested")
     try:
         return json.loads(text, parse_constant=_const)
     except RecursionError:
@@ -43,11 +47,12 @@ def load_json(text):
 
 def clean(text, limit=DETAIL_MAX):
     """Control characters and newlines become a space; at most `limit` characters."""
-    return "".join(" " if ord(c) < 32 or ord(c) == 127 else c for c in str(text))[:limit]
+    text = str(text).encode("utf-8", "backslashreplace").decode("utf-8")      # a lone surrogate prints as \\udXXX, never raises
+    return "".join(" " if ord(c) < 32 or ord(c) == 127 else c for c in text)[:limit]
 
 
 def valid_tag(tag):
-    return isinstance(tag, str) and TAG_RE.fullmatch(tag) is not None
+    return isinstance(tag, str) and len(tag) <= 64 and TAG_RE.fullmatch(tag) is not None
 
 
 def parse_send(text):
@@ -97,7 +102,7 @@ def step_release(reader, tag):
         return "not checked", "release.list raised %s" % type(e).__name__, None
     rows = rl.get("releases") if isinstance(rl, dict) else None
     count = rl.get("count") if isinstance(rl, dict) else None
-    if not isinstance(rows, list) or not isinstance(count, int) or isinstance(count, bool) or count < len(rows) or not all(isinstance(r, dict) for r in rows):
+    if (rl.get("complete") if isinstance(rl, dict) else None) is not True or not isinstance(rows, list) or not isinstance(count, int) or isinstance(count, bool) or count < len(rows) or not all(isinstance(r, dict) for r in rows):
         return "not checked", "release.list was not read or is not complete", None
     mine = [r for r in rows if r.get("tag_name") == tag]
     if not mine:
@@ -137,14 +142,10 @@ def plan(items, cut, release=None, assets=None, on_step=None):
     """Run the six steps for each distinct publish tag; the first step not ok stops that tag (rest `skipped`), the next tag still runs.
     release(tag) -> (result, detail, state), assets(tag) -> (result, detail), None = not checked. Step 4 runs only for a draft, else `skipped` (no stop).
     on_step(record) runs after each step, skipped too; its exceptions propagate. -> [{tag, step, name, result, detail}]."""
-    tags = []
-    for it in items:
-        if it["kind"] == "publish" and it["tag"] not in tags:
-            tags.append(it["tag"])
+    tags = list(dict.fromkeys(it["tag"] for it in items if it["kind"] == "publish"))
     filings = {}
-    for it in items:
-        if it["kind"] == "filing":
-            filings.setdefault(it["tag"], it)
+    for it in (i for i in items if i["kind"] == "filing"):
+        filings.setdefault(it["tag"], it)
     out = []
 
     def emit(tag, n, result, detail):

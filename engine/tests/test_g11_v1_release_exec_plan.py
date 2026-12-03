@@ -22,8 +22,8 @@ def lines(*items):
     return "".join(json.dumps(i, sort_keys=True) + "\n" for i in items)
 
 
-def rel(*rows, count=None):
-    return {"releases": list(rows), "count": len(rows) if count is None else count}
+def rel(*rows, count=None, complete=True):
+    return {"releases": list(rows), "count": len(rows) if count is None else count, "complete": complete}
 
 
 class Reader:
@@ -66,14 +66,15 @@ class Parse(unittest.TestCase):
         got = rx.parse_send(text)
         self.assertEqual([i["kind"] for i in got["items"]], ["publish", "filing", "alert", "request", "publish"])
         self.assertEqual([n for n, _ in got["bad"]], [5, 6, 7, 8, 9])
-        self.assertEqual(got["not_mine"], 1)
-        self.assertEqual(got["kinds"], {"alert": 1, "filing": 1, "publish": 2, "request": 1})
+        self.assertEqual((got["not_mine"], got["kinds"]), (1, {"alert": 1, "filing": 1, "publish": 2, "request": 1}))
         self.assertEqual(list(got["kinds"]), sorted(got["kinds"]))
     def test_nan_and_deep_nesting_are_unreadable_not_a_traceback(self):
         with self.assertRaises(rx.Unreadable):
             rx.parse_send('{"kind": "publish", "tag": "v1.0.0", "x": NaN}\n')
-        with self.assertRaises(rx.Unreadable):
-            rx.parse_send("[" * 100000 + "\n")
+        for deep in ("[" * 100000, "[" * 100000 + "]" * 100000, '{"a":' * 65 + "1" + "}" * 65):
+            for f in (rx.parse_send, rx.load_json):
+                self.assertRaises(rx.Unreadable, f, deep + "\n")
+        self.assertEqual(rx.load_json('{"a": "[[[[", "b": ["\\"["]}')["a"], "[[[[")
 
 
 class Plan(unittest.TestCase):
@@ -81,23 +82,16 @@ class Plan(unittest.TestCase):
         res, got, reader, assets = run_plan([PUB], reader=Reader(rel({"tag_name": TAG, "draft": True})))
         self.assertEqual([(r["step"], r["name"], r["result"]) for r in res],
                          [(1, "request", "ok"), (2, "cut", "ok"), (3, "release", "ok"), (4, "assets", "ok"), (5, "macos", "ok"), (6, "publish", "held")])
-        self.assertEqual(res, got)
-        self.assertIn("NEW-N10b", res[5]["detail"])
+        self.assertTrue(res == got and "NEW-N10b" in res[5]["detail"])
         bad = dict(CUT, ubuntu="fail")
         res, _, reader, _ = run_plan([PUB, {"kind": "publish", "tag": "v1.2.4"}], cut=bad)
         mine = [r for r in res if r["tag"] == TAG]
         self.assertEqual([r["result"] for r in mine], ["ok", "fail", "skipped", "skipped", "skipped", "skipped"])
-        self.assertTrue(all("step 2" in r["detail"] for r in mine[2:]))
-        self.assertEqual(reader.calls, [])
-        other = [r for r in res if r["tag"] == "v1.2.4"]
-        self.assertEqual(other[0]["result"], "ok")
-        self.assertEqual(other[1]["result"], "fail")
+        self.assertTrue(all("step 2" in r["detail"] for r in mine[2:]) and reader.calls == [])
+        self.assertEqual([r["result"] for r in res if r["tag"] == "v1.2.4"][:2], ["ok", "fail"])
     def test_cut_step_rules(self):
-        self.assertEqual(rx.cut_ok(CUT, TAG)[0], "ok")
-        self.assertEqual(rx.cut_ok(dict(CUT, tag="v9.9.9"), TAG)[0], "fail")
-        self.assertEqual(rx.cut_ok(dict(CUT, published=True), TAG)[0], "fail")
-        self.assertEqual(rx.cut_ok(dict(CUT, ubuntu="not run"), TAG)[0], "fail")
-        self.assertEqual(rx.cut_ok(None, TAG)[0], "not checked")
+        for c, want in ((CUT, "ok"), (dict(CUT, tag="v9.9.9"), "fail"), (dict(CUT, published=True), "fail"), (dict(CUT, ubuntu="not run"), "fail"), (None, "not checked")):
+            self.assertEqual(rx.cut_ok(c, TAG)[0], want)
 
 
 class Steps(unittest.TestCase):
@@ -120,30 +114,24 @@ class Steps(unittest.TestCase):
             res, _, _, assets = run_plan([PUB], reader=Reader(rel(*rows)))
             return [r for r in res if r["step"] == 3][0], res, assets
         r, res, assets = step3()
-        self.assertEqual((r["result"], r["detail"]), ("ok", "no release yet"))
-        self.assertEqual(assets.calls, [])
-        r, res, assets = step3({"tag_name": "v0.0.1"})
-        self.assertEqual(r["detail"], "no release yet")
+        self.assertEqual((r["result"], r["detail"], assets.calls), ("ok", "no release yet", []))
+        self.assertEqual(step3({"tag_name": "v0.0.1"})[0]["detail"], "no release yet")
         r, res, assets = step3({"tag_name": TAG, "draft": True})
-        self.assertEqual(r["result"], "ok")
-        self.assertEqual(assets.calls, [TAG])
+        self.assertEqual((r["result"], assets.calls), ("ok", [TAG]))
         r, res, assets = step3({"tag_name": TAG, "draft": False})
-        self.assertEqual((r["result"], r["detail"]), ("fail", "already published"))
-        self.assertEqual([x["result"] for x in res[3:]], ["skipped"] * 3)
+        self.assertEqual((r["result"], r["detail"], [x["result"] for x in res[3:]]), ("fail", "already published", ["skipped"] * 3))
         r, res, assets = step3({"tag_name": TAG, "draft": True}, {"tag_name": TAG, "draft": False})
         self.assertEqual(r["result"], "not checked")
     def test_macos_needs_a_filing_and_never_blocks_and_the_alert_is_only_printed(self):
         cut = dict(CUT, macos="fail")
         res, _, _, _ = run_plan([PUB], cut=cut)
         r5 = [r for r in res if r["step"] == 5][0]
-        self.assertEqual((r5["result"], r5["detail"]), ("fail", "macos fail but no filing line"))
-        self.assertEqual(res[5]["result"], "skipped")
+        self.assertEqual((r5["result"], r5["detail"], res[5]["result"]), ("fail", "macos fail but no filing line", "skipped"))
         filing = {"kind": "filing", "tag": TAG, "macos": "fail", "board_release": "Tech Debt - Priority", "release": "none"}
         res, _, _, _ = run_plan([PUB, filing], cut=cut)
         r5 = [r for r in res if r["step"] == 5][0]
-        self.assertEqual(r5["result"], "ok")
+        self.assertEqual((r5["result"], res[5]["result"]), ("ok", "held"))
         self.assertIn("Tech Debt - Priority", r5["detail"])
-        self.assertEqual(res[5]["result"], "held")
         self.assertEqual(rx.alert_line({"kind": "alert", "reason": "cut_failed", "text": "a\nb\x07" + "z" * 400}), "release-exec alert cut_failed: a b " + "z" * (300 - 4))
         with tempfile.TemporaryDirectory() as d:
             open(os.path.join(d, "release-send.jsonl"), "w").write(lines({"kind": "alert", "reason": "cut_missed", "text": "late", "to": "r"}))
@@ -270,17 +258,15 @@ class Hostile(unittest.TestCase):
             f.truncate(64 * 1024 * 1024 + 1)
         self.assertIn("larger than", self.one(cut=None))
         self.assertIn("not UTF-8", self.one(raw=b"\xff\xfe\n", cut=None))
-        self.assertIn("NaN", self.one(raw=b'{"kind": "publish", "tag": "v1.0.0", "x": NaN}\n', cut=None))
-        self.assertIn("Infinity", self.one(raw=b'{"kind": "publish", "tag": "v1.0.0", "x": -Infinity}\n', cut=None))
-        self.assertIn("deeply nested", self.one(raw=b"[" * 200000 + b"\n", cut=None))
+        for raw, word in ((b'{"kind": "publish", "tag": "v1.0.0", "x": NaN}\n', "NaN"), (b'{"x": -Infinity}\n', "Infinity"), (b"[" * 200000 + b"\n", "deeply nested"), (b"[" * 70 + b"]" * 70 + b"\n", "deeply nested")):
+            self.assertIn(word, self.one(raw=raw, cut=None))
         open(send, "w").write(lines(PUB))
         cutp = os.path.join(self.d, "cut.json")
         self.assertIn("cut.json missing", self.one(cut=None))
         os.mkdir(cutp)
         self.assertTrue(self.one(cut=None).startswith("NOT CHECKED: cut.json "))
         os.rmdir(cutp)
-        for raw, word in ((b"\xff", "not UTF-8"), (b'{"tag": NaN}', "NaN"), (b"[" * 200000, "deeply nested"), (b"[1]", "not a json object"), (b"{" , "not json"),
-                          (b'{"tag": "v1.2.3"}\n' * 10000, "not json")):
+        for raw, word in ((b"\xff", "not UTF-8"), (b'{"tag": NaN}', "NaN"), (b"[" * 200000, "deeply nested"), (b"[" * 70 + b"]" * 70, "deeply nested"), (b"[1]", "not a json object"), (b"{", "not json"), (b'{"tag": "v1.2.3"}\n' * 10000, "not json")):
             open(cutp, "wb").write(raw)
             self.assertIn(word, self.one(cut=None))
         with open(cutp, "wb") as f:
@@ -318,11 +304,10 @@ class Wiring(unittest.TestCase):
     def test_jobs_key_wrapper_and_store_line(self):
         self.assertEqual(heartbeat.JOBS["release_exec"], dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 25"))
         tail = open(os.path.join(ROOT, "tools", "release_exec.py")).read().split('if __name__ == "__main__":')[-1]
-        self.assertIn('sys.exit(heartbeat.run("release_exec", main, os.environ.get("BIFROST_HEARTBEATS")))', tail)
-        self.assertIn("from bifrost import heartbeat", tail)
+        self.assertTrue('sys.exit(heartbeat.run("release_exec", main, os.environ.get("BIFROST_HEARTBEATS")))' in tail and "from bifrost import heartbeat" in tail)
         doc = open(os.path.join(ROOT, "docs", "row-state-stores.md")).read()
-        self.assertEqual(len([ln for ln in doc.splitlines() if "release-exec-log.jsonl" in ln]), 1)
-        self.assertIn("not row state", [ln for ln in doc.splitlines() if "release-exec-log.jsonl" in ln][0])
+        store = [ln for ln in doc.splitlines() if "release-exec-log.jsonl" in ln]
+        self.assertTrue(len(store) == 1 and "not row state" in store[0])
     def test_sources_hold_no_key_env_or_shell(self):
         for rel_path in ("engine/bifrost/release_exec.py", "tools/release_exec.py"):
             src = open(os.path.join(ROOT, rel_path)).read()
@@ -335,8 +320,23 @@ class Wiring(unittest.TestCase):
         doc = open(os.path.join(ROOT, "docs", "release-exec-install.md")).read()
         for part in ("## What one run does", "## The six steps", "## Which step stays by hand", "## State folder", "## Install", "## Exit codes", "## NOT CHECKED"):
             self.assertIn(part, doc)
-        for name in ("request", "cut", "release", "assets", "macos", "publish"):
-            self.assertIn("`%s`" % name, doc)
+        self.assertTrue(all("`%s`" % n in doc for n in ("request", "cut", "release", "assets", "macos", "publish")))
+
+
+class Review820(unittest.TestCase):
+    def test_incomplete_list_not_checked_and_tag_length_capped(self):
+        for answer in (rel({"tag_name": TAG, "draft": True}, complete=False), {"releases": [], "count": 0}):
+            res, _, _, assets = run_plan([PUB], reader=Reader(answer))
+            self.assertEqual([r for r in res if r["step"] == 3][0]["result"], "not checked")
+            self.assertEqual(assets.calls, [])
+        self.assertEqual([rx.valid_tag("v1.2." + "9" * n) for n in (59, 60)], [True, False])
+    def test_a_lone_surrogate_prints_and_never_raises(self):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "release-send.jsonl"), "w").write(json.dumps({"kind": "alert", "reason": "r\ud800", "text": "t\udc00x"}) + "\n")
+            got = []
+            release_exec.main(["--state-dir", d], reader=Reader(rel()), assets=Assets(), out=got.append)
+        self.assertTrue(any("alert" in ln for ln in got), got)
+        [ln.encode("utf-8") for ln in got]
 
 
 if __name__ == "__main__":

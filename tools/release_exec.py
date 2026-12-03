@@ -1,14 +1,6 @@
 #!/usr/bin/env python3
-"""release_exec: the dry consumer of STATE/release-send.jsonl (G11, row NEW-N10a). It plans the release steps of each publish request and does only READ steps.
-
-    python3 tools/release_exec.py --state-dir DIR [--repo-dir DIR]
-    python3 tools/release_exec.py --print-cron --state-dir DIR [--repo-dir DIR] [--python PATH] [--logs-dir DIR]
-
-    ... [--apply --requester ID] [--delete-draft TAG]   (row NEW-N10b; live only when DIR/release-exec.apply exists and no kill switch: DIR/release-exec.off or BIFROST_RELEASE_EXEC_OFF=1)
-
-Dry unless live (see above). Live adds the write steps tag and draft per tag, each behind DIR/release-exec.<tag>.go; the publish step is always REFUSED (no publish op). Reads DIR/release-send.jsonl and DIR/cut.json; step 3 is one Dum-E READ `release.list`, step 4 one check_release_assets.py --draft TAG; the publish step is printed as held (row NEW-N10b).
-One line per step, one json line per step that ran in DIR/release-exec-log.jsonl, a last line `release-exec run ... mode=dry`.
-Exit 0 = every step ok or held (also a held lock or no send file), 1 = REFUSED, 2 = any fail or NOT CHECKED. The tower python, crontab and timezone are NOT CHECKED."""
+"""release_exec: the dry consumer of STATE/release-send.jsonl (G11, row NEW-N10a); plans the release steps of each publish request, READ steps only.
+Usage, files, exit codes and what is NOT CHECKED: docs/release-exec-install.md. Row NEW-N10b: `--apply --requester ID` and `--delete-draft TAG` write only when DIR/release-exec.apply exists and no kill switch is set (DIR/release-exec.off or BIFROST_RELEASE_EXEC_OFF=1); each write needs DIR/release-exec.<tag>.go; the publish step is always REFUSED."""
 import argparse
 import fcntl
 import json
@@ -172,6 +164,10 @@ def cron_lines(a):
 
 
 def main(argv=None, reader=None, assets=None, out=print, now=None, writer=None):
+    raw_out = out
+
+    def out(line):      # a lone surrogate prints as \\udXXX, never raises
+        raw_out(line.encode("utf-8", "backslashreplace").decode("utf-8"))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--repo-dir", default=os.path.dirname(HERE))
