@@ -55,7 +55,10 @@ def row_stage(row):
     """(engine stage, provisional, reason): reason is None when the stage is known, else why it is not checked. A missing row is (None, False, reason)."""
     if not isinstance(row, dict):
         return None, False, "not checked: no row in the KV"
-    s, prov = kv_ledger.engine_view(row)
+    try:
+        s, prov = kv_ledger.engine_view(row)
+    except kv_ledger.NotChecked as e:      # row 1878 step 6b: an old-numbering row or a stage 7/8 is refused by engine_view
+        return None, False, "not checked: %s" % e
     if s is None:
         return None, False, "not checked: KV stage %r with sub_state %r is not in the stage rules" % (row.get("stage"), row.get("sub_state"))      # also a stage outside 0..8
     return s, prov, None

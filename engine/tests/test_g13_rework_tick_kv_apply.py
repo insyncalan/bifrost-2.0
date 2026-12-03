@@ -18,7 +18,7 @@ import rework_tick as rt  # noqa: E402
 H, OLD = "a" * 40, "b" * 40
 GOOD = {"honesty": H, "named_tests": H, "affected_tests": H}
 BAD = {"honesty": None, "named_tests": H, "affected_tests": H}
-OLD_NUM = {"stage": 5, "sub_state": "rework"}
+OLD_NUM = {"stage": 4, "sub_state": "rework", "stage_numbering": 2}
 NEW_NUM = {"stage": 4, "sub_state": "rework", "stage_numbering": 2}
 
 
@@ -97,7 +97,7 @@ class Kv(unittest.TestCase):
         rc, out, err = self.apply(kv)
         self.assertEqual(rc, 0, out + err)
         self.assertEqual([(c["ticket"], c["step"], c["apply"], c["sub_state"]) for c in kv.calls], [("1", "4", True, "ready_to_merge"), ("2", "4", True, "ready_to_merge")])
-        self.assertEqual((kv.r["1"]["stage"], kv.r["1"]["sub_state"]), (6, "ready_to_merge"))
+        self.assertEqual((kv.r["1"]["stage"], kv.r["1"]["sub_state"]), (4, "ready_to_merge"))
         self.assertEqual((kv.r["2"]["stage"], kv.r["2"]["sub_state"]), (4, "ready_to_merge"))
         rc, out, err = self.apply(kv)                                  # the rows are at engine 4 now: nothing to take
         self.assertEqual((rc, len(kv.calls)), (0, 2))
@@ -159,7 +159,7 @@ class Kv(unittest.TestCase):
     def test_a_move_that_is_not_applied_queues_nothing(self):
         self.write_prs({"1": facts()})
         kv = FakeKV({"1": dict(OLD_NUM)})
-        kv.move = lambda ticket, step, cmd, reason, **k: dict(ticket=ticket, frm=5, to=6, sub="ready_to_merge", applied=False, rev=None)   # the row is already at the target: nothing was written
+        kv.move = lambda ticket, step, cmd, reason, **k: dict(ticket=ticket, frm=4, to=4, sub="ready_to_merge", applied=False, rev=None)   # the row is already at the target: nothing was written
         rc, out, err = self.apply(kv)
         rep = json.loads(out)
         self.assertEqual((rc, self.outbox(), rep["queue"]), (2, [], []))

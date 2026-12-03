@@ -116,11 +116,25 @@ def donecheck_approve(row, head, ck, pr, alt=None, newer=None, release=None):
     bad = [n for n in ("Tests passed", "Scan") if st(n) != "success"]
     if bad: return False, "done-check marker present but %s not success on PR %s (%s)" % (" and ".join(bad), pr, ", ".join("%s=%s" % (n, st(n)) for n in bad))
     return True, who   # 26-11: on success the second value is the signer's name
+def stage_numbering_of(row):
+    """1-12 (row 1878): the stage numbering a KV row is read by: 1 = the OLD numbers (field `stage_numbering` absent or 1: 7 Merged, 8 Released), 2 = the NEW numbers (stage = engine stage: 5 Merged, 6 Released), None = not checked (not a dict, or any other value). Same rule as kv_ledger.numbering_of in the engine."""
+    if not isinstance(row, dict): return None
+    if "stage_numbering" not in row: return 1
+    n = row["stage_numbering"]
+    return n if isinstance(n, int) and not isinstance(n, bool) and n in (1, 2) else None
+def merge_gate(old, nd):
+    """1-12 (row 1878): does the stage 7 gate apply to this write? 'yes' = the NEW row ends at engine stage Merged or Released (numbering 1: stage 7 or 8; numbering 2: stage 5 or 6) and the OLD row is below it (numbering 1: stage < 7; numbering 2: stage < 5); 'no' = not a move into Merged/Released, or the old row is already there; 'unknown' = a numbering that is not 1 or 2 on a row that could end at Merged or Released (refused, not checked). Numbering 1 on both rows decides exactly as before."""
+    if not (isinstance(old, dict) and isinstance(old.get("stage"), int)): return "no"
+    on, nn, ns = stage_numbering_of(old), stage_numbering_of(nd), nd.get("stage")
+    if not (ns in (7, 8) if nn == 1 else ns in (5, 6) if nn == 2 else ns in (5, 6, 7, 8)): return "no"
+    if nn is None or on is None: return "unknown"
+    return ("yes" if old["stage"] < 7 else "no") if on == 1 else ("yes" if old["stage"] < 5 else "no" if old["stage"] <= 6 else "unknown")
 def stage7_check(old, nd, ks=None, by="?", now=None, wo=None, commits=None):
     """23-11 (Alan: "if they are not 100% ready they should never move from stage 6 to 7.. never."): a move from below 7 into 7 or 8 needs the evidence record.
     Returns (None, None) when the gate does not apply, else (record or None, [missing items]). PR path: the row has a PR that is merged AND the PR's Tests (run 'Tests passed' in gh_state.checks, for the head sha) is success AND a read APPROVE exists on that head (Keeper reads; the latest verdict for that head is APPROVE) AND the merge commit sha is recorded (gh_state.merge_sha or Keeper closed_prs). No-PR path: an explicit disposition not-planned|duplicate|superseded with a reason, never 'merged'. Cancelled/null/pending Tests = 'not checked' = refused."""
-    if not (isinstance(old, dict) and isinstance(old.get("stage"), int) and old["stage"] < 7): return None, None
-    if nd.get("stage") not in (7, 8): return None, None
+    gate = merge_gate(old, nd)   # 1-12: by ENGINE stage and the rows' stage_numbering, not by the raw number
+    if gate == "no": return None, None
+    if gate == "unknown": return None, ["stage_numbering %r (old row) / %r (new row) is not 1 or 2: a move that could end at Merged or Released is not checked, so it is refused" % ((old or {}).get("stage_numbering"), nd.get("stage_numbering"))]
     g = dict(old.get("gh_state") or {}); g.update(nd.get("gh_state") or {}); pr = nd.get("pr") or old.get("pr") or g.get("pr")
     disp = nd.get("disposition") or old.get("disposition")
     if not pr:
@@ -221,6 +235,8 @@ async def write(b, key, new, *, by, cmd, mode="update", last=None, old=None, rea
     if not isinstance(by, str) or not by.strip() or by.strip().lower() in ("unknown", "none", "-"): raise DirectWriteRefused("writer id (by) is required for a ledger write (row %s, cmd %s)" % (key, cmd))
     key = str(key); rb = raw(b); data = new if isinstance(new, (bytes, bytearray)) else json.dumps(new).encode()
     nd = new if isinstance(new, dict) else json.loads(data)
+    if key.isdigit() and "stage" in nd and not (type(nd.get("stage_numbering")) is int and nd.get("stage_numbering") == 2 and type(nd.get("stage")) is int and 0 <= nd["stage"] <= 6):   # 2-12 (row 1878 step 6, AP8): an ITEMS row is written ONLY with stage_numbering 2 and a stage 0..6 (the engine stages); the old numbers (7 Merged, 8 Released, rows without the marker) are refused. A key with no stage (issue body, history) is not an ITEMS row
+        raise DirectWriteRefused("row %s: the write is refused: stage %r with stage_numbering %r is not the engine numbering (stage_numbering 2, stage 0..6); the old numbers are refused (row 1878 AP8)" % (key, nd.get("stage"), nd.get("stage_numbering")))
     if isinstance(b, GuardedKV) and key.isdigit() and isinstance(nd.get("stage"), int) and nd.get("stage") >= 1:   # Stage 0 -> anything from 1 up (7/8 only with a closed issue + disposition) needs a posted lead REVIEW APPROVE that matches the current ticket (Bifrost gate, Wanda 22-11; widened 23-11)
         if old is None:
             try: old = json.loads((await rb.get(key)).value)

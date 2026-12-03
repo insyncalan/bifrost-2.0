@@ -132,7 +132,7 @@ class Runner(unittest.TestCase):
         rc, out = self.run_it(["--status-field", str(FIELD)])
         self.assertEqual((rc, self.client.calls), (0, []))
         self.assertIn("board sweep dry-run orders=1 sent=0", out)
-        self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+        self.assertEqual(self.kv.bucket.row("7")["stage"], 5)
         rc, out = self.run_it()      # (a) no --send and no --status-field: not refused, exit 0
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.client.calls, [])
@@ -148,13 +148,13 @@ class Runner(unittest.TestCase):
         self.kv.bucket.d["7"] = (json.dumps(row).encode(), self.kv.bucket.rev)
 
     def test_a_row_sent_back_after_its_merge_is_not_written_merged_again(self):
-        for stage, sub in ((6, "rework"), (2, None)):      # rework in Ready to Merge (engine 4: the table takes it to 5), and plain stage 2 (engine 2)
+        for stage, sub in ((4, "rework"), (2, None)):      # rework in Ready to Merge (engine 4: the table takes it to 5), and plain stage 2 (engine 2)
             with self.subTest(stage=stage):
                 self.kv = fk.kvl({"7": krow(pr=11)})      # stage 4 row
                 self.again()
                 rc, out = self.run_it()      # the MERGED event is recorded
                 self.assertIn("written=1", out)
-                self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+                self.assertEqual(self.kv.bucket.row("7")["stage"], 5)
                 self.send_back(stage, sub)      # rework by hand
                 before = self.kv.bucket.row("7")
                 rc, out = self.run_it(fetch=Fake([], per_page=30))      # the next hour: the feed has nothing new
@@ -168,7 +168,7 @@ class Runner(unittest.TestCase):
     def test_a_hand_merge_event_for_a_row_merged_without_a_merge_sha_is_dropped_and_not_written_after_a_send_back(self):
         base = {"source": "github", "actor": "m", "time": "2026-12-01T10:00:00+00:00", "result": "pass", "outside_pipeline": True}
         hand = dict(base, event_id="h1", name="MERGED", ticket="7", pr=11, evidence=SHA8, source_id="a", head_sha="%040x" % 7)
-        self.kv = fk.kvl({"7": krow(stage=7, sub=None, pr=11)})      # merged (KV 7), no gh_state.merge_sha
+        self.kv = fk.kvl({"7": krow(stage=5, sub=None, pr=11)})      # merged (KV 5), no gh_state.merge_sha
         self.put("merge-events.json", [hand])
         rc, out = self.run_it(fetch=Fake([], per_page=30))
         self.assertIn("written=0", out)
@@ -187,7 +187,7 @@ class Runner(unittest.TestCase):
         self.put("merge-events.json", [hand])
         rc, out = self.run_it(fetch=Fake([], per_page=30))
         self.assertIn("written=1", out)
-        self.assertEqual((self.kv.bucket.row("7")["stage"], self.pending()), (7, []))
+        self.assertEqual((self.kv.bucket.row("7")["stage"], self.pending()), (5, []))
         self.send_back(2, None)
         before = self.kv.bucket.row("7")
         self.assertEqual(before["merge_event"]["pr"], 11)
@@ -238,7 +238,7 @@ class Runner(unittest.TestCase):
         self.assertEqual((rc, self.client.calls), (2, []))
         self.assertIn("NOT CHECKED: board items file is 91 min old (max 90): sweep skipped, merges still recorded", out)
         self.assertIn("written=1", out)
-        self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+        self.assertEqual(self.kv.bucket.row("7")["stage"], 5)
         self.assertNotIn("board sweep", out)
         self.kv = fk.kvl({"7": krow(pr=11)})
         self.again()
@@ -277,7 +277,7 @@ class Runner(unittest.TestCase):
         self.assertIn("REFUSED: sweep not sent", out)
         self.assertNotIn("board sweep dry-run", out)
         self.assertIn("written=1", out)
-        self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+        self.assertEqual(self.kv.bucket.row("7")["stage"], 5)
         self.assertEqual(len(self.fetch.calls) > 0, True)      # it did poll
 
     def test_a_send_with_an_empty_or_missing_options_file_records_merges_and_skips_the_sweep(self):
@@ -292,7 +292,7 @@ class Runner(unittest.TestCase):
             self.assertEqual((rc, self.client.calls), (2, []), out)
             self.assertIn("REFUSED: sweep not sent", out)
             self.assertIn("written=1", out)
-            self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+            self.assertEqual(self.kv.bucket.row("7")["stage"], 5)
 
     def test_bad_usage_is_still_refused_before_anything(self):
         gone = os.path.join(self.sd, "nope")
@@ -316,7 +316,7 @@ class Runner(unittest.TestCase):
         self.assertIn("NOT CHECKED: poll crashed (RuntimeError)", out)
         self.assertEqual(self.pending(), [])      # recorded, so dropped
         self.assertIn("written=1", out)
-        self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+        self.assertEqual(self.kv.bucket.row("7")["stage"], 5)
 
     def test_an_empty_first_poll_writes_nothing_and_says_so(self):
         rev = self.kv.bucket.rev
@@ -342,7 +342,7 @@ class Runner(unittest.TestCase):
         rc, out = self.run_it()
         self.assertEqual(rc, 2)
         self.assertIn("NOT CHECKED: board items not read, sweep skipped", out)
-        self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+        self.assertEqual(self.kv.bucket.row("7")["stage"], 5)
         self.assertNotIn("board sweep", out)
         self.put("items.json", {"not": "a list"})
         rc, out = self.run_it()
@@ -359,7 +359,7 @@ class Runner(unittest.TestCase):
         self.assertIn("NOT CHECKED: poll not_checked", out)
         self.assertIn("poll=not_checked", out)
         self.assertIn("written=1", out)
-        self.assertEqual(self.kv.bucket.row("7")["stage"], 7)
+        self.assertEqual(self.kv.bucket.row("7")["stage"], 5)
 
     def test_a_held_lock_does_nothing(self):
         f = open(os.path.join(self.sd, "merge-tick.lock"), "a")

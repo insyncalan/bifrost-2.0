@@ -100,7 +100,7 @@ class Gaps(unittest.TestCase):
         for mark in ({}, {"stage_numbering": 1}, {"stage_numbering": 2}):
             f = Fx()
             ev = {"ticket": "1", "owner": "b", "prev": dict({"stage": 1}, **mark), "row": dict({"stage": 2}, **mark)}
-            self.assertEqual(ss.sweep([ev], **_kw(f))["starts"], 1, mark)
+            self.assertEqual(ss.sweep([ev], **_kw(f))["starts"], 1 if mark.get("stage_numbering") == 2 else 0, mark)      # the old numbers are refused (row 1878 step 6b): no start
             f = Fx()
             same = {"ticket": "1", "owner": "b", "prev": dict({"stage": 2}, **mark), "row": dict({"stage": 2}, **mark)}
             self.assertEqual(ss.sweep([same], **_kw(f))["starts"], 0, mark)

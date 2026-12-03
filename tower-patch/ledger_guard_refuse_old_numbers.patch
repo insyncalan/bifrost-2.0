@@ -1,0 +1,11 @@
+--- a/ledger_guard.py
++++ b/ledger_guard.py
+@@ -221,6 +221,8 @@
+     if not isinstance(by, str) or not by.strip() or by.strip().lower() in ("unknown", "none", "-"): raise DirectWriteRefused("writer id (by) is required for a ledger write (row %s, cmd %s)" % (key, cmd))
+     key = str(key); rb = raw(b); data = new if isinstance(new, (bytes, bytearray)) else json.dumps(new).encode()
+     nd = new if isinstance(new, dict) else json.loads(data)
++    if key.isdigit() and "stage" in nd and not (type(nd.get("stage_numbering")) is int and nd.get("stage_numbering") == 2 and type(nd.get("stage")) is int and 0 <= nd["stage"] <= 6):   # 2-12 (row 1878 step 6, AP8): an ITEMS row is written ONLY with stage_numbering 2 and a stage 0..6 (the engine stages); the old numbers (7 Merged, 8 Released, rows without the marker) are refused. A key with no stage (issue body, history) is not an ITEMS row
++        raise DirectWriteRefused("row %s: the write is refused: stage %r with stage_numbering %r is not the engine numbering (stage_numbering 2, stage 0..6); the old numbers are refused (row 1878 AP8)" % (key, nd.get("stage"), nd.get("stage_numbering")))
+     if isinstance(b, GuardedKV) and key.isdigit() and isinstance(nd.get("stage"), int) and nd.get("stage") >= 1:   # Stage 0 -> anything from 1 up (7/8 only with a closed issue + disposition) needs a posted lead REVIEW APPROVE that matches the current ticket (Bifrost gate, Wanda 22-11; widened 23-11)
+         if old is None:
+             try: old = json.loads((await rb.get(key)).value)

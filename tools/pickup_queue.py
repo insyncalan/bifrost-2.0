@@ -95,7 +95,10 @@ def ready_tickets(rows):
     for t, r in rows.items():
         if not (isinstance(t, str) and t.isascii() and t.isdigit() and isinstance(r, dict)):
             continue
-        if kv_ledger.engine_view(r)[0] != READY_STAGE:
+        try:
+            if kv_ledger.engine_view(r)[0] != READY_STAGE:
+                continue
+        except kv_ledger.NotChecked:      # row 1878 step 6b: an old-numbering row is refused by engine_view: never ready
             continue
         ready.append(t)
         if kv_pickup_plan.stop_state(r) == "ok":
