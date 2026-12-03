@@ -135,7 +135,7 @@ def notify(con, flag, now, sender, deadline=None, key=None):
     return {"status": "failed", "escalated": done, "escalation_failed": bad}
 
 
-_SHA_TAIL = re.compile(r" Original body kept \(sha [0-9a-f]{8}\)\.$")
+_SHA_TAIL = re.compile(r" Original body kept \(sha [0-9a-f]{8}\)\.\Z")
 
 
 def escalate_ready_fix(con, ticket, text, now, sender, key=None):
