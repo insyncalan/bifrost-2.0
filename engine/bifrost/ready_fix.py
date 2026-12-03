@@ -22,13 +22,14 @@ import hashlib
 import re
 
 from . import ready, ready_fixer
+from .safe_line import Capped
 
 STATES = ("untouched", "fixed", "restamped", "escalated", "not_checked", "refused")
 STAGES = (0, 1)
 STAMPS = ("current", "stale", "none")
 PROTECTED = re.compile(r"^(?:\|\s*)?(?:AP\d+|DoD-?\d+)\b")
-NUMBERED = re.compile(r"^\d+[.)]\s+(.*\S)\s*$")
-TEST_TAIL = re.compile(r"\s*\|\s*test\s*:.*$", re.I)
+NUMBERED = Capped(r"^\d+[.)]\s+(.*\S)\s*$")
+TEST_TAIL = Capped(r"\s*\|\s*test\s*:.*$", re.I)
 
 
 class StaleBody(RuntimeError):

@@ -160,20 +160,20 @@ class Ap6ReadGate(unittest.TestCase):
     def test_ap6_read_record_refuses_unicode_digits(self):
         for n in UNI:
             self.assertIsNone(read_record.parse_read_line("READ %s %s CHANGES" % (n, SHA)), n)
-            self.assertIsNone(read_record.parse_read_line("READ %s %s APPROVE (Hawkeye, x)" % (n, SHA)), n)
+            self.assertIsNone(read_record.parse_read_line("READ %s %s APPROVE (reader-a, x)" % (n, SHA)), n)
             self.assertIsNone(read_record.tolerant_changes("READ %s CHANGES: x" % n), n)
-            self.assertIsNone(read_record.parse_byeye_line("BYEYE %s %s OK (Hawkeye, widths 1400 900)" % (n, SHA)), n)
-            self.assertIsNone(live_gates.parse_retraction("READ %s %s RETRACTED (Hawkeye)" % (n, SHA)), n)
+            self.assertIsNone(read_record.parse_byeye_line("BYEYE %s %s OK (reader-a, widths 1400 900)" % (n, SHA)), n)
+            self.assertIsNone(live_gates.parse_retraction("READ %s %s RETRACTED (reader-a)" % (n, SHA)), n)
 
     def test_ap6_read_record_ascii_still_passes(self):
         for n in ("7", "123"):
-            self.assertEqual(read_record.parse_read_line("READ %s %s CHANGES (Hawkeye, x)" % (n, SHA)),
-                             dict(pr=n, sha8=SHA, verdict="CHANGES", by="Hawkeye"))
+            self.assertEqual(read_record.parse_read_line("READ %s %s CHANGES (reader-a, x)" % (n, SHA)),
+                             dict(pr=n, sha8=SHA, verdict="CHANGES", by="reader-a"))
             self.assertEqual(read_record.tolerant_changes("READ %s CHANGES: x" % n), (n, None, None))
-            self.assertEqual(read_record.parse_byeye_line("BYEYE %s %s OK (Hawkeye, widths 1400 900)" % (n, SHA)),
-                             {"pr": n, "sha8": SHA, "by": "Hawkeye"})
-            self.assertEqual(live_gates.parse_retraction("READ %s %s RETRACTED (Hawkeye)" % (n, SHA)),
-                             dict(pr=n, sha8=SHA, by="Hawkeye"))
+            self.assertEqual(read_record.parse_byeye_line("BYEYE %s %s OK (reader-a, widths 1400 900)" % (n, SHA)),
+                             {"pr": n, "sha8": SHA, "by": "reader-a"})
+            self.assertEqual(live_gates.parse_retraction("READ %s %s RETRACTED (reader-a)" % (n, SHA)),
+                             dict(pr=n, sha8=SHA, by="reader-a"))
 
     def test_ap6_read_record_differential_ascii(self):
         rng = random.Random(6)

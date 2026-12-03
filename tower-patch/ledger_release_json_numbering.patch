@@ -1,0 +1,22 @@
+Row 2076 (V6): NAMES and nm() of ledger.py by the row's stage_numbering (NAMES_BY, nm_for(row, s)); NAMES and nm() stay the old numbering. Layered AFTER ledger_release_json.patch. Install on the tower is the tower lead's step. By hand: patch ledger.py < this file.
+--- a/ledger.py
++++ b/ledger.py
+@@ -13,9 +13,16 @@
+ Needs nats-py and ~/wo/nats.cred (user:password). Never raises into callers: set/get exit non-zero with one line."""
+ import asyncio, json, os, re, sys, time
+ import ledger_guard
+-URL = os.environ.get("NATS_URL", "nats://100.65.54.105:4222"); NAMES = ["Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"]
++URL = os.environ.get("NATS_URL", "nats://100.65.54.105:4222"); NAMES_BY = {1: ["Ticket review", "Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"], 2: ["Ticket review", "Not started", "Building", "QA", "Ready to Merge/Rework", "Merged", "Released"]}   # row 2076: stage names by stage_numbering, list index = stage (1 = old numbers: 7 Merged, 8 Released; 2 = new: 5 Merged, 6 Released)
++NAMES = NAMES_BY[1][1:]   # old readers: 1-based list of the old numbering, as before
+ STAGE0 = "Ticket review"   # stage 0 (22-11): below Not started; NAMES stays 1-based (NAMES[stage-1]) for old readers, use nm(stage) for any stage 0..8
+-def nm(s): return STAGE0 if s == 0 else NAMES[s - 1]
++def nm(s): return STAGE0 if s == 0 else NAMES[s - 1]   # old numbering only; for a row use nm_for(row, s)
++def nm_for(row, s):
++    """Row 2076: name of stage s on a ledger row by its stage_numbering (absent or 1 = old numbers, 2 = new numbers). None = NOT CHECKED: not a dict, any other numbering, or a stage outside that numbering (7 and 8 on a numbering-2 row); never a wrong name."""
++    if not isinstance(row, dict) or isinstance(s, bool) or not isinstance(s, int): return None
++    n = row.get("stage_numbering", 1)
++    names = NAMES_BY.get(n) if isinstance(n, int) and not isinstance(n, bool) else None
++    return names[s] if names and 0 <= s < len(names) else None
+ H = os.path.expanduser("~"); REL = H + "/wo/web/data/release.json"; REL_MAX_AGE = 1800   # 02-12 row 1939 (Romanoff): release.json older than 30 min is not read
+ def read_release(path, now, max_age_s=REL_MAX_AGE):
+     """-> (release.json parsed, None) or (None, one NOT CHECKED line): missing, not JSON, rels not an object, no at, or older than max_age_s."""
