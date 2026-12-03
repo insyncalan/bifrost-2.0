@@ -1,10 +1,10 @@
 """Row 1938 AP1-AP6: the tower stage 7 gate and the READ lines of work-order messages (wo_reads, WORX, stage7_check).
-Base = tower-patch/fixtures/ledger_guard.live-01-12-41a07ef8.py + the patches already on main (read_record_and_numbering, wo_reads_1893), the order of tower-patch/test_g11_followups_1893.py. AP1-AP5 run on that base without the new patch (red); AP6 needs tower-patch/ledger_guard_wo_reads.patch.
+Base = tower-patch/fixtures/ledger_guard.live-03-12-3c76e6df.py (the live tower file of 03-12, sha256 3c76e6df..., read_record_and_numbering and stage_events already in it, wo_reads_1893 NOT in it), NO patch applied before the new one. AP1-AP5 run on that bare file without the new patch (red); AP6 needs tower-patch/ledger_guard_wo_reads.patch (patch -p1 on the fixture).
 Temp folder, made-up message log, the real wo_reads and stage7_check: no NATS, no GitHub, nothing written to the tower."""
 import hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-TP = os.path.join(ROOT, "tower-patch"); FIX = os.path.join(TP, "fixtures", "ledger_guard.live-01-12-41a07ef8.py")
-BASE = [os.path.join(TP, n) for n in ("ledger_guard_read_record_and_numbering.patch", "ledger_guard_wo_reads_1893.patch")]
+TP = os.path.join(ROOT, "tower-patch"); FIX = os.path.join(TP, "fixtures", "ledger_guard.live-03-12-3c76e6df.py")
+FIX_SHA = "3c76e6df16300234b5e76b2889cae48486a51cfa949dca1e72aeaf96ba6a106b"
 NEW = os.path.join(TP, "ledger_guard_wo_reads.patch")
 HEAD = "a" * 40; H8 = "a" * 8
 READERS = ("cap", "banner", "stark", "parker", "hawkeye", "lang", "romanoff")
@@ -13,8 +13,9 @@ def row(owner="Owner-x", author="Author-y"):
     if author: g["pr_author"] = author
     return dict(row=1, stage=6, pr=7, owner=owner, gh_state=g)
 def build(tmp, new=False):
+    assert hashlib.sha256(open(FIX, "rb").read()).hexdigest() == FIX_SHA, "fixture changed"
     f = os.path.join(tmp, "ledger_guard.py"); shutil.copy(FIX, f)
-    for p in BASE + ([NEW] if new else []): subprocess.run(["patch", "-p1", "-s"], cwd=tmp, stdin=open(p), check=True)
+    for p in ([NEW] if new else []): subprocess.run(["patch", "-p1", "-s"], cwd=tmp, stdin=open(p), check=True)
     return f
 class Base(unittest.TestCase):
     @classmethod
@@ -49,8 +50,9 @@ class Gate(Base):
         self.assertEqual(self.gate((5, "stark", "READ 7 %s APPROVE x" % H8), owner="cap", author=None), [], "no pr_author: only the owner is excluded")
     def test_any_changes_blocks(self):
         for who in ("some-script", "cap", "stark"):
-            miss = self.gate((100, "hawkeye", "READ 7 %s APPROVE ok" % H8), (101, who, "READ 7 %s CHANGES x" % H8), owner="cap", author="stark")
-            self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss, who)
+            with self.subTest(sender=who):
+                miss = self.gate((100, "hawkeye", "READ 7 %s APPROVE ok" % H8), (101, who, "READ 7 %s CHANGES x" % H8), owner="cap", author="stark")
+                self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss, who)
 class Lines(Base):
     def test_an_approve_counts_only_after_allowed_tokens(self):
         r = "READ 7 %s APPROVE" % H8
