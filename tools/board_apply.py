@@ -123,7 +123,8 @@ def main(argv=None, client=None, clock=None, notifier=None):
     ap.add_argument("--status-field", type=int)
     ap.add_argument("--release-field", type=int)
     ap.add_argument("--team-field", type=int, help="the Team field id (NOT CHECKED, none hard-coded); without it a Team order is refused with its reason")
-    ap.add_argument("--options", help="JSON file {\"status\": {text: option id}, \"release\": {...}}")
+    ap.add_argument("--marker-field", type=int, help="the Board marker field id (NOT CHECKED, none hard-coded); without it a marker order is refused with its reason")
+    ap.add_argument("--options", help="JSON file {\"status\": {text: option id}, \"release\": {...}, \"marker\": {\"red\": id, \"clear\": id}}")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args(argv)
     rc = kv_ledger.refuse_cli(a.kv, a.db)
@@ -150,13 +151,16 @@ def main(argv=None, client=None, clock=None, notifier=None):
     field_ids = {"status": a.status_field, "release": a.release_field}
     if a.team_field is not None:
         field_ids["team"] = a.team_field
+    if a.marker_field is not None:
+        field_ids["marker"] = a.marker_field
     with tempfile.TemporaryDirectory() as d:
         path = a.db
         if not a.apply:
             path = os.path.join(d, "copy.db")
             shutil.copyfile(a.db, path)
         try:
-            con = db.migrate(db.connect(path))
+            con = db.connect(path)
+            con = con if db._is_notifier_file(con) else db.migrate(con)      # a file made only by notifier.open_outbox has the outbox and needs nothing else
             try:
                 out = board_writer.send_pending(con, int(now.timestamp()), client or live_client, item_ids(items),
                                                 field_ids, dry=not a.apply, options=options, notifier=notifier or stderr_notifier)
