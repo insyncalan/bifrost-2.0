@@ -11,7 +11,7 @@ import test_g11_digest_tick as base
 from test_g11_digest_tick import BAD_FACTS, DEADLINE, NOW, FakeLedger, Sender, digest_tick
 
 R1 = {"row": 5, "stage": 1, "stage_numbering": 2}
-LEAD = ["--lead", "Stark", "--have", "10"]
+LEAD, REAL_LEAD = ["--lead", "lead-a", "--have", "10"], __import__("bifrost.pickup_path", fromlist=["BUILD_LEADS"]).BUILD_LEADS[2]
 SEND = ["--send", "--deadline", DEADLINE]
 BUSY = "digest-tick busy: another run holds the lock, nothing done"
 STOPPED = "digest tick: stop file set, nothing sent"
@@ -70,7 +70,7 @@ class Hard(unittest.TestCase):
     def test_the_stop_file_does_not_stop_a_dry_run(self):
         open(os.path.join(self.state, "digest-tick.off"), "w").close()
         code, out, _ = self.run_tick(self.short_args(), Sender())
-        self.assertEqual((code, out), (0, "Stark: 7 of 10 in Build, short by 3 (the queue is empty)\n"))
+        self.assertEqual((code, out), (0, REAL_LEAD + ": 7 of 10 in Build, short by 3 (the queue is empty)\n"))
 
     def test_no_stop_file_and_a_send_goes_out(self):
         s = Sender()
@@ -103,7 +103,7 @@ class Hard(unittest.TestCase):
     # survivors of the mutation sweep
     def test_a_dry_run_with_a_deadline_prints_digest_dl(self):
         _, out, _ = self.run_tick(self.short_args() + ["--deadline", "DL"], Sender())
-        self.assertEqual(out, "Stark: 7 of 10 in Build, short by 3 (the queue is empty) digest DL\n")
+        self.assertEqual(out, REAL_LEAD + ": 7 of 10 in Build, short by 3 (the queue is empty) digest DL\n")
 
     def test_a_dry_run_with_a_not_checked_row_exits_2_and_sends_nothing(self):
         s = Sender()
@@ -140,8 +140,8 @@ class Hard(unittest.TestCase):
     def test_a_queue_only_dry_run_without_facts_runs_exit_0(self):
         q = os.path.join(self.d, "q.json")
         Path(q).write_text("[]")
-        code, out, err = self.run_tick(["--queue", q, "--lead", "Stark", "--have", "7"], Sender())
-        self.assertEqual((code, out, err), (0, "Stark: 7 of 10 in Build, short by 3 (the queue is empty)\n", ""))
+        code, out, err = self.run_tick(["--queue", q, "--lead", "lead-a", "--have", "7"], Sender())
+        self.assertEqual((code, out, err), (0, "lead-a: 7 of 10 in Build, short by 3 (the queue is empty)\n", ""))
 
     def test_a_lock_that_is_a_directory_prints_the_not_a_regular_file_text_exit_2(self):
         path = os.path.join(self.state, "digest-tick.lock")

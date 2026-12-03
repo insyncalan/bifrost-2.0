@@ -78,18 +78,18 @@ class Pins2(unittest.TestCase):
         with mock.patch.object(digest_tick.kv_ledger, "open_live", return_value=k) as op:
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = digest_tick.main(["--lead", "Stark", "--have", "7", "--state-dir", self.state])
+                code = digest_tick.main(["--lead", "lead-a", "--have", "7", "--state-dir", self.state])
         op.assert_called_once_with("digest-tick")
         self.assertEqual((code, k.closed), (0, True))
 
     def test_a_run_with_no_files_gives_the_lead_line_exit_0(self):
-        code, out, err = self.run_tick(["--lead", "Stark", "--have", "7"], Sender())
-        self.assertEqual((code, out, err), (0, "Stark: 7 of 10 in Build, short by 3 (the queue is empty)\n", ""))
+        code, out, err = self.run_tick(["--lead", "lead-a", "--have", "7"], Sender())
+        self.assertEqual((code, out, err), (0, "lead-a: 7 of 10 in Build, short by 3 (the queue is empty)\n", ""))
 
     def test_a_facts_only_run_gives_the_lead_line_exit_0(self):
         f = self.files([], {})[2:]
-        code, out, err = self.run_tick(f + ["--lead", "Stark", "--have", "7"], Sender())
-        self.assertEqual((code, out, err), (0, "Stark: 7 of 10 in Build, short by 3 (the queue is empty)\n", ""))
+        code, out, err = self.run_tick(f + ["--lead", "lead-a", "--have", "7"], Sender())
+        self.assertEqual((code, out, err), (0, "lead-a: 7 of 10 in Build, short by 3 (the queue is empty)\n", ""))
 
     def test_facts_that_are_not_an_object_for_a_ready_ticket_give_no_entry_line_and_no_crash(self):
         for bad in ("x", ["x"], 5, "", [], 0):
@@ -106,17 +106,17 @@ class Pins2(unittest.TestCase):
         code, out, err = self.run_tick(self.short_args() + SEND, AlwaysFails())
         self.assertEqual(code, 2)
         line = err.splitlines()[0]
-        self.assertTrue(line.startswith("NOT CHECKED: send of 'Stark: 7 of 10 in Build, short by 3"), line)
+        self.assertTrue(line.startswith("NOT CHECKED: send of '" + hard.REAL_LEAD + ": 7 of 10 in Build, short by 3"), line)
         self.assertRegex(line, r"' [a-z_]+$")
 
     def test_the_entry_lines_are_printed_and_sent_before_the_plan_line(self):
         s = Sender()
-        code, out, _ = self.run_tick(self.files(["5"], {"5": BAD_FACTS}) + ["--lead", "Stark", "--have", "7"] + SEND, s)
+        code, out, _ = self.run_tick(self.files(["5"], {"5": BAD_FACTS}) + ["--lead", "lead-a", "--have", "7"] + SEND, s)
         self.assertEqual(code, 0)
         kinds = [l.startswith("ENTRY BLOCKED") for l in out.splitlines()]
         self.assertEqual(kinds, [True, True, False])
         self.assertEqual([c[1].startswith("ENTRY BLOCKED") for c in s.calls], [True, True, False])
-        self.assertTrue(out.splitlines()[-1].startswith("Stark: "))
+        self.assertTrue(out.splitlines()[-1].startswith("lead-a: "))
 
 
 if __name__ == "__main__":

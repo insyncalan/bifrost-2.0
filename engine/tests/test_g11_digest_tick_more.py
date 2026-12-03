@@ -7,7 +7,7 @@ import test_g11_digest_tick as base
 from test_g11_digest_tick import BAD_FACTS, DEADLINE, NOW, FakeLedger, Sender, digest_tick
 
 R1 = {"row": 5, "stage": 1, "stage_numbering": 2}
-LEAD = ["--lead", "Stark", "--have", "10"]
+LEAD = ["--lead", "lead-a", "--have", "10"]
 SEND = ["--send", "--deadline", DEADLINE]
 
 
@@ -32,7 +32,7 @@ class More(unittest.TestCase):
         self.assertEqual([c[1][:15] for c in s.calls], ["ENTRY BLOCKED 5", "ENTRY BLOCKED 5", "ENTRY BLOCKED 6", "ENTRY BLOCKED 6"])
 
     def test_a_stopped_ticket_outside_the_queue_gets_an_entry_line(self):
-        _, out, _ = self.run_rows({"5": dict(R1, stopped={"at": 100, "reason": "r", "by": "Alan"})}, self.files([], {"5": BAD_FACTS}) + LEAD)
+        _, out, _ = self.run_rows({"5": dict(R1, stopped={"at": 100, "reason": "r", "by": "owner-a"})}, self.files([], {"5": BAD_FACTS}) + LEAD)
         self.assertIn("ENTRY BLOCKED 5: lint not checked or failed", out)
 
     def test_the_ledger_and_the_outbox_are_closed_after_main(self):

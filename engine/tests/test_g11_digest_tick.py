@@ -179,7 +179,7 @@ class Tick(unittest.TestCase):
 
     def test_a_dry_run_exits_2_when_a_queued_ticket_stage_is_unreadable(self):
         s = Sender()
-        code, _, err = self.run_rows({"5": {"row": 5, "stage": 9, "stage_numbering": 2}}, self.files(["5"], {"5": BAD_FACTS}) + ["--lead", "Stark", "--have", "10"], s)
+        code, _, err = self.run_rows({"5": {"row": 5, "stage": 9, "stage_numbering": 2}}, self.files(["5"], {"5": BAD_FACTS}) + ["--lead", "lead-a", "--have", "10"], s)
         self.assertEqual((code, s.calls), (2, []))
         self.assertIn("NOT CHECKED: ticket 5", err)
         self.assertNotIn("NOT CHECKED: NOT CHECKED", err)
@@ -192,21 +192,21 @@ class Tick(unittest.TestCase):
 
     def test_entry_lines_go_before_the_shortfall_line(self):
         s = Sender()
-        self.run_tick(self.files(["5"], {"5": BAD_FACTS}) + ["--lead", "Stark", "--have", "7", "--send", "--deadline", DEADLINE], s)
+        self.run_tick(self.files(["5"], {"5": BAD_FACTS}) + ["--lead", "lead-a", "--have", "7", "--send", "--deadline", DEADLINE], s)
         texts = [c[1] for c in s.calls]
         self.assertEqual(len(texts), 3)
         self.assertTrue(texts[0].startswith("ENTRY BLOCKED") and texts[1].startswith("ENTRY BLOCKED"))
-        self.assertTrue(texts[2].startswith("Stark: 7 of 10 in Build, short by 3"))
+        self.assertTrue(texts[2].startswith("lead-a: 7 of 10 in Build, short by 3"))
 
     def test_the_shortfall_counts_the_entries_of_this_sweep(self):
         s = Sender()
-        code, out, _ = self.run_tick(self.files(["5"], {"5": GOOD_FACTS}) + ["--lead", "Stark", "--have", "7"], s)
+        code, out, _ = self.run_tick(self.files(["5"], {"5": GOOD_FACTS}) + ["--lead", "lead-a", "--have", "7"], s)
         self.assertEqual(code, 0)
-        self.assertEqual(out.strip(), "Stark: 8 of 10 in Build, short by 2 (no enterable ticket in the queue)")
+        self.assertEqual(out.strip(), "lead-a: 8 of 10 in Build, short by 2 (no enterable ticket in the queue)")
 
     def test_the_limit_sets_the_of_number(self):
-        _, out, _ = self.run_tick(self.files([], {}) + ["--lead", "Stark", "--have", "7", "--limit", "8"], Sender())
-        self.assertEqual(out.strip(), "Stark: 7 of 8 in Build, short by 1 (the queue is empty)")
+        _, out, _ = self.run_tick(self.files([], {}) + ["--lead", "lead-a", "--have", "7", "--limit", "8"], Sender())
+        self.assertEqual(out.strip(), "lead-a: 7 of 8 in Build, short by 1 (the queue is empty)")
 
     def test_a_failed_kv_key_is_a_not_checked_line_exit_2(self):
         k = FakeLedger({})
