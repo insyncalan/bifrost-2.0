@@ -1,0 +1,17 @@
+Row 2076 (V6): stage names of the tower ledger_cmds.py by the row's stage_numbering (STAGES, unused there, becomes STAGE_NAMES and stage_name(row, s)); 1 = old numbers (7 Merged, 8 Released), 2 = new (5 Merged, 6 Released). Layered AFTER ledger_cmds_leads.patch (or on the tower file once patched, base sha256 5091fe8a...). Install on the tower is the tower lead's step. By hand: patch -p1 ledger_cmds.py < this file.
+--- a/ledger_cmds.py
++++ b/ledger_cmds.py
+@@ -18,7 +18,12 @@
+ LOG = H + "/wo/state/ledger-fixes.log"
+ LEADS = {"cap", "banner", "stark", "lang", "wanda", "romanoff", "friday", "jarvis", "hill", "parker", "hawkeye"}
+ KINDS = ("superseded", "not-planned", "duplicate", "shipped")
+-STAGES = ["Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"]
++STAGE_NAMES = {1: dict(enumerate(["Ticket review", "Not started", "Building", "PR open", "In reads", "Reads passed", "Merge ready", "Merged", "Released"])), 2: dict(enumerate(["Ticket review", "Not started", "Building", "QA", "Ready to Merge/Rework", "Merged", "Released"]))}   # row 2076: stage names by stage_numbering (1 = old numbers: 7 Merged, 8 Released; 2 = new: 5 Merged, 6 Released)
++def stage_name(row, s):
++    """Row 2076: name of stage s on a ledger row by its stage_numbering (field absent or 1 = old numbers, 2 = new numbers). None = NOT CHECKED: not a dict, any other numbering, or a stage outside that numbering (7 and 8 on a numbering-2 row); never a wrong name."""
++    if not isinstance(row, dict) or isinstance(s, bool) or not isinstance(s, int): return None
++    n = row.get("stage_numbering", 1)
++    return STAGE_NAMES[n].get(s) if isinstance(n, int) and not isinstance(n, bool) and n in STAGE_NAMES else None
+ class Refused(Exception): pass
+ def match_tag(rel, tags):
+     """Release tag for a row's release string, from a list of tag names (newest first as the API gives them). One matcher for Keeper and `correct`.

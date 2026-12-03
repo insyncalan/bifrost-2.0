@@ -103,6 +103,14 @@ class Results(unittest.TestCase):
             self.assertTrue(r["notes"][0].startswith("NOT CHECKED: the row's qa"), bad)
             self.assertEqual(k.bucket.updates, [])
 
+    def test_qa_record_keeps_the_merge_event_marker(self):
+        mark = {"pr": 77, "merged_at": "2026-11-30T01:00:00Z", "sha": H}
+        for o in (order(), order([ln("test_honesty", "fail")]), order([ln("test_honesty")])):    # pass, fail, partial
+            k = fk.kvl({"1": row(merge_event=dict(mark))})
+            put(k, o=o)
+            self.assertTrue(k.bucket.updates)
+            self.assertEqual(k.bucket.row("1")["merge_event"], mark)
+
 
 class Verdict(unittest.TestCase):
     def test_pass_needs_every_required_check_on_the_same_head(self):
