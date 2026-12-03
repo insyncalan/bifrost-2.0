@@ -67,7 +67,7 @@ class AuthorNames(unittest.TestCase):
         self.assertEqual(self.rd("Beta", "dume", owner=["insyncalan", "Beta"], author="Alpha")[0], NC)
 
     def test_a_read_record_still_decides_without_owner_or_author(self):
-        rr = dict(sha8="aaaaaaaa", verdict="APPROVE", by="Reader", commenter="dume", at=100)
+        rr = dict(sha8="aaaaaaaa", head="a" * 40, verdict="APPROVE", by="Reader", commenter="dume", at=100)
         for owner, author in ((None, None), ("insyncalan", "not checked"), ("", "dume")):
             o = lg.open_gates(row(owner=owner, read_record=rr), facts(pr_author=author, reads=[]), NOW)
             self.assertEqual(o["gates"]["read"], "pass", (owner, author))
@@ -76,7 +76,7 @@ class AuthorNames(unittest.TestCase):
         """owner/author x reader x commenter login x record: a non-name owner or author never passes on the comment path; both names = the plain exclusion rule."""
         vals = [None, "", "Alpha", "alpha (x)", "insyncalan", "dume", "not checked", "Not Checked ", ["Alpha"], 5, True]
         name_of = lambda v: "alpha" if v in ("Alpha", "alpha (x)") or v == ["Alpha"] else None      # the usable names above (a non-text author is missing)
-        rr = dict(sha8="aaaaaaaa", verdict="APPROVE", by="Rec", commenter="dume", at=100)
+        rr = dict(sha8="aaaaaaaa", head="a" * 40, verdict="APPROVE", by="Rec", commenter="dume", at=100)
         n = 0
         for owner in vals:
             for author in vals:

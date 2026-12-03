@@ -73,6 +73,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/release_tick.py": "tick state done, moved, tried, decided and a send log",
     "tools/rework_extra.py": "the --extra file made from the jobs file and the mirror (a producer output for rework_prs, not row state)",
     "tools/release_exec.py": "the step log release-exec-log.jsonl (a log, not row state)",
+    "tools/plan_tick.py": "the run log plan-tick-runs.jsonl (a log of dry and apply runs, not row state; the rows go through the guard)",
     "tools/shadow_daily.py": "daily shadow result",
     "tools/sweep_events.py": "the sweep events file made from the KV rows and the stage event log (a producer output for sweep_tick, not row state)",
     "tools/stop_hook_install.py": "settings file of the stop hook (not row state)",

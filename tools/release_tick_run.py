@@ -54,8 +54,8 @@ def tick_argv(a, apply):
 
 
 def run_line(now, apply, rc, text):
-    w, k = re.search(r"\bwrites=(\d+)", text), re.search(r"\bkv_not_checked=(\d+)", text)
-    n = re.search(r"(?<![a-z_])not_checked=(\d+)", text)
+    w, k = re.search(r"\bwrites=([0-9]+)", text), re.search(r"\bkv_not_checked=([0-9]+)", text)
+    n = re.search(r"(?<![a-z_])not_checked=([0-9]+)", text)
     clean = "-"
     if not apply:
         ok = rc == 0 and w and k and w.group(1) == "0" and k.group(1) == "0" and n and n.group(1) == "0" and "NOT CHECKED" not in text

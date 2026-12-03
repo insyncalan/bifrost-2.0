@@ -27,7 +27,7 @@
 +    out("OK row %d reworked %d -> 2 (reason: %s)" % (row, old["stage"], reason.strip()))
 +async def rework_run(b, a, now=None, dc_dir=None, log_path=None, out=print):
 +    """a = ['<row>', '--reason', TEXT, '--by', NAME, '--apply'] (after the word rework)"""
-+    if not a or not a[0].isdigit(): raise SystemExit("usage: ledger.py rework <row> --reason TEXT [--by NAME] [--apply]")
++    if not a or not (a[0].isascii() and a[0].isdigit()): raise SystemExit("usage: ledger.py rework <row> --reason TEXT [--by NAME] [--apply]")
 +    arg = lambda k: a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else None
 +    return await rework_row(b, a[0], arg("--reason"), arg("--by"), "--apply" in a, now, dc_dir, log_path, out)
  async def main():

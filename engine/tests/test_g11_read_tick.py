@@ -64,7 +64,7 @@ class Reads(Base):
         k = self.kvl({"7": row()})
         out, rc = cli.run(k, [self.file({"7": facts()})], apply=True)
         self.assertEqual(rc, 0, out)
-        self.assertEqual(k.bucket.row("7")["read_record"], {"sha8": H8, "verdict": "APPROVE", "by": "Reader", "commenter": "Reader", "at": 1577836800})
+        self.assertEqual(k.bucket.row("7")["read_record"], {"sha8": H8, "head": HEAD, "verdict": "APPROVE", "by": "Reader", "commenter": "Reader", "at": 1577836800})
 
     def test_the_commenter_is_the_comment_login_never_a_caller_field(self):
         c = comment(login="Poster", commenter="Reader", at_by="Reader")      # extra fields beside the comment are dropped
@@ -244,15 +244,15 @@ class Facts(Base):
         self.assertIn("skipped: facts are for head aaaaaaaa, the row's head is bbbbbbbb", out[0])
 
     def test_read_record_becomes_a_qa_read_with_a_made_id(self):
-        rr = {"sha8": H8, "verdict": "APPROVE", "by": "Reader", "commenter": "Reader", "at": 1577836800}
+        rr = {"sha8": H8, "head": HEAD, "verdict": "APPROVE", "by": "Reader", "commenter": "Reader", "at": 1577836800}
         got = read_tick.qa_reads_of(row(read_record=rr))
-        self.assertEqual(got, [{"sha8": H8, "verdict": "APPROVE", "reader": "Reader", "id": "rr:%s:1577836800" % H8, "ts": 1577836800}])
+        self.assertEqual(got, [{"sha8": H8, "head": HEAD, "verdict": "APPROVE", "reader": "Reader", "id": "rr:%s:1577836800" % H8, "ts": 1577836800}])
         self.assertEqual(qa_reads._good(got[0], ("APPROVE", "CHANGES")), None)      # qa_reads takes it
         self.assertEqual(read_tick.qa_reads_of(row(read_record=dict(rr, at="2020-01-01T00:00:00Z")))[0]["ts"], 1577836800)
         self.assertEqual(read_tick.qa_reads_of(row(read_record=dict(rr, at=1577836800.9)))[0]["id"], "rr:%s:1577836800" % H8)
 
     def test_no_read_record_or_a_bad_at_gives_an_empty_list(self):
-        rr = {"sha8": H8, "verdict": "APPROVE", "by": "Reader", "commenter": "Reader", "at": 5}
+        rr = {"sha8": H8, "head": HEAD, "verdict": "APPROVE", "by": "Reader", "commenter": "Reader", "at": 5}
         for bad in (None, "x", [], {}, dict(rr, at=None), dict(rr, at="soon"), dict(rr, at=0), dict(rr, at=-5), dict(rr, at=True), dict(rr, at=float("nan")),
                     dict(rr, verdict="MAYBE"), dict(rr, by=""), dict(rr, by=None), dict(rr, sha8="")):
             self.assertEqual(read_tick.qa_reads_of(row(read_record=bad)), [], bad)

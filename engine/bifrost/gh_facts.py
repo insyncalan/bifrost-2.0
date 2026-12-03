@@ -25,7 +25,7 @@ import re
 from . import gh_state_writer, live_gates, read_record
 
 NC = "not checked"
-_ROW = re.compile(r"\ARow (\d+)\b")
+_ROW = re.compile(r"\ARow ([0-9]+)\b")
 _SHA40 = re.compile(r"\A[0-9a-f]{40}\Z")
 # per-repo check-name table (Jarvis ruling 14:55): keyed by the repo the facts were read from (the value of the facts' repo key). A run named on the left is recorded under the name on the right, which gh_state_writer, live_gates and the approvals text already read as the repo's tests run; the original name is kept in facts.check_source_names. Any other repo (clark) and any other name: no mapping.
 CHECK_NAMES = {gh_state_writer.BIFROST_REPO: {"engine": gh_state_writer.BIFROST_CHECK}}
@@ -165,6 +165,8 @@ def _reads(d, pr):
         if p is None and read_record.tolerant_changes(body) is not None:
             tc = read_record.tolerant_changes(body)
             p = {"pr": tc[0]}      # a tolerant CHANGES line (7 to 40 hex or bold head) is kept too: it labels the PR (row 1893 AP3)
+        if p is None and read_record.headless_nonascii_changes(body) is not None:
+            p = {"pr": read_record.headless_nonascii_changes(body)}      # kept, not blocking: the read tick reports it NOT CHECKED (row 2084)
         if p is not None and p["pr"] == str(pr):
             out.append(c)
     return out

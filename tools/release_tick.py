@@ -28,6 +28,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 
@@ -454,10 +455,30 @@ def drive_live(c, tickets, checked, done, decided, write):
     return release_driver.drive_release(tickets, cut, checked, live=True, write=write, done=done, skipped=got["state"] == "skip", decided=decided)
 
 
+class NotRegular(OSError):
+    """A temp path that is not a plain file (a FIFO, a symlink, a folder): never opened."""
+
+
+def open_tmp(tmp):
+    """The temp file for a state write: a stale REGULAR one is removed, anything else is refused; O_EXCL never blocks on a FIFO. Mode 0o666 (umask applies) as open(tmp, "w") gave."""
+    try:
+        if stat.S_ISREG(os.lstat(tmp).st_mode):
+            os.unlink(tmp)
+        else:
+            raise NotRegular(os.path.basename(tmp))
+    except FileNotFoundError:
+        pass
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666)
+    except (FileExistsError, NotADirectoryError, IsADirectoryError) as err:
+        raise NotRegular(os.path.basename(tmp)) from err
+    return open(fd, "w")
+
+
 def save_state(path, done, moved, decided, owed=(), requests_sent=(), released_tags=None, tried=None, cuts=None, tsha=None):
     """The whole state file, written through a temp file and fsynced."""
     tmp = path + ".tmp"
-    with open(tmp, "w") as f:
+    with open_tmp(tmp) as f:
         json.dump({"tried": {t: sorted(v) for t, v in (tried or {}).items() if v}, "done": sorted(done), "moved": sorted(moved), "decided": sorted(decided), "owed": list(owed), "requests_sent": sorted(requests_sent), "released_tags": {t: sorted(v) for t, v in (released_tags or {}).items()}, "cuts": dict(cuts or {}), "tsha": {g: {t: v for t, v in d.items() if t in (tried or {}).get(g, ())} for g, d in (tsha or {}).items()}}, f)
         f.flush()
         os.fsync(f.fileno())
@@ -799,7 +820,7 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
             done |= set(map(tuple, rep["done"]))
             moved = (moved | set(map(tuple, rep["moved"]))) - done
             tmp = a.state + ".tmp"
-            with open(tmp, "w") as f:
+            with open_tmp(tmp) as f:
                 json.dump({"done": sorted(done), "moved": sorted(moved)}, f)
             os.replace(tmp, a.state)
         if a.json:
@@ -808,6 +829,9 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
             out("not_checked: %s %s" % (n.get("ticket"), n.get("why")))
         out(line(rep, a.apply))
         return 1 if rep["not_checked"] or rep["failed"] else 0
+    except NotRegular as e:
+        out("NOT CHECKED: %s is not a regular file" % e)
+        return 2
     except Exception as e:      # noqa: BLE001  (a crash is not_checked, never "no change")
         out("release_tick not_checked (crash: %s)" % type(e).__name__)
         return 2
