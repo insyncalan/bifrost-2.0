@@ -7,6 +7,7 @@ queue_rules:
       - -draft
       - check-success = engine
       - label = queue
+      - approved-reviews-by >= 1
     merge_conditions:
       - check-success = engine
     merge_method: squash
@@ -19,6 +20,7 @@ pull_request_rules:
       - -closed
       - check-success = engine
       - label = queue
+      - approved-reviews-by >= 1
     actions:
       queue:
         name: main
