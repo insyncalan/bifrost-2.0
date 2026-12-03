@@ -9,6 +9,11 @@ import json
 import re
 import sys
 
+try:
+    from . import regfile
+except ImportError:      # run as a script: python3 engine/bifrost/entry_check.py
+    import regfile
+
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 NC = "not checked: "
 
@@ -183,8 +188,7 @@ def main(argv=None):
     try:
         if len(argv) != 1:
             raise ValueError("usage: python3 -m bifrost.entry_check <facts.json>")
-        with open(argv[0], encoding="utf-8") as fh:
-            f = json.load(fh)
+        f = json.loads(regfile.read_regular_text(argv[0]))
         if not isinstance(f, dict):
             raise ValueError("the facts file must hold a JSON object")
         got = entry_check(f)

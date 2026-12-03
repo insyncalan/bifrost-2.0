@@ -18,8 +18,8 @@ import exit_tick  # noqa: E402
 
 COLUMNS = (("seat", "Seat"), ("claude code", "Claude Code"), ("goal line", "Goal line"), ("done when", "Done when"), ("turn cap", "Turn cap"))
 PLACEHOLDER = re.compile(r"(-+|none|n/a|na|tbd|\?+|todo)\Z", re.I)
-VERSION = re.compile(r"(\d+\.\d+\.\d+|any)\Z")
-STOP = re.compile(r"stop after (\d+) turns?\b", re.I)
+VERSION = re.compile(r"([0-9]+\.[0-9]+\.[0-9]+|any)\Z")
+STOP = re.compile(r"stop after ([0-9]+) turns?\b", re.I)
 END = re.compile(r"exits? 0|\bmerged\b|\bpasses\b", re.I)
 DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "builder-goals.md")
 MAX_LINE = 300
@@ -99,7 +99,7 @@ def check(text):
             cap = c[col["turn cap"]] if "turn cap" in col else ""
             if not m:
                 errs.append("the goal line has no 'stop after N turns'")
-            elif not (cap.isdigit() and 1 <= int(cap) <= 200 and int(cap) == int(m.group(1))):
+            elif not (cap.isascii() and cap.isdigit() and 1 <= int(cap) <= 200 and int(cap) == int(m.group(1))):
                 errs.append("the Turn cap %r is not the goal line's %s turns (a whole number from 1 to 200)" % (cap, m.group(1)))
         if "done when" in col:
             done = c[col["done when"]]
