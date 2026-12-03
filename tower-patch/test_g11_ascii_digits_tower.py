@@ -11,10 +11,10 @@ FW = "\uff11\uff12\uff13"      # fullwidth 123
 AR = "\u0663"                  # Arabic-Indic 3
 SUP = "\u00b2"                 # superscript 2
 HAVE_PATCH = shutil.which("patch") is not None
-BARE = re.compile(r"\\d|\.isdigit\(\)")
+BARE = re.compile(r"\\d|\.isdigit\(\)|\.isnumeric\(\)|\.isdecimal\(\)")
 def added(name):
     return [l[1:] for l in open(os.path.join(HERE, name)).read().splitlines() if l.startswith("+") and not l.startswith("+++")]
-def bare(lines): return [l.strip()[:120] for l in lines if BARE.search(re.sub(r"\.isascii\(\) and \S+\.isdigit\(\)", "", l))]
+def bare(lines): return [l.strip()[:120] for l in lines if BARE.search(re.sub(r"(\S+?)\.isascii\(\) and \1\.isdigit\(\)", "", l))]
 def patched_copy(base, patch, name, extra=()):
     d = tempfile.mkdtemp(); f = os.path.join(d, name); shutil.copy(base, f)
     for p in patch: subprocess.run(["patch", "-p1", "-s"], cwd=d, stdin=open(os.path.join(HERE, p)), check=True)
@@ -34,7 +34,7 @@ class Ap1NewerMerged(unittest.TestCase):
         self.assertEqual(m.newer_rows({"title": "", "body": "rows: " + FW}), set())
         self.assertEqual(m.newer_rows({"title": "Row " + FW + ": x", "body": ""}), set())
         self.assertEqual(m.newer_rows({"title": "", "body": "rows: 123"}), {123})
-        self.assertEqual(m.newer_rows({"title": "Row 7: x", "body": ""}), {7})
+        self.assertEqual(m.newer_rows({"title": "Row 7: x", "body": ""}), {7})   # the title list adds row 7 whatever the body gives
         g = dict(merged_at="2026-11-20T10:00:00Z")
         with mock.patch.object(R, "_call", return_value=(1, None, "no read")):
             self.assertEqual(m.newer_merged_pr(5, SUP, g, {}, "x")[0], None)
@@ -43,6 +43,15 @@ class Ap1NewerMerged(unittest.TestCase):
             r = m.newer_merged_pr(5, "7", dict(merged_at="\u0662\u0660\u0662\u0666-\u0661\u0661-\u0662\u0660T\u0661\u0660:\u0660\u0660:\u0660\u0660Z"), {}, "x"); self.assertEqual(r[0], None); self.assertIn("is not known", r[1])
             r = m.newer_merged_pr(5, "7", g, {}, "x"); self.assertNotIn("is not known", r[1])
         self.assertTrue(m.NEWER_ISO.fullmatch("2026-11-20T10:00:00Z")); self.assertIsNone(m.NEWER_ISO.fullmatch("\u0662\u0660\u0662\u0666-\u0661\u0661-\u0662\u0660T\u0661\u0660:\u0660\u0660:\u0660\u0660Z"))
+    def test_ap1_newer_rows_mixed_digit_bodies_and_titles_keep_only_the_ascii_row(self):
+        m = self.m
+        self.assertEqual(m.newer_rows({"title": "", "body": "rows: 5, " + AR}), {5})
+        self.assertEqual(m.newer_rows({"title": "Row 7: x", "body": "rows: " + AR}), {7})   # the title list adds row 7 whatever the body gives
+        self.assertEqual(m.newer_rows({"title": "Rows 5, " + AR + ": x", "body": ""}), {5})
+        self.assertEqual(m.newer_rows({"title": "Rows 5 and " + FW + ": x", "body": ""}), {5})
+        self.assertEqual(m.newer_rows({"title": "Row 5" + AR + ": x", "body": ""}), {5})   # one number, ASCII then Arabic-Indic: never int("5" + AR)
+        self.assertEqual(m.newer_rows({"title": "Rows 5, 3" + AR + ": x", "body": ""}), {5, 3})
+        self.assertEqual(m.newer_rows({"title": "", "body": "rows: 5" + AR}), {5})
     def test_ap1_pr_read_refuses_a_non_ascii_merged_at(self):
         arabic = "\u0662\u0660\u0662\u0666-\u0661\u0661-\u0662\u0660T\u0661\u0660:\u0660\u0660:\u0660\u0660Z"
         for at, ok in (("2026-11-20T10:00:00Z", True), (arabic, False)):
