@@ -7,28 +7,49 @@ It starts no build session, moves no stage and never writes `owner`. The tickets
 --builders: a JSON list of names the tower lead keeps; a missing or unreadable file is NOT CHECKED. Dry is the DEFAULT: nothing is written, nothing is sent; one JSON report is printed.
 --apply writes ONE guarded compare-and-set row write per ticket (`builder`, the revision read) through the KV guard, then one notifier line. --apply with no KV reachable, or with no notifier wired, is NOT CHECKED, exit 2, nothing written.
 The notifier send path is not in this tool (engine/bifrost/notifier.py takes an injected sender): until the tower lead wires one, --apply is refused. Run with the tower python.
-Exit: 0 the report was printed with nothing not checked; 2 anything NOT CHECKED (a row, the builder list, a write, a notifier line, the KV)."""
+Exit: 0 the report was printed with nothing not checked; 2 anything NOT CHECKED (a row, the builder list, a write, a notifier line, the KV).
+Row 2004 (N14b): run as a script it writes ONE heartbeat (job builder_assign_tick, ok for 0, fail for 2) when BIFROST_HEARTBEATS is set; there is NO heartbeat JOBS key (a tool run on demand has no interval). --builders is read as a regular file only (exit_tick._load).
+--print-cron --state-dir DIR --heartbeats FILE TICKET... --head SHA --quote TEXT [--builders FILE] [--python P] [--checkout C] [--logs-dir L] prints ONE dry example line (never --apply, not a schedule) and writes nothing. See docs/builder-assign-tick-install.md."""
 import argparse
 import json
+import os
+import shlex
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import board_extra, builder_assign, kv_ledger, notifier  # noqa: E402
+import exit_tick  # noqa: E402
 
 NOT_WIRED = "NOT CHECKED: --apply needs a notifier (none is wired in this tool), nothing written"
+CRON_REFUSED = "REFUSED: --print-cron needs --state-dir, --heartbeats, a ticket, --head and --quote"
+CRON_COMMENT = "# example, run on demand, not a schedule:"
 
 
 def _builders(path):
     if not path:
         return None
     try:
-        with open(path, encoding="utf-8") as fh:
-            got = json.load(fh)
+        got = exit_tick._load(path)       # a regular file of at most 8 MiB; a FIFO, symlink, folder, bad UTF-8 or too deep a nesting raises OSError or ValueError
     except (OSError, ValueError):
         return None
-    return got if isinstance(got, list) else None
+    if not isinstance(got, list) or any(isinstance(x, float) for x in got):
+        return None
+    return got
+
+
+def _cron_lines(a):
+    """the mkdir comment, the example comment and ONE dry example line; nothing is written; the line is dry and has no time fields."""
+    logs = a.logs_dir or os.path.join(a.state_dir, "logs")
+    tool = os.path.join(a.checkout or os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "builder_assign_tick.py")
+    q = shlex.quote
+    cmd = "%s %s %s --head %s --quote %s" % (q(a.python), q(tool), " ".join(q(t) for t in a.tickets), q(a.head), q(a.quote))
+    if a.builders:
+        cmd += " --builders %s" % q(a.builders)
+    return ["# once, by hand, before running the line below: mkdir -p %s" % q(logs), CRON_COMMENT,
+            "BIFROST_HEARTBEATS=%s flock -n %s timeout -k 10 120 %s >> %s 2>&1" % (q(a.heartbeats), q(os.path.join(a.state_dir, "builder-assign.cron.lock")), cmd,
+                                                                                   q(os.path.join(logs, "builder-assign.out")))]
 
 
 def guarded_writer(kvl):
@@ -51,7 +72,7 @@ def picked_of(kvl, tickets, head, quote, a):
 
 def main(argv=None, kvl=None, write=None, notify=None, picked=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("tickets", nargs="+")
+    ap.add_argument("tickets", nargs="*")
     ap.add_argument("--builders")
     ap.add_argument("--head")
     ap.add_argument("--quote")
@@ -60,7 +81,22 @@ def main(argv=None, kvl=None, write=None, notify=None, picked=None):
     ap.add_argument("--outbox", help="--apply: the outbox-only file that gets ONE board Team order per assignment (row 1959); without it no order is queued")
     for k in ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs"):
         ap.add_argument("--" + k.replace("_", "-"), dest=k)
+    ap.add_argument("--print-cron", action="store_true", help="print ONE dry example line (row 2004); installs and writes nothing")
+    ap.add_argument("--state-dir")
+    ap.add_argument("--heartbeats")
+    ap.add_argument("--python", default="python3")
+    ap.add_argument("--checkout")
+    ap.add_argument("--logs-dir")
     a = ap.parse_args(argv)
+    if a.print_cron:
+        if not (a.state_dir and a.heartbeats and a.tickets and a.head and (a.quote or "").strip()):
+            print(CRON_REFUSED)
+            return 2
+        for ln in _cron_lines(a):
+            print(ln)
+        return 0
+    if not a.tickets:
+        ap.error("the following arguments are required: tickets")
     names = _builders(a.builders)
     own = kvl is None
     if a.apply and not callable(notify):
@@ -113,4 +149,5 @@ def main(argv=None, kvl=None, write=None, notify=None, picked=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from bifrost import heartbeat  # noqa: E402
+    sys.exit(heartbeat.run("builder_assign_tick", main, os.environ.get("BIFROST_HEARTBEATS")))
