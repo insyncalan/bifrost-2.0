@@ -246,8 +246,18 @@ def kv_decide(rows, tickets, head, pickup, data, apply=False, limit=None, stoppe
     return out_rows
 
 
+def check_inputs(tickets, head):
+    """Row 2044 AP4, AP5: every ticket is digits only and the head is a full lowercase sha, before any row-<ticket> branch or order is built. Raises ValueError (the callers print it as a NOT CHECKED line, rc 2)."""
+    for t in tickets:
+        if not re.fullmatch(r"[0-9]+", str(t)):
+            raise ValueError("ticket %r is not digits only" % str(t)[:40])
+    if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)):
+        raise ValueError("head %r is not a full 40-hex sha" % str(head)[:60])
+
+
 def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None, now=None, apply=False, client=None, mover=None, limit=None, controls=None):
     """I/O wrapper: the one read is kvl.rows() (keys it could not read come back as NOT CHECKED lines), then kv_run. mover defaults to the guarded KVLedger.move."""
+    check_inputs(tickets, head)
     rows = kvl.rows()
     if mover is None:
         mover = lambda t, step, cmd, reason: kvl.move(t, step, cmd=cmd, reason=reason, apply=True)      # noqa: E731
@@ -386,6 +396,7 @@ def _dume_client():
 
 
 def run(path, tickets, head, quote, inputs, submit=False, now=None, client=None, actor="relay", when=None, pr=None):
+    check_inputs(tickets, head)
     now = int(time.time()) if now is None else now
     if not (isinstance(quote, str) and quote.strip()):
         raise ValueError("not checked: --quote is required (the pickup words and time, as relayed)")
