@@ -5,6 +5,8 @@ Not the ready_hash of the KV row (ready.five_items_hash, sha256 of the five-item
 import hashlib
 import re
 
+from .safe_line import Capped
+
 SECTION_KEYS = [
     ("points", ("numbered points", "acceptance points")),
     ("dod", ("definition of done",)),
@@ -17,6 +19,7 @@ SECTION_KEYS = [
     ("ready", ("ready",)),
     ("ask", ("ask",)),
 ]
+SOURCE_LINE = Capped(r"^\s*\**\s*(source of truth|guarded[^:]*|scope in|scope out)\s*\**\s*:\s*\**\s*(.*)$", re.I)
 AP_ROW = re.compile(r"^\|?\s*[*`_]*AP\s*(\d+)[*`_]*\s*[|:]")
 UNESC_SPLIT = re.compile(r"(?<!\\)\|")
 SEP_ROW = re.compile(r"^\|?[\s:|-]+\|?$")
@@ -46,7 +49,7 @@ def split_sections(body):
     for ln in lines:
         k = heading_key(ln)
         if k is None:
-            m = re.match(r"^\s*\**\s*(source of truth|guarded[^:]*|scope in|scope out)\s*\**\s*:\s*\**\s*(.*)$", ln, re.I)
+            m = SOURCE_LINE.match(ln)
             if m:
                 name = m.group(1).lower()
                 k = "source" if name.startswith("source") else "guarded" if name.startswith("guarded") else "scope"
