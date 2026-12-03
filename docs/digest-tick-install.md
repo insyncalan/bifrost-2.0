@@ -12,6 +12,12 @@
 - The outbox is the notifier's database file in the state folder (default `~/wo/state`). A repeat of the same line on the same Dubai day is the notifier's duplicate: it goes out once.
 - The sender is the send command of `engine/tower/daily_cut.py` (`python3 ~/wo/pipeline/wo.py send --from wanda --lead jarvis --no-gh TEXT`). A failing send does not stop the other lines; it is printed as `NOT CHECKED: send of '<line>' failed` and the exit is 2. The failed line stays pending in the outbox, so the next run on the same Dubai day sends it again (lines already sent are duplicates). `notifier.notify` also escalates a failed send through `notifier._escalate` to Jarvis and to Wanda (`ESCALATE_TO`), each with the text `send failed (Jarvis): <line> digest <deadline>` (the `why` is the lead, Jarvis).
 
+## Lock, stop file and bad input files
+
+- With `--send` the run takes a non-blocking flock on `STATE/digest-tick.lock`. A held lock prints `digest-tick busy: another run holds the lock, nothing done`, exit 0; the KV is not opened and nothing is sent. A lock path that is not a regular file or cannot be taken is `NOT CHECKED: ... (nothing done)`, exit 2. A dry run takes no lock.
+- With the file `STATE/digest-tick.off`, `--send` prints `digest tick: stop file set, nothing sent`, exit 0, and opens and writes nothing. A dry run is not stopped.
+- A `--queue` file that is not a json list, or a `--facts` file that is not a json object, is one `NOT CHECKED:` line (`the queue file must hold a json list (nothing sent)`, `the facts file must hold a json object (nothing sent)`), exit 2, nothing sent.
+
 ## Exit codes
 
 0: every line printed or sent. 2: REFUSED; the KV or an input file could not be read (`not checked: <error>`, nothing sent); a NOT CHECKED line (a key that failed to read, a stage outside 0..8, a failed send).
