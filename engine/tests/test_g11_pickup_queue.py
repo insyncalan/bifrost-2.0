@@ -21,7 +21,7 @@ import pickup_queue  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 NOW = datetime.datetime(2026, 12, 2, 20, 0, tzinfo=DUBAI)
-ROWS = {"30": {"stage": 1}, "10": {"stage": 1}, "20": {"stage": 2}}      # 3 rows: 2 ready, 1 not
+ROWS = {"30": {"stage": 1, "stage_numbering": 2}, "10": {"stage": 1, "stage_numbering": 2}, "20": {"stage": 2, "stage_numbering": 2}}      # 3 rows: 2 ready, 1 not
 
 
 def slurp(path, mode="rb"):
@@ -138,7 +138,7 @@ class Queue(Base):
         self.assert_not_checked(rc)
         self.assertEqual(slurp(self.target), old)
         self.lines.clear()
-        rc = self.run_main(["--write", self.target], reader=reader_of({"20": {"stage": 2}, "5": {"stage": 7}}))
+        rc = self.run_main(["--write", self.target], reader=reader_of({"20": {"stage": 2, "stage_numbering": 2}, "5": {"stage": 5, "stage_numbering": 2}}))
         self.assert_not_checked(rc)
         self.assertIn("no ready row", self.text())
         self.assertEqual(slurp(self.target), old)
@@ -280,8 +280,8 @@ class Hostile(Base):
             self.assert_not_checked(self.run_main([], reader=lambda b=bad: b))
 
     def test_odd_rows_are_not_ready_and_never_raise(self):
-        rows = {"1": None, "2": [], "3": {"stage": "1"}, "4": {"stage": True}, "5": {"stage": 1, "sub_state": "bogus"}, "6": {"stage": 1, "stage_numbering": 9},
-                "x": {"stage": 1}, "²": {"stage": 1}, "": {"stage": 1}, "7": {"stage": 1}}
+        rows = {"1": None, "2": [], "3": {"stage": "1", "stage_numbering": 2}, "4": {"stage": True, "stage_numbering": 2}, "5": {"stage": 1, "sub_state": "bogus", "stage_numbering": 2}, "6": {"stage": 1, "stage_numbering": 9},
+                "x": {"stage": 1, "stage_numbering": 2}, "²": {"stage": 1, "stage_numbering": 2}, "": {"stage": 1, "stage_numbering": 2}, "7": {"stage": 1, "stage_numbering": 2}}
         self.assertEqual(self.run_main([], reader=reader_of(rows)), 0, self.text())
         self.assertIn('["7"]', self.text())
 
@@ -351,8 +351,8 @@ class Hostile(Base):
         self.assertIn('["4"]', self.text())
 
     def test_stopped_rows_come_first_oldest_stop_first(self):
-        rows = {"1": {"stage": 1}, "2": {"stage": 1, "stopped": {"at": 200, "reason": "r", "by": "x"}}, "3": {"stage": 1, "stopped": {"at": 100, "reason": "r", "by": "x"}},
-                "4": {"stage": 1, "stopped": {"at": "bad"}}}
+        rows = {"1": {"stage": 1, "stage_numbering": 2}, "2": {"stage": 1, "stage_numbering": 2, "stopped": {"at": 200, "reason": "r", "by": "x"}}, "3": {"stage": 1, "stage_numbering": 2, "stopped": {"at": 100, "reason": "r", "by": "x"}},
+                "4": {"stage": 1, "stage_numbering": 2, "stopped": {"at": "bad"}}}
         self.assertEqual(self.run_main([], reader=reader_of(rows)), 0, self.text())
         self.assertIn('["3", "2", "1", "4"]', self.text())
 

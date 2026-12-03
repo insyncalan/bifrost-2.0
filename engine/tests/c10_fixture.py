@@ -21,7 +21,7 @@ if path.exists():
 con = db.migrate(db.connect(str(path))); n = [0]
 def sub(t, typ, **x):
     n[0] += 1
-    r = ledger.submit(con, {"ticket": t, "source": "t", "source_id": str(n[0]), "event": {"type": typ, **x}, "actor": "x", "role": "Builder", "ts": 1000 + n[0]})
+    r = ledger.submit(con, {"ticket": t, "source": "t", "source_id": str(n[0]), "event": {"type": typ, **x}, "actor": "x", "role": "Builder", "ts": 1000 + n[0]}, writer="Builder")
     assert r["status"] == "accepted", r
 for t, sha in zip(("101", "102"), shas):
     sub(t, "TICKET_CREATED"); sub(t, "READY_CHECK_PASSED", body_hash="h0"); sub(t, "MERGED", evidence=sha)

@@ -12,7 +12,7 @@ class Drift(unittest.TestCase):
     def setUp(self):
         self.con = db.migrate(db.connect())
         for e in STREAM:
-            ledger.submit(self.con, e)
+            ledger.submit(self.con, e, writer="Builder")
 
     def orders(self):
         return self.con.execute("SELECT COUNT(*) FROM outbox WHERE idem_key NOT LIKE '%:seq%'").fetchone()[0]

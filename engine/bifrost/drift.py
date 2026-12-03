@@ -6,7 +6,7 @@ The board's Status and Release fields are compared. The ledger's release of a ti
 import json
 from pathlib import Path
 
-from . import ledger
+from . import ledger, regfile
 
 STATUS = {k: v for k, v in json.loads((Path(__file__).resolve().parent.parent.parent / "rules" / "transitions.json").read_text())["states"].items() if k != "none"}      # "4R" -> "4 Rework"
 
@@ -83,9 +83,8 @@ def closed_by_hand(con, records=()):
 def read_closed_log(path):
     """The feed's closed-by-hand.jsonl -> a list of its readable lines (a line that is not a JSON object is skipped), or None when the file cannot be read: None is 'not read', never 'no closes'."""
     try:
-        with open(path) as f:
-            lines = f.read().splitlines()
-    except OSError:
+        lines = regfile.read_regular_text(path).splitlines()      # opened once: a FIFO is "not read", never a hang
+    except (OSError, ValueError):
         return None
     out = []
     for ln in lines:

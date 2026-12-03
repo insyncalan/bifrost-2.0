@@ -21,6 +21,7 @@ The publish request, the macOS filing (board Release "Tech Debt - Priority", rel
 LIMIT: the live KV path is NOT CHECKED here (no NATS access in the build); the live board, the issue close and the real git tag are NOT CHECKED here (tests stub them). The moved tickets leave stage 5, so release_tick does not redrive their board/close: the daily drift's release_fix covers the board."""
 import argparse
 import datetime
+import errno
 import fcntl
 import io
 import json
@@ -356,9 +357,12 @@ def append_send(send_path, items):
     A line that is already in the file is not written again (a kill between the append and the state save never repeats it). If the write fails, the file is cut back to its size before the write: whole lines or nothing."""
     items = items if isinstance(items, list) else [items]
     size, have = 0, set()
-    if os.path.exists(send_path):
-        with io.open(send_path, "rb") as f:
-            raw = f.read()
+    if os.path.lexists(send_path):
+        fd = exit_tick.open_regular(send_path, os.O_RDONLY)      # a FIFO or symlink is refused (OSError), never opened blocking
+        with open(fd, "rb") as f:
+            raw = f.read(exit_tick.MAX_INPUT + 1)
+        if len(raw) > exit_tick.MAX_INPUT:
+            raise OSError("%s is too big" % os.path.basename(send_path))
         if raw and not raw.endswith(b"\n"):
             raw = raw[:raw.rfind(b"\n") + 1]
             os.truncate(send_path, len(raw))
@@ -370,8 +374,9 @@ def append_send(send_path, items):
             lines.append(j)
     if not lines:
         return
+    fd = exit_tick.open_regular(send_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)     # never blocks on a FIFO; refused
     try:
-        with open(send_path, "a") as f:
+        with open(send_path, "a", opener=lambda _p, _flags: fd) as f:      # the one checked fd (no second open of the path)
             f.write("".join(j + "\n" for j in lines))
             f.flush()
             os.fsync(f.fileno())
@@ -682,9 +687,8 @@ def main_kv(a, out, git):
     owed, rsent, rtags, tried, cuts, tsha = [], set(), {}, {}, {}, {}
     pub = None
     try:
-        if a.state and os.path.isfile(a.state):
-            with open(a.state) as f:
-                st = json.load(f)
+        if a.state and os.path.lexists(a.state):
+            st = exit_tick._load(a.state)
             if not isinstance(st, dict):
                 raise ValueError("state")
             done, moved = {tuple(x) for x in st.get("done", [])}, {tuple(x) for x in st.get("moved", [])}
@@ -778,7 +782,15 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
         ap.error("--db and --state are required (or --kv)")
     if (a.published or a.cut) and not a.kv:
         ap.error("--published and --cut are for --kv")
-    lock = open(a.lock_file, "a") if a.lock_file else None
+    lock = None
+    if a.lock_file:
+        try:
+            lock = open(exit_tick.open_regular(a.lock_file, os.O_WRONLY | os.O_APPEND | os.O_CREAT), "a")
+        except OSError as e:
+            if e.errno not in (errno.ENXIO, errno.ELOOP) and "not a regular file" not in str(e):
+                raise
+            out("NOT CHECKED: %s is not a regular file" % os.path.basename(a.lock_file))
+            return 2
     try:
         if lock:
             try:
@@ -793,9 +805,8 @@ def main(argv=None, out=print, git=subprocess, board=not_wired, close=not_wired)
             return 2
         try:
             st = {}
-            if os.path.isfile(a.state):
-                with open(a.state) as f:
-                    st = json.load(f)
+            if os.path.lexists(a.state):
+                st = exit_tick._load(a.state)
             if not isinstance(st, dict):
                 raise ValueError("state")
             done, moved = {tuple(x) for x in st.get("done", [])}, {tuple(x) for x in st.get("moved", [])}

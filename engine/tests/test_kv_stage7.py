@@ -17,18 +17,18 @@ class Stage7(unittest.TestCase):
                 kv_ledger.KVLedger.plan(bad)
 
     def test_a_row_at_building_moves_to_kv_7_and_the_other_fields_stay(self):
-        row = {"row": 1702, "stage": 2, "pr": 2681, "title": "t", "sub_state": "qa"}
+        row = {"row": 1702, "stage": 2, "stage_numbering": 2, "pr": 2681, "title": "t", "sub_state": "qa"}
         r = kv_ledger.plan_move(row, "1702", 7)
-        self.assertEqual((r["frm"], r["to"], r["changed"]), (2, 7, True))
-        self.assertEqual(r["new"], {"row": 1702, "stage": 7, "pr": 2681, "title": "t"})      # sub_state cleared, the rest kept
+        self.assertEqual((r["frm"], r["to"], r["changed"]), (2, 5, True))
+        self.assertEqual(r["new"], {"row": 1702, "stage": 5, "stage_numbering": 2, "pr": 2681, "title": "t"})      # sub_state cleared, the rest kept
         self.assertEqual(row["stage"], 2)       # the input is not changed
 
     def test_a_row_already_at_kv_7_is_a_no_op(self):
-        r = kv_ledger.plan_move({"stage": 7}, "1", 7)
+        r = kv_ledger.plan_move({"stage": 5, "stage_numbering": 2}, "1", 7)
         self.assertEqual((r["changed"], r["new"]), (False, None))
 
     def test_released_after_merged_and_a_missing_row_is_not_checked(self):
-        self.assertEqual(kv_ledger.plan_move({"stage": 7}, "1", "released")["to"], 8)
+        self.assertEqual(kv_ledger.plan_move({"stage": 5, "stage_numbering": 2}, "1", "released")["to"], 6)
         with self.assertRaises(kv_ledger.NotChecked):
             kv_ledger.plan_move(None, "9", 7)
 

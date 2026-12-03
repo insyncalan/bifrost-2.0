@@ -27,6 +27,7 @@ Step 6, the publish, and any signing: a published release cannot be taken back q
 | `release-send.jsonl` | the publish requests, filings and alerts; written by `release_tick.py` in apply mode; read here |
 | `cut.json` | written by `tools/cut_run.py`; read here |
 | `release-exec-log.jsonl` | one json line `{ts, tag, step, name, result, detail}` per step that ran; written here |
+| `release-exec-dry/<ts>.json` | one record `{"when", "exit": 0, "clean": true}` per dry run that ended exit 0 and planned at least one step (fail, not checked and bad lines all 0); written here, atomically, by every such dry run (cron included; also an `--apply` run that stayed dry because the apply file is absent or the kill switch is set); not by a live run, not by a run with no send file; the file name is the 10-digit time |
 | `release-exec.lock`, `release-exec.cron.lock` | the tool's and the cron `flock` locks |
 
 ## Install (by hand; the tool installs nothing)
@@ -40,10 +41,10 @@ Minute 25 is after the release tick at minute 20. The line never carries `--appl
 Whether `release.list` shows a draft; the exact Dum-E op ids and the allow rule for the requester `release_exec`; the tower python, crontab and timezone; the final tag sha.
 
 ## Live part (row NEW-N10b)
-Every switch ships off. `--apply --requester ID` does nothing live unless ALL of these hold: the file `STATE/release-exec.apply` exists, the file `STATE/release-exec.off` does not exist and the env `BIFROST_RELEASE_EXEC_OFF=1` is not set (the kill switch is read first and wins). Otherwise the run prints `release-exec: apply file absent, dry` or `release-exec: kill switch set, dry` and behaves as a dry run (0 writes). `--apply` without `--requester` prints `NOT CHECKED: --apply needs --requester`, exit 2, nothing read. A person sets every switch; the tool never creates or removes one.
+Every switch ships off. `--apply --requester ID` does nothing live unless ALL of these hold: the file `STATE/release-exec.apply` exists, the file `STATE/release-exec.off` does not exist and the env `BIFROST_RELEASE_EXEC_OFF=1` is not set (the kill switch is read first and wins) and the 3 newest records in `STATE/release-exec-dry/` are clean. Otherwise the run prints `release-exec: apply file absent, dry` or `release-exec: kill switch set, dry` and behaves as a dry run (0 writes). `--apply` without `--requester` prints `NOT CHECKED: --apply needs --requester`, exit 2, nothing read. With the apply file present but fewer than 3 clean records the run prints `NOT CHECKED: release-exec live refused, N of 3 clean dry runs kept`, exit 2, nothing written. A person sets every switch; the tool never creates or removes one.
 | Switch | Who sets it |
 | --- | --- |
-| `STATE/release-exec.apply` | the release owner, by hand, after 3 clean dry runs |
+| `STATE/release-exec.apply` | the release owner, by hand, after 3 clean dry runs (see "Dry-run records" below) |
 | `STATE/release-exec.off` or `BIFROST_RELEASE_EXEC_OFF=1` | anyone, to stop at once |
 | `--requester ID` | the person who runs it; the Dum-E requester, its allow rule for `git.ref.create`, `create_draft`, `delete_draft`, `assets` and its `dume-switch.json` entry are an owner step (NOT CHECKED) |
 | `STATE/release-exec.<tag>.go` | the release owner, one line `<tag> <sha40>`; it must equal the tag and the sha of `STATE/last_cut.json` (`{"sha", "version"}` written by the cut) |
@@ -54,3 +55,8 @@ Write steps, in order, per tag whose steps 1 to 3 were ok: 7 `tag` (`git.ref.cre
 - macOS zip: built by CI on the tag push; the tool never attaches it (a missing zip is `fail` in step 9 and is read again the next run).
 ## Rollback
 To stop: remove the apply file. A draft this tool made is removed with `--apply --requester ID --delete-draft TAG` (needs the go file and the draft id in `release-exec.json`; never a published release, never a draft the tool did not make). A published release is not rolled back by this tool.
+
+## Dry-run records
+The live gate reads the 3 newest `.json` names in `STATE/release-exec-dry/` (sorted by name, newest last); all 3 must be clean, else NOT CHECKED. A record is not clean, and the count stops there, when: the file name is not the 10-digit `when`; it is a symlink or not a regular file; it is over 64 KB; it is not a JSON object; `clean` is other than true; `exit` is not the int 0; the time is in the future; it is older than 72 h; the name is a duplicate; or the folder is a symlink (count 0). Fewer than 3 files counts as fewer than 3 clean.
+
+Records expire after 72 hours by design (approved 17:55): a live run writes none, so after the 3 clean dry records are older than that the gate refuses again with `0 of 3`, and the operator re-earns them with plain dry runs (no `--apply`; a run asked to apply that stays dry because of the kill switch or a missing `release-exec.apply` writes no record).
