@@ -139,6 +139,22 @@ class Kv(unittest.TestCase):
         rep = json.loads(out)
         self.assertEqual((rc, kv.r["1"], self.outbox(), len(kv.calls)), (2, OLD_NUM, [], 1))
         self.assertTrue(rep["not_checked"] and all(x["why"].startswith("NOT CHECKED:") and x["ticket"] == "1" for x in rep["not_checked"]))
+        # the move works and no queue row is written any more (row 1999): a failing writer is never reached, exit 0
+        kv = FakeKV({"1": dict(OLD_NUM)})
+        called = []
+
+        def bad_writer(con, now):
+            def write(item):
+                called.append(item)
+                raise sqlite3.OperationalError("disk")
+            return write
+        with mock.patch.object(rt, "outbox_writer", bad_writer):
+            rc, out, err = self.apply(kv)
+        rep = json.loads(out)
+        self.assertEqual((rc, kv.r["1"]["sub_state"]), (0, "ready_to_merge"))
+        self.assertEqual(len(rep["not_checked"]), 0)
+        self.assertTrue(called == [] and self.outbox() == [])
+        self.assertEqual(rep["queue"], [{"event": "MERGE_QUEUED", "ticket": "1"}])
 
     def test_a_move_that_is_not_applied_queues_nothing(self):
         self.write_prs({"1": facts()})
@@ -165,7 +181,7 @@ class Kv(unittest.TestCase):
             rc = rt.main(["--kv", "--apply", "--outbox", self.out, "--prs", self.prs])
         self.assertEqual((rc, out_.getvalue()), (2, ""))
 
-    def test_a_pass_moves_once_and_queues_nothing(self):
+    def test_a_pass_queues_once_after_the_move(self):
         self.write_prs({"1": facts()})
         order = []
         kv = FakeKV({"1": dict(OLD_NUM)})
