@@ -1,6 +1,7 @@
 """G11 row 2051: CODEOWNERS owns the tower patch and xstate folders; the base gate copy step comes right before the test run.
 Standard library only: the repo files are read as text, the path comes from this file."""
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -19,6 +20,50 @@ def owner_lines(path):
             parts = line.split()
             out.setdefault(parts[0], []).append(parts[1:])
     return out
+
+
+def ordered_rules(path):
+    """[(pattern, owners)] in file order; the last matching pattern wins."""
+    out = []
+    for raw in Path(path).read_text().splitlines():
+        line = re.sub(r"\s+#.*$", "", raw).strip()
+        if line and not line.startswith("#"):
+            parts = line.split()
+            out.append((parts[0], parts[1:]))
+    return out
+
+
+def pattern_regex(pattern):
+    """gitignore-style pattern to a regex on a repo-relative path without a leading slash."""
+    anchored = pattern.startswith("/") or "/" in pattern.rstrip("/")
+    body = pattern.lstrip("/")
+    dir_only = body.endswith("/")
+    body = body.rstrip("/")
+    out = ""
+    i = 0
+    while i < len(body):
+        c = body[i]
+        if body.startswith("**/", i):
+            out += "(?:.*/)?"
+            i += 3
+            continue
+        if body.startswith("**", i):
+            out += ".*"
+            i += 2
+            continue
+        out += "[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c)
+        i += 1
+    head = "^" if anchored else "^(?:.*/)?"
+    tail = "/.*$" if dir_only else "(?:/.*)?$"
+    return re.compile(head + out + tail)
+
+
+def last_match(rules, rel):
+    found = None
+    for pattern, owners in rules:
+        if pattern_regex(pattern).match(rel):
+            found = (pattern, owners)
+    return found
 
 
 def step_spans(path):
@@ -47,6 +92,25 @@ class Owners(unittest.TestCase):
             self.assertIn(path, lines, path)
             self.assertEqual(len(lines[path]), 1, path)
             self.assertEqual(len(lines[path][0]), 1, path)
+
+    def test_both_lines_are_owned_by_exactly_the_one_handle(self):
+        lines = owner_lines(CODEOWNERS)
+        for path in ("/tower-patch/", "/engine/xstate/"):
+            self.assertEqual(lines[path], [["@insyncalan"]], path)
+
+    def test_no_later_line_overrides_the_two_folders(self):
+        rules = ordered_rules(CODEOWNERS)
+        mine = ("/tower-patch/", "/engine/xstate/")
+        for folder in ("tower-patch/", "engine/xstate/"):
+            tracked = subprocess.run(
+                ["git", "ls-files", "-z", "--", folder], cwd=ROOT, check=True,
+                stdout=subprocess.PIPE).stdout.decode().split("\0")
+            tracked = [t for t in tracked if t]
+            self.assertTrue(tracked, folder)
+            for rel in tracked:
+                hit = last_match(rules, rel)
+                self.assertIsNotNone(hit, rel)
+                self.assertIn(hit[0], mine, rel)
 
 
 class Order(unittest.TestCase):
