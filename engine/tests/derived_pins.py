@@ -21,6 +21,8 @@ def _read_source(source, default_rel):
         source = os.path.join(ROOT, default_rel)
     elif "\n" in source or "=" in source:
         return source
+    if not os.path.isfile(source):      # a FIFO, a device or a folder is refused before any open (an open of a FIFO would block)
+        raise PinSourceError("cannot read %s: not a regular file" % source)
     try:
         if os.path.getsize(source) > MAX_SOURCE:
             raise PinSourceError("%s is larger than %d bytes" % (source, MAX_SOURCE))
