@@ -67,13 +67,30 @@ def row_field(row, name):
     return v if v not in (None, "") else None
 
 
-def order(tickets, queue, stopped=()):
-    """The tickets in the order of pickup.reentry_queue(stopped, queue) (stopped tickets first, then the queue; the one order of the pickup); a ticket outside it goes after, in the order given."""
+def p_key(v):
+    """Sort key of a p value: P0..P3 -> 0..3; anything else (missing, malformed) -> 4, after P3."""
+    return kv_ledger.P_VALUES.index(v) if isinstance(v, str) and v in kv_ledger.P_VALUES else len(kv_ledger.P_VALUES)
+
+
+def order(tickets, queue, stopped=(), p=None, rank=None):
+    """The tickets in the order of pickup.reentry_queue(stopped, queue) (stopped tickets first, then the queue; the one order of the pickup); a ticket outside it goes after, in the order given.
+    p {ticket: 'P0'..'P3'} and rank {ticket: int >= 0} (row 2045), either optional: when one of them is given the order is stopped first (oldest stop first, as above), then p (P0 first; no or bad p after P3), then rank (lower first; no or bad rank after the ranked ones), then ticket number. Without p and rank the order is the one above, unchanged."""
     ts = list(dict.fromkeys(str(t) for t in tickets))
     full = pickup.reentry_queue([(str(t), w) for t, w in stopped], [str(q) for q in (queue or [])])
     want = set(ts)
     ranked = [t for t in dict.fromkeys(full) if t in want]
-    return ranked + [t for t in ts if t not in set(ranked)]
+    if not p and not rank:
+        return ranked + [t for t in ts if t not in set(ranked)]
+    p, rank = p or {}, rank or {}
+    first = [t for t in dict.fromkeys(str(s[0]) for s in sorted(stopped, key=lambda kv: (kv[1], kv[0]))) if t in want]
+    rest = [t for t in ts if t not in set(first)]
+
+    def key(t):
+        r = rank.get(t)
+        r = r if isinstance(r, int) and not isinstance(r, bool) and r >= 0 else None
+        n = int(t) if t.isascii() and t.isdigit() else None
+        return (p_key(p.get(t)), r is None, r or 0, n is None, n or 0, t)
+    return first + sorted(rest, key=key)
 
 
 def over_limit(picked, limit):

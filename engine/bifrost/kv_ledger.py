@@ -229,6 +229,66 @@ def cli_open(by):
         return None
 
 
+P_VALUES = ("P0", "P1", "P2", "P3")      # the board P column values (row 2045)
+UNSET = object()      # "field not given": None is a value (and a bad one)
+
+
+class Refused(Exception):
+    """A bad p or rank: str() is the one REFUSED line (row 2045). Nothing was written."""
+
+
+RANK_MAX = 10 ** 18      # a rank above this is refused (a huge int must never be turned into text)
+
+
+def _shown(v):
+    if isinstance(v, int) and not isinstance(v, bool) and v.bit_length() > 1000:
+        return "<int of %d bits>" % v.bit_length()      # never str() a huge int (ValueError past 4300 digits)
+    try:
+        return " ".join(repr(v).split())[:60]
+    except (ValueError, RecursionError):      # a huge int inside a list or dict, or a list nested 100000 deep
+        return "<value too large to show>"
+
+
+def check_p(v):
+    """The row field p: exactly one of P0 P1 P2 P3 (text); anything else raises Refused before any write."""
+    if isinstance(v, str) and v in P_VALUES:
+        return v
+    raise Refused("REFUSED: p %s is not one of P0 P1 P2 P3" % (v if isinstance(v, str) and v.isprintable() and len(v) <= 60 else _shown(v)))
+
+
+def check_rank(v):
+    """The row field rank: an int of 0 or more (not a bool, float or text); anything else raises Refused before any write."""
+    if isinstance(v, int) and not isinstance(v, bool) and v > RANK_MAX:
+        raise Refused("REFUSED: rank %s is above %d" % (_shown(v), RANK_MAX))
+    if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+        return v
+    raise Refused("REFUSED: rank %s is not an int of 0 or more" % (_shown(v) if not isinstance(v, str) else (v if v.isprintable() and len(v) <= 60 else _shown(v))))
+
+
+def p_rank_fields(p=UNSET, rank=UNSET):
+    """{field: value} to set, validated (Refused on the first bad one, p before rank); a field left at UNSET is not touched."""
+    out = {}
+    if p is not UNSET:
+        out["p"] = check_p(p)
+    if rank is not UNSET:
+        out["rank"] = check_rank(rank)
+    return out
+
+
+def p_rank_cli(kvl, ticket, p=UNSET, rank=UNSET, apply=False, cmd="p_rank", reason="", out=print):
+    """Set p and/or rank on one row through KVLedger.set_p_rank. Exit 0 ok; 2 for a REFUSED (one line, nothing written) or a NotChecked (one line). Never a traceback from a bad value."""
+    try:
+        res = kvl.set_p_rank(ticket, p=p, rank=rank, cmd=cmd, reason=reason, apply=apply)
+    except Refused as e:
+        out(str(e))
+        return 2
+    except NotChecked as e:
+        out(str(e))
+        return 2
+    out("ticket %s: p %s rank %s %s" % (ticket, res["p"], res["rank"], "written" if res["applied"] else "dry, nothing written"))
+    return 0
+
+
 class KVLedger:
     def __init__(self, bucket, guard, by, log_path=None, loop=None):
         self.b, self.guard, self.by, self.log_path = bucket, guard, by, log_path
@@ -363,6 +423,20 @@ class KVLedger:
         res = dict(ticket=p["ticket"], frm=p["frm"], to=p["to"], sub=p["sub"], applied=False, rev=None)
         if p["changed"] and apply:
             res["rev"] = self._run(self.guard.write(self.b, str(ticket), p["new"], by=self.by, cmd=cmd, mode="update", last=got[1], old=got[0], reason=reason, log_path=self.log_path))
+            res["applied"] = True
+        return res
+
+    def set_p_rank(self, ticket, p=UNSET, rank=UNSET, cmd="p_rank", reason="", apply=False):
+        """Row 2045. Set the row fields p and/or rank in ONE guard.write (compare-and-set on the revision read). Both are validated first (Refused, nothing read or written). -> dict(ticket, p, rank, applied, rev).
+        A missing row is NotChecked. Nothing is written when apply is false or the values are already on the row. The only write is self.guard.write."""
+        fields = p_rank_fields(p, rank)
+        got = self.get(ticket)
+        if got is None:
+            raise NotChecked("NOT CHECKED: ticket %s has no row in the KV, nothing written" % ticket)
+        new = dict(got[0], **fields)
+        res = dict(ticket=str(ticket), p=new.get("p"), rank=new.get("rank"), applied=False, rev=None)
+        if fields and new != got[0] and apply:
+            res["rev"] = self._run(self.guard.write(self.b, str(ticket), new, by=self.by, cmd=cmd, mode="update", last=got[1], old=got[0], reason=reason, log_path=self.log_path))
             res["applied"] = True
         return res
 
