@@ -27,7 +27,13 @@ class Pins2(unittest.TestCase):
         self.assertEqual((code, out, err, s.calls), (0, BUSY + "\n", "", []))
 
     def test_a_lock_that_cannot_be_opened_names_the_dir_and_the_error_class_exit_2(self):
-        with mock.patch.object(digest_tick.os, "open", side_effect=PermissionError(13, "denied")):
+        real_open = os.open
+
+        def deny_lock(path, *a, **k):      # only the lock file is refused: the queue/facts opens (open_regular) must still work
+            if str(path).endswith("digest-tick.lock"):
+                raise PermissionError(13, "denied")
+            return real_open(path, *a, **k)
+        with mock.patch.object(digest_tick.os, "open", side_effect=deny_lock):
             code, out, err = self.run_tick(self.short_args() + SEND, Sender())
         self.assertEqual((code, out, err), (2, "NOT CHECKED: cannot take the lock in %s: PermissionError (nothing done)\n" % self.state, ""))
 
