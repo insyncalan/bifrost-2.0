@@ -34,7 +34,20 @@ It prints a comment with `mkdir -p LOGS` (run it once by hand; the default is `S
 
 The printed line never carries `--apply` or `--outbox`. Read the log with `tail -n 5 STATE/rework-tick-runs.jsonl`.
 
+## The extra file
+
+`--auto-extra` (a person's choice in the crontab line; give it to `--print-cron`, it is printed after `--checkout`) makes the `--extra` file in each run, read only. `--auto-extra` together with `--extra FILE` is `REFUSED: --auto-extra and --extra are two sources, give one`, exit 2, nothing run. Without `--auto-extra` the run is the two commands above.
+
+1. Removes the old `STATE/rework-jobs.json` and `STATE/rework-extra.json`.
+2. `PYTHON CHECKOUT/tools/rework_jobs.py --out STATE/rework-jobs.json` reads the KV once and writes `{ticket: {pr, failed_head, fixed_head}}` for each ticket at 4R (pr = `gh_state.pr`, failed head = `rework_job.head`, fixed head = `gh_state.head_sha`). A ticket with a fact that cannot be read is left out and printed `NOT CHECKED: ticket <t>: <reason>`.
+3. `PYTHON CHECKOUT/tools/rework_extra.py --jobs STATE/rework-jobs.json --out STATE/rework-extra.json`.
+4. The producer `rework_prs.py` gets `--extra STATE/rework-extra.json`, then the tick runs.
+
+Each step has the 280 s limit and may exit 0 or 2 when its file exists. Any other exit, a raise, a timeout or a missing file removes the extra file, the producer runs without `--extra` (every ticket NOT CHECKED), the run adds `NOT CHECKED: rework extra did not complete (<reason>)`, exits 2, and the tick still starts.
+
+The body reader and the tower mirror that `rework_extra.py` needs are the tower's and are NOT CHECKED off the tower (not run against live data). Until they work every ticket stays NOT CHECKED and no pass can come from the chain.
+
 ## NOT CHECKED
 
-- Who makes the `--extra` file ({ticket: {pr_files, fix_files, proofs}}): NOT CHECKED here, another row. Without it every ticket at 4R is listed NOT CHECKED by the tick, never a pass.
+- The `--extra` file ({ticket: {pr_files, fix_files, proofs}}) is made by `--auto-extra` (section The extra file) or by a person. Without it every ticket at 4R is listed NOT CHECKED by the tick, never a pass.
 - Not run against the live KV. The tower crontab, its timezone and its python are not checked. The job `rework_tick_run` is in `heartbeat.JOBS` (every 5 minutes); a missing beat of two intervals (600 s) is listed by the heartbeat tick.
