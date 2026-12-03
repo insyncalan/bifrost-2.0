@@ -239,6 +239,12 @@ class Cut(Base):
 
 
 class Hostile(Base):
+    def test_a_bad_cut_file_is_rc_2_even_with_no_ticket_that_needs_the_cut(self):
+        for p in (self.sd, os.path.join(self.sd, "absent.json")):
+            rc = self.go({}, "--cut", p, "--repo", self.sd)
+            self.assertEqual(rc, 2, p)
+            self.assertTrue(any(ln.startswith("NOT CHECKED: --cut") for ln in self.lines), p)
+
     def test_bad_cut_files_and_git_failures_are_not_read_and_interrupts_propagate(self):
         ev = {"1": [{"event": "MERGED", "ts": NOW - H}]}
         rows = {"1": merged()}

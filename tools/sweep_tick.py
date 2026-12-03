@@ -421,6 +421,7 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
             cutobj = exit_tick._load(a.cut)
         except (OSError, ValueError, RecursionError, MemoryError) as e:
             out(exit_tick.safe_line("NOT CHECKED: --cut %s: %s: %s" % (a.cut, type(e).__name__, e)))
+            rc = 2
     g = gather or default_gather(rows, facts, bres, kv=kv, cut=cutobj, repo=a.repo)
     v = verify or default_verify
     wr = None
