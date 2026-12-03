@@ -27,7 +27,7 @@ Step 6, the publish, and any signing: a published release cannot be taken back q
 | `release-send.jsonl` | the publish requests, filings and alerts; written by `release_tick.py` in apply mode; read here |
 | `cut.json` | written by `tools/cut_run.py`; read here |
 | `release-exec-log.jsonl` | one json line `{ts, tag, step, name, result, detail}` per step that ran; written here |
-| `release-exec-dry/<ts>.json` | one record `{"when", "exit": 0, "clean": true}` per dry run that ended exit 0 (fail, not checked and bad lines all 0); written here, atomically, by every dry run that ended exit 0 (cron included; also an `--apply` run that stayed dry because the apply file is absent or the kill switch is set); not by a live run, not by a run with no send file; the file name is the 10-digit time |
+| `release-exec-dry/<ts>.json` | one record `{"when", "exit": 0, "clean": true}` per dry run that ended exit 0 and planned at least one step (fail, not checked and bad lines all 0); written here, atomically, by every such dry run (cron included; also an `--apply` run that stayed dry because the apply file is absent or the kill switch is set); not by a live run, not by a run with no send file; the file name is the 10-digit time |
 | `release-exec.lock`, `release-exec.cron.lock` | the tool's and the cron `flock` locks |
 
 ## Install (by hand; the tool installs nothing)
