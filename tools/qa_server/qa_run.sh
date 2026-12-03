@@ -35,7 +35,10 @@ SAFE_HOME=$OUT/pr-home; mkdir -p "$SAFE_HOME"
 PR_ENV=(env -i HOME="$SAFE_HOME")
 for n in $QA_ENV_KEEP; do [ -n "${!n+x}" ] && PR_ENV+=("$n=${!n}"); done
 # row 2052: the PATH of PR code is fixed system directories (same as PR_PATH in tools/pre_ci.py), not this script's PATH; the name stays in QA_ENV_KEEP, the value is replaced
-PR_ENV+=("PATH=/usr/local/bin:/usr/bin:/bin")
+PR_PATH_VALUE="/usr/local/bin:/usr/bin:/bin"
+NODE_BIN=$(command -v node 2>/dev/null || true)      # node must stay findable: add only its own folder
+[ -n "$NODE_BIN" ] && NODE_DIR=$(dirname "$(readlink -f "$NODE_BIN")") && case ":$PR_PATH_VALUE:" in *":$NODE_DIR:"*) ;; *) PR_PATH_VALUE="$PR_PATH_VALUE:$NODE_DIR";; esac
+PR_ENV+=("PATH=$PR_PATH_VALUE")
 # CLARK mode (WP2): clark keeps its tests in tests/ and runs them with dev/run_tests.py. On when --clark is given or the BASE has dev/run_tests.py and no engine/tests.
 # Checks, all read-only on GitHub: changed tests/test_*.py one at a time under the load gate (-p 80, --with-quarantined so a quarantined file is not skipped);
 # dev/tools/core_select.py --check (head tree); dev/tools/ci_scan.py of the BASE (a PR cannot edit its own checker) over BASE..HEAD; git merge-tree --write-tree of main and the head;

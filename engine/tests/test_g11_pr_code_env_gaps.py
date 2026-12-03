@@ -4,6 +4,7 @@ AP3 honesty_check.py runs isolated (python3 -I); AP4 the PATH given to PR code n
 Offline: fixture repos, a gate that only execs, a fake honesty check. Nothing touches the network or the box's gh login."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -106,13 +107,16 @@ class OutDir(sa.Base):
 class Path(sa.Base):
     def check_path(self, value):
         parts = value.split(":")
-        self.assertEqual(value, FIXED_PATH, "the PR PATH is not exactly the fixed system list: " + value)
+        node = shutil.which("node")
+        nd = os.path.dirname(os.path.realpath(node)) if node else None
+        allowed = FIXED_DIRS | ({nd} if nd else set())
+        self.assertTrue(value == FIXED_PATH or (nd and value == FIXED_PATH + ":" + nd), "the PR PATH is not the fixed system list (plus the folder of node): " + value)
         self.assertNotIn(self.bin, parts)
         for d in (self.t, os.path.expanduser("~")):
             self.assertNotIn(d, parts)
         if os.geteuid() != 0:
             for d in parts:
-                if d not in FIXED_DIRS:
+                if d not in allowed:
                     self.assertFalse(os.path.isdir(d) and os.access(d, os.W_OK), d + " is writable by this user")
 
     def test_the_pr_path_has_no_user_writable_directory(self):

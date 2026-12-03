@@ -52,7 +52,8 @@ def pr_env(src, home):
     env = {k: v for k, v in src.items() if k in PR_ENV_KEEP}
     env.update(HOME=home, PYTHONPATH=".")
     if "PATH" in env:
-        env["PATH"] = PR_PATH
+        node = shutil.which("node", path=env["PATH"])      # node must stay findable (setup-node installs it outside the fixed list); only its own folder is added
+        env["PATH"] = PR_PATH + (":" + os.path.dirname(os.path.realpath(node)) if node and os.path.dirname(os.path.realpath(node)) not in PR_PATH.split(":") else "")
     return env
 
 
