@@ -27,7 +27,7 @@ CREATE TABLE event_log_new (
   run_id            TEXT,                                           -- check results: the run and when it finished (the newest per head wins)
   finished_ts       INTEGER,
   content_sha       TEXT    NOT NULL,                               -- of the envelope without its number: the same id with other content is refused
-  writer            TEXT    NOT NULL CHECK (writer IN ('Dum-E', 'Engine', 'CI', 'Mergify', 'GitHub', 'Sweep', 'Alan', 'Jarvis', 'Wanda', 'Builder', 'Reader', 'Merge specialist')),      -- row 2041: the writer that proved itself
+  writer            TEXT    NOT NULL CHECK (writer IN ('Dum-E', 'Alan', 'Jarvis', 'Wanda', 'Builder', 'Reader', 'Merge specialist')),      -- row 2041: the writer that proved itself
   UNIQUE (ticket, seq),
   CHECK (event_id = source || ':' || source_id)
 );
