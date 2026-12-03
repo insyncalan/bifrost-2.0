@@ -189,7 +189,7 @@ class Jobs(unittest.TestCase):
         for name in ("pickup_queue.py", "pickup_tick_run.py"):
             with open(os.path.join(ROOT, "tools", name), encoding="utf-8") as f:
                 self.assertNotIn("pickup_queue_run", f.read())
-        self.assertEqual(len(heartbeat.JOBS), 28)
+        self.assertEqual(len(heartbeat.JOBS), 30)
 
 
 class Doc(unittest.TestCase):

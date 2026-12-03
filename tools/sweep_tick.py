@@ -27,6 +27,7 @@ import re
 import shlex
 import sqlite3
 import stat
+import subprocess
 import sys
 import time
 
@@ -35,8 +36,10 @@ sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
 import exit_tick  # noqa: E402  (the one copy of _load and safe_line)
 from bifrost import controls, intake_check, kv_ledger, notifier, sweep_flags, sweep_readers, sweep_runner  # noqa: E402
+from release import in_tag  # noqa: E402
 
 CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
+GIT = subprocess      # the one way git is run (in_tag.check_tag); a test swaps it
 ALLOWED = frozenset()      # writes the live run may make, as "act:<name>", "log:<name>"; a "fail" item is never written
 KILL_ENV = "BIFROST_SWEEP_OFF"
 SHOW = 50      # ticket lines printed per kind without --verbose
@@ -98,11 +101,12 @@ def build_results_of(path):
     return v, None
 
 
-def default_gather(rows, facts, build_results=None):
+def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None):
     """The real gather of a shadow run: -> gather(name, ticket) reading ONLY the KV rows (no GitHub, no file, no write). Returns exactly the facts the existing rungs read that a row holds:
     intake_check = intake_check.kv_decide for the ticket (flags, not_checked); branch_exists = True when the row holds a PR number (a row with none is not read, never False).
     build_progress = sweep_readers.build_data of the entry of `build_results` ({ticket: entry}, read once by the caller; None = no file) for the ticket; checks = sweep_readers.checks_data of the row (gh_state.head_sha and row["qa"]).
-    Every other gather in sweep.json (merge_queue, cut) needs a fact the row does not hold: None = not read = NOT CHECKED. A line per gathered ticket is appended to `facts`."""
+    merge_queue = sweep_readers.queue_data of a FRESH `kv.get(ticket)` plus pr_of (the Mergify queue state is not read); cut = sweep_readers.cut_data of the `cut` object (the --cut file, read once by the caller), the row and `repo`, git only through in_tag.check_tag with `run`, at most one call per ticket.
+    Anything else is None = not read = NOT CHECKED. A line per gathered ticket is appended to `facts`."""
     def gather(name, t):
         if name == "intake_check":
             flags, nc, _ = intake_check.kv_decide(rows, tickets=[t])
@@ -125,7 +129,24 @@ def default_gather(rows, facts, build_results=None):
             if data is not None:
                 facts.append("sweep gather %s checks head=%s results=%d" % (t, data["head"][:8], len(data["results"])))
             return data
+        if name == "merge_queue":
+            try:
+                got = kv.get(t) if kv is not None else None
+            except Exception:      # noqa: BLE001  (a failed read is not read)
+                return None
+            data = sweep_readers.queue_data(got)
+            if data is not None:
+                data["pr"] = pr_of(got[0])
+                facts.append("sweep gather %s merge_queue stage=%s pr=%s queue: not read" % (t, data["stage"], "-" if data["pr"] is None else data["pr"]))
+            return data
+        if name == "cut":
+            if t not in seen:
+                seen[t] = sweep_readers.cut_data(cut, t, rows.get(t), repo, lambda r, tag, rp: in_tag.check_tag(r, tag, rp, run=run or GIT))
+                if seen[t] is not None:
+                    facts.append("sweep gather %s cut tag=%s in_tag=%s" % (t, seen[t]["tag"], "yes" if seen[t]["in_tag"] else "no"))
+            return seen[t]
         return None
+    seen = {}
     return gather
 
 
@@ -140,6 +161,10 @@ def default_verify(name, t, data):
         return sweep_readers.movement(data)
     if name == "blocking_checks_have_result":
         return sweep_readers.blocking_verdict(data)
+    if name == "left_stage":
+        return sweep_readers.left_stage(data)
+    if name == "not_left_out_of_a_cut":
+        return sweep_readers.not_left_out_of_a_cut(data)
     return None
 
 
@@ -340,6 +365,9 @@ def cron_line(a, logs=None):
     cmd = "%s %s --state-dir %s --events %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.state_dir), shlex.quote(ev))
     if getattr(a, "build_results", None):
         cmd += " --build-results %s" % shlex.quote(a.build_results)
+    for flag, val in (("--cut", getattr(a, "cut", None)), ("--repo", getattr(a, "repo", None))):
+        if val:
+            cmd += " %s %s" % (flag, shlex.quote(val))
     return "%d * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(os.path.join(a.state_dir, "sweep-tick.cron.lock")), cmd, shlex.quote(os.path.join(logs, "sweep-tick.out")))
 
 
@@ -458,6 +486,8 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     ap.add_argument("--state")
     ap.add_argument("--events", help="a json list of {ticket, event, ts}: the stage clocks (made by the caller)")
     ap.add_argument("--build-results", help="--build-results FILE: the named-test results of the Build tickets (default STATE/build-results.json)")
+    ap.add_argument("--cut", help="--cut FILE: the cut file of tools/cut_run.py (a stage 5 ticket is read against it)")
+    ap.add_argument("--repo", help="--repo DIR: the git checkout that holds the cut tag")
     ap.add_argument("--verbose", action="store_true", help="print every ticket line (default: the first %d of each kind, then a count)" % SHOW)
     ap.add_argument("--controls", help="the controls folder (default env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls); with controls.live a held ticket gets no rung and sweep.pause stops the run")
     ap.add_argument("--print-cron", action="store_true")
@@ -470,6 +500,9 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
         a = ap.parse_args(argv)
     except SystemExit:
         return 1
+    for k in ("cut", "repo"):
+        if getattr(a, k):
+            setattr(a, k, os.path.abspath(getattr(a, k)))
     if a.print_cron:
         for ln in cron_lines(a):
             out(ln)
@@ -588,8 +621,15 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
         if why is not None and why != "missing":
             out(exit_tick.safe_line("NOT CHECKED: --build-results %s: %s" % (a.build_results or os.path.join(a.state_dir, "build-results.json"), why)))
             rc = 2
+    cutobj = None
+    if gather is None and a.cut:      # the cut file is read once per run, only for the default gather
+        try:
+            cutobj = exit_tick._load(a.cut)
+        except (OSError, ValueError, RecursionError, MemoryError) as e:
+            out(exit_tick.safe_line("NOT CHECKED: --cut %s: %s: %s" % (a.cut, type(e).__name__, e)))
+            rc = 2
     recorded = {}
-    g = recording(gather or default_gather(rows, facts, bres), recorded)
+    g = recording(gather or default_gather(rows, facts, bres, kv=kv, cut=cutobj, repo=a.repo), recorded)
     v = verify or default_verify
     wr = None
     if live:
