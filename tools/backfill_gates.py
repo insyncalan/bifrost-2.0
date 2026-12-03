@@ -29,7 +29,11 @@ SOURCE, ACTOR, ROLE, CI_NAME, NC = "backfill", "dume", "Dum-E", "Tests", "not ch
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
 _READ = re.compile(r"^READ\s+([0-9]+)\s+([0-9a-f]{8})\s+(APPROVE|CHANGES)\b", re.M)
 _NAME = re.compile(r"\s*\(\s*([A-Za-z][\w'-]*)")                      # READ 12 abcdef12 APPROVE (Hawkeye, ...)
-_SIGNED = re.compile(r"^\s*Signed(?:\s+by)?\s*:?\s+([A-Za-z][\w'-]*)", re.M | re.I)       # a "Signed X" line in the same comment
+_SIGNED = re.compile(r"[ \t]*Signed(?:[ \t]+by)?(?:[ \t]*:[ \t]+|[ \t]+)([A-Za-z][\w'-]*)", re.I)       # a "Signed X" line in the same comment (matched per line)
+
+
+def _signed(body):
+    return next((m for ln in body.split("\n") for m in [_SIGNED.match(ln)] if m), None)
 _REVERT = re.compile(r"^revert-[0-9]+")
 
 
@@ -66,7 +70,7 @@ def facts_of(p):
     for c in p.get("comments") or []:
         _login(c.get("user"))                                              # a malformed comment is still a bad PR
         at, body = _ts(c["created_at"]), c.get("body") or ""
-        sg = _SIGNED.search(body)
+        sg = _signed(body)
         for m in _READ.finditer(body):
             if int(m.group(1)) == n:
                 nm = _NAME.match(body, m.end())

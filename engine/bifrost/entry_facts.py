@@ -24,7 +24,12 @@ MAIN = "origin/main"
 FILE = re.compile(r"`([\w.\-]+(?:/[\w.\-]+)+\.\w+)`")
 TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
 NEW_TEST = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)", re.I)
-DEPS = re.compile(r"(?im)^\s*depends on:?\s*(.+)$")
+DEPS = re.compile(r"(?i)[ \t]*depends on:?[ \t]*(.+)")                    # matched on ONE line: the number is on the same line as the words
+
+
+def depends_lines(body):
+    """The text after `depends on` of every line that has it (same line only; linear in the body)."""
+    return [m.group(1) for ln in body.split("\n") for m in [DEPS.match(ln)] if m]
 
 
 def isnc(v):
@@ -148,7 +153,7 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
         files = sorted(set(FILE.findall(body)))
         f["files"] = files
         f["files_on_main"] = {p: (hashlib.sha256(o).hexdigest() if ok_ else NC + o) for p in files for ok_, o in [_show(repo, p)]}
-        deps = sorted({d for m in DEPS.findall(body) for d in re.findall(r"[0-9]+", m)})
+        deps = sorted({d for m in depends_lines(body) for d in re.findall(r"[0-9]+", m)})
         f["depends_on"] = [{"ticket": d, "merged": kv_merged(kv, d) if kv is not None else _merged(con, d, why_db)} for d in deps]
     # the ticket's own facts: lint, named tests, the stamp on the exact hash, new files already on main
     nbs = NC + (why_bodies or "no body for ticket %s in the bodies file" % t)
