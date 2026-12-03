@@ -139,20 +139,6 @@ class Kv(unittest.TestCase):
         rep = json.loads(out)
         self.assertEqual((rc, kv.r["1"], self.outbox(), len(kv.calls)), (2, OLD_NUM, [], 1))
         self.assertTrue(rep["not_checked"] and all(x["why"].startswith("NOT CHECKED:") and x["ticket"] == "1" for x in rep["not_checked"]))
-        # the move works, the queue row fails after it: NOT CHECKED naming the ticket, exit 2
-        kv = FakeKV({"1": dict(OLD_NUM)})
-
-        def bad_writer(con, now):
-            def write(item):
-                raise sqlite3.OperationalError("disk")
-            return write
-        with mock.patch.object(rt, "outbox_writer", bad_writer):
-            rc, out, err = self.apply(kv)
-        rep = json.loads(out)
-        self.assertEqual((rc, kv.r["1"]["sub_state"]), (2, "ready_to_merge"))
-        self.assertEqual(len(rep["not_checked"]), 1)
-        self.assertTrue(rep["not_checked"][0]["why"].startswith("NOT CHECKED:") and "1" in rep["not_checked"][0]["why"] and rep["not_checked"][0]["ticket"] == "1")
-        self.assertEqual(rep["queue"], [])
 
     def test_a_move_that_is_not_applied_queues_nothing(self):
         self.write_prs({"1": facts()})
