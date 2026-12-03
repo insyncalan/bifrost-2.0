@@ -7,7 +7,7 @@ from unittest import mock
 from bifrost import cutover, kv_ledger
 
 ROWS = [{"ticket": "1", "title": "a"}, {"ticket": "2", "title": "b", "old_merged": True}]
-KV = {"1": {"row": 1, "stage": 2}, "2": {"row": 2, "stage": 7}}
+KV = {"1": {"row": 1, "stage": 2, "stage_numbering": 2}, "2": {"row": 2, "stage": 5, "stage_numbering": 2}}
 
 
 def lines_of(rows, kv, apply=False, expect=None, failed=None):
@@ -22,7 +22,7 @@ class KvCutover(unittest.TestCase):
         code, lines = lines_of(ROWS, KV)
         self.assertEqual(code, 0)
         self.assertTrue(any("KV stage 2 -> 0" in x and "would move" in x for x in lines))
-        self.assertTrue(any("KV stage 7 -> 0" in x for x in lines))
+        self.assertTrue(any("KV stage 5 -> 0" in x for x in lines))
         self.assertIn("dry run: 2 moved", lines[-1])
 
     def test_apply_writes_one_log_line_per_move(self):      # two moves planned (the log lines are a live check) and the old_merged note stays
@@ -35,7 +35,7 @@ class KvCutover(unittest.TestCase):
         self.assertIn("applied: 2 moved", lines[-1])
 
     def test_a_ticket_already_at_0_writes_nothing(self):
-        bad, entries = cutover.plan_kv([{"ticket": "1"}], {"1": {"row": 1, "stage": 0}})
+        bad, entries = cutover.plan_kv([{"ticket": "1"}], {"1": {"row": 1, "stage": 0, "stage_numbering": 2}})
         self.assertEqual([e["kind"] for e in entries], ["same"])
         code, lines = cutover.report_kv(entries, apply=True)
         self.assertEqual(code, 0)
