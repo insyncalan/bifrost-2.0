@@ -38,7 +38,7 @@
      ro = keys.get("_rows_owner")
      if isinstance(ro, dict) and str(ro.get(str(r)) or "").strip(): return True
 -    m = re.match(r"team-(?:cap|banner|stark)-((?:\d+-)*\d+)(?:-|$)", G(d).get("head_ref") or "")
-+    m = re.match(r"team-(?:cap|banner|stark|hawkeye)-((?:[0-9]+-)*[0-9]+)(?:-|$)", G(d).get("head_ref") or "")
++    m = re.match(r"team-(?:cap|banner|stark|hawkeye)-((?:[0-9]+-)*[0-9]+)(?:-|\Z)", G(d).get("head_ref") or "")
      return bool(m) and str(r) in m.group(1).split("-")
  def t134(keys):
      for r in ((keys.get("_keeper_rel") or {}).get("releases") or []):
