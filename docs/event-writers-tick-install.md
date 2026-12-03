@@ -25,7 +25,9 @@ The KV is the one ledger (ruling 30-11), so there is no sqlite write any more (r
 
 Reads the KV rows (stage, `sub_state`) and the stage moves of the stream `ENGINE_EVENTS`, and writes each due event as a typed record on `ENGINE_EVENTS.event.<ticket>` (message id `event-writers:<source id>`, basis `event_writers_tick`, one event per move). A rerun is a duplicate and writes nothing; dry (no `--apply`) writes nothing and prints `would write <EVENT> <ticket>`; `--apply` needs the switch file as above. A stream or KV that cannot be read is `NOT CHECKED`, exit 2.
 
-LIMIT (Romanoff PM 03-12): with `--kv` the round limit counts `QA_FAILED` moves (stage 3 to 2) of the current build cycle only. Build-exit fails are not in `ENGINE_EVENTS` and the exit run log is not read here. `QA_TIMEOUT` counts from the latest move into stage 3. NOT CHECKED: the live KV and stream have never been read by this tool (no NATS here), and whether the feed reader accepts typed records on `ENGINE_EVENTS.event.*` next to the stage moves.
+The readers of the stage log (`stage_events.read_events`, so `sweep_events` and the stage event import) skip the typed records on `ENGINE_EVENTS.event.*`; any other bad line is still NOT CHECKED.
+
+LIMIT (Romanoff PM 03-12): with `--kv` the round limit counts `QA_FAILED` moves (stage 3 to 2) of the current build cycle only. Build-exit fails are not in `ENGINE_EVENTS` and the exit run log is not read here. `QA_TIMEOUT` counts from the latest move into stage 3. NOT CHECKED: the live KV and stream have never been read by this tool (no NATS here); the feed's own copy of the reader (tower-patch, not in this repo) is NOT CHECKED against typed records.
 
 ## The cron line
 

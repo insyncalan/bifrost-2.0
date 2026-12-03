@@ -154,6 +154,56 @@ class Kv(Base):
         self.assertEqual((rc, self.out), (2, ["NOT CHECKED: live KV not reachable: x"]))
 
 
+class Feed(Base):
+    """Cap READ CHANGES on #844: a typed record on ENGINE_EVENTS.event.* must not make the readers of the stage log say NOT CHECKED"""
+    def typed(self):
+        self.assertEqual(self.live(), 0, self.out)
+        self.assertTrue(self.store.appended)
+        return self.store
+
+    def test_read_events_skips_the_typed_records(self):
+        evs, why = stage_events.read_events(self.typed())
+        self.assertIsNone(why)
+        self.assertEqual(len(evs), len(trail()))
+        self.assertTrue(all(e["ticket"] and "from" in e for e in evs))
+        want, _ = stage_events.read_events(Store(trail()))
+        self.assertEqual(evs, want)
+
+    def test_a_junk_line_on_a_stage_subject_is_still_not_checked(self):
+        st = self.typed()
+        st.msgs.append((stage_events.SUBJECT % "9", b"not json"))
+        evs, why = stage_events.read_events(st)
+        self.assertIsNone(evs)
+        self.assertEqual(why, "a stored line is not JSON")
+        st = Store(trail())
+        st.msgs.append(("ENGINE_EVENTS.event.9", b"not json"))
+        evs, why = stage_events.read_events(st)
+        self.assertIsNone(why)
+        self.assertEqual(len(evs), len(trail()))
+
+    def test_sweep_events_still_runs_with_typed_records_in_the_stream(self):
+        import sweep_events
+        st = self.typed()
+        out_path = os.path.join(self.dir, "sweep-events.json")
+        lines = []
+
+        class KV:
+            failed = []
+
+            def rows(self):
+                return dict(ROWS)
+
+            def failed_lines(self):
+                return []
+
+            def close(self):
+                pass
+        rc = sweep_events.main(["--out", out_path], out=lines.append, opener=lambda by: KV(), reader=lambda: st)
+        self.assertEqual(rc, 0, lines)
+        self.assertFalse([l for l in lines if "NOT CHECKED" in l], lines)
+        self.assertFalse(os.path.exists(out_path), "dry: no file")
+
+
 class Sqlite(Base):
     def test_the_sqlite_ledger_is_not_written(self):
         path = os.path.join(self.dir, "LEDGER.db")

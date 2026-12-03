@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 NC = "stage moves not checked"
 SUBJECT = "ENGINE_EVENTS.stage.%s"
+TYPED_PREFIX = "ENGINE_EVENTS.event."
 IMPORT_BASIS = "imported movements.jsonl"
 KEYS = ("ticket", "from", "to", "ts", "actor", "role", "basis", "pr", "source_rev")
 MOVE_KEYS = ("t", "hm", "dt", "row", "title", "release", "from", "to", "basis", "pr")
@@ -90,7 +91,9 @@ def read_events(store):
     except Exception as e:
         return None, "the event log could not be read: %s" % type(e).__name__
     out, seen = [], set()
-    for _, b in raw:
+    for subj, b in raw:
+        if isinstance(subj, str) and subj.startswith(TYPED_PREFIX):
+            continue                                           # row 2031: a typed record (event_writers_tick) is not a stage move
         try:
             ev = json.loads(b)
         except Exception:
