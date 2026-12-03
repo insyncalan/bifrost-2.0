@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """pickup_tick_run (row 1925): one scheduled run of tools/pickup_path.py --kv, dry first, then one logged live command.
 
-    python3 tools/pickup_tick_run.py --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--claims FILE] [--deps FILE] [--files FILE] [--bodies FILE] [--ready-hash FILE] [--stamps FILE] [--adds FILE] [--on-main FILE] [--open-prs FILE] [--plan FILE --digest-deadline TEXT] [--apply]
-    python3 tools/pickup_tick_run.py --print-cron --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--logs-dir DIR] [--plan FILE --digest-deadline TEXT] [input files]
+    python3 tools/pickup_tick_run.py --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--claims FILE] [--deps FILE] [--files FILE] [--bodies FILE] [--ready-hash FILE] [--stamps FILE] [--adds FILE] [--on-main FILE] [--open-prs FILE] [--plan FILE --digest-deadline TEXT [--sender MODULE:FUNC --outbox FILE]] [--apply]
+    python3 tools/pickup_tick_run.py --print-cron --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--logs-dir DIR] [--plan FILE --digest-deadline TEXT [--sender MODULE:FUNC --outbox FILE]] [input files]
 
 One run: (1) lock DIR/pickup-tick.lock (a held lock = one line, exit 0, nothing started, no log line); (2) the stop file DIR/pickup-tick.stop: present = one line, a json line with mode "stopped", exit 0, nothing started, for a dry and a live run;
 (3) with --apply: a blank or missing --quote is "REFUSED: --apply needs --quote", and a log without 3 clean dry runs in a row is "REFUSED: --apply needs 3 clean dry runs in a row", both exit 2, nothing started, nothing logged;
@@ -16,11 +16,12 @@ clean = a dry run with exit 0 and no NOT CHECKED or REFUSED line. The log is wha
 Exit = pickup_path's exit (0 all passed, 1 a ticket failed or was skipped, 2 not checked); 2 for anything else.
 --print-cron only PRINTS two lines (a comment with the one-time mkdir and the every-5-minutes crontab line); it installs and writes nothing, and the line never carries --apply (a live run is typed into the crontab by a person).
 Files: lock, log, queue and the stop file are lstat-checked and opened with O_NONBLOCK|O_NOFOLLOW plus S_ISREG on the fd (a link, FIFO or folder is refused: NOT CHECKED, exit 2, with a run line); a run log that cannot be written is "NOT CHECKED: run log <path> not written", exit 2; the gate reads the last LOG_READ_MAX bytes of the log; the cron line starts with "timeout -k 10 600".
-(8) with --plan FILE (a json {entries, shortfall} pickup plan, made by another row): after the run line, ONE digest_send.send_digest call with that plan and --digest-deadline; dry unless --apply (0 sends, the messages are printed); with --apply a sender and con are handed in by the caller (none: NOT CHECKED). A plan that cannot be read, or a call that fails: "NOT CHECKED: digest not sent (<reason>)", nothing sent; the exit and the log line are the pickup run's. No --plan: no digest, no new line.
+(8) with --plan FILE (a json {entries, shortfall} pickup plan, made by another row): after the run line, ONE digest_send.send_digest call with that plan and --digest-deadline; dry unless --apply (0 sends, the messages are printed); with --apply a sender and con are handed in by the caller or by --sender MODULE:FUNC and --outbox FILE (read only with --apply and --plan; the module is imported only then; none: NOT CHECKED; the repo ships no sender). A plan that cannot be read, or a call that fails: "NOT CHECKED: digest not sent (<reason>)", nothing sent; the exit and the log line are the pickup run's. No --plan: no digest, no new line.
 LIMIT: not run against the live KV (NOT CHECKED here); the tower python, crontab and timezone are NOT CHECKED."""
 import argparse
 import datetime
 import fcntl
+import importlib
 import json
 import os
 import re
@@ -37,6 +38,7 @@ CLEAN_NEEDED = 3
 LOG_READ_MAX = 1048576      # the clean-run gate reads at most this many bytes from the END of the log
 QUEUE_READ_MAX = 1048576
 CRON_TIMEOUT = "timeout -k 10 600"      # the cron line kills a stuck run: TERM at 600 s, KILL 10 s later
+SENDER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")      # one module path, one name (used with fullmatch)
 INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs")      # the pickup_path input flags, in its order
 
 
@@ -115,6 +117,10 @@ def cron_lines(a):
         cmd += ["--plan", os.path.abspath(a.plan)]
     if a.digest_deadline:
         cmd += ["--digest-deadline", a.digest_deadline]
+    if a.sender:
+        cmd += ["--sender", a.sender]
+    if a.outbox:
+        cmd += ["--outbox", os.path.abspath(a.outbox)]
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs_dir(a)),
             "*/5 * * * * flock -n %s %s %s >> %s 2>&1" % (shlex.quote(lock), CRON_TIMEOUT, " ".join(shlex.quote(x) for x in cmd), shlex.quote(os.path.join(logs_dir(a), "pickup-tick.out")))]
 
@@ -191,6 +197,8 @@ def main(argv=None, run=None, now=None, out=print, digest=None, sender=None, con
     ap.add_argument("--logs-dir")
     ap.add_argument("--plan", help="a json file with the pickup plan {entries, shortfall}: the digest lines of it go to digest_send.send_digest once per run (dry unless --apply)")
     ap.add_argument("--digest-deadline", help="the deadline text of the digest messages (needed with --plan)")
+    ap.add_argument("--sender", help="MODULE:FUNC, a sender(to, text, key) that a person wrote; read only with --apply and --plan; the repo ships none")
+    ap.add_argument("--outbox", help="the outbox sqlite file of the digest; read only with --apply and --plan")
     for k in INPUTS:
         ap.add_argument(flag(k), dest=k)
     try:
@@ -264,13 +272,61 @@ def read_plan(path):
     return v
 
 
+def safe_name(e):
+    n = type(e).__name__
+    return n if n.isascii() and n.isidentifier() else "Error"
+
+
+def load_sender(spec):
+    """-> the callable named by spec 'MODULE:FUNC'. Raises ValueError with the whole text inside 'NOT CHECKED: digest not sent (...)'; the reason is a fixed word or an exception class name, never the spec or a traceback. SystemExit and KeyboardInterrupt propagate."""
+    if not isinstance(spec, str) or not SENDER_RE.fullmatch(spec):
+        raise ValueError("sender not loadable: bad spec")
+    mod, name = spec.split(":")
+    try:
+        m = importlib.import_module(mod)
+    except Exception as e:      # noqa: BLE001  (any exception of the import; SystemExit and KeyboardInterrupt are not Exception)
+        raise ValueError("sender not loadable: %s" % safe_name(e))
+    fn = getattr(m, name, None)
+    if fn is None:
+        raise ValueError("sender not loadable: name missing")
+    if not callable(fn):
+        raise ValueError("sender not loadable: not callable")
+    return fn
+
+
+def open_outbox_checked(path):
+    """-> an open sqlite connection of the outbox. The path is checked with open_regular first (a link, FIFO, folder or device is refused, never opened blocking); a missing path is made by notifier.open_outbox. Raises ValueError with the whole text."""
+    try:
+        try:
+            os.close(open_regular(path, os.O_RDONLY))
+        except FileNotFoundError:
+            pass
+        sys.path.insert(0, os.path.join(CHECKOUT, "engine"))
+        from bifrost import notifier
+        return notifier.open_outbox(os.path.abspath(path))
+    except Exception as e:      # noqa: BLE001
+        raise ValueError("outbox not usable: %s" % safe_name(e))
+
+
+def live_hooks(a, sender, con):
+    """-> (sender, con, opened): injected hooks win; with --apply and the options, the loaded sender and the opened outbox (opened = True: the caller closes it). Nothing is imported or opened without --apply."""
+    if not a.apply or (sender is not None and con is not None) or not (a.sender or a.outbox):
+        return sender, con, False
+    if not (a.sender and a.outbox):
+        raise ValueError("a live send needs --sender and --outbox")
+    fn = load_sender(a.sender)
+    return fn, open_outbox_checked(a.outbox), True
+
+
 def send_plan_digest(a, now, out, hooks):
     """ONE send_digest call per run with the plan of --plan (no --plan: nothing). Dry unless --apply; a message is printed as it goes out or would go out. A plan or call that fails is one NOT CHECKED line and nothing is sent."""
     if not a.plan:
         return
     send, sender, con = hooks
+    opened = False
     try:
         plan = read_plan(a.plan)
+        sender, con, opened = live_hooks(a, sender, con)
         if send is None:
             sys.path.insert(0, os.path.join(CHECKOUT, "engine"))
             from bifrost import digest_send
@@ -283,6 +339,9 @@ def send_plan_digest(a, now, out, hooks):
             out(m)
     except Exception as e:      # noqa: BLE001  (a plan that cannot be read or a send that cannot start is NOT CHECKED, never "no change")
         out("NOT CHECKED: digest not sent (%s)" % (e if isinstance(e, ValueError) else type(e).__name__))
+    finally:
+        if opened:
+            con.close()
 
 
 def _run(a, run, now, out, hooks=(None, None, None)):
