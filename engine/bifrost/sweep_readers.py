@@ -1,7 +1,11 @@
-"""G11 row NEW-N2b (ticket 2015): pure readers for the sweep's Build rungs (gather build_progress, verify movement) and QA rungs (gather checks, verify blocking_checks_have_result).
+"""G11 rows NEW-N2b (ticket 2015) and NEW-N2c (ticket 2016): pure readers for the sweep's Build rungs (gather build_progress, verify movement) and QA rungs (gather checks, verify blocking_checks_have_result).
 Nothing here reads a file, a clock, git or the ledger, and nothing is written: the caller hands in the results-file entry and the KV row.
 A fact that was not read is None = NOT CHECKED, never a pass and never "no movement". A verdict is given only from facts the entry or the row holds.
-LIMIT: whether a `read` or `by_eye` check is also owed (qa.required) is not on the row, so the QA verdict is False or None, never True; whether live rows carry gh_state.head_sha is NOT CHECKED."""
+LIMIT: whether a `read` or `by_eye` check is also owed (qa.required) is not on the row, so the QA verdict is False or None, never True; whether live rows carry gh_state.head_sha is NOT CHECKED.
+Row 2016 adds the Ready to Merge and Rework readers (gather merge_queue, verify left_stage) and the Merged reader (gather cut, verify not_left_out_of_a_cut). The Mergify queue state is not read here (GitHub): the gather says `queue: not read`.
+The cut reader runs git only through the `check` callable the caller hands in (in_tag.check_tag with an injected run)."""
+import re
+
 from . import build_progress, qa, kv_ledger
 
 NOT_CHECKED_RESULT = "not checked"
@@ -81,3 +85,70 @@ def blocking_verdict(data):
         if not isinstance(r, str) or r == NOT_CHECKED_RESULT:
             return False
     return None
+
+
+_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def queue_data(got):
+    """PURE. `got` = what KVLedger.get gives on a FRESH read, (row, revision) or None -> {stage, pr} for the sweep's gather merge_queue (stage = the engine stage, "4R" for sub_state rework; pr = filled in by the caller with sweep_tick.pr_of), or None when the read failed, the row is not an object or its stage is outside the stage rules."""
+    row = got[0] if isinstance(got, tuple) and len(got) == 2 else None
+    if not isinstance(row, dict):
+        return None
+    try:
+        st = kv_ledger.row_engine_stage(row)[0]
+    except (kv_ledger.NotChecked, ValueError):
+        return None
+    if st is None:
+        return None
+    if st == 4 and row.get("sub_state") == "rework":
+        st = "4R"
+    return {"stage": st, "pr": None}
+
+
+def left_stage(data):
+    """PURE. Verdict of verify `left_stage`: False while the fresh stage is 4 or "4R" (still in the lane), True when it is any other whole stage (it left), None when the data has no stage."""
+    st = data.get("stage") if isinstance(data, dict) else None
+    if st == "4R" or (isinstance(st, int) and not isinstance(st, bool) and st == 4):
+        return False
+    if isinstance(st, int) and not isinstance(st, bool):
+        return True
+    return None
+
+
+def cut_tag(cut):
+    """PURE. The tag of a cut that counts (an object, ubuntu exactly "pass", not skipped, tag text v<digits>.<digits>.<digits>), else None."""
+    if not isinstance(cut, dict) or cut.get("skipped") is True or cut.get("ubuntu") != "pass":
+        return None
+    tag = cut.get("tag")
+    return tag if isinstance(tag, str) and _TAG.fullmatch(tag) else None
+
+
+def cut_data(cut, ticket, row, repo, check):
+    """-> {tag, in_tag: True|False} for the sweep's gather cut, or None (NOT CHECKED). Needs a stage 5 row with a 40-hex gh_state.merge_sha, a cut that counts (cut_tag), a repo, and ONE answer of `check(rows, tag, repo)` (in_tag.check_tag with an injected run): `released` = True, `not_in_tag` = False, `not_checked`, a malformed answer or an Exception = None. KeyboardInterrupt and SystemExit propagate."""
+    tag = cut_tag(cut)
+    gh = kv_ledger.field_of(row, "gh_state")
+    sha = gh.get("merge_sha") if isinstance(gh, dict) else None
+    if tag is None or not repo or not isinstance(sha, str) or not _SHA.fullmatch(sha):
+        return None
+    try:
+        if kv_ledger.row_engine_stage(row)[0] != 5:
+            return None
+        res = check([{"ticket": ticket, "merge_sha": sha}], tag, repo)
+    except Exception:      # noqa: BLE001  (git or a bad row: NOT CHECKED, never a traceback)
+        return None
+    if not isinstance(res, dict):
+        return None
+    if res.get("released") == [ticket]:
+        return {"tag": tag, "in_tag": True}
+    nit = res.get("not_in_tag")
+    if isinstance(nit, list) and len(nit) == 1 and isinstance(nit[0], dict) and nit[0].get("ticket") == ticket:
+        return {"tag": tag, "in_tag": False}
+    return None
+
+
+def not_left_out_of_a_cut(data):
+    """PURE. Verdict of verify `not_left_out_of_a_cut`: False when in_tag is True (in the cut tag and still Merged: left out), True when in_tag is False (waits for the next cut), None otherwise."""
+    v = data.get("in_tag") if isinstance(data, dict) else None
+    return (not v) if isinstance(v, bool) else None
