@@ -2,9 +2,7 @@
 """qa_scope (row N17, clark-plan 2012, G11): the producer of the `scope` check line of the QA chain. It reads the facts file that tools/qa_facts_make.py wrote (row N7b), derives the files the ticket put
 in scope from the ticket body (`## Scope in and out`, the `In:` line and the DoD test ids) and the files the head really changes (git diff in start.repo), and adds ONE `scope` line per ticket to the `order`
 and `apply` lines of the facts. Dry first, fail closed, no new tick.
-
     python3 tools/qa_scope.py --facts FILE [--write]
-
 Runs in the same wrapper pass as qa_facts_make, after it (N7b rewrites the whole file each run) and before qa_tick. Never turns the apply or any live switch on.
 Per ticket: the line is qa_results.result("scope", code, {ok, ticket, changed, extra}, ...): every changed file named in the body (or a DoD test file, or under a named directory) and none guarded = pass;
 a file outside = `extra` (code 1: still a pass that carries extra_files, the read is then required); a guarded path (GUARDED) is always extra. This tool never writes a fail.
@@ -26,12 +24,10 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import qa_feed, qa_named, qa_results  # noqa: E402
 import exit_tick  # noqa: E402
-
 GUARDED = (".github/", "CODEOWNERS", "tools/qa_server/", "engine/bifrost/qa", "tools/qa_scope.py", "tools/qa_tick.py", "tools/qa_facts_make.py", "tools/qa_submit.py", "tools/qa_tick_run.py", "tools/exit_tick.py")
 GUARDED_FILES = frozenset(g for g in GUARDED if g.endswith(".py") and g.startswith("tools/"))
 MAX_FACTS = 16 << 20
@@ -45,21 +41,13 @@ SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 HEADING = re.compile(r"##[ \t]+scope in and out[ \t]*\Z", re.I)
 STOP = ("Facts", "Out:", "Rule used")
 CUT = re.compile(r"\. (?=[A-Z])")
-
-
 class NotChecked(Exception):
     pass
-
-
 class TooLarge(NotChecked):
     pass
-
-
 def _git(args, repo):
-    """-> the stdout text of `git -C repo <args>`; raises on failure, timeout or output over MAX_GIT (a read; never read to the end)."""
     p = subprocess.Popen(["git", "-C", repo] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     box = []
-
     def rd():
         try:
             box.append(p.stdout.read(MAX_GIT + 1))
@@ -92,21 +80,14 @@ def _git(args, repo):
     if p.returncode != 0:
         raise NotChecked("git exit %d" % p.returncode)
     return data.decode("utf-8", "surrogateescape")
-
-
 def git_merge_base(repo, head):
     out = _git(["merge-base", "origin/main", head], repo).strip()
     if not out:
         raise NotChecked("no merge-base")
     return out
-
-
 def git_numstat(repo, base, head):
     return _git(["diff", "--numstat", "-z", "--no-renames", "%s...%s" % (base, head)], repo)
-
-
 def body_in_text(body):
-    """-> the In text of the ONE Scope section. Raises NotChecked (the count of sections or In: lines)."""
     fence, secs, cur = False, [], None
     for ln in body.splitlines():
         if ln.lstrip().startswith("```"):
@@ -133,14 +114,9 @@ def body_in_text(body):
             break
         text.append(ln)
     return CUT.split(" ".join(text), 1)[0]
-
-
 def _clean(tok):
     return tok.strip().strip("()[]<>\"'").strip("`").rstrip(".,;:").strip()
-
-
 def in_paths(body):
-    """-> (paths, [entries not taken as a path]). Raises NotChecked."""
     text = body_in_text(body)
     paths, odd = [], []
     for raw in re.split(r"[\s,]+", text):
@@ -166,16 +142,10 @@ def in_paths(body):
     if len(paths) > MAX_IN_PATHS:
         raise TooLarge("too large: %d In paths" % len(paths))
     return paths, odd
-
-
 def guarded(p):
     return p.startswith(".github/") or p == "CODEOWNERS" or p.endswith("/CODEOWNERS") or p.startswith("tools/qa_server/") or p.startswith("engine/bifrost/qa") or p in GUARDED_FILES
-
-
 def in_scope(p, named):
     return any(p == n or (n.endswith("/") and p.startswith(n)) for n in named)
-
-
 def _steps(e):
     got = []
     for s in ("order", "apply"):
@@ -184,10 +154,7 @@ def _steps(e):
             raise NotChecked("no %s lines" % s)
         got.append(st)
     return got
-
-
 def _ticket(t, e, now, merge_base, numstat):
-    """-> (the scope line, [printed words]) or raises NotChecked. The order and apply lines are changed by the caller."""
     start, named = e.get("start"), e.get("named")
     body = named.get("body") if isinstance(named, dict) else None
     if not isinstance(body, str) or not body.strip():
@@ -231,10 +198,7 @@ def _ticket(t, e, now, merge_base, numstat):
     if odd:
         word += "; not taken as a path: " + ", ".join(odd)
     return line, word
-
-
 def _read(path):
-    """-> (the parsed object, (ino, size, mtime_ns)). Raises OSError/ValueError for a REFUSED file, NotChecked for unreadable content."""
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     try:
         st = os.fstat(fd)
@@ -261,8 +225,6 @@ def _read(path):
     if not isinstance(obj, dict):
         raise NotChecked("--facts is not an object of ticket -> facts")
     return obj, (st.st_ino, st.st_size, st.st_mtime_ns)
-
-
 def _write(path, obj, key):
     try:
         st = os.lstat(path)
@@ -288,10 +250,7 @@ def _write(path, obj, key):
         except OSError:
             pass
         raise
-
-
 def run(path, write=False, now=None, merge_base=git_merge_base, numstat=git_numstat, _between=None):
-    """-> (exit code, [lines to print])."""
     sl = exit_tick.safe_line
     now = int(time.time()) if now is None else int(now)
     try:
@@ -345,8 +304,6 @@ def run(path, write=False, now=None, merge_base=git_merge_base, numstat=git_nums
     summary = "qa_scope tickets=%d scoped=%d not_checked=%d written=%s" % (len(obj), scoped, nc, written)
     lines = [head] + out + [summary]
     return (2 if nc else 0), [sl(x) for x in lines]
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--facts", required=True)
@@ -357,7 +314,6 @@ def main(argv=None):
     for x in lines:
         print(x)
     return code
-
 
 if __name__ == "__main__":
     sys.exit(main())
