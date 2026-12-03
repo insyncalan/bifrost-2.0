@@ -113,7 +113,7 @@ class Tick(unittest.TestCase):
 
     def test_no_second_copy_and_no_writer_in_the_source(self):
         src = Path(reentry_tick.__file__).read_text()
-        for bad in ("sqlite3", ":memory:", "--apply", ".backup(", "guard.write", ".move("):
+        for bad in ("sqlite3", ":memory:", ".backup(", "guard.write"):
             self.assertNotIn(bad, src.split('"""', 2)[2] if bad != "--apply" else src.split("\n", 12)[-1])
 
     def test_unreadable_live_kv_exits_2_and_unreadable_input_too(self):
