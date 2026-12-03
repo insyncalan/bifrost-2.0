@@ -29,13 +29,13 @@ def should_label(reads, check_runs, head_sha, check_name="Tests passed", author=
         return False, "head is not a 40-hex sha"
     sha8 = head_sha[:8]
     # row 2039 (BIF-03): a record that carries a "head" is matched on the FULL 40-hex head only (a short or different head is refused, never matched on its first 8 hex);
-    # a record with no "head" key at all is the old shape and keeps the sha8 match (every producer now writes "head"; a follow-up row refuses the old shape)
+    # a record with no "head" key at all is the old shape and is not counted (row 2049: every producer writes "head")
     on_head, short = [], 0
     for r in reads or []:
         if not isinstance(r, dict) or r.get("sha8") != sha8:
             continue
         if "head" not in r:
-            on_head.append(r)
+            short += 1
         elif isinstance(r["head"], str) and _HEX40.match(r["head"]):
             if r["head"] == head_sha:
                 on_head.append(r)

@@ -83,7 +83,7 @@ class RecordHead(unittest.TestCase):
         self.assertEqual(read_tick.qa_reads_of({"read_record": rec()})[0]["head"], H)      # read_tick.qa_reads_of
         p = {"number": 12, "ticket": "1500", "title": "Row 1500: x", "head": {"sha": H, "ref": "row-1500"}, "user": {"login": "author"}, "merged": True,
              "merged_by": {"login": "m"}, "merge_commit_sha": "c" * 40, "merged_at": "2026-11-20T10:00:00Z", "check_runs": [],
-             "comments": [{"id": 1, "user": {"login": "x"}, "body": "READ 12 %s APPROVE (Hawkeye, ok)" % H[:8], "created_at": "2026-11-20T09:00:00Z"}]}
+             "comments": [{"id": 1, "user": {"login": "x"}, "body": "READ 12 %s APPROVE (Reader, ok)" % H[:8], "created_at": "2026-11-20T09:00:00Z"}]}
         f = bg.facts_of(p)
         self.assertEqual([x.get("head") for x in f["reads"]], [H])                    # backfill_gates.facts_of
 
@@ -94,7 +94,7 @@ class RecordHead(unittest.TestCase):
         reads, why = qt.reads_of({"read_record": rec(head=H)})
         self.assertIsNone(why)
         calls = []
-        pr = {"head": {"sha": G}, "user": {"login": "Stark"}, "draft": False, "state": "open"}
+        pr = {"head": {"sha": G}, "user": {"login": "Builder"}, "draft": False, "state": "open"}
 
         def send(op, *a, **k):
             calls.append(op)
@@ -107,13 +107,13 @@ class RecordHead(unittest.TestCase):
         self.assertNotEqual(out["status"], "done", out)
         self.assertFalse(out["labeled"])
         self.assertFalse([c for c in calls if "label" in c.lower() and c != "commit.checks"], calls)
-        self.assertFalse(ql.should_label(reads, [dict(RUN[0], head_sha=G)], G, author="Stark")[0])
+        self.assertFalse(ql.should_label(reads, [dict(RUN[0], head_sha=G)], G, author="Builder")[0])
 
-    def test_should_label_keeps_the_headless_sha8_match_but_queue_tick_never_gives_it_a_head_less_read(self):
-        # queue_label.should_label still matches a read with no head key on sha8 (the old shape, row 2039): the pinned fact. The record that would give it is refused one step earlier.
-        ok, why = ql.should_label([{"sha8": H[:8], "verdict": "APPROVE", "reader": "reader-b"}], RUN, H, author="Stark")
-        self.assertTrue(ok, why)
-        ok, why = ql.should_label([{"sha8": H[:8], "head": G, "verdict": "APPROVE", "reader": "reader-b"}], RUN, H, author="Stark")
+    def test_should_label_does_not_count_a_headless_record_and_queue_tick_never_gives_it_one(self):
+        # queue_label.should_label does not count a read with no head key (the old shape). The record that would give it is refused one step earlier.
+        ok, why = ql.should_label([{"sha8": H[:8], "verdict": "APPROVE", "reader": "reader-b"}], RUN, H, author="Builder")
+        self.assertFalse(ok, why)
+        ok, why = ql.should_label([{"sha8": H[:8], "head": G, "verdict": "APPROVE", "reader": "reader-b"}], RUN, H, author="Builder")
         self.assertFalse(ok)
         r, why = qt.reads_of({"read_record": rec(head=None)})
         self.assertIsNone(r)
