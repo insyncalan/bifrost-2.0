@@ -11,9 +11,11 @@ A reader the byeye rules refuse is `REFUSED: ticket <t>: reader <name>: <reason>
 Exit: 0 all done or nothing to do, 1 a REFUSED reader (nothing NOT CHECKED), 2 anything NOT CHECKED or a REFUSED --run/--outbox.
 LIMIT: not run against the live KV, a real reader, GitHub or the tower (NOT CHECKED); the tool is not scheduled (no cron line, no JOBS key)."""
 import argparse
+import fcntl
 import json
 import os
 import select
+import signal
 import subprocess
 import sys
 import time
@@ -103,7 +105,8 @@ def append_outbox(path, entry):
 
 
 def default_runner(cmd, stdin, timeout):
-    """Starts cmd (an argv list, no shell), writes stdin, reads at most ANSWER_MAX bytes of stdout until the end of the first line or the timeout, then stops the process. -> (exit code, stdout bytes). Raises TimeoutExpired."""
+    """Starts cmd (an argv list, no shell), writes stdin, reads stdout until the end of the first line, then drains (and drops) the rest of stdout up to ANSWER_MAX bytes in all, all within the timeout, then closes it and stops the process.
+    -> (exit code, stdout bytes of at most ANSWER_MAX). A runner that is still writing when stdout is closed dies of SIGPIPE: when a full first line was read that exit (-SIGPIPE) is reported as 0, because the answer is already complete. Raises TimeoutExpired."""
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     end = time.monotonic() + timeout
     data = b""
@@ -113,7 +116,7 @@ def default_runner(cmd, stdin, timeout):
             p.stdin.close()
         except OSError:
             pass
-        while len(data) < ANSWER_MAX and b"\n" not in data:
+        while len(data) < ANSWER_MAX:
             left = end - time.monotonic()
             if left <= 0:
                 raise subprocess.TimeoutExpired(cmd, timeout)
@@ -128,7 +131,10 @@ def default_runner(cmd, stdin, timeout):
             p.wait(timeout=max(0.1, end - time.monotonic()))
         except subprocess.TimeoutExpired:
             raise
-        return p.returncode, data
+        code = p.returncode
+        if code == -signal.SIGPIPE and b"\n" in data:
+            code = 0
+        return code, data
     finally:
         if p.poll() is None:
             p.kill()
@@ -165,6 +171,27 @@ def main(argv=None, runner=None, kv_open=None, numstat=None, load=None, merge_ba
     rc = kv_ledger.refuse_cli(a.kv, None)
     if rc is not None:
         return rc
+    lock_fd = None
+    if a.run:       # one live pass at a time per outbox: held across read-dedup-append, a second holder does nothing
+        try:
+            lock_fd = exit_tick.open_regular(a.outbox + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as e:
+            out("NOT CHECKED: lock file %s.lock cannot be opened (%s)" % (os.path.basename(a.outbox), type(e).__name__))
+            return 2
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(lock_fd)
+            out("NOT CHECKED: another run holds the lock %s.lock, nothing done" % os.path.basename(a.outbox))
+            return 2
+    try:
+        return _pass(a, out, raw, runner, kv_open, numstat, load, merge_base, now)
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+
+def _pass(a, out, raw, runner, kv_open, numstat, load, merge_base, now):
     try:
         done = outbox_keys(a.outbox)
     except (OSError, ValueError) as e:

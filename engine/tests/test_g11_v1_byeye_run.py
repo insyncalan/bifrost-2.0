@@ -1,11 +1,13 @@
 """Row 2010 (N7c, G11): bifrost/byeye_run.py and tools/byeye_tick.py, the by-eye runner seam. Fake KV, fake git readers, fake runner, temp folders only:
 nothing real is started (no model, no reader, no KV, no GitHub, no wo.py, no crontab, no browser, no real clock)."""
 import copy
+import fcntl
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -370,12 +372,107 @@ class Chain(Base):
         self.assertFalse([x for x in f2["apply"]["lines"] if x["check"] == "by_eye" and x["result"] == "pass"])
 
 
+class RealRunner(Base):
+    """The DEFAULT runner (subprocess, no shell) against real scripts written in a temp folder: no network, no real tool."""
+    HEAD = "#!%s\nimport json, os, signal, sys, time\nsignal.signal(signal.SIGPIPE, signal.SIG_DFL)\norder = json.loads(sys.stdin.readline())\n" % sys.executable
+
+    def script(self, body, name="run.py"):
+        p = os.path.join(self.d, name)
+        write(p, self.HEAD + body)
+        os.chmod(p, 0o755)
+        return p
+
+    def test_a_good_line_and_the_order_reaches_the_script_stdin(self):
+        p = self.script("print(json.dumps({'reader': 'Looker-x', 'ok': True, 'note': order['ticket'] + ':' + order['head8']}))\n")
+        code, data = tool.default_runner([p], b'{"ticket": "7", "head8": "abcdabcd"}\n', 20)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(data.split(b"\n")[0])["note"], "7:abcdabcd")
+        write(self.live, "")
+        self.runner_p = p
+        code, _ = self.go(self.run_args())          # runner=None: the default runner end to end
+        self.assertEqual((code, self.summary()), (0, ["byeye_tick orders=1 ran=1 lines=1 not_checked=0"]))
+        with open(self.outbox) as f:
+            self.assertEqual(json.loads(f.read())["body"], okline(1))
+
+    def test_a_chatty_runner_with_a_valid_first_line_is_accepted(self):
+        for extra in (100, 300000):      # a little more, and more than the pipe buffer
+            p = self.script("print(json.dumps({'reader': 'Looker-x', 'ok': True, 'note': 'n'}), flush=True)\nsys.stdout.write('y' * %d + '\\n')\nsys.stdout.flush()\n" % extra)
+            code, data = tool.default_runner([p], b"{}\n", 20)
+            self.assertEqual(code, 0, extra)
+            self.assertLessEqual(len(data), tool.ANSWER_MAX)
+            self.assertEqual(json.loads(data.split(b"\n")[0])["reader"], "Looker-x")
+        write(self.live, "")
+        self.runner_p = p
+        self.out.clear()
+        code, _ = self.go(self.run_args())
+        self.assertEqual((code, self.summary()), (0, ["byeye_tick orders=1 ran=1 lines=1 not_checked=0"]), self.out)
+
+    def test_a_runner_that_exits_non_zero_for_another_reason_stays_not_checked(self):
+        write(self.live, "")
+        for name, body in (("none", "sys.exit(3)\n"), ("after", "print(json.dumps({'reader': 'Looker-x', 'ok': True, 'note': 'n'}), flush=True)\nsys.exit(3)\n"),
+                           ("nolinepipe", "sys.stdout.write('z' * 300000)\n")):
+            self.runner_p = self.script(body, name)
+            self.out.clear()
+            code, _ = self.go(self.run_args())
+            self.assertEqual(code, 2, name)
+            self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1: ") for x in self.out), (name, self.out))
+            self.assertFalse(os.path.lexists(self.outbox), name)
+
+    def test_a_runner_past_the_timeout_is_not_checked_and_the_child_is_killed(self):
+        pidf = os.path.join(self.d, "pid")
+        p = self.script("open(%r, 'w').write(str(os.getpid()))\ntime.sleep(60)\n" % pidf)
+        t0 = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            tool.default_runner([p], b"{}\n", 1)
+        self.assertLess(time.monotonic() - t0, 15)
+        with open(pidf) as f:
+            pid = int(f.read())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        write(self.live, "")
+        self.runner_p = p
+        code, _ = self.go(self.run_args(timeout=1))
+        self.assertEqual(code, 2)
+        self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1: the runner did not finish") for x in self.out), self.out)
+        self.assertFalse(os.path.lexists(self.outbox))
+
+    def test_70_mb_of_stdout_is_cut_at_the_cap_and_not_checked(self):
+        p = self.script("chunk = b'x' * (1 << 20)\nfor _ in range(70):\n    sys.stdout.buffer.write(chunk)\n    sys.stdout.buffer.flush()\n")
+        code, data = tool.default_runner([p], b"{}\n", 30)
+        self.assertLessEqual(len(data), tool.ANSWER_MAX)
+        write(self.live, "")
+        self.runner_p = p
+        code, _ = self.go(self.run_args(timeout=30))
+        self.assertEqual(code, 2)
+        self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1: ") for x in self.out), self.out)
+        self.assertFalse(os.path.lexists(self.outbox))
+
+
+class Lock(Base):
+    def test_a_second_run_while_the_lock_is_held_does_nothing(self):
+        write(self.live, "")
+        fd = os.open(self.outbox + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(lambda: os.close(fd) if fd is not None else None)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        r = FakeRunner(GOOD)
+        code, _ = self.go(self.run_args(), runner=r)
+        self.assertEqual((code, r.calls), (2, []))
+        self.assertTrue(any(x.startswith("NOT CHECKED: another run holds the lock") for x in self.out), self.out)
+        self.assertFalse(os.path.lexists(self.outbox))
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        self.out.clear()
+        code, _ = self.go(self.run_args(), runner=r)
+        self.assertEqual((code, len(r.calls)), (0, 1))
+        with open(self.outbox) as f:
+            self.assertEqual(len(f.read().splitlines()), 1)
+
+
 class Doc(unittest.TestCase):
     def test_doc_says_what_the_owner_must_provide(self):
         with open(os.path.join(ROOT, "docs", "byeye-tick-install.md"), encoding="utf-8") as f:
             t = f.read()
         for word in ("--live-file", "--runner-cmd", "--max-runs", "--timeout", "--outbox", "fresh Sonnet", "1400", "900", "READ", "STDIN", "\"reader\"", "\"ok\"", "FIRST line", "preview", "poster",
-                     "not the builder", "PR author", "row owner", "NOT CHECKED"):
+                     "not the builder", "PR author", "row owner", "NOT CHECKED", "Words", "--timeout must be at least 1", "is not a regular file I can read", "NOT CHECKED: facts file", "another run holds the lock", "SIGPIPE"):
             self.assertIn(word, t, word)
         for head in ("What the owner or relay must provide", "(a)", "(b)", "(c)"):
             self.assertIn(head, t, head)

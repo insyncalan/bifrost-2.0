@@ -18,6 +18,31 @@
 
 `{"reader": "<login-shaped name>", "ok": true, "note": "..."}`. `ok` must be exactly `true` to make a line. `ok` false is reported as `no by-eye ok: <note>` and writes nothing (a failed look is a READ CHANGES or no line, never an outbox line). Any other answer, a timeout or an exit other than 0 is `NOT CHECKED: ticket <t>: ...`. A refused reader is `REFUSED: ticket <t>: reader <name>: <reason>`. Exit: 0 all done or nothing to do, 1 a REFUSED reader, 2 anything NOT CHECKED.
 
+### When a runner is still writing (the rule)
+
+The tool reads stdout up to the end of the first line, then keeps reading and DROPS the rest, up to 64 KiB in all and inside the same `--timeout`, then closes it. A runner that is still writing then dies of SIGPIPE (exit -13). When a full first line was read, that SIGPIPE exit alone is accepted as exit 0, because the answer is complete. Any other non-zero exit stays `NOT CHECKED`, with or without a first line; SIGPIPE before a full first line (for example 64 KiB with no newline) stays `NOT CHECKED`. Only the first line is ever used.
+
+## One pass at a time
+
+`--run` takes a non-blocking flock on `<outbox>.lock` (next to `--outbox`) before it reads the outbox and holds it until the pass ends, so two overlapping runs cannot both append the same (ticket, head8). A second holder starts no runner and writes nothing: `NOT CHECKED: another run holds the lock <outbox name>.lock, nothing done`, exit 2. Dry mode takes no lock.
+
+## Words (every line the tool prints)
+
+- `REFUSED: --run needs --live-file FILE and that file must exist`
+- `REFUSED: --run needs --runner-cmd PATH`
+- `REFUSED: --timeout must be at least 1 and --max-runs at least 0`
+- `REFUSED: --outbox <name> is not a regular file I can read (<Err>)`
+- `NOT CHECKED: facts file: <reason>`
+- `NOT CHECKED: another run holds the lock <outbox name>.lock, nothing done`
+- `NOT CHECKED: lock file <outbox name>.lock cannot be opened (<Err>)`
+- `NOT CHECKED: ticket <t>: the runner did not finish (<Err>)` (crash or timeout)
+- `NOT CHECKED: ticket <t>: the runner exited with <code>`
+- `NOT CHECKED: ticket <t>: the answer is not readable (<reason>)`
+- `NOT CHECKED: ticket <t>: the outbox line was not written`
+- `REFUSED: ticket <t>: reader <name>: <reason>`
+- `no by-eye ok: <note>`
+- `byeye_tick orders=<n> ran=<n> lines=<n> not_checked=<n>`
+
 ## The outbox
 
 One json line per accepted look: `{"ticket", "pr", "head8", "body"}`. `body` is the FIRST line of the PR comment to post. The file is opened with O_APPEND and only if it is a regular file; a FIFO, a symlink or a folder is REFUSED.
