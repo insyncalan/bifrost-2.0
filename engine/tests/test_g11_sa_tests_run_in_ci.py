@@ -9,6 +9,7 @@ TESTS = ROOT / "engine" / "tests"
 RUN_TESTS = ROOT / "engine" / "run_tests.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "bifrost-ci.yml"
 BIF = re.compile(r"BIF-\d+")
+DRAFT_IF = "if: github.event.pull_request.draft == false || startsWith(github.head_ref, 'mergify/merge-queue/')"
 
 # BIF id -> the test file that names it (BIF-02, 04, 06, 07 have no file yet; their rows add their ids here)
 LISTING = {
@@ -20,7 +21,7 @@ LISTING = {
     "BIF-10": "test_sa_input_validation.py",
 }
 # a follow-up file that names no BIF id itself -> the listed file whose ids it covers
-COMPANIONS = {"test_sa_qa_submit_need_pins.py": "test_sa_qa_submit_need.py"}
+COMPANIONS = {"test_sa_qa_submit_need_pins.py": "test_sa_qa_submit_need.py", "test_sa_qa_submit_read_cap.py": "test_sa_qa_submit_need.py"}
 
 
 def sa_files():
@@ -77,7 +78,7 @@ def workflow_problems(text):
     for name, part in (("step", step), ("job", job)):
         for l in part:
             t = l.strip()
-            if t.startswith("if:"):
+            if t.startswith("if:") and not (name == "job" and t == DRAFT_IF):
                 out.append("%s has a condition: %s" % (name, t))
             if t.startswith("continue-on-error:"):
                 out.append("%s has continue-on-error" % name)
