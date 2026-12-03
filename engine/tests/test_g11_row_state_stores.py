@@ -31,6 +31,7 @@ SQLITE_OPENERS = {          # file: why it opens sqlite (read from the open site
     "engine/bifrost/rederive.py": "migrates a copy of the ledger to rederive",
     "engine/bifrost/seed_stage.py": "read-only open of a ledger file to seed stages",
     "tools/board_apply.py": "calls db.connect for the board apply path",
+    "tools/build_progress_tick.py": "migrates a ledger file for the BUILD_STOPPED writer",
     "tools/drift_daily.py": "migrates a ledger file for the daily drift check",
     "tools/drift_hourly.py": "migrates a ledger file for the hourly drift check",
     "tools/exit_tick.py": "read-only open of a ledger file for the run-log source; migrates a ledger file for the BUILD_EXIT_CHECKED writer",
