@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """pickup_queue_run (row 1988, N5): one scheduled run of tools/pickup_queue.py, the producer of the queue file that tools/pickup_tick_run.py --queue reads.
 
-    python3 tools/pickup_queue_run.py --state-dir DIR [--checkout DIR] [--python PATH] [--queue-file FILE]
+    python3 tools/pickup_queue_run.py --state-dir DIR [--checkout DIR] [--python PATH] [--queue-file FILE] [--plan-file FILE]
     python3 tools/pickup_queue_run.py --print-cron --state-dir DIR [--checkout DIR] [--python PATH] [--queue-file FILE] [--logs-dir DIR]
 
 One run: (1) the stop file DIR/pickup-queue.stop (anything at that path, never opened): one line, exit 0, nothing started; (2) lock DIR/pickup-queue.lock (held: one line, exit 0, nothing started); (3) ONE command under timeout 240:
     PYTHON CHECKOUT/tools/pickup_queue.py
-plus `--write QUEUEFILE` ONLY while the file DIR/pickup-queue.write is a plain file a person made (QUEUEFILE default DIR/pickup-queue.json). Without that file the run is dry and writes nothing. This tool never creates, edits or removes the switch file and never opens the queue file.
+plus `--plan-write PLANFILE --write QUEUEFILE` ONLY while the file DIR/pickup-queue.write is a plain file a person made (QUEUEFILE default DIR/pickup-queue.json, PLANFILE default DIR/pickup-plan.json, row 2009; no second switch). Without that file the run is dry and writes nothing. This tool never creates, edits or removes the switch file and never opens the queue file.
 Every line pickup_queue printed is printed unchanged, then one run line:
     pickup-queue-run <date time Dubai> exit=<code> mode=<dry|write>
 A call that raises, times out, exits with a code other than 0 or 2, or prints nothing is "NOT CHECKED: pickup_queue did not run (<reason>)" plus the run line with exit=2, exit 2.
@@ -72,6 +72,8 @@ def cron_lines(a):
     cmd = [a.python, tool, "--state-dir", state, "--checkout", a.checkout]
     if a.queue_file:
         cmd += ["--queue-file", a.queue_file]
+    if a.plan_file:
+        cmd += ["--plan-file", a.plan_file]
     return ["# once, by hand, before installing the line below: mkdir -p %s" % shlex.quote(logs),
             "1-56/5 * * * * flock -n %s %s %s >> %s 2>&1" % (shlex.quote(os.path.join(state, "pickup-queue.cron.lock")), CRON_TIMEOUT,
                                                            " ".join(shlex.quote(x) for x in cmd), shlex.quote(os.path.join(logs, "pickup-queue.out")))]
@@ -83,6 +85,7 @@ def main(argv=None, run=None, clock=None, out=print):
     ap.add_argument("--checkout", default=os.path.dirname(HERE))
     ap.add_argument("--python", default="python3")
     ap.add_argument("--queue-file")
+    ap.add_argument("--plan-file")
     ap.add_argument("--print-cron", action="store_true")
     ap.add_argument("--logs-dir")
     try:
@@ -120,7 +123,7 @@ def main(argv=None, run=None, clock=None, out=print):
 def _run(a, write, run, clock, out):
     argv = [a.python, os.path.join(a.checkout, "tools", "pickup_queue.py")]
     if write:
-        argv += ["--write", os.path.abspath(a.queue_file or os.path.join(a.state_dir, "pickup-queue.json"))]
+        argv += ["--plan-write", os.path.abspath(a.plan_file or os.path.join(a.state_dir, "pickup-plan.json")), "--write", os.path.abspath(a.queue_file or os.path.join(a.state_dir, "pickup-queue.json"))]
     try:
         rc, text = run(argv, TIMEOUT)
     except subprocess.TimeoutExpired:

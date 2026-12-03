@@ -66,6 +66,8 @@ Files: the lock, the run log, the queue and the stop file are each checked with 
 
 Print the line, then install it by hand (the tool installs nothing):
 
+The plan file (row 2009, NEW-N6a): while the same switch file `STATE/pickup-queue.write` exists, the run also passes `--plan-write PLAN.json` to `pickup_queue.py` (PLAN default `STATE/pickup-plan.json`, option `--plan-file`; no second switch, and the cron line never carries `--plan-write`). `pickup_queue.py` counts the Build rows (engine stage 2) per lead of `pickup_path.BUILD_LEADS` by the KV row field `owner` (constant `LEAD_FIELD`; NOT CHECKED against the live KV, a wrong field gives count 0) and writes `{"entries": [], "shortfall": [[lead, have, short, why]]}` atomically; a lead at 10 has no row, and a key that failed to read means no plan is written. The file is what `pickup_tick_run.py ... --plan FILE --digest-deadline TEXT` reads; nothing is sent by the queue run. A stale plan file (the queue run stopped) keeps being digested; the notifier same-day rule limits it to one send a day.
+
     python3 tools/pickup_queue_run.py --print-cron --state-dir STATE --checkout CHECKOUT [--python PYTHON] [--queue-file F] [--logs-dir LOGS]
 
 The line (minutes 1,6,11,... so the queue file is fresh before the `*/5` tick):
