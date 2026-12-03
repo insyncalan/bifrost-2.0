@@ -175,9 +175,15 @@ def back_rows(k, log_path, out=print):
     return 0, written, skipped
 
 
+def _open_regular(path):
+    """open a text file only if it is a regular file (a FIFO would block the open forever; a symlink is refused): the repo helper exit_tick.open_regular. Raises OSError."""
+    import exit_tick
+    return open(exit_tick.open_regular(path, os.O_RDONLY))
+
+
 def load_rows(path):
     """{ticket: row dict} from a json file; ValueError when it is not a json object of objects."""
-    with open(path) as f:
+    with _open_regular(path) as f:
         d = json.load(f)
     if not isinstance(d, dict) or not all(isinstance(v, dict) for v in d.values()):
         raise ValueError("not a json object of rows")
