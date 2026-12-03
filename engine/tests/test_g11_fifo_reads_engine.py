@@ -113,6 +113,7 @@ class Fifo(unittest.TestCase):
         t0 = time.monotonic()
         r, j = self._facts("--board-json")
         self.refused(r, 1, "entry_facts --board-json", t0)
+        self.assertEqual(r.stderr, "NOT CHECKED: board file not read (OSError)\n")
         self.assertEqual(r.stdout, "1 read=0 not_checked=18\n")
         self.assertEqual(j["board"], "not checked: board file not read (OSError)")
 
@@ -120,6 +121,7 @@ class Fifo(unittest.TestCase):
         t0 = time.monotonic()
         r, j = self._facts("--bodies")
         self.refused(r, 1, "entry_facts --bodies", t0)
+        self.assertEqual(r.stderr, "NOT CHECKED: bodies file not read (OSError)\n")
         self.assertEqual(r.stdout, "1 read=0 not_checked=18\n")
         self.assertIn("bodies file not read (OSError)", json.dumps(j))
 
@@ -127,8 +129,88 @@ class Fifo(unittest.TestCase):
         t0 = time.monotonic()
         r, j = self._facts("--stamps")
         self.refused(r, 1, "entry_facts --stamps", t0)
+        self.assertEqual(r.stderr, "NOT CHECKED: stamps file not read (OSError)\n")
         self.assertEqual(r.stdout, "1 read=0 not_checked=18\n")
         self.assertIn("stamps file not read (OSError)", json.dumps(j))
+
+    # the race: the path is a regular file at check time, a FIFO at open time (os.lstat/os.stat patched to say regular): never hangs
+    def test_helper_race_regular_then_fifo_refuses(self):
+        code = ("import os,sys,stat,time\nsys.path.insert(0, ENG)\nfrom bifrost import regfile\n"
+                "real = os.stat(sys.argv[2])\n"
+                "fake = os.stat_result((stat.S_IFREG | 0o644,) + tuple(real)[1:])\n"
+                "os.lstat = lambda *a, **k: fake\nos.stat = lambda *a, **k: fake\n"
+                "t0 = time.monotonic()\n"
+                "try:\n    regfile.read_regular_text(sys.argv[1])\nexcept OSError as e:\n    print('%s %s' % (type(e).__name__, e))\n"
+                "print(time.monotonic() - t0 < 5)\n").replace("ENG", repr(ENGINE))
+        t0 = time.monotonic()
+        r = run(["-c", code, self.fifo, self.w("real.txt", "x")])
+        self.assertLess(time.monotonic() - t0, 5)
+        self.assertEqual(r.stdout, "OSError fifo is not a regular file\nTrue\n", r.stderr)
+
+    def test_helper_symlink_to_fifo_refuses_at_once(self):
+        os.symlink(self.fifo, self.p("fl"))
+        code = "import sys\nsys.path.insert(0, %r)\nfrom bifrost import regfile\ntry:\n    regfile.read_regular_text(sys.argv[1])\nexcept OSError as e:\n    print(e)\n" % ENGINE
+        t0 = time.monotonic()
+        r = run(["-c", code, self.p("fl")])
+        self.assertLess(time.monotonic() - t0, 5)
+        self.assertEqual(r.stdout, "fl is not a regular file\n", r.stderr)
+
+    # the size cap (the exit_tick 8 MB): a sparse file over it is refused at once, never read
+    def _big(self):
+        p = self.p("big.json")
+        with open(p, "wb") as fh:
+            fh.truncate(8 * 1024 * 1024 + 1)
+        return p
+
+    def test_helper_refuses_a_file_over_the_cap(self):
+        with self.assertRaises(ValueError) as c:
+            regfile.read_regular_text(self._big())
+        self.assertEqual(str(c.exception), "file too big (over 8388608 bytes)")
+
+    def test_entry_check_refuses_a_file_over_the_cap(self):
+        t0 = time.monotonic()
+        r = run(["bifrost/entry_check.py", self._big()])
+        self.refused(r, 2, "entry_check", t0)
+        self.assertEqual(r.stderr, "ValueError: file too big (over 8388608 bytes)\n")
+
+    def test_intake_check_refuses_a_file_over_the_cap(self):
+        t0 = time.monotonic()
+        r = run(["-m", "bifrost.intake_check", "--db", self.db, "--bodies", self._big()])
+        self.refused(r, 2, "intake_check", t0)
+        self.assertEqual(r.stderr, "not checked: file too big (over 8388608 bytes)\n")
+
+    # the ledger of entry_facts and the --db of intake_check: a bad ledger is one existing reason, rc 1, never a traceback; a symlink or FIFO is refused
+    def _ledger(self, path):
+        out = self.p("lo")
+        t0 = time.monotonic()
+        r = run(["-m", "bifrost.entry_facts", "--repo", "r", "--ticket", "1", "--out", out, "--ts", "1", "--ledger", path])
+        self.refused(r, 1, "entry_facts --ledger", t0)
+        self.assertEqual(r.stdout, "1 read=0 not_checked=18\n")
+        with open(os.path.join(out, "1", "facts.json"), encoding="utf-8") as fh:
+            return json.load(fh)["ledger"]["state"]
+
+    def test_entry_facts_empty_ledger_is_not_read(self):
+        open(self.p("empty.db"), "wb").close()
+        self.assertEqual(self._ledger(self.p("empty.db")), "not checked: ledger not read (OperationalError)")
+
+    def test_entry_facts_ledger_without_ticket_state_is_not_read(self):
+        con = sqlite3.connect(self.p("nots.db"))
+        con.execute("create table event_log(seq integer primary key,kind,result,head,actor,time_dubai,body,evidence,ticket)")
+        con.commit()
+        con.close()
+        self.assertEqual(self._ledger(self.p("nots.db")), "not checked: ledger not read (OperationalError)")
+
+    def test_entry_facts_ledger_fifo_and_symlink_are_not_read(self):
+        os.symlink(self.db, self.p("db_link"))
+        self.assertEqual(self._ledger(self.fifo), "not checked: ledger not read (OSError)")
+        self.assertEqual(self._ledger(self.p("db_link")), "not checked: ledger not read (OSError)")
+
+    def test_intake_check_db_symlink_refused(self):
+        os.symlink(self.db, self.p("db_link"))
+        t0 = time.monotonic()
+        r = run(["-m", "bifrost.intake_check", "--db", self.p("db_link")])
+        self.refused(r, 2, "intake_check --db", t0)
+        self.assertEqual(r.stderr, "not checked: --db %s is not a file\n" % self.p("db_link"))
 
     # differential: a valid regular input gives what the old code gave
     def test_same_entry_check(self):

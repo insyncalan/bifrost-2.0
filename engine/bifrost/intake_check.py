@@ -190,8 +190,10 @@ def main(argv=None):
         print("not checked: --db is required", file=sys.stderr)
         return 2
     try:
-        if not os.path.isfile(a.db):
-            raise OSError("--db %s is not a file" % a.db)
+        try:
+            regfile.check_regular(a.db)      # open once: a symlink, a FIFO, a folder is refused
+        except OSError:
+            raise OSError("--db %s is not a file" % a.db) from None
         bodies = _load(a.bodies, "--bodies") if a.bodies else None
         board = _load(a.board_json, "--board-json") if a.board_json else None
         con = sqlite3.connect("file:%s?mode=ro" % a.db, uri=True)
