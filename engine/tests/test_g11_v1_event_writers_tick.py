@@ -248,7 +248,7 @@ class Pins(unittest.TestCase):
             ("test_g11_heartbeat_jobs.py", "len(names), %d", -4),
             ("test_g11_heartbeat_jobs_entry.py", "len(rows), %d", 0))
 
-    def test_the_count_pins_follow_the_jobs_count(self):
+    def test_the_count_pins_say_28(self):
         for name, want, delta in self.PINS:
             with open(os.path.join(HERE, name), encoding="utf-8") as f:
                 text = f.read()
