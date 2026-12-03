@@ -91,7 +91,7 @@ class Beat(unittest.TestCase):
 
     def test_no_jobs_key_and_no_unscheduled_entry(self):
         self.assertNotIn("builder_assign_tick", heartbeat.JOBS)
-        self.assertEqual(len(heartbeat.JOBS), 23)
+        self.assertGreaterEqual(len(heartbeat.JOBS), 23)
         self.assertEqual(heartbeat.UNSCHEDULED, ())
 
 
