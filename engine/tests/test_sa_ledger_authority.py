@@ -67,6 +67,30 @@ class Authority(unittest.TestCase):
         self.assertEqual(ledger.submit(con, env(qa(), "q-ok2", 42, ), writer=ledger.DEFAULT_WRITER)["status"], "accepted" if ledger.DEFAULT_WRITER == "Dum-E" else "rejected")
 
 
+    def test_rejected_payload_keeps_the_typed_envelope(self):      # finding 3: _with_role rewrote the role before _reject
+        con = db.migrate(db.connect())
+        bad = env(qa(), "t1", 60, role="Alan", ticket="W3")
+        got = ledger.submit(con, bad, writer="Builder")
+        self.assertEqual(got["status"], "rejected")
+        self.assertEqual(json.loads(con.execute("SELECT payload FROM rejected WHERE id = ?", (got["rejected_id"],)).fetchone()[0])["role"], "Alan")
+        ok = env({"type": "TICKET_CREATED"}, "t2", 61, role="Alan", ticket="W4")      # the id/content logic still runs on the writer's role
+        self.assertEqual(ledger.submit(con, ok, writer="Builder")["status"], "accepted")
+        self.assertEqual(ledger.submit(con, dict(ok, role="Reader"), writer="Builder")["status"], "duplicate")
+        self.assertEqual(ledger.submit(con, dict(ok, ts=62), writer="Builder")["status"], "rejected")
+
+    def test_pickup_path_submits_the_jarvis_role_as_the_jarvis_writer(self):      # finding 1: _sub used the Dum-E writer for role Jarvis
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+        import pickup_path
+        con = db.migrate(db.connect())
+        for i, e in enumerate([{"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}], 1):
+            self.assertEqual(ledger.submit(con, env(e, "p%d" % i, i, ticket="P1"))["status"], "accepted")
+        pk = {"type": "PICKUP_REQUESTED", "by": "Jarvis", "quote": "go", "actor": "Alan", "time": "01-12-2026 10:00", "pr": 1,
+              "evidence": {"by": "Jarvis", "quote": "go", "actor": "Alan", "time": "01-12-2026 10:00"}}
+        got = pickup_path._sub(con, pickup_path._env("P1", "sid", pk, pickup_path.ACTOR, "Jarvis", 10), 10, writer="Jarvis")
+        self.assertEqual(got["status"], "accepted", got)
+        self.assertEqual(con.execute("SELECT role FROM event_log WHERE ticket = 'P1' AND kind = 'PICKUP_REQUESTED'").fetchone()[0], "Jarvis")
+
+
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 FIX = os.path.join(ROOT, "tower-patch", "fixtures", "ledger_guard.live-01-12.py")
 PATCH = os.path.join(ROOT, "tower-patch", "ledger_guard_2041_authority.patch")

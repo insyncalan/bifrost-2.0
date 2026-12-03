@@ -107,12 +107,13 @@ def load_state(con, ticket):
 
 def submit(con, env, now=1, writer=DEFAULT_WRITER):
     """One event in. -> {status: accepted|duplicate|rejected, ...}. `expect_seq` in the envelope = the last number the writer read (compare-and-append). An engine failure writes nothing and raises."""
+    typed = env      # the envelope as the caller wrote it: a rejection keeps this, not the role the writer forced
     env, why = _with_role(env, writer)
     why = why or _problem(env)
     if not why and isinstance(env.get("event"), dict) and env["event"].get("type") == "QA_CHECK_RESULT" and writer != "Dum-E":
         why = f"QA_CHECK_RESULT comes from the Dum-E writer only, not {writer!r}"
     if why:
-        return _reject(con, env, why, now)
+        return _reject(con, typed, why, now)
     ev, t = env["event"], env["ticket"]
     eid = f"{env['source']}:{env['source_id']}"
     sha = hashlib.sha256(db.canon({k: env[k] for k in ("ticket", "event", "actor", "role", "ts")}).encode()).hexdigest()
@@ -120,7 +121,7 @@ def submit(con, env, now=1, writer=DEFAULT_WRITER):
     try:
         seen = con.execute("SELECT content_sha, seq FROM event_log WHERE event_id = ?", (eid,)).fetchone()
         if seen:
-            out = {"status": "duplicate", "seq": seen["seq"]} if seen["content_sha"] == sha else _reject(con, env, f"event id {eid} was used before with other content", now)
+            out = {"status": "duplicate", "seq": seen["seq"]} if seen["content_sha"] == sha else _reject(con, typed, f"event id {eid} was used before with other content", now)
             con.execute("COMMIT")
             return out
         seq = last_seq(con, t)
@@ -129,7 +130,7 @@ def submit(con, env, now=1, writer=DEFAULT_WRITER):
         prev = load_state(con, t)
         got = decide(prev, ev)
         if not got["ok"]:
-            out = _reject(con, env, got["refused"], now)
+            out = _reject(con, typed, got["refused"], now)
             con.execute("COMMIT")
             return out
         st, sub = stage_of(got["state"])
