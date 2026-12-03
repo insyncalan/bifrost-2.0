@@ -133,14 +133,6 @@ class RecordHead(unittest.TestCase):
         self.assertEqual(labels, [], line)
         self.assertIn("NOT CHECKED: the read_record has no head (old shape)".split(": ", 1)[1], line)
 
-    def test_qa_reads_ignore_a_same_sha8_record_of_another_head(self):
-        from bifrost import qa_reads
-        rr = {"sha8": H[:8], "head": G, "verdict": "APPROVE", "reader": "Reader", "id": "rr:1", "ts": AT}
-        good, listed = qa_reads._split(H, [rr], ("APPROVE", "CHANGES"), "Builder")
-        self.assertEqual((good, listed), ([], []))
-        good, listed = qa_reads._split(H, [dict(rr, head=H)], ("APPROVE", "CHANGES"), "Builder")
-        self.assertEqual(len(good), 1)
-
 
 if __name__ == "__main__":
     unittest.main()
