@@ -32,7 +32,9 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
-from bifrost import controls, intake_check, kv_ledger, notifier, sweep_flags, sweep_runner  # noqa: E402
+sys.path.insert(0, HERE)
+import exit_tick  # noqa: E402  (the one copy of _load and safe_line)
+from bifrost import controls, intake_check, kv_ledger, notifier, sweep_flags, sweep_readers, sweep_runner  # noqa: E402
 
 CRON_MINUTE = 17     # off the feed's 3,8,13 and the merge tick's 7
 ALLOWED = frozenset()      # writes the live run may make, as "act:<name>", "log:<name>"; a "fail" item is never written
@@ -83,10 +85,24 @@ def pr_of(row):
     return got.pop() if len(got) == 1 else None
 
 
-def default_gather(rows, facts):
+def build_results_of(path):
+    """-> (the results object {ticket: entry}, None) or (None, why); why "missing" when the file is not there. One read with exit_tick._load (regular file only, at most exit_tick.MAX_INPUT bytes)."""
+    try:
+        v = exit_tick._load(path)
+    except FileNotFoundError:
+        return None, "missing"
+    except (OSError, ValueError, RecursionError, MemoryError) as e:
+        return None, "%s: %s" % (type(e).__name__, e)
+    if not isinstance(v, dict):
+        return None, "not a json object"
+    return v, None
+
+
+def default_gather(rows, facts, build_results=None):
     """The real gather of a shadow run: -> gather(name, ticket) reading ONLY the KV rows (no GitHub, no file, no write). Returns exactly the facts the existing rungs read that a row holds:
     intake_check = intake_check.kv_decide for the ticket (flags, not_checked); branch_exists = True when the row holds a PR number (a row with none is not read, never False).
-    Every other gather in sweep.json (build_progress, checks, merge_queue, cut) needs a fact the row does not hold: None = not read = NOT CHECKED. A line per gathered ticket is appended to `facts`."""
+    build_progress = sweep_readers.build_data of the entry of `build_results` ({ticket: entry}, read once by the caller; None = no file) for the ticket; checks = sweep_readers.checks_data of the row (gh_state.head_sha and row["qa"]).
+    Every other gather in sweep.json (merge_queue, cut) needs a fact the row does not hold: None = not read = NOT CHECKED. A line per gathered ticket is appended to `facts`."""
     def gather(name, t):
         if name == "intake_check":
             flags, nc, _ = intake_check.kv_decide(rows, tickets=[t])
@@ -99,17 +115,31 @@ def default_gather(rows, facts):
                 return None
             facts.append("sweep gather %s branch_exists pr=%d" % (t, pr))
             return {"branch_exists": True, "pr": pr}
+        if name == "build_progress":
+            data = sweep_readers.build_data(build_results.get(t)) if isinstance(build_results, dict) else None
+            if data is not None:
+                facts.append("sweep gather %s build_progress count=%d last=%s" % (t, data["count"], "-" if data["last"] is None else data["last"]))
+            return data
+        if name == "checks":
+            data = sweep_readers.checks_data(rows.get(t))
+            if data is not None:
+                facts.append("sweep gather %s checks head=%s results=%d" % (t, data["head"][:8], len(data["results"])))
+            return data
         return None
     return gather
 
 
 def default_verify(name, t, data):
-    """The real verify of a shadow run: intake_clean = intake_check.clean (a flag is False, anything not checked is None); branch_exists = the gathered bool; every other verify: None = no verdict."""
+    """The real verify of a shadow run: intake_clean = intake_check.clean (a flag is False, anything not checked is None); branch_exists = the gathered bool; movement = sweep_readers.movement; blocking_checks_have_result = sweep_readers.blocking_verdict (False or None, never True); every other verify: None = no verdict."""
     if name == "intake_clean":
         return intake_check.clean(data)
     if name == "branch_exists":
         v = data.get("branch_exists") if isinstance(data, dict) else None
         return v if isinstance(v, bool) else None
+    if name == "movement":
+        return sweep_readers.movement(data)
+    if name == "blocking_checks_have_result":
+        return sweep_readers.blocking_verdict(data)
     return None
 
 
@@ -308,6 +338,8 @@ def cron_line(a, logs=None):
     tool = os.path.join(a.checkout or os.path.dirname(HERE), "tools", "sweep_tick.py")
     ev = a.events or os.path.join(a.state_dir, "sweep-events.json")
     cmd = "%s %s --state-dir %s --events %s" % (shlex.quote(a.python), shlex.quote(tool), shlex.quote(a.state_dir), shlex.quote(ev))
+    if getattr(a, "build_results", None):
+        cmd += " --build-results %s" % shlex.quote(a.build_results)
     return "%d * * * * flock -n %s %s >> %s 2>&1" % (CRON_MINUTE, shlex.quote(os.path.join(a.state_dir, "sweep-tick.cron.lock")), cmd, shlex.quote(os.path.join(logs, "sweep-tick.out")))
 
 
@@ -425,6 +457,7 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--state")
     ap.add_argument("--events", help="a json list of {ticket, event, ts}: the stage clocks (made by the caller)")
+    ap.add_argument("--build-results", help="--build-results FILE: the named-test results of the Build tickets (default STATE/build-results.json)")
     ap.add_argument("--verbose", action="store_true", help="print every ticket line (default: the first %d of each kind, then a count)" % SHOW)
     ap.add_argument("--controls", help="the controls folder (default env BIFROST_CONTROLS_DIR, else ~/wo/state/bifrost-controls); with controls.live a held ticket gets no rung and sweep.pause stops the run")
     ap.add_argument("--print-cron", action="store_true")
@@ -549,8 +582,14 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
             raised.append("NOT CHECKED: ticket %s: %s raised %s" % (args[1], what, type(e).__name__))
             return None
     facts = []
+    bres = None
+    if gather is None:      # the results file is read once per run, only for the default gather
+        bres, why = build_results_of(a.build_results or os.path.join(a.state_dir, "build-results.json"))
+        if why is not None and why != "missing":
+            out(exit_tick.safe_line("NOT CHECKED: --build-results %s: %s" % (a.build_results or os.path.join(a.state_dir, "build-results.json"), why)))
+            rc = 2
     recorded = {}
-    g = recording(gather or default_gather(rows, facts), recorded)
+    g = recording(gather or default_gather(rows, facts, bres), recorded)
     v = verify or default_verify
     wr = None
     if live:
@@ -562,7 +601,7 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
     rep = sweep_runner.run(tickets, t_now, lambda n, t: safe(g, "gather", n, t), (lambda n, t, d: safe(v, "verify", n, t, d)), sweep=sw, writer=wr, live=live, held=set(held))
     if rep["held"]:
         out("sweep held: %s" % " ".join(rep["held"]))
-    kinds = [("gather lines", facts if a.verbose else []), ("read-failed lines", failed), ("outside-the-rules lines", notes), ("sweep lines", [line_of(it) for it in rep["items"]]), ("NOT CHECKED lines", raised + ["NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]) for n in rep["not_checked"]])]
+    kinds = [("gather lines", [exit_tick.safe_line(x) for x in facts] if a.verbose else []), ("read-failed lines", failed), ("outside-the-rules lines", notes), ("sweep lines", [line_of(it) for it in rep["items"]]), ("NOT CHECKED lines", raised + ["NOT CHECKED: ticket %s: %s" % (n["ticket"], n["why"]) for n in rep["not_checked"]])]
     cut = False
     for what, lines in kinds:
         for ln in (lines if a.verbose else lines[:SHOW]):
