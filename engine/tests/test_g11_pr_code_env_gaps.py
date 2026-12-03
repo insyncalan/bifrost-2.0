@@ -106,11 +106,14 @@ class OutDir(sa.Base):
 class Path(sa.Base):
     def check_path(self, value):
         parts = value.split(":")
-        self.assertEqual(set(parts) - FIXED_DIRS, set(), "a directory outside the fixed system list is on the PR PATH: " + value)
+        self.assertEqual(value, FIXED_PATH, "the PR PATH is not exactly the fixed system list: " + value)
         self.assertNotIn(self.bin, parts)
+        for d in (self.t, os.path.expanduser("~")):
+            self.assertNotIn(d, parts)
         if os.geteuid() != 0:
             for d in parts:
-                self.assertFalse(os.path.isdir(d) and os.access(d, os.W_OK), d + " is writable by this user")
+                if d not in FIXED_DIRS:
+                    self.assertFalse(os.path.isdir(d) and os.access(d, os.W_OK), d + " is writable by this user")
 
     def test_the_pr_path_has_no_user_writable_directory(self):
         rc, out, _ = self.run_local({"engine/tests/test_a.py": sa.PASSING}, {"engine/tests/test_a.py": sa.dump_test(self.dump)})
@@ -126,6 +129,12 @@ class Path(sa.Base):
         src = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"])
         with mock.patch("os.access", fake), mock.patch("os.geteuid", return_value=1000):
             self.check_path(pre_ci.pr_env(src, os.path.join(self.t, "scratch"))["PATH"])
+
+    def test_a_path_with_a_writable_tmp_dir_appended_fails_the_check(self):
+        with self.assertRaises(AssertionError):
+            self.check_path(FIXED_PATH + ":" + self.t)
+        with self.assertRaises(AssertionError):
+            self.check_path(FIXED_PATH + ":" + self.bin)
 
 
 if __name__ == "__main__":
