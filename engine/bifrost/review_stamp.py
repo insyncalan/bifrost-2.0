@@ -87,8 +87,32 @@ def last_stamp(body, comments=()):
     return last
 
 
-FIVE = re.compile(r"^\s*(?:#{1,6}\s*|\*\*|__)?\s*five items\b", re.I)                      # any line that starts with the words
-FIVE_HEAD = re.compile(r"^\s*(?:#{1,6}\s*|\*\*\s*|__\s*)five items\s*[*_]*\s*:?\s*[*_]*\s*$", re.I)      # a heading: a marker, the words, nothing else
+MAX_LINE = 2000                                                                              # a heading line is never this long: a longer line is no heading (no match)
+FIVE = re.compile(r"^\s*(?:(?:#{1,6}|\*\*|__)\s*)?five items\b", re.I)                      # any line that starts with the words
+_FIVE_HEAD_START = re.compile(r"^\s*(?:#{1,6}\s*|\*\*\s*|__\s*)five items", re.I)       # the marker and the words (linear: one \s* per slot)
+
+
+def _five_head(ln):
+    r"""True when the line is a heading: a marker, the words `five items`, then only whitespace, `*` and `_` runs and at most one colon: the SAME language as the old one-regex form `...five items\s*[*_]*\s*:?\s*[*_]*\s*$`, decided in LINEAR time (that regex was cubic on trailing spaces: 240 chars 0.7 s, 1,990 chars ~400 s). With no colon the rest is whitespace around at most two `*_` runs; with one colon each side is whitespace around at most one run."""
+    m = _FIVE_HEAD_START.match(ln)
+    if not m:
+        return False
+    rest = ln[m.end():]
+    if rest.count(":") > 1:
+        return False
+    sides = rest.split(":")
+    if len(sides) == 2:
+        return all(_one_run(s) for s in sides)
+    s = rest.strip()
+    i = next((k for k, c in enumerate(s) if c.isspace()), None)
+    if i is None:
+        return not s.strip("*_")
+    return not s[:i].strip("*_") and not s[i:].lstrip().strip("*_")
+
+
+def _one_run(s):
+    """whitespace, one run of `*`/`_`, whitespace (each side of the colon)."""
+    return not s.strip().strip("*_")
 BLOCK = re.compile(r"^\s*(?:[-*]\s+)?[*_]*(?:size|split|risk|test cases)\b|^\s*[0-9]+[.)]\s", re.I)      # the lines of the block: Size, Split, Risk, Test cases, numbered cases
 
 
@@ -101,9 +125,9 @@ def outside_five_items(body):
         if t.startswith("```") or t.startswith("~~~"):
             fence = not fence
             continue
-        if fence or not FIVE.match(ln):
+        if fence or len(ln) > MAX_LINE or not FIVE.match(ln):
             continue
-        if not FIVE_HEAD.match(ln):
+        if not _five_head(ln):
             return None
         heads.append(i)
     if len(heads) != 1:
