@@ -197,7 +197,7 @@ def main(argv=None, numstat=None, merge_base=None):
         tneed, thead = ticket_need_from(a.ticket_facts, tk, numstat, merge_base)
         out = run(a.db, order, apply=a.apply, ticket_need=tneed, ticket_head=thead)
     except (OSError, ValueError, RecursionError, sqlite3.Error, EngineError, ledger.Conflict) as e:
-        print("not checked: %s" % e, file=sys.stderr)
+        print("not checked: %s" % str(e).removeprefix("not checked: "), file=sys.stderr)      # the raised text already starts with it
         return 2
     print(json.dumps(out, indent=1, sort_keys=True))
     return 1 if out["refused"] else 0

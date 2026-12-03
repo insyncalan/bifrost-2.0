@@ -169,10 +169,14 @@ class Need(unittest.TestCase):
 
     # D1
     def test_deeply_nested_order_file_is_not_checked_not_a_traceback(self):
-        self.refused(self.go("[" * 100000 + "]" * 100000), "recursion")
+        got = self.go("[" * 100000 + "]" * 100000)
+        self.refused(got, "")      # one not-checked line; the wording depends on how the python parses the nesting
+        self.assertNotIn("Traceback", got[2]); self.assertNotIn("not checked: not checked:", got[2])
 
     def test_deeply_nested_facts_file_is_not_checked_not_a_traceback(self):
-        self.refused(self.go(self.order(NONE), tf="[" * 100000 + "]" * 100000), "recursion")
+        got = self.go(self.order(NONE), tf="[" * 100000 + "]" * 100000)
+        self.refused(got, "")
+        self.assertNotIn("Traceback", got[2]); self.assertNotIn("not checked: not checked:", got[2])
 
 
 if __name__ == "__main__":
