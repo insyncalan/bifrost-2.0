@@ -267,7 +267,7 @@ def _no_head_changes(body):
     return m.group(1) if m else None
 
 
-_BOLD_LEAD = re.compile(r"(\*\*|__)?(READ \d+(?:[ \t]+(?:\*\*)?[0-9A-Fa-f]{7,40}(?:\*\*)?)?[ \t]+)(\*\*|__)?CHANGES(?:\*\*|__)?(?=[ \t:]|$)")      # a bold mark (two stars or two underscores, never three) at the start of the first line and/or around the verb CHANGES
+_BOLD_LEAD = re.compile(r"(\*\*|__)?(READ [0-9]+(?:[ \t]+(?:\*\*)?[0-9A-Fa-f]{7,40}(?:\*\*)?)?[ \t]+)(\*\*|__)?CHANGES(?:\*\*|__)?(?=[ \t:]|$)")      # a bold mark (two stars or two underscores, never three) at the start of the first line and/or around the verb CHANGES
 
 
 def _tolerant_changes(body):
