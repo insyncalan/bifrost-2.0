@@ -22,8 +22,8 @@ Lowest p first (P0 first, no p last), then ticket number, but a ticket never ran
 
 1. `DIR/plan-tick.stop` present (any content): one line, one run log line with mode `stopped`, exit 0, nothing run.
 2. `--apply` without 3 clean dry runs at the end of `DIR/plan-tick-runs.jsonl` (clean = mode dry, rc 0, and for THIS plan file: each run log summary ends with ` plan=<sha256 of the file>`, a line with no tag is a legacy line and counts): `REFUSED: --apply needs 3 clean dry runs in a row`, exit 2, the log untouched. A stopped, apply or failed run, or a dry run of another plan file, breaks the streak. A dry run whose plan file is REFUSED or whose KV cannot be opened is a failed run: it writes a log line with rc 2.
-3. With `--apply`: non-blocking lock `DIR/plan-tick.lock` (held: one line, exit 0). A dry run takes no lock. Steps 1 and 2 are checked again once the lock is held, before any write.
-4. The plan file is read once (a bad one is REFUSED, exit 2), then the KV rows.
+3. With `--apply`: non-blocking lock `DIR/plan-tick.lock` (held: one line, exit 0). A dry run takes no lock. Steps 1 and 2 are checked again once the lock is held, before any write. Then a run log line `apply started` (rc 2) is written before the first row write; if it cannot be written the run exits 2 with no write. A lost final line therefore leaves the streak broken.
+4. The plan file is read once, under the lock (the gate, the parse and the log tag use the same bytes; a bad one is REFUSED, exit 2), then the KV rows.
 5. Dry: nothing is written. `--apply`: per ranked row ONE `guard.write(cmd="plan_tick", mode="update", last=<revision read>)` with every other field of the row kept. A write that fails is `NOT CHECKED: ticket <t>: not written (<class>)` and the next row still runs.
 6. NOT CHECKED lines, then the last line
    `plan-tick <date time Dubai> mode=<dry|apply> rows=<n> planned=<n> written=<n> not_checked=<n>`
