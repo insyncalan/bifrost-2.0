@@ -20,7 +20,7 @@
 
 ## Exit codes
 
-0: every line printed or sent. 2: REFUSED; the KV or an input file could not be read (`not checked: <error>`, nothing sent); a NOT CHECKED line (a key that failed to read, a stage outside 0..8, a failed send).
+0: every line printed or sent. 2: REFUSED; the KV or an input file could not be read (`not checked: <error>`, nothing sent); a NOT CHECKED line (a key that failed to read, a stage outside 0..8, a failed send). A busy lock and a stop-file run exit 0 (one line, nothing done). A lock that cannot be taken (not a regular file, or an error other than busy) and an input of the wrong type exit 2 (one `NOT CHECKED:` line, nothing sent).
 
 ## Install
 

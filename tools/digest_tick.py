@@ -67,12 +67,17 @@ def lock(state_dir):
     path = os.path.join(state_dir, "digest-tick.lock")
     if os.path.lexists(path) and not stat.S_ISREG(os.stat(path).st_mode):      # a FIFO would block the open for ever
         raise NotADirectoryError("%s is not a regular file" % path)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW, 0o644)      # a path swapped to a FIFO or symlink after the check neither hangs nor is followed
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise NotADirectoryError("%s is not a regular file" % path)
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    except BlockingIOError:      # EAGAIN / EWOULDBLOCK: another run holds it
         os.close(fd)
         return None
+    except BaseException:
+        os.close(fd)
+        raise
     return fd
 
 
