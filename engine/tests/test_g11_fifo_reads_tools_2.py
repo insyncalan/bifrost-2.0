@@ -176,21 +176,27 @@ class Fifo(Base):
         os.mkdir(st)
         return st
 
+    def _kinds(self, name):
+        return (lambda s: os.mkfifo(os.path.join(s, name)),
+                lambda s: os.symlink(self.fifo, os.path.join(s, name)),
+                lambda s: os.symlink(self.good, os.path.join(s, name)),
+                lambda s: os.mkdir(os.path.join(s, name)))
+
     def test_cut_run_refuses_a_fifo(self):
-        """<state>/cut.json as a FIFO (or a symlink, or a folder) is read as no cut file: the one slot line, the same as a missing file"""
-        for i, make in enumerate((lambda s: os.mkfifo(os.path.join(s, "cut.json")),
-                                  lambda s: os.symlink(self.fifo, os.path.join(s, "cut.json")),
-                                  lambda s: os.symlink(self.good, os.path.join(s, "cut.json")),
-                                  lambda s: os.mkdir(os.path.join(s, "cut.json")))):
+        """<state>/cut.json as a FIFO, a symlink (to a FIFO or a regular file) or a folder: ONE NOT CHECKED line, then the same slot line as for a missing file; the exit code stays 0"""
+        for i, make in enumerate(self._kinds("cut.json")):
             st = self.p("st%d" % i)
             os.mkdir(st)
             make(st)
-            self.assertEqual(self._cut(st), "0\n" + self.NEVER)
+            self.assertEqual(self._cut(st), "0\nNOT CHECKED: cut.json is not a regular file\n" + self.NEVER)
 
     def test_cut_run_cutpending_refuses_a_fifo(self):
-        st = self._state()
-        os.mkfifo(os.path.join(st, "cutpending.2026-01-04-12.abc"))
-        self.assertEqual(self._cut(st), "0\n" + self.NEVER)
+        name = "cutpending.2026-01-04-12.abc"
+        for i, make in enumerate(self._kinds(name)):
+            st = self.p("sp%d" % i)
+            os.mkdir(st)
+            make(st)
+            self.assertEqual(self._cut(st), "0\nNOT CHECKED: %s is not a regular file\n" % name + self.NEVER)
 
     def test_open_regular_race_refuses_a_fifo(self):
         """RACE: the file is regular when it is checked and a FIFO when it is opened (lstat answers for a regular file): the one open (O_NONBLOCK, then fstat) refuses it at once, in every tool"""

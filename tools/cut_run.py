@@ -327,6 +327,12 @@ def cause_of(why):
     return "%08x" % zlib.crc32(why.encode())
 
 
+def not_regular(path, out):
+    """one line when a state file is there but is not a regular file (a FIFO, a symlink, a folder); a missing file is silent"""
+    if os.path.lexists(path) and (os.path.islink(path) or not os.path.isfile(path)):
+        out("NOT CHECKED: %s is not a regular file" % os.path.basename(path))
+
+
 def retry_pending(state, slot_alert=None, out=print):
     """every failed cut alert still pending (file cutpending.<slot>.<cause>) is sent again, once: its own key per slot and cause; the marker cutfail-<cause>.<slot> is written only after a sent or duplicate result, then the pending file goes"""
     for name in sorted(os.listdir(state)):
@@ -338,6 +344,7 @@ def retry_pending(state, slot_alert=None, out=print):
             with _open_regular(path) as f:
                 why = f.read()
         except OSError:
+            not_regular(path, out)
             continue
         res = alert_once_per_slot(state, parts[1], "held" if parts[2] == "held" else "cutfail-" + parts[2], why, slot_alert)
         out("CUT ALERT retry for slot %s: %s" % (parts[1], res))
@@ -388,11 +395,12 @@ def check_slot(state, now, slot_alert=None, out=print, cut_file=None):
     """a small check a few minutes after each start: the slot has run when <STATE>/done.<slot> (the run finished) or held.<slot> exists, or the cut file's `when` is in the slot; otherwise one alert for the slot. A slot with started.<slot> but no done.<slot> and no cut file `when` in it, while NO run holds the lock, is a killed run: one alert (marker killed.<slot>, a failed send is sent again by every later check). A missed-slot alert whose send failed (file missed-failed.<slot>) is sent again by every later check until a send works. A failed cut alert (cutpending.*) is sent again too -> 0"""
     slot = slot_of(now)
     cut_when = None
+    cut_path = cut_file or os.path.join(state, "cut.json")
     try:
-        with _open_regular(cut_file or os.path.join(state, "cut.json")) as f:
+        with _open_regular(cut_path) as f:
             cut_when = json.load(f).get("when")
     except (OSError, ValueError, AttributeError):
-        pass
+        not_regular(cut_path, out)
     retry_pending(state, slot_alert, out)
     for name in sorted(os.listdir(state)):                                  # a start without a result whose own process is gone is a killed run, whatever a later run holds
         if not name.startswith("started."):
