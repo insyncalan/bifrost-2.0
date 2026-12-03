@@ -247,7 +247,7 @@ class TheCutRule(unittest.TestCase):
         d.update(over)
         return d
 
-    def test_two_days_with_the_last_two_at_zero_is_ready_on_the_3rd_and_not_before(self):
+    def test_seven_days_with_the_last_three_at_zero_is_ready_on_the_8th_and_not_before(self):
         self.assertEqual(se.cut_ready_report(self.full(datetime.date(2026, 12, 3), **{"01-12-2026": 0}), "03-12-2026", self.START), (True, "2 days of dual write, the last 2 at 0 differences"))
         ok, why = se.cut_ready_report(self.full(datetime.date(2026, 12, 2)), "02-12-2026", self.START)      # one clean day after the start is not enough
         self.assertFalse(ok)
@@ -264,7 +264,7 @@ class TheCutRule(unittest.TestCase):
         del d["10-12-2026"]
         self.assertFalse(se.cut_ready_report(d, "11-12-2026", self.START)[0])
 
-    def test_a_difference_in_the_last_two_whole_days_or_today_is_not_ready(self):
+    def test_a_difference_in_the_last_three_whole_days_or_today_is_not_ready(self):
         for day, n in (("02-12-2026", 1), ("03-12-2026", 1), ("04-12-2026", 3), ("05-12-2026", 1)):
             d = self.full(datetime.date(2026, 12, 5), **{day: n})
             self.assertEqual(se.cut_ready_report(d, "05-12-2026", self.START)[0], n == 0 or day == "02-12-2026", (day, n))
