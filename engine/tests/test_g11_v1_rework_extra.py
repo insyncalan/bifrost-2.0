@@ -77,7 +77,7 @@ class Extra(unittest.TestCase):
     def test_a_proof_sha_that_is_not_the_fixed_head_fails_the_ticket_in_rework_py(self):
         row = {"stage": 4, "stage_numbering": 2, "sub_state": "rework", "builder": "lead-a", "gh_state": {"pr": 7, "head_sha": HEAD},
                "rework_job": {"head": OTHER, "lead": "lead-a", "opened_at": "t", "closed_at": None},
-               "read_record": {"sha8": HEAD[:8], "verdict": "APPROVE", "by": "x", "commenter": "x", "at": 1}}
+               "read_record": {"sha8": HEAD[:8], "head": HEAD, "verdict": "APPROVE", "by": "x", "commenter": "x", "at": 1}}
 
         def result(body):
             got = rework_extra.proofs_entry(lambda n: stored(body=body), "T1", 7, HEAD)
@@ -163,7 +163,7 @@ class Extra(unittest.TestCase):
         self.assertEqual(e, {"ticket": "T1", "extra": want})
         row = {"stage": 4, "stage_numbering": 2, "sub_state": "rework", "builder": "lead-a", "gh_state": {"pr": 7, "head_sha": HEAD},
                "rework_job": {"head": OTHER, "lead": "lead-a", "opened_at": "t", "closed_at": None},
-               "read_record": {"sha8": HEAD[:8], "verdict": "APPROVE", "by": "x", "commenter": "x", "at": 1}}
+               "read_record": {"sha8": HEAD[:8], "head": HEAD, "verdict": "APPROVE", "by": "x", "commenter": "x", "at": 1}}
         self.assertNotIn("not_checked", rework_prs.entry(row, e["extra"]))      # the shape rework_prs accepts
         for bad in (dict(job, pr="7"), dict(job, failed_head="x"), {}, None):
             self.assertIn("not_checked", rework_extra.extra_entry(rd, dn, tip, "T1", bad))

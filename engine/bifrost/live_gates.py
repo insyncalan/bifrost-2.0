@@ -108,7 +108,9 @@ def _read(row, facts, head, stage, now, reader_rule=None):
     authors = _names(author) if isinstance(author, str) and author.strip().casefold() != NC else None      # the text NC = author not read: same as an absent key (no comment counts)
     rr = row.get("read_record")
     if isinstance(rr, dict) and isinstance(rr.get("sha8"), str) and rr.get("sha8") and (rr.get("pr") in (None, "") or str(rr["pr"]) == str(row.get("pr"))):
-        if rr["sha8"] != head[:8]:
+        rh = rr.get("head")
+        full = isinstance(rh, str) and read_record._HEX40.match(rh) is not None
+        if rr["sha8"] != head[:8] or (full and rh != head) or (rr.get("verdict") == "APPROVE" and rh != head):      # row 2049: a record that names a full head of ANOTHER commit is another head; an APPROVE counts only on the exact full head (no head, a malformed head or another commit: not counted); a CHANGES on this sha8 whose head is absent or malformed still blocks (an ignored CHANGES is the unsafe direction)
             other.append((0, False, None, rr["sha8"], "read_record"))
         elif rr.get("verdict") in read_record.VERDICTS:
             at = read_record.at_value(rr.get("at"))

@@ -89,9 +89,15 @@ def open_ledger(path):
         return None
 
 
+def _open_regular(path):
+    """open a text file only if it is a regular file (a FIFO would block the open forever; a symlink is refused): the repo helper exit_tick.open_regular. Raises OSError."""
+    import exit_tick
+    return open(exit_tick.open_regular(path, os.O_RDONLY))
+
+
 def load_json(path, default=None):
     try:
-        with open(path) as f:
+        with _open_regular(path) as f:
             return json.load(f)
     except (OSError, ValueError):
         return default
