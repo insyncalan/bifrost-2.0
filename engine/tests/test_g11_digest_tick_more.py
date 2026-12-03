@@ -52,5 +52,5 @@ class More(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], [NOW])
         self.assertIn(digest_tick.notifier._day(NOW), rows[0][1])
 
-    def test_a_facts_list_is_no_facts_not_a_crash(self):
-        self.assertEqual(self.run_tick(self.files(["5"], []) + LEAD + SEND, Sender()), (0, "", ""))
+    def test_a_facts_list_is_not_checked_not_a_crash(self):
+        self.assertEqual(self.run_tick(self.files(["5"], []) + LEAD + SEND, Sender()), (2, "", "NOT CHECKED: the facts file must hold a json object (nothing sent)\n"))
