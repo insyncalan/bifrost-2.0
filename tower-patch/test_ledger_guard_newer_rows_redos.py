@@ -39,17 +39,24 @@ class Hostile(Base):
 class Same(Base):
     def test_normal_bodies_give_the_same_rows_as_the_old_regex(self):
         xs = [{"title": "t", "body": "Row: 5"}, {"title": "t", "body": "\n\n  rows: #12, 7 and 9\n"}, {"title": "Row 3", "body": "text\nmore text\n\nno row line"},
-              {"title": "t", "body": "intro\r\n\r\n  Rows : 4; 6 & 8\r\nend"}, {"title": "t", "body": "a\n\t\n \n Row:\n 5"}]
-        got = self.run_child(xs)
+              {"title": "t", "body": "intro\r\n\r\n  Rows : 4; 6 & 8\r\nend"}, {"title": "t", "body": "a\n\t\n \n Row:\n 5"},
+              {"title": "Row 3", "body": "Row:\n x"}]
+        got = self.run_child(xs); self.assertEqual(len(xs), len(got))
+        for x, g in zip(xs, got): self.assertEqual(g[0], sorted(old_rows(x)), x)
+    def test_row_newline_then_text_keeps_the_title_fallback(self):
+        xs = [{"title": "Row 3", "body": "Row:\n x"}, {"title": "Item 7", "body": "Row:\n x"}]; got = self.run_child(xs); self.assertEqual(len(xs), len(got))
+        self.assertEqual(old_rows(xs[0]), {3}); self.assertEqual(old_rows(xs[1]), set())   # the space after the newline lets the old regex match an empty list, so the Item 7 title fallback stays off
         for x, g in zip(xs, got): self.assertEqual(g[0], sorted(old_rows(x)), x)
     def test_odd_white_space_runs_without_a_newline_do_not_join_lists(self):
         xs = [{"title": "t", "body": b} for b in ("Row: 1,\t2", "Row: 1\t\t2", "Row: 1\r 456456,", "\r\tRow:,\t1", "Row: 1\x0b2", "Row: 1\xa02", "Row: 1\u20032")]
-        for x, g in zip(xs, self.run_child(xs)): self.assertEqual(g[0], sorted(old_rows(x)), x)
+        got = self.run_child(xs); self.assertEqual(len(xs), len(got))
+        for x, g in zip(xs, got): self.assertEqual(g[0], sorted(old_rows(x)), x)
     def fuzz(self, n, seed):
         import random
         rnd = random.Random(seed); al = ["Row:", "1", "23", "456", ",", " ", "\n", "\r", "\t", "and", "#", "\x0b", "\x0c", "\x85", "\xa0", "\u2003", "\u2028"]
         xs = [{"title": "t", "body": "".join(rnd.choice(al) for _ in range(rnd.randint(1, 25)))} for _ in range(n)]
-        bad = [x["body"] for x, g in zip(xs, self.run_child(xs)) if g[0] != sorted(old_rows(x))]
+        got = self.run_child(xs); self.assertEqual(len(xs), len(got))
+        bad = [x["body"] for x, g in zip(xs, got) if g[0] != sorted(old_rows(x))]
         self.assertEqual(bad, [], "%d of %d bodies differ from the old regex, first %r" % (len(bad), n, bad[:5]))
     def test_fuzz_3000_bodies_give_the_same_rows_as_the_old_regex(self): self.fuzz(3000, 2079)
     def test_fuzz_20000_bodies_give_the_same_rows_as_the_old_regex(self): self.fuzz(20000, 7)
