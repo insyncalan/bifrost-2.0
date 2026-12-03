@@ -19,6 +19,7 @@ NEW = {"board-read": "board-read.out", "build-results": "build-results.out", "sw
 BEAT = {"board-read": "board_read", "build-results": "build_results", "sweep-events": "sweep_events",
         "event-writers-tick": "event_writers_tick", "release-exec": "release_exec"}
 ALL = old.TICKS + list(NEW)
+MORE = ["merge-tick", "pickup-queue", "qa-tick", "read-tick", "reentry-tick", "rework-notify", "board-tick", "drift-hourly"]      # row 2066: no log in these tests, so each one is NOT CHECKED
 LOGS = dict(old.LOGS, **NEW)
 LINE_RE = re.compile(r"^shadow-report (\S+) runs=(\d+) clean_in_a_row=(\d+) not_checked=(\d+) last_run=(.+?) beat=(NOT CHECKED|\S+) switch=(on|off|typed in crontab: not read) ready for the owner switch: (yes|no)(; already live: the last run is not a shadow run)?$")
 
@@ -79,13 +80,13 @@ class AllJobs(Base):
         rc, out = self.go()
         self.assertEqual(rc, 0, out)
         lines = [x for x in out if x.startswith("shadow-report ") and "ticks=" not in x]
-        self.assertEqual([x.split()[1] for x in lines], ALL)
+        self.assertEqual([x.split()[1] for x in lines], ALL + MORE)
         for j in ALL:
             m = self.line_of(out, j)
             self.assertEqual((m.group(2), m.group(3), m.group(4)), ("3", "3", "0"), j)
-        self.assertEqual(out[-1], "shadow-report ticks=%d ready=%d not_ready=0 not_checked=0" % (len(ALL), len(ALL)))
+        self.assertEqual(out[-1], "shadow-report ticks=%d ready=%d not_ready=%d not_checked=%d" % (len(ALL) + len(MORE), len(ALL), len(MORE), len(MORE)))
         self.assertEqual(len(ALL), 14)
-        self.assertEqual(sorted(tool().NAMES), sorted(ALL))
+        self.assertEqual(sorted(tool().NAMES), sorted(ALL + MORE))
         # the heartbeat key of each new job is the key in engine/bifrost/heartbeat.py JOBS
         from bifrost import heartbeat
         for j, k in BEAT.items():
@@ -124,7 +125,7 @@ class AllJobs(Base):
             self.assertEqual([x for x in out if x.startswith("NOT CHECKED: %s: " % j)], ["NOT CHECKED: %s: log not found" % j])
             self.assertEqual(out[-1], "shadow-report ticks=1 ready=0 not_ready=1 not_checked=1")
         rc, out = self.go()
-        self.assertEqual(len([x for x in out if x.startswith("NOT CHECKED: ")]), len(ALL))
+        self.assertEqual(len([x for x in out if x.startswith("NOT CHECKED: ")]), len(ALL) + len(MORE))
         self.assertFalse([x for x in out if x.endswith("ready for the owner switch: yes")])
 
     def test_hostile_run_lines_are_not_clean(self):
