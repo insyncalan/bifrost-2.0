@@ -8,7 +8,7 @@ PATCH = os.path.join(HERE, "hawkeye_known_lead.patch")
 BASE = os.environ.get("WO_BASE") or os.path.expanduser("~/wo")
 SHAS = {   # file: (live before, patched)
     "dume_queue.py": ("cb8ed2c59456f4660161e1d5f223abeafca11c3922bdb0ffb62666a9d86b68c6", "be6b4e4cf6b5d123b2c7d3c66e33239e79f0ce170d3a75034f44bd5e5512a346"),
-    "ledger_verify.py": ("8f5964a670c9ea86b4c56bd12f55e167c973dc253b50abfef6208e088726f6b9", "b62c97e98d540d473bc65ac8dc631fadfaa0dc84510a6db7220d29f5c7e04e89"),
+    "ledger_verify.py": ("8f5964a670c9ea86b4c56bd12f55e167c973dc253b50abfef6208e088726f6b9", "396f8fbee48fe5be6a6ea3cea329d30b3d019b5c81e1026d080eccb298173130"),
     "web/stage_hist.py": ("54b6382628163fccee49e94e72ecd58c471e5d03c1ec9477cedaf2e1ab1aad4e", "1a7cd4983460ae2cccbe0110e03e8ef5382dbb28e504853509106d2d6d477feb")}
 def sha(f): return hashlib.sha256(open(f, "rb").read()).hexdigest() if os.path.isfile(f) else None
 FOUND = {n: sha(os.path.join(BASE, n)) for n in SHAS}
