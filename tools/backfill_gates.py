@@ -27,10 +27,10 @@ from bifrost.collector import _FAIL, _PASS, row_of  # noqa: E402
 
 SOURCE, ACTOR, ROLE, CI_NAME, NC = "backfill", "dume", "Dum-E", "Tests", "not checked"
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
-_READ = re.compile(r"^READ\s+(\d+)\s+([0-9a-f]{8})\s+(APPROVE|CHANGES)\b", re.M)
+_READ = re.compile(r"^READ\s+([0-9]+)\s+([0-9a-f]{8})\s+(APPROVE|CHANGES)\b", re.M)
 _NAME = re.compile(r"\s*\(\s*([A-Za-z][\w'-]*)")                      # READ 12 abcdef12 APPROVE (Hawkeye, ...)
 _SIGNED = re.compile(r"^\s*Signed(?:\s+by)?\s*:?\s+([A-Za-z][\w'-]*)", re.M | re.I)       # a "Signed X" line in the same comment
-_REVERT = re.compile(r"^revert-\d+")
+_REVERT = re.compile(r"^revert-[0-9]+")
 
 
 def _ts(s):
