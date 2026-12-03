@@ -53,10 +53,12 @@ def read_line(path):
     return None
 
 
-def command(state, minimum, python=None):
+def command(state, minimum, python=None, apply=None):
     """the argv of the cut: --apply only with <STATE>/cut.apply, --version only with <STATE>/cut.version"""
     argv = [python or sys.executable, DAILY_CUT]
-    if os.path.exists(os.path.join(state, "cut.apply")):
+    if apply is None:
+        apply = os.path.exists(os.path.join(state, "cut.apply"))
+    if apply:                                                               # apply is decided once by the caller (the live gate and --apply must agree)
         argv.append("--apply")
     argv += ["--min", str(minimum)]
     ver = read_line(os.path.join(state, "cut.version"))
@@ -472,7 +474,8 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
         return 0
     if a.check_slot:
         return check_slot(a.state, now or datetime.datetime.now(DUBAI), slot_alert, out, a.out)
-    if os.path.exists(os.path.join(a.state, "cut.apply")):
+    apply = os.path.exists(os.path.join(a.state, "cut.apply"))               # read once: the gate and the command use this one answer
+    if apply:
         kept = live_gate.count_clean(os.path.join(a.state, DRY_DIR), (now or datetime.datetime.now(DUBAI)).timestamp())
         if kept < live_gate.NEED:
             out("NOT CHECKED: cut live refused, %d of 3 clean dry runs kept" % kept)
@@ -501,7 +504,7 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     with open(os.path.join(a.state, "started." + slot), "w") as f:
         f.write(run_id())                                                   # the pid and start time of this run: the check asks whether that process is still this run
     retry_pending(a.state, slot_alert, out)
-    cmd = command(a.state, a.min)
+    cmd = command(a.state, a.min, apply=apply)
     code, text_out = (run or run_cut)(cmd)
     text = cut_text(text_out)
     why = None

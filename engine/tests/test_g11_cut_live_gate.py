@@ -314,6 +314,23 @@ class Gates(Base):
             self.assertEqual(len(self.records()), 3)                                          # an apply run writes no record
 
 
+class DecideOnce(Base):
+    def test_a_cut_apply_that_appears_between_the_gate_and_the_command_stays_dry(self):
+        real = os.path.exists
+        seen = []
+
+        def flaky(path):
+            if os.path.basename(str(path)) == "cut.apply":
+                seen.append(path)
+                return len(seen) > 1                                                 # absent at the first read, present at every later one
+            return real(path)
+        with mock.patch.object(cut_run.os.path, "exists", flaky):
+            code, run, _ = self.go()
+        self.assertEqual(len(run.calls), 1)
+        self.assertNotIn("--apply", run.calls[0])                                    # the gate saw no cut.apply, so the run is dry
+        self.assertEqual(len(seen), 1)                                               # cut.apply is read once per run
+
+
 class Threshold(Base):
     def test_default_minimum_is_one(self):
         code, run, _ = self.go()
