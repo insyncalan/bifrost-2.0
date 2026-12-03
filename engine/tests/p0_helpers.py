@@ -22,7 +22,7 @@ def env(t, n, typ, **extra):
 def move(con, t, n):
     """Submit step n (0-based) of STEPS for ticket t."""
     typ, extra = STEPS[n]
-    return ledger.submit(con, env(t, n, typ, **extra))
+    return ledger.submit(con, env(t, n, typ, **extra), writer="Builder")
 
 
 def orders(con, kind="BOARD_SET"):

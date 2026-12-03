@@ -38,7 +38,7 @@ class Event(unittest.TestCase):
         self.assertEqual(ev, {"type": "BUILD_EXIT_CHECKED", "result": "pass", "head": HEAD, "evidence": {"pr": 9, "actor": "builder-login", "time": "28-11-2026 19:40"}})
         con = db.migrate(db.connect())
         for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}, ev), 1):
-            out = ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": str(i), "event": e, "actor": "dume", "role": "Builder", "ts": i})
+            out = ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": str(i), "event": e, "actor": "dume", "role": "Builder", "ts": i}, writer="Builder")
             self.assertEqual(out["status"], "accepted", out)
         row = con.execute("SELECT head, result, evidence, stage FROM event_log WHERE kind = 'BUILD_EXIT_CHECKED'").fetchone()
         self.assertEqual((row["head"], row["result"], row["stage"]), (HEAD, "pass", 3))
@@ -49,7 +49,7 @@ class Event(unittest.TestCase):
         self.assertEqual((ev["result"], ev["evidence"]["pr"]), ("fail", 9))
         con = db.migrate(db.connect())
         for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}, ev), 1):
-            out = ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": str(i), "event": e, "actor": "dume", "role": "Builder", "ts": i})
+            out = ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": str(i), "event": e, "actor": "dume", "role": "Builder", "ts": i}, writer="Builder")
             self.assertEqual(out["status"], "accepted", out)
         self.assertEqual(con.execute("SELECT stage FROM ticket_state WHERE ticket = 'T1'").fetchone()[0], 2)
 

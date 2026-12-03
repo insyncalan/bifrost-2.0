@@ -36,7 +36,7 @@ def make(path, tag=TAG, tickets=("1",)):
 
     def sub(t, typ, **extra):
         n[0] += 1
-        r = ledger.submit(con, {"ticket": t, "source": "t", "source_id": str(n[0]), "event": {"type": typ, **extra}, "actor": "x", "role": "Builder", "ts": 1000 + n[0]})
+        r = ledger.submit(con, {"ticket": t, "source": "t", "source_id": str(n[0]), "event": {"type": typ, **extra}, "actor": "x", "role": "Builder", "ts": 1000 + n[0]}, writer="Builder")
         assert r["status"] == "accepted", r
     for t in tickets:
         sub(t, "TICKET_CREATED")

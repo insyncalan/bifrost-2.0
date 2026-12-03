@@ -36,11 +36,11 @@ def make_ledger(path):
     con = db.migrate(db.connect(path))
     for t in (T_ROUND, T_QA):
         for n, (typ, ts, extra) in enumerate((("TICKET_CREATED", 1000, {}), ("READY_CHECK_PASSED", 1100, {"body_hash": "h0"}), ("BUILD_ENTRY_CHECKED", 1200, {"result": "pass"})), 1):
-            out = ledger.submit(con, env(t, "%s-%d" % (t, n), typ, ts, **extra))
+            out = ledger.submit(con, env(t, "%s-%d" % (t, n), typ, ts, **extra), writer="Builder")
             assert out["status"] == "accepted", out
     for n, ts in enumerate((2000, 3000, 4000), 1):
-        assert ledger.submit(con, env(T_ROUND, "r%d" % n, "BUILD_EXIT_CHECKED", ts, result="fail"))["status"] == "accepted"
-    assert ledger.submit(con, env(T_QA, "q1", "BUILD_EXIT_CHECKED", 2000, result="pass"))["status"] == "accepted"
+        assert ledger.submit(con, env(T_ROUND, "r%d" % n, "BUILD_EXIT_CHECKED", ts, result="fail"), writer="Builder")["status"] == "accepted"
+    assert ledger.submit(con, env(T_QA, "q1", "BUILD_EXIT_CHECKED", 2000, result="pass"), writer="Builder")["status"] == "accepted"
     con.close()
 
 
