@@ -262,7 +262,7 @@ def _main(argv, reader, clock, out):
     rc = 2 if got[1] else 0
     try:
         events, why = sweep_tick.events_from_file(a.events)
-        if why and not events and not why[0][:1].isdigit():
+        if why and not events and not (why[0][:1].isascii() and why[0][:1].isdigit()):
             raise ValueError("events file: %s" % why[0])
         if why:
             out("NOT CHECKED: events file: %s" % why[0])

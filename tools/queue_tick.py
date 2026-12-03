@@ -255,10 +255,10 @@ def _read_line(body):
     return read_record.parse_read_line(_SHA_UP.sub(lambda m: m.group(1) + m.group(2).lower(), first) + sep + rest)
 
 
-_SHA_UP = re.compile(r"^(READ \d+ )([0-9A-Fa-f]{8})(?= )")
+_SHA_UP = re.compile(r"^(READ [0-9]+ )([0-9A-Fa-f]{8})(?= )")
 
 
-_READ_NOHEAD = re.compile(r"^READ (\d+) CHANGES(?:[ \t]+([^\n]*))?$")      # sibling of read_record.READ for a CHANGES line that names NO head (no 8-hex token after the PR number); verb CHANGES only, an APPROVE without a head never counts
+_READ_NOHEAD = re.compile(r"^READ ([0-9]+) CHANGES(?:[ \t]+([^\n]*))?$")      # sibling of read_record.READ for a CHANGES line that names NO head (no 8-hex token after the PR number); verb CHANGES only, an APPROVE without a head never counts
 
 
 def _no_head_changes(body):
