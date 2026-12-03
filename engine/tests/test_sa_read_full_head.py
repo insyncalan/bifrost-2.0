@@ -73,7 +73,7 @@ class FullHead(unittest.TestCase):
     def test_a_record_without_head_keeps_the_old_sha8_match(self):
         """Row 2049: a read record that holds only the 8-hex sha8 and no full head is an old-shape record.
         It is not counted as an APPROVE on this head."""
-        self.assertFalse(ql.should_label([read()], RUN, H, author="Stark")[0])
+        self.assertFalse(ql.should_label([read()], RUN, H, author="Builder")[0])
 
 
 if __name__ == "__main__":

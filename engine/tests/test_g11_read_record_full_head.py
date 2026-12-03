@@ -1,6 +1,7 @@
 """Row 2049 (Bifrost SA): the read_record stores the FULL 40-hex head beside sha8, and every reader of the record carries it.
 AP1 a new record stores head; AP2 a head that does not start with its sha8 is refused; AP3 an old-shape record (no head) is NOT CHECKED at the read gate (queue_tick.reads_of);
-AP4 queue_tick.reads_of, read_tick.qa_reads_of and backfill_gates.facts_of each pass the full head into the read they build; AP5 a sha8 clash (same 8 hex, other head) gets no label end to end. Offline, no skips."""
+AP4 queue_tick.reads_of, read_tick.qa_reads_of and backfill_gates.facts_of each pass the full head into the read they build; AP5 a sha8 clash (same 8 hex, other head) gets no label end to end. Offline, no skips.
+In (files touched): engine/bifrost/read_record.py, engine/bifrost/read_tick.py, engine/bifrost/live_gates.py, engine/bifrost/queue_label.py, tools/queue_tick.py, tools/backfill_gates.py."""
 import json
 import os
 import sys

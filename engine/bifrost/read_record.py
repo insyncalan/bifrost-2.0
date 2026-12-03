@@ -269,7 +269,7 @@ def read_record_patch(row, read, now=None, retracted=None):
         return new, []      # ONLY the tick passes `retracted`: the stored record IS a retracted APPROVE (exact by, sha8, at), so a standing read replaces it whatever its time
     if isinstance(old, dict) and old.get("sha8") == sha8:
         oat = at_value(old.get("at"))
-        completes = at == oat and verdict == old.get("verdict") and norm_name(old.get("by")) == norm_name(by) and (norm_name(old.get("commenter")) is None or "head" not in old)      # an old four-field record (no commenter, so the gate does not count it) is completed by the same read
+        completes = at == oat and verdict == old.get("verdict") and norm_name(old.get("by")) == norm_name(by) and (norm_name(old.get("commenter")) is None or ("head" not in old and norm_name(old.get("commenter")) == norm_name(commenter)))      # an old record (no commenter, or no head) is completed by the SAME read only: a head-less record with a commenter is never completed by another commenter's line
         if oat is not None and (at < oat or (at == oat and not completes and not (verdict == "CHANGES" and old.get("verdict") == "APPROVE"))):
             return None, ["an equal or newer read is already recorded on head %s (equal at: only a CHANGES replaces an APPROVE): no change" % sha8]
         if old == new:
