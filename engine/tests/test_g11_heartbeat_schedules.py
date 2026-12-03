@@ -122,6 +122,17 @@ class HeartbeatSchedules(unittest.TestCase):
         self.assertTrue(got)
         self.assertIn("rework_tick", got)
 
+    def test_go_live_doc_lists_exactly_the_unchecked_jobs(self):
+        """The crontab paragraph of docs/bifrost-go-live.md names the same jobs as heartbeat.unchecked_jobs(), and the rework pair."""
+        import re
+        from pathlib import Path
+        doc = (Path(__file__).resolve().parents[2] / "docs" / "bifrost-go-live.md").read_text(encoding="utf-8")
+        m = re.search(r"heartbeat\.unchecked_jobs\(\)`: ([a-z_, ]+)\)", doc)
+        self.assertIsNotNone(m)
+        self.assertEqual(tuple(sorted(x.strip() for x in m.group(1).split(","))), heartbeat.unchecked_jobs())
+        self.assertIn("rework_tick and rework_tick_run are a known shared-minute pair", doc)
+        self.assertIn("installed dry first", doc)
+
 
 if __name__ == "__main__":
     unittest.main()

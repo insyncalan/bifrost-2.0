@@ -81,7 +81,7 @@ def _hhmm(h, m):
 
 
 def dubai_hhmm(box_at):
-    """A UTC box time as Dubai time "HH:MM": either "HH:MM" (03:57 -> 07:57) or the crontab "MINUTE HOUR" of a heartbeat job ("59 23" -> "03:59"; hours "8,20" -> "12:00,00:00"). A job that runs more than once an hour (a "*", range or step in the minute or hour) has no single daily time; anything else is "not checked"."""
+    """A UTC box time as Dubai time "HH:MM": either "HH:MM" (03:57 -> 07:57) or the crontab "MINUTE HOUR" of a heartbeat job ("59 23" -> "03:59"; hours "8,20" -> "12:00,00:00"). A job that runs more than once an hour (a "*", range or step in the minute or hour) has no single daily time; anything else is "not checked". Display only: the crontab lines in docs/bifrost-go-live.md are schedule only (install every job dry first, no --apply), and the jobs whose minute clash is NOT CHECKED are listed by heartbeat.unchecked_jobs() (rework_tick and rework_tick_run are a known shared-minute pair)."""
     try:
         if ":" in box_at:
             h, m = box_at.split(":")
