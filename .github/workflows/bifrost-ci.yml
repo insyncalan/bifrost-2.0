@@ -34,7 +34,7 @@ jobs:
         working-directory: engine/xstate
       - name: Gate script from the base (replaces the PR's run_tests.py on pull requests)
         if: github.event_name == 'pull_request'
-        run: cp base-gate/engine/run_tests.py engine/run_tests.py
+        run: cp base-gate/engine/run_tests.py engine/run_tests.py && rm -rf base-gate
       - name: Engine tests (standard library, run_tests.py)
         run: python3 engine/run_tests.py
       - name: Tower-patch tests (each file alone, tools/tower_patch_tests.py)

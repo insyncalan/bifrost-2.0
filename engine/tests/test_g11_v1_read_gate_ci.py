@@ -394,7 +394,7 @@ class Workflow(unittest.TestCase):
             "      - uses: actions/setup-python@",
             "      - name: Gate script from the base (replaces the PR's run_tests.py on pull requests)\n"
             "        if: github.event_name == 'pull_request'\n"
-            "        run: cp base-gate/engine/run_tests.py engine/run_tests.py\n"
+            "        run: cp base-gate/engine/run_tests.py engine/run_tests.py && rm -rf base-gate\n"
             "      - name: Engine tests (standard library, run_tests.py)\n")
         plain = ("      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n      - uses: actions/setup-python@",
                  "      - name: Engine tests (standard library, run_tests.py)\n")

@@ -98,7 +98,7 @@ class MergeGateFiles(unittest.TestCase):
                 self.assertRegex(body, r"(?m)^\s+ref:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\}\}\s*$")
                 break
         self.assertIsNotNone(side, "no checkout of the base sha into a side folder")
-        copy = re.compile(r"\bcp\s+(-\S+\s+)*\"?%s/engine/run_tests\.py\"?\s+\"?engine/run_tests\.py\"?\s*$" % re.escape(side), re.M)
+        copy = re.compile(r"\bcp\s+(-\S+\s+)*\"?%s/engine/run_tests\.py\"?\s+\"?engine/run_tests\.py\"?(\s*&&\s*rm\s+-rf\s+%s/?)?\s*$" % (re.escape(side), re.escape(side)), re.M)      # the side folder is removed after the copy so no older test scans it
         copy_at = [j for j, s in enumerate(st) if copy.search("\n".join(s))]
         run_at = [j for j, s in enumerate(st) if re.search(r"^\s+run:\s*python3 engine/run_tests\.py\s*$", "\n".join(s), re.M)]
         self.assertEqual(len(copy_at), 1)
