@@ -1,6 +1,4 @@
-"""Row NEW-N10a (G11, Bifrost 2.0): the pure part of tools/release_exec.py. It plans the release steps of each publish request in STATE/release-send.jsonl.
-parse_send, cut_ok, step_release, step_assets, step_macos, plan, step_line and alert_line do no I/O of their own: the reader (Dum-E READ op) and the assets check are passed in.
-DRY ONLY: no write; the publish step is always `held` (row NEW-N10b). A fact not read is `not checked`."""
+"""Row NEW-N10a (G11): the pure part of tools/release_exec.py, no I/O (reader and assets check are passed in). DRY ONLY: the publish step is always `held`; a fact not read is `not checked`."""
 import json
 import re
 

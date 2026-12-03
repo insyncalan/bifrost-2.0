@@ -66,8 +66,7 @@ class Parse(unittest.TestCase):
         got = rx.parse_send(text)
         self.assertEqual([i["kind"] for i in got["items"]], ["publish", "filing", "alert", "request", "publish"])
         self.assertEqual([n for n, _ in got["bad"]], [5, 6, 7, 8, 9])
-        self.assertEqual(got["not_mine"], 1)
-        self.assertEqual(got["kinds"], {"alert": 1, "filing": 1, "publish": 2, "request": 1})
+        self.assertEqual((got["not_mine"], got["kinds"]), (1, {"alert": 1, "filing": 1, "publish": 2, "request": 1}))
         self.assertEqual(list(got["kinds"]), sorted(got["kinds"]))
     def test_nan_and_deep_nesting_are_unreadable_not_a_traceback(self):
         with self.assertRaises(rx.Unreadable):
@@ -81,23 +80,16 @@ class Plan(unittest.TestCase):
         res, got, reader, assets = run_plan([PUB], reader=Reader(rel({"tag_name": TAG, "draft": True})))
         self.assertEqual([(r["step"], r["name"], r["result"]) for r in res],
                          [(1, "request", "ok"), (2, "cut", "ok"), (3, "release", "ok"), (4, "assets", "ok"), (5, "macos", "ok"), (6, "publish", "held")])
-        self.assertEqual(res, got)
-        self.assertIn("NEW-N10b", res[5]["detail"])
+        self.assertTrue(res == got and "NEW-N10b" in res[5]["detail"])
         bad = dict(CUT, ubuntu="fail")
         res, _, reader, _ = run_plan([PUB, {"kind": "publish", "tag": "v1.2.4"}], cut=bad)
         mine = [r for r in res if r["tag"] == TAG]
         self.assertEqual([r["result"] for r in mine], ["ok", "fail", "skipped", "skipped", "skipped", "skipped"])
-        self.assertTrue(all("step 2" in r["detail"] for r in mine[2:]))
-        self.assertEqual(reader.calls, [])
-        other = [r for r in res if r["tag"] == "v1.2.4"]
-        self.assertEqual(other[0]["result"], "ok")
-        self.assertEqual(other[1]["result"], "fail")
+        self.assertTrue(all("step 2" in r["detail"] for r in mine[2:]) and reader.calls == [])
+        self.assertEqual([r["result"] for r in res if r["tag"] == "v1.2.4"][:2], ["ok", "fail"])
     def test_cut_step_rules(self):
-        self.assertEqual(rx.cut_ok(CUT, TAG)[0], "ok")
-        self.assertEqual(rx.cut_ok(dict(CUT, tag="v9.9.9"), TAG)[0], "fail")
-        self.assertEqual(rx.cut_ok(dict(CUT, published=True), TAG)[0], "fail")
-        self.assertEqual(rx.cut_ok(dict(CUT, ubuntu="not run"), TAG)[0], "fail")
-        self.assertEqual(rx.cut_ok(None, TAG)[0], "not checked")
+        for c, want in ((CUT, "ok"), (dict(CUT, tag="v9.9.9"), "fail"), (dict(CUT, published=True), "fail"), (dict(CUT, ubuntu="not run"), "fail"), (None, "not checked")):
+            self.assertEqual(rx.cut_ok(c, TAG)[0], want)
 
 
 class Steps(unittest.TestCase):
@@ -120,30 +112,24 @@ class Steps(unittest.TestCase):
             res, _, _, assets = run_plan([PUB], reader=Reader(rel(*rows)))
             return [r for r in res if r["step"] == 3][0], res, assets
         r, res, assets = step3()
-        self.assertEqual((r["result"], r["detail"]), ("ok", "no release yet"))
-        self.assertEqual(assets.calls, [])
-        r, res, assets = step3({"tag_name": "v0.0.1"})
-        self.assertEqual(r["detail"], "no release yet")
+        self.assertEqual((r["result"], r["detail"], assets.calls), ("ok", "no release yet", []))
+        self.assertEqual(step3({"tag_name": "v0.0.1"})[0]["detail"], "no release yet")
         r, res, assets = step3({"tag_name": TAG, "draft": True})
-        self.assertEqual(r["result"], "ok")
-        self.assertEqual(assets.calls, [TAG])
+        self.assertEqual((r["result"], assets.calls), ("ok", [TAG]))
         r, res, assets = step3({"tag_name": TAG, "draft": False})
-        self.assertEqual((r["result"], r["detail"]), ("fail", "already published"))
-        self.assertEqual([x["result"] for x in res[3:]], ["skipped"] * 3)
+        self.assertEqual((r["result"], r["detail"], [x["result"] for x in res[3:]]), ("fail", "already published", ["skipped"] * 3))
         r, res, assets = step3({"tag_name": TAG, "draft": True}, {"tag_name": TAG, "draft": False})
         self.assertEqual(r["result"], "not checked")
     def test_macos_needs_a_filing_and_never_blocks_and_the_alert_is_only_printed(self):
         cut = dict(CUT, macos="fail")
         res, _, _, _ = run_plan([PUB], cut=cut)
         r5 = [r for r in res if r["step"] == 5][0]
-        self.assertEqual((r5["result"], r5["detail"]), ("fail", "macos fail but no filing line"))
-        self.assertEqual(res[5]["result"], "skipped")
+        self.assertEqual((r5["result"], r5["detail"], res[5]["result"]), ("fail", "macos fail but no filing line", "skipped"))
         filing = {"kind": "filing", "tag": TAG, "macos": "fail", "board_release": "Tech Debt - Priority", "release": "none"}
         res, _, _, _ = run_plan([PUB, filing], cut=cut)
         r5 = [r for r in res if r["step"] == 5][0]
-        self.assertEqual(r5["result"], "ok")
+        self.assertEqual((r5["result"], res[5]["result"]), ("ok", "held"))
         self.assertIn("Tech Debt - Priority", r5["detail"])
-        self.assertEqual(res[5]["result"], "held")
         self.assertEqual(rx.alert_line({"kind": "alert", "reason": "cut_failed", "text": "a\nb\x07" + "z" * 400}), "release-exec alert cut_failed: a b " + "z" * (300 - 4))
         with tempfile.TemporaryDirectory() as d:
             open(os.path.join(d, "release-send.jsonl"), "w").write(lines({"kind": "alert", "reason": "cut_missed", "text": "late", "to": "r"}))

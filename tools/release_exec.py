@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
-"""release_exec: the dry consumer of STATE/release-send.jsonl (G11, row NEW-N10a). It plans the release steps of each publish request and does only READ steps.
-
-    python3 tools/release_exec.py --state-dir DIR [--repo-dir DIR]
-    python3 tools/release_exec.py --print-cron --state-dir DIR [--repo-dir DIR] [--python PATH] [--logs-dir DIR]
-
-DRY ONLY: no write flag (`--apply` is refused, exit 1, nothing read). Reads DIR/release-send.jsonl and DIR/cut.json; step 3 is one Dum-E READ `release.list`, step 4 one check_release_assets.py --draft TAG; the publish step is printed as held (row NEW-N10b).
-One line per step, one json line per step that ran in DIR/release-exec-log.jsonl, a last line `release-exec run ... mode=dry`.
-Exit 0 = every step ok or held (also a held lock or no send file), 1 = REFUSED, 2 = any fail or NOT CHECKED. The tower python, crontab and timezone are NOT CHECKED."""
+"""release_exec: the dry consumer of STATE/release-send.jsonl (G11, row NEW-N10a); plans the release steps of each publish request, READ steps only.
+Usage, files, exit codes and what is NOT CHECKED: docs/release-exec-install.md. No write flag (`--apply` is refused, exit 1)."""
 import argparse
 import fcntl
 import json
