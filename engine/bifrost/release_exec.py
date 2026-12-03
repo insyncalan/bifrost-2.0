@@ -1,6 +1,9 @@
-"""Row NEW-N10a (G11): the pure part of tools/release_exec.py, no I/O (reader and assets check are passed in). DRY ONLY: the publish step is always `held`; a fact not read is `not checked`."""
+"""Row NEW-N10a (G11): the pure part of tools/release_exec.py, no I/O in the plan (reader and assets check are passed in); a fact not read is `not checked`.
+Row NEW-N10b adds OPS, step_key, cut_record, go_ok and write_steps: the writes (tag, draft) behind a go file; the publish step is always refused."""
 import json
+import os
 import re
+import stat
 
 KINDS = ("publish", "filing", "alert", "request")
 STEPS = ("request", "cut", "release", "assets", "macos", "publish")
@@ -8,6 +11,17 @@ TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 READ_PAYLOAD = {"n": 200, "max_pages": 5}
 HELD = "held for the release owner (row NEW-N10b)"
 DETAIL_MAX, MAX_DEPTH = 300, 64
+# Row NEW-N10b: the Dum-E op names, as the ruling gave them (the exact dotted ids are NOT CHECKED). publish has no op: it is REFUSED.
+OPS = {"tag": "git.ref.create", "draft": "create_draft", "draft_delete": "delete_draft", "assets": "assets", "publish": None}
+ALLOWED_OPS = frozenset({"git.ref.create", "create_draft", "delete_draft", "assets"})
+REFUSE = "REFUSED: no publish op exists; the release owner publishes by hand"
+GO_BAD = "go file does not match the cut record"
+STATE_LOST = "the state file was not written: a rerun reads before it writes"
+SHA_RE = re.compile(r"[0-9a-f]{40}")
+NOT_FOUND = "No published release named"
+MAX_REC_BYTES = 1024 * 1024
+MAX_GO_BYTES = 4096
+WRITE_STEPS = ("tag", "draft", "assets", "publish")
 
 
 class Unreadable(Exception):
@@ -174,6 +188,8 @@ def plan(items, cut, release=None, assets=None, on_step=None):
 
 def step_line(rec):
     """`release-exec <tag> step <n> <name> <result>`, then `: <detail>` when there is one."""
+    if rec.get("raw"):
+        return rec["raw"]
     s = "release-exec %s step %d %s %s" % (rec["tag"], rec["step"], rec["name"], rec["result"])
     return s + (": " + clean(rec["detail"]) if rec.get("detail") else "")
 
@@ -181,3 +197,208 @@ def step_line(rec):
 def alert_line(item):
     """`release-exec alert <reason>: <text>`, control characters replaced by a space, at most 300 characters in all of the text. Printed, never sent."""
     return "release-exec alert %s: %s" % (clean(item.get("reason"), 80), clean(item.get("text")))
+
+
+def by_hand(tag, draft_id):
+    return "by hand: the release owner reads the draft check, then publishes draft %s of %s" % (draft_id if draft_id else "(id not stored)", tag)
+
+
+def draft_body(tag, sha):
+    return "Release %s. Full release. Built from the merged main sha %s. Assets are checked by check_release_assets.py before publish." % (tag, sha[:12])
+
+
+def step_key(step, tag, sha=None, ref=None):
+    """The queue key of one write: the same call has the same key, so Dum-E de-duplicates a retry."""
+    if step == "tag":
+        return "release_exec:tag:%s:%s" % (tag, sha[:12])
+    if step == "draft":
+        return "release_exec:draft:%s" % tag
+    return "release_exec:draft_delete:%s:%s" % (tag, ref)
+
+
+def _small_file(path, limit):
+    """-> text of a regular, non-symlink file of at most `limit` bytes, else None. Never opens a FIFO or a symlink."""
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+            return None
+        with open(path, "rb") as f:
+            return f.read(limit + 1).decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def cut_record(path, tag):
+    """The 40-hex sha of the cut record last_cut.json for this tag, else None (missing, another version, short sha, not a regular file)."""
+    text = _small_file(path, MAX_REC_BYTES)
+    if text is None:
+        return None
+    try:
+        rec = load_json(text)
+    except (Unreadable, ValueError):
+        return None
+    if not isinstance(rec, dict) or not valid_tag(tag) or rec.get("version") != tag[1:]:
+        return None
+    sha = rec.get("sha")
+    return sha if isinstance(sha, str) and SHA_RE.fullmatch(sha) else None
+
+
+def go_ok(path, tag, sha):
+    """The go file holds exactly one line `<tag> <sha40>` equal to the tag and the cut record sha."""
+    text = _small_file(path, MAX_GO_BYTES)
+    return text is not None and sha is not None and text.rstrip("\n") == "%s %s" % (tag, sha) and text.count("\n") <= 1
+
+
+def reply_ok(reply):
+    return isinstance(reply, dict) and reply.get("status") in ("done", "noop")
+
+
+def dangling(events, tag, name):
+    """True when the last logged event of this write is an intent with no result (a tag write also when its result was not ok)."""
+    last = [e for e in events if e.get("tag") == tag and e.get("name") == name and e.get("result") in ("intent", "result")]
+    if not last:
+        return False
+    e = last[-1]
+    return e["result"] == "intent" or (name == "tag" and e.get("status") not in ("done", "noop"))
+
+
+def do_write(step, tag, payload, key, io, ref=None):
+    """ONE write: intent line, the call, result line. -> (result, detail, reply). A step with no op name is refused and sends nothing.
+    A writer that raises (Exception only) is `not checked`. A log that cannot be written raises before the call."""
+    op = OPS.get(step)
+    if op is None or op not in ALLOWED_OPS:
+        return "held", "REFUSED: the op for %s has no name" % step, None
+    io.log({"tag": tag, "step": 0, "name": step, "result": "intent", "detail": "key %s" % key, "key": key})
+    try:
+        reply = io.writer(op, payload, key)
+    except Exception as e:      # noqa: BLE001
+        io.log({"tag": tag, "step": 0, "name": step, "result": "result", "detail": "writer raised %s" % type(e).__name__, "key": key, "status": "raised"})
+        return "not checked", "the writer raised %s" % type(e).__name__, None
+    status = reply.get("status") if isinstance(reply, dict) else None
+    io.log({"tag": tag, "step": 0, "name": step, "result": "result", "detail": "status %s" % clean(status, 40), "key": key, "status": clean(status, 40)})
+    return ("ok" if reply_ok(reply) else "not checked"), "Dum-E answered %s" % clean(status, 40), reply
+
+
+def _draft_id(reply):
+    d = reply.get("detail") if isinstance(reply, dict) else None
+    v = d.get("id") if isinstance(d, dict) else None
+    return str(v) if (isinstance(v, (int, str)) and not isinstance(v, bool) and str(v).strip()) else None
+
+
+def write_steps(tag, prior, sha, go, st, io, on_step):
+    """The write steps of one tag after steps 1-3 were ok: tag, draft, assets, then publish (always refused, last). First step not ok stops the tag.
+    prior = {"state": "absent"|"draft", "assets": plan record of step 4 or None}; sha = cut_record sha or None; go = go file matches; st = state dict (changed here);
+    io: writer(op, payload, key), assets(tag) -> (exit code, text), log(rec), save(st) -> bool, events (list). on_step(rec) per step, skipped too."""
+    stop, fresh = False, False
+
+    def emit(n, name, result, detail, raw=None):
+        on_step({"tag": tag, "step": n, "name": name, "result": result, "detail": detail, "raw": raw})
+        return result
+
+    def landed(name, n):
+        key = "%s:%s" % (tag, name)
+        return key in st and emit(n, name, "ok", "done earlier")
+
+    def saved(name, ref):
+        st["%s:%s" % (tag, name)] = {"at": io.now, "ref": ref}
+        if not io.save(st):
+            emit(8, name, "not checked", STATE_LOST, "NOT CHECKED: " + STATE_LOST)
+            return False
+        return True
+    if dangling(io.events, tag, "draft"):
+        emit(8, "draft", "not checked", "", "NOT CHECKED: draft of %s may have landed, read first" % tag)
+    if landed("tag", 7):
+        pass
+    elif prior["state"] == "draft":
+        emit(7, "tag", "skipped", "a draft exists")
+    elif dangling(io.events, tag, "tag"):
+        stop = True
+        emit(7, "tag", "not checked", "", "NOT CHECKED: tag of %s may have landed, read first" % tag)
+    elif sha is None:
+        stop = True
+        emit(7, "tag", "not checked", "no cut record for %s" % tag)
+    elif not go:
+        stop = True
+        emit(7, "tag", "held", GO_BAD)
+    else:
+        r, d, reply = do_write("tag", tag, {"ref": "refs/tags/%s" % tag, "sha": sha}, step_key("tag", tag, sha), io)
+        if r == "not checked" and isinstance(reply, dict) and reply.get("status") == "conflict":
+            d = "tag %s exists: the release owner reads its sha by hand" % tag
+        stop = r != "ok" or not saved("tag", sha[:12])
+        if r == "ok":
+            emit(7, "tag", "ok", "tag written")
+        else:
+            emit(7, "tag", r, d)
+    if stop:
+        emit(8, "draft", "skipped", "skipped by step 7")
+    elif landed("draft", 8):
+        pass
+    elif prior["state"] == "draft":
+        emit(8, "draft", "skipped", "a draft exists")
+    elif sha is None:
+        stop = True
+        emit(8, "draft", "not checked", "no cut record for %s" % tag)
+    elif not go:
+        stop = True
+        emit(8, "draft", "held", GO_BAD)
+    else:
+        try:
+            code, text = io.assets(tag)
+        except Exception as e:      # noqa: BLE001
+            code, text = None, type(e).__name__
+        if code == 0 or (code == 1 and NOT_FOUND not in str(text)):
+            emit(8, "draft", "ok", "a release for the tag exists, no write")
+        elif code != 1:
+            stop = True
+            emit(8, "draft", "not checked", clean("the draft read did not answer (%s)" % (code if code is not None else text)))
+        else:
+            r, d, reply = do_write("draft", tag, {"tag": tag, "name": tag, "body": draft_body(tag, sha), "draft": True, "prerelease": False}, step_key("draft", tag), io)
+            did = _draft_id(reply) if r == "ok" else None
+            if r == "ok" and did is None:
+                r, d = "not checked", "the reply has no draft id"
+            stop = r != "ok" or not saved("draft", did)
+            fresh = r == "ok"
+            if r == "ok":
+                emit(8, "draft", "ok", "draft %s written" % did)
+            else:
+                emit(8, "draft", r, d)
+    if stop:
+        emit(9, "assets", "skipped", "skipped by an earlier step")
+    elif fresh:
+        emit(9, "assets", "skipped", "draft written in this run, read next run")
+    else:
+        rec = prior.get("assets")
+        r = (rec["result"], rec["detail"]) if rec else step_assets(io.assets, tag)
+        stop = r[0] != "ok"
+        emit(9, "assets", r[0], r[1])
+    # 10 publish: always refused, with or without a go file
+    ent = st.get("%s:draft" % tag)
+    emit(10, "publish", "held", REFUSE)
+    on_step({"tag": tag, "step": 10, "name": "publish", "result": "info", "detail": "", "raw": by_hand(tag, ent.get("ref") if isinstance(ent, dict) else None)})
+
+
+def delete_draft(tag, sha, go, st, io, on_step):
+    """--delete-draft: ONE delete_draft, only for a draft this tool made (its id is in the state file) and only with a matching go file. -> result."""
+    def emit(result, detail, raw=None):
+        on_step({"tag": tag, "step": 8, "name": "draft_delete", "result": result, "detail": detail, "raw": raw})
+        return result
+    ent = st.get("%s:draft" % tag)
+    ref = ent.get("ref") if isinstance(ent, dict) else None
+    if dangling(io.events, tag, "draft_delete"):
+        return emit("not checked", "", "NOT CHECKED: draft_delete of %s may have landed, read first" % tag)
+    if sha is None:
+        return emit("not checked", "no cut record for %s" % tag)
+    if not go:
+        return emit("held", GO_BAD)
+    if not ref:
+        return emit("held", "no draft of this tool is stored for %s" % tag)
+    state = io.release_state(tag)
+    if state != "absent" and state != "draft":
+        return emit("not checked", "release.list did not show a draft for %s" % tag)
+    r, d, _ = do_write("draft_delete", tag, {"tag": tag, "id": ref}, step_key("draft_delete", tag, ref=ref), io)
+    if r == "ok":
+        del st["%s:draft" % tag]
+        if not io.save(st):
+            return emit("not checked", STATE_LOST, "NOT CHECKED: " + STATE_LOST)
+        return emit("ok", "draft %s deleted" % ref)
+    return emit(r, d)
