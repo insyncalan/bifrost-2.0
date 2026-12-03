@@ -13,6 +13,7 @@ READ = re.compile(r"^READ ([0-9]+) ([0-9a-f]{8}) (APPROVE|CHANGES)(?:[ \t]+([^\n
 NAME = re.compile(r"^\s*\(\s*([^,;)\n]+)")
 VERDICTS = ("APPROVE", "CHANGES")
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")      # a GitHub login: ASCII letters, digits and hyphen, at most 39
+_HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 NC, REF = "NOT CHECKED: ", "REFUSED: "
 RELAY_LOGINS = ("dume", "insyncalan")      # casefolded: the bot accounts that relay a person's READ line. Defined HERE (live_gates imports read_record, so the other way round would be a cycle); live_gates.RELAY_LOGINS is this tuple. A relay login is never a reader (a bot account is not a person), but may be the commenter who relays a person's READ.
 
@@ -207,7 +208,7 @@ def owner_names(owner, fold=True):
 
 def read_record_patch(row, read, now=None, retracted=None):
     """PURE. (new read_record dict or None, [notes]); every note starts 'REFUSED: ' (a rule says no) or 'NOT CHECKED: ' (an input is missing). None with no note of those kinds = no change.
-    read = {pr, sha8, verdict, by, commenter, at, pr_author}; commenter missing = NOT CHECKED (never defaulted to by). Names go through clean_name/norm_name (NFKC, no format characters, ASCII login only; anything else = NOT CHECKED).
+    read = {pr, sha8, verdict, by, commenter, at, pr_author} and optionally head (the full 40-hex head; it must equal the row's head, else REFUSED; the stored record always carries it beside sha8); commenter missing = NOT CHECKED (never defaulted to by). Names go through clean_name/norm_name (NFKC, no format characters, ASCII login only; anything else = NOT CHECKED).
     at must be a finite number > 0 and <= now (like the gate): else REFUSED. Which read is kept on the same head (the Merged gate (KV 7), keeper CHANGES rule among reads that carry an `at`: the latest `at` decides, on EQUAL at CHANGES wins): a newer at replaces the stored record; an older at never; an equal at replaces it only when the new one is CHANGES and the stored one is APPROVE. So an APPROVE counts only while no CHANGES (any reader) has at >= its at. Not decided here but by the gate (ruling (a)): a keeper-state CHANGES (rank 0, no `at`) on the same final head blocks a record APPROVE whatever its `at`; this writer does not see keeper state and still stores the record."""
     if not isinstance(row, dict):
         return None, [NC + "the ticket has no row"]
@@ -225,6 +226,9 @@ def read_record_patch(row, read, now=None, retracted=None):
     sha8 = read.get("sha8")
     if not isinstance(sha8, str) or sha8 != head[:8]:
         return None, [REF + "read is on head %s, the row's head is %s" % (sha8, head[:8])]
+    rhead = read.get("head", head)      # row 2049: the record stores the FULL head; a READ that names one must name the row's head
+    if not isinstance(rhead, str) or not _HEX40.match(rhead) or not rhead.startswith(sha8) or rhead != head:
+        return None, [REF + "the read's head %r is not the row's full 40-hex head %s" % (rhead, head)]
     verdict = read.get("verdict")
     if verdict not in VERDICTS:
         return None, [REF + "verdict %r is not APPROVE or CHANGES" % (verdict,)]
@@ -259,13 +263,13 @@ def read_record_patch(row, read, now=None, retracted=None):
         return None, [NC + "at is not readable (a number or ISO time)"]
     if not 0 < at <= (time.time() if now is None else now):
         return None, [REF + "at %s is not a time above 0 and not after now" % at]
-    new = dict(sha8=sha8, verdict=verdict, by=by, commenter=commenter, at=int(at) if at == int(at) else at)      # stored as a NUMBER (epoch seconds): the gate orders reads by a numeric ts (rank 1, like the WO reads)
+    new = dict(sha8=sha8, head=rhead, verdict=verdict, by=by, commenter=commenter, at=int(at) if at == int(at) else at)      # stored as a NUMBER (epoch seconds): the gate orders reads by a numeric ts (rank 1, like the WO reads)
     old = row.get("read_record")
     if is_retracted_record(old, retracted) and old.get("sha8") == sha8:
         return new, []      # ONLY the tick passes `retracted`: the stored record IS a retracted APPROVE (exact by, sha8, at), so a standing read replaces it whatever its time
     if isinstance(old, dict) and old.get("sha8") == sha8:
         oat = at_value(old.get("at"))
-        completes = at == oat and verdict == old.get("verdict") and norm_name(old.get("by")) == norm_name(by) and norm_name(old.get("commenter")) is None      # an old four-field record (no commenter, so the gate does not count it) is completed by the same read
+        completes = at == oat and verdict == old.get("verdict") and norm_name(old.get("by")) == norm_name(by) and (norm_name(old.get("commenter")) is None or ("head" not in old and norm_name(old.get("commenter")) == norm_name(commenter)))      # an old record (no commenter, or no head) is completed by the SAME read only: a head-less record with a commenter is never completed by another commenter's line
         if oat is not None and (at < oat or (at == oat and not completes and not (verdict == "CHANGES" and old.get("verdict") == "APPROVE"))):
             return None, ["an equal or newer read is already recorded on head %s (equal at: only a CHANGES replaces an APPROVE): no change" % sha8]
         if old == new:
