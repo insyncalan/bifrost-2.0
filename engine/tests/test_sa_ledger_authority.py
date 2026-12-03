@@ -93,7 +93,7 @@ class Authority(unittest.TestCase):
 
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 FIX = os.path.join(ROOT, "tower-patch", "fixtures", "ledger_guard.live-01-12.py")
-PATCH = os.path.join(ROOT, "tower-patch", "ledger_guard_2041_authority.live-01-12.patch")
+PATCH = os.path.join(ROOT, "tower-patch", "ledger_guard_2041_authority.patch")
 
 
 def load_guard(patched):

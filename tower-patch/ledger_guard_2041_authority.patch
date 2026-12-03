@@ -9,7 +9,7 @@
  H = os.path.expanduser("~"); LOG = H + "/wo/state/ledger-fixes.log"; KEYLOG = H + "/wo/state/ledger-keys.log"
  BASE = H + "/wo/state/ledger-guard-base.json"; FLAGS = H + "/wo/state/ledger-unlogged.json"
  GRACE = 90; FLAG_TTL = 86400
-@@ -99,12 +99,25 @@
+@@ -99,12 +99,24 @@
  def bf_repo(g, ck):
      """1-12: a bifrost-2.0 row (gh_state.repo or checks.repo): its one check 'Bifrost CI' counts as the 'Tests passed' input ONLY; 'Scan' stays required. Clark rows are unchanged."""
      return BIFROST_REPO in (g.get("repo") if isinstance(g, dict) else None, ck.get("repo") if isinstance(ck, dict) else None)
@@ -23,7 +23,6 @@
 +    if st.st_mode & 0o022: return False, "group or world writable"
 +    if fo.st_mode & 0o022 and not fo.st_mode & 0o1000: return False, "folder is group or world writable"
 +    return True, ""
-+def valid_stage(v): return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 8   # row 2041 (BIF-06): only a whole number 0..8 is a stage
  def donecheck_approve(row, head, ck, pr, alt=None, newer=None, release=None):
      """23-11 (Alan ~19:19): a done-check file state/donechecks-23-11/<row>.md with the line 'APPROVE-DONECHECK <head8> by Romanoff' (head8 = first 8 of the PR's final/merged head) counts as the read APPROVE when gh_state.checks shows 'Tests passed' AND 'Scan' both success. Returns (ok, why)."""
      if not row or not head: return False, "done-check: row or head sha not known (not checked)"
@@ -35,19 +34,24 @@
      try: lines = open(f, errors="replace").read().splitlines()
      except Exception: return False, "done-check: no file %s (marker 'APPROVE-DONECHECK %s by Romanoff' missing)" % (f, h8)
      ms = [l.strip() for l in lines if l.strip().startswith("APPROVE-DONECHECK ")]
-@@ -311,10 +324,12 @@
+@@ -223,16 +235,17 @@
+     ok = "READY-FOR-REVIEW" in out and "REVIEW stamp: CURRENT" in out
+     global LAST_LINT_OUT; LAST_LINT_OUT = out
+     return ok, ("" if ok else " | ".join(l.strip() for l in out.splitlines() if ("FAIL" in l or "REVIEW stamp" in l or "fetched" in l or "READY" in l))[:400])
++def valid_stage(v): return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 8   # row 2041 (BIF-06): only a whole number 0..8 is a stage
+ async def write(b, key, new, *, by, cmd, mode="update", last=None, old=None, reason="", desc=None, log_path=None, now=None):
+     """the single ledger write. new = dict (or bytes). mode update needs last (CAS); put overwrites; create only if absent. Returns the new revision (True when the store gives none).
+     Store exceptions (wrong last sequence ...) propagate unchanged so the callers' retry loops keep working; nothing is logged for a failed write."""
      if not isinstance(by, str) or not by.strip() or by.strip().lower() in ("unknown", "none", "-"): raise DirectWriteRefused("writer id (by) is required for a ledger write (row %s, cmd %s)" % (key, cmd))
      key = str(key); rb = raw(b); data = new if isinstance(new, (bytes, bytearray)) else json.dumps(new).encode()
      nd = new if isinstance(new, dict) else json.loads(data)
 +    if isinstance(b, GuardedKV) and key.isdigit() and "stage" in nd and not valid_stage(nd["stage"]): raise StageGateRefused("row %s stays as it is: stage %r is not a whole number 0..8 (a text stage such as '5' would skip the gates; row 2041)" % (key, nd["stage"]))
-+    if isinstance(b, GuardedKV) and key.isdigit() and mode != "create":   # row 2041 (D4): the old row is read HERE for every ledger write (gates and stage event alike); the old= the caller passed is never trusted
-+        try: old = json.loads((await rb.get(key)).value)
-+        except Exception: old = None
-+    elif isinstance(b, GuardedKV) and key.isdigit(): old = None   # a create: there is no old row
      if isinstance(b, GuardedKV) and key.isdigit() and isinstance(nd.get("stage"), int) and nd.get("stage") >= 1:   # Stage 0 -> anything from 1 up (7/8 only with a closed issue + disposition) needs a posted lead REVIEW APPROVE that matches the current ticket (Bifrost gate, Wanda 22-11; widened 23-11)
 -        if old is None:
 -            try: old = json.loads((await rb.get(key)).value)
 -            except Exception: old = None
++        try: old = json.loads((await rb.get(key)).value)   # row 2041: the old row is read HERE; the old= the caller passed is never trusted for a gate
++        except Exception: old = None
          if old is None: raise StageGateRefused("row %s stays as it is: INVALID: the old row could not be read, so the Stage 0 gate was not checked (lint not checked)" % key)   # 23-11 Alan: nothing moves unchecked
          if gate_needed(old, nd):
              ok, why = stage0_lint(key)
