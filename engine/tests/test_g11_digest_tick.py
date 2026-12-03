@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +17,10 @@ import digest_tick  # noqa: E402
 NOW = 1796000000
 DEADLINE = "DL-1"
 BAD_FACTS = {"lint": {"pass": False, "codes": ["L1"]}, "stamp": "stale", "tests": ["t::T::t"], "already_on_main": []}
+
+
+GOOD_FACTS = {"pickup": {"by": "Alan"}, "head": "a" * 40, "depends_on": [], "files": [], "busy": [], "claim": {"owners": ["Stark"]}, "queue_top": "5", "ticket": "5", "five_hash": {"now": "h", "ready": "h"},
+              "lint": {"pass": True, "codes": []}, "stamp": "current", "tests": ["t::T::t"], "already_on_main": []}
 
 
 class FakeLedger:
@@ -117,6 +122,79 @@ class Tick(unittest.TestCase):
         texts = [c[1] for c in s.calls]
         self.assertTrue(any(t.startswith("ENTRY BLOCKED") and "stamp on exact hash" in t for t in texts))
         self.assertIn("NOT CHECKED", err)
+
+    def run_rows(self, rows, args, sender=None):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = digest_tick.main(["--state-dir", self.state] + args, opener=lambda: FakeLedger(rows), sender=sender or Sender(), now=NOW)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_ticket_that_passes_the_entry_check_gives_no_message(self):
+        from bifrost import entry_check
+        self.assertEqual(entry_check.entry_check(dict(GOOD_FACTS))["result"], "pass")
+        s = Sender()
+        code, out, _ = self.run_tick(self.files(["5"], {"5": GOOD_FACTS}) + ["--lead", "Stark", "--have", "10", "--send", "--deadline", DEADLINE], s)
+        self.assertEqual((code, s.calls, out), (0, [], ""))
+
+    def test_a_missing_ticket_a_wrong_stage_and_no_facts_give_no_entry_line(self):
+        # Ticket 1933 names no entry line for these; entry lines are for a refused entry check only, so they are not checked here and give none
+        rows = {"6": {"row": 6, "stage": 2, "stage_numbering": 2}, "7": {"row": 7, "stage": 1, "stage_numbering": 2}}
+        s = Sender()
+        code, out, _ = self.run_rows(rows, self.files(["9", "6", "7"], {"9": BAD_FACTS, "6": BAD_FACTS}) + ["--lead", "Stark", "--have", "10", "--send", "--deadline", DEADLINE], s)
+        self.assertEqual((code, s.calls, out), (0, [], ""))
+
+    def test_a_run_without_have_is_the_not_checked_lead_line(self):
+        # Q3 ruling: with no --have the line is the approved 'not checked' line
+        s = Sender()
+        code, _, _ = self.run_tick(self.files([], {}) + ["--lead", "Stark", "--send", "--deadline", DEADLINE], s)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(s.calls), 1)
+        self.assertTrue(s.calls[0][1].startswith("Stark: not checked: the Build count of this lead was not read"))
+
+    def test_a_garbled_queue_or_facts_file_is_not_checked_and_sends_nothing(self):
+        bad = os.path.join(self.d, "bad.json")
+        Path(bad).write_text("{not json")
+        good = self.files([], {})
+        for flag, i in (("--queue", 1), ("--facts", 3)):
+            args = list(good) + ["--lead", "Stark", "--have", "7", "--send", "--deadline", DEADLINE]
+            args[args.index(flag) + 1] = bad
+            s = Sender()
+            code, out, err = self.run_tick(args, s)
+            self.assertEqual((code, s.calls, out), (2, [], ""))
+            self.assertIn("not checked", err)
+
+    def test_a_dry_run_without_a_deadline_prints_the_bare_lines(self):
+        s = Sender()
+        code, out, _ = self.run_tick(self.short_args(), s)
+        self.assertEqual((code, s.calls, os.listdir(self.state)), (0, [], []))
+        self.assertEqual(out.strip(), "Stark: 7 of 10 in Build, short by 3 (the queue is empty)")
+
+
+class Wo(unittest.TestCase):
+    def test_wo_sender_runs_the_daily_cut_command(self):
+        with mock.patch.object(digest_tick.os.path, "exists", return_value=True), mock.patch.object(digest_tick.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0)
+            digest_tick.wo_sender("Jarvis", "x" * 1000, "k")
+        args, kw = run.call_args
+        self.assertEqual(args[0], ["python3", digest_tick.WO, "send", "--from", "wanda", "--lead", "jarvis", "--no-gh", "x" * 900])
+        self.assertEqual((kw["cwd"], kw["capture_output"], kw["timeout"]), (os.path.dirname(digest_tick.WO), True, 60))
+
+    def test_a_nonzero_exit_gives_the_not_checked_send_line(self):
+        d = tempfile.mkdtemp()
+        q, f = os.path.join(d, "q.json"), os.path.join(d, "f.json")
+        Path(q).write_text("[]")
+        Path(f).write_text("{}")
+        err = io.StringIO()
+        with mock.patch.object(digest_tick.os.path, "exists", return_value=True), mock.patch.object(digest_tick.subprocess, "run", return_value=mock.Mock(returncode=1)), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = digest_tick.main(["--state-dir", d, "--queue", q, "--facts", f, "--lead", "Stark", "--have", "7", "--send", "--deadline", DEADLINE],
+                                    opener=lambda: FakeLedger({}), now=NOW)
+        self.assertEqual(code, 2)
+        self.assertIn("NOT CHECKED: send of 'Stark: 7 of 10 in Build, short by 3 (the queue is empty)' failed", err.getvalue())
+
+    def test_a_missing_wo_py_raises(self):
+        with mock.patch.object(digest_tick.os.path, "exists", return_value=False), self.assertRaises(RuntimeError):
+            digest_tick.wo_sender("Jarvis", "x", "k")
 
 
 class Doc(unittest.TestCase):
