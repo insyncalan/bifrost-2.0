@@ -69,8 +69,13 @@ def clean_dry_runs(log_path, sha=None):
             e = json.loads(ln)
         except (ValueError, RecursionError):
             return False
-        m = PLAN_TAG.search(str(e.get("summary"))) if isinstance(e, dict) else None
-        if not (isinstance(e, dict) and e.get("mode") == "dry" and type(e.get("rc")) is int and e["rc"] == 0 and (m.group(1) if m else sha) == sha):
+        if not (isinstance(e, dict) and e.get("mode") == "dry" and type(e.get("rc")) is int and e["rc"] == 0):
+            return False
+        text = str(e.get("summary"))
+        m = PLAN_TAG.search(text)
+        if m is None and "plan=" in text:       # a malformed tag is never a legacy line
+            return False
+        if m is not None and m.group(1) != sha:
             return False
     return True
 
@@ -157,9 +162,9 @@ def stage_of(row):
 
 
 def ticket_key(t):
-    """numeric order of a digit key of any length (int() refuses 4,300+ digits); a non-digit key still raises ValueError"""
-    if not t.isdigit():
-        int(t)
+    """numeric order of a digit key of any length (int() refuses 4,300+ digits); any key that is not ASCII [0-9]+ raises ValueError"""
+    if not (isinstance(t, str) and re.fullmatch(r"[0-9]+", t, re.ASCII)):
+        raise ValueError("not an ASCII digit key")
     s = t.lstrip("0")
     return (len(s), s, t)
 
