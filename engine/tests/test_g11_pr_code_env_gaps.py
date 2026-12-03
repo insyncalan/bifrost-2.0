@@ -190,7 +190,7 @@ class Path(sa.Base):
 
 
 class FakeNodeDir(sa.Base):
-    """Row 2052 ruling (Romanoff, rule a): the folder of node joins the PR PATH only if it is root-owned, not group/world-writable and not under HOME.
+    """Row 2052 rule (a): the folder of node joins the PR PATH only if it is root-owned, not group/world-writable and not under HOME.
     The owner and mode are stubbed (the tests run as uid 1000); the node file is a fake in a temp dir, never the box's own node."""
     def node_dir(self, under_home=False):
         base = self.home if under_home else self.t

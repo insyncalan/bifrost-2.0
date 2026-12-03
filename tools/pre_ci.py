@@ -57,7 +57,7 @@ def pr_env(src, home):
 
 
 def run_smoke(repo, home):
-    """row 2052 (Romanoff rule b): the PARENT finds node by absolute path on its OWN PATH (the runner's setup-node node is first there), checks it against .nvmrc, and runs one decision with that absolute path
+    """row 2052 (rule b): the PARENT finds node by absolute path on its OWN PATH (the runner's setup-node node is first there), checks it against .nvmrc, and runs one decision with that absolute path
     under env -i + pr_env (fixed PATH, scratch HOME). A node on the fixed list (a preinstalled /usr/bin/node of another version) can never win. -> (rc, last line)"""
     node = shutil.which("node")
     if not node:

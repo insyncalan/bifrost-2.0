@@ -37,7 +37,7 @@ for n in $QA_ENV_KEEP; do [ -n "${!n+x}" ] && PR_ENV+=("$n=${!n}"); done
 # row 2052: the PATH of PR code is fixed system directories (same as PR_PATH in tools/pre_ci.py), not this script's PATH; the name stays in QA_ENV_KEEP, the value is replaced
 PR_PATH_VALUE="/usr/local/bin:/usr/bin:/bin"
 NODE_BIN=$(command -v node 2>/dev/null || true)      # node must stay findable: add only its own folder
-# row 2052 (Romanoff, rule a): that folder joins the PATH only if root owns it, no group or world can write it and it is not under HOME; else it is left out (same rule as node_dir_trusted in tools/pre_ci.py)
+# row 2052 (rule a): that folder joins the PATH only if root owns it, no group or world can write it and it is not under HOME; else it is left out
 if [ -n "$NODE_BIN" ]; then
   NODE_DIR=$(readlink -f "$(dirname "$(readlink -f "$NODE_BIN")")")
   read -r NODE_UID NODE_MODE < <(stat -c '%u %a' "$NODE_DIR" 2>/dev/null) || NODE_UID=x
