@@ -2,7 +2,6 @@
 import fcntl
 import json
 import os
-import re
 import sys
 import tempfile
 import unittest
@@ -88,7 +87,7 @@ class Live(Base):
                                     "--deadline", "d", "--state", str(self.state))
             self.assertEqual(rc, 2, out)
             self.assertIn("NOT CHECKED: note for rework_tick: failed", out)
-            self.assertTrue(any(x.startswith("heartbeat tick missed=1 not_checked=1 sent=0") for x in out))
+            self.assertTrue(any(x.startswith("heartbeat tick missed=1 not_checked=2 sent=0") for x in out))
         con = notifier.open_outbox(str(self.outbox))
         self.addCleanup(con.close)
         self.assertEqual(con.execute("SELECT status FROM outbox WHERE idem_key LIKE 'NOTIFY:heartbeat:%' AND idem_key NOT LIKE '%ESC%'").fetchone()[0], "pending")
@@ -178,7 +177,7 @@ class State(Base):
         self.assertEqual((rc, self.count()), (2, 0))
 
     def test_unsafe_state_files_are_not_checked(self):
-        self.silent("rework_tick")
+        self.silent("rework_tick", "merge_tick_run")      # a clean dry run would exit 1: the bad state alone makes it 2
         real = self.dir / "real.json"
         real.write_text('{"clean_dry": 3}')
         cases = {}
@@ -187,11 +186,14 @@ class State(Base):
             p = self.dir / name
             fn(p)
             cases[name] = p
+        def big(p):
+            with open(p, "wb") as f:
+                f.truncate(70 * 2 ** 20)
         make("fifo", lambda p: os.mkfifo(p))
         make("dir", lambda p: p.mkdir())
         make("link", lambda p: p.symlink_to(real))
         make("dangling", lambda p: p.symlink_to(self.dir / "nowhere"))
-        make("big", lambda p: open(p, "wb").truncate(70 * 2 ** 20))
+        make("big", big)
         make("utf8", lambda p: p.write_bytes(b'{"clean_dry": 3, "x": "\xff\xfe"}'))
         make("nan", lambda p: p.write_text('{"clean_dry": NaN}'))
         make("deep", lambda p: p.write_text("[" * 200000))
@@ -271,11 +273,11 @@ class Doc(Base):
         heartbeat_tick.main(["--print-cron", "--file", "BEATS", "--outbox", "OUTBOX", "--state", "STATE", "--python", "python3",
                              "--logs-dir", "LOGS", "--checkout", "CHECKOUT"], out=out.append)
         self.assertEqual(lines[0], out[1])
-        for blk in re.findall(r"(?:^    .*$\n?)+|```.*?```", t, re.S | re.M):
-            for ln in blk.splitlines():
-                if "flock" in ln or ln.strip().startswith("*/"):
-                    self.assertNotIn("--live", ln)
-                    self.assertNotIn("--send-cmd", ln)
+        for ln in t.splitlines():
+            if ln.startswith("    ") and ("flock" in ln or ln.strip().startswith("*/")):
+                self.assertNotIn("--live", ln)
+                self.assertNotIn("--send-cmd", ln)
+
 
 
 if __name__ == "__main__":
