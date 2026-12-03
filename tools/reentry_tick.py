@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
-from bifrost import entry_check, kv_ledger, pickup  # noqa: E402
+from bifrost import entry_check, kv_ledger, kv_pickup_plan as kv_plan, pickup  # noqa: E402
 
 BAD_STOP = "ticket %s: the `stopped` field of its KV row is malformed (needs at, reason, by)"
 
@@ -47,12 +47,18 @@ def stops_of_rows(rows):
 
 
 def claim_lead(f):
-    """The one claim owner of a ticket's entry facts (claim.owners, as entry_check reads it), else None (not read, several owners, blank)."""
+    """The one claim owner of a ticket's entry facts (claim.owners, as entry_check reads it), else None (not read, several owners, blank). Row 1940: for a stage-1 ticket that is not stopped the plan also skips it when this lead is not the KV row owner."""
     c = f.get("claim") if isinstance(f, dict) else None
     o = c.get("owners") if isinstance(c, dict) else None
     if isinstance(o, list) and len(set(map(str, o))) == 1 and all(isinstance(x, str) for x in o) and o[0].strip():
         return o[0]
     return None
+
+
+def claim_owners(f):
+    """The claim.owners list of a ticket's entry facts, else None."""
+    c = f.get("claim") if isinstance(f, dict) else None
+    return c.get("owners") if isinstance(c, dict) else None
 
 
 def plan(rows, queue, facts, lead, have, limit, failed=()):
@@ -79,13 +85,19 @@ def plan(rows, queue, facts, lead, have, limit, failed=()):
         if t in bad_stop:
             not_ready[t] = ["not checked: the stopped field of the KV row is malformed", pickup._lead_name(claim_lead(facts.get(t)))]     # the owner name follows the check names
 
+    stopped_set = {s[0] for s in st}
+
     def ok(t, _lead):
         if t in not_ready:
             return {"result": "fail", "failing": [{"check": w} for w in not_ready[t]]}
         f = facts.get(t)
         if not isinstance(f, dict):
             raise LookupError("no entry facts")
-        return entry_check.entry_check(f)
+        res = entry_check.entry_check(f)
+        og = None if t in stopped_set else kv_plan.owner_gate(rows.get(t), claim_owners(f))
+        if res.get("result") == "pass" and og and not og["allow"]:      # row 1940: a stage-1 ticket that is not stopped needs claim lead == KV row owner
+            return {"result": "fail", "failing": [{"check": og["line"]}]}
+        return res
     got = pickup.pickup_plan({lead: have}, [lead], q, limit, ok, {t: ld for t, _, ld in st})
     return {"dry": True, "lead": lead, "stopped": [t for t, _, _ in st], "queue": q,
             "enter": [{"lead": l, "ticket": t, "re_entry": t in {s[0] for s in st}} for l, t in got["entries"]],
