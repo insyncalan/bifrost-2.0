@@ -463,12 +463,31 @@ def _exit_of(statuses):
     return 1 if "refused" in statuses else 2 if "not_checked" in statuses else 0
 
 
-_SECRET_ASSIGN = re.compile(r"""([A-Za-z0-9_.-]*(?:token|key|secret|password)[A-Za-z0-9_.-]*)=("[^"]*"|'[^']*'|[^\s'"]+)""", re.I)
+_NAME_RUN = re.compile(r"[A-Za-z0-9_.-]+", re.I)
+_SECRET_WORD = re.compile(r"token|key|secret|password", re.I)
+_SECRET_VALUE = re.compile(r"""\"[^\"]*\"|'[^']*'|[^\s'\"]+""")
 
 
 def redact(text):
-    """Value of a NAME=value token replaced by <redacted> when NAME holds token, key, secret or password (any case); the rest is verbatim."""
-    return _SECRET_ASSIGN.sub(r"\1=<redacted>", text) if isinstance(text, str) else text
+    """Value of a NAME=value token replaced by <redacted> when NAME holds token, key, secret or password (any case); the rest is verbatim.
+    One left-to-right pass, linear in the text: no pattern has a quantifier next to another one that can match the same characters."""
+    if not isinstance(text, str):
+        return text
+    out, pos, done, n = [], 0, 0, len(text)
+    while True:
+        run = _NAME_RUN.search(text, pos)
+        if run is None:
+            break
+        end = run.end()
+        value = _SECRET_VALUE.match(text, end + 1) if end < n and text[end] == "=" and _SECRET_WORD.search(run.group()) else None
+        if value is None:
+            pos = end
+            continue
+        out.append(text[done:end + 1])
+        out.append("<redacted>")
+        pos = done = value.end()
+    out.append(text[done:])
+    return "".join(out)
 
 
 def observe_main(n, env_factory):

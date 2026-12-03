@@ -25,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+import exit_tick  # noqa: E402
 from bifrost import db, kv_ledger, ledger, qa, qa_feed, qa_results  # noqa: E402
 from bifrost.decide import EngineError  # noqa: E402
 
@@ -101,10 +102,16 @@ def same_need(order_need, ticket_need):
             raise ValueError("not checked: the order says need.%s is %s but the ticket needs %s (the need comes from the ticket, not the order file)" % (c, order_need[c], ticket_need[c]))
 
 
+def _read(path):
+    """the text of a regular file through exit_tick.open_regular: a FIFO, a symlink or a folder is an OSError before anything blocks"""
+    with open(exit_tick.open_regular(str(path), os.O_RDONLY), encoding="utf-8") as fh:
+        return fh.read()
+
+
 def ticket_need_from(path, ticket, numstat, merge_base):
     """Row 2043: -> (need, head) of the ticket from the --ticket-facts file via qa_feed.need_of. Raises ValueError('not checked: ...') on anything not readable (never a guess)."""
     try:
-        d = json.loads(Path(path).read_text())
+        d = json.loads(_read(path))
         if not isinstance(d, dict) or d.get("ticket") != ticket or not isinstance(d.get("row"), dict) or not isinstance(d.get("facts"), dict):
             raise ValueError("needs ticket (the order's), row and facts")
         need, head = qa_feed.need_of(ticket, d["row"], d["facts"], numstat, merge_base)
@@ -166,7 +173,7 @@ def main(argv=None, numstat=None, merge_base=None):
         ts = [x.strip() for x in (a.ticket or "").split(",") if x.strip()]
         if not ts and a.order:
             try:
-                ts = [str(json.loads(Path(a.order).read_text())["ticket"])]
+                ts = [str(json.loads(_read(a.order))["ticket"])]
             except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:
                 print("not checked: %s" % (type(e).__name__ if isinstance(e, RecursionError) else e), file=sys.stderr)
                 return 2
@@ -185,7 +192,7 @@ def main(argv=None, numstat=None, merge_base=None):
     if not (a.order and a.db):
         ap.error("order and --db are required without --kv")
     try:
-        order = json.loads(Path(a.order).read_text())
+        order = json.loads(_read(a.order))
         if not a.ticket_facts:
             raise ValueError("not checked: no --ticket-facts, so the need of the ticket is not recorded (the order file cannot supply it)")
         if numstat is None or merge_base is None:

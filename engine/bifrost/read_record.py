@@ -9,7 +9,7 @@ import unicodedata
 from datetime import datetime, timezone
 
 # ANCHORED at the start of the FIRST line (POLICY: `READ <PR> <sha8> APPROVE|CHANGES <one line>`): no prefix, no quote marker, no match inside embedded text or on a later line; the rest of that one line is kept for the name
-READ = re.compile(r"^READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)(?:[ \t]+([^\n]*))?$")
+READ = re.compile(r"^READ ([0-9]+) ([0-9a-f]{8}) (APPROVE|CHANGES)(?:[ \t]+([^\n]*))?$")
 NAME = re.compile(r"^\s*\(\s*([^,;)\n]+)")
 VERDICTS = ("APPROVE", "CHANGES")
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")      # a GitHub login: ASCII letters, digits and hyphen, at most 39
@@ -72,7 +72,7 @@ def entry_fields(e):
     return dict(line=body, commenter=login, at=c.get("created_at")), None
 
 
-_CHG = re.compile(r"^READ (\d+)(?:[ \t]+\*{0,2}([0-9A-Fa-f]{7,40})\*{0,2})?[ \t]+\*{0,2}CHANGES\*{0,2}(?:[ \t]*(:)|[ \t]|$)[:\s]*([^\n]*)$")      # tolerant sibling used for BLOCKING and the CHANGES label only: colon after CHANGES (spaces or tabs may sit before the colon), head of 7 to 40 hex, bold head; an APPROVE never comes from here
+_CHG = re.compile(r"^READ ([0-9]+)(?:[ \t]+\*{0,2}([0-9A-Fa-f]{7,40})\*{0,2})?[ \t]+\*{0,2}CHANGES\*{0,2}(?:[ \t]*(:)|[ \t]|$)[:\s]*([^\n]*)$")      # tolerant sibling used for BLOCKING and the CHANGES label only: colon after CHANGES (spaces or tabs may sit before the colon), head of 7 to 40 hex, bold head; an APPROVE never comes from here
 
 
 def tolerant_changes(body):
@@ -94,7 +94,7 @@ def parse_read_line(text):
     return dict(pr=m.group(1), sha8=m.group(2), verdict=m.group(3), by=by or None)
 
 
-BYEYE = re.compile(r"^BYEYE (\d+) ([0-9a-f]{8}) OK \(([^,;()\n]+), widths 1400 900\)[ \t]*$")
+BYEYE = re.compile(r"^BYEYE ([0-9]+) ([0-9a-f]{8}) OK \(([^,;()\n]+), widths 1400 900\)[ \t]*$")
 
 
 def parse_byeye_line(text):
