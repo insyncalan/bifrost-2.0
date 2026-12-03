@@ -1,3 +1,4 @@
+SUPERSEDED (row 2076): apply ledger_cmds_leads_numbering.patch after this file; its stage names / stage lines are replaced there. This file still applies first.
 --- a/ledger_cmds.py
 +++ b/ledger_cmds.py
 @@ -16,7 +16,7 @@
