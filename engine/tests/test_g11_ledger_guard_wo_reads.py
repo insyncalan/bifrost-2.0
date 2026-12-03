@@ -85,6 +85,13 @@ class Lines(Base):
         R = "READ 7 %s " % H8
         for text in (R + "CHANGES x\n" + R + "APPROVE quoted", "see below\n" + R + "CHANGES x", R + "APPROVE q\nthanks for " + R + "CHANGES x"):
             self.assertIn("CHANGES", [x[2] for x in self.reads("stark", text)], repr(text))
+    def test_f3_an_approve_with_trailing_text_on_the_verdict_word_is_refused(self):
+        R = "READ 7 %s " % H8
+        for bad in ("APPROVE-NOT", "APPROVE? not sure", "APPROVEDX", "APPROVE!", "APPROVE/no"):
+            self.assertEqual(self.reads("hawkeye", R + bad), [], bad)
+        for ok in ("APPROVE", "APPROVE ok", "APPROVE: ok", "APPROVE. ok", "APPROVE, ok", "APPROVE; ok"):
+            self.assertEqual(len(self.reads("hawkeye", R + ok)), 1, ok)
+        self.assertIn("CHANGES", [x[2] for x in self.reads("stark", R + "CHANGES-NOT")], "a CHANGES with trailing text still blocks")
 class Apply(unittest.TestCase):
     def test_the_patch_applies_and_reverses(self):
         self.assertTrue(os.path.exists(NEW), "tower-patch/ledger_guard_wo_reads.patch is missing")
