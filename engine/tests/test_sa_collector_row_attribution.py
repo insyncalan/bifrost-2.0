@@ -147,6 +147,17 @@ class RowAttribution(unittest.TestCase):
         self.assertEqual([e["ticket"] for e in ev], [None])
         self.assertEqual(c.not_checked, ["NOT CHECKED: revert PR 21 undoes PR 99, which maps to no ticket"])
 
+    def test_ap17_a_plan_link_in_a_quote_a_fence_inline_code_or_a_comment_attributes_nothing(self):
+        link = "org/plan#42"
+        bodies = ("> see %s" % link, "text\n> %s\nmore" % link, "```\n%s\n```" % link, "~~~\n%s\n~~~" % link, "`%s`" % link, "<!-- %s -->" % link,
+                  "<!--\n%s\n-->" % link, "```\n%s" % link, "x other/org/plan#42", "x xorg/plan#42")
+        for body in bodies:
+            with self.subTest(body=body):
+                self.assertEqual([e["ticket"] for e in one(ready(11, H1, "feature-x", body=body))], [None])
+        for body in ("Closes %s" % link, "Closes %s\n\n> unrelated quote" % link, "```\ncode\n```\nCloses %s" % link):
+            with self.subTest(body=body):
+                self.assertEqual([e["ticket"] for e in one(ready(11, H1, "feature-x", body=body))], ["42"])
+
     def test_ap16_a_closed_unmerged_event_after_the_merge_does_not_release_the_ticket(self):
         c = Collector(plan_repo=PLAN)
         c.ingest(ready(11, H1, "row-2042"))
