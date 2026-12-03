@@ -73,29 +73,64 @@ def flatten(suite):
 
 
 class Result(unittest.TestResult):
+    """One result for a whole TestSuite run: per-test outcome plus fixture (setUpClass / setUpModule / tearDown*) outcomes, which unittest reports on a holder, not a test."""
     def __init__(self):
         super().__init__()
-        self.kind, self.text = None, ""
+        self.out = {}                                                                     # id(test) -> [kind, text, seconds]
+        self.fixture = []                                                                 # (kind, text, description)
+        self._cur, self._t0 = None, 0.0
 
-    def _set(self, kind, text):
-        if self.kind is None:
-            self.kind, self.text = kind, text
+    def startTest(self, test):
+        super().startTest(test)
+        self._cur, self._t0 = test, time.time()
+        self.out[id(test)] = [None, "", 0.0]
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        self.out[id(test)][2] = time.time() - self._t0
+        self._cur = None
+
+    def _set(self, test, kind, text):
+        if isinstance(test, unittest.TestCase) and id(test) in self.out:
+            o = self.out[id(test)]
+            if o[0] is None:
+                o[0], o[1] = kind, text
+        else:
+            self.fixture.append((kind, text, str(getattr(test, "description", test))))
 
     def addFailure(self, test, err):
-        self._set("failure", self._exc_info_to_string(err, test))
+        self._set(test, "failure", self._exc_info_to_string(err, test))
 
     def addError(self, test, err):
-        self._set("error", self._exc_info_to_string(err, test))
+        self._set(test, "error", self._exc_info_to_string(err, test))
 
     def addSkip(self, test, reason):
-        self._set("skipped", reason)
+        self._set(test, "skipped", reason)
 
     def addUnexpectedSuccess(self, test):
-        self._set("failure", "unexpected success")
+        self._set(test, "failure", "unexpected success")
 
     def addSubTest(self, test, subtest, err):
         if err is not None:
-            self._set("failure" if issubclass(err[0], test.failureException) else "error", self._exc_info_to_string(err, test))
+            self._set(test, "failure" if issubclass(err[0], test.failureException) else "error", self._exc_info_to_string(err, test))
+
+
+def run_selected(tests):
+    """Run the selected tests in one TestSuite (so setUpClass runs once per class, setUpModule once per module, cleanups run) and give each test its own outcome."""
+    res = Result()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        unittest.TestSuite(tests).run(res)
+    for kind, text, desc in res.fixture:                                                  # a fixture that broke before the test ran: the tests that never started carry it
+        m = re.search(r"\(([^()]*)\)\Z", desc)
+        owner = m.group(1) if m else ""
+        hit = [t for t in tests if owner in ("%s.%s" % (t.__class__.__module__, t.__class__.__qualname__), t.__class__.__module__)]
+        for t in hit:
+            o = res.out.get(id(t))
+            if o is None:
+                res.out[id(t)] = [kind, text, 0.0]
+            elif o[0] is None and desc.startswith("tearDown"):
+                o[0], o[1] = kind, text
+    return res.out
 
 
 def case(parent, classname, name, secs, kind=None, text=""):
@@ -121,21 +156,19 @@ def build(named, head, ref, ticket, tests_dir):
         except Exception as e:                                                            # a tests dir that cannot be walked: nothing found, nothing claimed
             loaded = []
         want = {nm for m, nm in named if m == mod}
+        chosen = []
         for t in loaded:
             if type(t).__name__ == "_FailedTest":
                 case(suite, mod, mod + ".import", 0.0, "error", getattr(t, "_exception", "") and str(t._exception))
                 n["tests"] += 1
                 n["errors"] += 1
-                continue
-            if getattr(t, "_testMethodName", None) not in want:
-                continue
-            res = Result()
-            t0 = time.time()
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                t.run(res)
-            kind = res.kind
+            elif getattr(t, "_testMethodName", None) in want:
+                chosen.append(t)
+        outcomes = run_selected(chosen) if chosen else {}
+        for t in chosen:
+            kind, text, secs = outcomes.get(id(t), [None, "", 0.0])
             cls = t.__class__
-            case(suite, "%s.%s" % (cls.__module__, cls.__qualname__), t._testMethodName, time.time() - t0, kind, res.text)
+            case(suite, "%s.%s" % (cls.__module__, cls.__qualname__), t._testMethodName, secs, kind, text)
             n["tests"] += 1
             if kind:
                 n[{"failure": "failures", "error": "errors", "skipped": "skipped"}[kind]] += 1

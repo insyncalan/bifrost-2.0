@@ -97,6 +97,43 @@ class Writer(Base):
         self.assertEqual(root.get("errors"), "1")
 
 
+class Fixtures(Base):
+    SRC = ("import unittest\n\nSTATE = {}\n\n\ndef setUpModule():\n    STATE['mod'] = 'ready'\n\n\n"
+           "class A(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        cls.x = 41\n\n"
+           "    def test_uses_class_fixture(self):\n        self.assertEqual(self.x + 1, 42)\n\n"
+           "    def test_uses_module_fixture(self):\n        self.assertEqual(STATE['mod'], 'ready')\n\n"
+           "    def test_unnamed(self):\n        raise RuntimeError('not selected')\n\n\n"
+           "class B(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        raise RuntimeError('class fixture broke')\n\n"
+           "    def test_b_one(self):\n        pass\n\n    def test_b_two(self):\n        pass\n\n\n"
+           "class C(unittest.TestCase):\n    def test_c(self):\n        pass\n")
+
+    def run_it(self, src, names):
+        self.put("work/tests/test_fx.py", src)
+        named = self.put("named.txt", "".join("tests/test_fx.py::%s\n" % n for n in names))
+        out = os.path.join(self.tmp, "j.xml")
+        r = self.tool(*self.flags(named, out), cwd=os.path.join(self.tmp, "work"))
+        self.assertEqual(r.returncode, 0, (r.stdout, r.stderr))
+        root = ET.parse(out).getroot()
+        return root, {c.get("name"): c for c in root.iter("testcase")}
+
+    def test_setupclass_and_setupmodule_run_once_for_the_named_tests(self):
+        root, cases = self.run_it(self.SRC, ["test_uses_class_fixture", "test_uses_module_fixture"])
+        self.assertEqual({k: [ch.tag for ch in c] for k, c in cases.items()}, {"test_uses_class_fixture": [], "test_uses_module_fixture": []})
+        self.assertEqual((root.get("tests"), root.get("errors"), root.get("failures")), ("2", "0", "0"))
+
+    def test_a_failing_setupclass_is_an_error_on_the_tests_of_that_class_only(self):
+        root, cases = self.run_it(self.SRC, ["test_b_one", "test_c", "test_b_two", "test_uses_class_fixture"])
+        self.assertEqual({k: [ch.tag for ch in c] for k, c in cases.items()},
+                         {"test_b_one": ["error"], "test_b_two": ["error"], "test_c": [], "test_uses_class_fixture": []})
+        self.assertIn("class fixture broke", cases["test_b_one"][0].get("message"))
+        self.assertEqual((root.get("tests"), root.get("errors")), ("4", "2"))
+
+    def test_a_failing_setupmodule_is_an_error_on_every_named_test_of_the_module(self):
+        root, cases = self.run_it(self.SRC.replace("STATE['mod'] = 'ready'", "raise RuntimeError('module fixture broke')"), ["test_c", "test_uses_class_fixture"])
+        self.assertEqual({k: [ch.tag for ch in c] for k, c in cases.items()}, {"test_c": ["error"], "test_uses_class_fixture": ["error"]})
+        self.assertIn("module fixture broke", cases["test_c"][0].get("message"))
+
+
 class Hostile(Base):
     def nc(self, r, why):
         self.assertEqual(r.returncode, 2, (r.stdout, r.stderr))
