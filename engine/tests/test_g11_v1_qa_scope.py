@@ -479,7 +479,7 @@ class OldLineNoApply(Base):
 
 class GuardedTools(Base):
     def test_qa_and_exit_tick_tools_named_in_in_are_still_extra(self):
-        for name in ("qa_scope.py", "qa_tick.py", "qa_facts_make.py", "exit_tick.py"):
+        for name in ("qa_scope.py", "qa_tick.py", "qa_facts_make.py", "qa_submit.py", "qa_tick_run.py", "exit_tick.py"):
             f = "tools/" + name
             body = "## Scope in and out\n\nIn: tools/a.py (new), %s.\nFacts: x\n" % f
             path, (code, lines) = self.run_({"7": entry(body=body)}, numstat("tools/a.py", f), write=True)
