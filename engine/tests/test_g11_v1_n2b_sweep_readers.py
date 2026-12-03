@@ -109,7 +109,8 @@ class Build(Base):
     def test_movement_verdict_follows_moved(self):
         v = sweep_tick.default_verify
         self.assertIs(v("movement", "1", {"moved": True, "count": 2, "last": 1}), True)
-        self.assertIs(v("movement", "1", {"moved": False, "count": 1, "last": 1}), False)
+        self.assertIs(v("movement", "1", {"moved": False, "count": 1, "last": 1, "action": "stop"}), False)
+        self.assertIsNone(v("movement", "1", {"moved": False, "count": 1, "last": 1, "action": "keep"}))
         self.assertIsNone(v("movement", "1", {"moved": None, "count": 1, "last": None}))
         self.assertIsNone(v("movement", "1", None))
         self.assertIsNone(v("movement", "1", {"moved": 1}))
@@ -130,6 +131,41 @@ class Build(Base):
         self.go({"1": row(2), "3": row(2)}, "--build-results", path, events=ev)
         self.assertIn("sweep 1 stage 2 hour 4 rung build_progress pass", self.lines)
         self.assertIn("sweep 3 stage 2 hour 4 rung build_progress not checked", self.lines)
+
+
+class Fixes(Base):
+    def test_a_stale_entry_before_the_stop_hour_never_proposes_a_stop(self):
+        stale = entry(1, hour=1, history=[1])
+        g, _ = self.gather({"1": row(2)}, {"1": stale})
+        data = g("build_progress", "1")
+        self.assertEqual((data["moved"], data["action"]), (False, "keep"))
+        self.assertIsNone(sweep_tick.default_verify("movement", "1", data))
+        path = self.results({"1": stale})
+        ev = {"1": [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 5 * H}]}
+        self.go({"1": row(2)}, "--build-results", path, events=ev)
+        self.assertNotIn("sweep 1 stage 2 hour 5 rung build_progress fail", self.lines)
+        self.assertIn("NOT CHECKED: ticket 1: no verdict for movement", self.lines)
+
+    def test_a_folder_in_place_of_the_results_file_is_rc_2_even_with_no_build_ticket(self):
+        d = os.path.join(self.sd, "res")
+        os.mkdir(d)
+        rc = self.go({}, "--build-results", d)
+        self.assertEqual(rc, 2)
+        self.assertTrue(any(ln.startswith("NOT CHECKED: --build-results %s: " % d) for ln in self.lines), self.lines)
+        rc = self.go({})      # missing default file: silent, not this line
+        self.assertEqual(rc, 0)
+        self.assertFalse(any("--build-results" in ln for ln in self.lines))
+
+    def test_run_id_infinity_is_not_read_not_a_traceback(self):
+        for rid in (float("inf"), float("-inf"), 10 ** 400):
+            g, _ = self.gather({"1": qa_row([line("ci", "pass", run_id=rid), line("ci", "pass", run_id=2)])})
+            try:
+                got = g("checks", "1")
+            except Exception as ex:      # noqa: BLE001
+                self.fail("%r raised %r" % (rid, ex))
+            self.assertTrue(got is None or got["head"] == HEAD)
+        g, _ = self.gather({"1": qa_row([line("ci", "pass", run_id=float("inf")), line("ci", "fail", run_id=1)])})
+        self.assertIsNone(g("checks", "1"))
 
 
 class Checks(Base):
