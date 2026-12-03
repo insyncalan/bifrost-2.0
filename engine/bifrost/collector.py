@@ -12,9 +12,9 @@ MERGIFY = "mergify[bot]"
 PIPELINE_ACTORS = (MERGIFY, "github-actions[bot]")
 QUEUE_LABEL = "queue"
 DUBAI = timezone(timedelta(hours=4))
-_ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*(\d+)", re.I)
-_REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#(\d+)", re.I)
-_REVERT_BRANCH = re.compile(r"^revert-(\d+)")
+_ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*([0-9]+)", re.I)
+_REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#([0-9]+)", re.I)
+_REVERT_BRANCH = re.compile(r"^revert-([0-9]+)")
 _PASS, _FAIL = ("success",), ("failure", "timed_out", "action_required", "startup_failure")
 
 
@@ -22,7 +22,7 @@ def dubai(t):
     """GitHub stamp (text, any offset) or epoch seconds -> Dubai time with +04:00."""
     if isinstance(t, bool) or not isinstance(t, (str, int)):
         raise TypeError("time")
-    d = datetime.fromtimestamp(t, timezone.utc) if isinstance(t, int) else datetime.fromisoformat(re.sub(r"\.\d+", "", t.replace("Z", "+00:00")))
+    d = datetime.fromtimestamp(t, timezone.utc) if isinstance(t, int) else datetime.fromisoformat(re.sub(r"\.[0-9]+", "", t.replace("Z", "+00:00")))
     return d.astimezone(DUBAI).isoformat() if d.tzinfo else d.replace(tzinfo=timezone.utc).astimezone(DUBAI).isoformat()
 
 
@@ -37,7 +37,7 @@ def link_of(plan_repo, text):
     """The plan issue number a text links to ("org/plan#42" or "github.com/org/plan/issues/42"), else None. A bare #N is a PR, another repo is not the plan: never taken."""
     if not plan_repo or not text:
         return None
-    m = re.search(r"(?<![\w./-])(?:https?://github\.com/)?%s(?:#|/issues/)(\d+)\b" % re.escape(plan_repo), text)
+    m = re.search(r"(?<![\w./-])(?:https?://github\.com/)?%s(?:#|/issues/)([0-9]+)\b" % re.escape(plan_repo), text)
     return m.group(1) if m else None
 
 
