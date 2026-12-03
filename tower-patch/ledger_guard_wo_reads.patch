@@ -1,14 +1,21 @@
 --- a/ledger_guard.py
 +++ b/ledger_guard.py
-@@ -51,7 +51,20 @@
+@@ -51,7 +51,27 @@
  KEEPER_STATE = H + "/wo/state/keeper-state.json"
  NOPLAN = ("not-planned", "not_planned", "duplicate", "superseded", "shipped")
  SENT_LOG = H + "/wo/state/replies.jsonl"; PR_COMMITS = H + "/wo/state/pr-commits.json"
 -WORX = re.compile(r"^(?:[^\n]{0,40}?\s)?READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)\b")
-+WORX = re.compile(r"^(?:([^\n]*?)\s)?READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)\b(.?)")   # 3-12 row 1938: a READ behind ANY prefix is matched; the prefix decides only whether an APPROVE counts (wo_prefix_ok)
++WORX = re.compile(r"^(?:([^\n]*?)\s)?READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)\b(.*)")   # 3-12 row 1938: a READ behind ANY prefix is matched; the prefix decides only whether an APPROVE counts (wo_prefix_ok)
 +WO_READERS = ("cap", "banner", "stark", "parker", "hawkeye", "lang", "romanoff")
 +WO_TOKEN = re.compile(r"(?:(?:cap|banner|stark|parker|hawkeye|lang|romanoff|jarvis|wanda):?|\d{1,2}:\d\d|UPDATE:|WO-[A-Za-z0-9-]+)$", re.I)
-+CHG = re.compile(r"READ (\d+) ([0-9a-f]{8}) CHANGES\b")
++CHG = re.compile(r"READ\s+(\d+)\s+([0-9a-f]{8})\s+CHANGES\b", re.I)   # 3-12 row 1938 (c): CHANGES only is matched on a normalised line (wo_norm), case-blind; APPROVE stays strict
++WO_NOAPP = re.compile(r"\b(?:approve|changes|read|not|but|yet|however|except|unless|wait|hold|block|blocked|no)\b", re.I)
++def wo_norm(ln):
++    """row 1938 (c): every whitespace (NBSP, U+2028, U+0085, tab) -> one space, markers * _ ` ~ > deleted. Used for CHANGES only, never for APPROVE."""
++    return re.sub(r"\s+", " ", re.sub(r"[*_`~>]", "", re.sub(r"\s+", " ", ln)))
++def wo_rest_ok(rest):
++    """row 1938 (a)(b): the text after an APPROVE verdict starts with end, space, tab or : . , ; and holds none of the WO_NOAPP words (fail closed)."""
++    return rest == "" or (rest[0] in " \t:.,;" and not WO_NOAPP.search(rest))
 +def wo_ts(v, bad):
 +    """row 1938 D1: int for a finite int/float or an ASCII digit string, else `bad` (never raises, so one odd ts cannot drop every read)."""
 +    if isinstance(v, bool): return bad
@@ -22,8 +29,12 @@
  MAINMERGE = re.compile(r"^Merge (?:remote-tracking )?branch '(?:origin/)?main'")
  def wo_reads(pr, path=None):
      """READ lines given as WO messages ('READ <pr> <sha8> APPROVE|CHANGES ...' as the start of a lead's message, logged in state/replies.jsonl) -> [(ts, sha8, verdict, sender)]. Unreadable log = []."""
-@@ -62,8 +75,13 @@
-                 if key not in l: continue
+@@ -59,11 +79,16 @@
+     try:
+         with open(path or SENT_LOG, errors="replace") as f:
+             for l in f:
+-                if key not in l: continue
++                if "read" not in l.lower(): continue   # 3-12 row 1938 (c): the cheap prefilter must not need the exact "READ <pr> " (double space, NBSP, lower case all pass on to the matchers)
                  try: j = json.loads(l)
                  except Exception: continue
 -                m = WORX.match((j.get("text") or "").strip()) if isinstance(j, dict) else None
@@ -32,13 +43,13 @@
 +                who = j.get("from") if isinstance(j.get("from"), str) else ""   # 3-12 row 1938 F2: a falsy/missing/odd sender is "", still counts for CHANGES, never for APPROVE
 +                for n, ln in enumerate(str(j.get("text") or "").strip().split("\n")):   # F1: line by line, so a prefix never spans lines; a CHANGES on any line counts, an APPROVE only on the first line (later lines are quotes)
 +                    ln = ln.strip(); m = WORX.match(ln)
-+                    if m and m.group(2) == str(pr) and m.group(4) == "APPROVE" and n == 0 and wo_prefix_ok(m.group(1)) and who.lower() in WO_READERS and (m.group(5) == "" or m.group(5) in " \t:.,;"): out.append((wo_ts(j.get("ts"), 0), m.group(3), "APPROVE", who))   # row 1938 AP2/AP3: an APPROVE counts only on the first line, after allowed tokens and from a listed reader; a bad ts is 0 (never newer than anything)
-+                    for c in CHG.finditer(ln):   # D2: every CHANGES at any position of any line, once each (a CHANGES before an APPROVE on one line is not swallowed by the APPROVE match); AP1/AP5: any prefix, any sender; D1: a bad or missing ts is inf = the latest, always blocks
++                    if m and m.group(2) == str(pr) and m.group(4) == "APPROVE" and n == 0 and wo_prefix_ok(m.group(1)) and who.lower() in WO_READERS and wo_rest_ok(m.group(5)): out.append((wo_ts(j.get("ts"), 0), m.group(3), "APPROVE", who))   # row 1938 AP2/AP3: an APPROVE counts only on the first line, after allowed tokens and from a listed reader; a bad ts is 0 (never newer than anything)
++                    for c in CHG.finditer(wo_norm(ln)):   # D2: every CHANGES at any position of any line, once each (a CHANGES before an APPROVE on one line is not swallowed by the APPROVE match); AP1/AP5: any prefix, any sender; D1: a bad or missing ts is inf = the latest, always blocks
 +                        if c.group(1) == str(pr): out.append((wo_ts(j.get("ts"), float("inf")), c.group(2), "CHANGES", who))
      except Exception: return []
      return out
  def merge_only_chain(commits, head, sha8, depth=6):
-@@ -210,7 +228,7 @@
+@@ -210,7 +235,7 @@
              for l in ls or []:
                  if isinstance(l, (list, tuple)) and len(l) >= 3 and str(l[0]) == str(pr): rs.append((0, int(cid) if str(cid).isdigit() else 0, str(l[1])[:8], l[2]))
          for ts, s8, v, who in (wo if wo is not None else ([] if ks_given else wo_reads(pr))):   # 23-11: reads posted as WO lines count like Keeper reads; the row owner never reads his own PR
