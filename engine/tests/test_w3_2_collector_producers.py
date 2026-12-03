@@ -11,7 +11,7 @@ A, B, M1, M2, M3, T = ("%040x" % n for n in (1, 2, 3, 4, 5, 6))
 
 
 def pr(n, head, branch, title="t", **more):
-    return dict(number=n, title=title, head=dict(sha=head, ref=branch), html_url="https://x/pull/%d" % n, updated_at="2026-11-28T09:00:00Z", **more)
+    return dict(number=n, title=title, head=dict(sha=head, ref=branch), user={"login": "insyncalan"}, html_url="https://x/pull/%d" % n, updated_at="2026-11-28T09:00:00Z", **more)
 
 
 def merged(n, head, branch, by, sha, **more):
@@ -22,15 +22,15 @@ def merged(n, head, branch, by, sha, **more):
 STREAM = [
     {"event": "issues", "payload": {"action": "opened", "repository": {"full_name": PLAN}, "sender": {"login": "lead"},
                                     "issue": {"number": 7, "html_url": "https://x/7", "created_at": "2026-11-28T08:00:00Z"}}},
-    {"event": "pull_request", "payload": {"action": "ready_for_review", "sender": {"login": "builder"}, "pull_request": pr(11, A, "row-7-x")}},
+    {"event": "pull_request", "payload": {"action": "ready_for_review", "sender": {"login": "builder"}, "pull_request": pr(11, A, "row-7")}},
     {"event": "check_run", "payload": {"sender": {"login": "github-actions[bot]"}, "check_run": {
-        "id": 501, "name": "Tests", "status": "completed", "conclusion": "failure", "head_sha": A, "completed_at": "2026-11-28T09:30:00Z",
+        "id": 501, "name": "engine", "status": "completed", "conclusion": "failure", "head_sha": A, "completed_at": "2026-11-28T09:30:00Z",
         "pull_requests": [{"number": 11}], "html_url": "https://x/run/501"}}},
-    {"event": "push", "payload": {"ref": "refs/heads/row-7-x", "before": A, "after": B, "forced": True, "sender": {"login": "builder"},
+    {"event": "push", "payload": {"ref": "refs/heads/row-7", "before": A, "after": B, "forced": True, "sender": {"login": "builder"},
                                   "repository": {"pushed_at": 1795000000}}},
-    merged(11, B, "row-7-x", "mergify[bot]", M1),
+    merged(11, B, "row-7", "mergify[bot]", M1),
     merged(12, A, "feature-y", "mergify[bot]", M2, title="Revert x", body="Reverts #11"),
-    merged(13, A, "row-9-z", "human", M3),
+    merged(13, A, "row-9", "human", M3),
     {"event": "push", "payload": {"ref": "refs/tags/v1", "after": T, "sender": {"login": "human"}, "repository": {"pushed_at": 1795000100}}},
     {"event": "release", "payload": {"action": "published", "sender": {"login": "github-actions[bot]"}, "release": {
         "id": 9, "tag_name": "v1", "target_commitish": T, "published_at": "2026-11-28T13:00:00Z"}}},
@@ -39,7 +39,7 @@ EXPECTED = [  # (event_id, name, ticket, actor, outside_pipeline, result)
     ("github:issue:7:opened", "TICKET_CREATED", "7", "lead", False, "pass"),
     ("github:pr:11:ready:%s:2026-11-28T13:00:00+04:00" % A, "READY_FOR_QA", "7", "builder", False, "not checked"),
     ("github:check_run:501", "CI_RESULT", "7", "github-actions[bot]", False, "fail"),
-    ("github:push:refs/heads/row-7-x:%s" % B, "HEAD_CHANGED", "7", "builder", True, "not checked"),
+    ("github:push:refs/heads/row-7:%s" % B, "HEAD_CHANGED", "7", "builder", True, "not checked"),
     ("github:pr:11:merged:%s" % M1, "MERGED", "7", "mergify[bot]", False, "pass"),
     ("github:pr:12:merged:%s" % M2, "PR_REVERTED", "7", "mergify[bot]", False, "pass"),
     ("github:pr:13:merged:%s" % M3, "MERGED", "9", "human", True, "pass"),
@@ -95,7 +95,7 @@ class CollectorProducers(unittest.TestCase):
         self.assertEqual((rev["name"], rev["ticket"], rev["reverted_pr"], rev["outside_pipeline"]), ("PR_REVERTED", "7", 11, True))
         by_branch = Collector().ingest(merged(41, A, "revert-11-x", "mergify[bot]", M3, title="Revert", body=""))[0]
         self.assertEqual((by_branch["name"], by_branch["reverted_pr"], by_branch["outside_pipeline"]), ("PR_REVERTED", 11, False))
-        hand = Collector().ingest(merged(42, A, "row-9-z", "human", M3))[0]
+        hand = Collector().ingest(merged(42, A, "row-9", "human", M3))[0]
         self.assertEqual((hand["name"], hand["outside_pipeline"]), ("MERGED", True))
 
 

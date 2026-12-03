@@ -1,0 +1,91 @@
+"""Row 2042 (BIF-04): the collector attributes a PR to a ticket only by a branch exactly row-<digits> or a plan issue link, only for the allowed author; CI_RESULT only for the required check; a second PR claiming a mapped ticket gets one NOT CHECKED line."""
+import unittest
+
+from bifrost.collector import Collector
+
+PLAN = "org/plan"
+H1, H2, M = "%040x" % 1, "%040x" % 2, "%040x" % 3
+ALLOWED = "insyncalan"
+ENGINE_CHECK = "engine"
+
+
+def prp(n, head, branch, title="t", body="", author=ALLOWED, **more):
+    return dict(number=n, title=title, body=body, head=dict(sha=head, ref=branch), user={"login": author}, html_url="https://x/pull/%d" % n,
+                updated_at="2026-11-28T09:00:00Z", **more)
+
+
+def ready(n, head, branch, **kw):
+    return {"event": "pull_request", "payload": {"action": "ready_for_review", "sender": {"login": "builder"}, "pull_request": prp(n, head, branch, **kw)}}
+
+
+def merged(n, head, branch, **kw):
+    return {"event": "pull_request", "payload": {"action": "closed", "sender": {"login": "mergify[bot]"}, "pull_request": prp(
+        n, head, branch, merged=True, merged_by={"login": "mergify[bot]"}, merge_commit_sha=M, merged_at="2026-11-28T10:00:00Z", **kw)}}
+
+
+def check(name, n, head):
+    return {"event": "check_run", "payload": {"sender": {"login": "github-actions[bot]"}, "check_run": {
+        "id": 100 + len(name), "name": name, "status": "completed", "conclusion": "success", "head_sha": head, "completed_at": "2026-11-28T09:30:00Z",
+        "pull_requests": [{"number": n}], "html_url": "https://x/run/5"}}}
+
+
+def one(item):
+    return Collector(plan_repo=PLAN).ingest(item)
+
+
+class RowAttribution(unittest.TestCase):
+    def test_ap1_title_text_gives_no_ticket(self):
+        ev = one(ready(11, H1, "feature-x", title="Row 2042: fix the thing"))
+        self.assertEqual([e["ticket"] for e in ev], [None])
+
+    def test_ap2_only_a_branch_exactly_row_digits_attributes(self):
+        for br, want in (("row-2042", "2042"), ("row-2042-x", None), ("fix-row-2042", None), ("Row-2042", None), ("row-2042/y", None)):
+            with self.subTest(branch=br):
+                self.assertEqual([e["ticket"] for e in one(ready(11, H1, br))], [want])
+
+    def test_ap3_author_not_on_the_allow_list_gets_no_ticket(self):
+        ok = one(ready(11, H1, "row-2042", author=ALLOWED))[0]["ticket"]
+        other = one(ready(12, H2, "row-2042", author="someone-else"))[0]["ticket"]
+        self.assertEqual((ok, other), ("2042", None))
+        import bifrost.collector as c
+        self.assertEqual(c.ALLOWED_AUTHOR, ALLOWED)
+
+    def test_ap4_ci_result_only_for_the_named_required_check(self):
+        c = Collector(plan_repo=PLAN)
+        c.ingest(ready(11, H1, "row-2042"))
+        got = {n: [e["name"] for e in c.ingest(check(n, 11, H1))] for n in (ENGINE_CHECK, "Lint", "random-check")}
+        got = {n: v for n, v in got.items()}
+        self.assertEqual(got, {ENGINE_CHECK: ["CI_RESULT"], "Lint": [], "random-check": []})
+
+    def test_ap5_second_pr_claiming_a_mapped_ticket_does_not_replace_first_and_gives_one_not_checked(self):
+        c = Collector(plan_repo=PLAN)
+        c.ingest(ready(11, H1, "row-2042"))
+        c.ingest(ready(12, H2, "row-2042"))
+        self.assertEqual(c.pr_row.get(11), "2042")
+        self.assertNotIn(12, c.pr_row)
+        c.ingest(merged(12, H2, "row-2042"))      # the same PR again: still one line, and its merge has no ticket
+        self.assertEqual(c.not_checked, ["NOT CHECKED: PR 12 claims ticket 2042 already mapped to PR 11"])
+        m = c.ingest(merged(11, H1, "row-2042"))
+        self.assertEqual([e["ticket"] for e in m], ["2042"])
+
+    def test_ap6_a_plan_link_attributes_only_for_the_allowed_author_and_a_row_in_the_body_never(self):
+        got = [e["ticket"] for e in one(ready(11, H1, "feature-x", body="Closes %s#42" % PLAN))]
+        other = [e["ticket"] for e in one(ready(11, H1, "feature-x", body="Closes %s#42" % PLAN, author="someone-else"))]
+        text = [e["ticket"] for e in one(ready(11, H1, "feature-x", body="Row 44, PR 1 of 3"))]
+        self.assertEqual((got, other, text), (["42"], [None], [None]))
+
+    def test_ap7_a_branch_with_a_trailing_newline_is_not_a_row_branch(self):
+        self.assertEqual([e["ticket"] for e in one(ready(11, H1, "row-2042\n"))], [None])
+
+    def test_ap8_a_failed_non_engine_check_is_no_fact_and_a_merge_by_the_second_pr_has_no_ticket(self):
+        c = Collector(plan_repo=PLAN)
+        c.ingest(ready(11, H1, "row-2042"))
+        item = check("Lint", 11, H1)
+        item["payload"]["check_run"]["conclusion"] = "failure"
+        self.assertEqual(c.ingest(item), [])
+        c.ingest(ready(12, H2, "row-2042"))
+        self.assertEqual([e["ticket"] for e in c.ingest(merged(12, H2, "row-2042"))], [None])
+
+
+if __name__ == "__main__":
+    unittest.main()

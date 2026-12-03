@@ -26,7 +26,7 @@ def ev(i, kind, payload, who="lead", at="2026-11-28T08:00:00Z"):
 
 
 def pr(**more):
-    return dict(number=11, title="row 7", head={"sha": H, "ref": "row-7-x"}, html_url="https://x/pull/11", updated_at="2026-11-28T09:00:00Z", **more)
+    return dict(number=11, title="row 7", head={"sha": H, "ref": "row-7"}, user={"login": "insyncalan"}, html_url="https://x/pull/11", updated_at="2026-11-28T09:00:00Z", **more)
 
 
 EVENTS = [      # newest first, as the Events API gives them

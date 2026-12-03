@@ -13,6 +13,9 @@ PIPELINE_ACTORS = (MERGIFY, "github-actions[bot]")
 QUEUE_LABEL = "queue"
 DUBAI = timezone(timedelta(hours=4))
 _ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*(\d+)", re.I)
+ALLOWED_AUTHOR = "insyncalan"      # row 2042: the only PR author whose PR is attributed to a ticket
+REQUIRED_CHECK = "engine"        # row 2042: the only check whose result is a CI_RESULT
+_BRANCH_ROW = re.compile(r"row-(\d+)\Z")      # row 2042: a branch named exactly row-<digits>
 _REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#(\d+)", re.I)
 _REVERT_BRANCH = re.compile(r"^revert-(\d+)")
 _PASS, _FAIL = ("success",), ("failure", "timed_out", "action_required", "startup_failure")
@@ -48,6 +51,7 @@ def row_of(*texts):
 class Collector:
     def __init__(self, emit=None, plan_repo=None):
         self.emit, self.plan_repo = emit, plan_repo      # plan_repo: the "owner/name" whose new issues are tickets
+        self.not_checked = []                   # row 2042: one line per (PR, ticket) a second PR claimed after the ticket was mapped to another PR
         self.seen, self.pr_row = set(), {}      # event ids already produced; PR number -> row
         self.skipped = []                       # (event, delivery, error type) of every item that was not a readable fact
         self.dropped = []                       # (event, action) of every readable item that is NOT a fact by ruling (labels, assignments, review decisions, edits with no five-item section)
@@ -99,9 +103,16 @@ class Collector:
         pr, act = p["pull_request"], p["action"]
         n, head, branch = need(pr["number"], int), need(pr["head"]["sha"], str), pr["head"]["ref"]
         title, rev = pr.get("title"), bool(_REVERT_BRANCH.match(branch or "")) or (pr.get("title") or "").startswith("Revert ")
-        own = row_of(branch, title) or (None if rev else self._body_ticket(pr.get("body")))      # the branch and title first; then the PR link or the row named in the body (no PR payload has a ticket field: ticket 1795 Q1)
+        own = self._claim(pr, branch, rev)      # row 2042: only a branch exactly row-<digits> or a plan issue link, only for the allowed author; the title and a "Row N" in the body attribute nothing (no PR payload has a ticket field: ticket 1795 Q1)
         if not rev and own:
-            self.pr_row[n] = own
+            first = next((k for k, v in self.pr_row.items() if v == own and k != n), None)
+            if first is not None:      # the ticket is already mapped to another PR: that mapping stays, this PR gets none
+                line = "NOT CHECKED: PR %d claims ticket %s already mapped to PR %d" % (n, own, first)
+                if line not in self.not_checked:
+                    self.not_checked.append(line)
+                own = None
+            else:
+                self.pr_row[n] = own
         if act == "labeled" and self._label(p, pr) == QUEUE_LABEL:      # the queue label is the fact that the PR is queued (design Stage 4 step 1)
             return [self._ev("pr:%d:queued:%s" % (n, head), "MERGE_QUEUED", p["sender"]["login"], pr["updated_at"], ticket=self.pr_row.get(n), head=head, result="pass", evidence=pr.get("html_url"), pr=n)]
         if act == "ready_for_review":
@@ -116,11 +127,15 @@ class Collector:
             return [self._ev(sid, "MERGED", by, pr["merged_at"], ticket=self.pr_row.get(n) or own, evidence=sha, pr=n, **out)]
         m = _REVERTS.search(pr.get("body") or "") or _REVERT_BRANCH.match(branch or "")      # the revert names the PR it undoes; its row is that PR's row
         orig = int(m.group(1)) if m else None
-        return [self._ev(sid, "PR_REVERTED", by, pr["merged_at"], ticket=self.pr_row.get(orig) or row_of(branch, title, pr.get("body")), evidence=pr.get("html_url"),
+        return [self._ev(sid, "PR_REVERTED", by, pr["merged_at"], ticket=self.pr_row.get(orig), evidence=pr.get("html_url"),
                          revert_pr=n, reverted_pr=orig, **out)]
 
-    def _body_ticket(self, body):
-        return link_of(self.plan_repo, body) or row_of(body)
+    def _claim(self, pr, branch, rev):
+        user = pr.get("user")
+        if rev or not isinstance(user, dict) or user.get("login") != ALLOWED_AUTHOR:
+            return None
+        m = _BRANCH_ROW.match(branch) if isinstance(branch, str) else None
+        return m.group(1) if m else link_of(self.plan_repo, pr.get("body"))
 
     @staticmethod
     def _label(p, pr):
@@ -135,6 +150,8 @@ class Collector:
         if c["status"] != "completed":
             return []
         run, head, prs = need(c["id"], int), need(c["head_sha"], str), c.get("pull_requests") or []
+        if c.get("name") != REQUIRED_CHECK and not (p["sender"]["login"] == MERGIFY and "queue" in str(c.get("name")).lower() and c.get("conclusion") in _FAIL):
+            return []      # row 2042: a CI_RESULT only from the required check; Mergify's red queue check is still a MERGE_FAILED
         res = "pass" if c["conclusion"] in _PASS else "fail" if c["conclusion"] in _FAIL else "not checked"
         if res == "fail" and p["sender"]["login"] == MERGIFY and "queue" in c["name"].lower():      # Mergify's own queue check red: the merge failed (NOT CHECKED: the real check name)
             return [self._ev("mergefail:%d" % run, "MERGE_FAILED", MERGIFY, c["completed_at"], ticket=self.pr_row.get(pr["number"]), head=head, result="fail",
