@@ -132,13 +132,13 @@ class Same(unittest.TestCase):
         sys.path.insert(0, ENGINE)
         import backfill_gates as bg
         rng = random.Random(2092)
-        pieces = ["Signed", "signed", " by", " By", ":", " ", "\t", "Bob", "Wanda", "x", "-", "'", "1", "!", "  "]
+        pieces = ["Signed", "signed", " by", " By", ":", " ", "\t", "reader-a", "reader-b", "x", "-", "'", "1", "!", "  "]
         for ln in rand_lines(rng, pieces, 30000):
             o, n = OLD_SIGNED.search(ln), bg._signed(ln)
             self.assertEqual(o is None, n is None, repr(ln))
             if o:
                 self.assertEqual(o.group(1), n.group(1), repr(ln))
-        self.assertEqual(bg._signed("hi\nSigned by: Bob\nSigned Al").group(1), "Bob")
+        self.assertEqual(bg._signed("hi\nSigned by: reader-a\nSigned q").group(1), "reader-a")
 
     def test_ap2_depends_on_same_line_only(self):
         sys.path.insert(0, ENGINE)
