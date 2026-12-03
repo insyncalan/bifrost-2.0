@@ -225,4 +225,41 @@ class Round6(Base):
         for t in ("RE\u200bAD 7 %s CHANGES" % H8, "\uff32\uff25\uff21\uff24 7 %s \uff23\uff28\uff21\uff2e\uff27\uff25\uff33 x" % H8, "R\u200bEAD 7 %s CH\u200bANGES" % H8):
             with self.subTest(t=t):
                 self.assertIn(self.MISS, self.raw({"ts": 5, "from": "hawkeye", "text": self.R + "APPROVE ok"}, {"ts": 6, "from": "stark", "text": t}))
+class ReaderRound(Base):
+    """Reader round (read of 6f652220): a huge digit ts, more invisible characters, raw non-ASCII lines, more CHANGES forms."""
+    def blocks(self, t):
+        miss = self.gate((100, "hawkeye", "READ 7 %s APPROVE ok" % H8), (101, "stark", t))
+        self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss, repr(t))
+    def test_a_huge_digit_string_ts_never_raises_and_a_changes_counts(self):
+        R = "READ 7 %s " % H8
+        for n in (4300, 4301, 5000, 20000):
+            with self.subTest(digits=n):
+                big = "9" * n
+                self.assertEqual(self.m.wo_ts(big, "bad"), "bad")
+                self.log((big, "hawkeye", R + "APPROVE"), (1, "x", R + "CHANGES"))
+                self.assertIn("CHANGES", [x[2] for x in self.m.wo_reads(7, self.m.SENT_LOG)])
+                miss = self.gate((5, "hawkeye", R + "APPROVE"), (big, "x", R + "CHANGES"))
+                self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss)
+    def test_a_normal_digit_ts_still_counts(self):
+        self.assertEqual(self.m.wo_ts("1800000000", "bad"), 1800000000)
+    def test_more_invisible_characters_do_not_hide_a_changes(self):
+        zs = ["\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069", "\u2061", "\u2062", "\u2063", "\u2064", "\u180e", "\u034f", "\ufe0f", "\U000e0001", "\U000e0041", "\U000e007f", "\x00", "\x01", "\x07", "\x1b", "\x7f"]
+        for z in zs:
+            for t in ("READ 7 %s CHAN%sGES x" % (H8, z), "RE%sAD 7 %s CHANGES x" % (z, H8), "READ 7 %s%s CHANGES" % (H8[:4] + z, H8[4:]), "READ 7%s %s CHANGES" % (z, H8)):
+                with self.subTest(text=repr(t)): self.blocks(t)
+    def test_a_raw_non_ascii_line_is_not_skipped_by_the_prefilter(self):
+        R = "READ 7 %s " % H8
+        recs = [{"ts": 100, "from": "hawkeye", "text": R + "APPROVE ok"}, {"ts": 101, "from": "stark", "text": "\uff32\uff25\uff21\uff24 7 %s \uff23\uff28\uff21\uff2e\uff27\uff25\uff33 x" % H8}, {"ts": 102, "from": "stark", "text": "r\u00e9sum\u00e9 \u212a READ 7 %s CHANGES" % H8}]
+        with open(self.m.SENT_LOG, "w", encoding="utf-8") as f:
+            for r in recs: f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        self.assertEqual([x[2] for x in self.m.wo_reads(7, self.m.SENT_LOG)].count("CHANGES"), 2)
+        self.assertTrue(any(ord(ch) > 127 for ch in open(self.m.SENT_LOG, encoding="utf-8").read()))
+    def test_a_changes_for_pr_07_or_arabic_indic_digits_blocks(self):
+        for t in ("READ 07 %s CHANGES x" % H8, "READ 0007 %s CHANGES" % H8, "READ \u0667 %s CHANGES x" % H8, "READ #\u0660\u0667 %s CHANGES" % H8): self.blocks(t)
+    def test_request_changes_blocks(self):
+        for t in ("READ 7 %s REQUEST CHANGES" % H8, "READ 7 %s request changes x" % H8, "READ 7 %s REQUESTED CHANGES" % H8, "READ 7 %s REQUEST  CHANGES" % H8): self.blocks(t)
+    def test_a_huge_pr_number_does_not_drop_reads(self):
+        R = "READ 7 %s " % H8
+        self.log((1, "hawkeye", "READ %s %s CHANGES" % ("9" * 5000, H8)), (2, "x", R + "CHANGES"))
+        self.assertIn("CHANGES", [x[2] for x in self.m.wo_reads(7, self.m.SENT_LOG)])
 if __name__ == "__main__": unittest.main()

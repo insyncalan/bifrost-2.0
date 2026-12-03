@@ -1,6 +1,6 @@
 --- a/ledger_guard.py
 +++ b/ledger_guard.py
-@@ -51,19 +51,59 @@
+@@ -51,19 +51,60 @@
  KEEPER_STATE = H + "/wo/state/keeper-state.json"
  NOPLAN = ("not-planned", "not_planned", "duplicate", "superseded", "shipped")
  SENT_LOG = H + "/wo/state/replies.jsonl"; PR_COMMITS = H + "/wo/state/pr-commits.json"
@@ -8,13 +8,14 @@
 +WORX = re.compile(r"^(?:([^\n]*?)\s)?READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)\b(.*)")   # 3-12 row 1938: a READ behind ANY prefix is matched; the prefix decides only whether an APPROVE counts (wo_prefix_ok)
 +WO_READERS = ("cap", "banner", "stark", "parker", "hawkeye", "lang", "romanoff")
 +WO_TOKEN = re.compile(r"(?:(?:cap|banner|stark|parker|hawkeye|lang|romanoff|jarvis|wanda):?|\d{1,2}:\d\d|UPDATE:|WO-[A-Za-z0-9-]+)$", re.I)
-+CHG = re.compile(r"READ:?\s+#?\s*(\d{1,18})\s+([0-9a-f]{8})[0-9a-f]{0,32}\s+CHANGES\b", re.I)   # 3-12 row 1938 (c): CHANGES only is matched on a normalised line (wo_norm), case-blind; APPROVE stays strict
++CHG = re.compile(r"READ:?\s+#?\s*(\d{1,18})\s+([0-9a-f]{8})[0-9a-f]{0,32}\s+(?:REQUEST(?:ED)?\s+)?CHANGES\b", re.I)   # 3-12 row 1938 (c): CHANGES only is matched on a normalised line (wo_norm), case-blind; APPROVE stays strict
 +WO_NOAPP = re.compile(r"\b(?:not|no|nope|but|yet|however|except|unless|wait|hold|block|blocked|dont|don|never|only|after|before|until|reject|revoke|revoked|withdraw|wrong|stale|old|approve|changes|read|fix|fixes|fixed|need|needs|cannot|cant|broken|ignor\w*|stop\w*|without|incomplete|changed?|nothing|none|fail\w*|red|bad|reject\w*|withdr(?:aw|ew)\w*|revok\w*|revert\w*)\b|\bcan't\b", re.I)
 +WO_TAIL = re.compile(r"[A-Za-z0-9_ \t,.;:'-]*$")
++WO_INVIS = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u180e\u034f\ufe0f\ufeff\u00ad\U000e0000-\U000e007f\x00-\x08\x0e-\x1b\x7f\x80-\x84\x86-\x9f]")   # reader round: zero-width, bidi, invisible operators, U+180E, U+034F, variation selector 16, tag characters, ASCII and C1 controls (whitespace kept, folded to one space)
 +def wo_norm(ln):
 +    """row 1938 (c): every whitespace (NBSP, U+2028, U+0085, tab) -> one space, markers * _ ` ~ > deleted. Used for CHANGES only, never for APPROVE."""
-+    import unicodedata; ln = unicodedata.normalize("NFKC", ln)   # full-width letters -> ASCII
-+    return re.sub(r"\s+", " ", re.sub(r"[*_`~>]", "", re.sub(r"\s+", " ", re.sub("[\u200b-\u200f\u2060\ufeff\u00ad]", "", ln))))
++    import unicodedata; ln = unicodedata.normalize("NFKC", WO_INVIS.sub("", ln))   # full-width letters -> ASCII; invisible characters go before and after, so none can split READ, the sha or CHANGES
++    return re.sub(r"\s+", " ", re.sub(r"[*_`~>]", "", re.sub(r"\s+", " ", WO_INVIS.sub("", ln))))
 +def wo_rest_ok(rest):
 +    """row 1938 (a)(b): the text after an APPROVE verdict is empty, or starts with space, tab or : . , ; and then (after one delimiter) is at most 12 words of [A-Za-z0-9_ ,.;:'-] with none of the WO_NOAPP words (fail closed; brackets, quotes, slash, non-ASCII, ellipsis refuse)."""
 +    if rest == "": return True
@@ -68,7 +69,7 @@
      except Exception: return []
      return out
  def merge_only_chain(commits, head, sha8, depth=6):
-@@ -210,7 +250,7 @@
+@@ -210,7 +251,7 @@
              for l in ls or []:
                  if isinstance(l, (list, tuple)) and len(l) >= 3 and str(l[0]) == str(pr): rs.append((0, int(cid) if str(cid).isdigit() else 0, str(l[1])[:8], l[2]))
          for ts, s8, v, who in (wo if wo is not None else ([] if ks_given else wo_reads(pr))):   # 23-11: reads posted as WO lines count like Keeper reads; the row owner never reads his own PR
