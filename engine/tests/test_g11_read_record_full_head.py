@@ -65,7 +65,7 @@ class RecordHead(unittest.TestCase):
             self.assertTrue(notes and notes[0].startswith("REFUSED: "), (head, notes))
         self.assertEqual(read_record.read_record_patch(row(), rd(head=H))[0]["head"], H)
 
-    def test_an_old_shape_record_is_not_checked_at_the_read_gate(self):
+    def test_an_old_shape_record_is_refused(self):
         r, why = qt.reads_of({"read_record": rec(head=None)})
         self.assertIsNone(r)
         self.assertEqual(why, "NOT CHECKED: the read_record has no head (old shape)")
@@ -108,6 +108,15 @@ class RecordHead(unittest.TestCase):
         self.assertFalse(out["labeled"])
         self.assertFalse([c for c in calls if "label" in c.lower() and c != "commit.checks"], calls)
         self.assertFalse(ql.should_label(reads, [dict(RUN[0], head_sha=G)], G, author="Stark")[0])
+
+    def test_should_label_keeps_the_headless_sha8_match_but_queue_tick_never_gives_it_a_head_less_read(self):
+        # queue_label.should_label still matches a read with no head key on sha8 (the old shape, row 2039): the pinned fact. The record that would give it is refused one step earlier.
+        ok, why = ql.should_label([{"sha8": H[:8], "verdict": "APPROVE", "reader": "reader-b"}], RUN, H, author="Stark")
+        self.assertTrue(ok, why)
+        ok, why = ql.should_label([{"sha8": H[:8], "head": G, "verdict": "APPROVE", "reader": "reader-b"}], RUN, H, author="Stark")
+        self.assertFalse(ok)
+        r, why = qt.reads_of({"read_record": rec(head=None)})
+        self.assertIsNone(r)
 
     def test_a_sha8_clash_gets_no_label_end_to_end_through_queue_tick_run(self):
         import test_g11_queue_tick as T
