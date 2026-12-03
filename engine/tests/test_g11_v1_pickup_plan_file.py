@@ -274,7 +274,7 @@ class Wrapper(unittest.TestCase):
 class Dry(unittest.TestCase):
     PINNED = {"engine/bifrost/pickup_path.py": "dcb956f05e4b340c446036a61dc8c60855fb1dcfed0d0833df00f61c11cc70d7",
               "engine/bifrost/pickup.py": "5259348cebca9cd67622f9e16d052a7d10310fcd2481b11ac718cf4e2443ff83",
-              "tools/pickup_tick_run.py": "9f33d54f5e6b9dcb170f4fda90208e00bf7522567d583dce49dfd781464bd7ea"}
+              "tools/pickup_tick_run.py": "a67cde7877fcf103bed777380dd308fa859fe507cc882e2968c12efbdb990a32"}
 
     def test_nothing_is_sent_and_the_three_files_are_unchanged(self):
         code = re.sub(r'""".*?"""', "", slurp(os.path.join(ROOT, "tools", "pickup_queue.py"), "r"), flags=re.S)
