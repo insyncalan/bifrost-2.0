@@ -107,7 +107,7 @@ def history(state_dir, day):
     """The day results in the state dir before `day`, in date order."""
     out = []
     try:
-        names = sorted(n for n in os.listdir(state_dir) if n.endswith(".json") and n[:-5] < day and n[:4].isdigit())
+        names = sorted(n for n in os.listdir(state_dir) if n.endswith(".json") and n[:-5] < day and n[:4].isascii() and n[:4].isdigit())
     except OSError:
         return out
     for n in names:
