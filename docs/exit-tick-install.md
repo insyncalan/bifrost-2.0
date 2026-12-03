@@ -20,11 +20,37 @@ The writer is named: `tools/exit_tick.py --runlog FEED_RUN_LOG --db LEDGER` (row
 Dry is still the default. With no writer named (no `--db`, none injected) `--apply` writes nothing and exits 2 with
 `REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named`.
 
-The wrapper `exit_tick_run.py` passes no `--db` and no `--runlog` yet, so a wrapper `--apply` is still REFUSED, exit 2.
+The wrapper `exit_tick_run.py` passes no `--db` and no `--runlog` unless you give the mode flags (see Three modes below), and the line it builds never carries `--apply`, so a wrapper `--apply` is still REFUSED, exit 2.
 
 The delivery of the job to the lead is NOT CHECKED: no sender is read here.
 
-The KV field that holds the Ready for QA signal is NOT CHECKED: no row field of that name is read or written in `engine/` or `tools/`, and the feed counts READY_FOR_QA as a trigger with no row. So the ticket list is a file made by whoever reads the board and GitHub (the PR facts collector is `tools/gh_facts_collect.py`).
+## Three modes
+
+| Mode | Wrapper flags | Command the wrapper builds | Writer |
+| --- | --- | --- | --- |
+| `--tickets` (old) | none, or `--tickets FILE` | `exit_tick.py --tickets T --facts F --done D` | none: an allowed `--apply` ends `REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named`, exit 2 |
+| `--db` | `--runlog FILE --db FILE` | `exit_tick.py --runlog R --db B --facts F --done D` | the sqlite ledger file |
+| `--kv` (the live mode, `docs/row-state-stores.md`) | `--runlog FILE --kv [--outbox FILE]` | `exit_tick.py --kv --runlog R --facts F --done D --outbox O` | the live KV ledger and the outbox file (default `STATE/exit-outbox.db`) |
+
+With `--runlog` the tool makes its own tickets from the feed run log, so no `exit-tickets.json` file is needed and none is built (a second producer would be a second copy of the stage and signal rules). `--runlog` replaces `--tickets`. Bad mixes are REFUSED, exit 2, nothing run and nothing logged: `--kv` with `--db`; `--runlog` without `--kv` or `--db`; `--kv` or `--db` without `--runlog`; `--runlog` with `--tickets`; `--outbox` without `--kv`. The dry and the apply command differ only by `--apply`. The 3 clean dry runs gate, the stop file and the lock are the same in every mode.
+
+`--kv` needs the tower python (`~/wo/venv/bin/python`, which has nats-py): give it with `--python`. The path of the feed run log on the tower is NOT CHECKED: the tower owner names it at install.
+
+The chain: `exit_facts` writes `STATE/exit-facts.json` (hourly at minute 9, see `docs/exit-facts-install.md`), then `exit_tick_run` reads it (hourly at minute 14). Until the bodies file for `exit_facts --bodies` has a producer, every ticket stays NOT CHECKED and no pass is possible.
+
+The `--apply` rule: the wrapper never turns anything live. `--apply` is REFUSED until the run log ends with 3 clean dry runs, only a person types `--apply` into a crontab, and `--print-cron` never prints it.
+
+The KV field that holds the Ready for QA signal is NOT CHECKED: no row field of that name is read or written in `engine/` or `tools/`. In the old mode the ticket list is a file made by whoever reads the board and GitHub (the PR facts collector is `tools/gh_facts_collect.py`).
+
+## The KV move (`--kv`, row NEW-N1a)
+
+`exit_tick.py --kv --runlog FEED_RUN_LOG [--facts FILE] [--done FILE]` reads the live KV (bucket ITEMS) instead of the sqlite ledger: the tickets at engine stage 2 and their builder (the row field `builder`) come from the KV rows, the Ready for QA signal stays the feed run log. It takes neither `--db` nor `--tickets` (`REFUSED: --kv needs --runlog and takes neither --db nor --tickets`, exit 2, the KV is not opened). Run it on the tower python.
+
+Dry (the default) reads the KV and writes nothing: no move, no outbox file, no done file; the lines say `would write`.
+
+With `--apply` (it needs `--outbox FILE` and `--done FILE`, else REFUSED, exit 2): a passed check is ONE guarded KV move 2 -> 3 (the row is at stage 3 with sub_state qa), taken at the revision that was read; the pair (ticket, head) goes to the done file only after the move was applied. A move that did not happen (not applied, the row changed, the guard refuses) is `NOT CHECKED: ticket <t>: ...`, exit 2, and the head is taken again next run. A failed check moves nothing (the row stays at 2) and writes ONE job row `EXIT_CHECK_JOB` per ticket and head into the `--outbox` file.
+
+Not checked: whether the tower guard allows the move 2 -> 3 for this tool, whether the stage event of the move is published, and the path of the outbox-only file on the tower. The wrapper and the cron chain for `--kv` are a later row.
 
 ## The wrapper (`exit_tick_run.py`)
 
@@ -49,13 +75,13 @@ Every file either tool opens (`--tickets`, `--facts`, `--done`, the lock, the ru
 
 ## Install (by hand; the tool installs nothing)
 
-    python3 tools/exit_tick_run.py --print-cron --state-dir STATE [--python PATH] [--checkout DIR] [--logs-dir DIR]
+    python3 tools/exit_tick_run.py --print-cron --state-dir STATE [--python PATH] [--checkout DIR] [--logs-dir DIR] [--runlog FILE --kv|--db FILE] [--outbox FILE]
 
 It prints two lines and writes nothing: the `mkdir -p LOGS` comment (run it once) and the hourly line (minute 14, off the feed's minutes and the other ticks). The line starts the run under `timeout -k 10 600` (SIGTERM at 600 s, SIGKILL 10 s later), so a hung run cannot pile up; the wrapper's own `--timeout` for the tool defaults to 540 s, inside that:
 
     14 * * * * timeout -k 10 600 flock -n STATE/exit-tick.cron.lock python3 CHECKOUT/tools/exit_tick_run.py --state-dir STATE >> LOGS/exit-tick.out 2>&1
 
-The line never carries `--apply`. Going live (typing `--apply` into the crontab) is a person's decision, only after 3 clean dry runs, and the wrapper ends REFUSED on `--apply` until it passes `--db`.
+With the mode flags the line carries them after `--state-dir` (for example `--kv --runlog R`). The line never carries `--apply`. Going live (typing `--apply` into the crontab) is a person's decision, only after 3 clean dry runs and only with `--db` or `--kv` (a writer).
 
 ## Stop
 
