@@ -55,8 +55,8 @@ def _split(head, records, verdicts, author):
         raise ValueError("not checked: the records were not read (None is not an empty list)")
     good, listed = [], []
     for r in records:
-        if not isinstance(r, dict) or r.get("sha8") != head[:8]:
-            continue                                                  # another head, or not a record: ignored
+        if not isinstance(r, dict) or r.get("sha8") != head[:8] or ("head" in r and r["head"] != head):
+            continue                                                  # another head (row 2049: a record that names a full head counts only on it), or not a record: ignored
         why = _good(r, verdicts)
         if why:
             listed.append({"id": r.get("id"), "reader": r.get("reader"), "why": why})
