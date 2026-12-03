@@ -166,6 +166,29 @@ class DependsOnWholeNumber(Base):
             self.assertEqual(len([x for x in out if x.startswith("NOT CHECKED: ticket 10: ")]), 1, (bad, out))
             self.assertEqual(SUMMARY.match(out[-1]).groups(), ("dry", "2", "1", "0", "1"), bad)
 
+    def reason_lines(self, plan, rows):
+        code, out, g, b = self.run_tool(rows, plan)
+        return code, [x for x in out if "NOT CHECKED" in x], out
+
+    def test_bad_ticket_text_gets_the_ticket_number_reason_not_another_one(self):
+        # every other id in the data is fine, so only the ticket check can name this reason; a weaker regex lets the text through to the "not in the ledger" reason
+        for bad in ("12\n", "12x", "12 junk", "１２", "٣"):
+            rows = {"10": row(1), "12": row(1)}
+            code, lines, out = self.reason_lines({"10": hint([bad]), "12": hint()}, rows)
+            self.assertEqual(code, 2, (bad, out))
+            self.assertEqual(len(lines), 1, (bad, out))
+            self.assertTrue(lines[0].startswith("NOT CHECKED: ticket 10: "), (bad, lines))
+            self.assertTrue(lines[0].endswith("not a ticket number"), (bad, lines))
+
+    def test_a_row_that_depends_on_itself_is_refused_with_that_reason(self):
+        rows = {"10": row(1), "20": row(1)}
+        code, lines, out = self.reason_lines({"10": hint(["10"]), "20": hint()}, rows)
+        self.assertEqual(code, 2, out)
+        self.assertEqual(len(lines), 1, out)
+        self.assertTrue(lines[0].startswith("NOT CHECKED: ticket 10: "), lines)
+        self.assertTrue(lines[0].endswith("cannot depend on itself"), lines)
+        self.assertEqual(SUMMARY.match(out[-1]).groups(), ("dry", "2", "1", "0", "1"))
+
     def test_a_whole_number_is_accepted(self):
         rows = {"10": row(1), "12": row(1)}
         code, out, g, b = self.run_tool(rows, {"10": hint(["12"]), "12": hint()})
