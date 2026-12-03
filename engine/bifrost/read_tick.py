@@ -69,6 +69,9 @@ Named-reader rule (ruling 17:53): a READ comment whose NAMED reader (the name af
     for c in reads:
         body = c.get("body") if isinstance(c, dict) else None
         p = read_record.parse_read_line(body)
+        if p is None and read_record.headless_nonascii_changes(body) == str(pr):
+            notes_x.append("%s: NOT CHECKED: not a READ line" % t)      # a CHANGES line with a non-ASCII number and no head blocks nothing here, but is never passed silently (the wording of tools/read_record_write.py)
+            continue
         if p is None:
             t_ = live_gates.parse_retraction(body)      # same retraction rule as the read gate (live_gates._read)
             if t_ is not None and t_["pr"] == str(pr) and t_["sha8"] == head8:
