@@ -144,7 +144,7 @@ class Hostile(Base):
 
 class Jobs(unittest.TestCase):
     def test_rework_tick_run_is_a_watched_job_every_5_minutes(self):
-        self.assertEqual(heartbeat.JOBS["rework_tick_run"], dict(interval=300, at="3-58/5 *", tz="UTC", schedule="every 5 minutes"))
+        self.assertEqual(heartbeat.JOBS["rework_tick_run"], dict(interval=300, at="1-56/5 *", tz="UTC", schedule="every 5 minutes"))
         with open(os.path.join(ROOT, "tools", "rework_tick_run.py")) as f:
             last = [l for l in f.read().splitlines() if l.strip()][-1]
         self.assertEqual(last.strip(), 'sys.exit(heartbeat.run("rework_tick_run", main, os.environ.get("BIFROST_HEARTBEATS")))')

@@ -416,7 +416,7 @@ class Cron(Base):
 
 class Jobs(unittest.TestCase):
     def test_jobs_key_and_the_heartbeat_wrapper(self):
-        self.assertEqual(heartbeat.JOBS["board_read"], dict(interval=300, at="1-56/5 *", tz="UTC", schedule="every 5 minutes"))
+        self.assertEqual(heartbeat.JOBS["board_read"], dict(interval=300, at="4-59/5 *", tz="UTC", schedule="every 5 minutes"))
         src = (ROOT / "tools" / "board_read.py").read_text()
         tail = src.split('if __name__ == "__main__":')[-1]
         self.assertIn('sys.exit(heartbeat.run("board_read", main, os.environ.get("BIFROST_HEARTBEATS")))', tail)

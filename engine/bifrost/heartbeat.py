@@ -7,6 +7,7 @@ import io
 import json
 import math
 import os
+import re
 import stat
 import sys
 import time
@@ -38,32 +39,33 @@ JOBS = {
     "sweep_tick": dict(interval=3600, at="17 *", tz="UTC", schedule="hourly at minute 17"),
     "sweep_events": dict(interval=3600, at="12 *", tz="UTC", schedule="hourly at minute 12"),
     "board_tick": dict(interval=3600, at="11 *", tz="UTC", schedule="hourly at minute 11"),
-    "ready_fix_tick": dict(interval=300, at="2-57/5 *", tz="UTC", schedule="every 5 minutes"),
+    "ready_fix_tick": dict(interval=300, at="*/5 *", tz="UTC", schedule="every 5 minutes"),
     "auto_stamp_tick": dict(interval=600, at="6-56/10 *", tz="UTC", schedule="every 10 minutes"),
     "build_progress_tick": dict(interval=300, at="2-57/5 *", tz="UTC", schedule="every 5 minutes"),
     "build_results": dict(interval=300, at="1-56/5 *", tz="UTC", schedule="every 5 minutes"),
     "event_writers_tick": dict(interval=3600, at="49 *", tz="UTC", schedule="hourly at minute 49"),
-    "rework_tick_run": dict(interval=300, at="3-58/5 *", tz="UTC", schedule="every 5 minutes"),
+    "rework_tick_run": dict(interval=300, at="1-56/5 *", tz="UTC", schedule="every 5 minutes"),
     "release_exec": dict(interval=3600, at="25 *", tz="UTC", schedule="hourly at minute 25"),
-    "board_read": dict(interval=300, at="1-56/5 *", tz="UTC", schedule="every 5 minutes"),
+    "board_read": dict(interval=300, at="4-59/5 *", tz="UTC", schedule="every 5 minutes"),
     "rework_notify_run": dict(interval=600, at="8-58/10 *", tz="UTC", schedule="every 10 minutes"),
 }
-# The state files each job writes, as read from the tools' docstrings and path constants (a file missing here is NOT CHECKED, not "unwritten"). Two jobs that write one file never share a minute (row 2029, AP3).
-WRITES = {
-    "board_read": ("items.json", "board-options.json"),
-    "merge_tick_run": ("merge-events.json", "poll.json"),
-    "merge_failed_run": ("merge-failed-events.json", "merge-failed-poll.json"),
-    "exit_tick_run": ("exit-done.json", "exit-tick-runs.jsonl"),
-    "pickup_tick_run": ("pickup-tick-runs.jsonl",),
-    "pickup_queue_run": ("pickup-plan.json", "pickup-queue.json"),
-    "queue_tick": ("queue-done.json",),
-    "sweep_events": ("sweep-events.json",),
-    "build_results": ("build-results.json", "build-history.json"),
-    "cut_run": ("cut.json",),
-    "release_exec": ("last_cut.json", "release-send.jsonl"),
-    "rework_tick_run": ("rework-prs.json", "rework-jobs.json", "rework-extra.json", "rework-tick-runs.jsonl"),
-    "rework_notify_run": ("rework-notify-runs.jsonl",),
-}
+# The state files each job touches, DERIVED from the job's own source (tools/<job>.py): every string literal that names a .json or .jsonl file. A literal may be a read as well as a write, so this over-counts (safe for a clash check); a job whose tool names no file has () and is NOT CHECKED beyond that, never "writes nothing". No hand list: it cannot drift from the code (row 2029, AP3).
+_FILE_LITERAL = re.compile(r"[\"']([A-Za-z0-9_./-]*[A-Za-z0-9_-]+\.jsonl?)[\"']")
+TOOLS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools")
+
+
+def writes(jobs=None, tools_dir=None):
+    """{job: sorted tuple of the state-file names tools/<job>.py names}, one key per job of the table (a tool file that cannot be read gives None for that job: NOT CHECKED)."""
+    out = {}
+    for job in (JOBS if jobs is None else jobs):
+        try:
+            with open(os.path.join(TOOLS_DIR if tools_dir is None else tools_dir, job + ".py")) as f:
+                out[job] = tuple(sorted({os.path.basename(x) for x in _FILE_LITERAL.findall(f.read())}))
+        except OSError:
+            out[job] = None
+    return out
+
+
 # Ticks that run the wrapper but name no cron line anywhere in the repo: their interval is NOT KNOWN, so they are not in JOBS. exit_tick_run and pickup_tick_run are in JOBS.
 UNSCHEDULED = ()
 

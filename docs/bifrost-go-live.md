@@ -56,41 +56,41 @@ release_tick: its cron line comes from `tools/release_tick_run.py --print-cron` 
 
 ## Crontab block (row 2029)
 
-Box time is UTC. One line per job in `heartbeat.JOBS`; the first two fields are the job's `at` (minute, hour), so the minute is the job's `at` minute. The command part is a placeholder: replace `ARGS` with the job's own line from `--print-cron` or its install doc (state dir, lock, log, `flock`), dry first (no `--apply`). Minutes were chosen against the tower crontab read on 03-12 (quoted in the PR); the jobs that write the same state file never share a minute (`heartbeat.WRITES`). The live lines already on the tower (merge_tick_run 7, exit_tick_run 14, merge_failed_run */10) keep their minute.
+Box time is UTC. One line per job in `heartbeat.JOBS`; the first two fields are the job's `at` (minute, hour), so the minute is the job's `at` minute. Each line is the schedule and the tool only: the tool's own arguments (state dir, lock, log, `flock`) are in its install doc named in the table above or its `--print-cron`, and every job is installed dry first (no `--apply`). Minutes were chosen against the tower crontab read on 03-12 (quoted in the PR); two jobs whose tools name the same state file never share a minute (`heartbeat.writes()`, derived from the tools' source and checked by the test); jobs that name no common file may share a minute, because 7 jobs run every 5 minutes and there are only 5 minute offsets. The live lines already on the tower (merge_tick_run 7, exit_tick_run 14, merge_failed_run */10) keep their minute.
 
 <!-- crontab-block-start -->
 ```
-* * * * * python3 CHECKOUT/tools/feed_events.py ARGS  # feed_events
-59 23 * * * python3 CHECKOUT/tools/shadow_daily.py ARGS  # shadow_daily
-58 23 * * * python3 CHECKOUT/tools/drift_daily.py ARGS  # drift_daily
-57 23 * * * python3 CHECKOUT/tools/ledger_recompute_daily.py ARGS  # ledger_recompute_daily
-15 0 * * * python3 CHECKOUT/tools/board_apply.py ARGS  # board_apply
-7 * * * * python3 CHECKOUT/tools/merge_tick_run.py ARGS  # merge_tick_run
-3-58/5 * * * * python3 CHECKOUT/tools/pickup_tick_run.py ARGS  # pickup_tick_run
-4-59/5 * * * * python3 CHECKOUT/tools/pickup_queue_run.py ARGS  # pickup_queue_run
-14 * * * * python3 CHECKOUT/tools/exit_tick_run.py ARGS  # exit_tick_run
-0 8,20 * * * python3 CHECKOUT/tools/cut_run.py ARGS  # cut_run
-1-51/10 * * * * python3 CHECKOUT/tools/rework_tick.py ARGS  # rework_tick
-2-52/10 * * * * python3 CHECKOUT/tools/heartbeat_tick.py ARGS  # heartbeat_tick
-4-54/10 * * * * python3 CHECKOUT/tools/queue_tick.py ARGS  # queue_tick
-3-53/10 * * * * python3 CHECKOUT/tools/merge_failed_tick.py ARGS  # merge_failed_tick
-*/10 * * * * python3 CHECKOUT/tools/merge_failed_run.py ARGS  # merge_failed_run
-20 * * * * python3 CHECKOUT/tools/release_tick.py ARGS  # release_tick
-53 * * * * python3 CHECKOUT/tools/drift_hourly.py ARGS  # drift_hourly
-31 * * * * python3 CHECKOUT/tools/qa_tick.py ARGS  # qa_tick
-37 * * * * python3 CHECKOUT/tools/read_tick.py ARGS  # read_tick
-43 * * * * python3 CHECKOUT/tools/reentry_tick.py ARGS  # reentry_tick
-17 * * * * python3 CHECKOUT/tools/sweep_tick.py ARGS  # sweep_tick
-12 * * * * python3 CHECKOUT/tools/sweep_events.py ARGS  # sweep_events
-11 * * * * python3 CHECKOUT/tools/board_tick.py ARGS  # board_tick
-2-57/5 * * * * python3 CHECKOUT/tools/ready_fix_tick.py ARGS  # ready_fix_tick
-6-56/10 * * * * python3 CHECKOUT/tools/auto_stamp_tick.py ARGS  # auto_stamp_tick
-2-57/5 * * * * python3 CHECKOUT/tools/build_progress_tick.py ARGS  # build_progress_tick
-1-56/5 * * * * python3 CHECKOUT/tools/build_results.py ARGS  # build_results
-49 * * * * python3 CHECKOUT/tools/event_writers_tick.py ARGS  # event_writers_tick
-3-58/5 * * * * python3 CHECKOUT/tools/rework_tick_run.py ARGS  # rework_tick_run
-25 * * * * python3 CHECKOUT/tools/release_exec.py ARGS  # release_exec
-1-56/5 * * * * python3 CHECKOUT/tools/board_read.py ARGS  # board_read
-8-58/10 * * * * python3 CHECKOUT/tools/rework_notify_run.py ARGS  # rework_notify_run
+* * * * * python3 CHECKOUT/tools/feed_events.py # feed_events
+59 23 * * * python3 CHECKOUT/tools/shadow_daily.py # shadow_daily
+58 23 * * * python3 CHECKOUT/tools/drift_daily.py # drift_daily
+57 23 * * * python3 CHECKOUT/tools/ledger_recompute_daily.py # ledger_recompute_daily
+15 0 * * * python3 CHECKOUT/tools/board_apply.py # board_apply
+7 * * * * python3 CHECKOUT/tools/merge_tick_run.py # merge_tick_run
+3-58/5 * * * * python3 CHECKOUT/tools/pickup_tick_run.py # pickup_tick_run
+4-59/5 * * * * python3 CHECKOUT/tools/pickup_queue_run.py # pickup_queue_run
+14 * * * * python3 CHECKOUT/tools/exit_tick_run.py # exit_tick_run
+0 8,20 * * * python3 CHECKOUT/tools/cut_run.py # cut_run
+1-51/10 * * * * python3 CHECKOUT/tools/rework_tick.py # rework_tick
+2-52/10 * * * * python3 CHECKOUT/tools/heartbeat_tick.py # heartbeat_tick
+4-54/10 * * * * python3 CHECKOUT/tools/queue_tick.py # queue_tick
+3-53/10 * * * * python3 CHECKOUT/tools/merge_failed_tick.py # merge_failed_tick
+*/10 * * * * python3 CHECKOUT/tools/merge_failed_run.py # merge_failed_run
+20 * * * * python3 CHECKOUT/tools/release_tick.py # release_tick
+53 * * * * python3 CHECKOUT/tools/drift_hourly.py # drift_hourly
+31 * * * * python3 CHECKOUT/tools/qa_tick.py # qa_tick
+37 * * * * python3 CHECKOUT/tools/read_tick.py # read_tick
+43 * * * * python3 CHECKOUT/tools/reentry_tick.py # reentry_tick
+17 * * * * python3 CHECKOUT/tools/sweep_tick.py # sweep_tick
+12 * * * * python3 CHECKOUT/tools/sweep_events.py # sweep_events
+11 * * * * python3 CHECKOUT/tools/board_tick.py # board_tick
+*/5 * * * * python3 CHECKOUT/tools/ready_fix_tick.py # ready_fix_tick
+6-56/10 * * * * python3 CHECKOUT/tools/auto_stamp_tick.py # auto_stamp_tick
+2-57/5 * * * * python3 CHECKOUT/tools/build_progress_tick.py # build_progress_tick
+1-56/5 * * * * python3 CHECKOUT/tools/build_results.py # build_results
+49 * * * * python3 CHECKOUT/tools/event_writers_tick.py # event_writers_tick
+1-56/5 * * * * python3 CHECKOUT/tools/rework_tick_run.py # rework_tick_run
+25 * * * * python3 CHECKOUT/tools/release_exec.py # release_exec
+4-59/5 * * * * python3 CHECKOUT/tools/board_read.py # board_read
+8-58/10 * * * * python3 CHECKOUT/tools/rework_notify_run.py # rework_notify_run
 ```
 <!-- crontab-block-end -->

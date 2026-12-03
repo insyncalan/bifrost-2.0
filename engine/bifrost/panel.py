@@ -2,6 +2,7 @@
 The old sections are not rebuilt (design, Logging). Reads the ledger table event_log only; writes nothing."""
 import datetime
 import json
+import re
 import sqlite3
 import time
 import urllib.parse
@@ -75,13 +76,21 @@ def ticket_panel(source, ticket):
 DUBAI = datetime.timedelta(hours=4)      # Asia/Dubai has no daylight saving: UTC+4 all year
 
 
-def dubai_hhmm(box_hhmm):
-    """A UTC box time "HH:MM" as Dubai time "HH:MM" (03:57 -> 07:57); anything else is "not checked"."""
+def _hhmm(h, m):
+    return (datetime.datetime(2000, 1, 1, h, m) + DUBAI).strftime("%H:%M")
+
+
+def dubai_hhmm(box_at):
+    """A UTC box time as Dubai time "HH:MM": either "HH:MM" (03:57 -> 07:57) or the crontab "MINUTE HOUR" of a heartbeat job ("59 23" -> "03:59"; hours "8,20" -> "12:00,00:00"). A job that runs more than once an hour (a "*", range or step in the minute or hour) has no single daily time; anything else is "not checked"."""
     try:
-        h, m = box_hhmm.split(":")
-        t = datetime.datetime(2000, 1, 1, int(h), int(m)) + DUBAI
-        return t.strftime("%H:%M")
-    except (AttributeError, ValueError):
+        if ":" in box_at:
+            h, m = box_at.split(":")
+            return _hhmm(int(h), int(m))
+        mi, hr = box_at.split()
+        if not re.fullmatch(r"\d+", mi) or not re.fullmatch(r"\d+(,\d+)*", hr):
+            return NC
+        return ",".join(_hhmm(int(h), int(mi)) for h in hr.split(","))
+    except (AttributeError, TypeError, ValueError):
         return NC
 
 

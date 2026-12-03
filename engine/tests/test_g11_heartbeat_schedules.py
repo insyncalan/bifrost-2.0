@@ -75,7 +75,7 @@ class HeartbeatSchedules(unittest.TestCase):
         self.assertEqual(len(lines), len(heartbeat.JOBS))
         seen = {}
         for ln in lines:
-            m = re.match(r"^(\S+) (\S+) \* \* \* python3 CHECKOUT/tools/(\w+)\.py .*# (\w+)$", ln)
+            m = re.match(r"^(\S+) (\S+) \* \* \* python3 CHECKOUT/tools/(\w+)\.py # (\w+)$", ln)
             self.assertTrue(m, ln)
             self.assertEqual(m.group(3), m.group(4), ln)
             self.assertNotIn(m.group(4), seen, "twice: " + ln)
@@ -85,13 +85,34 @@ class HeartbeatSchedules(unittest.TestCase):
             self.assertEqual(seen[j], v["at"], j)
 
     def test_writers_of_one_file_do_not_share_a_minute(self):
-        """AP3: 0 clashes among jobs that write the same state file."""
-        self.assertEqual(clashes(heartbeat.JOBS, heartbeat.WRITES), [])
-        self.assertTrue(set(heartbeat.WRITES) <= set(heartbeat.JOBS))
+        """AP3: 0 clashes among jobs whose tools name the same state file; the file map is derived from the tools' source for ALL jobs."""
+        w = heartbeat.writes()
+        self.assertEqual(set(w), set(heartbeat.JOBS))
+        self.assertEqual([j for j, v in w.items() if v is None], [], "a tool file could not be read: NOT CHECKED")
+        self.assertGreaterEqual(sum(1 for v in w.values() if v), 15)    # the derivation finds files, it is not silently empty
+        self.assertEqual(clashes(heartbeat.JOBS, w), [])
+
+    def test_the_clash_check_fails_when_every_job_shares_one_minute(self):
+        """AP3 is not vacuous: the same derived map with every job at minute 5 of every hour clashes."""
+        mutated = {j: dict(v, at="5 *") for j, v in heartbeat.JOBS.items()}
+        self.assertNotEqual(clashes(mutated, heartbeat.writes()), [])
 
     def test_the_clash_check_sees_a_clash(self):
         jobs = {"a": {"at": "*/10 *"}, "b": {"at": "0-50/10 *"}, "c": {"at": "3-53/10 *"}}
         self.assertEqual(clashes(jobs, {"a": ("x",), "b": ("x",), "c": ("x",)}), [("x", "a", "b")])
+
+    def test_dubai_time_of_the_new_schedule_format(self):
+        """panel.dubai_hhmm reads the 'MINUTE HOUR' at; a job that runs many times a day has no single time."""
+        from bifrost import panel
+        self.assertEqual(panel.dubai_hhmm("59 23"), "03:59")
+        self.assertEqual(panel.dubai_hhmm("0 8,20"), "12:00,00:00")
+        self.assertEqual(panel.dubai_hhmm("03:57"), "07:57")
+        self.assertEqual(panel.dubai_hhmm("7 *"), panel.NC)
+        self.assertEqual(panel.dubai_hhmm("*/5 *"), panel.NC)
+        self.assertEqual(panel.dubai_hhmm(None), panel.NC)
+        rows = {r["job"]: r["scheduled_dubai"] for r in panel.pipeline_rows("/nonexistent/hb.jsonl")}
+        self.assertEqual(rows["shadow_daily"], "03:59")
+        self.assertEqual(rows["cut_run"], "12:00,00:00")
 
 
 if __name__ == "__main__":
