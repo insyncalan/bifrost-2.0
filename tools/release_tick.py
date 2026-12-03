@@ -38,6 +38,8 @@ from bifrost import db, feed, kv_ledger, ledger, release_trigger  # noqa: E402
 from bifrost.collector import Collector  # noqa: E402
 from bifrost import release_cut_tick, release_driver  # noqa: E402
 from release import in_tag  # noqa: E402
+sys.path.insert(0, HERE)
+import exit_tick  # noqa: E402      # the one open_regular + _load: a FIFO input file is refused, never opened
 
 
 def not_wired(item):
@@ -125,8 +127,7 @@ def kv_cut_tickets(rows):
 def read_cut(path):
     """-> (cut dict or None, NOT CHECKED line or None). The file is the caller's: json {tag, ubuntu, macos, published, skipped}."""
     try:
-        with open(path) as f:
-            c = json.load(f)
+        c = exit_tick._load(path)
     except (OSError, ValueError):
         return None, "NOT CHECKED: the --cut file is not readable"
     skipped = isinstance(c, dict) and c.get("skipped") is True
@@ -701,9 +702,11 @@ def main_kv(a, out, git):
         return main_kv_cut(a, out, git, done, decided, moved, owed, rsent, rtags, tried, cuts, tsha)
     if a.published:
         try:
-            with open(a.published) as f:
-                pub = json.load(f)
-        except (OSError, ValueError):
+            pub = exit_tick._load(a.published)
+        except (OSError, ValueError) as e:
+            if "is not a regular file" in str(e):
+                out("NOT CHECKED: %s" % e)
+                return 2
             pub = {}
     kvl = kv_ledger.cli_open("release-tick")
     if kvl is None:

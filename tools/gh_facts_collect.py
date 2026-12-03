@@ -27,6 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import gh_facts, kv_ledger  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import exit_tick  # noqa: E402      # a FIFO facts file is refused, never opened
 import queue_tick  # noqa: E402      # its store reader is the one this collector uses (row 1902)
 
 DEFAULT_DIR = "~/wo/state/gh-facts"
@@ -152,7 +153,7 @@ def collect_one(client, n, read_at, ticket, repo=DEFAULT_REPO, clock=time.time):
 
 def _read_at_of(path):
     try:
-        d = json.load(open(path))
+        d = exit_tick._load(path)
         v = d[os.path.basename(path).split("-")[0]]["read_at"]      # {ticket: facts}; an old flat file has no such key = not readable
     except (OSError, ValueError, AttributeError, KeyError, TypeError):
         return None
