@@ -17,7 +17,7 @@ import sqlite3
 import subprocess
 import sys
 
-from . import entry_check, kv_ledger, kv_pickup_plan, ready
+from . import regfile, entry_check, kv_ledger, kv_pickup_plan, ready
 
 NC = "not checked: "
 MAIN = "origin/main"
@@ -46,9 +46,10 @@ def read_json(path, what):
     if not path:
         return None, "no %s file given" % what
     try:
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh), None
+        return json.loads(regfile.read_regular_text(path)), None
     except (OSError, ValueError) as e:
+        if type(e) in (OSError, ValueError):      # not a regular file, or over the cap (regfile): ONE line, the approved wording
+            print("NOT CHECKED: %s file not read (%s)" % (what, type(e).__name__), file=sys.stderr)
         return None, "%s file not read (%s)" % (what, type(e).__name__)
 
 
@@ -147,7 +148,7 @@ def gather(t, ts, repo, con, why_db, bodies, why_bodies, board, why_board, stamp
         files = sorted(set(FILE.findall(body)))
         f["files"] = files
         f["files_on_main"] = {p: (hashlib.sha256(o).hexdigest() if ok_ else NC + o) for p in files for ok_, o in [_show(repo, p)]}
-        deps = sorted({d for m in DEPS.findall(body) for d in re.findall(r"\d+", m)})
+        deps = sorted({d for m in DEPS.findall(body) for d in re.findall(r"[0-9]+", m)})
         f["depends_on"] = [{"ticket": d, "merged": kv_merged(kv, d) if kv is not None else _merged(con, d, why_db)} for d in deps]
     # the ticket's own facts: lint, named tests, the stamp on the exact hash, new files already on main
     nbs = NC + (why_bodies or "no body for ticket %s in the bodies file" % t)
@@ -264,7 +265,7 @@ def main(argv=None):
         print("usage: --ledger is required (or --kv)", file=sys.stderr)
         return 2
     tickets = a.ticket.split(",")
-    if not all(re.fullmatch(r"\d+", t) for t in tickets) or not a.ts.strip():
+    if not all(re.fullmatch(r"[0-9]+", t) for t in tickets) or not a.ts.strip():
         print("usage: --ticket takes comma separated ticket numbers", file=sys.stderr)
         return 2
     con, why_db, kv, kvl = None, None, None, None
@@ -279,14 +280,21 @@ def main(argv=None):
         if lines:
             print("\n".join(lines), file=sys.stderr)
             return 2
-    elif not os.path.isfile(a.ledger):
-        why_db = "ledger file not found"
     else:
+        fd = None
         try:
-            con = sqlite3.connect("file:%s?mode=ro" % os.path.abspath(a.ledger), uri=True)
+            fd = regfile.open_fd(a.ledger)      # opened once, never blocks; a symlink, a FIFO, a folder is refused; sqlite reads THIS file, not the path again
+            con = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
             con.execute("SELECT 1 FROM event_log LIMIT 1")
-        except sqlite3.Error as e:
+        except FileNotFoundError:
+            con, why_db = None, "ledger file not found"
+        except (sqlite3.Error, OSError) as e:
             con, why_db = None, "ledger not read (%s)" % type(e).__name__
+            if type(e) is OSError:
+                print("NOT CHECKED: ledger file not read (OSError)", file=sys.stderr)
+        finally:
+            if fd is not None:
+                os.close(fd)
     bodies, why_bodies = read_json(a.bodies, "bodies")
     board, why_board = read_json(a.board_json, "board")
     stamps, why_stamps = read_json(a.stamps, "stamps")

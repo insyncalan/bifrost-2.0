@@ -12,13 +12,13 @@ MERGIFY = "mergify[bot]"
 PIPELINE_ACTORS = (MERGIFY, "github-actions[bot]")
 QUEUE_LABEL = "queue"
 DUBAI = timezone(timedelta(hours=4))
-_ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*(\d+)", re.I)
+_ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*([0-9]+)", re.I)
 ALLOWED_AUTHOR = "insyncalan"      # row 2042: the only PR author whose PR is attributed to a ticket
 MAX_CLAIM_LINES = 10      # row 2042 ruling (c): at most this many claim lines, then one "k more" line
 REQUIRED_CHECK = "engine"        # row 2042: the only check whose result is a CI_RESULT
 _BRANCH_ROW = re.compile(r"row-([1-9][0-9]{0,6})\Z")      # row 2042: a branch named exactly row-<digits>
-_REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#(\d+)", re.I)
-_REVERT_BRANCH = re.compile(r"^revert-(\d+)")
+_REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#([0-9]+)", re.I)
+_REVERT_BRANCH = re.compile(r"^revert-([0-9]+)")
 _PASS, _FAIL = ("success",), ("failure", "timed_out", "action_required", "startup_failure")
 
 
@@ -26,7 +26,7 @@ def dubai(t):
     """GitHub stamp (text, any offset) or epoch seconds -> Dubai time with +04:00."""
     if isinstance(t, bool) or not isinstance(t, (str, int)):
         raise TypeError("time")
-    d = datetime.fromtimestamp(t, timezone.utc) if isinstance(t, int) else datetime.fromisoformat(re.sub(r"\.\d+", "", t.replace("Z", "+00:00")))
+    d = datetime.fromtimestamp(t, timezone.utc) if isinstance(t, int) else datetime.fromisoformat(re.sub(r"\.[0-9]+", "", t.replace("Z", "+00:00")))
     return d.astimezone(DUBAI).isoformat() if d.tzinfo else d.replace(tzinfo=timezone.utc).astimezone(DUBAI).isoformat()
 
 

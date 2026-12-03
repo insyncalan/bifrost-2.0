@@ -20,8 +20,11 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import exit_tick  # noqa: E402
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 NAMED = re.compile(r"tests/(test_[A-Za-z0-9_]+)\.py::(test[A-Za-z0-9_]*)\Z")
 
@@ -42,11 +45,23 @@ def git(repo, *a):
     return out
 
 
+PR_ENV_KEEP = ("PATH", "LANG", "LC_ALL", "TZ", "BIFROST_TRANSITIONS")      # row 2038: the only names of this process's env that PR code gets (same list as QA_ENV_KEEP in qa_server/qa_run.sh and ENV_KEEP of bifrost/decide.py plus PATH)
+
+
+def pr_env(src, home):
+    """The env of the child that runs PR code: the allowlisted names of src, a scratch HOME (so the box's gh login is not found) and PYTHONPATH=. ; no token, no gh config dir."""
+    env = {k: v for k, v in src.items() if k in PR_ENV_KEEP}
+    env.update(HOME=home, PYTHONPATH=".")
+    return env
+
+
 def tested(gate, repo, args):
-    """Run a unittest command in CLONE/engine through the gate -> (rc, output); 75 = the gate did not start it."""
+    """Run a unittest command in CLONE/engine through the gate -> (rc, output); 75 = the gate did not start it.
+    The gate runs in this process's env (it logs under HOME); the PR code behind it runs under `env -i` with pr_env only (row 2038)."""
     cmd = ["bash", gate, "-p", "70", "-w", os.environ.get("PRE_CI_WAIT", "600"), "--"] if gate else []
-    env = dict(os.environ, PYTHONPATH=".")
-    return run(cmd + [sys.executable, "-m", "unittest", *args], cwd=os.path.join(repo, "engine"), env=env)
+    with tempfile.TemporaryDirectory(prefix="pre_ci_home_") as home:
+        scrub = ["env", "-i"] + ["%s=%s" % kv for kv in sorted(pr_env(os.environ, home).items())]
+        return run(cmd + scrub + [sys.executable, "-m", "unittest", *args], cwd=os.path.join(repo, "engine"))
 
 
 def test_step(gate, repo, args, label):
@@ -172,7 +187,7 @@ def _main(argv):
             gate = None
         if len(argv) != 1 or not repo:
             raise ValueError("usage: python3 tools/pre_ci.py <facts.json> --repo CLONE [--gate PATH] [--no-gate]")
-        with open(argv[0], encoding="utf-8") as fh:
+        with open(exit_tick.open_regular(argv[0], os.O_RDONLY), encoding="utf-8") as fh:      # a FIFO or a symlink is refused before it can block
             facts = json.load(fh)
         if not isinstance(facts, dict) or not all(isinstance(facts.get(k), str) and SHA.match(facts[k]) for k in ("head", "base_sha")):
             raise ValueError("the facts need head and base_sha as full shas")

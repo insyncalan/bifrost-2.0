@@ -91,8 +91,8 @@ class QaRunGuards(unittest.TestCase):
         repo, base, head = self.simple(extra={"engine/xstate/package-lock.json": LOCK})
         rc, out = self.run_qa(repo, base, head)
         self.assertEqual((rc, out), (2, "QA local %s NOT_CHECKED npm_ci" % head[:8]))
-        self.assertEqual(len(self.npm_calls()), 1)
-        self.assertTrue(self.npm_calls()[0].startswith("ci "), self.npm_calls())
+        self.assertEqual(self.npm_calls(), [])
+        self.assertFalse(any(c.startswith("ci ") for c in self.npm_calls()), self.npm_calls())
 
     def test_j1b_npm_not_called_with_node_modules_or_without_lock(self):
         self.fake_npm(1)

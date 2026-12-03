@@ -25,7 +25,7 @@ import tempfile
 from collections import deque
 from pathlib import Path
 
-from . import db, kv_ledger, ledger, ready
+from . import regfile, db, kv_ledger, ledger, ready
 from .decide import EngineError
 
 BACK_EVENTS = ("PR_REVERTED", "QA_FAILED", "BUILD_STOPPED", "BODY_CHANGED")
@@ -42,7 +42,7 @@ RULES = Path(__file__).resolve().parent.parent.parent / "rules" / "transitions.j
 
 
 def load_rules(path=None):
-    return json.loads(Path(path or os.environ.get("BIFROST_TRANSITIONS") or RULES).read_text(encoding="utf-8"))
+    return json.loads(regfile.read_regular_text(str(path or os.environ.get("BIFROST_TRANSITIONS") or RULES)))
 
 
 def plan(rules, frm, to, ready_ok=False):
@@ -77,7 +77,7 @@ def plan(rules, frm, to, ready_ok=False):
 
 def _guard_line(row, key):
     """The line of rules/transitions.json where this row's `when`/`ctx` (key) is written; 0 when not found."""
-    src = Path(os.environ.get("BIFROST_TRANSITIONS") or RULES).read_text(encoding="utf-8").split("\n")
+    src = regfile.read_regular_text(str(os.environ.get("BIFROST_TRANSITIONS") or RULES)).split("\n")
     start = next((i for i, ln in enumerate(src) if ln.strip() == '"id": "%s",' % row["id"]), None)
     if start is None:
         return 0

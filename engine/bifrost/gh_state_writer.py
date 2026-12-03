@@ -1,4 +1,4 @@
-"""gh_state_writer: fills the stage 7 gate inputs (tower-ref/ledger_guard.py stage7_check) into the KV row's gh_state. The stage is NEVER touched here (the move stays KVLedger.move).
+"""gh_state_writer: fills the Merged gate (KV 7) inputs (tower-ref/ledger_guard.py stage7_check) into the KV row's gh_state. The stage is NEVER touched here (the move stays KVLedger.move).
 facts = {pr, merged_at, head_sha, merge_sha, checks: [[name, conclusion, ts], ...]}: caller-supplied (the collector MERGED event and the PR's check runs); nothing here calls GitHub.
 Not covered: the READ APPROVE on the exact head (Keeper reads / WO READ lines) lives outside the row. A fact that is absent is a NOT CHECKED note and its key stays as it was, never guessed."""
 import copy
@@ -64,7 +64,7 @@ def _bifrost_runs(runs):
     if bci[-1][1] != "success":
         return None, "'%s' is %s, not success" % (BIFROST_CHECK, bci[-1][1]), None
     out = [["Tests passed"] + list(r[1:]) if r[0] == BIFROST_CHECK else r for r in runs if r[0] in (BIFROST_CHECK, "Scan")]
-    note = None if any(r[0] == "Scan" for r in out) else "no 'Scan' run for the bifrost PR (the stage 7 gate needs it)"
+    note = None if any(r[0] == "Scan" for r in out) else "no 'Scan' run for the bifrost PR (the Merged gate (KV 7) needs it)"
     return out, "", note
 
 
@@ -121,7 +121,7 @@ def gh_state_patch(row, facts):
     elif runs is not None:
         absent = [n for n in REQUIRED_CHECKS if not any(r[0] == n for r in runs)]
         if absent:
-            runs, why = None, "no %s run, the stage 7 gate needs Tests passed and Scan" % " or ".join("'%s'" % n for n in absent)
+            runs, why = None, "no %s run, the Merged gate (KV 7) needs Tests passed and Scan" % " or ".join("'%s'" % n for n in absent)
     if runs is not None:
         g["checks"] = {"runs": runs, "source": BIFROST_CHECK, "repo": BIFROST_REPO} if bf else {"runs": runs}
     else:

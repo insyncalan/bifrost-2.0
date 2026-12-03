@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check_gh_state: READ ONLY. For the given rows (default 1518 1581 1584 1293 1702 1703 1713) prints the stage 7 gate inputs the row has in gh_state and which are missing (gh_state_writer.missing_for_stage7). No write.
+"""check_gh_state: READ ONLY. For the given rows (default 1518 1581 1584 1293 1702 1703 1713) prints the Merged gate (KV 7) inputs the row has in gh_state and which are missing (gh_state_writer.missing_for_stage7). No write.
 The READ APPROVE on the head lives outside the row and is not checked here. Run on the tower with the tower python:   ~/wo/venv/bin/python engine/live_kv/check_gh_state.py [rows...]
 Written without NATS access: the author could not run it. Not a test file."""
 import os

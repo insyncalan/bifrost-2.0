@@ -38,7 +38,7 @@ def check_event(ev, plan_repo=PLAN_REPO):
             return None, "the evidence is not text"
         if "/pull/" in ev_url:
             return None, "the evidence is a pull request, not a plan issue"
-        m = re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/(\d+)$", ev_url)
+        m = re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/([0-9]+)\Z", ev_url)
         if m is None or m.group(1) != plan_repo or m.group(2) != t:
             return None, "the evidence is not the plan issue %s of %s" % (t, plan_repo)
     if not isinstance(ev.get("actor"), str) or not ev["actor"].strip():

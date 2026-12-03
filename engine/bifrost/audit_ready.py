@@ -9,7 +9,7 @@ import os
 import sqlite3
 import sys
 
-from . import kv_ledger, kv_pickup_plan as kv_plan
+from . import kv_ledger, kv_pickup_plan as kv_plan, regfile
 
 
 def _hash(body):
@@ -22,7 +22,12 @@ def _hash(body):
 
 def find(path):
     """-> [(ticket, source, writer, ts, time_dubai, event_id, stage_now)] of every hashless ready event, oldest ticket order."""
-    con = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+    fd = regfile.open_fd(path)      # open once: a FIFO, a symlink, a folder is refused before sqlite sees it; sqlite reads THIS file, not the path again (no size cap on a ledger)
+    try:
+        con = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
+    except BaseException:
+        os.close(fd)
+        raise
     try:
         out, last_hashed = [], {}
         rows = con.execute("SELECT ticket, source, writer, ts, time_dubai, event_id, body, seq FROM event_log WHERE kind = 'READY_CHECK_PASSED' ORDER BY ticket, seq").fetchall()
@@ -37,6 +42,7 @@ def find(path):
         return out
     finally:
         con.close()
+        os.close(fd)
 
 
 KV_NC = "NOT CHECKED: the KV holds no event bodies"
@@ -97,7 +103,7 @@ def main(argv=None):
         return 2
     try:
         rows = find(a.db)
-    except sqlite3.Error as e:
+    except (sqlite3.Error, OSError, ValueError) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
     for t, src, w, ts, dub, eid, st in rows:
