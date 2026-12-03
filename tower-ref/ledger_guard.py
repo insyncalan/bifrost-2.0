@@ -49,7 +49,7 @@ def line(key, cmd, by, desc, reason, rev, now=None):
 class StageGateRefused(DirectWriteRefused): pass
 class Stage7GateRefused(StageGateRefused): pass
 KEEPER_STATE = H + "/wo/state/keeper-state.json"
-NOPLAN = ("not-planned", "not_planned", "duplicate", "superseded")
+NOPLAN = ("not-planned", "not_planned", "duplicate", "superseded", "shipped")
 SENT_LOG = H + "/wo/state/replies.jsonl"; PR_COMMITS = H + "/wo/state/pr-commits.json"
 WORX = re.compile(r"^(?:[^\n]{0,40}?\s)?READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)\b")
 MAINMERGE = re.compile(r"^Merge (?:remote-tracking )?branch '(?:origin/)?main'")
@@ -125,7 +125,7 @@ def stage7_check(old, nd, ks=None, by="?", now=None, wo=None, commits=None):
     disp = nd.get("disposition") or old.get("disposition")
     if not pr:
         if isinstance(disp, dict) and disp.get("kind") in NOPLAN and (disp.get("reason") or "").strip(): return dict(disposition=disp.get("kind"), reason=disp.get("reason"), ts=int(now or time.time()), by=by), []
-        return None, ["no PR on the row and no disposition (not-planned|duplicate|superseded with a stated reason): a row with no PR cannot be 'merged'"]
+        return None, ["no PR on the row and no disposition (not-planned|duplicate|superseded|shipped with a stated reason): a row with no PR cannot be 'merged'"]
     miss = []
     if g.get("pr") and str(g["pr"]) != str(pr): miss.append("row pr %s differs from gh_state.pr %s: PR not checked" % (pr, g["pr"]))
     elif (g.get("pr_state") or "").split(" ")[0] != "merged" or not g.get("merged_at"): miss.append("PR %s is not merged (gh_state.pr_state %r)" % (pr, g.get("pr_state")))
