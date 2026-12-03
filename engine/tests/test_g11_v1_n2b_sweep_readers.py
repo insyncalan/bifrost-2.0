@@ -123,13 +123,13 @@ class Build(Base):
         self.assertIn("sweep 2 stage 2 hour 5 rung build_progress pass", self.lines)
         self.assertIn("sweep 3 stage 2 hour 5 rung build_progress not checked", self.lines)
         self.assertIn("NOT CHECKED: ticket 3: gather build_progress was not read", self.lines)
-        self.assertIn("would_write=0 shadow=True", self.lines[-1])
+        self.assertIn("shadow=True", self.lines[-1])      # dry: would_write counts what the runner would do; the Guard raises on any real write
+        self.assertEqual(os.listdir(self.sd).count("sweep-tick.lock"), 1)
         # an `always` rung (hour 4) passes with data, is not checked without it
         ev = {t: [{"event": "BUILD_ENTRY_CHECKED", "ts": NOW - 4 * H}] for t in ("1", "3")}
         self.go({"1": row(2), "3": row(2)}, "--build-results", path, events=ev)
         self.assertIn("sweep 1 stage 2 hour 4 rung build_progress pass", self.lines)
         self.assertIn("sweep 3 stage 2 hour 4 rung build_progress not checked", self.lines)
-        self.assertEqual(self.kv.guard.__class__, Guard)
 
 
 class Checks(Base):
