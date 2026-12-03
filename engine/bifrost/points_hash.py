@@ -5,7 +5,7 @@ Not the ready_hash of the KV row (ready.five_items_hash, sha256 of the five-item
 import hashlib
 import re
 
-from .safe_line import Capped
+from .safe_line import Capped, prep, squeeze
 
 SECTION_KEYS = [
     ("points", ("numbered points", "acceptance points")),
@@ -25,9 +25,14 @@ UNESC_SPLIT = re.compile(r"(?<!\\)\|")
 SEP_ROW = re.compile(r"^\|?[\s:|-]+\|?$")
 
 
+HEADING = re.compile(r"^(#{1,6}\s*|\*\*|__)?\s*(\d+[.)]\s*)?\**_*([A-Za-z][A-Za-z /-]{1,40}?)\**_*\s*[:?]?\**\s*(?:[:(].*)?$")
+
+
 def heading_key(line):
-    s = line.strip()
-    m = re.match(r"^(#{1,6}\s*|\*\*|__)?\s*(\d+[.)]\s*)?\**_*([A-Za-z][A-Za-z /-]{1,40}?)\**_*\s*[:?]?\**\s*(?:[:(].*)?$", s)
+    s = prep(line.strip())            # whitespace runs of 9+ become one space; over 2,000 characters after that: not a heading
+    if s is None:
+        return None
+    m = HEADING.match(s)
     if not m:
         return None
     if m.group(2) and not m.group(1):
@@ -49,7 +54,7 @@ def split_sections(body):
     for ln in lines:
         k = heading_key(ln)
         if k is None:
-            m = SOURCE_LINE.match(ln)
+            m = SOURCE_LINE.match(prep(ln) or "")
             if m:
                 name = m.group(1).lower()
                 k = "source" if name.startswith("source") else "guarded" if name.startswith("guarded") else "scope"
@@ -99,7 +104,7 @@ def norm_points(text):
     if lines and heading_key(lines[0]) == "points":
         lines = lines[1:]
     for ln in lines:
-        s = ln.strip()
+        s = squeeze(ln.strip())          # the output collapses every whitespace run anyway: a long run costs the regexes below nothing
         if not s or is_table_header(s):
             continue
         m = AP_ROW.match(s)

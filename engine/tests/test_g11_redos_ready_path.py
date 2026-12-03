@@ -7,7 +7,7 @@ import unittest
 
 ENGINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ENGINE)
-from bifrost import points_hash, ready, ready_fix, ready_fixer  # noqa: E402
+from bifrost import points_hash, ready, ready_fix, ready_fixer, safe_line  # noqa: E402
 
 # literal expectations, computed once from the code of origin/main (before the cap); each line is under the cap, so the cap changes nothing
 SITE1 = [
@@ -143,7 +143,6 @@ SITE6 = [
     ('a | test:\nb', 'a | test:\nb'),
 ]
 
-CASE_NUM_OLD = r"^(\d+)[.)]\s+(.*\S)$"
 HOSTILE = ["' ' * 100000", "'a' * 100000", "'1.' + ' ' * 100000", "'\"' + '\\\\\"' * 50000"]
 # site -> python expression taking `s` (the hostile text); a text over the cap must give the value after `==`
 SNIPPETS = {
@@ -151,7 +150,7 @@ SNIPPETS = {
     2: ("ready_fixer.TEST_HEAD_LOOSE.match(s)", "None"),
     3: ("ready_fixer.PATH_TOKEN.search(s)", "None"),
     4: ("points_hash.split_sections(s)", "{}"),
-    5: ("[ready.CASE.match(s), ready_fix.NUMBERED.match(s), (getattr(live, 'CASE_NUM', None) or re.compile(CASE_NUM_OLD)).match(s)]", "[None, None, None]"),
+    5: ("[ready.CASE.match(s), ready_fix.NUMBERED.match(s), live.CASE_NUM.match(s)]", "[None, None, None]"),
     6: ("ready_fix.TEST_TAIL.sub('', s) == s", "True"),
 }
 
@@ -178,8 +177,8 @@ class RedosA1(unittest.TestCase):
     def _hostile(self, site):
         expr, want = SNIPPETS[site]
         for text in HOSTILE:
-            code = ("import re, sys\nsys.path.insert(0, %r)\nfrom bifrost import points_hash, ready, ready_fix, ready_fix_live as live, ready_fixer\n"
-                    "CASE_NUM_OLD = %r\ns = %s\nprint(repr(%s))\n" % (ENGINE, CASE_NUM_OLD, text, expr))
+            code = ("import sys\nsys.path.insert(0, %r)\nfrom bifrost import points_hash, ready, ready_fix, ready_fix_live as live, ready_fixer\n"
+                    "s = %s\nprint(repr(%s))\n" % (ENGINE, text, expr))
             try:
                 r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=5, cwd=ENGINE)
             except subprocess.TimeoutExpired:
@@ -193,11 +192,12 @@ class RedosA1(unittest.TestCase):
             self.assertEqual(vec(site, line), want, "site %d line %r" % (site, line))
 
     def _entry(self, expr):
-        """An entry path with a 100 KB line in a five-item body: returns under 5 s (the result is printed, not asserted)."""
+        """An entry path with ONE hostile line (6 kinds) in a plain body, a Five items body and a points body: all return under 5 s together."""
         code = ("import sys\nsys.path.insert(0, %r)\nfrom bifrost import points_hash, ready, ready_fixer\n"
-                "for t in (' ' * 100000, 'a' * 100000, '1.' + ' ' * 100000):\n"
-                "    b = '## Five items\\nSize: M\\nTest cases:\\n' + t + '\\n1. x | test: test_a\\n' + 'Source of truth: ' + t + '\\n'\n"
-                "    %s\nprint('done')\n" % (ENGINE, expr))
+                "for x in ('size' + ' ' * 100000 + 'x', 'guarded' + ' ' * 1990, 'a' + ' ' * 1999 + 'x' + ' ' * 1999 + ':', '#' * 100000, '|' * 100000, '`' * 100000):\n"
+                "    for pre in ('', '## Five items\\nSize: M\\nTest cases:\\n', '## Numbered points\\n'):\n"
+                "        b = pre + x + '\\n1. x | test: test_a\\n'\n"
+                "        %s\nprint('done')\n" % (ENGINE, expr))
         try:
             r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=5, cwd=ENGINE)
         except subprocess.TimeoutExpired:
@@ -259,6 +259,25 @@ class RedosA1(unittest.TestCase):
 
     def test_ap2_entry_points_hash_long_line_returns_fast(self):
         self._entry("points_hash.points_hash(b)")
+
+    def test_ap2_entry_split_sections_and_heading_key_long_line_returns_fast(self):
+        self._entry("points_hash.split_sections(b); points_hash.heading_key(x); points_hash.norm_points(b)")
+
+    def test_ap2_source_line_1990_spaces_and_collapsed_line_behaviour(self):
+        self.assertEqual(sorted(points_hash.split_sections("guarded" + " " * 1990 + ":\nx")), ["guarded"])
+        self.assertEqual(list(points_hash.split_sections("Source of truth" + " " * 50 + ":x")), ["source"])
+        self.assertEqual(points_hash.heading_key("## Words" + " " * 5000), "words")       # a run of 9+ is one space: the result of the collapsed line
+        self.assertEqual(points_hash.heading_key("## Numbered   points"), None)            # a run of 8 or fewer is untouched
+        self.assertEqual(points_hash.heading_key("## Numbered points"), "points")
+        self.assertIsNone(points_hash.heading_key("a" * 2001))
+
+    def test_ap3_capped_proxies_over_cap_are_no_match(self):
+        rx = safe_line.Capped(r"a")
+        ok, over = "a" * 5, "a" * 2001
+        self.assertEqual((len(rx.findall(ok)), len(list(rx.finditer(ok))), rx.split(ok), rx.sub("b", ok), rx.subn("b", ok)), (5, 5, ["", "", "", "", "", ""], "b" * 5, ("b" * 5, 5)))
+        self.assertEqual((rx.match(over), rx.search(over), rx.fullmatch(over), rx.findall(over), list(rx.finditer(over)), rx.split(over), rx.sub("b", over), rx.subn("b", over)),
+                         (None, None, None, [], [], [over], over, (over, 0)))
+        self.assertEqual(safe_line.squeeze("a" + " " * 9 + "b" + " " * 8 + "c"), "a b" + " " * 8 + "c")
 
     def test_ap3_entry_ready_lint_long_line_returns_fast(self):
         self._entry("ready.ready_lint(b)")
