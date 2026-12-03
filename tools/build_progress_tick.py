@@ -38,7 +38,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 import exit_tick  # noqa: E402  (the one copy of open_regular, safe_line and _load)
 from exit_tick import safe_line  # noqa: E402
-from bifrost import build_progress, db, kv_ledger, red_marker  # noqa: E402
+from bifrost import db, kv_ledger, red_marker, sweep_readers  # noqa: E402
 
 WRITER = None          # no writer is named: --apply writes nothing
 STAGE = 2
@@ -67,20 +67,8 @@ def stage_2(rows):
 
 
 def decide(ent):
-    """PURE. one results entry -> the build_progress.step result. Raises ValueError (the caller says NOT CHECKED)."""
-    if not isinstance(ent, dict):
-        raise ValueError("no entry in the results file")
-    hist = ent.get("history")
-    if not isinstance(hist, list) or not all(isinstance(x, int) and not isinstance(x, bool) for x in hist):
-        raise ValueError("history is not a list of counts")
-    named = ent.get("named")
-    if isinstance(named, list) and not all(isinstance(x, str) for x in named):
-        raise ValueError("the entry's named list must hold text only")
-    count = build_progress.passing(named, ent.get("results"))
-    got = build_progress.step(ent.get("hour"), hist, count, len(set(named)) if count is not None else None)
-    if got["action"] == "not checked":
-        raise ValueError("the named-test results were not read")
-    return got
+    """PURE. one results entry -> the build_progress.step result. Raises ValueError (the caller says NOT CHECKED). The judging is sweep_readers.build_progress_of (shared with the sweep)."""
+    return sweep_readers.build_progress_of(ent)
 
 
 def judge(ent):
