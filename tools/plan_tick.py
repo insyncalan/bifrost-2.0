@@ -8,7 +8,7 @@ With --apply, per row ONE guard.write(cmd="plan_tick", mode="update", last=the r
   (1) DIR/plan-tick.stop present: one line, run log mode 'stopped', exit 0, nothing run;
   (2) the run log DIR/plan-tick-runs.jsonl must end with 3 clean dry runs (mode dry, rc 0) of THIS plan file (a summary ends with " plan=<sha256 of the file>"; no tag = legacy line, counts), else `REFUSED: --apply needs 3 clean dry runs in a row`, exit 2;
   (3) non-blocking lock DIR/plan-tick.lock (held: one line, exit 0).
-A failed run (REFUSED plan file, KV not opened) logs rc 2 and breaks the streak. Last printed line:
+A failed run (REFUSED plan file, KV not opened) logs rc 2 and breaks the streak; so does the 'started' line --apply logs before its first write (no line, no write). Last printed line:
     plan-tick <ts Dubai> mode=<dry|apply> rows=<n> planned=<n> written=<n> not_checked=<n>
 Exit 0 = clean, stopped or lock held; 2 = REFUSED or anything NOT CHECKED, never "no change"."""
 import argparse
@@ -38,7 +38,7 @@ MAX_LIST = 1000
 SUMMARY_MAX = 500
 HINT_KEYS = ("depends_on", "files_likely")
 TICKET = re.compile(r"[0-9]+")
-PLAN_TAG = re.compile(r" plan=([0-9a-f]{64})$")
+PLAN_TAG = re.compile(r" plan=([0-9a-f]{64})\Z")
 
 
 def open_regular(path, flags):
@@ -99,7 +99,6 @@ class Refuse(Exception):
 
 
 def read_plan(path):
-    """-> the plan file bytes; Refuse (one line) when it cannot be read"""
     fd = open_regular(path, os.O_RDONLY)
     if fd is None:
         raise Refuse("REFUSED: plan file %s is not a readable regular file" % os.path.basename(path))
@@ -135,7 +134,6 @@ def parse_plan(data):
 
 
 def check_hint(ticket, h):
-    """-> (depends_on, files_likely, None) or (None, None, why)"""
     if not isinstance(h, dict):
         return None, None, "plan entry is not an object"
     if any(x not in h for x in HINT_KEYS):
@@ -154,7 +152,6 @@ def check_hint(ticket, h):
 
 
 def stage_of(row):
-    """-> int stage 0..8, or None"""
     s = row.get("stage")
     return s if type(s) is int and 0 <= s <= 8 else None
 
@@ -168,7 +165,6 @@ def ticket_key(t):
 
 
 def norm_path(x):
-    """one spelling per path: no leading ./, no //, no trailing /"""
     return ("/" if x.startswith("/") else "") + "/".join(y for y in x.split("/") if y not in ("", ".")) or "."
 
 
@@ -291,7 +287,6 @@ def run(a, ledger, ts, now, out, ctx):
 
 
 def main(argv=None, ledger=None, now=None, out=print):
-    """a crash that is not a named case is NOT CHECKED, exit 2: never a traceback"""
     ctx = {}
     raw, out = out, (lambda x: raw(exit_tick.safe_line(x)))
     try:
@@ -333,16 +328,16 @@ def _main(argv, ledger, now, out, ctx):
         log_run(log_p, out, ts, mode, 2, msg, sha)
         return 2
 
-    def gate():      # -> an exit code, or None to go on; run again under the lock
+    def gate(sha):      # -> an exit code, or None to go on; run again under the lock, with the sha of the bytes in hand
         if os.path.lexists(stop):
             line = "plan-tick stopped: %s is present, nothing run" % stop
             out(line)
             return 0 if log_run(log_p, out, ts, "stopped", 0, "plan-tick " + line) else 2
-        if a.apply and not clean_dry_runs(log_p, plan_sha(a.plan)):
+        if a.apply and not clean_dry_runs(log_p, sha):
             out("REFUSED: --apply needs 3 clean dry runs in a row")
             return 2
         return None
-    if (r := gate()) is not None:
+    if (r := gate(plan_sha(a.plan) if a.apply else None)) is not None:
         return r
     lock_fd = None
     if a.apply:
@@ -358,13 +353,17 @@ def _main(argv, ledger, now, out, ctx):
             return 0
     opened = None
     try:
-        if a.apply:
-            if (r := gate()) is not None:      # the stop file and the streak may have changed before the lock was ours
-                return r
-        sha = None
-        try:
+        sha, err = None, None
+        try:      # the plan file is read ONCE, after the lock: the gate, the parse and the log line use these bytes
             data = read_plan(a.plan)
             sha = ctx["sha"] = hashlib.sha256(data).hexdigest()
+        except Refuse as e:
+            err = e
+        if a.apply and (r := gate(sha)) is not None:      # the stop file and the streak may have changed before the lock was ours
+            return r
+        try:
+            if err:
+                raise err
             a.obj = parse_plan(data)      # a refused plan file stops here, before the KV is opened
         except Refuse as e:
             return refuse(str(e), sha)
@@ -373,6 +372,8 @@ def _main(argv, ledger, now, out, ctx):
                 ledger = opened = kv_ledger.open_live(CMD)
             except kv_ledger.NotChecked as e:
                 return refuse(str(e), sha)
+        if a.apply and not log_run(log_p, out, ts, mode, 2, "plan-tick %s mode=apply started" % ts, sha):      # a lost final line must still break the streak
+            return 2
         try:
             rc, line = run(a, ledger, ts, now, out, ctx)
         except kv_ledger.NotChecked as e:
