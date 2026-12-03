@@ -27,7 +27,7 @@ else
   HEAD=$(git -C "$DIR" rev-parse "$HEAD") && BASE=$(git -C "$DIR" rev-parse "$BASE") || { echo "QA local NOT_CHECKED bad sha"; exit 2; }
   REF=local
 fi
-H8=${HEAD:0:8}; mkdir -p "$FACTS"; OUT=$FACTS/$REF-$H8; rm -rf "$OUT"; mkdir -p "$OUT"      # row 2052: every run starts with an empty output folder
+H8=${HEAD:0:8}; mkdir -p "$FACTS"; OUT=$FACTS/$REF-$H8; rm -rf -- "$OUT"; if [ -e "$OUT" ] || [ -L "$OUT" ]; then echo "REFUSED: output folder $OUT could not be emptied"; exit 2; fi; mkdir -p "$OUT"      # row 2052: every run starts with an empty output folder
 # Row 2038 (BIF-01): PR code never runs with this script's env or the box's gh login. PR_ENV = env -i + the names of QA_ENV_KEEP (the same list as PR_ENV_KEEP in tools/pre_ci.py) + a scratch HOME (no ~/.config/gh); no token name is kept.
 # The gh reads of this script (clone, checkout, Actions API) run in its own env, outside every PR code step, and nothing they return is passed into one. The load gate runs in the script's env; the PR code behind it runs under PR_ENV.
 QA_ENV_KEEP="PATH LANG LC_ALL TZ BIFROST_TRANSITIONS"
