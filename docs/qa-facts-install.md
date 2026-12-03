@@ -15,7 +15,7 @@
 
 ## What it writes
 
-Per ticket `{start, named, order, apply}`. `order` and `apply` hold the lines `test_honesty`, `ci` and `server` made from the run folder (run_id and finished_at from the mtime of `verdict.txt`). `reads` is made by `qa_tick --gh-facts` (qa_feed). Two traps are handled: the ref in `verdict.txt` is the PR number, not the row number; `ci_runs.json` has no `head_sha`, so the head of the folder is added. A folder that is missing, unreadable, or for another PR or head is NOT CHECKED: no entry, never a pass.
+Per ticket `{start, named, order, apply}`. `order` and `apply` hold the lines `test_honesty`, `ci` and `server` made from the run folder (run_id and finished_at from the mtime of `verdict.txt`). The `server` line follows the first word of `verdict.txt`: `QA_FAILED` with any cause words is a failing line (the cause words travel as `evidence`), `NOT_CHECKED` is a not-checked line and also makes `test_honesty` not checked, `PASS` is a pass; any other word is NOT CHECKED, no entry. A failed or not-checked run therefore never reaches QA_PASSED. `reads` is made by `qa_tick --gh-facts` (qa_feed). Two traps are handled: the ref in `verdict.txt` is the PR number, not the row number; `ci_runs.json` has no `head_sha`, so the head of the folder is added. A folder that is missing, unreadable, or for another PR or head is NOT CHECKED: no entry, never a pass.
 
 scope: there is no producer in this repo (N17 is the scope producer). No `scope` line is made, so a ticket can come out QA_FAILED but QA_PASSED stays owed until that producer exists.
 
