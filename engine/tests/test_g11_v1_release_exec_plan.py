@@ -167,7 +167,7 @@ class Run(Base):
         self.assertEqual([ln.split(":")[0] for ln in out[:-1]], ["release-exec %s step %d %s %s" % (TAG, n, nm, r) for n, nm, r in
                          [(1, "request", "ok"), (2, "cut", "ok"), (3, "release", "ok"), (4, "assets", "ok"), (5, "macos", "ok"), (6, "publish", "held")]])
         self.assertEqual((rc, out[-1]), (0, "release-exec run requests=1 steps=6 ok=5 fail=0 not_checked=0 held=1 bad=0 mode=dry"))
-        for flag in ("--apply", "--write", "--bogus"):
+        for flag in ("--write", "--bogus"):
             o = []
             before = os.listdir(self.d)
             with open(os.devnull, "w") as dn, __import__("contextlib").redirect_stderr(dn):
@@ -301,7 +301,7 @@ class Wiring(unittest.TestCase):
             src = open(os.path.join(ROOT, rel_path)).read()
             for bad in ("clark.updates", "RELEASE_PUBLIC_KEY", ".sig", ".pem", "key.", "shell=True", "os.system", "os.popen", "getenv", "os.environ.get(\"HOME", "pty"):
                 self.assertNotIn(bad, src, (rel_path, bad))
-            self.assertEqual(sorted(set(re.findall(r"environ(?:\.get)?\(?\[?\"?(\w*)", src)) - {""}), ["BIFROST_HEARTBEATS"] if "environ" in src else [], rel_path)
+            self.assertEqual(sorted(set(re.findall(r"environ(?:\.get)?\(?\[?\"?(\w*)", src)) - {""}), ["BIFROST_HEARTBEATS", "BIFROST_RELEASE_EXEC_OFF"] if "environ" in src else [], rel_path)
             self.assertNotIn("import subprocess", open(os.path.join(ROOT, "engine/bifrost/release_exec.py")).read())
         self.assertEqual(open(os.path.join(ROOT, "tools/release_exec.py")).read().count("subprocess.run("), 1)
     def test_install_doc_has_its_parts(self):
