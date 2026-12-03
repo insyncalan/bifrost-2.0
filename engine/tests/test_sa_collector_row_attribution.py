@@ -86,6 +86,32 @@ class RowAttribution(unittest.TestCase):
         c.ingest(ready(12, H2, "row-2042"))
         self.assertEqual([e["ticket"] for e in c.ingest(merged(12, H2, "row-2042"))], [None])
 
+    def test_ap9_only_plain_positive_numbers_count_no_unicode_digits_no_leading_zero_no_giant_number(self):
+        for br in ("row-\u0663\u0664", "row-\uff15", "row-007", "row-0", "row-" + "9" * 5000):
+            with self.subTest(branch=br[:20]):
+                self.assertEqual([e["ticket"] for e in one(ready(11, H1, br))], [None])
+        self.assertEqual([e["ticket"] for e in one(ready(11, H1, "feature-x", body="Closes %s#\u0667" % PLAN))], [None])
+        self.assertEqual([e["ticket"] for e in one(ready(11, H1, "feature-x", body="Closes %s#7x" % PLAN))], [None])
+
+    def test_ap10_a_pr_keeps_its_first_mapping_when_its_body_or_branch_changes(self):
+        c = Collector(plan_repo=PLAN)
+        c.ingest(ready(11, H1, "feature-x", body="Closes %s#5" % PLAN))
+        c.ingest(ready(11, H1, "feature-x", body="Closes %s#6" % PLAN))
+        c.ingest(ready(12, H2, "row-5"))
+        self.assertEqual(c.pr_row, {11: "5"})
+        self.assertEqual(c.not_checked, ["NOT CHECKED: PR 12 claims ticket 5 already mapped to PR 11"])
+
+    def test_ap11_a_push_attributes_only_an_exact_row_branch(self):
+        def push(ref):
+            return {"event": "push", "payload": {"ref": ref, "before": H1, "after": H2, "sender": {"login": "builder"}, "repository": {"pushed_at": "2026-11-28T09:00:00Z"}}}
+        got = {r: [e["ticket"] for e in one(push(r))] for r in ("refs/heads/row-7", "refs/heads/mallory/row-99-x", "refs/heads/foo-row-7", "refs/heads/row-7-x")}
+        self.assertEqual(got, {"refs/heads/row-7": ["7"], "refs/heads/mallory/row-99-x": [None], "refs/heads/foo-row-7": [None], "refs/heads/row-7-x": [None]})
+
+    def test_ap12_a_check_that_is_not_the_required_one_is_listed_as_dropped_not_silent(self):
+        c = Collector(plan_repo=PLAN)
+        self.assertEqual(c.ingest(check("Lint", 11, H1)), [])
+        self.assertEqual(c.dropped, [("check_run", "Lint")])
+
 
 if __name__ == "__main__":
     unittest.main()

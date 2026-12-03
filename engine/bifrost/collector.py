@@ -15,7 +15,7 @@ DUBAI = timezone(timedelta(hours=4))
 _ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*(\d+)", re.I)
 ALLOWED_AUTHOR = "insyncalan"      # row 2042: the only PR author whose PR is attributed to a ticket
 REQUIRED_CHECK = "engine"        # row 2042: the only check whose result is a CI_RESULT
-_BRANCH_ROW = re.compile(r"row-(\d+)\Z")      # row 2042: a branch named exactly row-<digits>
+_BRANCH_ROW = re.compile(r"row-([1-9][0-9]{0,6})\Z")      # row 2042: a branch named exactly row-<digits>
 _REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#(\d+)", re.I)
 _REVERT_BRANCH = re.compile(r"^revert-(\d+)")
 _PASS, _FAIL = ("success",), ("failure", "timed_out", "action_required", "startup_failure")
@@ -40,7 +40,7 @@ def link_of(plan_repo, text):
     """The plan issue number a text links to ("org/plan#42" or "github.com/org/plan/issues/42"), else None. A bare #N is a PR, another repo is not the plan: never taken."""
     if not plan_repo or not text:
         return None
-    m = re.search(r"(?<![\w./-])(?:https?://github\.com/)?%s(?:#|/issues/)(\d+)\b" % re.escape(plan_repo), text)
+    m = re.search(r"(?<![\w./-])(?:https?://github\.com/)?%s(?:#|/issues/)([1-9][0-9]{0,6})(?![0-9A-Za-z_])" % re.escape(plan_repo), text)
     return m.group(1) if m else None
 
 
@@ -106,7 +106,9 @@ class Collector:
         own = self._claim(pr, branch, rev)      # row 2042: only a branch exactly row-<digits> or a plan issue link, only for the allowed author; the title and a "Row N" in the body attribute nothing (no PR payload has a ticket field: ticket 1795 Q1)
         if not rev and own:
             first = next((k for k, v in self.pr_row.items() if v == own and k != n), None)
-            if first is not None:      # the ticket is already mapped to another PR: that mapping stays, this PR gets none
+            if n in self.pr_row:      # this PR is already mapped: a changed branch or an edited body never moves it (the first mapping is kept)
+                own = self.pr_row[n]
+            elif first is not None:      # the ticket is already mapped to another PR: that mapping stays, this PR gets none
                 line = "NOT CHECKED: PR %d claims ticket %s already mapped to PR %d" % (n, own, first)
                 if line not in self.not_checked:
                     self.not_checked.append(line)
@@ -151,7 +153,8 @@ class Collector:
             return []
         run, head, prs = need(c["id"], int), need(c["head_sha"], str), c.get("pull_requests") or []
         if c.get("name") != REQUIRED_CHECK and not (p["sender"]["login"] == MERGIFY and "queue" in str(c.get("name")).lower() and c.get("conclusion") in _FAIL):
-            return []      # row 2042: a CI_RESULT only from the required check; Mergify's red queue check is still a MERGE_FAILED
+            self.dropped.append(("check_run", c.get("name")))      # row 2042: a CI_RESULT only from the required check; Mergify's red queue check is still a MERGE_FAILED; the rest is listed as dropped, never silent
+            return []
         res = "pass" if c["conclusion"] in _PASS else "fail" if c["conclusion"] in _FAIL else "not checked"
         if res == "fail" and p["sender"]["login"] == MERGIFY and "queue" in c["name"].lower():      # Mergify's own queue check red: the merge failed (NOT CHECKED: the real check name)
             return [self._ev("mergefail:%d" % run, "MERGE_FAILED", MERGIFY, c["completed_at"], ticket=self.pr_row.get(pr["number"]), head=head, result="fail",
@@ -169,7 +172,7 @@ class Collector:
             return [self._ev("tag:%s:%s" % (ref[10:], after), "TAG_CREATED", actor, when, head=after, evidence=ref[10:], outside=actor not in PIPELINE_ACTORS)]
         if ref.startswith("refs/heads/") and ref != "refs/heads/main":
             forced = p.get("forced") is True      # a force-push is a hand act
-            return [self._ev("push:%s:%s" % (ref, after), "HEAD_CHANGED", actor, when, ticket=row_of(ref[11:]), head=after, evidence=after, outside=forced,
+            return [self._ev("push:%s:%s" % (ref, after), "HEAD_CHANGED", actor, when, ticket=(_BRANCH_ROW.match(ref[11:]) or [None, None])[1], head=after, evidence=after, outside=forced,
                              previous_head=p.get("before"), forced=forced)]
         return []
 
