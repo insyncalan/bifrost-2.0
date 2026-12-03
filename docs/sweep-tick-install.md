@@ -11,7 +11,7 @@
    `sweep tick visits=N waiting=N pass=N fail=N not_checked=N would_write=N shadow=True`
 5. A gather or verify that raises is listed `NOT CHECKED: ticket T: ... raised ...`; that ticket is skipped, the next is still swept.
 
-**Stage clocks come from `--events FILE`.** The KV row has no event log, so the caller makes a json list of `{"ticket": "<n>", "event": "<NAME>", "ts": <whole seconds>}` (the events of the stage clocks in `sweep.json`: for example `BUILD_ENTRY_CHECKED` for stage 2). The file is read only, at most 8 MB. With it, a ticket with a clock event for its stage has an hour and meets its rung. Without `--events`, or when the file is missing, too big, too deeply nested, not a json list, or has bad entries (each is listed `NOT CHECKED: --events ...`, exit 2), the tickets with no clock event are `no stage clock start`, NOT CHECKED. Stage 0 counts from the row field `entered` (a whole number of 0 or more) when a tool has written it; no tool does today, so stage 0 is NOT CHECKED. With no gather or verify passed, the tool reads the KV rows only (no GitHub): `intake_check` (flags and not-checked facts of the ticket; with no bodies or board file it is never clean, so NOT CHECKED) and `branch_exists` (true when the row holds a PR number in `pr`, `gh_state.pr` or `live_gates.pr`, each a whole number above 0; none = not read; two different numbers = not read; a malformed value (a string, a bool, 0, a negative or a fraction) is a conflict, not ignored: not read). Every other gather (`build_progress`, `checks`, `merge_queue`, `cut`) and verify returns "not read" (each reader is its own row), so that ticket is NOT CHECKED, never a pass. The `sweep gather T <name> ...` lines print only with `--verbose`; without it the shadow output lists the rest (the first 50 lines of each kind, then a count and the reasons).
+**Stage clocks come from `--events FILE`.** The KV row has no event log, so `tools/sweep_events.py` (row 1996, see "The events file" below) or the caller makes a json list of `{"ticket": "<n>", "event": "<NAME>", "ts": <whole seconds>}` (the events of the stage clocks in `sweep.json`: for example `BUILD_ENTRY_CHECKED` for stage 2). The file is read only, at most 8 MB. With it, a ticket with a clock event for its stage has an hour and meets its rung. Without `--events`, or when the file is missing, too big, too deeply nested, not a json list, or has bad entries (each is listed `NOT CHECKED: --events ...`, exit 2), the tickets with no clock event are `no stage clock start`, NOT CHECKED. Stage 0 counts from the row field `entered` (a whole number of 0 or more) when a tool has written it; no tool does today, so stage 0 is NOT CHECKED. With no gather or verify passed, the tool reads the KV rows only (no GitHub): `intake_check` (flags and not-checked facts of the ticket; with no bodies or board file it is never clean, so NOT CHECKED) and `branch_exists` (true when the row holds a PR number in `pr`, `gh_state.pr` or `live_gates.pr`, each a whole number above 0; none = not read; two different numbers = not read; a malformed value (a string, a bool, 0, a negative or a fraction) is a conflict, not ignored: not read). Every other gather (`build_progress`, `checks`, `merge_queue`, `cut`) and verify returns "not read" (each reader is its own row), so that ticket is NOT CHECKED, never a pass. The `sweep gather T <name> ...` lines print only with `--verbose`; without it the shadow output lists the rest (the first 50 lines of each kind, then a count and the reasons).
 
 Even a dry run creates `sweep-tick.lock` in the state dir (a local file made by flock). A state dir the run cannot write is `NOT CHECKED: cannot take the lock ...`, exit 2.
 
@@ -22,7 +22,7 @@ Even a dry run creates `sweep-tick.lock` in the state dir (a local file made by 
 | `sweep-tick.lock` | the run's own lock |
 | `sweep-tick.cron.lock` | the lock `flock` takes in the cron line |
 | `sweep-tick.off` | the kill switch: when it exists the run is dry even with `--apply` |
-| `sweep-events.json` | (read only) the stage clock events, `--events FILE`; made by the caller, never by this tool |
+| `sweep-events.json` | (read only) the stage clock events, `--events FILE`; made hourly by `tools/sweep_events.py --write`, never by this tool |
 | `sweep-state.json` | (live only, any path given by `--state`) the keys already written, `ticket:hour:kind:value` |
 | `logs/` | the cron line writes `logs/sweep-tick.out`; the tool never creates it |
 
@@ -53,6 +53,13 @@ The line carries `--events` (default `STATE/sweep-events.json`, made by whoever 
 - The stage 5 hour 0 rung (`done_check_passes`) stays NOT CHECKED (the tower done check is not in this repo).
 - With `--verbose`: `sweep gather T merge_queue stage=S pr=N queue: not read` and `sweep gather T cut tag=TAG in_tag=yes|no`. The cron line carries `--cut` and `--repo` only when you give them.
 
+## The events file (`tools/sweep_events.py`)
+
+    python3 tools/sweep_events.py --out STATE/sweep-events.json [--write]
+    python3 tools/sweep_events.py --print-cron --state-dir STATE [--python PATH] [--checkout DIR] [--logs-dir DIR]
+
+It reads the KV rows and the engine stage event log (the stream `ENGINE_EVENTS`) and makes the list `sweep_tick` reads: one `{ticket, event, ts}` per ticket at stage 1 to 5, `event` the first name of the stage's `clocks` in `engine/rules/sweep.json`, `ts` the move into the engine stage (a move inside a stage, such as KV 3 to 4 to 5, does not restart it; events of the actor `stage-renumber` are never a clock). The stage 4R clock is `merge_failed_seen.at` of the row (iso text with an offset); a row moved with a `rework_job` has none and is NOT CHECKED. A clock it cannot read is `NOT CHECKED: ticket T: ...` and no entry, never a guessed time. Stage 0 counts from `entered`, which no tool writes: NOT CHECKED. It is read only; dry is the default, `--write` replaces the file whole (temp file, `os.replace`, mode 0600); an `--out` that is a link, folder, FIFO or device is REFUSED. An unreadable log or KV is one NOT CHECKED line, exit 2, and the old file is kept. `--print-cron` prints the `mkdir -p` comment and `12 * * * * timeout -k 10 300 flock -n STATE/sweep-events.cron.lock python3 CHECKOUT/tools/sweep_events.py --out STATE/sweep-events.json --write >> LOGS/sweep-events.out 2>&1` (minute 12, before the sweep at 17); it installs nothing. The heartbeat job is `sweep_events` (3600 s). NOT CHECKED here: whether the stream `ENGINE_EVENTS` exists on the tower and `ledger_guard` publishes to it (without it every ticket is NOT CHECKED and the sweep stays as it is today), the tower python with nats-py, how many rows have no event, the crontab.
+
 ## Shadow phase
 
 Install the line above, with no `--apply`. While no gather reader exists, exit 2 is the EXPECTED shadow result for any ticket that meets a rung (and for a ticket with no clock event). Read `sweep-tick.out` for 3 runs in a row that match that: no traceback, no NOT CHECKED line the code could have read, and the `would_write` items (none today) match what a person expects at that hour. Shadow is the whole of release 1: a person rules the switch to live.
@@ -77,7 +84,7 @@ Every write goes through `guard.write` of the one opened ledger, once per key. T
 
 ## NOT CHECKED
 
-The live KV, the tower crontab and timezone, a tower sweep already doing the job, who makes the events file and what feeds it, the row field that holds the stage 0 entry time (`entered` is assumed and nothing writes it), and every gather and verify reader.
+The live KV, the tower crontab and timezone, a tower sweep already doing the job, whether the events file maker (`tools/sweep_events.py`) has its stream and is installed, the row field that holds the stage 0 entry time (`entered` is assumed and nothing writes it), and every gather and verify reader.
 
 ## Flag messages
 
