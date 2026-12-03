@@ -32,13 +32,21 @@ def d(mode=0o040755, uid=ME):
     return FakeSt(mode, uid)
 
 
+ROOT = os.path.dirname(os.path.dirname(HERE))
+
+
 class FakeStat(unittest.TestCase):
+    __test__ = True
+    FIX = live.FIX
+    PATCH = live.PATCH
+    TAG = "lg_f2f3"
+
     @classmethod
     def setUpClass(c):
         c.dir = tempfile.mkdtemp()
-        shutil.copy(live.FIX, os.path.join(c.dir, "ledger_guard.py"))
-        subprocess.run(["patch", "-s", "-p1"], cwd=c.dir, stdin=open(live.PATCH), check=True)
-        c.g = live.load(c.dir, "lg_f2f3")
+        shutil.copy(c.FIX, os.path.join(c.dir, "ledger_guard.py"))
+        subprocess.run(["patch", "-s", "-p1"], cwd=c.dir, stdin=open(c.PATCH), check=True)
+        c.g = live.load(c.dir, c.TAG)
 
     @classmethod
     def tearDownClass(c):
@@ -82,6 +90,13 @@ class FakeStat(unittest.TestCase):
 
     def test_f2_ancestor_owned_by_other_uid_refused(self):
         self.assertFalse(self.run_with(self.table(a=d(uid=OTHER)))[0])
+
+
+class FakeStatNonLive(FakeStat):
+    """The same 8 cases on the non-live patch and its own 01-12 base fixture."""
+    FIX = os.path.join(ROOT, "tower-patch", "fixtures", "ledger_guard.live-01-12.py")
+    PATCH = os.path.join(ROOT, "tower-patch", "ledger_guard_2041_authority.patch")
+    TAG = "lg_f2f3_nonlive"
 
 
 if __name__ == "__main__":
