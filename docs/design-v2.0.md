@@ -332,7 +332,7 @@ Alan's ruling 1 (03-12 ~15:36, as written in row 2057): "KV is the launch design
 The switch from the old state files to the event log is the feed mode in the one mode file `stage_events.mode` (`engine/bifrost/stage_events.py:304-307`: only the exact words `file` and `log` change it; anything else is `dual`, old files and log both written and compared).
 1. **Compare file cut_ready:** mode `log` is honoured only when the compare file says `cut_ready` is True; otherwise the feed stays in `dual` and says why, the cut is not waived (`stage_events.py:247-254`, `mode_gate`).
 2. **0 diffs:** the compare result counts differences per day (`stage_events.py:318`); the switch needs 0.
-3. **2 days of dual run:** Alan's ruling 4 as written in row 2057 (the audit file itself was not read for this section). Not checked against the code: the code rule now reads at least 7 days of dual write including 3 days at 0 differences (ruling 01-12; `stage_events.py:210`, defaults `days=3, window=7`). Until the code is changed to match, the code is the stricter gate and nothing cuts on 2 days alone. Jarvis rules which number stands.
+3. **2 days of dual run:** the doc keeps Alan's rule (ruling 4 as written in row 2057; the audit file itself was not read for this section): 2 days of dual run with 0 diffs, then the owner switch by Alan. The code currently uses `days=3, window=7` (`stage_events.py:210`); a code row to change it to 2 is owed (Romanoff files it).
 
 ## Rollback: how to go back (4 ways: backups, stage_renumber --back, stage_events.mode, old state files kept 14 days)
 
