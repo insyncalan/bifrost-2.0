@@ -5,21 +5,18 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from bifrost import release_exec as rx  # noqa: E402
 import release_exec  # noqa: E402
-
 TAG, TAG2 = "v1.2.3", "v1.2.4"
 SHA = "a" * 40
 CUT = {"tag": TAG, "ubuntu": "pass", "macos": "pass", "published": False, "actor": "x", "when": "t"}
 REFUSE = "REFUSED: no publish op exists; the release owner publishes by hand"
 NOT_FOUND = (1, "No published release named v1.2.3 was found. Check the tag.")
 DONE = {"status": "done", "detail": {"id": 77}}
-
 
 class Reader:
     def __init__(self, rows=()):
