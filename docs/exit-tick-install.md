@@ -15,7 +15,7 @@ A failed check gives the builder ONE job of kind `exit_check_failed`. A fail wit
 
 ## The writer and the dry default
 
-The writer is named: `tools/exit_tick.py --db LEDGER` (row 1968). `ledger_writer` writes the BUILD_EXIT_CHECKED event through `ledger.submit` and the builder job through `outbox_job_writer` (ONE ledger outbox row per ticket and head, nothing sent, never wo.py). A run that names it prints `exit_tick writer=ledger-event+outbox-job` before the summary.
+The writer is named: `tools/exit_tick.py --runlog FEED_RUN_LOG --db LEDGER` (row 1968; `--db` alone is a usage error, exit 2, and `--apply` also needs `--done`). `ledger_writer` writes the BUILD_EXIT_CHECKED event through `ledger.submit` and the builder job through `outbox_job_writer` (ONE ledger outbox row per ticket and head, nothing sent, never wo.py). An `--apply` run that names it (`--runlog FEED_RUN_LOG --db LEDGER`, plus `--done`) prints `exit_tick writer=ledger-event+outbox-job` before the summary; a dry run prints only the summary line.
 
 Dry is still the default. With no writer named (no `--db`, none injected) `--apply` writes nothing and exits 2 with
 `REFUSED: --apply writes nothing yet: no BUILD_EXIT_CHECKED writer is named`.

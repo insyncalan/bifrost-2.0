@@ -62,7 +62,10 @@ class Doc(unittest.TestCase):
 
     def test_doc_names_the_writer_and_the_wrapper_limit(self):
         self.assertTrue(tool_has_writer(self.tool))
-        self.assertIn("`tools/exit_tick.py --db LEDGER`", self.doc)
+        self.assertIn("`tools/exit_tick.py --runlog FEED_RUN_LOG --db LEDGER`", self.doc)
+        self.assertNotIn("`tools/exit_tick.py --db LEDGER`", self.doc)      # --db alone is a usage error
+        self.assertIn("An `--apply` run that names it", self.doc)      # the writer line prints only with --apply
+        self.assertIn("a dry run prints only the summary line", self.doc)
         self.assertIn("ledger_writer", self.doc)
         self.assertIn("1968", self.doc)
         self.assertRegex(self.doc, r"(?i)wrapper[^\n]*?passes no `--db`")
