@@ -3,6 +3,7 @@ The literal hashes and section lists below were computed once from that old code
 import os
 import random
 import re
+import signal
 import subprocess
 import sys
 import unittest
@@ -27,6 +28,13 @@ PINS = [  # (name, the line, points_hash of BODY % line, sections)
     ("guarded line over 2,000 chars", "guarded" + " " * 3000 + ":", "bb17033d0d930ede57bb2eaa5a420a54a8ad8b8b", ["guarded", "points", "words"]),
     ("scope line over 2,000 chars", "**Scope in**" + " " * 2500 + ":", "bb17033d0d930ede57bb2eaa5a420a54a8ad8b8b", ["points", "scope", "words"]),
 ]
+LONG_KINDS = [  # the line of a given length, and the sections the code before the cap found
+    ("heading with a trailing run", lambda L: "## Words" + " " * (L - 8), ["points", "words"]), ("heading then x", lambda L: "## Definition of done" + "x" * (L - 21), ["points", "words"]),
+    ("Source line", lambda L: "Source of truth: " + "x" * (L - 17), ["points", "source", "words"]), ("guarded line", lambda L: "guarded by " + "x" * (L - 12) + ":", ["guarded", "points", "words"]),
+    ("scope out line", lambda L: "scope out:" + " " * (L - 10) + "x", ["points", "scope", "words"])]
+LONG_HASH = {"heading with a trailing run": "fa6b43f5b85821c0109b6443302cbafb1f6ab215", "Source line": "bb17033d0d930ede57bb2eaa5a420a54a8ad8b8b", "guarded line": "bb17033d0d930ede57bb2eaa5a420a54a8ad8b8b",
+             "scope out line": "bb17033d0d930ede57bb2eaa5a420a54a8ad8b8b"}
+LONG_X = {2001: "a2ec04b754c8b74bdfa5b18ab53c729ddb72966d", 5000: "d9d345966bd25d5faa9c1767347548a6822a7604", 100000: "9ec7ea6c2aa23f862d75997e1e5d9f262e6de62a"}
 AP_BODY = ("## Numbered points\nAP1" + " " * 12 + "| first  cell" + "\t" * 10 + "more |" + " " * 20 + "x\n*" + "\t" * 9 + "AP2 | b | c\n| AP3 |" + " " * 30 + "tail text" + " " * 15 + "\n\n## Words\nw\n")
 NORM = "AP1 | first cell more | x\n* AP2 | b | c\nAP3 | tail text"
 N = 100000
@@ -159,6 +167,127 @@ class Differential(unittest.TestCase):
         for _ in range(3000):
             body = "\n".join(next(gen) for _ in range(rnd.randint(3, 25)))
             self.assertEqual(points_hash.split_sections(body), old_sections(body), repr(body[:200]))
+
+    def test_long_lines_and_wide_runs_match_the_original(self):
+        """The original regexes are cubic on a wide run: each is given 0.1 s and, when it is too slow, the set-based reference decides (shown equal to the original on 2,000 shorter cases first)."""
+        for ln in (c for c in wide_cases(7, 2000, (9, 10, 40, 41, 60)) if len(c) < 3000):
+            s = ln.strip()
+            m = HEADING.match(s)
+            self.assertEqual(ref_heading(s), (bool(m.group(1)), bool(m.group(2)), m.group(3)) if m else None, repr(ln))
+            m = SOURCE.match(ln)
+            self.assertEqual(ref_source(ln), m.group(1).lower() if m else None, repr(ln))
+        done = {"heading": 0, "source": 0, "numbered": 0, "tail": 0}
+        for ln in wide_cases(2091, 5400, (9, 10, 40, 41, 60, 100, 100, 100, 300) * 12 + (1000, 3000)):
+            s = ln.strip()
+            try:
+                m = within(.1, HEADING.match, s)
+                want = (bool(m.group(1)), bool(m.group(2)), m.group(3)) if m else None
+            except Budget:
+                want = ref_heading(s)
+            self.assertEqual(linear_re.heading_parse(s), want, repr(ln[:120]))
+            try:
+                m = within(.1, SOURCE.match, ln)
+                want = m.group(1).lower() if m else None
+            except Budget:
+                want = ref_source(ln)
+            self.assertEqual(linear_re.source_name(ln), want, repr(ln[:120]))
+            done["heading"] += 1
+            done["source"] += 1
+            try:
+                for name, (fast, pattern) in ORIGINAL.items():
+                    self.assertEqual(gr(fast.match(ln)), gr(within(.1, re.compile(pattern).match, ln)), "%s %r" % (name, ln[:120]))
+                done["numbered"] += 1
+                self.assertEqual(ready_fix.TEST_TAIL.sub("", ln), within(.1, TAIL.sub, "", ln), repr(ln[:120]))
+                done["tail"] += 1
+            except Budget:
+                pass
+        self.assertGreaterEqual(min(done.values()), 5000)
+
+    def test_long_lines_same_sections_and_hash_pins(self):
+        for kind, make, sections in LONG_KINDS:
+            for L in (2001, 5000, 100000):
+                body = BODY % make(L)
+                self.assertEqual(sorted(points_hash.split_sections(body)), sections, (kind, L))
+                self.assertEqual(points_hash.points_hash(body), LONG_HASH[kind] if kind != "heading then x" else LONG_X[L], (kind, L))
+
+
+def _closure(s, P, pred, mx=None):
+    R = set(P)
+    for p in P:
+        q = p
+        while q < len(s) and pred(s[q]) and (mx is None or q - p < mx):
+            q += 1
+            R.add(q)
+    return R
+
+
+def _after_number(s, P):
+    out = set()
+    for p in P:
+        j = p
+        while j < len(s) and s[j].isdecimal():
+            j += 1
+        out |= {d + 1 for d in range(p + 1, j + 1) if d < len(s) and s[d] in ".)"}
+    return out
+
+
+def ref_heading(s):
+    """Reference for the heading regex: every parse is enumerated with sets of positions, the engine's priority order (# ** __ none, then a number, then the shortest title) picks the answer. Slow but straightforward."""
+    n, ws, star = len(s), str.isspace, "*".__eq__
+    for alt in ("#", "**", "__", None):
+        P = {p for p in _closure(s, {0}, "#".__eq__, 6) if p >= 1} if alt == "#" else {0} if alt is None else {2} if s.startswith(alt) else set()
+        P = _closure(s, _closure(s, P, ws), ws)
+        for g2 in (True, False):
+            Q = _closure(s, _after_number(s, P), ws) if g2 else P
+            for st in sorted(_closure(s, _closure(s, Q, star), "_".__eq__)):
+                for e in range(st + 2, min(n, st + 41) + 1) if st < n and s[st].isascii() and s[st].isalpha() else ():
+                    if not re.fullmatch(r"[A-Za-z /-]*", s[st + 1:e]):
+                        break
+                    R = _closure(s, _closure(s, _closure(s, {e}, star), "_".__eq__), ws)
+                    R = _closure(s, _closure(s, R | {p + 1 for p in R if p < n and s[p] in ":?"}, star), ws)
+                    if any(p == n or s[p] in ":(" for p in R):
+                        return alt is not None, g2, s[st:e]
+
+
+def ref_source(ln):
+    """Reference for the Source/guarded/scope line regex (the name it matched, lower case)."""
+    n, ws, star = len(ln), str.isspace, "*".__eq__
+    for p in sorted(_closure(ln, _closure(ln, _closure(ln, {0}, ws), star), ws)):
+        for kw in ("source of truth", "guarded", "scope in", "scope out"):
+            if re.match(kw, ln[p:p + len(kw)], re.I):
+                if kw == "guarded":
+                    c = ln.find(":", p + 7)
+                    if c != -1:
+                        return ln[p:c].lower()
+                elif any(q < n and ln[q] == ":" for q in _closure(ln, _closure(ln, _closure(ln, {p + len(kw)}, ws), star), ws)):
+                    return ln[p:p + len(kw)].lower()
+
+
+class Budget(Exception):
+    pass
+
+
+def within(seconds, fn, *args):
+    """fn(*args), or Budget when it takes longer than `seconds` (SIGALRM: the re module checks signals while it matches)."""
+    def stop(*_):
+        raise Budget()
+    old = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        return fn(*args)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
+
+
+def wide_cases(seed, n, widths):
+    rnd = random.Random(seed)
+    for _ in range(n):
+        run = "".join(rnd.choice(rnd.choice([" ", "\t", "\u00a0", "\u2003", " \t"])) for _ in range(rnd.choice(widths)))
+        text = rnd.choice(["x", "tbd", "Words", "a b", "| test: a"])
+        line = rnd.choice(["## Five items" + run + "x", "## Definition of done" + run + text, "**Words**" + run + ":", "1." + run + "Words", "#" + run + "Scope", "Source of truth:" + run + text,
+                           "guarded" + run + "by:", "scope in" + run + ":", "1." + run + text, "2)" + run + text + run, run + "3." + run + "x", text + run + "| test: a", "a" + run + "|" + run + "test" + run + ":"])
+        yield line + "y" * max(0, rnd.choice([1999, 2000, 2001, 2002, 2500, 3000, 5000, 20000, 100000]) - len(line)) * rnd.choice([0, 1, 1, 1])
 
 
 def timed(case, name, call, inputs, kill=20):
