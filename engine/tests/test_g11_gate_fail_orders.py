@@ -100,6 +100,65 @@ class Absent(unittest.TestCase):
         self.assertEqual(rows(con), [])
 
 
+class Strict(unittest.TestCase):
+    """Pin traps: each case fails if its validator is loosened. Present but malformed is ValueError and writes nothing."""
+
+    def _bad_order(self, con, **kw):
+        ev = {**FAILED, **{k: v for k, v in kw.items() if k in ("ticket", "head_sha")}}
+        with self.assertRaises(ValueError, msg=repr(kw)):
+            gfo.order_failed_gate(con, ev, kw.get("pr", 77), kw.get("checks", ["ci"]), now=5)
+
+    def test_head_must_be_exactly_40_lowercase_ascii_hex(self):
+        con = db.migrate(db.connect())
+        for h in (HEAD + "\n", HEAD[:39], HEAD + "a", HEAD[:8], HEAD.upper(), "\uff11" * 40, 12, b"a" * 40, " " + HEAD[1:]):
+            self._bad_order(con, head_sha=h)
+        self.assertEqual(rows(con), [])
+        self.assertEqual(len(gfo.order_failed_gate(con, FAILED, 77, ["ci"], now=5)), 2)
+
+    def test_ticket_is_ascii_digits_with_a_length_cap(self):
+        con = db.migrate(db.connect())
+        for t in ("2065\n", "\uff12\uff10\uff16\uff15", "\u0662\u0660", "1" * 10, "-1", "20 65", "a", 2065, True, " "):
+            self._bad_order(con, ticket=t)
+            with self.assertRaises(ValueError, msg=repr(t)):
+                gfo.plan_bundle({"type": "BUILD_STOPPED", "ticket": t}, "/state", "b", 1)
+        self.assertEqual(rows(con), [])
+        self.assertEqual(len(gfo.order_failed_gate(con, {**FAILED, "ticket": "1" * 9}, 77, ["ci"], now=5)), 2)
+
+    def test_pr_is_a_bounded_positive_int(self):
+        con = db.migrate(db.connect())
+        for pr in (True, False, 0, 10 ** 9, 10 ** 30, 1.0, None):
+            self._bad_order(con, pr=pr)
+        self.assertEqual(rows(con), [])
+
+    def test_checks_are_a_bounded_list_of_short_printable_strings(self):
+        con = db.migrate(db.connect())
+        for c in ("ci", 5, {"a": 1}, [1], [None], [b"x"], ["a\nb"], [""], ["x" * 101], ["c"] * 51, [["ci"]]):
+            self._bad_order(con, checks=c)
+        self.assertEqual(rows(con), [])
+        for ok in (None, [], ("ci", "server"), ["x" * 100] * 50):
+            self.assertEqual(len(gfo.order_failed_gate(db.migrate(db.connect()), FAILED, 77, ok, now=5)), 2)
+
+    def test_branch_and_stopped_ts_are_validated(self):
+        ev = {"type": "BUILD_STOPPED", "ticket": "2065"}
+        for b in ("", None, 7, "-x", "a b", "a\nb", "a..b", "a" * 201, "b\u00e9", "x.lock", "b\n", "--upload-pack=x"):
+            with self.assertRaises(ValueError, msg=repr(b)):
+                gfo.plan_bundle(ev, "/state", b, 1)
+        for ts in (True, -1, 10 ** 12, 1.5, "1", None):
+            with self.assertRaises(ValueError, msg=repr(ts)):
+                gfo.plan_bundle(ev, "/state", "team-cap-2065", ts)
+        for sd in ("", None, 5, "a\x00b"):
+            with self.assertRaises(ValueError, msg=repr(sd)):
+                gfo.plan_bundle(ev, sd, "team-cap-2065", 1)
+        self.assertEqual(gfo.plan_bundle(ev, "/state", "team-cap-2065/x_1.y", 0)["argv"][-1], "team-cap-2065/x_1.y")
+
+    def test_absent_stays_not_an_order_even_with_junk_elsewhere(self):
+        con = db.migrate(db.connect())
+        self.assertEqual(gfo.order_failed_gate(con, {"type": "QA_FAILED", "ticket": "2065"}, 77, ["ci"], now=5), [])
+        self.assertEqual(gfo.order_failed_gate(con, {**FAILED, "ticket": None}, 77, ["ci"], now=5), [])
+        self.assertIsNone(gfo.plan_bundle({"type": "BUILD_STOPPED", "ticket": None}, "/state", "b", 1))
+        self.assertEqual(rows(con), [])
+
+
 class Transaction(unittest.TestCase):
     def test_a_failing_second_write_rolls_back_the_first(self):
         con = db.migrate(db.connect())
