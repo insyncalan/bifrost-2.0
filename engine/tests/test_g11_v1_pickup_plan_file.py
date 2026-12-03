@@ -272,7 +272,9 @@ class Wrapper(unittest.TestCase):
 
 
 class Dry(unittest.TestCase):
-    BASE_SHA = {}
+    PINNED = {"engine/bifrost/pickup_path.py": "dcb956f05e4b340c446036a61dc8c60855fb1dcfed0d0833df00f61c11cc70d7",
+              "engine/bifrost/pickup.py": "5259348cebca9cd67622f9e16d052a7d10310fcd2481b11ac718cf4e2443ff83",
+              "tools/pickup_tick_run.py": "9f33d54f5e6b9dcb170f4fda90208e00bf7522567d583dce49dfd781464bd7ea"}
 
     def test_nothing_is_sent_and_the_three_files_are_unchanged(self):
         code = re.sub(r'""".*?"""', "", slurp(os.path.join(ROOT, "tools", "pickup_queue.py"), "r"), flags=re.S)
@@ -283,14 +285,9 @@ class Dry(unittest.TestCase):
         for lead in pickup_path.BUILD_LEADS:
             self.assertNotIn(lead, code)      # no second copy of the lead names
         self.assertEqual(pickup_queue.PER_LEAD_BUILD_TARGET, pickup_path.PER_LEAD_BUILD_TARGET)
-        # pickup_path.py, pickup.py, pickup_tick_run.py are byte for byte the base: the hash of the file at the base commit (git, read only)
-        base = "origin/team-cap-1988-pickup-queue-run"
-        for rel in ("engine/bifrost/pickup_path.py", "engine/bifrost/pickup.py", "tools/pickup_tick_run.py"):
-            r = subprocess.run(["git", "-C", ROOT, "show", "%s:%s" % (base, rel)], capture_output=True)
-            if r.returncode != 0:      # no base ref in this checkout: compare to the commit the row was built on
-                r = subprocess.run(["git", "-C", ROOT, "show", "c92ea03f:%s" % rel], capture_output=True)
-            self.assertEqual(r.returncode, 0, rel)
-            self.assertEqual(hashlib.sha256(r.stdout).hexdigest(), hashlib.sha256(slurp(os.path.join(ROOT, rel))).hexdigest(), rel)
+        # pickup_path.py, pickup.py, pickup_tick_run.py are byte for byte main at the time of this row: pinned sha256, no git call (CI has no base ref)
+        for rel, want in self.PINNED.items():
+            self.assertEqual(hashlib.sha256(slurp(os.path.join(ROOT, rel))).hexdigest(), want, rel)
 
 
 if __name__ == "__main__":
