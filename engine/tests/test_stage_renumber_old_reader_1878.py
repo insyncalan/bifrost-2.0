@@ -12,8 +12,6 @@ import stage_renumber as sr  # noqa: E402
 
 NEW_MAX = 6
 OLD_MAX = 8
-
-
 SUB_STATES = ("qa", "ready_to_merge", "rework")
 
 
@@ -68,8 +66,7 @@ def engine_view(row):
 
 class OldReaderCopy(unittest.TestCase):
     def test_the_tools_old_reader_equals_the_real_old_kv_ledger_reader_on_every_old_row(self):
-        stages = list(range(-1, 11)) + [None, "3", True, 2.0]
-        n = 0
+        stages = list(range(-1, 11)) + [None, "3", True, 2.0]      # x 5 sub_states x 2 markers = 160 row shapes
         for st in stages:
             for sub in (None, "qa", "ready_to_merge", "rework", "x"):
                 for marker in ("absent", 1):
@@ -79,12 +76,9 @@ class OldReaderCopy(unittest.TestCase):
                     if marker == 1:
                         row["stage_numbering"] = 1
                     self.assertEqual(sr._old_engine_view(row), engine_view(row), row)
-                    n += 1
-        self.assertEqual(n, 160)
         self.assertEqual(sr._old_engine_view({}), engine_view({}))
 
-    def test_the_one_shape_they_differ_on_is_a_non_dict_row_and_it_is_pinned_here(self):
-        # a non-dict row: the old reader returned (None, False); the tool's copy raises AttributeError (it is only ever given dict rows, by plan_row). Pinned so a change on either side is seen.
+    def test_the_one_shape_they_differ_on_is_a_non_dict_row_pinned_here(self):      # old reader (None, False); the tool's copy raises (plan_row only gives dicts)
         for bad in (None, "x", 3, [], ()):
             self.assertEqual(engine_view(bad), (None, False), bad)
             with self.assertRaises(AttributeError, msg=repr(bad)):
