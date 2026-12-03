@@ -1,0 +1,53 @@
+# Bifrost 2.0 go-live checklist (G11, row 2028)
+
+Which jobs go in the tower crontab, in what order, which switch flips, who owns each switch. The switch is set by the owner named below, never by the builder of the job.
+
+Sources: `engine/bifrost/heartbeat.py` JOBS (31 jobs) plus two tools outside JOBS (`build_progress_tick`, `live_gates_run`); the tools' docstrings; the tower crontab read at 13:40 Dubai on 03-12. NOT CHECKED: any install doc beyond its name; the owner column is a first mapping (Jarvis: release, cut, merge, exit, queue, sweep; Wanda: heartbeat, auto_stamp, board, drift, shadow; Parker: pickup) and "owner to confirm" means no owner is named yet. The "now" column marks the jobs installed on the tower; the old shadow lines (bifrost-shadow-v2) are #STOPPED-SQLITE-01-12.
+
+## Jobs
+
+Every row: the tool, its install doc (`none` if no docs/*-install.md matches the job name), whether the tool has `--print-cron`, the switch that takes it live, the owner of that switch, and dry or live now.
+
+| job | tool | install doc | print-cron | switch | owner | now |
+|---|---|---|---|---|---|---|
+| `feed_events` | `tools/feed_events.py` | none | no | BIFROST_FEED_INTAKE_LIVE=1 with --kv --apply | owner to confirm | dry / not installed |
+| `shadow_daily` | `tools/shadow_daily.py` | none | no | none found (reads ledger, writes day file) | Wanda | dry / not installed |
+| `drift_daily` | `tools/drift_daily.py` | docs/drift-install.md | no | --apply (see install doc) | Wanda | dry / not installed |
+| `ledger_recompute_daily` | `tools/ledger_recompute_daily.py` | none | no | none (read-only) | owner to confirm | dry / not installed |
+| `board_apply` | `tools/board_apply.py` | docs/board-apply-install.md | no | --apply (see install doc) | Wanda | dry / not installed |
+| `merge_tick_run` | `tools/merge_tick_run.py` | docs/merge-tick-install.md | yes | --send typed by a person | Jarvis | LIVE line: minute 7 (apply flag not checked) |
+| `pickup_tick_run` | `tools/pickup_tick_run.py` | docs/pickup-tick-install.md | yes | --apply (see install doc) | Parker | dry / not installed |
+| `pickup_queue_run` | `tools/pickup_queue_run.py` | none | yes | none found | Parker | dry / not installed |
+| `exit_tick_run` | `tools/exit_tick_run.py` | docs/exit-tick-install.md | yes | --apply (see install doc) | Jarvis | LIVE line: minute 14 (apply flag not checked) |
+| `cut_run` | `tools/cut_run.py` | docs/cut-run-install.md | yes | file STATE/cut.apply (+ cut.version) | Jarvis | dry / not installed |
+| `rework_tick` | `tools/rework_tick.py` | docs/rework-tick-install.md | no | --apply (see install doc) | owner to confirm | dry / not installed |
+| `heartbeat_tick` | `tools/heartbeat_tick.py` | docs/heartbeat-tick-install.md | yes | kill file (.off); no apply | Wanda | dry / not installed |
+| `queue_tick` | `tools/queue_tick.py` | docs/queue-tick-install.md | no | none found | Jarvis | dry / not installed |
+| `merge_failed_tick` | `tools/merge_failed_tick.py` | docs/merge-failed-tick-install.md | no | --apply (see install doc) | Jarvis | dry / not installed |
+| `merge_failed_run` | `tools/merge_failed_run.py` | none | yes | file merge-failed.apply | Jarvis | LIVE line: every 10 min (apply flag not checked) |
+| `release_tick` | `tools/release_tick.py` | docs/release-tick-install.md | no | --apply (see install doc) | Jarvis | dry / not installed |
+| `drift_hourly` | `tools/drift_hourly.py` | none | yes | none found | Wanda | dry / not installed |
+| `qa_tick` | `tools/qa_tick.py` | docs/qa-tick-install.md | no | --apply (see install doc) | owner to confirm | dry / not installed |
+| `read_tick` | `tools/read_tick.py` | none | no | --apply (see install doc) | owner to confirm | dry / not installed |
+| `reentry_tick` | `tools/reentry_tick.py` | none | no | none found | owner to confirm | dry / not installed |
+| `sweep_tick` | `tools/sweep_tick.py` | docs/sweep-tick-install.md | yes | --apply; kill BIFROST_SWEEP_OFF | Jarvis | dry / not installed |
+| `sweep_events` | `tools/sweep_events.py` | none | yes | none found | Jarvis | dry / not installed |
+| `board_tick` | `tools/board_tick.py` | docs/board-tick-install.md | yes | none found | Wanda | dry / not installed |
+| `ready_fix_tick` | `tools/ready_fix_tick.py` | docs/ready-fix-install.md | no | BIFROST_READY_FIX_LIVE + --apply | owner to confirm | dry / not installed |
+| `auto_stamp_tick` | `tools/auto_stamp_tick.py` | docs/auto-stamp-tick-install.md | yes | none found | Wanda | dry / not installed |
+| `build_results` | `tools/build_results.py` | docs/build-results-install.md | yes | none found | owner to confirm | dry / not installed |
+| `event_writers_tick` | `tools/event_writers_tick.py` | docs/event-writers-tick-install.md | yes | --apply --live-file FILE | owner to confirm | dry / not installed |
+| `rework_tick_run` | `tools/rework_tick_run.py` | docs/rework-tick-install.md | yes | file rework-tick.apply | owner to confirm | dry / not installed |
+| `release_exec` | `tools/release_exec.py` | docs/release-exec-install.md | yes | file DIR/release-exec.apply; kill: release-exec.off | Jarvis | dry / not installed |
+| `board_read` | `tools/board_read.py` | docs/board-read-install.md | yes | none found | Wanda | dry / not installed |
+| `rework_notify_run` | `tools/rework_notify_run.py` | docs/rework-notify-install.md | yes | none found | owner to confirm | dry / not installed |
+| `build_progress_tick` | `tools/build_progress_tick.py` | docs/build-progress-install.md | no | none: --apply is refused (no writer named) | owner to confirm | dry / not installed |
+| `live_gates_run` | `tools/live_gates_run.py` | docs/live-gates-run-install.md | yes | --apply (passed to each writer) | owner to confirm | LIVE line: minutes 5,20,35,50 with --apply |
+
+## Install order
+
+1. Install every job dry first (no `--apply`, no switch file). Use the line from `--print-cron` where the table says yes; where it says no, write the line by hand from the install doc.
+2. Let each job run dry until 3 clean dry runs are shown by `tools/shadow_report.py` (no failed beat, no NOT CHECKED line).
+3. Only then the owner of the switch (table, owner column) flips it: the apply file or flag named in the switch column. One job at a time, the writers of one state file never in the same step.
+4. Order of the jobs: read-only ticks and `heartbeat_tick` first, then the daily jobs, then the writers (merge, exit, queue, sweep, release), then `cut_run` and `release_exec` last.
+5. Live now (tower crontab, 13:40 Dubai 03-12): merge_failed_run every 10 minutes, exit_tick_run minute 14, merge_tick_run minute 7, live_gates_run minutes 5,20,35,50 with --apply. No other bifrost-2.0 tick has a crontab line.
