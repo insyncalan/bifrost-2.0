@@ -145,5 +145,90 @@ class Path(sa.Base):
             self.check_path(FIXED_PATH + ":" + self.bin)
 
 
+class FakeNodeDir(sa.Base):
+    """Row 2052 ruling (Romanoff, rule a): the folder of node joins the PR PATH only if it is root-owned, not group/world-writable and not under HOME.
+    The owner and mode are stubbed (the tests run as uid 1000); the node file is a fake in a temp dir, never the box's own node."""
+    def node_dir(self, under_home=False):
+        base = self.home if under_home else self.t
+        d = os.path.realpath(os.path.join(base, ".nvm", "versions", "node", "v20", "bin" if under_home else "nodebin"))
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "node")
+        with open(p, "w") as fh:
+            fh.write("#!/bin/sh\nexit 0\n")
+        os.chmod(p, 0o755)
+        return d
+
+    def pre_ci_path(self, d, uid, mode, home=None):
+        real = os.stat
+
+        def fake_stat(path, *a, **k):
+            if os.fspath(path) == d:
+                return os.stat_result((0o040000 | mode, 1, 1, 2, uid, 0, 4096, 0, 0, 0))
+            return real(path, *a, **k)
+        src = {"PATH": d + ":/usr/bin:/bin", "LANG": "C"}
+        with mock.patch.dict(os.environ, {"HOME": home or self.home}), mock.patch("os.stat", fake_stat):
+            return pre_ci.pr_env(src, os.path.join(self.t, "scratch"))["PATH"]
+
+    def qa_path(self, d, owner, mode, path_dirs=None):
+        stat = ('#!/bin/bash\nif [ "$1" = -c ] && [ "$3" = "$FAKE_STAT_DIR" ]; then echo "$FAKE_STAT_OUT"; exit 0; fi\nexec /usr/bin/stat "$@"\n')
+        self.fake("stat", stat)
+        if path_dirs is None:
+            path_dirs = [d]
+        env = self.env(FAKE_STAT_DIR=d, FAKE_STAT_OUT="%s %s" % (owner, mode))
+        env["PATH"] = os.pathsep.join(path_dirs + [self.bin, "/usr/bin", "/bin"])
+        repo_files = {"engine/tests/test_a.py": sa.PASSING}
+        repo, base, head = self.fixture(repo_files, {"engine/tests/test_a.py": sa.dump_test(self.dump)})
+        r = subprocess.run(["bash", SCRIPT, "--repo", repo, "--head", head, "--base", base], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return self.child()["env"]["PATH"]
+
+
+class NodeDirRulePreCi(FakeNodeDir):
+    def test_a_root_owned_0755_dir_is_added(self):
+        d = self.node_dir()
+        self.assertEqual(self.pre_ci_path(d, 0, 0o755), FIXED_PATH + ":" + d)
+
+    def test_a_user_owned_dir_is_refused(self):
+        d = self.node_dir()
+        self.assertEqual(self.pre_ci_path(d, os.getuid(), 0o755), FIXED_PATH)
+
+    def test_a_root_owned_dir_under_home_is_refused(self):
+        d = self.node_dir(under_home=True)
+        self.assertEqual(self.pre_ci_path(d, 0, 0o755), FIXED_PATH)
+
+    def test_a_group_or_world_writable_root_owned_dir_is_refused(self):
+        d = self.node_dir()
+        for mode in (0o775, 0o757, 0o777, 0o1777):
+            self.assertEqual(self.pre_ci_path(d, 0, mode), FIXED_PATH, oct(mode))
+
+    def test_no_node_on_the_path_gives_exactly_the_fixed_list(self):
+        empty = os.path.join(self.t, "empty")
+        os.makedirs(empty)
+        with mock.patch.dict(os.environ, {"HOME": self.home}):
+            self.assertEqual(pre_ci.pr_env({"PATH": empty + ":/usr/bin:/bin"}, os.path.join(self.t, "scratch"))["PATH"], FIXED_PATH)
+
+
+class NodeDirRuleQaRun(FakeNodeDir):
+    def test_a_root_owned_0755_dir_is_added(self):
+        d = self.node_dir()
+        self.assertEqual(self.qa_path(d, 0, 755), FIXED_PATH + ":" + d)
+
+    def test_a_user_owned_dir_is_refused(self):
+        d = self.node_dir()
+        self.assertEqual(self.qa_path(d, os.getuid(), 755), FIXED_PATH)
+
+    def test_a_root_owned_dir_under_home_is_refused(self):
+        d = self.node_dir(under_home=True)
+        self.assertEqual(self.qa_path(d, 0, 755), FIXED_PATH)
+
+    def test_a_group_or_world_writable_root_owned_dir_is_refused(self):
+        d = self.node_dir()
+        for mode in (775, 757, 777, 1777):
+            self.assertEqual(self.qa_path(d, 0, mode), FIXED_PATH, str(mode))
+
+    def test_no_node_on_the_path_gives_exactly_the_fixed_list(self):
+        self.assertEqual(self.qa_path(os.path.join(self.t, "none"), 0, 755, path_dirs=[]), FIXED_PATH)
+
+
 if __name__ == "__main__":
     unittest.main()
