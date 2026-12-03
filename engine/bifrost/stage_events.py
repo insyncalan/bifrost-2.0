@@ -207,8 +207,8 @@ def cut_ready(daily_diffs, days=3):
     return len(d) == days and all(_whole(x, -1) and x == 0 for x in d)
 
 
-def cut_ready_report(daily, today, start, days=3, window=7):
-    """-> (ready, why). The cut rule (ruling 01-12: at least 7 days of dual write including 3 days with 0 differences), on the compare file, by CALENDAR day (dd-mm-YYYY, Dubai): ready only when (1) `today` is at least `window` days after the day the dual run started (`start`, epoch seconds), (2) EVERY day from the day after the start to `today` has a result in `daily` ({day: differences}; a run with an unreadable log records no day, so such a day is a gap and blocks the cut), (3) each of the `days` whole days before today is 0 and today as it stands is 0. A day not in the dd-mm-YYYY form, a missing start or a non-whole count = not ready, with the reason (not checked, never ready). cut_ready (a bare list of counts) is kept for the old callers; nothing cuts on it."""
+def cut_ready_report(daily, today, start, days=2, window=2):
+    """-> (ready, why). The cut rule (row 2100: at least 2 days of dual write with 0 differences), on the compare file, by CALENDAR day (dd-mm-YYYY, Dubai): ready only when (1) `today` is at least `window` days after the day the dual run started (`start`, epoch seconds), (2) EVERY day from the day after the start to `today` has a result in `daily` ({day: differences}; a run with an unreadable log records no day, so such a day is a gap and blocks the cut), (3) each of the `days` whole days before today is 0 and today as it stands is 0. A day not in the dd-mm-YYYY form, a missing start or a non-whole count = not ready, with the reason (not checked, never ready). cut_ready (a bare list of counts) is kept for the old callers; nothing cuts on it."""
     try:
         end = datetime.datetime.strptime(str(today), "%d-%m-%Y").date()
     except ValueError:
@@ -228,8 +228,11 @@ def cut_ready_report(daily, today, start, days=3, window=7):
             return False, "no result for %s: not checked" % d
     for i in range(days + 1):
         d = (end - datetime.timedelta(days=days - i)).strftime("%d-%m-%Y")
-        if daily[d] != 0:
-            return False, "%d difference(s) on %s" % (daily[d], d)
+        v = daily.get(d)
+        if not _whole(v, -1):
+            return False, "no result for %s: not checked" % d
+        if v != 0:
+            return False, "%d difference(s) on %s" % (v, d)
     return True, "%d days of dual write, the last %d at 0 differences" % (n_days, days)
 
 
