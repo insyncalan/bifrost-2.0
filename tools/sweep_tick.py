@@ -454,7 +454,10 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
     if a.requester is not None and a.send_outbox is None:
         out("NOT CHECKED: --requester needs --send-outbox")
         return 2
-    a.kill_send = os.path.exists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1"      # covers the send even without --apply
+    if a.send_outbox is not None and (not a.send_outbox.strip() or a.send_outbox.strip() == ":memory:"):
+        out("NOT CHECKED: --send-outbox is not a file name (blank or :memory:)")
+        return 2
+    a.kill_send = os.path.lexists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1"      # covers the send even without --apply
     a.sender_override = sender
     a.controls = controls.controls_dir(a.controls, env, os.path.expanduser("~"))
     verdict, clines = controls.pause_view(a.controls, "sweep")
@@ -462,7 +465,7 @@ def main(argv=None, opener=None, gather=None, verify=None, now=None, out=print, 
         out(ln)
     if verdict != "run":      # a paused sweep (or a pause that cannot be read): no lock, no KV, no gather, no write
         return 0 if verdict == "paused" else 2
-    kill = a.apply and (os.path.exists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1")
+    kill = a.apply and (os.path.lexists(os.path.join(sd, "sweep-tick.off")) or env.get(KILL_ENV) == "1")
     if a.apply and not kill and a.state is None:      # the kill switch is read first
         out("NOT CHECKED: --apply needs --state")
         return 2
