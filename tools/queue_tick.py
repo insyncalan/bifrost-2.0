@@ -267,14 +267,17 @@ def _no_head_changes(body):
     return m.group(1) if m else None
 
 
-_BOLD = re.compile(r"\*\*|__")
+_BOLD_LEAD = re.compile(r"(\*\*|__)?(READ \d+(?:[ \t]+(?:\*\*)?[0-9A-Fa-f]{7,40}(?:\*\*)?)?[ \t]+)(\*\*|__)?CHANGES(?:\*\*|__)?(?=[ \t:]|$)")      # a bold mark (two stars or two underscores, never three) at the start of the first line and/or around the verb CHANGES
 
 
 def _tolerant_changes(body):
-    """PURE. read_record.tolerant_changes (one rule, row 1893 AP3) of the body with the bold marks ** and __ taken out of its first line (row 1931), so a CHANGES line written in bold still blocks. For blocking only: an APPROVE never comes from this form."""
+    """PURE. read_record.tolerant_changes (one rule, row 1893 AP3) of the body whose first line has the bold marks taken out ONLY at its start and directly around the verb CHANGES (row 1931, ruling Q1); the reader name and the reason are never touched, *** is not bold. For blocking only: an APPROVE never comes from this form."""
     if isinstance(body, str):
         first, sep, rest = body.strip().partition("\n")
-        body = _BOLD.sub("", first) + sep + rest
+        first = first.rstrip()
+        m = _BOLD_LEAD.match(first)
+        if m and (m.group(1) or m.group(3)):
+            body = m.group(2) + "CHANGES" + first[m.end():] + sep + rest
     return read_record.tolerant_changes(body)
 
 
