@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -195,6 +196,49 @@ class Wo(unittest.TestCase):
     def test_a_missing_wo_py_raises(self):
         with mock.patch.object(digest_tick.os.path, "exists", return_value=False), self.assertRaises(RuntimeError):
             digest_tick.wo_sender("Jarvis", "x", "k")
+
+
+class NonRegularInputs(unittest.TestCase):
+    """A --queue/--facts that is not a regular file (a symlink counts) is refused before it is opened. The tool runs as a subprocess with a hard timeout so a regression fails in 5 s and never hangs."""
+    def tool(self, *args):
+        tool = str(ROOT / "tools" / "digest_tick.py")
+        return subprocess.run([sys.executable, tool, "--lead", "Stark"] + list(args), capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
+
+    def check(self, flag, path):
+        r = self.tool(flag, path)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(r.stdout, "")
+        self.assertEqual([l for l in r.stderr.splitlines() if l.startswith("NOT CHECKED")], ["NOT CHECKED: %s is not a regular file" % os.path.basename(path)])
+
+    def test_a_fifo_is_refused_for_each_flag(self):
+        d = tempfile.mkdtemp()
+        fifo = os.path.join(d, "q.fifo")
+        os.mkfifo(fifo)
+        self.check("--queue", fifo)
+        self.check("--facts", fifo)
+
+    def test_a_symlink_to_a_fifo_is_refused_at_once(self):
+        d = tempfile.mkdtemp()
+        fifo, link = os.path.join(d, "q.fifo"), os.path.join(d, "link.json")
+        os.mkfifo(fifo)
+        os.symlink(fifo, link)
+        self.check("--queue", link)
+
+    def test_a_symlink_to_a_regular_file_is_refused(self):
+        d = tempfile.mkdtemp()
+        real, link = os.path.join(d, "q.json"), os.path.join(d, "link.json")
+        Path(real).write_text("[]")
+        os.symlink(real, link)
+        self.check("--queue", link)
+        self.check("--facts", link)
+
+    def test_a_folder_is_refused(self):
+        self.check("--facts", tempfile.mkdtemp())
+
+    def test_dev_zero_is_refused(self):
+        if not os.path.exists("/dev/zero"):
+            return      # a box without it has nothing to refuse
+        self.check("--queue", "/dev/zero")
 
 
 class Doc(unittest.TestCase):

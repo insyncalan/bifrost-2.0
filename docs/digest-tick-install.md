@@ -9,7 +9,7 @@
 - Without `--send` (the default) each message is printed and nothing is sent or written: no sender call, no outbox file, no folder made.
 - With `--send` each line is one message to Jarvis through `notifier.notify`, ticket id `digest`, followed by `--deadline`. A missing or blank `--deadline` is `REFUSED: --send needs a non-blank --deadline`, exit 2, nothing sent. The code has no default deadline text: the deadline words are NEEDS JARVIS.
 - `--have` has no default. Without it the lead line is the approved `<lead>: not checked (...)` line; the Build count of a lead is not read from the KV by this tool (`--lead` and `--have` are passed by the caller, as for `tools/reentry_tick.py`).
-- The outbox is `STATE/notifier.db` (default `~/wo/state`). A repeat of the same line on the same Dubai day is the notifier's duplicate: it goes out once.
+- The outbox is the notifier's database file in the state folder (default `~/wo/state`). A repeat of the same line on the same Dubai day is the notifier's duplicate: it goes out once.
 - The sender is the send command of `engine/tower/daily_cut.py` (`python3 ~/wo/pipeline/wo.py send --from wanda --lead jarvis --no-gh TEXT`). A failing send does not stop the other lines; it is printed as `NOT CHECKED: send of '<line>' failed` and the exit is 2.
 
 ## Exit codes

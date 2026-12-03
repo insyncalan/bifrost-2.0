@@ -5,7 +5,7 @@ each queue ticket that is Ready in the KV and has facts, and sends the digest li
   python3 tools/digest_tick.py [--queue q.json] [--facts f.json] --lead Stark [--have 7] [--limit 10] [--deadline TEXT] [--send] [--state-dir DIR]
 
 Without --send it only prints each message: no sender call, no outbox file, no folder made. With --send each line is one notifier.notify to Jarvis with ticket id 'digest' and --deadline (required, a blank one is
-REFUSED before anything is sent; the code has no default text); the outbox is STATE/notifier.db, so a repeat of the same line on the same Dubai day is the notifier's duplicate and goes out once.
+REFUSED before anything is sent; the code has no default text); the outbox is the notifier's database file in the state folder, so a repeat of the same line on the same Dubai day is the notifier's duplicate and goes out once.
 --have has no default: without it the lead line is the approved 'not checked' line (the Build count is not read from the KV here). A line whose send failed does not stop the others.
 The sender is the send command of engine/tower/daily_cut.py (python3 ~/wo/pipeline/wo.py send --from wanda --lead jarvis --no-gh TEXT); tests inject their own. It writes nothing to the KV or GitHub and installs no cron line.
 Exit: 0 every line was printed or sent; 2 REFUSED, the KV or an input could not be read (nothing sent), or something is NOT CHECKED or a send failed. Not a heartbeat job (no JOBS entry)."""
@@ -19,6 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import digest_send, entry_check, kv_ledger, notifier  # noqa: E402
+import exit_tick  # noqa: E402
 import reentry_tick  # noqa: E402
 
 WO = os.path.expanduser("~/wo/pipeline/wo.py")
@@ -31,6 +32,20 @@ def wo_sender(to, text, key):
     r = subprocess.run(["python3", WO, "send", "--from", "wanda", "--lead", to.lower(), "--no-gh", text[:900]], cwd=os.path.dirname(WO), capture_output=True, timeout=60)
     if r.returncode != 0:
         raise RuntimeError("send returned %s" % r.returncode)
+
+
+def not_regular(*paths):
+    """NOT CHECKED lines for the input paths that are not a regular file (a FIFO, a folder, a device, a symlink: opening one can hang or read forever). The check is exit_tick.open_regular, which never blocks and never follows a symlink; nothing is read here."""
+    bad = []
+    for p in paths:
+        if not p:
+            continue
+        try:
+            os.close(exit_tick.open_regular(p, os.O_RDONLY))
+        except OSError as e:
+            if not isinstance(e, FileNotFoundError):     # a missing file is reported by reentry_tick._load as before
+                bad.append("NOT CHECKED: %s" % e)
+    return bad
 
 
 def entries_of(rows, queue, facts):
@@ -93,6 +108,11 @@ def main(argv=None, opener=None, sender=None, now=None, out=print):
         print("REFUSED: --send needs a non-blank --deadline", file=sys.stderr)
         return 2
     kvl = con = None
+    bad = not_regular(a.queue, a.facts)
+    if bad:
+        for line in bad:
+            print(line, file=sys.stderr)
+        return 2
     try:
         queue, facts = reentry_tick._load(a.queue) or [], reentry_tick._load(a.facts)
         kvl = opener() if opener else kv_ledger.open_live("digest-tick")
