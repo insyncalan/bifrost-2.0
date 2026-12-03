@@ -5,7 +5,7 @@ Not the ready_hash of the KV row (ready.five_items_hash, sha256 of the five-item
 import hashlib
 import re
 
-from .safe_line import Capped, prep, squeeze
+from .linear_re import heading_parse, source_name
 
 SECTION_KEYS = [
     ("points", ("numbered points", "acceptance points")),
@@ -19,28 +19,22 @@ SECTION_KEYS = [
     ("ready", ("ready",)),
     ("ask", ("ask",)),
 ]
-SOURCE_LINE = Capped(r"^\s*\**\s*(source of truth|guarded[^:]*|scope in|scope out)\s*\**\s*:\s*\**\s*(.*)$", re.I)
 AP_ROW = re.compile(r"^\|?\s*[*`_]*AP\s*(\d+)[*`_]*\s*[|:]")
 UNESC_SPLIT = re.compile(r"(?<!\\)\|")
 SEP_ROW = re.compile(r"^\|?[\s:|-]+\|?$")
 
 
-HEADING = re.compile(r"^(#{1,6}\s*|\*\*|__)?\s*(\d+[.)]\s*)?\**_*([A-Za-z][A-Za-z /-]{1,40}?)\**_*\s*[:?]?\**\s*(?:[:(].*)?$")
-
-
 def heading_key(line):
-    s = prep(line.strip())            # whitespace runs of 9+ become one space; over 2,000 characters after that: not a heading
-    if s is None:
-        return None
-    m = HEADING.match(s)
+    s = line.strip()
+    m = heading_parse(s)              # linear in the length of the line; the same answer as the heading regex of the tower
     if not m:
         return None
-    if m.group(2) and not m.group(1):
+    if m[1] and not m[0]:
         return None      # a bare numbered line ("2. Words") is a list item, never a heading (tower fix 23-11)
-    if not (m.group(1) or m.group(2)):
+    if not (m[0] or m[1]):
         if not re.match(r"^[A-Z /-]{3,40}[:?]?$", s):
             return None
-    title = m.group(3).strip().lower()
+    title = m[2].strip().lower()
     for key, names in SECTION_KEYS:
         for n in names:
             if title.startswith(n):
@@ -54,9 +48,8 @@ def split_sections(body):
     for ln in lines:
         k = heading_key(ln)
         if k is None:
-            m = SOURCE_LINE.match(prep(ln) or "")
-            if m:
-                name = m.group(1).lower()
+            name = source_name(ln)
+            if name:
                 k = "source" if name.startswith("source") else "guarded" if name.startswith("guarded") else "scope"
         if k is not None:
             if cur is not None:
@@ -104,7 +97,7 @@ def norm_points(text):
     if lines and heading_key(lines[0]) == "points":
         lines = lines[1:]
     for ln in lines:
-        s = squeeze(ln.strip())          # the output collapses every whitespace run anyway: a long run costs the regexes below nothing
+        s = ln.strip()
         if not s or is_table_header(s):
             continue
         m = AP_ROW.match(s)

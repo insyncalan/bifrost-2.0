@@ -2,12 +2,11 @@
 The old sections are not rebuilt (design, Logging). Reads the ledger table event_log only; writes nothing."""
 import datetime
 import json
+import os
 import sqlite3
 import time
-import urllib.parse
-from pathlib import Path
 
-from . import db, heartbeat
+from . import db, heartbeat, regfile
 
 NC = "not checked"
 
@@ -60,15 +59,18 @@ def ticket_panel(source, ticket):
     if isinstance(source, sqlite3.Connection):
         source.row_factory = sqlite3.Row
         return build_events(source.execute(SQL, (str(ticket),)).fetchall())
-    uri = "file:" + urllib.parse.quote(str(Path(source).absolute()), safe="/") + "?mode=ro"
     try:
-        con = sqlite3.connect(uri, uri=True)
+        fd = regfile.open_fd(source)      # opened once, never blocks: a FIFO, folder or symlink is refused; sqlite reads THIS file
         try:
-            con.row_factory = sqlite3.Row
-            return build_events(con.execute(SQL, (str(ticket),)).fetchall())
+            con = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
+            try:
+                con.row_factory = sqlite3.Row
+                return build_events(con.execute(SQL, (str(ticket),)).fetchall())
+            finally:
+                con.close()
         finally:
-            con.close()
-    except sqlite3.Error:
+            os.close(fd)
+    except (OSError, TypeError, sqlite3.Error):
         return build_events([None])
 
 
