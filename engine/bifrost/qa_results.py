@@ -16,6 +16,7 @@ import tempfile
 from datetime import datetime
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
+TICKET = re.compile(r"[0-9]{1,7}\Z")      # row 2044 AP1: a ticket is 1 to 7 digits; it goes into a file name
 CHECKS = ("scope", "test_honesty")
 LISTS = {"scope": ("changed", "extra"), "test_honesty": ("files", "deleted", "skips", "asserts", "errors")}
 BAD = ("deleted", "skips", "asserts", "errors")
@@ -86,7 +87,7 @@ def need_with_extras(need, lines):
 def run_checks(orders, runner, out_dir, run_id, finished_at):
     """orders: [{"ticket", "head", "check"}]. runner(order) -> (exit code, parsed output). -> the paths written (an existing file is kept, so a rerun is idempotent)."""
     for o in orders:
-        if o.get("check") not in CHECKS or not isinstance(o.get("head"), str) or not SHA.match(o["head"]) or not str(o.get("ticket") or "").strip():
+        if o.get("check") not in CHECKS or not isinstance(o.get("head"), str) or not SHA.match(o["head"]) or not TICKET.match(str(o.get("ticket") or "")):
             raise ValueError(f"order refused: {o!r}")
     paths = []
     for o in orders:

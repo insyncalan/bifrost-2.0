@@ -344,7 +344,7 @@ def decide(row, pr, send, repo, check_name, reader_rule, now, nonce, live, label
     found, cid = _newer_changes(rowx, comments, head)
     if found:
         return out("not_ready", "a newer CHANGES comment (id %s) after the record APPROVE" % cid, head)
-    go, why = queue_label.should_label([{"sha8": head[:8], "verdict": "APPROVE", "reader": "live_gates"}], runs, head, check_name=check_name, author=author)
+    go, why = queue_label.should_label([{"sha8": head[:8], "head": head, "verdict": "APPROVE", "reader": "live_gates"}], runs, head, check_name=check_name, author=author)
     if not go:
         return out("not_ready", why, head)
     why = "%s; check %r success" % (basis, check_name)
