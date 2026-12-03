@@ -33,7 +33,7 @@ def old_file(tmp):
 class WriterColumn(unittest.TestCase):
     def test_the_real_writer_is_stored(self):
         con = db.migrate(db.connect())
-        self.assertEqual(ledger.submit(con, env({"type": "TICKET_CREATED"}, "s1", 1, role="Alan"), writer="Jarvis")["status"], "accepted")
+        self.assertEqual(ledger.submit(con, env({"type": "TICKET_CREATED"}, "s1", 1, role="Jarvis"), writer="Jarvis")["status"], "accepted")
         self.assertEqual(con.execute("SELECT writer FROM event_log").fetchone()[0], "Jarvis")
         self.assertEqual(ledger.submit(con, env({"type": "TICKET_CREATED"}, "s2", 2, ticket="T2"))["status"], "accepted")      # the default stays Dum-E
         self.assertEqual(con.execute("SELECT writer FROM event_log WHERE ticket = 'T2'").fetchone()[0], "Dum-E")
@@ -58,7 +58,7 @@ class WriterColumn(unittest.TestCase):
             self.assertEqual(len(before), 1)
             db.migrate(con)      # the whole folder: applies 0009
             self.assertEqual(con.execute("SELECT * FROM event_log ORDER BY id").fetchall(), before)
-            self.assertEqual(ledger.submit(con, env({"type": "READY_CHECK_PASSED", "body_hash": "h"}, "s2", 2), writer="Wanda")["status"], "accepted")
+            self.assertEqual(ledger.submit(con, env({"type": "READY_CHECK_PASSED", "body_hash": "h"}, "s2", 2, role="Wanda"), writer="Wanda")["status"], "accepted")
             self.assertEqual([r[0] for r in con.execute("SELECT writer FROM event_log ORDER BY id")], ["Dum-E", "Wanda"])
             self.assertEqual([r[0] for r in con.execute("SELECT id FROM event_log ORDER BY id")], [1, 2])
 

@@ -37,9 +37,9 @@ def ticket_in():
 class Authority(unittest.TestCase):
     def test_role_comes_from_the_writer_not_the_envelope(self):
         con = ticket_in()
-        got = ledger.submit(con, env({"type": "TICKET_CREATED"}, "r1", 20, role="Alan", ticket="T2"), writer="Builder")
+        got = ledger.submit(con, env({"type": "TICKET_CREATED"}, "r1", 20, role="Builder", ticket="T2"), writer="Builder")
         self.assertEqual(got["status"], "accepted", got)
-        self.assertEqual(con.execute("SELECT role FROM event_log WHERE ticket = 'T2'").fetchone()[0], "Builder")      # the "Alan" the caller wrote is ignored
+        self.assertEqual(con.execute("SELECT role FROM event_log WHERE ticket = 'T2'").fetchone()[0], "Builder")      # the writer is the role
         no_role = env({"type": "TICKET_CREATED"}, "r2", 21, ticket="T3")
         del no_role["role"]
         self.assertEqual(ledger.submit(con, no_role, writer="Reader")["status"], "accepted")
@@ -73,9 +73,9 @@ class Authority(unittest.TestCase):
         got = ledger.submit(con, bad, writer="Builder")
         self.assertEqual(got["status"], "rejected")
         self.assertEqual(json.loads(con.execute("SELECT payload FROM rejected WHERE id = ?", (got["rejected_id"],)).fetchone()[0])["role"], "Alan")
-        ok = env({"type": "TICKET_CREATED"}, "t2", 61, role="Alan", ticket="W4")      # the id/content logic still runs on the writer's role
+        ok = env({"type": "TICKET_CREATED"}, "t2", 61, role="Builder", ticket="W4")      # the id/content logic still runs on the writer's role
         self.assertEqual(ledger.submit(con, ok, writer="Builder")["status"], "accepted")
-        self.assertEqual(ledger.submit(con, dict(ok, role="Reader"), writer="Builder")["status"], "duplicate")
+        self.assertEqual(ledger.submit(con, dict(ok, role="Reader"), writer="Builder")["status"], "rejected")
         self.assertEqual(ledger.submit(con, dict(ok, ts=62), writer="Builder")["status"], "rejected")
 
     def test_pickup_path_submits_the_jarvis_role_as_the_jarvis_writer(self):      # finding 1: _sub used the Dum-E writer for role Jarvis
