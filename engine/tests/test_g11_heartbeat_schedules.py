@@ -115,6 +115,11 @@ class HeartbeatSchedules(unittest.TestCase):
         self.assertEqual(rows["cut_run"], "12:00,00:00")
 
 
+    def test_dubai_time_rejects_stray_whitespace(self):
+        from bifrost import panel
+        for bad in ("59 23\n", " 59 23", "59 23 ", "59  23"):
+            self.assertEqual(panel.dubai_hhmm(bad), panel.NC, repr(bad))
+
     def test_unchecked_jobs_states_the_gap_and_is_derived_from_writes(self):
         w = heartbeat.writes()
         got = heartbeat.unchecked_jobs()

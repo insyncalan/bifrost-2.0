@@ -88,7 +88,7 @@ def dubai_hhmm(box_at):
             if not (re.fullmatch(r"[0-9]+", h) and re.fullmatch(r"[0-9]+", m)):
                 return NC
             return _hhmm(int(h), int(m))
-        mi, hr = box_at.split()
+        mi, hr = box_at.split(" ")      # exactly one space: split() would hide a newline or a leading space
         if not re.fullmatch(r"[0-9]+", mi) or not re.fullmatch(r"[0-9]+(,[0-9]+)*", hr):
             return NC
         return ",".join(_hhmm(int(h), int(mi)) for h in hr.split(","))
