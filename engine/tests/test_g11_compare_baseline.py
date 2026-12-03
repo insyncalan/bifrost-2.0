@@ -27,11 +27,22 @@ class Baseline(unittest.TestCase):
         self.assertEqual(r["baselined_count"], 60)
         self.assertEqual(len(r["baselined"]), 50)                  # the list is capped at 50, the count is whole
         self.assertEqual(r["baselined"][0], ("100", 2, T0))
+        self.assertEqual(r["only_log"], [])
+        self.assertEqual(r["matched"], 0)
 
     def test_a_feed_move_with_a_from_stage_and_no_log_move_is_still_a_difference(self):
         r = se.compare_report([mv(7, 2, frm=1), mv(8, 2, frm=0)], [], DAY, {"start": T0 - 10}, now=T0 + 5000)
         self.assertEqual(r["diffs"], 2)                            # a from stage of 0 is a stage, not first seen
         self.assertEqual(r["only_old"], [("7", 2, T0), ("8", 2, T0)])
+        self.assertEqual(r["baselined"], [])
+        self.assertEqual(r["baselined_count"], 0)
+
+    def test_a_feed_move_with_no_from_key_and_no_log_move_is_still_a_difference(self):
+        m = mv(9, 2)
+        del m["from"]                                              # a missing key is not first seen: only an explicit None is
+        r = se.compare_report([m], [], DAY, {"start": T0 - 10}, now=T0 + 5000)
+        self.assertEqual(r["diffs"], 1)
+        self.assertEqual(r["only_old"], [("9", 2, T0)])
         self.assertEqual(r["baselined"], [])
         self.assertEqual(r["baselined_count"], 0)
 

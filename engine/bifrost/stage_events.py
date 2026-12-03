@@ -168,7 +168,7 @@ FEED_BEFORE_S, FEED_AFTER_S, PENDING_S = 60, 1200, 1200      # the feed stamps a
 
 
 def compare(old_moves, log_moves, now=None, start=None):
-    """-> {'only_old', 'only_log', 'pending', 'collapsed', 'matched'}; the first four are sorted lists of (row text, to, t), matched is a count.
+    """-> {'only_old', 'only_log', 'pending', 'collapsed', 'matched', 'baselined'}; all but matched are sorted lists of (row text, to, t), matched is a count.
     Rule (ruling 01-12, AP8): only moves from `start` on (the first dual run) are compared, on both sides. A feed move and a log move are ONE pair when row (as text) and to are equal and the feed t is from FEED_BEFORE_S before to FEED_AFTER_S after the log ts; a move is in at most one pair (the oldest log move takes the earliest feed move still free). A feed move with no log move is only_old, except a first-seen one (its 'from' key is None: the feed saw the row for the first time, row 2069), which is listed as baselined and is never a difference. A log move with no feed move is: pending when it is younger than PENDING_S at `now` (the feed has not had its 20 minutes yet); collapsed when the same row has a LATER log move within PENDING_S that is itself matched or collapsed (checked newest to oldest; the feed saw only the later one: listed, never a difference); in the SAME second a later move is the one with a different to that stands later in the input list of log moves (row 1979); else only_log. Only only_old and only_log are differences. now=None: nothing is pending."""
     def keep(ms):
         return [m for m in ms if start is None or m["t"] >= start]
@@ -316,7 +316,7 @@ def prev_of(events):
 
 
 def compare_report(old_moves, log_moves, day, prior=None, now=None):
-    """-> {'day', 'diffs', 'only_old', 'only_log', 'pending', 'collapsed', 'matched', 'start', 'daily'}: compare() of the two lists from the first dual run on (`start` = prior['start'], else now: the first run opens the window), with 'daily' = prior['daily'] {day text: diff count} plus this day (the last run of a day wins). Differences = only_old + only_log; pending, collapsed and baselined (first 50, plus baselined_count) are listed, never counted. cut_ready(list(daily.values()) ordered by day) is the AP8 cut rule. A prior that is not a dict is dropped, never trusted."""
+    """-> {'day', 'diffs', 'only_old', 'only_log', 'baselined', 'baselined_count', 'pending', 'collapsed', 'matched', 'start', 'daily', 'cut_ready', 'cut_why'}: compare() of the two lists from the first dual run on (`start` = prior['start'], else now: the first run opens the window), with 'daily' = prior['daily'] {day text: diff count} plus this day (the last run of a day wins). Differences = only_old + only_log; pending, collapsed and baselined (first 50, plus baselined_count) are listed, never counted. cut_ready(list(daily.values()) ordered by day) is the AP8 cut rule; cut_ready (bool) and cut_why (reason text) are its answer from cut_ready_report. A prior that is not a dict is dropped, never trusted."""
     pr = prior if isinstance(prior, dict) else {}
     start = int(pr["start"]) if _stamp(pr.get("start")) else (int(now) if _stamp(now) else None)
     c = compare(old_moves, log_moves, now, start)
