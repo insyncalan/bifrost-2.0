@@ -53,6 +53,23 @@ class Gate(Base):
             with self.subTest(sender=who):
                 miss = self.gate((100, "hawkeye", "READ 7 %s APPROVE ok" % H8), (101, who, "READ 7 %s CHANGES x" % H8), owner="cap", author="stark")
                 self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss, who)
+    def test_f1_a_first_line_changes_survives_a_read_on_a_later_line(self):
+        R = "READ 7 %s " % H8
+        for text in (R + "CHANGES x\n" + R + "APPROVE quoted", R + "APPROVE quoted\n" + R + "CHANGES x"):
+            with self.subTest(text=text):
+                miss = self.gate((100, "hawkeye", R + "APPROVE ok"), (101, "stark", text))
+                self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss, text)
+    def test_f2_a_changes_from_a_falsy_or_missing_sender_blocks(self):
+        for who in (None, "", 0, [], "ABSENT"):
+            with self.subTest(sender=who):
+                self.log((100, "hawkeye", "READ 7 %s APPROVE ok" % H8))
+                rec = {"ts": 101, "text": "READ 7 %s CHANGES x" % H8}
+                if who != "ABSENT": rec["from"] = who
+                open(self.m.SENT_LOG, "a").write(json.dumps(rec) + "\n")
+                miss = self.m.stage7_check(row(), dict(stage=7), by="x", now=1_800_000_000)[1]
+                self.assertIn("latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8, miss, repr(who))
+    def test_f2_an_approve_from_an_empty_sender_is_still_dropped(self):
+        self.assertEqual(self.reads("", "READ 7 %s APPROVE x" % H8), [])
 class Lines(Base):
     def test_an_approve_counts_only_after_allowed_tokens(self):
         r = "READ 7 %s APPROVE" % H8
@@ -60,6 +77,14 @@ class Lines(Base):
             self.assertEqual(len(self.reads("hawkeye", pre + r)), 1, repr(pre))
         for pre in ("thanks for ", "cap hawkeye lang romanoff ", "cap: 09:15 UPDATE: WO-M1 ", "hello cap "):
             self.assertEqual(len(self.reads("hawkeye", pre + r)), 0, repr(pre))
+    def test_f1_the_prefix_stays_on_the_same_line_as_the_read(self):
+        R = "READ 7 %s " % H8
+        self.assertEqual(self.reads("hawkeye", "cap\n" + R + "APPROVE"), [], "a prefix on line 1 must not vouch for a READ on line 2")
+        self.assertEqual(len(self.reads("hawkeye", "cap " + R + "APPROVE")), 1)
+    def test_f1_a_changes_on_any_line_is_kept(self):
+        R = "READ 7 %s " % H8
+        for text in (R + "CHANGES x\n" + R + "APPROVE quoted", "see below\n" + R + "CHANGES x", R + "APPROVE q\nthanks for " + R + "CHANGES x"):
+            self.assertIn("CHANGES", [x[2] for x in self.reads("stark", text)], repr(text))
 class Apply(unittest.TestCase):
     def test_the_patch_applies_and_reverses(self):
         self.assertTrue(os.path.exists(NEW), "tower-patch/ledger_guard_wo_reads.patch is missing")
