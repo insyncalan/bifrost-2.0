@@ -43,10 +43,10 @@ class JobsEntry(unittest.TestCase):
 
     def test_heartbeat_tick_entry_is_600_s_every_10_minutes_and_the_table_has_nine(self):
         self.assertEqual(heartbeat.JOBS["heartbeat_tick"], dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"))
-        self.assertEqual(len(heartbeat.JOBS), 23)
+        self.assertEqual(len(heartbeat.JOBS), 24)
         for j, cfg in OLD8.items():
             self.assertEqual(heartbeat.JOBS[j], cfg, j)
-        self.assertEqual(set(heartbeat.JOBS), set(OLD8) | {"heartbeat_tick", "pickup_tick_run", "exit_tick_run", "queue_tick", "release_tick", "merge_failed_tick", "merge_failed_run", "drift_hourly", "qa_tick", "read_tick", "reentry_tick", "sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick"})
+        self.assertEqual(set(heartbeat.JOBS), set(OLD8) | {"heartbeat_tick", "pickup_tick_run", "exit_tick_run", "queue_tick", "release_tick", "merge_failed_tick", "merge_failed_run", "drift_hourly", "qa_tick", "read_tick", "reentry_tick", "sweep_tick", "board_tick", "ready_fix_tick", "auto_stamp_tick", "build_results"})
 
     def test_heartbeat_tick_is_missed_after_1200_s_not_at_1200_s(self):
         heartbeat.write(self.path, "heartbeat_tick", T0, "ok")
@@ -62,7 +62,7 @@ class JobsEntry(unittest.TestCase):
         rows = {r["job"]: r for r in panel.pipeline_rows(self.path)}
         self.assertEqual(rows["heartbeat_tick"]["last_ran"], "2023-11-15 02:13")      # T0 = 22:13 UTC = 02:13 Dubai next day
         self.assertEqual(rows["heartbeat_tick"]["last_result"], "fail")
-        self.assertEqual(len(rows), 23)
+        self.assertEqual(len(rows), 24)
 
     def test_tool_reports_its_own_old_beat_as_missed(self):
         self.fresh_others(T0 + 1300)
