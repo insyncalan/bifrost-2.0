@@ -1,5 +1,4 @@
 """Row NEW-N10a (G11): the pure part of tools/release_exec.py, no I/O (reader and assets check are passed in). DRY ONLY: the publish step is always `held`; a fact not read is `not checked`."""
-import itertools
 import json
 import re
 
@@ -20,11 +19,16 @@ def _const(name):
 
 
 def load_json(text):
-    """json.loads refusing NaN and Infinity; nesting over MAX_DEPTH is Unreadable (counted here, so no Python version decides)."""
-    flat = re.sub(r'"(?:[^"\\]|\\.)*"', "", text)
-    top = max(itertools.accumulate(((c in "[{") - (c in "]}") for c in flat), initial=0))
-    if top > MAX_DEPTH:
-        raise Unreadable("is too deeply nested")
+    """json.loads refusing NaN and Infinity; nesting over MAX_DEPTH is Unreadable (one linear pass, no regex)."""
+    depth, instr, esc = 0, False, False
+    for c in text:
+        if instr:
+            instr, esc = c != '"' or esc, c == "\\" and not esc
+        elif c in '"[{]}':
+            instr = c == '"'
+            depth += (c in "[{") - (c in "]}")
+            if depth > MAX_DEPTH:
+                raise Unreadable("is too deeply nested")
     try:
         return json.loads(text, parse_constant=_const)
     except RecursionError:

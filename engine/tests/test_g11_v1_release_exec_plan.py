@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -153,17 +154,19 @@ def tool(d, items=None, raw=None, cut=CUT, reader=None, assets=None, argv=(), no
     return rc, out
 
 
-class Run(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.d = t.name
+
+
+class Run(Base):
     def test_dry_run_prints_a_line_per_step_and_has_no_apply_flag(self):
         rc, out = tool(self.d, [PUB], reader=Reader(rel({"tag_name": TAG, "draft": True})))
-        self.assertEqual(rc, 0)
         self.assertEqual([ln.split(":")[0] for ln in out[:-1]], ["release-exec %s step %d %s %s" % (TAG, n, nm, r) for n, nm, r in
                          [(1, "request", "ok"), (2, "cut", "ok"), (3, "release", "ok"), (4, "assets", "ok"), (5, "macos", "ok"), (6, "publish", "held")]])
-        self.assertEqual(out[-1], "release-exec run requests=1 steps=6 ok=5 fail=0 not_checked=0 held=1 bad=0 mode=dry")
+        self.assertEqual((rc, out[-1]), (0, "release-exec run requests=1 steps=6 ok=5 fail=0 not_checked=0 held=1 bad=0 mode=dry"))
         for flag in ("--apply", "--write", "--bogus"):
             o = []
             before = os.listdir(self.d)
@@ -187,15 +190,10 @@ class Run(unittest.TestCase):
         self.assertEqual(tool(self.d, [PUB], reader=Reader(None))[0], 2)
         self.assertEqual(tool(self.d, [PUB, {"kind": "alert", "reason": "r", "text": "t"}, PUB])[0], 0)
         rc, out = tool(self.d, raw=b"garbage\n" + lines(PUB).encode())
-        self.assertEqual(rc, 2)
-        self.assertIn("bad=1", out[-1])
+        self.assertTrue(rc == 2 and "bad=1" in out[-1])
 
 
-class Log(unittest.TestCase):
-    def setUp(self):
-        t = tempfile.TemporaryDirectory()
-        self.addCleanup(t.cleanup)
-        self.d = t.name
+class Log(Base):
     def test_one_json_line_per_step_and_an_unwritable_log_stops_the_run(self):
         rc, out = tool(self.d, [PUB])
         self.assertEqual(rc, 0)
@@ -204,8 +202,7 @@ class Log(unittest.TestCase):
         for r in recs:
             self.assertEqual(sorted(r), ["detail", "name", "result", "step", "tag", "ts"])
             self.assertEqual((r["tag"], r["ts"]), (TAG, 100))
-        self.assertEqual(len(recs), 5)      # step 4 did not run (no draft): no line
-        self.assertNotIn(4, [r["step"] for r in recs])
+        self.assertEqual([r["step"] for r in recs], [1, 2, 3, 5, 6])      # step 4 did not run (no draft): no line
         p = os.path.join(self.d, "release-exec-log.jsonl")
         open(p, "ab").write(b'{"partial')
         tool(self.d, [PUB])
@@ -215,10 +212,7 @@ class Log(unittest.TestCase):
         os.mkdir(p)
         rd = Reader(rel())
         rc, out = tool(self.d, [PUB], reader=rd)
-        self.assertEqual(rc, 2)
-        self.assertEqual(len(out), 1)
-        self.assertTrue(out[0].startswith("NOT CHECKED: the step log cannot be written ("), out)
-        self.assertEqual(rd.calls, [])
+        self.assertTrue(rc == 2 and len(out) == 1 and rd.calls == [] and out[0].startswith("NOT CHECKED: the step log cannot be written ("), out)
         os.rmdir(p)
         os.mkfifo(p)
         rc, out = tool(self.d, [PUB])
@@ -229,16 +223,10 @@ class Log(unittest.TestCase):
             release_exec.append_log(os.path.join(self.d, "no", "such", "log"), {"a": 1})
 
 
-class Hostile(unittest.TestCase):
-    def setUp(self):
-        t = tempfile.TemporaryDirectory()
-        self.addCleanup(t.cleanup)
-        self.d = t.name
+class Hostile(Base):
     def one(self, rc_want=2, **kw):
         rc, out = tool(self.d, **kw)
-        self.assertEqual(rc, rc_want, out)
-        self.assertEqual(len(out), 1, out)
-        self.assertNotIn("Traceback", out[0])
+        self.assertTrue(rc == rc_want and len(out) == 1 and "Traceback" not in out[0], out)
         return out[0]
     def test_bad_files_are_one_not_checked_line_never_a_traceback(self):
         send = os.path.join(self.d, "release-send.jsonl")
@@ -337,6 +325,14 @@ class Review820(unittest.TestCase):
             release_exec.main(["--state-dir", d], reader=Reader(rel()), assets=Assets(), out=got.append)
         self.assertTrue(any("alert" in ln for ln in got), got)
         [ln.encode("utf-8") for ln in got]
+    def test_a_long_escaped_quote_line_is_one_linear_pass(self):
+        evil, t0, got = '"' + '\\"' * 50000, time.monotonic(), []
+        self.assertEqual(rx.parse_send(evil + "\n")["bad"], [(1, "not json")])
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "release-send.jsonl"), "w").write(lines(PUB))
+            open(os.path.join(d, "cut.json"), "w").write(evil)
+            self.assertEqual(release_exec.main(["--state-dir", d], reader=Reader(rel()), assets=Assets(), out=got.append), 2)
+        self.assertTrue(any("cut.json" in ln for ln in got) and time.monotonic() - t0 < 5, got)
 
 
 if __name__ == "__main__":
