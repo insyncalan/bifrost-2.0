@@ -14,6 +14,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Gate script source (the base commit, not the PR)
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base-gate
+          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.x"
@@ -25,6 +32,9 @@ jobs:
       - name: Install xstate
         run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: engine/xstate
+      - name: Gate script from the base (replaces the PR's run_tests.py on pull requests)
+        if: github.event_name == 'pull_request'
+        run: cp base-gate/engine/run_tests.py engine/run_tests.py
       - name: Engine tests (standard library, run_tests.py)
         run: python3 engine/run_tests.py
       - name: Tower-patch tests (each file alone, tools/tower_patch_tests.py)
