@@ -71,8 +71,7 @@ class Authority(unittest.TestCase):
     def test_a_qa_check_result_from_another_writer_is_refused_with_no_event_row(self):
         con = ticket_in()
         n = con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0]
-        got = ledger.submit(con, env(qa(), "q-reader", 43), writer="Reader")
-        self.assertEqual(got["status"], "rejected")
+        self.assertEqual(ledger.submit(con, env(qa(), "q-reader", 43), writer="Reader")["status"], "rejected")
         self.assertEqual(con.execute("SELECT COUNT(*) FROM event_log").fetchone()[0], n)
 
     def test_rejected_payload_keeps_the_typed_envelope(self):      # finding 3: _with_role rewrote the role before _reject
@@ -210,29 +209,21 @@ class Guard(unittest.TestCase):
         os.chmod(d, 0o777)
         self.assertFalse(self.g.donecheck_approve("77", "a" * 40, ck, 5)[0])      # nor a file in a folder every account can write to
 
-    def marker_ctx(self):
+    def test_a_marker_owned_by_another_uid_or_a_folder_is_refused(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         self.g.DONECHECK_DIR = d
-        ck = {"runs": [["Tests passed", "success"], ["Scan", "success"]]}
-        return d, ck, "APPROVE-DONECHECK aaaaaaaa by Romanoff\n"
-
-    def test_a_marker_file_owned_by_another_uid_is_refused(self):
-        d, ck, marker = self.marker_ctx()
-        f = os.path.join(d, "77.md")
-        open(f, "w").write(marker)
+        ck, f = {"runs": [["Tests passed", "success"], ["Scan", "success"]]}, os.path.join(d, "77.md")
+        open(f, "w").write("APPROVE-DONECHECK aaaaaaaa by Romanoff\n")
         os.chmod(f, 0o644)
         self.assertTrue(self.g.donecheck_approve("77", "a" * 40, ck, 5)[0])
         with mock.patch.object(self.g.os, "getuid", return_value=os.getuid() + 1):
             ok, why = self.g.donecheck_approve("77", "a" * 40, ck, 5)
         self.assertFalse(ok)
         self.assertIn("not a trusted marker file", why)
-
-    def test_a_marker_that_is_a_folder_is_refused(self):
-        d, ck, marker = self.marker_ctx()
-        os.mkdir(os.path.join(d, "77.md"))
-        ok, why = self.g.donecheck_approve("77", "a" * 40, ck, 5)
-        self.assertFalse(ok)
+        os.remove(f)
+        os.mkdir(f)
+        self.assertFalse(self.g.donecheck_approve("77", "a" * 40, ck, 5)[0])
 
 
 class Patch(unittest.TestCase):
