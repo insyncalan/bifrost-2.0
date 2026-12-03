@@ -209,7 +209,7 @@ def main(argv=None, reader=None, assets=None, out=print, now=None, writer=None):
         elif not os.path.isfile(os.path.join(sd, "release-exec.apply")):
             out("release-exec: apply file absent, dry")
         else:
-            kept = live_gate.count_clean_files(os.path.join(sd, DRY_DIR), int(time.time()) if now is None else now)
+            kept = live_gate.NEED if a.delete_draft is not None else live_gate.count_clean_files(os.path.join(sd, DRY_DIR), int(time.time()) if now is None else now)      # the rollback is not behind the dry-run gate
             if kept < live_gate.NEED:
                 out("NOT CHECKED: release-exec live refused, %d of 3 clean dry runs kept" % kept)
                 return 2

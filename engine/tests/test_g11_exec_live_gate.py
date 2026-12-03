@@ -226,6 +226,14 @@ class ExecLive(Exec):
         self.put("release-send.jsonl", "")
         self.assertEqual(self.run_tool(("--apply",))[:2], (2, ["NOT CHECKED: --apply needs --requester"]))
 
+    def test_the_rollback_is_not_behind_the_dry_run_gate(self):
+        self.setup_live()                                             # apply file and go file, no dry record at all
+        self.put("release-exec.json", {"%s:draft" % TAG: {"at": 1, "ref": "77"}})
+        rc, out, _, _, w = self.run_tool(("--apply", "--requester", "r1", "--delete-draft", TAG), writer=base.Writer({"status": "done"}))
+        self.assertFalse(any("live refused" in x for x in out), out)
+        self.assertEqual(w.calls, [("delete_draft", {"tag": TAG, "id": "77"}, "release_exec:draft_delete:%s:77" % TAG)])
+        self.assertEqual(rc, 0)
+
 
 class Gates(unittest.TestCase):
     TK = {"1": {"stage": 5, "merge_sha": "c" * 40}}
