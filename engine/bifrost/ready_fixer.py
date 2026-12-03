@@ -17,6 +17,7 @@ A body it does not understand (not a str, over MAX_CHARS or MAX_LINES, no or sev
 import re
 
 from . import ready
+from .linear_re import Numbered
 from .safe_line import Capped
 
 MAX_CHARS = 1_000_000
@@ -29,7 +30,7 @@ FIELD_LOOSE = Capped(
 TEST_HEAD_LOOSE = Capped(r"^\s*(?:[-*+•]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?\s*test[\s_-]*cases?\s*(?:\*\*|__)?\s*:?\s*(?:\*\*|__)?\s*$", re.I)
 TEST_HEAD_LINT = re.compile(r"^[#*_\s]*test cases", re.I)
 BULLET = re.compile(r"^\s*(?:[-*+•]|\(\d+\)|case\s*\d+\s*[:.)-]|\d+\s*[:–-])\s+(.*\S)\s*$", re.I)
-NUMBERED = re.compile(r"^\s*(\d+[.)])\s+(.*\S)\s*$")
+NUMBERED = Numbered(r"^\s*(\d+[.)])\s+(.*\S)\s*$", True, True, True)
 PIPE_TEST = re.compile(r"\|\s*test\s*:", re.I)
 TAIL_NAME = re.compile(r"^(.*?\|\s*test\s*:\s*)[`'\"(]*([\w./:#\[\]-]+?)[`'\".,;)\s]*$", re.I)
 PATH_TOKEN = Capped(r"[\w./-]+\.py::(?:\w+::)*test_\w+")

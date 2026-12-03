@@ -28,6 +28,7 @@ class Capped:
 
     def __init__(self, pattern, flags=0):
         self._re = re.compile(pattern, flags)
+        self.raw = self._re                          # the plain compiled pattern: only for a text the caller has already collapsed
         self.pattern, self.flags = self._re.pattern, self._re.flags
 
     def match(self, s):
