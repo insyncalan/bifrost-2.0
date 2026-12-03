@@ -135,9 +135,9 @@ class Ap5NotCheckedMore(Base):
         rows = {"10": {"p": "P1"}, "20": dict(row(1, "P1"), stage="x"), "30": row(True), "40": row(99), "50": row(1), "60": []}
         code, out, g, b = self.run_tool(rows, {t: hint() for t in rows})
         self.assertEqual(code, 2)
-        for t in ("10", "20", "30", "40"):
+        for t in ("10", "20", "30", "40", "60"):
             self.assertEqual(len([x for x in out if x.startswith("NOT CHECKED: ticket %s: " % t)]), 1, (t, out))
-        self.assertEqual(SUMMARY.match(out[-1]).groups(), ("dry", "1", "1", "0", "4"))      # only 50 is planned
+        self.assertEqual(SUMMARY.match(out[-1]).groups(), ("dry", "2", "1", "0", "5"))      # only 50 is planned; 60 is not an object: NOT CHECKED and counted
 
     def test_rows_at_other_stages_are_ignored_without_a_line(self):
         rows = {"10": row(2), "20": row(3), "30": row(5), "40": row(6), "50": row(1)}
