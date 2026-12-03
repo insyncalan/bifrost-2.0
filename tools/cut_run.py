@@ -131,12 +131,15 @@ def job_gate(jobs, prefix):
     return "pass" if any(j.get("conclusion") == "success" for j in mine) else PENDING
 
 
+SHARD = re.compile(r"(?<![0-9])([0-9]{1,9})/([0-9]{1,9})(?![0-9])")  # bounded ASCII digits: linear on a long digit run
+
+
 def shards_missing(jobs):
     """True when the ubuntu jobs name shards 'i/N' and, in ANY matrix group (the job name with the 'i/N' part removed, same N), not every shard 1..N is listed (a run still going, no total_count in the reply: how GitHub lists part of a matrix is NOT CHECKED)"""
     groups = {}
     for j in jobs:
         if j["name"].lower().startswith("ubuntu"):
-            m = re.search(r"(\d+)/(\d+)", j["name"])
+            m = SHARD.search(j["name"])
             if m:
                 key = (j["name"][:m.start()] + "#" + j["name"][m.end():], int(m.group(2)))
                 groups.setdefault(key, set()).add(int(m.group(1)))

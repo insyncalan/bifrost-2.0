@@ -280,17 +280,17 @@ class Source_only(unittest.TestCase):
             self.assertEqual(v.isdigit(), v.isascii() and v.isdigit(), v)
 
     def test_kv_intake_refuses_unicode_digits(self):
-        self.assertIn(r"/issues/([0-9]+)$", src("engine/bifrost/kv_intake.py"))
-        self.assertIsNone(re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/([0-9]+)$", "https://github.com/o/p/issues/１２"))
+        self.assertIn(r"/issues/([0-9]+)\Z", src("engine/bifrost/kv_intake.py"))
+        self.assertIsNone(re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/([0-9]+)\Z", "https://github.com/o/p/issues/１２"))
 
     def test_kv_intake_ascii_still_passes(self):
-        self.assertEqual(re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/([0-9]+)$", "https://github.com/o/p/issues/12").groups(), ("o/p", "12"))
+        self.assertEqual(re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/([0-9]+)\Z", "https://github.com/o/p/issues/12").groups(), ("o/p", "12"))
 
     def test_kv_intake_differential_ascii(self):
         rng = random.Random(19)
         for _ in range(5000):
             s = "https://github.com/o/p/issues/" + rand_text(rng, "0123456789a", 6)
-            self.assertEqual(bool(re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/(\d+)$", s)), bool(re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/([0-9]+)$", s)), s)
+            self.assertEqual(bool(re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/(\d+)\Z", s)), bool(re.match(r"^https://github\.com/([^/]+/[^/]+)/issues/([0-9]+)\Z", s)), s)
 
     def test_check_goal_lines_cap_refuses_unicode_digits(self):
         self.assertIn("cap.isascii() and cap.isdigit() and 1 <= int(cap) <= 200", src("tools/check_goal_lines.py"))
