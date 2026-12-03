@@ -92,6 +92,10 @@ def log_run(log_p, out, ts, mode, rc, line, sha=None):
     return False
 
 
+class Stopped(Exception):
+    """the stop file appeared during the run"""
+
+
 class Refuse(Exception):
     """str() is the one REFUSED line"""
 
@@ -261,6 +265,8 @@ def run(a, ledger, ts, now, out, ctx):
     if a.apply and not unreadable:      # an unreadable row has no known stage: ranking around it would collide or leave a hole
         for rank, t in enumerate(order):
             try:
+                if os.path.lexists(os.path.join(a.state_dir, "plan-tick.stop")):      # the kill switch is looked at before every row write
+                    raise Stopped("plan-tick.stop appeared")
                 got = ledger.get(t)
                 if got is None:
                     raise ValueError("row is gone")

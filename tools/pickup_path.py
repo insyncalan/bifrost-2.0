@@ -329,8 +329,8 @@ def _env(ticket, sid, ev, actor, role, ts):
     return {"ticket": ticket, "source": SOURCE, "source_id": "%s:%s" % (ev["type"], sid), "event": ev, "actor": actor, "role": role, "ts": ts}
 
 
-def _sub(con, env, now):
-    got = ledger.submit(con, env, now=now)
+def _sub(con, env, now, writer=ledger.DEFAULT_WRITER):      # row 2041: the PICKUP_REQUESTED step is Jarvis's own words, so it goes in as the Jarvis writer
+    got = ledger.submit(con, env, now=now, writer=writer)
     if got["status"] == "rejected":
         raise ValueError("the ledger rejected %s: %s" % (env["event"]["type"], got["reason"]))
     return got
@@ -359,7 +359,7 @@ def one(con, ticket, head, pickup, data, ts, apply, client):
     sid = "%s:%s:%s" % (ticket, head[:8], ts)
     pk_ev = {"type": "PICKUP_REQUESTED", "by": pickup["by"], "quote": pickup["quote"], "actor": pickup["actor"], "time": pickup["time"], "pr": pickup["pr"],
              "evidence": {"by": pickup["by"], "quote": pickup["quote"], "actor": pickup["actor"], "time": pickup["time"]}}
-    _sub(con, _env(ticket, sid, pk_ev, ACTOR, "Jarvis", ts), ts)
+    _sub(con, _env(ticket, sid, pk_ev, ACTOR, "Jarvis", ts), ts, writer="Jarvis")
     got = entry_check.entry_check(facts)
     row["check"] = got
     row["queue_skipped"] = got.get("skipped") or []

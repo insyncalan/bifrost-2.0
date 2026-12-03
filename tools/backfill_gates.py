@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import kv_ledger, qa_reads  # noqa: E402
 from bifrost.collector import _FAIL, _PASS, row_of  # noqa: E402
+import exit_tick  # noqa: E402
 
 SOURCE, ACTOR, ROLE, CI_NAME, NC = "backfill", "dume", "Dum-E", "Tests", "not checked"
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -176,11 +177,13 @@ def main_kv(n):
         print(NOAPPLY, file=sys.stderr)
         return 2
     try:
-        with open(n.github_json) as fh:
-            data = json.load(fh)
+        data = exit_tick._load(n.github_json)
         if not isinstance(data, dict) or not isinstance(data.get("prs"), list):
             raise ValueError('the facts need {"prs": [...]}')
     except (OSError, ValueError) as e:
+        if isinstance(e, OSError) and "is not a regular file" in str(e):
+            print("NOT CHECKED: github-json file: %s" % e, file=sys.stderr)
+            return 2
         print(json.dumps({"applied": False, "problems": ["input: %s: %s" % (type(e).__name__, e)]}))
         return 2
     kvl = kv_ledger.cli_open("backfill-gates")

@@ -29,16 +29,16 @@ def moves(out):
 
 class Pure(unittest.TestCase):
     def test_merged_moves_a_pr_open_row_to_kv_7(self):
-        out = plan({"1": {"stage": 3}}, [e("MERGED")])
-        self.assertEqual(moves(out), [("1", "MERGED", 3, 7, None)])
+        out = plan({"1": {"stage": 3, "stage_numbering": 2}}, [e("MERGED")])
+        self.assertEqual(moves(out), [("1", "MERGED", 3, 5, None)])
         self.assertEqual(out["not_checked"], [])
 
     def test_merged_from_ready_to_merge_and_from_not_started(self):
-        out = plan({"1": {"stage": 6, "sub_state": "ready_to_merge"}, "2": {"stage": 1}}, [e("MERGED", "1"), e("MERGED", "2")])
-        self.assertEqual([(m[0], m[3]) for m in moves(out)], [("1", 7), ("2", 7)])
+        out = plan({"1": {"stage": 4, "sub_state": "ready_to_merge", "stage_numbering": 2}, "2": {"stage": 1, "stage_numbering": 2}}, [e("MERGED", "1"), e("MERGED", "2")])
+        self.assertEqual([(m[0], m[3]) for m in moves(out)], [("1", 5), ("2", 5)])
 
     def test_release_check_passed_moves_merged_to_released(self):
-        self.assertEqual(moves(plan({"1": {"stage": 7}}, [e("RELEASE_CHECK_PASSED")])), [("1", "RELEASE_CHECK_PASSED", 7, 8, None)])
+        self.assertEqual(moves(plan({"1": {"stage": 5, "stage_numbering": 2}}, [e("RELEASE_CHECK_PASSED")])), [("1", "RELEASE_CHECK_PASSED", 5, 6, None)])
 
     def test_merge_failed_is_rework_and_keeps_the_kv_stage(self):
         self.assertEqual(moves(plan({"1": {"stage": 4, "stage_numbering": 2, "sub_state": "ready_to_merge"}}, [e("MERGE_FAILED")])), [("1", "MERGE_FAILED", 4, 4, "rework")])
@@ -49,10 +49,10 @@ class Pure(unittest.TestCase):
         self.assertEqual(out["no_move"], 1)
 
     def test_events_of_one_ticket_chain_on_the_working_copy_and_the_input_is_not_changed(self):
-        rows = {"1": {"stage": 3}}
+        rows = {"1": {"stage": 3, "stage_numbering": 2}}
         before = json.dumps(rows)
         out = plan(rows, [e("MERGED"), e("RELEASE_CHECK_PASSED")])
-        self.assertEqual([(m[2], m[3]) for m in moves(out)], [(3, 7), (7, 8)])
+        self.assertEqual([(m[2], m[3]) for m in moves(out)], [(3, 5), (5, 6)])
         self.assertEqual(json.dumps(rows), before)
 
     def test_a_same_stage_event_is_no_move(self):
@@ -92,12 +92,12 @@ class Pure(unittest.TestCase):
         self.assertTrue(any("ticket 1" in x and "ready_hash" in x for x in out["not_checked"]))
 
     def test_stage_outside_range_and_pair_outside_the_rules_are_not_checked_and_not_planned(self):
-        out = plan({"1": {"stage": 9}, "2": {"stage": 1, "sub_state": "qa"}, "3": {"stage": 3}}, [e("MERGED", "1"), e("MERGED", "2"), e("MERGED", "3")])
-        self.assertEqual(moves(out), [("3", "MERGED", 3, 7, None)])
+        out = plan({"1": {"stage": 9, "stage_numbering": 2}, "2": {"stage": 1, "sub_state": "qa", "stage_numbering": 2}, "3": {"stage": 3, "stage_numbering": 2}}, [e("MERGED", "1"), e("MERGED", "2"), e("MERGED", "3")])
+        self.assertEqual(moves(out), [("3", "MERGED", 3, 5, None)])
         self.assertEqual(len([x for x in out["not_checked"] if x.startswith("NOT CHECKED: ticket")]), 2)
 
     def test_line_says_dry_and_counts(self):
-        out = plan({"1": {"stage": 3}}, [e("MERGED"), e("READY_FOR_QA")])
+        out = plan({"1": {"stage": 3, "stage_numbering": 2}}, [e("MERGED"), e("READY_FOR_QA")])
         ln = fe.kv_line(out)
         self.assertTrue(ln.startswith("feed kv events=2 moves=1 "), ln)
         self.assertTrue(ln.endswith("dry-run"), ln)
@@ -120,7 +120,7 @@ class Stub:
 
 class RunKv(unittest.TestCase):
     def test_failed_key_is_listed_first(self):
-        out = fe.run_kv(Stub({"1": {"stage": 3}}, {"2": "ConnectionError"}), [e("MERGED")])
+        out = fe.run_kv(Stub({"1": {"stage": 3, "stage_numbering": 2}}, {"2": "ConnectionError"}), [e("MERGED")])
         self.assertEqual(out["not_checked"][0], "NOT CHECKED: read of ticket 2 failed: ConnectionError")
         self.assertEqual(len(out["moves"]), 1)
 
@@ -182,18 +182,18 @@ class Cli(unittest.TestCase):
 
     def test_full_run_lists_failed_key_out_of_range_row_and_exits_2(self):
         self.put([e("MERGED", "1"), e("MERGED", "2")])
-        stub = Stub({"1": {"stage": 3}, "2": {"stage": 9}}, {"3": "X"})
+        stub = Stub({"1": {"stage": 3, "stage_numbering": 2}, "2": {"stage": 9, "stage_numbering": 2}}, {"3": "X"})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--events", self.ev])
         self.assertEqual(rc, 2)
         self.assertTrue(stub.closed)
         self.assertIn("NOT CHECKED: read of ticket 3 failed: X", out)
         self.assertIn("ticket 2: KV stage 9", out)
-        self.assertIn("plan: ticket 1 MERGED move KV 3 -> 7", out)
+        self.assertIn("plan: ticket 1 MERGED move KV 3 -> 5", out)
 
     def test_clean_run_exits_0_and_writes_nothing(self):
         self.put([e("MERGED")])
-        stub = Stub({"1": {"stage": 3}})
+        stub = Stub({"1": {"stage": 3, "stage_numbering": 2}})
         with mock.patch.object(kv_ledger, "open_live", lambda by, wo_dir=None: stub), mock.patch.object(sqlite3, "connect", boom):
             rc, out, err = self.run_main(["--kv", "--events", self.ev])
         self.assertEqual((rc, err), (0, ""), out)

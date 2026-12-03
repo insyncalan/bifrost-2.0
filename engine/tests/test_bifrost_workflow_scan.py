@@ -39,7 +39,7 @@ class Workflow(unittest.TestCase):
         self.assertRegex(blk, r"fetch-depth:\s*0")  # the base must be in the clone
         self.assertNotIn("continue-on-error", blk)  # a refused scan fails the job
         self.assertNotIn("|| true", blk)
-        self.assertNotRegex(blk, r"(?m)^\s*(- )?if:|set \+e")
+        self.assertNotRegex(blk.replace("    if: github.event.pull_request.draft == false || startsWith(github.head_ref, 'mergify/merge-queue/')\n", ""), r"(?m)^\s*(- )?if:|set \+e")   # row 2081 (WO-GRANT-2081c): the draft guard line is the only if: allowed
         self.assertNotIn("secrets.", blk)
         self.assertIn("pull_request", t)
         self.assertRegex(t, r"(?m)^  push:\s*$")

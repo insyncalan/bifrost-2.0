@@ -14,6 +14,7 @@ import os
 from datetime import datetime, timezone
 
 from . import qa as _qa
+from . import regfile
 from . import qa_results as _res
 
 CODES = {"PASS": 0, "QA_FAILED": 1, "NOT_CHECKED": 2}
@@ -23,9 +24,8 @@ CI_CHECK = "engine"                                              # the one check
 
 def _text(path):
     try:
-        with open(path, encoding="utf-8") as fh:
-            return fh.read()
-    except OSError:
+        return regfile.read_regular_text(path)      # a FIFO or other non-regular file, or one over 8 MB, is "not read", never a hang
+    except (OSError, ValueError):
         return None
 
 

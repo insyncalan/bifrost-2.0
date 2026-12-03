@@ -26,13 +26,13 @@ WRITER = dict(
     {n: "feed" for n in ("TICKET_CREATED", "BODY_CHANGED", "BODY_CHANGED_IN_FLIGHT", "HEAD_CHANGED", "MERGE_QUEUED", "MERGE_FAILED", "MERGED", "PR_REVERTED", "RELEASE_PUBLISHED",
                          "RELEASE_CHECK_PASSED", "RELEASE_CHECK_FAILED")},
     **{n: "engine" for n in ("READY_CHECK_PASSED", "PICKUP_REQUESTED", "BUILD_ENTRY_CHECKED", "BRANCH_CREATED", "BUILD_ROUND_LIMIT_HIT", "BUILD_STOPPED", "BUILD_EXIT_CHECKED",
-                             "QA_FAILED", "QA_PASSED", "QA_TIMEOUT", "QA_CHECK_RESULT", "MERGED_EXTERNAL", "REWORK_SUBMITTED", "FEATURE_CHANGE_NEEDED")},
-    **{n: "human" for n in ("DECISION_RECORDED", "HOLD_SET", "HOLD_RELEASED", "MAC_CHECK_FAILED", "READY_CHECK_FAILED", "MERGE_DONE_CHECK_FAILED")})      # the two failed verdicts are a person's NOT-COMPLETE comment, recorded by hand (Jarvis 02-12 15:14)
+                             "QA_FAILED", "QA_PASSED", "QA_TIMEOUT", "QA_CHECK_RESULT", "MERGED_EXTERNAL", "REWORK_SUBMITTED", "FEATURE_CHANGE_NEEDED", "MERGE_DONE_CHECK_FAILED")},
+    **{n: "human" for n in ("DECISION_RECORDED", "HOLD_SET", "HOLD_RELEASED", "MAC_CHECK_FAILED", "READY_CHECK_FAILED")})      # the ready failed verdict is a person's NOT-COMPLETE comment, recorded by hand; the merge done-check failed event is built by merge_done_check.py (row 2062)
 # Row 1795, strict AP1: an "engine" type names the file that builds it.
 ENGINE_WRITERS = {
     "BUILD_ROUND_LIMIT_HIT": "engine/bifrost/event_writers.py", "QA_TIMEOUT": "engine/bifrost/event_writers.py",
     "BRANCH_CREATED": "tools/pickup_path.py", "BUILD_ENTRY_CHECKED": "engine/bifrost/entry_check.py", "BUILD_EXIT_CHECKED": "engine/bifrost/exit_check.py",
-    "BUILD_STOPPED": "engine/bifrost/red_marker.py", "FEATURE_CHANGE_NEEDED": "engine/bifrost/rework.py", "MERGED_EXTERNAL": "engine/bifrost/merge_event.py",
+    "BUILD_STOPPED": "engine/bifrost/red_marker.py", "FEATURE_CHANGE_NEEDED": "engine/bifrost/rework.py", "MERGED_EXTERNAL": "engine/bifrost/merge_event.py", "MERGE_DONE_CHECK_FAILED": "engine/bifrost/merge_done_check.py",
     "PICKUP_REQUESTED": "tools/pickup_path.py", "QA_CHECK_RESULT": "tools/qa_submit.py", "QA_FAILED": "engine/bifrost/qa_glue.py", "QA_PASSED": "engine/bifrost/qa_glue.py",
     "READY_CHECK_PASSED": "engine/bifrost/ready.py", "REWORK_SUBMITTED": "engine/bifrost/rework.py"}
 ROLE = {"mergify[bot]": "Mergify", "github-actions[bot]": "CI"}
