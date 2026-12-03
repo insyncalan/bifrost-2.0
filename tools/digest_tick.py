@@ -11,6 +11,7 @@ The sender is the send command of engine/tower/daily_cut.py (python3 ~/wo/pipeli
 Exit: 0 every line was printed or sent; 2 REFUSED, the KV or an input could not be read (nothing sent), or something is NOT CHECKED or a send failed. Not a heartbeat job (no JOBS entry)."""
 import argparse
 import os
+import re
 import subprocess
 import sys
 import time
@@ -36,27 +37,26 @@ def wo_sender(to, text, key):
 
 def _have(text):
     """argparse type of --have: an int in 0..1000000, else the usage error."""
-    try:
-        n = int(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError("--have must be a whole number 0..1000000, got %r" % text)
+    n = int(text) if re.fullmatch("[0-9]+", text) else -1      # ASCII digits only: no sign, no space, no newline, no other script
     if not 0 <= n <= 1000000:
         raise argparse.ArgumentTypeError("--have must be a whole number 0..1000000, got %r" % text)
     return n
 
 
-def not_regular(*paths):
-    """NOT CHECKED lines for the input paths that are not a regular file (a FIFO, a folder, a device, a symlink: opening one can hang or read forever). The check is exit_tick.open_regular, which never blocks and never follows a symlink; nothing is read here."""
-    bad = []
-    for p in paths:
-        if not p:
-            continue
-        try:
-            os.close(exit_tick.open_regular(p, os.O_RDONLY))
-        except OSError as e:
-            if not isinstance(e, FileNotFoundError):     # a missing file is reported by reentry_tick._load as before
-                bad.append("NOT CHECKED: %s" % e)
-    return bad
+class Refused(Exception):
+    """An input that is not a regular file: its NOT CHECKED line is the message."""
+
+
+def load_input(path):
+    """The json of a --queue/--facts path (None for no path) through ONE open: exit_tick._load = open_regular (lstat, no block, no symlink, fstat) + MAX_INPUT, so a path swapped for a FIFO after a check cannot hang it. A file that is not regular raises Refused; a missing file or bad json raises as before (the caller says not checked)."""
+    if not path:
+        return None
+    try:
+        return exit_tick._load(path)
+    except FileNotFoundError:
+        raise
+    except OSError as e:
+        raise Refused("NOT CHECKED: %s" % e) from None
 
 
 def entries_of(rows, queue, facts):
@@ -119,13 +119,15 @@ def main(argv=None, opener=None, sender=None, now=None, out=print):
         print("REFUSED: --send needs a non-blank --deadline", file=sys.stderr)
         return 2
     kvl = con = None
-    bad = not_regular(a.queue, a.facts)
-    if bad:
-        for line in bad:
-            print(line, file=sys.stderr)
+    try:
+        queue, facts = load_input(a.queue) or [], load_input(a.facts)
+    except Refused as e:
+        print(e, file=sys.stderr)
+        return 2
+    except Exception as e:
+        print("not checked: %s: %s" % (type(e).__name__, e), file=sys.stderr)
         return 2
     try:
-        queue, facts = reentry_tick._load(a.queue) or [], reentry_tick._load(a.facts)
         kvl = opener() if opener else kv_ledger.open_live("digest-tick")
         if a.send:
             os.makedirs(a.state_dir, exist_ok=True)

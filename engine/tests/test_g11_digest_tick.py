@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -235,6 +236,31 @@ class NonRegularInputs(unittest.TestCase):
     def test_a_folder_is_refused(self):
         self.check("--facts", tempfile.mkdtemp())
 
+    def test_a_file_swapped_for_a_fifo_after_the_check_cannot_hang_the_tool(self):
+        """The path is read through ONE open: the swap happens right after open_regular, a second open of the path would block on the FIFO."""
+        d = tempfile.mkdtemp()
+        q = os.path.join(d, "q.json")
+        Path(q).write_text("[]")
+        real, calls = digest_tick.exit_tick.open_regular, []
+
+        def swapping(path, flags, *a):
+            fd = real(path, flags, *a)
+            calls.append(path)
+            os.unlink(path)
+            os.mkfifo(path)
+            return fd
+        res = []
+
+        def go():
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                res.append(digest_tick.main(["--queue", q, "--lead", "Stark"], opener=lambda: FakeLedger({}), sender=Sender(), now=NOW))
+        with mock.patch.object(digest_tick.exit_tick, "open_regular", swapping):
+            th = threading.Thread(target=go, daemon=True)
+            th.start()
+            th.join(5)
+        self.assertFalse(th.is_alive(), "the tool hung on the swapped path")
+        self.assertEqual((res, calls), ([0], [q]))
+
     def test_dev_zero_is_refused(self):
         if not os.path.exists("/dev/zero"):
             return      # a box without it has nothing to refuse
@@ -253,6 +279,13 @@ class HaveBound(unittest.TestCase):
             code, err = self.parse(have)
             self.assertEqual(code, 2, have)
             self.assertIn("--have must be a whole number 0..1000000", err)
+
+    def test_a_space_a_newline_a_plus_or_another_script_of_digits_is_refused(self):
+        for have in (" 1", "1\n", "+1", "\uff11\uff12", "\u0663"):
+            code, err = self.parse(have)
+            self.assertEqual(code, 2, repr(have))
+            self.assertIn("--have must be a whole number 0..1000000", err)
+            self.assertNotIn("Traceback", err)
 
     def test_the_ends_of_the_range_are_accepted(self):
         for have in (0, 1000000):
