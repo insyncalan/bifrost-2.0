@@ -43,6 +43,25 @@ class OutboxPath(Base):
         for p in (":memory:", " :memory: "):
             self._refused(p)
 
+    def test_a_file_uri_path_is_not_checked_and_never_sent_live(self):
+        for p in ("file::memory:", "FILE::MEMORY:", "file::memory:?cache=shared", "  File:x.db"):
+            self._refused(p)
+
+    def test_the_outbox_probe_opens_with_uri_false(self):
+        import sqlite3
+        import sweep_tick
+        real = sqlite3.connect
+        seen = []
+
+        def spy(*a, **k):
+            seen.append(k.get("uri"))
+            return real(*a, **k)
+        with mock.patch.object(sweep_tick.sqlite3, "connect", side_effect=spy):
+            con, why = sweep_tick.open_outbox_safe(self.box)
+        self.assertIsNone(why)
+        con.close()
+        self.assertEqual(seen, [False])
+
     def test_a_dangling_symlink_as_the_kill_switch_holds_the_send(self):
         os.symlink(os.path.join(self.sd, "nowhere"), os.path.join(self.sd, "sweep-tick.off"))
         self.assertFalse(os.path.exists(os.path.join(self.sd, "sweep-tick.off")))
