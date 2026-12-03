@@ -115,5 +115,13 @@ class HeartbeatSchedules(unittest.TestCase):
         self.assertEqual(rows["cut_run"], "12:00,00:00")
 
 
+    def test_unchecked_jobs_states_the_gap_and_is_derived_from_writes(self):
+        w = heartbeat.writes()
+        got = heartbeat.unchecked_jobs()
+        self.assertEqual(got, tuple(sorted(j for j, f in w.items() if not f)))
+        self.assertTrue(got)
+        self.assertIn("rework_tick", got)
+
+
 if __name__ == "__main__":
     unittest.main()

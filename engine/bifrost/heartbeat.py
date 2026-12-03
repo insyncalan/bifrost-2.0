@@ -66,6 +66,11 @@ def writes(jobs=None, tools_dir=None):
     return out
 
 
+def unchecked_jobs(jobs=None, tools_dir=None):
+    """Sorted tuple of the jobs the minute-clash check does NOT cover: their tool names no state-file literal (or cannot be read). Derived from writes(), never hand-listed."""
+    return tuple(sorted(j for j, f in writes(jobs, tools_dir).items() if not f))
+
+
 # Ticks that run the wrapper but name no cron line anywhere in the repo: their interval is NOT KNOWN, so they are not in JOBS. exit_tick_run and pickup_tick_run are in JOBS.
 UNSCHEDULED = ()
 
