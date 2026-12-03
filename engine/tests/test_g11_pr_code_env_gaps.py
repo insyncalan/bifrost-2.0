@@ -82,6 +82,18 @@ class OutDir(sa.Base):
         left = [n for n in ("old_run.txt", "pr-home-note.txt", "old_dir") if os.path.exists(os.path.join(out, n))]
         self.assertEqual(left, [], "files of an earlier run are still in the output folder")
 
+    def test_an_output_folder_that_cannot_be_emptied_refuses_the_run(self):
+        def old(out):
+            os.makedirs(os.path.join(out, "d"))
+            with open(os.path.join(out, "d", "f"), "w") as fh:
+                fh.write("stale\n")
+            os.chmod(os.path.join(out, "d"), 0o500)
+            self.addCleanup(os.chmod, os.path.join(out, "d"), 0o700)
+        r, out = self.run_with({"engine/tests/test_a.py": sa.PASSING}, {"engine/tests/test_a.py": sa.PASSING + "\n"}, before=old)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("REFUSED: output folder " + out + " could not be emptied", r.stdout + r.stderr)
+        self.assertNotIn(" PASS", r.stdout)
+
     def test_a_planted_json_module_is_not_imported(self):
         with open(os.path.join(self.t, "json.py"), "w") as fh:      # beside the honesty tool: python3 without -I puts that folder first on sys.path
             fh.write(PLANTED_JSON)
