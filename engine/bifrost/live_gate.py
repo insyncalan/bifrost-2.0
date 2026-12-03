@@ -4,7 +4,7 @@ Pure: it reads the record files of one folder and nothing else (no clock, no net
 is_clean(code, state, alert, texts) -> True only for exit 0, state cut or skip, alert "no" and no NOT CHECKED, NO GREEN COMMIT, NOT DONE or REPORT ONLY text.
 count_clean(folder, now) -> 0..3: the clean records counted from the newest (file names are slots, newest last in sort order); the count stops at the first record that is not clean. `now` is epoch seconds given by the caller (no clock is read here).
 slot_time(slot) -> epoch seconds of a slot name YYYY-MM-DD-HH read in the slot zone (Dubai, as slot_of of tools/cut_run.py builds it), or None when it does not parse.
-A record counts as not clean when it is a symlink or not a regular file, is over 64 KB, is not a JSON object, has clean other than true, exit other than 0, a slot already counted, a time in the future (after now) or older than MAX_AGE (72 h) before now, or a slot name that does not parse."""
+A record counts as not clean when it is a symlink or not a regular file, is over 64 KB, is not a JSON object, has clean other than true, exit other than the int 0 (not false, not 0.0), a slot already counted, a file name other than <slot>.json, a folder that is a symlink, a time in the future (after now) or older than MAX_AGE (72 h) before now, or a slot name that does not parse."""
 import datetime
 import json
 import os
@@ -29,12 +29,12 @@ def _read(path):
         with open(path, "rb") as f:
             raw = f.read(MAX_BYTES + 1)
         d = json.loads(raw.decode("utf-8")) if len(raw) <= MAX_BYTES else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError, MemoryError):      # ValueError covers bad UTF-8 and bad JSON; a deeply nested file is not clean, never an exception
         return None
     return d if isinstance(d, dict) else None
 
 
-_SLOT = re.compile(r"\d{4}-\d{2}-\d{2}-\d{2}")
+_SLOT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{2}", re.ASCII)
 
 
 def slot_time(slot):
@@ -53,6 +53,8 @@ def fresh(t, now):
 
 def count_clean(folder, now):
     try:
+        if os.path.islink(folder):
+            return 0
         names = sorted((n for n in os.listdir(folder) if n.endswith(".json")), reverse=True)
     except OSError:
         return 0
@@ -60,7 +62,7 @@ def count_clean(folder, now):
     for n in names[:NEED]:
         r = _read(os.path.join(folder, n))
         slot = r.get("slot") if r else None
-        if r is None or r.get("clean") is not True or r.get("exit") != 0 or not isinstance(slot, str) or not slot or slot in seen or not fresh(slot_time(slot), now):
+        if r is None or r.get("clean") is not True or type(r.get("exit")) is not int or r["exit"] != 0 or not isinstance(slot, str) or not slot or n != slot + ".json" or slot in seen or not fresh(slot_time(slot), now):
             break
         seen.append(slot)
     return len(seen)

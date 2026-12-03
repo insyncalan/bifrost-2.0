@@ -212,11 +212,11 @@ class Count(Base):
         self.put(SLOTS[2], rec(SLOTS[2]))
         self.assertEqual(self.n(), 1)
 
-    def test_two_records_of_the_same_slot_count_once(self):
-        self.put("a-2026-12-01-12", rec("2026-12-01-12"))
+    def test_two_records_of_the_same_slot_cannot_both_exist(self):
+        self.put("a-2026-12-01-12", rec("2026-12-01-12"))             # the name is not the slot: not clean, so nothing counts twice
         self.put("b-2026-12-01-12", rec("2026-12-01-12"))
         self.put("c-2026-12-01-12", rec("2026-12-01-12"))
-        self.assertEqual(self.n(), 1)
+        self.assertEqual(self.n(), 0)
 
     def test_a_record_that_is_not_a_json_object_is_not_clean(self):
         for raw in ("[1]", "null", "\"x\"", "{not json", "", json.dumps(rec("s", clean="yes")), json.dumps(rec("s", exit=1)), json.dumps({"clean": True})):
@@ -240,6 +240,54 @@ class Count(Base):
         self.assertEqual(self.n(), 0)
         self.put(SLOTS[2], rec(SLOTS[2], pad="x" * 60000))
         self.assertEqual(self.n(), 3)
+
+    def test_an_exit_that_is_not_the_int_zero_is_not_clean(self):
+        self.seed(SLOTS[:2])
+        for bad in (False, 0.0, "0", None, [0]):
+            self.put(SLOTS[2], rec(SLOTS[2], exit=bad))
+            self.assertEqual(self.n(), 0, repr(bad))
+        self.put(SLOTS[2], rec(SLOTS[2], exit=0))
+        self.assertEqual(self.n(), 3)
+
+    def test_a_clean_that_is_not_true_is_not_clean(self):
+        self.seed(SLOTS[:2])
+        for bad in (1, 1.0, "true", [True]):
+            self.put(SLOTS[2], rec(SLOTS[2], clean=bad))
+            self.assertEqual(self.n(), 0, repr(bad))
+
+    def test_deeply_nested_json_is_not_clean_and_raises_nothing(self):
+        self.seed(SLOTS[:2])
+        for raw in ("[" * 30000, "[" * 30000 + "]" * 30000, '{"a":' * 9000 + "1" + "}" * 9000):
+            self.assertLess(len(raw), 64 * 1024)
+            self.put(SLOTS[2], None, raw=raw)
+            self.assertEqual(self.n(), 0)
+
+    def test_a_slot_with_non_ascii_digits_is_not_a_slot(self):
+        arabic = "\u0662\u0660\u0662\u0666-\u0661\u0662-\u0660\u0661-\u0661\u0662"      # 2026-12-01-12 in Arabic-Indic digits
+        self.assertIsNone(live_gate.slot_time(arabic))
+        self.assertIsNotNone(live_gate.slot_time("2026-12-01-12"))
+        self.seed(SLOTS[:2])
+        self.put(arabic, rec(arabic))
+        self.assertEqual(self.n(), 0)
+
+    def test_the_file_name_must_equal_the_slot_of_the_record(self):
+        self.seed(SLOTS[:2])
+        self.put("2026-12-02-00", rec(SLOTS[2]))                      # mislabelled: the name says another slot than the record
+        self.assertEqual(self.n(), 0)
+        self.put("zz-" + SLOTS[2], rec(SLOTS[2]))
+        self.assertEqual(self.n(), 0)
+        os.unlink(os.path.join(self.dry, "2026-12-02-00.json"))
+        os.unlink(os.path.join(self.dry, "zz-" + SLOTS[2] + ".json"))
+        self.put(SLOTS[2], rec(SLOTS[2]))
+        self.assertEqual(self.n(), 3)
+
+    def test_a_symlinked_record_folder_counts_zero(self):
+        self.seed()
+        self.assertEqual(self.n(), 3)
+        real = os.path.join(self.state, "real-dry")
+        os.rename(self.dry, real)
+        os.symlink(real, self.dry)
+        self.assertEqual(self.n(), 0)
 
     def test_temp_files_and_other_names_are_ignored(self):
         self.seed()
