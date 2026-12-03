@@ -121,7 +121,7 @@ class Collector:
             if n in self.pr_row:      # this PR is already mapped: a changed branch or an edited body never moves it (the first mapping is kept)
                 own = self.pr_row[n]
             elif first is not None:      # the ticket is already mapped to another PR: that mapping stays, this PR gets none
-                line = "NOT CHECKED: PR %d claims ticket %s already mapped to PR %d" % (n, own, first)
+                line = "NOT CHECKED: ticket %s: PR %d claims a ticket already mapped to PR %d" % (own, n, first)
                 if line not in self._claim_lines:
                     self._claim_lines.append(line)
                 own = None

@@ -34,37 +34,37 @@ def one(item):
 
 
 class RowAttribution(unittest.TestCase):
-    def test_ap1_title_text_gives_no_ticket(self):
+    def test_title_text_does_not_attribute_a_row(self):
         ev = one(ready(11, H1, "feature-x", title="Row 2042: fix the thing"))
         self.assertEqual([e["ticket"] for e in ev], [None])
 
-    def test_ap2_only_a_branch_exactly_row_digits_attributes(self):
+    def test_only_the_exact_row_branch_attributes(self):
         for br, want in (("row-2042", "2042"), ("row-2042-x", None), ("fix-row-2042", None), ("Row-2042", None), ("row-2042/y", None)):
             with self.subTest(branch=br):
                 self.assertEqual([e["ticket"] for e in one(ready(11, H1, br))], [want])
 
-    def test_ap3_author_not_on_the_allow_list_gets_no_ticket(self):
+    def test_author_must_be_on_the_allow_list(self):
         ok = one(ready(11, H1, "row-2042", author=ALLOWED))[0]["ticket"]
         other = one(ready(12, H2, "row-2042", author="someone-else"))[0]["ticket"]
         self.assertEqual((ok, other), ("2042", None))
         import bifrost.collector as c
         self.assertEqual(c.ALLOWED_AUTHOR, ALLOWED)
 
-    def test_ap4_ci_result_only_for_the_named_required_check(self):
+    def test_ci_result_only_for_the_required_check(self):
         c = Collector(plan_repo=PLAN)
         c.ingest(ready(11, H1, "row-2042"))
         got = {n: [e["name"] for e in c.ingest(check(n, 11, H1))] for n in (ENGINE_CHECK, "Lint", "random-check")}
         got = {n: v for n, v in got.items()}
         self.assertEqual(got, {ENGINE_CHECK: ["CI_RESULT"], "Lint": [], "random-check": []})
 
-    def test_ap5_second_pr_claiming_a_mapped_ticket_does_not_replace_first_and_gives_one_not_checked(self):
+    def test_second_pr_does_not_take_over_a_ticket(self):
         c = Collector(plan_repo=PLAN)
         c.ingest(ready(11, H1, "row-2042"))
         c.ingest(ready(12, H2, "row-2042"))
         self.assertEqual(c.pr_row.get(11), "2042")
         self.assertNotIn(12, c.pr_row)
         c.ingest(merged(12, H2, "row-2042"))      # the same PR again: still one line, and its merge has no ticket
-        self.assertEqual(c.not_checked, ["NOT CHECKED: PR 12 claims ticket 2042 already mapped to PR 11"])
+        self.assertEqual(c.not_checked, ["NOT CHECKED: ticket 2042: PR 12 claims a ticket already mapped to PR 11"])
         m = c.ingest(merged(11, H1, "row-2042"))
         self.assertEqual([e["ticket"] for e in m], ["2042"])
 
@@ -99,7 +99,7 @@ class RowAttribution(unittest.TestCase):
         c.ingest(ready(11, H1, "feature-x", body="Closes %s#6" % PLAN))
         c.ingest(ready(12, H2, "row-5"))
         self.assertEqual(c.pr_row, {11: "5"})
-        self.assertEqual(c.not_checked, ["NOT CHECKED: PR 12 claims ticket 5 already mapped to PR 11"])
+        self.assertEqual(c.not_checked, ["NOT CHECKED: ticket 5: PR 12 claims a ticket already mapped to PR 11"])
 
     def test_ap11_a_push_attributes_only_an_exact_row_branch(self):
         def push(ref, who=ALLOWED):
@@ -134,7 +134,7 @@ class RowAttribution(unittest.TestCase):
             c.ingest(ready(n, H2, "row-2042"))
         self.assertEqual(len(c.not_checked), 11)
         self.assertEqual(c.not_checked[-1], "NOT CHECKED: 3 more PRs claim a mapped ticket, not listed")
-        self.assertTrue(all(l.startswith("NOT CHECKED: PR ") for l in c.not_checked[:10]))
+        self.assertTrue(all(l.startswith("NOT CHECKED: ticket 2042: PR ") for l in c.not_checked[:10]))
 
     def test_ap15_a_revert_takes_the_row_of_the_reverted_pr_only_and_an_unmapped_original_is_not_checked(self):
         def revert(n, orig, **kw):
