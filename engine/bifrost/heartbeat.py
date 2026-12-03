@@ -22,6 +22,7 @@ JOBS = {
     "board_apply": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
     "merge_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 7"),
     "pickup_tick_run": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
+    "pickup_queue_run": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
     "exit_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 14"),
     "cut_run": dict(interval=43200, at=None, tz="UTC", schedule="08:00 and 20:00 UTC"),
     "rework_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
@@ -39,6 +40,10 @@ JOBS = {
     "board_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 11"),
     "ready_fix_tick": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
     "auto_stamp_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
+    "event_writers_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 49"),
+    "rework_tick_run": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
+    "release_exec": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 25"),
+    "board_read": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
 }
 # Ticks that run the wrapper but name no cron line anywhere in the repo: their interval is NOT KNOWN, so they are not in JOBS. exit_tick_run and pickup_tick_run are in JOBS.
 UNSCHEDULED = ()

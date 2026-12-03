@@ -37,7 +37,7 @@ A failure wins over a not-checked: any failing check gives QA_FAILED. A check th
 
 ## Where the run files go
 
-`$FACTS/<ref>-<head8>/` (default `/home/creaite/bifrost2/qa-runs/facts/<ref>-<head8>/`): `verdict.txt`, `test_honesty.json` and `.err`, one `<module>.log` per changed test module, `npm.log`, `pre_ci_facts.json`, `pre_ci.out` and `.err`, `base-tree/` (a worktree of the base), and for PR runs `ci_runs.json` and `ci.txt`. PR clones are in `$QA_RUNS/pr-<pr>/`. `engine/bifrost/qa_glue.py` reads `verdict.txt` and `test_honesty.json` of one run folder to build the engine's QA event.
+`$FACTS/<ref>-<head8>/` (default `/home/creaite/bifrost2/qa-runs/facts/<ref>-<head8>/`): `verdict.txt`, `test_honesty.json` and `.err`, one `<module>.log` per changed test module, `npm.log`, `pre_ci_facts.json`, `pre_ci.out` and `.err`, `base-tree/` (a worktree of the base), and for PR runs `ci_runs.json` and `ci.txt`. PR clones are in `$QA_RUNS/pr-<pr>/`. `engine/bifrost/qa_glue.py` reads `verdict.txt` and `test_honesty.json` of one run folder to build the engine's QA event. `junit.xml` (the named tests of `$QA_NAMED`, with head and ref in the root element, written by `tools/qa_server/qa_junit.py` only when complete, never changes the verdict or the exit code) and `junit.log`; env `QA_JUNIT_TOOL` (the helper) and `QA_JUNIT_TIMEOUT` (default 900 seconds); no named file or no `timeout` command = the step is skipped; no `junit.xml` = the reader says NOT CHECKED.
 
 ## What it checks
 
