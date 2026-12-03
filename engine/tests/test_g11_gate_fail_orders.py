@@ -158,8 +158,28 @@ class Strict(unittest.TestCase):
         self.assertIsNone(gfo.plan_bundle({"type": "BUILD_STOPPED", "ticket": None}, "/state", "b", 1))
         self.assertEqual(rows(con), [])
 
+    def test_now_is_a_bounded_non_negative_int(self):
+        con = db.migrate(db.connect())
+        for now in ("x", None, True, False, 1.0, -1, 10 ** 12, 10 ** 30):
+            with self.assertRaises(ValueError, msg=repr(now)):
+                gfo.order_failed_gate(con, FAILED, 77, ["ci"], now=now)
+        self.assertFalse(con.in_transaction)
+        self.assertEqual(rows(con), [])
+        self.assertEqual(len(gfo.order_failed_gate(con, FAILED, 77, ["ci"], now=0)), 2)
+
 
 class Transaction(unittest.TestCase):
+    def test_a_caller_transaction_already_open_is_refused_and_left_alone(self):
+        con = db.migrate(db.connect())
+        con.execute("BEGIN")
+        con.execute("INSERT INTO outbox (ticket, kind, payload, idem_key, created_ts, updated_ts) VALUES ('1', 'X', '{}', 'k', 1, 1)")
+        with self.assertRaises(sqlite3.OperationalError):
+            gfo.order_failed_gate(con, FAILED, 77, ["ci"], now=5)
+        self.assertTrue(con.in_transaction)
+        self.assertEqual([r[0] for r in con.execute("SELECT idem_key FROM outbox")], ["k"])
+        con.execute("ROLLBACK")
+        self.assertEqual(rows(con), [])
+
     def test_a_failing_second_write_rolls_back_the_first(self):
         con = db.migrate(db.connect())
         real, calls = gfo.ledger.outbox_put, []
