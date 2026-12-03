@@ -1,0 +1,217 @@
+"""Row 2064 part A (goal G11): the cut goes live only after 3 clean dry runs kept as files (engine/bifrost/live_gate.py, tools/cut_run.py). Nothing here runs the real cut, calls GitHub or sends a message: the cut command, the Dum-E reader and the senders are fakes."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, "..", "..")
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path.insert(0, HERE)
+import cut_run  # noqa: E402
+import daily_cut  # noqa: E402
+import test_g11_cut_run as base  # noqa: E402
+from bifrost import live_gate  # noqa: E402
+
+SLOTS = ("2026-11-30-12", "2026-12-01-00", "2026-12-01-12")
+REFUSED = "NOT CHECKED: cut live refused, %d of 3 clean dry runs kept"
+
+
+def rec(slot, clean=True, **kw):
+    d = {"slot": slot, "when": slot + ":00", "exit": 0 if clean else 1, "state": "cut" if clean else "not_checked", "alert": "no" if clean else "sent", "clean": clean}
+    d.update(kw)
+    return d
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.state = self.d.name
+        self.addCleanup(self.d.cleanup)
+        self.dry = os.path.join(self.state, "cut-dry")
+        self.lines = []
+        p = mock.patch.object(daily_cut, "alert_jarvis", mock.Mock(side_effect=AssertionError("real alert in a test")))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def put(self, name, obj, raw=None):
+        os.makedirs(self.dry, exist_ok=True)
+        with open(os.path.join(self.dry, name + ".json"), "w") as f:
+            f.write(raw if raw is not None else json.dumps(obj))
+
+    def seed(self, slots=SLOTS):
+        for s in slots:
+            self.put(s, rec(s))
+
+    def touch(self, name):
+        with open(os.path.join(self.state, name), "w") as f:
+            f.write("x")
+
+    def go(self, text=base.CUT_TXT, rc=0, reader=None, extra=(), now=base.NOW):
+        run = base.run_of(rc, text)
+        clock = base.Clock()
+        alerts = []
+        code = cut_run.main(["--state", self.state, "--macos-workflow", "macOS smoke", *extra], run=run, reader=reader or base.Reader([base.wf("Tests"), base.wf("macOS smoke")]),
+                            alert=lambda why: alerts.append(why) or {"status": "sent"}, now=now, out=self.lines.append, sleep=clock.sleep, clock=clock.now,
+                            slot_alert=lambda why, slot, kind: {"status": "sent"})
+        return code, run, alerts
+
+    def records(self):
+        try:
+            return sorted(os.listdir(self.dry))
+        except OSError:
+            return []
+
+
+class DryRecord(Base):
+    def test_a_dry_run_writes_one_record_and_an_apply_run_none(self):
+        code, _, _ = self.go()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.records(), ["2026-12-02-00.json"])
+        with open(os.path.join(self.dry, "2026-12-02-00.json")) as f:
+            r = json.load(f)
+        self.assertEqual(r, {"slot": "2026-12-02-00", "when": "2026-12-02T00:00:07+04:00", "exit": 0, "state": "cut", "alert": "no", "clean": True})
+        with mock.patch.object(cut_run.os, "replace", wraps=os.replace) as rep:
+            self.go()
+        self.assertEqual([c for c in rep.call_args_list if "cut-dry" in c[0][1]][0][0][0].endswith(".tmp"), True)      # temp file, then rename
+        self.assertEqual(self.records(), ["2026-12-02-00.json"])                                                       # a rerun of the slot keeps ONE record
+        self.seed()
+        self.touch("cut.apply")
+        before = self.records()
+        code, run, _ = self.go(now=base.NOW.replace(day=3))
+        self.assertEqual(code, 0)
+        self.assertIn("--apply", run.calls[0])
+        self.assertEqual(self.records(), before)                                                                       # an apply run writes none
+
+    def test_not_clean_runs_are_recorded_not_clean(self):
+        cases = (("garbage", 0), (base.CUT_TXT.replace("dry run: nothing created.", "NOT DONE: switch off"), 0), (base.CUT_TXT, 1))
+        for i, (text, rc) in enumerate(cases):
+            self.go(text=text, rc=rc, now=base.NOW.replace(day=10 + i))
+        for i in range(3):
+            with open(os.path.join(self.dry, "2026-12-%02d-00.json" % (10 + i))) as f:
+                self.assertIs(json.load(f)["clean"], False)
+        self.go(text=base.SKIP_TXT, now=base.NOW.replace(day=20))
+        with open(os.path.join(self.dry, "2026-12-20-00.json")) as f:
+            r = json.load(f)
+        self.assertEqual((r["state"], r["clean"]), ("skip", True))
+
+
+class CutLive(Base):
+    def test_apply_file_without_three_clean_dry_runs_is_refused(self):
+        self.touch("cut.apply")
+        for have in range(3):
+            code, run, alerts = self.go()
+            self.assertEqual(code, 2)
+            self.assertEqual(self.lines, [REFUSED % have])
+            self.assertEqual((run.calls, alerts), ([], []))                                  # nothing run, nothing sent
+            self.assertEqual(sorted(os.listdir(self.state)), sorted(["cut.apply"] + (["cut-dry"] if have else [])))   # no cut file, no marker, no record
+            self.lines.clear()
+            self.put(SLOTS[have], rec(SLOTS[have]))
+        code, run, _ = self.go()
+        self.assertEqual(code, 0)
+        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--apply", "--min", "1"])
+        self.assertTrue(os.path.isfile(os.path.join(self.state, "cut.json")))
+
+    def test_without_the_apply_file_no_record_is_needed(self):
+        code, run, _ = self.go()
+        self.assertEqual(code, 0)
+        self.assertEqual(len(run.calls), 1)
+        self.assertTrue(self.lines[0].startswith("CUT RUN dry:"))
+
+
+class Count(Base):
+    def n(self):
+        return live_gate.count_clean(self.dry)
+
+    def test_only_three_newest_distinct_slots_all_clean_count(self):
+        self.assertEqual(self.n(), 0)                                                         # no folder
+        self.seed()
+        self.assertEqual(self.n(), 3)
+        self.put("2026-11-29-12", rec("2026-11-29-12", clean=False))                         # older and not clean: outside the newest 3
+        self.assertEqual(self.n(), 3)
+
+    def test_two_clean_count_two(self):
+        self.seed(SLOTS[:2])
+        self.assertEqual(self.n(), 2)
+
+    def test_a_clean_one_older_than_a_not_clean_one_counts_zero(self):
+        self.put(SLOTS[0], rec(SLOTS[0]))
+        self.put(SLOTS[1], rec(SLOTS[1]))
+        self.put(SLOTS[2], rec(SLOTS[2], clean=False))
+        self.assertEqual(self.n(), 0)
+
+    def test_a_not_clean_record_in_the_newest_three_resets_the_count(self):
+        self.put(SLOTS[0], rec(SLOTS[0]))
+        self.put(SLOTS[1], rec(SLOTS[1], clean=False))
+        self.put(SLOTS[2], rec(SLOTS[2]))
+        self.assertEqual(self.n(), 1)
+
+    def test_two_records_of_the_same_slot_count_once(self):
+        self.put("a-2026-12-01-12", rec("2026-12-01-12"))
+        self.put("b-2026-12-01-12", rec("2026-12-01-12"))
+        self.put("c-2026-12-01-12", rec("2026-12-01-12"))
+        self.assertEqual(self.n(), 1)
+
+    def test_a_record_that_is_not_a_json_object_is_not_clean(self):
+        for raw in ("[1]", "null", "\"x\"", "{not json", "", json.dumps(rec("s", clean="yes")), json.dumps(rec("s", exit=1)), json.dumps({"clean": True})):
+            self.setUp()
+            self.put(SLOTS[0], None, raw=json.dumps(rec(SLOTS[0])))
+            self.put(SLOTS[1], None, raw=json.dumps(rec(SLOTS[1])))
+            self.put(SLOTS[2], None, raw=raw)
+            self.assertEqual(self.n(), 0, raw)
+
+    def test_a_symlink_is_not_clean(self):
+        self.seed(SLOTS[:2])
+        real = os.path.join(self.state, "real.json")
+        with open(real, "w") as f:
+            json.dump(rec(SLOTS[2]), f)
+        os.symlink(real, os.path.join(self.dry, SLOTS[2] + ".json"))
+        self.assertEqual(self.n(), 0)
+
+    def test_a_file_over_64_kb_is_not_clean(self):
+        self.seed(SLOTS[:2])
+        self.put(SLOTS[2], rec(SLOTS[2], pad="x" * 65536))
+        self.assertEqual(self.n(), 0)
+        self.put(SLOTS[2], rec(SLOTS[2], pad="x" * 60000))
+        self.assertEqual(self.n(), 3)
+
+    def test_temp_files_and_other_names_are_ignored(self):
+        self.seed()
+        for name in ("zzz.json.tmp", "zzz.txt"):
+            with open(os.path.join(self.dry, name), "w") as f:
+                f.write(json.dumps(rec("zzz", clean=False)))
+        self.assertEqual(self.n(), 3)
+
+
+class Gates(Base):
+    def test_a_failed_ubuntu_gate_gives_one_not_checked_line_and_no_cut_file(self):
+        self.seed()
+        self.touch("cut.apply")
+        for reader in (base.SeqReader([[base.wf("Tests", status="queued", conclusion=None)]]), base.Reader(fail=True)):
+            self.lines.clear()
+            code, run, alerts = self.go(reader=reader, extra=("--poll", "100", "--wait", "300"))
+            self.assertEqual(code, 2)
+            self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json")))
+            cut_lines = [x for x in self.lines if x.startswith("CUT RUN")]
+            self.assertEqual(len(cut_lines), 1)
+            self.assertIn("NOT DONE", cut_lines[0])
+            self.assertIn("NOT CHECKED", cut_lines[0])
+            self.assertEqual(len(alerts), 1)
+            self.assertEqual(len(self.records()), 3)                                          # an apply run writes no record
+
+
+class Threshold(Base):
+    def test_default_minimum_is_one(self):
+        code, run, _ = self.go()
+        self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--min", "1"])
+        self.assertIn("state=cut", self.lines[0])
+        one = base.CUT_TXT.replace("2 user-visible: #7, #9", "1 user-visible: #7")
+        self.lines.clear()
+        self.go(text=one, now=base.NOW.replace(day=3))
+        self.assertIn("state=cut", self.lines[0])                                            # one user-visible item is not skipped
+
+
+if __name__ == "__main__":
+    unittest.main()
