@@ -92,6 +92,20 @@ class P(unittest.TestCase):
         self.assertEqual(out, ["REFUSED: p P9 is not one of P0 P1 P2 P3"])      # one line, the first bad field
         self.assertEqual(g.calls, [])
 
+    def test_huge_int_is_refused_in_one_line_never_a_traceback(self):
+        cases = [("p", 10 ** 5000, "REFUSED: p <int of 16610 bits> is not one of P0 P1 P2 P3"),
+                 ("rank", 10 ** 5000, "REFUSED: rank <int of 16610 bits> is above 1000000000000000000"),
+                 ("rank", -10 ** 5000, "REFUSED: rank <int of 16610 bits> is not an int of 0 or more"),
+                 ("rank", 10 ** 30, "REFUSED: rank 1000000000000000000000000000000 is above 1000000000000000000"),
+                 ("rank", [10 ** 5000], "REFUSED: rank <value too large to show> is not an int of 0 or more")]
+        for kind, v, want in cases:
+            k, g, b = ledger({"5": {"stage": 1}})
+            out = []
+            self.assertEqual(kv_ledger.p_rank_cli(k, "5", out=out.append, apply=True, **{kind: v}), 2, kind)
+            self.assertEqual(out, [want])
+            self.assertEqual(g.calls, [])
+        self.assertEqual(kv_ledger.check_rank(10 ** 18), 10 ** 18)      # the cap itself is still valid
+
     def test_p_and_rank_go_through_the_guarded_writer(self):
         k, g, b = ledger({"5": {"stage": 1, "title": "x"}})
         res = k.set_p_rank("5", p="P0", rank=3, cmd="p_rank", reason="row 2045", apply=True)

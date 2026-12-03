@@ -237,8 +237,16 @@ class Refused(Exception):
     """A bad p or rank: str() is the one REFUSED line (row 2045). Nothing was written."""
 
 
+RANK_MAX = 10 ** 18      # a rank above this is refused (a huge int must never be turned into text)
+
+
 def _shown(v):
-    return " ".join(repr(v).split())[:60]
+    if isinstance(v, int) and not isinstance(v, bool) and v.bit_length() > 1000:
+        return "<int of %d bits>" % v.bit_length()      # never str() a huge int (ValueError past 4300 digits)
+    try:
+        return " ".join(repr(v).split())[:60]
+    except ValueError:      # a huge int inside a list or dict
+        return "<value too large to show>"
 
 
 def check_p(v):
@@ -250,6 +258,8 @@ def check_p(v):
 
 def check_rank(v):
     """The row field rank: an int of 0 or more (not a bool, float or text); anything else raises Refused before any write."""
+    if isinstance(v, int) and not isinstance(v, bool) and v > RANK_MAX:
+        raise Refused("REFUSED: rank %s is above %d" % (_shown(v), RANK_MAX))
     if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
         return v
     raise Refused("REFUSED: rank %s is not an int of 0 or more" % (_shown(v) if not isinstance(v, str) else (v if v.isprintable() and len(v) <= 60 else _shown(v))))
