@@ -17,11 +17,15 @@ Exit 0 = done or nothing due. Exit 2 = any `not_written` entry, a `--db` that is
 
 Going live is a person typing `--apply` after making the switch file: `--apply --live-file FILE`, where FILE is a regular file made by hand (not a symlink, FIFO or folder). Without it: `REFUSED: --apply needs --live-file FILE and that file must exist`, exit 2, nothing opened for writing. With it the ledger (it must already exist) is opened with `db.migrate`, each event is written once through `ledger.submit`, and a second run writes 0 (`duplicate`). This row makes no switch file and writes no live ledger.
 
-There is no `--kv` flag: `--kv` is `REFUSED: this tool has no --kv mode: the events are written to the sqlite ledger (--db)`.
+The KV is the one ledger (ruling 30-11), so there is no sqlite write any more (row 2031): `--db LEDGER` stays a DRY reader of a sqlite file, `--db --apply` is `REFUSED: --db --apply writes no sqlite ledger; use --kv`, and `--kv` with `--db` is `REFUSED: --kv and --db together`.
 
-## The one ledger limit
+## The `--kv` mode (row 2031)
 
-The KV is the only ledger (ruling 30-11). This tool works on the sqlite ledger, so an `--apply` run writes events that no KV row shows, and `QA_TIMEOUT` does not move a KV row. Whether the sqlite file is still fed on the tower is NOT CHECKED. Until the KV move exists (row NEW-N1a) the tool is a DRY report of what is overdue, and NO crontab `--apply` line may be installed (R2, WO-M42342). `--print-cron` never takes `--apply` (REFUSED).
+    python3 tools/event_writers_tick.py --kv [--apply --live-file FILE]
+
+Reads the KV rows (stage, `sub_state`) and the stage moves of the stream `ENGINE_EVENTS`, and writes each due event as a typed record on `ENGINE_EVENTS.event.<ticket>` (message id `event-writers:<source id>`, basis `event_writers_tick`, one event per move). A rerun is a duplicate and writes nothing; dry (no `--apply`) writes nothing and prints `would write <EVENT> <ticket>`; `--apply` needs the switch file as above. A stream or KV that cannot be read is `NOT CHECKED`, exit 2.
+
+LIMIT (Romanoff PM 03-12): with `--kv` the round limit counts `QA_FAILED` moves (stage 3 to 2) of the current build cycle only. Build-exit fails are not in `ENGINE_EVENTS` and the exit run log is not read here. `QA_TIMEOUT` counts from the latest move into stage 3. NOT CHECKED: the live KV and stream have never been read by this tool (no NATS here), and whether the feed reader accepts typed records on `ENGINE_EVENTS.event.*` next to the stage moves.
 
 ## The cron line
 

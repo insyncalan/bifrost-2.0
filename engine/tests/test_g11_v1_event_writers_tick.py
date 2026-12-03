@@ -21,7 +21,8 @@ from bifrost import db, heartbeat, ledger  # noqa: E402
 NOW = 20000
 T_ROUND, T_QA = "2025", "2026"
 SWITCH = "REFUSED: --apply needs --live-file FILE and that file must exist"
-ONE_LEDGER = "REFUSED: this tool has no --kv mode: the events are written to the sqlite ledger (--db)"
+R_APPLY = "REFUSED: --db --apply writes no sqlite ledger; use --kv"
+R_BOTH = "REFUSED: --kv and --db together"
 TOOL = os.path.join(ROOT, "tools", "event_writers_tick.py")
 DOC = os.path.join(ROOT, "docs", "event-writers-tick-install.md")
 
@@ -94,40 +95,42 @@ class Dry(Base):
 
 class Live(Base):
     def test_apply_needs_the_switch_file_and_writes_each_event_once(self):
-        before = digest(self.db)
-        self.assertEqual(self.run_main("--db", self.db, "--apply"), 2)
-        self.assertEqual(self.out, [SWITCH])
-        self.assertEqual(self.run_main("--db", self.db, "--apply", "--live-file", os.path.join(self.dir, "nope")), 2)
-        self.assertEqual(self.out, [SWITCH])
+        """row 2031: the sqlite ledger is never written; every --db --apply form is REFUSED, exit 2, one line, the file unchanged"""
         folder = os.path.join(self.dir, "folder")
         os.mkdir(folder)
-        self.assertEqual(self.run_main("--db", self.db, "--apply", "--live-file", folder), 2)
-        self.assertEqual(self.out, [SWITCH])
         link = os.path.join(self.dir, "link")
         open(os.path.join(self.dir, "real"), "w").close()
         os.symlink(os.path.join(self.dir, "real"), link)
-        self.assertEqual(self.run_main("--db", self.db, "--apply", "--live-file", link), 2)
-        self.assertEqual(self.out, [SWITCH])
-        self.assertEqual(digest(self.db), before, "refused: nothing opened for writing")
         sw = os.path.join(self.dir, "switch")
         open(sw, "w").close()
-        self.assertEqual(self.run_main("--db", self.db, "--apply", "--live-file", sw), 0, self.out)
-        self.assertIn("event_writers_tick live=1 round_limit=1 qa_timeout=1 not_written=0", self.out)
-        self.assertIn("wrote BUILD_ROUND_LIMIT_HIT %s" % T_ROUND, self.out)
-        self.assertIn("wrote QA_TIMEOUT %s" % T_QA, self.out)
+        before, ks0 = digest(self.db), kinds(self.db)
+        for extra in ([], ["--live-file", os.path.join(self.dir, "nope")], ["--live-file", folder], ["--live-file", link], ["--live-file", sw]):
+            self.assertEqual(self.run_main("--db", self.db, "--apply", *extra), 2)
+            self.assertEqual(self.out, [R_APPLY])
+            self.assertEqual(len(self.out), 1)
+            self.assertNotIn("wrote", " ".join(self.out))
+            self.assertEqual(digest(self.db), before, "refused: the sqlite ledger is never written")
+            self.assertEqual(kinds(self.db), ks0)
         ks = kinds(self.db)
-        self.assertEqual((ks.count("BUILD_ROUND_LIMIT_HIT"), ks.count("QA_TIMEOUT")), (1, 1))
-        self.assertEqual(self.run_main("--db", self.db, "--apply", "--live-file", sw), 0, self.out)
-        self.assertIn("event_writers_tick live=1 round_limit=0 qa_timeout=0 not_written=0", self.out)
-        ks = kinds(self.db)
-        self.assertEqual((ks.count("BUILD_ROUND_LIMIT_HIT"), ks.count("QA_TIMEOUT")), (1, 1), "a second run writes 0")
+        self.assertEqual((ks.count("BUILD_ROUND_LIMIT_HIT"), ks.count("QA_TIMEOUT")), (0, 0))
+        self.assertEqual(self.run_main("--db", self.db), 0, self.out)
+        self.assertIn("event_writers_tick live=0 round_limit=1 qa_timeout=1 not_written=0", self.out)
+        self.assertEqual(digest(self.db), before)
 
     def test_apply_on_a_missing_db_makes_no_file(self):
         sw = os.path.join(self.dir, "switch")
         open(sw, "w").close()
         gone = os.path.join(self.dir, "gone.db")
+        before = sorted(os.listdir(self.dir))
         self.assertEqual(self.run_main("--db", gone, "--apply", "--live-file", sw), 2)
-        self.assertEqual(len(self.out), 1, self.out)
+        self.assertEqual(self.out, [R_APPLY])
+        self.assertEqual(len(self.out), 1)
+        self.assertFalse(os.path.lexists(gone))
+        self.assertEqual(sorted(os.listdir(self.dir)), before)
+        self.assertEqual(self.run_main("--db", gone, "--apply"), 2)
+        self.assertEqual(self.out, [R_APPLY])
+        self.assertFalse(os.path.lexists(gone))
+        self.assertEqual(self.run_main("--db", gone), 2)
         self.assertTrue(self.out[0].startswith("NOT CHECKED: --db "), self.out)
         self.assertFalse(os.path.lexists(gone))
 
@@ -161,22 +164,29 @@ class Hostile(Base):
         self.one_line("--db", small)
         sw = os.path.join(self.dir, "switch")
         open(sw, "w").close()
-        self.one_line("--db", big, "--apply", "--live-file", sw)
+        self.assertEqual(self.run_main("--db", big, "--apply", "--live-file", sw), 2)
+        self.assertEqual(self.out, [R_APPLY])
+        self.assertEqual(len(self.out), 1)
+        self.assertEqual(self.run_main("--db", small, "--apply", "--live-file", sw), 2)
+        self.assertEqual(self.out, [R_APPLY])
+        self.assertEqual(len(self.out), 1)
+        self.assertEqual(os.path.getsize(small), 5)
+        self.assertEqual(os.path.getsize(big), 70 * ((1 << 20) // 11 + 1) * 11)
         # a sqlite file with no ledger tables
         empty = os.path.join(self.dir, "empty.db")
         con = db.connect(empty)
         con.execute("CREATE TABLE x (a)")
         con.close()
         self.one_line("--db", empty)
-        # --db is required, a bad flag is a usage error, --kv is REFUSED with the one-ledger text
+        # a mode is required, a bad flag is a usage error, --kv with --db is REFUSED
         self.assertEqual(self.run_main(), 2)
         self.assertEqual(self.run_main("--nope"), 2)
         self.assertEqual(self.run_main("--db", self.db, "--kv"), 2)
-        self.assertEqual(self.out, [ONE_LEDGER])
+        self.assertEqual(self.out, [R_BOTH])
         self.assertEqual(self.run_main("--kv", "--db", self.db), 2)
-        self.assertEqual(self.out, [ONE_LEDGER])
+        self.assertEqual(self.out, [R_BOTH])
         self.assertEqual(self.run_main("--db", self.db, "--kv=x"), 2)
-        self.assertEqual(self.out, [ONE_LEDGER])
+        self.assertEqual(self.out, [])      # --kv=x is an argparse usage error: no value allowed
 
     def test_a_not_written_entry_is_not_checked_and_exit_2(self):
         def bad(con, now, live=False):
@@ -230,7 +240,7 @@ class Cron(Base):
         self.assertIn("mkdir -p /data/led/logs", self.out[0])
         self.assertEqual(self.run_main("--print-cron"), 2)
         self.assertEqual(self.run_main("--print-cron", "--kv", "--db", L), 2)
-        self.assertEqual(self.out, [ONE_LEDGER])
+        self.assertEqual(self.out, [R_BOTH])
         self.assertEqual(self.run_main("--print-cron", "--db", "/data/my ledger.db", "--checkout", C, "--python", P, "--logs-dir", D), 0)
         self.assertIn(shlex.quote("/data/my ledger.db"), self.out[1])
         with open(DOC, encoding="utf-8") as f:
