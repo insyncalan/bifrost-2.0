@@ -209,7 +209,8 @@ class Sites(unittest.TestCase):
                             hits.setdefault(name, []).append(base + "/" + f)
         self.assertEqual(hits.get("ENGINE_TO_KV"), ["engine/bifrost/kv_ledger.py"])
         self.assertEqual(hits.get("MERGE_NAMES"), ["engine/bifrost/kv_ledger.py"])
-        self.assertIsNone(hits.get("KVLedger.plan("))      # row 1878 step 6b: plan_for_row no longer calls the old plan; only the definition (no call text) remains in kv_ledger.py
+        self.assertEqual([x for x in hits.get("KVLedger.plan(", []) if x != "engine/bifrost/kv_ledger.py"], [])      # row 1878 step 6b: plan_for_row no longer calls the old plan, so the call text may be absent; where it appears it is still only in kv_ledger.py
+        self.assertNotIn("KVLedger.plan(", open(os.path.join(ROOT, "engine/bifrost/kv_ledger.py")).read().split("def plan_for_row", 1)[1].split("\ndef ", 1)[0])      # and plan_for_row itself does not call it
         # a stage is written by KVLedger.move only; the other guard.write callers set one named field (gh_state, read_record, live_gates, ready_fix_live: ready_hash and the create-once history keys; tools/sweep_tick.py: the one `sweep` marker field, only for a write its ALLOWED set names; tools/builder_assign_tick.py: the one `builder` field, compare-and-set on the revision read, refused when a builder is set), never `stage`; merge_event and qa_record take their stage from kv_ledger.plan_move (no table of their own, qa_record: pinned in test_g11_qa_apply_live Apply.test_qa_record_numbers_its_moves_through_plan_move); a new caller must be read before it joins this list
         w = []
         for base in ("engine/bifrost", "tools"):

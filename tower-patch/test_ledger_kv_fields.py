@@ -42,6 +42,8 @@ class T(unittest.TestCase):
                 new = {"stage": s, "stage_numbering": 2} if sub is None else {"stage": s, "stage_numbering": 2, "sub_state": sub}
                 if s in (0, 1, 2):
                     self.assertEqual(self.m.engine_view(new), kv_ledger.engine_view(new), (s, sub))
+                else:      # stages 3..6: the engine ledger reads the new numbers itself (the tower view reads the old ones), pinned here so no pair goes unchecked
+                    self.assertEqual(kv_ledger.engine_view(new), {(3, None): (3, True), (3, "qa"): (3, False), (4, None): (4, True), (4, "rework"): (4, False), (4, "ready_to_merge"): (4, False), (5, None): (5, False), (6, None): (6, False)}.get((s, sub), (None, False)), (s, sub))
     def test_bad_rows(self):
         for r in ({}, {"stage": 9}, {"stage": -1}, {"stage": "3"}, {"stage": True}, {"stage": 3, "sub_state": "x"}, None): self.assertEqual(self.m.engine_view(r), (None, False), r)
     def test_stage_names_and_numbers_kept(self):
