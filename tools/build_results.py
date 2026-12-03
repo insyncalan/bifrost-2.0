@@ -248,7 +248,7 @@ def _main(argv, reader, clock, out):
         got = (reader or build_progress_tick.live_reader)()
         if not (isinstance(got, (tuple, list)) and len(got) == 2 and isinstance(got[0], dict) and isinstance(got[1], list)):
             raise ValueError("KV answered a wrong shape")
-        tickets = build_progress_tick.stage_2(got[0])
+        tickets = build_progress_tick.stage_2(got[0], got[1])
     except kv_ledger.NotChecked as e:
         out(str(e)[:300])
         out(NO_COUNTS)

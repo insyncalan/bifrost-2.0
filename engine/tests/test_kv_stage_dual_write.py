@@ -75,13 +75,14 @@ class NewNumbers(unittest.TestCase):
 
     def test_a_row_with_no_marker_or_marker_1_is_still_written_with_the_old_numbers(self):
         for num in ("absent", 1):
-            for step, (st, sub) in {"3": (3, "qa"), "4": (6, "ready_to_merge"), "5": (7, None), "6": (8, None), "merged": (7, None), "released": (8, None), "7": (7, None), "8": (8, None)}.items():
-                m = kv_ledger.plan_move(row(2, numbering=num), "1", step)
-                self.assertEqual((m["to"], m["sub"]), (st, sub), (num, step))
-                self.assertEqual(m["new"].get("stage_numbering", "absent"), num)      # the marker is neither added nor changed
-        m = kv_ledger.plan_move(row(5, "qa"), "1", "4R")
-        self.assertEqual((m["new"]["stage"], m["new"]["sub_state"]), (5, "rework"))
-        self.assertEqual(kv_ledger.plan_for_row(row(4), 5), kv_ledger.KVLedger.plan(5, 4))
+            for step in ("3", "4", "5", "6", "merged", "released", "7", "8"):      # row 1878 step 6b: refused now, nothing planned (was written with the old numbers)
+                with self.assertRaises(NC, msg=(num, step)):
+                    kv_ledger.plan_move(row(2, numbering=num), "1", step)
+        with self.assertRaises(NC):
+            kv_ledger.plan_move(row(5, "qa"), "1", "4R")
+        with self.assertRaises(NC):
+            kv_ledger.plan_for_row(row(4), 5)
+        self.assertEqual(kv_ledger.KVLedger.plan(5, 4), (7, None))      # the old table is kept, plan_for_row no longer reads it
 
     def test_an_unknown_numbering_or_step_or_row_is_refused_and_nothing_is_planned(self):
         for bad in (3, 0, True, "2", None):
@@ -104,8 +105,9 @@ class NewNumbers(unittest.TestCase):
         self.assertEqual((key, new["stage"], new["sub_state"], new["stage_numbering"], new["pr"], kw["mode"], kw["last"]), ("1", 3, "qa", 2, 3, "update", 7))
         g2 = FakeGuard()
         kvl2 = kv_ledger.KVLedger(FakeBucket({"1": row(2)}), g2, by="t", loop=asyncio.new_event_loop())
-        kvl2.move("1", "5", "cmd", "why", apply=True)
-        self.assertEqual((g2.writes[0][1]["stage"], "stage_numbering" in g2.writes[0][1]), (7, False))
+        with self.assertRaises(NC):      # row 1878 step 6b: a row without the marker is refused, nothing written (was a write of stage 7)
+            kvl2.move("1", "5", "cmd", "why", apply=True)
+        self.assertEqual(g2.writes, [])
         kvl.move("1", "3", "cmd", "why", apply=False)
         self.assertEqual(len(g.writes), 1)      # a dry run writes nothing
 
@@ -131,8 +133,9 @@ class StageSevenGate(unittest.TestCase):
             self.assertTrue(kvl.move("1", step, "cmd", "why", apply=True)["applied"])      # the live move writes once, stage to, marker kept
             (_, new, _), = g.writes
             self.assertEqual((new["stage"], new["stage_numbering"], new.get("sub_state")), (to, 2, None), step)
-        # numbering 1 rows are unchanged: still written with 7 and 8
-        self.assertEqual(kv_ledger.plan_move(row(2), "1", "5")["to"], 7)
+        # row 1878 step 6b: numbering 1 / absent rows are refused (were written with 7 and 8)
+        with self.assertRaises(NC):
+            kv_ledger.plan_move(row(2), "1", "5")
         # a row already at 5 or 6 is no write (unchanged)
         self.assertFalse(kv_ledger.plan_move(row(5, numbering=2), "1", "merged")["changed"])
         self.assertFalse(kv_ledger.plan_move(row(6, numbering=2), "1", "8")["changed"])
@@ -180,14 +183,15 @@ class Sites(unittest.TestCase):
         p = back_move.plan_kv("1", row(5, numbering=2), "5", done_check="c")
         self.assertEqual((p["code"], p["move"]), (0, None))
         p = back_move.plan_kv("1", row(4, "ready_to_merge"), "5", done_check="c")      # no marker: the old number
-        self.assertEqual((p["code"], p["move"]["to"]), (0, 7))
+        self.assertEqual((p["code"], p["move"]), (2, None))      # row 1878 step 6b: refused (was planned to the old 7)
+        self.assertIn("is not 2", p["lines"][0])
 
     def test_seed_stage_and_cutover_write_a_numbering_2_row_by_the_one_function(self):
         rows = {"1": row(0, numbering=2), "2": row(0)}
         items = {"1": {"status": "5 Merged"}, "2": {"status": "5 Merged"}}      # a board status that maps straight to engine stage 5
         code, out, todo = seed_stage.decide_kv(rows, items, {}, {})
-        self.assertEqual([(m["ticket"], m["to"]) for m in out["moves"]], [("1", 5), ("2", 7)])      # row 1965: the numbering 2 row is planned to 5 again, the unmarked one with 7
-        self.assertEqual([t for t, _ in out["not_checked"]], [])
+        self.assertEqual([(m["ticket"], m["to"]) for m in out["moves"]], [("1", 5)])      # row 1965: the numbering 2 row is planned to 5 again; row 1878 step 6b: the unmarked one is refused
+        self.assertEqual([t for t, _ in out["not_checked"]], ["2"])
         m = kv_ledger.plan_move(row(3, "qa", numbering=2), "1", 0)      # the cutover call: stage 0 keeps the marker and drops the sub_state
         self.assertEqual((m["new"]["stage"], m["new"]["stage_numbering"], "sub_state" in m["new"]), (0, 2, False))
         bad, entries = cutover.plan_kv([{"ticket": "1", "title": "t"}], {"1": row(3, "qa", numbering=2)})
@@ -205,7 +209,7 @@ class Sites(unittest.TestCase):
                             hits.setdefault(name, []).append(base + "/" + f)
         self.assertEqual(hits.get("ENGINE_TO_KV"), ["engine/bifrost/kv_ledger.py"])
         self.assertEqual(hits.get("MERGE_NAMES"), ["engine/bifrost/kv_ledger.py"])
-        self.assertEqual(hits.get("KVLedger.plan("), ["engine/bifrost/kv_ledger.py"])
+        self.assertIsNone(hits.get("KVLedger.plan("))      # row 1878 step 6b: plan_for_row no longer calls the old plan; only the definition (no call text) remains in kv_ledger.py
         # a stage is written by KVLedger.move only; the other guard.write callers set one named field (gh_state, read_record, live_gates, ready_fix_live: ready_hash and the create-once history keys; tools/sweep_tick.py: the one `sweep` marker field, only for a write its ALLOWED set names; tools/builder_assign_tick.py: the one `builder` field, compare-and-set on the revision read, refused when a builder is set), never `stage`; merge_event and qa_record take their stage from kv_ledger.plan_move (no table of their own, qa_record: pinned in test_g11_qa_apply_live Apply.test_qa_record_numbers_its_moves_through_plan_move); a new caller must be read before it joins this list
         w = []
         for base in ("engine/bifrost", "tools"):
