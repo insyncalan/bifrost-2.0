@@ -81,8 +81,14 @@ class OldReaderCopy(unittest.TestCase):
                     self.assertEqual(sr._old_engine_view(row), engine_view(row), row)
                     n += 1
         self.assertEqual(n, 160)
-        # a non-dict row is the one shape the two differ on (the tool raises, the old reader returned (None, False)): the tool is only ever given dict rows (plan_row)
         self.assertEqual(sr._old_engine_view({}), engine_view({}))
+
+    def test_the_one_shape_they_differ_on_is_a_non_dict_row_and_it_is_pinned_here(self):
+        # a non-dict row: the old reader returned (None, False); the tool's copy raises AttributeError (it is only ever given dict rows, by plan_row). Pinned so a change on either side is seen.
+        for bad in (None, "x", 3, [], ()):
+            self.assertEqual(engine_view(bad), (None, False), bad)
+            with self.assertRaises(AttributeError, msg=repr(bad)):
+                sr._old_engine_view(bad)
 
 
 if __name__ == "__main__":
