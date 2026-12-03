@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import gh_state_writer, kv_ledger  # noqa: E402
+import exit_tick  # noqa: E402
 
 NAME = "gh-state-write"
 
@@ -56,7 +57,7 @@ def main(argv=None):
         print("usage: --facts FILE is required", file=sys.stderr)
         return 2
     try:
-        facts = json.load(open(a.facts))
+        facts = exit_tick._load(a.facts)
         if not isinstance(facts, dict):
             raise ValueError("facts must be an object {ticket: facts}")
     except (OSError, ValueError) as e:
