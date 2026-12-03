@@ -109,7 +109,7 @@ class Same(unittest.TestCase):
         for ln in rand_lines(rng, pieces, 30000):
             old = OLD_DEPS.findall(ln)
             new = ef.depends_lines(ln)
-            self.assertEqual([re.findall(r"\d+", g) for g in old], [re.findall(r"\d+", g) for g in new], repr(ln))
+            self.assertEqual([re.findall(r"[0-9]+", g) for g in old], [re.findall(r"[0-9]+", g) for g in new], repr(ln))
             self.assertEqual(old, new, repr(ln))
 
     def test_five_same_matches(self):
@@ -143,8 +143,8 @@ class Same(unittest.TestCase):
     def test_ap2_depends_on_same_line_only(self):
         sys.path.insert(0, ENGINE)
         from bifrost import entry_facts as ef
-        self.assertEqual(re.findall(r"\d+", " ".join(ef.depends_lines("depends on:\n#5"))), [])      # the number on the NEXT line is no dependency
-        self.assertEqual(re.findall(r"\d+", " ".join(ef.depends_lines("depends on:\n\n#5"))), [])
+        self.assertEqual(re.findall(r"[0-9]+", " ".join(ef.depends_lines("depends on:\n#5"))), [])      # the number on the NEXT line is no dependency
+        self.assertEqual(re.findall(r"[0-9]+", " ".join(ef.depends_lines("depends on:\n\n#5"))), [])
         self.assertEqual(ef.depends_lines("depends on: #5"), ["#5"])
         self.assertEqual(ef.depends_lines("a\n  Depends On  #5 and #6\nb"), ["#5 and #6"])
 
