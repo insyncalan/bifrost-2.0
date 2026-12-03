@@ -8,7 +8,6 @@ Exit: 0 done or nothing to do, 1 refused, 2 bad input or not checked. Never run 
 import argparse
 import json
 import os
-import shutil
 import sqlite3
 import sys
 import tempfile
@@ -62,9 +61,17 @@ def run(path, ts, ticket, bodies, apply=False):
     try:
         with tempfile.TemporaryDirectory() as d:
             copy = os.path.join(d, "copy.db")
-            regfile.check_regular(path)      # open once: a FIFO swapped in after the isfile check is refused, never opened blocking
-            shutil.copyfile(path, copy)
-            con = db.migrate(db.connect(copy))
+            fd = regfile.open_fd(path)      # opened once, no size cap: a FIFO swapped in after the isfile check is refused; sqlite reads THIS file, not the path again
+            try:
+                src = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
+                try:
+                    con = db.connect(copy)
+                    src.backup(con)
+                finally:
+                    src.close()
+            finally:
+                os.close(fd)
+            con = db.migrate(con)
             try:
                 code, line = _step(con, ticket, ts, bodies.get(ticket))
             finally:

@@ -15,12 +15,11 @@ from bifrost import db  # noqa: E402
 
 CAP = "file too big (over 8388608 bytes)"
 RACE = ("import os, sys, json, importlib\nsys.path.insert(0, %r)\nm = importlib.import_module(sys.argv[1])\n"
-        "target, args = sys.argv[2], json.loads(sys.argv[3])\nreal = os.open\ndone = []\n"
-        "def fake(p, *a, **k):\n"
-        "    if not done and os.fspath(p) == target:\n"
-        "        done.append(1)\n        os.rename(target, target + '.moved')\n        os.mkfifo(target)\n"
-        "    return real(p, *a, **k)\n"
-        "os.open = fake\nrc = m.main(args)\nprint('SWAPPED', bool(done), file=sys.stderr)\nsys.exit(rc)\n") % ENGINE
+        "target, args = sys.argv[2], json.loads(sys.argv[3])\nreal_lstat, real_open = os.lstat, os.open\ndone = []\n"
+        "def swap():\n    if not done:\n        done.append(1)\n        os.rename(target, target + '.moved')\n        os.mkfifo(target)\n"
+        "def lstat(p, *a, **k):\n    r = real_lstat(p, *a, **k)\n    if os.fspath(p) == target:\n        swap()\n    return r\n"
+        "def op(p, *a, **k):\n    if os.fspath(p) == target:\n        swap()\n    return real_open(p, *a, **k)\n"
+        "os.lstat, os.open = lstat, op\nrc = m.main(args)\nprint('SWAPPED', bool(done), file=sys.stderr)\nsys.exit(rc)\n") % ENGINE
 
 
 class Fifo(unittest.TestCase):
@@ -158,6 +157,23 @@ class Fifo(unittest.TestCase):
 
     def test_back_move_cap(self):
         self.one(self.tool("back_move", self.back(bodies=self.big()), "cap"), 2, "err", "not checked: --bodies: " + CAP + "\n", "back_move cap")
+
+    # a sqlite --db is NOT capped: a valid 9 MB ledger is read by each tool that takes --db, with the same output as a small one
+    def test_a_9_mb_ledger_is_read(self):
+        import sqlite3
+        con = sqlite3.connect(self.ledger)
+        con.execute("create table pad(x blob)")
+        con.execute("insert into pad values (zeroblob(?))", (9 * 1024 * 1024,))
+        con.commit()
+        con.close()
+        self.assertGreater(os.path.getsize(self.ledger), 8 * 1024 * 1024)
+        r = self.tool("seed_stage", self.seed(), "9mb seed")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, '{"applied": false, "dry_run": {"moved": 0, "refused": [], "stages": {}, "steps": 0}, "kept": [], "moves": 0, "not_at_backlog": [], "not_checked": []}\n', ""))
+        r = self.tool("cutover", self.cut(), "9mb cutover")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, '{"applied": false, "checked_only": true, "created": 0, "rows": 1}\n', ""))
+        for mod, a in (("rederive", self.red()), ("back_move", self.back())):
+            r = self.tool(mod, a, "9mb " + mod)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", "not checked: ticket 1 is not in the ledger\n"), mod)
 
     # differential: a valid regular input gives what the old code gave (literal outputs of the code before this part)
     def test_same_valid_inputs(self):

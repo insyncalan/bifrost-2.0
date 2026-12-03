@@ -14,6 +14,7 @@ lint.json = {"<ticket>": {"pass": true|false, "codes": ["L8"], "stamp": "current
 Exit 0 = ok, 1 = a move was refused by the engine (nothing written), or a ticket was 'not checked: no body, no hash' (listed in not_checked; the other tickets are still moved), 2 = bad input or nothing written."""
 import argparse
 import json
+import os
 import sqlite3
 import sys
 
@@ -218,11 +219,16 @@ def run_kv(kvl, items, prs=None, bodies=None, skip=(), lint=None, apply=False, o
 
 
 def _copy(path):
-    regfile.check_regular(path)      # open once: a FIFO, a symlink, a folder is refused before sqlite opens it
-    src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    mem = db.connect()
-    src.backup(mem)
-    src.close()
+    fd = regfile.open_fd(path)      # opened once, no size cap: a FIFO, a symlink, a folder is refused; sqlite reads THIS file, not the path again
+    try:
+        src = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
+        try:
+            mem = db.connect()
+            src.backup(mem)
+        finally:
+            src.close()
+    finally:
+        os.close(fd)
     return mem
 
 

@@ -18,7 +18,6 @@ import argparse
 import hashlib
 import json
 import os
-import shutil
 import sqlite3
 import sys
 import tempfile
@@ -158,9 +157,17 @@ def _replay(con, ticket, steps, ts, done_check=None, body=None, skip_lint=False)
 
 def _copy_open(path, d):
     copy = os.path.join(d, "copy.db")
-    regfile.check_regular(path)      # open once: a FIFO swapped in after the isfile check is refused, never opened blocking
-    shutil.copyfile(path, copy)
-    return db.migrate(db.connect(copy))
+    fd = regfile.open_fd(path)      # opened once, no size cap: a FIFO swapped in after the isfile check is refused; sqlite reads THIS file, not the path again
+    try:
+        src = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
+        try:
+            con = db.connect(copy)
+            src.backup(con)
+        finally:
+            src.close()
+    finally:
+        os.close(fd)
+    return db.migrate(con)
 
 
 def run(path, ts, ticket, to, apply=False, done_check=None, bodies=None, skip_lint=False):
