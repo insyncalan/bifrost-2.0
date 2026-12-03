@@ -52,7 +52,7 @@ GUARDED: not checked (no CODEOWNERS read here). engine/bifrost/heartbeat.py (one
 3. Tower python and the ledger path are NOT CHECKED (no tower access); the sqlite tool needs no nats, so any python 3 will do, NOT CHECKED.
 4. Size: about 450 changed lines with tests; if the builder is past 400 the caller (AP6-AP10) is cut out as its own row and the chain test stays here.
 5. The two count pins (AP10): the exact lines are read on main c92ea03f; a later row that also adds a JOBS key changes them again, so the second merger rebases the number.
-6. R2 ruling (coordinator, WO-M42342, 03-12 04:00): NO crontab line may carry the sqlite-ledger writers (`exit_tick --db ... --apply`, `event_writers --apply`) while they write the sqlite ledger: the one ledger is the KV (Alan 30-11). It becomes allowed only after the KV move of row NEW-N1a exists and the writer goes through it; until then this row ships the tool dry and its install doc prints no `--apply` line.
+6. R2 ruling (coordinator, WO-M42342, 03-12 04:00): NO crontab line may carry the sqlite-ledger writers (`exit_tick --db ... --apply`, `event_writers --apply`) while they write the sqlite ledger: the one ledger is the KV (owner ruling 30-11). It becomes allowed only after the KV move of row NEW-N1a exists and the writer goes through it; until then this row ships the tool dry and its install doc prints no `--apply` line.
 
 ## Definition of done
 
