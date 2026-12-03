@@ -17,7 +17,7 @@ Key: `BOARD_SET:<ticket>:status:<word>:<marker>`. Word `merged` for stage 5 (the
 
 | File | What |
 | --- | --- |
-| `items.json` | the board items list; made by whoever reads the board (Dum-E `project.items.list` then `project.items.3`), never by this tool (`--board-json` moves it) |
+| `items.json` | the board items list; made by `tools/board_read.py --write` (or by hand, read the same way), never by this tool (`--board-json` moves it) |
 | `board-options.json` | `{"status": {"<Status text>": "<option id>"}}`; needed for `--send` only (`--options` moves it); the same file the merge tick reads |
 | `board-tick.lock` | the run's own lock |
 | `board-tick.cron.lock` | the lock `flock` takes in the cron line |

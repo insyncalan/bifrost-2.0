@@ -23,6 +23,8 @@ This inventory is the draft text of row 1930; the filed ticket may differ in sma
 | KV keys _keeper_reads, _keeper_prs, _keeper_meta and the keeper.py state file | primary | PR, reads | keeper.py (NOT CHECKED: tower file) | NOT CHECKED | none | retire | cutover row 1825 | Keeper-off cutover, row 1825 | Keeper state outside the ITEMS rows | tools/keeper_off_env.py:44 |
 | ledger path of backfill_gates.py (--db) | primary | stage | none: --db is refused, --kv only | NOT CHECKED | KV ITEMS | retire | this repo | remove the --db flag in a later builder PR | the old sqlite path of the ledger | tools/backfill_gates.py:200 |
 | tick state files (release_tick done and moved, feed_events refresh_pending, and the files the scanner lists) | process state, keyed by ticket | done, tried or pending sets | the tick tools (scanner lists them) | the same tools | none | NOT CHECKED | row 1930 reader (Q6) | a reader reads one file | whether any holds a stage or an owner is NOT CHECKED | tools/release_tick.py:788 |
+| DIR/release-exec-log.jsonl | not row state | none | tools/release_exec.py (one json line per step it ran) | nobody reads it as state | none | not row state | row NEW-N10a | none | a step log, 0 row state held | tools/release_exec.py |
+| DIR/release-exec.json | not row state | none | tools/release_exec.py --apply (the tag and draft it wrote, by tag) | the tool's own next run, so it writes a step once | none | not row state | row NEW-N10b | none | write bookkeeping of the tool, 0 row state held | tools/release_exec.py |
 | state/notifier.db outbox table | not row state | none | engine/tower/daily_cut.py | notifier | none | not row state | this repo | none | a message queue | engine/tower/daily_cut.py:258 |
 
 ## Follow-ups
