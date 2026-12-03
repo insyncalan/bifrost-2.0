@@ -186,7 +186,7 @@ class Cron(Base):
 
 
 class Hostile(Base):
-    """Hawkeye's findings on PR 859: every one is one NOT CHECKED line (or an escaped value), exit 2 or 1, never a traceback and never a clean pass."""
+    """Reader findings on this PR: every one is one NOT CHECKED line (or an escaped value), exit 2 or 1, never a traceback and never a clean pass."""
 
     def no_traceback(self):
         for ln in self.out:
