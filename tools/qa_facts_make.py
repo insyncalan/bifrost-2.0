@@ -6,7 +6,7 @@
 
 For every ticket at KV engine stage 3 (QA) that has a PR number and a full head, it reads the QA Server run folder RUNS/<pr>-<head8>/ that tools/qa_server/qa_run.sh wrote and makes the entry
 {start, named, order, apply} of qa_tick: the lines test_honesty, ci and server (made by qa_glue and qa_results, with run_id and finished_at from the mtime of verdict.txt), start {repo, head, base, verdict_heads, facts_verdict},
-named {body, added}, and order and apply {head, need, lines}. `reads` is made by qa_feed (--gh-facts of qa_tick). No `scope` line is made: no scope producer is in this repo (N17), so QA_PASSED stays owed; QA_FAILED can come out.
+named {body, added}, and order and apply {head, need, lines}. `reads` is made by qa_feed (--gh-facts of qa_tick). No `scope` line is made: no scope producer is in this repo (N17), so QA_PASSED stays owed; QA_FAILED can come out. The `server` line follows the first word of verdict.txt: QA_FAILED (any cause) fail, NOT_CHECKED not checked (with test_honesty not checked), PASS pass.
 Two traps of the run folder, handled here: the ref in verdict.txt is the PR number, not the row number (the verdict is checked with the PR, the lines carry the row); ci_runs.json has no head_sha (the head of the folder is added).
   --bodies FILE   {ticket: ticket body text} (its DoD- lines name the tests). --base-file FILE  optional {ticket: base sha}; without it the base is `git merge-base origin/main <head>` in --repo.
   --runs DIR      default /home/creaite/bifrost2/qa-runs/facts (the $FACTS of qa_run.sh).
@@ -91,8 +91,18 @@ def _folder(runs, pr, head):
     return os.path.join(runs, "%s-%s" % (pr, head[:8]))
 
 
+def _server_line(word, names, ticket, head, run_id, finished_at):
+    """The `server` line of one run, from the verdict word (the line carries the row number): QA_FAILED (any cause words) -> fail, with the cause words as `evidence`; PASS -> pass; anything else (NOT_CHECKED) -> not checked.
+    Never a pass unless the word is PASS. verdict_event turns a server fail into QA_FAILED; a not-checked server line is paired with a not-checked test_honesty line (see lines_of), which is what holds QA_PASSED back."""
+    res = "fail" if word == "QA_FAILED" else "pass" if word == "PASS" else "not checked"
+    line = {"check": "server", "ticket": ticket, "head": head, "result": res, "run_id": run_id, "finished_at": finished_at}
+    if res != "pass":
+        line["evidence"] = "verdict %s %s" % (word, _line(" ".join(names)))
+    return line
+
+
 def lines_of(run_dir, ticket, pr, head):
-    """-> ([test_honesty, ci, server lines that exist], True) of the run folder of PR `pr` and head; raises NotChecked when the folder or its verdict.txt is missing, unreadable, or for another ref or head8.
+    """-> ([test_honesty, ci (if ci_runs.json exists), server lines], True) of the run folder of PR `pr` and head; raises NotChecked when the folder or its verdict.txt is missing, unreadable, or for another ref or head8.
     The verdict is checked with the PR number (the ref of qa_run.sh), the lines carry the row number `ticket`."""
     try:
         if not stat.S_ISDIR(os.lstat(run_dir).st_mode):
@@ -109,7 +119,7 @@ def lines_of(run_dir, ticket, pr, head):
         raise NotChecked("verdict.txt is not a QA verdict for PR %s and head %s" % (pr, head[:8]))
     run_id, finished_at = stamp
     named = "test_honesty" in names
-    code = 1 if (word == "QA_FAILED" and named) else 2 if (word == "NOT_CHECKED" and named) else 0
+    code = 1 if (word == "QA_FAILED" and named) else 2 if word == "NOT_CHECKED" else 0      # a NOT_CHECKED run never lets test_honesty pass (qa_glue ignores a server "not checked" line, so this is what blocks QA_PASSED)
     try:
         honesty = _read(os.path.join(run_dir, "test_honesty.json"), MAX_RUN_FILE).decode("utf-8")
     except (OSError, ValueError):
@@ -124,8 +134,7 @@ def lines_of(run_dir, ticket, pr, head):
         if isinstance(runs, list):
             runs = [dict(r, head_sha=head) if isinstance(r, dict) else r for r in runs]    # the file has no head_sha, the folder is for exactly this head
         lines.append(qa_glue.ci_line(runs, ticket, head, run_id, finished_at))
-    srv = qa_glue.server_line(run_dir, str(pr), head, run_id, finished_at)      # its ticket word is the verdict ref (the PR); the line carries the row
-    lines.append(dict(srv, ticket=str(ticket)) if srv else None)
+    lines.append(_server_line(word, names, str(ticket), head, run_id, finished_at))      # made here from the first word: qa_glue.server_line fails only for npm_ci and tests:*
     lines = [x for x in lines if x is not None]
     if not lines:
         raise NotChecked("the run stamp is not usable")

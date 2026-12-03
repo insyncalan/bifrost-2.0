@@ -16,6 +16,8 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import qa_facts_make as qfm  # noqa: E402
 import qa_tick  # noqa: E402
+from bifrost import qa_glue  # noqa: E402
+from tests import kvfake_merge as fk  # noqa: E402
 
 H, H2, BASE = "a" * 40, "b" * 40, "c" * 40
 STAMP = 1764720000
@@ -169,8 +171,8 @@ class Lines(Base):
         self.assertEqual((s[0]["run_id"], s[0]["ticket"], s[0]["head"]), (STAMP, "1991", H))
         self.assertEqual([x["result"] for x in server(2, "QA 2 %s QA_FAILED npm_ci" % H[:8])], ["fail"])
         self.assertEqual([x["result"] for x in server(3, "QA 3 %s PASS" % H[:8])], ["pass"])
-        self.assertEqual(server(4, "QA 4 %s NOT_CHECKED ci" % H[:8]), [])
-        self.assertEqual(server(5, "QA 5 %s QA_FAILED test_honesty" % H[:8]), [])
+        self.assertEqual([x["result"] for x in server(4, "QA 4 %s NOT_CHECKED ci" % H[:8])], ["not checked"])      # was []: any NOT_CHECKED verdict is now a not-checked server line
+        self.assertEqual([x["result"] for x in server(5, "QA 5 %s QA_FAILED test_honesty" % H[:8])], ["fail"])    # was []: any QA_FAILED verdict is now a failing server line
         d = make_run(self.runs, 6, H, "QA 6 %s PASS" % H[:8], GOOD, CI_OK, stamp=STAMP + 5)
         for x in qfm.lines_of(d, "1991", 6, H)[0]:                             # every line carries the stamp of verdict.txt, whole seconds
             self.assertEqual(x["run_id"], STAMP + 5)
@@ -387,6 +389,49 @@ class Consumer(Base):
         self.assertEqual([(r["step"], r["result"]) for r in rep["items"][0]["results"] if r["step"] in ("start", "named", "order", "apply")],
                          [("start", "ok"), ("named", "ok"), ("order", "ok"), ("apply", "ok")])
         self.assertEqual(sorted(facts["1991"]), ["apply", "named", "order", "reads", "start"])
+
+
+class Chain(Base):
+    """End to end: run folder -> collect/produce (this tool) -> qa_tick apply (fake KV) -> the row stage. No scope producer exists (N17), so a hand scope=pass line is added, exactly as a reader did, to prove that
+    a failed or not-checked server run cannot reach QA_PASSED even when every other line is green."""
+    def stage_after(self, verdict):
+        make_run(self.runs, 77, H, "QA 77 %s %s" % (H[:8], verdict), GOOD, CI_OK)
+        r = row(1991, 77)
+        code, text = self.main({"1991": r}, "--out", self.out, "--write")
+        with open(self.out) as f:
+            facts = json.load(f)
+        scope = {"check": "scope", "ticket": "1991", "head": H, "result": "pass", "run_id": STAMP, "finished_at": facts["1991"]["order"]["lines"][0]["finished_at"]}
+        for step in ("order", "apply"):
+            facts["1991"][step]["lines"].append(dict(scope))
+        facts["1991"]["reads"] = {"head": H, "need": dict(qfm.NEED), "reads": [], "oks": [], "author": "x"}
+        kv = fk.kvl({"1991": dict(r, stage=3, sub_state="qa")})
+        qa_tick.apply_run(kv, kv.rows(), facts, {"apply_done": []}, 1_800_000_000)
+        return kv.bucket.row("1991")["stage"], facts["1991"]["order"]["lines"]
+
+    def test_pass_reaches_qa_passed_the_control(self):
+        self.assertEqual(self.stage_after("PASS")[0], 4)
+
+    def test_qa_failed_with_any_cause_word_never_reaches_qa_passed(self):
+        for cause in ("merge_conflict", "ci_scan", "pre_ci:x", "test_deleted:x.py core_select", "tests:test_a.py", "npm_ci", "test_honesty"):
+            with self.subTest(cause=cause):
+                stage, lines = self.stage_after("QA_FAILED " + cause)
+                self.assertEqual(stage, 2, cause)                               # QA_FAILED moves 3 -> 2, never 4
+                srv = [x for x in lines if x["check"] == "server"]
+                self.assertEqual([x["result"] for x in srv], ["fail"])
+                self.assertIn(cause.split()[0], srv[0]["evidence"])             # the cause words travel with the line
+
+    def test_not_checked_with_any_cause_word_never_reaches_qa_passed(self):
+        for cause in ("ci", "timeout", "npm_ci", "tests:test_a.py", ""):
+            with self.subTest(cause=cause):
+                stage, lines = self.stage_after(("NOT_CHECKED " + cause).strip())
+                self.assertEqual(stage, 3, cause)                               # stays in QA: no move at all
+                self.assertEqual([x["result"] for x in lines if x["check"] == "server"], ["not checked"])
+                self.assertEqual([x["result"] for x in lines if x["check"] == "test_honesty"], ["not checked"])
+
+    def test_an_unknown_word_is_not_checked_no_entry(self):
+        make_run(self.runs, 78, H, "QA 78 %s MAYBE x" % H[:8], GOOD, CI_OK)
+        with self.assertRaises(qfm.NotChecked):
+            qfm.lines_of(os.path.join(self.runs, "78-" + H[:8]), "1991", 78, H)
 
 
 class Doc(unittest.TestCase):
