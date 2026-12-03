@@ -34,6 +34,17 @@ def wo_sender(to, text, key):
         raise RuntimeError("send returned %s" % r.returncode)
 
 
+def _have(text):
+    """argparse type of --have: an int in 0..1000000, else the usage error."""
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("--have must be a whole number 0..1000000, got %r" % text)
+    if not 0 <= n <= 1000000:
+        raise argparse.ArgumentTypeError("--have must be a whole number 0..1000000, got %r" % text)
+    return n
+
+
 def not_regular(*paths):
     """NOT CHECKED lines for the input paths that are not a regular file (a FIFO, a folder, a device, a symlink: opening one can hang or read forever). The check is exit_tick.open_regular, which never blocks and never follows a symlink; nothing is read here."""
     bad = []
@@ -98,7 +109,7 @@ def main(argv=None, opener=None, sender=None, now=None, out=print):
     ap.add_argument("--queue")
     ap.add_argument("--facts")
     ap.add_argument("--lead", default="lead")
-    ap.add_argument("--have", type=int, default=None)
+    ap.add_argument("--have", type=_have, default=None)
     ap.add_argument("--limit", type=int, default=10)
     ap.add_argument("--deadline")
     ap.add_argument("--send", action="store_true")

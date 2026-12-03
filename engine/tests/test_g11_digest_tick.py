@@ -241,6 +241,27 @@ class NonRegularInputs(unittest.TestCase):
         self.check("--queue", "/dev/zero")
 
 
+class HaveBound(unittest.TestCase):
+    def parse(self, have):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            digest_tick.main(["--lead", "Stark", "--have", have], opener=lambda: FakeLedger({}), sender=Sender(), now=NOW)
+        return cm.exception.code, err.getvalue()
+
+    def test_a_negative_or_huge_or_odd_have_is_a_usage_error(self):
+        for have in ("-5", "1000001", "abc", "2.5"):
+            code, err = self.parse(have)
+            self.assertEqual(code, 2, have)
+            self.assertIn("--have must be a whole number 0..1000000", err)
+
+    def test_the_ends_of_the_range_are_accepted(self):
+        for have in (0, 1000000):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = digest_tick.main(["--lead", "Stark", "--have", str(have)], opener=lambda: FakeLedger({}), sender=Sender(), now=NOW)
+            self.assertEqual(code, 0, have)
+
+
 class Doc(unittest.TestCase):
     def test_the_install_document_names_the_command(self):
         t = (ROOT / "docs" / "digest-tick-install.md").read_text(encoding="utf-8")
