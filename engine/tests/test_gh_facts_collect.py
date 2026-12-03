@@ -499,7 +499,7 @@ class RetractEndToEnd(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         rr = k.bucket.row("1881")["read_record"]
         self.assertEqual((rr["verdict"], rr["by"]), ("CHANGES", "Reader-H"))
-        self.assertEqual(sorted(rr), ["at", "by", "commenter", "sha8", "verdict"])      # same shape as ever
+        self.assertEqual(sorted(rr), ["at", "by", "commenter", "head", "sha8", "verdict"])      # same shape as ever
 
     def test_the_replace_is_refused_for_a_stored_record_that_is_not_the_retracted_one(self):
         other = self.com(9, "login-c", "READ 7 %s APPROVE (Reader-C, ok)" % self.H8, "08:15")      # newer than the CHANGES, not retracted
