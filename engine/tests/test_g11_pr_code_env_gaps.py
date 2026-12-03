@@ -83,6 +83,7 @@ class OutDir(sa.Base):
         left = [n for n in ("old_run.txt", "pr-home-note.txt", "old_dir") if os.path.exists(os.path.join(out, n))]
         self.assertEqual(left, [], "files of an earlier run are still in the output folder")
 
+    @unittest.skipIf(os.geteuid() == 0, "root ignores a 0500 folder, so the folder can always be emptied")
     def test_an_output_folder_that_cannot_be_emptied_refuses_the_run(self):
         def old(out):
             os.makedirs(os.path.join(out, "d"))
