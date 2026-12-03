@@ -120,6 +120,13 @@ class Path(sa.Base):
         self.check_path(pre_ci.pr_env(src, os.path.join(self.t, "scratch"))["PATH"])
         self.assertIn("PATH", pre_ci.PR_ENV_KEEP)
 
+    def test_the_fixed_path_passes_even_when_the_box_lets_the_user_write_usr_local_bin(self):
+        real = os.access
+        fake = lambda p, m, *a, **k: True if p == "/usr/local/bin" else real(p, m, *a, **k)  # noqa: E731
+        src = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"])
+        with mock.patch("os.access", fake), mock.patch("os.geteuid", return_value=1000):
+            self.check_path(pre_ci.pr_env(src, os.path.join(self.t, "scratch"))["PATH"])
+
 
 if __name__ == "__main__":
     unittest.main()
