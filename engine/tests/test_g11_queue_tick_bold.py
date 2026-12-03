@@ -71,6 +71,8 @@ class Bold(unittest.TestCase):
                            ("*_READ 7 {h} CHANGES__ (r, x)", None),
                            ("  **READ 7 {h} CHANGES** (r, x)", e),
                            ("**READ 7 {h} CHANGES** (r, x)\r\nmore", e),
+                           ("*READ 7 {h} **CHANGES** (r, x)", None),
+                           ("**READ 7 {h} CHANGES**x (r, x)", None),
                            ("＊＊READ 7 {h} CHANGES＊＊ (r, x)", None)):      # full-width stars: outside the ASCII scope
             b = body.format(h=h)
             self.assertEqual(qt._tolerant_changes(b), want, repr(b))
