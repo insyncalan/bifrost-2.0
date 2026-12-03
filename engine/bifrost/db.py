@@ -1,5 +1,6 @@
 """Open a database, apply the migrations in name order, append events. Standard library only."""
 import json
+import os
 import sqlite3
 from pathlib import Path
 
@@ -8,6 +9,8 @@ MIGRATIONS = ROOT / "migrations"
 
 
 def connect(path=":memory:"):
+    if isinstance(path, (str, os.PathLike)) and str(path) != ":memory:" and not os.path.lexists(path):      # row 2041 (BIF-02): a new ledger file is private to its owner (0600); an existing file keeps its mode
+        os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
     con = sqlite3.connect(path, isolation_level=None, uri=False)      # explicit transactions below
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
