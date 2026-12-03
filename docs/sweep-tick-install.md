@@ -110,3 +110,14 @@ FILE is any outbox file (its own file by default; whether it is shared with the 
 **What NOT CHECKED says.** `NOT CHECKED: --send-outbox <reason>` = the file is a folder, a FIFO, a symlink, a blank path, `:memory:`, a `file:` name, not sqlite, in a folder that is missing or cannot be written, or locked: nothing sent. `ticket T: flag K not sent to <to>` = the sender failed, the note stays pending and the same Dubai day's next run sends it again; Jarvis and Wanda get a `send failed` copy. `flag K has no recipient` = no `to` (a job rung whose row has no owner), never dropped. `<n> sweep notes of an earlier day are still pending` = counted, not resent. Each of these is exit 2.
 
 **Reachability limit.** Only the intake and branch rungs can be read today (the KV rows hold their facts); every other rung has no reader, so it gives NOT CHECKED and no message. The live `wo.py send` on the tower is NOT CHECKED here; the tests use a fake sender.
+
+## Red marker orders (`--board-outbox FILE`, row NEW-N11c)
+
+A person gives the flag by hand; `--print-cron` never carries it. The Build hour 5 rung (`verify` movement, fail event `BUILD_STOPPED`) is the only rung that makes a ticket red; any other failed rung, a pass, a not checked and a log-only rung give no order.
+
+- Without the flag (dry): one line `sweep marker would queue red <ticket>` per order, before the summary line; no file is opened or made. A `clear` needs the file, so a dry run lists red orders only.
+- With the flag, and no kill switch (`STATE/sweep-tick.off` or `BIFROST_SWEEP_OFF=1`, read first, with or without `--apply`): the orders are queued into FILE only (a sqlite file made by `notifier.open_outbox`), then `sweep markers orders=N queued=N shadow=True`. The KV is not written, nothing is sent and the board is not called. With the kill switch the lines say `would queue` and `queued=0`.
+- Order keys: `BOARD_SET:<ticket>:marker:red:<ts of the stage clock>` and `BOARD_SET:<ticket>:marker:clear:<id of the red row>`. The key makes a rerun of the same hour the same row (`queued=0`).
+- The clear rule: a ticket whose newest marker order in FILE is `red` and whose engine stage is no longer 2 (it left Build) gets ONE `clear`. The KV has no event log, so this is read from the stage, not from a passing entry check.
+- A file that is a directory, a FIFO, a symlink, not sqlite, in a folder that does not exist, over 64 MB or locked: `NOT CHECKED: --board-outbox <reason>`, exit 2, nothing queued. A failed queue: `NOT CHECKED: ticket T: marker order not queued (<reason>)`, exit 2, the other orders still queued. A stage clock that is not read: `NOT CHECKED: ticket T: no stage clock for the marker order`.
+- Sending is `tools/board_apply.py --marker-field ID` (see `docs/board-apply-install.md`). NOT CHECKED: the real board field.
