@@ -25,6 +25,7 @@ def is_ledger_role(value):
     return isinstance(value, str) and value in LEDGER_ROLES
 
 
-# Row 2041 (BIF-02): the role of an event comes from the AUTHENTICATED writer (the identity the transport proved), never from the envelope. 'dume' is the one writer: it records events of every source, so it may carry any ledger role;
-# every other identity carries exactly one role, and the role the caller typed is ignored. The identity names are the transport's, and an owner step (NATS users and ACLs, outside this row) must map each login to one of them.
-IDENTITY_ROLES = {"dume": LEDGER_ROLES, "alan": ("Alan",), "jarvis": ("Jarvis",), "wanda": ("Wanda",), "builder": ("Builder",), "reader": ("Reader",), "merge-specialist": ("Merge specialist",)}
+# Row 2041 (BIF-02): the role of an event comes from the AUTHENTICATED writer (the name the transport proved), never from the envelope. 'Dum-E' is the one writer process: it records events of the SOURCES (itself, the engine, CI, Mergify, GitHub, the sweep)
+# and may name any of those roles; every other writer name carries exactly its own role, and the role the caller typed is ignored. A human role (Alan, Jarvis, Wanda, Builder, Reader, Merge specialist) is never accepted from a bare envelope.
+# An owner step (NATS users and ACLs, outside this row) must map each login to one of these names.
+WRITER_ROLES = {"Dum-E": ("Dum-E", "Engine", "CI", "Mergify", "GitHub", "Sweep"), "Alan": ("Alan",), "Jarvis": ("Jarvis",), "Wanda": ("Wanda",), "Builder": ("Builder",), "Reader": ("Reader",), "Merge specialist": ("Merge specialist",)}

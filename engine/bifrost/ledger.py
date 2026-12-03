@@ -9,13 +9,13 @@ import re
 
 from . import db
 from .decide import EngineError, decide, decide_batch
-from .roles import IDENTITY_ROLES, LEDGER_ROLES
+from .roles import LEDGER_ROLES, WRITER_ROLES
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 ALERT_AFTER = 15 * 60
 RESULTS = (None, "pass", "fail", "not checked")
 QA_CHECKS = ("test_honesty", "scope", "ci", "read", "by_eye")
-DEFAULT_IDENTITY = "dume"      # row 2041: every in-repo caller runs inside the Dum-E writer process; a caller that holds another login passes its identity
+DEFAULT_WRITER = "Dum-E"      # row 2041: every in-repo caller runs inside the Dum-E writer process; a caller that holds another login passes the name it proved
 QA_RESULT_ROLES = ("Dum-E",)      # the one writer: qa_submit runs as Dum-E, so a QA result cannot be typed in by a builder or a reader
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
 
@@ -30,15 +30,17 @@ def stage_of(state):
     return (None, None) if s == "none" else (4, "Rework") if s == "4R" else (int(s), None)
 
 
-def _with_role(env, identity):
-    """Row 2041 (BIF-02): -> (envelope with the role the IDENTITY allows, None) or (env, why). One-role identities ignore the role the caller wrote; Dum-E must name a ledger role."""
-    roles = IDENTITY_ROLES.get(identity) if isinstance(identity, str) else None
+def _with_role(env, writer):
+    """Row 2041 (BIF-02): -> (envelope with the role the WRITER allows, None) or (env, why). A one-role writer ignores the role the caller wrote; Dum-E must name one of its source roles."""
+    roles = WRITER_ROLES.get(writer) if isinstance(writer, str) else None
     if roles is None:
-        return env, f"identity {identity!r} is not a known writer"
+        return env, f"writer {writer!r} is not a known writer"
     if not isinstance(env, dict):
         return env, None
     if len(roles) == 1:
         return dict(env, role=roles[0]), None
+    if env.get("role") not in roles:
+        return env, f"role {env.get('role')!r} is not a role the writer {writer} may carry"
     return env, None
 
 
@@ -103,12 +105,12 @@ def load_state(con, ticket):
     return json.loads(r[0]) if r else None
 
 
-def submit(con, env, now=1, identity=DEFAULT_IDENTITY):
+def submit(con, env, now=1, writer=DEFAULT_WRITER):
     """One event in. -> {status: accepted|duplicate|rejected, ...}. `expect_seq` in the envelope = the last number the writer read (compare-and-append). An engine failure writes nothing and raises."""
-    env, why = _with_role(env, identity)
+    env, why = _with_role(env, writer)
     why = why or _problem(env)
-    if not why and isinstance(env.get("event"), dict) and env["event"].get("type") == "QA_CHECK_RESULT" and identity != "dume":
-        why = f"QA_CHECK_RESULT comes from the Dum-E identity only, not {identity!r}"
+    if not why and isinstance(env.get("event"), dict) and env["event"].get("type") == "QA_CHECK_RESULT" and writer != "Dum-E":
+        why = f"QA_CHECK_RESULT comes from the Dum-E writer only, not {writer!r}"
     if why:
         return _reject(con, env, why, now)
     ev, t = env["event"], env["ticket"]

@@ -9,8 +9,14 @@ MIGRATIONS = ROOT / "migrations"
 
 
 def connect(path=":memory:"):
-    if isinstance(path, (str, os.PathLike)) and str(path) != ":memory:" and not os.path.lexists(path):      # row 2041 (BIF-02): a new ledger file is private to its owner (0600); an existing file keeps its mode
-        os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+    if isinstance(path, (str, os.PathLike)) and str(path) != ":memory:":      # row 2041 (BIF-02): a ledger file is private to its owner (0600); the -wal and -shm files sqlite makes take the mode of the db file
+        if not os.path.lexists(path):
+            os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+        elif os.path.isfile(path) and not os.path.islink(path) and os.stat(path).st_mode & 0o077:
+            try:
+                os.chmod(path, 0o600)      # a file made before this fix is tightened; one that is not ours cannot be, and stays as it is
+            except OSError:
+                pass
     con = sqlite3.connect(path, isolation_level=None, uri=False)      # explicit transactions below
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
