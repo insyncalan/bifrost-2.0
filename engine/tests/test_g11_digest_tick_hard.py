@@ -5,6 +5,7 @@ import io
 import json
 import os
 import unittest
+from pathlib import Path
 
 import test_g11_digest_tick as base
 from test_g11_digest_tick import BAD_FACTS, DEADLINE, NOW, FakeLedger, Sender, digest_tick
@@ -131,6 +132,40 @@ class Hard(unittest.TestCase):
         k.failed_lines = lambda: ["read of ticket 9 failed: Boom", "NOT CHECKED: read of ticket 8 failed: Bang"]
         _, _, err = self.run_tick(self.short_args(), Sender(), opener=lambda: k)
         self.assertEqual(err.splitlines(), ["NOT CHECKED: read of ticket 9 failed: Boom", "NOT CHECKED: read of ticket 8 failed: Bang"])
+
+    def fds(self):
+        return len(os.listdir("/proc/self/fd"))
+
+    def test_a_queue_only_dry_run_without_facts_runs_exit_0(self):
+        q = os.path.join(self.d, "q.json")
+        Path(q).write_text("[]")
+        code, out, err = self.run_tick(["--queue", q, "--lead", "Stark", "--have", "7"], Sender())
+        self.assertEqual((code, out, err), (0, "Stark: 7 of 10 in Build, short by 3 (the queue is empty)\n", ""))
+
+    def test_a_lock_that_is_a_directory_prints_the_not_a_regular_file_text_exit_2(self):
+        path = os.path.join(self.state, "digest-tick.lock")
+        os.mkdir(path)
+        s = Sender()
+        code, out, err = self.run_tick(self.short_args() + SEND, s)
+        self.assertEqual((code, out, err, s.calls), (2, "NOT CHECKED: %s is not a regular file (nothing done)\n" % path, "", []))
+        self.assertNotIn("cannot take the lock in", out)
+
+    def test_a_busy_lock_closes_its_descriptor(self):
+        with open(os.path.join(self.state, "digest-tick.lock"), "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            before = self.fds()
+            self.assertEqual((digest_tick.lock(self.state), digest_tick.lock(self.state)), (None, None))
+            self.assertEqual(self.fds(), before)
+
+    def test_a_flock_error_other_than_busy_is_read_as_busy_exit_0_and_leaks_no_descriptor(self):
+        import errno
+        from unittest import mock
+        before = self.fds()
+        s = Sender()
+        with mock.patch.object(digest_tick.fcntl, "flock", side_effect=OSError(errno.ENOLCK, "no locks")):
+            code, out, err = self.run_tick(self.short_args() + SEND, s)
+        self.assertEqual((code, out, err, s.calls), (0, BUSY + "\n", "", []))
+        self.assertEqual(self.fds(), before)
 
 
 if __name__ == "__main__":
