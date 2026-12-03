@@ -232,7 +232,8 @@ class Pins(unittest.TestCase):
     def test_missing_ticket_facts_file_is_one_not_checked_line(self):
         with self.assertRaises(ValueError) as cm:
             q.ticket_need_from("/nonexistent/ticket.json", "T1", fake_numstat, fake_merge_base)
-        self.assertTrue(str(cm.exception).startswith("not checked: no need of the ticket ([Errno 2]"), str(cm.exception))
+        self.assertTrue(str(cm.exception).startswith("not checked: no need of the ticket ("), str(cm.exception))
+        self.assertTrue(str(cm.exception).endswith(")") and len(str(cm.exception)) > len("not checked: no need of the ticket ()"), str(cm.exception))      # a non-empty cause; the OS wording is not pinned
 
     # #85
     def test_main_without_db_exits_2(self):
@@ -252,6 +253,69 @@ class Pins(unittest.TestCase):
             with self.assertRaises(ValueError) as cm:
                 q.ticket_need_from(fp, "T1", fake_numstat, fake_merge_base)
         self.assertEqual(str(cm.exception), "not checked: no need of the ticket (first line)")
+
+    # :62 the whole head is compared, not its first 39 characters
+    def test_heads_that_differ_only_at_the_last_character_are_refused(self):
+        self.head_refused("a" * 39 + "b", "not checked: the ticket facts are for head aaaaaaaa but the ledger's head is aaaaaaaa (refused: head differs)")
+
+    # :62 `is not None`: an empty ticket head is still compared (and differs from the ledger's)
+    def test_an_empty_ticket_head_is_refused_not_skipped(self):
+        self.head_refused("", "not checked: the ticket facts are for head  but the ledger's head is aaaaaaaa (refused: head differs)")
+
+    # :203 exit 1 when a line is refused (docstring: "1 a line was refused")
+    def test_main_exits_1_when_a_line_is_refused(self):
+        op = os.path.join(self.d, "order.json")
+        bad = dict(line("ci"), result="bogus")
+        Path(op).write_text(json.dumps({"ticket": "T1", "need": NONE, "lines": PASS3 + [bad]}))
+        fp = os.path.join(self.d, "ticket.json")
+        Path(fp).write_text(json.dumps({"ticket": "T1", "row": row(), "facts": facts()}))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = q.main([op, "--db", self.db, "--ticket-facts", fp, "--apply"], numstat=fake_numstat, merge_base=fake_merge_base)
+        self.assertEqual((code, err.getvalue()), (1, ""), out.getvalue())
+        self.assertEqual(len(json.loads(out.getvalue())["refused"]), 1, out.getvalue())
+
+    # :112 an empty message is not an IndexError
+    def test_an_empty_cause_is_a_not_checked_line_not_an_index_error(self):
+        fp = os.path.join(self.d, "t.json")
+        Path(fp).write_text(json.dumps({"ticket": "T1", "row": row(), "facts": facts()}))
+        with mock.patch.object(q.qa_feed, "need_of", side_effect=ValueError("")):
+            with self.assertRaises(ValueError) as cm:
+                q.ticket_need_from(fp, "T1", fake_numstat, fake_merge_base)
+        self.assertEqual(str(cm.exception), "not checked: no need of the ticket ()")
+
+    # :108 a row or facts that is not an object
+    def test_a_row_or_facts_that_is_not_an_object_is_not_checked(self):
+        fp = os.path.join(self.d, "t.json")
+        for tf in ({"ticket": "T1", "row": [], "facts": facts()}, {"ticket": "T1", "row": row(), "facts": "x"}):
+            with self.subTest(tf=tf):
+                Path(fp).write_text(json.dumps(tf))
+                with self.assertRaises(ValueError) as cm:
+                    q.ticket_need_from(fp, "T1", fake_numstat, fake_merge_base)
+                self.assertEqual(str(cm.exception), "not checked: no need of the ticket (needs ticket (the order's), row and facts)")
+
+    # :194 / :195 an order file that is not an object
+    def test_an_order_file_that_is_a_json_list_is_one_not_checked_line(self):
+        op = os.path.join(self.d, "order.json")
+        Path(op).write_text("[]")
+        fp = os.path.join(self.d, "ticket.json")
+        Path(fp).write_text(json.dumps({"ticket": "T1", "row": row(), "facts": facts()}))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = q.main([op, "--db", self.db, "--ticket-facts", fp], numstat=fake_numstat, merge_base=fake_merge_base)
+        self.assertEqual((code, out.getvalue()), (2, ""))
+        self.assertEqual(err.getvalue(), "not checked: the order needs ticket, need (an object) and lines (a list of objects)\n")
+
+    def test_a_non_string_ticket_is_one_not_checked_line(self):
+        op = os.path.join(self.d, "order.json")
+        Path(op).write_text(json.dumps({"ticket": 7, "need": NONE, "lines": PASS3}))
+        fp = os.path.join(self.d, "ticket.json")
+        Path(fp).write_text(json.dumps({"ticket": 7, "row": row(), "facts": facts()}))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = q.main([op, "--db", self.db, "--ticket-facts", fp], numstat=fake_numstat, merge_base=fake_merge_base)
+        self.assertEqual((code, out.getvalue()), (2, ""))
+        self.assertEqual(err.getvalue(), "not checked: the order needs ticket, need (an object) and lines (a list of objects)\n")
 
 
 def add(con, ticket, kind, head=None, seq=None):
