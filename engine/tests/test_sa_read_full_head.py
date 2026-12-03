@@ -70,7 +70,7 @@ class FullHead(unittest.TestCase):
         self.assertEqual(ql.should_label([dict(read(), head=H + "\n")], RUN, H + "\n", author="Stark"), (False, "head is not a 40-hex sha"))
         self.assertFalse(ql.should_label([dict(read(), head=H + "\n")], RUN, H, author="Stark")[0])
 
-    def test_a_record_without_head_is_not_counted(self):
+    def test_a_record_without_head_keeps_the_old_sha8_match(self):
         """Row 2049: a read record that holds only the 8-hex sha8 and no full head is an old-shape record.
         It is not counted as an APPROVE on this head."""
         self.assertFalse(ql.should_label([read()], RUN, H, author="Stark")[0])
