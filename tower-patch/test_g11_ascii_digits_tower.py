@@ -72,11 +72,31 @@ class Ap2WoReads(unittest.TestCase):
     def tearDownClass(c): sys.modules.pop("lg_g11_ap2", None); shutil.rmtree(c.d, ignore_errors=True)
     def test_ap2_wo_reads_refuses_non_ascii_digits(self):
         m = self.m
-        self.assertIsNone(m.CHG.search("READ " + AR + " abcdef01 CHANGES")); self.assertIsNone(m.WORX.match("READ " + AR + " abcdef01 CHANGES")); self.assertIsNone(m.WORX.match("READ " + AR + " abcdef01 APPROVE"))
+        self.assertEqual(m.CHG.search("READ " + AR + " abcdef01 CHANGES").group(1), AR); self.assertIsNone(m.CHG.search("READ " + SUP + " abcdef01 CHANGES")); self.assertIsNone(m.WORX.match("READ " + AR + " abcdef01 CHANGES")); self.assertIsNone(m.WORX.match("READ " + AR + " abcdef01 APPROVE"))
         self.assertIsNone(m.WO_TOKEN.match("\uff11\uff12:\uff13\uff10")); self.assertIsNone(m.WO_TOKEN.match("12:" + "\uff13\uff10"))
         self.assertEqual(m.CHG.search("READ 3 abcdef01 CHANGES").group(1), "3"); self.assertEqual(m.WORX.match("READ 3 abcdef01 APPROVE").group(2), "3"); self.assertTrue(m.WO_TOKEN.match("12:30"))
+    def reads(self, pr, who, text):
+        log = os.path.join(self.d, "replies.jsonl")
+        with open(log, "w", encoding="utf-8") as f: f.write(json.dumps({"ts": 5, "from": who, "text": text}, ensure_ascii=False) + "\n")
+        return self.m.wo_reads(pr, log)
+    def test_ap2_changes_with_non_ascii_digits_still_blocks_that_pr(self):
+        """ruling WO-M44147: a CHANGES with any Unicode decimal digits folds to the integer (as origin/main did), so it blocks; fail closed"""
+        for t in ("READ \u0667 aaaaaaaa CHANGES x", "READ #\u0660\u0667 aaaaaaaa CHANGES", "READ \uff17 aaaaaaaa CHANGES x", "READ #\uff10\uff17 aaaaaaaa CHANGES", "READ \u0667 aaaaaaaa REQUEST CHANGES"):
+            with self.subTest(t=t): self.assertEqual([r[2] for r in self.reads(7, "hawkeye", t)], ["CHANGES"])
+        self.assertEqual(self.reads(8, "hawkeye", "READ \u0667 aaaaaaaa CHANGES x"), [])   # another number: not blocked
+    def test_ap2_superscript_and_other_non_decimal_digits_never_crash(self):
+        for t in ("READ " + SUP + " aaaaaaaa CHANGES", "READ 7" + SUP + " aaaaaaaa CHANGES", "READ \u2467 aaaaaaaa CHANGES", "READ \u00bd aaaaaaaa CHANGES"):
+            with self.subTest(t=t): self.assertEqual(self.reads(7, "hawkeye", t), [])
+        self.assertEqual([r[2] for r in self.reads(7, "hawkeye", "READ " + SUP + " aaaaaaaa CHANGES\nREAD 7 aaaaaaaa CHANGES")], ["CHANGES"])   # an odd line does not hide a later real one
+    def test_ap2_approve_with_non_ascii_digits_never_counts(self):
+        for t in ("READ \u0667 aaaaaaaa APPROVE", "READ \uff17 aaaaaaaa APPROVE", "READ \u0660\u0667 aaaaaaaa APPROVE ok"):
+            with self.subTest(t=t): self.assertEqual(self.reads(7, "hawkeye", t), [])
+        self.assertEqual([r[2] for r in self.reads(7, "hawkeye", "READ 7 aaaaaaaa APPROVE ok")], ["APPROVE"])
     def test_ap2_added_lines_have_no_bare_digit_class(self):
-        self.assertEqual(bare([l for l in added("ledger_guard_wo_reads.patch") if l.startswith(("WORX = ", "WO_TOKEN = ", "CHG = "))]), [])
+        """CHG is the one deliberate fold: its PR number is a Unicode decimal group (the single bare backslash-d), every other pattern stays ASCII-only"""
+        ls = added("ledger_guard_wo_reads.patch"); chg = [l for l in ls if l.startswith("CHG = ")]
+        self.assertEqual(len(chg), 1); self.assertEqual(chg[0].count("\\d"), 1); self.assertIn(r"#?\s*(\d{1,18})\s+", chg[0]); self.assertEqual(bare([chg[0].replace(r"(\d{1,18})", "(N)")]), [])
+        self.assertEqual(bare([l for l in ls if l.startswith(("WORX = ", "WO_TOKEN = "))]), [])
 class Ap3KnownLead(unittest.TestCase):
     """the two patterns are read out of the added lines of the patch and run as they are (the live ~/wo files are not kept in this repo)"""
     @staticmethod
