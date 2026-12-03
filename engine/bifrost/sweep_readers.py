@@ -38,9 +38,12 @@ def build_data(ent):
 
 
 def movement(data):
-    """PURE. Verdict of verify `movement`: moved True = True, moved False = False, anything else (baseline, already done, not read) = None."""
-    moved = data.get("moved") if isinstance(data, dict) else None
-    return moved if isinstance(moved, bool) else None
+    """PURE. Verdict of verify `movement`: moved True = True; False only when the judge says action "stop" (entry hour at or past the stop hour, no rise); anything else (a stale entry before the stop hour, baseline, already done, not read) = None."""
+    if not isinstance(data, dict):
+        return None
+    if data.get("moved") is True:
+        return True
+    return False if data.get("moved") is False and data.get("action") == "stop" else None
 
 
 def _lines_of(row, head):
@@ -66,7 +69,10 @@ def checks_data(row):
     if lines is None:
         return None
     mine = [r for r in lines if isinstance(r, dict) and r.get("head") == head and isinstance(r.get("check"), str) and isinstance(r.get("result"), str)]
-    return {"head": head, "results": dict(qa.latest(mine).get(head, {}))}
+    try:
+        return {"head": head, "results": dict(qa.latest(mine).get(head, {}))}
+    except (ValueError, TypeError, OverflowError):      # a run_id or finished_at that qa.latest cannot order
+        return None
 
 
 def blocking_verdict(data):
