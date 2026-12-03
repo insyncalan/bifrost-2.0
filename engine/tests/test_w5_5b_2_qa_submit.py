@@ -133,7 +133,10 @@ class Command(unittest.TestCase):
                 Path(op).write_text(order if isinstance(order, str) else json.dumps(order))
             out = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-                code = q.main([op, "--db", path, *extra])
+                from tests.test_g11_qa_feed import DIFF, facts, row
+                tf = os.path.join(d, "ticket.json")
+                Path(tf).write_text(json.dumps({"ticket": "T1", "row": row(), "facts": facts(risk="none")}))
+                code = q.main([op, "--db", path, "--ticket-facts", tf, *extra], numstat=lambda r, b, h: DIFF["tools/x.py"], merge_base=lambda r, h: "c" * 40)
             return code, out.getvalue()
 
     def test_an_engine_failure_or_a_conflict_is_exit_2_not_checked_never_a_traceback(self):

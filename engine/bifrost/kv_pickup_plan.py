@@ -51,6 +51,28 @@ def stopped_gate(row, owners, caller):
     return {"line": "stopped: only the claim lead %s may re-enter this ticket (caller %s)" % (lead, caller), "allow": False, "refused": True}
 
 
+NC_OWNER = "NOT CHECKED: the KV row has no owner, the claim lead was not compared"
+NC_OWNER_TYPE = "NOT CHECKED: owner is not a name"
+
+
+def owner_gate(row, owners):
+    """PURE, reads only (row 1940). The tie of a stage-1 ticket that is not stopped: None when the claim is not one lead (the entry check owns that) or the row owner is the claim lead; else {"line", "allow"}:
+    a row with no owner (missing, None, blank) -> NC_OWNER, allow True (never a block); an owner (or a claim entry) that is not text -> NC_OWNER_TYPE, allow False (row 2055); another owner -> 'claim lead <lead> is not the KV row owner <owner>', allow False. Names are compared after strip and casefold."""
+    lead = claim_lead(owners)
+    if lead is None:
+        if isinstance(owners, list) and any(not isinstance(o, str) for o in owners):      # row 2055: a claim owner that is not a name cannot be read: no pick
+            return {"line": NC_OWNER_TYPE, "allow": False}
+        return None
+    owner = row_field(row, "owner")
+    if owner is not None and not isinstance(owner, str):      # row 2055: a wrong-type owner is not "no owner": skip, no write
+        return {"line": NC_OWNER_TYPE, "allow": False}
+    if owner is None or not owner.strip():
+        return {"line": NC_OWNER, "allow": True}
+    if owner.strip().casefold() == lead.strip().casefold():
+        return None
+    return {"line": "claim lead %s is not the KV row owner %s" % (lead, owner), "allow": False}
+
+
 def row_stage(row):
     """(engine stage, provisional, reason): reason is None when the stage is known, else why it is not checked. A missing row is (None, False, reason)."""
     if not isinstance(row, dict):
@@ -67,13 +89,30 @@ def row_field(row, name):
     return v if v not in (None, "") else None
 
 
-def order(tickets, queue, stopped=()):
-    """The tickets in the order of pickup.reentry_queue(stopped, queue) (stopped tickets first, then the queue; the one order of the pickup); a ticket outside it goes after, in the order given."""
+def p_key(v):
+    """Sort key of a p value: P0..P3 -> 0..3; anything else (missing, malformed) -> 4, after P3."""
+    return kv_ledger.P_VALUES.index(v) if isinstance(v, str) and v in kv_ledger.P_VALUES else len(kv_ledger.P_VALUES)
+
+
+def order(tickets, queue, stopped=(), p=None, rank=None):
+    """The tickets in the order of pickup.reentry_queue(stopped, queue) (stopped tickets first, then the queue; the one order of the pickup); a ticket outside it goes after, in the order given.
+    p {ticket: 'P0'..'P3'} and rank {ticket: int >= 0} (row 2045), either optional: when one of them is given the order is stopped first (oldest stop first, as above), then p (P0 first; no or bad p after P3), then rank (lower first; no or bad rank after the ranked ones), then ticket number. Without p and rank the order is the one above, unchanged."""
     ts = list(dict.fromkeys(str(t) for t in tickets))
     full = pickup.reentry_queue([(str(t), w) for t, w in stopped], [str(q) for q in (queue or [])])
     want = set(ts)
     ranked = [t for t in dict.fromkeys(full) if t in want]
-    return ranked + [t for t in ts if t not in set(ranked)]
+    if not p and not rank:
+        return ranked + [t for t in ts if t not in set(ranked)]
+    p, rank = p or {}, rank or {}
+    first = [t for t in dict.fromkeys(str(s[0]) for s in sorted(stopped, key=lambda kv: (kv[1], kv[0]))) if t in want]
+    rest = [t for t in ts if t not in set(first)]
+
+    def key(t):
+        r = rank.get(t)
+        r = r if isinstance(r, int) and not isinstance(r, bool) and r >= 0 else None
+        n = int(t) if t.isascii() and t.isdigit() else None
+        return (p_key(p.get(t)), r is None, r or 0, n is None, n or 0, t)
+    return first + sorted(rest, key=key)
 
 
 def over_limit(picked, limit):

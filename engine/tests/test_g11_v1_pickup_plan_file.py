@@ -104,13 +104,13 @@ class Tool(Base):
         queue = os.path.join(self.dir, "queue.json")
         self.assertEqual(self.run_main(["--write", queue], rows), 0)
         old_out, old_files = list(self.lines), self.files()
-        self.assertEqual(len(old_out), 2)
+        self.assertEqual(len(old_out), 4)
         self.assertEqual(old_files, ["queue.json"])
         self.lines.clear()
         os.unlink(queue)
         self.assertEqual(self.run_main([], rows), 0)
         dry_out = list(self.lines)
-        self.assertEqual((len(dry_out), self.files()), (2, []))
+        self.assertEqual((len(dry_out), self.files()), (4, []))
         self.lines.clear()
         order, real_fsync, real_replace = [], os.fsync, os.replace
 
@@ -131,14 +131,14 @@ class Tool(Base):
         self.assertTrue(raw.endswith("\n"))
         self.assertEqual(json.loads(raw), {"entries": [], "shortfall": [
             [L1, 4, 6, "2 Ready ticket(s) wait for pickup"], [L2, 0, 10, "2 Ready ticket(s) wait for pickup"], [L3, 0, 10, "2 Ready ticket(s) wait for pickup"]]})
-        self.assertEqual(self.lines[:2], dry_out)      # the old two lines, byte for byte
-        self.assertEqual(self.lines[2], "pickup-plan 2026-12-03 12:00 mode=write leads=3 short=3 written=%s" % self.plan)
-        self.assertEqual(len(self.lines), 3)
-        # with --write too: the old two lines are as before, the plan line is the third
+        self.assertEqual(self.lines[:4], dry_out)      # the four lines, byte for byte
+        self.assertEqual(self.lines[4], "pickup-plan 2026-12-03 12:00 mode=write leads=3 short=3 written=%s" % self.plan)
+        self.assertEqual(len(self.lines), 5)
+        # with --write too: the four lines are as before, the plan line follows
         self.lines.clear()
         self.assertEqual(self.run_main(["--write", queue, "--plan-write", self.plan], rows), 0)
-        self.assertEqual(self.lines[:2], old_out)
-        self.assertTrue(self.lines[2].startswith("pickup-plan "))
+        self.assertEqual(self.lines[:4], old_out)
+        self.assertTrue(self.lines[4].startswith("pickup-plan "))
         self.assertEqual(self.files(), ["plan.json", "queue.json"])
         # three bad targets: a link, a FIFO, a folder
         real, link, fifo, folder = (os.path.join(self.dir, n) for n in ("real.json", "link.json", "fifo.json", "folder.json"))

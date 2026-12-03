@@ -112,9 +112,10 @@ class Tick(unittest.TestCase):
         self.assertEqual((k.reads, repr(r)), (1, before))
 
     def test_no_second_copy_and_no_writer_in_the_source(self):
+        # --apply and KVLedger.move are allowed now (row 2061); a second copy of the ledger and a direct guard write stay banned
         src = Path(reentry_tick.__file__).read_text()
-        for bad in ("sqlite3", ":memory:", "--apply", ".backup(", "guard.write", ".move("):
-            self.assertNotIn(bad, src.split('"""', 2)[2] if bad != "--apply" else src.split("\n", 12)[-1])
+        for bad in ("sqlite3", ":memory:", ".backup(", "guard.write"):
+            self.assertNotIn(bad, src.split('"""', 2)[2])
 
     def test_unreadable_live_kv_exits_2_and_unreadable_input_too(self):
         d = tempfile.mkdtemp()
@@ -127,6 +128,22 @@ class Tick(unittest.TestCase):
         self.assertEqual((code, code2), (2, 2))
         self.assertEqual(out.getvalue(), "")
         self.assertIn("not checked", err.getvalue())
+
+
+class Owner(unittest.TestCase):
+    def test_a_claim_lead_other_than_the_row_owner_is_skipped(self):
+        from tests.test_pickup_path_stopped_lead import go, row
+        out, _, _ = go({"7": row(1, owner="L1")}, ["7"], {"7": ["L1"]}, "go", apply=False)
+        f = out["rows"][0]["facts"]
+        r = rows({"7": 1})
+        r["7"]["owner"] = "L2"
+        got = reentry_tick.plan(r, ["7"], {"7": f}, "L1", 0, 10)
+        self.assertEqual(got["enter"], [])
+        why = {s["ticket"]: s["why"] for s in got["skipped"]}
+        self.assertIn("claim lead L1 is not the KV row owner L2", " ".join(why["7"]))
+        r["7"]["owner"] = "l1"
+        got = reentry_tick.plan(r, ["7"], {"7": f}, "L1", 0, 10)
+        self.assertEqual(got["enter"], [{"lead": "L1", "ticket": "7", "re_entry": False}])
 
 
 if __name__ == "__main__":

@@ -179,7 +179,7 @@ def _read(row, facts, head, stage, now, reader_rule=None):
     return NC, "no READ on head %s" % head[:8]
 
 
-RETRACT = re.compile(r"^READ (\d+) ([0-9a-f]{8}) RETRACTED(?:[ \t]+([^\n]*))?$")
+RETRACT = re.compile(r"^READ ([0-9]+) ([0-9a-f]{8}) RETRACTED(?:[ \t]+([^\n]*))?$")
 
 
 def parse_retraction(text):

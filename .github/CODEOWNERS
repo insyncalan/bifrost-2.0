@@ -1,0 +1,7 @@
+/.github/ @insyncalan
+/.mergify.yml @insyncalan
+/tools/ @insyncalan
+/engine/run_tests.py @insyncalan
+/engine/tests/ @insyncalan
+/tower-patch/ @insyncalan
+/engine/xstate/ @insyncalan
