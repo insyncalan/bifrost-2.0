@@ -212,11 +212,13 @@ class Hostile(unittest.TestCase):
                 self.check(*self.go(kvt.FakeKV({}), target))
         fifo = os.path.join(self.d.name, "fifo")
         os.mkfifo(fifo)
-        t = threading.Thread(target=lambda: open(fifo, "wb").close())     # a writer that closes at once: the reader sees an empty stream
+        t = threading.Thread(target=lambda: open(fifo, "wb").close(), daemon=True)     # a writer that closes at once; the tool refuses a FIFO by fstat before opening, so no reader comes: daemon, and released below
         t.start()
         with self.subTest("fifo"):
             self.check(*self.go(kvt.FakeKV({}), fifo))
+        os.close(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK))     # a reader appears and goes: the blocked writer opens, closes, ends
         t.join(10)
+        self.assertFalse(t.is_alive())
         good = os.path.join(self.d.name, "good.json")
         Path(good).write_text(json.dumps({"1": kvt.facts()}))
         notdb = os.path.join(self.d.name, "notdb")

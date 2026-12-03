@@ -1,6 +1,7 @@
 """Row NEW-N10b: tools/release_exec.py --apply: the tag and draft writes behind switches and a go file; publish is refused. Temp files and fakes: no GitHub, no Dum-E."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -55,11 +56,17 @@ class Base(unittest.TestCase):
     def put(self, name, text):
         with open(self.p(name), "w") as f:
             f.write(text if isinstance(text, str) else json.dumps(text))
+    def seed_dry(self):
+        os.makedirs(self.p("release-exec-dry"), exist_ok=True)
+        for ts in (1, 2, 3):                                                  # row 2064: 3 clean dry records, each within 72 h of the test clock (5)
+            self.put("release-exec-dry/%010d.json" % ts, {"when": ts, "exit": 0, "clean": True})
+
     def setup_live(self, tags=(TAG,), go=True, cut=True, apply=True):
         self.put("release-send.jsonl", "".join(json.dumps({"kind": "publish", "tag": t}) + "\n" for t in tags))
         self.put("cut.json", dict(CUT, tag=tags[0]) if len(tags) == 1 else CUT)
         if apply:
             self.put("release-exec.apply", "")
+            self.seed_dry()
         if cut:
             self.put("last_cut.json", {"sha": SHA, "version": tags[0][1:]})
         if go:
@@ -89,6 +96,7 @@ class Switch(Base):
         self.assertEqual(w.calls, [])
         self.assertFalse(os.path.exists(self.p("release-exec.json")))
         self.put("release-exec.apply", "")
+        self.seed_dry()
         self.put("release-exec.json", "garbage")      # a kill switch never reads the state file
         self.put("release-exec.off", "")
         rc, out, rd, _, w = self.run_tool()
@@ -273,7 +281,7 @@ class Publish(Base):
     def test_publish_is_refused_with_or_without_a_go_file_and_sends_nothing(self):
         for go in (True, False):
             for name in os.listdir(self.d):
-                os.unlink(self.p(name))
+                shutil.rmtree(self.p(name)) if os.path.isdir(self.p(name)) else os.unlink(self.p(name))
             self.setup_live(go=go)
             rc, out, _, _, w = self.run_tool(writer=Writer(DONE))
             self.assertEqual(out.count("release-exec %s step 10 publish held: %s" % (TAG, REFUSE)), 1)

@@ -172,7 +172,7 @@ class Apply(ra.Base):
         self.assertFalse(os.path.exists(self.send))
 
     def test_rerun_writes_nothing(self):
-        self.kvl({"1": ra.row(7), "2": ra.row(7, sha=ra.SHA2)})
+        self.kvl({"1": ra.row(5), "2": ra.row(5, sha=ra.SHA2)})
         git = ra.Git(notin=[ra.SHA2])
         rc, out, err = self.apply(git)
         first = len(self.guard.writes)

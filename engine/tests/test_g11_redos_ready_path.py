@@ -240,19 +240,19 @@ class RedosA1(unittest.TestCase):
     def test_ap2_source_line_behaviour_kept(self):
         self._kept(4, SITE4)
         self.assertIn("source", points_hash.split_sections("Source of truth: " + "x" * 1983))
-        self.assertEqual(points_hash.split_sections("Source of truth: " + "x" * 1984), {})
+        self.assertIn("source", points_hash.split_sections("Source of truth: " + "x" * 1984))   # row 2091: a long line decides as before the cap
 
     def test_ap3_case_numbered_behaviour_kept(self):
         self._kept(5, SITE5)
         for rx in (ready.CASE, ready_fix.NUMBERED):
             self.assertIsNotNone(rx.match("1. " + "x" * 1997))
-            self.assertIsNone(rx.match("1. " + "x" * 1998))
+            self.assertIsNotNone(rx.match("1. " + "x" * 1998))
 
     def test_ap3_test_tail_behaviour_kept(self):
         self._kept(6, SITE6)
         ok, over = "x" * 1990 + " | test: a", "x" * 1991 + " | test: a"
         self.assertEqual(ready_fix.TEST_TAIL.sub("", ok), "x" * 1990)
-        self.assertEqual(ready_fix.TEST_TAIL.sub("", over), over)
+        self.assertEqual(ready_fix.TEST_TAIL.sub("", over), "x" * 1991)
 
     def test_ap1_entry_deterministic_fixer_long_line_returns_fast(self):
         self._entry("ready_fixer.deterministic_fixer('T', b)")
