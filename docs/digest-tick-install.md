@@ -1,0 +1,25 @@
+# Digest tick: command and operation (row 1933)
+
+`tools/digest_tick.py` is the caller of `digest_send.send_digest`. It reads the KV read only, builds the pickup plan with `reentry_tick.plan`, runs the entry check of each queued ticket that is Ready for Build in the KV and has facts (whether or not the lead has a free slot), and prints or sends the digest lines. The words are the approved lines of rows 1803 and 1804 (`entry_check.digest_lines`, `pickup.digest_lines`); the tool adds none.
+
+## The command
+
+    python3 tools/digest_tick.py --queue QUEUE.json --facts FACTS.json --lead LEAD --have N [--limit 10] [--deadline TEXT] [--send] [--state-dir STATE]
+
+- Without `--send` (the default) each message is printed and nothing is sent or written: no sender call, no outbox file, no folder made.
+- With `--send` each line is one message to Jarvis through `notifier.notify`, ticket id `digest`, followed by `--deadline`. A missing or blank `--deadline` is `REFUSED: --send needs a non-blank --deadline`, exit 2, nothing sent. The code has no default deadline text: the deadline words are NEEDS JARVIS.
+- `--have` has no default. Without it the lead line is the approved `<lead>: not checked (...)` line; the Build count of a lead is not read from the KV by this tool (`--lead` and `--have` are passed by the caller, as for `tools/reentry_tick.py`).
+- The outbox is the notifier's database file in the state folder (default `~/wo/state`). A repeat of the same line on the same Dubai day is the notifier's duplicate: it goes out once.
+- The sender is the send command of `engine/tower/daily_cut.py` (`python3 ~/wo/pipeline/wo.py send --from wanda --lead jarvis --no-gh TEXT`). A failing send does not stop the other lines; it is printed as `NOT CHECKED: send of '<line>' failed` and the exit is 2.
+
+## Exit codes
+
+0: every line printed or sent. 2: REFUSED; the KV or an input file could not be read (`not checked: <error>`, nothing sent); a NOT CHECKED line (a key that failed to read, a stage outside 0..8, a failed send).
+
+## Install
+
+The build installs no cron line and no tower job, and this tool has no `heartbeat.JOBS` entry. Putting it on the tower is a separate step after Jarvis gives the deadline words; this document gives the command only.
+
+## NOT CHECKED
+
+A run against the live KV; the live `wo.py` sender; the deadline text; which tower job feeds `--queue`, `--facts`, `--lead` and `--have`.
