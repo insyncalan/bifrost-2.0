@@ -62,7 +62,7 @@ class Report(unittest.TestCase):
             for by in ("Reader", "dume", "dume[bot]", "the dume"):
                 _, _, counts, why = rep(by, "CHANGES", at=at)
                 self.assertTrue(counts, (at, by))
-                self.assertEqual(why, "READ CHANGES by %s has no readable time: blocks stage 7" % by)
+                self.assertEqual(why, "READ CHANGES by %s has no readable time: blocks the Merged gate (KV 7)" % by)
         self.assertFalse(rep("Reader", "CHANGES", commenter="Other", at=None)[2])      # a person with another commenter: unchanged
         self.assertFalse(rep("owner-a", "CHANGES", at=None)[2])
         r = row("dume", "CHANGES", at=None)

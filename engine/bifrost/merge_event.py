@@ -212,7 +212,7 @@ def ledger_stage_of(con):
 
 # ---- the KV writer (no shadow: a merge is written to the KV, not to sqlite)
 
-MERGE_STEP = "merged"      # engine 5; plan_move writes KV 7 on a numbering-1 row and refuses a numbering-2 row (row 1878: waits for the stage 7 gate piece)
+MERGE_STEP = "merged"      # engine 5; plan_move writes KV 7 on a numbering-1 row and refuses a numbering-2 row (row 1878: waits for the Merged gate (KV 7) piece)
 
 
 def merge_allowed(rules, stage, hand):

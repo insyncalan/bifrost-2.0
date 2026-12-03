@@ -61,8 +61,8 @@ SITES = {
         rx(collector._REVERTS, r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#(\d+)", "reverts a/b#12", ("12",), "0123456789reverts a/b#", re.I),
         rx(collector._REVERT_BRANCH, r"^revert-(\d+)", "revert-12", ("12",), "0123456789revert-a"),
     ],
-    "exit_tick_run": [rx(exit_tick_run.SUMMARY, r"^exit_tick tickets=(\d+|-) checked=(\d+|-) jobs=(\d+|-) written=(\d+|-) not_checked=(\d+|-)$", "exit_tick tickets=1 checked=2 jobs=3 written=4 not_checked=5", ("1", "2", "3", "4", "5"), "0123456789-")],
-    "shadow_report": [rx(shadow_report.TS_RE, r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?)(?: |$)", "2026-12-03 10:11:12 x", ("2026-12-03 10:11:12",), "0123456789-: ")],
+    "exit_tick_run": [rx(exit_tick_run.SUMMARY, r"^exit_tick tickets=(\d+|-) checked=(\d+|-) jobs=(\d+|-) written=(\d+|-) not_checked=(\d+|-)\Z", "exit_tick tickets=1 checked=2 jobs=3 written=4 not_checked=5", ("1", "2", "3", "4", "5"), "0123456789-")],
+    "shadow_report": [rx(shadow_report.TS_RE, r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?)(?: |\Z)", "2026-12-03 10:11:12 x", ("2026-12-03 10:11:12",), "0123456789-: ")],
     "check_goal_lines": [
         rx(check_goal_lines.VERSION, r"(\d+\.\d+\.\d+|any)\Z", "2.1.325", ("2.1.325",), "0123456789.any"),
         rx(check_goal_lines.STOP, r"stop after (\d+) turns?\b", "stop after 12 turns", ("12",), "0123456789stop after turn s", re.I),
