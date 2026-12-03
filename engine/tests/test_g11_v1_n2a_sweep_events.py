@@ -189,7 +189,7 @@ class Renumber(Base):
                 "40": row(3, sub_state="qa", stage_numbering=2)}                  # only a renumber event: no clock
         events = [ev(10, 2, 3, 100), ev(10, 5, 6, 200), ev(10, 6, 4, 300, actor="stage-renumber"),
                   ev(20, 2, 3, 100), ev(20, 3, 5, 200), ev(20, 5, 3, 300, actor="stage-renumber"),
-                  ev(30, 6, 4, 100, actor="stage-renumber"), ev(30, 4, 5, 400, actor="Jarvis"),
+                  ev(30, 6, 4, 100, actor="stage-renumber"), ev(30, 4, 5, 400, actor="stage-mover"),
                   ev(40, 3, 3, 100, actor="stage-renumber")]
         self.assertEqual(self.run_tool(rows, events), 2)
         self.assertEqual(self.written(), [{"ticket": "10", "event": CLOCKS["4"][0], "ts": 200}, {"ticket": "20", "event": CLOCKS["3"][0], "ts": 100}, {"ticket": "30", "event": CLOCKS["5"][0], "ts": 400}])
