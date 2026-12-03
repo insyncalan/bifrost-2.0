@@ -184,4 +184,45 @@ class Round5(Base):
         self.assertEqual(self.reads("hawkeye", "READ 7 %sa APPROVE ok" % H8), [])
     def test_an_over_long_approve_tail_is_refused(self):
         self.assertEqual(self.reads("hawkeye", "READ 7 %s APPROVE %s" % (H8, "x" * 300)), [])
+class Round6(Base):
+    """Row 1938 round 6 (hostile read D1-D7): a huge ts string drops every read, odd ts values, READ 07, more withdrawal words, a raw non-ASCII log."""
+    MISS = "latest read on head %s of PR 7 is CHANGES, not APPROVE" % H8
+    R = "READ 7 %s " % H8
+    def raw(self, *recs):
+        with open(self.m.SENT_LOG, "w", encoding="utf-8") as f:
+            for r in recs: f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        return self.m.stage7_check(row(), dict(stage=7), by="x", now=1_800_000_000)[1]
+    def test_d1_a_5000_digit_ts_string_does_not_drop_the_other_reads(self):
+        for bad in ("9" * 5000, "-" + "9" * 5000, " " + "1" * 19 + " "):
+            with self.subTest(n=len(bad)):
+                self.assertIn(self.MISS, self.gate((5, "hawkeye", self.R + "APPROVE ok"), (bad, "hawkeye", self.R + "APPROVE"), (6, "stark", self.R + "CHANGES x")), len(bad))
+    def test_d1_a_changes_with_a_5000_digit_ts_string_or_number_blocks(self):
+        self.assertIn(self.MISS, self.gate((5, "hawkeye", self.R + "APPROVE ok"), ("9" * 5000, "stark", self.R + "CHANGES x")))
+        with open(self.m.SENT_LOG, "w") as f:
+            f.write(json.dumps({"ts": 5, "from": "hawkeye", "text": self.R + "APPROVE ok"}) + "\n")
+            f.write('{"ts": ' + "9" * 5000 + ', "from": "stark", "text": "' + self.R + 'CHANGES x"}\n')
+        self.assertIn(self.MISS, self.m.stage7_check(row(), dict(stage=7), by="x", now=1_800_000_000)[1])
+    def test_d1_wo_ts_never_raises(self):
+        for v in ("9" * 5000, 10 ** 5000, 1e300, float("nan"), float("inf"), -1e300, "1e5", "\u0661\u0662", object()):
+            with self.subTest(v=type(v).__name__): self.m.wo_ts(v, 0)
+    def test_d3_an_approve_with_a_far_future_ts_is_not_newest(self):
+        for ts in (10 ** 18, 1e300, 4102444801, "9" * 18):
+            with self.subTest(ts=ts):
+                self.assertIn(self.MISS, self.gate((100, "stark", self.R + "CHANGES x"), (ts, "hawkeye", self.R + "APPROVE ok")))
+    def test_d4_a_changes_with_a_negative_ts_blocks(self):
+        for ts in (-1, -1.5, "-1", "-3"):
+            with self.subTest(ts=ts):
+                self.assertIn(self.MISS, self.gate((5, "hawkeye", self.R + "APPROVE ok"), (ts, "stark", self.R + "CHANGES x")))
+    def test_d5_a_changes_with_a_leading_zero_pr_blocks_but_an_approve_does_not_count(self):
+        self.assertIn(self.MISS, self.gate((5, "hawkeye", self.R + "APPROVE ok"), (6, "stark", "READ 07 %s CHANGES" % H8)))
+        self.assertEqual(self.reads("hawkeye", "READ 07 %s APPROVE" % H8), [])
+    def test_d6_more_withdrawal_words_refuse_an_approve(self):
+        for w in ("rejected", "rejecting", "withdrawn", "withdrew", "revert", "reverted", "cant", "cannot", "can't", "broken", "ignore", "stop", "stopped", "without", "incomplete", "change", "changed", "nothing", "none", "fail", "failed", "failing", "red", "bad", "hold", "Rejected", "WITHDRAWN"):
+            with self.subTest(w=w): self.assertEqual(self.reads("hawkeye", self.R + "APPROVE " + w + " ok"), [], w)
+        for ok in ("APPROVE ok", "APPROVE tests pass", "APPROVE credit shred"):
+            self.assertEqual(len(self.reads("hawkeye", self.R + ok)), 1, ok)
+    def test_d7_a_raw_non_ascii_log_still_shows_a_changes(self):
+        for t in ("RE\u200bAD 7 %s CHANGES" % H8, "\uff32\uff25\uff21\uff24 7 %s \uff23\uff28\uff21\uff2e\uff27\uff25\uff33 x" % H8, "R\u200bEAD 7 %s CH\u200bANGES" % H8):
+            with self.subTest(t=t):
+                self.assertIn(self.MISS, self.raw({"ts": 5, "from": "hawkeye", "text": self.R + "APPROVE ok"}, {"ts": 6, "from": "stark", "text": t}))
 if __name__ == "__main__": unittest.main()
