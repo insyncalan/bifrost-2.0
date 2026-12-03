@@ -116,7 +116,7 @@ def _d_kv(env, c):
     cmd = "python3 -m bifrost.cutover " + " ".join(args)
     code, out = env.cutover_kv(args)
     last = [ln for ln in out.splitlines() if ln.strip()][-1:] or [""]
-    m = re.match(r"dry run: (\d+) moved, (\d+) already at 0, (\d+) not checked, (\d+) refused$", last[0])
+    m = re.match(r"dry run: (\d+) moved, (\d+) already at 0, (\d+) not checked, (\d+) refused\Z", last[0])
     if code == 1:
         return _r("refused", f"exit 1, output {out!r}", cmd)
     if code != 0 or not m:
@@ -216,7 +216,7 @@ def _f_kv(env, c):
     cmd = "python3 -m bifrost.cutover " + " ".join(args)
     code, out = env.cutover_kv(args)  # once; never retried
     last = [ln for ln in out.splitlines() if ln.strip()][-1:] or [""]
-    m = re.match(r"applied: (\d+) moved, (\d+) already at 0, (\d+) not checked, (\d+) refused$", last[0])
+    m = re.match(r"applied: (\d+) moved, (\d+) already at 0, (\d+) not checked, (\d+) refused\Z", last[0])
     if code == 0 and m and int(m.group(1)) + int(m.group(2)) == c["expect"] and not int(m.group(3)) and not int(m.group(4)):
         return _r("ok", f"exit 0, {last[0]}", cmd)
     if "already has events" in out:
