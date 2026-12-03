@@ -75,6 +75,16 @@ def jobs_count(source=None):
     return len(jobs_keys(source))
 
 
+UNWATCHED_JOBS = ("shadow_daily", "drift_daily", "ledger_recompute_daily", "board_apply")     # the 4 JOBS keys that are not watched tool names
+
+
+def watched_names_count(source=None):
+    """len of the watched tool names: the JOBS keys minus the 4 UNWATCHED_JOBS, plus UNSCHEDULED (the `names` set of test_g11_heartbeat_jobs), read from the source without importing it."""
+    text = _read_source(source, "engine/bifrost/heartbeat.py")
+    names = set(_literal_keys(text, "engine/bifrost/heartbeat.py", "JOBS")) - set(UNWATCHED_JOBS)
+    return len(names | set(_literal_keys(text, "engine/bifrost/heartbeat.py", "UNSCHEDULED")))
+
+
 def engine_writer_count(source=None):
     """len(feed.ENGINE_WRITERS), read from the source without importing it."""
     return len(set(_literal_keys(source, "engine/bifrost/feed.py", "ENGINE_WRITERS")))
