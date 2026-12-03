@@ -18,14 +18,15 @@
              if dc_ok: verdict = "APPROVE"; rule20 = None; donecheck = dict(file="donechecks-23-11/%s.md" % (nd.get("row") or old.get("row")), head8=hs, by=dc_why, note="done-check APPROVE by %s on the final head, Tests passed and Scan success (Alan 23-11 ~19:19%s)" % (dc_why, "" if dc_why == "Romanoff" else "; %s" % donecheck_cap_reason(rel, drow)))
              elif not rule20:
                  if dc_why: miss.append(dc_why)
-@@ -187,6 +183,38 @@
+@@ -187,6 +183,39 @@
      if rule20: rec["rule20"] = rule20
      if donecheck: rec["donecheck"] = donecheck
      return rec, []
 +NEWER_ISO = re.compile(r"[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z")
++def newer_ws(s): return re.sub(r"\s+", lambda m: m.group() if "\n" not in m.group() else "\n " if " " in m.group() else "\n", s)   # 3-12 row 2079: a run of white space holding a newline becomes one newline (plus one space when it held a space: the class [#0-9 ,;and&-] takes a space after the colon), so blank lines cannot make ^\s* quadratic; a run without a newline is left as it is, so the rows stay those of the plain regex
 +def newer_rows(x):
 +    """1-12 row 1910: the rows a PR (title, body) names, the same rule as ledger.prrows plus every number of a title list like 'rows 3, 5 and 9' (as ledger_cmds.pr_names_rows); a row number of 1 to 4 digits."""
-+    t = x.get("title") or ""; m = re.search(r"(?im)^\s*rows?\s*:\s*([#0-9 ,;and&-]+)", x.get("body") or "")
++    t = x.get("title") or ""; m = re.search(r"(?im)^\s*rows?\s*:\s*([#0-9 ,;and&-]+)", newer_ws(x.get("body") or ""))
 +    out = {int(n) for n in re.findall(r"[0-9]{1,4}", m.group(1))} if m else {int(g) for u in re.findall(r"(?i)(?:\brows?|\bitems?)\s*#?([0-9]{1,4})|#([0-9]{3,4})\b|^([0-9]{3,4})\b", t) for g in u if g}
 +    for m in re.finditer(r"(?i)\brows?\s*#?([0-9]{1,4}(?:\s*(?:,|and|&)\s*#?[0-9]{1,4})*)", t): out |= {int(n) for n in re.findall(r"[0-9]{1,4}", m.group(1))}
 +    return out

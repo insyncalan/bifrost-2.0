@@ -51,7 +51,7 @@ def _ev_time(ev):
     return _when(ev.get("time")) if isinstance(ev, dict) else None
 
 
-_HEX40 = re.compile(r"^[0-9a-f]{40}$")
+_HEX40 = re.compile(r"^[0-9a-f]{40}\Z")
 
 
 def _recorded_head(row):
