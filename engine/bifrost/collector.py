@@ -22,7 +22,7 @@ def dubai(t):
     """GitHub stamp (text, any offset) or epoch seconds -> Dubai time with +04:00."""
     if isinstance(t, bool) or not isinstance(t, (str, int)):
         raise TypeError("time")
-    d = datetime.fromtimestamp(t, timezone.utc) if isinstance(t, int) else datetime.fromisoformat(re.sub(r"\.\d+", "", t.replace("Z", "+00:00")))
+    d = datetime.fromtimestamp(t, timezone.utc) if isinstance(t, int) else datetime.fromisoformat(re.sub(r"\.[0-9]+", "", t.replace("Z", "+00:00")))
     return d.astimezone(DUBAI).isoformat() if d.tzinfo else d.replace(tzinfo=timezone.utc).astimezone(DUBAI).isoformat()
 
 
