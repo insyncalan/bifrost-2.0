@@ -205,6 +205,7 @@ def run(a, ledger, ts, now, out, ctx):
     def bad(t, why):
         nc.append((t, why))
     rows = ledger.rows()
+    unreadable = bool(getattr(ledger, "failed", {})) or not all(isinstance(r, dict) for r in rows.values())
     for t, why in sorted(getattr(ledger, "failed", {}).items(), key=lambda kv: ticket_key(kv[0])):
         bad(t, "row not read (%s)" % why)
     cand, later, hints = {}, set(), {}
@@ -257,7 +258,7 @@ def run(a, ledger, ts, now, out, ctx):
     live = {t: (cand[t].get("p"), [d for d in hints[t][0] if d in cand], hints[t][1]) for t in cand if t not in dead}
     order, groups = plan_rows(live)
     planned, written = len(order), 0
-    if a.apply:
+    if a.apply and not unreadable:      # an unreadable row has no known stage: ranking around it would collide or leave a hole
         for rank, t in enumerate(order):
             try:
                 got = ledger.get(t)
@@ -273,6 +274,9 @@ def run(a, ledger, ts, now, out, ctx):
                 ledger._run(ledger.guard.write(ledger.b, t, new, by=ledger.by, cmd=CMD, mode="update", last=rev, old=row,
                                                reason="plan_tick rank %d" % rank, log_path=ledger.log_path))
                 written += 1
+            except kv_ledger.NotChecked as e:      # a KV read error: stop, a later rank would leave a hole
+                bad(t, "not written (%s)" % type(e).__name__)
+                break
             except Exception as e:      # noqa: BLE001  (a failed write is NOT CHECKED, the next row still runs)
                 bad(t, "not written (%s)" % type(e).__name__)
     for t, why in sorted(nc, key=lambda x: ticket_key(x[0])):
