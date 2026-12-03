@@ -149,8 +149,8 @@ def cron_line(a):
 
 
 def counters(text):
-    w = re.search(r"merge tick written=(\d+)", text)
-    s = re.search(r"board sweep (?:send|dry-run) orders=(\d+) sent=(\d+)", text)
+    w = re.search(r"merge tick written=([0-9]+)", text)
+    s = re.search(r"board sweep (?:send|dry-run) orders=([0-9]+) sent=([0-9]+)", text)
     return (w.group(1) if w else "-", s.group(1) if s else "-", s.group(2) if s else "-")
 
 

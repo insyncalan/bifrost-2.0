@@ -25,7 +25,7 @@ import re
 from . import gh_state_writer, live_gates, read_record
 
 NC = "not checked"
-_ROW = re.compile(r"\ARow (\d+)\b")
+_ROW = re.compile(r"\ARow ([0-9]+)\b")
 _SHA40 = re.compile(r"\A[0-9a-f]{40}\Z")
 # per-repo check-name table (Jarvis ruling 14:55): keyed by the repo the facts were read from (the value of the facts' repo key). A run named on the left is recorded under the name on the right, which gh_state_writer, live_gates and the approvals text already read as the repo's tests run; the original name is kept in facts.check_source_names. Any other repo (clark) and any other name: no mapping.
 CHECK_NAMES = {gh_state_writer.BIFROST_REPO: {"engine": gh_state_writer.BIFROST_CHECK}}
