@@ -13,7 +13,8 @@ PIPELINE_ACTORS = (MERGIFY, "github-actions[bot]")
 QUEUE_LABEL = "queue"
 DUBAI = timezone(timedelta(hours=4))
 _ROW = re.compile(r"(?:^|[^A-Za-z0-9])row[-\s:#]*(\d+)", re.I)
-ALLOWED_AUTHOR = "insyncalan"      # row 2042: the only PR author whose PR is attributed to a ticket
+ALLOWED_AUTHOR = "insyncalan"
+MAX_CLAIM_LINES = 10      # row 2042: the only PR author whose PR is attributed to a ticket
 REQUIRED_CHECK = "engine"        # row 2042: the only check whose result is a CI_RESULT
 _BRANCH_ROW = re.compile(r"row-([1-9][0-9]{0,6})\Z")      # row 2042: a branch named exactly row-<digits>
 _REVERTS = re.compile(r"reverts?\s+(?:[\w.-]+/[\w.-]+)?#(\d+)", re.I)
@@ -51,7 +52,7 @@ def row_of(*texts):
 class Collector:
     def __init__(self, emit=None, plan_repo=None):
         self.emit, self.plan_repo = emit, plan_repo      # plan_repo: the "owner/name" whose new issues are tickets
-        self.not_checked = []                   # row 2042: one line per (PR, ticket) a second PR claimed after the ticket was mapped to another PR
+        self._claim_lines, self._other_lines, self._merged = [], [], set()      # row 2042: one line per (PR, ticket) a second PR claimed after the ticket was mapped to another PR; lines of other kinds
         self.seen, self.pr_row = set(), {}      # event ids already produced; PR number -> row
         self.skipped = []                       # (event, delivery, error type) of every item that was not a readable fact
         self.dropped = []                       # (event, action) of every readable item that is NOT a fact by ruling (labels, assignments, review decisions, edits with no five-item section)
@@ -99,6 +100,13 @@ class Collector:
         self.dropped.append(("issues", act))      # labeled, unlabeled, assigned, ...: dropped by ruling
         return []
 
+    @property
+    def not_checked(self):
+        """NOT CHECKED lines of the run: at most MAX_CLAIM_LINES 'claims a ticket already mapped' lines, then one 'k more' line (row 2042 ruling c), then the other lines."""
+        c = self._claim_lines
+        more = ["NOT CHECKED: %d more PRs claim a ticket already mapped" % (len(c) - MAX_CLAIM_LINES)] if len(c) > MAX_CLAIM_LINES else []
+        return c[:MAX_CLAIM_LINES] + more + list(self._other_lines)
+
     def _pr(self, p):
         pr, act = p["pull_request"], p["action"]
         n, head, branch = need(pr["number"], int), need(pr["head"]["sha"], str), pr["head"]["ref"]
@@ -110,8 +118,8 @@ class Collector:
                 own = self.pr_row[n]
             elif first is not None:      # the ticket is already mapped to another PR: that mapping stays, this PR gets none
                 line = "NOT CHECKED: PR %d claims ticket %s already mapped to PR %d" % (n, own, first)
-                if line not in self.not_checked:
-                    self.not_checked.append(line)
+                if line not in self._claim_lines:
+                    self._claim_lines.append(line)
                 own = None
             else:
                 self.pr_row[n] = own
@@ -120,16 +128,24 @@ class Collector:
         if act == "ready_for_review":
             return [self._ev("pr:%d:ready:%s:%s" % (n, head, dubai(pr["updated_at"])), "READY_FOR_QA", p["sender"]["login"], pr["updated_at"], ticket=self.pr_row.get(n),
                              head=head, evidence=pr.get("html_url"))]
+        if act == "closed" and pr.get("merged") is not True and n not in self._merged:
+            self.pr_row.pop(n, None)      # row 2042 ruling (a): a PR closed UNMERGED releases its ticket (a merged PR keeps it)
         if act != "closed" or pr.get("merged") is not True:
             self.dropped.append(("pull_request", act))      # labels, review decisions, mergeable_state: dropped by ruling
             return []
+        self._merged.add(n)      # a merged PR keeps its ticket for good: a stray later closed event does not release it
         by, sha, sid = pr["merged_by"]["login"], need(pr["merge_commit_sha"], str), "pr:%d:merged:%s" % (n, pr["merge_commit_sha"])
         out = dict(head=head, result="pass", outside=by not in PIPELINE_ACTORS)
         if not rev:
             return [self._ev(sid, "MERGED", by, pr["merged_at"], ticket=self.pr_row.get(n) or own, evidence=sha, pr=n, **out)]
         m = _REVERTS.search(pr.get("body") or "") or _REVERT_BRANCH.match(branch or "")      # the revert names the PR it undoes; its row is that PR's row
         orig = int(m.group(1)) if m else None
-        return [self._ev(sid, "PR_REVERTED", by, pr["merged_at"], ticket=self.pr_row.get(orig), evidence=pr.get("html_url"),
+        tk = self.pr_row.get(orig)      # only the row mapped to the reverted PR; the revert's own title, body and branch attribute nothing
+        if tk is None:
+            line = "NOT CHECKED: revert PR %d undoes PR %s, which maps to no ticket" % (n, orig)
+            if line not in self._other_lines:
+                self._other_lines.append(line)
+        return [self._ev(sid, "PR_REVERTED", by, pr["merged_at"], ticket=tk, evidence=pr.get("html_url"),
                          revert_pr=n, reverted_pr=orig, **out)]
 
     def _claim(self, pr, branch, rev):

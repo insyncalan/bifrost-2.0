@@ -112,6 +112,50 @@ class RowAttribution(unittest.TestCase):
         self.assertEqual(c.ingest(check("Lint", 11, H1)), [])
         self.assertEqual(c.dropped, [("check_run", "Lint")])
 
+    def test_ap13_a_pr_closed_unmerged_releases_its_ticket_a_merged_one_keeps_it(self):
+        c = Collector(plan_repo=PLAN)
+        c.ingest(ready(11, H1, "row-2042"))
+        closed = {"event": "pull_request", "payload": {"action": "closed", "sender": {"login": "builder"}, "pull_request": prp(11, H1, "row-2042", merged=False)}}
+        c.ingest(closed)
+        self.assertNotIn(11, c.pr_row)
+        ev = c.ingest(ready(12, H2, "row-2042"))      # a replacement PR for the same ticket is mapped, no NOT CHECKED line
+        self.assertEqual(([e["ticket"] for e in ev], c.pr_row.get(12), c.not_checked), (["2042"], "2042", []))
+        c.ingest(merged(12, H2, "row-2042"))
+        self.assertEqual(c.pr_row.get(12), "2042")      # merged keeps the mapping
+
+    def test_ap14_at_most_ten_claim_lines_then_one_k_more_line(self):
+        c = Collector(plan_repo=PLAN)
+        c.ingest(ready(1, H1, "row-2042"))
+        for n in range(2, 2 + 10):
+            c.ingest(ready(n, H2, "row-2042"))
+        self.assertEqual(len(c.not_checked), 10)
+        for n in range(12, 15):
+            c.ingest(ready(n, H2, "row-2042"))
+        self.assertEqual(len(c.not_checked), 11)
+        self.assertEqual(c.not_checked[-1], "NOT CHECKED: 3 more PRs claim a ticket already mapped")
+        self.assertTrue(all(l.startswith("NOT CHECKED: PR ") for l in c.not_checked[:10]))
+
+    def test_ap15_a_revert_takes_the_row_of_the_reverted_pr_only_and_an_unmapped_original_is_not_checked(self):
+        def revert(n, orig, **kw):
+            return merged(n, H2, "revert-%d" % orig, title="Revert row-2042 title", body="Reverts #%d for Row 77" % orig, **kw)
+        c = Collector(plan_repo=PLAN)
+        c.ingest(ready(11, H1, "row-2042"))
+        ev = c.ingest(revert(20, 11))
+        self.assertEqual([e["ticket"] for e in ev], ["2042"])
+        self.assertEqual(c.not_checked, [])
+        ev = c.ingest(revert(21, 99))      # the original maps to no ticket: no ticket from the title, the body or the branch, and one line
+        self.assertEqual([e["ticket"] for e in ev], [None])
+        self.assertEqual(c.not_checked, ["NOT CHECKED: revert PR 21 undoes PR 99, which maps to no ticket"])
+
+    def test_ap16_a_closed_unmerged_event_after_the_merge_does_not_release_the_ticket(self):
+        c = Collector(plan_repo=PLAN)
+        c.ingest(ready(11, H1, "row-2042"))
+        c.ingest(merged(11, H1, "row-2042"))
+        c.ingest({"event": "pull_request", "payload": {"action": "closed", "sender": {"login": "x"}, "pull_request": prp(11, H1, "row-2042", merged=False)}})
+        self.assertEqual(c.pr_row.get(11), "2042")
+        c.ingest(ready(12, H2, "row-2042"))
+        self.assertNotIn(12, c.pr_row)
+
 
 if __name__ == "__main__":
     unittest.main()
