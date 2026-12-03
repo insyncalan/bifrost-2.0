@@ -1,12 +1,12 @@
-"""Row 2059 (Bifrost 2.0, G11): docs/owner-switch-table.md has one row per job that docs/bifrost-go-live.md still lists as 'owner to confirm'; the switch cell equals the go-live cell; an owner cell is a roster name or the pending words; a go cell is a quote form or the pending words."""
+"""Row 2059 (Bifrost 2.0, G11): docs/owner-switch-table.md has one row per job that docs/bifrost-go-live.md still lists as 'owner to confirm'; the switch cell equals the go-live cell; owner before equals the go-live owner cell; owner after is a roster role or the words 'owner to confirm'; a go cell is a quote form or those words; every row has an evidence cell naming its tool."""
 import os
 import re
 import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-PENDING = "owner to confirm"
-ROSTER = ("Jarvis", "Wanda", "Parker")
-GO_FORM = re.compile(r'^Alan \d\d-\d\d \d\d:\d\d ".+"$')
+CONFIRM = "owner to confirm"
+ROSTER = ("release lead", "board lead", "pickup lead")
+GO_FORM = re.compile(r'^Project owner \d\d-\d\d \d\d:\d\d ".+"$')
 
 
 def cells(line):
@@ -25,9 +25,13 @@ def table_rows(text):
 def golive_unowned():
     out = {}
     for c in table_rows(read("bifrost-go-live.md")):
-        if c[5] == PENDING:
-            out[c[0]] = c[4]
+        if c[5] == CONFIRM:
+            out[c[0]] = (c[4], c[1])
     return out
+
+
+def want_tool(job):
+    return golive_unowned()[job][1]
 
 
 class Table(unittest.TestCase):
@@ -43,18 +47,23 @@ class Table(unittest.TestCase):
 
     def test_every_row_has_one_named_owner(self):
         for r in self.rows:
-            self.assertTrue(r[2] in ROSTER or r[2] == PENDING, r)
+            self.assertEqual(r[2], CONFIRM, r)
+            self.assertTrue(r[3] in ROSTER or r[3] == CONFIRM, r)
 
-    def test_every_row_carries_alans_go(self):
+    def test_every_row_carries_the_owners_go(self):
         for r in self.rows:
-            self.assertTrue(GO_FORM.match(r[3]) or r[3] == PENDING, r)
-            if r[3] != PENDING:
-                self.assertIn(r[2], ROSTER, r)
+            self.assertTrue(GO_FORM.match(r[4]) or r[4] == CONFIRM, r)
+            if r[4] != CONFIRM:
+                self.assertIn(r[3], ROSTER, r)
 
     def test_the_switch_cell_matches_the_go_live_doc(self):
         want = golive_unowned()
         for r in self.rows:
-            self.assertEqual(r[1], want[r[0]], r)
+            self.assertEqual(r[1], want[r[0]][0], r)
+
+    def test_every_row_has_evidence_naming_its_tool(self):
+        for r in self.rows:
+            self.assertIn(want_tool(r[0]), r[5], r)
 
     def test_the_doc_says_the_owner_flips_the_switch(self):
         self.assertIn("the switch is set by the named owner, never by the builder", self.text.replace("The switch", "the switch"))
