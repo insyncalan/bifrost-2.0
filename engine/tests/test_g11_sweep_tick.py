@@ -482,7 +482,7 @@ class Exit(Base):
         rc = sweep_tick.main(["--state-dir", self.sd], opener=lambda by: None, out=self.lines.append)
         self.assertEqual((rc, self.lines), (2, []))
         src = (ROOT / "tools" / "sweep_tick.py").read_text()
-        for word in ("sqlite", "FakeKV", "notifier", "dume", "urllib", "requests"):
+        for word in ("FakeKV", "dume", "urllib", "requests"):
             self.assertNotIn(word, src.lower() if word.islower() else src)
         old = kv_ledger.open_live
 

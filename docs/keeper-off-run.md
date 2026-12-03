@@ -155,3 +155,45 @@ needs Alan's go, not run by this runbook: drift check (`tools/drift_daily.py --k
 ## Step I: rollback
 
 needs Alan's go, not run by this runbook. Stop the new board writer by hand first, then restore saved cron lines; this tool stops no writer, and every step I result holds the words `this tool stopped no writer` (board part when lines go back: `saved board lines put back; this tool stopped no writer`). `--rollback --go "<text>" --kv --ts TS`: ok ONLY when all three hold: (1) the saved board lines were put back (md5 matched) OR the go record says the board stop was `already_applied` (words: `no board line was paused by the go: nothing to put back`), (2) `dume-keeper-inside.json` was restored from the copy step E saved (md5 checked, written back, read back; words `keeper switch put back from <file> (md5 <md5>)`; no E copy in the record: `keeper switch: no saved copy of the inside file in the record: not checked`), (3) the Keeper cron line is back. Anything not restored keeps step I `not_checked`. A saved file whose md5 does not match: nothing is put back at all. Checks the saved file (step B) against its md5, then appends the saved cron lines the live crontab lacks (one restore: the Keeper lines and, if an EARLIER board stop saved `<state-dir>/board-cron-<ts>.txt` with its `.md5`, those board lines) (the live crontab is saved to a new file first; nothing is removed). Stopping the board writes (`--board-cron-pattern REGEX`, default `board_autofix\.py|board_cleanup\.py|ledger\.py publish`; board_poller and board_releases_refresh are not matched): reads the live crontab, saves the matching live lines to `<state-dir>/board-cron-<ts>.txt` with `.md5` beside it (never overwritten), writes the crontab back with them prefixed `#PAUSED-<DD-MM>-board `. Result: `ok` (lines paused); `already_applied` (every matching line is already commented out); `not_checked` (no line matches at all, commented or not, a save file that differs, a failed crontab write): in that case step I is recorded `not_checked` with that sentence, never ok. In `--rollback` the saved board lines go back through the same restore as the Keeper lines, only if their md5 still matches. The rollback NEVER calls the board stop and never pauses a line: it only puts back lines an earlier stop saved. With no saved board file the board part is `not_checked` (`board: no saved board file: nothing touched`), the crontab is not changed for the board, and the Keeper line is still put back; a saved board file whose md5 does not match: `saved board file <path> does not match its md5: nothing put back`, nothing is put back at all. Only `--go` calls the board stop (step E2); `--rollback` never calls it.
+
+## Observe and check the record (owner-run)
+
+`--observe` reads and records what is there on a tower where Keeper is already off. It is read only by construction (the env it gets has no writer; the crontab, the inside file, the ledger, the KV and the board are never written, the cutover and `--apply` are never called) and it writes exactly one new file: `<state-dir>/keeper-off-record-observed-<ts>.jsonl`, one `{"step","result"}` line per step A to I (`result` = `status`, `seen`, `command`, `time`, Dubai time). The file is opened only after the env is built and all nine steps are read, so a failure before that leaves no file (not even an empty one). What is recorded and printed is verbatim (the cron line, the keeper lines from `ps`) except env assignments: any `NAME=value` token whose NAME contains `token`, `key`, `secret` or `password` (any case) is recorded as `NAME=<redacted>`; a secret that is not written as such an assignment is NOT redacted, so the owner reads the file before keeping or sharing it. The file is created new; an existing one is refused: `keeper_off: REFUSED: <path> exists; nothing was run.`, exit 2. A step it cannot read is `not_checked`; a step it will not do is `not_run` with the reason (a status word that only an observed record holds; the real run never writes it); nothing is recorded `ok` that was not read. It never stops early: all nine lines are written. The tool is not run by the builder of this row: NOT CHECKED on the live tower (crontab, inside file, ps, mtimes, KV); the tower facts below are relayed from `docs/keeper-off-dry-run-01-12.md` and `docs/plan-v2.0.md` line 108, not re-run.
+
+Preconditions:
+
+1. A tower shell with a bifrost-2.0 checkout and `git fetch origin main` done (step A reads `git log origin/main --oneline` and does not fetch).
+2. The tower python that opens the KV.
+3. The state folder (`~/wo/state`) readable.
+4. `--ts` is a number never used for an earlier observed record.
+5. `--expect` is the row count the cutover used (NOT CHECKED: 792 or 47; supplied by the tower owner at install).
+6. For a real `--go` only: the owner's go text relayed with a WO id, and the owner's decision that a real run is wanted, which it should not be while Keeper is already off.
+
+Who types what: the tower operator types
+
+```
+python3 tools/keeper_off.py --observe --kv --ts TS --expect N --state-dir ~/wo/state
+python3 tools/keeper_off.py --check-record ~/wo/state/keeper-off-record-observed-TS.jsonl
+```
+
+The owner reads the printed lines and the file and decides whether the record is enough; nobody types `--go` or `--rollback`. The file is the evidence kept for G11. `--observe` needs `--ts`, `--expect` and `--kv` (else `keeper_off: NOT CHECKED: --observe needs --ts N, --expect N and --kv; nothing was run.`); with `--go`, `--rollback`, `--run` or `--db` it is refused (`keeper_off: REFUSED: --observe is read only and does not take --go, --rollback, --run or --db; nothing was run.`), exit 2, nothing runs. Exit codes of `--observe`: 0 when every step is `ok` or `not_run`, 1 when any is `refused`, otherwise 2 when any is `not_checked`.
+
+What each observed step means:
+
+- A: the four blockers are on origin/main, same check as the real step A (`ok` or `refused`).
+- B: every `keeper.py` line of `crontab -l` is commented out: `ok` with `paused: <n> keeper.py lines, all commented`; an uncommented one: `refused` naming it; no `keeper.py` line: `not_checked`. No file is saved.
+- C: an uncommented `bifrost_feed.py` line in `crontab -l`: `ok` with the line; none: `not_checked` `no live bifrost_feed.py line`. The feed log is NOT read (its path is NOT CHECKED), and `seen` says `feed log not read`. The retired `run-feed.sh` lines are not looked for.
+- D and F: `not_run`.
+- E: `ok` only when `<state-dir>/dume-keeper-inside.json` reads as JSON with `enabled` false, `ps` shows no `keeper.py`, and the two mtimes of `keeper-state.json` (60 seconds apart) are equal; each fact is in `seen`. Anything else: `not_checked`. The file is never written.
+- G: `ok` only when `<state-dir>/ledger-verify-retired.txt` exists and the verifier exits 0 with no failing id; a missing file or a failing id: `not_checked` naming it. The verifier is `python3 ~/wo/ledger_verify.py`, tower code that is not in this repo (NOT CHECKED whether it writes anything; the operator reads the file before the first observe run).
+- H: `ok` when the drift check has `not_checked` empty; the `shadow_daily` exit is written into `seen` (informational); `test ticket not moved: a ledger write, only under --go`.
+- I: `not_run`, `rollback is never observed`.
+
+`--check-record PATH` reads a record file (last line of a step wins; a real-run record or an observed one) and prints `<step>: <status> | <seen>` per step A to I (`<step>: missing` for a step not in the file; `E2` lines are listed, not counted), then `keeper_off: record <file name>: accounted <n> of 9, open: <steps or none>`. Accounted = `ok`, or `not_run` with a reason. Open = `not_checked`, `refused`, `started`, `already_applied` or missing. Exit 0 only when open is `none`, else 2. A file that is missing, not a regular file (folder, FIFO), a symlink, over 8 MiB, not UTF-8, with `NaN`, nested deeper than 100, or with a `step` that is not a string gives one `keeper_off: NOT CHECKED: <reason>` line and exit 2.
+
+What is not run, and why (Facts, read 03-12-2026):
+
+- D and F: `done 29-11 by hand on the tower (docs/plan-v2.0.md W9-3, tower fact), the cutover is never run again by this mode`. The cutover `--apply` was done by hand on 29-11 01:36 and a second `--apply` is refused by design.
+- The test ticket move of step H: a ledger write, only under `--go`.
+- I: rollback would put Keeper back.
+- A real `--go` run: it changes the crontab, the inside file and the ledger. A real `--go` run is the owner's separate decision and today ends E `not_checked`, F `already_applied` (exit 2), because Keeper was switched off by hand on 29-11 (`docs/plan-v2.0.md` line 108): step E finds the inside file already off with no saved original, and the cutover says "already has events".
