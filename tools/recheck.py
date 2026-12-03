@@ -13,6 +13,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 from bifrost import kv_ledger, recheck  # noqa: E402
+sys.path.insert(0, HERE)
+import exit_tick  # noqa: E402      # the one open_regular + _load: a FIFO input file is refused, never opened
 
 
 def controls_dir(arg):
@@ -24,8 +26,7 @@ def _json(path):
     if not path:
         return None
     try:
-        with open(path, encoding="utf-8") as fh:
-            v = json.load(fh)
+        v = exit_tick._load(path)
     except (OSError, ValueError):
         return None
     return v if isinstance(v, dict) else None

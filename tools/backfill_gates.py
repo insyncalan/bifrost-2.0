@@ -24,12 +24,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import kv_ledger, qa_reads  # noqa: E402
 from bifrost.collector import _FAIL, _PASS, row_of  # noqa: E402
+import exit_tick  # noqa: E402
 
 SOURCE, ACTOR, ROLE, CI_NAME, NC = "backfill", "dume", "Dum-E", "Tests", "not checked"
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
 _READ = re.compile(r"^READ\s+([0-9]+)\s+([0-9a-f]{8})\s+(APPROVE|CHANGES)\b", re.M)
 _NAME = re.compile(r"\s*\(\s*([A-Za-z][\w'-]*)")                      # READ 12 abcdef12 APPROVE (Hawkeye, ...)
-_SIGNED = re.compile(r"^\s*Signed(?:\s+by)?\s*:?\s+([A-Za-z][\w'-]*)", re.M | re.I)       # a "Signed X" line in the same comment
+_SIGNED = re.compile(r"[ \t]*Signed(?:[ \t]+by)?(?:[ \t]*:[ \t]+|[ \t]+)([A-Za-z][\w'-]*)", re.I)       # a "Signed X" line in the same comment (matched per line)
+
+
+def _signed(body):
+    return next((m for ln in body.split("\n") for m in [_SIGNED.match(ln)] if m), None)
 _REVERT = re.compile(r"^revert-[0-9]+")
 
 
@@ -66,12 +71,12 @@ def facts_of(p):
     for c in p.get("comments") or []:
         _login(c.get("user"))                                              # a malformed comment is still a bad PR
         at, body = _ts(c["created_at"]), c.get("body") or ""
-        sg = _SIGNED.search(body)
+        sg = _signed(body)
         for m in _READ.finditer(body):
             if int(m.group(1)) == n:
                 nm = _NAME.match(body, m.end())
                 who = nm.group(1) if nm else sg.group(1) if sg else ""     # the reader is the name in the text, never the GitHub login
-                reads.append({"sha8": m.group(2), "verdict": m.group(3), "reader": who, "id": c["id"], "ts": at})
+                reads.append({"sha8": m.group(2), **({"head": head} if head.startswith(m.group(2)) else {}), "verdict": m.group(3), "reader": who, "id": c["id"], "ts": at})
     return {"ticket": t, "number": n, "head": head, "merge": p["merge_commit_sha"], "merged_at": _ts(p["merged_at"]), "merger": _login(p["merged_by"]), "author": owner or _login(p["user"]), "owner": owner,
             "reads": reads, "runs": p.get("check_runs") or []}
 
@@ -172,11 +177,13 @@ def main_kv(n):
         print(NOAPPLY, file=sys.stderr)
         return 2
     try:
-        with open(n.github_json) as fh:
-            data = json.load(fh)
+        data = exit_tick._load(n.github_json)
         if not isinstance(data, dict) or not isinstance(data.get("prs"), list):
             raise ValueError('the facts need {"prs": [...]}')
     except (OSError, ValueError) as e:
+        if isinstance(e, OSError) and "is not a regular file" in str(e):
+            print("NOT CHECKED: github-json file: %s" % e, file=sys.stderr)
+            return 2
         print(json.dumps({"applied": False, "problems": ["input: %s: %s" % (type(e).__name__, e)]}))
         return 2
     kvl = kv_ledger.cli_open("backfill-gates")
