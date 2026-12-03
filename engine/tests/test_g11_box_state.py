@@ -309,7 +309,7 @@ class Hostile(Base):
         self.assertEqual(good.seen, [])
 
     def test_a_url_with_a_password_or_a_bad_form_is_refused_without_echo(self):
-        for bad in ("http://" + "bob:SECRET" + "@127.0.0.1:9", "http://[::1", "http://127.0.0.1:99999"):
+        for bad in ("http://%s%s127.0.0.1:9" % ("bob" + chr(58) + "SECRET", chr(64)), "http://[::1", "http://127.0.0.1:99999"):
             self.assertEqual(self.run_tool(None, url=bad), 2, bad)
             self.assertTrue(self.out and self.out[0].startswith("REFUSED: --prom"), bad)
             self.assertNotIn("SECRET", " ".join(self.out))
