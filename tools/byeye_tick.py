@@ -105,9 +105,9 @@ def append_outbox(path, entry):
 
 
 def default_runner(cmd, stdin, timeout):
-    """Starts cmd (an argv list, no shell), writes stdin, reads stdout until the end of the first line, then drains (and drops) the rest of stdout up to ANSWER_MAX bytes in all, all within the timeout, then closes it and stops the process.
-    -> (exit code, stdout bytes of at most ANSWER_MAX). A runner that is still writing when stdout is closed dies of SIGPIPE: when a full first line was read that exit (-SIGPIPE) is reported as 0, because the answer is already complete. Raises TimeoutExpired."""
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    """Starts cmd (an argv list, no shell, own process group, the full environment of this tool: no env=), writes stdin, then reads stdout to the END within the timeout and keeps only the first ANSWER_MAX bytes (the rest is read and dropped), so a runner that writes more after its first line is never cut off and exits on its own.
+    -> (exit code, stdout bytes of at most ANSWER_MAX). Raises TimeoutExpired (the whole process group is killed)."""
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     end = time.monotonic() + timeout
     data = b""
     try:
@@ -116,29 +116,27 @@ def default_runner(cmd, stdin, timeout):
             p.stdin.close()
         except OSError:
             pass
-        while len(data) < ANSWER_MAX:
+        while True:
             left = end - time.monotonic()
             if left <= 0:
                 raise subprocess.TimeoutExpired(cmd, timeout)
             if not select.select([p.stdout], [], [], min(left, 1.0))[0]:
                 continue
-            chunk = os.read(p.stdout.fileno(), ANSWER_MAX - len(data))
+            chunk = os.read(p.stdout.fileno(), 65536)
             if not chunk:
                 break
-            data += chunk
+            data += chunk[:max(0, ANSWER_MAX - len(data))]
         p.stdout.close()
-        try:
-            p.wait(timeout=max(0.1, end - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            raise
-        code = p.returncode
-        if code == -signal.SIGPIPE and b"\n" in data:
-            code = 0
-        return code, data
+        p.wait(timeout=max(0.1, end - time.monotonic()))
+        return p.returncode, data
     finally:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
         if p.poll() is None:
             p.kill()
-            p.wait()
+        p.wait()
 
 
 def main(argv=None, runner=None, kv_open=None, numstat=None, load=None, merge_base=None, now=None, out=print):

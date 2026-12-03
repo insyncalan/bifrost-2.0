@@ -20,7 +20,7 @@
 
 ### When a runner is still writing (the rule)
 
-The tool reads stdout up to the end of the first line, then keeps reading and DROPS the rest, up to 64 KiB in all and inside the same `--timeout`, then closes it. A runner that is still writing then dies of SIGPIPE (exit -13). When a full first line was read, that SIGPIPE exit alone is accepted as exit 0, because the answer is complete. Any other non-zero exit stays `NOT CHECKED`, with or without a first line; SIGPIPE before a full first line (for example 64 KiB with no newline) stays `NOT CHECKED`. Only the first line is ever used.
+The tool reads stdout to the END (EOF) inside the same `--timeout` and keeps only the first 64 KiB; every later byte is read and dropped, so a runner that writes more after its valid first line (a shell script gives exit 141 and a Python script exit 120 when its stdout is closed early) is never cut off and exits on its own with its real code. Only the first line is used. Any non-zero exit stays `NOT CHECKED`, with or without a first line, and a runner that does not reach EOF before the timeout is `NOT CHECKED` (the runner and every process in its process group are killed). The runner inherits the FULL environment of this tool (no `env=`): the owner supplies a clean environment in the cron line.
 
 ## One pass at a time
 

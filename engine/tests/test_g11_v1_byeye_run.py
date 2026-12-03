@@ -436,6 +436,41 @@ class RealRunner(Base):
         self.assertTrue(any(x.startswith("NOT CHECKED: ticket 1: the runner did not finish") for x in self.out), self.out)
         self.assertFalse(os.path.lexists(self.outbox))
 
+    def test_1_mb_after_the_first_line_from_bash_and_from_python_is_accepted(self):
+        write(self.live, "")
+        line = '{"reader": "Looker-x", "ok": true, "note": "n"}'
+        sh = os.path.join(self.d, "run.sh")
+        write(sh, "#!/bin/bash\nread -r order\nprintf '%%s\\n' '%s'\nhead -c 1048576 /dev/zero | tr '\\0' y\n" % line)
+        py = os.path.join(self.d, "run_default.py")
+        write(py, "#!%s\nimport sys\nsys.stdin.readline()\nprint(%r, flush=True)\nsys.stdout.write('y' * 1048576 + '\\n')\nsys.stdout.flush()\n" % (sys.executable, line))
+        for p in (sh, py):
+            os.chmod(p, 0o755)
+            code, data = tool.default_runner([p], b"{}\n", 30)
+            self.assertEqual(code, 0, p)
+            self.assertLessEqual(len(data), tool.ANSWER_MAX)
+            self.assertEqual(json.loads(data.split(b"\n")[0])["reader"], "Looker-x")
+            self.runner_p = p
+            self.out.clear()
+            rc, _ = self.go(self.run_args(timeout=30))
+            self.assertEqual((rc, self.summary()), (0, ["byeye_tick orders=1 ran=1 lines=1 not_checked=0"]), (p, self.out))
+            os.unlink(self.outbox)
+
+    def test_a_background_child_of_the_runner_is_killed_with_it(self):
+        pidf = os.path.join(self.d, "bgpid")
+        p = self.script("import subprocess\nc = subprocess.Popen(['sleep', '60'])\nopen(%r, 'w').write(str(c.pid))\ntime.sleep(60)\n" % pidf)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            tool.default_runner([p], b"{}\n", 2)
+        with open(pidf) as f:
+            pid = int(f.read())
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
     def test_70_mb_of_stdout_is_cut_at_the_cap_and_not_checked(self):
         p = self.script("chunk = b'x' * (1 << 20)\nfor _ in range(70):\n    sys.stdout.buffer.write(chunk)\n    sys.stdout.buffer.flush()\n")
         code, data = tool.default_runner([p], b"{}\n", 30)
@@ -472,7 +507,7 @@ class Doc(unittest.TestCase):
         with open(os.path.join(ROOT, "docs", "byeye-tick-install.md"), encoding="utf-8") as f:
             t = f.read()
         for word in ("--live-file", "--runner-cmd", "--max-runs", "--timeout", "--outbox", "fresh Sonnet", "1400", "900", "READ", "STDIN", "\"reader\"", "\"ok\"", "FIRST line", "preview", "poster",
-                     "not the builder", "PR author", "row owner", "NOT CHECKED", "Words", "--timeout must be at least 1", "is not a regular file I can read", "NOT CHECKED: facts file", "another run holds the lock", "SIGPIPE"):
+                     "not the builder", "PR author", "row owner", "NOT CHECKED", "Words", "--timeout must be at least 1", "is not a regular file I can read", "NOT CHECKED: facts file", "another run holds the lock", "EOF", "FULL environment"):
             self.assertIn(word, t, word)
         for head in ("What the owner or relay must provide", "(a)", "(b)", "(c)"):
             self.assertIn(head, t, head)
