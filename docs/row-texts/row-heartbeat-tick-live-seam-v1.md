@@ -16,7 +16,7 @@ Rule used: the live path is closed unless all of these hold: `--live`, `--send-c
 
 ## Numbered points
 
-| AP1 | with `--live --send-cmd ARGV --outbox DB --deadline T --state S` (clean_dry >= 3, no stop file) the tick sends one note per missed job through the command: the command gets ONE JSON line on stdin `{"key": job, "text": ..., "to": lead}` (sorted keys), the run prints `heartbeat tick missed=N not_checked=0 sent=N` and exits 1 | N commands run, sent=N | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Live::test_send_cmd_sends_one_note_per_missed_job |
+| AP1 | with `--live --send-cmd ARGV --outbox DB --deadline T --state S` (clean_dry >= 3, no stop file) the tick sends one note per missed job through the command: the command gets ONE JSON line on stdin `{"key": job, "text": ..., "to": lead}` (sorted keys), the run prints `heartbeat tick missed=N not_checked=0 sent=N` and exits 1 | "N commands run, sent=N" | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Live::test_send_cmd_sends_one_note_per_missed_job |
 | AP2 | `--live` without `--send-cmd` and without an injected sender is as on main: "REFUSED: --live needs a sender, --outbox and --deadline", exit 2, no outbox file made | exit 2 | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Gate::test_live_without_a_sender_is_refused_as_before |
 | AP3 | `--send-cmd` with `--live` and an injected sender (two sources) is REFUSED "REFUSED: --send-cmd and an injected sender are two senders", exit 2; `--send-cmd` without `--live` is REFUSED "REFUSED: --send-cmd needs --live", exit 2; nothing run | exit 2, 0 commands | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Gate::test_send_cmd_needs_live_and_is_the_only_sender |
 | AP4 | a `--send-cmd` that is not a JSON list of non-empty strings (a shell string, an empty list, a number, a nested list) is REFUSED with `argv_of`'s own text, exit 2 | exit 2, 0 commands | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Gate::test_send_cmd_must_be_an_argv_list |
@@ -27,17 +27,18 @@ Rule used: the live path is closed unless all of these hold: `--live`, `--send-c
 | AP9 | a command that exits non-zero, times out, or is a missing binary leaves the note pending (as `notifier` does); the run prints "NOT CHECKED: note for <job>: <status>" for each status other than sent or duplicate, exits 2 (this applies to the `--send-cmd` path only) | exit 2 | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Live::test_failing_command_is_not_checked_exit_2 |
 | AP10 | a second run on the same Dubai day for the same missed job sends nothing again (status duplicate): 0 further commands | 0 commands | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Live::test_same_day_second_run_sends_nothing |
 | AP11 | `--print-cron ... --state S` prints the same 2 lines with `--state S` added before `>>`; without `--state` the 2 lines are byte-equal to main; neither line ever has `--live` or `--send-cmd` | 2 lines | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Cron::test_print_cron_adds_state_and_never_live |
-| AP12 | docs/heartbeat-tick-install.md exists with: what one run does, exit codes, the beat file (`BIFROST_HEARTBEATS=FILE` as a crontab variable line above the cron line), `--print-cron`, the cron line, the dry step (3 clean dry lines), the live step (a person adds `--live --send-cmd '["..."]' --deadline "..."`, the command reads one JSON line on stdin, exit 0 = sent), the stop file, removal, a NOT CHECKED section (tower sender command, crontab, python) | words present | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Doc::test_install_doc_pins |
-| AP13 | the doc's cron line equals the printed one; the doc has no `--live` inside a code block that is a cron line | equal | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Doc::test_doc_cron_line_equals_the_printed_line_and_is_dry |
-| AP14 | the docstring line 7 now names the seam (`--send-cmd`, the state file, the stop file) instead of "no real sender exists in the repo"; the existing heartbeat tests pass unedited | old tests green | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Gate::test_docstring_names_the_seam_and_old_gate_stays |
+| AP12 | docs/heartbeat-tick-install.md exists with: what one run does, exit codes, the beat file (`BIFROST_HEARTBEATS=FILE` as a crontab variable line above the cron line), `--print-cron`, the cron line, the dry step (3 clean dry lines), the live step (a person adds `--live --send-cmd '["..."]' --deadline "..."`, the command reads one JSON line on stdin, exit 0 = sent), the stop file, removal, a NOT CHECKED section (tower sender command, crontab, python) | "words present" | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Doc::test_install_doc_pins |
+| AP13 | the doc's cron line equals the printed one; the doc has no `--live` inside a code block that is a cron line | "equal" | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Doc::test_doc_cron_line_equals_the_printed_line_and_is_dry |
+| AP14 | the docstring line 7 now names the seam (`--send-cmd`, the state file, the stop file) instead of "no real sender exists in the repo"; the existing heartbeat tests pass unedited | "old tests green" | no layout | no layout | tests | engine/tests/test_g11_v1_heartbeat_tick_live.py::Gate::test_docstring_names_the_seam_and_old_gate_stays |
 
 ## Words
 
-New printed words: (1) "REFUSED: --send-cmd and an injected sender are two senders"; (2) "REFUSED: --send-cmd needs --live"; (3) "REFUSED: --live needs 3 clean dry runs in the state file (have N)" (same words as auto_stamp_tick); (4) "heartbeat-tick live is stopped: <FILE>.live-stop exists, running dry"; (5) "NOT CHECKED: the state file cannot be read"; (6) "NOT CHECKED: note for <job>: <status>". The `<job>` is passed through the existing `heartbeat_notify._name` clean-up. `argv_of`'s text is reused as is. Existing words unchanged.
+New printed words: (1) "REFUSED: --send-cmd and an injected sender are two senders" (NEEDS JARVIS); (2) "REFUSED: --send-cmd needs --live" (NEEDS JARVIS); (3) "REFUSED: --live needs 3 clean dry runs in the state file (have N)" (NEEDS JARVIS) (same words as auto_stamp_tick); (4) "heartbeat-tick live is stopped: <FILE>.live-stop exists, running dry" (NEEDS JARVIS); (5) "NOT CHECKED: the state file cannot be read" (NEEDS JARVIS); (6) "NOT CHECKED: note for <job>: <status>" (NEEDS JARVIS). The `<job>` is passed through the existing `heartbeat_notify._name` clean-up. `argv_of`'s text is reused as is. Existing words unchanged.
 
 ## Source of truth
 
 tools/heartbeat_tick.py, tools/auto_stamp_tick.py (argv_of, runner, CLEAN_NEEDED), engine/bifrost/heartbeat_notify.py (send_notes, would_send), engine/bifrost/notifier.py (notify, open_outbox), engine/tests/test_g11_heartbeat_jobs.py, engine/bifrost/heartbeat.py (JOBS).
+First cited fact: heartbeat_tick.py:40 (read on main).
 
 ## Guarded
 
@@ -45,10 +46,10 @@ GUARDED: not checked (no CODEOWNERS read here; tools/, docs/ and engine/tests/ o
 
 ## Open questions
 
-1. The tower's sender command (what it is, its stdin contract, which Dum-E op it calls) is NOT CHECKED: the doc states the contract this tool uses (one JSON line `{key, text, to}`, exit 0 = sent) and the tower side must match it.
-2. Whether the command may be an argv list or the lead wants an injected Python hook only: NOT CHECKED. The row chose the argv form because the repo's own auto_stamp_tick uses it and the tower python is not importable here.
-3. The notifier escalates a failed note to the escalation leads through the SAME sender (notifier.py:87-105): with a down command that is up to 3 attempts per missed job per run, each bounded by TIMEOUT 60 s inside the cron `timeout 120`: NOT CHECKED against the real command; the doc says so.
-4. The crontab, the tower python path and the beat file path are NOT CHECKED.
+1. The tower's sender command (what it is, its stdin contract, which Dum-E op it calls) is NOT CHECKED: the doc states the contract this tool uses (one JSON line `{key, text, to}`, exit 0 = sent) and the tower side must match it. Owner: the coordinator. Ruling: pending.
+2. Whether the command may be an argv list or the lead wants an injected Python hook only: NOT CHECKED. The row chose the argv form because the repo's own auto_stamp_tick uses it and the tower python is not importable here. Owner: the coordinator. Ruling: pending.
+3. The notifier escalates a failed note to the escalation leads through the SAME sender (notifier.py:87-105): with a down command that is up to 3 attempts per missed job per run, each bounded by TIMEOUT 60 s inside the cron `timeout 120`: NOT CHECKED against the real command; the doc says so. Owner: the coordinator. Ruling: pending.
+4. The crontab, the tower python path and the beat file path are NOT CHECKED. Owner: the coordinator. Ruling: pending.
 
 ## Definition of done
 

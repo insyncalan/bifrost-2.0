@@ -39,6 +39,7 @@ Reused unchanged: the `NOT CHECKED: ticket <t>: <why>` lines, `written:` / `woul
 ## Source of truth
 
 tools/exit_tick.py (`ledger_writer`, `outbox_job_writer`, `tickets_from_runlog`, `_runlog_events`, `drive`), engine/bifrost/exit_driver.py, engine/bifrost/kv_ledger.py (`KVLedger.move`, `plan_for_row`, `engine_view`, `cli_open`, `refuse_cli`), tools/rework_tick.py (`run_kv`), rules/transitions.json (T12, T13), docs/row-state-stores.md, row 1968 and row 1987 texts.
+First cited fact: tools/exit_tick.py:113 (read on main).
 
 ## Guarded
 
@@ -46,11 +47,11 @@ GUARDED: not checked (no CODEOWNERS read here). The files named are tools/, engi
 
 ## Open questions
 
-1. Does the tower `ledger_guard.write` allow a move 2 -> 3 with `cmd="exit-tick"` and `by="exit-tick"`: NOT CHECKED (tower file). If it refuses, AP6 holds (NOT CHECKED, nothing done); the owner of the tower must allow it before `--apply`.
-2. A failed check writes the job row only: the KV holds no event log, so the BUILD_EXIT_CHECKED fail is not recorded as an event and `event_writers.py` (rounds counted from the sqlite event_log, lines 36-40) cannot count it. NOT CHECKED whether the tower stage event stream (row 1879) will carry rounds; a separate row if not.
-3. Whether the stage event of the 2 -> 3 move is published (ledger_guard `STAGE_EVENT_STORE` is set on the tower): NOT CHECKED. Row NEW-N2a reads that event as the QA clock.
-4. The outbox-only file path on the tower (`--outbox`): NOT CHECKED, the owner names it.
-5. R2 ruling (coordinator, WO-M42342, 03-12 04:00): NO crontab line may carry the sqlite-ledger writers (`exit_tick --db ... --apply`, `event_writers --apply`) while they write the sqlite ledger: the one ledger is the KV (owner ruling 30-11). It becomes allowed only after the KV move of row NEW-N1a exists and the writer goes through it; until then this row ships the tool dry and its install doc prints no `--apply` line.
+1. Does the tower `ledger_guard.write` allow a move 2 -> 3 with `cmd="exit-tick"` and `by="exit-tick"`: NOT CHECKED (tower file). If it refuses, AP6 holds (NOT CHECKED, nothing done); the owner of the tower must allow it before `--apply`. Owner: the coordinator. Ruling: pending.
+2. A failed check writes the job row only: the KV holds no event log, so the BUILD_EXIT_CHECKED fail is not recorded as an event and `event_writers.py` (rounds counted from the sqlite event_log, lines 36-40) cannot count it. NOT CHECKED whether the tower stage event stream (row 1879) will carry rounds; a separate row if not. Owner: the coordinator. Ruling: pending.
+3. Whether the stage event of the 2 -> 3 move is published (ledger_guard `STAGE_EVENT_STORE` is set on the tower): NOT CHECKED. Row NEW-N2a reads that event as the QA clock. Owner: the coordinator. Ruling: pending.
+4. The outbox-only file path on the tower (`--outbox`): NOT CHECKED, the owner names it. Owner: the coordinator. Ruling: pending.
+5. R2 ruling (coordinator, WO-M42342, 03-12 04:00): NO crontab line may carry the sqlite-ledger writers (`exit_tick --db ... --apply`, `event_writers --apply`) while they write the sqlite ledger: the one ledger is the KV (owner ruling 30-11). It becomes allowed only after the KV move of row NEW-N1a exists and the writer goes through it; until then this row ships the tool dry and its install doc prints no `--apply` line. Owner: the coordinator.
 
 ## Definition of done
 

@@ -22,9 +22,9 @@ Switch that stays OFF: `STATE/rework-notify.send` is not created by code or by t
 | AP5 | a sender that raises or returns failure for one ticket is a NOT CHECKED line from the tool and exit 2; the next run tries that ticket again and a ticket already sent gets no second message (the NOTIFY row is the record) | 1 message per ticket and head | no layout | no layout | tests | engine/tests/test_g11_v1_n8a_rework_notify_run.py::Send::test_a_failed_send_is_retried_and_a_sent_one_is_not_repeated |
 | AP6 | the stop file `STATE/rework-notify.stop` (anything at that path) prints `rework-notify-run stopped: <path> is present, nothing run`, logs mode `stopped`, exit 0, calls nothing; a held lock `STATE/rework-notify.lock` prints `rework-notify-run busy: another run holds the lock, nothing done`, exit 0; `--state-dir` not a folder is `REFUSED: --state-dir <path> is not a folder`, exit 2 | 0 calls | no layout | no layout | tests | engine/tests/test_g11_v1_n8a_rework_notify_run.py::Guards::test_stop_lock_and_bad_state_dir |
 | AP7 | `--print-cron --state-dir STATE [--checkout DIR] [--python PATH] [--logs-dir DIR]` prints two lines (the `mkdir -p LOGS` comment and `*/10 * * * * flock -n STATE/rework-notify.cron.lock timeout -k 10 540 PYTHON CHECKOUT/tools/rework_notify_run.py --state-dir STATE >> LOGS/rework-notify.out 2>&1`), writes nothing, never carries the send file name | 2 lines, 0 files | no layout | no layout | tests | engine/tests/test_g11_v1_n8a_rework_notify_run.py::Cron::test_print_cron_prints_two_lines_and_never_the_switch |
-| AP8 | `heartbeat.JOBS` gets `"rework_notify_run": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes")`; the tool ends with `sys.exit(heartbeat.run("rework_notify_run", main, os.environ.get("BIFROST_HEARTBEATS")))` and the existing wrapped-tools test finds it | key present | no layout | no layout | tests | engine/tests/test_g11_v1_n8a_rework_notify_run.py::Jobs::test_rework_notify_run_is_a_watched_job |
+| AP8 | `heartbeat.JOBS` gets `"rework_notify_run": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes")`; the tool ends with `sys.exit(heartbeat.run("rework_notify_run", main, os.environ.get("BIFROST_HEARTBEATS")))` and the existing wrapped-tools test finds it | "key present" | no layout | no layout | tests | engine/tests/test_g11_v1_n8a_rework_notify_run.py::Jobs::test_rework_notify_run_is_a_watched_job |
 | AP9 | hostile input: the outbox path a FIFO, a folder or a symlink, a 70 MB file, a file that is not sqlite, a payload with bad UTF-8, NaN or nested json 100 levels deep, a `rework_notify.main` that raises RecursionError: one `NOT CHECKED: rework notify did not complete (<reason>)` line, exit 2, no traceback, no hang; KeyboardInterrupt and SystemExit propagate | exit 2 | no layout | no layout | tests | engine/tests/test_g11_v1_n8a_rework_notify_run.py::Hostile::test_bad_outbox_is_one_not_checked_line_and_interrupts_propagate |
-| AP10 | the install doc docs/rework-notify-install.md: what one run does, the two state files (stop, send), that no sender exists in the repo and the send file alone sends nothing, the cron line from `--print-cron`, the order (the tick writes the outbox only with its own switch), what NOT CHECKED means; no person names | doc test passes | no layout | no layout | tests | engine/tests/test_g11_v1_n8a_rework_notify_run.py::Doc::test_install_doc_says_no_sender_and_names_the_files |
+| AP10 | the install doc docs/rework-notify-install.md: what one run does, the two state files (stop, send), that no sender exists in the repo and the send file alone sends nothing, the cron line from `--print-cron`, the order (the tick writes the outbox only with its own switch), what NOT CHECKED means; no person names | "doc test passes" | no layout | no layout | tests | engine/tests/test_g11_v1_n8a_rework_notify_run.py::Doc::test_install_doc_says_no_sender_and_names_the_files |
 
 ## Words
 
@@ -40,6 +40,7 @@ The `would send to ...` lines are the tool's own and stay unchanged.
 ## Source of truth
 
 tools/rework_notify.py (main, _read, _done, MESSAGE), engine/bifrost/notifier.py (open_outbox, notify, sender contract), tools/rework_tick_run.py (the wrapper pattern), tools/pickup_tick_run.py (open_regular, DUBAI), engine/bifrost/heartbeat.py (JOBS, run), engine/tests/test_g11_v1_rework_consumer.py (fakes), docs/rework-tick-install.md.
+First cited fact: rework_notify.py:58 (read on main).
 
 ## Guarded
 
@@ -47,10 +48,10 @@ GUARDED: not checked (no CODEOWNERS read here; tools, engine and docs files only
 
 ## Open questions
 
-1. Existing-test edits that need a grant (the coordinator's WO id): engine/tests/test_g11_heartbeat_jobs.py:31 (23 -> 24) and :40 (the watched-tools count 19 -> 20), engine/tests/test_g11_heartbeat_jobs_entry.py:46, :65 (23 -> 24) and :49 (key set). If row NEW-N8b merges first the numbers are one higher.
-2. Who writes the real sender and where it is loaded (an env variable naming a function, a module in the tower checkout, or Dum-E): NOT CHECKED, no sender code exists; the default in this row is injection only, so a person cannot turn sending on by a file alone. Needs the owner (shared with row NEW-N13).
-3. The `--apply` run of the tick writes the outbox; until a person creates `rework-tick.apply` (row NEW-N8b) the wrapper here only ever prints `outbox=absent`.
-4. Cron minute and the tower python, crontab, timezone: NOT CHECKED (no tower access).
+1. Existing-test edits that need a grant (the coordinator's WO id): engine/tests/test_g11_heartbeat_jobs.py:31 (23 -> 24) and :40 (the watched-tools count 19 -> 20), engine/tests/test_g11_heartbeat_jobs_entry.py:46, :65 (23 -> 24) and :49 (key set). If row NEW-N8b merges first the numbers are one higher. Owner: the coordinator. Ruling: pending.
+2. Who writes the real sender and where it is loaded (an env variable naming a function, a module in the tower checkout, or Dum-E): NOT CHECKED, no sender code exists; the default in this row is injection only, so a person cannot turn sending on by a file alone. Needs the owner (shared with row NEW-N13). Owner: the coordinator. Ruling: pending.
+3. The `--apply` run of the tick writes the outbox; until a person creates `rework-tick.apply` (row NEW-N8b) the wrapper here only ever prints `outbox=absent`. Owner: the coordinator. Ruling: pending.
+4. Cron minute and the tower python, crontab, timezone: NOT CHECKED (no tower access). Owner: the coordinator. Ruling: pending.
 
 ## Definition of done
 

@@ -11,12 +11,12 @@ Rule used: a merged PR with no READ comment is listed as NO READ until a comment
 ## Numbered points
 
 | AP1 | docs/first-build-read-record.md has one table row per PR of the exact set #526 #531 #533 #534 #535 #541 #542 #544 #545 #546 #547 #549 #587, each with the full 40-hex head from the Facts, the merge date and a status cell | 13 rows, 13 distinct PR numbers, 13 heads of 40 hex | no layout | no layout | tests | engine/tests/test_g11_v1_first_build_read_record.py::Doc::test_table_has_the_13_prs_with_full_heads |
-| AP2 | a status cell is one of three forms: `NO READ`, `READ <reader> <url>`, `WAIVED <WO id> <reason>`; any other text fails the test | other text refused | no layout | no layout | tests | engine/tests/test_g11_v1_first_build_read_record.py::Doc::test_status_cell_has_one_of_three_forms |
+| AP2 | a status cell is one of three forms: `NO READ`, `READ <reader> <url>`, `WAIVED <WO id> <reason>`; any other text fails the test | "other text refused" | no layout | no layout | tests | engine/tests/test_g11_v1_first_build_read_record.py::Doc::test_status_cell_has_one_of_three_forms |
 | AP3 | a `READ` cell needs a reader name that is not `dume` or `insyncalan` (any case, fullwidth or zero-width spelling) and a url of the form `https://github.com/insyncalan/bifrost-2.0/pull/<the row's PR number>#issuecomment-<digits>`; a url of another PR fails | 0 wrong urls pass | no layout | no layout | tests | engine/tests/test_g11_v1_first_build_read_record.py::Doc::test_read_cell_needs_a_person_and_the_prs_own_comment_url |
 | AP4 | a `WAIVED` cell needs a WO id of the form `WO-M<digits>` and a non-blank reason; a person name in place of the id fails | 0 waivers without an id pass | no layout | no layout | tests | engine/tests/test_g11_v1_first_build_read_record.py::Doc::test_waiver_needs_a_wo_id |
-| AP5 | the line `Still without a READ: ...` in the doc lists exactly the PRs whose cell says `NO READ`, in number order, and `none` when there are none; a hand-edited line that differs fails | line equals the computed list | no layout | no layout | tests | engine/tests/test_g11_v1_first_build_read_record.py::Doc::test_still_without_a_read_line_equals_the_table |
+| AP5 | the line `Still without a READ: ...` in the doc lists exactly the PRs whose cell says `NO READ`, in number order, and `none` when there are none; a hand-edited line that differs fails | "line equals the computed list" | no layout | no layout | tests | engine/tests/test_g11_v1_first_build_read_record.py::Doc::test_still_without_a_read_line_equals_the_table |
 | AP6 | on the first merge the file says `NO READ` for all 13 and the line lists all 13 (the state read on 03-12) | 13 NO READ | no layout | no layout | tests | engine/tests/test_g11_v1_first_build_read_record.py::Doc::test_first_state_is_13_no_read |
-| AP7 | hostile input: a missing, symlinked, folder, FIFO, 70 MB or non-UTF-8 file, or a table with a duplicated PR, a short head or a nested json cell, gives ONE NOT CHECKED reason from the parser helper (a ValueError with the reason), never a traceback; the test helper reads with lstat and O_NOFOLLOW|O_NONBLOCK | 1 reason per bad file | no layout | no layout | tests | engine/tests/test_g11_v1_first_build_read_record.py::Parser::test_bad_files_are_not_checked_not_a_traceback |
+| AP7 | hostile input: a missing, symlinked, folder, FIFO, 70 MB or non-UTF-8 file, or a table with a duplicated PR, a short head or a nested json cell, gives ONE NOT CHECKED reason from the parser helper (a ValueError with the reason), never a traceback; the test helper reads with lstat and O_NOFOLLOW| "O_NONBLOCK" | 1 reason per bad file | no layout | no layout | tests | engine/tests/test_g11_v1_first_build_read_record.py::Parser::test_bad_files_are_not_checked_not_a_traceback |
 | AP8 | the test makes no network call and no `gh` call (the table is checked against the Facts text inside the test, not against GitHub) | 0 network calls | no layout | no layout | tests | engine/tests/test_g11_v1_first_build_read_record.py::Doc::test_no_network_is_used |
 
 ## Words
@@ -26,6 +26,7 @@ Printed words: none new in code. The doc has the table header `PR | merged head 
 ## Source of truth
 
 `gh pr view` of the 13 PRs (Facts above), engine/bifrost/live_gates.py (the READ rule, RELAY_LOGINS), engine/bifrost/gh_facts.py (BOT_LOGINS), docs/row-texts of the READ record rows (the shape of a READ line).
+First cited fact: engine/bifrost/gh_facts.py:200 (read on main).
 
 ## Guarded
 
@@ -33,9 +34,9 @@ GUARDED: not checked (a doc and a test file only; no .github/ file, no CODEOWNER
 
 ## Open questions
 
-1. Who reads the 13 (the owner decides: a non-author READ of each merged head, or a waiver with a WO id): NOT CHECKED, the owner's call.
-2. The real author of each PR is NOT CHECKED (author login is the relay `insyncalan`; the Built by source is row 1881), so a reader who is also the builder cannot be excluded by this file.
-3. Whether the merged head on main equals the last pushed head (a squash merge makes a new sha): NOT CHECKED; the table uses the last pushed head.
+1. Who reads the 13 (the owner decides: a non-author READ of each merged head, or a waiver with a WO id): NOT CHECKED, the owner's call. Owner: the coordinator. Ruling: pending.
+2. The real author of each PR is NOT CHECKED (author login is the relay `insyncalan`; the Built by source is row 1881), so a reader who is also the builder cannot be excluded by this file. Owner: the coordinator. Ruling: pending.
+3. Whether the merged head on main equals the last pushed head (a squash merge makes a new sha): NOT CHECKED; the table uses the last pushed head. Owner: the coordinator. Ruling: pending.
 
 ## Definition of done
 

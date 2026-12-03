@@ -37,6 +37,7 @@ New message words (printed to a person, listed so they can be read; each is the 
 ## Source of truth
 
 engine/rules/sweep.json (the rungs and the recipients), engine/bifrost/sweep_runner.py (`run`, the report shape :74-86), engine/bifrost/notifier.py (`notify`, `_text`, the dedupe key), engine/bifrost/intake_check.py (`kv_decide`, the flags a, b, c), tools/sweep_tick.py (:32-35, :81-98, :158), tools/ready_fix_tick.py (:224-236, the deadline text and the owner-job send), engine/tests/test_p2_sweep_runner.py (the rung tests this row does not change).
+First cited fact: tools/sweep_tick.py:32 (read on main).
 
 ## Guarded
 
@@ -44,11 +45,11 @@ GUARDED: not checked (no CODEOWNERS read here). engine/ and tests only; no .gith
 
 ## Open questions
 
-1. The first row of the brief says `notifier.send`: there is no such function; this row builds messages for `notifier.notify` (row NEW-N11b calls it). If a new `send` is wanted that is a different row.
-2. The intake flags use their own keys (`sweep-intake-a/b/c`), not the ready-fix job key `make-it-compliant-<ticket>` (tools/ready_fix_tick.py:231), so an owner may get both notes in one day for one ticket. Share the key (one note) or keep two: needs the Head.
-3. `once: true` of the Merged hour 1 rung: the notifier dedupes per Dubai day, not for ever; row NEW-N11b decides how `once` is kept. Here the flag only carries it.
-4. Reachability: with the readers of tools/sweep_tick.py today only the intake and branch rungs can read, and none can fail (AP-facts above); the per-flag tests inject the gather and verify. Each reader is its own row (Out).
-5. The reason texts are new words: the Head reads them once (Words) before the build.
+1. The first row of the brief says `notifier.send`: there is no such function; this row builds messages for `notifier.notify` (row NEW-N11b calls it). If a new `send` is wanted that is a different row. Owner: the coordinator. Ruling: pending.
+2. The intake flags use their own keys (`sweep-intake-a/b/c`), not the ready-fix job key `make-it-compliant-<ticket>` (tools/ready_fix_tick.py:231), so an owner may get both notes in one day for one ticket. Share the key (one note) or keep two: needs Jarvis. Owner: the coordinator. Ruling: pending.
+3. `once: true` of the Merged hour 1 rung: the notifier dedupes per Dubai day, not for ever; row NEW-N11b decides how `once` is kept. Here the flag only carries it. Owner: the coordinator. Ruling: pending.
+4. Reachability: with the readers of tools/sweep_tick.py today only the intake and branch rungs can read, and none can fail (AP-facts above); the per-flag tests inject the gather and verify. Each reader is its own row (Out). Owner: the coordinator. Ruling: pending.
+5. The reason texts are new words: Jarvis reads them once (Words) before the build. Owner: the coordinator. Ruling: pending.
 
 ## Definition of done
 

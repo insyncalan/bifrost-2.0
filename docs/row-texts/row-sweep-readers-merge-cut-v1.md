@@ -16,14 +16,14 @@ Rule used: a fact not read is None and NOT CHECKED, never a pass; `left_stage` r
 
 ## Numbered points
 
-| AP1 | gather `merge_queue` for a ticket: reads the row again (`kv.get`), gives `{stage: <engine stage, "4R" for rework>, pr: <pr_of or None>}`; a failed or missing read, a row outside the stage rules is None | data or None | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Queue::test_gather_reads_the_row_again_and_a_failed_read_is_not_read |
-| AP2 | verify `left_stage`: False while the fresh stage is 4 or "4R" (still in the lane: the design's "still not merged"), True when it is any other stage (it left), None when the data has no stage | False / True / None | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Queue::test_left_stage_verdict |
-| AP3 | the rung result in the sweep report: a stage 4 ticket at hour 0 passes, at hours 2, 4, 6 reports `fail` (dry: `would` lists the escalation, nothing is written); a ticket whose row moved to 5 between the two reads reports `pass` | pass or fail | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Queue::test_sweep_tick_stage_4_and_4r_rungs |
+| AP1 | gather `merge_queue` for a ticket: reads the row again (`kv.get`), gives `{stage: <engine stage, "4R" for rework>, pr: <pr_of or None>}`; a failed or missing read, a row outside the stage rules is None | "data or None" | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Queue::test_gather_reads_the_row_again_and_a_failed_read_is_not_read |
+| AP2 | verify `left_stage`: False while the fresh stage is 4 or "4R" (still in the lane: the design's "still not merged"), True when it is any other stage (it left), None when the data has no stage | "False / True / None" | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Queue::test_left_stage_verdict |
+| AP3 | the rung result in the sweep report: a stage 4 ticket at hour 0 passes, at hours 2, 4, 6 reports `fail` (dry: `would` lists the escalation, nothing is written); a ticket whose row moved to 5 between the two reads reports `pass` | "pass or fail" | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Queue::test_sweep_tick_stage_4_and_4r_rungs |
 | AP4 | gather `cut` for a stage 5 ticket: reads `--cut FILE` (`exit_tick._load`) and the merge sha `gh_state.merge_sha`; the cut counts only when it is an object with `ubuntu == "pass"`, a tag text matching `v<digits>.<digits>.<digits>` and no `skipped` true; then `check_tag([{ticket, merge_sha}], tag, repo, run=run)` with `--repo DIR`; data `{tag, in_tag: True|False}` when the ticket is in `released` (True) or `not_in_tag` (False); no `--cut` or `--repo`, no file, a skipped cut, ubuntu not pass, no merge sha, `not_checked` or a git error = None | data or None | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Cut::test_cut_data_needs_a_real_cut_a_sha_and_a_git_answer |
-| AP5 | verify `not_left_out_of_a_cut`: False when `in_tag` is True (the merge sha is in the cut tag and the row is still Merged: left out), True when `in_tag` is False (not in this cut: it waits for the next), None otherwise | False / True / None | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Cut::test_not_left_out_of_a_cut_verdict |
-| AP6 | `--cut` and `--repo` are paths made absolute; git is run through `check_tag` with `timeout=60` only for a stage 5 ticket that is visited at hour 1 or later; at most one `check_tag` call per ticket per run; with 5000 stage 5 rows and a fake git the run makes 5000 calls at most and finishes (cost linear) | calls <= tickets | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Cut::test_one_git_call_per_ticket_and_linear_cost |
+| AP5 | verify `not_left_out_of_a_cut`: False when `in_tag` is True (the merge sha is in the cut tag and the row is still Merged: left out), True when `in_tag` is False (not in this cut: it waits for the next), None otherwise | "False / True / None" | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Cut::test_not_left_out_of_a_cut_verdict |
+| AP6 | `--cut` and `--repo` are paths made absolute; git is run through `check_tag` with `timeout=60` only for a stage 5 ticket that is visited at hour 1 or later; at most one `check_tag` call per ticket per run; with 5000 stage 5 rows and a fake git the run makes 5000 calls at most and finishes (cost linear) | "calls <= tickets" | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Cut::test_one_git_call_per_ticket_and_linear_cost |
 | AP7 | hostile: `--cut` FIFO, symlink, folder, 70 MB, bad UTF-8, nested json, `ubuntu` not text, tag with control characters or a leading `-`, merge sha not 40-hex, `gh_state` not an object: None, never a traceback; a git that raises `OSError`, times out or answers a code other than 0 or 1 is None; KeyboardInterrupt and SystemExit propagate | 0 tracebacks | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Hostile::test_bad_cut_files_and_git_failures_are_not_read_and_interrupts_propagate |
-| AP8 | read only and dry: no `kvl.move`, no write to the KV or to any file; `would_write` is 0 (ALLOWED empty); the cron line is unchanged unless `--cut` or `--repo` is given (then they are added to the command); the verbose lines are `sweep gather <t> merge_queue stage=<s> pr=<n or -> queue: not read` and `sweep gather <t> cut tag=<tag> in_tag=<yes or no>` | lines | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Lines::test_verbose_lines_dry_and_cron |
+| AP8 | read only and dry: no `kvl.move`, no write to the KV or to any file; `would_write` is 0 (ALLOWED empty); the cron line is unchanged unless `--cut` or `--repo` is given (then they are added to the command); the verbose lines are `sweep gather <t> merge_queue stage=<s> pr=<n or -> queue: not read` and `sweep gather <t> cut tag=<tag> in_tag=<yes or no>` | "lines" | no layout | no layout | tests | engine/tests/test_g11_v1_n2c_sweep_readers.py::Lines::test_verbose_lines_dry_and_cron |
 
 ## Words
 
@@ -32,6 +32,7 @@ New printed words (only with `--verbose`): `sweep gather <t> merge_queue stage=<
 ## Source of truth
 
 tools/sweep_tick.py, engine/bifrost/sweep_readers.py (row NEW-N2b), engine/rules/sweep.json, engine/bifrost/sweep_runner.py, engine/release/in_tag.py, tools/cut_run.py (the cut file), tools/release_tick.py (`gh_state.merge_sha`, `--repo`), engine/bifrost/kv_ledger.py (`get`, `row_engine_stage`), docs/design-v2.0.md (the Ready to Merge and Merged rungs).
+First cited fact: tools/sweep_tick.py:81 (read on main).
 
 ## Guarded
 
@@ -41,11 +42,11 @@ Existing-test edit needs a grant: engine/tests/test_g11_v1_sweep_wiring.py:130-1
 
 ## Open questions
 
-1. The Mergify queue state (design: "read the Mergify queue state and log it") needs GitHub: not read here; a later row may add a `queue` field to the gather data. NOT CHECKED.
-2. `left_stage` is False for every ticket still in the lane by construction (it was visited because it is there): the rung at hours 2, 4, 6 therefore fails every ticket that is still not merged, as the design table says ("Verify: still not merged"); the dry run lists the escalation only. NOT CHECKED whether the owner wants that before the senders (row N11) exist.
-3. Where `cut.json` and the git checkout live on the tower: NOT CHECKED (cut_run `--state` and `--out`; the checkout path). Both flags default to none, so the cut rung stays NOT CHECKED until a person adds them to the cron line.
-4. `gh_state.merge_sha` on live rows: NOT CHECKED (no KV access); a row without it is None.
-5. The hour-0 Merged rung (`done_check_passes`) stays NOT CHECKED: it needs the tower done check, which is not in this repo.
+1. The Mergify queue state (design: "read the Mergify queue state and log it") needs GitHub: not read here; a later row may add a `queue` field to the gather data. NOT CHECKED. Owner: the coordinator. Ruling: pending.
+2. `left_stage` is False for every ticket still in the lane by construction (it was visited because it is there): the rung at hours 2, 4, 6 therefore fails every ticket that is still not merged, as the design table says ("Verify: still not merged"); the dry run lists the escalation only. NOT CHECKED whether the owner wants that before the senders (row N11) exist. Owner: the coordinator. Ruling: pending.
+3. Where `cut.json` and the git checkout live on the tower: NOT CHECKED (cut_run `--state` and `--out`; the checkout path). Both flags default to none, so the cut rung stays NOT CHECKED until a person adds them to the cron line. Owner: the coordinator. Ruling: pending.
+4. `gh_state.merge_sha` on live rows: NOT CHECKED (no KV access); a row without it is None. Owner: the coordinator. Ruling: pending.
+5. The hour-0 Merged rung (`done_check_passes`) stays NOT CHECKED: it needs the tower done check, which is not in this repo. Owner: the coordinator. Ruling: pending.
 
 ## Definition of done
 

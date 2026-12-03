@@ -18,9 +18,9 @@ Switch: nothing is switched; no code path changes.
 | AP1 | the first line of the module docstring of engine/bifrost/merge_driver.py is `UNUSED (row NEW-N9): no tool calls this module; Mergify does the batching and the halving, tools/queue_tick.py only labels, tools/merge_failed_tick.py takes MERGE_FAILED.` and the rest of the docstring is byte-identical to main (the LIMIT line about the halving having no done set stays) | 1 line added | no layout | no layout | tests | engine/tests/test_g11_v1_n9_merge_driver_retired.py::Marked::test_docstring_starts_with_the_unused_line_and_keeps_the_rest |
 | AP2 | pin: no `.py` file under tools/ and engine/bifrost/ imports `merge_driver` or names `drive_halving`, `drive_merge` or `drive_merge_failed` (AST walk of imports, names and attributes), so a later import fails this test and needs this row's text to be changed | 0 importers | no layout | no layout | tests | engine/tests/test_g11_v1_n9_merge_driver_retired.py::Pin::test_no_tool_or_engine_module_imports_the_merge_driver |
 | AP3 | pin: tools/queue_tick.py and tools/queue_tick_run.py do not import `merge_driver` or `merge_path`, and queue_tick's `send` calls are only `pr.get`, `commit.checks`, `issue.comments.list`, `issue.label.add` (the op names found as string constants) | 4 ops | no layout | no layout | tests | engine/tests/test_g11_v1_n9_merge_driver_retired.py::Pin::test_queue_tick_stays_read_then_label_only |
-| AP4 | pin: `.mergify.yml` still has a `queue_rules` entry with `batch_size` and the `label = queue` rule (read as text, no yaml library), the stated reason that the halving is Mergify's | both present | no layout | no layout | tests | engine/tests/test_g11_v1_n9_merge_driver_retired.py::Pin::test_mergify_config_still_does_the_batching |
+| AP4 | pin: `.mergify.yml` still has a `queue_rules` entry with `batch_size` and the `label = queue` rule (read as text, no yaml library), the stated reason that the halving is Mergify's | "both present" | no layout | no layout | tests | engine/tests/test_g11_v1_n9_merge_driver_retired.py::Pin::test_mergify_config_still_does_the_batching |
 | AP5 | the existing tests of engine/tests/test_c8_merge_driver.py and engine/tests/test_w6_0_batching.py pass unchanged (the row edits no code, only a docstring line), loaded in the new test file with `unittest.defaultTestLoader.loadTestsFromName` and run, 0 failures and 0 errors | 0 failures | no layout | no layout | tests | engine/tests/test_g11_v1_n9_merge_driver_retired.py::Marked::test_the_old_driver_and_batching_tests_still_pass |
-| AP6 | the default stays safe: `drive_halving`, `drive_merge` and `drive_merge_failed` keep `live` default False and raise `DriverError` for live without a writer (signature and refusal unchanged) | unchanged | no layout | no layout | tests | engine/tests/test_g11_v1_n9_merge_driver_retired.py::Marked::test_live_defaults_and_refusals_are_unchanged |
+| AP6 | the default stays safe: `drive_halving`, `drive_merge` and `drive_merge_failed` keep `live` default False and raise `DriverError` for live without a writer (signature and refusal unchanged) | "unchanged" | no layout | no layout | tests | engine/tests/test_g11_v1_n9_merge_driver_retired.py::Marked::test_live_defaults_and_refusals_are_unchanged |
 
 ## Words
 
@@ -29,6 +29,7 @@ One new printed word, in the module docstring only: `UNUSED (row NEW-N9): no too
 ## Source of truth
 
 engine/bifrost/merge_driver.py (docstring, drive_halving), engine/bifrost/merge_path.py (run_queue, the docstring "Mergify does this on GitHub"), .mergify.yml, tools/queue_tick.py (docstring, candidates, decide), engine/bifrost/queue_label.py, tools/merge_failed_tick.py (line 11), engine/tests/test_g11_merge_failed_tick.py (:124-135), engine/tests/test_c8_merge_driver.py, engine/tests/test_w6_0_batching.py, docs/plan-v2.0.md (W6-0).
+First cited fact: merge_driver.py:163 (read on main).
 
 ## Guarded
 
@@ -36,9 +37,9 @@ GUARDED: not checked (no CODEOWNERS read here). `.mergify.yml` is read only by a
 
 ## Open questions
 
-1. Wire or retire: both are valid. Wire = queue_tick (or a new tick) calls `drive_halving` and writes MERGED and MERGE_FAILED envelopes; it needs the real shape of Mergify's combined run (NOT CHECKED) and a ledger write path for the Mergify and Engine roles that decide.py does not name (merge_driver.py docstring "NOT CHECKED, no rule found"). Retire (this row's default) keeps queue_tick read-then-label and changes nothing live. Needs the owner to confirm; deleting the module is a later row.
-2. Whether `drive_merge` (queues a ticket by writing MERGE_QUEUED and then the label) is wanted: it is also without a caller and duplicates queue_tick. Marked unused in the same docstring; not wired either.
-3. The Mergify app, plan tier and the check name `engine` in the running repo: NOT CHECKED (no GitHub access from the QA box).
+1. Wire or retire: both are valid. Wire = queue_tick (or a new tick) calls `drive_halving` and writes MERGED and MERGE_FAILED envelopes; it needs the real shape of Mergify's combined run (NOT CHECKED) and a ledger write path for the Mergify and Engine roles that decide.py does not name (merge_driver.py docstring "NOT CHECKED, no rule found"). Retire (this row's default) keeps queue_tick read-then-label and changes nothing live. Needs the owner to confirm; deleting the module is a later row. Owner: the coordinator. Ruling: pending.
+2. Whether `drive_merge` (queues a ticket by writing MERGE_QUEUED and then the label) is wanted: it is also without a caller and duplicates queue_tick. Marked unused in the same docstring; not wired either. Owner: the coordinator. Ruling: pending.
+3. The Mergify app, plan tier and the check name `engine` in the running repo: NOT CHECKED (no GitHub access from the QA box). Owner: the coordinator. Ruling: pending.
 
 ## Definition of done
 

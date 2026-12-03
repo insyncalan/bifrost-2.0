@@ -18,12 +18,12 @@ Switch that stays OFF: `STATE/rework-tick.apply` is not created by code, the tes
 | AP1 | with no `rework-tick.apply` the run is exactly as on main: the tick command has no `--apply` and no `--outbox`, the summary line says `mode=dry`, the log says `"mode": "dry"` | 0 `--apply` in the commands | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Switch::test_no_file_means_dry_and_the_same_command_as_main |
 | AP2 | when `STATE/rework-tick.apply` is a regular file the tick command is `PYTHON CHECKOUT/tools/rework_tick.py --kv --prs STATE/rework-prs.json --apply --outbox STATE/rework-outbox.sqlite` (order as written), the summary says `mode=apply`, the log says `"mode": "apply"` | 1 `--apply`, 1 `--outbox` | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Switch::test_a_regular_apply_file_adds_apply_and_outbox_to_the_tick_only |
 | AP3 | the producer command (`rework_prs.py`) never gets `--apply` or `--outbox`, in either mode | 0 | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Switch::test_the_producer_never_gets_apply |
-| AP4 | a switch that is a symlink, a folder or a FIFO (anything but a regular file by `lstat`) is dry, with one added line `NOT CHECKED: rework-tick.apply is not a regular file, run is dry`; the FIFO is never opened | dry, no hang | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Hostile::test_symlink_dir_and_fifo_switch_are_dry_and_never_opened |
+| AP4 | a switch that is a symlink, a folder or a FIFO (anything but a regular file by `lstat`) is dry, with one added line `NOT CHECKED: rework-tick.apply is not a regular file, run is dry`; the FIFO is never opened | "dry, no hang" | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Hostile::test_symlink_dir_and_fifo_switch_are_dry_and_never_opened |
 | AP5 | the stop file wins: with both `rework-tick.stop` and `rework-tick.apply` nothing runs, the log mode is `stopped` | 0 commands | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Switch::test_stop_file_wins_over_the_apply_file |
 | AP6 | `--print-cron` output is byte-identical to main and carries neither `--apply` nor `--outbox` | same 2 lines | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Cron::test_print_cron_never_carries_the_switch |
-| AP7 | exit and not-checked rules are unchanged in apply mode: the tick's exit 0 or 2 is the wrapper's exit, an `--apply` run that exits another code or prints nothing is `NOT CHECKED: rework run did not complete (...)`, exit 2 | same as dry | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Switch::test_apply_mode_keeps_the_exit_rules |
+| AP7 | exit and not-checked rules are unchanged in apply mode: the tick's exit 0 or 2 is the wrapper's exit, an `--apply` run that exits another code or prints nothing is `NOT CHECKED: rework run did not complete (...)`, exit 2 | "same as dry" | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Switch::test_apply_mode_keeps_the_exit_rules |
 | AP8 | `heartbeat.JOBS` gets `"rework_tick_run": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes")`; the tool's last line still is `heartbeat.run("rework_tick_run", main, ...)`; a missing beat of 600 s (two intervals) is listed by `heartbeat_notify.missed` | key present, 1 entry | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Jobs::test_rework_tick_run_is_a_watched_job_every_5_minutes |
-| AP9 | the install doc says what the file does, who creates it (a person, after 3 clean dry runs), how to remove it, and that `--apply` writes an outbox file `STATE/rework-outbox.sqlite`; the old sentence "The tool has no `--apply` flag ..." is rewritten, the regex of the old Doc test still matches; no person names | doc test passes | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Doc::test_install_doc_names_the_switch_file_and_the_person_step |
+| AP9 | the install doc says what the file does, who creates it (a person, after 3 clean dry runs), how to remove it, and that `--apply` writes an outbox file `STATE/rework-outbox.sqlite`; the old sentence "The tool has no `--apply` flag ..." is rewritten, the regex of the old Doc test still matches; no person names | "doc test passes" | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Doc::test_install_doc_names_the_switch_file_and_the_person_step |
 | AP10 | hostile input: a prs file or tick output that is huge, bad UTF-8, NaN or nested json, a run command that raises RecursionError or MemoryError: one NOT CHECKED line, exit 2, no traceback; KeyboardInterrupt and SystemExit propagate | exit 2 | no layout | no layout | tests | engine/tests/test_g11_v1_n8b_rework_apply_switch.py::Hostile::test_bad_output_is_one_not_checked_line_and_interrupts_propagate |
 
 ## Words
@@ -36,6 +36,7 @@ The log field `mode` may now be `apply`.
 ## Source of truth
 
 tools/rework_tick_run.py, tools/rework_tick.py (main_kv, run_kv, --apply/--outbox), tools/merge_failed_run.py (the switch pattern), engine/bifrost/heartbeat.py (JOBS, run), engine/bifrost/heartbeat_notify.py (missed), docs/rework-tick-install.md, engine/tests/test_g11_v1_rework_chain.py (Wrapper, Doc).
+First cited fact: tools/rework_tick_run.py:12 (read on main).
 
 ## Guarded
 
@@ -43,10 +44,10 @@ GUARDED: not checked (no CODEOWNERS read here; tools, engine and docs files only
 
 ## Open questions
 
-1. Existing-test edits that need a grant (the coordinator's WO id): engine/tests/test_g11_heartbeat_jobs.py:31 (23 -> 24) and :40 (19 -> 20, the watched-tools count), engine/tests/test_g11_heartbeat_jobs_entry.py:46 and :65 (23 -> 24) and :49 (the key set gets `rework_tick_run`). If another N row adds a JOBS key first, every number is that count plus one. NOT CHECKED whether other tests pin the JOBS size (grep found these three files only on c92ea03f).
-2. In apply mode the outbox file name `rework-outbox.sqlite` is fixed in `paths()`; row NEW-N8a reads the same name. Order: either may merge first.
-3. Whether a person wants `--apply` to move tickets 4R -> 4 on the first run after 3 clean dry runs, or a first run with the outbox only: the tick has no such split (rework_tick.py:261-275). Needs the owner.
-4. Tower crontab, python and timezone: NOT CHECKED.
+1. Existing-test edits that need a grant (the coordinator's WO id): engine/tests/test_g11_heartbeat_jobs.py:31 (23 -> 24) and :40 (19 -> 20, the watched-tools count), engine/tests/test_g11_heartbeat_jobs_entry.py:46 and :65 (23 -> 24) and :49 (the key set gets `rework_tick_run`). If another N row adds a JOBS key first, every number is that count plus one. NOT CHECKED whether other tests pin the JOBS size (grep found these three files only on c92ea03f). Owner: the coordinator. Ruling: pending.
+2. In apply mode the outbox file name `rework-outbox.sqlite` is fixed in `paths()`; row NEW-N8a reads the same name. Order: either may merge first. Owner: the coordinator. Ruling: pending.
+3. Whether a person wants `--apply` to move tickets 4R -> 4 on the first run after 3 clean dry runs, or a first run with the outbox only: the tick has no such split (rework_tick.py:261-275). Needs the owner. Owner: the coordinator. Ruling: pending.
+4. Tower crontab, python and timezone: NOT CHECKED. Owner: the coordinator. Ruling: pending.
 
 ## Definition of done
 

@@ -38,6 +38,7 @@ The json key set of the dry plan is unchanged; the live output adds `dry: false`
 ## Source of truth
 
 tools/reentry_tick.py, tools/pickup_path.py (kv_run :257-295, `_dume_client` :378, `main_kv` :411), engine/bifrost/kv_ledger.py (move :353, stopped_rows :429), engine/bifrost/pickup.py (pickup_plan, reentry_queue), engine/bifrost/kv_pickup_plan.py (stopped_gate), engine/bifrost/controls.py (pause_view, hold_view), engine/tests/test_g13_reentry_tick.py, engine/tests/kvfake_merge.py.
+First cited fact: reentry_tick.py:3 (read on main).
 
 ## Guarded
 
@@ -45,11 +46,11 @@ GUARDED: not checked (no CODEOWNERS read here). tools/, docs/ and engine/tests/ 
 
 ## Open questions
 
-1. DOUBLE PATH: `pickup_path --kv --apply` (pickup_tick_run, every 5 minutes) already orders stopped tickets first and re-enters them for their claim lead (kv_pickup_plan.order, pickup_path.py:229, docstring :16). So the writer here duplicates a path that exists. This row builds it because the brief asks for it and the safe-together argument (AP5) holds, but the lead should say whether the nine-ticket put-back is run by the pickup path (then this row can be dropped and only the claims file must name the lead) or by this tool. NOT CHECKED which is wanted.
-2. The Build count (`--have`): no reader of the real count exists; the caller types it. If it is wrong the 10-in-Build limit can be passed. NOT CHECKED whether a reader row is wanted (count the KV rows at engine stage 2 whose claim lead is `--lead`).
-3. Dum-E `git.ref.create` answers and the real KV guard's acceptance of the 1 -> 2 move of a stopped row are NOT CHECKED (no live run); the same move is what the pickup path does.
-4. Existing-test edits (AP9) need a grant: no WO id is known to the writer of this text.
-5. Order: this row needs NEW-N7a merged (the wrapper file and its test).
+1. DOUBLE PATH: `pickup_path --kv --apply` (pickup_tick_run, every 5 minutes) already orders stopped tickets first and re-enters them for their claim lead (kv_pickup_plan.order, pickup_path.py:229, docstring :16). So the writer here duplicates a path that exists. This row builds it because the brief asks for it and the safe-together argument (AP5) holds, but the lead should say whether the nine-ticket put-back is run by the pickup path (then this row can be dropped and only the claims file must name the lead) or by this tool. NOT CHECKED which is wanted. Owner: the coordinator. Ruling: pending.
+2. The Build count (`--have`): no reader of the real count exists; the caller types it. If it is wrong the 10-in-Build limit can be passed. NOT CHECKED whether a reader row is wanted (count the KV rows at engine stage 2 whose claim lead is `--lead`). Owner: the coordinator. Ruling: pending.
+3. Dum-E `git.ref.create` answers and the real KV guard's acceptance of the 1 -> 2 move of a stopped row are NOT CHECKED (no live run); the same move is what the pickup path does. Owner: the coordinator. Ruling: pending.
+4. Existing-test edits (AP9) need a grant: no WO id is known to the writer of this text. Owner: the coordinator. Ruling: pending.
+5. Order: this row needs NEW-N7a merged (the wrapper file and its test). Owner: the coordinator. Ruling: pending.
 
 ## Definition of done
 

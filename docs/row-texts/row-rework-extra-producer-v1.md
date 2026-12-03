@@ -16,7 +16,7 @@ Switch: the flag `--auto-extra` is a person's choice in the crontab line (the pr
 
 ## Numbered points
 
-| AP1 | `tools/rework_jobs.py --out FILE` reads the KV once (injected `reader`, default `rework_prs.live_reader`) and writes `{ticket: {"pr": int, "failed_head": 40-hex, "fixed_head": 40-hex}}` for each ticket at 4R whose three facts are valid, atomically (`pickup_queue.write_list`), sorted, `allow_nan=False`; prints `rework-jobs entries=<n> not_checked=<n> written=<abs path>` | exact json | no layout | no layout | tests | engine/tests/test_g11_v1_n8c_rework_extra_producer.py::Jobs::test_writes_the_three_facts_of_each_4r_ticket |
+| AP1 | `tools/rework_jobs.py --out FILE` reads the KV once (injected `reader`, default `rework_prs.live_reader`) and writes `{ticket: {"pr": int, "failed_head": 40-hex, "fixed_head": 40-hex}}` for each ticket at 4R whose three facts are valid, atomically (`pickup_queue.write_list`), sorted, `allow_nan=False`; prints `rework-jobs entries=<n> not_checked=<n> written=<abs path>` | "exact json" | no layout | no layout | tests | engine/tests/test_g11_v1_n8c_rework_extra_producer.py::Jobs::test_writes_the_three_facts_of_each_4r_ticket |
 | AP2 | a 4R ticket with a missing or invalid fact (no `gh_state.pr`, a bool or text or float PR, a head not 40 lowercase hex, no `rework_job.head`) is left out and one line `NOT CHECKED: ticket <t>: <reason>` is printed; a ticket not at 4R is not in the file; a key whose read failed is NOT CHECKED, never a pass; exit 2 when any, else 0 | 0 invented values | no layout | no layout | tests | engine/tests/test_g11_v1_n8c_rework_extra_producer.py::Jobs::test_a_ticket_with_an_unreadable_fact_is_left_out_and_listed |
 | AP3 | the KV that cannot be read (`kv_ledger.NotChecked`, any exception from the reader) is `NOT CHECKED: rework_jobs did not run (<ExceptionName>)`, exit 2, the old `--out` file is untouched; the tool never calls a KV write, `move`, GitHub or the notifier (a fake KV counts 0 write calls) | 0 writes | no layout | no layout | tests | engine/tests/test_g11_v1_n8c_rework_extra_producer.py::Jobs::test_an_unreadable_kv_is_one_line_exit_2_and_nothing_written |
 | AP4 | with `--auto-extra` the wrapper runs, in this order and each with the 280 s step rule: `PYTHON CHECKOUT/tools/rework_jobs.py --out STATE/rework-jobs.json`, `PYTHON CHECKOUT/tools/rework_extra.py --jobs STATE/rework-jobs.json --out STATE/rework-extra.json`, then the existing `rework_prs.py --out ... --extra STATE/rework-extra.json`, then the tick; the old `rework-jobs.json` and `rework-extra.json` are removed first | 4 commands in order | no layout | no layout | tests | engine/tests/test_g11_v1_n8c_rework_extra_producer.py::Wrapper::test_auto_extra_runs_jobs_extra_prs_tick_in_order |
@@ -24,7 +24,7 @@ Switch: the flag `--auto-extra` is a person's choice in the crontab line (the pr
 | AP6 | a step of the new two that exits 2 is not fatal when its output file exists (some tickets left out): the next step runs; a step that exits another code, raises, times out, or leaves no file: the extra file is removed, the producer runs WITHOUT `--extra` (every 4R ticket NOT CHECKED), the run adds `NOT CHECKED: rework extra did not complete (<reason>)` and exits 2; the tick is still started | tick started, exit 2 | no layout | no layout | tests | engine/tests/test_g11_v1_n8c_rework_extra_producer.py::Wrapper::test_a_failed_extra_step_removes_the_file_and_the_tick_still_lists_not_checked |
 | AP7 | `--print-cron ... --auto-extra` prints the line with `--auto-extra` after `--checkout` and without `--extra`; with neither it is byte-identical to main; the line never carries `--apply` | 1 cron line | no layout | no layout | tests | engine/tests/test_g11_v1_n8c_rework_extra_producer.py::Cron::test_print_cron_carries_auto_extra_only_when_given |
 | AP8 | hostile input: a KV row with `gh_state` or `rework_job` not an object, a head with bad UTF-8, a NaN or an int of 400 digits as the PR, nested json 100 deep, 70 MB of output from a step: one line per ticket or one NOT CHECKED line, exit 2, no traceback, memory capped by `OUT_MAX`; KeyboardInterrupt and SystemExit propagate | exit 2 | no layout | no layout | tests | engine/tests/test_g11_v1_n8c_rework_extra_producer.py::Hostile::test_bad_rows_and_output_are_not_checked_lines_and_interrupts_propagate |
-| AP9 | the install doc gets a section "The extra file" (what `--auto-extra` runs, that the body reader and the tower mirror are the tower's and are NOT CHECKED off the tower, that every ticket stays NOT CHECKED until they work); the first NOT CHECKED bullet about "who makes the extra file" is rewritten; no person names; the old Doc test regexes still match | doc test passes | no layout | no layout | tests | engine/tests/test_g11_v1_n8c_rework_extra_producer.py::Doc::test_install_doc_names_auto_extra_and_the_not_checked_readers |
+| AP9 | the install doc gets a section "The extra file" (what `--auto-extra` runs, that the body reader and the tower mirror are the tower's and are NOT CHECKED off the tower, that every ticket stays NOT CHECKED until they work); the first NOT CHECKED bullet about "who makes the extra file" is rewritten; no person names; the old Doc test regexes still match | "doc test passes" | no layout | no layout | tests | engine/tests/test_g11_v1_n8c_rework_extra_producer.py::Doc::test_install_doc_names_auto_extra_and_the_not_checked_readers |
 
 ## Words
 
@@ -35,6 +35,7 @@ New printed words:
 ## Source of truth
 
 tools/rework_extra.py (main, extra_entry, default_reader, default_diff_names), tools/rework_prs.py (live_reader, entry, kv_tickets use), tools/rework_tick.py (kv_tickets), tools/rework_tick_run.py (step, _run, cron_lines), tools/pickup_queue.py (write_list), engine/bifrost/kv_ledger.py (open_live, NotChecked), docs/rework-tick-install.md, engine/tests/test_g11_v1_rework_extra.py, test_g11_v1_rework_extra_merge.py, test_g11_v1_rework_chain.py.
+First cited fact: rework_extra.py:204 (read on main).
 
 ## Guarded
 
@@ -42,10 +43,10 @@ GUARDED: not checked (no CODEOWNERS read here; tools, engine and docs files only
 
 ## Open questions
 
-1. A real PR-body reader for `proofs` and a fetched tower mirror for `pr_files` and `fix_files` are not in this repo or not reachable from the QA box: NOT CHECKED. Until they work on the tower every ticket stays NOT CHECKED and no PASS can come from the chain (the safe result). Needs the owner.
-2. Whether `gh_state.pr` and `gh_state.head_sha` are kept current by the poller for a ticket in 4R after the fix push: NOT CHECKED (no live KV). If `head_sha` is the failed head, `extra_entry` would diff the same sha twice and `own_fix_files` would be empty, which is NOT CHECKED ("the fix changed no file of the PR"), never a pass.
-3. Order: this row edits the same file as row NEW-N8b (tools/rework_tick_run.py). Merge NEW-N8b first, then this row rebases.
-4. Tower crontab, python, timezone and mirror path: NOT CHECKED.
+1. A real PR-body reader for `proofs` and a fetched tower mirror for `pr_files` and `fix_files` are not in this repo or not reachable from the QA box: NOT CHECKED. Until they work on the tower every ticket stays NOT CHECKED and no PASS can come from the chain (the safe result). Needs the owner. Owner: the coordinator. Ruling: pending.
+2. Whether `gh_state.pr` and `gh_state.head_sha` are kept current by the poller for a ticket in 4R after the fix push: NOT CHECKED (no live KV). If `head_sha` is the failed head, `extra_entry` would diff the same sha twice and `own_fix_files` would be empty, which is NOT CHECKED ("the fix changed no file of the PR"), never a pass. Owner: the coordinator. Ruling: pending.
+3. Order: this row edits the same file as row NEW-N8b (tools/rework_tick_run.py). Merge NEW-N8b first, then this row rebases. Owner: the coordinator. Ruling: pending.
+4. Tower crontab, python, timezone and mirror path: NOT CHECKED. Owner: the coordinator. Ruling: pending.
 
 ## Definition of done
 

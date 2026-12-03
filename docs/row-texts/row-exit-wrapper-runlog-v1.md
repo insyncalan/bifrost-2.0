@@ -16,15 +16,15 @@ Rule used: the wrapper never turns anything live: `--apply` stays refused until 
 
 ## Numbered points
 
-| AP1 | new flags `--runlog FILE`, `--kv`, `--db FILE`, `--outbox FILE` (paths made absolute like `--facts`); with `--kv` the command is `exit_tick.py --kv --runlog R --facts F --done D --outbox O` (+ `--apply`); with `--db` it is `--runlog R --db B --facts F --done D` (+ `--apply`); the dry and the apply command differ only by `--apply` | commands as listed | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Command::test_kv_and_db_commands_carry_the_new_flags |
-| AP2 | with none of the new flags the command is exactly as before (`--tickets T --facts F --done D`), and `build_command` called with the old 5 arguments gives the old list | old list | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Command::test_old_command_is_unchanged |
+| AP1 | new flags `--runlog FILE`, `--kv`, `--db FILE`, `--outbox FILE` (paths made absolute like `--facts`); with `--kv` the command is `exit_tick.py --kv --runlog R --facts F --done D --outbox O` (+ `--apply`); with `--db` it is `--runlog R --db B --facts F --done D` (+ `--apply`); the dry and the apply command differ only by `--apply` | "commands as listed" | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Command::test_kv_and_db_commands_carry_the_new_flags |
+| AP2 | with none of the new flags the command is exactly as before (`--tickets T --facts F --done D`), and `build_command` called with the old 5 arguments gives the old list | "old list" | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Command::test_old_command_is_unchanged |
 | AP3 | bad mixes are REFUSED, exit 2, nothing run and nothing logged as a run: `--kv` with `--db`; `--runlog` with neither `--kv` nor `--db`; `--kv` or `--db` without `--runlog`; `--runlog` together with `--tickets`; `--outbox` without `--kv` | exit 2 | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Args::test_bad_flag_mixes_are_refused |
-| AP4 | the default `--outbox` is DIR/exit-outbox.db when `--kv` is given and `--outbox` is not | default path | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Command::test_default_outbox_is_in_the_state_dir |
+| AP4 | the default `--outbox` is DIR/exit-outbox.db when `--kv` is given and `--outbox` is not | "default path" | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Command::test_default_outbox_is_in_the_state_dir |
 | AP5 | the 3-clean-dry-runs gate, the stop file, the lock, the summary parse and the run line are unchanged for the new modes (an `--apply --kv` with fewer than 3 clean dry runs is REFUSED, exit 2, and the runner is never called) | REFUSED, 0 runner calls | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Gate::test_apply_kv_without_3_clean_dry_runs_never_calls_the_runner |
-| AP6 | `--print-cron` with the new flags prints the same two lines with the flags in the command (`--kv --runlog R` etc.), never `--apply`; without them the two lines are as before; `--print-cron --apply` is still REFUSED | cron lines | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Cron::test_print_cron_carries_the_flags_and_never_apply |
+| AP6 | `--print-cron` with the new flags prints the same two lines with the flags in the command (`--kv --runlog R` etc.), never `--apply`; without them the two lines are as before; `--print-cron --apply` is still REFUSED | "cron lines" | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Cron::test_print_cron_carries_the_flags_and_never_apply |
 | AP7 | hostile paths: a `--runlog` that is a FIFO, a symlink or missing makes the TOOL answer NOT CHECKED (exit 2); the wrapper turns exit 2 with a summary into its run line and exit 2, never a traceback; a runner that raises is `NOT CHECKED: exit_tick did not run (<ClassName>)`; KeyboardInterrupt and SystemExit propagate | exit 2, 0 tracebacks | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Hostile::test_runner_failures_are_not_checked_and_interrupts_propagate |
-| AP8 | docs/exit-tick-install.md: the "First PR: dry only" section is replaced by the three modes (`--tickets`, `--db`, `--kv`), the stale "No BUILD_EXIT_CHECKED writer is named yet" is gone, the chain is written down (exit_facts at minute 9, then exit_tick_run at minute 14; the tower python for `--kv`; the `--apply` rule), and the text still says `heartbeat.JOBS` lists `exit_tick_run` | doc greps | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Doc::test_install_doc_names_the_modes_and_drops_the_stale_text |
-| AP9 | the wrapper docstring says the new flags and keeps the text `Without --db, exit_tick has no writer` | text grep | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Doc::test_docstring_keeps_the_pinned_sentence_and_names_the_flags |
+| AP8 | docs/exit-tick-install.md: the "First PR: dry only" section is replaced by the three modes (`--tickets`, `--db`, `--kv`), the stale "No BUILD_EXIT_CHECKED writer is named yet" is gone, the chain is written down (exit_facts at minute 9, then exit_tick_run at minute 14; the tower python for `--kv`; the `--apply` rule), and the text still says `heartbeat.JOBS` lists `exit_tick_run` | "doc greps" | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Doc::test_install_doc_names_the_modes_and_drops_the_stale_text |
+| AP9 | the wrapper docstring says the new flags and keeps the text `Without --db, exit_tick has no writer` | "text grep" | no layout | no layout | tests | engine/tests/test_g11_v1_n1b_exit_wrapper.py::Doc::test_docstring_keeps_the_pinned_sentence_and_names_the_flags |
 
 ## Words
 
@@ -39,6 +39,7 @@ The cron comment line and the cron line keep their form (the flags are added to 
 ## Source of truth
 
 tools/exit_tick_run.py, tools/exit_tick.py (`--runlog`, `--db`, `--kv` after row NEW-N1a), tools/exit_facts.py (`--out`), docs/exit-tick-install.md, docs/exit-facts-install.md, engine/bifrost/heartbeat.py (JOBS), engine/tests/test_exit_tick_run.py, row 1926, row 1968, row 1987.
+First cited fact: tools/exit_tick_run.py:103 (read on main).
 
 ## Guarded
 
@@ -46,10 +47,10 @@ GUARDED: not checked (no CODEOWNERS read here). tools/, docs/ and engine/tests/ 
 
 ## Open questions
 
-1. Which mode the tower uses live: `--kv` is the live ledger (docs/row-state-stores.md:3); `--db` only if a sqlite ledger file is kept by the feed (docs/feed-install.md:37: NOT KNOWN). The doc names `--kv` as the live mode; NOT CHECKED which the owner picks.
-2. The bodies file (`exit_facts --bodies`) has no producer; until a row makes it, every ticket stays NOT CHECKED in exit_facts and no pass is possible. NOT CHECKED whether a row exists; this row does not make it.
-3. The feed run log path on the tower (`--runlog`): NOT CHECKED, the owner names it.
-4. The existing test line engine/tests/test_exit_tick_run.py:144-146 is NOT edited (new parameters have defaults); if a builder finds it must change, that is an existing-test edit that needs a grant.
+1. Which mode the tower uses live: `--kv` is the live ledger (docs/row-state-stores.md:3); `--db` only if a sqlite ledger file is kept by the feed (docs/feed-install.md:37: NOT KNOWN). The doc names `--kv` as the live mode; NOT CHECKED which the owner picks. Owner: the coordinator. Ruling: pending.
+2. The bodies file (`exit_facts --bodies`) has no producer; until a row makes it, every ticket stays NOT CHECKED in exit_facts and no pass is possible. NOT CHECKED whether a row exists; this row does not make it. Owner: the coordinator. Ruling: pending.
+3. The feed run log path on the tower (`--runlog`): NOT CHECKED, the owner names it. Owner: the coordinator. Ruling: pending.
+4. The existing test line engine/tests/test_exit_tick_run.py:144-146 is NOT edited (new parameters have defaults); if a builder finds it must change, that is an existing-test edit that needs a grant. Owner: the coordinator. Ruling: pending.
 
 ## Definition of done
 
