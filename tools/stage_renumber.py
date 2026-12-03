@@ -112,7 +112,7 @@ def apply_rows(k, rows, place_provisional=False, out=print):
     return 0, written, len(res["skipped"])
 
 
-_FIELD = re.compile(r"^(stage|sub_state|stage_numbering) (\S+) -> (\S+)$")
+_FIELD = re.compile(r"^(stage|sub_state|stage_numbering) (\S+) -> (\S+)\Z")
 
 
 def _val(v):

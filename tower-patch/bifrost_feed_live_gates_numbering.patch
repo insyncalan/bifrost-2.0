@@ -1,0 +1,40 @@
+Row 2076 (V6): the Merged and Released stage tests of bifrost_feed.py (merged_gates tag and donecheck lines, and the call guard) by the row's stage_numbering: 7, 8 on an old row, 5, 6 on a numbering-2 row, never 7 or 8 on a numbering-2 row. Layered AFTER bifrost_feed_live_gates.patch. Install on the tower is the tower lead's step. By hand: patch bifrost_feed.py < this file.
+--- a/bifrost_feed.py
++++ b/bifrost_feed.py
+@@ -136,6 +136,16 @@
+ def prs_for(n, lst): return [p for p in lst if cites(p, n)]
+ 
+ # ---------- merged / released gates
++def merged_released_of(rec):
++    """Row 2076: (Merged stage, Released stage) of a ledger row by its stage_numbering: absent or 1 = (7, 8), 2 = (5, 6); no row = (7, 8) as before; any other value = None (not checked)."""
++    if rec is None: return (7, 8)
++    if not isinstance(rec, dict): return None
++    n = rec.get("stage_numbering", 1)
++    return ((7, 8) if n == 1 else (5, 6)) if isinstance(n, int) and not isinstance(n, bool) and n in (1, 2) else None
++def is_merged_row(rec, stage):
++    """Row 2076: is this stage the Merged or the Released stage of the row's numbering (7, 8 old; 5, 6 new)? False for a numbering that is not checked."""
++    m = merged_released_of(rec)
++    return bool(m) and isinstance(stage, int) and not isinstance(stage, bool) and stage in m
+ def merged_gates(rec, pr, stage):
+     """Wanda 26-11: gates of a stage 7/8 row from ledger evidence only (gate7 + gh_state). {} unless gate7.pr is the row's PR; a gate with no recorded evidence is left out (stays not checked)."""
+     g7 = (rec or {}).get("gate7")
+@@ -152,8 +162,8 @@
+     if str(g.get("pr_state") or "").startswith("merged") and g.get("merged_at") and g7.get("merge_sha") and ck.get("state") == "success" and ck.get("failed") == 0 and ck.get("pending") == 0: out["merge"] = "pass"
+     dc = g7.get("donecheck")
+     if isinstance(dc, dict) and head and dc.get("head8") == head[:8]: out["donecheck"] = "pass"
+-    elif stage == 7: out["donecheck"] = "due before close"
+-    if stage == 7 and not gs.get("tag"): out["tag"] = "due before release"
++    elif stage == (merged_released_of(rec) or (None,))[0]: out["donecheck"] = "due before close"   # row 2076: the Merged stage of the row's numbering
++    if stage == (merged_released_of(rec) or (None,))[0] and not gs.get("tag"): out["tag"] = "due before release"
+     return {k: v for k, v in out.items() if v}
+ 
+ def open_gates_of(rec, pr, stage, head8):
+@@ -239,7 +249,7 @@
+         if pr and stage < 7:
+             cr = (GR.get("ci_scan") or {}).get(str(pr["number"]))
+             if cr and cr.get("head") in (None, "", head8): gates["ci_scan"] = GMAP.get(cr.get("v"), NC)
+-    if stage in (7, 8): gates.update(merged_gates((LEDROWS or {}).get(n), lpr, stage))
++    if is_merged_row((LEDROWS or {}).get(n), stage): gates.update(merged_gates((LEDROWS or {}).get(n), lpr, stage))   # row 2076: Merged or Released by the row's stage_numbering
+     if 2 <= stage <= 6:   # live gates: open-PR evidence kept in the ledger row; the head is the open PR's own head (stage 2 rows do not look the PR up above)
+         lg_g, lg_note = open_gates_of((LEDROWS or {}).get(n) or (LEDROWS or {}).get(str(n)), lpr, stage, head8 or ((ops[0].get("headRefOid") or "")[:8] if ops else None))
+         gates.update(lg_g); basis += "; " + lg_note
