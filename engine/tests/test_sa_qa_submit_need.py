@@ -161,6 +161,19 @@ class Need(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 q.run(self.db, self.order(NONE), apply=True, now=2000, ticket_need=bad)
 
+    # H1
+    def test_ticket_facts_for_another_head_than_the_ledger_head_is_refused(self):
+        tf = {"ticket": "T1", "row": row(gh_state={"head_sha": "d" * 40}), "facts": facts(head="d" * 40)}
+        self.refused(self.go(self.order(NONE), tf=tf), "head")
+        self.assertEqual(self.events().count("QA_PASSED"), 0)
+
+    # D1
+    def test_deeply_nested_order_file_is_not_checked_not_a_traceback(self):
+        self.refused(self.go("[" * 100000 + "]" * 100000), "recursion")
+
+    def test_deeply_nested_facts_file_is_not_checked_not_a_traceback(self):
+        self.refused(self.go(self.order(NONE), tf="[" * 100000 + "]" * 100000), "recursion")
+
 
 if __name__ == "__main__":
     unittest.main()

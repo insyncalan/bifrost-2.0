@@ -57,8 +57,10 @@ def ledger_results(con, ticket, head):
     return [(eid, json.loads(body)) for eid, body in rows]
 
 
-def _apply(con, order, now):
+def _apply(con, order, now, ticket_head=None):
     ticket, need = str(order["ticket"]), order["need"]
+    if ticket_head is not None and current_head(con, ticket) != ticket_head:   # H1: the facts are for another head than the ledger's: the need of that head is not the need of this one
+        raise ValueError("not checked: the ticket facts are for head %s but the ledger's head is %s (refused: head differs)" % (str(ticket_head)[:8], str(current_head(con, ticket))[:8]))
     out = {"ticket": ticket, "submitted": 0, "duplicates": 0, "refused": [], "verdict": None, "applied": True}
     for i, ln in enumerate(order["lines"]):
         got = ledger.submit(con, _line_env(ticket, ln, now + i), now=now)
@@ -100,19 +102,19 @@ def same_need(order_need, ticket_need):
 
 
 def ticket_need_from(path, ticket, numstat, merge_base):
-    """Row 2043: -> the need of the ticket from the --ticket-facts file via qa_feed.need_of. Raises ValueError('not checked: ...') on anything not readable (never a guess)."""
+    """Row 2043: -> (need, head) of the ticket from the --ticket-facts file via qa_feed.need_of. Raises ValueError('not checked: ...') on anything not readable (never a guess)."""
     try:
         d = json.loads(Path(path).read_text())
         if not isinstance(d, dict) or d.get("ticket") != ticket or not isinstance(d.get("row"), dict) or not isinstance(d.get("facts"), dict):
             raise ValueError("needs ticket (the order's), row and facts")
-        need, _head = qa_feed.need_of(ticket, d["row"], d["facts"], numstat, merge_base)
-    except (OSError, ValueError, qa_feed.Cannot) as e:
+        need, head = qa_feed.need_of(ticket, d["row"], d["facts"], numstat, merge_base)
+    except (OSError, ValueError, RecursionError, qa_feed.Cannot) as e:      # D1: a 100000-deep json is RecursionError, not a traceback
         why = (str(e).splitlines() or [""])[0][:150]
         raise ValueError("not checked: no need of the ticket (%s)" % why)
-    return need
+    return need, head
 
 
-def run(path, order, apply=False, now=None, ticket_need=None):
+def run(path, order, apply=False, now=None, ticket_need=None, ticket_head=None):
     now = int(time.time()) if now is None else now
     if not isinstance(order, dict) or not isinstance(order.get("ticket"), str) or not isinstance(order.get("need"), dict) or not isinstance(order.get("lines"), list) \
             or not all(isinstance(x, dict) for x in order["lines"]):
@@ -125,7 +127,7 @@ def run(path, order, apply=False, now=None, ticket_need=None):
     if apply:
         con = db.migrate(db.connect(path))
         try:
-            return _apply(con, order, now)
+            return _apply(con, order, now, ticket_head)
         finally:
             con.close()
     with tempfile.TemporaryDirectory() as d:
@@ -133,7 +135,7 @@ def run(path, order, apply=False, now=None, ticket_need=None):
         shutil.copyfile(path, copy)
         con = db.migrate(db.connect(copy))
         try:
-            out = _apply(con, order, now)
+            out = _apply(con, order, now, ticket_head)
         finally:
             con.close()
     out["applied"] = False
@@ -165,8 +167,8 @@ def main(argv=None, numstat=None, merge_base=None):
         if not ts and a.order:
             try:
                 ts = [str(json.loads(Path(a.order).read_text())["ticket"])]
-            except (OSError, ValueError, KeyError, TypeError) as e:
-                print("not checked: %s" % e, file=sys.stderr)
+            except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:
+                print("not checked: %s" % (type(e).__name__ if isinstance(e, RecursionError) else e), file=sys.stderr)
                 return 2
         if not ts:
             ap.error("--kv needs --ticket or an order file")
@@ -192,8 +194,9 @@ def main(argv=None, numstat=None, merge_base=None):
         tk = order.get("ticket") if isinstance(order, dict) else None
         if not isinstance(tk, str):
             raise ValueError("not checked: the order needs ticket, need (an object) and lines (a list of objects)")
-        out = run(a.db, order, apply=a.apply, ticket_need=ticket_need_from(a.ticket_facts, tk, numstat, merge_base))
-    except (OSError, ValueError, sqlite3.Error, EngineError, ledger.Conflict) as e:
+        tneed, thead = ticket_need_from(a.ticket_facts, tk, numstat, merge_base)
+        out = run(a.db, order, apply=a.apply, ticket_need=tneed, ticket_head=thead)
+    except (OSError, ValueError, RecursionError, sqlite3.Error, EngineError, ledger.Conflict) as e:
         print("not checked: %s" % e, file=sys.stderr)
         return 2
     print(json.dumps(out, indent=1, sort_keys=True))
