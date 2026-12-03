@@ -74,7 +74,7 @@ def cron_lines(a, home):
 
 def main(argv=None, run=None, clock=None, out=print, home=None):
     home = home or os.path.expanduser("~")
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)      # row 2036: --a and --app must not turn on --apply
     ap.add_argument("--state-dir", required=True)
     ap.add_argument("--wo-dir")
     ap.add_argument("--out-dir")
@@ -85,8 +85,8 @@ def main(argv=None, run=None, clock=None, out=print, home=None):
     ap.add_argument("--checkout")
     try:
         a = ap.parse_args(argv)
-    except SystemExit:
-        return 1
+    except SystemExit as e:
+        return 2 if e.code else 0      # row 2036: a usage error is exit 2 (argparse's own code), nothing is run
     if a.print_cron:
         for ln in cron_lines(a, home):
             out(ln)
@@ -111,11 +111,20 @@ def main(argv=None, run=None, clock=None, out=print, home=None):
         lock.close()
 
 
+def _text(x):
+    if isinstance(x, bytes):
+        return x.decode("utf-8", "replace")
+    return x if isinstance(x, str) else ""
+
+
 def _call(run, argv, timeout, env, out):
     """-> (exit code or None when it raised or timed out, reason text)."""
     try:
         rc, text = run(argv, timeout, env)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as e:
+        text = _text(e.stdout if e.stdout is not None else e.output) + _text(e.stderr)      # row 2036: what the call printed before the timeout is kept, printed before the timeout line
+        if text:
+            out(text.rstrip("\n"))
         return None, "timeout after %d s" % timeout
     except Exception as e:      # noqa: BLE001  (a call that raises is NOT CHECKED for that call only)
         return None, type(e).__name__

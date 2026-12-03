@@ -186,5 +186,60 @@ class Cron(Base):
         self.assertIn("Wanda", items[8])
 
 
+class AbbrevTest(Base):
+    """Row 2036 AP1: only full flag names; --a and --app never turn on --apply"""
+    def test_abbreviated_apply_is_refused(self):
+        self.facts("1001-aaaaaaaa.json", START)
+        for flag in ("--a", "--app"):
+            rc, fake = self.run_tool([flag])
+            self.assertEqual(rc, 2, flag)
+            self.assertEqual(fake.calls, [], flag)
+            self.assertEqual(self.lines, [], flag)
+        rc, fake = self.run_tool(["--apply"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(fake.writers()), 1)
+        self.assertIn("--apply", fake.writers()[0][0])
+        self.assertIn("live gates run: 1 facts files of this run, 1 writer calls, apply yes", self.lines)
+        rc, fake = self.run_tool([])
+        self.assertNotIn("--apply", " ".join(" ".join(c[0]) for c in fake.calls))
+
+
+class TimeoutOutputTest(Base):
+    """Row 2036 AP2 to AP4: a timed-out call keeps the text it printed (before the timeout line); no text = the old line only"""
+    def expired(self, timeout, out=None, err=None):
+        return subprocess.TimeoutExpired("x", timeout, output=out, stderr=err)
+
+    def test_timed_out_collector_keeps_partial_output(self):
+        fake = Fake({"collect:code": self.expired(600, b"partial one\nline two\n", b"err text\n")})
+        rc, fake = self.run_tool(fake=fake)
+        self.assertEqual(rc, 2)
+        self.assertEqual(self.lines[:2], ["partial one\nline two\nerr text", "NOT CHECKED: live gates run: collector for code did not finish: timeout after 600 s"])
+        self.assertEqual([c[0][c[0].index("--repo") + 1] for c in fake.collectors()], ["code", BIFROST])
+        self.assertEqual(self.lines.count("partial one\nline two\nerr text"), 1)
+        fake = Fake({"collect:code": self.expired(600, "text out\n")})
+        self.lines.clear()
+        self.run_tool(fake=fake)
+        self.assertEqual(self.lines[:2], ["text out", "NOT CHECKED: live gates run: collector for code did not finish: timeout after 600 s"])
+
+    def test_timed_out_writer_keeps_partial_output(self):
+        f = self.facts("1001-aaaaaaaa.json", START)
+        fake = Fake({"write:" + f: self.expired(120, b"writer partial\n")})
+        rc, fake = self.run_tool(["--apply"], fake=fake)
+        self.assertEqual(rc, 2)
+        i = self.lines.index("writer partial")
+        self.assertEqual(self.lines[i + 1], "NOT CHECKED: live gates run: writer for %s did not finish: timeout after 120 s" % f)
+        self.assertEqual(self.lines.count("writer partial"), 1)
+        self.assertEqual(len(fake.writers()), 1)
+
+    def test_timeout_without_output_prints_the_old_line(self):
+        for kw in ({}, {"out": b""}, {"out": None, "err": b""}):
+            fake = Fake({"collect:code": self.expired(600, **kw), "collect:" + BIFROST: (0, "")})
+            self.lines.clear()
+            rc, _ = self.run_tool(fake=fake)
+            self.assertEqual(rc, 2)
+            self.assertEqual(self.lines[0], "NOT CHECKED: live gates run: collector for code did not finish: timeout after 600 s")
+            self.assertEqual(len([l for l in self.lines if "code" in l]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
