@@ -99,7 +99,7 @@ class Db(unittest.TestCase):
     def test_a_pass_submits_and_writes_no_queue_row_and_a_fail_still_writes_its_job_row(self):
         for now in (2000, 2100):
             rep = rt.run(self.path, {"T1": g13.facts()}, apply=True, now=now)
-        self.assertEqual((self.stage(), self.rows(), rep["refused"], rep["not_checked"]), ("4", []))
+        self.assertEqual((self.stage(), self.rows(), rep["refused"], rep["not_checked"]), ("4", [], [], []))
         ev = self.con.execute("SELECT kind FROM event_log ORDER BY seq DESC LIMIT 1").fetchone()[0]
         self.assertEqual(ev, "REWORK_SUBMITTED")
         self.con.close()
