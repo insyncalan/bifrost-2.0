@@ -49,53 +49,143 @@ def lines(seed, n):
         yield s if rnd.random() < .85 else " " * rnd.choice([1, 3, 9]) + s
 
 
+def old_heading_key(line):
+    """heading_key as it was before the cap: the original heading regex."""
+    st = line.strip()
+    m = HEADING.match(st)
+    if not m or (m.group(2) and not m.group(1)) or not (m.group(1) or m.group(2) or re.match(r"^[A-Z /-]{3,40}[:?]?$", st)):
+        return None
+    title = m.group(3).strip().lower()
+    return next((key for key, names in points_hash.SECTION_KEYS for n in names if title.startswith(n)), None)
+
+
+def old_sections(body):
+    """split_sections as it was before the cap."""
+    order, cur, buf = [], None, []
+    for ln in body.replace("\r\n", "\n").split("\n"):
+        k = old_heading_key(ln)
+        if k is None:
+            m = SOURCE.match(ln)
+            if m:
+                name = m.group(1).lower()
+                k = "source" if name.startswith("source") else "guarded" if name.startswith("guarded") else "scope"
+        if k is not None:
+            if cur is not None:
+                order.append((cur, "\n".join(buf)))
+            cur, buf = k, [ln]
+        else:
+            buf.append(ln)
+    if cur is not None:
+        order.append((cur, "\n".join(buf)))
+    secs = {}
+    for k, t in order:
+        secs[k] = secs.get(k, "") + ("\n" if k in secs else "") + t
+    return secs
+
+
+def old_norm_points(text):
+    """norm_points as it was before the cap (no squeeze)."""
+    out, lines_ = [], text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if lines_ and old_heading_key(lines_[0]) == "points":
+        lines_ = lines_[1:]
+    for ln in lines_:
+        s = ln.strip()
+        if not s or points_hash.is_table_header(s):
+            continue
+        m = points_hash.AP_ROW.match(s)
+        if m:
+            cells = points_hash.split_cells(s)
+            first, rest = cells[0], cells[1:]
+            if first.upper().lstrip("*`_ ").startswith("AP") and not re.fullmatch(r"[*`_]*AP\s*\d+[*`_]*", first):
+                rest = [re.sub(r"^[*`_]*AP\s*\d+[*`_]*\s*:\s*", "", first)] + rest
+            out.append("AP%d | %s" % (int(m.group(1)), " | ".join(points_hash.collapse(c).replace("|", "\\|") for c in rest)))
+        else:
+            out.append(points_hash.collapse(s))
+    return "\n".join(out)
+
+
 def gr(m):
     return None if m is None else (m.group(0), m.groups())
 
 
-class Heading(unittest.TestCase):
-    def test_a_long_heading_or_section_line_decides_as_the_code_before_the_cap(self):
+class Same(unittest.TestCase):
+    def _pins(self, names):
         for name, line, want_hash, want_sections in PINS:
-            body = BODY % line
-            self.assertEqual(sorted(points_hash.split_sections(body)), want_sections, name)
-            self.assertEqual(points_hash.points_hash(body), want_hash, name)
+            if name in names:
+                body = BODY % line
+                self.assertEqual(sorted(points_hash.split_sections(body)), want_sections, name)
+                self.assertEqual(points_hash.points_hash(body), want_hash, name)
+
+    def test_long_heading_same_sections_and_hash(self):
+        self._pins(("heading 2,001 chars", "heading 5,000 chars", "heading with a long trailing run", "not a heading, run then x"))
         self.assertEqual(points_hash.heading_key("## Words" + " " * 5000), "words")
         self.assertIsNone(points_hash.heading_key("## Definition of done" + " " * 100000 + "tbd"))
         self.assertEqual(points_hash.heading_key("## Definition of done" + " " * 100000), "dod")
 
-    def test_the_linear_heading_and_source_match_equals_the_original_regex(self):
-        for ln in lines(2091, 6000):
+    def test_long_source_guarded_scope_same(self):
+        self._pins(("Source line over 2,000 chars", "guarded line over 2,000 chars", "scope line over 2,000 chars"))
+
+    def test_whitespace_runs_same_decisions(self):
+        for run in (" " * 8, " " * 9, " " * 39, " " * 40, " " * 41, " " * 300, "\t" * 45, "\u00a0" * 41, "\u2003" * 12, " \t" * 30):
+            for line in ("## Definition of done" + run + "tbd", "Definition of done" + run + "tbd", "## Numbered" + run + "points", "**Words**" + run + ":", "1." + run + "Words",
+                         "Source of truth" + run + ":x", "guarded" + run + "by :", "scope" + run + "in:"):
+                self.assertEqual(points_hash.split_sections(line), old_sections(line), repr(line))
+                self.assertEqual(points_hash.heading_key(line), old_heading_key(line), repr(line))
+
+    def test_norm_points_matches_the_original_code(self):
+        rnd, gen = random.Random(2092), lines(2092, 300000)
+        for _ in range(20000):
+            body = "\n".join(next(gen) for _ in range(rnd.randint(1, 12)))
+            self.assertEqual(points_hash.norm_points(body), old_norm_points(body), repr(body[:200]))
+        self.assertEqual(points_hash.norm_points(AP_BODY.split("\n\n")[0].split("\n", 1)[1]), NORM)
+        self.assertEqual(points_hash.points_hash(AP_BODY), "6ff07b1f5c76b6db3811e22bfae661435b395fbf")
+
+
+class Differential(unittest.TestCase):
+    def test_100000_lines_match_old_code(self):
+        for ln in lines(2091, 100000):
             s = ln.strip()
             m = HEADING.match(s)
             self.assertEqual(linear_re.heading_parse(s), (bool(m.group(1)), bool(m.group(2)), m.group(3)) if m else None, repr(ln))
             m = SOURCE.match(ln)
             self.assertEqual(linear_re.source_name(ln), m.group(1).lower() if m else None, repr(ln))
-
-    def test_the_numbered_and_test_tail_matches_equal_the_original_regexes(self):
-        for ln in lines(875, 6000):
             for name, (fast, pattern) in ORIGINAL.items():
                 self.assertEqual(gr(fast.match(ln)), gr(re.compile(pattern).match(ln)), "%s %r" % (name, ln))
             self.assertEqual(ready_fix.TEST_TAIL.sub("", ln), TAIL.sub("", ln), repr(ln))
         self.assertEqual(gr(ready_fixer.NUMBERED.match("1." + " " * 3000 + "x" + " " * 3000)), ("1." + " " * 3000 + "x" + " " * 3000, ("1.", "x")))
 
+    def test_3000_random_bodies_split_into_the_sections_of_the_original_code(self):
+        rnd, gen = random.Random(913), lines(913, 80000)
+        for _ in range(3000):
+            body = "\n".join(next(gen) for _ in range(rnd.randint(3, 25)))
+            self.assertEqual(points_hash.split_sections(body), old_sections(body), repr(body[:200]))
 
-class Norm(unittest.TestCase):
-    def test_ap_lines_with_long_runs_normalise_as_before(self):
-        self.assertEqual(points_hash.norm_points(AP_BODY.split("\n\n")[0].split("\n", 1)[1]), NORM)
-        self.assertEqual(points_hash.points_hash(AP_BODY), "6ff07b1f5c76b6db3811e22bfae661435b395fbf")
+
+def timed(case, name, call, inputs, kill=20):
+    """Run `call` (b = a body with the line x) on every hostile input in a subprocess; the slowest call is measured inside it (a loaded box or the start of Python do not count) and must be under 2 s."""
+    code = ("import sys, time\nsys.path.insert(0, %r)\nfrom bifrost import points_hash, ready, ready_fix, ready_fix_live, ready_fixer\nN = %d\nworst = 0\n"
+            "for x in (%s):\n    for pre in ('', '## Five items\\nSize: M\\nTest cases:\\n', '## Numbered points\\n'):\n        b = pre + x + '\\n1. x | test: test_a\\n'\n        t = time.perf_counter()\n        %s\n        worst = max(worst, time.perf_counter() - t)\nprint('done %%.3f' %% worst)\n"
+            % (ENGINE, N, ", ".join(inputs), call))
+    try:
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=kill, cwd=ENGINE)
+    except subprocess.TimeoutExpired:
+        case.fail("%s was killed at %d s on a 100 KB line (ReDoS)" % (name, kill))
+    case.assertEqual(r.returncode, 0, "%s: %s" % (name, r.stderr[-300:]))
+    case.assertLess(float(r.stdout.split()[-1]), 2.0, "%s: the slowest 100 KB line took over 2 s" % name)
 
 
 class Hostile(unittest.TestCase):
-    def test_every_entry_function_returns_under_20_s_on_a_100kb_line(self):
+    def test_numbered_line_spaces_under_2_s(self):
+        numbered = ["'1.' + ' ' * N", "'1.' + ' ' * N + 'x'", "'1) ' + ' ' * N + 'x' + ' ' * N", "'2.' * (N // 2)"]
+        for name, call in (("invented", "ready_fix.invented(b, b)"), ("dropped", "ready_fix.dropped(b, b)"), ("_field_values", "ready_fix._field_values(b.split('\\n'), 'size')"),
+                           ("unnamed_cases", "ready_fix_live.unnamed_cases(b)"), ("deterministic_fixer", "ready_fixer.deterministic_fixer('T', b)"),
+                           ("fix_ticket", "ready_fix.fix_ticket(1, b, stage=0, fixer=ready_fixer.deterministic_fixer, lint=ready.ready_lint, write_body=lambda *a, **k: True, keep=lambda *a: True, "
+                                          "restamp=lambda *a: True, escalate=lambda *a: True, guard=ready_fix.invented)")):
+            timed(self, name, call, numbered)
+
+    def test_hostile_100kb_lines_all_entries_under_2_s(self):
         for name, call in ENTRY.items():
-            code = ("import sys\nsys.path.insert(0, %r)\nfrom bifrost import points_hash, ready, ready_fix, ready_fixer\nN = %d\n"
-                    "for x in (%s):\n    for pre in ('', '## Five items\\nSize: M\\nTest cases:\\n', '## Numbered points\\n'):\n        b = pre + x + '\\n1. x | test: test_a\\n'\n        %s\nprint('done')\n"
-                    % (ENGINE, N, ", ".join(HOSTILE), call))
-            try:
-                r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=20, cwd=ENGINE)
-            except subprocess.TimeoutExpired:
-                self.fail("%s took over 20 s on a 100 KB line (ReDoS)" % name)
-            self.assertEqual((r.returncode, r.stdout.strip()), (0, "done"), "%s: %s" % (name, r.stderr[-300:]))
+            timed(self, name, call, HOSTILE)
 
 
 if __name__ == "__main__":

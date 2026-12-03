@@ -67,7 +67,7 @@ _TEST_NAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)", re.I)
 def _field_values(lines, key):
     out = set()
     for ln in lines:
-        m = None if ready_fixer.NUMBERED.match(ln) else ready_fixer.FIELD_LOOSE.raw.match(" ".join(ln.split()))
+        m = None if ready_fixer.NUMBERED.match(ln) else ready_fixer.field_collapsed(ln)
         if m and m.group(1).lower() == key:
             out.add(m.group(3).strip(" *_`").rstrip(".,;").strip().casefold())
     return out
