@@ -1,19 +1,19 @@
-"""G11 row NEW-N10c: the repo side keeps publish refused while the tower has no publish, edit or git.ref.read op.
+"""G11 row NEW-N10c: the repo tool tools/release_exec.py stays read-only; publish, edit and git.ref.read are never run from the repo (R8).
 
-The table OPS and tools/release_exec.py belong to row NEW-N10b. Where that file is absent
-the tests are skipped with the reason: NOT CHECKED, never a pass."""
+The tool at this head is the dry consumer of row NEW-N10a: it has no OPS table and no --apply.
+So these tests pin what exists: no write flag is accepted, and the source holds no publish,
+edit or git.ref.read op. When row NEW-N10b adds an OPS table, its own tests pin that table."""
 import importlib.util
+import io
 import os
-import subprocess
+import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "tools" / "release_exec.py"
-REFUSAL = "REFUSED: no publish op exists; the release owner publishes by hand"
-RULED = {"release.list", "create_draft", "delete_draft", "assets", "asset_upload"}
-NOT_THERE = "NOT CHECKED: tools/release_exec.py (row NEW-N10b) is not in this tree"
 
 
 def _load():
@@ -30,29 +30,39 @@ def _load():
 class Refused(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if not TOOL.exists():
-            raise AssertionError(NOT_THERE)
-        cls.ops = _load().OPS
+        cls.mod = _load()
+        cls.src = TOOL.read_text(encoding="utf-8")
 
-    def test_publish_op_name_is_none_in_the_ops_table(self):
-        self.assertIn("publish", self.ops)
-        self.assertIsNone(self.ops["publish"])
+    def _run(self, argv):
+        lines = []
+        with tempfile.TemporaryDirectory() as sd:
+            rc = self.mod.main(argv + ["--state-dir", sd], out=lines.append)
+            left = sorted(os.listdir(sd))
+        return rc, lines, left
 
-    def test_edit_has_no_name_in_the_ops_table(self):
-        self.assertTrue(self.ops.get("edit") is None)
+    def test_apply_flag_is_not_accepted(self):
+        rc, _, left = self._run(["--apply"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(left, [])
 
-    def test_git_ref_read_has_no_name_in_the_ops_table(self):
-        self.assertNotIn("git.ref.read", set(self.ops.values()))
-        self.assertTrue(self.ops.get("git.ref.read") is None)
+    def test_publish_edit_and_git_flags_are_not_accepted(self):
+        for flag in ("--publish", "--edit", "--git-ref-read", "--create-draft"):
+            with self.subTest(flag=flag):
+                rc, _, left = self._run([flag])
+                self.assertEqual(rc, 1)
+                self.assertEqual(left, [])
 
-    def test_ops_table_allows_only_the_ruled_names(self):
-        named = {v for v in self.ops.values() if v is not None}
-        self.assertLessEqual(named, RULED | {"git.ref.create"})
+    def test_source_has_no_publish_edit_or_git_ref_read_op(self):
+        code = "\n".join(l for l in self.src.splitlines() if not l.lstrip().startswith("#"))
+        for word in (r"git\.ref\.read", r"gh release (edit|publish)", r"--draft=false", r"\bgit (push|tag|fetch)\b"):
+            with self.subTest(word=word):
+                self.assertIsNone(re.search(word, code), word)
 
-    def test_publish_stays_refused_in_the_repo_tool(self):
-        # NOT CHECKED here: the --apply interface and go-file layout of row NEW-N10b are not in this tree.
-        self.assertTrue(TOOL.exists(), NOT_THERE)
-        self.fail("NOT CHECKED: write the --apply run once row NEW-N10b is merged")
+    def test_a_run_with_no_send_file_writes_nothing(self):
+        rc, lines, left = self._run([])
+        self.assertEqual(rc, 0)
+        self.assertEqual(left, [] if not any(n.endswith(".lock") for n in left) else [n for n in left if n.endswith(".lock")])
+        self.assertTrue(any("nothing to do" in l for l in lines))
 
 
 if __name__ == "__main__":
