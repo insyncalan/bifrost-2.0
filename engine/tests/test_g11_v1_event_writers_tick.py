@@ -252,17 +252,18 @@ class Cron(Base):
 
 class Pins(unittest.TestCase):
     """the existing count pins follow heartbeat.JOBS (relative numbers: adding a key moves the pins, never this test). It reads the existing files and never edits them."""
-    PINS = (("test_g11_heartbeat_jobs.py", "len(heartbeat.JOBS), %d", 0),
-            ("test_g11_heartbeat_jobs_entry.py", "len(heartbeat.JOBS), %d", 0),
-            ("test_g11_v1_pickup_queue_run.py", "len(heartbeat.JOBS), %d", 0),
+    PINS = (("test_g11_heartbeat_jobs.py", "len(heartbeat.JOBS), dp.jobs_count()", 0),
+            ("test_g11_heartbeat_jobs_entry.py", "len(heartbeat.JOBS), dp.jobs_count()", 0),
+            ("test_g11_v1_pickup_queue_run.py", "len(heartbeat.JOBS), dp.jobs_count()", 0),
             ("test_g11_heartbeat_jobs.py", "len(names), %d", -4),
-            ("test_g11_heartbeat_jobs_entry.py", "len(rows), %d", 0))
+            ("test_g11_heartbeat_jobs_entry.py", "len(rows), dp.jobs_count()", 0))
 
     def test_the_count_pins_say_28(self):
         for name, want, delta in self.PINS:
             with open(os.path.join(HERE, name), encoding="utf-8") as f:
                 text = f.read()
-            self.assertIn(want % (len(heartbeat.JOBS) + delta), text, name)
+            self.assertIn(want % (len(heartbeat.JOBS) + delta) if "%d" in want else want, text, name)
+            self.assertNotRegex(text, r"len\((heartbeat\.JOBS|rows)\), \d", name)      # no hand-kept JOBS count literal in the pin file
         self.assertGreaterEqual(len(heartbeat.JOBS), 28)
         with open(os.path.join(HERE, "test_g11_heartbeat_jobs_entry.py"), encoding="utf-8") as f:
             self.assertIn('"event_writers_tick"', f.read())

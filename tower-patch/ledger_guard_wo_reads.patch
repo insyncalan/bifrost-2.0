@@ -5,10 +5,10 @@
  NOPLAN = ("not-planned", "not_planned", "duplicate", "superseded", "shipped")
  SENT_LOG = H + "/wo/state/replies.jsonl"; PR_COMMITS = H + "/wo/state/pr-commits.json"
 -WORX = re.compile(r"^(?:[^\n]{0,40}?\s)?READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)\b")
-+WORX = re.compile(r"^(?:([^\n]*?)\s)?READ (\d+) ([0-9a-f]{8}) (APPROVE|CHANGES)\b(.*)")   # 3-12 row 1938: a READ behind ANY prefix is matched; the prefix decides only whether an APPROVE counts (wo_prefix_ok)
++WORX = re.compile(r"^(?:([^\n]*?)\s)?READ ([0-9]+) ([0-9a-f]{8}) (APPROVE|CHANGES)\b(.*)")   # 3-12 row 1938: a READ behind ANY prefix is matched; the prefix decides only whether an APPROVE counts (wo_prefix_ok)
 +WO_READERS = ("cap", "banner", "stark", "parker", "hawkeye", "lang", "romanoff")
-+WO_TOKEN = re.compile(r"(?:(?:cap|banner|stark|parker|hawkeye|lang|romanoff|jarvis|wanda):?|\d{1,2}:\d\d|UPDATE:|WO-[A-Za-z0-9-]+)$", re.I)
-+CHG = re.compile(r"READ:?\s+#?\s*(\d{1,18})\s+([0-9a-f]{8})[0-9a-f]{0,32}\s+(?:REQUEST(?:ED)?\s+)?CHANGES\b", re.I)   # 3-12 row 1938 (c): CHANGES only is matched on a normalised line (wo_norm), case-blind; APPROVE stays strict
++WO_TOKEN = re.compile(r"(?:(?:cap|banner|stark|parker|hawkeye|lang|romanoff|jarvis|wanda):?|[0-9]{1,2}:[0-9][0-9]|UPDATE:|WO-[A-Za-z0-9-]+)$", re.I)
++CHG = re.compile(r"READ:?\s+#?\s*(\d{1,18})\s+([0-9a-f]{8})[0-9a-f]{0,32}\s+(?:REQUEST(?:ED)?\s+)?CHANGES\b", re.I)   # 3-12 row 1938 (c): CHANGES only is matched on a normalised line (wo_norm); its PR number keeps the old digit fold (WO-M44147, fail closed), APPROVE is ASCII-only, case-blind; APPROVE stays strict
 +WO_NOAPP = re.compile(r"\b(?:not|no|nope|but|yet|however|except|unless|wait|hold|block|blocked|dont|don|never|only|after|before|until|reject|revoke|revoked|withdraw|wrong|stale|old|approve|changes|read|fix|fixes|fixed|need|needs|cannot|cant|broken|ignor\w*|stop\w*|without|incomplete|changed?|nothing|none|fail\w*|red|bad|reject\w*|withdr(?:aw|ew)\w*|revok\w*|revert\w*)\b|\bcan't\b", re.I)
 +WO_TAIL = re.compile(r"[A-Za-z0-9_ \t,.;:'-]*$")
 +WO_INVIS = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u180e\u034f\ufe0f\ufeff\u00ad\U000e0000-\U000e007f\x00-\x08\x0e-\x1b\x7f\x80-\x84\x86-\x9f]")   # reader round: zero-width, bidi, invisible operators, U+180E, U+034F, variation selector 16, tag characters, ASCII and C1 controls (whitespace kept, folded to one space)

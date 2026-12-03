@@ -1,4 +1,4 @@
-"""Row 2041 (Bifrost SA, BIF-02/06/07). AP1, AP2 (identity decides the role), AP3 (db file mode 0600). AP4-AP6 are the tower guard: tower-patch, tested on the fixture (a later commit)."""
+"""Row 2041 (Bifrost SA, BIF-02, BIF-06, BIF-07). AP1, AP2 (identity decides the role), AP3 (db file mode 0600), AP4-AP6 (the tower guard: tower-patch, tested on the fixture)."""
 import asyncio
 import importlib.util
 import json

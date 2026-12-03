@@ -5,12 +5,15 @@ Steps, one after the other, any failure stops with exit 1 and the reason: (1) th
 Exit: 0 done, 1 refused or failed, 2 not checked. LIMIT: tested with a fake JetStream only; the real stream is NOT CHECKED. The swap time is the caller's word (the tower, from the guard patch install)."""
 import asyncio
 import inspect
+import io
 import json
 import sys
 
 try:
+    from . import regfile
     from . import stage_events as se
 except ImportError:
+    import regfile
     import stage_events as se      # the tower copies the modules flat next to each other
 
 WINDOW_S = 1200
@@ -86,7 +89,8 @@ async def _import(store, lines):
 
 def read_lines(path):
     out = []
-    with open(path) as f:
+    text = regfile.read_regular_text(path)      # opened once, never blocks on a FIFO; a non-regular file is OSError, over 8 MB is ValueError
+    with io.StringIO(text, newline=None) as f:      # newline=None: the same line splitting as the text-mode open() it replaces
         for ln in f:
             if not ln.strip():
                 continue
@@ -113,7 +117,7 @@ def main(argv=None, store=None, reader=None):
         return 2
     try:
         lines = read_lines(path)
-    except OSError as e:
+    except (OSError, ValueError) as e:
         print("NOT CHECKED: movements file not read: %s" % type(e).__name__)
         return 2
     if store is None or reader is None:
