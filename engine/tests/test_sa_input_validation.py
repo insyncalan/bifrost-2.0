@@ -49,7 +49,7 @@ class ShadowDay(unittest.TestCase):
 class QaRunPr(unittest.TestCase):
     def test_qa_run_sh_refuses_a_bad_pr_argument(self):
         script = os.environ.get("QA_RUN_SCRIPT_UNDER_TEST") or str(ROOT / "tools" / "qa_server" / "qa_run.sh")
-        for bad in ("1/../x", "1/../../x", "12abc", "1 ", "7;touch"):
+        for bad in ("1/../x", "1/../../x", "12abc", "1 ", "7;touch", "\u0661\u0662", "\uff11\uff12"):      # the last two: Arabic-Indic and fullwidth digits (a UTF-8 locale let [0-9] pass them)
             with tempfile.TemporaryDirectory() as d:
                 os.makedirs(os.path.join(d, "pr-1"))
                 keep = os.path.join(d, "x")
@@ -59,7 +59,7 @@ class QaRunPr(unittest.TestCase):
                 gh = os.path.join(bin_, "gh")
                 Path(gh).write_text("#!/bin/bash\nexit 1\n")
                 os.chmod(gh, 0o755)
-                env = dict(os.environ, QA_RUNS=d, PATH=bin_ + ":" + os.environ["PATH"])
+                env = dict(os.environ, QA_RUNS=d, PATH=bin_ + ":" + os.environ["PATH"], LC_ALL="en_US.UTF-8", LANG="en_US.UTF-8")
                 r = subprocess.run(["bash", script, bad], env=env, capture_output=True, text=True, timeout=60)
                 self.assertEqual(r.returncode, 2, (bad, r.stdout, r.stderr))
                 self.assertIn("usage: qa_run.sh", r.stderr, bad)
