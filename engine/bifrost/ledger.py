@@ -9,12 +9,13 @@ import re
 
 from . import db
 from .decide import EngineError, decide, decide_batch
-from .roles import LEDGER_ROLES
+from .roles import LEDGER_ROLES, WRITER_ROLES
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 ALERT_AFTER = 15 * 60
 RESULTS = (None, "pass", "fail", "not checked")
 QA_CHECKS = ("test_honesty", "scope", "ci", "read", "by_eye")
+DEFAULT_WRITER = "Dum-E"      # row 2041: every in-repo caller runs inside the Dum-E writer process; a caller that holds another login passes the name it proved
 QA_RESULT_ROLES = ("Dum-E",)      # the one writer: qa_submit runs as Dum-E, so a QA result cannot be typed in by a builder or a reader
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
 
@@ -27,6 +28,22 @@ def stage_of(state):
     """The engine state '4R' is stage 4 in sub-state Rework; 'none' is no stage."""
     s = state["state"]
     return (None, None) if s == "none" else (4, "Rework") if s == "4R" else (int(s), None)
+
+
+def _with_role(env, writer):
+    """Row 2041 (BIF-02): -> (envelope with the role the WRITER allows, None) or (env, why). A one-role writer fills a missing role and refuses a typed role that differs; Dum-E must name one of its source roles."""
+    roles = WRITER_ROLES.get(writer) if isinstance(writer, str) else None
+    if roles is None:
+        return env, f"writer {writer!r} is not a known writer"
+    if not isinstance(env, dict):
+        return env, None
+    if len(roles) == 1:
+        if env.get("role") is not None and env["role"] != roles[0]:
+            return env, f"role {env['role']!r} is not allowed for writer {writer}"      # a typed role that disagrees with the writer is a forgery
+        return dict(env, role=roles[0]), None      # a missing role is the writer's own
+    if env.get("role") not in roles:
+        return env, f"role {env.get('role')!r} is not a role the writer {writer} may carry"
+    return env, None
 
 
 def _problem(env):
@@ -90,11 +107,15 @@ def load_state(con, ticket):
     return json.loads(r[0]) if r else None
 
 
-def submit(con, env, now=1):
-    """One event in. -> {status: accepted|duplicate|rejected, ...}. `expect_seq` in the envelope = the last number the writer read (compare-and-append). An engine failure writes nothing and raises."""
-    why = _problem(env)
+def submit(con, env, now=1, writer=DEFAULT_WRITER):
+    """One event in. An omitted writer is DEFAULT_WRITER (Dum-E, the trusted path, full trust; kept for the existing in-repo callers). -> {status: accepted|duplicate|rejected, ...}. `expect_seq` in the envelope = the last number the writer read (compare-and-append). An engine failure writes nothing and raises."""
+    typed = env      # the envelope as the caller wrote it: a rejection keeps this, not the role the writer forced
+    env, why = _with_role(env, writer)
+    why = why or _problem(env)
+    if not why and isinstance(env.get("event"), dict) and env["event"].get("type") == "QA_CHECK_RESULT" and writer != "Dum-E":
+        why = f"QA_CHECK_RESULT comes from the Dum-E writer only, not {writer!r}"
     if why:
-        return _reject(con, env, why, now)
+        return _reject(con, typed, why, now)
     ev, t = env["event"], env["ticket"]
     eid = f"{env['source']}:{env['source_id']}"
     sha = hashlib.sha256(db.canon({k: env[k] for k in ("ticket", "event", "actor", "role", "ts")}).encode()).hexdigest()
@@ -102,7 +123,7 @@ def submit(con, env, now=1):
     try:
         seen = con.execute("SELECT content_sha, seq FROM event_log WHERE event_id = ?", (eid,)).fetchone()
         if seen:
-            out = {"status": "duplicate", "seq": seen["seq"]} if seen["content_sha"] == sha else _reject(con, env, f"event id {eid} was used before with other content", now)
+            out = {"status": "duplicate", "seq": seen["seq"]} if seen["content_sha"] == sha else _reject(con, typed, f"event id {eid} was used before with other content", now)
             con.execute("COMMIT")
             return out
         seq = last_seq(con, t)
@@ -111,16 +132,16 @@ def submit(con, env, now=1):
         prev = load_state(con, t)
         got = decide(prev, ev)
         if not got["ok"]:
-            out = _reject(con, env, got["refused"], now)
+            out = _reject(con, typed, got["refused"], now)
             con.execute("COMMIT")
             return out
         st, sub = stage_of(got["state"])
         outside = 1 if got.get("outside_pipeline") else 0
         con.execute(
             "INSERT INTO event_log (ticket, seq, event_id, source, source_id, kind, body, stage, head, actor, role, ts, time_dubai, result, evidence, outside_pipeline, run_id, finished_ts, content_sha, writer) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Dum-E')",
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (t, seq + 1, eid, env["source"], env["source_id"], ev["type"], db.canon(ev), st, ev.get("head"), env["actor"], env["role"], env["ts"],
-             datetime.datetime.fromtimestamp(env["ts"], DUBAI).strftime("%d-%m-%Y %H:%M"), ev.get("result"), db.canon(ev["evidence"]) if isinstance(ev.get("evidence"), (dict, list)) else ev.get("evidence"), outside, ev.get("run_id"), ev.get("finished_ts", ev.get("finished_at")), sha))
+             datetime.datetime.fromtimestamp(env["ts"], DUBAI).strftime("%d-%m-%Y %H:%M"), ev.get("result"), db.canon(ev["evidence"]) if isinstance(ev.get("evidence"), (dict, list)) else ev.get("evidence"), outside, ev.get("run_id"), ev.get("finished_ts", ev.get("finished_at")), sha, writer))
         if st is not None:
             from . import board_queue      # P0: the board order of this move is queued in the same transaction (lazy import: drift imports this module)
             pst, psub = stage_of(prev) if prev is not None else (None, None)

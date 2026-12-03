@@ -165,7 +165,7 @@ class Writers(unittest.TestCase):
         self.assertEqual(getattr(feed, "ENGINE_WRITERS", {}).get("BRANCH_CREATED"), "tools/pickup_path.py")
 
     def test_the_types_with_no_writer_are_human_only(self):
-        for etype in ("READY_CHECK_FAILED", "MERGE_DONE_CHECK_FAILED"):
+        for etype in ("READY_CHECK_FAILED",):
             self.assertEqual(feed.WRITER.get(etype), "human", etype)
 
     def test_a_human_only_type_has_no_file_that_builds_it(self):

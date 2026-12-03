@@ -21,6 +21,8 @@ def _read_source(source, default_rel):
         source = os.path.join(ROOT, default_rel)
     elif "\n" in source or "=" in source:
         return source
+    if not os.path.isfile(source):      # a FIFO, a device or a folder is refused before any open (an open of a FIFO would block)
+        raise PinSourceError("cannot read %s: not a regular file" % source)
     try:
         if os.path.getsize(source) > MAX_SOURCE:
             raise PinSourceError("%s is larger than %d bytes" % (source, MAX_SOURCE))
@@ -73,6 +75,16 @@ def jobs_keys(source=None):
 def jobs_count(source=None):
     """len(heartbeat.JOBS), read from the source without importing it."""
     return len(jobs_keys(source))
+
+
+UNWATCHED_JOBS = ("shadow_daily", "drift_daily", "ledger_recompute_daily", "board_apply")     # the 4 JOBS keys that are not watched tool names
+
+
+def watched_names_count(source=None):
+    """len of the watched tool names: the JOBS keys minus the 4 UNWATCHED_JOBS, plus UNSCHEDULED (the `names` set of test_g11_heartbeat_jobs), read from the source without importing it."""
+    text = _read_source(source, "engine/bifrost/heartbeat.py")
+    names = set(_literal_keys(text, "engine/bifrost/heartbeat.py", "JOBS")) - set(UNWATCHED_JOBS)
+    return len(names | set(_literal_keys(text, "engine/bifrost/heartbeat.py", "UNSCHEDULED")))
 
 
 def engine_writer_count(source=None):

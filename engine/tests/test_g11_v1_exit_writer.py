@@ -46,7 +46,7 @@ class Base(unittest.TestCase):
         con = db.migrate(db.connect(self.p("ledger.db")))
         for t in tickets:
             for i, e in enumerate(({"type": "TICKET_CREATED"}, {"type": "READY_CHECK_PASSED", "body_hash": "h0"}, {"type": "BUILD_ENTRY_CHECKED", "result": "pass"}), 1):
-                out = ledger.submit(con, {"ticket": t, "source": "gh", "source_id": "%s-%d" % (t, i), "event": e, "actor": "dume", "role": "Builder", "ts": i})
+                out = ledger.submit(con, {"ticket": t, "source": "gh", "source_id": "%s-%d" % (t, i), "event": e, "actor": "dume", "role": "Builder", "ts": i}, writer="Builder")
                 self.assertEqual(out["status"], "accepted", out)
         for t, b in (builders or {}).items():
             ledger.outbox_put(con, t, "BOARD_SET", {"field": "team", "value": b}, "BOARD_SET:%s:team:%s" % (t, b), 5)
