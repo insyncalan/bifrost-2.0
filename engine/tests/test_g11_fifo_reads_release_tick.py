@@ -1,0 +1,164 @@
+"""Row 2093 (row 2054 group 2 part F2e): release_tick --state (both reads), --send (the read and the append open) and --lock-file refuse a non-regular file
+(a FIFO, a symlink to a FIFO, a symlink to a regular file) instead of blocking in open(). Every run is a subprocess under a 20 second timeout, so a regression fails fast.
+A race test swaps the path to a FIFO inside the Nth os.open of the path (the lstat saw a regular file); the real os.open then runs."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOL = str(Path(__file__).resolve().parents[2] / "tools" / "release_tick.py")
+STATE_NC = "release_tick not_checked (the state file is not readable)\n"
+DRIVER = r'''
+import json, os, runpy, sys, importlib.util
+spec = json.loads(sys.argv[1])
+if spec["nth"]:
+    real, n = os.open, [0]
+    def swap(p, *a, **k):
+        if str(p) == spec["target"]:
+            n[0] += 1
+            if n[0] == spec["nth"]:
+                os.rename(spec["target"], spec["target"] + ".gone")
+                os.mkfifo(spec["target"])
+        return real(p, *a, **k)
+    os.open = swap
+if spec["kind"] == "cli":
+    sys.argv = [spec["tool"]] + spec["argv"]
+    runpy.run_path(spec["tool"], run_name="__main__")
+else:
+    m = importlib.util.spec_from_file_location("tool_under_test", spec["tool"])
+    mod = importlib.util.module_from_spec(m)
+    m.loader.exec_module(mod)
+    try:
+        mod.append_send(spec["target"], [{"k": 1}, {"k": 2}])
+        print("APPENDED")
+    except OSError as e:
+        print("REFUSED %s" % e)
+'''
+
+
+class FifoReadsReleaseTick(unittest.TestCase):
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+        self.d = self._t.name
+
+    def run_tool(self, kind, argv, target, nth=0):
+        spec = {"kind": kind, "tool": TOOL, "argv": argv, "target": target, "nth": nth}
+        try:
+            r = subprocess.run([sys.executable, "-c", DRIVER, json.dumps(spec)], capture_output=True, text=True, timeout=20, cwd=self.d)
+        except subprocess.TimeoutExpired:
+            self.fail("release_tick hung (20 s) on %s" % target)
+        return r.returncode, r.stdout, r.stderr
+
+    def p(self, name, content=None):
+        path = os.path.join(self.d, name)
+        if content is not None:
+            Path(path).write_text(content)
+        return path
+
+    def fifo(self, name):
+        path = os.path.join(self.d, name)
+        os.mkfifo(path)
+        return path
+
+    def link(self, name, target):
+        path = os.path.join(self.d, name)
+        os.symlink(target, path)
+        return path
+
+    # ---- --state (non-kv read, :776) and (kv read, :665)
+    def state_argv(self, st, kv):
+        if kv:
+            c = self.p("cut.json", "{}")
+            return ["--kv", "--cut", c, "--state", st]
+        return ["--db", self.p("db", ""), "--state", st]
+
+    def check_state_refused(self, st, kv, nth=0):
+        rc, out, err = self.run_tool("cli", self.state_argv(st, kv), st, nth)
+        self.assertEqual((rc, out), (2, STATE_NC), err)
+
+    def test_state_fifo_both_reads(self):
+        for kv in (False, True):
+            self.check_state_refused(self.fifo("s%d" % kv), kv)
+
+    def test_state_symlink_to_fifo(self):
+        f = self.fifo("real")
+        for kv in (False, True):
+            self.check_state_refused(self.link("l%d" % kv, f), kv)
+
+    def test_state_symlink_to_regular_refused(self):
+        r = self.p("real.json", '{"done": []}')
+        for kv in (False, True):
+            self.check_state_refused(self.link("l%d" % kv, r), kv)
+
+    def test_state_race_swapped_to_fifo(self):
+        for kv in (False, True):
+            self.check_state_refused(self.p("race%d.json" % kv, '{"done": []}'), kv, nth=1)
+
+    def test_state_valid_file_unchanged(self):
+        st = self.p("ok.json", '{"done": [["T-1", "v1.0.0"]], "moved": []}')
+        rc, out, err = self.run_tool("cli", self.state_argv(st, True), st)
+        self.assertEqual((rc, out), (2, "NOT CHECKED: the --cut file has no tag vN.N.N and is not skipped\n"), err)
+        rc, out, err = self.run_tool("cli", ["--db", self.d + "/none.db", "--state", st], st)
+        self.assertEqual((rc, out), (2, "release_tick not_checked (the ledger file is not there)\n"), err)
+        rc, out, err = self.run_tool("cli", ["--db", self.d + "/none.db", "--state", self.d + "/missing.json"], st)
+        self.assertEqual((rc, out), (2, "release_tick not_checked (the ledger file is not there)\n"), err)
+
+    # ---- --send (append_send: the read, :359, and the append open, :373)
+    def check_send_refused(self, path, nth=0):
+        rc, out, err = self.run_tool("call", [], path, nth)
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(out.startswith("REFUSED ") and out.count("\n") == 1, out)
+
+    def test_send_fifo_and_symlinks_refused(self):
+        f = self.fifo("send.fifo")
+        self.check_send_refused(f)
+        self.check_send_refused(self.link("to-fifo", f))
+        self.assertEqual(Path(self.link("to-reg", self.p("reg.jsonl", "")) ).resolve().read_text(), "")
+        self.check_send_refused(self.d + "/to-reg")
+        self.assertEqual(Path(self.d + "/reg.jsonl").read_text(), "")
+
+    def test_send_race_read_open_swapped(self):
+        self.check_send_refused(self.p("r1.jsonl", '{"k": 1}\n'), nth=1)
+
+    def test_send_race_append_open_swapped(self):
+        self.check_send_refused(self.p("r2.jsonl", '{"k": 1}\n'), nth=2)
+
+    def test_send_valid_file_unchanged(self):
+        path = self.p("ok.jsonl", '{"k": 1}\n{"torn')
+        rc, out, err = self.run_tool("call", [], path)
+        self.assertEqual((rc, out), (0, "APPENDED\n"), err)
+        self.assertEqual(Path(path).read_text(), '{"k": 1}\n{"k": 2}\n')
+        new = self.d + "/new.jsonl"
+        rc, out, err = self.run_tool("call", [], new)
+        self.assertEqual((rc, out, Path(new).read_text()), (0, "APPENDED\n", '{"k": 1}\n{"k": 2}\n'), err)
+
+    # ---- --lock-file (:760)
+    def lock_argv(self, lock):
+        return ["--db", self.d + "/none.db", "--state", self.d + "/st.json", "--lock-file", lock]
+
+    def check_lock_refused(self, lock, name, nth=0):
+        rc, out, err = self.run_tool("cli", self.lock_argv(lock), lock, nth)
+        self.assertEqual((rc, out), (2, "NOT CHECKED: %s is not a regular file\n" % name), err)
+
+    def test_lock_fifo_and_symlinks_refused(self):
+        f = self.fifo("lock.fifo")
+        self.check_lock_refused(f, "lock.fifo")
+        self.check_lock_refused(self.link("lk1", f), "lk1")
+        self.check_lock_refused(self.link("lk2", self.p("reg.lock", "")), "lk2")
+
+    def test_lock_race_swapped_to_fifo(self):
+        self.check_lock_refused(self.p("race.lock", ""), "race.lock", nth=1)
+
+    def test_lock_valid_file_unchanged(self):
+        lock = self.d + "/new.lock"
+        rc, out, err = self.run_tool("cli", self.lock_argv(lock), lock)
+        self.assertEqual((rc, out), (2, "release_tick not_checked (the ledger file is not there)\n"), err)
+        self.assertTrue(os.path.isfile(lock))
+
+
+if __name__ == "__main__":
+    unittest.main()
