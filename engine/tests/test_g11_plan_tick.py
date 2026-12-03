@@ -270,10 +270,10 @@ class Ap5NotChecked(Base):
         self.assertEqual(SUMMARY.match(out[-1]).groups(), ("dry", "2", "2", "0", "1"))
         self.assertEqual(g.calls, [])
         self.assertEqual(self.log_entries()[-1]["rc"], 2)
-        # a failing apply: the good rows are still written, the bad one is not
+        # a failing apply: an unreadable row means NOTHING is written (the ranks of the other rows would collide with its old rank)
         code, out, g, b = self.run_apply(None, {"10": hint(), "20": hint(), "30": hint()}, kv=(k, g, b))
-        self.assertEqual(sorted(self.written(g)), ["10", "30"])
-        self.assertEqual(SUMMARY.match(out[-1]).groups(), ("apply", "2", "2", "2", "1"))
+        self.assertEqual(self.written(g), {})
+        self.assertEqual(SUMMARY.match(out[-1]).groups(), ("apply", "2", "2", "0", "1"))
 
 
     def test_huge_digit_key_is_one_row_not_a_crash(self):
