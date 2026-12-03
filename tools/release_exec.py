@@ -339,7 +339,7 @@ def _run(a, reader, assets, out, ts, writer=None, live=False):
     out("release-exec run requests=%d steps=%d ok=%d fail=%d not_checked=%d held=%d bad=%d mode=%s" % (
         len(tags), steps[0], counts["ok"], counts["fail"], counts["not checked"], counts["held"], len(parsed["bad"]), "apply" if live else "dry"))
     code = 2 if counts["fail"] or counts["not checked"] or parsed["bad"] else 0
-    if not live and code == 0 and steps[0] > 0:      # an empty or step-less send file checked nothing: no record
+    if not live and code == 0 and steps[0] > 0:      # a send file that planned no step checked nothing: no record
         write_dry_record(sd, ts)
     return code
 
