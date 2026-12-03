@@ -64,6 +64,38 @@ Every write goes through `guard.write` of the one opened ledger, once per key. T
 
 The live KV, the tower crontab and timezone, a tower sweep already doing the job, who makes the events file and what feeds it, the row field that holds the stage 0 entry time (`entered` is assumed and nothing writes it), and every gather and verify reader.
 
-## Red marker orders (`--board-outbox FILE`, row NEW-N11c)
 ## Flag messages
 
+Row NEW-N11b. A rung that fails becomes one message per recipient (`engine/bifrost/sweep_flags.py`). The recipients of a rung are the names in its `escalate` list in `engine/rules/sweep.json`; the job rungs (the branch rung) go to the row `owner`; a stage 0 or 1 intake failure goes to the row owner, one message per intake flag a, b or c. The text is the reason, the ticket and `before the next sweep`.
+
+**Dry (the default).** When the report has a fail, the run prints, BEFORE the summary line, one line per message and one count line, and sends nothing:
+
+    sweep flag would send to <to>: <text>
+    sweep flags messages=N sent=0 shadow=True
+
+The summary line `sweep tick visits=...` is unchanged and still the last line. A run with no fail prints neither line.
+
+**Live.** A person types both flags into the crontab line, never printed by `--print-cron`:
+
+    python3 tools/sweep_tick.py --state-dir STATE --events STATE/sweep-events.json --send-outbox FILE --requester ID >> LOGS/sweep-tick.out 2>&1
+
+FILE is any outbox file (its own file by default; whether it is shared with the ready-fix and rework notes is a ruling for a person). ID is the requester that signs the messages: NOT CHECKED which id exists on the tower, no default. Each message is one `notifier.notify` with the sender `ready_fix_tick.wo_sender(ID)`; one message per flag, recipient and Dubai day, and a `once` flag once ever. The line is `sweep flags messages=N sent=N duplicate=N failed=N no_lead=N invalid=N shadow=False`. One flag without the other is `NOT CHECKED: --send-outbox needs --requester` (or the reverse), exit 2; a bad `--requester` is `REFUSED`, exit 1. `--apply` and `--send-outbox` are independent; the send writes nothing to the KV and `ALLOWED` stays empty.
+
+**Kill switch.** `STATE/sweep-tick.off` or `BIFROST_SWEEP_OFF=1` covers the send even without `--apply`: `sweep tick: kill switch set, flags not sent`, no file opened, no sender called, the would-send lines still print.
+
+**The 3 dry runs to read first.** Before a person adds the live flags, read `sweep-tick.out` for 3 dry runs in a row: every `would send to` line has the recipient and text a person expects, none has a recipient that is wrong, and no `NOT CHECKED` line is one the code could have read.
+
+**What NOT CHECKED says.** `NOT CHECKED: --send-outbox <reason>` = the file is a folder, a FIFO, a symlink, a blank path, `:memory:`, a `file:` name, not sqlite, in a folder that is missing or cannot be written, or locked: nothing sent. `ticket T: flag K not sent to <to>` = the sender failed, the note stays pending and the same Dubai day's next run sends it again; Jarvis and Wanda get a `send failed` copy. `flag K has no recipient` = no `to` (a job rung whose row has no owner), never dropped. `<n> sweep notes of an earlier day are still pending` = counted, not resent. Each of these is exit 2.
+
+**Reachability limit.** Only the intake and branch rungs can be read today (the KV rows hold their facts); every other rung has no reader, so it gives NOT CHECKED and no message. The live `wo.py send` on the tower is NOT CHECKED here; the tests use a fake sender.
+
+## Red marker orders (`--board-outbox FILE`, row NEW-N11c)
+
+A person gives the flag by hand; `--print-cron` never carries it. The Build hour 5 rung (`verify` movement, fail event `BUILD_STOPPED`) is the only rung that makes a ticket red; any other failed rung, a pass, a not checked and a log-only rung give no order.
+
+- Without the flag (dry): one line `sweep marker would queue red <ticket>` per order, before the summary line; no file is opened or made. A `clear` needs the file, so a dry run lists red orders only.
+- With the flag, and no kill switch (`STATE/sweep-tick.off` or `BIFROST_SWEEP_OFF=1`, read first, with or without `--apply`): the orders are queued into FILE only (a sqlite file made by `notifier.open_outbox`), then `sweep markers orders=N queued=N shadow=True`. The KV is not written, nothing is sent and the board is not called. With the kill switch the lines say `would queue` and `queued=0`.
+- Order keys: `BOARD_SET:<ticket>:marker:red:<ts of the stage clock>` and `BOARD_SET:<ticket>:marker:clear:<id of the red row>`. The key makes a rerun of the same hour the same row (`queued=0`).
+- The clear rule: a ticket whose newest marker order in FILE is `red` and whose engine stage is no longer 2 (it left Build) gets ONE `clear`. The KV has no event log, so this is read from the stage, not from a passing entry check.
+- A file that is a directory, a FIFO, a symlink, not sqlite, in a folder that does not exist, over 64 MB or locked: `NOT CHECKED: --board-outbox <reason>`, exit 2, nothing queued. A failed queue: `NOT CHECKED: ticket T: marker order not queued (<reason>)`, exit 2, the other orders still queued. A stage clock that is not read: `NOT CHECKED: ticket T: no stage clock for the marker order`.
+- Sending is `tools/board_apply.py --marker-field ID` (see `docs/board-apply-install.md`). NOT CHECKED: the real board field.
