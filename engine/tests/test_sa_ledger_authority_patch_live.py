@@ -17,7 +17,7 @@ import test_sa_ledger_authority as base  # noqa: E402
 
 ROOT = base.ROOT
 FIX = os.path.join(ROOT, "tower-patch", "fixtures", "ledger_guard.live-03-12-3c76e6df.py")
-PATCH = base.PATCH
+PATCH = os.path.join(ROOT, "tower-patch", "ledger_guard_2041_authority.patch")
 SHA = "3c76e6df16300234b5e76b2889cae48486a51cfa949dca1e72aeaf96ba6a106b"
 STAGE_EVENTS = os.path.join(HERE, "..", "bifrost", "stage_events.py")
 
