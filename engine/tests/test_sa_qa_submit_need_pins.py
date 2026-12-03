@@ -109,7 +109,7 @@ class Pins(unittest.TestCase):
         code, out, err = got
         self.assertEqual((code, out), (2, ""))
         self.assertEqual(err.count("\n"), 1, err)
-        self.assertEqual(err, "not checked: no need of the ticket (maximum recursion depth exceeded while decoding a JSON array from a unicode string)\n")
+        self.assertTrue(err.startswith("not checked: no need of the ticket (") and err.endswith(")\n"), err)     # the cause text is CPython's, not pinned
         self.assertNotIn("Traceback", err)
         self.assertNotIn("QA_CHECK_RESULT", self.kinds())
 
@@ -170,6 +170,88 @@ class Pins(unittest.TestCase):
         self.assertEqual((code, err), (0, ""), (out, err))
         self.assertIn("QA_PASSED", out)
         self.assertEqual(calls, [("merge_base", "/r", h), ("numstat", "/r", BASE40, h)])
+
+    # #43: main passes apply=a.apply, not True
+    def test_dry_run_through_main_writes_nothing_and_says_applied_false(self):
+        code, out, err = self.go(apply=False)
+        self.assertEqual((code, err), (0, ""), (out, err))
+        self.assertIs(json.loads(out)["applied"], False)
+        self.assertNotIn("QA_CHECK_RESULT", self.kinds())
+        self.assertNotIn("QA_PASSED", self.kinds())
+
+    def head_order(self):
+        return {"ticket": "T1", "need": dict(NONE), "lines": PASS3}
+
+    def head_refused(self, ticket_head, text, ticket="T1"):
+        for apply in (True, False):
+            with self.subTest(apply=apply), self.assertRaises(ValueError) as cm:
+                o = self.head_order()
+                o["ticket"] = ticket
+                q.run(self.db, o, apply=apply, now=2000, ticket_need=dict(NONE), ticket_head=ticket_head)
+            self.assertEqual(str(cm.exception), text)
+        self.assertNotIn("QA_CHECK_RESULT", self.kinds())
+
+    # #48: the ledger has no head for the ticket: not skipped
+    def test_ledger_without_a_head_refuses_the_ticket_head(self):
+        self.head_refused("a" * 40, "not checked: the ticket facts are for head aaaaaaaa but the ledger's head is None (refused: head differs)", ticket="T9")
+
+    # #46: not only the first 20 characters
+    def test_heads_that_differ_at_index_25_are_refused(self):
+        h = "a" * 25 + "b" * 15
+        self.head_refused(h, "not checked: the ticket facts are for head aaaaaaaa but the ledger's head is aaaaaaaa (refused: head differs)")
+
+    # #47: case counts
+    def test_heads_that_differ_only_in_case_are_refused(self):
+        self.head_refused("A" * 40, "not checked: the ticket facts are for head AAAAAAAA but the ledger's head is aaaaaaaa (refused: head differs)")
+
+    # #55 / #52 / #58 / #59 / #62
+    def test_same_need_key_set_must_be_exact_on_both_sides(self):
+        with self.assertRaises(ValueError) as cm:
+            q.same_need(dict(NONE), dict(NONE, extra=True))
+        self.assertEqual(str(cm.exception), "not checked: the ticket has no recorded need")
+        short = dict(NONE)
+        del short["by_eye"]
+        with self.assertRaises(ValueError) as cm:
+            q.same_need(short, dict(NONE))
+        self.assertEqual(str(cm.exception), "not checked: the order need must name exactly test_honesty, scope, ci, read, by_eye")
+
+    def test_same_need_a_list_of_the_key_names_is_a_value_error_not_a_type_error(self):
+        with self.assertRaises(ValueError) as cm:
+            q.same_need(list(q.NEED_KEYS), dict(NONE))
+        self.assertEqual(str(cm.exception), "not checked: the order need must name exactly test_honesty, scope, ci, read, by_eye")
+        with self.assertRaises(ValueError) as cm:
+            q.same_need(dict(NONE), list(q.NEED_KEYS))
+        self.assertEqual(str(cm.exception), "not checked: the ticket has no recorded need")
+
+    def test_same_need_names_the_first_differing_key_in_order(self):
+        with self.assertRaises(ValueError) as cm:
+            q.same_need(dict(NONE), dict(NONE, test_honesty=False, scope=False))
+        self.assertEqual(str(cm.exception), "not checked: the order says need.test_honesty is True but the ticket needs False (the need comes from the ticket, not the order file)")
+
+    # #79
+    def test_missing_ticket_facts_file_is_one_not_checked_line(self):
+        with self.assertRaises(ValueError) as cm:
+            q.ticket_need_from("/nonexistent/ticket.json", "T1", fake_numstat, fake_merge_base)
+        self.assertTrue(str(cm.exception).startswith("not checked: no need of the ticket ([Errno 2]"), str(cm.exception))
+
+    # #85
+    def test_main_without_db_exits_2(self):
+        op = os.path.join(self.d, "order.json")
+        Path(op).write_text(json.dumps(self.head_order()))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            q.main([op])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn("order and --db are required", err.getvalue())
+
+    # #22: only line 1 of a multi-line cause
+    def test_a_multi_line_cause_shows_only_its_first_line(self):
+        fp = os.path.join(self.d, "t.json")
+        Path(fp).write_text(json.dumps({"ticket": "T1", "row": row(), "facts": facts()}))
+        with mock.patch.object(q.qa_feed, "need_of", side_effect=ValueError("first line\nsecond line")):
+            with self.assertRaises(ValueError) as cm:
+                q.ticket_need_from(fp, "T1", fake_numstat, fake_merge_base)
+        self.assertEqual(str(cm.exception), "not checked: no need of the ticket (first line)")
 
 
 def add(con, ticket, kind, head=None, seq=None):
