@@ -1,4 +1,5 @@
 """Row 2064 part A (goal G11): the cut goes live only after 3 clean dry runs kept as files (engine/bifrost/live_gate.py, tools/cut_run.py). Nothing here runs the real cut, calls GitHub or sends a message: the cut command, the Dum-E reader and the senders are fakes."""
+import datetime
 import json
 import os
 import sys
@@ -16,6 +17,7 @@ import test_g11_cut_run as base  # noqa: E402
 from bifrost import live_gate  # noqa: E402
 
 SLOTS = ("2026-11-30-12", "2026-12-01-00", "2026-12-01-12")
+NOW_S = base.NOW.timestamp()
 REFUSED = "NOT CHECKED: cut live refused, %d of 3 clean dry runs kept"
 
 
@@ -123,7 +125,7 @@ class CutLive(Base):
 
 class Count(Base):
     def n(self):
-        return live_gate.count_clean(self.dry)
+        return live_gate.count_clean(self.dry, NOW_S)
 
     def test_only_three_newest_distinct_slots_all_clean_count(self):
         self.assertEqual(self.n(), 0)                                                         # no folder
@@ -131,6 +133,53 @@ class Count(Base):
         self.assertEqual(self.n(), 3)
         self.put("2026-11-29-12", rec("2026-11-29-12", clean=False))                         # older and not clean: outside the newest 3
         self.assertEqual(self.n(), 3)
+
+    def slot_epoch(self, slot):
+        d = base.NOW.replace(year=int(slot[:4]), month=int(slot[5:7]), day=int(slot[8:10]), hour=int(slot[11:13]), minute=0, second=0, microsecond=0)
+        return d.timestamp()
+
+    def test_a_record_exactly_72_hours_old_counts_and_one_second_more_does_not(self):
+        slots = ("2026-11-29-12", "2026-11-30-00", "2026-11-30-12")
+        self.seed(slots)
+        t = self.slot_epoch(slots[0]) + live_gate.MAX_AGE
+        self.assertEqual(live_gate.MAX_AGE, 72 * 3600)
+        self.assertEqual(live_gate.count_clean(self.dry, t), 3)
+        self.assertEqual(live_gate.count_clean(self.dry, t + 1), 2)                           # the oldest is too old: what is clean before it (newer) counts
+        self.assertEqual(live_gate.count_clean(self.dry, self.slot_epoch(slots[2]) + 72 * 3600 + 1), 0)   # all three too old
+
+    def test_a_too_old_record_in_the_middle_resets_the_count(self):
+        self.put("2026-11-20-00", rec("2026-11-20-00"))
+        self.put("2026-12-01-00", rec("2026-12-01-00"))
+        self.put("2026-12-01-12", rec("2026-12-01-12"))
+        self.assertEqual(self.n(), 2)
+
+    def test_a_future_slot_is_not_clean(self):
+        self.seed(SLOTS[:2])
+        self.put("2026-12-02-12", rec("2026-12-02-12"))                                       # after NOW
+        self.assertEqual(self.n(), 0)
+        self.put("2026-12-02-12", rec("2026-12-02-12"))
+        self.assertEqual(live_gate.count_clean(self.dry, self.slot_epoch("2026-12-02-12")), 3)   # the slot start itself is not the future
+
+    def test_an_unparseable_slot_is_not_clean(self):
+        self.seed(SLOTS[:2])
+        for bad in ("s", "2026-12-02", "2026-12-02-xx", "2026-13-01-00", "2026-12-01-25", "2026-12-01-12-00", " 2026-12-01-12"):
+            self.put("2026-12-02-00", rec(bad))
+            self.assertEqual(self.n(), 0, bad)
+
+    def test_fresh_slots_count_three(self):
+        self.seed(("2026-12-01-00", "2026-12-01-12", "2026-12-02-00"))
+        self.assertEqual(self.n(), 3)
+
+    def test_the_slot_time_is_read_in_the_tool_zone(self):
+        t = datetime.datetime(2026, 12, 1, 12, tzinfo=cut_run.DUBAI).timestamp()
+        self.assertEqual(live_gate.slot_time("2026-12-01-12"), t)
+        self.assertEqual(live_gate.slot_time(cut_run.slot_of(base.NOW)), datetime.datetime(2026, 12, 2, 0, tzinfo=cut_run.DUBAI).timestamp())
+
+    def test_the_gate_uses_the_clock_of_the_run(self):
+        self.seed()
+        self.touch("cut.apply")
+        code, run, _ = self.go(now=base.NOW + datetime.timedelta(days=3))                     # the newest SLOT is now 84 h old: 0 of 3
+        self.assertEqual((code, self.lines), (2, [REFUSED % 0]))
 
     def test_two_clean_count_two(self):
         self.seed(SLOTS[:2])

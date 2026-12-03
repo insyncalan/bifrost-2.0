@@ -2,12 +2,17 @@
 Pure: it reads the record files of one folder and nothing else (no clock, no network, no write).
 
 is_clean(code, state, alert, texts) -> True only for exit 0, state cut or skip, alert "no" and no NOT CHECKED, NO GREEN COMMIT, NOT DONE or REPORT ONLY text.
-count_clean(folder) -> 0..3: the clean records counted from the newest (file names are slots, newest last in sort order); the count stops at the first record that is not clean.
-A record counts as not clean when it is a symlink or not a regular file, is over 64 KB, is not a JSON object, has clean other than true, exit other than 0, or a slot already counted."""
+count_clean(folder, now) -> 0..3: the clean records counted from the newest (file names are slots, newest last in sort order); the count stops at the first record that is not clean. `now` is epoch seconds given by the caller (no clock is read here).
+slot_time(slot) -> epoch seconds of a slot name YYYY-MM-DD-HH read in the slot zone (Dubai, as slot_of of tools/cut_run.py builds it), or None when it does not parse.
+A record counts as not clean when it is a symlink or not a regular file, is over 64 KB, is not a JSON object, has clean other than true, exit other than 0, a slot already counted, a time in the future (after now) or older than MAX_AGE (72 h) before now, or a slot name that does not parse."""
+import datetime
 import json
 import os
+import re
 
 NEED = 3
+MAX_AGE = 72 * 3600      # seconds: 3 cut slots at 2 per day need 1.5 days, 72 h tolerates a missed slot
+SLOT_ZONE = datetime.timezone(datetime.timedelta(hours=4))      # the zone of the slot names of tools/cut_run.py (Dubai)
 MAX_BYTES = 64 * 1024
 BAD = ("NOT CHECKED", "NO GREEN COMMIT", "NOT DONE", "REPORT ONLY")
 
@@ -29,7 +34,24 @@ def _read(path):
     return d if isinstance(d, dict) else None
 
 
-def count_clean(folder):
+_SLOT = re.compile(r"\d{4}-\d{2}-\d{2}-\d{2}")
+
+
+def slot_time(slot):
+    if not isinstance(slot, str) or not _SLOT.fullmatch(slot):
+        return None
+    try:
+        return datetime.datetime(int(slot[:4]), int(slot[5:7]), int(slot[8:10]), int(slot[11:13]), tzinfo=SLOT_ZONE).timestamp()
+    except ValueError:
+        return None
+
+
+def fresh(t, now):
+    """True when t (epoch seconds) is not after now and not older than MAX_AGE before now"""
+    return t is not None and not isinstance(now, bool) and isinstance(now, (int, float)) and 0 <= now - t <= MAX_AGE
+
+
+def count_clean(folder, now):
     try:
         names = sorted((n for n in os.listdir(folder) if n.endswith(".json")), reverse=True)
     except OSError:
@@ -38,7 +60,7 @@ def count_clean(folder):
     for n in names[:NEED]:
         r = _read(os.path.join(folder, n))
         slot = r.get("slot") if r else None
-        if r is None or r.get("clean") is not True or r.get("exit") != 0 or not isinstance(slot, str) or not slot or slot in seen:
+        if r is None or r.get("clean") is not True or r.get("exit") != 0 or not isinstance(slot, str) or not slot or slot in seen or not fresh(slot_time(slot), now):
             break
         seen.append(slot)
     return len(seen)

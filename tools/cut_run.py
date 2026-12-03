@@ -473,7 +473,7 @@ def main(argv=None, run=None, reader=None, alert=None, now=None, out=print, slee
     if a.check_slot:
         return check_slot(a.state, now or datetime.datetime.now(DUBAI), slot_alert, out, a.out)
     if os.path.exists(os.path.join(a.state, "cut.apply")):
-        kept = live_gate.count_clean(os.path.join(a.state, DRY_DIR))
+        kept = live_gate.count_clean(os.path.join(a.state, DRY_DIR), (now or datetime.datetime.now(DUBAI)).timestamp())
         if kept < live_gate.NEED:
             out("NOT CHECKED: cut live refused, %d of 3 clean dry runs kept" % kept)
             return 2
