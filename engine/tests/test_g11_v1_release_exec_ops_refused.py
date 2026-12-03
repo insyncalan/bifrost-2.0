@@ -1,8 +1,7 @@
 """G11 row NEW-N10c: the repo tool tools/release_exec.py stays read-only; publish, edit and git.ref.read are never run from the repo (R8).
 
-The tool at this head is the dry consumer of row NEW-N10a: it has no OPS table and no --apply.
-So these tests pin what exists: no write flag is accepted, and the source holds no publish,
-edit or git.ref.read op. When row NEW-N10b adds an OPS table, its own tests pin that table."""
+The tool has --apply, --requester and --delete-draft (row NEW-N10b), all behind the apply file and a go file.
+These tests pin what must stay absent: no publish, edit or git.ref.read flag or op, and --apply alone does nothing."""
 import importlib.util
 import io
 import os
@@ -40,10 +39,11 @@ class Refused(unittest.TestCase):
             left = sorted(os.listdir(sd))
         return rc, lines, left
 
-    def test_apply_flag_is_not_accepted(self):
-        rc, _, left = self._run(["--apply"])
-        self.assertEqual(rc, 1)
-        self.assertEqual(left, [])
+    def test_apply_without_a_requester_is_not_checked_and_writes_nothing(self):
+        rc, lines, left = self._run(["--apply"])
+        self.assertEqual(rc, 2)
+        self.assertTrue(any(l.startswith("NOT CHECKED: --apply needs --requester") for l in lines))
+        self.assertEqual([n for n in left if not n.endswith(".lock")], [])
 
     def test_publish_edit_and_git_flags_are_not_accepted(self):
         for flag in ("--publish", "--edit", "--git-ref-read", "--create-draft"):
