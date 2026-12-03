@@ -1,3 +1,4 @@
+SUPERSEDED (row 2076): apply bifrost_feed_live_gates_numbering.patch after this file; its stage names / stage lines are replaced there. This file still applies first.
 --- a/bifrost_feed.py	2026-12-01 12:09:53.591264838 +0400
 +++ b/bifrost_feed.py	2026-12-01 12:09:53.594264915 +0400
 @@ -156,6 +156,17 @@
