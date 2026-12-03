@@ -86,7 +86,7 @@ def ev(ticket, frm, to, ts, actor="lead", **kw):
 
 
 def row(stage, **kw):
-    r = {"stage": stage}
+    r = {"stage": stage, "stage_numbering": 2}
     r.update(kw)
     return r
 
@@ -111,8 +111,8 @@ class Base(unittest.TestCase):
 
 class Entries(Base):
     def test_each_stage_gets_one_clock_entry_the_sweep_reads(self):
-        rows = {"10": row(1), "20": row(2), "30": row(3, sub_state="qa"), "40": row(6, sub_state="ready_to_merge"), "50": row(7), "60": row(0), "70": row(8)}
-        events = [ev(10, 0, 1, 1000), ev(20, 1, 2, 2000), ev(30, 2, 3, 3000), ev(40, 5, 6, 4000), ev(50, 6, 7, 5000), ev(60, None, 0, 6000), ev(999, 0, 2, 7000)]
+        rows = {"10": row(1), "20": row(2), "30": row(3, sub_state="qa"), "40": row(4, sub_state="ready_to_merge"), "50": row(5), "60": row(0), "70": row(6)}   # old-numbered 6/7/8 written as the new 4/5/6 (the old numbers are refused)
+        events = [ev(10, 0, 1, 1000), ev(20, 1, 2, 2000), ev(30, 2, 3, 3000), ev(40, 3, 4, 4000), ev(50, 4, 5, 5000), ev(60, None, 0, 6000), ev(999, 0, 2, 7000)]
         rc = self.run_tool(rows, events)
         self.assertEqual(rc, 0, self.lines)
         self.assertEqual(self.written(), [
@@ -128,8 +128,9 @@ class Entries(Base):
         self.assertEqual(self.kv.closed, 1)
 
     def test_a_move_inside_an_engine_stage_does_not_restart_the_clock(self):
-        rows = {"10": row(5), "20": row(3, sub_state="qa")}
-        events = [ev(10, 2, 3, 100), ev(10, 3, 4, 200), ev(10, 4, 5, 300),
+        rows = {"10": row(3, sub_state="qa"), "20": row(3, sub_state="qa")}
+        # ticket 10: moves 3 > 4 > 5 are OLD numbers (all engine stage 3), written before the renumber event; the row is stage 3 on the new numbers
+        events = [ev(10, 2, 3, 100), ev(10, 3, 4, 200), ev(10, 4, 5, 300), ev(10, 5, 3, 400, actor="stage-renumber"),
                   ev(20, 2, 3, 100), ev(20, 3, 2, 200), ev(20, 2, 3, 500)]      # a return to Build and back is a new entry
         self.assertEqual(self.run_tool(rows, events), 0, self.lines)
         self.assertEqual(self.written(), [{"ticket": "10", "event": CLOCKS["3"][0], "ts": 100}, {"ticket": "20", "event": CLOCKS["3"][0], "ts": 500}])

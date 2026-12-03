@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import exit_tick
 
 
 class Refused(Exception):
@@ -20,8 +21,7 @@ class Refused(Exception):
 
 def _read(path):
     try:
-        with open(path) as f:
-            return json.load(f)
+        return exit_tick._load(path)
     except (OSError, ValueError) as e:
         raise Refused(f"{path}: {type(e).__name__}")
 

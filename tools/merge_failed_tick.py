@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import kv_ledger, rework_feed  # noqa: E402
 import feed_events  # noqa: E402
 import rework_tick  # noqa: E402
+import exit_tick  # noqa: E402
 
 NAME = "merge-failed-tick"
 LEAD = "lead"      # stands in for the lead while an event is only checked, so a missing builder is told apart from a bad event
@@ -262,8 +263,7 @@ def main(argv=None, opener=None, out=print, clock=time.time):
     try:
         if not a.events:
             raise KeyError("--events not given")
-        with open(a.events) as f:
-            events = json.load(f)
+        events = exit_tick._load(a.events)
         if not isinstance(events, list):
             raise ValueError("not a list of events")
     except KeyError:

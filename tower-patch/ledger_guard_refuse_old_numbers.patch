@@ -1,0 +1,15 @@
+--- a/ledger_guard.py
++++ b/ledger_guard.py
+@@ -235,6 +235,12 @@
+     if not isinstance(by, str) or not by.strip() or by.strip().lower() in ("unknown", "none", "-"): raise DirectWriteRefused("writer id (by) is required for a ledger write (row %s, cmd %s)" % (key, cmd))
+     key = str(key); rb = raw(b); data = new if isinstance(new, (bytes, bytearray)) else json.dumps(new).encode()
+     nd = new if isinstance(new, dict) else json.loads(data)
++    if key.strip().isdigit() or re.fullmatch(r"[\s+\-]*\d[\d_\s]*", key):   # 3-12 (row 1878 step 6b, AP8; keys int() reads such as 1_0 and +1 added 3-12): every key that reads as a ticket number is an ITEMS row. The key must be plain ASCII digits (' 12', '12\\n', other-script digits are refused), the value a dict WITH `stage`, stage_numbering 2 and a stage 0..6 (the engine stages); the old numbers (7, 8, no marker) are refused. Only keys that do not read as a number (history.*, wrote.*, _keeper_prs ...) are free of this rule
++        if not re.fullmatch(r"[0-9]+", key): raise DirectWriteRefused("key %r is not a plain ticket number (ASCII digits only): the write is refused (row 1878 AP8)" % (key,))
++        if not isinstance(nd, dict) or "stage" not in nd: raise DirectWriteRefused("row %s: the write is refused: an ITEMS row (a digit key) is a dict with a `stage` (row 1878 AP8)" % key)
++        _new2 = type(nd.get("stage_numbering")) is int and nd.get("stage_numbering") == 2 and type(nd.get("stage")) is int and 0 <= nd["stage"] <= 6
++        _back = by == "stage-renumber" and cmd == "stage-renumber-back" and isinstance(old, dict) and type(old.get("stage_numbering")) is int and old["stage_numbering"] == 2 and type(nd.get("stage")) is int and 0 <= nd["stage"] <= 8 and ("stage_numbering" not in nd or (type(nd["stage_numbering"]) is int and nd["stage_numbering"] == 1))   # the ONE sanctioned writer of old-numbered rows: tools/stage_renumber.py --back restores a row it renumbered (old row = the numbering 2 row it wrote; new = the logged old values)
++        if not (_new2 or _back): raise DirectWriteRefused("row %s: the write is refused: stage %r with stage_numbering %r is not the engine numbering (stage_numbering 2, stage 0..6); the old numbers are refused (row 1878 AP8)" % (key, nd.get("stage"), nd.get("stage_numbering")))
+     if isinstance(b, GuardedKV) and key.isdigit() and isinstance(nd.get("stage"), int) and nd.get("stage") >= 1:   # Stage 0 -> anything from 1 up (7/8 only with a closed issue + disposition) needs a posted lead REVIEW APPROVE that matches the current ticket (Bifrost gate, Wanda 22-11; widened 23-11)
+         if old is None:
+             try: old = json.loads((await rb.get(key)).value)

@@ -243,7 +243,7 @@ class Apply(unittest.TestCase):
             self.assertEqual((new["stage"], new.get("sub_state"), new["stage_numbering"]), (to_stage, "ready_to_merge" if to_stage == 4 else None, 2))   # the new numbers, the marker kept
         old = fk.kvl({"1": {k: v for k, v in row().items() if k != "stage_numbering"}})
         put(old)
-        self.assertEqual(old.bucket.row("1")["stage"], 6)                    # no marker: the old number, as every other writer
+        self.assertEqual(old.bucket.row("1")["stage"], 3)                    # no marker: refused (row 1878 step 6b), nothing written, the row stays
 
     def test_a_server_fail_logs_the_run_id_of_the_newest_server_line_of_the_head(self):
         ev = {"type": "QA_FAILED", "ticket": "1", "head_sha": H}

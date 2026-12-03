@@ -1,12 +1,10 @@
 """kv_ledger: the one ledger is the NATS KV bucket ITEMS (Alan 30-11 23:25); this reads it for the tools that read the sqlite ledger and moves a ticket's stage through ledger_guard.write.
 
-KV row (key = plan issue number): stage 0..8 (0 Ticket review, 1 Not started, 2 Building, 3 PR open, 4 In reads, 5 Reads passed, 6 Merge ready, 7 Merged, 8 Released), release, title, owner, pr, hold, src, by, ts and optional fields.
+KV row (key = plan issue number): stage 0..6 = the ENGINE stage (0 Backlog, 1 Ready for Build, 2 Build, 3 QA, 4 Ready to Merge, 5 Merged, 6 Released) and stage_numbering 2, release, title, owner, pr, hold, src, by, ts and optional fields. Row 1878 step 6b (AP8): a row without stage_numbering 2 (the old numbers 0..8) and a stage 7 or 8 are REFUSED by engine_view (NotChecked); tools/stage_renumber.py keeps its own reader of the old rows.
 There is NO event log in the row: what the tools read from events (READY_CHECK_PASSED body and hash, BUILD_ENTRY_CHECKED head, QA_CHECK_RESULT per head) is NOT CHECKED here (NotChecked), never invented.
 
-Stage map by the names (Jarvis 30-11 23:49; rulings R1/R2 of Alan): engine 0 Backlog = KV 0, 1 Ready for Build = KV 1, 2 Build = KV 2, 5 Merged = KV 7, 6 Released = KV 8 (no sub_state).
-Engine 3 QA, 4 Ready to Merge and 4R Rework refine KV stages 3..6 by the OPTIONAL row field sub_state in {"qa", "ready_to_merge", "rework"} (absent = default, never required):
-KV 3/4/5 with sub_state qa or none = engine 3; KV 6 or sub_state ready_to_merge = engine 4; sub_state rework = engine 4R (reads as 4, the stage stays at its KV number). A stage 3..6 row WITHOUT sub_state is read as provisional (inferred from the stage number alone).
-A (stage, sub_state) pair outside these rules is NotChecked. Writing (a row with no marker or 1): engine 3 -> KV 3 + qa, 4 -> KV 6 + ready_to_merge, 4R -> the row's stage if 3..6 + rework, else NotChecked; engine 0,1,2,5,6 -> KV 0,1,2,7,8 with sub_state removed. A row marked stage_numbering 2 is written with the NEW numbers (plan_for_row): 3 + qa, 4 + ready_to_merge, 4R = 4 + rework, the marker kept; a write to 5 Merged or 6 Released (steps 5, 6, merged, released, 7, 8) is refused until the stage 7 gate piece (a row already there is no write).
+Engine 3 QA and 4 Ready to Merge (4R Rework = 4 + sub_state rework) are KV stages 3 and 4, refined by the OPTIONAL row field sub_state in {"qa", "ready_to_merge", "rework"} (absent = default, never required): stage 3 with sub_state qa or none = engine 3; stage 4 with sub_state ready_to_merge or rework (or none) = engine 4. A stage 3 or 4 row WITHOUT sub_state is read as provisional. A (stage, sub_state) pair outside these rules is outside the rules ((None, False)). 5 Merged and 6 Released have no sub_state.
+Writing (plan_for_row, a row marked stage_numbering 2 only): 3 + qa, 4 + ready_to_merge, 4R = 4 + rework, the marker kept; a write to 5 Merged or 6 Released is the guard's merge_gate (a row already there is no write). A row without the marker is NotChecked, nothing written.
 Other optional row fields, read by accessors (a missing field is None here; saying NOT CHECKED is for the caller): ready_hash (hash of the body that passed READY_CHECK), entry_head (head sha of BUILD_ENTRY_CHECKED), qa ({head sha8: [result dicts]}), builder, pr.
 
 The guard is the tower's ledger_guard.py (NOT in this repo): `guard` is that module, passed in. Writes: guard.write(raw_bucket, key, new, by=, cmd=, mode="update", last=rev, old=, reason=, log_path=). With a GuardedKV bucket the guard also runs the tower stage gates (they read tower files and
@@ -22,10 +20,10 @@ MERGE_NAMES = {"merged": 7, "released": 8}
 NOT_WIRED = "NOT CHECKED: live KV not wired in this tool, run by the owner"      # the CLI --kv message of the tools that take a KVLedger from a function parameter only
 SUB_STATES = ("qa", "ready_to_merge", "rework")
 STEP_SUB = {"3": "qa", "4": "ready_to_merge", "4R": "rework"}      # engine steps that live in KV 3..6 as a sub_state
-STAGE_NAMES_KV = {0: "Ticket review", 1: "Not started", 2: "Building", 3: "PR open", 4: "In reads", 5: "Reads passed", 6: "Merge ready", 7: "Merged", 8: "Released"}      # the old board names, read on purpose: the KV ledger still stores the old stage numbers 0..8 (Merged 7, Released 8) while the engine numbers are 5 and 6; this table names the KV numbers; moving the KV numbers is a separate design row, not built
+STAGE_NAMES_KV = {0: "Backlog", 1: "Ready for Build", 2: "Build", 3: "QA", 4: "Ready to Merge", 5: "Merged", 6: "Released"}      # row 1878 step 6b (AP8): the KV stage IS the engine stage 0..6 (stage_numbering 2); the old numbers 7 Merged and 8 Released and the old board names are refused
 
 
-STAGE_NAMES_NUM2 = {0: "Backlog", 1: "Ready for Build", 2: "Build", 3: "QA", 4: "Ready to Merge", 5: "Merged", 6: "Released"}      # the names of the NEW numbering (stage_numbering 2); plan_move writes it for a row marked stage_numbering 2 (row 1878 piece b); a row without the marker is still written with the old numbers
+STAGE_NAMES_NUM2 = STAGE_NAMES_KV      # the same table (kept as a name for the callers written before step 6b)
 NEW_MAX = 6
 OLD_MAX = 8
 
@@ -51,44 +49,32 @@ def kv_stage_of(row):
 
 
 def kv_stage_name(row):
-    """PURE. The name of the row's KV stage under the row's numbering (STAGE_NAMES_KV for the old numbers, STAGE_NAMES_NUM2 for the new); NotChecked for an unknown numbering; the old numbers keep the plain dict lookup (a stage outside it is a KeyError as before)."""
-    n = numbering_of(row)
-    if n is None:
-        raise NotChecked("stage_numbering %r is not 1 or 2" % (row.get("stage_numbering") if isinstance(row, dict) else None))
-    if n == 2:
-        s = kv_stage_of(row)
-        if s is None:
-            raise NotChecked("KV stage %r is not in 0..%d under stage_numbering 2" % (row.get("stage"), NEW_MAX))
-        return STAGE_NAMES_NUM2[s]
-    return STAGE_NAMES_KV[row["stage"]]
+    """PURE. The name of the row's KV stage (STAGE_NAMES_KV, stage 0..6, stage_numbering 2). NotChecked for a row without stage_numbering 2 (the old numbers are refused, row 1878 step 6b) or a stage outside 0..6 (also 7 and 8)."""
+    if numbering_of(row) != 2:
+        raise NotChecked("stage_numbering %r is not 2" % (row.get("stage_numbering") if isinstance(row, dict) and "stage_numbering" in row else None))
+    s = kv_stage_of(row)
+    if s is None or s > NEW_MAX:
+        raise NotChecked("KV stage %r is not in 0..%d under stage_numbering 2" % (row.get("stage"), NEW_MAX))
+    return STAGE_NAMES_KV[s]
 
 
 def engine_view(row):
-    """(engine stage, provisional) of a KV row dict by the rules above (same rules as engine_view in the tower's ledger.py patch), decided by the row's `stage_numbering` (numbering_of):
-    absent or 1 = the OLD numbers as above; 2 = the NEW numbers (0,1,2 same; 3 = QA with sub_state qa, provisional without; 4 = Ready to Merge with ready_to_merge or rework, provisional without; 5 = Merged, 6 = Released, no sub_state);
-    (None, False) for a stage not in the numbering's range, a (stage, sub_state) pair outside the rules, or an unknown numbering (also 7 or 8 under numbering 2)."""
+    """(engine stage, provisional) of a KV row dict, by the row's `stage_numbering` (row 1878 step 6b, AP8): ONLY stage_numbering 2 is read (stage = engine stage 0..6; 0,1,2 = Backlog, Ready for Build, Build; 3 = QA with sub_state qa, provisional without; 4 = Ready to Merge with ready_to_merge or rework, provisional without; 5 = Merged, 6 = Released, no sub_state).
+    NotChecked for a row without stage_numbering 2 (absent, 1, any other value, not a dict) and for a stage that is not an int in 0..6 (7 and 8 are the old numbers: refused). (None, False) for a (stage, sub_state) pair outside the rules."""
     n = numbering_of(row)
-    if n is None:
-        return None, False
+    if n != 2:
+        raise NotChecked("stage_numbering %r is not 2" % (row.get("stage_numbering") if isinstance(row, dict) and "stage_numbering" in row else None))
     s = kv_stage_of(row)
-    sub = row.get("sub_state")
     if s is None:
-        return None, False
+        raise NotChecked("KV stage %r is not in 0..%d under stage_numbering 2" % (row.get("stage"), NEW_MAX))
+    sub = row.get("sub_state")
     if sub is not None and sub not in SUB_STATES:
         return None, False
-    if n == 2:
-        if s in (0, 1, 2, 5, 6):
-            return (s, False) if sub is None else (None, False)
-        if s == 3:
-            return (3, sub is None) if sub in (None, "qa") else (None, False)
-        return (4, sub is None) if sub in (None, "ready_to_merge", "rework") else (None, False)
-    if s in (0, 1, 2, 7, 8):
-        return ({0: 0, 1: 1, 2: 2, 7: 5, 8: 6}[s], False) if sub is None else (None, False)
-    if sub == "qa":
-        return (3, False) if s in (3, 4, 5) else (None, False)
-    if sub in ("ready_to_merge", "rework"):
-        return 4, False
-    return (4 if s == 6 else 3), True
+    if s in (0, 1, 2, 5, 6):
+        return (s, False) if sub is None else (None, False)
+    if s == 3:
+        return (3, sub is None) if sub in (None, "qa") else (None, False)
+    return (4, sub is None) if sub in (None, "ready_to_merge", "rework") else (None, False)
 
 
 class NotChecked(Exception):
@@ -110,14 +96,14 @@ def failed_lines(failed):
 
 
 def row_engine_stage(row, ticket="?"):
-    """PURE. (engine stage, provisional) of one row dict; (None, False) ONLY for no row (not a dict); NotChecked when a row exists with a KV stage that is not an int in 0..8, or a (stage, sub_state) pair outside the rules."""
+    """PURE. (engine stage, provisional) of one row dict; (None, False) ONLY for no row (not a dict); NotChecked when a row exists without stage_numbering 2 (row 1878 step 6b), with a KV stage that is not an int in 0..6, or a (stage, sub_state) pair outside the rules."""
     if not isinstance(row, dict):
         return None, False
     s = row.get("stage")
-    if numbering_of(row) is None:
-        raise NotChecked("ticket %s: stage_numbering %r is not 1 or 2" % (ticket, row.get("stage_numbering")))
-    if kv_stage_of(row) is None:
-        raise NotChecked("ticket %s: KV stage %r is not in 0..%d" % (ticket, s, OLD_MAX if numbering_of(row) == 1 else NEW_MAX))
+    if numbering_of(row) != 2:
+        raise NotChecked("ticket %s: stage_numbering %r is not 2" % (ticket, row.get("stage_numbering")))
+    if kv_stage_of(row) is None or kv_stage_of(row) > NEW_MAX:
+        raise NotChecked("ticket %s: KV stage %r is not in 0..%d" % (ticket, s, NEW_MAX))
     v = engine_view(row)
     if v[0] is None:
         raise NotChecked("ticket %s: KV stage %r with sub_state %r is not in the stage rules" % (ticket, row.get("stage"), row.get("sub_state")))
@@ -164,13 +150,13 @@ NEW_STEPS = {"0": (0, None), "1": (1, None), "2": (2, None), "3": (3, "qa"), "4"
 
 
 def plan_for_row(row, step):
-    """PURE. (KV stage, sub_state or None) the writers write for engine `step` on THIS row, by the row's numbering: numbering 1 (absent or 1) = KVLedger.plan (the OLD numbers, nothing changes for it); numbering 2 = NEW_STEPS (3 qa, 4 ready_to_merge, 4R rework under 4, 5 Merged, 6 Released).
-    4R needs the row at engine stage 3 or 4 (the old rule: at KV 3..6). NotChecked for an unknown numbering or a step outside the map. The ONE function every KV stage write goes through (plan_move)."""
+    """PURE. (KV stage, sub_state or None) the writers write for engine `step` on THIS row, by the row's numbering: numbering 2 = NEW_STEPS (3 qa, 4 ready_to_merge, 4R rework under 4, 5 Merged, 6 Released).
+    4R needs the row at engine stage 3 or 4 (the old rule: at KV 3..6). NotChecked for a row without stage_numbering 2 (row 1878 step 6b) or a step outside the map. The ONE function every KV stage write goes through (plan_move)."""
     n = numbering_of(row)
     if n is None:
         raise NotChecked("stage_numbering %r is not 1 or 2, nothing written" % (row.get("stage_numbering") if isinstance(row, dict) else None))
-    if n == 1:
-        return KVLedger.plan(step, row.get("stage"))
+    if n != 2:
+        raise NotChecked("stage_numbering %r is not 2 (the old numbers are refused, row 1878 step 6b), nothing written" % (row.get("stage_numbering"),))
     k = str(step)
     k = "4R" if k.lower() == "4r" else k.lower()
     if k not in NEW_STEPS:
