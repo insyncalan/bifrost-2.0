@@ -39,6 +39,7 @@ JOBS = {
     "board_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 11"),
     "ready_fix_tick": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
     "auto_stamp_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
+    "rework_tick_run": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
     "release_exec": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 25"),
     "board_read": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
 }
