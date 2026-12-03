@@ -68,7 +68,7 @@ def load_state(path):
 
 def save_state(path, n):
     tmp = path + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
     with os.fdopen(fd, "w") as f:
         json.dump({"clean_dry": n}, f, sort_keys=True)
     os.replace(tmp, path)
