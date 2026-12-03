@@ -174,6 +174,13 @@ class Rework(Base):
         self.assertEqual(self.lines[-1], "sweep_events tickets=6 entries=1 not_checked=5 written=%s" % self.out_path)
 
 
+    def test_a_row_with_both_a_rework_job_and_merge_failed_seen_is_not_checked(self):
+        rows = {"10": row(4, sub_state="rework", rework_job={"id": 1, "opened_at": "2026-12-03T10:00:00+04:00"}, merge_failed_seen={"at": "2026-12-01T10:00:00+04:00"})}
+        self.assertEqual(self.run_tool(rows, [ev(10, 3, 4, 1)]), 2)
+        self.assertEqual(self.written(), [])
+        self.assertIn("NOT CHECKED: ticket 10: the row holds both rework_job and merge_failed_seen, the failure time is not known", self.lines)
+
+
 class Renumber(Base):
     def test_a_renumber_event_is_not_a_clock_and_old_events_use_old_numbers(self):
         rows = {"10": row(4, sub_state="ready_to_merge", stage_numbering=2),      # was KV 6 (engine 4)

@@ -78,6 +78,8 @@ def stage_clock(evs, row):
 def rework_clock(row):
     """PURE. The whole-second time of merge_failed_seen.at of a 4R row; raises NotChecked."""
     seen = row.get("merge_failed_seen")
+    if seen is not None and row.get("rework_job") is not None:
+        raise NotChecked("the row holds both rework_job and merge_failed_seen, the failure time is not known")
     at = seen.get("at") if isinstance(seen, dict) else None
     if at is None:
         raise NotChecked("no merge_failed_seen.at on the row")
