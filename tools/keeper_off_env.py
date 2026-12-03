@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -26,6 +27,51 @@ def real_runner(argv, cwd=None):
 def real_crontab_writer(text):
     p = subprocess.run(["crontab", "-"], input=text, capture_output=True, text=True, timeout=60, check=False)
     return p.returncode
+
+
+MAX_READ = 8 * 1024 * 1024
+
+
+def safe_read_text(path, limit=MAX_READ):
+    """Read one regular file as UTF-8 text: opened O_NONBLOCK|O_NOFOLLOW (a FIFO or a symlink never blocks or is followed), fstat must say regular file, more than `limit` bytes is refused.
+    Raises OSError or ValueError with a one-line reason; never reads a path that is not a regular file."""
+    path = os.path.expanduser(str(path))
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"{path} is not a regular file")
+        if st.st_size > limit:
+            raise ValueError(f"{path} is {st.st_size} bytes, more than {limit} are refused")
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            data = f.read(limit + 1)
+    finally:
+        os.close(fd)
+    if len(data) > limit:
+        raise ValueError(f"{path} is more than {limit} bytes: refused")
+    return data.decode("utf-8")
+
+
+class ObserveFs:
+    """Read-only fs for `keeper_off.py --observe`: reads go through safe_read_text, every write raises."""
+
+    def __init__(self, state_dir):
+        self.root = os.path.realpath(os.path.expanduser(state_dir))
+
+    def exists(self, path):
+        return os.path.exists(os.path.expanduser(path))
+
+    def read(self, path):
+        return safe_read_text(path)
+
+    def _no(self, *a, **kw):
+        raise PermissionError("--observe is read only: no write")
+
+    write_new = replace = append = rename = _no
+
+
+def no_crontab_writer(text):
+    raise PermissionError("--observe is read only: no crontab write")
 
 
 class RecordUnreadable(RuntimeError):

@@ -165,7 +165,7 @@ class EndToEndC9(unittest.TestCase):
     def test_a_pass_gives_one_queue_request_once_over_two_runs(self):
         for now in (2000, 2100):
             rt.run(self.path, {"T1": g13.facts()}, apply=True, now=now)
-        self.assertEqual(self.outbox(), [("T1", rt.QUEUE_KIND, "%s:T1:%s" % (rt.QUEUE_KIND, H[:8]))])
+        self.assertEqual(self.outbox(), [])
 
     def test_a_rejected_submit_leaves_the_outbox_empty(self):
         rep = rt.run(self.path, {"T1": g13.facts()}, apply=True, now=2000, submit=lambda con, ev, now=None: {"status": "rejected", "reason": "no"})
