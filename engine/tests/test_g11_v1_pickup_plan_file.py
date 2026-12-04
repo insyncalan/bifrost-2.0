@@ -19,6 +19,7 @@ import pickup_queue  # noqa: E402
 import pickup_queue_run as pqr  # noqa: E402
 import pickup_tick_run  # noqa: E402
 from bifrost import pickup, pickup_path  # noqa: E402
+from tests import derived_pins as dp  # noqa: E402
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 NOW = datetime.datetime(2026, 12, 3, 12, 0, tzinfo=DUBAI)
@@ -37,7 +38,7 @@ def spit(path, data):
 
 
 def build_rows(lead, n, start=100, **extra):
-    return {str(start + i): dict({"stage": 2, "owner": lead}, **extra) for i in range(n)}
+    return {str(start + i): dict({"stage": 2, "stage_numbering": 2, "owner": lead}, **extra) for i in range(n)}
 
 
 def reader_of(rows, notes=()):
@@ -64,12 +65,12 @@ class Counts(unittest.TestCase):
         rows = {}
         rows.update(build_rows(L1, 4, 100))
         rows.update(build_rows(L2, 2, 200))
-        rows["300"] = {"stage": 1, "owner": L1}      # Ready, not Build
-        rows["301"] = {"stage": 3, "owner": L1, "sub_state": "qa"}      # QA
-        rows["302"] = {"stage": 2, "owner": "Nobody"}      # owner outside BUILD_LEADS
-        rows["303"] = {"stage": 2}      # no owner
-        rows["304"] = {"stage": 2, "builder": L3}      # the other field
-        rows["x5"] = {"stage": 2, "owner": L1}      # key not a ticket number
+        rows["300"] = {"stage": 1, "stage_numbering": 2, "owner": L1}      # Ready, not Build
+        rows["301"] = {"stage": 3, "stage_numbering": 2, "owner": L1, "sub_state": "qa"}      # QA
+        rows["302"] = {"stage": 2, "stage_numbering": 2, "owner": "Nobody"}      # owner outside BUILD_LEADS
+        rows["303"] = {"stage": 2, "stage_numbering": 2}      # no owner
+        rows["304"] = {"stage": 2, "stage_numbering": 2, "builder": L3}      # the other field
+        rows["x5"] = {"stage": 2, "stage_numbering": 2, "owner": L1}      # key not a ticket number
         rows["306"] = "not a dict"
         rows["307"] = {"stage": 9, "owner": L1}      # outside the stage rules
         self.assertEqual(pickup_queue.LEAD_FIELD, "owner")
@@ -100,7 +101,7 @@ class Plan(unittest.TestCase):
 
 class Tool(Base):
     def test_plan_write_writes_one_atomic_file_and_old_output_is_unchanged(self):
-        rows = dict(build_rows(L1, 4), **{"10": {"stage": 1}, "20": {"stage": 1}})
+        rows = dict(build_rows(L1, 4), **{"10": {"stage": 1, "stage_numbering": 2}, "20": {"stage": 1, "stage_numbering": 2}})
         queue = os.path.join(self.dir, "queue.json")
         self.assertEqual(self.run_main(["--write", queue], rows), 0)
         old_out, old_files = list(self.lines), self.files()
@@ -168,7 +169,7 @@ class Tool(Base):
     def test_failed_key_writes_no_plan_and_leaves_the_old_file(self):
         spit(self.plan, b"old plan")
         note = "NOT CHECKED: key 77 could not be read"
-        rows = dict(build_rows(L1, 2), **{"10": {"stage": 1}})
+        rows = dict(build_rows(L1, 2), **{"10": {"stage": 1, "stage_numbering": 2}})
         self.assertEqual(self.run_main(["--plan-write", self.plan], reader=reader_of(rows, [note])), 2)
         self.assertEqual(slurp(self.plan), b"old plan")
         self.assertIn(note, self.lines)
@@ -180,7 +181,7 @@ class Tool(Base):
         self.assertEqual(self.files(), [])
 
     def test_written_plan_is_read_by_pickup_tick_run_and_gives_the_digest_lines(self):
-        rows = dict(build_rows(L1, 4), **{"10": {"stage": 1}})
+        rows = dict(build_rows(L1, 4), **{"10": {"stage": 1, "stage_numbering": 2}})
         self.assertEqual(self.run_main(["--plan-write", self.plan], rows), 0)
         plan = pickup_tick_run.read_plan(self.plan)
         self.assertEqual(pickup.digest_lines(plan), [
@@ -190,7 +191,7 @@ class Tool(Base):
         rows = {}
         for i, lead in enumerate(pickup_path.BUILD_LEADS):
             rows.update(build_rows(lead, 10, 100 + 100 * i))
-        rows["10"] = {"stage": 1}
+        rows["10"] = {"stage": 1, "stage_numbering": 2}
         self.assertEqual(self.run_main(["--plan-write", self.plan], rows), 0)
         plan = pickup_tick_run.read_plan(self.plan)
         self.assertEqual((plan, pickup.digest_lines(plan)), ({"entries": [], "shortfall": []}, []))
@@ -200,11 +201,11 @@ class Hostile(Base):
     def test_odd_owner_values_count_for_nobody_and_a_raising_reader_is_not_checked(self):
         odd = [[L1], {"a": L1}, 7, 1.5, True, None, "x" * (70 * 1024 * 1024), L1 + "\x00", L1 + " ", L1.lower(), b"\xff".decode("latin-1")]
         nest = "[" * 5000 + "]" * 5000
-        rows = {str(100 + i): {"stage": 2, "owner": v} for i, v in enumerate(odd)}
-        rows["500"] = {"stage": 2, "owner": nest}
-        rows["٥"] = {"stage": 2, "owner": L1}      # a non-ASCII digit key
-        rows["1e3"] = {"stage": 2, "owner": L1}
-        rows[7] = {"stage": 2, "owner": L1}
+        rows = {str(100 + i): {"stage": 2, "stage_numbering": 2, "owner": v} for i, v in enumerate(odd)}
+        rows["500"] = {"stage": 2, "stage_numbering": 2, "owner": nest}
+        rows["٥"] = {"stage": 2, "stage_numbering": 2, "owner": L1}      # a non-ASCII digit key
+        rows["1e3"] = {"stage": 2, "stage_numbering": 2, "owner": L1}
+        rows[7] = {"stage": 2, "stage_numbering": 2, "owner": L1}
         self.assertEqual(pickup_queue.lead_counts(rows), {L1: 0, L2: 0, L3: 0})
         self.assertEqual(self.run_main(["--plan-write", self.plan], rows), 2)      # no ready row, plan still written
         self.assertEqual(json.loads(slurp(self.plan))["shortfall"][0][:3], [L1, 0, 10])
@@ -225,7 +226,7 @@ class Hostile(Base):
         # the plan line goes through safe_line (a control character in the path is not printed raw)
         weird = os.path.join(self.dir, "pl\x1bn.json")
         self.lines.clear()
-        self.assertEqual(self.run_main(["--plan-write", weird], {"1": {"stage": 1}}), 0)
+        self.assertEqual(self.run_main(["--plan-write", weird], {"1": {"stage": 1, "stage_numbering": 2}}), 0)
         self.assertFalse(any("\x1b" in ln for ln in self.lines))
 
 
@@ -272,9 +273,7 @@ class Wrapper(unittest.TestCase):
 
 
 class Dry(unittest.TestCase):
-    PINNED = {"engine/bifrost/pickup_path.py": "dcb956f05e4b340c446036a61dc8c60855fb1dcfed0d0833df00f61c11cc70d7",
-              "engine/bifrost/pickup.py": "5259348cebca9cd67622f9e16d052a7d10310fcd2481b11ac718cf4e2443ff83",
-              "tools/pickup_tick_run.py": "a67cde7877fcf103bed777380dd308fa859fe507cc882e2968c12efbdb990a32"}
+    PINNED = {rel: dp.frozen_sha(rel) for rel in ("engine/bifrost/pickup_path.py", "engine/bifrost/pickup.py", "tools/pickup_tick_run.py")}
 
     def test_nothing_is_sent_and_the_three_files_are_unchanged(self):
         code = re.sub(r'""".*?"""', "", slurp(os.path.join(ROOT, "tools", "pickup_queue.py"), "r"), flags=re.S)

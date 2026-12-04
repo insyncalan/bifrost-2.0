@@ -8,10 +8,13 @@ Without --send it only prints each message: no sender call, no outbox file, no f
 REFUSED before anything is sent; the code has no default text); the outbox is the notifier's database file in the state folder, so a repeat of the same line on the same Dubai day is the notifier's duplicate and goes out once.
 --have has no default: without it the lead line is the approved 'not checked' line (the Build count is not read from the KV here). A line whose send failed does not stop the others.
 The sender is the send command of engine/tower/daily_cut.py (python3 ~/wo/pipeline/wo.py send --from wanda --lead jarvis --no-gh TEXT); tests inject their own. It writes nothing to the KV or GitHub and installs no cron line.
+LOCK: --send takes a non-blocking flock on STATE/digest-tick.lock; a held lock is one line, exit 0, the KV is not opened. STOP FILE: with STATE/digest-tick.off --send does nothing, one line, exit 0. A --queue file that is not a json list or a --facts file that is not a json object is one NOT CHECKED line, exit 2, nothing sent.
 Exit: 0 every line was printed or sent; 2 REFUSED, the KV or an input could not be read (nothing sent), or something is NOT CHECKED or a send failed. Not a heartbeat job (no JOBS entry)."""
 import argparse
+import fcntl
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -57,6 +60,25 @@ def load_input(path):
         raise
     except OSError as e:
         raise Refused("NOT CHECKED: %s" % e) from None
+
+
+def lock(state_dir):
+    """The file descriptor of the lock file with a non-blocking flock held, or None when another run holds it (as tools/sweep_tick.lock; a descriptor, so the file is no state writer)."""
+    path = os.path.join(state_dir, "digest-tick.lock")
+    if os.path.lexists(path) and not stat.S_ISREG(os.stat(path).st_mode):      # a FIFO would block the open for ever
+        raise NotADirectoryError("%s is not a regular file" % path)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW, 0o644)      # a path swapped to a FIFO or symlink after the check neither hangs nor is followed
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise NotADirectoryError("%s is not a regular file" % path)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:      # EAGAIN / EWOULDBLOCK: another run holds it
+        os.close(fd)
+        return None
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def entries_of(rows, queue, facts):
@@ -118,19 +140,37 @@ def main(argv=None, opener=None, sender=None, now=None, out=print):
     if a.send and (a.deadline is None or not a.deadline.strip()):
         print("REFUSED: --send needs a non-blank --deadline", file=sys.stderr)
         return 2
-    kvl = con = None
+    if a.send and os.path.lexists(os.path.join(a.state_dir, "digest-tick.off")):      # the stop file: read first, nothing is made, opened or sent
+        print("digest tick: stop file set, nothing sent")
+        return 0
+    kvl = con = lk = None
     try:
-        queue, facts = load_input(a.queue) or [], load_input(a.facts)
+        queue, facts = (load_input(a.queue) if a.queue else []), load_input(a.facts)
     except Refused as e:
         print(e, file=sys.stderr)
         return 2
     except Exception as e:
         print("not checked: %s: %s" % (type(e).__name__, e), file=sys.stderr)
         return 2
+    if not isinstance(queue, list):
+        print("NOT CHECKED: the queue file must hold a json list (nothing sent)", file=sys.stderr)
+        return 2
+    if a.facts and not isinstance(facts, dict):
+        print("NOT CHECKED: the facts file must hold a json object (nothing sent)", file=sys.stderr)
+        return 2
     try:
-        kvl = opener() if opener else kv_ledger.open_live("digest-tick")
         if a.send:
             os.makedirs(a.state_dir, exist_ok=True)
+            try:
+                lk = lock(a.state_dir)
+            except OSError as e:
+                print("NOT CHECKED: %s (nothing done)" % (e if isinstance(e, NotADirectoryError) else "cannot take the lock in %s: %s" % (a.state_dir, type(e).__name__)))
+                return 2
+            if lk is None:
+                print("digest-tick busy: another run holds the lock, nothing done")
+                return 0
+        kvl = opener() if opener else kv_ledger.open_live("digest-tick")
+        if a.send:
             con = notifier.open_outbox(os.path.join(a.state_dir, "notifier.db"))
         code, nc = run(kvl, queue, facts, a.lead, a.have, a.limit, a.deadline, a.send, con, sender or wo_sender, int(now if now is not None else time.time()), out)
     except Exception as e:      # nothing is sent before the one read of the KV has worked
@@ -140,6 +180,8 @@ def main(argv=None, opener=None, sender=None, now=None, out=print):
         for c in (con, kvl):
             if c is not None:
                 c.close()
+        if lk is not None:
+            os.close(lk)
     for line in nc:
         print(line if line.startswith("NOT CHECKED") else "NOT CHECKED: " + line, file=sys.stderr)
     return code

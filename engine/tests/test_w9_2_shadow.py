@@ -76,7 +76,7 @@ class Shadow(unittest.TestCase):
 
     def test_the_engine_side_reads_the_release_from_the_ledger_and_an_unreadable_one_is_not_checked(self):
         con = db.migrate(db.connect())
-        ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": "1", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1})
+        ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": "1", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1}, writer="Builder")
         con.execute("UPDATE ticket_state SET stage = 6 WHERE ticket = 'T1'")
         side = shadow.engine_side(con, {})
         self.assertEqual(shadow.compare_day("d1", side, SIDE)["status"], "not_checked")      # Released, but no release tag in its events
@@ -117,7 +117,7 @@ class Shadow(unittest.TestCase):
 
     def test_the_engine_side_is_read_from_the_ledger_and_the_would_be_write_is_listed(self):
         con = db.migrate(db.connect())
-        ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": "1", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1})
+        ledger.submit(con, {"ticket": "T1", "source": "gh", "source_id": "1", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1}, writer="Builder")
         before = con.execute("SELECT COUNT(*) FROM outbox").fetchone()[0]      # the move itself queued its own board order (P0); the shadow read adds none
         side = shadow.engine_side(con, {"T1": {"status": "2 Build"}})
         self.assertEqual((side["tickets"]["T1"]["stage"], side["events"], side["writes"]), ("0 Backlog", ["gh:1"], [{"ticket": "T1", "field": "status", "value": "0 Backlog"}]))
@@ -127,7 +127,7 @@ class Shadow(unittest.TestCase):
         con = db.migrate(db.connect())
         t0 = 1795809600      # 2026-11-28 00:00 Dubai (UTC+4) = 2026-11-27 20:00 UTC
         for sid, ts in (("before", t0 - 1), ("first", t0), ("last", t0 + 86399), ("next", t0 + 86400)):
-            ledger.submit(con, {"ticket": "T" + sid, "source": "gh", "source_id": sid, "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": ts})
+            ledger.submit(con, {"ticket": "T" + sid, "source": "gh", "source_id": sid, "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": ts}, writer="Builder")
         board = {}
         self.assertEqual(shadow.engine_side(con, board, "2026-11-28")["events"], ["gh:first", "gh:last"])
         self.assertEqual(shadow.engine_side(con, board, "2026-11-27")["events"], ["gh:before"])

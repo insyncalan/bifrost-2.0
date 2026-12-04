@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import kv_ledger, read_record  # noqa: E402
+import exit_tick  # noqa: E402
 
 NAME = "read-record-write"
 
@@ -70,7 +71,7 @@ def main(argv=None):
         print("usage: --reads FILE is required", file=sys.stderr)
         return 2
     try:
-        entries = json.load(open(a.reads))
+        entries = exit_tick._load(a.reads)
         if not isinstance(entries, list):
             raise ValueError("reads must be a list of {ticket, pr, comment, pr_author}")
     except (OSError, ValueError) as e:

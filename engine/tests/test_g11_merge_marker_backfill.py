@@ -19,7 +19,7 @@ import merge_marker_backfill as mb  # noqa: E402
 AT = "2026-12-01T10:00:00Z"
 
 
-def merged(pr=7, at=AT, sha=SHA, stage=7, **k):
+def merged(pr=7, at=AT, sha=SHA, stage=5, **k):
     g = {"pr": pr, "pr_state": "merged", "merged_at": at, "merge_sha": sha}
     return krow(stage=stage, sub=None, gh_state={a: b for a, b in g.items() if b is not None}, **k)
 
@@ -37,7 +37,7 @@ def run(kv, args=()):
 
 class Plan(unittest.TestCase):
     def test_the_dry_list_names_each_missing_marker_and_writes_nothing(self):
-        k = fk.kvl({"1": marked(), "2": merged(), "3": marked(stage=8), "4": merged(stage=8, pr=9, sha="b" * 40, row=4)})
+        k = fk.kvl({"1": marked(), "2": merged(), "3": marked(stage=6), "4": merged(stage=6, pr=9, sha="b" * 40, row=4)})
         k.bucket.d["4"] = (json.dumps(dict(k.bucket.row("4"), pr=9)).encode(), 4)
         plan = me.backfill_plan(k.rows())
         self.assertEqual([m["ticket"] for m in plan["missing"]], ["2", "4"])
@@ -103,7 +103,7 @@ class Apply(unittest.TestCase):
         return plan, me.backfill_apply(k, plan)
 
     def test_apply_writes_only_the_marker(self):
-        k = fk.kvl({"1": merged(), "2": merged(stage=8, at="2026-12-01T14:00:00+04:00"), "3": merged(row=3)})
+        k = fk.kvl({"1": merged(), "2": merged(stage=6, at="2026-12-01T14:00:00+04:00"), "3": merged(row=3)})
         before = {t: k.bucket.row(t) for t in ("1", "2", "3")}
         plan = me.backfill_plan(k.rows())
         k.bucket.d["3"] = (json.dumps(dict(before["3"], title="moved")).encode(), k.bucket.rev + 1)      # changed between read and write
@@ -122,7 +122,7 @@ class Apply(unittest.TestCase):
     def test_an_old_event_after_a_send_back_writes_nothing(self):
         k = fk.kvl({"1": merged(), "2": merged(row=2)})
         self.apply(k)
-        for t, st, sub in (("1", 2, None), ("2", 6, "ready_to_merge")):      # 1: sent back to stage 2; 2: in rework, a queued merge event offered
+        for t, st, sub in (("1", 2, None), ("2", 4, "ready_to_merge")):      # 1: sent back to stage 2; 2: in rework, a queued merge event offered
             r = dict(k.bucket.row(t), stage=st)
             r.pop("sub_state", None)
             if sub:
@@ -138,7 +138,7 @@ class Apply(unittest.TestCase):
         self.assertEqual((k.bucket.rev, len(k.bucket.updates)), (rev, 2))      # the two backfill writes only
 
     def test_a_second_apply_writes_nothing(self):
-        k = fk.kvl({"1": merged(), "2": merged(stage=8, row=2)})
+        k = fk.kvl({"1": merged(), "2": merged(stage=6, row=2)})
         self.assertEqual(self.apply(k)[1]["written"], ["1", "2"])
         rev = k.bucket.rev
         plan, res = self.apply(k)

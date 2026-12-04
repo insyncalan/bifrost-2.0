@@ -23,7 +23,7 @@ class Base(unittest.TestCase):
         self.put(env("3", "BUILD_ENTRY_CHECKED", 1200, result="pass"))
 
     def put(self, e):
-        out = ledger.submit(self.con, e)
+        out = ledger.submit(self.con, e, writer="Builder")
         self.assertEqual(out["status"], "accepted", out)
         return out
 

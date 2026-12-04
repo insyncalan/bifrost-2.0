@@ -25,7 +25,7 @@ def ev(pr=3333, ticket="5", name="PR_OPENED"):
 
 
 def row(**k):
-    return dict(dict(row=5, stage=4, title="t", owner="o"), **k)
+    return dict(dict(row=5, stage=4, stage_numbering=2, title="t", owner="o"), **k)
 
 
 class PrSet(unittest.TestCase):

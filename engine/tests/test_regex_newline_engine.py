@@ -43,6 +43,35 @@ class Sites(unittest.TestCase):
         self.assertEqual(res[1] if res[0] is None else None, None)
         self.assertIsNotNone(res[0])
 
+    def test_kv_intake_evidence_url_refuses_trailing_newline(self):
+        res = kv_intake.check_event(_ev("https://github.com/insyncalan/plan/issues/42\n"), PLAN)
+        self.assertEqual(res[0], None)
+        self.assertEqual(res[1], "the evidence is not the plan issue 42 of insyncalan/plan")
+
+    def test_notifier_sha_tail_not_stripped_before_trailing_newline(self):
+        body = "READY FIX FAILED: ticket 7 fails. Failing codes: HOLD_TEXT."
+        tail = " Original body kept (sha 01234567)."
+        self.assertNotEqual(self._key(body + tail + "\n"), self._key(body + ".\n"))
+        self.assertNotEqual(self._key(body + tail + "\n"), self._key(body + tail.replace("0123", "89ab") + "\n"))
+        self.assertEqual(self._key(body + tail), self._key(body + "."))      # the tail that ends the text: unchanged
+
+    def test_notifier_sha_tail_still_stripped_at_the_end(self):
+        body = "READY FIX FAILED: ticket 9 fails. Failing codes: RISK_X."
+        self.assertEqual(self._key(body + " Original body kept (sha 89abcdef)."), self._key(body + "."))
+        self.assertEqual(self._key(body + " Original body kept (sha 01234567)."), self._key(body + " Original body kept (sha 89abcdef)."))
+
+    def _key(self, text):
+        import tempfile
+        from bifrost import notifier
+        keys = []
+        with tempfile.TemporaryDirectory() as d:
+            con = notifier.open_outbox(os.path.join(d, "n.db"))
+            try:
+                notifier.escalate_ready_fix(con, 7, text, 1_800_000_000, lambda to, t, key: keys.append(key))
+            finally:
+                con.close()
+        return keys[0]
+
 
 if __name__ == "__main__":
     unittest.main()

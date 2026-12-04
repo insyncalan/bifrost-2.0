@@ -1,6 +1,6 @@
 """kv_intake (row 1918): the KV row of a NEW plan-repo ticket, from the Collector's TICKET_CREATED event (GitHub evidence), stage 0 Backlog, created ONLY through guard.write(mode="create").
 Pure plan + one guarded create; the readers (events.list, issue.get) and the bucket are injected. No sqlite, no second store, no GitHub write.
-The row: {stage: 0, title, src, by, ts}. NOT set by this tool, ever: owner (NOT CHECKED, the lead sets it), stage_numbering (ruling Q8), release, pr, hold, ready_hash.
+The row: {stage: 0, stage_numbering: 2, title, src, by, ts} (row 1878 step 6b: the new row is written with the NEW numbering, the old numbers are refused). NOT set by this tool, ever: owner (NOT CHECKED, the lead sets it), release, pr, hold, ready_hash.
 The key is the plan issue number as text. A key that is already there (any stage, any value) is never written: it is counted as exists. A read or a write that fails is NOT CHECKED for that ticket, never a traceback, never 'nothing new'.
 NOT CHECKED here: the real issue.get reply (the title is read from _data[N].title or rows[].title, the shapes the other issue.get readers use), the live bucket, the real events.list reply."""
 import re
@@ -81,9 +81,9 @@ def clean_title(text):
     return t[:STORED_TITLE].strip()
 
 def new_row(ev, title):
-    """PURE. The stage 0 row of a new ticket: stage, title, src (the evidence link, else the event id), by, ts (the event time). Nothing else."""
+    """PURE. The stage 0 row of a new ticket: stage, stage_numbering 2, title, src (the evidence link, else the event id), by, ts (the event time). Nothing else."""
     src = ev.get("evidence") if isinstance(ev.get("evidence"), str) else ev.get("event_id")
-    return {"stage": 0, "title": title, "src": src if isinstance(src, str) else "github:issue:%s:opened" % ev.get("ticket"), "by": BY, "ts": ev["time"]}
+    return {"stage": 0, "stage_numbering": 2, "title": title, "src": src if isinstance(src, str) else "github:issue:%s:opened" % ev.get("ticket"), "by": BY, "ts": ev["time"]}
 
 def intake_event(work, unread, ev, out, plan_repo=PLAN_REPO):
     """PURE. One TICKET_CREATED event over `work` ({ticket: row}); updates out = {creates: [(ticket, ev)], exists: [ticket], not_checked: [text], seen_new: set}. Never raises."""
@@ -100,7 +100,7 @@ def intake_event(work, unread, ev, out, plan_repo=PLAN_REPO):
         if t not in out["exists"] and t not in out["seen_new"]:
             out["exists"].append(t)
         return
-    work[t] = {"stage": 0}      # a second event of the same ticket in this run is not created again
+    work[t] = {"stage": 0, "stage_numbering": 2}      # a second event of the same ticket in this run is not created again
     out["seen_new"].add(t)
     out["creates"].append((t, ev))
 

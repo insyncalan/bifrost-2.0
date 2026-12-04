@@ -29,7 +29,7 @@ def ledger_with(upto=2, ticket="T1"):
 def released(con, ticket, tag):
     for n in range(6):
         move(con, ticket, n)
-    ledger.submit(con, env(ticket, 6, "RELEASE_CHECK_PASSED", evidence=tag))
+    ledger.submit(con, env(ticket, 6, "RELEASE_CHECK_PASSED", evidence=tag), writer="Builder")
 
 
 def put(con, ticket, kind, key, ts, status="pending", payload=None):

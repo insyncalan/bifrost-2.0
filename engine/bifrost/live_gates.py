@@ -33,7 +33,10 @@ def open_stage(row):
         s = row.get("stage")
         return s if s in STAGES and not isinstance(s, bool) else None
     if n == 2:
-        e = kv_ledger.engine_view(row)[0]
+        try:
+            e = kv_ledger.engine_view(row)[0]
+        except kv_ledger.NotChecked:      # row 1878 step 6b: a stage 7 or 8 is refused by engine_view: not an open PR
+            return None
         return e if e in OPEN_ENGINE_STAGES else None
     return None
 

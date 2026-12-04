@@ -39,8 +39,8 @@ class AssessmentOptional(unittest.TestCase):
         a = d.decide(stored("0"), ready.ready_passed_event(body("pass_five_ui.md")))
         self.assertTrue(a["ok"], a)
         self.assertEqual(a["state"]["state"], "1")
-        ledger.submit(self.con, env("c", {"type": "TICKET_CREATED", "body_hash": "a" * 64}, 1), 1)
-        o = ledger.submit(self.con, env("r", ready.ready_passed_event(body("pass_five_ui.md")), 2), 2)
+        ledger.submit(self.con, env("c", {"type": "TICKET_CREATED", "body_hash": "a" * 64}, 1), 1, writer="Builder")
+        o = ledger.submit(self.con, env("r", ready.ready_passed_event(body("pass_five_ui.md")), 2), 2, writer="Builder")
         self.assertEqual(o["status"], "accepted")
 
     def test_no_transition_row_waits_for_an_assessment(self):

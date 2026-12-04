@@ -14,10 +14,11 @@ lint.json = {"<ticket>": {"pass": true|false, "codes": ["L8"], "stamp": "current
 Exit 0 = ok, 1 = a move was refused by the engine (nothing written), or a ticket was 'not checked: no body, no hash' (listed in not_checked; the other tickets are still moved), 2 = bad input or nothing written."""
 import argparse
 import json
+import os
 import sqlite3
 import sys
 
-from . import db, kv_ledger, ledger, ready
+from . import regfile, db, kv_ledger, ledger, ready
 
 PLAN_REPO = "insyncalan/clark-plan"      # the same filter as tools/shadow_daily.py: only an Issue of the plan repo is a ticket
 
@@ -218,10 +219,16 @@ def run_kv(kvl, items, prs=None, bodies=None, skip=(), lint=None, apply=False, o
 
 
 def _copy(path):
-    src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    mem = db.connect()
-    src.backup(mem)
-    src.close()
+    fd = regfile.open_fd(path)      # opened once, no size cap: a FIFO, a symlink, a folder is refused; sqlite reads THIS file, not the path again
+    try:
+        src = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
+        try:
+            mem = db.connect()
+            src.backup(mem)
+        finally:
+            src.close()
+    finally:
+        os.close(fd)
     return mem
 
 
@@ -245,10 +252,10 @@ def main(argv=None):
         if kvl is None:
             return 2
         try:
-            items = load_items(json.load(open(n.items)))
-            prs = json.load(open(n.prs)) if n.prs else {}
-            bodies = json.load(open(n.bodies)) if n.bodies else {}
-            lint = json.load(open(n.lint)) if n.lint else {}
+            items = load_items(json.loads(regfile.read_regular_text(n.items)))
+            prs = json.loads(regfile.read_regular_text(n.prs)) if n.prs else {}
+            bodies = json.loads(regfile.read_regular_text(n.bodies)) if n.bodies else {}
+            lint = json.loads(regfile.read_regular_text(n.lint)) if n.lint else {}
             code, out = run_kv(kvl, items, prs, bodies, {x.strip() for x in n.skip.split(",") if x.strip()}, lint, apply=n.apply)
         except (OSError, ValueError) as e:
             print(json.dumps({"applied": False, "problems": [f"input: {type(e).__name__}: {e}"]}))
@@ -260,10 +267,10 @@ def main(argv=None):
     if not (n.db and n.ts is not None):
         a.error("--db and --ts are required without --kv")
     try:
-        items = load_items(json.load(open(n.items)))
-        prs = json.load(open(n.prs)) if n.prs else {}
-        bodies = json.load(open(n.bodies)) if n.bodies else {}
-        lint = json.load(open(n.lint)) if n.lint else {}
+        items = load_items(json.loads(regfile.read_regular_text(n.items)))
+        prs = json.loads(regfile.read_regular_text(n.prs)) if n.prs else {}
+        bodies = json.loads(regfile.read_regular_text(n.bodies)) if n.bodies else {}
+        lint = json.loads(regfile.read_regular_text(n.lint)) if n.lint else {}
         look = _copy(n.db)
         moves, kept, refused = plan(look, items, prs, bodies, {x.strip() for x in n.skip.split(",") if x.strip()}, lint)
         dry = run(look, moves, n.ts, bodies)

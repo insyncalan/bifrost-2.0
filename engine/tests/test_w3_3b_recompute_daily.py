@@ -31,8 +31,8 @@ class Job(unittest.TestCase):
         self.db = os.path.join(self.d.name, "l.db")
         con = db.migrate(db.connect(self.db))
         for t in ("T1", "T2", "T3", "T4", "T5", "T6", "T7"):
-            ledger.submit(con, env(t, t + "a", "TICKET_CREATED"))
-            ledger.submit(con, env(t, t + "b", "READY_CHECK_PASSED", 1100))
+            ledger.submit(con, env(t, t + "a", "TICKET_CREATED"), writer="Builder")
+            ledger.submit(con, env(t, t + "b", "READY_CHECK_PASSED", 1100), writer="Builder")
         con.commit()
         con.close()
 

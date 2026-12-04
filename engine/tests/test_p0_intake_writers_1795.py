@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bifrost import feed  # noqa: E402
+from tests import derived_pins as dp  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -130,7 +131,7 @@ class Writers(unittest.TestCase):
     def test_the_types_waiting_for_a_writer_row_have_no_file_that_builds_them(self):
         # kept under this name (row 1958 built the writer, so no type waits any more): no type is left without a file, and the two former waiters now name theirs
         self.assertFalse(hasattr(feed, "WRITER_ROW"))
-        self.assertEqual(len(feed.ENGINE_WRITERS), 14)                       # 12 built before + the 2 of row 1958
+        self.assertEqual(len(feed.ENGINE_WRITERS), dp.engine_writer_count())
         self.assertEqual(sorted(n for n, w in feed.WRITER.items() if w == "human" and n in feed.ENGINE_WRITERS), [])          # a human-only type names no writer file
         self.assertEqual(sorted(set(feed.LIST) - set(feed.WRITER)), [])          # every type of the list says who writes it
         for etype in ("BUILD_ROUND_LIMIT_HIT", "QA_TIMEOUT"):
@@ -164,7 +165,7 @@ class Writers(unittest.TestCase):
         self.assertEqual(getattr(feed, "ENGINE_WRITERS", {}).get("BRANCH_CREATED"), "tools/pickup_path.py")
 
     def test_the_types_with_no_writer_are_human_only(self):
-        for etype in ("READY_CHECK_FAILED", "MERGE_DONE_CHECK_FAILED"):
+        for etype in ("READY_CHECK_FAILED",):
             self.assertEqual(feed.WRITER.get(etype), "human", etype)
 
     def test_a_human_only_type_has_no_file_that_builds_it(self):
