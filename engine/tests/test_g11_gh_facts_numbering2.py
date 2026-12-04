@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import gh_facts_collect as c  # noqa: E402
 
 PR = 7
+NO_NUM2 = "PR 7: NOT CHECKED: ticket 1881: stage_numbering None is not 2"   # KV is all numbering 2 (Jarvis ruling for Alan, row 2104)
 
 
 def one(row):
@@ -30,13 +31,13 @@ class Num2(unittest.TestCase):
                 self.assertEqual(one({"stage": stage, "stage_numbering": 2, "sub_state": sub}), ("1881", None))
 
     def test_old_numbering_rows_are_unchanged(self):
-        # the old numbers: KV 2..6 are engine 2..4 (a match), KV 0, 1, 7, 8 are engine 0, 1, 5, 6 (the existing refusal line)
+        # a row without stage_numbering 2 is refused whatever its stage: KV is all numbering 2 now
         for stage, sub in ((2, None), (3, "qa"), (4, "ready_to_merge"), (4, "rework"), (5, None), (6, None)):
             with self.subTest(stage=stage, sub=sub):
-                self.assertEqual(one({"stage": stage, "sub_state": sub}), ("1881", None))
+                self.assertEqual(one({"stage": stage, "sub_state": sub}), (None, NO_NUM2))
         for stage in (0, 1, 7, 8):
             with self.subTest(stage=stage):
-                self.assertEqual(one({"stage": stage}), (None, "PR 7: NOT CHECKED: KV row 1881 is at KV stage %d, not 2 to 6" % stage))
+                self.assertEqual(one({"stage": stage}), (None, NO_NUM2))
 
 
 if __name__ == "__main__":
