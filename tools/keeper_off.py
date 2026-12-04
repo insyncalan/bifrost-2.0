@@ -92,6 +92,9 @@ def _b(env, c):
 
 def _c(env, c):
     cron, cmd, miss = env.crontab(), "crontab -l (tower), feed lines and last feed log line", []
+    live = _live(cron, "bifrost_feed.py")      # row 1825 part 2: the run-feed lines are retired; a live bifrost_feed.py line is the feed, as in observe C (feed log not read)
+    if live:
+        return _r("ok", f"{live[0].strip()}; feed log not read", "crontab -l (tower), bifrost_feed.py line")
     for repo, sh in FEEDS:
         if not _live(cron, sh + " ") and not _live(cron, sh + ">"):
             miss.append(f"{sh} ({repo})")
