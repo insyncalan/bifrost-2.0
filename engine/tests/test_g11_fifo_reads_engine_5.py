@@ -3,6 +3,7 @@
 the cred file (stage_events_store.connect and `ensure`). Each call runs as a subprocess under a 5 s timeout. Fakes only; no git, no sleep."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -137,6 +138,20 @@ class CredFile(Base):
         env = dict(os.environ, HOME=self.d)
         r = run(ENSURE, env=env)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "NOT CHECKED: stage stream not checked: OSError\n", ""))
+
+
+class PureModule(unittest.TestCase):
+    """The tower copies stage_events.py ALONE next to ledger_guard.py (tower-patch/test_ledger_guard_stage_events.py does the same): it must import without regfile."""
+    def test_stage_events_imports_standalone_without_regfile(self):
+        d = tempfile.mkdtemp()
+        with open(os.path.join(ENGINE, "bifrost", "stage_events.py"), "rb") as src, open(os.path.join(d, "stage_events.py"), "wb") as dst:
+            dst.write(src.read())
+        try:
+            r = subprocess.run([sys.executable, "-c", "import sys\nsys.path.insert(0, %r)\nimport stage_events\nprint(stage_events.cut_time(%r)[0] is None)" % (d, d)],
+                               cwd=d, capture_output=True, text=True, timeout=5)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        self.assertEqual((r.returncode, r.stdout.strip(), r.stderr.strip()), (0, "True", ""))
 
 
 if __name__ == "__main__":
