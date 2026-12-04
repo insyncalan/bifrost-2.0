@@ -330,7 +330,7 @@ def main(argv=None):
     bodies = None
     if a.bodies:
         try:
-            bodies = json.loads(regfile.read_regular_text(a.bodies))
+            bodies = regfile.read_json(a.bodies)
             if not isinstance(bodies, dict):
                 raise ValueError("the bodies file is not a JSON object {ticket: body}")
         except (OSError, ValueError) as e:

@@ -8,10 +8,12 @@ API (stable; the other engine modules import it):
                                          (no size check here: a ledger db may be big; read_regular_text refuses a file over MAX_INPUT (8 MB, the exit_tick cap) with ValueError('file too big (over 8388608 bytes)')).
                                          A missing path raises the OSError that os.open raises (FileNotFoundError).
   open_fd(path)                       -> fd of the regular file opened once, no size cap (for a sqlite file: connect to file:/dev/fd/<fd>?mode=ro, then close it).
+  read_json(path)                     -> the parsed JSON of read_regular_text(path); a nest too deep for the parser (RecursionError) raises json.JSONDecodeError (a ValueError), like any bad JSON.
   read_regular_text(path, limit=None) -> str; the file's utf-8 text read from the fd opened once; limit = max characters or None. Same errors; bad utf-8 raises UnicodeDecodeError (a ValueError).
 The fd is closed on every path.
 """
 import errno
+import json
 import os
 import stat
 
@@ -59,3 +61,11 @@ def read_regular_text(path, limit=None):
         raise ValueError("file too big (over %d bytes)" % MAX_INPUT)
     text = data.decode("utf-8")
     return text if limit is None else text[:limit]
+
+
+def read_json(path):
+    text = read_regular_text(path)
+    try:
+        return json.loads(text)
+    except RecursionError:      # a list nested 100000 deep: the same bad-JSON error every caller already handles
+        raise json.JSONDecodeError("Expecting value", "", 0) from None
