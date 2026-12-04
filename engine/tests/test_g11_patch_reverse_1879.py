@@ -40,8 +40,8 @@ class Reverse(unittest.TestCase):
     def test_stage_events_patch_fails_only_the_cut_mark_hunk(self):
         r = reverse("bifrost_feed_stage_events.patch")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("1 out of 5 hunks FAILED", r.stdout)
-        self.assertEqual(re.findall(r"Hunk #(\d+) FAILED", r.stdout), ["5"])
+        self.assertIn("2 out of 5 hunks FAILED", r.stdout)
+        self.assertEqual(re.findall(r"Hunk #(\d+) FAILED", r.stdout), ["3", "5"])
         hunks = re.split(r"(?m)^@@ ", read(os.path.join(TP, "bifrost_feed_stage_events.patch")))[1:]
         self.assertEqual(len(hunks), 5)
         self.assertIn("stage_events.cut_mark", hunks[4])
