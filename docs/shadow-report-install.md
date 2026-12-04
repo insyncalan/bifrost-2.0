@@ -1,6 +1,6 @@
 # Shadow report (row 1994, N16a; every live job: row 2030)
 
-`tools/shadow_report.py` is a read-only report. For each of the 14 live jobs (the 9 ticks and board_read, build_results, sweep_events, event_writers_tick, release_exec) it prints how many runs its log shows, how many clean runs in a row, the NOT CHECKED count, the last run time and the last heartbeat, and says `ready for the owner switch: yes` or `no`. It is evidence, not the owner's go: it turns nothing on, writes nothing (except the evidence file below, only when asked), and calls nothing (no network, no KV, no Dum-E, no subprocess, no crontab).
+`tools/shadow_report.py` is a read-only report. For each of the 22 live jobs (the 9 ticks and board_read, build_results, sweep_events, event_writers_tick, release_exec, and the 8 of row 2066: merge_tick_run, pickup_queue_run, qa_tick, read_tick, reentry_tick, rework_notify_run, board_tick, drift_hourly) it prints how many runs its log shows, how many clean runs in a row, the NOT CHECKED count, the last run time and the last heartbeat, and says `ready for the owner switch: yes` or `no`. It is evidence, not the owner's go: it turns nothing on, writes nothing (except the evidence file below, only when asked), and calls nothing (no network, no KV, no Dum-E, no subprocess, no crontab).
 
 ## The command
 
@@ -17,7 +17,7 @@ There is no cron line: a person runs it before an owner switch, reads it, and de
 
 A run is the lines of the log up to and including a run line of the tick. A run is clean by the tick's rule below AND its block has no line that starts `NOT CHECKED`, `REFUSED` or `Traceback`. `clean_in_a_row` counts the newest clean runs back to the first run that is not clean. A `busy` line (lock held) is no run and breaks nothing; a `stopped` line is a run that is not clean. `yes` needs `clean_in_a_row` of 3 or more, a last run that is a shadow run, and a log that was read. A log that is missing, unreadable or empty is `no` with `runs=0`; a log that cannot be read adds ONE line `NOT CHECKED: <tick>: <reason>`. A last run in a live mode is `no; already live: the last run is not a shadow run`.
 
-## The 14 profiles
+## The 22 profiles
 
 Run line fields are read as `key=value`; `live` means the last run is not a shadow run.
 
@@ -37,9 +37,20 @@ Run line fields are read as `key=value`; `live` means the last run is not a shad
 - `event-writers-tick`: log `event-writers-tick.out`, line `event_writers_tick live=<0|1> round_limit=<n> qa_timeout=<n> not_written=<n>`; clean = `live=0` and `not_written=0`; live = `live=1`; switch `--apply` typed in the crontab; beat `event_writers_tick`. NOT CHECKED: the exit code.
 - `release-exec`: log `release-exec.out`, line `release-exec run requests=<n> steps=<n> ok=<n> fail=<n> not_checked=<n> held=<n> bad=<n> mode=<dry|apply>`; clean = `mode=dry`, `fail=0`, `not_checked=0`, `bad=0`; live = `mode=apply`; the lines `release-exec: no send file, nothing to do` and `release-exec busy` are no run; switch file `release-exec.apply` is in the tool's own state folder and is NOT read here (`typed in crontab: not read`); beat `release_exec`. NOT CHECKED: the exit code, and a run with no send file prints no summary line, so it is not a run.
 
+Row 2066 added eight more profiles; each has a wrapper that prints one run line, and the switch is typed in the crontab (`typed in crontab: not read`) for all eight. A profile function may find the line is another job's: that line is no run.
+
+- `merge-tick`: log `merge-tick.out`, line `merge-tick-run <ts> poll=<s> events=<n> written=<n> sweep_orders=<n> sent=<n> exit=<code>`; clean = `exit=0`; live is never read from the line (no mode field); beat `merge_tick_run`.
+- `pickup-queue`: log `pickup-queue.out`, line `pickup-queue-run <ts> exit=<code> mode=<dry|write>`; clean = `exit=0` and `mode=dry`; live = `mode=write`; beat `pickup_queue_run`.
+- `qa-tick`: log `qa-tick.out`, line `qa-tick-run <ts> job=qa_tick mode=<dry|apply> exit=<code> lines=<n>`; clean = `mode=dry` and `exit=0`; live = `mode=apply`; a line with another `job=` is no run; beat `qa_tick`.
+- `read-tick`: log `read-tick.out`, same `qa-tick-run` line with `job=read_tick`; clean = `mode=dry` and `exit=0`; live = `mode=apply`; beat `read_tick`.
+- `reentry-tick`: log `reentry-tick.out`, same `qa-tick-run` line with `job=reentry_tick`; clean = `mode=dry` and `exit=0`; live = `mode=apply`; beat `reentry_tick`.
+- `rework-notify`: log `rework-notify.out`, line `rework-notify-run <ts> mode=<dry|apply> would=<n> not_checked=<n> exit=<code>`; clean = `mode=dry`, `exit=0`, `not_checked=0`; live = `mode=apply`; beat `rework_notify_run`.
+- `board-tick`: log `board-tick.out`, line `board-tick <ts> orders=<n> sent=<n> same=<n> ahead=<n> not_checked=<n> deferred=<n> exit=<code>`; clean = `exit=0`, `not_checked=0`, `sent=0`; live = `sent` above 0; beat `board_tick`.
+- `drift-hourly`: log `drift-hourly.out`, line `drift_hourly <ts> board=<b> diffs=<n> stale=<n> alerts=<n> not_checked=<n>` (or `drift_hourly <ts> not_checked (<reason>)`, never clean); clean = `not_checked=0`; live is never read from the line; beat `drift_hourly`.
+
 The five new profiles read the whole run line from its start (the line has no time stamp), so `last_run=none` for them and the release-tick rule of 3 different hours does not apply.
 
-Only the four switch FILES (`queue-tick.send`, `merge-failed.apply`, `release-tick.apply`, `cut.apply`) are read, with `lstat`: `on` = a regular file exists, `off` = it does not. The other ten show `typed in crontab: not read`; the last run mode is then the only sign that one is already on.
+Only the four switch FILES (`queue-tick.send`, `merge-failed.apply`, `release-tick.apply`, `cut.apply`) are read, with `lstat`: `on` = a regular file exists, `off` = it does not. The other eighteen show `typed in crontab: not read`; the last run mode is then the only sign that one is already on.
 
 ## The beat
 
@@ -59,4 +70,4 @@ Each log and the beat file is checked with `lstat`, opened with `O_NONBLOCK|O_NO
 
 ## What stays off
 
-Evidence, not the go: the owner switch stays off. This report makes no switch file, no crontab line, no `--apply` anywhere, and changes none of the 14 jobs. The owner decides each switch in its own row, with this report as evidence and not as the go. NOT CHECKED: the tower logs, the tower crontab and the real heartbeat file; a first run on the tower must be read by eye.
+Evidence, not the go: the owner switch stays off. This report makes no switch file, no crontab line, no `--apply` anywhere, and changes none of the 22 jobs. The owner decides each switch in its own row, with this report as evidence and not as the go. NOT CHECKED: the tower logs, the tower crontab and the real heartbeat file; a first run on the tower must be read by eye.
