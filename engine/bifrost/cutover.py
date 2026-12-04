@@ -148,7 +148,7 @@ def main(argv=None):
         if kvl is None:
             return 2
         try:
-            rows = json.loads(regfile.read_regular_text(n.rows))
+            rows = regfile.read_json(n.rows)
         except (OSError, ValueError) as e:
             kvl.close()
             print(json.dumps({"applied": False, "problems": [f"rows file: {type(e).__name__}"]}))
@@ -167,7 +167,7 @@ def main(argv=None):
     if n.add and not n.db:
         sys.exit("--add needs --db")
     try:
-        rows = json.loads(regfile.read_regular_text(n.rows))
+        rows = regfile.read_json(n.rows)
     except (OSError, ValueError) as e:
         print(json.dumps({"applied": False, "problems": [f"rows file: {type(e).__name__}"]}))
         return 2

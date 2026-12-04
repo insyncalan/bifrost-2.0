@@ -130,7 +130,7 @@ def main(argv=None):
         ap.error("--db, --ts and --bodies are required without --kv")
     try:
         ts = int(a.ts)
-        bodies = json.loads(regfile.read_regular_text(a.bodies))
+        bodies = regfile.read_json(a.bodies)
         if not isinstance(bodies, dict):
             raise ValueError("the bodies file is not a JSON object {ticket: body}")
     except (OSError, ValueError) as e:

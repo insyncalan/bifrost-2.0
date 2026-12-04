@@ -8,8 +8,10 @@ import sys
 import time
 
 try:
+    from . import regfile
     from . import stage_events as se
 except ImportError:
+    import regfile
     import stage_events as se      # the tower copies the modules flat next to each other
 
 OLD = ("movements.jsonl", "prev.json")
@@ -30,9 +32,8 @@ def run(state_dir, now, apply=False):
     if not se._stamp(now):
         return 2, dict(rep, why="NOT CHECKED: no clock time")
     try:
-        with open(os.path.join(state_dir, "stage_events.mode")) as f:
-            mode = se.mode_of(f.read())
-    except OSError:
+        mode = se.mode_of(regfile.read_regular_text(os.path.join(state_dir, "stage_events.mode")))      # opened once: a FIFO is not read, never a hang
+    except (OSError, ValueError):
         mode = "dual"
     if mode != "log":
         return 1, dict(rep, why="REFUSED: the mode is %s, not log: there is no cut and the old files stay" % mode)

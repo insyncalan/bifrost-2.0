@@ -252,10 +252,10 @@ def main(argv=None):
         if kvl is None:
             return 2
         try:
-            items = load_items(json.loads(regfile.read_regular_text(n.items)))
-            prs = json.loads(regfile.read_regular_text(n.prs)) if n.prs else {}
-            bodies = json.loads(regfile.read_regular_text(n.bodies)) if n.bodies else {}
-            lint = json.loads(regfile.read_regular_text(n.lint)) if n.lint else {}
+            items = load_items(regfile.read_json(n.items))
+            prs = regfile.read_json(n.prs) if n.prs else {}
+            bodies = regfile.read_json(n.bodies) if n.bodies else {}
+            lint = regfile.read_json(n.lint) if n.lint else {}
             code, out = run_kv(kvl, items, prs, bodies, {x.strip() for x in n.skip.split(",") if x.strip()}, lint, apply=n.apply)
         except (OSError, ValueError) as e:
             print(json.dumps({"applied": False, "problems": [f"input: {type(e).__name__}: {e}"]}))
@@ -267,10 +267,10 @@ def main(argv=None):
     if not (n.db and n.ts is not None):
         a.error("--db and --ts are required without --kv")
     try:
-        items = load_items(json.loads(regfile.read_regular_text(n.items)))
-        prs = json.loads(regfile.read_regular_text(n.prs)) if n.prs else {}
-        bodies = json.loads(regfile.read_regular_text(n.bodies)) if n.bodies else {}
-        lint = json.loads(regfile.read_regular_text(n.lint)) if n.lint else {}
+        items = load_items(regfile.read_json(n.items))
+        prs = regfile.read_json(n.prs) if n.prs else {}
+        bodies = regfile.read_json(n.bodies) if n.bodies else {}
+        lint = regfile.read_json(n.lint) if n.lint else {}
         look = _copy(n.db)
         moves, kept, refused = plan(look, items, prs, bodies, {x.strip() for x in n.skip.split(",") if x.strip()}, lint)
         dry = run(look, moves, n.ts, bodies)
