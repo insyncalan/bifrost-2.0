@@ -78,10 +78,10 @@ class Cron(Base):
         self.assertEqual(self.run_tick("--print-cron"), 2)
         self.assertEqual(self.lines, ["REFUSED: --print-cron needs --facts, --state and --heartbeats"])
         self.lines.clear()
-        self.assertEqual(self.cron("--live", "--requester", "bob", "--write-cmd", '["w"]', "--send-cmd", '["s"]'), 0)
+        self.assertEqual(self.cron("--live", "--requester", "Req-Zq-9X", "--write-cmd", '["w"]', "--send-cmd", '["s"]'), 0)
         text = "\n".join(self.lines)
         self.assertEqual(len(self.lines), 2)
-        for w in ("--live", "--requester", "--write-cmd", "--send-cmd", "bob"):
+        for w in ("--live", "--requester", "--write-cmd", "--send-cmd", "Req-Zq-9X"):  # a value no path or tmpdir name can contain (the text holds absolute paths: a plain name like bob can be in one)
             self.assertNotIn(w, text)
         self.assertEqual(self.tree(), [])
 
