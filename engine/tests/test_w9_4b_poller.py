@@ -18,7 +18,7 @@ def ev(i, kind, payload, who="lead", repo=PLAN, at="2026-11-28T08:00:00Z"):
 
 EVENTS = [
     ev(103, "ReleaseEvent", {"action": "published", "release": {"id": 9, "tag_name": "v1", "target_commitish": H, "published_at": "2026-11-28T13:00:00Z"}}, who="github-actions[bot]"),
-    ev(102, "PullRequestEvent", {"action": "closed", "pull_request": {"number": 11, "title": "row 7", "head": {"sha": H, "ref": "row-7-x"}, "merged": True, "merged_by": {"login": "mergify[bot]"},
+    ev(102, "PullRequestEvent", {"action": "closed", "pull_request": {"number": 11, "title": "row 7", "user": {"login": "insyncalan"}, "head": {"sha": H, "ref": "row-7"}, "merged": True, "merged_by": {"login": "mergify[bot]"},
                                                                     "merge_commit_sha": "%040x" % 8, "merged_at": "2026-11-28T10:00:00Z", "updated_at": "2026-11-28T10:00:00Z"}}, who="mergify[bot]"),
     ev(101, "IssuesEvent", {"action": "opened", "issue": {"number": 7, "html_url": "https://x/7", "created_at": "2026-11-28T08:00:00Z"}}),
     ev(100, "WatchEvent", {"action": "started"}),

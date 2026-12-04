@@ -26,13 +26,13 @@ def ev(i, kind, payload, who="lead", at="2026-11-28T08:00:00Z"):
 
 
 def pr(**more):
-    return dict(number=11, title="row 7", head={"sha": H, "ref": "row-7-x"}, html_url="https://x/pull/11", updated_at="2026-11-28T09:00:00Z", **more)
+    return dict(number=11, title="row 7", head={"sha": H, "ref": "row-7"}, user={"login": "insyncalan"}, html_url="https://x/pull/11", updated_at="2026-11-28T09:00:00Z", **more)
 
 
 EVENTS = [      # newest first, as the Events API gives them
     ev(105, "PushEvent", {"ref": "refs/tags/v1", "before": "0" * 40, "head": H}, who="human"),
     ev(104, "PullRequestEvent", {"action": "closed", "pull_request": pr(merged=True, merged_by={"login": "mergify[bot]"}, merge_commit_sha=M, merged_at="2026-11-28T10:00:00Z")}, who="mergify[bot]"),
-    ev(103, "PushEvent", {"ref": "refs/heads/row-7-x", "before": "1" * 40, "head": H}),
+    ev(103, "PushEvent", {"ref": "refs/heads/row-7", "before": "1" * 40, "head": H}, who="insyncalan"),
     ev(102, "PullRequestEvent", {"action": "ready_for_review", "pull_request": pr()}, who="builder"),
     ev(101, "IssuesEvent", {"action": "opened", "issue": {"number": 7, "html_url": "https://x/7", "created_at": "2026-11-28T08:00:00Z"}}),
 ]
@@ -72,7 +72,7 @@ class Feed(unittest.TestCase):
         con, c = self.clean()
         events, states = self.dump(con)
         self.assertEqual([(e[2], e[3], e[5], e[7]) for e in events],
-                         [("github:issue:7:opened", "TICKET_CREATED", "GitHub", 0), ("github:push:refs/heads/row-7-x:%s" % H, "HEAD_CHANGED", "GitHub", 1),
+                         [("github:issue:7:opened", "TICKET_CREATED", "GitHub", 0), ("github:push:refs/heads/row-7:%s" % H, "HEAD_CHANGED", "GitHub", 1),
                           ("github:pr:11:merged:%s" % M, "MERGED", "Mergify", 1)])      # a hand-less merge at stage 0 has no row: recorded and flagged, not refused
         self.assertEqual([(s[0], s[2]) for s in states], [("7", 0)])
         self.assertEqual((c["poll"], c["new"], c["mapped"], c["events"], c["inbox"], c["accepted"], c["duplicate"], c["rejected"], c["engine_error"]), ("ok", 5, 5, 5, 3, 3, 0, 0, 0))

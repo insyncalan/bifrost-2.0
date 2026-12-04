@@ -16,6 +16,7 @@ LISTING = {
     "BIF-01": "test_sa_qa_env_scrub.py",
     "BIF-02": "test_sa_ledger_authority.py",
     "BIF-03": "test_sa_read_full_head.py",
+    "BIF-04": "test_sa_collector_row_attribution.py",
     "BIF-05": "test_sa_merge_gate_files.py",
     "BIF-06": "test_sa_ledger_authority.py",
     "BIF-07": "test_sa_ledger_authority.py",
