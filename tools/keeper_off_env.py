@@ -110,7 +110,10 @@ def real_kv_stage(ticket):
         got = kvl.get(ticket)
     finally:
         kvl.close()
-    return kv_ledger.engine_view(got[0])[0] if got else None
+    try:
+        return kv_ledger.engine_view(got[0])[0] if got else None
+    except kv_ledger.NotChecked:      # an old-numbered row (row 1878 step 6b): no stage is read; the caller says "not read from the KV as a number"
+        return None
 
 
 class RealFs:

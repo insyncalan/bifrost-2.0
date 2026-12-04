@@ -57,7 +57,17 @@ def run(kvl):
     # 1 the tools' run_kv over the real rows, end to end
     try:
         flags, nc, stages = intake_check.run_kv(kvl)
-        want = {t: kv_ledger.engine_view(r) for t, r in rows.items() if kv_ledger.engine_view(r)[0] is not None}
+        want, outside = {}, []
+        for t, r in rows.items():
+            try:
+                v = kv_ledger.engine_view(r)
+            except kv_ledger.NotChecked as e:      # an old-numbered row (row 1878 step 6b): out of the comparison, said below
+                outside.append("NOT CHECKED: ticket %s: %s" % (t, e))
+                continue
+            if v[0] is not None:
+                want[t] = v
+        if outside:
+            add("rows outside the stage numbering (left out of the comparison)", None, "; ".join(outside)[:300])
         add("intake_check.run_kv: stage by name of every row", stages == want, "%d staged, %d not checked lines" % (len(stages), len(nc)))
         add("intake_check.run_kv: never a pass (event bodies are not in the KV)", intake_check.kv_clean(flags, nc) in (False, None), "")
     except Exception as e:

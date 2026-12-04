@@ -31,8 +31,19 @@ class T(unittest.TestCase):
             sys.path.pop(0)
         for s in range(9):
             for sub in SUBS:
-                row = {"stage": s} if sub is None else {"stage": s, "sub_state": sub}
-                self.assertEqual(self.m.engine_view(row), kv_ledger.engine_view(row), (s, sub))
+                old = {"stage": s} if sub is None else {"stage": s, "sub_state": sub}
+                # an old-numbered row (no stage_numbering): the engine ledger refuses it; the tower view reads it by its current (old-number) rules
+                with self.assertRaises(kv_ledger.NotChecked, msg=(s, sub)):
+                    kv_ledger.engine_view(old)
+                self.assertEqual(self.m.engine_view(old), expect(s, sub), (s, sub))
+        # the new-numbered rows (stage_numbering 2, stage 0..6): both views agree where the tower view reads the number the same way
+        for s in range(7):
+            for sub in SUBS:
+                new = {"stage": s, "stage_numbering": 2} if sub is None else {"stage": s, "stage_numbering": 2, "sub_state": sub}
+                if s in (0, 1, 2):
+                    self.assertEqual(self.m.engine_view(new), kv_ledger.engine_view(new), (s, sub))
+                else:      # stages 3..6: the engine ledger reads the new numbers itself (the tower view reads the old ones), pinned here so no pair goes unchecked
+                    self.assertEqual(kv_ledger.engine_view(new), {(3, None): (3, True), (3, "qa"): (3, False), (4, None): (4, True), (4, "rework"): (4, False), (4, "ready_to_merge"): (4, False), (5, None): (5, False), (6, None): (6, False)}.get((s, sub), (None, False)), (s, sub))
     def test_bad_rows(self):
         for r in ({}, {"stage": 9}, {"stage": -1}, {"stage": "3"}, {"stage": True}, {"stage": 3, "sub_state": "x"}, None): self.assertEqual(self.m.engine_view(r), (None, False), r)
     def test_stage_names_and_numbers_kept(self):

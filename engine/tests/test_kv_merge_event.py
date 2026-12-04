@@ -26,8 +26,8 @@ def col(ticket="1", pr=7, sha=SHA, by="mergify[bot]", outside=False):
     return {"event_id": "m%d" % pr, "source": "github", "source_id": "pr:%d:merged:%s" % (pr, sha), "name": "MERGED", "ticket": ticket, "pr": pr, "evidence": sha, "actor": by, "time": TIME, "head_sha": HEAD, "result": "pass", "outside_pipeline": outside}
 
 
-def krow(stage=6, sub="ready_to_merge", pr=7, **k):
-    r = dict(row=1, stage=stage, pr=pr, title="t", owner="o")
+def krow(stage=4, sub="ready_to_merge", pr=7, **k):
+    r = dict(row=1, stage=stage, pr=pr, title="t", owner="o", stage_numbering=2)
     if sub:
         r["sub_state"] = sub
     return dict(r, **k)
@@ -44,7 +44,7 @@ class KvWrite(unittest.TestCase):
             rep = me.kv_merge_tick(k, [col()])
         r = k.bucket.row("1")
         self.assertEqual((rep["writes"], rep["not_checked"], rep["shadow"]), (1, [], False))
-        self.assertEqual((r["stage"], "sub_state" in r, k.bucket.updates), (7, False, ["1"]))
+        self.assertEqual((r["stage"], "sub_state" in r, k.bucket.updates), (5, False, ["1"]))
         self.assertEqual((r["gh_state"]["pr_state"], r["gh_state"]["merge_sha"], r["gh_state"]["pr"]), ("merged", SHA, 7))
 
     def test_the_same_merge_twice_writes_once_by_the_row_and_by_done(self):
@@ -72,7 +72,7 @@ class KvWrite(unittest.TestCase):
         k = fk.kvl({"1": krow(stage=2, sub=None), "2": krow(stage=2, sub=None, pr=8), "3": krow(stage=0, sub=None, pr=9)})
         rep = me.kv_merge_tick(k, [col("1"), col("2", pr=8, sha="b" * 40, by="human", outside=True), col("3", pr=9, sha="d" * 40, by="human", outside=True)])
         self.assertEqual((rep["writes"], len(rep["not_checked"])), (1, 2))
-        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("2")["stage"], k.bucket.row("3")["stage"]), (2, 7, 0))
+        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("2")["stage"], k.bucket.row("3")["stage"]), (2, 5, 0))
 
     def test_a_pr_that_is_not_the_rows_and_a_missing_row_are_listed(self):
         k = fk.kvl({"1": krow(pr=99)})
@@ -88,7 +88,7 @@ class KvWrite(unittest.TestCase):
         k.bucket.before_update = other
         rep = me.kv_merge_tick(k, [col()])
         self.assertEqual((rep["writes"], len(rep["not_checked"]), k.bucket.updates), (0, 1, []))
-        self.assertEqual((k.bucket.row("1")["owner"], k.bucket.row("1")["stage"]), ("someone else", 6))
+        self.assertEqual((k.bucket.row("1")["owner"], k.bucket.row("1")["stage"]), ("someone else", 4))
         self.assertIn("WrongLast", rep["not_checked"][0]["why"])
 
     def test_a_guard_refusal_is_listed_not_raised(self):
@@ -140,14 +140,14 @@ class MergeMarker(unittest.TestCase):
         k = fk.kvl({"1": krow()})
         me.kv_merge_tick(k, [col()])
         r = k.bucket.row("1")
-        self.assertEqual((r["stage"], r["merge_event"]), (7, {"pr": 7, "merged_at": self.AT, "sha": SHA}))
+        self.assertEqual((r["stage"], r["merge_event"]), (5, {"pr": 7, "merged_at": self.AT, "sha": SHA}))
         self.assertEqual(k.bucket.updates, ["1"])      # one write: the move and the marker together
 
     def test_a_hand_merge_with_no_sha_on_the_row_writes_the_marker_too(self):
         k = fk.kvl({"1": krow(stage=2, sub=None)})      # no gh_state.merge_sha on the row
         rep = me.kv_merge_tick(k, [col(by="human", outside=True)])
         r = k.bucket.row("1")
-        self.assertEqual((rep["writes"], r["stage"], r["merge_event"]["pr"], r["merge_event"]["merged_at"]), (1, 7, 7, self.AT))
+        self.assertEqual((rep["writes"], r["stage"], r["merge_event"]["pr"], r["merge_event"]["merged_at"]), (1, 5, 7, self.AT))
         self.assertEqual(r["merge_event"]["sha"], SHA)
 
     def test_a_row_merged_then_sent_back_to_2_keeps_the_marker_and_a_second_offer_writes_nothing(self):
@@ -179,7 +179,7 @@ class MergeMarker(unittest.TestCase):
         k.bucket.rev += 1
         rep = me.kv_merge_tick(k, [ev])
         r = k.bucket.row("1")
-        self.assertEqual((rep["writes"], rep["not_checked"], r["stage"]), (1, [], 7))
+        self.assertEqual((rep["writes"], rep["not_checked"], r["stage"]), (1, [], 5))
         self.assertEqual(r["merge_event"], {"pr": 8, "merged_at": "2026-12-01T11:00:00Z", "sha": "b" * 40})
 
     def test_same_ticket_and_pr_with_a_different_merged_at_is_a_new_identity(self):
@@ -205,7 +205,7 @@ class MergeMarker(unittest.TestCase):
         self.assertFalse(me.same_identity((7, "t", None), (7, "u", None)))
 
     def test_kv_done_reads_the_marker_at_any_stage_and_a_row_with_no_marker_is_as_before(self):
-        rows = {"1": krow(stage=2, sub=None, merge_event={"pr": 7, "merged_at": self.AT, "sha": None}), "2": krow(stage=4), "3": krow(stage=7, sub=None, gh_state={"merge_sha": SHA})}
+        rows = {"1": krow(stage=2, sub=None, merge_event={"pr": 7, "merged_at": self.AT, "sha": None}), "2": krow(stage=4), "3": krow(stage=5, sub=None, gh_state={"merge_sha": SHA})}
         self.assertEqual(me.kv_done(rows), {("1", 7, self.AT, None), ("3", SHA)})
         self.assertTrue(me.marker_recorded(me.kv_done(rows), "1", 7, self.AT, SHA))
         self.assertFalse(me.marker_recorded(me.kv_done(rows), "1", 8, self.AT, SHA))
@@ -235,7 +235,7 @@ class Stage7Gate(unittest.TestCase):
                 return me.kv_merge_tick(k, [col()])
 
     def test_a_merge_without_tests_and_read_evidence_writes_nothing_and_with_it_writes_once(self):
-        bare = krow(stage_numbering=1)      # engine stage 4 (Ready to Merge), numbering 1 = KV 6 + ready_to_merge
+        bare = krow()      # engine stage 4 (Ready to Merge), numbering 2 = KV 4 + ready_to_merge
         k = self.kvl(dict(bare))
         rep = self.run_tick(k, {})
         self.assertEqual((rep["writes"], len(rep["not_checked"]), k.bucket.updates, k.bucket.row("1")), (0, 1, [], bare))
@@ -244,7 +244,7 @@ class Stage7Gate(unittest.TestCase):
         k = self.kvl(full)
         rep = self.run_tick(k, {"3": [[7, HEAD[:8], "APPROVE"]]})
         self.assertEqual((rep["writes"], rep["not_checked"], k.bucket.updates), (1, [], ["1"]))
-        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("1")["gh_state"]["pr_state"]), (7, "merged"))
+        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("1")["gh_state"]["pr_state"]), (5, "merged"))
 
 
 class DriftApply(unittest.TestCase):
@@ -272,7 +272,7 @@ class DriftApply(unittest.TestCase):
         self.assertIn("merged=1 merge_written=0", line)
         code, line = self.go("--apply")
         self.assertIn("merged=1 merge_written=1", line)
-        self.assertEqual(self.k.bucket.row("1")["stage"], 7)
+        self.assertEqual(self.k.bucket.row("1")["stage"], 5)
         con = db.connect(self.db)
         self.assertEqual(con.execute("SELECT COUNT(*) FROM event_log WHERE kind IN ('MERGED','MERGED_EXTERNAL')").fetchone()[0], 0)
         con.close()
@@ -311,7 +311,7 @@ class Tick(unittest.TestCase):
         self.assertEqual(rc, 2)
         # row 1965: the numbering 2 row is written to stage 5 (no longer a refusal); the only refusal left is the stage 0 hand merge
         self.assertEqual(out.getvalue().splitlines()[0], "merge tick written=2 checked=2 ignored=0 not_checked=1")
-        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("2")["stage"], k.bucket.row("3")["stage"]), (7, 5, 0))
+        self.assertEqual((k.bucket.row("1")["stage"], k.bucket.row("2")["stage"], k.bucket.row("3")["stage"]), (5, 5, 0))
 
     def test_no_kv_and_db_with_kv_are_refused_without_a_write(self):
         err = io.StringIO()

@@ -16,7 +16,7 @@ def env(t, sid, typ, ts=1000, **extra):
     if typ == "READY_CHECK_PASSED":
         extra.setdefault("body_hash", "h0")      # the writer refuses a ready event with no hash
     ev = {"type": typ, **extra}
-    return {"ticket": t, "source": "gh", "source_id": sid, "event": ev, "actor": "builder-login", "role": "Builder", "ts": ts}
+    return {"ticket": t, "source": "gh", "source_id": sid, "event": ev, "actor": "builder-login", "role": "Dum-E", "ts": ts}
 
 
 STREAM = [env("T1", "1", "TICKET_CREATED"), env("T1", "2", "READY_CHECK_PASSED", 1100), env("T1", "3", "BUILD_ENTRY_CHECKED", 1200, result="pass"),

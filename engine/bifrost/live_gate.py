@@ -51,7 +51,17 @@ def fresh(t, now):
     return t is not None and not isinstance(now, bool) and isinstance(now, (int, float)) and 0 <= now - t <= MAX_AGE
 
 
-def count_clean(folder, now):
+def file_time(name, rec):
+    """epoch seconds of a record named <digits>.json: only when the file name is exactly '%010d' % when of the integer `when` of the record (a bool is no integer; no leading-zero alias names)"""
+    stem = name[:-5]
+    when = rec.get("when") if rec else None
+    if isinstance(when, bool) or not isinstance(when, int) or when < 0 or stem != "%010d" % when:
+        return None
+    return when
+
+
+def count_clean(folder, now, keyed=True):
+    """keyed=False (release_exec records, named by time <epoch>.json, no slot): the same rules; the time is the integer in the file name and must equal the integer `when` of the record, else not clean; the file name is the identity"""
     try:
         if os.path.islink(folder):
             return 0
@@ -61,8 +71,19 @@ def count_clean(folder, now):
     seen = []
     for n in names[:NEED]:
         r = _read(os.path.join(folder, n))
-        slot = r.get("slot") if r else None
-        if r is None or r.get("clean") is not True or type(r.get("exit")) is not int or r["exit"] != 0 or not isinstance(slot, str) or not slot or n != slot + ".json" or slot in seen or not fresh(slot_time(slot), now):
+        if keyed:
+            slot = r.get("slot") if r else None
+            t = slot_time(slot)
+            named = isinstance(slot, str) and n == slot + ".json"
+        else:
+            slot = n
+            t = file_time(n, r)
+            named = True
+        if r is None or r.get("clean") is not True or type(r.get("exit")) is not int or r["exit"] != 0 or not isinstance(slot, str) or not slot or not named or slot in seen or not fresh(t, now):
             break
         seen.append(slot)
     return len(seen)
+
+
+def count_clean_files(folder, now):
+    return count_clean(folder, now, keyed=False)

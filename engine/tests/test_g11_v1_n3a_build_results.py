@@ -34,7 +34,7 @@ T1, T2, T3 = "tests/test_n3a_fix.py::test_one", "tests/test_n3a_fix.py::test_two
 BODY = "x\nDoD-1 | one | engine/tests/test_n3a_fix.py::A::test_one\nDoD-2 | two | engine/tests/test_n3a_fix.py::A::test_two\nDoD-3 | three | engine/tests/test_n3a_fix.py::A::test_three\n"
 
 def row(pr=PR, head=HEAD):
-    return {"stage": 2, "pr": pr, "gh_state": {"head_sha": head}}
+    return {"stage": 2, "stage_numbering": 2, "pr": pr, "gh_state": {"head_sha": head}}
 
 def junit_text(cases, head=HEAD, ref=PR):
     root = '<testsuites head="%s" ref="%s">' % (head, ref) if head is not None else '<testsuites ref="%s">' % ref
@@ -95,7 +95,7 @@ class Hour(Base):
                      {"ticket": "10", "event": "MERGED", "ts": SINCE - 10}, {"ticket": "11", "event": "BUILD_ENTRY_CHECKED", "ts": SINCE + 99999},
                      {"ticket": "12", "event": "MERGED", "ts": SINCE - 5}])
         self.bodies({"10": BODY, "11": BODY, "12": BODY, "13": BODY})
-        rows = {"10": row(), "11": row(), "12": row(), "13": row(), "14": {"stage": 1}}
+        rows = {"10": row(), "11": row(), "12": row(), "13": row(), "14": {"stage": 1, "stage_numbering": 2}}
         rc, lines = self.run_tool(self.write_args(), rows=rows, now=SINCE)
         e = self.made()
         self.assertEqual(sorted(e), ["10"])
@@ -167,7 +167,7 @@ class Results(Base):
         self.assertEqual(rc, 2)
         self.assertEqual(self.not_checked(lines), ["NOT CHECKED: ticket 10: no junit.xml in the QA run folder %s-%s" % (PR, H8)])
         self.assertFalse(os.path.exists(self.out_path))
-        for r in ({"stage": 2, "gh_state": {"head_sha": HEAD}}, {"stage": 2, "pr": PR}, {"stage": 2, "pr": PR, "gh_state": {"head_sha": "abc"}}, {"stage": 2, "pr": "../x", "gh_state": {"head_sha": HEAD}}):
+        for r in ({"stage": 2, "stage_numbering": 2, "gh_state": {"head_sha": HEAD}}, {"stage": 2, "stage_numbering": 2, "pr": PR}, {"stage": 2, "stage_numbering": 2, "pr": PR, "gh_state": {"head_sha": "abc"}}, {"stage": 2, "stage_numbering": 2, "pr": "../x", "gh_state": {"head_sha": HEAD}}):
             rc, lines = self.run_tool(rows={"10": r})
             self.assertEqual(self.not_checked(lines), ["NOT CHECKED: ticket 10: no pr or head on the row"])
     def test_hostile_junit_files_are_not_checked(self):

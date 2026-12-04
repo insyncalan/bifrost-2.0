@@ -17,7 +17,7 @@ import build_progress_tick  # noqa: E402
 
 DOC = os.path.join(ROOT, "docs", "build-progress-install.md")
 NAMED = ["tests/t.py::A", "tests/t.py::B", "tests/t.py::C"]
-ROWS = {"10": {"stage": 2}, "20": {"stage": 2}, "30": {"stage": 1}, "40": {"stage": 2}}      # 3 at stage 2, 1 not
+ROWS = {"10": {"stage": 2, "stage_numbering": 2}, "20": {"stage": 2, "stage_numbering": 2}, "30": {"stage": 1, "stage_numbering": 2}, "40": {"stage": 2, "stage_numbering": 2}}      # 3 at stage 2, 1 not
 
 
 def read_text(path):

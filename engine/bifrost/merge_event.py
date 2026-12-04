@@ -377,10 +377,13 @@ def backfill_apply(kvl, plan, by="merge-marker-backfill"):
     return out
 
 
-def kv_merge_tick(kvl, col_events, shadow=False, write=None, facts_of=None):
-    """The live tick call: collector events -> drive_collector_merges with live=True and the KV writer. shadow=True is the test hook only (nothing written). `write` replaces the default kv_writer(kvl) (tests). done = what the KV rows already carry."""
+def kv_merge_tick(kvl, col_events, shadow=False, write=None, facts_of=None, verdict_of=None, write_failed=None, failed_done=None):
+    """The live tick call: collector events -> drive_collector_merges with live=True and the KV writer. shadow=True is the test hook only (nothing written). `write` replaces the default kv_writer(kvl) (tests). verdict_of (row 2062) gates each merge by its done-check verdict (merge_done_check): a fail writes the failed event to write_failed (or to an explicit `write`), never the merge; failed_done is the set of failed events already written. done = what the KV rows already carry."""
     done = kv_done(kvl.rows()) if kvl is not None else set()
     w = write if write is not None else (kv_writer(kvl) if kvl is not None else None)
+    if verdict_of is not None:      # row 2062: the done-check gate; no seam = no gate (nothing live is wired)
+        from . import merge_done_check
+        w = merge_done_check.gated_writer(w, verdict_of, failed_done if failed_done is not None else set(), write_failed if write_failed is not None else (write if write is not None else None))
     rep = drive_collector_merges(col_events, live=shadow is not True, write=w, done=done, facts_of=facts_of)
     if kvl is not None and hasattr(kvl, "failed_lines"):
         rep["not_checked"] = [{"ticket": None, "why": x} for x in kvl.failed_lines()] + rep["not_checked"]

@@ -27,6 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from bifrost import gh_facts, kv_ledger  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import exit_tick  # noqa: E402      # a FIFO facts file is refused, never opened
 import queue_tick  # noqa: E402      # its store reader is the one this collector uses (row 1902)
 
 DEFAULT_DIR = "~/wo/state/gh-facts"
@@ -104,7 +105,7 @@ def kv_rows():
 
 
 def ticket_for_pr(rows, n):
-    """-> (ticket, why). The ticket of the KV row whose pr field is n, only for KV stage 2 to 6; why = the NOT CHECKED line when none."""
+    """-> (ticket, why). The ticket of the KV row whose pr field is n, only for engine stage 2 to 4 (row_engine_stage); why = the NOT CHECKED line when none."""
     hit = [t for t, r in rows.items() if isinstance(r, dict) and r.get("pr") not in (None, "") and not isinstance(r.get("pr"), bool) and str(r["pr"]) == str(n)]
     if not hit:
         return None, "PR %s: NOT CHECKED: no KV row has this PR" % n
@@ -112,10 +113,10 @@ def ticket_for_pr(rows, n):
         return None, "PR %s: NOT CHECKED: %d KV rows have this PR (%s)" % (n, len(hit), ", ".join(sorted(hit)))
     t = hit[0]
     try:
-        kv_ledger.row_engine_stage(rows[t], t)
+        engine_stage = kv_ledger.row_engine_stage(rows[t], t)[0]
     except kv_ledger.NotChecked as e:
         return None, "PR %s: NOT CHECKED: %s" % (n, e)
-    if rows[t]["stage"] not in (2, 3, 4, 5, 6):
+    if rows[t]["stage"] not in (2, 3, 4, 5, 6) or engine_stage not in (2, 3, 4):   # row 2104: the engine stage decides too, so a numbering-2 Merged (5) or Released (6) row never matches an open PR
         return None, "PR %s: NOT CHECKED: KV row %s is at KV stage %s, not 2 to 6" % (n, t, rows[t]["stage"])
     return t, None
 
@@ -152,7 +153,7 @@ def collect_one(client, n, read_at, ticket, repo=DEFAULT_REPO, clock=time.time):
 
 def _read_at_of(path):
     try:
-        d = json.load(open(path))
+        d = exit_tick._load(path)
         v = d[os.path.basename(path).split("-")[0]]["read_at"]      # {ticket: facts}; an old flat file has no such key = not readable
     except (OSError, ValueError, AttributeError, KeyError, TypeError):
         return None

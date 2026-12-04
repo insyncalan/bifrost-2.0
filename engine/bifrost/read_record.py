@@ -76,13 +76,62 @@ def entry_fields(e):
 _CHG = re.compile(r"^READ ([0-9]+)(?:[ \t]+\*{0,2}([0-9A-Fa-f]{7,40})\*{0,2})?[ \t]+\*{0,2}CHANGES\*{0,2}(?:[ \t]*(:)|[ \t]|$)[:\s]*([^\n]*)$")      # tolerant sibling used for BLOCKING and the CHANGES label only: colon after CHANGES (spaces or tabs may sit before the colon), head of 7 to 40 hex, bold head; an APPROVE never comes from here
 
 
-def tolerant_changes(body):
-    """PURE. (pr text, head hex lower-cased or None, reader name or None) of a first line READ <PR> [head] CHANGES in the tolerant forms, else None. The reader is read as parse_read_line reads it, except that a colon after CHANGES (directly or after spaces/tabs) makes it the colon form: reader None. One rule for the queue tick and for gh_facts."""
-    m = _CHG.match(body.strip().split("\n", 1)[0].rstrip()) if isinstance(body, str) else None
+_CHGX = re.compile(_CHG.pattern.replace("READ ([0-9]+)", r"READ (\S+)", 1))      # same line shape as _CHG, the PR token is any run of non-space characters (read by _ascii_number)
+
+
+def _ascii_number(token):
+    """PURE. The ASCII value text of a PR token written in any Unicode decimal digits (full-width, Arabic-Indic ...): an optional leading '+' or '-', then digits only (unicodedata.digit of each character), leading zeros stripped ('-' kept); None for any other character or no digit. No int(): a huge token costs one pass, never a conversion."""
+    if not isinstance(token, str):
+        return None
+    sign = token[:1] if token[:1] in ("+", "-") else ""
+    digits = []
+    for ch in token[len(sign):]:
+        d = unicodedata.digit(ch, None) if ch.isdecimal() else None
+        if d is None:
+            return None
+        digits.append(str(d))
+    if not digits:
+        return None
+    return ("-" if sign == "-" else "") + ("".join(digits).lstrip("0") or "0")
+
+
+def _changes_match(body):
+    """PURE. (match, strict) of the first line against _CHG, else _CHGX; (None, None) when neither."""
+    if not isinstance(body, str):
+        return None, None
+    line = body.strip().split("\n", 1)[0].rstrip()
+    m = _CHG.match(line)
+    if m:
+        return m, True
+    m = _CHGX.match(line)
+    return (m, False) if m else (None, None)
+
+
+def blocking_changes(body):
+    """PURE. (pr text, head hex lower-cased or None, reader name or None) of a first line READ <PR> [head] CHANGES in the tolerant forms, else None. The reader is read as parse_read_line reads it, except that a colon after CHANGES (directly or after spaces/tabs) makes it the colon form: reader None. The PR number is ASCII digits (as before) or, only when the line names a head (7 to 40 hex), any Unicode decimal digits read as their ASCII value; a non-ASCII number with no head is None (see headless_nonascii_changes). The ONE rule for the queue tick and for gh_facts; an APPROVE never comes from here."""
+    m, strict = _changes_match(body)
     if not m:
         return None
+    pr = m.group(1)
+    if not strict:
+        pr = _ascii_number(pr) if m.group(2) else None
+        if pr is None:
+            return None
     n = None if m.group(3) else NAME.match(m.group(4))      # ruling 2: after the colon the text is a comment, never a reader name
-    return m.group(1), (m.group(2) or "").lower() or None, (n.group(1).strip() if n else None) or None
+    return pr, (m.group(2) or "").lower() or None, (n.group(1).strip() if n else None) or None
+
+
+def headless_nonascii_changes(body):
+    """PURE. The ASCII PR text of a first line READ <PR> CHANGES whose PR is written in non-ASCII digits and that names NO head (not blocking, so it must be reported), else None."""
+    m, strict = _changes_match(body)
+    if not m or strict or m.group(2):
+        return None
+    return _ascii_number(m.group(1))
+
+
+def tolerant_changes(body):
+    """PURE. blocking_changes: the one rule for the queue tick and for gh_facts."""
+    return blocking_changes(body)
 
 
 def parse_read_line(text):
