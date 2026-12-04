@@ -104,7 +104,7 @@ class T(unittest.TestCase):
         s.assertEqual([m for l in added for m in re.findall(r"\.(put|create|update|delete|publish)\(", l)], [])
         r = subprocess.run(["patch", "--dry-run", "-s", s.f, os.path.join(HERE, "bifrost_feed_engine_numbering.patch")], capture_output=True); s.assertEqual(r.returncode, 0, r.stdout)   # not in the live file yet
         r = subprocess.run(["patch", "-R", "--dry-run", "-s", "-o", os.devnull, os.path.join(s.tmp, "base.py"), os.path.join(HERE, "bifrost_feed_live_gates.patch")], capture_output=True); s.assertEqual(r.returncode, 0, r.stdout)      # already in the live bytes: reverse-applying it to the BASE works
-        r = subprocess.run(["patch", "-R", "--dry-run", "-o", os.devnull, os.path.join(s.tmp, "base.py"), os.path.join(HERE, "bifrost_feed_stage_events.patch")], capture_output=True, text=True)      # the live bytes hold its first 4 hunks and the first two lines of the last one, not its row 1879 AP10 line `stage_events.cut_mark`: exactly that last hunk fails
-        s.assertEqual((r.returncode, "1 out of 5 hunks FAILED" in r.stdout, "Hunk #5 FAILED" in r.stdout), (1, True, True), r.stdout)
+        r = subprocess.run(["patch", "-R", "--dry-run", "-o", os.devnull, os.path.join(s.tmp, "base.py"), os.path.join(HERE, "bifrost_feed_stage_events.patch")], capture_output=True, text=True)      # the live bytes hold its hunks 1, 2 and 4 and the first two lines of the last one, not its row 1879 AP10 line `stage_events.cut_mark`: exactly that last hunk fails
+        s.assertEqual((r.returncode, "2 out of 5 hunks FAILED" in r.stdout, "Hunk #3 FAILED" in r.stdout and "Hunk #5 FAILED" in r.stdout), (1, True, True), r.stdout)
         s.assertIn("cut_mark", open(os.path.join(HERE, "bifrost_feed_stage_events.patch")).read().split("\n@@ ")[-1]); s.assertNotIn("cut_mark", s.base)
 if __name__ == "__main__": unittest.main()
