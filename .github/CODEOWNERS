@@ -5,3 +5,4 @@
 /engine/tests/ @insyncalan
 /tower-patch/ @insyncalan
 /engine/xstate/ @insyncalan
+/engine/bifrost/ @insyncalan
