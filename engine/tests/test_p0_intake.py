@@ -18,8 +18,8 @@ PLAN = "org/plan"
 H, M = "%040x" % 7, "%040x" % 8
 
 
-def pr(n=11, branch="row-7-x", title="t", body=None, labels=(), **more):
-    return dict(number=n, title=title, body=body, head=dict(sha=H, ref=branch), html_url="https://x/pull/%d" % n, updated_at="2026-11-28T09:00:00Z",
+def pr(n=11, branch="row-7", title="t", body=None, labels=(), author="insyncalan", **more):
+    return dict(number=n, title=title, body=body, head=dict(sha=H, ref=branch), user={"login": author}, html_url="https://x/pull/%d" % n, updated_at="2026-11-28T09:00:00Z",
                 labels=[{"name": x} for x in labels], **more)
 
 
@@ -80,8 +80,8 @@ class Merge(unittest.TestCase):
         got = c.ingest(check_item("Queue: Embarked in merge queue", "failure", "mergify[bot]"))
         self.assertEqual((names(got), got[0]["ticket"], got[0]["head_sha"], got[0]["result"]), (["MERGE_FAILED"], "7", H, "fail"))
         self.assertEqual(c.ingest(check_item("Queue: Embarked in merge queue", "failure", "mergify[bot]")), [])      # the same run twice is one event
-        self.assertEqual(names(Collector(plan_repo=PLAN).ingest(check_item("Tests", "failure", "github-actions[bot]"))), ["CI_RESULT"])      # an ordinary red check stays a CI fact
-        self.assertEqual(names(Collector(plan_repo=PLAN).ingest(check_item("Queue: Embarked in merge queue", "success", "mergify[bot]"))), ["CI_RESULT"])
+        self.assertEqual(names(Collector(plan_repo=PLAN).ingest(check_item("engine", "failure", "github-actions[bot]"))), ["CI_RESULT"])      # an ordinary red check stays a CI fact
+        self.assertEqual(names(Collector(plan_repo=PLAN).ingest(check_item("Queue: Embarked in merge queue", "success", "mergify[bot]"))), [])      # a green queue check is neither MERGE_FAILED nor a CI fact
 
 
 class Ticket(unittest.TestCase):
@@ -95,8 +95,8 @@ class Ticket(unittest.TestCase):
         e, _ = self.merged(branch="feature-y", title="plain title", body="see https://github.com/org/plan/issues/43 for the ticket")
         self.assertEqual(e["ticket"], "43")
         e, c = self.merged(branch="feature-y", title="plain title", body="What changed\nRow 44, PR 1 of 3")      # the row named in the body
-        self.assertEqual((e["ticket"], c.pr_row), ("44", {11: "44"}))
-        e, _ = self.merged(branch="row-7-x", title="plain", body="Closes org/plan#42")
+        self.assertEqual((e["ticket"], c.pr_row), (None, {}))      # a row named only in the body does not attribute
+        e, _ = self.merged(branch="row-7", title="plain", body="Closes org/plan#42")
         self.assertEqual(e["ticket"], "7")      # the branch still wins
         e, _ = self.merged(branch="feature-y", title="plain", body="after #2591 and org/other#5")      # a bare #N is a PR, another repo is not the plan: never guessed
         self.assertIsNone(e["ticket"])

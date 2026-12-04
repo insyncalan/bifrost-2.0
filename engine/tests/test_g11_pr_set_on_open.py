@@ -146,7 +146,7 @@ class Writer(unittest.TestCase):
 
 class Collector(unittest.TestCase):
     def item(self, action, draft=False):
-        pr = {"number": 3333, "title": "Row 5: x", "head": {"sha": "a" * 40, "ref": "team-cap-5-x"}, "updated_at": "2026-12-03T10:00:00Z", "html_url": "u", "draft": draft}
+        pr = {"number": 3333, "title": "Row 5: x", "head": {"sha": "a" * 40, "ref": "row-5"}, "user": {"login": "insyncalan"}, "updated_at": "2026-12-03T10:00:00Z", "html_url": "u", "draft": draft}
         return {"event": "pull_request", "delivery": "d", "payload": {"action": action, "pull_request": pr, "sender": {"login": "clark"}}}
 
     def test_opened_gives_pr_opened_with_int_pr_drafts_included(self):
