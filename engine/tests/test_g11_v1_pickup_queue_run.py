@@ -179,7 +179,7 @@ class Cron(Base):
 
 class Jobs(unittest.TestCase):
     def test_jobs_key_equals_the_beat_name_and_the_cron_interval(self):
-        self.assertEqual(heartbeat.JOBS["pickup_queue_run"], dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"))
+        self.assertEqual(heartbeat.JOBS["pickup_queue_run"], dict(interval=300, at="4-59/5 *", tz="UTC", schedule="every 5 minutes"))
         self.assertIn('heartbeat.run("pickup_queue_run", main, os.environ.get("BIFROST_HEARTBEATS"))', src())
         out = []
         pqr.main(["--print-cron", "--state-dir", "/s", "--checkout", "/c"], out=out.append)

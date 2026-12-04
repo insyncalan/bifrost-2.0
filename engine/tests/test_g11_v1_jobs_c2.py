@@ -34,7 +34,7 @@ class Jobs(unittest.TestCase):
         self.assertRegex(text, r'heartbeat\.run\("drift_hourly", ')
         job = heartbeat.JOBS["drift_hourly"]
         self.assertEqual(job["interval"], 3600)
-        self.assertIsNone(job["at"])
+        self.assertEqual(job["at"], "53 *")
         self.assertEqual(job["tz"], "UTC")
         self.assertIn("hourly", job["schedule"])
         self.assertEqual(set(job), {"interval", "at", "tz", "schedule"})
@@ -42,7 +42,7 @@ class Jobs(unittest.TestCase):
 
     def test_qa_read_reentry_are_hourly_at_their_minutes(self):
         for job, schedule in WANT.items():
-            self.assertEqual(heartbeat.JOBS[job], dict(interval=3600, at=None, tz="UTC", schedule=schedule), job)
+            self.assertEqual(heartbeat.JOBS[job], dict(interval=3600, at={"qa_tick": "31 *", "read_tick": "37 *", "reentry_tick": "43 *"}[job], tz="UTC", schedule=schedule), job)
 
     def test_a_silent_job_is_late_after_two_intervals_once(self):
         for job in list(WANT) + ["drift_hourly"]:

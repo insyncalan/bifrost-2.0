@@ -290,7 +290,7 @@ class Cron(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     def test_jobs_key_wrapper_and_store_line(self):
-        self.assertEqual(heartbeat.JOBS["release_exec"], dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 25"))
+        self.assertEqual(heartbeat.JOBS["release_exec"], dict(interval=3600, at="25 *", tz="UTC", schedule="hourly at minute 25"))
         tail = open(os.path.join(ROOT, "tools", "release_exec.py")).read().split('if __name__ == "__main__":')[-1]
         self.assertTrue('sys.exit(heartbeat.run("release_exec", main, os.environ.get("BIFROST_HEARTBEATS")))' in tail and "from bifrost import heartbeat" in tail)
         doc = open(os.path.join(ROOT, "docs", "row-state-stores.md")).read()

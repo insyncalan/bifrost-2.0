@@ -2,11 +2,12 @@
 A heartbeat is one JSON line {job, ts, result} appended to the heartbeat file (result ok|fail). A failed run is a heartbeat, so it is never "missing".
 An escalation is a line {kind: escalation, job, since} in the same file, written once per missed stretch; a newer heartbeat of the job re-arms it.
 The module reads no clock unless the caller omits one (run() takes clock=time.time); the notifier is injected: notify(["Jarvis", "Wanda"], text). Nothing here sends.
-JOBS: the jobs of tools/*.py and the schedules as constants. NOT CHECKED against the tower crontab (the box runs UTC). `at` is the box time of a daily job, None = NOT CHECKED."""
+JOBS: the jobs of tools/*.py and the schedules as constants (the box runs UTC). `at` is the crontab time of the job, "MINUTE HOUR" (the first two cron fields, box time), never None; the minutes were chosen against the tower crontab read on 03-12 (row 2029, quoted in the PR). The crontab block that installs them is in docs/bifrost-go-live.md."""
 import io
 import json
 import math
 import os
+import re
 import stat
 import sys
 import time
@@ -15,40 +16,62 @@ RECIPIENTS = ("Jarvis", "Wanda")
 LATE_AFTER = 2          # Q1 ruling: late after two of the job's own intervals
 
 JOBS = {
-    "feed_events": dict(interval=60, at=None, tz="UTC", schedule="every minute"),
-    "shadow_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
-    "drift_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
-    "ledger_recompute_daily": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
-    "board_apply": dict(interval=86400, at=None, tz="UTC", schedule="daily"),
-    "merge_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 7"),
-    "pickup_tick_run": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
-    "pickup_queue_run": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
-    "exit_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 14"),
-    "cut_run": dict(interval=43200, at=None, tz="UTC", schedule="08:00 and 20:00 UTC"),
-    "rework_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
-    "heartbeat_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
-    "queue_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
-    "merge_failed_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
-    "merge_failed_run": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
-    "release_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 20"),
-    "drift_hourly": dict(interval=3600, at=None, tz="UTC", schedule="hourly"),
-    "qa_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 31"),
-    "read_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 37"),
-    "reentry_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 43"),
-    "sweep_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 17"),
-    "sweep_events": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 12"),
-    "board_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 11"),
-    "ready_fix_tick": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
-    "auto_stamp_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
-    "build_progress_tick": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
-    "build_results": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
-    "event_writers_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 49"),
-    "rework_tick_run": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
-    "release_exec": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 25"),
-    "board_read": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
-    "rework_notify_run": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
-    "byeye_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly"),
+    "feed_events": dict(interval=60, at="* *", tz="UTC", schedule="every minute"),
+    "shadow_daily": dict(interval=86400, at="59 23", tz="UTC", schedule="daily"),
+    "drift_daily": dict(interval=86400, at="58 23", tz="UTC", schedule="daily"),
+    "ledger_recompute_daily": dict(interval=86400, at="57 23", tz="UTC", schedule="daily"),
+    "board_apply": dict(interval=86400, at="15 0", tz="UTC", schedule="daily"),
+    "merge_tick_run": dict(interval=3600, at="7 *", tz="UTC", schedule="hourly at minute 7"),
+    "pickup_tick_run": dict(interval=300, at="3-58/5 *", tz="UTC", schedule="every 5 minutes"),
+    "pickup_queue_run": dict(interval=300, at="4-59/5 *", tz="UTC", schedule="every 5 minutes"),
+    "exit_tick_run": dict(interval=3600, at="14 *", tz="UTC", schedule="hourly at minute 14"),
+    "cut_run": dict(interval=43200, at="0 8,20", tz="UTC", schedule="08:00 and 20:00 UTC"),
+    "rework_tick": dict(interval=600, at="1-51/10 *", tz="UTC", schedule="every 10 minutes"),
+    "heartbeat_tick": dict(interval=600, at="2-52/10 *", tz="UTC", schedule="every 10 minutes"),
+    "queue_tick": dict(interval=600, at="4-54/10 *", tz="UTC", schedule="every 10 minutes"),
+    "merge_failed_tick": dict(interval=600, at="3-53/10 *", tz="UTC", schedule="every 10 minutes"),
+    "merge_failed_run": dict(interval=600, at="*/10 *", tz="UTC", schedule="every 10 minutes"),
+    "release_tick": dict(interval=3600, at="20 *", tz="UTC", schedule="hourly at minute 20"),
+    "drift_hourly": dict(interval=3600, at="53 *", tz="UTC", schedule="hourly"),
+    "qa_tick": dict(interval=3600, at="31 *", tz="UTC", schedule="hourly at minute 31"),
+    "read_tick": dict(interval=3600, at="37 *", tz="UTC", schedule="hourly at minute 37"),
+    "reentry_tick": dict(interval=3600, at="43 *", tz="UTC", schedule="hourly at minute 43"),
+    "sweep_tick": dict(interval=3600, at="17 *", tz="UTC", schedule="hourly at minute 17"),
+    "sweep_events": dict(interval=3600, at="12 *", tz="UTC", schedule="hourly at minute 12"),
+    "board_tick": dict(interval=3600, at="11 *", tz="UTC", schedule="hourly at minute 11"),
+    "ready_fix_tick": dict(interval=300, at="*/5 *", tz="UTC", schedule="every 5 minutes"),
+    "auto_stamp_tick": dict(interval=600, at="6-56/10 *", tz="UTC", schedule="every 10 minutes"),
+    "build_progress_tick": dict(interval=300, at="2-57/5 *", tz="UTC", schedule="every 5 minutes"),
+    "build_results": dict(interval=300, at="1-56/5 *", tz="UTC", schedule="every 5 minutes"),
+    "event_writers_tick": dict(interval=3600, at="49 *", tz="UTC", schedule="hourly at minute 49"),
+    "rework_tick_run": dict(interval=300, at="1-56/5 *", tz="UTC", schedule="every 5 minutes"),
+    "release_exec": dict(interval=3600, at="25 *", tz="UTC", schedule="hourly at minute 25"),
+    "board_read": dict(interval=300, at="4-59/5 *", tz="UTC", schedule="every 5 minutes"),
+    "rework_notify_run": dict(interval=600, at="8-58/10 *", tz="UTC", schedule="every 10 minutes"),
+    "byeye_tick": dict(interval=3600, at="40 *", tz="UTC", schedule="hourly at minute 40"),
 }
+# The state files each job touches, DERIVED from the job's own source (tools/<job>.py): every string literal that names a .json or .jsonl file. A literal may be a read as well as a write, so this over-counts (safe for a clash check); a job whose tool names no file has () and is NOT CHECKED beyond that, never "writes nothing". No hand list: it cannot drift from the code (row 2029, AP3).
+_FILE_LITERAL = re.compile(r"[\"']([A-Za-z0-9_./-]*[A-Za-z0-9_-]+\.jsonl?)[\"']")
+TOOLS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools")
+
+
+def writes(jobs=None, tools_dir=None):
+    """{job: sorted tuple of the state-file names tools/<job>.py names}, one key per job of the table (a tool file that cannot be read gives None for that job: NOT CHECKED)."""
+    out = {}
+    for job in (JOBS if jobs is None else jobs):
+        try:
+            with open(os.path.join(TOOLS_DIR if tools_dir is None else tools_dir, job + ".py")) as f:
+                out[job] = tuple(sorted({os.path.basename(x) for x in _FILE_LITERAL.findall(f.read())}))
+        except OSError:
+            out[job] = None
+    return out
+
+
+def unchecked_jobs(jobs=None, tools_dir=None):
+    """Sorted tuple of the jobs the minute-clash check does NOT cover: their tool names no state-file literal (or cannot be read). Derived from writes(), never hand-listed."""
+    return tuple(sorted(j for j, f in writes(jobs, tools_dir).items() if not f))
+
+
 # Ticks that run the wrapper but name no cron line anywhere in the repo: their interval is NOT KNOWN, so they are not in JOBS. exit_tick_run and pickup_tick_run are in JOBS.
 UNSCHEDULED = ()
 
