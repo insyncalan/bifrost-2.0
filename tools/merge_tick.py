@@ -60,6 +60,8 @@ def sweep(rows, board, item_by_ticket, status_field, options, client, send):
         g = merged[t].get("gh_state") if isinstance(merged[t].get("gh_state"), dict) else {}
         sha = g.get("merge_sha")
         if not isinstance(sha, str) or len(sha) < 8:
+            if merged[t].get("pr") is None and g.get("pr") is None:      # a shipped record row: no PR, so no file change and no merge sha is expected; no order, not a NOT CHECKED line
+                continue
             out["not_checked"].append("NOT CHECKED: ticket %s: no merge sha on the row (no order)" % t)
             continue
         key = "BOARD_SET:%s:status:merged:%s" % (t, sha[:8])
