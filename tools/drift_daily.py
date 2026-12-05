@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "engine"))
 sys.path.insert(0, HERE)
 from bifrost import db, drift, kv_ledger, merge_event  # noqa: E402
 import shadow_daily  # noqa: E402
+from drift_hourly import planning_label  # noqa: E402  (row 2056: one label rule for the hourly and the daily compare)
 
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
 
@@ -111,7 +112,8 @@ def kv_drift(rows, board, day, closed=None, old_merged=None):
         board_c = {t: b for t, b in board.items() if t not in hand}
         out["board"] = "checked"
         out["diffs"] = drift.compare({t: v for t, v in want.items() if t not in skip and t not in hand}, board_c)
-        out["diffs"] += drift.compare_release({t: v for t, v in want_rel.items() if t not in skip and t not in hand}, board_c)
+        rel_board = {t: (dict(b, release=None) if want_rel.get(t, "x") is None and planning_label(b["release"]) else b) for t, b in board_c.items()}      # row 2056: a planning label on an unreleased ticket is no release
+        out["diffs"] += drift.compare_release({t: v for t, v in want_rel.items() if t not in skip and t not in hand}, rel_board)
         out["diffs"] += [{"ticket": t, "ledger": want.get(t), "board": (board.get(t) or {}).get("status"), "kind": "closed_by_hand", **v} for t, v in sorted(hand.items())]
         if closed is None:
             out["not_checked"].append("NOT CHECKED: closed by hand: ISSUE_CLOSED/ISSUE_REOPENED events are not in the KV and no --closed-log was given")
