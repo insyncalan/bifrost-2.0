@@ -51,7 +51,7 @@ class ClearDirty(unittest.TestCase):
         kv = KV({1788: row()}); code, out = self.go(kv, ["1788", "--reason", "r", "--by", "x"])
         self.assertEqual((code, kv.writes, kv.rows["1788"]), (0, [], row())); self.assertIn("PLAN row 1788 would clear dirty", out); self.assertFalse(os.path.exists(self.log))
     def test_refused_cases_write_nothing(self):
-        cases = {"no reason": (row(), ["1788", "--apply"], "needs --reason"), "blank reason": (row(), ["1788", "--reason", " ", "--apply"], "needs --reason"),
+        cases = {"no reason": (row(), ["1788", "--apply"], "needs --reason"), "flag as reason": (row(), ["1788", "--reason", "--apply"], "looks like a flag"), "blank reason": (row(), ["1788", "--reason", " ", "--apply"], "needs --reason"),
                  "fresh mark": (row(age=3600), ["1788", "--reason", "r", "--apply"], "not older than"), "no mark": (row(dirty=None), ["1788", "--reason", "r", "--apply"], "no readable dirty"),
                  "mark without at": (row(dirty=dict(fields=["stage"])), ["1788", "--reason", "r", "--apply"], "no readable dirty"), "bool at": (row(dirty=dict(fields=[], at=True)), ["1788", "--reason", "r", "--apply"], "no readable dirty"),
                  "no row": (None, ["1999", "--reason", "r", "--apply"], "not in the ledger"), "no target": (row(), ["--reason", "r", "--apply"], "usage")}
@@ -86,7 +86,8 @@ class ClearDirty(unittest.TestCase):
     def test_techdebt_refused_cases_write_nothing(self):
         cases = {"no reason": (row(), ["1788", "on", "--apply"], "needs --reason"), "bad flag": (row(), ["1788", "maybe", "--reason", "r", "--apply"], "usage"), "no flag": (row(), ["1788"], "usage"),
                  "already on": (row(tech_debt=True), ["1788", "on", "--reason", "r", "--apply"], "already on"), "already off": (row(), ["1788", "off", "--reason", "r", "--apply"], "already off"),
-                 "no row": (None, ["1999", "on", "--reason", "r", "--apply"], "not in the ledger")}
+                 "no row": (None, ["1999", "on", "--reason", "r", "--apply"], "not in the ledger"),
+                 "flag as reason": (row(), ["1788", "on", "--reason", "--apply"], "looks like a flag")}
         for name, (r, args, want) in cases.items():
             kv = KV({1788: r if r is not None else row()}); code, out = self.td(kv, args)
             self.assertEqual((code, kv.writes), (1, []), name); self.assertIn(want, out, name)

@@ -1,7 +1,7 @@
 Row 2056 E (I3, I13): ledger.py gets two commands. `cleardirty <row>|--all --reason TEXT [--by NAME] [--apply] [--force]`: a dirty mark (a stage or hold write not yet published) older than 1 h is cleared (the Keeper is off, nothing else will), the old mark kept in fix_log. `techdebt <row> on|off --reason TEXT [--by NAME] [--apply]`: sets or removes the row's tech_debt mark (verify I13 skips such a row; a Tech Debt row holds release none). Both: one guarded compare-and-set write per row, old value in fix_log, dry unless --apply; cleardirty over 20 rows needs --force. Nothing else on ledger.py changes. Applies with patch -p1 to the live ~/wo/ledger.py (sha256 51f00484ee1b..., kept as fixtures/ledger.live-51f00484.py).
---- a/ledger.py	2026-12-05 17:42:21.931656373 +0400
-+++ b/ledger.py	2026-12-05 17:42:21.961656584 +0400
-@@ -172,6 +172,57 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -172,6 +172,59 @@
      if not a or not a[0].isdigit(): raise SystemExit("usage: ledger.py rework <row> --reason TEXT [--by NAME] [--apply]")
      arg = lambda k: a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else None
      return await rework_row(b, a[0], arg("--reason"), arg("--by"), "--apply" in a, now, dc_dir, log_path, out)
@@ -10,6 +10,7 @@ Row 2056 E (I3, I13): ledger.py gets two commands. `cleardirty <row>|--all --rea
 +    The old mark goes into the row's fix_log (cmd, by, ts, reason, old; last 10 kept). Nothing else on the row changes. ONE write through ledger_guard.write (mode update, compare-and-set on the revision read); dry unless apply."""
 +    now = int(now if now is not None else time.time()); by = (by or "").strip() or os.uname().nodename; row = int(row)
 +    if not (reason or "").strip(): raise SystemExit("REFUSED: cleardirty needs --reason TEXT")
++    if reason.strip().startswith("--"): raise SystemExit("REFUSED: cleardirty --reason value looks like a flag, not a reason (is the TEXT missing?)")
 +    rb = ledger_guard.raw(b)
 +    try: e = await rb.get(str(row))
 +    except Exception: raise SystemExit("REFUSED: row %d is not in the ledger" % row)
@@ -37,6 +38,7 @@ Row 2056 E (I3, I13): ledger.py gets two commands. `cleardirty <row>|--all --rea
 +    The old value goes into the row's fix_log (cmd, by, ts, reason, old, new; last 10 kept). Nothing else on the row changes. ONE write through ledger_guard.write (mode update, compare-and-set on the revision read); dry unless apply."""
 +    now = int(now if now is not None else time.time()); by = (by or "").strip() or os.uname().nodename; row = int(row)
 +    if not (reason or "").strip(): raise SystemExit("REFUSED: techdebt needs --reason TEXT")
++    if reason.strip().startswith("--"): raise SystemExit("REFUSED: techdebt --reason value looks like a flag, not a reason (is the TEXT missing?)")
 +    if flag not in ("on", "off"): raise SystemExit("usage: ledger.py techdebt <row> on|off --reason TEXT [--by NAME] [--apply]")
 +    rb = ledger_guard.raw(b)
 +    try: e = await rb.get(str(row))
@@ -59,7 +61,7 @@ Row 2056 E (I3, I13): ledger.py gets two commands. `cleardirty <row>|--all --rea
  async def main():
      a = sys.argv[1:]; cmd = a[0] if a else "list"
      if cmd in ("verify", "fixes"):  # read-only ledger self-check and dry-run fix list (ledger_verify.py, Wanda 21-11)
-@@ -220,6 +271,8 @@
+@@ -220,6 +273,8 @@
          if stage <= 2 and d["stage"] >= 3: raise SystemExit("REFUSED: row %d already has a PR (%s); do not set it back to %s" % (row, nm(d["stage"]), nm(stage)))
          if stage in (4, 5, 6) and d["stage"] < 3: raise SystemExit("REFUSED: row %d has no open PR yet (%s); reads need a PR" % (row, nm(d["stage"])))
          old = json.loads(json.dumps(d)); d.update(stage=stage, src="set by " + by, by=by, ts=now, dirty=dict(fields=["stage"], rev=None, at=now)); await put(b, row, d, by=by, cmd="set", old=old); print("OK row %d -> %d %s" % (row, stage, nm(stage)))

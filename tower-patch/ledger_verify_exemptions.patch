@@ -1,6 +1,6 @@
-Row 2056 E: the tower ledger_verify.py (after ledger_verify_numbering2.patch, sha256 89e3935b99c2...): I10 skips a record row (disposition kind shipped, no row pr, no gh_state pr); I13 skips a row marked tech_debt true (Tech Debt rows hold release none). Everything else is read as before. Applies with patch -p1 to the file made by ledger_verify_numbering2.patch.
---- a/ledger_verify.py	2026-12-05 17:38:58.364227671 +0400
-+++ b/ledger_verify.py	2026-12-05 17:38:58.389227847 +0400
+Row 2056 E: the tower ledger_verify.py (after ledger_verify_numbering2.patch, sha256 89e3935b99c2...): I10 skips a record row (disposition kind shipped, no row pr, no gh_state pr); I13 skips the stage clause (st >= 2, release none) for a row marked tech_debt true (Tech Debt rows hold release none); the v-label clause still fires. Everything else is read as before. Applies with patch -p1 to the file made by ledger_verify_numbering2.patch.
+--- a/ledger_verify.py
++++ b/ledger_verify.py
 @@ -110,7 +110,8 @@
          if iss == "closed" and st < 7 and not d.get("disposition"): add("I7", r)
          if iss == "open" and (st == 8 or (st == 7 and now - (iso(g.get("merged_at") or "") or g.get("last_synced") or d.get("ts") or 0) > GRACE)): add("I8", r)
@@ -11,12 +11,12 @@ Row 2056 E: the tower ledger_verify.py (after ledger_verify_numbering2.patch, sh
          if st in (3, 7, 8):
              m = re.match(r"PR (\d+) (merged|open)$", src)
              gm = g.get("pr_state") == "merged" and g.get("pr") and re.search(r"\bPR %s\b" % g["pr"], src) and st <= 7  # gh_state records the merged PR and src names it (e.g. "corrected by ...: PR 2011 merged")
-@@ -118,7 +119,7 @@
-         if st in (7, 8) and ps == "open" and (opt(d, "verdict") or {}).get("value") != "DONE": add("I12", r)
+@@ -119,7 +120,7 @@
          rel = d.get("release")
          dsp = opt(d, "disposition"); dk = dsp.get("kind") if isinstance(dsp, dict) else None
--        if dk in ("not-planned", "superseded") or g.get("state_reason") == "not_planned": pass  # I13 skips rows disposed not-planned/superseded, or closed not_planned on GitHub (Wanda 21-11 19:30)
-+        if dk in ("not-planned", "superseded") or g.get("state_reason") == "not_planned" or d.get("tech_debt") is True: pass  # I13 skips rows disposed not-planned/superseded, or closed not_planned on GitHub (Wanda 21-11 19:30), or marked tech_debt true (row 2056 E: Tech Debt rows hold release none, owner ruling 26-11)
-         elif (st >= 2 and rel in (None, "", "none")) or (rel in (None, "", "none") and any(re.match(r"v\d", l) for l in labels(d))): add("I13", r)
+         if dk in ("not-planned", "superseded") or g.get("state_reason") == "not_planned": pass  # I13 skips rows disposed not-planned/superseded, or closed not_planned on GitHub (Wanda 21-11 19:30)
+-        elif (st >= 2 and rel in (None, "", "none")) or (rel in (None, "", "none") and any(re.match(r"v\d", l) for l in labels(d))): add("I13", r)
++        elif (st >= 2 and rel in (None, "", "none") and d.get("tech_debt") is not True) or (rel in (None, "", "none") and any(re.match(r"v\d", l) for l in labels(d))): add("I13", r)  # row 2056 E: a tech_debt true row skips the stage clause only (Tech Debt rows hold release none, owner ruling 26-11); a v-label with no release still fires
          if (rel == "1.3") != ("v1.3" in labels(d)) and not (st == 8 and g.get("tag") and (rel or "").startswith("1.3.") and "v1.3" in labels(d)): add("I14", r)  # 22-11: a released row (stage 8, tag set) may still carry v1.3 until Jarvis sets v1.3.x after the tag check (policy line 42); not a mismatch
          if (2 <= st <= 6 or (st < 7 and v13_open(d))) and not has_owner(r, d, keys): add("I15", r)  # stage 7/8 rows are I8/I12/I5 business, not owner problems
+         h = d.get("hold")

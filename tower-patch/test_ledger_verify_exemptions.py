@@ -74,6 +74,14 @@ class Exemptions(unittest.TestCase):
         self.assertIn("I13", self.viol([row(1, 5, release="")], self.after))
         self.assertIn("I13", self.viol([row(1, 3, release="none")], self.after))
 
+    def test_a_tech_debt_row_with_a_v_label_and_no_release_still_has_i13(self):
+        for st in (1, 5):
+            r = row(1, st, release="", tech_debt=True, gh_state={"labels": ["v1.4"]})
+            self.assertIn("I13", self.viol([r], self.before), st)
+            self.assertIn("I13", self.viol([r], self.after), st)
+        r = row(1, 1, release="", tech_debt=True, gh_state={"labels": ["bug"]})
+        self.assertNotIn("I13", self.viol([r], self.after))
+
     def test_every_other_result_is_the_same_before_and_after(self):
         rows = [row(1, 1), row(2, 4, pr=9, gh_state={"pr": 9, "pr_state": "open"}), row(3, 2, release=""), row(4, 6, pr=5, gh_state={"pr": 5, "pr_state": "merged"})]
         self.assertEqual(self.viol(rows, self.before), self.viol(rows, self.after))
