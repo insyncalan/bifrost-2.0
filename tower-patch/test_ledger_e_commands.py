@@ -64,6 +64,11 @@ class ClearDirty(unittest.TestCase):
     def test_all_clears_only_the_stale_rows(self):
         kv = KV({1: row(1), 2: row(2, age=100), 3: row(3, dirty=None), 4: row(4, age=9000)}); code, out = self.go(kv, ["--all", "--reason", "r", "--by", "x", "--apply"])
         self.assertEqual((code, sorted(kv.writes)), (0, ["1", "4"]), out); self.assertEqual(kv.rows["2"]["dirty"], row(2, age=100)["dirty"]); self.assertIn("cleardirty: 2 row(s) cleared", out)
+    def test_all_apply_lists_the_rows_before_the_first_write(self):
+        kv = KV({1: row(1), 2: row(2, age=100), 4: row(4, age=9000)}); code, out = self.go(kv, ["--all", "--reason", "r", "--by", "x", "--apply"])
+        self.assertEqual(code, 0, out); self.assertIn("LIST cleardirty will clear the dirty mark of 2 row(s): 1, 4", out)
+        self.assertLess(out.index("LIST cleardirty"), out.index("OK row 1 "))
+        kv = KV({2: row(2, age=100)}); code, out = self.go(kv, ["--all", "--reason", "r", "--by", "x", "--apply"]); self.assertNotIn("LIST", out)
     def test_more_than_20_rows_needs_force(self):
         kv = KV({n: row(n) for n in range(1, 24)}); code, out = self.go(kv, ["--all", "--reason", "r", "--by", "x", "--apply"])
         self.assertEqual((code, kv.writes), (0, [])); self.assertIn("above 20", out)
