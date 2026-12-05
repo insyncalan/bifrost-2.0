@@ -4,6 +4,34 @@ Which jobs go in the tower crontab, in what order, which switch flips, who owns 
 
 Sources: `engine/bifrost/heartbeat.py` JOBS (33 jobs) plus one tool outside JOBS (`live_gates_run`); the tools' docstrings; the tower crontab read at 13:40 Dubai on 03-12. NOT CHECKED: any install doc beyond its name; the owner column is a first mapping (Jarvis: release, cut, merge, exit, queue, sweep; Wanda: heartbeat, auto_stamp, board, drift, shadow; Parker: pickup) and "owner to confirm" means no owner is named yet. The "now" column marks the jobs installed on the tower; the old shadow lines (bifrost-shadow-v2) are #STOPPED-SQLITE-01-12.
 
+## Update 05-12 (Wanda 12:40, refreshed by Jarvis 17:20 Dubai; NOT CHECKED = not read)
+
+Alan's rulings that change this file:
+- 05-12 ~11:15: "I don't want the 3-clean-dry-runs rule slowing my go live, we can do in production if required". This replaces Install order step 2: the owner flips a job once it ticks clean ONCE or has nothing to run dry. Order of jobs (step 4) is unchanged: read-only ticks and `heartbeat_tick`, daily jobs, writers, then `cut_run` and `release_exec` last.
+- 05-12 ~11:50: no cut until Alan says (the noon cut was paused).
+- 05-12: "Run the logging for days" for 1879 is a post-live event on production data, not a go-live step. `stage_events.mode` is `log` since 12:09.
+
+Tower state at 17:20 Dubai (read by Jarvis; the 12:35 read said 26 bifrost lines):
+- Crontab: 25 `bifrost-ticks*` lines (plus the feed and shadow lines Wanda counts, 30 jobs in her count). Most are installed dry on the venv python, state folder `~/wo/state/bifrost-ticks-main` (cron checkout `~/bifrost-ticks-main`, main 83c20a60). Still not installed, no producer file: `release_tick_run` input `cut.json` (only `cut_run --apply`), `drift_daily`, `auto_stamp_tick`, `ledger_recompute_daily`, `event_writers_tick`, `build_progress_tick`, `cut_run`, `release_exec`.
+- `ledger-verify-retired.txt`: written 17:01 (I18 and I21 retired). The verifier then runs with 7 FAIL (I2, I3, I4, I10, I13, I15, I22) and 2 not checked (I19, I20): see row 2056.
+- Row 2056 keeper_off A to D and observe A to I pasted on clark-plan #2056 (E to I are hand steps, not run by the tool; G and H not met).
+- #928 (row 2078) merged 16:56, row 2078 at stage 5. Row 2066 at stage 5 (merge_tick fix #958 live). #959, #960, #961 merged.
+- Heartbeat: 22 jobs not checked at 16:50; feed log not re-read.
+
+Close order before go-live (owner Jarvis unless named):
+1. Remaining jobs dry, then flip each once clean (read-only, daily, writers, then `cut_run` and `release_exec`).
+2. Heartbeat causes and the feed `not_checked` line.
+3. Row 2056 G/H: the 7 ledger faults, then one drift run and one `shadow_daily`; the test ticket (step H) comes after the step G verifier faults are closed. Step E (Keeper off) is a hand step: the keeper_off tool has no real adapter for E to I (`docs/keeper-off-run.md` step E to I) and step F (`cutover --apply`) is refused a second time (exit 2, already has events).
+4. Row 2066 DoD-8: the 8 evidence files.
+5. Row 1908: install record done (bifrost #702 comment); live gates in `feed.json` and the first real open-PR proof missing.
+6. Row 1879: AP1/AP2 evidence and Cap's per-AP output in the PR body.
+7. Row 2027 V3 last.
+8. Flip `cut_run` and `release_exec`. The cut stays paused until Alan says.
+
+Done-checks (Romanoff files read 17:00): 1879, 1908, 2027, 2056 NOT-COMPLETE; 2066 not re-read. Go-live needs all five to read APPROVE.
+
+Switch owners still 'owner to confirm' (14 jobs): `feed_events`, `ledger_recompute_daily`, `rework_tick`, `qa_tick`, `read_tick`, `reentry_tick`, `byeye_tick`, `ready_fix_tick`, `build_results`, `event_writers_tick`, `rework_tick_run`, `rework_notify_run`, `build_progress_tick`, `live_gates_run`. Jarvis names an owner for each at install.
+
 ## Jobs
 
 Every row: the tool, its install doc (`none` if no docs/*-install.md matches the job name), whether the tool has `--print-cron`, the switch that takes it live, the owner of that switch, and dry or live now.
@@ -48,10 +76,10 @@ Every row: the tool, its install doc (`none` if no docs/*-install.md matches the
 ## Install order
 
 1. Install every job dry first (no `--apply`, no switch file). Use the line from `--print-cron` where the table says yes; where it says no, write the line by hand from the install doc.
-2. Let each job run dry until 3 clean dry runs are shown. `tools/shadow_report.py` covers 22 ticks on current main (rows 2030 and 2066): `queue_tick`, `merge_failed_run`, `release_tick`, `cut_run`, `exit_tick_run`, `rework_tick`, `ready_fix_tick`, `pickup_tick_run`, `sweep_tick`, `board_read`, `build_results`, `sweep_events`, `event_writers_tick`, `release_exec`, `merge_tick_run`, `pickup_queue_run`, `qa_tick`, `read_tick`, `reentry_tick`, `rework_notify_run`, `board_tick`, `drift_hourly`. For these the report prints `ready for the owner switch: yes` only after 3 clean runs in a row (no failed beat, no NOT CHECKED line). The other jobs are not covered by the report: for them a person reads the job's own log and counts 3 clean dry runs by hand, then the owner flips the switch. Not covered: `feed_events`, `shadow_daily`, `drift_daily`, `ledger_recompute_daily`, `board_apply`, `heartbeat_tick`, `merge_failed_tick`, `byeye_tick`, `auto_stamp_tick`, `build_progress_tick`, `rework_tick_run`.
+2. SUPERSEDED by the Update 05-12 block above (one clean run, or nothing to run dry). Old text: let each job run dry until 3 clean dry runs are shown. `tools/shadow_report.py` covers 22 ticks on current main (rows 2030 and 2066): `queue_tick`, `merge_failed_run`, `release_tick`, `cut_run`, `exit_tick_run`, `rework_tick`, `ready_fix_tick`, `pickup_tick_run`, `sweep_tick`, `board_read`, `build_results`, `sweep_events`, `event_writers_tick`, `release_exec`, `merge_tick_run`, `pickup_queue_run`, `qa_tick`, `read_tick`, `reentry_tick`, `rework_notify_run`, `board_tick`, `drift_hourly`. For these the report prints `ready for the owner switch: yes` only after 3 clean runs in a row (no failed beat, no NOT CHECKED line). The other jobs are not covered by the report: for them a person reads the job's own log and counts 3 clean dry runs by hand, then the owner flips the switch. Not covered: `feed_events`, `shadow_daily`, `drift_daily`, `ledger_recompute_daily`, `board_apply`, `heartbeat_tick`, `merge_failed_tick`, `byeye_tick`, `auto_stamp_tick`, `build_progress_tick`, `rework_tick_run`.
 3. Only then the owner of the switch (table, owner column) flips it: the apply file or flag named in the switch column. One job at a time, the writers of one state file never in the same step.
 4. Order of the jobs: read-only ticks and `heartbeat_tick` first, then the daily jobs, then the writers (merge, exit, queue, sweep, release), then `cut_run` and `release_exec` last.
-5. Live now (tower crontab, 13:40 Dubai 03-12): merge_failed_run every 10 minutes, exit_tick_run minute 14, merge_tick_run minute 7, live_gates_run minutes 5,20,35,50 with --apply. No other bifrost-2.0 tick has a crontab line.
+5. Live now (tower crontab, 13:40 Dubai 03-12): merge_failed_run every 10 minutes, exit_tick_run minute 14, merge_tick_run minute 7, live_gates_run minutes 5,20,35,50 with --apply. SUPERSEDED 05-12: 25 `bifrost-ticks*` lines are installed (see the Update 05-12 block above); this line is the 03-12 state.
 
 release_tick: its cron line comes from `tools/release_tick_run.py --print-cron` (row 2032, `docs/release-tick-install.md`); the table row names `tools/release_tick.py`, which has no `--print-cron` itself.
 
