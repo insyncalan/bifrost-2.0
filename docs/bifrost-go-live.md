@@ -4,6 +4,34 @@ Which jobs go in the tower crontab, in what order, which switch flips, who owns 
 
 Sources: `engine/bifrost/heartbeat.py` JOBS (33 jobs) plus one tool outside JOBS (`live_gates_run`); the tools' docstrings; the tower crontab read at 13:40 Dubai on 03-12. NOT CHECKED: any install doc beyond its name; the owner column is a first mapping (Jarvis: release, cut, merge, exit, queue, sweep; Wanda: heartbeat, auto_stamp, board, drift, shadow; Parker: pickup) and "owner to confirm" means no owner is named yet. The "now" column marks the jobs installed on the tower; the old shadow lines (bifrost-shadow-v2) are #STOPPED-SQLITE-01-12.
 
+## Update 05-12 12:40 Dubai (Wanda, read from the tower at 12:35; NOT CHECKED = not read)
+
+Alan's rulings that change this file:
+- 05-12 ~11:15: "I don't want the 3-clean-dry-runs rule slowing my go live, we can do in production if required". This replaces Install order step 2: the owner flips a job once it ticks clean ONCE or has nothing to run dry. Order of jobs (step 4) is unchanged: read-only ticks and `heartbeat_tick`, daily jobs, writers, then `cut_run` and `release_exec` last.
+- 05-12 ~11:50: no cut until Alan says (the noon cut was paused).
+- 05-12: "Run the logging for days" for 1879 is a post-live event on production data, not a go-live step. `stage_events.mode` is `log` since 12:09.
+
+Tower state, read 12:35 Dubai:
+- Crontab: 26 bifrost lines (18 at 12:30). Which jobs the added lines are: NOT CHECKED. The 'now' column above is the 03-12 read and is out of date; 12 jobs were installed at 12:30 (4 live: `merge_tick_run`, `exit_tick_run`, `merge_failed_run`, `live_gates_run`; 8 dry: `pickup_queue_run`, `rework_notify_run`, `board_tick`, `qa_tick`, `read_tick`, `reentry_tick`, `heartbeat_tick`, `drift_hourly`). 22 were not installed at 12:30.
+- Feed log (`~/bifrost-shadow-v2/logs/feed.out`): `poll=not_checked new=0 events=0`; cause NOT CHECKED.
+- `ledger-verify-retired.txt`: missing (row 2056 G/H).
+- Heartbeat down entries (work-order pipeline, page data home/alerts, ledger drift report, Banner hooks, Mac push): cause NOT CHECKED.
+
+Close order before go-live (owner Jarvis unless named):
+1. Install the 22 missing jobs dry; flip each once clean (read-only, daily, writers, then `cut_run` and `release_exec`).
+2. Heartbeat down causes (Stark has the tower page source) and the feed `not_checked` line.
+3. Row 2056 G/H: `ledger-verify-retired.txt`, runbook DoD-1..5, `old_merged`, one drift run, one `shadow_daily`, one test ticket.
+4. Row 2066 DoD-8: the 8 evidence files; a builder for #2110 (merge_tick_run exits 2, row 1901 has no merge sha).
+5. Row 1908: the cron install record on bifrost #702.
+6. Row 1879: AP1/AP2 evidence and Cap's per-AP output in the PR body.
+7. #928 (row 2078): fresh READ and CODEOWNER approval; the admin merge is typed by Alan.
+8. Row 2027 V3 last.
+9. Flip `cut_run` and `release_exec`. The cut stays paused until Alan says.
+
+Done-checks (read 12:35, all NOT-COMPLETE): 1879, 1908, 2027, 2056, 2066. Go-live needs all five to read APPROVE.
+
+Switch owners still 'owner to confirm' (14 jobs): `feed_events`, `ledger_recompute_daily`, `rework_tick`, `qa_tick`, `read_tick`, `reentry_tick`, `byeye_tick`, `ready_fix_tick`, `build_results`, `event_writers_tick`, `rework_tick_run`, `rework_notify_run`, `build_progress_tick`, `live_gates_run`. Jarvis names an owner for each at install.
+
 ## Jobs
 
 Every row: the tool, its install doc (`none` if no docs/*-install.md matches the job name), whether the tool has `--print-cron`, the switch that takes it live, the owner of that switch, and dry or live now.
