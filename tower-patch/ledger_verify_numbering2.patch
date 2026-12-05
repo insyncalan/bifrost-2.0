@@ -1,0 +1,27 @@
+Row 2056 G: tower ledger_verify.py reads a row with stage_numbering 2 by the new numbers: I2 requires only the new fields (row stage release title owner pr hold src by ts stage_numbering; not signed_by, order_source, via_script, script_owner, gh_state, last_synced, dirty), I4 (open PR in gh_state) only for stage 3-4. A row without stage_numbering 2 is read exactly as before. Applies with patch -p1 to the live ~/wo/ledger_verify.py (sha256 b6dfbd5c7153..., Jarvis 17:31, kept as fixtures/ledger_verify.live-b6dfbd5c.py).
+--- a/ledger_verify.py	2026-12-05 17:32:17.658404613 +0400
++++ b/ledger_verify.py	2026-12-05 17:32:17.684404796 +0400
+@@ -11,6 +11,7 @@
+ import asyncio, json, os, re, sys, time
+ H = os.path.expanduser("~")
+ FIELDS = ["row", "stage", "release", "title", "owner", "pr", "hold", "src", "by", "ts", "signed_by", "order_source", "via_script", "script_owner", "gh_state", "last_synced", "dirty"]
++FIELDS_N2 = ["row", "stage", "release", "title", "owner", "pr", "hold", "src", "by", "ts", "stage_numbering"]      # row 2056 G: no signed_by, order_source, via_script, script_owner, gh_state, last_synced, dirty
+ NAMES = {"I1": "key is int == row, record parses", "I2": "schema fields, stage 0..8, ts ints, title set", "I3": "dirty null or fresh (<1h)",
+  "I4": "stage 3-6 => open PR in gh_state", "I5": "stage 7 => merged evidence", "I6": "stage 8 => issue closed and tag set", "I7": "closed issue below 7 => disposition",
+  "I8": "stage 8 never open issue; stage 7 open only within grace", "I9": "stage 0-2 => no open PR", "I10": "stage>=3 => pr set and == gh_state.pr",
+@@ -97,12 +98,13 @@
+     names = {}
+     for r, d in S():
+         st = d.get("stage"); g = G(d); pr = d.get("pr"); src = d.get("src") or ""; ps = g.get("pr_state"); iss = g.get("issue_state")
+-        miss = [f for f in FIELDS if f not in d]
++        n2 = d.get("stage_numbering") == 2 and intish(d.get("stage_numbering"))      # row 2056 G: a row on the NEW numbers (stage 0..6) carries only the new fields
++        miss = [f for f in (FIELDS_N2 if n2 else FIELDS) if f not in d]
+         if miss or not (intish(st) and 0 <= st <= 8) or not intish(d.get("ts")) or not (d.get("title") or "").strip() or (d.get("last_synced") is not None and not intish(d.get("last_synced"))): add("I2", r)
+         if not (intish(st) and 0 <= st <= 8): continue
+         dy = d.get("dirty")
+         if dy is not None and (not isinstance(dy, dict) or "fields" not in dy or not intish(dy.get("at")) or now - dy["at"] > 3600): add("I3", r)
+-        if 3 <= st <= 6 and ps != "open": add("I4", r)
++        if (3 <= st <= 4 if n2 else 3 <= st <= 6) and ps != "open": add("I4", r)
+         if st == 7 and not (ps == "merged" or g.get("merged_at") or re.match(r"PR \d+ merged$", src) or src == "release.json"): add("I5", r)
+         if st == 8 and not (iss == "closed" and g.get("tag")): add("I6", r)
+         if iss == "closed" and st < 7 and not d.get("disposition"): add("I7", r)
