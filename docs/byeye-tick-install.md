@@ -1,6 +1,6 @@
 # By-eye tick: the runner seam (G11, row 2010, N7c)
 
-`tools/byeye_tick.py` lists the tickets at QA that still owe a by-eye look and hands each to a runner command YOU provide. `engine/bifrost/byeye_run.py` is the pure part. No model call and no GitHub call is in this repo: the tool ends at an outbox file. It has a JOBS key in the heartbeat (hourly, row 2061); there is no cron line.
+`tools/byeye_tick.py` lists the tickets at QA that still owe a by-eye look and hands each to a runner command YOU provide. `engine/bifrost/byeye_run.py` is the pure part. No model call and no GitHub call is in this repo: the tool ends at an outbox file. It has a JOBS key in the heartbeat (hourly, row 2061); its cron line is in the crontab block of docs/bifrost-go-live.md (`40 * * * * python3 CHECKOUT/tools/byeye_tick.py`, minute 40 hourly).
 
 ## What the tool does
 

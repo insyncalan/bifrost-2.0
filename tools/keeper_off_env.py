@@ -52,6 +52,14 @@ def safe_read_text(path, limit=MAX_READ):
     return data.decode("utf-8")
 
 
+
+BLOCKER_FUNCTIONS = {   # row 1825: the function each step A blocker is known by (plan-v2.0 W9-4a, b, c, i)
+    "W9-4a": ("engine/tower/daily_cut.py", "main_runs"),
+    "W9-4b": ("engine/bifrost/poller.py", "poll_once"),
+    "W9-4c": ("engine/bifrost/collector.py", "_issue"),
+    "W9-4i": ("engine/bifrost/board_writer.py", "send_pending"),
+}
+
 class ObserveFs:
     """Read-only fs for `keeper_off.py --observe`: reads go through safe_read_text, every write raises."""
 
@@ -110,7 +118,10 @@ def real_kv_stage(ticket):
         got = kvl.get(ticket)
     finally:
         kvl.close()
-    return kv_ledger.engine_view(got[0])[0] if got else None
+    try:
+        return kv_ledger.engine_view(got[0])[0] if got else None
+    except kv_ledger.NotChecked:      # an old-numbered row (row 1878 step 6b): no stage is read; the caller says "not read from the KV as a number"
+        return None
 
 
 class RealFs:
@@ -200,6 +211,16 @@ class RealEnv:
 
     def git_log(self):
         return self._run(["git", "log", "origin/main", "--oneline"], cwd=self.repo)
+
+    def blocker_functions(self):
+        """Row 1825: {blocker: True when its function is defined in the file on origin/main}, read with `git show origin/main:PATH`; a read that fails or a file without the function is False, never an error."""
+        out = {}
+        for tag, (path, name) in BLOCKER_FUNCTIONS.items():
+            try:
+                out[tag] = re.search(r"(?m)^\s*def " + re.escape(name) + r"\(", self._run(["git", "show", "origin/main:" + path], cwd=self.repo)) is not None
+            except Exception:  # noqa: BLE001
+                out[tag] = False
+        return out
 
     def crontab(self):
         return self._run(["crontab", "-l"])

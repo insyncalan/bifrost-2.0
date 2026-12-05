@@ -65,7 +65,9 @@ def _r(status, seen, command, **extra):
 
 def _a(env, c):
     log = env.git_log()
-    miss = [b for b in BLOCKERS if b.lower() not in log.lower()]
+    fns = getattr(env, "blocker_functions", None)
+    have = fns() if fns else {}      # row 1825: a blocker also counts as on origin/main when its function is there (commit subjects carry the row id, not W9-4x)
+    miss = [b for b in BLOCKERS if b.lower() not in log.lower() and not have.get(b)]
     cmd = "git log origin/main --oneline"
     return _r("refused", "not on origin/main: " + ", ".join(miss), cmd) if miss else _r("ok", "all four on origin/main: " + ", ".join(BLOCKERS), cmd)
 
@@ -90,6 +92,9 @@ def _b(env, c):
 
 def _c(env, c):
     cron, cmd, miss = env.crontab(), "crontab -l (tower), feed lines and last feed log line", []
+    live = _live(cron, "bifrost_feed.py")      # row 1825 part 2: the run-feed lines are retired; a live bifrost_feed.py line is the feed, as in observe C (feed log not read)
+    if live:
+        return _r("ok", f"{live[0].strip()}; feed log not read", "crontab -l (tower), bifrost_feed.py line")
     for repo, sh in FEEDS:
         if not _live(cron, sh + " ") and not _live(cron, sh + ">"):
             miss.append(f"{sh} ({repo})")

@@ -22,14 +22,14 @@ import hashlib
 import re
 
 from . import ready, ready_fixer
-from .safe_line import Capped
+from .linear_re import Numbered, TestTail
 
 STATES = ("untouched", "fixed", "restamped", "escalated", "not_checked", "refused")
 STAGES = (0, 1)
 STAMPS = ("current", "stale", "none")
 PROTECTED = re.compile(r"^(?:\|\s*)?(?:AP\d+|DoD-?\d+)\b")
-NUMBERED = Capped(r"^\d+[.)]\s+(.*\S)\s*$")
-TEST_TAIL = Capped(r"\s*\|\s*test\s*:.*$", re.I)
+NUMBERED = Numbered(r"^\d+[.)]\s+(.*\S)\s*$", False, True)
+TEST_TAIL = TestTail(r"\s*\|\s*test\s*:.*$", re.I)
 
 
 class StaleBody(RuntimeError):
@@ -67,7 +67,7 @@ _TEST_NAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)", re.I)
 def _field_values(lines, key):
     out = set()
     for ln in lines:
-        m = None if ready_fixer.NUMBERED.match(ln) else ready_fixer.FIELD_LOOSE.match(" ".join(ln.split()))
+        m = None if ready_fixer.NUMBERED.match(ln) else ready_fixer.field_collapsed(ln)
         if m and m.group(1).lower() == key:
             out.add(m.group(3).strip(" *_`").rstrip(".,;").strip().casefold())
     return out

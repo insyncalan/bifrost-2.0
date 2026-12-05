@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bifrost import board_writer, drift, kv_ledger, merge_event, seed_stage  # noqa: E402
 import board_apply  # noqa: E402
 import shadow_daily  # noqa: E402
+import exit_tick  # noqa: E402
 
 NAME = "merge-tick"
 
@@ -59,6 +60,8 @@ def sweep(rows, board, item_by_ticket, status_field, options, client, send):
         g = merged[t].get("gh_state") if isinstance(merged[t].get("gh_state"), dict) else {}
         sha = g.get("merge_sha")
         if not isinstance(sha, str) or len(sha) < 8:
+            if merged[t].get("pr") is None and g.get("pr") is None:      # a shipped record row: no PR, so no file change and no merge sha is expected; no order, not a NOT CHECKED line
+                continue
             out["not_checked"].append("NOT CHECKED: ticket %s: no merge sha on the row (no order)" % t)
             continue
         key = "BOARD_SET:%s:status:merged:%s" % (t, sha[:8])
@@ -115,7 +118,7 @@ def main(argv=None, opener=None, client=None):
         print("usage: --events FILE is required", file=sys.stderr)
         return 2
     try:
-        evs = json.load(open(a.events))
+        evs = exit_tick._load(a.events)
         if not isinstance(evs, list):
             raise ValueError("events must be a list")
     except (OSError, ValueError) as e:

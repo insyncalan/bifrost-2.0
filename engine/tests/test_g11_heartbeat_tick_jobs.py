@@ -10,8 +10,8 @@ from bifrost import heartbeat
 ROOT = Path(__file__).resolve().parents[2]
 T0 = 1_000_000
 WANT = {
-    "pickup_tick_run": dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"),
-    "exit_tick_run": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 14"),
+    "pickup_tick_run": dict(interval=300, at="3-58/5 *", tz="UTC", schedule="every 5 minutes"),
+    "exit_tick_run": dict(interval=3600, at="14 *", tz="UTC", schedule="hourly at minute 14"),
 }
 
 

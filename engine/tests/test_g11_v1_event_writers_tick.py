@@ -36,11 +36,11 @@ def make_ledger(path):
     con = db.migrate(db.connect(path))
     for t in (T_ROUND, T_QA):
         for n, (typ, ts, extra) in enumerate((("TICKET_CREATED", 1000, {}), ("READY_CHECK_PASSED", 1100, {"body_hash": "h0"}), ("BUILD_ENTRY_CHECKED", 1200, {"result": "pass"})), 1):
-            out = ledger.submit(con, env(t, "%s-%d" % (t, n), typ, ts, **extra))
+            out = ledger.submit(con, env(t, "%s-%d" % (t, n), typ, ts, **extra), writer="Builder")
             assert out["status"] == "accepted", out
     for n, ts in enumerate((2000, 3000, 4000), 1):
-        assert ledger.submit(con, env(T_ROUND, "r%d" % n, "BUILD_EXIT_CHECKED", ts, result="fail"))["status"] == "accepted"
-    assert ledger.submit(con, env(T_QA, "q1", "BUILD_EXIT_CHECKED", 2000, result="pass"))["status"] == "accepted"
+        assert ledger.submit(con, env(T_ROUND, "r%d" % n, "BUILD_EXIT_CHECKED", ts, result="fail"), writer="Builder")["status"] == "accepted"
+    assert ledger.submit(con, env(T_QA, "q1", "BUILD_EXIT_CHECKED", 2000, result="pass"), writer="Builder")["status"] == "accepted"
     con.close()
 
 
@@ -220,7 +220,7 @@ class Hostile(Base):
 
 class Cron(Base):
     def test_jobs_key_beat_name_and_cron_line_agree(self):
-        self.assertEqual(heartbeat.JOBS["event_writers_tick"], dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 49"))
+        self.assertEqual(heartbeat.JOBS["event_writers_tick"], dict(interval=3600, at="49 *", tz="UTC", schedule="hourly at minute 49"))
         with open(TOOL, encoding="utf-8") as f:
             src = f.read()
         self.assertIn('sys.exit(heartbeat.run("event_writers_tick", main, os.environ.get("BIFROST_HEARTBEATS")))', src.split('if __name__ == "__main__":')[-1])
@@ -252,17 +252,18 @@ class Cron(Base):
 
 class Pins(unittest.TestCase):
     """the existing count pins follow heartbeat.JOBS (relative numbers: adding a key moves the pins, never this test). It reads the existing files and never edits them."""
-    PINS = (("test_g11_heartbeat_jobs.py", "len(heartbeat.JOBS), %d", 0),
-            ("test_g11_heartbeat_jobs_entry.py", "len(heartbeat.JOBS), %d", 0),
-            ("test_g11_v1_pickup_queue_run.py", "len(heartbeat.JOBS), %d", 0),
+    PINS = (("test_g11_heartbeat_jobs.py", "len(heartbeat.JOBS), dp.jobs_count()", 0),
+            ("test_g11_heartbeat_jobs_entry.py", "len(heartbeat.JOBS), dp.jobs_count()", 0),
+            ("test_g11_v1_pickup_queue_run.py", "len(heartbeat.JOBS), dp.jobs_count()", 0),
             ("test_g11_heartbeat_jobs.py", "len(names), %d", -4),
-            ("test_g11_heartbeat_jobs_entry.py", "len(rows), %d", 0))
+            ("test_g11_heartbeat_jobs_entry.py", "len(rows), dp.jobs_count()", 0))
 
     def test_the_count_pins_say_28(self):
         for name, want, delta in self.PINS:
             with open(os.path.join(HERE, name), encoding="utf-8") as f:
                 text = f.read()
-            self.assertIn(want % (len(heartbeat.JOBS) + delta), text, name)
+            self.assertIn(want % (len(heartbeat.JOBS) + delta) if "%d" in want else want, text, name)
+            self.assertNotRegex(text, r"len\((heartbeat\.JOBS|rows)\), \d", name)      # no hand-kept JOBS count literal in the pin file
         self.assertGreaterEqual(len(heartbeat.JOBS), 28)
         with open(os.path.join(HERE, "test_g11_heartbeat_jobs_entry.py"), encoding="utf-8") as f:
             self.assertIn('"event_writers_tick"', f.read())

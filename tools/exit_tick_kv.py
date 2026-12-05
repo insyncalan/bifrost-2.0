@@ -54,7 +54,13 @@ def kv_tickets(kvl, events):
     tickets, revs = {}, {}
     for t in sorted((t for t, st in stages.items() if st == exit_driver.STAGE), key=lambda x: (len(str(x)), str(x))):
         got = kvl.get(t)
-        if got is None or kv_ledger.engine_view(got[0])[0] != exit_driver.STAGE:
+        if got is None:
+            continue
+        try:
+            if kv_ledger.engine_view(got[0])[0] != exit_driver.STAGE:
+                continue
+        except kv_ledger.NotChecked as e:      # the row was rewritten outside the numbering between the two reads (row 1878 step 6b): left out, said
+            lines.append("NOT CHECKED: ticket %s: %s" % (t, e))
             continue
         b = kv_ledger.field_of(got[0], "builder")
         sig, why = et._signal_of(events.get(t), t)

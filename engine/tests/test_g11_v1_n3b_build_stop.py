@@ -14,11 +14,12 @@ sys.path.insert(0, os.path.join(ROOT, "engine"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build_progress_tick  # noqa: E402
 from bifrost import db, heartbeat, ledger  # noqa: E402
+from tests import derived_pins as dp  # noqa: E402
 
 DOC = os.path.join(ROOT, "docs", "build-progress-install.md")
 TOOL = os.path.join(ROOT, "tools", "build_progress_tick.py")
 NAMED = ["tests/t.py::A", "tests/t.py::B", "tests/t.py::C", "tests/t.py::D"]
-ROWS = {"10": {"stage": 2}, "20": {"stage": 2}, "30": {"stage": 1}, "40": {"stage": 2}}
+ROWS = {"10": {"stage": 2, "stage_numbering": 2}, "20": {"stage": 2, "stage_numbering": 2}, "30": {"stage": 1, "stage_numbering": 2}, "40": {"stage": 2, "stage_numbering": 2}}
 SINCE = 1_700_000_000
 NOW = 1_700_050_000
 REFUSED_SWITCH = "REFUSED: --apply needs the stop switch file (a person makes it): %s"
@@ -55,7 +56,7 @@ class Base(unittest.TestCase):
         con = db.migrate(db.connect(self.dbpath))
         for t in tickets:
             for i, e in enumerate((env(t, t + "-1", "TICKET_CREATED", 1000), env(t, t + "-2", "READY_CHECK_PASSED", 1100, body_hash="h0"), env(t, t + "-3", "BUILD_ENTRY_CHECKED", 1200, result="pass"))):
-                self.assertEqual(ledger.submit(con, e)["status"], "accepted", (t, i))
+                self.assertEqual(ledger.submit(con, e, writer="Builder")["status"], "accepted", (t, i))
         con.close()
 
     def results(self, obj, name="results.json"):
@@ -166,7 +167,7 @@ class Apply(Base):
     def test_stop_is_written_once_per_ticket_with_red_at_hour_5(self):
         self.seed("10", "20", "40")
         p = self.results({"10": entry(hour=5), "20": entry(4, hour=2, history=(1,)), "40": entry(hour=6)})
-        rc = self.apply(p, {"10": {"stage": 2}, "20": {"stage": 2}, "40": {"stage": 2}})
+        rc = self.apply(p, {"10": {"stage": 2, "stage_numbering": 2}, "20": {"stage": 2, "stage_numbering": 2}, "40": {"stage": 2, "stage_numbering": 2}})
         self.assertEqual(rc, 0)
         self.assertEqual(self.lines, ["build_progress_tick writer=ledger-event", "ticket 10 no movement count 3 last 3", "written: ticket 10 BUILD_STOPPED hour 5", "ticket 20 movement count 4 last 1",
                                       "ticket 40 no movement count 3 last 3", "written: ticket 40 BUILD_STOPPED hour 6", "build-progress tickets=3 not_checked=0"])
@@ -186,7 +187,7 @@ class Apply(Base):
     def test_a_second_run_writes_nothing_new(self):
         self.seed("10")
         p = self.results({"10": entry(hour=5)})
-        one = {"10": {"stage": 2}}
+        one = {"10": {"stage": 2, "stage_numbering": 2}}
         self.assertEqual(self.apply(p, one), 0)
         n = self.all_count()
         self.lines.clear()
@@ -199,7 +200,7 @@ class Apply(Base):
 
     def test_only_a_stop_is_written_and_a_refusal_is_not_checked(self):
         self.seed("10", "20", "40")
-        rows = {"10": {"stage": 2}, "20": {"stage": 2}, "30": {"stage": 1}, "40": {"stage": 2}, "50": {"stage": 2}, "60": {"stage": 2}, "70": {"stage": 2}, "80": {"stage": 2}}
+        rows = {"10": {"stage": 2, "stage_numbering": 2}, "20": {"stage": 2, "stage_numbering": 2}, "30": {"stage": 1, "stage_numbering": 2}, "40": {"stage": 2, "stage_numbering": 2}, "50": {"stage": 2, "stage_numbering": 2}, "60": {"stage": 2, "stage_numbering": 2}, "70": {"stage": 2, "stage_numbering": 2}, "80": {"stage": 2, "stage_numbering": 2}}
         p = self.results({"10": entry(hour=5),                                  # stop: written
                           "20": entry(4, hour=2, history=(1,)),                 # keep (moved)
                           "30": entry(hour=5),                                  # not at stage 2: never read
@@ -218,7 +219,7 @@ class Apply(Base):
         # a ticket the ledger does not know: the ledger refuses, NOT CHECKED with the reason, the others still handled
         self.lines.clear()
         p2 = self.results({"10": entry(hour=5), "99": entry(hour=5), "40": entry(hour=5)}, "r2.json")
-        rc = self.run_main(["--results", p2, "--apply", "--db", self.dbpath, "--switch", self.switch], rows={"10": {"stage": 2}, "99": {"stage": 2}, "40": {"stage": 2}})
+        rc = self.run_main(["--results", p2, "--apply", "--db", self.dbpath, "--switch", self.switch], rows={"10": {"stage": 2, "stage_numbering": 2}, "99": {"stage": 2, "stage_numbering": 2}, "40": {"stage": 2, "stage_numbering": 2}})
         self.assertEqual(rc, 2)
         got = [l for l in self.lines if l.startswith("NOT CHECKED: ticket 99: the ledger refused BUILD_STOPPED (")]
         self.assertEqual(len(got), 1, self.lines)
@@ -235,7 +236,7 @@ class Apply(Base):
 class Hostile(Base):
     def run_file(self, path):
         self.lines.clear()
-        rc = self.run_main(["--results", path, "--apply", "--db", self.dbpath, "--switch", self.switch], rows={"10": {"stage": 2}})
+        rc = self.run_main(["--results", path, "--apply", "--db", self.dbpath, "--switch", self.switch], rows={"10": {"stage": 2, "stage_numbering": 2}})
         self.assertEqual(rc, 2, self.lines)
         self.assertEqual(self.lines[-1], "build-progress tickets=1 not_checked=1", self.lines)
         self.assertFalse([l for l in self.lines if "crashed" in l or "Traceback" in l], self.lines)
@@ -282,8 +283,8 @@ class Hostile(Base):
 
 class Jobs(unittest.TestCase):
     def test_jobs_key_and_the_heartbeat_wrapper(self):
-        self.assertEqual(heartbeat.JOBS["build_progress_tick"], dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"))
-        self.assertEqual(len(heartbeat.JOBS), 33)      # 26 on main plus this key; row NEW-N3a adds another: the second to merge re-bases the number
+        self.assertEqual(heartbeat.JOBS["build_progress_tick"], dict(interval=300, at="2-57/5 *", tz="UTC", schedule="every 5 minutes"))
+        self.assertEqual(len(heartbeat.JOBS), dp.jobs_count())      # derived: no re-base when another row adds a job
         tail = read_text(TOOL).split('if __name__ == "__main__":')[-1]
         self.assertIn('sys.exit(heartbeat.run("build_progress_tick", main, os.environ.get("BIFROST_HEARTBEATS")))', tail)
         self.assertNotIn("sys.exit(main())", tail)

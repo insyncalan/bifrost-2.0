@@ -210,10 +210,10 @@ class Collect(unittest.TestCase):
                 self.assertTrue(lines[0].startswith("PR 7: NOT CHECKED: ticket 1881: KV stage 99"))
 
     def test_kv_stage_numbers_2_to_6_are_the_kv_numbers(self):
-        for st, sub in ((2, None), (3, "qa"), (4, "ready_to_merge"), (4, "rework"), (5, None), (6, None)):
+        for st, sub, num in ((2, None, 2), (3, "qa", 2), (4, "ready_to_merge", 2), (4, "rework", 2), (5, None, 1), (6, None, 1)):
             d = tempfile.mkdtemp()
-            rc, _ = run(["--prs", "7", "--out-dir", d, "--write"], Fake(), rows={"1881": {"stage": st, "stage_numbering": 2, "sub_state": sub, "pr": 7}})
-            self.assertEqual((st, rc, len(os.listdir(d))), (st, 0, 1))
+            rc, _ = run(["--prs", "7", "--out-dir", d, "--write"], Fake(), rows={"1881": {"stage": st, "stage_numbering": num, "sub_state": sub, "pr": 7}})
+            self.assertEqual((st, rc, len(os.listdir(d))), (st, 0, 1) if num == 2 else (st, 1, 0))   # a row without stage_numbering 2 is refused (Jarvis ruling for Alan, row 2104)
 
     def test_rows_not_read_exits_2(self):
         def bad():

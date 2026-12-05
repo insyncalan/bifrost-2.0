@@ -171,6 +171,66 @@ class Tick(unittest.TestCase):
         self.assertEqual((code, s.calls, os.listdir(self.state)), (0, [], []))
         self.assertEqual(out.strip(), "Stark: 7 of 10 in Build, short by 3 (the queue is empty)")
 
+    def test_a_dry_run_prints_the_entry_lines_with_the_deadline_suffix(self):
+        s = Sender()
+        code, out, _ = self.run_tick(self.entry_args() + ["--deadline", DEADLINE], s)
+        self.assertEqual((code, s.calls), (0, []))
+        self.assertEqual(out.splitlines(), ["ENTRY BLOCKED 5: lint not checked or failed digest DL-1", "ENTRY BLOCKED 5: stamp on exact hash not checked or failed digest DL-1"])
+
+    def test_a_dry_run_exits_2_when_a_queued_ticket_stage_is_unreadable(self):
+        s = Sender()
+        code, _, err = self.run_rows({"5": {"row": 5, "stage": 9, "stage_numbering": 2}}, self.files(["5"], {"5": BAD_FACTS}) + ["--lead", "lead-a", "--have", "10"], s)
+        self.assertEqual((code, s.calls), (2, []))
+        self.assertIn("NOT CHECKED: ticket 5", err)
+        self.assertNotIn("NOT CHECKED: NOT CHECKED", err)
+
+    def test_send_mode_prints_every_message(self):
+        s = Sender()
+        _, out, _ = self.run_tick(self.entry_args() + ["--send", "--deadline", DEADLINE], s)
+        self.assertEqual(out.splitlines(), [c[1] for c in s.calls])
+        self.assertEqual(len(out.splitlines()), 2)
+
+    def test_entry_lines_go_before_the_shortfall_line(self):
+        s = Sender()
+        self.run_tick(self.files(["5"], {"5": BAD_FACTS}) + ["--lead", "lead-a", "--have", "7", "--send", "--deadline", DEADLINE], s)
+        texts = [c[1] for c in s.calls]
+        self.assertEqual(len(texts), 3)
+        self.assertTrue(texts[0].startswith("ENTRY BLOCKED") and texts[1].startswith("ENTRY BLOCKED"))
+        self.assertTrue(texts[2].startswith("lead-a: 7 of 10 in Build, short by 3"))
+
+    def test_the_shortfall_counts_the_entries_of_this_sweep(self):
+        s = Sender()
+        code, out, _ = self.run_tick(self.files(["5"], {"5": GOOD_FACTS}) + ["--lead", "lead-a", "--have", "7"], s)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "lead-a: 8 of 10 in Build, short by 2 (no enterable ticket in the queue)")
+
+    def test_the_limit_sets_the_of_number(self):
+        _, out, _ = self.run_tick(self.files([], {}) + ["--lead", "lead-a", "--have", "7", "--limit", "8"], Sender())
+        self.assertEqual(out.strip(), "lead-a: 7 of 8 in Build, short by 1 (the queue is empty)")
+
+    def test_a_failed_kv_key_is_a_not_checked_line_exit_2(self):
+        k = FakeLedger({})
+        k.failed_lines = lambda: ["NOT CHECKED: read of ticket 9 failed: Boom"]
+        s = Sender()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = digest_tick.main(["--state-dir", self.state] + self.short_args(), opener=lambda: k, sender=s, now=NOW)
+        self.assertEqual(code, 2)
+        self.assertEqual(err.getvalue(), "NOT CHECKED: read of ticket 9 failed: Boom\n")
+
+    def test_a_failed_send_is_exact_escalated_and_retried_the_same_day(self):
+        line1 = "ENTRY BLOCKED 5: lint not checked or failed"
+        args = self.entry_args() + ["--send", "--deadline", DEADLINE]
+        s1, s2 = Sender(fail_first=True), Sender()
+        code, _, err = self.run_tick(args, s1)
+        self.assertEqual((code, err), (2, "NOT CHECKED: send of '%s' failed\n" % line1))
+        texts = [c[1] for c in s1.calls]
+        for who in digest_tick.notifier.ESCALATE_TO:
+            self.assertIn((who, "send failed (%s): %s digest DL-1" % (digest_tick.notifier.ESCALATE_TO[0], line1)), [(c[0], c[1]) for c in s1.calls])
+        self.assertEqual(sum(1 for t in texts if t.startswith("ENTRY BLOCKED 5: stamp")), 1)
+        code2, _, err2 = self.run_tick(args, s2, now=NOW + 60)
+        self.assertEqual((code2, err2, [c[1] for c in s2.calls]), (0, "", [line1 + " digest DL-1"]))
+
 
 class Wo(unittest.TestCase):
     def test_wo_sender_runs_the_daily_cut_command(self):

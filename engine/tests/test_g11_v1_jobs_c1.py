@@ -9,10 +9,10 @@ from bifrost import heartbeat
 
 ROOT = Path(__file__).resolve().parents[2]
 WANT = {
-    "queue_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
-    "merge_failed_tick": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
-    "merge_failed_run": dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"),
-    "release_tick": dict(interval=3600, at=None, tz="UTC", schedule="hourly at minute 20"),
+    "queue_tick": dict(interval=600, at="4-54/10 *", tz="UTC", schedule="every 10 minutes"),
+    "merge_failed_tick": dict(interval=600, at="3-53/10 *", tz="UTC", schedule="every 10 minutes"),
+    "merge_failed_run": dict(interval=600, at="*/10 *", tz="UTC", schedule="every 10 minutes"),
+    "release_tick": dict(interval=3600, at="20 *", tz="UTC", schedule="hourly at minute 20"),
 }
 T0 = 1_000_000
 

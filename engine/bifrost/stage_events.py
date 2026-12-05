@@ -297,8 +297,11 @@ def cut_mark(state_dir, mode, now):
 def cut_time(state_dir):
     """-> (ts, None) or (None, why): the cut time of the cut file; a missing or unreadable file, a corrupt one (not json, or json that is not an object) or a bad time is NOT CHECKED, never a time."""
     try:
-        with open(os.path.join(state_dir, CUT_FILE)) as f:
-            ts = json.load(f).get("ts")
+        try:
+            from . import regfile      # imported here, not at the top: the tower copies THIS pure module alone next to ledger_guard.py, without regfile
+        except ImportError:
+            import regfile
+        ts = json.loads(regfile.read_regular_text(os.path.join(state_dir, CUT_FILE))).get("ts")      # opened once: a FIFO is not read, never a hang
     except Exception as e:
         return None, "the cut file could not be read: %s" % type(e).__name__
     return (ts, None) if _stamp(ts) else (None, "the cut file holds no clock time")

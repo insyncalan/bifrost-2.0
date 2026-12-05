@@ -55,7 +55,7 @@ class RedChipOnThePage(unittest.TestCase):
         self.con = db.migrate(db.connect())
         for sid, typ, ts, extra in (("1", "TICKET_CREATED", 1000, {}), ("2", "READY_CHECK_PASSED", 1100, {"body_hash": "h0"}), ("3", "BUILD_ENTRY_CHECKED", 1200, {"result": "pass"})):
             env = {"ticket": "1796", "source": "gh", "source_id": sid, "event": {"type": typ, **extra}, "actor": "builder-login", "role": "Builder", "ts": ts}
-            self.assertEqual(ledger.submit(self.con, env)["status"], "accepted")
+            self.assertEqual(ledger.submit(self.con, env, writer="Builder")["status"], "accepted")
 
     def test_a_red_ticket_shows_on_the_page_and_a_clear_page_shows_none(self):
         self.assertEqual(panel.pipeline_page(self.path, self.con, JOBS)["red"], [])

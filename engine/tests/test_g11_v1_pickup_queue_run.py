@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 import pickup_queue_run as pqr  # noqa: E402
 from bifrost import heartbeat  # noqa: E402
+from tests import derived_pins as dp  # noqa: E402
 
 TOOL = os.path.join(ROOT, "tools", "pickup_queue_run.py")
 DOC = os.path.join(ROOT, "docs", "pickup-tick-install.md")
@@ -178,7 +179,7 @@ class Cron(Base):
 
 class Jobs(unittest.TestCase):
     def test_jobs_key_equals_the_beat_name_and_the_cron_interval(self):
-        self.assertEqual(heartbeat.JOBS["pickup_queue_run"], dict(interval=300, at=None, tz="UTC", schedule="every 5 minutes"))
+        self.assertEqual(heartbeat.JOBS["pickup_queue_run"], dict(interval=300, at="4-59/5 *", tz="UTC", schedule="every 5 minutes"))
         self.assertIn('heartbeat.run("pickup_queue_run", main, os.environ.get("BIFROST_HEARTBEATS"))', src())
         out = []
         pqr.main(["--print-cron", "--state-dir", "/s", "--checkout", "/c"], out=out.append)
@@ -189,7 +190,7 @@ class Jobs(unittest.TestCase):
         for name in ("pickup_queue.py", "pickup_tick_run.py"):
             with open(os.path.join(ROOT, "tools", name), encoding="utf-8") as f:
                 self.assertNotIn("pickup_queue_run", f.read())
-        self.assertEqual(len(heartbeat.JOBS), 33)
+        self.assertEqual(len(heartbeat.JOBS), dp.jobs_count())
 
 
 class Doc(unittest.TestCase):

@@ -10,7 +10,7 @@ import os
 import sqlite3
 import sys
 
-from . import db, kv_ledger, ledger
+from . import regfile, db, kv_ledger, ledger
 
 
 def _envelope(row, ts):
@@ -124,8 +124,8 @@ def run_kv(kvl, rows, ts=None, apply=False, expect=None):
     return report_kv(entries, apply, failed)
 
 
-def _read_only(path):
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+def _read_only(fd):
+    con = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
     con.row_factory = sqlite3.Row
     return con
 
@@ -148,8 +148,7 @@ def main(argv=None):
         if kvl is None:
             return 2
         try:
-            with open(n.rows) as f:
-                rows = json.load(f)
+            rows = regfile.read_json(n.rows)
         except (OSError, ValueError) as e:
             kvl.close()
             print(json.dumps({"applied": False, "problems": [f"rows file: {type(e).__name__}"]}))
@@ -168,18 +167,23 @@ def main(argv=None):
     if n.add and not n.db:
         sys.exit("--add needs --db")
     try:
-        with open(n.rows) as f:
-            rows = json.load(f)
+        rows = regfile.read_json(n.rows)
     except (OSError, ValueError) as e:
         print(json.dumps({"applied": False, "problems": [f"rows file: {type(e).__name__}"]}))
         return 2
     exists = bool(n.db) and os.path.exists(n.db)
+    fd = None
     try:
-        look = _read_only(n.db) if exists else db.migrate(db.connect())
+        if exists:
+            fd = regfile.open_fd(n.db)      # opened once, no size cap: a FIFO, a symlink, a folder is refused; sqlite reads THIS file
+        look = _read_only(fd) if exists else db.migrate(db.connect())
         problems = check(look, rows, n.expect, n.add)
         look.close()
-    except sqlite3.Error as e:
+    except (sqlite3.Error, OSError, ValueError) as e:
         problems = [f"ledger: {e}"]
+    finally:
+        if fd is not None:
+            os.close(fd)
     if problems:
         print(json.dumps({"applied": False, "problems": problems}))
         return 2

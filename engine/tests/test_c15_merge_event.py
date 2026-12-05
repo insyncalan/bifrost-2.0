@@ -151,7 +151,7 @@ class DriftApply(Base):
         self.merged = os.path.join(self.d.name, "m.json")
         Path(self.merged).write_text(json.dumps([dict(merge(), ticket="1", approvals=APPR)]))
         self.pre = Path(self.db).read_bytes()
-        self.kv = fk.kvl({"1": {"row": 1, "stage": 6, "sub_state": "ready_to_merge", "pr": 7, "title": "t", "owner": "o"}})      # the KV the merge is written to (a fake bucket)
+        self.kv = fk.kvl({"1": {"row": 1, "stage": 4, "stage_numbering": 2, "sub_state": "ready_to_merge", "pr": 7, "title": "t", "owner": "o"}})      # the KV the merge is written to (a fake bucket)
 
     def go(self, *a):
         out = io.StringIO()
@@ -173,7 +173,7 @@ class DriftApply(Base):
         self.assertEqual((Path(self.db).read_bytes(), self.stage()), (self.pre, "4"))
         code, line = self.go("--apply")
         self.assertIn("merge_written=1", line)
-        self.assertEqual((self.kv.bucket.row("1")["stage"], self.stage()), (7, "4"))      # CHANGED assert: was self.stage() == "5" (sqlite); the merge is in the KV (stage 7 = engine 5), sqlite stays at "4"
+        self.assertEqual((self.kv.bucket.row("1")["stage"], self.stage()), (5, "4"))      # CHANGED assert: was self.stage() == "5" (sqlite); the merge is in the KV (stage 5 = engine 5), sqlite stays at "4"
         con = db.connect(self.db)
         self.assertEqual(con.execute("SELECT COUNT(*) FROM event_log WHERE kind = 'MERGED'").fetchone()[0], 0)      # CHANGED assert: was the 5 Merged board order in the sqlite outbox (>= 1); sqlite gets no merge event
         con.close()

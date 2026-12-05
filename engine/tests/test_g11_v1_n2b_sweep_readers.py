@@ -296,8 +296,8 @@ class Regress(Base):
 
     def test_build_progress_tick_lines_are_unchanged(self):
         cases = {"10": entry(2, hour=2, history=[1]), "20": entry(1, hour=5, history=[1]), "30": entry(1, hour=0, history=[]), "40": entry(3, hour=0, history=[]), "50": {"named": NAMED, "results": 5, "hour": 1, "history": []}, "60": dict(entry(1), history=[True])}
-        rows = {t: {"stage": 2} for t in cases}
-        rows["70"] = {"stage": 2}
+        rows = {t: {"stage": 2, "stage_numbering": 2} for t in cases}
+        rows["70"] = {"stage": 2, "stage_numbering": 2}
         p = os.path.join(self.sd, "res.json")
         with open(p, "w") as f:
             json.dump(cases, f)

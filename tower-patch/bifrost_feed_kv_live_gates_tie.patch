@@ -1,0 +1,12 @@
+--- a/bifrost_feed.py
++++ b/bifrost_feed.py
+@@ -453,7 +453,8 @@
+             t = iso(x.get("read_at"))
+         except Exception: continue
+         if isinstance(x, dict) and t is not None and (best is None or t > best[0]): best = (t, x)
+-    if best is None or pr in (None, "") or isinstance(pr, bool): return None
++        elif isinstance(x, dict) and t is not None and t == best[0] and (best[1] is None or any(x.get(k) != best[1].get(k) for k in ("head_sha", "pr", "pr_state"))): best = (t, None)   # rows 2073, 2074: a tie with another head, pr or pr_state is no head
++    if best is None or best[1] is None or pr in (None, "") or isinstance(pr, bool): return None
+     t, x = best; h = x.get("head_sha")
+     if str(x.get("pr")) != str(pr) or x.get("pr_state") != "open" or not (isinstance(h, str) and re.fullmatch(r"[0-9a-f]{40}", h)) or not (0 <= NOW - t < 1800): return None
+     return h[:8]

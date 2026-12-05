@@ -8,12 +8,11 @@ Exit: 0 done or nothing to do, 1 refused, 2 bad input or not checked. Never run 
 import argparse
 import json
 import os
-import shutil
 import sqlite3
 import sys
 import tempfile
 
-from . import db, kv_ledger, ledger, ready
+from . import regfile, db, kv_ledger, ledger, ready
 from .decide import EngineError
 
 SOURCE, ACTOR, ROLE = "rederive", "rederive", "Dum-E"
@@ -62,8 +61,22 @@ def run(path, ts, ticket, bodies, apply=False):
     try:
         with tempfile.TemporaryDirectory() as d:
             copy = os.path.join(d, "copy.db")
-            shutil.copyfile(path, copy)
-            con = db.migrate(db.connect(copy))
+            fd = regfile.open_fd(path)      # opened once, no size cap: a FIFO swapped in after the isfile check is refused; sqlite reads THIS file, not the path again
+            con = None
+            try:
+                src = sqlite3.connect("file:/dev/fd/%d?mode=ro" % fd, uri=True)
+                try:
+                    con = db.connect(copy)
+                    src.backup(con)
+                    con = db.migrate(con)
+                except BaseException:
+                    if con is not None:
+                        con.close()      # the copy connection is closed on the error path too
+                    raise
+                finally:
+                    src.close()
+            finally:
+                os.close(fd)
             try:
                 code, line = _step(con, ticket, ts, bodies.get(ticket))
             finally:
@@ -117,8 +130,7 @@ def main(argv=None):
         ap.error("--db, --ts and --bodies are required without --kv")
     try:
         ts = int(a.ts)
-        with open(a.bodies, encoding="utf-8") as f:
-            bodies = json.load(f)
+        bodies = regfile.read_json(a.bodies)
         if not isinstance(bodies, dict):
             raise ValueError("the bodies file is not a JSON object {ticket: body}")
     except (OSError, ValueError) as e:

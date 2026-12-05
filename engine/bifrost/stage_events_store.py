@@ -10,6 +10,11 @@ import asyncio
 import os
 import sys
 
+try:
+    from . import regfile
+except ImportError:      # the tower copies the modules flat next to each other
+    import regfile
+
 STREAM = "ENGINE_EVENTS"
 SUBJECTS = ["ENGINE_EVENTS.>"]
 DUP_WINDOW_S = 14 * 86400          # how long a Nats-Msg-Id is remembered: a retried publish within 14 days is a duplicate, never a second event
@@ -27,7 +32,7 @@ async def connect(nats_mod=None, cred=CRED, environ=None):
     """-> (nc, js) with the user and password of the cred file 'user:password' (never printed, never logged)."""
     nats_mod = nats_mod or __import__("nats")
     env = os.environ if environ is None else environ
-    u, _, w = open(os.path.expanduser(cred)).read().strip().partition(":")
+    u, _, w = regfile.read_regular_text(os.path.expanduser(cred)).strip().partition(":")      # opened once: a FIFO is refused, never a hang
     nc = await nats_mod.connect(env.get("NATS_URL", DEFAULT_URL), connect_timeout=5, max_reconnect_attempts=2, user=u, password=w)
     return nc, nc.jetstream()
 
@@ -129,7 +134,11 @@ def main(argv=None):
             return await ensure_stream(js)
         finally:
             await nc.close()
-    print("stream %s: %s" % (STREAM, asyncio.run(go())))
+    try:
+        print("stream %s: %s" % (STREAM, asyncio.run(go())))
+    except (OSError, ValueError) as e:      # the cred file is a FIFO, a symlink, a folder, too big or not utf-8: one line, never a traceback
+        print("NOT CHECKED: stage stream not checked: %s" % type(e).__name__)
+        return 2
     return 0
 
 

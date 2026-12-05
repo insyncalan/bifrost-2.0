@@ -21,7 +21,7 @@ GATE_PLAIN = '#!/bin/bash\nwhile [ $# -gt 0 ] && [ "$1" != env ]; do shift; done
 EXIT0 = "import sys\nsys.exit(0)\n"
 ALLOWED = {"PATH", "LANG", "LC_ALL", "TZ", "BIFROST_TRANSITIONS"}
 OWN = {"HOME", "PYTHONPATH"}      # what the QA Server itself sets for the child
-SHELL_NOISE = {"PWD", "OLDPWD", "SHLVL", "_", "LC_CTYPE"}      # a bash gate and python may add these
+SHELL_NOISE = {"PWD", "OLDPWD", "SHLVL", "_", "LC_CTYPE", "__CF_USER_TEXT_ENCODING"}      # a bash gate and python may add these
 PLANTED = {"GH_TOKEN": "ghp_sa_planted_1", "GITHUB_TOKEN": "ghp_sa_planted_2", "SA_SECRET_TOKEN": "sa_secret_3", "AWS_SECRET_ACCESS_KEY": "sa_aws_4", "NATS_URL": "nats://sa-planted:4222", "GH_CONFIG_DIR": "/sa/planted/gh"}
 FAKE_GH = r'''#!/bin/bash
 echo "$* | GH_TOKEN=${GH_TOKEN:-}" >> "$FAKE_GH_LOG"

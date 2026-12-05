@@ -26,7 +26,7 @@ class Daily(unittest.TestCase):
         t = self.tmp.name
         self.db, self.state = os.path.join(t, "ledger.db"), os.path.join(t, "shadow")
         con = db.migrate(db.connect(self.db))
-        ledger.submit(con, {"ticket": "7", "source": "github", "source_id": "issue:7:opened", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1795809600 + 1000})      # inside 2026-11-28 Dubai: only that day has an engine event
+        ledger.submit(con, {"ticket": "7", "source": "github", "source_id": "issue:7:opened", "event": {"type": "TICKET_CREATED"}, "actor": "login", "role": "Builder", "ts": 1795809600 + 1000}, writer="Builder")      # inside 2026-11-28 Dubai: only that day has an engine event
         self.ids = [r[0] for r in con.execute("SELECT event_id FROM event_log ORDER BY event_id")]
         con.close()
         self.board = os.path.join(t, "board.json")

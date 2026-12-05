@@ -196,7 +196,7 @@ class Cron(unittest.TestCase):
 
 class Jobs(unittest.TestCase):
     def test_rework_notify_run_is_a_watched_job(self):
-        self.assertEqual(heartbeat.JOBS["rework_notify_run"], dict(interval=600, at=None, tz="UTC", schedule="every 10 minutes"))
+        self.assertEqual(heartbeat.JOBS["rework_notify_run"], dict(interval=600, at="8-58/10 *", tz="UTC", schedule="every 10 minutes"))
         with open(os.path.join(ROOT, "tools", "rework_notify_run.py")) as f:
             last = f.read().split('if __name__ == "__main__":')[-1]
         self.assertIn('sys.exit(heartbeat.run("rework_notify_run", main, os.environ.get("BIFROST_HEARTBEATS")))', last)
