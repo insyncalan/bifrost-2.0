@@ -22,8 +22,8 @@ def tool():
     import shadow_report
     return shadow_report
 
-def merge(exit_=0):
-    return "merge-tick-run %s poll=ok events=2 written=1 sweep_orders=0 sent=0 exit=%s" % (TS, exit_)
+def merge(exit_=0, written=0, sent=0):
+    return "merge-tick-run %s poll=ok events=2 written=%s sweep_orders=0 sent=%s exit=%s" % (TS, written, sent, exit_)
 
 def pickup(mode="dry", exit_=0):
     return "pickup-queue-run %s exit=%s mode=%s" % (TS, exit_, mode)
@@ -37,10 +37,10 @@ def notify(mode="dry", nc=0, exit_=0):
 def board(sent=0, nc=0, exit_=0):
     return "board-tick %s orders=3 sent=%d same=1 ahead=0 not_checked=%d deferred=0 exit=%s" % (TS, sent, nc, exit_)
 
-def drift(nc=0):
+def drift(nc=0, alerts=0, diffs=0):
     if nc is None:
         return "drift_hourly %s not_checked (the board could not be read)" % TS
-    return "drift_hourly %s board=main diffs=0 stale=0 alerts=0 not_checked=%d" % (TS, nc)
+    return "drift_hourly %s board=main diffs=%d stale=0 alerts=%d not_checked=%d" % (TS, diffs, alerts, nc)
 
 GOOD = {"merge-tick": merge, "pickup-queue": pickup, "qa-tick": lambda: qa("qa_tick"), "read-tick": lambda: qa("read_tick"),
         "reentry-tick": lambda: qa("reentry_tick"), "rework-notify": notify, "board-tick": board, "drift-hourly": drift}
@@ -121,6 +121,37 @@ class Profiles(Base):
         self.assertEqual(self.ready("drift-hourly", [drift()] * 2 + [drift(None)]), "no")
         self.assertEqual(self.one("drift-hourly", [drift()] * 2 + [drift(None)]).group(2), "3")
         self.assertFalse(self.live("drift-hourly", [drift()] * 3))
+
+class Honesty(Base):
+    """Row 2066 follow-up: an alert or a send is never a clean run."""
+    def test_drift_hourly_alert_line_is_not_clean(self):
+        bad = "drift_hourly %s board=main diffs=2 stale=0 alerts=1 not_checked=0" % TS
+        self.assertEqual(self.ready("drift-hourly", [bad] * 3), "no")
+        self.assertEqual(self.one("drift-hourly", [bad] * 3).group(3), "0")
+        self.assertEqual(self.ready("drift-hourly", [drift()] * 2 + [bad]), "no")
+        self.assertEqual(self.ready("drift-hourly", [drift(alerts=1)] * 3), "no")
+        self.assertEqual(self.ready("drift-hourly", [drift()] * 3 + [drift(alerts=1)]), "no")
+        self.assertEqual(self.ready("drift-hourly", [drift()] * 3), "yes")
+
+    def test_drift_hourly_missing_or_bad_alerts_or_exit_is_not_clean(self):
+        noalerts = "drift_hourly %s board=main diffs=0 stale=0 not_checked=0" % TS
+        self.assertEqual(self.ready("drift-hourly", [noalerts] * 3), "no")
+        self.assertEqual(self.ready("drift-hourly", [drift() + " exit=1"] * 3), "no")
+        self.assertEqual(self.ready("drift-hourly", [drift() + " exit=0"] * 3), "yes")
+
+    def test_merge_tick_send_or_write_is_not_clean_and_is_live(self):
+        for bad in (merge(sent=2), merge(written=3), merge(written=1, sent=1)):
+            self.assertEqual(self.ready("merge-tick", [bad] * 3), "no", bad)
+            self.assertTrue(self.live("merge-tick", [merge()] * 3 + [bad]), bad)
+        self.assertEqual(self.ready("merge-tick", [merge()] * 2 + [merge(sent=1)]), "no")
+        self.assertEqual(self.ready("merge-tick", [merge()] * 3 + [merge(written=1)]), "no")
+        self.assertFalse(self.live("merge-tick", [merge()] * 3))
+
+    def test_merge_tick_missing_or_unreadable_counters_are_not_clean(self):
+        for bad in ("merge-tick-run %s poll=ok events=2 sweep_orders=0 exit=0" % TS,
+                    "merge-tick-run %s poll=ok events=2 written=- sweep_orders=- sent=- exit=0" % TS,
+                    "merge-tick-run %s poll=ok events=2 written=0 sweep_orders=0 sent=x exit=0" % TS):
+            self.assertEqual(self.ready("merge-tick", [bad] * 3), "no", bad)
 
 class Count(Base):
     def test_22_profiles_keys_in_jobs_and_doc_says_22(self):

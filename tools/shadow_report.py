@@ -71,7 +71,10 @@ def _rexec(f, rest):
 
 # Row 2066: eight more jobs whose wrapper prints one run line. A profile function may return None: the line is another job's, so it is no run.
 def _merge_tick(f, rest):
-    return f.get("exit") == "0", False
+    # The run line has no mode field and the tick writes the KV live, so the only dry signs are written=0 and sent=0 (plus exit=0). A run with written>0 or sent>0 is not clean and is a live run; any other value is not clean.
+    w, s = f.get("written", ""), f.get("sent", "")
+    live = any(v.isascii() and v.isdigit() and int(v) > 0 for v in (w, s))
+    return f.get("exit") == "0" and w == "0" and s == "0", live
 
 def _pickup_queue(f, rest):
     return f.get("exit") == "0" and f.get("mode") == "dry", f.get("mode") == "write"
@@ -91,7 +94,8 @@ def _board_tick(f, rest):
     return f.get("exit") == "0" and f.get("not_checked") == "0" and s == "0", s.isascii() and s.isdigit() and int(s) > 0
 
 def _drift_hourly(f, rest):
-    return f.get("not_checked") == "0" and not rest.startswith("not_checked ("), False
+    # drift_hourly exits 1 when it prints ALERT lines; its summary line carries alerts=N (no exit field), so alerts=0 stands for exit 0. An exit field, if one is ever there, must be 0. Read only: never live.
+    return f.get("alerts") == "0" and f.get("not_checked") == "0" and f.get("exit", "0") == "0", False
 
 PROFILES = (
     ("queue-tick", "queue-tick.out", "queue-tick-run", "queue_tick", "queue-tick.send", _queue),

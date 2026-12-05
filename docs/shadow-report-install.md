@@ -39,14 +39,14 @@ Run line fields are read as `key=value`; `live` means the last run is not a shad
 
 Row 2066 added eight more profiles; each has a wrapper that prints one run line, and the switch is typed in the crontab (`typed in crontab: not read`) for all eight. A profile function may find the line is another job's: that line is no run.
 
-- `merge-tick`: log `merge-tick.out`, line `merge-tick-run <ts> poll=<s> events=<n> written=<n> sweep_orders=<n> sent=<n> exit=<code>`; clean = `exit=0`; live is never read from the line (no mode field); beat `merge_tick_run`.
+- `merge-tick`: log `merge-tick.out`, line `merge-tick-run <ts> poll=<s> events=<n> written=<n> sweep_orders=<n> sent=<n> exit=<code>`; clean = `exit=0` and `written=0` and `sent=0` (the line has no mode field and the tick writes the KV live, so a run with `written` or `sent` above 0 is not clean and shows `already live`; a missing or unreadable counter is not clean); beat `merge_tick_run`.
 - `pickup-queue`: log `pickup-queue.out`, line `pickup-queue-run <ts> exit=<code> mode=<dry|write>`; clean = `exit=0` and `mode=dry`; live = `mode=write`; beat `pickup_queue_run`.
 - `qa-tick`: log `qa-tick.out`, line `qa-tick-run <ts> job=qa_tick mode=<dry|apply> exit=<code> lines=<n>`; clean = `mode=dry` and `exit=0`; live = `mode=apply`; a line with another `job=` is no run; beat `qa_tick`.
 - `read-tick`: log `read-tick.out`, same `qa-tick-run` line with `job=read_tick`; clean = `mode=dry` and `exit=0`; live = `mode=apply`; beat `read_tick`.
 - `reentry-tick`: log `reentry-tick.out`, same `qa-tick-run` line with `job=reentry_tick`; clean = `mode=dry` and `exit=0`; live = `mode=apply`; beat `reentry_tick`.
 - `rework-notify`: log `rework-notify.out`, line `rework-notify-run <ts> mode=<dry|apply> would=<n> not_checked=<n> exit=<code>`; clean = `mode=dry`, `exit=0`, `not_checked=0`; live = `mode=apply`; beat `rework_notify_run`.
 - `board-tick`: log `board-tick.out`, line `board-tick <ts> orders=<n> sent=<n> same=<n> ahead=<n> not_checked=<n> deferred=<n> exit=<code>`; clean = `exit=0`, `not_checked=0`, `sent=0`; live = `sent` above 0; beat `board_tick`.
-- `drift-hourly`: log `drift-hourly.out`, line `drift_hourly <ts> board=<b> diffs=<n> stale=<n> alerts=<n> not_checked=<n>` (or `drift_hourly <ts> not_checked (<reason>)`, never clean); clean = `not_checked=0`; live is never read from the line; beat `drift_hourly`.
+- `drift-hourly`: log `drift-hourly.out`, line `drift_hourly <ts> board=<b> diffs=<n> stale=<n> alerts=<n> not_checked=<n>` (or `drift_hourly <ts> not_checked (<reason>)`, never clean); clean = `alerts=0` and `not_checked=0` (the tool exits 1 when it prints ALERT lines; the summary line has no exit field, an `exit=` field if present must be 0); live is never read from the line; beat `drift_hourly`.
 
 The five new profiles read the whole run line from its start (the line has no time stamp), so `last_run=none` for them and the release-tick rule of 3 different hours does not apply.
 
