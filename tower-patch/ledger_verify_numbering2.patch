@@ -1,6 +1,6 @@
-Row 2056 G: tower ledger_verify.py reads a row with stage_numbering 2 by the new numbers: I2 requires only the new fields (row stage release title owner pr hold src by ts stage_numbering; not signed_by, order_source, via_script, script_owner, gh_state, last_synced, dirty), I4 (open PR in gh_state) only for stage 3-4. A row without stage_numbering 2 is read exactly as before. Applies with patch -p1 to the live ~/wo/ledger_verify.py (sha256 e1711883...).
---- a/ledger_verify.py	2026-12-05 17:23:26.804656281 +0400
-+++ b/ledger_verify.py	2026-12-05 17:23:26.831656472 +0400
+Row 2056 G: tower ledger_verify.py reads a row with stage_numbering 2 by the new numbers: I2 requires only the new fields (row stage release title owner pr hold src by ts stage_numbering; not signed_by, order_source, via_script, script_owner, gh_state, last_synced, dirty), I4 (open PR in gh_state) only for stage 3-4. A row without stage_numbering 2 is read exactly as before. Applies with patch -p1 to the live ~/wo/ledger_verify.py (sha256 b6dfbd5c7153..., Jarvis 17:31, kept as fixtures/ledger_verify.live-b6dfbd5c.py).
+--- a/ledger_verify.py	2026-12-05 17:32:17.658404613 +0400
++++ b/ledger_verify.py	2026-12-05 17:32:17.684404796 +0400
 @@ -11,6 +11,7 @@
  import asyncio, json, os, re, sys, time
  H = os.path.expanduser("~")
@@ -9,7 +9,7 @@ Row 2056 G: tower ledger_verify.py reads a row with stage_numbering 2 by the new
  NAMES = {"I1": "key is int == row, record parses", "I2": "schema fields, stage 0..8, ts ints, title set", "I3": "dirty null or fresh (<1h)",
   "I4": "stage 3-6 => open PR in gh_state", "I5": "stage 7 => merged evidence", "I6": "stage 8 => issue closed and tag set", "I7": "closed issue below 7 => disposition",
   "I8": "stage 8 never open issue; stage 7 open only within grace", "I9": "stage 0-2 => no open PR", "I10": "stage>=3 => pr set and == gh_state.pr",
-@@ -79,12 +80,13 @@
+@@ -97,12 +98,13 @@
      names = {}
      for r, d in S():
          st = d.get("stage"); g = G(d); pr = d.get("pr"); src = d.get("src") or ""; ps = g.get("pr_state"); iss = g.get("issue_state")

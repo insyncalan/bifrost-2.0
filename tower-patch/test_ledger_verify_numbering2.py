@@ -1,15 +1,23 @@
 """ledger_verify_numbering2.patch (row 2056 G): the tower ledger_verify.py reads a row with stage_numbering 2 by the new numbers. I2 needs only the new fields, I4 only for stage 3-4. A row without stage_numbering 2 is read as before.
-Applies the patch to the live ~/wo/ledger_verify.py (or LEDGER_VERIFY_BASE=FILE, same sha256), or uses that file as it is once patched. SKIPPED where neither is present: the live file is not kept in this repo.
+Applies the patch to the live ~/wo/ledger_verify.py (or LEDGER_VERIFY_BASE=FILE, same sha256), else to fixtures/ledger_verify.live-b6dfbd5c.py (the same bytes), or uses a file as it is once patched. Runs everywhere with a patch binary.
 Pure: check() over dict rows; no NATS, no GitHub, nothing written outside a temp directory."""
 import hashlib, importlib.util, os, shutil, subprocess, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATCH = os.path.join(HERE, "ledger_verify_numbering2.patch")
-BASE = os.environ.get("LEDGER_VERIFY_BASE") or os.path.expanduser("~/wo/ledger_verify.py")
-BASE_SHA = "e1711883998f0e0490efb9174fb00eb798345be708a0eb814a7b77e224e09220"
-PATCHED_SHA = "96a3b975bf83c412efe66cd21d220e8cc12b878704f6d6fff6a9d83b9cdffcf0"
-SHA = hashlib.sha256(open(BASE, "rb").read()).hexdigest() if os.path.isfile(BASE) else None
-HAVE = SHA == PATCHED_SHA or bool(SHA == BASE_SHA and shutil.which("patch"))
-SKIP = "no live ledger_verify.py (sha256 %s, or %s once patched) or no patch binary: set LEDGER_VERIFY_BASE" % (BASE_SHA[:12], PATCHED_SHA[:12])
+FIXTURE = os.path.join(HERE, "fixtures", "ledger_verify.live-b6dfbd5c.py")      # the live tower file of 05-12 17:31 (Jarvis), kept here so the tests run in CI too
+BASE_SHA = "b6dfbd5c715348318a0ad9dd1797acec8102f791cd34e4945a48b9aa1e7fcd88"
+PATCHED_SHA = "89e3935b99c2e196edb5f2e7dc258e7ef5a76fac3e61b0fe5533703b4bf4fd84"
+
+
+def _sha(f):
+    return hashlib.sha256(open(f, "rb").read()).hexdigest() if f and os.path.isfile(f) else None
+
+
+# the first of: LEDGER_VERIFY_BASE, the live ~/wo file, the fixture, that is the base or the patched file (a different live file is skipped over, never patched)
+BASE = next((f for f in (os.environ.get("LEDGER_VERIFY_BASE"), os.path.expanduser("~/wo/ledger_verify.py"), FIXTURE) if _sha(f) in (BASE_SHA, PATCHED_SHA)), None)
+SHA = _sha(BASE)
+HAVE = bool(BASE) and (SHA == PATCHED_SHA or bool(shutil.which("patch")))
+SKIP = "no ledger_verify.py of sha256 %s (or %s once patched) or no patch binary" % (BASE_SHA[:12], PATCHED_SHA[:12])
 NOW = 1796450000
 NEW = ["row", "stage", "release", "title", "owner", "pr", "hold", "src", "by", "ts", "stage_numbering"]
 
