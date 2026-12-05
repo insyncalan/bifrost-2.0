@@ -1,0 +1,117 @@
+"""ledger_verify_numbering2.patch (row 2056 G): the tower ledger_verify.py reads a row with stage_numbering 2 by the new numbers. I2 needs only the new fields, I4 only for stage 3-4. A row without stage_numbering 2 is read as before.
+Applies the patch to the live ~/wo/ledger_verify.py (or LEDGER_VERIFY_BASE=FILE, same sha256), or uses that file as it is once patched. SKIPPED where neither is present: the live file is not kept in this repo.
+Pure: check() over dict rows; no NATS, no GitHub, nothing written outside a temp directory."""
+import hashlib, importlib.util, os, shutil, subprocess, tempfile, unittest
+HERE = os.path.dirname(os.path.abspath(__file__))
+PATCH = os.path.join(HERE, "ledger_verify_numbering2.patch")
+BASE = os.environ.get("LEDGER_VERIFY_BASE") or os.path.expanduser("~/wo/ledger_verify.py")
+BASE_SHA = "e1711883998f0e0490efb9174fb00eb798345be708a0eb814a7b77e224e09220"
+PATCHED_SHA = "96a3b975bf83c412efe66cd21d220e8cc12b878704f6d6fff6a9d83b9cdffcf0"
+SHA = hashlib.sha256(open(BASE, "rb").read()).hexdigest() if os.path.isfile(BASE) else None
+HAVE = SHA == PATCHED_SHA or bool(SHA == BASE_SHA and shutil.which("patch"))
+SKIP = "no live ledger_verify.py (sha256 %s, or %s once patched) or no patch binary: set LEDGER_VERIFY_BASE" % (BASE_SHA[:12], PATCHED_SHA[:12])
+NOW = 1796450000
+NEW = ["row", "stage", "release", "title", "owner", "pr", "hold", "src", "by", "ts", "stage_numbering"]
+
+
+def load(tmp, patched=True):
+    f = os.path.join(tmp, "ledger_verify.py")
+    shutil.copy(BASE, f)
+    if SHA == BASE_SHA and patched:
+        r = subprocess.run(["patch", "-p1", "-i", PATCH], cwd=tmp, capture_output=True, text=True)
+        assert r.returncode == 0 and "fuzz" not in r.stdout and "offset" not in r.stdout, r.stdout + r.stderr
+    sp = importlib.util.spec_from_file_location("ledger_verify_n2_" + str(patched), f)
+    m = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(m)
+    assert hashlib.sha256(open(BASE, "rb").read()).hexdigest() == SHA      # the base file is never changed
+    return m
+
+
+def new_row(n, stage, **kw):
+    d = dict(row=n, stage=stage, release="1.4", title="T%d" % n, owner="cap", pr=None, hold="", src="x", by="cap", ts=NOW - 5, stage_numbering=2)
+    d.update(kw)
+    return d
+
+
+def old_row(n, stage, **kw):
+    d = new_row(n, stage, signed_by="a", order_source="o", via_script=None, script_owner=None, gh_state={}, last_synced=NOW - 5, dirty=None, **kw)
+    del d["stage_numbering"]
+    return d
+
+
+KEYS = {"_keeper_prs": {"open": []}, "_keeper_rel": {"releases": []}, "_keeper_meta": {"last_ok": NOW}}
+
+
+@unittest.skipUnless(HAVE, SKIP)
+class Numbering2(unittest.TestCase):
+    @classmethod
+    def setUpClass(c):
+        c.tmp = tempfile.mkdtemp()
+        c.m = load(c.tmp)
+        c.tmp0 = tempfile.mkdtemp()
+        c.m0 = load(c.tmp0, patched=False) if SHA == BASE_SHA else None
+
+    @classmethod
+    def tearDownClass(c):
+        shutil.rmtree(c.tmp, ignore_errors=True)
+        shutil.rmtree(c.tmp0, ignore_errors=True)
+
+    def viol(self, rows, mod=None):
+        m = mod or self.m
+        res = m.check({str(r["row"]): r for r in rows}, KEYS, NOW, scope="all")
+        return {k: v for k, v in res["viol"].items() if v}
+
+    def test_a_new_numbers_row_with_only_the_new_fields_has_no_i2(self):
+        for st in range(0, 7):
+            self.assertNotIn("I2", self.viol([new_row(1, st)]), st)
+
+    def test_the_old_reading_flags_the_same_row_red_first(self):
+        if self.m0 is None:
+            self.skipTest("live file already patched: no unpatched copy to compare")
+        self.assertIn("I2", self.viol([new_row(1, 1)], self.m0))
+
+    def test_a_new_numbers_row_missing_a_new_field_still_has_i2(self):
+        for f in NEW:
+            if f == "row":
+                continue
+            r = new_row(1, 1)
+            del r[f]
+            self.assertIn("I2", self.viol([r]), f)
+
+    def test_the_marker_must_be_the_int_2(self):
+        for bad in (1, 3, True, "2", 2.0, None):
+            self.assertIn("I2", self.viol([new_row(1, 1, stage_numbering=bad)]), repr(bad))
+
+    def test_new_numbers_title_ts_and_stage_checks_stay(self):
+        self.assertIn("I2", self.viol([new_row(1, 1, title=" ")]))
+        self.assertIn("I2", self.viol([new_row(1, 1, ts="x")]))
+        self.assertIn("I2", self.viol([new_row(1, 1, last_synced="x")]))
+
+    def test_i4_only_for_stage_3_and_4_on_new_numbers(self):
+        for st in (0, 1, 2, 5, 6):
+            self.assertNotIn("I4", self.viol([new_row(1, st)]), st)
+        for st in (3, 4):
+            self.assertIn("I4", self.viol([new_row(1, st)]), st)
+            self.assertNotIn("I4", self.viol([new_row(1, st, gh_state={"pr_state": "open", "pr": 7}, pr=7)]), st)
+
+    def test_old_numbers_rows_are_read_exactly_as_before(self):
+        for st in range(0, 9):
+            full = old_row(1, st)
+            self.assertNotIn("I2", self.viol([full]), st)
+            self.assertEqual(("I4" in self.viol([full])), 3 <= st <= 6, st)
+        for f in ("signed_by", "order_source", "via_script", "script_owner", "gh_state", "last_synced", "dirty"):
+            r = old_row(1, 1)
+            del r[f]
+            self.assertIn("I2", self.viol([r]), f)
+        self.assertIn("I2", self.viol([new_row(1, 1, stage_numbering=1)]))      # marker 1 = old numbers: the old fields are required
+
+    def test_old_and_new_rows_side_by_side_and_the_old_checker_agrees_on_the_old_row(self):
+        rows = [old_row(1, 4), new_row(2, 4), new_row(3, 1)]
+        v = self.viol(rows)
+        self.assertEqual((sorted(v.get("I4", [])), v.get("I2")), ([1, 2], None))
+        if self.m0 is not None:
+            self.assertEqual(self.viol([old_row(1, 4)], self.m0), self.viol([old_row(1, 4)]))
+
+
+if __name__ == "__main__":
+    unittest.main()
