@@ -57,9 +57,25 @@ def _superseding(kvl, paths):
     return out
 
 
+def _merged_row(row):
+    """True when the KV row is at stage 5 or 6 (Merged, Released) or its gh_state.pr_state says merged."""
+    gs = row.get("gh_state")
+    ps = gs.get("pr_state") if isinstance(gs, dict) else None
+    return kv_ledger.kv_stage_of(row) in (5, 6) or (isinstance(ps, str) and ps.split(" ")[0] == "merged")
+
+
+def _comments_unread(facts):
+    """True when the facts hold no comments list or say the comments were not read in full (the case entries_and_cancelled reports as NOT CHECKED)."""
+    if not isinstance(facts, dict):
+        return False
+    nc = facts.get("not_checked")
+    return not isinstance(facts.get("reads"), list) or (isinstance(nc, list) and "reads" in nc)
+
+
 def run(kvl, paths, apply=False):
     """-> ([lines], exit code). One facts file or ticket never stops the others."""
     out, rc = [], 0
+    merged_unread = 0
 
     def bump(c):
         nonlocal rc
@@ -88,6 +104,9 @@ def run(kvl, paths, apply=False):
                 continue
             if not read_tick.stage_ok(row):
                 out.append("%s: skipped: KV stage %s is not 2 to 6" % (t, row.get("stage")))
+                continue
+            if _merged_row(row) and _comments_unread(facts):
+                merged_unread += 1
                 continue
             entries, notes, cancelled = read_tick.entries_and_cancelled(t, facts, owner=row.get("owner"))
             survivors = bool(entries)
@@ -134,6 +153,8 @@ def run(kvl, paths, apply=False):
                     ls, c = read_record_write.lines(kvl, [e2], apply=apply, retracted=cancelled)
                     out.extend(ls)
                     bump(c)
+    if merged_unread:
+        out.append("merged: not read %d" % merged_unread)
     return out, rc
 
 
