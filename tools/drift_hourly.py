@@ -39,6 +39,12 @@ DECLARED_STALE = "stale not read (declared by --stale-declared-not-read): BOARD_
 NC_OUTBOX = "NOT CHECKED: BOARD_SET and BOARD_ALERT orders are not in the KV"
 
 
+def planning_label(x):
+    """Row 2056: True for the board's planning labels in the Release column ("Active Sprint", "Backlog", "Backlog - <name>"): the ledger holds no release for such a ticket."""
+    x = x.strip() if isinstance(x, str) else ""
+    return x in ("Active Sprint", "Backlog") or (x.startswith("Backlog - ") and len(x) > len("Backlog - "))
+
+
 def kv_hourly(rows, board):
     """PURE. The hourly check over rows = {ticket: KV row dict}, board = {ticket: {"status", "release"}} or None (not read).
     -> {"board", "diffs", "stale": "not checked", "alerts": [{"to", "why"}], "not_checked": [text], "read_failed": 0}. Nothing is written; every NOT CHECKED is a line of out["not_checked"]."""
@@ -76,7 +82,8 @@ def kv_hourly(rows, board):
                 skip.add(str(t))
         board = {t: b for t, b in board.items() if str(t) not in skip}
         out["board"] = "checked"
-        out["diffs"] = drift.compare({t: v for t, v in want.items() if t not in skip}, board) + drift.compare_release({t: v for t, v in want_rel.items() if t not in skip}, board)
+        rel_board = {t: (dict(b, release=None) if want_rel.get(t, "x") is None and planning_label(b["release"]) else b) for t, b in board.items()}      # row 2056: a planning label on an unreleased ticket is no release
+        out["diffs"] = drift.compare({t: v for t, v in want.items() if t not in skip}, board) + drift.compare_release({t: v for t, v in want_rel.items() if t not in skip}, rel_board)
         for d in out["diffs"]:
             if d["kind"] == "board_only":
                 continue      # on the board, not in the KV: listed, not a Status difference of a ledger ticket
