@@ -1,0 +1,70 @@
+Row 2056 E (I3, I13): ledger.py gets two commands. `cleardirty <row>|--all --reason TEXT [--by NAME] [--apply] [--force]`: a dirty mark (a stage or hold write not yet published) older than 1 h is cleared (the Keeper is off, nothing else will), the old mark kept in fix_log. `techdebt <row> on|off --reason TEXT [--by NAME] [--apply]`: sets or removes the row's tech_debt mark (verify I13 skips such a row; a Tech Debt row holds release none). Both: one guarded compare-and-set write per row, old value in fix_log, dry unless --apply; cleardirty over 20 rows needs --force. Nothing else on ledger.py changes. Applies with patch -p1 to the live ~/wo/ledger.py (sha256 51f00484ee1b..., kept as fixtures/ledger.live-51f00484.py).
+--- a/ledger.py	2026-12-05 17:42:21.931656373 +0400
++++ b/ledger.py	2026-12-05 17:42:21.961656584 +0400
+@@ -172,6 +172,57 @@
+     if not a or not a[0].isdigit(): raise SystemExit("usage: ledger.py rework <row> --reason TEXT [--by NAME] [--apply]")
+     arg = lambda k: a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else None
+     return await rework_row(b, a[0], arg("--reason"), arg("--by"), "--apply" in a, now, dc_dir, log_path, out)
++async def cleardirty_row(b, row, reason, by, apply=False, now=None, log_path=None, out=print, max_age=3600):
++    """2056 E (I3) `cleardirty <row> --reason TEXT [--by NAME] [--apply]`: a row whose `dirty` mark (a stage or hold write not yet published to the board) is older than max_age (1 h) has it cleared, because the Keeper is off and nothing else will.
++    The old mark goes into the row's fix_log (cmd, by, ts, reason, old; last 10 kept). Nothing else on the row changes. ONE write through ledger_guard.write (mode update, compare-and-set on the revision read); dry unless apply."""
++    now = int(now if now is not None else time.time()); by = (by or "").strip() or os.uname().nodename; row = int(row)
++    if not (reason or "").strip(): raise SystemExit("REFUSED: cleardirty needs --reason TEXT")
++    rb = ledger_guard.raw(b)
++    try: e = await rb.get(str(row))
++    except Exception: raise SystemExit("REFUSED: row %d is not in the ledger" % row)
++    d = json.loads(e.value); rev = e.revision; dy = d.get("dirty")
++    if not isinstance(dy, dict) or not isinstance(dy.get("at"), int) or isinstance(dy.get("at"), bool): raise SystemExit("REFUSED: row %d has no readable dirty mark (nothing to clear)" % row)
++    if now - dy["at"] <= max_age: raise SystemExit("REFUSED: row %d dirty mark is %d s old, not older than %d s" % (row, now - dy["at"], max_age))
++    old = json.loads(json.dumps(d)); d["dirty"] = None
++    log = list(d.get("fix_log") or []); log.append(dict(cmd="cleardirty", by=by, ts=now, reason=reason.strip(), old=dy)); d["fix_log"] = log[-10:]
++    if not apply: return out("PLAN row %d would clear dirty %s (%d s old; dry; add --apply)" % (row, json.dumps(dy.get("fields")), now - dy["at"]))
++    try: await ledger_guard.write(b, str(row), d, by=by, cmd="cleardirty", mode="update", last=rev, old=old, reason=reason.strip(), log_path=log_path)
++    except Exception as ex: raise SystemExit("REFUSED: row %d changed since it was read, nothing written (%s)" % (row, str(ex)[:80]))
++    out("OK row %d dirty cleared (reason: %s)" % (row, reason.strip()))
++async def cleardirty_run(b, L, a, now=None, log_path=None, out=print, max_age=3600):
++    """a = ['<row>' | '--all', '--reason', TEXT, '--by', NAME, '--apply', '--force'] (after the word cleardirty); --all = every row in L whose dirty mark is older than max_age (more than 20 rows needs --force, like publish)."""
++    now = int(now if now is not None else time.time())
++    arg = lambda k: a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else None
++    if "--all" in a: rows = sorted(r for r, d in L.items() if isinstance(d.get("dirty"), dict) and isinstance(d["dirty"].get("at"), int) and not isinstance(d["dirty"].get("at"), bool) and now - d["dirty"]["at"] > max_age)
++    elif a and a[0].isdigit(): rows = [int(a[0])]
++    else: raise SystemExit("usage: ledger.py cleardirty <row>|--all --reason TEXT [--by NAME] [--apply] [--force]")
++    if "--apply" in a and too_many(len(rows), 0, "--force" in a): return out("REFUSED: %d rows to clear is above 20; check with the dry run, then rerun with --force" % len(rows))
++    for r in rows: await cleardirty_row(b, r, arg("--reason"), arg("--by"), "--apply" in a, now, log_path, out, max_age)
++    out("cleardirty: %d row(s) %s" % (len(rows), "cleared" if "--apply" in a else "planned (dry)"))
++async def techdebt_row(b, row, flag, reason, by, apply=False, now=None, log_path=None, out=print):
++    """2056 E (I13) `techdebt <row> on|off --reason TEXT [--by NAME] [--apply]`: sets (on) or removes (off) the row's tech_debt mark. A Tech Debt row holds release none by owner ruling, and verify (I13) then does not ask for a release on it.
++    The old value goes into the row's fix_log (cmd, by, ts, reason, old, new; last 10 kept). Nothing else on the row changes. ONE write through ledger_guard.write (mode update, compare-and-set on the revision read); dry unless apply."""
++    now = int(now if now is not None else time.time()); by = (by or "").strip() or os.uname().nodename; row = int(row)
++    if not (reason or "").strip(): raise SystemExit("REFUSED: techdebt needs --reason TEXT")
++    if flag not in ("on", "off"): raise SystemExit("usage: ledger.py techdebt <row> on|off --reason TEXT [--by NAME] [--apply]")
++    rb = ledger_guard.raw(b)
++    try: e = await rb.get(str(row))
++    except Exception: raise SystemExit("REFUSED: row %d is not in the ledger" % row)
++    d = json.loads(e.value); rev = e.revision; was = d.get("tech_debt")
++    if (flag == "on") == (was is True): raise SystemExit("REFUSED: row %d tech_debt is already %s" % (row, "on" if was is True else "off"))
++    old = json.loads(json.dumps(d))
++    if flag == "on": d["tech_debt"] = True
++    else: d.pop("tech_debt", None)
++    log = list(d.get("fix_log") or []); log.append(dict(cmd="techdebt", by=by, ts=now, reason=reason.strip(), old=was, new=True if flag == "on" else None)); d["fix_log"] = log[-10:]
++    if not apply: return out("PLAN row %d would set tech_debt %s (dry; add --apply)" % (row, flag))
++    try: await ledger_guard.write(b, str(row), d, by=by, cmd="techdebt", mode="update", last=rev, old=old, reason=reason.strip(), log_path=log_path)
++    except Exception as ex: raise SystemExit("REFUSED: row %d changed since it was read, nothing written (%s)" % (row, str(ex)[:80]))
++    out("OK row %d tech_debt %s (reason: %s)" % (row, flag, reason.strip()))
++async def techdebt_run(b, a, now=None, log_path=None, out=print):
++    """a = ['<row>', 'on'|'off', '--reason', TEXT, '--by', NAME, '--apply'] (after the word techdebt)"""
++    if len(a) < 2 or not a[0].isdigit(): raise SystemExit("usage: ledger.py techdebt <row> on|off --reason TEXT [--by NAME] [--apply]")
++    arg = lambda k: a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else None
++    return await techdebt_row(b, a[0], a[1], arg("--reason"), arg("--by"), "--apply" in a, now, log_path, out)
+ async def main():
+     a = sys.argv[1:]; cmd = a[0] if a else "list"
+     if cmd in ("verify", "fixes"):  # read-only ledger self-check and dry-run fix list (ledger_verify.py, Wanda 21-11)
+@@ -220,6 +271,8 @@
+         if stage <= 2 and d["stage"] >= 3: raise SystemExit("REFUSED: row %d already has a PR (%s); do not set it back to %s" % (row, nm(d["stage"]), nm(stage)))
+         if stage in (4, 5, 6) and d["stage"] < 3: raise SystemExit("REFUSED: row %d has no open PR yet (%s); reads need a PR" % (row, nm(d["stage"])))
+         old = json.loads(json.dumps(d)); d.update(stage=stage, src="set by " + by, by=by, ts=now, dirty=dict(fields=["stage"], rev=None, at=now)); await put(b, row, d, by=by, cmd="set", old=old); print("OK row %d -> %d %s" % (row, stage, nm(stage)))
++    elif cmd == "techdebt": await techdebt_run(b, a[1:], now)   # 2056 E: mark a Tech Debt row (release none is valid for it), one guarded write, dry unless --apply
++    elif cmd == "cleardirty": await cleardirty_run(b, L, a[1:], now)   # 2056 E: clear a dirty mark older than 1 h (Keeper off), one guarded write per row, dry unless --apply
+     elif cmd == "rework": await rework_run(b, a[1:], now)   # 1956: stage 7/8 with a NOT-COMPLETE done-check back to 2, one guarded write, dry unless --apply
+     elif cmd == "hold":
+         row = int(a[1]); d = L.get(row)
