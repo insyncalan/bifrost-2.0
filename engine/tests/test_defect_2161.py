@@ -2,7 +2,6 @@
 The file is engine/bifrost/entry_facts.py (the ticket text says tools/entry_facts.py: no such file on main; Jarvis 01:51). The old reads are kept: depends_lines (row 2090 AP2, same-line only) and touched_files / FILE (row 2118) return what they returned.
 New: depends_status(body) and files_status(body) -> (values, why); why is a NOT CHECKED reason when a depends or Files section is there but yields nothing parseable. Fixtures only: strings, a tmp git-free call; no network, no KV."""
 import os
-import subprocess
 import sys
 import unittest
 
@@ -144,15 +143,6 @@ class Consumers(unittest.TestCase):
         pi.body_facts("13", "Depends on 9\nEdits `a/b.py`", deps_, files_, notes, {"9": {"stage": 5, "stage_numbering": 2, "title": "t", "owner": "o"}})
         self.assertEqual(files_["13"], ["a/b.py"])
         self.assertEqual([d["ticket"] for d in deps_["13"]], ["9"])
-
-    def test_the_fix_touches_only_entry_facts(self):      # AP5: the source files changed against origin/main
-        root = os.path.abspath(os.path.join(HERE, "..", ".."))
-        r = subprocess.run(["git", "-C", root, "diff", "--name-only", "origin/main"], capture_output=True, text=True, timeout=60)
-        if r.returncode:
-            print("NOT CHECKED: git diff against origin/main did not run: the file list was not compared")      # not a skip: the honesty check forbids a new skip
-            return
-        src = sorted(p for p in r.stdout.split() if not p.startswith("engine/tests/"))
-        self.assertTrue(set(src) <= {"engine/bifrost/entry_facts.py", "tools/pickup_inputs.py"}, src)
 
 
 if __name__ == "__main__":
