@@ -297,8 +297,8 @@ class Lines(Base):
         rows = {"1": row(4, gh_state={"pr": 12}), "2": row(4), "3": merged(), "4": merged()}
         p = self.cut_file(GOOD_CUT)
         self.go(rows, "--verbose", "--cut", p, "--repo", self.sd, events=ev, git=FakeGit(0))
-        self.assertIn("sweep gather 1 merge_queue stage=4 pr=12 queue=not read (no queue reader)", self.lines)
-        self.assertIn("sweep gather 2 merge_queue stage=4 pr=- queue=not read (no queue reader)", self.lines)
+        self.assertIn("sweep gather 1 merge_queue stage=4 pr=12 queue: queue state not read: no queue reader", self.lines)
+        self.assertIn("sweep gather 2 merge_queue stage=4 pr=- queue: queue state not read: no queue reader", self.lines)
         self.assertIn("sweep gather 3 cut tag=v1.2.3 in_tag=yes", self.lines)
         self.go(rows, "--verbose", "--cut", p, "--repo", self.sd, events=ev, git=FakeGit(1))
         self.assertIn("sweep gather 3 cut tag=v1.2.3 in_tag=no", self.lines)

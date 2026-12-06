@@ -138,6 +138,17 @@ def queue_data(got, queue=None):
     return {"stage": st, "pr": None, "queued": queued, "queue_reason": why}
 
 
+def queue_words(data):
+    """PURE. The person-facing queue text of a merge_queue gather: `queue: in the merge queue`, `queue: not in the merge queue: <reason>` or `queue: queue state not read: <reason>` (NOT CHECKED, never a pass). The stage-4 verdict itself stays left_stage (sweep.json: act none)."""
+    q = data.get("queued") if isinstance(data, dict) else None
+    why = data.get("queue_reason") if isinstance(data, dict) else None
+    if q is True:
+        return "queue: in the merge queue"
+    if q is False:
+        return "queue: not in the merge queue: %s" % why
+    return "queue: queue state not read: %s" % (why or "no reason")
+
+
 def left_stage(data):
     """PURE. Verdict of verify `left_stage`: False while the fresh stage is 4 or "4R" (still in the lane), True when it is any other whole stage (it left), None when the data has no stage."""
     st = data.get("stage") if isinstance(data, dict) else None

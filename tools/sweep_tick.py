@@ -137,18 +137,23 @@ def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None
             except Exception:      # noqa: BLE001  (a failed read is not read)
                 return None
             pr = pr_of(got[0]) if isinstance(got, tuple) and len(got) == 2 and isinstance(got[0], dict) else None
-            qd = None
-            if queue_read is not None and pr is not None:
+            data = sweep_readers.queue_data(got)
+            if data is None:
+                return None
+            data["pr"] = pr
+            in_lane = data["stage"] == 4 or data["stage"] == "4R"
+            if in_lane and queue_read is not None and pr is not None:
                 try:
                     qd = queue_read(pr)
                 except Exception:      # noqa: BLE001  (a failed read is not read)
                     qd = None
-            data = sweep_readers.queue_data(got, qd)
-            if data is not None:
-                data["pr"] = pr
-                if data["queued"] is None and pr is None and queue_read is not None:
-                    data["queue_reason"] = "no PR"
-                facts.append("sweep gather %s merge_queue stage=%s pr=%s queue=%s" % (t, data["stage"], "-" if pr is None else pr, {True: "queued", False: "not queued"}.get(data["queued"], "not read (%s)" % data["queue_reason"])))
+                data = dict(sweep_readers.queue_data(got, qd), pr=pr)
+            elif in_lane and queue_read is not None:
+                data["queue_reason"] = "no PR"
+            line = "sweep gather %s merge_queue stage=%s pr=%s" % (t, data["stage"], "-" if pr is None else pr)
+            if in_lane:      # a PR that left stage 4 is not judged by the queue: no queue words, no queue read
+                line += " " + sweep_readers.queue_words(data)
+            facts.append(line)
             return data
         if name == "cut":
             if t not in seen:
