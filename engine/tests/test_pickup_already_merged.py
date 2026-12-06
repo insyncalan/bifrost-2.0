@@ -13,6 +13,7 @@ import pickup_inputs as pi  # noqa: E402
 from bifrost import entry_check as e  # noqa: E402
 
 HEAD = "a" * 40
+U = "https://github.com/insyncalan/clark/pull/"
 FIVE = "## Five items\nSize: S\nSplit: %s\nRisk: none\nTest cases:\n1. it works | test: engine/tests/test_x.py::test_a\n"
 
 
@@ -63,16 +64,16 @@ def reason(got):
 
 class AlreadyMerged(unittest.TestCase):
     def test_a_row_with_a_merged_pr_is_skipped_with_the_reason(self):
-        ent, notes, src = entry("Done in PR #2655 and https://github.com/insyncalan/clark/pull/2656 (see #99).\n" + FIVE % "none", [],
-                                {("code", 2655): {"state": "merged", "merged_at": "2026-11-30T08:22:00Z"}, ("code", 2656): {"state": "merged", "merged_at": "2026-11-30T11:12:00Z"}})
+        ent, notes, src = entry("Done in %s2655 and %s2656 (see #99 and PR #5).\n" % (U, U) + FIVE % "none", [],
+                                {("code", 2655): {"state": "merged", "merged_at": "2026-11-30T08:22:00Z", "head": "row-1456", "title": "x"}, ("code", 2656): {"state": "merged", "merged_at": "2026-11-30T11:12:00Z", "head": "b", "title": "Row 1456: it"}})
         self.assertEqual(ent, {"prs": [{"pr": 2655, "repo": "code", "state": "merged", "date": "2026-11-30"}, {"pr": 2656, "repo": "code", "state": "merged", "date": "2026-11-30"}], "done_check": False, "split": False})
-        self.assertNotIn(("code", 99), src.calls)      # a bare #N is not a PR
+        self.assertEqual(src.calls, [("code", 2655), ("code", 2656)])      # a bare #N or `PR N` is not a PR
         got = e.entry_check(facts(work_on_main=ent))
         self.assertEqual((got["result"], got["reason"]), ("fail", "blocked"))
         self.assertEqual(reason(got), ["work already on main: PR #2656 merged 2026-11-30"])
 
     def test_a_row_with_no_merged_pr_is_still_picked(self):
-        ent, notes, _ = entry("PR #7 is in progress.\n" + FIVE % "none", [], {("code", 7): {"state": "open", "merged_at": None}})
+        ent, notes, _ = entry("%s7 is in progress.\n" % U + FIVE % "none", [], {("code", 7): {"state": "open", "merged_at": None, "head": "row-1456", "title": "t"}})
         self.assertEqual(ent["prs"], [{"pr": 7, "repo": "code", "state": "open", "date": None}])
         self.assertEqual(notes, [])
         self.assertEqual(e.entry_check(facts(work_on_main=ent))["result"], "pass")
@@ -80,7 +81,7 @@ class AlreadyMerged(unittest.TestCase):
         self.assertEqual(e.entry_check(facts(work_on_main=none_cited))["result"], "pass")
 
     def test_a_row_with_a_done_check_is_skipped(self):
-        for line in ("APPROVE-DONECHECK aaaaaaaa by Romanoff", "DONE-CHECK 1456 all five met COMPLETE"):
+        for line in ("APPROVE-DONECHECK 1456 aaaaaaaa by Romanoff", "DONE-CHECK 1456 all five met COMPLETE"):
             ent, _n, _s = entry("No PR cited.\n" + FIVE % "none", ["chatter", line], {})
             self.assertTrue(ent["done_check"], line)
             got = e.entry_check(facts(work_on_main=ent))
@@ -88,19 +89,47 @@ class AlreadyMerged(unittest.TestCase):
             self.assertEqual(reason(got), ["work already on main: done-check on the issue"])
 
     def test_a_partly_built_split_row_is_still_picked(self):
-        ent, _n, _s = entry("PR #2700 and PR #2702.\n" + FIVE % "3 parts, built one after the other", ["APPROVE-DONECHECK aaaaaaaa by X"],
-                            {("code", 2700): {"state": "merged", "merged_at": "2026-11-30T08:22:00Z"}, ("code", 2702): {"state": "open", "merged_at": None}})
+        ent, _n, _s = entry("%s2700 and %s2702.\n" % (U, U) + FIVE % "3 parts, built one after the other", ["APPROVE-DONECHECK 1456 by X"],
+                            {("code", 2700): {"state": "merged", "merged_at": "2026-11-30T08:22:00Z", "head": "row-1456", "title": "t"}, ("code", 2702): {"state": "open", "merged_at": None, "head": "row-1456", "title": "t"}})
         self.assertTrue(ent["split"])
         self.assertEqual(e.entry_check(facts(work_on_main=ent))["result"], "pass")
 
     def test_an_unread_pr_state_is_not_checked_and_blocks(self):
-        ent, notes, _ = entry("See PR #2655.\n" + FIVE % "none", [], {})
+        ent, notes, _ = entry("See %s2655.\n" % U + FIVE % "none", [], {})
         self.assertEqual(ent["prs"], [{"pr": 2655, "repo": "code", "state": "not checked", "date": None}])
         self.assertIn("NOT CHECKED: PR state of #2655 not read", notes)
         got = e.entry_check(facts(work_on_main=ent))
         self.assertEqual((got["result"], got["reason"]), ("fail", "blocked"))
         self.assertEqual(reason(got), ["NOT CHECKED: PR state of #2655 not read"])
         self.assertEqual(reason(e.entry_check(facts(work_on_main=None))), ["not checked: PR state of the cited PRs not read"])
+
+    def test_a_bare_pr_number_in_the_text_is_not_a_pr(self):      # Hawkeye 1 and 3: "Part PR 1 of 3" read PR 1; a bare PR N is read in a guessed repo
+        ent, notes, src = entry("Part PR 1 of 3 is open; see PR #2655 and pull request #8.\n" + FIVE % "none", [], {("code", 1): {"state": "merged", "merged_at": "2026-11-30T08:22:00Z", "head": "row-1456", "title": "t"}})
+        self.assertEqual((ent["prs"], src.calls, notes), ([], [], []))
+        self.assertEqual(e.entry_check(facts(work_on_main=ent))["result"], "pass")
+
+    def test_a_cited_pr_that_is_not_this_rows_never_counts(self):      # Hawkeye 2: "see <url> (the plan this depends on)" that is merged must not skip the row
+        other = {"state": "merged", "merged_at": "2026-11-30T08:22:00Z", "head": "row-1500", "title": "Row 1500: the plan"}
+        ent, notes, src = entry("See %s2655 (the plan this depends on).\n" % U + FIVE % "none", [], {("code", 2655): other})
+        self.assertEqual((ent["prs"], notes), ([], []))
+        self.assertEqual(e.entry_check(facts(work_on_main=ent))["result"], "pass")
+        row1456 = {"state": "merged", "merged_at": "2026-12-01T08:22:00Z", "head": "x", "title": "Row 14560: other"}      # 1456 is not 14560
+        ent, _n, _s = entry("See %s2655.\n" % U + FIVE % "none", [], {("code", 2655): row1456})
+        self.assertEqual(ent["prs"], [])
+        ent, _n, _s = entry("See %s2655.\n" % U + FIVE % "none", [], {("code", 2655): dict(other, head="row-1456")})
+        self.assertEqual([x["pr"] for x in ent["prs"]], [2655])
+
+    def test_a_pr_with_no_branch_and_no_title_read_is_not_checked(self):
+        ent, notes, _ = entry("See %s2655.\n" % U + FIVE % "none", [], {("code", 2655): {"state": "merged", "merged_at": "2026-11-30T08:22:00Z"}})
+        self.assertEqual(ent["prs"][0]["state"], "not checked")
+        self.assertIn("NOT CHECKED: PR state of #2655 not read", notes)
+
+    def test_an_approve_donecheck_line_must_name_the_ticket(self):      # Hawkeye 4: a pasted line of another row must not skip this row
+        for line in ("APPROVE-DONECHECK aaaaaaaa by Romanoff", "APPROVE-DONECHECK 1457 by Romanoff", "APPROVE-DONECHECK 14560 x", "APPROVE-DONECHECK #14561"):
+            ent, _n, _s = entry("None.\n" + FIVE % "none", [line], {})
+            self.assertFalse(ent["done_check"], line)
+        ent, _n, _s = entry("None.\n" + FIVE % "none", ["APPROVE-DONECHECK 1456 by Romanoff"], {})
+        self.assertTrue(ent["done_check"])
 
 
 if __name__ == "__main__":

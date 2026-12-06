@@ -14,8 +14,8 @@ Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.
   repos     {ticket: Dum-E repo name} for each queued ticket ("insyncalan/bifrost-2.0" for a Bifrost title, "code" = clark otherwise; clark-plan #2117)
   heads     {repo: full 40-hex sha of origin/main in that repo's checkout} (the base of the branch order); a repo whose sha is not read is NOT CHECKED and has no entry
   merged-prs {ticket: {"prs": [{"pr", "repo", "state": merged|open|closed|not checked, "date"}], "done_check", "split"}} for each queued ticket (clark-plan #2125): the PRs the issue (body and comments) cites, read with Dum-E pr.get;
-            cited = a pull URL https://github.com/<owner>/<repo>/pull/N (insyncalan/clark = "code", insyncalan/bifrost-2.0; other repos ignored) or `PR #N` / `PR N` / `pull request #N` (case-insensitive, in the ticket's own repo); a bare #N is not a PR.
-            done_check = a comment line `APPROVE-DONECHECK ...` or `DONE-CHECK <ticket> ... COMPLETE`; split = the Five items `Split:` line names parts (not `none`). A PR state not read: state "not checked" and one NOT CHECKED line.
+            cited = a pull URL https://github.com/<owner>/<repo>/pull/N only (insyncalan/clark = "code", insyncalan/bifrost-2.0; other repos ignored; no bare `PR N` / `#N` text: the repo would be a guess); counted = only a cited PR whose head branch is row-<ticket> or whose title says `Row <ticket>` / `clark-plan #<ticket>` (pr.get), else it is only mentioned.
+            done_check = a comment line `APPROVE-DONECHECK ...` that names the ticket id, or `DONE-CHECK <ticket> ... COMPLETE`; split = the Five items `Split:` line names parts (not `none`). A PR state not read: state "not checked" and one NOT CHECKED line.
   open-prs  {row: {"pr": N, "files": [paths]}}   open pull requests whose title says `row N` or `clark-plan #N` (or whose branch is row-N), with the files of each (Dum-E pr.list, then pr.diff per PR)
 No call to gh. Reads: the KV (rows), the Dum-E store (bodies), Dum-E pr.list / pr.diff (open PRs), `git` on origin/main in the checkout of the ticket's repo (bifrost-2.0 for a title that says
 "Bifrost 2.0, Pipeline" or starts "Bifrost Defect", else clark). A fact that cannot be read is left OUT of its file and printed as one `NOT CHECKED: ...` line, exit 2, never a guess. Exit 0 = every fact read.
@@ -43,8 +43,6 @@ BIFROST_TITLE = re.compile(r"Bifrost 2\.0, Pipeline|^Bifrost Defect")
 PR_ROW = (re.compile(r"(?i)\brow\s+(\d+)\b"), re.compile(r"(?i)clark-plan\s+#(\d+)"))
 BRANCH_ROW = re.compile(r"^row-(\d+)$")
 PR_URL = re.compile(r"https://github\.com/insyncalan/(clark|bifrost-2\.0)/pull/(\d+)")
-PR_TEXT = re.compile(r"(?i)\b(?:pull request|PR)\s*#?(\d+)\b")
-DONE_CHECK = re.compile(r"^\s*APPROVE-DONECHECK\b")
 DONE_CHECK_LINE = re.compile(r"^\s*DONE-CHECK\s+(\d+)\b.*\bCOMPLETE\s*$")
 
 
@@ -105,10 +103,14 @@ class Live:
             return None
         pr = d.get("pr") if isinstance(d.get("pr"), dict) else d
         at = pr.get("merged_at") if isinstance(pr.get("merged_at"), str) else None
+        hd = pr.get("head")
+        head = (hd.get("ref") if isinstance(hd, dict) else hd) if isinstance(hd, (dict, str)) else None
+        head = head if isinstance(head, str) else None
+        title = pr.get("title") if isinstance(pr.get("title"), str) else None
         st = str(pr.get("state") or "").lower()
         if pr.get("merged") is True or st == "merged" or at:
-            return {"state": "merged", "merged_at": at}
-        return {"state": st, "merged_at": None} if st in ("open", "closed") else None
+            return {"state": "merged", "merged_at": at, "head": head, "title": title}
+        return {"state": st, "merged_at": None, "head": head, "title": title} if st in ("open", "closed") else None
 
     def main_file(self, checkout, path):
         return git_main_file(checkout, path)
@@ -216,7 +218,6 @@ def cited_prs(texts, repo):
     out = []
     for t in texts:
         found = [(m.start(), (CLARK_REPO if m.group(1) == "clark" else BIFROST_REPO), int(m.group(2))) for m in PR_URL.finditer(t)]
-        found += [(m.start(), repo, int(m.group(1))) for m in PR_TEXT.finditer(t)]
         for _pos, r, n in sorted(found):
             if (r, n) not in out:
                 out.append((r, n))
@@ -232,10 +233,18 @@ def merged_entry(t, body, comments, repo, src, notes):
             notes.append("NOT CHECKED: PR state of #%s not read" % n)
             prs.append({"pr": n, "repo": r, "state": "not checked", "date": None})
             continue
+        head, title = st.get("head"), st.get("title")
+        if not isinstance(head, str) and not isinstance(title, str):      # the PR's own branch and title not read: cannot say it belongs to this row
+            notes.append("NOT CHECKED: PR state of #%s not read" % n)
+            prs.append({"pr": n, "repo": r, "state": "not checked", "date": None})
+            continue
+        if not (head == "row-%s" % t or (isinstance(title, str) and re.search(r"(?i)\b(?:row\s+%s|clark-plan\s+#%s)\b" % (t, t), title))):
+            continue      # a PR that is not this row's (branch row-N, or a title naming the row) is only mentioned: it never counts
         at = st.get("merged_at")
         prs.append({"pr": n, "repo": r, "state": st["state"], "date": at[:10] if st["state"] == "merged" and isinstance(at, str) and at else None})
     lines = [ln for c in comments for ln in c.splitlines()]
-    done = any(DONE_CHECK.match(ln) or (DONE_CHECK_LINE.match(ln) and DONE_CHECK_LINE.match(ln).group(1) == str(t)) for ln in lines)
+    own = re.compile(r"^\s*APPROVE-DONECHECK\b.*(?<![\w#-])%s(?!\w)" % re.escape(str(t)))      # the ticket id is required on the line
+    done = any(own.match(ln) or (DONE_CHECK_LINE.match(ln) and DONE_CHECK_LINE.match(ln).group(1) == str(t)) for ln in lines)
     split = False
     for ln in (ready.section_lines(body) or []):
         m = ready.FIELD.match(ln)
