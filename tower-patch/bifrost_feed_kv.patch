@@ -1,5 +1,5 @@
---- a/bifrost_feed.py	2026-12-01 00:18:18.229801896 +0400
-+++ b/bifrost_feed.py	2026-12-01 00:18:18.233801997 +0400
+--- a/bifrost_feed.py
++++ b/bifrost_feed.py
 @@ -8,7 +8,7 @@
  Board Status (project #3, via release.json) is a secondary column with a mismatch flag. A field that cannot be derived
  is the string "not checked". The 24 h stuck threshold (stages 3-5) and default release 1.3 were approved by Alan 21-11.
@@ -9,7 +9,7 @@
  sys.path.insert(0, os.path.expanduser("~/wo")); import stage7, ledger_guard
  H = os.path.expanduser("~"); OUT = H + "/www/bifrost"; ST = H + "/wo/state/bifrost"
  TEST = os.environ.get("FEED_TEST_DIR")  # test run: writes only under this dir (OUT=dir/out, ST=dir/st), no gh call
-@@ -314,21 +314,69 @@
+@@ -340,21 +340,69 @@
          "not_checked": ([] if GR_OK else ["ticket-lint and ci_scan (tower gate pusher older than 30 min or missing)"]) + ["draft releases (not in the ledger)"] + nc_merged(items) + ["stage 0 from labels (board Status only)", "stage 2 from branches (ledger only)"]}
  
  # ---------- P13 (Alan 29-11 ~06:50): Bifrost 2.0 view. Stages and items come from the ledger table ticket_state (READ-ONLY, Dum-E is the only writer); the old 9-stage feed above is overridden.
@@ -79,16 +79,16 @@
          _it = {k: (NC if isinstance(v, str) else None) for k, v in _tpl.items()}
 -        _it.update(row=int(_t), title="Issue #%s (title not in the ledger)" % _t, release="2.0", board_release="2.0", owner=NC, stage=int(_s), ledger_stage=int(_s),
 -                   basis="ledger ticket_state stage %d %s%s" % (_s, B2_STAGES[_s][1] if 0 <= _s < 7 else "?", (" / " + _sub) if _sub else ""), board=None, mismatch=None, pr=None, pr_state=None,
--                   gates={g: NC for g in ("lint", "ci_scan", "pointmap", "ci", "read", "merge", "argos", "donecheck", "tag")}, hist=[], blocked=({"why": "work_state " + _w, "since": _since} if _w in ("hold", "escalated") else None),
+-                   gates={g[0]: NC for g in GATES}, gates_shown=gates_shown(int(_s), {}), hist=[], blocked=({"why": "work_state " + _w, "since": _since} if _w in ("hold", "escalated") else None),
 -                   since=_since, since_src="ledger ticket_state.since", since_dt=None, age_s=max(0, round(NOW - _since)), next=(("Rework: " if _sub else "") + B2_STAGES[_s][2]), s7=None, gh_not_read=False,
 +        _it.update(row=int(_t), title=_r.get("title") or "Issue #%s (title not in the ledger)" % _t, release=_r.get("release") or "2.0", board_release="2.0", owner=_r.get("owner") or NC, stage=_s, ledger_stage=_k,
 +                   basis="NATS KV ITEMS stage %d, shown as %d %s%s" % (_k, _s, B2_STAGES[_s][1], (" (PROVISIONAL mapping: " + KV_PROV[_k] + ")") if _k in KV_PROV else ""), board=None, mismatch=None, pr=_r.get("pr"), pr_state=None,
-+                   gates={g: NC for g in ("lint", "ci_scan", "pointmap", "ci", "read", "merge", "argos", "donecheck", "tag")}, hist=[], blocked=({"why": "hold " + str(_r["hold"]), "since": _since} if _r.get("hold") else None),
++                   gates={g[0]: NC for g in GATES}, gates_shown=gates_shown(_s, {}), hist=[], blocked=({"why": "hold " + str(_r["hold"]), "since": _since} if _r.get("hold") else None),
 +                   since=_since, since_src="KV ITEMS row ts" if _since else NC, since_dt=None, age_s=max(0, round(NOW - _since)) if _since else None, next=B2_STAGES[_s][2], s7=None, gh_not_read=False,
                     url="https://github.com/insyncalan/clark-plan/issues/" + str(_t))
          _items.append(_it)
      # gates fix (29-11): per-ticket lint from the issue text Dum-E stored (no GitHub call); a body that is missing/old/not open stays "not checked"
-@@ -343,20 +391,11 @@
+@@ -369,20 +417,11 @@
          if _lr.get("title"): _it["title"] = _lr["title"][:140]
          _it["gates"]["lint"] = {"PASS": "pass", "FAIL": "fail", "LEGACY": "legacy"}.get(_lr.get("v"), NC)
          _it["lint_detail"] = (("lint %s; failing: %s; REVIEW stamp %s (current hash v%s, approval v%s); issue text read %s" % (_lr.get("v"), ",".join(_lr.get("fails") or []) or "none", _lr.get("stamp"), _lr.get("cur_hash") or NC, _lr.get("appr_hash") or "none", stage_hist.dt_full(_lr["fetched_at"]))) if _lr.get("v") in ("PASS", "FAIL", "LEGACY") else ("lint not checked: " + (_lr.get("why") or "no result")))
@@ -112,15 +112,15 @@
      # release dropdown (29-11, Alan): the GitHub board Release values from the last board cache (keeper-state.json snap.project, no gh call); tickets not in the ledger carry stage -1 = "not in ledger"
      _bc = {}; _bt = None
      try:
-@@ -387,9 +426,9 @@
+@@ -413,9 +452,9 @@
      _bnote = "board Release counts as of %s (last board cache; no live GitHub read)" % _bhm
      if _items:
-         feed["stages"] = [{"n": a, "name": b, "desc": c} for a, b, c in B2_STAGES]; feed["items"] = _items; feed["gates"] = [{"id": g[0], "label": g[1], "after": {"merge": 4, "argos": 4, "donecheck": 5, "tag": 5}.get(g[0], g[2])} for g in GATES]; feed["recent_moves"] = sorted(_mv, key=lambda m: m["t"], reverse=True)[:60]; feed["stage7"] = {"total": 0, "checked": 0, "groups": []}
+         feed["stages"] = [{"n": a, "name": b, "desc": c} for a, b, c in B2_STAGES]; feed["items"] = _items; feed["gates"] = [{"id": g[0], "label": g[1], "stage": g[2], "after": g[2]} for g in GATES]; feed["gate_words"] = GATE_WORDS; feed["recent_moves"] = sorted(_mv, key=lambda m: m["t"], reverse=True)[:60]; feed["stage7"] = {"total": 0, "checked": 0, "groups": []}
 -        feed["releases"] = _rels; feed["board_note"] = _bnote; feed["default_release"] = "Active Sprint"; feed["default_reason"] = "Bifrost 2.0 ledger (ticket_state) = Active Sprint"
--        feed["baseline"] = False; feed["not_checked"] = ["owner, PR, CI, READ, merge, argos, done-check, tag gates (not in the ledger yet; shown as not checked)"]
+-        feed["baseline"] = False; feed["not_checked"] = ["owner, PR and the gates (live_gates is not in the ledger table read here; shown as not checked)"]
 -        feed["sources"] = {"ledger.sqlite ticket_state (read-only)": {"age_s": 0, "ok": True, "rows": len(_have)}, "board Release cache (board-releases.json)": {"age_s": (round(NOW - _bt) if isinstance(_bt, (int, float)) else None), "ok": bool(_bc)}}
 +        feed["releases"] = _rels; feed["board_note"] = _bnote; feed["default_release"] = "Active Sprint"; feed["default_reason"] = "Bifrost 2.0 ledger (NATS KV ITEMS) = Active Sprint"
-+        feed["baseline"] = False; feed["not_checked"] = ["owner, PR, CI, READ, merge, argos, done-check, tag gates (not in the ledger yet; shown as not checked)", "stage moves come from KV history, which holds the last 10 revisions per key; older moves are not shown; a move without an entry time shows NOT CHECKED", "stages 3 4 5 shown as QA and stage 6 as Ready to Merge/Rework are PROVISIONAL"]
++        feed["baseline"] = False; feed["not_checked"] = ["owner and PR (not in the ledger yet; shown as not checked)", "stage moves come from KV history, which holds the last 10 revisions per key; older moves are not shown; a move without an entry time shows NOT CHECKED", "stages 3 4 5 shown as QA and stage 6 as Ready to Merge/Rework are PROVISIONAL"]
 +        feed["sources"] = {source_label(): {"age_s": 0, "ok": True, "rows": len(_have)}, "board Release cache (board-releases.json)": {"age_s": (round(NOW - _bt) if isinstance(_bt, (int, float)) else None), "ok": bool(_bc)}}
          feed["counts"] = {B2_STAGES[n][1]: sum(1 for i in _items if i["stage"] == n) for n in range(7)}  # Wanda 30-11 (Alan): ALL ledger rows by stage, sums to ledger row count
  except Exception as _e:

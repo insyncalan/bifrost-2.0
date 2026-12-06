@@ -1,7 +1,7 @@
 """ledger_verify_numbering2.patch (row 2056 G): the tower ledger_verify.py reads a row with stage_numbering 2 by the new numbers. I2 needs only the new fields, I4 only for stage 3-4. A row without stage_numbering 2 is read as before.
 Applies the patch to the live ~/wo/ledger_verify.py (or LEDGER_VERIFY_BASE=FILE, same sha256), else to fixtures/ledger_verify.live-b6dfbd5c.py (the same bytes), or uses a file as it is once patched. Runs everywhere with a patch binary.
 Pure: check() over dict rows; no NATS, no GitHub, nothing written outside a temp directory."""
-import hashlib, importlib.util, os, shutil, subprocess, tempfile, unittest
+import hashlib, importlib.util, os, shutil, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATCH = os.path.join(HERE, "ledger_verify_numbering2.patch")
 FIXTURE = os.path.join(HERE, "fixtures", "ledger_verify.live-b6dfbd5c.py")      # the live tower file of 05-12 17:31 (Jarvis), kept here so the tests run in CI too
@@ -119,6 +119,21 @@ class Numbering2(unittest.TestCase):
         self.assertEqual((sorted(v.get("I4", [])), v.get("I2")), ([1, 2], None))
         if self.m0 is not None:
             self.assertEqual(self.viol([old_row(1, 4)], self.m0), self.viol([old_row(1, 4)]))
+
+    def test_a_row_written_by_kv_intake_has_no_i1_and_no_i2(self):      # clark-plan #2115: the intake row carries row (int), release, owner, pr, hold and an int ts
+        sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+        from bifrost import kv_intake
+        r = kv_intake.new_row({"ticket": "7", "time": "2026-12-01T04:00:00Z", "evidence": "https://github.com/insyncalan/clark-plan/issues/7"}, "A new ticket")
+        r["ts"] = min(r["ts"], NOW - 5)      # the check reads ts against the fixed test clock only for I3 and I8; keep it in the past
+        v = self.viol([r])
+        self.assertNotIn("I1", v)
+        self.assertNotIn("I2", v)
+        old = dict(r)      # the row as it was written before this fix: no row, text ts, no release, owner, pr, hold
+        for k in ("row", "release", "owner", "pr", "hold"):
+            del old[k]
+        old["ts"] = "2026-12-01T04:00:00Z"
+        res = self.m.check({"7": old}, KEYS, NOW, scope="all")
+        self.assertEqual(res["viol"]["I1"], [7])      # without row the record is dropped at I1 (the check then never reaches I2)
 
 
 if __name__ == "__main__":
