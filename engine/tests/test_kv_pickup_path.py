@@ -190,7 +190,7 @@ class Apply(unittest.TestCase):
         self.client = lambda op, payload, key, repo=None: {"status": "done"}      # #2117: the branch is ordered first; a pick is moved only after an order answered done/noop
 
     def mover(self, fail=()):
-        def mv(t, step, cmd, reason):
+        def mv(t, step, cmd, reason, fields=None):
             self.calls.append((t, step, cmd, reason))
             if t in fail:
                 raise fail[t]

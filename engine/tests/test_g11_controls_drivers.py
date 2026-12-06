@@ -58,7 +58,7 @@ class Stub:
 def pick(test, ctl, rows, tickets, data):
     calls = {"move": [], "client": []}
 
-    def mover(t, step, cmd, reason):
+    def mover(t, step, cmd, reason, fields=None):
         calls["move"].append(t)
         return {"frm": 1, "to": 2, "applied": True, "rev": 1}
 

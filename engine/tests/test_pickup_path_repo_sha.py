@@ -25,7 +25,7 @@ class Fake:
         self.log.append(("order", op, repo, payload["ref"], payload["sha"], key))
         return self.answers.get(payload["ref"], {"status": "done"})
 
-    def mover(self, t, step, cmd, reason):
+    def mover(self, t, step, cmd, reason, fields=None):
         self.log.append(("move", t, step))
         return {"frm": 1, "to": 2, "applied": True, "rev": 9}
 
