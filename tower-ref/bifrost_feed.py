@@ -174,6 +174,8 @@ def merged_gates(rec, pr, stage):
     if str(g.get("pr_state") or "").startswith("merged") and g.get("merged_at") and g7.get("merge_sha") and ck.get("state") == "success" and ck.get("failed") == 0 and ck.get("pending") == 0: out["merge"] = "pass"
     dc = g7.get("donecheck")
     if isinstance(dc, dict) and head and dc.get("head8") == head[:8]: out["donecheck"] = "pass"
+    elif stage == 7: out["donecheck"] = "due before close"
+    if stage == 7 and not gs.get("tag"): out["tag"] = "due before release"
     return {k: v for k, v in out.items() if v}
 
 def nc_merged(items):
@@ -249,13 +251,13 @@ for d in rows:
             cr = (GR.get("ci_scan") or {}).get(str(pr["number"]))
             if cr and cr.get("head") in (None, "", head8): gates["ci_scan"] = GMAP.get(cr.get("v"), NC)
     if stage in (7, 8): gates.update(merged_gates((LEDROWS or {}).get(n), lpr, stage))
+    bs = board.get(n); bnum = int(bs[0]) if bs and bs[:1].isdigit() else None
+    board_txt = bs if bs else NC
+    mismatch = ("board says %s; GitHub facts say %d %s" % (bs, stage, nm(stage))) if (bnum is not None and bnum != stage) else None
     lg_st, lg_at = row_live_gates(d)   # row 2120: the engine's live_gates on the ledger row decide; a gate it did not write keeps the other evidence above or says not checked
     for _g, _v in lg_st.items():
         if _v != NC: gates[_g] = _v
     gates = {k: gate_state(v) for k, v in gates.items()}   # three states only: pass, fail, not checked
-    bs = board.get(n); bnum = int(bs[0]) if bs and bs[:1].isdigit() else None
-    board_txt = bs if bs else NC
-    mismatch = ("board says %s; GitHub facts say %d %s" % (bs, stage, nm(stage))) if (bnum is not None and bnum != stage) else None
     pv = prev.get(str(n)); mv = {"t": round(NOW), "hm": hm(NOW), "dt": stage_hist.dt_full(NOW), "row": n, "title": title[:90], "release": d.get("release"), "to": stage, "basis": basis, "pr": pr["number"] if pr else None}
     if pv and pv["stage"] == stage: since = pv["since"]; since_src = pv.get("since_src", since_src)
     elif pv: since = NOW; since_src = "moved %s (recorded by this feed)" % stage_hist.dt_full(NOW); moves.append(dict(mv, **{"from": pv["stage"]}))
