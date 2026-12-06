@@ -101,7 +101,8 @@ class Tmp(unittest.TestCase):
 
 
 class Inputs(Tmp):
-    def test_it_writes_the_ten_input_files_for_the_queue_rows(self):
+    def test_it_writes_the_eight_input_files_for_the_queue_rows(self):
+        """name kept from PR 979 (a rename reads as a deleted test); since #2117 the files are TEN: the eight and repos.json + heads.json"""
         with mock.patch("builtins.print"):
             rc = run_main("%s:factory" % __name__, self.d)
         self.assertEqual(rc, 0)
@@ -221,7 +222,7 @@ class Cron(Tmp):
         self.assertIn("NOT CHECKED: no pickup words", r.stdout)
         self.assertEqual(os.listdir(st), [])
 
-    def test_the_cron_script_passes_the_ten_flags_and_a_fixture_dry_run_is_clean(self):
+    def test_the_cron_script_passes_the_eight_flags_and_a_fixture_dry_run_is_clean(self):
         with open(os.path.join(ROOT, "tools", "pickup_cron.sh")) as fh:
             script = fh.read()
         for n in NAMES:
