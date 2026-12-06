@@ -7,7 +7,7 @@
 Dry by default: one line `WOULD LINK row N -> PR n` per link, nothing written. --apply writes each link with ONE pr_set.kv_writer write (keep the first: a row that already has a PR is refused and listed).
 Only rows at engine stage 2 to 4 are linked (the range gh_facts_collect.ticket_for_pr reads); a PR whose row is not there, a PR that names no row, and a row with two open PRs are listed `PR n: not linked: <reason>` and never written.
 Lines: LINKED row N -> PR n | WOULD LINK row N -> PR n | PR n: not linked: <reason>. Exit 0 = done (listed PRs included), 2 = anything NOT CHECKED (open PRs not read, KV rows not read): nothing is written then.
-LIMIT: the row holds the PR NUMBER only, so a list that mixes two repos must not hold the same number twice (NOT CHECKED here); the writer name pr-link in the live guard's registry (STATE_WRITERS) is NOT CHECKED (the fake guard of the tests accepts any); not run against the live KV or GitHub (NOT CHECKED); the cron line and who writes the --prs file are not part of this tool."""
+LIMIT: the row holds the PR NUMBER only, so a list that mixes two repos must not hold the same number twice (NOT CHECKED here); the live guard (tower ledger_guard.py, read by the tower operator, not run) requires only a non-empty writer id and compare-and-set on the revision, so by=pr-link needs no registry line to write (the fake guard of the tests accepts any name); not run against the live KV or GitHub (NOT CHECKED); the cron line and who writes the --prs file are not part of this tool."""
 import argparse
 import json
 import re
