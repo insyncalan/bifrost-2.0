@@ -271,7 +271,7 @@ def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None,
     check_inputs(tickets, head)
     rows = kvl.rows()
     if mover is None:
-        mover = lambda t, step, cmd, reason: kvl.move(t, step, cmd=cmd, reason=reason, apply=True)      # noqa: E731
+        mover = lambda t, step, cmd, reason, fields=None: kvl.move(t, step, cmd=cmd, reason=reason, apply=True, fields=fields)      # noqa: E731
     if gate_writer is True:      # #2121: the gate results of the move are left on the row through the guarded writer
         gate_writer = lambda t, results: gate_results.write_gate_results(kvl, t, results, by="pickup-path", cmd="pickup-path", reason="gate results of the pickup move", apply=True)      # noqa: E731
     return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()), controls=controls, gate_writer=gate_writer or None)
@@ -285,6 +285,22 @@ def leave_results(gate_writer, row, status, branch, repo):
         results = gate_results.pickup_results(row.get("check"), status, branch, repo)
         if row.get("action") == "resume" or row.get("check") is None:      # a resumed row has no entry check this tick: its stage 1 results stay as written, only branch_exists is refreshed
             results = {"branch_exists": results["branch_exists"]}
+        res = gate_writer(row["ticket"], results)
+        if res and res.get("refused"):
+            row["gate_results_note"] = "; ".join(res.get("notes") or [])[:300]
+    except Exception as e:
+        row["gate_results_note"] = "NOT CHECKED: gate results not written: %s: %s" % (type(e).__name__, str(e)[:200])
+        log.warning("gate results for %s: %s", row["ticket"], row["gate_results_note"])
+
+
+def leave_fail_results(gate_writer, row):
+    """A row that FAILED its entry check stays at stage 1: its reason goes on the KV row through the same gate_results writer (the three entry check gates only; no branch_exists, no move)."""
+    check = row.get("check")
+    if gate_writer is None or row.get("stage") != 1 or not isinstance(check, dict) or check.get("result") != "fail":
+        return
+    try:
+        results = gate_results.pickup_results(check)
+        results.pop("branch_exists", None)
         res = gate_writer(row["ticket"], results)
         if res and res.get("refused"):
             row["gate_results_note"] = "; ".join(res.get("notes") or [])[:300]
@@ -312,6 +328,8 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
     if apply:
         for row in out_rows:
             t, branch = row["ticket"], "row-%s" % row["ticket"]
+            if row["action"] == "skip":
+                leave_fail_results(gate_writer, row)
             if row["action"] not in ("pick", "resume"):
                 continue
             try:
@@ -332,7 +350,7 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                         continue
                     row["branch"] = branch
                     try:
-                        mv = mover(t, 2, "pickup-path", quote)
+                        mv = mover(t, 2, "pickup-path", quote, fields={"entry_head": bh})      # #2130: entry_head (the sha the branch was cut on) in the same guarded write
                     except Exception:
                         row["branch_ordered"] = branch
                         raise

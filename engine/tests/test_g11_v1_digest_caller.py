@@ -132,7 +132,7 @@ class Caller(Base):
     def test_refused_and_stopped_runs_send_no_digest(self):
         s = Sender()
         hook = lambda deadline, now, **kw: self.record(**kw)      # noqa: E731
-        self.run_tool(["--apply"], digest=hook, sender=s)      # no 3 clean dry runs: REFUSED
+        self.run_tool(["--apply", "--quote", ""], digest=hook, sender=s)      # blank quote: REFUSED (row 2132: no dry-run count any more)
         self.assertTrue([x for x in self.out if x.startswith("REFUSED")])
         self.out.clear()
         self.seed_clean()
