@@ -279,7 +279,10 @@ def leave_results(gate_writer, row, status, branch, repo):
     if gate_writer is None:
         return
     try:
-        res = gate_writer(row["ticket"], gate_results.pickup_results(row.get("check"), status, branch, repo))
+        results = gate_results.pickup_results(row.get("check"), status, branch, repo)
+        if row.get("action") == "resume" or row.get("check") is None:      # a resumed row has no entry check this tick: its stage 1 results stay as written, only branch_exists is refreshed
+            results = {"branch_exists": results["branch_exists"]}
+        res = gate_writer(row["ticket"], results)
         if res and res.get("refused"):
             row["gate_results_note"] = "; ".join(res.get("notes") or [])[:300]
     except Exception as e:

@@ -65,6 +65,15 @@ class GateResults(unittest.TestCase):
         bad = gr.pickup_results({"result": "fail", "failing": [{"check": "file_clash", "why": "same files as: 9"}]}, "conflict", "row-5")
         self.assertEqual((bad["no_file_clash"]["result"], bad["lint"]["result"], bad["branch_exists"]["result"]), ("fail", "pass", "fail"))
 
+    def test_a_resume_keeps_the_stage_1_results_and_writes_only_branch_exists(self):
+        old = {g: {"result": "pass", "at": NOW - 100, "basis": "entry check"} for g in ("lint", "review_stamp", "no_file_clash")}
+        k = Kvl(row(stage=2, gate_results=old))
+        drow = {"ticket": "5", "action": "resume"}      # no `check` on a resumed row
+        pickup_path.leave_results(lambda t, r: gr.write_gate_results(k, t, r, "pickup-path", "pickup-path", "why", apply=True, now=NOW), drow, "done", "row-5", None)
+        got = k.r["gate_results"]
+        self.assertEqual({g: got[g]["result"] for g in ("lint", "review_stamp", "no_file_clash", "branch_exists")}, {"lint": "pass", "review_stamp": "pass", "no_file_clash": "pass", "branch_exists": "pass"})
+        self.assertEqual(got["lint"], old["lint"])
+
     def test_a_tick_refreshes_the_stage_2_and_3_results(self):
         k = Kvl(row(stage=2, gate_results={"scan": {"result": "fail", "at": NOW - 5000, "basis": "old"}}))
         out = live_gates_write.gate_line(k, "5", facts(), True)
