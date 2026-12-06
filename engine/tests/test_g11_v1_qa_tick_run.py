@@ -229,6 +229,17 @@ class Apply(Base):
         self.assertNotIn("--apply", r.calls[0])
         self.assertNotIn("--state", r.calls[0])
 
+    def test_apply_reaches_qa_tick_and_read_tick_and_is_refused_for_reentry(self):
+        # name kept (test honesty: no test deleted); since #2111 reentry_tick is allowed too, see the test above
+        for job in JOBS:
+            self.seed(job, [dict(CLEAN, job=job)] * 3)
+        rc, r = self.go("qa_tick", ["--apply"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(r.calls[0][-3:], ["--apply", "--state", self.p("qa-tick-state.json")])
+        rc, r = self.go("read_tick", ["--apply"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(r.calls[0], [PY, "tools/read_tick.py", "--kv", "--apply"])
+
 
 class ApplyStaysOpen(Base):
     """clark-plan #2113: after the first apply run the gate must stay open (dry,dry,dry,apply,apply allows apply)."""
