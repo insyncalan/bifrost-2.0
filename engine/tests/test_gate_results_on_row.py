@@ -74,6 +74,29 @@ class GateResults(unittest.TestCase):
         self.assertEqual({g: got[g]["result"] for g in ("lint", "review_stamp", "no_file_clash", "branch_exists")}, {"lint": "pass", "review_stamp": "pass", "no_file_clash": "pass", "branch_exists": "pass"})
         self.assertEqual(got["lint"], old["lint"])
 
+    def test_a_resume_through_kv_run_leaves_the_stage_1_results(self):
+        old = {"lint": {"result": "pass", "at": NOW - 100, "basis": "entry check"}}
+        k = Kvl(row(stage=2, gate_results=old))
+        real = pickup_path.kv_decide
+        pickup_path.kv_decide = lambda rows, tickets, head, pickup, data, *a, **kw: [{"ticket": "5", "stage": 2, "action": "resume", "head": HEAD}]
+        try:
+            gw = lambda t, r: gr.write_gate_results(k, t, r, "pickup-path", "pickup-path", "why", apply=True, now=NOW)      # noqa: E731
+            out = pickup_path.kv_run({"5": k.r}, [], ["5"], HEAD, "q", {}, apply=True, client=lambda op, payload, key, repo=None: {"status": "done"}, mover=None, gate_writer=gw)
+        finally:
+            pickup_path.kv_decide = real
+        self.assertEqual(out["rows"][0].get("branch"), "row-5")
+        self.assertEqual(k.r["gate_results"]["lint"], old["lint"])
+        self.assertEqual(k.r["gate_results"]["branch_exists"]["result"], "pass")
+
+    def test_pr_cites_row_matches_the_whole_row_number(self):
+        def cites(row_no, title):
+            return gr.tick_results(row(row=row_no), facts(pr_title=title), NOW)["pr_cites_row"]["result"]
+        self.assertEqual(cites(5, "Row 5: thing"), "pass")
+        self.assertEqual(cites(5, "Fixes #5"), "pass")
+        self.assertEqual(cites(5, "Row 50: thing"), "fail")
+        self.assertEqual(cites(5, "Fixes #51"), "fail")
+        self.assertEqual(cites(50, "Row 5: thing"), "fail")
+
     def test_a_tick_refreshes_the_stage_2_and_3_results(self):
         k = Kvl(row(stage=2, gate_results={"scan": {"result": "fail", "at": NOW - 5000, "basis": "old"}}))
         out = live_gates_write.gate_line(k, "5", facts(), True)

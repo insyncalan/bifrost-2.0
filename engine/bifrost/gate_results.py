@@ -8,6 +8,7 @@ LIMIT: the producers for stages 5 and 6 (donecheck, release_tag) and for read_ap
 no producer yet (follow-up row, Romanoff ruling 06-12): the writer accepts them, nothing calls it for them."""
 import copy
 import math
+import re
 import time
 
 from . import kv_ledger, live_gates
@@ -156,7 +157,7 @@ def tick_results(row, facts, now=None):
         out["pr_cites_row"] = {"result": NOT_CHECKED, "basis": NC + "the facts are for another PR than the row's"}
     elif isinstance(title, str) and isinstance(body, str):
         row_no = str(row.get("row") or "")
-        cites = bool(row_no) and (("row %s" % row_no) in title.lower() or ("#%s" % row_no) in title)
+        cites = bool(row_no) and re.search(r"(?i)\brow\s*%s(?!\d)|#%s(?!\d)" % (re.escape(row_no), re.escape(row_no)), title) is not None      # whole number: row 5 is not Row 50 or #51
         built = body.lstrip().lower().startswith("built by:")
         out["pr_cites_row"] = {"result": PASS if cites and built else FAIL, "basis": "title cites the row: %s; body starts 'Built by:': %s" % (cites, built)}
     else:
