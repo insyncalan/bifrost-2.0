@@ -43,7 +43,9 @@ BIFROST_TITLE = re.compile(r"Bifrost 2\.0, Pipeline|^Bifrost Defect")
 PR_ROW = (re.compile(r"(?i)\brow\s+(\d+)\b"), re.compile(r"(?i)clark-plan\s+#(\d+)"))
 BRANCH_ROW = re.compile(r"^row-(\d+)$")
 PR_URL = re.compile(r"https://github\.com/insyncalan/(clark|bifrost-2\.0)/pull/(\d+)")
-DONE_CHECK_LINE = re.compile(r"^\s*DONE-CHECK\s+(\d+)\b.*\bCOMPLETE\s*$")
+DONE_CHECK_LINE = re.compile(r"^\s*DONE-CHECK\s+(\d+)(?=\s)(?!.*(?i:(?<![A-Za-z])not(?![A-Za-z])))(?:.*\s)?COMPLETE\s*$")      # `DONE-CHECK <id> ... COMPLETE`; a `not` before COMPLETE never matches
+SPLIT_PARTS = re.compile(r"(?i)^(?:[2-9]|[1-9]\d+|two|three|four|five|six|seven|eight|nine|ten)(?![\w.])")      # `Split: 3 parts ...`, `Split: two pieces`; `none`, `one piece`, `n/a` are not a split
+MAX_CITED = 50      # distinct cited PRs read per ticket; the rest are NOT CHECKED
 
 
 class NotChecked(Exception):
@@ -234,7 +236,12 @@ def cited_prs(texts, repo):
 def merged_entry(t, body, comments, repo, src, notes):
     """the merged-prs entry of ticket t (see the module doc)"""
     prs = []
-    for r, n in cited_prs([body] + comments, repo):
+    cited = cited_prs([body] + comments, repo)
+    if len(cited) > MAX_CITED:
+        notes.append("NOT CHECKED: %d cited PRs not read (more than %d for ticket %s)" % (len(cited) - MAX_CITED, MAX_CITED, t))
+        prs.append({"pr": cited[MAX_CITED][1], "repo": cited[MAX_CITED][0], "state": "not checked", "date": None})
+        cited = cited[:MAX_CITED]
+    for r, n in cited:
         st = src.pr_state(r, n) if hasattr(src, "pr_state") else None
         if not isinstance(st, dict) or st.get("state") not in ("merged", "open", "closed"):
             notes.append("NOT CHECKED: PR state of #%s not read" % n)
@@ -245,17 +252,17 @@ def merged_entry(t, body, comments, repo, src, notes):
             notes.append("NOT CHECKED: PR state of #%s not read" % n)
             prs.append({"pr": n, "repo": r, "state": "not checked", "date": None})
             continue
-        if not (head == "row-%s" % t or (isinstance(title, str) and re.search(r"(?i)\b(?:row\s+%s|clark-plan\s+#%s)\b" % (t, t), title))):
+        if not (head == "row-%s" % t or (isinstance(title, str) and re.search(r"(?i)(?<![\w.#-])(?:row\s+%s|clark-plan\s+#%s)(?!\.?\w)" % (t, t), title) and not re.match(r"(?i)\s*revert\b", title))):
             continue      # a PR that is not this row's (branch row-N, or a title naming the row) is only mentioned: it never counts
         at = st.get("merged_at")
         prs.append({"pr": n, "repo": r, "state": st["state"], "date": at[:10] if st["state"] == "merged" and isinstance(at, str) and at else None})
     lines = [ln for c in comments for ln in c.splitlines()]
-    own = re.compile(r"^\s*APPROVE-DONECHECK\b.*(?<![\w#-])%s(?!\w)" % re.escape(str(t)))      # the ticket id is required on the line
+    own = re.compile(r"^\s*APPROVE-DONECHECK\b.*(?<![\w.#-])%s(?!\.?\w)" % re.escape(str(t)))      # the ticket id is required on the line
     done = any(own.match(ln) or (DONE_CHECK_LINE.match(ln) and DONE_CHECK_LINE.match(ln).group(1) == str(t)) for ln in lines)
     split = False
     for ln in (ready.section_lines(body) or []):
         m = ready.FIELD.match(ln)
-        if m and m.group(1).lower() == "split" and not m.group(2).lower().startswith("none"):
+        if m and m.group(1).lower() == "split" and SPLIT_PARTS.match(m.group(2).strip()):
             split = True
     return {"prs": prs, "done_check": done, "split": split}
 

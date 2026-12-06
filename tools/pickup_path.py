@@ -47,7 +47,8 @@ def _load(inputs, key):
     if not p:
         return None
     with open(p, encoding="utf-8") as fh:
-        return json.load(fh)
+        got = json.load(fh)
+    return [] if got is None and key == "merged_prs" else got      # a given merged-prs file that holds null is given, not absent
 
 
 def _get(m, t):
@@ -127,8 +128,8 @@ def gather(con, ticket, head, pickup, data, kv=None, _row=False):
     extra = {}      # --open-prs not given: no key, the clash check covers stages 2-4 only
     if isinstance(data.get("open_prs"), dict):
         extra["open_pr_files"] = {str(k): v for k, v in data["open_prs"].items() if str(k) != str(ticket) and isinstance(v, dict)}
-    if isinstance(data.get("merged_prs"), dict):      # --merged-prs given: no entry for the ticket = not checked (None); not given: no key, the check is not run
-        extra["work_on_main"] = data["merged_prs"].get(str(ticket))
+    if data.get("merged_prs") is not None:      # --merged-prs given: no entry for the ticket = not checked (None); a file that is not a dict ([] or null) = not checked for every ticket; not given: no key, the check is not run
+        extra["work_on_main"] = _get(data["merged_prs"], ticket)
     stamp, adds, on_main = _get(data.get("stamps"), ticket), _get(data.get("adds"), ticket), data.get("on_main")
     lint = tests = None
     if isinstance(body, str):

@@ -161,8 +161,14 @@ def entry_check(f, _queue_gate=True):
         prs = w.get("prs") if isinstance(w, dict) and isinstance(w.get("prs"), list) else None
         if isinstance(w, dict) and isinstance(w.get("open_branch_pr"), int) and not isinstance(w.get("open_branch_pr"), bool):
             no("work_on_main", "branch row-%s holds an open PR / the work is already a PR (#%s)" % (f.get("ticket"), w["open_branch_pr"]))
-        if prs is None or not all(isinstance(x, dict) for x in prs):
+        isint = lambda v: isinstance(v, int) and not isinstance(v, bool)
+        wrong = [k for k, ok in (("open_branch_pr", lambda v: v is None or isint(v)), ("done_check", lambda v: v is None or isinstance(v, bool)), ("split", lambda v: v is None or isinstance(v, bool))) if isinstance(w, dict) and not ok(w.get(k))]
+        if wrong:
+            no("work_on_main", NC + "wrong type for " + ", ".join(wrong) + " in the merged-prs entry")
+        elif prs is None or not all(isinstance(x, dict) for x in prs):
             no("work_on_main", NC + "PR state of the cited PRs not read")
+        elif not all(isint(x.get("pr")) for x in prs):
+            no("work_on_main", NC + "a cited PR number is not a number")
         elif [x for x in prs if x.get("state") == "not checked"]:
             no("work_on_main", "NOT CHECKED: PR state of #%s not read" % [x for x in prs if x.get("state") == "not checked"][0].get("pr"))
         elif not w.get("split"):

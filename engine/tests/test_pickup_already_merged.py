@@ -1,8 +1,10 @@
 """clark-plan #2125: the pickup entry check skips a row whose work is already on main (a cited PR is merged, or the done-check is on the issue); a split row stays pickable; an unread PR state is NOT CHECKED and blocks.
 Two layers: tools/pickup_inputs.build() makes the merged-prs entry from fake readers, and bifrost.entry_check decides on it. Nothing real is read.
 LIMIT: the live Dum-E pr.get reply fields are NOT CHECKED here; the live reader reads merged / state / merged_at defensively."""
+import json
 import os
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -10,6 +12,7 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "engine"))
 import pickup_inputs as pi  # noqa: E402
+import pickup_path as pp  # noqa: E402
 from bifrost import entry_check as e  # noqa: E402
 
 HEAD = "a" * 40
@@ -149,6 +152,69 @@ class AlreadyMerged(unittest.TestCase):
         ent, _n, _s = entry("None.\n" + FIVE % "none", [], {}, prs=[{"number": 7, "head": {"ref": "row-1456"}, "files": []}], complete=False)
         self.assertNotIn("open_branch_pr", ent)      # the open PR list was not read whole: no key, the check is not run (NOT CHECKED stays in the notes)
         self.assertEqual(e.entry_check(facts(work_on_main=ent))["result"], "pass")
+
+    # review round: hostile strings, one test per numbered change request
+
+    def test_review1_a_not_complete_done_check_line_is_not_a_done_check(self):
+        for line in ("DONE-CHECK 1456 NOT COMPLETE", "DONE-CHECK 1456 x not COMPLETE", "DONE-CHECK 1456 Not COMPLETE", "DONE-CHECK 1456 INCOMPLETE", "DONE-CHECK 14560 all met COMPLETE", "DONE-CHECK 1456.5 COMPLETE"):
+            ent, _n, _s = entry("None.\n" + FIVE % "none", [line], {})
+            self.assertFalse(ent["done_check"], line)
+        for line in ("DONE-CHECK 1456 COMPLETE", "DONE-CHECK 1456 all five met COMPLETE  "):
+            ent, _n, _s = entry("None.\n" + FIVE % "none", [line], {})
+            self.assertTrue(ent["done_check"], line)
+
+    def test_review2_an_approve_donecheck_line_with_a_dotted_id_does_not_name_the_ticket(self):
+        for line in ("APPROVE-DONECHECK v1.1456 ok", "APPROVE-DONECHECK 1456.5 ok", "APPROVE-DONECHECK 1456.5.1 ok"):
+            ent, _n, _s = entry("None.\n" + FIVE % "none", [line], {})
+            self.assertFalse(ent["done_check"], line)
+        for line in ("APPROVE-DONECHECK 1456 ok", "APPROVE-DONECHECK 1456.", "APPROVE-DONECHECK done for 1456. Thanks"):
+            ent, _n, _s = entry("None.\n" + FIVE % "none", [line], {})
+            self.assertTrue(ent["done_check"], line)
+
+    def test_review3_a_dotted_or_reverted_title_is_not_this_rows_pr(self):
+        for title in ("Row 1456.5 follow up", "Revert Row 1456", 'revert "Row 1456: it"', "clark-plan #1456.5", "Row 14560"):
+            ent, _n, _s = entry("See %s2655.\n" % U + FIVE % "none", [], {("code", 2655): {"state": "merged", "merged_at": "2026-11-30T08:22:00Z", "head": "x", "title": title}})
+            self.assertEqual(ent["prs"], [], title)
+        for title in ("Row 1456: x", "Row 1456 x", "clark-plan #1456 x", "Row 1456."):
+            ent, _n, _s = entry("See %s2655.\n" % U + FIVE % "none", [], {("code", 2655): {"state": "merged", "merged_at": "2026-11-30T08:22:00Z", "head": "x", "title": title}})
+            self.assertEqual([x["pr"] for x in ent["prs"]], [2655], title)
+
+    def test_review4a_a_mixed_str_and_int_pr_is_not_checked_not_a_type_error(self):
+        w = {"prs": [{"pr": 5, "repo": "code", "state": "merged", "date": "2026-11-30"}, {"pr": "6", "repo": "code", "state": "merged", "date": "2026-11-30"}], "done_check": False, "split": False}
+        self.assertEqual(reason(e.entry_check(facts(work_on_main=w))), ["not checked: a cited PR number is not a number"])
+
+    def test_review4b_a_wrong_type_is_not_checked_not_ignored(self):
+        base = {"prs": [], "done_check": False, "split": False, "open_branch_pr": None}
+        for key, val in (("open_branch_pr", "12"), ("done_check", "true"), ("split", "false"), ("open_branch_pr", True), ("done_check", 1)):
+            got = e.entry_check(facts(work_on_main=dict(base, **{key: val})))
+            self.assertEqual((got["result"], reason(got)), ("fail", ["not checked: wrong type for %s in the merged-prs entry" % key]), (key, val))
+        self.assertEqual(e.entry_check(facts(work_on_main=dict(base, open_branch_pr=12)))["result"], "fail")      # a real int is a real answer, not a type error
+        self.assertEqual(e.entry_check(facts(work_on_main=base))["result"], "pass")
+
+    def test_review4c_a_merged_prs_file_that_is_not_a_dict_is_not_checked(self):
+        with tempfile.TemporaryDirectory() as d:
+            for text in ("[]", "null", '"x"'):
+                path = os.path.join(d, "m.json")
+                with open(path, "w") as fh:
+                    fh.write(text)
+                data = {"merged_prs": pp._load({"merged_prs": path}, "merged_prs"), "ready_hash": {"1456": "h"}}
+                facts_ = pp.gather(None, "1456", HEAD, {"by": "Alan"}, data, _row=True)
+                self.assertIn("work_on_main", facts_, text)
+                self.assertEqual(reason(e.entry_check(dict(facts(), **{"work_on_main": facts_["work_on_main"]}))), ["not checked: PR state of the cited PRs not read"], text)
+        self.assertNotIn("work_on_main", pp.gather(None, "1456", HEAD, {"by": "Alan"}, {"ready_hash": {"1456": "h"}}, _row=True))      # not given: the check is not run
+
+    def test_review5_cited_urls_are_capped_and_split_none_is_not_a_split(self):
+        urls = " ".join("%s%d" % (U, 3000 + i) for i in range(5000))
+        ent, notes, src = entry(urls + "\n" + FIVE % "none", [], {})
+        self.assertEqual(len(src.calls), pi.MAX_CITED)
+        self.assertIn("NOT CHECKED: %d cited PRs not read (more than %d for ticket 1456)" % (5000 - pi.MAX_CITED, pi.MAX_CITED), notes)
+        self.assertEqual(reason(e.entry_check(facts(work_on_main=ent)))[0][:30], "NOT CHECKED: PR state of #%d" % (3000 + pi.MAX_CITED))
+        for text in ("none needed", "none", "one piece", "n/a", "No", "1 part"):
+            ent, _n, _s = entry("None.\n" + FIVE % text, [], {})
+            self.assertFalse(ent["split"], text)
+        for text in ("3 parts, built one after the other", "2", "two pieces", "Two-piece"):
+            ent, _n, _s = entry("None.\n" + FIVE % text, [], {})
+            self.assertTrue(ent["split"], text)
 
 
 if __name__ == "__main__":
