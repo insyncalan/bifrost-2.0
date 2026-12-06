@@ -151,7 +151,7 @@ class Wiring(unittest.TestCase):
         self.go({"1": rw}, events=ev)
         return [x for x in self.lines if "rung branch_exists" in x]
 
-    def test_the_top_level_pr_of_the_row_is_read_and_only_a_whole_number_above_0(self):      # Hawkeye 21:47; the branch is in the copy
+    def test_the_top_level_pr_of_the_row_is_read_and_only_a_whole_number_above_0(self):      # reader finding 21:47; the branch is in the copy
         P = ["sweep 1 stage 2 hour 1 rung branch_exists pass"]
         N = ["sweep 1 stage 2 hour 1 rung branch_exists not checked"]
         self.assertEqual(self.branch_line(row(2, pr=88)), P)

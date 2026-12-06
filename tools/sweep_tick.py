@@ -105,7 +105,7 @@ def build_results_of(path):
 
 def default_gather(rows, facts, build_results=None, kv=None, cut=None, repo=None, run=None, refs=None):
     """The real gather of a shadow run: -> gather(name, ticket) reading ONLY the KV rows (no GitHub, no file, no write). Returns exactly the facts the existing rungs read that a row holds:
-    intake_check = intake_check.kv_decide for the ticket (flags, not_checked); branch_exists = sweep_readers.branch_data of `refs` (the stored Dum-E copy of the repo refs, read once by the caller: a json object whose keys are branch names; PROPOSED shape, row 2129) for the branch "row-<ticket>": there = True; not there = None = NOT CHECKED, never False (ticket AP3, Romanoff Q2 ruling); no copy, or one that is not an object = None too. A row that names its PR twice with two numbers, or with a malformed value, is None too (contradictory row). No gh call.
+    intake_check = intake_check.kv_decide for the ticket (flags, not_checked); branch_exists = sweep_readers.branch_data of `refs` (the stored Dum-E copy of the repo refs, read once by the caller: a json object whose keys are branch names; PROPOSED shape, row 2129) for the branch "row-<ticket>": there = True; not there = None = NOT CHECKED, never False (ticket AP3, PM ruling Q2); no copy, one that is not an object, or an empty one (an empty copy is not a read) = None too. A row that names its PR twice with two numbers, or with a malformed value, is None too (contradictory row). No gh call.
     build_progress = sweep_readers.build_data of the entry of `build_results` ({ticket: entry}, read once by the caller; None = no file) for the ticket; checks = sweep_readers.checks_data of the row (gh_state.head_sha and row["qa"]).
     merge_queue = sweep_readers.queue_data of a FRESH `kv.get(ticket)` plus pr_of (the Mergify queue state is not read); cut = sweep_readers.cut_data of the `cut` object (the --cut file, read once by the caller), the row and `repo`, git only through in_tag.check_tag with `run`, at most one call per ticket.
     Anything else is None = not read = NOT CHECKED. A line per gathered ticket is appended to `facts`."""
@@ -632,7 +632,9 @@ def _sweep(a, kv, rows, live, gather, verify, now, out, events):
     if gather is None:      # the stored copy of the repo refs is read once per run, only for the default gather
         rp = getattr(a, "refs", None) or os.path.join(a.state_dir, "branch-refs.json")
         refs, why = build_results_of(rp)
-        if why is not None and why != "missing":
+        if why == "missing":
+            out(exit_tick.safe_line("no refs copy at %s" % rp))      # branch_exists is NOT CHECKED for every ticket
+        elif why is not None:
             out(exit_tick.safe_line("NOT CHECKED: --refs %s: %s" % (rp, why)))
             rc = 2
     cutobj = None

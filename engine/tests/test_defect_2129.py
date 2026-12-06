@@ -50,7 +50,7 @@ class Defect2129(unittest.TestCase):
     def test_missing_branch_fails(self):
         self.refs({"main": "x", "row-10": "abc"})      # row-10 is not row-1
         self.go(row(2))
-        # name kept (test honesty); Romanoff Q2 ruling: absent = NOT CHECKED, never fail
+        # name kept (test honesty); PM ruling Q2: absent = NOT CHECKED, never fail
         self.assertIn(NC, self.lines)
         self.assertNotIn(FAIL, self.lines)
         self.assertNotIn(PASS, self.lines)
@@ -114,6 +114,75 @@ class Defect2129(unittest.TestCase):
             self.assertIsNone(sweep_readers.branch_data(refs, t, None), repr(t))
         self.assertEqual(sweep_readers.branch_data({"row-12": "s"}, "12", None), {"branch_exists": True, "branch": "row-12"})
         self.assertEqual(sweep_readers.branch_data({"row-0": "s"}, "0", None)["branch_exists"], True)
+
+    # stamped ids of the ticket (row 2129) and the second-read findings
+    def test_the_refs_copy_is_read_and_row_n_looked_up(self):
+        self.refs({"row-2": "abc"})      # ticket 1 looks up row-1, not row-2
+        self.go(row(2))
+        self.assertIn(NC, self.lines)
+        self.refs({"row-1": "abc", "row-2": "def"})
+        self.go(row(2))
+        self.assertIn(PASS, self.lines)
+
+    def test_a_present_branch_key_passes(self):
+        self.refs({"row-1": "abc"})
+        self.go(row(2, pr=88))
+        self.assertIn(PASS, self.lines)
+        self.assertNotIn(NC, self.lines)
+
+    def test_an_absent_key_is_not_checked(self):
+        self.refs({"main": "x"})
+        self.assertEqual(self.go(row(2)), 2)
+        self.assertIn(NC, self.lines)
+        self.assertNotIn(FAIL, self.lines)
+
+    def test_a_missing_copy_is_not_checked(self):
+        rp = os.path.join(self.sd, "branch-refs.json")
+        self.assertFalse(os.path.exists(rp))
+        self.assertEqual(self.go(row(2)), 2)
+        self.assertIn(NC, self.lines)
+        self.assertIn("no refs copy at %s" % rp, self.lines)      # the line names the path
+        self.assertNotIn(PASS, self.lines)
+
+    def test_a_pr_without_a_branch_key_is_not_checked(self):
+        self.refs({"main": "x", "row-2": "abc"})
+        self.go(row(2, pr=88))
+        self.assertIn(NC, self.lines)
+        self.assertNotIn(PASS, self.lines)
+        self.assertNotIn(FAIL, self.lines)
+
+    def test_a_contradictory_pr_is_not_checked_even_when_the_branch_is_there(self):
+        self.refs({"row-1": "abc"})
+        self.assertEqual(self.go(row(2, pr=88, gh_state={"pr": 77})), 2)
+        self.assertIn(NC, self.lines)
+        self.assertNotIn(PASS, self.lines)
+        self.assertNotIn(FAIL, self.lines)
+
+    def test_an_empty_copy_is_not_checked_for_every_row(self):
+        from bifrost import sweep_readers
+        self.assertIsNone(sweep_readers.branch_data({}, "1", None))
+        self.refs({})      # readable, empty: not a read
+        self.assertEqual(self.go(row(2)), 2)
+        self.assertIn(NC, self.lines)
+        self.assertNotIn(FAIL, self.lines)
+        self.assertNotIn(PASS, self.lines)
+        self.assertTrue(any(x.startswith("sweep tick ") and "fail=0" in x and "not_checked=1" in x for x in self.lines), self.lines)
+
+    def test_the_refs_option_path_is_honoured(self):
+        other = os.path.join(self.sd, "other-refs.json")
+        with open(other, "w") as f:
+            json.dump({"row-1": "abc"}, f)
+        self.refs({"main": "x"})      # the default copy has no row-1
+        self.lines.clear()
+        sweep_tick.main(["--state-dir", self.sd, "--refs", other], opener=lambda by: Stub({"1": row(2)}), out=self.lines.append, now=NOW, env={}, events=EV)
+        self.assertIn(PASS, self.lines)      # follows --refs, not the default file
+        self.refs({"row-1": "abc"})
+        with open(other, "w") as f:
+            json.dump({"main": "x"}, f)
+        self.lines.clear()
+        sweep_tick.main(["--state-dir", self.sd, "--refs", other], opener=lambda by: Stub({"1": row(2)}), out=self.lines.append, now=NOW, env={}, events=EV)
+        self.assertIn(NC, self.lines)
+        self.assertNotIn(PASS, self.lines)
 
 
 if __name__ == "__main__":
