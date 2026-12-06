@@ -104,7 +104,9 @@ def shape(data):
         clean["on_main"] = None
         lines.append("NOT CHECKED: input on-main is not a list of paths: not read")
     op = data.get("open_prs")
-    if op is not None:      # a MISSING open-prs input stays as on main (picks with NC_OPEN_PRS; test_defect_2130 pins it); a file that says null is read as a non-map by _load
+    if op is None:
+        open_unread = True      # missing: NOT CHECKED, nothing moves under --apply (the rows already carry NC_OPEN_PRS; a dry run is unchanged)
+    else:
         if not isinstance(op, dict):
             clean["open_prs"], open_unread = None, True
             lines.append("NOT CHECKED: input open-prs is not a map of row to {pr, files}: not read")

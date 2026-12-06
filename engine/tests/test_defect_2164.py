@@ -144,10 +144,13 @@ class HawkeyeChanges(unittest.TestCase):      # Hawkeye CHANGES on 59421435
         self.assertTrue(all("open-prs" in lines(r) and "NOT CHECKED" in lines(r) for r in rows))
         self.assertEqual([r["action"] for r in decide(d, apply=False)], ["pick", "pick"])      # a dry run still reports
 
-    def test_a_missing_open_prs_input_is_as_on_main_pinned(self):      # LIMIT: test_defect_2130 pins that a missing input still picks (with NC_OPEN_PRS)
+    def test_a_missing_open_prs_input_moves_nothing_under_apply_and_a_dry_run_is_unchanged(self):      # Romanoff 02:33
         d = good()
         d.pop("open_prs", None)
-        self.assertEqual([r["action"] for r in decide(d, apply=True)], ["pick", "pick"])
+        rows = decide(d, apply=True)
+        self.assertEqual([r["action"] for r in rows], ["skip", "skip"], rows)
+        self.assertTrue(all("NOT CHECKED" in lines(r) and "open-prs" in lines(r) for r in rows))
+        self.assertEqual([r["action"] for r in decide(d, apply=False)], ["pick", "pick"])
 
     def test_an_unread_ready_hash_skips_it_never_picks(self):      # (c)
         for bad in ([5], [["a"]], [None], True, 0, [], float("nan"), {}):
