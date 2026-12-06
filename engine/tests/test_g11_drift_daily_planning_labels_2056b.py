@@ -67,6 +67,12 @@ class PlanningLabels(unittest.TestCase):
         self.assertEqual([(d["ticket"], d["kind"]) for d in out["diffs"] if d["kind"] == "fix"], [("2", "fix"), ("3", "fix")])
         self.assertEqual([d["ticket"] for d in out["diffs"] if d["ticket"] == "1"], [])
 
+    def test_a_merged_row_with_ledger_release_none_accepts_a_planning_label_alan_06_12(self):
+        rows = {"1": row(5, release="none"), "2": row(5, release="1.6")}
+        board = {"1": {"status": "5 Merged", "release": "Active Sprint"}, "2": {"status": "5 Merged", "release": "v1.6 Bifrost 2.0"}}
+        out = drift(rows, board)
+        self.assertEqual([d for d in out["diffs"] if d["kind"] == "release_fix"], [])
+
     def test_a_status_difference_is_still_a_fix_next_to_a_label(self):
         out = drift({"1": row(1)}, {"1": {"status": "0 Backlog", "release": "Active Sprint"}})
         self.assertEqual([d["kind"] for d in out["diffs"]], ["fix"])
