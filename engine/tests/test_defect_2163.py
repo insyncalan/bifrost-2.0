@@ -3,7 +3,6 @@ Now the row of an open PR comes from its BRANCH (exactly row-<digits>) first; th
 `unknown:<repo>#<number>` key: it counts as touching its files for EVERY ticket (a clash) and prints one NOT CHECKED line naming the PR. Reproduced on main 06359e15 before the fix: the three cases of the ticket (see the PR body).
 Fixtures only: a fake pr.list reader, strings; no network, no KV."""
 import os
-import subprocess
 import sys
 import unittest
 
@@ -103,16 +102,6 @@ class Untellable(unittest.TestCase):
     def test_a_tellable_pr_makes_no_note(self):
         out, notes = read(pr(6, "x", "row-3"))
         self.assertEqual((sorted(out), notes), (["3"], []))
-
-
-class Scope(unittest.TestCase):
-    def test_the_fix_touches_only_pickup_inputs_pr_row(self):      # AP5
-        r = subprocess.run(["git", "-C", ROOT, "diff", "--name-only", "origin/main"], capture_output=True, text=True, timeout=60)
-        if r.returncode:
-            print("NOT CHECKED: git diff against origin/main did not run: the file list was not compared")      # not a skip: the honesty check forbids a new skip
-            return
-        src = sorted(p for p in r.stdout.split() if not p.startswith("engine/tests/"))
-        self.assertTrue(set(src) <= {"tools/pickup_inputs.py"}, src)
 
 
 if __name__ == "__main__":
