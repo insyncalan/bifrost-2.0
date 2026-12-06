@@ -1,6 +1,6 @@
 """kv_intake (row 1918): the KV row of a NEW plan-repo ticket, from the Collector's TICKET_CREATED event (GitHub evidence), stage 0 Backlog, created ONLY through guard.write(mode="create").
 Pure plan + one guarded create; the readers (events.list, issue.get) and the bucket are injected. No sqlite, no second store, no GitHub write.
-The row: {row, stage: 0, stage_numbering: 2, title, release '', owner '', pr None, hold '', src, by, ts (int)} (clark-plan #2115) (row 1878 step 6b: the new row is written with the NEW numbering, the old numbers are refused). Set empty by this tool, never to a value: owner (NOT CHECKED, the lead sets it), release, pr, hold. Never set: ready_hash.
+The row: {row, stage: 0, stage_numbering: 2, title, release '', owner '', pr None, hold '', src, by, ts (int), entered (int, the same value as ts: the stage 0 clock start the sweep reads; whole seconds, not ISO text, because sweep_tick and sweep_runner read only int seconds)} (clark-plan #2115) (row 1878 step 6b: the new row is written with the NEW numbering, the old numbers are refused). Set empty by this tool, never to a value: owner (NOT CHECKED, the lead sets it), release, pr, hold. Never set: ready_hash.
 The key is the plan issue number as text. A key that is already there (any stage, any value) is never written: it is counted as exists. A read or a write that fails is NOT CHECKED for that ticket, never a traceback, never 'nothing new'.
 NOT CHECKED here: the real issue.get reply (the title is read from _data[N].title or rows[].title, the shapes the other issue.get readers use), the live bucket, the real events.list reply."""
 import re
@@ -88,10 +88,11 @@ def _ts_int(when):
     return int(d.timestamp())
 
 def new_row(ev, title):
-    """PURE. The stage 0 row of a new ticket (clark-plan #2115: ledger verify I1 needs row == key, I2 needs release, owner, pr, hold and an int ts): row (int), stage, stage_numbering 2, title, src (the evidence link, else the event id), by, ts (int seconds of the event time), and the empty release '', owner '', pr None, hold ''."""
+    """PURE. The stage 0 row of a new ticket (clark-plan #2115: ledger verify I1 needs row == key, I2 needs release, owner, pr, hold and an int ts): row (int), stage, stage_numbering 2, title, src (the evidence link, else the event id), by, ts (int seconds of the event time), entered (the same int as ts: the stage 0 clock start the sweep reads), and the empty release '', owner '', pr None, hold ''."""
     src = ev.get("evidence") if isinstance(ev.get("evidence"), str) else ev.get("event_id")
+    ts = _ts_int(ev["time"])
     return {"row": int(ev["ticket"]), "stage": 0, "stage_numbering": 2, "title": title, "release": "", "owner": "", "pr": None, "hold": "",
-            "src": src if isinstance(src, str) else "github:issue:%s:opened" % ev.get("ticket"), "by": BY, "ts": _ts_int(ev["time"])}
+            "src": src if isinstance(src, str) else "github:issue:%s:opened" % ev.get("ticket"), "by": BY, "ts": ts, "entered": ts}
 
 def intake_event(work, unread, ev, out, plan_repo=PLAN_REPO):
     """PURE. One TICKET_CREATED event over `work` ({ticket: row}); updates out = {creates: [(ticket, ev)], exists: [ticket], not_checked: [text], seen_new: set}. Never raises."""
