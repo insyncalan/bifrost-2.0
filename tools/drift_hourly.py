@@ -65,6 +65,8 @@ def kv_hourly(rows, board):
                 skip.add(t)
                 continue
             want_rel[t] = rel
+        elif stage == 5 and drift.norm_release(r.get("release")) not in (None, drift.UNREAD):
+            want_rel[t] = drift.norm_release(r.get("release"))  # Alan 06-12 via Wanda M48914: same rule as drift_daily kv_drift (#974): a Merged row's board Release is its ledger release
         else:
             want_rel[t] = None
     if board is not None and not isinstance(board, dict):
