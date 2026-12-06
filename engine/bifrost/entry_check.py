@@ -66,12 +66,16 @@ def entry_check(f, _queue_gate=True, head_reader=None):
     -> {"result": "pass"|"fail", "reason": None|"blocked"|"clash", "failing": [{"check", "why"}], "skipped": [{"ticket", "failing"}], "head", "pr", "actor", "time"}: the last four echo the pickup, the same fields the exit
     check echoes; one that was not given is "not checked: ...", never invented. `pr` is "none yet" when the pickup says there is no PR (key present, value None).
     Row 2145: `branch` (optional, the branch the stage 1 row already has) + head_reader(ticket, f) -> its 40-hex head or None (the injected reader, e.g. head_source.as_head_reader; default None = no reader). A row WITH a branch is checked on that head:
-    the result's `head` and `branch_head` are it. No reader, a None, a raise or a sha that is not 40 lowercase hex = failing check "branch_head" (NOT CHECKED, reason blocked) for that row only. A row without `branch` is unchanged and never reads.
+    the result's `head` and `branch_head` are it. No reader, a None, a raise or a sha that is not 40 lowercase hex = failing check "branch_head" (NOT CHECKED, reason blocked) for that row only. A row without `branch` (key absent or None) is unchanged and never reads.
+    The `branch` fact must be a non-blank str: any other present value ('', whitespace, 0, False, 5, bytes, list, dict ...) = failing check "branch_head" NOT CHECKED, and the reader is NOT called.
     Queue rows ahead (_queue_gate False) are not read. The reader writes nothing."""
     head, bad, skipped = f.get("head"), [], []
     known = isinstance(head, str) and bool(SHA.match(head))
     bh = None
-    if _queue_gate and f.get("branch"):
+    has_branch = _queue_gate and f.get("branch") is not None      # only None / an absent key = "row without branch"
+    if has_branch and not (isinstance(f["branch"], str) and f["branch"].strip()):
+        bad.append({"check": "branch_head", "why": NC + "the branch fact is not a non-blank string (%s); the reader was not called" % type(f["branch"]).__name__})
+    elif has_branch:
         try:
             bh = head_reader(f.get("ticket"), f) if callable(head_reader) else None
         except Exception as ex:
@@ -175,7 +179,7 @@ def entry_check(f, _queue_gate=True, head_reader=None):
     pr = "none yet" if "pr" in pk and pk["pr"] is None else echo(pk.get("pr"), "the PR")
     out = {"result": "fail" if bad else "pass", "reason": None if not bad else ("clash" if clash else "blocked"), "failing": bad, "skipped": skipped,
            "head": head if known else NC + "no head", "pr": pr, "actor": echo(pk.get("actor"), "the actor"), "time": echo(pk.get("time"), "the time")}
-    if _queue_gate and f.get("branch"):      # row 2145: the branch head is the head of this row's check
+    if has_branch:      # row 2145: the branch head is the head of this row's check
         out["branch_head"] = bh if bh else NC + "no branch head"
         if bh:
             out["head"] = bh
