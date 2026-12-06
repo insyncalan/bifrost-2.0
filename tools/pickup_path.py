@@ -42,19 +42,27 @@ INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", 
 TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
 
 
+NULL_FILE = "null"      # what _load gives for an open-prs file whose content is JSON null: a non-map, so shape() marks it unread
+
+
 def _load(inputs, key):
     p = (inputs or {}).get(key)
     if not p:
         return None
     with open(p, encoding="utf-8") as fh:
         try:
-            return json.load(fh)
+            v = json.load(fh)
+            return NULL_FILE if v is None and key == "open_prs" else v      # a PRESENT open-prs file that says null is unread (nothing moves under --apply), not "no file"
         except (RecursionError, MemoryError) as e:      # row 2164: a nested or huge file is NOT CHECKED (the callers print it, exit 2), never a traceback for every ticket
             raise ValueError("not checked: input file %s (%s) is too deeply nested or too large (%s)" % (key, p, type(e).__name__))
 
 
 def _strs(v):
     return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def _scalars(v):      # a claim entry: a list whose items are no list/dict; a non-text item (5, true) goes on to the owner gate, which says `owner is not a name` as on main
+    return isinstance(v, list) and not any(isinstance(x, (list, dict)) for x in v)
 
 
 def _deps_ok(v):
@@ -65,8 +73,11 @@ def _open_ok(v):
     return isinstance(v, dict) and _strs(v.get("files")) and not isinstance(v.get("pr"), (list, dict, bool))
 
 
+UNREAD_HASH = "unread: the ready_hash entry is not text"
+
+
 # per-ticket inputs: key -> (the type test of one entry, the words for the NOT CHECKED line)
-SHAPES = {"claims": (_strs, "a list of owner names"), "deps": (_deps_ok, "a list of {ticket, merged}"), "files": (_strs, "a list of paths"), "bodies": (lambda v: isinstance(v, str), "text"),
+SHAPES = {"claims": (_scalars, "a list of owner names"), "deps": (_deps_ok, "a list of {ticket, merged}"), "files": (_strs, "a list of paths"), "bodies": (lambda v: isinstance(v, str), "text"),
           "ready_hash": (lambda v: isinstance(v, str), "text"), "stamps": (lambda v: isinstance(v, str), "text"), "adds": (_strs, "a list of paths"), "repos": (lambda v: isinstance(v, str), "text")}
 
 
@@ -82,7 +93,7 @@ def shape(data):
             clean[k] = None
             lines.append("NOT CHECKED: input %s is not a map of ticket to %s: not read" % (k.replace("_", "-"), what))
             continue
-        clean[k] = {t: e for t, e in v.items() if ok(e)}
+        clean[k] = {t: (e if ok(e) else UNREAD_HASH) if k == "ready_hash" else e for t, e in v.items() if ok(e) or k == "ready_hash"}      # an unread ready hash is a text that matches no hash: the row SKIPS, never picks (main skipped it)
         lines += ["NOT CHECKED: input %s, ticket %s: not %s: not read" % (k.replace("_", "-"), t, what) for t, e in v.items() if not ok(e)]
     q = data.get("queue")
     if q is not None and not (isinstance(q, list) and all(isinstance(x, (str, int)) and not isinstance(x, bool) for x in q)):
@@ -93,7 +104,9 @@ def shape(data):
         clean["on_main"] = None
         lines.append("NOT CHECKED: input on-main is not a list of paths: not read")
     op = data.get("open_prs")
-    if op is not None:
+    if op is None:
+        open_unread = True      # missing: NOT CHECKED, nothing moves under --apply (the rows already carry NC_OPEN_PRS; a dry run is unchanged)
+    else:
         if not isinstance(op, dict):
             clean["open_prs"], open_unread = None, True
             lines.append("NOT CHECKED: input open-prs is not a map of row to {pr, files}: not read")

@@ -122,6 +122,56 @@ class OpenPrs(unittest.TestCase):
         self.assertIn("no repo for ticket 2", str(cm.exception))
 
 
+class HawkeyeChanges(unittest.TestCase):      # Hawkeye CHANGES on 59421435
+    def test_a_non_text_claim_lead_keeps_the_old_reason(self):      # (a): test_g11_pickup_owner_type pins the words
+        d = good()
+        d["claims"] = {"1": [5], "2": [True]}
+        rows = decide(d)
+        for r in rows:
+            self.assertEqual(r["action"], "skip", r)
+            self.assertIn("owner is not a name", r["skipped"], r)
+        d["claims"] = {"1": [["a", "b"]]}      # a list inside stays dropped and NOT CHECKED, no crash
+        self.assertTrue(any("claims" in x for x in decide(d)[0].get("not_checked") or []))
+
+    def test_apply_with_an_open_prs_file_that_says_null_moves_nothing(self):      # (b)
+        with tempfile.TemporaryDirectory() as tmp:
+            f = os.path.join(tmp, "open-prs.json")
+            open(f, "w").write("null")
+            d = good()
+            d["open_prs"] = pickup_path._load({"open_prs": f}, "open_prs")
+        rows = decide(d, apply=True)
+        self.assertEqual([r["action"] for r in rows], ["skip", "skip"], rows)
+        self.assertTrue(all("open-prs" in lines(r) and "NOT CHECKED" in lines(r) for r in rows))
+        self.assertEqual([r["action"] for r in decide(d, apply=False)], ["pick", "pick"])      # a dry run still reports
+
+    def test_a_missing_open_prs_input_moves_nothing_under_apply_and_a_dry_run_is_unchanged(self):      # Romanoff 02:33
+        d = good()
+        d.pop("open_prs", None)
+        rows = decide(d, apply=True)
+        self.assertEqual([r["action"] for r in rows], ["skip", "skip"], rows)
+        self.assertTrue(all("NOT CHECKED" in lines(r) and "open-prs" in lines(r) for r in rows))
+        self.assertEqual([r["action"] for r in decide(d, apply=False)], ["pick", "pick"])
+
+    def test_an_unread_ready_hash_skips_it_never_picks(self):      # (c)
+        for bad in ([5], [["a"]], [None], True, 0, [], float("nan"), {}):
+            d = good()
+            d["ready_hash"] = {"1": bad}
+            r = decide(d)[0]
+            self.assertEqual(r["action"], "skip", (bad, r))
+            self.assertTrue(any("ready-hash" in x for x in r.get("not_checked") or []), bad)
+
+
+class PrFiles(unittest.TestCase):
+    def test_a_pr_whose_files_hold_a_list_is_no_crash(self):      # Hawkeye smaller note
+        import pickup_inputs as pi
+
+        class Src:
+            def pr_list(self, repo):
+                return {"complete": True, "prs": [{"number": 3, "title": "Row 4: x", "head": {"ref": "row-4"}, "files": [["a"], {"filename": "b.py"}, "c.py", 5]}] if repo == pi.BIFROST_REPO else []}
+        out = pi.open_prs(Src(), [])
+        self.assertEqual(out["4"]["files"], ["b.py", "c.py"])
+
+
 class PrTitle(unittest.TestCase):
     def test_a_pr_title_that_is_not_text_is_no_crash(self):
         import pickup_inputs as pi
