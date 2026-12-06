@@ -6,7 +6,9 @@ on the chosen commit. It never publishes: publishing stays Jarvis's step after t
 
 Rule:
   1. candidate = newest commit on main, committed at or before the cutoff (default: now), that is green: the Tests and Scan
-     WORKFLOW runs (run.list, branch main, event push) both succeeded on that exact head.
+     WORKFLOW runs (run.list, branch main) both succeeded on that exact head. Tests counts when its run was event push, schedule or
+     workflow_dispatch (06-12: clark Tests no longer runs on push to main); Scan counts only as event push. The newest run of a name
+     on a head wins, whatever its event: a failure newer than a success is not green, a missing Tests run is not green.
   2. items = merged pull requests between the last release tag and the candidate. User-visible = the PR changes at least
      one file under src/clark/ (not tests) or clark.command. Tests, docs, .github and dev only = not user-visible.
   3. no user-visible item -> skip. 00:00 and 12:00 runs cut with 1 or more; an hourly run between them (--min 5) cuts at once when
@@ -82,18 +84,25 @@ def tag_exists(reader, name):
         raise NotChecked("NOT CHECKED: could not tell whether tag %s exists (%s)" % (name, (err or str(e.res.get("status")))[:80]))
 
 
+TESTS_EVENTS = ("push", "schedule", "workflow_dispatch")     # clark main: Tests runs on schedule and workflow_dispatch (06-12), older heads on push
+SCAN_EVENTS = ("push",)
+EVENTS = {"Tests": TESTS_EVENTS, "Scan": SCAN_EVENTS}
+
+
 def main_runs(reader, since):
-    """The workflow runs of main pushes, read through run.list (the old script's 'Tests' and 'Scan' are WORKFLOW names, not check-run names: a main head has check_runs Argos + Scan and no 'Tests').
+    """The workflow runs of main (events push, schedule, workflow_dispatch), read through run.list WITHOUT an event argument: the Dum-E run.list op takes branch, event (one value), status, per_page and page, so three event reads would cost three times the calls and pages, while one read of branch main returns all of them and the code keeps only the accepted (name, event) pairs (EVENTS). Read through run.list (the old script's 'Tests' and 'Scan' are WORKFLOW names, not check-run names: a main head has check_runs Argos + Scan and no 'Tests').
     -> {head_sha: {workflow name: conclusion or None}}, the newest run of a name winning. Pages go back until a run older than `since` is seen or a page is short; ten full pages that never reach it is NOT CHECKED."""
     per, got, seen_old = 100, {}, False
     for page in range(1, 11):
-        d = rd(reader, "run.list", "", {"branch": "main", "event": "push", "per_page": per, "page": page})
+        d = rd(reader, "run.list", "", {"branch": "main", "per_page": per, "page": page})
         runs = d.get("runs")
         if not isinstance(runs, list):
             raise NotChecked("NOT CHECKED: run.list gave no runs list: no cut")
         for r in runs:
             if not isinstance(r, dict) or not isinstance(r.get("head_sha"), str) or not isinstance(r.get("name"), str):
                 continue
+            if r["name"] in EVENTS and r.get("event") not in EVENTS[r["name"]]:
+                continue     # Tests on a pull_request or Scan on a schedule is not the main gate
             cur = got.setdefault(r["head_sha"], {})
             at = r.get("created_at") or ""
             if r["name"] not in cur or at >= cur[r["name"]][0]:
@@ -106,7 +115,7 @@ def main_runs(reader, since):
 
 
 def green(runs, sha):
-    """Tests and Scan workflow runs both completed with success on that exact head; a head without them is not green"""
+    """Tests (push, schedule or workflow_dispatch) and Scan (push) workflow runs both completed with success on that exact head, the newest run of each name winning; a head without them is not green"""
     got = runs.get(sha) or {}
     return got.get("Tests") == "success" and got.get("Scan") == "success"
 

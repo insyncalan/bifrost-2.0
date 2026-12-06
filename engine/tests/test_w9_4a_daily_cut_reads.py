@@ -141,6 +141,52 @@ class Cut(unittest.TestCase):
                 r["status"], r["conclusion"] = "in_progress", None
         self.assertIn("on %s" % C2[:8], self.run_cut(Fake({("run.list", ""): old, ("pr.diff", "20"): {"pr": 20, "truncated": False, "file_list": [{"filename": "clark.command"}]}})))
 
+    # 06-12: clark Tests no longer runs on push to main (only schedule and workflow_dispatch); Scan still runs on push.
+    def evruns(self, sha, rows):
+        """rows [(workflow, event, conclusion, minute)] -> a run.list reply for one head, newest minute last written wins by created_at"""
+        return {"status": "done", "runs": [{"id": i, "name": n, "event": e, "conclusion": c, "status": "completed", "head_sha": sha,
+                                            "created_at": "2026-11-28T08:%02d:00Z" % m, "head_branch": "main"} for i, (n, e, c, m) in enumerate(rows)]}
+
+    def cut_sha(self, reply):
+        out = self.run_cut(Fake({("run.list", ""): reply}))
+        return out
+
+    def test_tests_on_schedule_and_scan_on_push_is_green(self):
+        out = self.cut_sha(self.evruns(C3, [("Tests", "schedule", "success", 10), ("Scan", "push", "success", 5)]))
+        self.assertIn("on %s" % C3[:8], out)
+
+    def test_tests_on_dispatch_and_scan_on_push_is_green(self):
+        self.assertIn("on %s" % C3[:8], self.cut_sha(self.evruns(C3, [("Tests", "workflow_dispatch", "success", 10), ("Scan", "push", "success", 5)])))
+
+    def test_tests_dispatch_failure_is_not_green(self):
+        out = self.cut_sha(self.evruns(C3, [("Tests", "workflow_dispatch", "failure", 10), ("Scan", "push", "success", 5)]))
+        self.assertIn("NO GREEN COMMIT", out)
+
+    def test_a_failure_newer_than_a_success_on_the_same_sha_is_not_green_across_events(self):
+        out = self.cut_sha(self.evruns(C3, [("Tests", "schedule", "success", 5), ("Tests", "workflow_dispatch", "failure", 20), ("Scan", "push", "success", 5)]))
+        self.assertIn("NO GREEN COMMIT", out)
+        out = self.cut_sha(self.evruns(C3, [("Tests", "schedule", "failure", 5), ("Tests", "workflow_dispatch", "success", 20), ("Scan", "push", "success", 5)]))
+        self.assertIn("on %s" % C3[:8], out)
+
+    def test_tests_missing_is_not_green(self):
+        self.assertIn("NO GREEN COMMIT", self.cut_sha(self.evruns(C3, [("Scan", "push", "success", 5)])))
+
+    def test_scan_must_be_a_push_run_and_tests_on_a_pull_request_does_not_count(self):
+        self.assertIn("NO GREEN COMMIT", self.cut_sha(self.evruns(C3, [("Tests", "schedule", "success", 10), ("Scan", "schedule", "success", 5)])))
+        self.assertIn("NO GREEN COMMIT", self.cut_sha(self.evruns(C3, [("Tests", "pull_request", "success", 10), ("Scan", "push", "success", 5)])))
+
+    def test_old_push_only_behaviour_is_still_green(self):
+        self.assertIn("on %s" % C3[:8], self.cut_sha(self.evruns(C3, [("Tests", "push", "success", 10), ("Scan", "push", "success", 5)])))
+
+    def test_run_list_is_read_without_an_event_filter_so_one_read_covers_all_three_events(self):
+        r = Fake()
+        self.run_cut(r)
+        reads = [c[2] for c in r.calls if c[0] == "run.list"]
+        self.assertTrue(reads)
+        for p in reads:
+            self.assertEqual(p.get("branch"), "main")
+            self.assertNotIn("event", p)
+
     def test_a_file_moved_out_of_src_clark_is_user_visible_by_its_previous_name(self):
         r = Fake({("pr.diff", "21"): {"pr": 21, "truncated": False, "file_list": [{"filename": "docs/app.py", "previous_filename": "src/clark/app.py", "status": "renamed"}]}})
         self.assertIn("1 user-visible: #21", self.run_cut(r))
