@@ -269,7 +269,7 @@ def run_kv(kvl, tickets, head, quote, inputs, actor="relay", when=None, pr=None,
     check_inputs(tickets, head)
     rows = kvl.rows()
     if mover is None:
-        mover = lambda t, step, cmd, reason: kvl.move(t, step, cmd=cmd, reason=reason, apply=True)      # noqa: E731
+        mover = lambda t, step, cmd, reason, fields=None: kvl.move(t, step, cmd=cmd, reason=reason, apply=True, fields=fields)      # noqa: E731
     if gate_writer is True:      # #2121: the gate results of the move are left on the row through the guarded writer
         gate_writer = lambda t, results: gate_results.write_gate_results(kvl, t, results, by="pickup-path", cmd="pickup-path", reason="gate results of the pickup move", apply=True)      # noqa: E731
     return kv_run(rows, kv_ledger_failed(kvl), tickets, head, quote, inputs, actor, when, pr, now, apply, client, mover, limit, failed=tuple(getattr(kvl, "failed", None) or ()), controls=controls, gate_writer=gate_writer or None)
@@ -330,7 +330,7 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
                         continue
                     row["branch"] = branch
                     try:
-                        mv = mover(t, 2, "pickup-path", quote)
+                        mv = mover(t, 2, "pickup-path", quote, fields={"entry_head": bh})      # #2130: entry_head (the sha the branch was cut on) in the same guarded write
                     except Exception:
                         row["branch_ordered"] = branch
                         raise

@@ -47,7 +47,7 @@ def go(rows, tickets, claims, caller, apply=True, limit=None, **more):
                 json.dump(v, f)
     moves, orders = [], []
 
-    def mover(t, step, cmd, reason):
+    def mover(t, step, cmd, reason, fields=None):
         moves.append((t, step))
         return {"frm": 1, "to": 2, "applied": True, "rev": 1}
 
