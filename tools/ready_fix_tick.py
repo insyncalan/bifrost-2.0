@@ -155,16 +155,23 @@ def tower_board_of(wo=None):
     return board_of
 
 
-def gather(rows, getdoc, board_of):
-    """PURE over its inputs. rows = {ticket: KV row}; getdoc(ticket) -> doc dict | None. -> ({ticket: drive ticket dict}, [NOT CHECKED line]). Only engine stage 0-1 rows; a row outside the stage rules, a body not read or a board lint that cannot run is NOT CHECKED, never a pass."""
+def gather(rows, getdoc, board_of, skipped=None):
+    """PURE over its inputs. rows = {ticket: KV row}; getdoc(ticket) -> doc dict | None. -> ({ticket: drive ticket dict}, [NOT CHECKED line]). Only engine stage 0-1 rows; a row outside the stage rules, a body not read or a board lint that cannot run is NOT CHECKED, never a pass. A stage-0 row whose KV `hold` is set is left out and its ticket appended to `skipped` (row 2140); a row that is not a dict has no readable hold: NOT CHECKED, not moved."""
     tickets, nc = {}, []
     for t in sorted(rows, key=lambda x: (len(str(x)), str(x))):
+        if not isinstance(rows[t], dict):
+            nc.append("NOT CHECKED: ticket %s: the row is not a dict, hold not read" % t)
+            continue
         try:
             st = kv_ledger.row_engine_stage(rows[t], t)[0]
         except kv_ledger.NotChecked as e:
             nc.append("NOT CHECKED: %s" % str(e).replace("NOT CHECKED: ", "", 1))
             continue
         if st not in STAGES:
+            continue
+        if st == 0 and bool(rows[t].get("hold")):
+            if skipped is not None:
+                skipped.append(str(t))
             continue
         doc = getdoc(t)
         if not (isinstance(doc, dict) and isinstance(doc.get("body"), str)):
@@ -255,14 +262,19 @@ def sweep(items, hist, dume, a, now, state, sender, board_of, clock=time.time, o
         def stored(t):
             got = hist.get(str(t))
             return got[0] if got else None
-        tickets, more = gather(rows, stored, board_of)
-        return ready_driver.drive(tickets, now(), live=False, open_jobs=()), nc + more, None
+        skipped = []
+        tickets, more = gather(rows, stored, board_of, skipped)
+        rep = ready_driver.drive(tickets, now(), live=False, open_jobs=())
+        rep["skipped"] = skipped
+        return rep, nc + more, None
     reader = Reader(dume, hist, a.requester, a.wait, clock)
-    tickets, more = gather(rows, reader.doc, board_of)
+    skipped = []
+    tickets, more = gather(rows, reader.doc, board_of, skipped)
     notify = make_notify(a.outbox, sender, now)
     live = ready_fix_live.Live(dume, hist, items, BY, now, state=state, requester=a.requester, wait=a.wait, fresh_body=reader.fresh_body, notify=notify)
     live.ad = review_stamp.StampAdapters(dume, hist, items, BY, now, a.requester, a.wait, reader.fresh_body, notify=notify, doc_of=reader.doc, board_of=board_of)      # the restamp also writes the board REVIEW stamp (PM ruling 01-12)
     rep = ready_driver.drive(tickets, now(), live=True, send=job_sender(a.outbox, sender, now), move=make_move(dume, a), open_jobs=(), fix=live.fix)
+    rep["skipped"] = skipped
     return rep, nc + more, live
 
 
@@ -276,6 +288,8 @@ def lines_of(rep, applied):
         ls.append("%s %s: move to Ready" % ("move" if applied else "WOULD move", t))
     for t in rep["held"]:
         ls.append("held %s: a job is already open" % t)
+    for t in rep.get("skipped", ()):
+        ls.append("held: skipped %s (the row hold is set)" % t)
     for t in rep["later"]:
         ls.append("later %s: made after this sweep started" % t)
     for n in rep["not_checked"]:
