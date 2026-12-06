@@ -23,7 +23,7 @@ DOC = json.dumps({"rows": [{"ticket": "1", "action": "pick"}]})
 PLAN = {"entries": [], "shortfall": [["Stark", 7, 3, "the queue is empty"]]}
 OLD_LINE = "NOT CHECKED: digest not sent (a live send needs con and sender)"
 BOTH_LINE = "NOT CHECKED: digest not sent (a live send needs --sender and --outbox)"
-FOUR = {rel: dp.frozen_sha(rel) for rel in ("engine/bifrost/pickup.py", "engine/bifrost/digest_send.py", "engine/bifrost/notifier.py", "engine/bifrost/pickup_path.py", "tools/pickup_path.py")}      # sha256 of the four files at the base c92ea03f (engine/bifrost) plus the tool copy of pickup_path
+FOUR = {rel: dp.frozen_sha(rel) for rel in ("engine/bifrost/pickup.py", "engine/bifrost/digest_send.py", "engine/bifrost/notifier.py", "engine/bifrost/pickup_path.py", "tools/pickup_path.py")}      # sha256 of the four files at the base c92ea03f (engine/bifrost) plus the tool copy of pickup_path (re-pinned in #2130: pickup writes entry_head on the stage 2 move)
 
 
 def tool():
