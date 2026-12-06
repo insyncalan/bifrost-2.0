@@ -2,7 +2,7 @@
 
 `tools/rework_notify_run.py` is the scheduled caller of `tools/rework_notify.py`. That tool reads the outbox file `STATE/rework-outbox.sqlite` (read only) and tells the lead of each open rework job once per ticket and head. The wrapper runs it in the same process under a lock, prints ONE summary line and logs the run. It changes neither the tool nor the outbox. The tower cron is the caller.
 
-No sender exists in the repo. The wrapper only sends through a sender passed to `main(..., sender=)` by code; the command line passes none. So from the shell every run is dry, and the send file alone sends nothing.
+The wrapper sends only through a sender passed to `main(..., sender=)`. The shell entry (`entry()`, issue 2112) injects one when env `REWORK_NOTIFY_SAY_SH` names an executable file: it runs `WO_FROM=rework-notify $REWORK_NOTIFY_SAY_SH wanda "<text>"` (no shell, the text as one argument under 300 characters, 30 s timeout) for every notice, whoever the lead is (ruling 06-12: Wanda is the owner). A non-zero exit, a timeout or an OS error is a failed send: NOT CHECKED, not counted as sent, tried again next run. With the variable unset or not executable the entry prints `NOT CHECKED: REWORK_NOTIFY_SAY_SH is unset or not an executable file, dry` on stderr and stays dry. No path is baked into the code.
 
 ## What one run does
 
@@ -16,7 +16,7 @@ A tool that raises or exits with another code prints `NOT CHECKED: rework notify
 ## The two state files
 
 - `STATE/rework-notify.stop`: stops the run (see above).
-- `STATE/rework-notify.send`: a regular file a person creates. No code and no step here creates it. With it AND a sender injected into `main`, the run opens the outbox, calls the tool in its send mode and closes the connection; the line says `mode=send`. With it and no sender (always the case from the shell) the run prints `NOT CHECKED: rework-notify.send is set but no sender is wired, dry`, stays dry and exits 2. Remove it and the run is dry again. A symlink, folder or FIFO at that path counts as not set.
+- `STATE/rework-notify.send`: a regular file a person creates. No code and no step here creates it. With it AND a sender injected into `main`, the run opens the outbox, calls the tool in its send mode and closes the connection; the line says `mode=send`. With it and no sender (the variable above unset or not executable) the run prints `NOT CHECKED: rework-notify.send is set but no sender is wired, dry`, stays dry and exits 2. Remove it and the run is dry again. A symlink, folder or FIFO at that path counts as not set.
 
 A sent NOTIFY row for the ticket, lead and head is the record, so a later run tells nobody twice; a send that failed is tried again next run.
 
@@ -30,7 +30,13 @@ It prints a comment with `mkdir -p LOGS` (once, by hand; default `STATE/logs`) a
 
 The line never names the send file. Read the log with `tail -n 5 STATE/rework-notify-runs.jsonl`.
 
+## Sending: the env var and the one allow rule
+
+A real send needs ALL of: the send file, `REWORK_NOTIFY_SAY_SH` set in the cron environment to the team's say.sh (an absolute path, executable), and 3 clean dry runs first (`mode=dry would=0 not_checked=0 exit=0` or the expected `would send` lines in the log, no NOT CHECKED). Set the variable in the cron line by hand, for example `REWORK_NOTIFY_SAY_SH=<path to say.sh>` before `flock`; `--print-cron` does not print it.
+
+The one allow rule (Wanda grants it): the session or user that runs the cron may execute that single say.sh, e.g. `Bash(<path to say.sh> wanda *)`. Nothing else is needed.
+
 ## NOT CHECKED
 
-- Who writes the real sender and where it is loaded: NOT CHECKED, no sender code exists.
+- The live say.sh, its path and the allow rule are NOT CHECKED: tests stub subprocess, no message was sent.
 - Not run against the live outbox. The tower crontab, its timezone and its python are not checked. The job `rework_notify_run` is in `heartbeat.JOBS` (every 10 minutes); a missing beat of two intervals (1200 s) is listed by the heartbeat tick.

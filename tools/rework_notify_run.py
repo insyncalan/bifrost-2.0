@@ -7,10 +7,10 @@
 One run: (1) lock DIR/rework-notify.lock (held = one line, exit 0); (2) the stop file DIR/rework-notify.stop (present = one line, a json line with mode "stopped", exit 0, nothing called);
 (3) the outbox DIR/rework-outbox.sqlite (written only by the tick's apply run): absent = nothing to do, exit 0, the tool is not called;
 (4) rework_notify.main(["--outbox", OUTBOX]) in this process, its `would send to` lines unchanged. With --apply only when DIR/rework-notify.send is a regular file (lstat) AND main(sender=) was given a sender: then notifier.open_outbox is
-opened, rework_notify.main([... "--apply"], sender=, con=) is called and the connection is closed. The shell entry injects no sender, so from the shell nothing is ever sent: a send file without a sender is NOT CHECKED, the run stays dry, exit 2.
+opened, rework_notify.main([... "--apply"], sender=, con=) is called and the connection is closed. The shell entry injects say_sender (say.sh to wanda) only when env REWORK_NOTIFY_SAY_SH is an executable file; otherwise it stays dry and a send file without a sender is NOT CHECKED, exit 2.
 (5) ONE summary line: rework-notify-run <ts Dubai> mode=<dry|send> [outbox=absent] would=<n> not_checked=<n> exit=<code>, and one json line in DIR/rework-notify-runs.jsonl: {ts, mode, rc, would, not_checked}.
 Exit: the tool's exit (0 or 2); 2 for anything else. A failure is one line "NOT CHECKED: rework notify did not complete (<reason>)". KeyboardInterrupt and SystemExit propagate.
-LIMIT: no sender exists in the repo; not run against the live outbox; the tower python, crontab and timezone are NOT CHECKED."""
+LIMIT: the live say.sh is NOT CHECKED; not run against the live outbox; the tower python, crontab and timezone are NOT CHECKED."""
 import argparse
 import contextlib
 import datetime
@@ -20,6 +20,7 @@ import json
 import os
 import shlex
 import stat
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +36,10 @@ CRON_TIMEOUT = "timeout -k 10 540"
 OUTBOX_MAX = 64 * 1024 * 1024
 WOULD = "would send to "
 NC = "NOT CHECKED"
+SAY_ENV = "REWORK_NOTIFY_SAY_SH"
+SAY_TO = "wanda"
+SAY_TIMEOUT = 30
+SAY_MAX = 299
 
 
 def paths(sd):
@@ -162,6 +167,29 @@ def main(argv=None, run=None, now=None, out=print, sender=None):
         os.close(lock)
 
 
+def say_sender(say_sh, run=subprocess.run, timeout=SAY_TIMEOUT):
+    """-> sender(to, text, key) that runs `WO_FROM=rework-notify SAY_SH wanda TEXT` (no shell, text as one argument, timeout). Every notice goes to wanda whatever `to` is (ruling 06-12). A non-zero exit, a timeout or an OS error raises: the send failed, never counted as sent."""
+    def send(to, text, key):
+        text = " ".join(str(text).split())[:SAY_MAX]
+        r = run([say_sh, SAY_TO, text], shell=False, timeout=timeout, env=dict(os.environ, WO_FROM="rework-notify"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise RuntimeError("say.sh exit %s" % r.returncode)
+    return send
+
+
+def entry(argv=None, env=None, main_fn=None):
+    """The shell entry: injects say_sender when REWORK_NOTIFY_SAY_SH names an executable file, else stays dry with a NOT CHECKED line."""
+    env = os.environ if env is None else env
+    path = env.get(SAY_ENV) or ""
+    sender = None
+    if path and os.path.isfile(path) and os.access(path, os.X_OK):
+        sender = say_sender(path)
+    else:
+        print("%s: %s is unset or not an executable file, dry" % (NC, SAY_ENV), file=sys.stderr)
+    return (main_fn or main)(argv, sender=sender)
+
+
 if __name__ == "__main__":
     from bifrost import heartbeat  # noqa: E402
+    main = entry  # the shell entry is entry(): main() plus the say.sh sender
     sys.exit(heartbeat.run("rework_notify_run", main, os.environ.get("BIFROST_HEARTBEATS")))
