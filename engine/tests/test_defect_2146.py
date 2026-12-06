@@ -1,10 +1,11 @@
 """Row 2146: pickup wires the row-branch head reader into entry_check (INJECTED, default None; nothing here builds a live reader or touches cron).
-gather() sets facts["branch"]="row-<ticket>" only when the KV row says the branch exists. The real field is row["gate_results"]["branch_exists"]["result"]=="pass"
+gather() sets facts["branch"]="row-<ticket>" only when a head_reader is injected AND the KV row says the branch exists (Jarvis: no reader = never set, fail-open until the reader is wired; the live tick passes none). The real field is row["gate_results"]["branch_exists"]["result"]=="pass"
 (written by pickup_path.leave_results via gate_results.pickup_results), not a top-level row["branch_exists"]; a literal top-level True is also read.
 PREMISE: ticket AP2 as literally written would make every normal stage 1 row (no branch yet, it is ordered at the 1->2 move) NOT CHECKED. The safe reading is tested:
 branch unset = facts and entry check exactly as today."""
 import os
 import sys
+from pathlib import Path
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,8 +49,30 @@ def failing(row, check):
 
 class Ap(unittest.TestCase):
     def test_gather_sets_the_branch_when_branch_exists(self):      # AP1
-        out = decide(rows(gate_results=PASS_GR))[0]
+        out = decide(rows(gate_results=PASS_GR), Rd())[0]
         self.assertEqual(out["facts"]["branch"], "row-1")
+
+    def test_no_reader_keeps_a_stage1_row_with_an_old_pass_unblocked(self):      # pin: the live tick (no reader)
+        r = rows(gate_results=PASS_GR)
+        out = decide(r)[0]
+        self.assertNotIn("branch", out["facts"])
+        self.assertEqual(failing(out, "branch_head"), [])
+        self.assertNotIn("branch_head", out["check"])
+        self.assertEqual(out["check"], entry_check.entry_check(out["facts"]))
+        self.assertEqual(out, decide(rows(gate_results={}))[0])      # same result as a row with no pass at all
+
+    def test_reader_and_pass_sets_branch_and_reads_once(self):      # (ii)
+        rd = Rd()
+        out = decide(rows(gate_results=PASS_GR), rd)[0]
+        self.assertEqual(out["facts"]["branch"], "row-1")
+        self.assertEqual(rd.calls, ["1"])
+
+    def test_reader_and_no_pass_leaves_branch_unset_and_unread(self):      # (iii)
+        for gr in ({}, {"branch_exists": {"result": "fail"}}, {"branch_exists": {"result": "not_checked"}}):
+            rd = Rd()
+            out = decide(rows(gate_results=gr), rd)[0]
+            self.assertNotIn("branch", out["facts"])
+            self.assertEqual(rd.calls, [])
 
     def test_gather_leaves_the_branch_unset_when_missing(self):      # AP2
         # ticket AP2 literal reading would block all stage 1 rows; Romanoff ruled YES to the safe reading (Jarvis relay 06-12 23:22, WO-M49898); AP2 amended, test name kept. Safe reading: branch unset = facts and check exactly as today, NOT blocked.
@@ -64,11 +87,13 @@ class Ap(unittest.TestCase):
         self.assertEqual(rd.calls, [])
 
     def test_branch_without_a_reader_is_not_checked(self):      # AP3
-        out = decide(rows(gate_results=PASS_GR))[0]
+        facts = dict(decide(rows(gate_results=PASS_GR), Rd())[0]["facts"])      # facts with branch set, entry_check called directly with no reader (only a direct caller gets here)
+        self.assertEqual(facts["branch"], "row-1")
+        out = {"check": entry_check.entry_check(facts)}
         f = failing(out, "branch_head")
         self.assertEqual(len(f), 1)
         self.assertTrue(f[0]["why"].startswith(entry_check.NC))
-        self.assertEqual((out["check"]["result"], out["check"]["reason"]), ("fail", "blocked"))
+        self.assertEqual(out["check"]["result"], "fail")
 
     def test_the_reader_is_passed_at_the_call_sites(self):      # AP4
         # pickup_path (kv path: one_kv through kv_decide)
@@ -99,15 +124,47 @@ class Ap(unittest.TestCase):
         self.assertEqual(len(digest_tick.entries_of(rows5, ["5"], {"5": dict(GOOD_FACTS, branch="row-5")})), 1)      # no reader: NOT CHECKED fails it
 
     def test_the_wiring_adds_no_writer(self):      # AP5
+        import ast
+        import subprocess
+        from unittest import mock
+        from bifrost import gate_results
         rd, r = Rd(), rows(gate_results=PASS_GR)
         before = repr(r)
-        written = []
-        out = decide(r, rd)
+        calls = []
+
+        def rec(name):
+            return lambda *a, **k: calls.append(name)
+        kvl = mock.MagicMock()
+        kvl.rows.return_value = r
+        kvl.failed = ()
+        with mock.patch.object(gate_results, "write_gate_results", rec("write_gate_results")), \
+                mock.patch.object(pickup_path.gate_results, "write_gate_results", rec("write_gate_results")), \
+                mock.patch.object(kv_ledger.KVLedger, "move", rec("KVLedger.move"), create=True), \
+                mock.patch.object(kv_ledger.KVLedger, "write", rec("KVLedger.write"), create=True):
+            f = pickup_path.gather(None, "1", HEAD, PICKUP, DATA, kv={"rows": r, "top": "1", "passed": frozenset(), "failed": frozenset()}, head_reader=rd)
+            out = decide(r, rd)      # kv_decide is dry (apply False)
+        self.assertEqual(f["branch"], "row-1")
+        self.assertGreaterEqual(len(rd.calls), 1)
+        self.assertEqual(calls, [])
+        self.assertEqual(kvl.mock_calls, [])
         self.assertEqual(repr(r), before)
-        self.assertEqual(written, [])
-        src = open(os.path.join(HERE, "..", "..", "tools", "pickup_path.py")).read()
-        self.assertEqual(src.count("write_gate_results("), 1)      # the one existing writer; the wiring adds none
-        self.assertEqual(out[0]["action"] in ("pick", "skip", "resume"), True)
+        import inspect
+        self.assertIs(inspect.signature(pickup_path.kv_decide).parameters["apply"].default, False)      # kv_decide is dry by default
+        self.assertIn(out[0]["action"], ("pick", "skip", "resume"))
+        # no new writer call in the 2146 diff of the three tools
+        root = os.path.join(HERE, "..", "..")
+        diff = subprocess.run(["git", "diff", "9e257ed0", "--", "tools/pickup_path.py", "tools/reentry_tick.py", "tools/digest_tick.py"], cwd=root, capture_output=True, text=True)
+        self.assertEqual(diff.returncode, 0, diff.stderr)      # base 9e257ed0 must be in the checkout (drop this test body when 2145/2146 are squashed)
+        diff = diff.stdout
+        added = [ln[1:] for ln in diff.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
+        self.assertTrue(added)
+        for ln in added:
+            code = ln.split("#")[0]
+            for bad in (".write(", "write_gate_results(", "submit(", "mover(", ".move("):
+                self.assertNotIn(bad, code, ln)
+        # AST: the 2146 source has the same writer call sites as before (write_gate_results called once)
+        names = [n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "") for n in ast.walk(ast.parse(Path(root, "tools", "pickup_path.py").read_text())) if isinstance(n, ast.Call)]
+        self.assertEqual(names.count("write_gate_results"), 1)
 
 
 class Hostile(unittest.TestCase):

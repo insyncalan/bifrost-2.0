@@ -157,7 +157,7 @@ def gather(con, ticket, head, pickup, data, kv=None, _row=False, head_reader=Non
             "claim": {"owners": own} if own is not None and not (kv and kv_plan.stop_state(kv["rows"].get(ticket)) and isinstance(own, list) and any(isinstance(o, (list, dict)) for o in own)) else None,      # a stopped ticket with a list or a record as owner: the claim is NOT CHECKED, never a traceback
             "five_hash": {"now": five_items_hash(body) if isinstance(body, str) else None,
                           "ready": _get(ready, ticket) or (kv_plan.row_field(kv["rows"].get(ticket), "ready_hash") if kv else ledger_ready_hash(con, ticket))}}
-    branch = row_branch(ticket, kv["rows"].get(ticket)) if kv else None      # no KV (sqlite path): no branch fact, as before
+    branch = row_branch(ticket, kv["rows"].get(ticket)) if kv and head_reader is not None else None      # row 2146 (Jarvis): no reader injected (the live tick) = never set, fail-open as today; no KV (sqlite path): no branch fact
     if branch:
         facts["branch"] = branch
     rows = None if _row else queue_rows(con, ticket, head, pickup, data, dict(facts), kv, head_reader)
