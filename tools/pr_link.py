@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""pr_link (row 2141): link each open PR to the KV row its title (`row N`, `clark-plan #N`) or its branch (row-N) names, so live_gates_run / gh_facts_collect can find the row ('no KV row has this PR' came from stage-2 rows holding pr null).
+"""pr_link (row 2141): link each open PR to the KV row its head branch (row-N) names, so live_gates_run / gh_facts_collect can find the row ('no KV row has this PR' came from stage-2 rows holding pr null).
 
     python3 tools/pr_link.py --prs FILE|- [--apply]
 
---prs FILE is a json list of open PRs [{"number": N, "title": text, "head": {"ref": branch}}] (the `gh pr list` / Dum-E pr.list shape of both repos); '-' reads it from stdin. Whoever makes that file is the caller's (NOT CHECKED here).
+--prs FILE is a json list of open PRs [{"number": N, "title": text, "head": {"ref": branch}}] (the Dum-E pr.list shape; `head.ref` is the branch; only the branch row-N names a row, the title is not read: gh_facts_collect later wants `Row N` in the title itself); '-' reads it from stdin. Whoever makes that file is the caller's (NOT CHECKED here).
 Dry by default: one line `WOULD LINK row N -> PR n` per link, nothing written. --apply writes each link with ONE pr_set.kv_writer write (keep the first: a row that already has a PR is refused and listed).
 Only rows at engine stage 2 to 4 are linked (the range gh_facts_collect.ticket_for_pr reads); a PR whose row is not there, a PR that names no row, and a row with two open PRs are listed `PR n: not linked: <reason>` and never written.
 Lines: LINKED row N -> PR n | WOULD LINK row N -> PR n | PR n: not linked: <reason>. Exit 0 = done (listed PRs included), 2 = anything NOT CHECKED (open PRs not read, KV rows not read): nothing is written then.
-LIMIT: not run against the live KV or GitHub (NOT CHECKED); the cron line and who writes the --prs file are not part of this tool."""
+LIMIT: the row holds the PR NUMBER only, so a list that mixes two repos must not hold the same number twice (NOT CHECKED here); the writer name pr-link in the live guard's registry (STATE_WRITERS) is NOT CHECKED (the fake guard of the tests accepts any); not run against the live KV or GitHub (NOT CHECKED); the cron line and who writes the --prs file are not part of this tool."""
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -17,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "engine"))
 sys.path.insert(0, str(HERE))
 from bifrost import kv_ledger, pr_set  # noqa: E402
-import pickup_inputs  # noqa: E402
+BRANCH_ROW = re.compile(r"^row-(\d+)$")
 
 NAME = "pr-link"
 STAGES = (2, 3, 4)
@@ -30,7 +31,11 @@ def _ok(n):
 def read_prs(path):
     """-> the list of PRs, or None when it cannot be read as a list of objects."""
     try:
-        data = json.load(sys.stdin if path == "-" else open(path, encoding="utf-8"))
+        if path == "-":
+            data = json.load(sys.stdin)
+        else:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
     except (OSError, ValueError):
         return None
     return data if isinstance(data, list) else None
@@ -39,10 +44,16 @@ def read_prs(path):
 def plan(rows, prs):
     """-> (links [(row, pr)], listed [lines]) PURE."""
     by_row, listed = {}, []
+    for i, x in enumerate(prs):
+        if not (isinstance(x, dict) and _ok(x.get("number"))):
+            listed.append("entry %d of the PR list: not linked: not a PR with a whole number" % i)
     for p in sorted((x for x in prs if isinstance(x, dict) and _ok(x.get("number"))), key=lambda x: x["number"]):
-        t = pickup_inputs.pr_row_of(p)
+        head = p.get("head")
+        ref = head.get("ref") if isinstance(head, dict) else (p.get("head_ref") or p.get("branch"))
+        m = BRANCH_ROW.match(ref) if isinstance(ref, str) else None
+        t = m.group(1) if m else None
         if t is None:
-            listed.append("PR %d: not linked: no row in its title or its branch" % p["number"])
+            listed.append("PR %d: not linked: no row-N head branch" % p["number"])
         else:
             by_row.setdefault(t, []).append(p["number"])
     links = []
