@@ -276,16 +276,38 @@ def kv_lines(ticket, move, apply):
     return ["dry run %s: KV stage %s -> %s; the KV was not touched (add --apply)" % (ticket, move["frm"], move["to"])]
 
 
-def run_kv(kvl, ticket, to, apply=False, done_check=None):
-    """--kv, thin I/O: read the row, decide with plan_kv, write through KVLedger.move only when apply. -> (exit code, lines)."""
+KEY_FIELD = "back_move_key"      # the idempotency key of the last back move to 1, written on the row in the same write as the stage
+
+
+def move_key(ticket, frm, to, event_id=None):
+    """PURE. The idempotency key of a back move: <ticket>:<from engine stage>><to engine stage>:<stop event id, empty when none is given>."""
+    return "%s:%s>%s:%s" % (ticket, frm, to, event_id if event_id is not None else "")
+
+
+def run_kv(kvl, ticket, to, apply=False, done_check=None, event_id=None):
+    """--kv, thin I/O: read the row, decide with plan_kv, write through KVLedger.move only when apply. -> (exit code, lines).
+    To 1 (T10, BUILD_STOPPED): only a row at engine stage 2 moves, any other engine stage (0, 3, 4, 4R, 5, 6) is refused (exit 1, nothing written); the write carries the key move_key(ticket, 2, 1, event_id) in the row field back_move_key
+    and passes if_rev, the revision this call read; a row already at 1 holding the same key is a duplicate (exit 0, nothing written). Other targets are as before."""
     got = kvl.get(ticket)
-    p = plan_kv(ticket, got[0] if got else None, to, done_check)
+    row = got[0] if got else None
+    key = None
+    if str(to) == "1" and isinstance(row, dict):
+        if row.get("stage") == 1 and kv_ledger.numbering_of(row) == 2 and row.get("sub_state") is None and row.get(KEY_FIELD) == move_key(ticket, 2, 1, event_id):
+            return 0, ["%s: duplicate, already moved to KV stage 1 with key %s: nothing written" % (ticket, row.get(KEY_FIELD))]
+        try:
+            checked, eng = kv_ledger.numbering_of(row) == 2, kv_ledger.engine_view(row)[0] if kv_ledger.numbering_of(row) == 2 else None
+        except kv_ledger.NotChecked:
+            checked, eng = False, None      # not a numbering 2 row in 0..6: plan_kv says NOT CHECKED
+        if checked and eng not in (1, 2):
+            return 1, ["REFUSED %s: engine stage %s does not go back to 1 (only engine stage 2, T10), nothing written" % (ticket, row.get("stage") if row.get("sub_state") is None else "%s %s" % (row.get("stage"), row.get("sub_state")))]
+        key = move_key(ticket, 2, 1, event_id)
+    p = plan_kv(ticket, row, to, done_check)
     if p["move"] is None:
         return p["code"], p["lines"]
     m = p["move"]
     if apply:
         try:
-            kvl.move(ticket, m["step"], "back_move", m["reason"], apply=True)
+            kvl.move(ticket, m["step"], "back_move", m["reason"], apply=True, fields={KEY_FIELD: key} if key else None, if_rev=got[1])
         except Exception as e:
             code, msg = _kv_refusal(kvl, e)
             return code, ["%s: %s (nothing written)" % (ticket, msg)]
