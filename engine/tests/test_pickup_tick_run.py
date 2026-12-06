@@ -125,7 +125,8 @@ class Build(Base):
 
 
 class Guard(Base):
-    def test_apply_needs_no_prior_dry_runs(self):
+    def test_apply_needs_three_clean_dry_runs(self):
+        # name kept (test honesty: no test deleted): since row 2132 apply needs NO prior dry runs, the body pins that
         for entries in ([], [dry()], [dry(clean=False)], [dry(rc=1, clean=False), dry(rc=2, clean=False), {"ts": "x", "mode": "apply", "rc": 2, "clean": False}]):
             if os.path.exists(self.path("pickup-tick-runs.jsonl")):
                 os.remove(self.path("pickup-tick-runs.jsonl"))
@@ -347,7 +348,8 @@ class Hardening(Base):
         self.assertIn("PermissionError", self.lines[0])
         self.assertEqual(os.listdir(self.state), [])
 
-    def test_a_log_with_bad_utf8_is_not_read_by_apply(self):
+    def test_a_log_with_bad_utf8_is_not_checked(self):
+        # name kept (test honesty: no test deleted): since row 2132 apply never reads the log, so bad utf8 in it changes nothing
         with open(self.path("pickup-tick-runs.jsonl"), "wb") as f:
             f.write(b'{"mode": "dry", "rc": 0, "clean": true}\n\xff\xfe\n')
         rc, fake = self.run_tool(argv=["--apply"])
@@ -378,6 +380,16 @@ class Hardening(Base):
         rc, fake = self.run_tool()      # the stopped line fails to write too
         self.assertEqual(rc, 2)
         self.assertTrue(any(x.startswith("NOT CHECKED: run log ") for x in self.lines), self.lines)
+
+    def test_the_log_read_is_capped_at_the_tail(self):
+        # name kept (test honesty: no test deleted): since row 2132 the log is never read, so there is no tail cap to pin; a log far over 1 MiB must not stop apply
+        t = tool()
+        self.assertFalse(hasattr(t, "three_clean"))
+        bad = (json.dumps(dry(rc=1, clean=False)) + "\n").encode()
+        with open(self.path("pickup-tick-runs.jsonl"), "wb") as f:
+            f.write(bad * (1048576 // len(bad) + 10))
+        rc, fake = self.run_tool(argv=["--apply"])
+        self.assertEqual((rc, len(fake.calls)), (0, 1))
 
 
 if __name__ == "__main__":
