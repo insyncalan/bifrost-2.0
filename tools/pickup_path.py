@@ -7,7 +7,7 @@ done/noop, record BRANCH_CREATED. A failing check keeps the ticket in Ready for 
 
 Input files (JSON; a file that is not given leaves its facts "not checked", which fails the check): --queue ["1388", ...] ranked list, top first (a ticket that the ledger shows past stage 1 is skipped);
 --claims {ticket: [owners]}; --deps {ticket: [{ticket, merged}]}; --files {ticket: [paths]} (the files each ticket names plus the real diff files of its open PRs; used for the ticket and for the tickets in
-stages 2-4); --open-prs {row: {"pr": N, "files": [paths]}} (the open pull requests of every row, made by the caller from GitHub; the tool never calls GitHub; file_clash also compares with these, any stage; absent: stages 2-4 only, and the row says NOT CHECKED); --bodies {ticket: body text}; --stamps {ticket: current|stale|none} (the REVIEW stamp, read on the tower), --adds {ticket: [files the ticket adds]} with --on-main [paths on origin/main] (a file in both is refused); the ready lint and the named tests come from the body; --ready-hash {ticket: hash} is an explicit OVERRIDE of five_hash.ready. Without it, five_hash.ready = the body_hash the Ready check records on the ticket's last READY_CHECK_PASSED event; only when that event has none, the ledger's last body_hash (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT) before it (body_hash events after it are ignored). No READY_CHECK_PASSED and no override: not checked (None). five_hash.now = bifrost.ready.five_items_hash(body), the one function for the now side.
+stages 2-4); --repos {ticket: Dum-E repo name} with --heads {repo: full main sha of that repo} (#2117: the branch row-<ticket> is ordered in the ticket's repo at that repo's main sha, BEFORE the KV move; no --repos = the old one-repo path); --open-prs {row: {"pr": N, "files": [paths]}} (the open pull requests of every row, made by the caller from GitHub; the tool never calls GitHub; file_clash also compares with these, any stage; absent: stages 2-4 only, and the row says NOT CHECKED); --bodies {ticket: body text}; --stamps {ticket: current|stale|none} (the REVIEW stamp, read on the tower), --adds {ticket: [files the ticket adds]} with --on-main [paths on origin/main] (a file in both is refused); the ready lint and the named tests come from the body; --ready-hash {ticket: hash} is an explicit OVERRIDE of five_hash.ready. Without it, five_hash.ready = the body_hash the Ready check records on the ticket's last READY_CHECK_PASSED event; only when that event has none, the ledger's last body_hash (TICKET_CREATED / BODY_CHANGED / BODY_CHANGED_IN_FLIGHT) before it (body_hash events after it are ignored). No READY_CHECK_PASSED and no override: not checked (None). five_hash.now = bifrost.ready.five_items_hash(body), the one function for the now side.
 
   python3 tools/pickup_path.py 1388 1389 --db ledger.sqlite --quote "<the pickup words and time>" --queue q.json ... [--submit]
 Dry run is the DEFAULT: the same steps run on a temporary copy of the ledger, nothing is written, no Dum-E call is made; the facts and the entry-check result are printed. --submit writes.
@@ -37,7 +37,7 @@ from bifrost.ready import five_items_hash, ready_lint, section_lines  # noqa: E4
 
 ACTOR, DUME_ACTOR, SOURCE = "relay", "dume", "pickup_path"
 DUBAI = datetime.timezone(datetime.timedelta(hours=4))
-INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs")
+INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs", "repos", "heads")
 TESTNAME = re.compile(r"\|\s*test\s*:\s*([\w./:#\[\]-]+)\s*$", re.I)
 
 
@@ -294,23 +294,81 @@ def kv_run(rows, nc_reads, tickets, head, quote, inputs, actor="relay", when=Non
             if row["action"] not in ("pick", "resume"):
                 continue
             try:
+                repo, bh = branch_target(t, row, head, data)
+            except ValueError as e:      # no repo or base sha for this ticket: nothing is ordered, nothing is moved
+                row["action"], row["skipped"] = "skip", "NOT CHECKED: %s" % e
+                log.warning("skipped %s: %s", t, row["skipped"])
+                continue
+            try:
                 if row["action"] == "pick":
-                    mv = mover(t, 2, "pickup-path", quote)
-                    row["moved"] = {"from": mv["frm"], "to": mv["to"], "applied": mv["applied"], "rev": mv["rev"]}
-                    bh = head
-                else:
-                    bh = row["head"]
-                res = client("git.ref.create", {"ref": "refs/heads/" + branch, "sha": bh}, "pickup:%s:%s" % (branch, bh[:12])) if client else None
-                if (res or {}).get("status") in ("done", "noop"):
+                    # #2117: the branch is ordered FIRST; the KV move to stage 2 happens only when the order was done or noop (a failed order leaves the row at stage 1)
+                    res = order_ref(client, branch, bh, repo)
+                    if (res or {}).get("status") not in ("done", "noop"):
+                        row["action"], row["note"] = "skip", not_done(client, branch, res, repo, bh, False)
+                        row["skipped"] = row["note"]
+                        log.warning("skipped %s: %s", t, row["skipped"])
+                        continue
                     row["branch"] = branch
+                    try:
+                        mv = mover(t, 2, "pickup-path", quote)
+                    except Exception:
+                        row["branch_ordered"] = branch
+                        raise
+                    row["moved"] = {"from": mv["frm"], "to": mv["to"], "applied": mv["applied"], "rev": mv["rev"]}
                 else:
-                    row["note"] = "NOT DONE: Dum-E %s for %s; the ticket stays at stage 2; a re-run orders the branch only (same key)" % (
-                        "is not wired" if client is None else "answered %r" % (res or {}).get("status"), branch)
+                    res = order_ref(client, branch, bh, repo)
+                    if (res or {}).get("status") in ("done", "noop"):
+                        row["branch"] = branch
+                    else:
+                        row["note"] = not_done(client, branch, res, repo, bh, True)
             except Exception as e:      # NotChecked or a refusal of the guard: this ticket only
                 row["action"] = "skip"
-                row["skipped"] = "%s: the move was not written: %s" % ("NOT CHECKED" if isinstance(e, kv_ledger.NotChecked) else "REFUSED", str(e)[:200])
+                row["skipped"] = "%s: the move was not written: %s%s" % ("NOT CHECKED" if isinstance(e, kv_ledger.NotChecked) else "REFUSED", str(e)[:200],
+                                                                        "; the branch %s WAS created" % branch if row.get("branch_ordered") else "")
                 log.warning("skipped %s: %s", t, row["skipped"])
     return {"head": head, "submitted": bool(apply), "applied": bool(apply), "rows": out_rows, "skipped": ["skipped %s: %s" % (r["ticket"], r["skipped"]) for r in out_rows if r["action"] == "skip" and r.get("skipped")], "queue_lines": qlines, "not_checked_reads": nc_reads, **({"control_lines": clines} if clines else {})}
+
+
+HEX40 = re.compile(r"[0-9a-f]{40}")
+
+
+def branch_target(ticket, row, head, data):
+    """-> (repo, base sha) for the branch order of one ticket. Without the --repos input: (None, head or the stage-2 entry head), the old one-repo path. With it (#2117): the repo of the ticket and
+    the main sha of THAT repo from --heads; a ticket with no repo or no full sha is ValueError (said NOT CHECKED, nothing ordered). A resumed row keeps the entry head saved in its KV row."""
+    repos = data.get("repos")
+    if repos is None:
+        return None, (row["head"] if row["action"] == "resume" else head)
+    repo = repos.get(str(ticket)) if isinstance(repos, dict) else None
+    if not (isinstance(repo, str) and repo.strip()):
+        raise ValueError("no repo for ticket %s in the repos input" % ticket)
+    if row["action"] == "resume":
+        return repo, row["head"]
+    sha = (data.get("heads") or {}).get(repo) if isinstance(data.get("heads"), dict) else None
+    if not (isinstance(sha, str) and HEX40.fullmatch(sha)):
+        raise ValueError("no full main sha for repo %s in the heads input (ticket %s)" % (repo, ticket))
+    return repo, sha
+
+
+def order_ref(client, branch, sha, repo):
+    """the one git.ref.create order (None client = not wired). repo None = the client's default repo (the old path)."""
+    if client is None:
+        return None
+    payload, key = {"ref": "refs/heads/" + branch, "sha": sha}, "pickup:%s:%s" % (branch, sha[:12])
+    if repo is None:
+        return client("git.ref.create", payload, key)
+    return client("git.ref.create", payload, "pickup:%s:%s:%s" % (repo, branch, sha[:12]), repo=repo)
+
+
+def not_done(client, branch, res, repo, sha, resume):
+    """the NOT DONE line of a branch order Dum-E did not answer done or noop: the answer and its reason, and what stays (a conflict = the ref exists at another sha; Dum-E never moves or deletes a ref)."""
+    st = (res or {}).get("status")
+    why = ((res or {}).get("detail") or {}).get("err") if isinstance((res or {}).get("detail"), dict) else None
+    head = "NOT DONE: Dum-E %s for %s%s on %s" % ("is not wired" if client is None else "answered %r" % st, branch, " in %s" % repo if repo else "", sha[:8])
+    if why:
+        head += " (%s)" % str(why)[:160]
+    if st == "conflict":
+        head += "; the ref exists at another sha, Dum-E never moves or deletes a ref: a person decides"
+    return head + ("; a re-run orders the branch only (same key)" if resume else "; the row stays at stage 1, no move was written")
 
 
 def kv_exit(out):
@@ -398,7 +456,7 @@ def _dume_client():
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine" / "tower"))
         import dume_client
-        return lambda op, payload, key: dume_client.send(op, "code", "", payload, "pickup_path", key, reason="pickup", wait=60)
+        return lambda op, payload, key, repo="code": dume_client.send(op, repo, "", payload, "pickup_path", key, reason="pickup", wait=60)
     except Exception:
         return None
 
