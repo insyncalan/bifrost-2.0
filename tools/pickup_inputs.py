@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""pickup_inputs (clark-plan #2116): writes the 8 input files that tools/pickup_tick_run.py passes to tools/pickup_path.py, for the rows of the pickup queue.
+
+    python3 tools/pickup_inputs.py --queue FILE --out DIR --claims-map FILE --checkout DIR [--clark-checkout DIR] [--sources MODULE:FUNC]
+
+Writes to DIR, each whole (temp file, then rename): claims.json deps.json files.json bodies.json stamps.json adds.json on-main.json open-prs.json.
+  claims    {ticket: [lead]}      from --claims-map {ticket: lead} (the assignment; a ticket not in the map has no entry)
+  deps      {ticket: [{ticket, merged}]}   from the body's `Depends on` lines; merged = the KV state of the dependency (entry_facts.kv_merged)
+  files     {ticket: [paths]}     the files the body names (entry_facts.FILE), for the queue rows and for every row in stages 2-4
+  bodies    {ticket: text}        the stored copy of the ticket (Dum-E store); a ticket with no stored copy has NO entry and one NOT CHECKED line
+  stamps    {ticket: current|stale|none}   the last `REVIEW APPROVE <name> v<hex>` of the body then the comments: current when the hex is a prefix of points_hash(body)
+  adds      {ticket: [paths]}     a (NEW) test case adds its file when the file is not on origin/main; a case whose function is already in the file on main lists the file here AND in on-main
+  on-main   [paths]               the files of the rows above that hold their (NEW) case on origin/main already
+  open-prs  {row: {"pr": N, "files": [paths]}}   open pull requests whose title says `row N` or `clark-plan #N` (or whose branch is row-N), with the files of each (Dum-E pr.list, then pr.diff per PR)
+No call to gh. Reads: the KV (rows), the Dum-E store (bodies), Dum-E pr.list / pr.diff (open PRs), `git` on origin/main in the checkout of the ticket's repo (bifrost-2.0 for a title that says
+"Bifrost 2.0, Pipeline" or starts "Bifrost Defect", else clark). A fact that cannot be read is left OUT of its file and printed as one `NOT CHECKED: ...` line, exit 2, never a guess. Exit 0 = every fact read.
+--sources MODULE:FUNC: a factory that returns the readers (tests use it; the default is the live tower readers, tower python only).
+LIMIT: the live readers (KV, Dum-E store, Dum-E pr.list/pr.diff field names, a clark checkout on the tower) are NOT CHECKED here; tests use fixtures. The stamp check compares the hex with points_hash only
+(the tower's legacy hash and migrations are not read): a stamp that only the legacy hash accepts shows stale, which skips the row, never picks it."""
+import argparse
+import importlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "engine"))
+from bifrost import entry_facts as ef, kv_ledger, points_hash as ph, ready, review_stamp as rs  # noqa: E402
+
+BIFROST_REPO, CLARK_REPO = "bifrost-2.0", "code"      # Dum-E short repo names ("insyncalan/bifrost-2.0" is rejected, Wanda 03-12; "code" = clark, engine/tower/dume_client.py)
+REQUESTER = "pickup_inputs"
+SOURCES_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")
+NEWCASE = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)(?:::([\w:]+))?", re.I)
+BIFROST_TITLE = re.compile(r"Bifrost 2\.0, Pipeline|^Bifrost Defect")
+PR_ROW = (re.compile(r"(?i)\brow\s+(\d+)\b"), re.compile(r"(?i)clark-plan\s+#(\d+)"))
+BRANCH_ROW = re.compile(r"^row-(\d+)$")
+
+
+class NotChecked(Exception):
+    """a source that cannot be read; the message is the one line printed"""
+
+
+class Live:
+    """The live readers (tower python): rows from the KV, bodies from the Dum-E store, PRs from Dum-E, files from git."""
+    def __init__(self, wo=None):
+        self.wo = wo or os.environ.get("BIFROST_WO") or os.path.expanduser("~/wo")
+
+    def rows(self):
+        try:
+            kvl = kv_ledger.cli_open("pickup-inputs")
+        except Exception as e:
+            raise NotChecked("NOT CHECKED: the KV rows were not read (%s)" % (str(e)[:120] or type(e).__name__))
+        try:
+            return kvl.rows()
+        finally:
+            kvl.close()
+
+    def doc(self, t):
+        """-> the stored issue document of ticket t (dict with body, comments), or None."""
+        store = os.path.join(self.wo, "dume_store.py")
+        if not os.path.isfile(store):
+            return None
+        try:
+            r = subprocess.run([sys.executable, store, "get", str(t)], capture_output=True, text=True, timeout=120)
+            d = json.loads(r.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+        return d if isinstance(d, dict) else None
+
+    def dume(self, op, repo, target, payload):
+        """-> the reply's detail dict, or None. A fresh key each call."""
+        if not os.path.isfile(os.path.join(self.wo, "dume_cli.py")):
+            return None
+        sys.path.insert(0, os.path.join(HERE, "..", "engine", "tower"))
+        try:
+            import dume_client
+            res = dume_client.send(op, repo, target, payload, REQUESTER, "%s:rd:%s:%s:%d" % (REQUESTER, op, target or "-", time.time_ns() // 1000), wait=90)
+        except Exception:
+            return None
+        d = (res or {}).get("detail")
+        return d if dume_client.ok(res) and isinstance(d, dict) else None
+
+    def pr_list(self, repo):
+        return self.dume("pr.list", repo, "", {"state": "open", "max_pages": 10})
+
+    def pr_diff(self, repo, n):
+        return self.dume("pr.diff", repo, str(n), {})
+
+    def main_file(self, checkout, path):
+        return git_main_file(checkout, path)
+
+
+def git_main_file(checkout, path):
+    """-> ("present", text) | ("absent", None) | ("error", reason) for `path` on origin/main in the checkout. Only git, no network."""
+    def git(*a):
+        try:
+            return subprocess.run(["git", "-C", checkout, *a], capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as e:
+            return type(e).__name__
+    r = git("rev-parse", "--verify", "origin/main^{commit}")
+    if isinstance(r, str) or r.returncode:
+        return "error", "origin/main not readable in %s" % checkout
+    r = git("cat-file", "-e", "origin/main:" + path)
+    if isinstance(r, str):
+        return "error", r
+    if r.returncode:
+        return "absent", None
+    r = git("show", "origin/main:" + path)
+    if isinstance(r, str) or r.returncode:
+        return "error", "git show failed for " + path
+    return "present", r.stdout.decode("utf-8", "replace")
+
+
+def stamp_of(body, comments):
+    """current | stale | none (the last REVIEW APPROVE stamp of the body then the comments against points_hash(body))."""
+    last = rs.last_stamp(body, comments)
+    if last is None:
+        return "none"
+    return "current" if ph.points_hash(body).startswith(last[1].lower()) else "stale"
+
+
+def merged_of(rows, dep):
+    """True | False | "not checked: ..." (a KV row outside the stage rules is not checked, never false)."""
+    try:
+        return ef.kv_merged(rows, dep)
+    except kv_ledger.NotChecked as e:
+        return ef.NC + str(e)
+
+
+def adds_for(body, checkout, src):
+    """-> (adds, on_main, reason): reason is a string when a main file could not be read (then adds and on_main are None)."""
+    adds, onm = set(), set()
+    for ln in (ready.section_lines(body) or []):
+        m = NEWCASE.search(ln)
+        if not m:
+            continue
+        path, case = m.group(1), (m.group(2) or "").split("::")[-1]
+        state, txt = src.main_file(checkout, path)
+        if state == "error":
+            return None, None, txt
+        if state == "absent":
+            adds.add(path)
+        elif case and re.search(r"def\s+%s\b" % re.escape(case), txt):
+            adds.add(path)
+            onm.add(path)
+    return sorted(adds), onm, None
+
+
+def pr_row_of(p):
+    """the row a PR belongs to: its title says `row N` or `clark-plan #N`, else its branch is row-N; None when none."""
+    for rx in PR_ROW:
+        m = rx.search(p.get("title") or "")
+        if m:
+            return m.group(1)
+    head = p.get("head")
+    ref = head.get("ref") if isinstance(head, dict) else (p.get("head_ref") or p.get("branch"))
+    m = BRANCH_ROW.match(ref) if isinstance(ref, str) else None
+    return m.group(1) if m else None
+
+
+def open_prs(src, notes):
+    """-> {row: {"pr", "files"}} for the open PRs of both repos, or None (one NOT CHECKED line in notes) when any read is partial."""
+    out = {}
+    for repo in (CLARK_REPO, BIFROST_REPO):
+        pl = src.pr_list(repo)
+        if not isinstance(pl, dict) or not isinstance(pl.get("prs"), list) or pl.get("complete") is not True:
+            notes.append("NOT CHECKED: open PRs of %s were not read completely (pr.list): open-prs.json not written" % repo)
+            return None
+        for p in pl["prs"]:
+            row = pr_row_of(p) if isinstance(p, dict) else None
+            if row is None:
+                continue
+            files = p.get("files")
+            if not isinstance(files, list):
+                d = src.pr_diff(repo, p.get("number"))
+                if not isinstance(d, dict) or d.get("truncated") or not isinstance(d.get("file_list"), list):
+                    notes.append("NOT CHECKED: files of PR #%s (%s) were not read (pr.diff): open-prs.json not written" % (p.get("number"), repo))
+                    return None
+                files = [f.get("filename") for f in d["file_list"] if isinstance(f, dict)]
+            names = {f.get("filename") if isinstance(f, dict) else f for f in files}
+            cur = out.setdefault(row, {"pr": p.get("number"), "files": []})
+            cur["pr"] = max(cur["pr"] or 0, p.get("number") or 0)
+            cur["files"] = sorted(set(cur["files"]) | {n for n in names if isinstance(n, str)})
+    return out
+
+
+def build(queue, cmap, src, checkouts):
+    """-> (files {name: object}, notes [lines]). checkouts = {"bifrost": dir|None, "clark": dir|None}."""
+    notes = []
+    try:
+        rows = src.rows()
+    except NotChecked as e:
+        return {}, [str(e)]
+    queue = [str(x) for x in queue]
+    busy = sorted({b for t in queue for b, _s in ef.kv_busy(rows, t) if b not in queue})
+    bodies, stamps, claims, deps, files, adds, om = {}, {}, {}, {}, {}, {}, set()
+    for t in queue + busy:
+        d = src.doc(t)
+        if not isinstance(d, dict) or not isinstance(d.get("body"), str):
+            notes.append("NOT CHECKED: no stored copy of ticket %s" % t)
+            continue
+        body = d["body"]
+        bodies[t] = body
+        files[t] = sorted(set(ef.FILE.findall(body)))
+        if t not in queue:
+            continue
+        stamps[t] = stamp_of(body, [c.get("body") or "" for c in d.get("comments") or [] if isinstance(c, dict)])
+        if t in cmap:
+            claims[t] = [cmap[t]]
+        deps[t] = [{"ticket": x, "merged": merged_of(rows, x)} for x in sorted({n for m in ef.depends_lines(body) for n in re.findall(r"[0-9]+", m)})]
+        kind = "bifrost" if BIFROST_TITLE.search(d.get("title") or "") else "clark"
+        if not checkouts.get(kind):
+            notes.append("NOT CHECKED: ticket %s: no %s checkout given, so adds and on-main are not read" % (t, kind))
+            continue
+        a, o, why = adds_for(body, checkouts[kind], src)
+        if why:
+            notes.append("NOT CHECKED: ticket %s: %s" % (t, why))
+            continue
+        adds[t] = a
+        om |= o
+    prs = open_prs(src, notes)
+    out = {"claims": claims, "deps": deps, "files": files, "bodies": bodies, "stamps": stamps, "adds": adds, "on-main": sorted(om)}
+    if prs is not None:
+        out["open-prs"] = prs
+    return out, notes
+
+
+NAMES = ("claims", "deps", "files", "bodies", "stamps", "adds", "on-main", "open-prs")
+
+
+def write_all(outdir, files):
+    """Each file whole (temp, rename). A file this run could not make is REMOVED, so the tick never reads an old one."""
+    os.makedirs(outdir, exist_ok=True)
+    for name in NAMES:
+        if name not in files and os.path.lexists(os.path.join(outdir, name + ".json")):
+            os.remove(os.path.join(outdir, name + ".json"))
+    for name, obj in files.items():
+        p = os.path.join(outdir, name + ".json")
+        with open(p + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump(obj, fh, indent=1, sort_keys=True)
+        os.replace(p + ".tmp", p)
+
+
+def load_sources(spec):
+    if not spec:
+        return Live()
+    if not SOURCES_RE.fullmatch(spec):
+        raise SystemExit("NOT CHECKED: --sources must be MODULE:FUNC")
+    mod, _, fn = spec.partition(":")
+    return getattr(importlib.import_module(mod), fn)()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--queue", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--claims-map", required=True)
+    ap.add_argument("--checkout", help="the bifrost-2.0 checkout (origin/main is read with git)")
+    ap.add_argument("--clark-checkout", help="the clark checkout, for the rows built in clark")
+    ap.add_argument("--sources", help="MODULE:FUNC returning the readers (tests)")
+    a = ap.parse_args(argv)
+    try:
+        with open(a.queue, encoding="utf-8") as fh:
+            queue = json.load(fh)
+        with open(a.claims_map, encoding="utf-8") as fh:
+            cmap = {str(k): v for k, v in json.load(fh).items()}
+        if not isinstance(queue, list):
+            raise ValueError("queue is not a list")
+    except (OSError, ValueError, AttributeError) as e:
+        print("NOT CHECKED: queue or claims map not read (%s)" % type(e).__name__)
+        return 2
+    files, notes = build(queue, cmap, load_sources(a.sources), {"bifrost": a.checkout, "clark": a.clark_checkout})
+    write_all(a.out, files)
+    print("pickup-inputs queue=%d written=%s notes=%d" % (len(queue), ",".join(sorted(files)) or "-", len(notes)))
+    for n in notes:
+        print(n)
+    return 2 if notes else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
