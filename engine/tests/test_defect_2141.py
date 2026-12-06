@@ -1,6 +1,6 @@
 """Row 2141 (Bifrost 2.0 defect): live_gates_run says 'no KV row has this PR' because the KV rows at stage 2 hold pr null. Nothing links an open PR to its row, though pr_set.py (row 2094) can write it.
-tools/pr_link.py reads the open PRs (a list of {number, title, head: {ref}}), reads the KV rows and links each open PR to the row its title or branch names, one pr_set write per row; dry by default.
-Fixtures only: a fake KV bucket and fake PR lists; no network, no live KV, nothing under ~/wo/state. APs claimed by this file: AP1 to AP5 (see the PR body for the differences from the ticket text)."""
+tools/pr_link.py reads the open PRs (a list of {number, title, head: {ref}}), reads the KV rows and links each open PR to the row its head branch row-N names (the title is not read), one pr_set write per row; dry by default.
+Fixtures only: a fake KV bucket and fake PR lists; no network, no live KV, nothing under ~/wo/state. APs claimed by this file: AP1 to AP6 (see the PR body for the differences from the ticket text)."""
 import contextlib
 import io
 import os
@@ -76,12 +76,26 @@ class Link(Base):
         self.assertEqual((k.bucket.row("5")["pr"], k.bucket.updates), (3, []))
         self.assertTrue(any("PR 9" in x and "not linked" in x for x in out), out)
 
-    def test_a_dry_run_writes_nothing(self):      # Hawkeye: the dry-run-writes-nothing assertion
+    def test_a_dry_run_writes_nothing(self):      # AP6: a dry run writes nothing
         k = fk.kvl({"5": row(), "6": row(row=6)})
         rc, out, err = self.run_tool(k, [pr(1, "row-5"), pr(2, "row-6")])
         self.assertEqual(rc, 0, err)
         self.assertEqual((k.bucket.updates, k.bucket.row("5")["pr"], k.bucket.row("6")["pr"]), ([], None, None))
         self.assertEqual([x for x in out if x.startswith("WOULD LINK")], ["WOULD LINK row 5 -> PR 1", "WOULD LINK row 6 -> PR 2"])
+
+    def test_a_rerun_for_the_same_pr_is_unchanged_not_an_empty_reason(self):
+        k = fk.kvl({"5": row(pr=1)})
+        rc, out, err = self.run_tool(k, [pr(1, "row-5")], apply=True)
+        self.assertEqual((rc, k.bucket.updates, k.bucket.row("5")["pr"]), (0, [], 1), err)
+        self.assertFalse(any(x.rstrip().endswith("not linked:") for x in out), out)
+        self.assertFalse(any(x.startswith("LINKED") for x in out), out)
+
+    def test_the_write_carries_by_pr_link(self):
+        k = fk.kvl({"5": row()})
+        rc, out, err = self.run_tool(k, [pr(1, "row-5")], apply=True)
+        self.assertEqual(k.bucket.row("5")["pr"], 1)
+        e = k.bucket.row("5")["fix_log"][-1]
+        self.assertEqual(e["by"], "pr-link")      # cmd in fix_log is fixed to "pr-set" by pr_set.plan
 
     def test_a_write_that_fails_is_listed_and_not_a_link(self):
         k = fk.kvl({"5": row()})
