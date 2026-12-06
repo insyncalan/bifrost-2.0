@@ -1,0 +1,78 @@
+"""Row 2134: the sweep stage 5 rung done_check_passes has a gather ('donecheck', stored comments injected, no gh call) and a verify branch.
+A newest line 'APPROVE-DONECHECK <id> ...' gives pass, 'NOT-COMPLETE-DONECHECK <id> ...' gives fail; no matching line, another ticket's id or a sha-first line is NOT CHECKED."""
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "engine"))
+import sweep_tick  # noqa: E402
+from bifrost import sweep_runner  # noqa: E402
+
+NOW = 5000000
+SHA = "0123abcd"
+
+
+def run_rung(ticket, comments):
+    """The real sweep_runner.run over the real sweep.json, stage 5 hour 0, with the real default gather and verify."""
+    facts = []
+    gather = sweep_tick.default_gather({}, facts, comments=comments)
+    tickets = {ticket: {"stage": 5, "events": [{"event": "MERGED", "ts": NOW}], "entered": None, "closed_by_hand": False}}
+    return sweep_runner.run(tickets, NOW, gather, sweep_tick.default_verify), facts
+
+
+def result_of(rep, ticket):
+    items = [i for i in rep["items"] if i["ticket"] == ticket and i["rung"] is not None]
+    return items[0]["result"] if items else None
+
+
+class Defect2134(unittest.TestCase):
+    def test_stage_5_hour_0_rung_gathers_donecheck(self):
+        rung = [r for r in sweep_runner.load()["rungs"] if r["stage"] == 5 and r["hour"] == 0]
+        self.assertEqual(len(rung), 1)
+        self.assertEqual((rung[0]["gather"], rung[0]["verify"]), ("donecheck", "done_check_passes"))
+
+    def test_stage_5_gather_reads_stored_comments(self):
+        calls = []
+        g = sweep_tick.default_gather({}, [], comments={"2134": ["x", "APPROVE-DONECHECK 2134 %s by R" % SHA]}, run=lambda *a, **k: calls.append(a))
+        data = g("donecheck", "2134")
+        self.assertIsNotNone(data)
+        self.assertEqual(calls, [])                                  # no gh or git call
+        self.assertIsNone(g("donecheck", "9999"))                    # a ticket with no stored copy is not read
+
+    def test_approve_donecheck_gives_pass(self):
+        rep, _ = run_rung("2134", {"2134": ["noise", "APPROVE-DONECHECK 2134 %s by R" % SHA]})
+        self.assertEqual(result_of(rep, "2134"), "pass")
+        self.assertEqual(rep["not_checked"], [])
+
+    def test_not_complete_donecheck_gives_fail(self):
+        rep, _ = run_rung("2134", {"2134": ["NOT-COMPLETE-DONECHECK 2134 %s by R" % SHA]})
+        self.assertEqual(result_of(rep, "2134"), "fail")
+
+    def test_newest_line_wins(self):
+        a, n = "APPROVE-DONECHECK 2134 %s by R" % SHA, "NOT-COMPLETE-DONECHECK 2134 %s by R" % SHA
+        self.assertEqual(result_of(run_rung("2134", {"2134": [a, n]})[0], "2134"), "fail")
+        self.assertEqual(result_of(run_rung("2134", {"2134": [n, a]})[0], "2134"), "pass")
+
+    def test_no_donecheck_line_is_not_checked(self):
+        for comments in ({"2134": ["looks fine", "VERIFIED 2134"]}, {"2134": []}, {"2134": ["APPROVE-DONECHECK 2135 %s by R" % SHA]},
+                         {"2134": ["%s APPROVE-DONECHECK 2134 by R" % SHA]}, {}):
+            rep, _ = run_rung("2134", comments)
+            self.assertEqual(result_of(rep, "2134"), "not checked", comments)
+            self.assertEqual(len(rep["not_checked"]), 1, comments)
+
+    def test_1458_and_2118_read_pass(self):
+        # synthetic fixture in the real comment form; no network, no live copy
+        stored = {
+            "1458": ["noise", "APPROVE-DONECHECK 7e8a6ec0 by R (row 1458; head 7e8a6ec0, 5 of 5 done)"],
+            "2118": ["APPROVE-DONECHECK 5d1c9f20 by R (row 2118; the done list is met)"],
+        }
+        for t in ("1458", "2118"):
+            rep, _ = run_rung(t, stored)
+            self.assertEqual(result_of(rep, t), "pass", t)
+            self.assertEqual(rep["not_checked"], [], t)
+
+
+if __name__ == "__main__":
+    unittest.main()

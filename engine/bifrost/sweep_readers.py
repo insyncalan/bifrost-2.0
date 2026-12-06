@@ -152,3 +152,29 @@ def not_left_out_of_a_cut(data):
     """PURE. Verdict of verify `not_left_out_of_a_cut`: False when in_tag is True (in the cut tag and still Merged: left out), True when in_tag is False (waits for the next cut), None otherwise."""
     v = data.get("in_tag") if isinstance(data, dict) else None
     return (not v) if isinstance(v, bool) else None
+
+
+def donecheck_data(ticket, comments):
+    """PURE (row 2134). -> {"verdict": "pass" | "fail" | None} for the sweep's gather donecheck, or None when there is no stored copy of the comments of `ticket` (NOT CHECKED).
+    `comments` = {ticket: [comment body, oldest first]}, a copy the caller read once; no gh call is made here. A done-check line is a line that starts with APPROVE-DONECHECK or NOT-COMPLETE-DONECHECK and carries the ticket id anywhere after it as its own number (not part of a longer word, number, #id or id-with-dash). The NEWEST such line for the ticket wins (the last comment, then the last line of it): APPROVE = "pass", NOT-COMPLETE = "fail". No such line (another ticket's id, a sha-first line) = verdict None."""
+    if not isinstance(comments, dict) or not isinstance(ticket, str) or not ticket.strip() or ticket not in comments:
+        return None
+    bodies = comments[ticket]
+    if not isinstance(bodies, list):
+        return None
+    pat = re.compile(r"^\s*(APPROVE|NOT-COMPLETE)-DONECHECK\b.*(?<![\w#-])" + re.escape(ticket) + r"(?!\w)")
+    verdict = None
+    for body in bodies:
+        if not isinstance(body, str):
+            continue
+        for line in body.splitlines():
+            m = pat.match(line)
+            if m:
+                verdict = "pass" if m.group(1) == "APPROVE" else "fail"
+    return {"verdict": verdict}
+
+
+def donecheck_verdict(data):
+    """PURE. Verdict of verify `done_check_passes`: True for "pass", False for "fail", None otherwise."""
+    v = data.get("verdict") if isinstance(data, dict) else None
+    return True if v == "pass" else False if v == "fail" else None
