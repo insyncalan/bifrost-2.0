@@ -137,10 +137,11 @@ class BuildStoppedKvMove(Base):
         self.assertEqual(len(self.ran), 1)
         self.assertEqual(self.ran[0][:3], ["git", "bundle", "create"])
         self.assertEqual(self.ran[0][-1], "team-x-10")
-        self.assertIn("build-stop-10-%d.bundle" % SINCE, self.ran[0][3])
+        self.assertEqual(self.ran[0][3], "--")      # row 2136b review: the path and the branch follow `--`
+        self.assertIn("build-stop-10-%d.bundle" % SINCE, self.ran[0][4])
         self.assertEqual(rk.call_count, 1)
         a, k = rk.call_args
-        self.assertIs(a[0], self.kv)
+        self.assertIs(getattr(a[0], "kv", a[0]), self.kv)      # row 2136b review: the guarded move is pinned to the revision read (a thin wrapper of the same KV)
         self.assertEqual(tuple(a[1:3]), ("10", "1"))
         self.assertTrue(k.get("apply") is True or (len(a) > 3 and a[3] is True), rk.call_args)
         self.assertIn("applied 10: KV stage 2 -> 1", self.text())
@@ -264,6 +265,142 @@ class BuildStoppedKvMove(Base):
         with self.spy() as rk:
             self.run_main(entry(hour=5))
         self.assertEqual((len(self.ran), rk.call_count), (1, 1))
+
+
+class ReviewFixes(Base):
+    """Review round on 1002: a refused or stage-wrong live run writes nothing to the ledger; small hardening of the switch, the once-file, the git argv and the stage read."""
+    def counts(self):
+        con = db.connect(self.dbpath)
+        try:
+            return tuple(con.execute("SELECT COUNT(*) FROM %s" % tbl).fetchone()[0] for tbl in ("event_log", "outbox"))
+        finally:
+            con.close()
+
+    def test_a_apply_without_bundle_dir_writes_nothing_to_sqlite(self):
+        before = self.counts()
+        argv = ["--results", self.results({"10": entry()}), "--apply", "--db", self.dbpath, "--switch", self.switch]
+        with self.spy() as rk:
+            rc = build_progress_tick.main(argv, reader=lambda: (ROWS, []), out=self.lines.append, clock=lambda: NOW, runner=self.runner, kv_open=self.kv_open)
+        self.assertEqual((rc, self.ran, rk.call_count, self.kv.moves), (2, [], 0, []), self.lines)
+        self.assertEqual(self.counts(), before)
+        self.assertTrue(any("bundle-dir" in l for l in self.lines), self.lines)
+
+    def test_a_stage_3_row_writes_nothing_to_sqlite(self):
+        self.kv.row = {"stage": 3, "stage_numbering": 2, "sub_state": "qa"}
+        before = self.counts()
+        with self.spy() as rk:
+            rc = self.run_main(entry())
+        self.assertEqual((rc, self.ran, rk.call_count, self.kv.moves), (2, [], 0, []), self.lines)
+        self.assertEqual(self.counts(), before)
+        self.assertTrue(any("NOT CHECKED" in l and "stage" in l for l in self.lines), self.lines)
+
+    def test_a_bad_branch_writes_nothing_to_sqlite(self):
+        before = self.counts()
+        with self.spy():
+            rc = self.run_main(entry(branch="bad..branch"))
+        self.assertEqual((rc, self.counts()), (2, before), self.lines)
+
+    def test_b_empty_switch_file_is_refused(self):
+        open(self.switch, "w").close()
+        before = self.counts()
+        with self.spy() as rk:
+            rc = self.run_main(entry())
+        self.assertEqual((rc, self.ran, rk.call_count, self.opened), (2, [], 0, []), self.lines)
+        self.assertTrue(any(l.startswith("REFUSED") for l in self.lines), self.lines)
+        self.assertEqual(self.counts(), before)
+
+    def test_c_done_symlink_or_folder_is_not_done(self):
+        state = os.path.join(self.dir, "state")
+        os.makedirs(state)
+        done = os.path.join(state, "build-stop-10-%d.done" % SINCE)
+        for kind in ("symlink", "folder"):
+            with self.subTest(kind=kind):
+                if os.path.lexists(done):
+                    os.remove(done) if os.path.islink(done) else os.rmdir(done)
+                if kind == "symlink":
+                    real = os.path.join(self.dir, "real.txt")
+                    open(real, "w").close()
+                    os.symlink(real, done)
+                else:
+                    os.mkdir(done)
+                self.lines.clear(), self.ran.clear()
+                with self.spy() as rk:
+                    self.run_main(entry())
+                self.assertEqual(len(self.ran), 1, self.lines)      # not counted as done: the bundle ran
+                self.assertEqual(rk.call_count, 1)
+                self.assertTrue(any(l.startswith("bundled:") for l in self.lines), self.lines)
+
+    def test_c_a_regular_done_file_still_counts(self):
+        state = os.path.join(self.dir, "state")
+        os.makedirs(state)
+        with open(os.path.join(state, "build-stop-10-%d.done" % SINCE), "w") as f:
+            f.write("x\n")
+        before = self.counts()
+        with self.spy() as rk:
+            rc = self.run_main(entry())
+        self.assertEqual((rc, self.ran, rk.call_count, self.counts()), (0, [], 0, before), self.lines)
+        self.assertTrue(any(l.startswith("already written") for l in self.lines), self.lines)
+
+    def test_d_bundle_argv_has_double_dash_and_dash_dir_is_safe(self):
+        argv = ["--results", self.results({"10": entry()}), "--bundle-dir=-dash", "--apply", "--db", self.dbpath, "--switch", self.switch]
+        cwd = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            with self.spy():
+                build_progress_tick.main(argv, reader=lambda: (ROWS, []), out=self.lines.append, clock=lambda: NOW, runner=self.runner, kv_open=self.kv_open)
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(len(self.ran), 1, self.lines)
+        a = self.ran[0]
+        self.assertEqual(a[:4], ["git", "bundle", "create", "--"], a)
+        self.assertEqual(len(a), 6, a)
+        self.assertFalse(a[4].startswith("-"), a)
+        self.assertEqual(a[5], "team-x-10")
+
+    def test_d_real_git_makes_the_bundle_with_the_double_dash_argv(self):
+        import subprocess
+        repo = os.path.join(self.dir, "repo")
+        os.makedirs(repo)
+        g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run(g + ["init", "-q", "-b", "team-x-10"], cwd=repo, check=True)
+        subprocess.run(g + ["commit", "-q", "--allow-empty", "-m", "c"], cwd=repo, check=True)
+        argv = ["--results", self.results({"10": entry()}), "--bundle-dir=-dash", "--repo", repo, "--apply", "--db", self.dbpath, "--switch", self.switch]
+        cwd = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            with self.spy():
+                rc = build_progress_tick.main(argv, reader=lambda: (ROWS, []), out=self.lines.append, clock=lambda: NOW, kv_open=self.kv_open)
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(rc, 0, self.lines)
+        made = [os.path.join(r, f) for r, _, fs in os.walk(self.dir) for f in fs if f.endswith(".bundle")]
+        self.assertEqual(len(made), 1, self.lines)
+        self.assertEqual(subprocess.run(["git", "bundle", "verify", made[0]], cwd=repo, capture_output=True).returncode, 0)
+
+    def test_e_the_move_is_pinned_to_the_revision_that_was_read(self):
+        rc = self.run_main(entry())
+        self.assertEqual(rc, 0, self.lines)
+        self.assertEqual(len(self.kv.moves), 1)
+        self.assertEqual(self.kv.moves[0][1].get("if_rev"), 1, self.kv.moves)
+
+    def test_e_a_row_changed_between_the_reads_is_not_moved(self):
+        from bifrost import kv_ledger
+        kv = self.kv
+        calls = []
+
+        def get(t):
+            calls.append(t)
+            return ({"stage": 2, "stage_numbering": 2}, len(calls))      # the revision moves on with every read
+
+        def move(t, step, cmd, reason, apply=False, if_rev=None, **k):
+            got = get(t)
+            if if_rev is not None and got[1] != if_rev:
+                raise kv_ledger.NotChecked("NOT CHECKED: ticket %s changed since the read (revision), nothing written" % t)
+            kv.moves.append(((t, step), k))
+        kv.get, kv.move = get, move
+        rc = self.run_main(entry())
+        self.assertEqual((rc, kv.moves), (2, []), self.lines)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "state", "build-stop-10-%d.done" % SINCE)))
 
 
 if __name__ == "__main__":
