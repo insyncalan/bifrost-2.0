@@ -96,15 +96,15 @@ QUEUE_CHECK = "Queue: merge"
 
 def queue_state(detail, head=None):
     """PURE. Queue state of a PR from the stored Dum-E commit-checks copy of its head sha (detail = {sha, check_runs [{name, status, conclusion}], check_total, complete, labels (optional)}) -> (state, reason): state True = queued, False = not queued, None = NOT CHECKED with the reason text.
-    Queued = a check run named `Queue: merge` that is NOT completed; a label whose name contains `queue` is a SECOND source (also queued). Not queued = the checks were read complete (and are for `head` when given) and neither source says queued.
+    Queued = a check run named `Queue: merge` that is NOT completed; a label named exactly `queue` (case-insensitive) is a SECOND source (also queued). Not queued = the checks were read complete (and are for `head` when given) and neither source says queued.
     Anything unreadable, malformed, incomplete or for another sha is (None, reason), never False."""
     if not isinstance(detail, dict):
         return None, "no checks copy"
-    labels = detail.get("labels")
-    if isinstance(labels, list) and any(isinstance(x, str) and "queue" in x.lower() for x in labels):
-        return True, "label"
     if head is not None and detail.get("sha") != head:
         return None, "checks copy is not for the head sha"
+    labels = detail.get("labels")
+    if isinstance(labels, list) and any(isinstance(x, str) and x.lower() == "queue" for x in labels):
+        return True, "label"
     runs = detail.get("check_runs")
     if not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs):
         return None, "checks copy malformed"

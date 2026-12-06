@@ -1,6 +1,6 @@
 """Row 2137: the sweep merge_queue gather reads the Mergify queue state of the PR (AP1), a stage-4 row always gets one queue line (AP4) and an unreadable queue state is NOT CHECKED with a reason (AP5).
 AP2 and AP3 (the person-facing verdict words) are NOT built: the wording is not ruled yet.
-Decision: queued = a `Queue: merge` check run in the stored Dum-E commit-checks copy of the PR head that is not completed; a label containing `queue` is a second source. No gh call: the reader is injected."""
+Decision: queued = a `Queue: merge` check run in the stored Dum-E commit-checks copy of the PR head that is not completed; a label named exactly `queue` (case-insensitive) is a second source. No gh call: the reader is injected."""
 import sys
 import unittest
 from pathlib import Path
@@ -47,6 +47,10 @@ class Defect2137(unittest.TestCase):
         self.assertEqual(qs(checks([run("Queue: merge", "queued")]), SHA)[0], True)
         self.assertEqual(qs(checks([run("Queue: merge", "completed", "success")]), SHA)[0], False)
         self.assertEqual(qs(checks([run("Bifrost CI", "completed", "success")]), SHA), (False, "no queue check"))
+        self.assertEqual(qs(checks([run("Bifrost CI", "completed")], labels=["Queue"]), SHA), (True, "label"))
+        self.assertEqual(qs(checks([run("Bifrost CI", "completed")], labels=["dequeued"]), SHA)[0], False)
+        self.assertEqual(qs(checks([run("Bifrost CI", "completed")], labels=["queue-me"]), SHA)[0], False)
+        self.assertIsNone(qs(checks([run("Queue: merge", "queued")], sha="b" * 40, labels=["queue"]), SHA)[0])
         self.assertEqual(qs(checks([run("Bifrost CI", "completed")], labels=["queue"]), SHA), (True, "label"))
         self.assertEqual(qs(checks([run("Bifrost CI", "completed")], labels=["bug"]), SHA)[0], False)
         rows = {"1": row(4), "2": row(4, pr=8)}
