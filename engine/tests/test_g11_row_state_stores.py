@@ -55,6 +55,7 @@ STATE_WRITERS = {           # file: what json or jsonl it writes
     "tools/board_read.py": "the board items file and the board options file made from two Dum-E reads (a producer output for the ready, board and merge ticks, not row state); the tool still reads project.items.list, so the allow rule for the requester board-read is still NOT CHECKED (Open question 2)",
     "tools/cut_run.py": "cut record, pending record and marker",
     "tools/exit_facts.py": "the exit_tick facts file made from gh facts, the ready signal, the DoD lines and the mirror diff (a producer output for exit_tick, not row state)",
+    "tools/exit_facts_run.py": "the scheduled caller of exit_facts: the bodies file made from ticket reads, the lock file, and (through exit_facts) the exit_tick facts file (a producer output for exit_tick, not row state; row 2139 part 1)",
     "tools/exit_tick.py": "done pairs of ticket and head",
     "tools/feed_events.py": "tick state with refresh_pending, run log, seen events",
     "tools/box_state.py": "the one box-health state file made from Prometheus reads (a producer output for Jarvis, not row state)",
