@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """pickup_tick_run (row 1925): one scheduled run of tools/pickup_path.py --kv, dry first, then one logged live command.
 
-    python3 tools/pickup_tick_run.py --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--claims FILE] [--deps FILE] [--files FILE] [--bodies FILE] [--ready-hash FILE] [--stamps FILE] [--adds FILE] [--on-main FILE] [--open-prs FILE] [--plan FILE --digest-deadline TEXT [--sender MODULE:FUNC --outbox FILE]] [--apply]
+    python3 tools/pickup_tick_run.py --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--claims FILE] [--deps FILE] [--files FILE] [--bodies FILE] [--ready-hash FILE] [--stamps FILE] [--adds FILE] [--on-main FILE] [--open-prs FILE] [--repos FILE] [--heads FILE] [--plan FILE --digest-deadline TEXT [--sender MODULE:FUNC --outbox FILE]] [--apply]
     python3 tools/pickup_tick_run.py --print-cron --state-dir DIR --queue FILE --quote WORDS [--checkout DIR] [--python PATH] [--logs-dir DIR] [--plan FILE --digest-deadline TEXT [--sender MODULE:FUNC --outbox FILE]] [input files]
 
 One run: (1) lock DIR/pickup-tick.lock (a held lock = one line, exit 0, nothing started, no log line); (2) the stop file DIR/pickup-tick.stop: present = one line, a json line with mode "stopped", exit 0, nothing started, for a dry and a live run;
@@ -39,7 +39,7 @@ LOG_READ_MAX = 1048576      # the clean-run gate reads at most this many bytes f
 QUEUE_READ_MAX = 1048576
 CRON_TIMEOUT = "timeout -k 10 600"      # the cron line kills a stuck run: TERM at 600 s, KILL 10 s later
 SENDER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")      # one module path, one name (used with fullmatch)
-INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs")      # the pickup_path input flags, in its order
+INPUTS = ("queue", "claims", "deps", "files", "bodies", "ready_hash", "stamps", "adds", "on_main", "open_prs", "repos", "heads")      # the pickup_path input flags, in its order
 
 
 class NotRegular(OSError):

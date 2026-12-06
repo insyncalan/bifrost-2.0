@@ -187,6 +187,7 @@ class Apply(unittest.TestCase):
         self.calls = []
         self.r = {t: {"stage": 1, "stage_numbering": 2, "ready_hash": "h"} for t in "123"}
         self.data = {"queue": "123"}
+        self.client = lambda op, payload, key, repo=None: {"status": "done"}      # #2117: the branch is ordered first; a pick is moved only after an order answered done/noop
 
     def mover(self, fail=()):
         def mv(t, step, cmd, reason):
@@ -209,7 +210,7 @@ class Apply(unittest.TestCase):
             return out
         pickup_path.kv_decide = decide
         try:
-            return pickup_path.kv_run(self.r, [], ["1", "2", "3"], HEAD_SHA, QUOTE, {}, apply=apply, mover=mover)
+            return pickup_path.kv_run(self.r, [], ["1", "2", "3"], HEAD_SHA, QUOTE, {}, apply=apply, mover=mover, client=self.client)
         finally:
             pickup_path.kv_decide = real
 
