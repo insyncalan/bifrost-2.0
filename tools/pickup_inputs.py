@@ -37,7 +37,7 @@ REQUESTER = "pickup_inputs"
 SOURCES_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")
 NEWCASE = re.compile(r"\(NEW\)\s*\|\s*test\s*:\s*([\w.\-]+(?:/[\w.\-]+)+\.\w+)(?:::([\w:]+))?", re.I)
 BIFROST_TITLE = re.compile(r"Bifrost 2\.0, Pipeline|^Bifrost Defect")
-PR_ROW = (re.compile(r"(?i)\brow\s+(\d+)\b"), re.compile(r"(?i)clark-plan\s+#(\d+)"))
+PR_ROW = re.compile(r"(?i)^\s*row\s+(\d+)(?![\d.])")      # row 2163: a title names a row only when it STARTS `Row N` and N is not followed by a digit or a dot; `#` and `clark-plan #N` never read as a row
 BRANCH_ROW = re.compile(r"^row-(\d+)$")
 
 
@@ -160,14 +160,13 @@ def adds_for(body, checkout, src):
 
 
 def pr_row_of(p):
-    """the row a PR belongs to: its title says `row N` or `clark-plan #N`, else its branch is row-N; None when none."""
-    for rx in PR_ROW:
-        m = rx.search(p.get("title") or "")
-        if m:
-            return m.group(1)
+    """the row a PR belongs to (row 2163): its branch, exactly row-<digits>, FIRST; else a title that starts `Row N` (PR_ROW); None when neither tells (the PR is then a clash for every ticket, see open_prs)."""
     head = p.get("head")
     ref = head.get("ref") if isinstance(head, dict) else (p.get("head_ref") or p.get("branch"))
     m = BRANCH_ROW.match(ref) if isinstance(ref, str) else None
+    if m:
+        return m.group(1)
+    m = PR_ROW.match(p.get("title") or "") if isinstance(p.get("title"), str) else None
     return m.group(1) if m else None
 
 
@@ -180,9 +179,12 @@ def open_prs(src, notes):
             notes.append("NOT CHECKED: open PRs of %s were not read completely (pr.list): open-prs.json not written" % repo)
             return None
         for p in pl["prs"]:
-            row = pr_row_of(p) if isinstance(p, dict) else None
-            if row is None:
+            if not isinstance(p, dict):
                 continue
+            row = pr_row_of(p)
+            if row is None:
+                row = "unknown:%s#%s" % (repo, p.get("number"))      # row 2163: a PR whose row cannot be told touches its files for EVERY ticket (its key is no ticket)
+                notes.append("NOT CHECKED: PR #%s of %s names no row (branch not row-N, title not `Row N`): counted as a clash for every ticket" % (p.get("number"), repo))
             files = p.get("files")
             if not isinstance(files, list):
                 d = src.pr_diff(repo, p.get("number"))
