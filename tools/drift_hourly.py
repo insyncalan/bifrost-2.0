@@ -40,9 +40,9 @@ NC_OUTBOX = "NOT CHECKED: BOARD_SET and BOARD_ALERT orders are not in the KV"
 
 
 def planning_label(x):
-    """Row 2056: True for the board's planning labels in the Release column ("Active Sprint", "Backlog", "Backlog - <name>"): the ledger holds no release for such a ticket."""
+    """Row 2056: True for the board's planning labels in the Release column ("Active Sprint", "Backlog", "Bifrost Post Live", "Backlog - <name>"): the ledger holds no release for such a ticket."""
     x = x.strip() if isinstance(x, str) else ""
-    return x in ("Active Sprint", "Backlog") or (x.startswith("Backlog - ") and len(x) > len("Backlog - "))
+    return x in ("Active Sprint", "Backlog", "Bifrost Post Live") or (x.startswith("Backlog - ") and len(x) > len("Backlog - "))
 
 
 def kv_hourly(rows, board):
