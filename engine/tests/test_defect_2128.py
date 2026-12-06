@@ -1,0 +1,118 @@
+"""Row 2128: tools/build_results.py reads a stage 2 row that has a row-N branch and no PR, with an injected head_reader (no live source), so build-results.json is written,
+build_progress is read for those rows and a build with no movement for 5 hours gets a dry BUILD_STOPPED. An unreadable head is NOT CHECKED. No live KV, GitHub or Dum-E; temp dirs only."""
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_g11_v1_n3a_build_results as n3a  # noqa: E402
+from test_g11_v1_n3a_build_results import GOOD, HEAD, HOUR, SINCE  # noqa: E402
+import build_progress_tick  # noqa: E402
+import build_results  # noqa: E402
+import sweep_tick  # noqa: E402
+
+
+def branch_row():
+    return {"stage": 2, "stage_numbering": 2, "pr": None, "gh_state": {}}
+
+
+class Defect2128(n3a.Base):
+    def go(self, extra=(), rows=None, now=SINCE + 10, head_reader=lambda t, r: HEAD):
+        argv = ["--events", self.events_path, "--bodies", self.bodies_path, "--runs", self.runs] + list(extra)
+        lines = []
+        rows = {"10": branch_row()} if rows is None else rows
+        rc = build_results.main(argv, reader=lambda: (rows, []), clock=lambda: now, out=lines.append, head_reader=head_reader)
+        return rc, lines
+
+    def test_a_branch_only_row_gets_an_entry(self):
+        rc, lines = self.go(self.write_args())
+        self.assertEqual(rc, 0, lines)
+        self.assertTrue(lines[-1].startswith("build_results tickets=1 entries=1 not_checked=0 "), lines)
+        self.assertEqual(list(self.made()), ["10"])
+
+    def test_build_results_file_is_written(self):
+        facts = os.path.join(self.dir, "not-yet", "facts")
+        argv = self.write_args() + ["--runs", facts]
+        rc, lines = self.go(argv)
+        self.assertEqual(rc, 0, lines)
+        self.assertTrue(os.path.isfile(self.out_path))
+        self.assertTrue(os.path.isfile(self.hist_path))
+        self.assertTrue(os.path.isdir(facts))
+        self.assertIn("written=%s" % self.out_path, lines[-1])
+
+    def test_build_progress_reads_the_file(self):
+        tickets = ["2082", "2115", "2120", "2124"]
+        self.events([{"ticket": t, "event": "BUILD_ENTRY_CHECKED", "ts": SINCE} for t in tickets])
+        self.bodies({t: n3a.BODY for t in tickets})
+        rows = {t: branch_row() for t in tickets}
+        rc, lines = self.go(self.write_args(), rows=rows)
+        self.assertEqual(rc, 0, lines)
+        facts = []
+        gather = sweep_tick.default_gather(rows, facts, build_results=self.made())
+        got = [gather("build_progress", t) for t in tickets]
+        self.assertEqual(len([g for g in got if g is not None]), 4)
+        self.assertEqual(len([g for g in got if g is None]), 0)
+
+    def test_five_hours_gives_build_stopped(self):
+        """No run folder is made here, so every named test is missing (count 0) at every hour: no rise, so hour 5 stops. See test_a_rising_count_does_not_stop for the other side."""
+        rows = {"10": branch_row()}
+        self.go(self.write_args(), rows=rows, now=SINCE + 10)                  # hour 0 baseline
+        for hours, stops in ((4, 0), (5, 1)):
+            self.go(self.write_args(), rows=rows, now=SINCE + hours * HOUR + 10)
+            lines = []
+            rc = build_progress_tick.main(["--results", self.out_path], reader=lambda: (rows, []), out=lines.append)
+            self.assertEqual(rc, 0, lines)
+            self.assertEqual(len([l for l in lines if l.startswith("would write: ticket 10 BUILD_STOPPED")]), stops, lines)
+            if stops:
+                self.assertIn("would write: ticket 10 BUILD_STOPPED hour 5", lines)
+
+    def test_an_unreadable_head_is_not_checked(self):
+        def raises(t, r):
+            raise OSError("no ref")
+        for reader in (raises, lambda t, r: None, lambda t, r: "abc"):
+            if os.path.exists(self.out_path):
+                os.unlink(self.out_path)
+            rc, lines = self.go(self.write_args(), head_reader=reader)
+            self.assertEqual(rc, 2, lines)
+            nc = self.not_checked(lines)
+            self.assertEqual(len(nc), 1, lines)
+            self.assertIn("branch head not read", nc[0])
+            self.assertTrue(lines[-1].startswith("build_results tickets=1 entries=0 not_checked=1 "), lines)
+            self.assertFalse(os.path.exists(self.out_path))
+
+    def test_a_changing_branch_field_is_not_checked(self):
+        for branch, ok in (("row-10", True), ("row-99", False), (None, False), ("main", False)):
+            if os.path.exists(self.out_path):
+                os.unlink(self.out_path)
+            r = branch_row()
+            r["branch"] = branch
+            rc, lines = self.go(self.write_args(), rows={"10": r})
+            self.assertEqual(rc, 0 if ok else 2, (branch, lines))
+            self.assertEqual(len(self.not_checked(lines)), 0 if ok else 1, (branch, lines))
+            if not ok:
+                self.assertIn("branch is not row-10", self.not_checked(lines)[0])
+
+    def test_a_rising_count_does_not_stop(self):
+        # LIMIT: build_progress sees counts only (no head), so a head that changes cannot be expressed; a count that rises can.
+        rows = {"10": branch_row()}
+        self.go(self.write_args(), rows=rows, now=SINCE + 10)                  # hour 0: no folder, count 0
+        for hours, cases in ((4, GOOD[:1]), (5, GOOD[:2])):
+            self.junit(n3a.junit_text(cases, ref="row-10"), pr="row-10")
+            self.go(self.write_args(), rows=rows, now=SINCE + hours * HOUR + 10)
+        self.assertEqual(self.made()["10"]["history"], [0, 1])
+        lines = []
+        rc = build_progress_tick.main(["--results", self.out_path], reader=lambda: (rows, []), out=lines.append)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual([l for l in lines if "BUILD_STOPPED" in l], [], lines)
+
+    def test_no_head_reader_is_not_checked(self):
+        """PIN, not red-first: the default head_reader=None was already NOT CHECKED when this test was written; it holds that default so nobody wires a guess."""
+        rc, lines = self.go(head_reader=None)
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(self.not_checked(lines)), 1)
+        self.assertIn("entries=0", lines[-1])
+
+
+if __name__ == "__main__":
+    unittest.main()
