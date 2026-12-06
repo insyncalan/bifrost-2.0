@@ -175,3 +175,26 @@ class BlankMapOwner(unittest.TestCase):
 
     def test_a_map_owner_is_stripped(self):
         self.assertEqual(self.claims(" lead-a ", "kv-x"), ["lead-a"])
+
+
+class BuilderOrder(unittest.TestCase):
+    def test_a_kv_owned_row_with_no_map_claim_is_picked_and_gets_a_pooled_builder_not_the_owner(self):
+        """#988 builder order: the KV owner only makes the row pickable (claim gate); builder_assign never reads owner/claims, so the builder comes from the --builders pool, never the owner.
+        Real: pickup_inputs.build, pickup_path.kv_decide (dry), builder_assign_tick.main (dry). Fakes: the readers and the KV row store.
+        LIMIT: the live tower KV and the cron tick are not run."""
+        from tests.test_builder_assign_tool import FakeKV, run, bfile
+        d = tempfile.mkdtemp()
+        rows = rows_ready(r10="lead-a", r11="")      # 10: KV owner only (no map claim); 11: no owner anywhere
+        files, _n = pi.build(["10", "11"], {}, Src(docs=good_docs("10", "11"), rows=rows), {"bifrost": d, "clark": d})
+        self.assertEqual(files["claims"], {"10": ["lead-a"], "11": []})
+        out = decide(rows, ["10", "11"], files)
+        self.assertEqual([(r["ticket"], r["action"]) for r in out], [("10", "pick"), ("11", "skip")])
+        picked = [r["ticket"] for r in out if r["action"] == "pick"]
+        self.assertEqual(picked, ["10"])
+        code, text, _err = run(["10", "11", "--builders", bfile(d, ("pool-b1", "pool-b2"))], kvl=FakeKV(rows), picked=picked)      # dry: no --apply
+        self.assertEqual(code, 0)
+        rep = json.loads(text)
+        self.assertIs(rep["shadow"], True)
+        self.assertEqual([a["ticket"] for a in rep["assigned"]], ["10"])      # row 11 (no owner anywhere) is not assigned
+        self.assertIn(rep["assigned"][0]["builder"], ("pool-b1", "pool-b2"))
+        self.assertNotEqual(rep["assigned"][0]["builder"], "lead-a")
