@@ -1,4 +1,4 @@
-"""Row 2064 part A (goal G11): the cut goes live only after 3 clean dry runs kept as files (engine/bifrost/live_gate.py, tools/cut_run.py). Nothing here runs the real cut, calls GitHub or sends a message: the cut command, the Dum-E reader and the senders are fakes."""
+"""Row 2064 part A (goal G11): the cut goes live only after 1 clean dry run kept as a file (live_gate.CUT_NEED; the 3 stay for release_exec) (engine/bifrost/live_gate.py, tools/cut_run.py). Nothing here runs the real cut, calls GitHub or sends a message: the cut command, the Dum-E reader and the senders are fakes."""
 import datetime
 import json
 import os
@@ -18,7 +18,7 @@ from bifrost import live_gate  # noqa: E402
 
 SLOTS = ("2026-11-30-12", "2026-12-01-00", "2026-12-01-12")
 NOW_S = base.NOW.timestamp()
-REFUSED = "NOT CHECKED: cut live refused, %d of 3 clean dry runs kept"
+REFUSED = "NOT CHECKED: cut live refused, %d of 1 clean dry run kept"
 
 
 def rec(slot, clean=True, **kw):
@@ -101,9 +101,9 @@ class DryRecord(Base):
 
 
 class CutLive(Base):
-    def test_apply_file_without_three_clean_dry_runs_is_refused(self):
+    def test_apply_file_without_one_clean_dry_run_is_refused(self):
         self.touch("cut.apply")
-        for have in range(3):
+        for have in range(1):
             code, run, alerts = self.go()
             self.assertEqual(code, 2)
             self.assertEqual(self.lines, [REFUSED % have])
@@ -116,19 +116,19 @@ class CutLive(Base):
         self.assertEqual(run.calls[0][1:], [cut_run.DAILY_CUT, "--apply", "--min", "1"])
         self.assertTrue(os.path.isfile(os.path.join(self.state, "cut.json")))
 
-    def test_a_clean_record_older_than_72_hours_does_not_count(self):      # PM ruling 16:25 (row 2064 open question 4): the 3 newest clean records of 3 slots must each be at most 72 h old at the run
+    def test_a_clean_record_older_than_72_hours_does_not_count(self):      # PM ruling 16:25 (row 2064 open question 4): the newest clean record (one slot is enough since 06-12) must be at most 72 h old at the run
         self.touch("cut.apply")
         old = "2026-11-29-12"
         for slot in (old, "2026-12-01-00", "2026-12-01-12"):
             self.put(slot, rec(slot))
-        late = base.NOW + datetime.timedelta(hours=24)                           # a run 24 h after NOW: the oldest slot is 84 h old, the others 48 h and 36 h
+        late = base.NOW + datetime.timedelta(hours=61)                           # a run 61 h after NOW: the newest slot is 73 h old, the older ones more
         code, run, alerts = self.go(now=late)
         self.assertEqual(code, 2)
-        self.assertEqual(self.lines, [REFUSED % 2])                              # the real count: 2 of the 3 are inside 72 h
+        self.assertEqual(self.lines, [REFUSED % 0])                              # the newest is outside 72 h, so none counts
         self.assertEqual((run.calls, alerts), ([], []))
         self.assertFalse(os.path.exists(os.path.join(self.state, "cut.json")))
         self.lines.clear()
-        code, run, _ = self.go(now=base.NOW)                                     # at NOW the same three records are 60 h, 24 h and 12 h old: all inside 72 h
+        code, run, _ = self.go(now=base.NOW)                                     # at NOW the newest is 12 h old: inside 72 h
         self.assertEqual(code, 0)
 
     def test_without_the_apply_file_no_record_is_needed(self):

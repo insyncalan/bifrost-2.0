@@ -42,7 +42,7 @@ Ten minutes after each start a second line checks that the slot started. It take
 
 ## Files in `<STATE>` the owner sets
 
-- `cut.apply` (any content): present = the runner runs with `--apply` (creates branch `release-v<ver>` and tag `v<ver>-rc<n>`, only when the Dum-E switch `daily_cut` is on). Absent = dry: nothing is created. Remove the file to go back to dry. Going live also needs 3 clean dry records in `<STATE>/cut-dry/` (each dry run that reaches its end writes one): the 3 newest must be clean, from 3 distinct slots, each slot no more than 72 hours before now and not in the future, or the run prints `NOT CHECKED: cut live refused, N of 3 clean dry runs kept` and exits 2.
+- `cut.apply` (any content): present = the runner runs with `--apply` (creates branch `release-v<ver>` and tag `v<ver>-rc<n>`, only when the Dum-E switch `daily_cut` is on). Absent = dry: nothing is created. Remove the file to go back to dry. Going live also needs ONE clean dry record in `<STATE>/cut-dry/` (each dry run that reaches its end writes one; Alan 05-12 ~11:15, re-confirmed 06-12 11:4x): the newest one must be clean (a run with NO GREEN COMMIT is not clean), its slot no more than 72 hours before now and not in the future, or the run prints `NOT CHECKED: cut live refused, N of 1 clean dry run kept` and exits 2. The three-record rule stays for release_exec only.
 - `cut.version` (one line `X.Y.Z`): present = the runner passes `--version X.Y.Z`. Absent = daily_cut takes the newest published v1.3.x patch plus 1. Which line is right is NOT CHECKED.
 - `cut.json`: written by the runner (`--out` moves it): `{tag, ubuntu, macos, published, actor, when}`. Read by `tools/release_tick.py --kv --cut <STATE>/cut.json`.
 

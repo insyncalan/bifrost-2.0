@@ -1,8 +1,8 @@
-"""Row 2064 part A (goal G11): the live gate of the release cut. The cut goes live (the file cut.apply) only when the 3 newest dry-run records, of 3 different slots, are all clean.
+"""Row 2064 part A (goal G11): the live gate of the release cut. The cut goes live (the file cut.apply) only when the newest dry-run record is clean and fresh (CUT_NEED = 1; it was the 3 newest of 3 different slots).
 Pure: it reads the record files of one folder and nothing else (no clock, no network, no write).
 
 is_clean(code, state, alert, texts) -> True only for exit 0, state cut or skip, alert "no" and no NOT CHECKED, NO GREEN COMMIT, NOT DONE or REPORT ONLY text.
-count_clean(folder, now) -> 0..3: the clean records counted from the newest (file names are slots, newest last in sort order); the count stops at the first record that is not clean. `now` is epoch seconds given by the caller (no clock is read here).
+count_clean(folder, now, keyed=True, need=NEED) -> 0..need: the clean records counted from the newest (the cut passes need=CUT_NEED = 1, so only the newest record counts; release_exec keeps 3) (file names are slots, newest last in sort order); the count stops at the first record that is not clean. `now` is epoch seconds given by the caller (no clock is read here).
 slot_time(slot) -> epoch seconds of a slot name YYYY-MM-DD-HH read in the slot zone (Dubai, as slot_of of tools/cut_run.py builds it), or None when it does not parse.
 A record counts as not clean when it is a symlink or not a regular file, is over 64 KB, is not a JSON object, has clean other than true, exit other than the int 0 (not false, not 0.0), a slot already counted, a file name other than <slot>.json, a folder that is a symlink, a time in the future (after now) or older than MAX_AGE (72 h) before now, or a slot name that does not parse."""
 import datetime
@@ -10,7 +10,8 @@ import json
 import os
 import re
 
-NEED = 3
+NEED = 3                 # release_exec (tools/release_exec.py) and the default of count_clean
+CUT_NEED = 1             # the cut gate (tools/cut_run.py): ONE clean dry slot (Alan 05-12 ~11:15, re-confirmed 06-12 11:4x)
 MAX_AGE = 72 * 3600      # seconds: 3 cut slots at 2 per day need 1.5 days, 72 h tolerates a missed slot
 SLOT_ZONE = datetime.timezone(datetime.timedelta(hours=4))      # the zone of the slot names of tools/cut_run.py (Dubai)
 MAX_BYTES = 64 * 1024
@@ -60,7 +61,7 @@ def file_time(name, rec):
     return when
 
 
-def count_clean(folder, now, keyed=True):
+def count_clean(folder, now, keyed=True, need=NEED):
     """keyed=False (release_exec records, named by time <epoch>.json, no slot): the same rules; the time is the integer in the file name and must equal the integer `when` of the record, else not clean; the file name is the identity"""
     try:
         if os.path.islink(folder):
@@ -69,7 +70,7 @@ def count_clean(folder, now, keyed=True):
     except OSError:
         return 0
     seen = []
-    for n in names[:NEED]:
+    for n in names[:need]:
         r = _read(os.path.join(folder, n))
         if keyed:
             slot = r.get("slot") if r else None
