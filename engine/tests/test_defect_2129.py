@@ -50,7 +50,10 @@ class Defect2129(unittest.TestCase):
     def test_missing_branch_fails(self):
         self.refs({"main": "x", "row-10": "abc"})      # row-10 is not row-1
         self.go(row(2))
-        self.assertIn(FAIL, self.lines)
+        # name kept (test honesty); Romanoff Q2 ruling: absent = NOT CHECKED, never fail
+        self.assertIn(NC, self.lines)
+        self.assertNotIn(FAIL, self.lines)
+        self.assertNotIn(PASS, self.lines)
 
     def test_branch_check_makes_no_gh_call(self):
         self.refs({"row-1": "abc"})
@@ -76,11 +79,13 @@ class Defect2129(unittest.TestCase):
         self.refs({"main": "x"})
         self.go(row(2, pr=88))
         self.assertIn(NC, self.lines)
+        self.assertNotIn(FAIL, self.lines)
 
     def test_branch_data_reader_is_pure(self):
         from bifrost import sweep_readers
         self.assertEqual(sweep_readers.branch_data({"row-7": "s"}, "7", None), {"branch_exists": True, "branch": "row-7"})
-        self.assertEqual(sweep_readers.branch_data({}, "7", None), {"branch_exists": False, "branch": "row-7"})
+        self.assertIsNone(sweep_readers.branch_data({}, "7", None))      # absent = NOT CHECKED, never False
+        self.assertIsNone(sweep_readers.branch_data({"row-7": "s"}, "7", None, pr_conflict=True))
         for bad in (None, [], "x", 3):
             self.assertIsNone(sweep_readers.branch_data(bad, "7", None))
 
@@ -98,7 +103,8 @@ class Defect2129(unittest.TestCase):
         for key in ("Row-1", "ROW-1", "row-1 ", " row-1", "row-1\n", "row_1", "row-01"):
             self.refs({"main": "x", key: "abc"})
             self.go(row(2))
-            self.assertIn(FAIL, self.lines, repr(key))
+            self.assertIn(NC, self.lines, repr(key))      # not row-1 = absent = NOT CHECKED, never fail
+            self.assertNotIn(FAIL, self.lines, repr(key))
             self.assertNotIn(PASS, self.lines, repr(key))
 
     def test_a_ticket_that_is_not_a_plain_number_is_not_checked(self):

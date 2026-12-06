@@ -154,18 +154,14 @@ def not_left_out_of_a_cut(data):
     return (not v) if isinstance(v, bool) else None
 
 
-def branch_data(refs, ticket, pr=None):
-    """Row 2129: -> {"branch_exists": bool, "branch": "row-<ticket>"} read from `refs`, the stored Dum-E copy of the repo refs (PROPOSED shape: a dict whose keys are branch names; read once by the caller), or None = not read.
-    A copy that is not a dict = None; a ticket that is not a plain ASCII number = None; the key must match exactly (git branch names are case-sensitive: "Row-1" or "row-1 " is not row-1); the key present with a null, empty, blank or non-text value = None (NOT CHECKED). The branch in the copy = True; not in it = False, except that a row with a PR number (`pr`) and no such branch is None: that case is not ruled. Pure: no file, no gh."""
-    if not isinstance(refs, dict):
+def branch_data(refs, ticket, pr=None, pr_conflict=False):
+    """Row 2129: -> {"branch_exists": True, "branch": "row-<ticket>"} read from `refs`, the stored Dum-E copy of the repo refs (PROPOSED shape: a dict whose keys are branch names; read once by the caller), or None = not read = NOT CHECKED. It never returns False: an absent branch is NOT CHECKED, never fail (ticket AP3, Romanoff Q2 ruling).
+    None when: the copy is not a dict; the ticket is not a plain ASCII number; the key row-<ticket> is absent (the key must match exactly: git branch names are case-sensitive, "Row-1" or "row-1 " is not row-1); the key is present with a null, empty, blank or non-text sha; `pr_conflict` is True (the row names its PR twice with two numbers, or with a malformed value: the row is contradictory, not read). Present with a valid sha string = True. `pr` is the row's PR number, kept for the caller's line, it does not change the result. Pure: no file, no gh."""
+    if not isinstance(refs, dict) or pr_conflict:
         return None
     if not (isinstance(ticket, str) and ticket.isascii() and ticket.isdigit()):
         return None      # not a plain number: no branch name is built from it
     name = "row-%s" % ticket
-    if name in refs:
-        if not (isinstance(refs[name], str) and refs[name].strip()):
-            return None      # a null/empty/non-text sha under the key is a broken copy, not proof: NOT CHECKED
+    if name in refs and isinstance(refs[name], str) and refs[name].strip():
         return {"branch_exists": True, "branch": name}
-    if pr is not None:
-        return None
-    return {"branch_exists": False, "branch": name}
+    return None      # absent, or no usable sha under the key: NOT CHECKED, never False
