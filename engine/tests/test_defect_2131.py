@@ -11,7 +11,9 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import pickup_inputs as pi  # noqa: E402
 from bifrost import entry_check as e  # noqa: E402
-from tests.test_pickup_inputs import ROWS, Src, Tmp  # noqa: E402
+import pickup_path as pp  # noqa: E402
+from bifrost.ready import five_items_hash  # noqa: E402
+from tests.test_pickup_inputs import ROWS, Src, Tmp, body, good_stamp  # noqa: E402
 from tests.test_w5_1b_entry_check import facts, why  # noqa: E402
 
 NO_OWNER = "no owner: row %s has no owner in the claims map or the KV row"
@@ -22,6 +24,26 @@ def rows_with(**owners):
     for t, o in owners.items():
         r[t.lstrip("r")]["owner"] = o
     return r
+
+
+GOOD = body("".join("%d. c (NEW) | test: engine/tests/test_new.py::test_a%d\n" % (i, i) for i in range(1, 6)))      # passes the ready lint (5 cases)
+
+
+def good_docs(*tickets):
+    """Dum-E copies with the good body and a current REVIEW stamp"""
+    return {t: {"title": "Row %s thing" % t, "body": GOOD, "comments": [{"body": good_stamp(GOOD)}]} for t in tickets}
+
+
+def rows_ready(**owners):
+    """stage 1 KV rows with the ready hash of the good body"""
+    return {t.lstrip("r"): {"stage": 1, "stage_numbering": 2, "owner": o, "ready_hash": five_items_hash(GOOD)} for t, o in owners.items()}
+
+
+def decide(rows, queue, files):
+    """the inputs build() made, handed to the real pickup_path.kv_decide (a dry tick: no apply)"""
+    data = {k.replace("-", "_"): v for k, v in files.items()}
+    data["queue"] = list(queue)
+    return pp.kv_decide(rows, list(queue), "a" * 40, pp.kv_pickup("pick up (06-12-2026 23:30)", now=0), data)
 
 
 class Claims(unittest.TestCase):
@@ -39,15 +61,22 @@ class Claims(unittest.TestCase):
         self.assertEqual(files["claims"], {"10": ["kv-x"]})
 
     def test_a_row_with_no_owner_is_one_skip_and_blocks_nothing(self):
-        files, _n = pi.build(["10", "11"], {}, Src(rows=rows_with(r10="", r11="lead-b")), self.co)
-        self.assertEqual(files["claims"], {"10": [], "11": ["lead-b"]})      # read, none; never an absent entry
-        got = e.entry_check(facts(ticket="10", queue_top="10", claim={"owners": files["claims"]["10"]}))
-        self.assertEqual([x["check"] for x in got["failing"]], ["claim"])
-        self.assertEqual(why(got, "claim"), [NO_OWNER % "10"])
-        self.assertEqual(why(e.entry_check(facts(ticket="11", queue_top="11", claim={"owners": files["claims"]["11"]})), "claim"), [])
-        # the queue walk: the no-owner row ahead settles (a true failure), the row behind it is the top
-        rows = [facts(ticket="10", queue_top=None, claim={"owners": []}), facts(ticket="11", queue_top=None)]
-        self.assertEqual(why(e.entry_check(facts(ticket="11", queue_rows=rows)), "queue_order"), [])
+        """AP3: three queue rows, the no-owner row first and TWO rows behind it. Facts built by pickup_inputs.build (real), decided by pickup_path.kv_decide (real, pure); the readers (KV, Dum-E store, git) are fakes.
+        LIMIT: the live readers and the tower KV are not run."""
+        rows = rows_ready(r10="", r11="lead-b", r12="lead-c")
+        files, notes = pi.build(["10", "11", "12"], {}, Src(docs=good_docs("10", "11", "12"), rows=rows), self.co)
+        self.assertEqual(notes, [])
+        self.assertEqual(files["claims"], {"10": [], "11": ["lead-b"], "12": ["lead-c"]})      # read, none; never an absent entry
+        out = decide(rows, ["10", "11", "12"], files)
+        self.assertEqual([(r["ticket"], r["action"]) for r in out], [("10", "skip"), ("11", "pick"), ("12", "pick")])
+        self.assertEqual([x["check"] for x in out[0]["check"]["failing"]], ["claim"])      # one skip, one reason
+        self.assertEqual(why(out[0]["check"], "claim"), [NO_OWNER % "10"])
+        self.assertIn(NO_OWNER % "10", out[0]["skipped"])
+        for r in out[1:]:      # both rows behind are decided: no failing check at all, not even queue_order
+            self.assertEqual((r["check"]["result"], r["check"]["failing"]), ("pass", []), r["ticket"])
+        # the queue walk on bare facts: the no-owner row ahead settles (a true failure), the rows behind it are the top
+        rows3 = [facts(ticket="10", queue_top=None, claim={"owners": []}), facts(ticket="11", queue_top=None), facts(ticket="12", queue_top=None)]
+        self.assertEqual(why(e.entry_check(facts(ticket="11", queue_rows=rows3)), "queue_order"), [])
         # the old blanket: an unread claim (None) is undecided and DOES block the rows behind it, so the no-owner row must never be that
         rows = [facts(ticket="10", queue_top=None, claim=None), facts(ticket="11", queue_top=None)]
         self.assertTrue(why(e.entry_check(facts(ticket="11", queue_rows=rows)), "queue_order"))
@@ -85,13 +114,13 @@ class Claims(unittest.TestCase):
 
 
 def owned_factory():
-    return Src(rows=rows_with(r10="kv-a", r11="kv-b"))
+    return Src(docs=good_docs("10", "11"), rows=rows_ready(r10="kv-a", r11="kv-b"))
 
 
 class DryTick(Tmp):
     def test_a_dry_tick_with_owned_rows_is_clean(self):
-        """pickup_inputs.main with an EMPTY claims map and owned KV rows: rc 0 and a claim of one owner for every queue row, which is what the entry check needs for skipped=0.
-        LIMIT: the real pickup_path tick is not run here (needs the tower KV)."""
+        """AP4: pickup_inputs.main with an EMPTY claims map and owned KV rows -> rc 0, one owner per queue row; those files go to the real pickup_path.kv_decide (dry): picked ['10','11'], skipped [] and no row failing a check.
+        LIMIT: the real tick on the tower (live KV, cron) is not run here; the fake readers are handed in."""
         c = os.path.join(self.d, "c.json")
         with open(c, "w") as fh:
             json.dump({}, fh)
@@ -102,5 +131,17 @@ class DryTick(Tmp):
         self.assertEqual(rc, 0)
         claims = self.out("claims")
         self.assertEqual(claims, {"10": ["kv-a"], "11": ["kv-b"]})
-        for t, o in claims.items():
-            self.assertEqual(why(e.entry_check(facts(ticket=t, queue_top=t, claim={"owners": o})), "claim"), [])
+        files = {n: self.out(n) for n in pi.NAMES if os.path.exists(os.path.join(self.d, "out", n + ".json"))}
+        out = decide(rows_ready(r10="kv-a", r11="kv-b"), ["10", "11"], files)
+        self.assertEqual([r["ticket"] for r in out if r["action"] == "pick"], ["10", "11"])      # picked 2
+        self.assertEqual([(r["ticket"], r.get("skipped")) for r in out if r["action"] == "skip"], [])      # skipped 0
+        for r in out:
+            self.assertEqual(r["check"]["failing"], [], r["ticket"])
+
+
+class ListOwnerPin(unittest.TestCase):
+    def test_a_kv_owner_that_is_a_list_reads_as_no_owner_pending_ruling(self):
+        # pin: reads as no owner; Romanoff to rule whether intended (Hawkeye 23:28)
+        d = tempfile.mkdtemp()
+        files, _n = pi.build(["10"], {}, Src(rows=rows_with(r10=["a", "b"])), {"bifrost": d, "clark": d})
+        self.assertEqual(files["claims"], {"10": []})
