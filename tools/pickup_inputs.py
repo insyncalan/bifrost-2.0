@@ -162,7 +162,8 @@ def adds_for(body, checkout, src):
 def pr_row_of(p):
     """the row a PR belongs to: its title says `row N` or `clark-plan #N`, else its branch is row-N; None when none."""
     for rx in PR_ROW:
-        m = rx.search(p.get("title") or "")
+        t = p.get("title")
+        m = rx.search(t if isinstance(t, str) else "")      # row 2164: a title that is a list or a number is no title, not a crash
         if m:
             return m.group(1)
     head = p.get("head")
